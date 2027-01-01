@@ -1,9 +1,9 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { principalStates } from "@tearleads/api-shared/schema";
-import { and, eq, inArray } from "drizzle-orm";
 import { uniqueSortedStrings } from "../../../../utils/array";
 import {
   type PrincipalStateReference,
+  principalStateBatchWhere,
   principalStateReferenceKey,
   principalStateSelect,
   type StoredPrincipalState,
@@ -53,10 +53,11 @@ export async function getPrincipalStatesForReferences(
       .select(principalStateSelect)
       .from(principalStates)
       .where(
-        and(
-          eq(principalStates.principalType, principalType),
-          inArray(principalStates.principalId, principalIds),
-          inArray(principalStates.stateHash, stateHashes),
+        principalStateBatchWhere(
+          principalStates,
+          principalType,
+          principalIds,
+          stateHashes,
         ),
       );
 

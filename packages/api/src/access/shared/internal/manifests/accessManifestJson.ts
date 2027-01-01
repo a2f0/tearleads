@@ -61,15 +61,43 @@ export function accessManifestState(
   return unrecognizedAccessManifestState(state);
 }
 
+interface AccessRecordIdentity {
+  readonly objectId: string;
+  readonly objectKind: string;
+  readonly organizationId: string;
+  readonly previousManifestHash: string | null;
+  readonly version: number;
+}
+
+export function accessRecordIdentityMatches(
+  stored: AccessRecordIdentity,
+  expected: AccessRecordIdentity,
+): boolean {
+  return (
+    stored.version === expected.version &&
+    stored.objectKind === expected.objectKind &&
+    stored.objectId === expected.objectId &&
+    stored.organizationId === expected.organizationId &&
+    stored.previousManifestHash === expected.previousManifestHash
+  );
+}
+
+function verifiedManifestStateForKind(
+  manifest: AnyVerifiedAccessManifest,
+  objectKind: "container" | "document",
+) {
+  if (manifest.manifest.objectKind !== objectKind || !("state" in manifest)) {
+    return null;
+  }
+  return manifest.state;
+}
+
 export function documentLinkSetState(
   manifest: AnyVerifiedAccessManifest,
 ): VerifiedDocumentLinkSetManifest["state"] | null {
-  if (manifest.manifest.objectKind !== "document" || !("state" in manifest)) {
-    return null;
-  }
-
-  const { state } = manifest;
+  const state = verifiedManifestStateForKind(manifest, "document");
   if (
+    !state ||
     !("documentId" in state) ||
     state.documentId !== manifest.manifest.objectId ||
     !Array.isArray(state.linkedContainerIds)
@@ -83,12 +111,9 @@ export function documentLinkSetState(
 export function containerManifestState(
   manifest: AnyVerifiedAccessManifest,
 ): ContainerAccessManifestState | null {
-  if (manifest.manifest.objectKind !== "container" || !("state" in manifest)) {
-    return null;
-  }
-
-  const { state } = manifest;
+  const state = verifiedManifestStateForKind(manifest, "container");
   if (
+    !state ||
     !("containerId" in state) ||
     state.containerId !== manifest.manifest.objectId ||
     !Array.isArray(state.directGrants)

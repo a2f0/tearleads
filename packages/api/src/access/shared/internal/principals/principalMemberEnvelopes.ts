@@ -8,7 +8,6 @@ import {
   computePrincipalMemberEnvelopesRoot,
   throwPrincipalPolicyValidationError,
 } from "@tearleads/crypto";
-import { and, eq } from "drizzle-orm";
 import {
   loadCurrentUserDeviceHeads,
   loadUserDeviceStatesByHash,
@@ -18,10 +17,13 @@ import {
 import {
   getCurrentPrincipalState,
   listCurrentPrincipalProjectionMembers,
+  listForCurrentPrincipalState,
 } from "./principalStateReads";
-import type {
-  StoredPrincipalProjectionMember,
-  StoredPrincipalState,
+import {
+  principalMemberEnvelopeSelect,
+  principalStateKeyWhere,
+  type StoredPrincipalProjectionMember,
+  type StoredPrincipalState,
 } from "./principalStateRecords";
 
 interface StoredPrincipalProjection {
@@ -83,6 +85,25 @@ async function loadUserMemberRecipients(
   return recipientsByUserId;
 }
 
+async function requireCurrentPrincipalState(
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  executor: DatabaseSession,
+): Promise<StoredPrincipalState> {
+  const currentState = await getCurrentPrincipalState(
+    principalType,
+    principalId,
+    executor,
+  );
+  if (!currentState) {
+    throwPrincipalPolicyValidationError(
+      "missing_state",
+      `Missing current principal state for ${principalType}:${principalId}`,
+    );
+  }
+  return currentState;
+}
+
 async function loadCurrentPrincipalMemberRecipientsForState(
   principalType: ManagedRecipientPrincipalType,
   principalId: string,
@@ -93,18 +114,11 @@ async function loadCurrentPrincipalMemberRecipientsForState(
   epoch: number;
   recipients: PrincipalMemberRecipient[];
 }> {
-  const currentState = await getCurrentPrincipalState(
+  const currentState = await requireCurrentPrincipalState(
     principalType,
     principalId,
     executor,
   );
-
-  if (!currentState) {
-    throwPrincipalPolicyValidationError(
-      "missing_state",
-      `Missing current principal state for ${principalType}:${principalId}`,
-    );
-  }
 
   const currentProjection =
     stored &&
@@ -149,31 +163,18 @@ export async function listPrincipalMemberEnvelopesForState(
   stateHash: string,
   executor: DatabaseSession,
 ): Promise<StoredPrincipalMemberEnvelope[]> {
-  const rows = await executor
-    .select({
-      principalType: principalMemberEnvelopes.principalType,
-      principalId: principalMemberEnvelopes.principalId,
-      stateHash: principalMemberEnvelopes.stateHash,
-      epoch: principalMemberEnvelopes.epoch,
-      userId: principalMemberEnvelopes.userId,
-      userDeviceStateHash: principalMemberEnvelopes.userDeviceStateHash,
-      userKeyEpoch: principalMemberEnvelopes.userKeyEpoch,
-      memberKeyFingerprint: principalMemberEnvelopes.memberKeyFingerprint,
-      kemCipherText: principalMemberEnvelopes.kemCipherText,
-      wrappedKey: principalMemberEnvelopes.wrappedKey,
-      createdAt: principalMemberEnvelopes.createdAt,
-    })
+  return executor
+    .select(principalMemberEnvelopeSelect)
     .from(principalMemberEnvelopes)
     .where(
-      and(
-        eq(principalMemberEnvelopes.principalType, principalType),
-        eq(principalMemberEnvelopes.principalId, principalId),
-        eq(principalMemberEnvelopes.stateHash, stateHash),
+      principalStateKeyWhere(
+        principalMemberEnvelopes,
+        principalType,
+        principalId,
+        stateHash,
       ),
     )
     .orderBy(principalMemberEnvelopes.userId);
-
-  return rows;
 }
 
 export async function listCurrentPrincipalMemberRecipients(
@@ -189,22 +190,22 @@ export async function listCurrentPrincipalMemberRecipients(
   return recipients;
 }
 
-export async function listCurrentPrincipalMemberEnvelopes(
+export function listCurrentPrincipalMemberEnvelopes(
   principalType: ManagedRecipientPrincipalType,
   principalId: string,
   executor: DatabaseSession,
 ): Promise<StoredPrincipalMemberEnvelope[]> {
-  const currentState = await getCurrentPrincipalState(
+  return listForCurrentPrincipalState(
     principalType,
     principalId,
     executor,
-  );
-  if (!currentState) return [];
-  return listPrincipalMemberEnvelopesForState(
-    principalType,
-    principalId,
-    currentState.stateHash,
-    executor,
+    (stateHash) =>
+      listPrincipalMemberEnvelopesForState(
+        principalType,
+        principalId,
+        stateHash,
+        executor,
+      ),
   );
 }
 
@@ -414,17 +415,11 @@ export async function replaceCurrentPrincipalMemberEnvelopesInTransaction(
     ReadonlyMap<string, PrincipalMemberEnvelopeInput>
   >,
 ): Promise<StoredPrincipalMemberEnvelope[]> {
-  const currentState = await getCurrentPrincipalState(
+  const currentState = await requireCurrentPrincipalState(
     input.principalType,
     input.principalId,
     executor,
   );
-  if (!currentState) {
-    throwPrincipalPolicyValidationError(
-      "missing_state",
-      `Missing current principal state for ${input.principalType}:${input.principalId}`,
-    );
-  }
 
   if (currentState.stateHash !== input.stateHash) {
     throwPrincipalPolicyValidationError(

@@ -25,6 +25,34 @@ import { clearPrincipalPolicyArtifactsCache } from "./principalPolicyArtifactsCa
 
 const signedAt = new Date("2026-11-30T12:00:00.000Z");
 
+async function measureStatements<T>(
+  run: () => Promise<T>,
+): Promise<{ readonly result: T; readonly statements: number }> {
+  const counter = { statements: 0 };
+  const result = await withDatabaseStatementCounter(counter, run);
+  return { result, statements: counter.statements };
+}
+
+function envelopeRow(
+  principalId: string,
+  stateHash: string,
+  userId: string,
+  tag: string,
+) {
+  return {
+    principalType: "group" as const,
+    principalId,
+    stateHash,
+    epoch: 1,
+    userId,
+    userDeviceStateHash: `state-${tag}`,
+    userKeyEpoch: 1,
+    memberKeyFingerprint: `fp-${tag}`,
+    kemCipherText: `kem-${tag}`,
+    wrappedKey: `wrap-${tag}`,
+  };
+}
+
 async function insertPrincipalState(principalId: string, stateHash: string) {
   await db.insert(principalStates).values({
     principalType: "group",
@@ -73,56 +101,14 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
     stateHash,
     ciphertext: "payload-ciphertext-v1",
   });
-  await db.insert(principalMemberEnvelopes).values([
-    {
-      principalType: "group",
-      principalId,
-      stateHash,
-      epoch: 1,
-      userId: userC,
-      userDeviceStateHash: "state-c",
-      userKeyEpoch: 1,
-      memberKeyFingerprint: "fp-c",
-      kemCipherText: "kem-c",
-      wrappedKey: "wrap-c",
-    },
-    {
-      principalType: "group",
-      principalId,
-      stateHash,
-      epoch: 1,
-      userId: userA,
-      userDeviceStateHash: "state-a",
-      userKeyEpoch: 1,
-      memberKeyFingerprint: "fp-a",
-      kemCipherText: "kem-a",
-      wrappedKey: "wrap-a",
-    },
-    {
-      principalType: "group",
-      principalId,
-      stateHash,
-      epoch: 1,
-      userId: userD,
-      userDeviceStateHash: "state-d",
-      userKeyEpoch: 1,
-      memberKeyFingerprint: "fp-d",
-      kemCipherText: "kem-d",
-      wrappedKey: "wrap-d",
-    },
-    {
-      principalType: "group",
-      principalId,
-      stateHash,
-      epoch: 1,
-      userId: userB,
-      userDeviceStateHash: "state-b",
-      userKeyEpoch: 1,
-      memberKeyFingerprint: "fp-b",
-      kemCipherText: "kem-b",
-      wrappedKey: "wrap-b",
-    },
-  ]);
+  await db
+    .insert(principalMemberEnvelopes)
+    .values([
+      envelopeRow(principalId, stateHash, userC, "c"),
+      envelopeRow(principalId, stateHash, userA, "a"),
+      envelopeRow(principalId, stateHash, userD, "d"),
+      envelopeRow(principalId, stateHash, userB, "b"),
+    ]);
 
   try {
     const cold = await getPrincipalPolicyArtifactsForState(
@@ -139,23 +125,27 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
       userD,
     ]);
 
-    const warmCounter = { statements: 0 };
-    const warm = await withDatabaseStatementCounter(warmCounter, () =>
-      getPrincipalPolicyArtifactsForState("group", principalId, stateHash, db),
-    );
-    expect(warmCounter.statements).toBe(1);
+    const { result: warm, statements: warmStatements } =
+      await measureStatements(() =>
+        getPrincipalPolicyArtifactsForState(
+          "group",
+          principalId,
+          stateHash,
+          db,
+        ),
+      );
+    expect(warmStatements).toBe(1);
     expect(warm).toEqual(cold);
 
     const warmEntryRead: PrincipalPolicyArtifactRead = { stateHash };
-    const warmEntryCounter = { statements: 0 };
-    await withDatabaseStatementCounter(warmEntryCounter, () =>
+    const { statements: warmEntryStatements } = await measureStatements(() =>
       readPrincipalHistoryEntryRows(
         db,
         { principalType: "group", principalId, version: 1 },
         warmEntryRead,
       ),
     );
-    expect(warmEntryCounter.statements).toBe(1);
+    expect(warmEntryStatements).toBe(1);
     expect(warmEntryRead.artifacts).toEqual(cold);
 
     // Payload-only rewrite while member envelopes still match: check query
@@ -164,11 +154,16 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
       .update(principalStatePayloads)
       .set({ ciphertext: "payload-ciphertext-v2" })
       .where(eq(principalStatePayloads.stateHash, stateHash));
-    const rewriteCounter = { statements: 0 };
-    const rewritten = await withDatabaseStatementCounter(rewriteCounter, () =>
-      getPrincipalPolicyArtifactsForState("group", principalId, stateHash, db),
-    );
-    expect(rewriteCounter.statements).toBe(1);
+    const { result: rewritten, statements: rewriteStatements } =
+      await measureStatements(() =>
+        getPrincipalPolicyArtifactsForState(
+          "group",
+          principalId,
+          stateHash,
+          db,
+        ),
+      );
+    expect(rewriteStatements).toBe(1);
     expect(rewritten.payload?.ciphertext).toBe("payload-ciphertext-v2");
     expect(rewritten.memberEnvelopes).toEqual(cold.memberEnvelopes);
     const afterRewrite = await getPrincipalPolicyArtifactsForState(
@@ -181,30 +176,16 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
 
     // Delimiter-injection tamper: collapse 4 rows into 1 row embedding ASCII RS/US
     // delimiters inside wrapped_key. Length-prefixed framing must reject the cache.
-    await db
-      .delete(principalMemberEnvelopes)
-      .where(
-        and(
-          eq(principalMemberEnvelopes.principalId, principalId),
-          eq(principalMemberEnvelopes.userId, userB),
-        ),
-      );
-    await db
-      .delete(principalMemberEnvelopes)
-      .where(
-        and(
-          eq(principalMemberEnvelopes.principalId, principalId),
-          eq(principalMemberEnvelopes.userId, userC),
-        ),
-      );
-    await db
-      .delete(principalMemberEnvelopes)
-      .where(
-        and(
-          eq(principalMemberEnvelopes.principalId, principalId),
-          eq(principalMemberEnvelopes.userId, userD),
-        ),
-      );
+    for (const userId of [userB, userC, userD]) {
+      await db
+        .delete(principalMemberEnvelopes)
+        .where(
+          and(
+            eq(principalMemberEnvelopes.principalId, principalId),
+            eq(principalMemberEnvelopes.userId, userId),
+          ),
+        );
+    }
     const forgedWrappedKey = `wrap-a\x1e${userB}\x1ffp-b\x1fkem-b\x1fwrap-b`;
     await db
       .update(principalMemberEnvelopes)
@@ -217,15 +198,14 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
       );
 
     const entryArtifactRead: PrincipalPolicyArtifactRead = { stateHash };
-    const entryCounter = { statements: 0 };
-    await withDatabaseStatementCounter(entryCounter, () =>
+    const { statements: entryStatements } = await measureStatements(() =>
       readPrincipalHistoryEntryRows(
         db,
         { principalType: "group", principalId, version: 1 },
         entryArtifactRead,
       ),
     );
-    expect(entryCounter.statements).toBe(2);
+    expect(entryStatements).toBe(2);
     expect(entryArtifactRead.artifacts?.memberEnvelopes).toEqual([
       {
         userId: userA,
@@ -290,11 +270,10 @@ test("cached principal history progress elides ciphertext and heals on discard",
       },
     ]);
 
-    const hitCounter = { statements: 0 };
-    const hit = await withDatabaseStatementCounter(hitCounter, () =>
-      selectPrincipalHistoryProgress(db, { ...scope, throughVersion: 5 }),
+    const { result: hit, statements: hitStatements } = await measureStatements(
+      () => selectPrincipalHistoryProgress(db, { ...scope, throughVersion: 5 }),
     );
-    expect(hitCounter.statements).toBe(1);
+    expect(hitStatements).toBe(1);
     expect(hit?.progress).toBe("progress-v5");
     if (!hit) throw new Error("Expected v5 progress row");
 

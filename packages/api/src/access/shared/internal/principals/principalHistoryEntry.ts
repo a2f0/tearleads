@@ -26,6 +26,7 @@ import {
   resolveCachedArtifactCheckResult,
 } from "./principalPolicyArtifactsCache";
 import {
+  principalStateKeyWhere,
   principalStateReferenceKey,
   principalStateSelect,
   readStoredPrincipalContainerGrants,
@@ -75,6 +76,19 @@ const emptyArtifacts = {
   kemCipherText: sql<string | null>`null`,
   wrappedKey: sql<string | null>`null`,
 };
+const emptyEntryTailColumns = {
+  containerGrants: sql<
+    typeof principalStates.$inferSelect.containerGrants
+  >`null`,
+  userId: sql<string>`null`,
+  role: sql<PrincipalProjectionRole>`null`,
+  identityBundleFingerprint: sql<string>`null`,
+};
+const emptyArtifactRowColumns = {
+  ...emptyState,
+  ...emptyArtifacts,
+  ...emptyEntryTailColumns,
+};
 type RowKind = "state" | "member" | "payload" | "envelope" | "envelopes_digest";
 
 // Bound SQL parameter counts.
@@ -95,15 +109,17 @@ function entryFilter(input: EntryScope) {
 }
 
 function buildEntryRead(executor: DatabaseSession, scope: SQL | undefined) {
+  const member = principalMembershipProjection;
   return executor
     .select({
       kind: sql<RowKind>`'state'`,
       ...principalStateSelect,
       ...emptyArtifacts,
       containerGrants: principalStates.containerGrants,
-      userId: sql<string>`null`,
-      role: sql<PrincipalProjectionRole>`null`,
-      identityBundleFingerprint: sql<string>`null`,
+      userId: emptyEntryTailColumns.userId,
+      role: emptyEntryTailColumns.role,
+      identityBundleFingerprint:
+        emptyEntryTailColumns.identityBundleFingerprint,
     })
     .from(principalStates)
     .where(scope)
@@ -111,36 +127,22 @@ function buildEntryRead(executor: DatabaseSession, scope: SQL | undefined) {
       executor
         .select({
           kind: sql<RowKind>`'member'`,
-          ...emptyState,
-          ...emptyArtifacts,
-          principalType: principalMembershipProjection.principalType,
-          principalId: principalMembershipProjection.principalId,
-          stateHash: principalMembershipProjection.stateHash,
-          createdAt: principalMembershipProjection.createdAt,
-          containerGrants: sql<
-            typeof principalStates.$inferSelect.containerGrants
-          >`null`,
-          userId: principalMembershipProjection.userId,
-          role: principalMembershipProjection.role,
-          identityBundleFingerprint:
-            principalMembershipProjection.identityBundleFingerprint,
+          ...emptyArtifactRowColumns,
+          principalType: member.principalType,
+          principalId: member.principalId,
+          stateHash: member.stateHash,
+          createdAt: member.createdAt,
+          userId: member.userId,
+          role: member.role,
+          identityBundleFingerprint: member.identityBundleFingerprint,
         })
         .from(principalStates)
         .innerJoin(
-          principalMembershipProjection,
+          member,
           and(
-            eq(
-              principalMembershipProjection.principalType,
-              principalStates.principalType,
-            ),
-            eq(
-              principalMembershipProjection.principalId,
-              principalStates.principalId,
-            ),
-            eq(
-              principalMembershipProjection.stateHash,
-              principalStates.stateHash,
-            ),
+            eq(member.principalType, principalStates.principalType),
+            eq(member.principalId, principalStates.principalId),
+            eq(member.stateHash, principalStates.stateHash),
           ),
         )
         .where(scope),
@@ -155,28 +157,23 @@ function appendArtifactReads(
 ) {
   const payload = principalStatePayloads;
   const envelope = principalMemberEnvelopes;
+  const { principalType, principalId } = input;
   query
     .unionAll(
       executor
         .select({
           kind: sql<RowKind>`'payload'`,
-          ...emptyState,
-          ...emptyArtifacts,
+          ...emptyArtifactRowColumns,
           ciphertext: payload.ciphertext,
           createdAt: payload.createdAt,
-          containerGrants: sql<
-            typeof principalStates.$inferSelect.containerGrants
-          >`null`,
-          userId: sql<string>`null`,
-          role: sql<PrincipalProjectionRole>`null`,
-          identityBundleFingerprint: sql<string>`null`,
         })
         .from(payload)
         .where(
-          and(
-            eq(payload.principalType, input.principalType),
-            eq(payload.principalId, input.principalId),
-            eq(payload.stateHash, artifactRead.stateHash),
+          principalStateKeyWhere(
+            payload,
+            principalType,
+            principalId,
+            artifactRead.stateHash,
           ),
         ),
     )
@@ -184,27 +181,22 @@ function appendArtifactReads(
       executor
         .select({
           kind: sql<RowKind>`'envelope'`,
-          ...emptyState,
-          ...emptyArtifacts,
+          ...emptyArtifactRowColumns,
           userDeviceStateHash: envelope.userDeviceStateHash,
           userKeyEpoch: envelope.userKeyEpoch,
           memberKeyFingerprint: envelope.memberKeyFingerprint,
           kemCipherText: envelope.kemCipherText,
           wrappedKey: envelope.wrappedKey,
           createdAt: envelope.createdAt,
-          containerGrants: sql<
-            typeof principalStates.$inferSelect.containerGrants
-          >`null`,
           userId: envelope.userId,
-          role: sql<PrincipalProjectionRole>`null`,
-          identityBundleFingerprint: sql<string>`null`,
         })
         .from(envelope)
         .where(
-          and(
-            eq(envelope.principalType, input.principalType),
-            eq(envelope.principalId, input.principalId),
-            eq(envelope.stateHash, artifactRead.stateHash),
+          principalStateKeyWhere(
+            envelope,
+            principalType,
+            principalId,
+            artifactRead.stateHash,
           ),
         ),
     );
@@ -219,31 +211,26 @@ function appendCachedArtifactCheckReads(
 ) {
   const payload = principalStatePayloads;
   const payloadMatch = payloadCiphertextMatchSql(cached);
+  const { principalType, principalId } = input;
   query
     .unionAll(
       executor
         .select({
           kind: sql<RowKind>`'payload'`,
-          ...emptyState,
-          ...emptyArtifacts,
+          ...emptyArtifactRowColumns,
           ciphertext: sql<
             string | null
           >`case when ${payloadMatch} then null else ${payload.ciphertext} end`,
           payloadMatched: payloadMatch,
           createdAt: payload.createdAt,
-          containerGrants: sql<
-            typeof principalStates.$inferSelect.containerGrants
-          >`null`,
-          userId: sql<string>`null`,
-          role: sql<PrincipalProjectionRole>`null`,
-          identityBundleFingerprint: sql<string>`null`,
         })
         .from(payload)
         .where(
-          and(
-            eq(payload.principalType, input.principalType),
-            eq(payload.principalId, input.principalId),
-            eq(payload.stateHash, stateHash),
+          principalStateKeyWhere(
+            payload,
+            principalType,
+            principalId,
+            stateHash,
           ),
         ),
     )
@@ -251,19 +238,12 @@ function appendCachedArtifactCheckReads(
       executor
         .select({
           kind: sql<RowKind>`'envelopes_digest'`,
-          ...emptyState,
-          ...emptyArtifacts,
+          ...emptyArtifactRowColumns,
           wrappedKey: memberEnvelopesDigestSql(
-            input.principalType,
-            input.principalId,
+            principalType,
+            principalId,
             stateHash,
           ),
-          containerGrants: sql<
-            typeof principalStates.$inferSelect.containerGrants
-          >`null`,
-          userId: sql<string>`null`,
-          role: sql<PrincipalProjectionRole>`null`,
-          identityBundleFingerprint: sql<string>`null`,
         })
         .from(sql`(select 1) as single_row`),
     );

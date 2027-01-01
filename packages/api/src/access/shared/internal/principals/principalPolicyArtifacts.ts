@@ -8,7 +8,7 @@ import type {
   PrincipalStateMemberEnvelope,
 } from "@tearleads/crypto";
 import { compareCanonicalStrings } from "@tearleads/crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
   type CachedPrincipalPolicyArtifacts,
   evictPrincipalPolicyArtifacts,
@@ -18,7 +18,10 @@ import {
   rememberPrincipalPolicyArtifacts,
   resolveCachedArtifactCheckResult,
 } from "./principalPolicyArtifactsCache";
-import type { StoredPrincipalStatePayload } from "./principalStateRecords";
+import {
+  principalStateKeyWhere,
+  type StoredPrincipalStatePayload,
+} from "./principalStateRecords";
 
 async function readPrincipalPolicyArtifactRows(
   principalType: ManagedRecipientPrincipalType,
@@ -42,10 +45,11 @@ async function readPrincipalPolicyArtifactRows(
     })
     .from(principalStatePayloads)
     .where(
-      and(
-        eq(principalStatePayloads.principalType, principalType),
-        eq(principalStatePayloads.principalId, principalId),
-        eq(principalStatePayloads.stateHash, stateHash),
+      principalStateKeyWhere(
+        principalStatePayloads,
+        principalType,
+        principalId,
+        stateHash,
       ),
     )
     .unionAll(
@@ -73,10 +77,11 @@ async function readPrincipalPolicyArtifactRows(
         })
         .from(principalMemberEnvelopes)
         .where(
-          and(
-            eq(principalMemberEnvelopes.principalType, principalType),
-            eq(principalMemberEnvelopes.principalId, principalId),
-            eq(principalMemberEnvelopes.stateHash, stateHash),
+          principalStateKeyWhere(
+            principalMemberEnvelopes,
+            principalType,
+            principalId,
+            stateHash,
           ),
         ),
     );
@@ -102,10 +107,11 @@ async function readCachedArtifactCheckRows(
     })
     .from(principalStatePayloads)
     .where(
-      and(
-        eq(principalStatePayloads.principalType, principalType),
-        eq(principalStatePayloads.principalId, principalId),
-        eq(principalStatePayloads.stateHash, stateHash),
+      principalStateKeyWhere(
+        principalStatePayloads,
+        principalType,
+        principalId,
+        stateHash,
       ),
     )
     .unionAll(

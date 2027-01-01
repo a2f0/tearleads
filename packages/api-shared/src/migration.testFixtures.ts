@@ -3,7 +3,11 @@ import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle as postgresDrizzle } from "drizzle-orm/pglite";
 import { migrate as migratePostgres } from "drizzle-orm/pglite/migrator";
-import { transparencyLogs } from "./schema";
+import {
+  type accessManifestPrincipalHeadProjection,
+  type principalStates,
+  transparencyLogs,
+} from "./schema";
 
 const MIGRATIONS_FOLDER = fileURLToPath(new URL("../drizzle", import.meta.url));
 
@@ -55,4 +59,65 @@ export async function expectConstraintFailure(
     return;
   }
   throw new Error(`Expected constraint failure ${constraintName}`);
+}
+
+export function makePrincipalStateRow(input: {
+  readonly keyEpoch: number;
+  readonly principalId: string;
+  readonly stateHash: string;
+  readonly version: number;
+}): typeof principalStates.$inferInsert {
+  return {
+    principalType: "group",
+    principalId: input.principalId,
+    version: input.version,
+    prevStateHash: "numeric-storage-fixture",
+    keyEpoch: input.keyEpoch,
+    encapsulationPublicKey: "fixture",
+    keyFingerprint: "fixture",
+    membershipMode: "projection",
+    membershipRoot: "fixture",
+    memberEnvelopesRoot: "fixture",
+    projectionRoot: "fixture",
+    grantRoot: "fixture",
+    payloadCiphertextHash: "fixture",
+    memberCount: 1,
+    grantCount: 0,
+    containerGrants: [],
+    stateHash: input.stateHash,
+    signedAt: new Date(),
+    signerDeviceId: "root",
+    signerUserId: crypto.randomUUID(),
+    signerUserKeyFingerprint: "fixture",
+    signature: "fixture",
+  };
+}
+
+export function makeManifestPrincipalHeadRow(input: {
+  readonly keyEpoch: number;
+  readonly principalId: string;
+  readonly stateHash: string;
+  readonly version: number;
+}): typeof accessManifestPrincipalHeadProjection.$inferInsert {
+  return {
+    manifestHash: input.stateHash,
+    objectKind: "container",
+    objectId: crypto.randomUUID(),
+    principalType: "group",
+    principalId: input.principalId,
+    version: input.version,
+    keyEpoch: input.keyEpoch,
+    stateHash: input.stateHash,
+    keyFingerprint: "fixture",
+  };
+}
+
+/** Asserts that `operation` rejects with PostgreSQL check constraint `constraint` (`23514`). */
+export function expectCheckConstraint(
+  operation: Promise<unknown>,
+  constraint: string,
+): Promise<void> {
+  return expect(operation).rejects.toMatchObject({
+    cause: { code: "23514", constraint },
+  });
 }

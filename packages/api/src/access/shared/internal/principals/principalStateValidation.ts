@@ -55,6 +55,19 @@ export function validatePrincipalPolicyTransition(input: {
   }
 }
 
+function assertArtifactMatches<T>(
+  actual: T,
+  expected: T,
+  mismatch: string,
+): void {
+  if (actual !== expected) {
+    throwPrincipalPolicyValidationError(
+      "invalid_artifact",
+      `Principal state ${mismatch}`,
+    );
+  }
+}
+
 export async function validatePrincipalStateArtifacts(
   input: PrincipalStateBundleInput,
 ): Promise<void> {
@@ -63,6 +76,7 @@ export async function validatePrincipalStateArtifacts(
     computedMembershipRoot,
     computedEnvelopesRoot,
     computedGrantRoot,
+    computedPayloadCiphertextHash,
   ] = await Promise.all([
     computePrincipalProjectionRoot(input.projection),
     computePrincipalMembershipRoot(
@@ -72,56 +86,43 @@ export async function validatePrincipalStateArtifacts(
     ),
     computePrincipalMemberEnvelopesRoot(input.memberEnvelopes),
     computePrincipalContainerGrantRoot(input.grants),
-  ]);
-  if (computedProjectionRoot !== input.state.projectionRoot) {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      "Principal state projectionRoot does not match projection",
-    );
-  }
-
-  if (computedMembershipRoot !== input.state.membershipRoot) {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      "Principal state membershipRoot does not match projection",
-    );
-  }
-
-  if (computedEnvelopesRoot !== input.state.memberEnvelopesRoot) {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      "Principal state memberEnvelopesRoot does not match member envelopes",
-    );
-  }
-
-  if (computedGrantRoot !== input.state.grantRoot) {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      "Principal state grantRoot does not match grant projection",
-    );
-  }
-
-  if (
-    (await computePrincipalStatePayloadCiphertextHash(
+    computePrincipalStatePayloadCiphertextHash(
       input.encryptedPayload.ciphertext,
-    )) !== input.state.payloadCiphertextHash
-  ) {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      "Principal state payloadCiphertextHash does not match encrypted payload",
-    );
-  }
-
-  if (input.projection.length !== input.state.memberCount) {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      "Principal state memberCount does not match projection",
-    );
-  }
-  if (input.grants.length !== input.state.grantCount) {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      "Principal state grantCount does not match grant projection",
-    );
-  }
+    ),
+  ]);
+  assertArtifactMatches(
+    computedProjectionRoot,
+    input.state.projectionRoot,
+    "projectionRoot does not match projection",
+  );
+  assertArtifactMatches(
+    computedMembershipRoot,
+    input.state.membershipRoot,
+    "membershipRoot does not match projection",
+  );
+  assertArtifactMatches(
+    computedEnvelopesRoot,
+    input.state.memberEnvelopesRoot,
+    "memberEnvelopesRoot does not match member envelopes",
+  );
+  assertArtifactMatches(
+    computedGrantRoot,
+    input.state.grantRoot,
+    "grantRoot does not match grant projection",
+  );
+  assertArtifactMatches(
+    computedPayloadCiphertextHash,
+    input.state.payloadCiphertextHash,
+    "payloadCiphertextHash does not match encrypted payload",
+  );
+  assertArtifactMatches(
+    input.projection.length,
+    input.state.memberCount,
+    "memberCount does not match projection",
+  );
+  assertArtifactMatches(
+    input.grants.length,
+    input.state.grantCount,
+    "grantCount does not match grant projection",
+  );
 }

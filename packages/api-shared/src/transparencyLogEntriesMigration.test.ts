@@ -109,48 +109,33 @@ test("pending leaves, dense log entries, and user_root_identity_pops enforce sco
       );
     }
 
-    await expectConstraintFailure(
+    const updatePending = (
+      pendingSeq: number,
+      patch: Partial<typeof transparencyLogPendingLeaves.$inferInsert>,
+    ) =>
       db
         .update(transparencyLogPendingLeaves)
-        .set({ processedAt: TEST_WITNESSED_AT, status: "sequenced" })
-        .where(eq(transparencyLogPendingLeaves.pendingSeq, 1)),
+        .set({ processedAt: TEST_WITNESSED_AT, ...patch })
+        .where(eq(transparencyLogPendingLeaves.pendingSeq, pendingSeq));
+
+    await expectConstraintFailure(
+      updatePending(1, { status: "sequenced" }),
       "transparency_log_pending_leaves_status_check",
     );
-    await db
-      .update(transparencyLogPendingLeaves)
-      .set({
-        processedAt: TEST_WITNESSED_AT,
-        sequencedLeafIndex: 0,
-        status: "sequenced",
-      })
-      .where(eq(transparencyLogPendingLeaves.pendingSeq, 1));
+    await updatePending(1, { sequencedLeafIndex: 0, status: "sequenced" });
     await expectConstraintFailure(
-      db
-        .update(transparencyLogPendingLeaves)
-        .set({
-          processedAt: TEST_WITNESSED_AT,
-          sequencedLeafIndex: 0,
-          status: "sequenced",
-        })
-        .where(eq(transparencyLogPendingLeaves.pendingSeq, 2)),
+      updatePending(2, { sequencedLeafIndex: 0, status: "sequenced" }),
       "transparency_log_pending_leaves_sequenced_leaf_idx",
     );
 
     await expectConstraintFailure(
-      db
-        .update(transparencyLogPendingLeaves)
-        .set({ processedAt: TEST_WITNESSED_AT, status: "quarantined" })
-        .where(eq(transparencyLogPendingLeaves.pendingSeq, 2)),
+      updatePending(2, { status: "quarantined" }),
       "transparency_log_pending_leaves_status_check",
     );
-    await db
-      .update(transparencyLogPendingLeaves)
-      .set({
-        processedAt: TEST_WITNESSED_AT,
-        quarantineReason: "stale_predecessor",
-        status: "quarantined",
-      })
-      .where(eq(transparencyLogPendingLeaves.pendingSeq, 2));
+    await updatePending(2, {
+      quarantineReason: "stale_predecessor",
+      status: "quarantined",
+    });
 
     await db.insert(transparencyLogEntries).values(
       makeEntry({
@@ -201,35 +186,27 @@ test("pending leaves, dense log entries, and user_root_identity_pops enforce sco
       },
     ]);
     await db.insert(userRootIdentityPops).values(makeRootPop());
+    const otherUserPop = {
+      rootRecoveryKeyFingerprint: TEST_HEX_D,
+      rootSigningKeyFingerprint: TEST_HEX_C,
+      signature: "c2lnMg==",
+      userId: TEST_OTHER_USER_ID,
+    };
     for (const [override, constraint] of [
+      [otherUserPop, "user_root_identity_pops_statement_hash_idx"],
       [
         {
-          rootRecoveryKeyFingerprint: TEST_HEX_D,
-          rootSigningKeyFingerprint: TEST_HEX_C,
-          signature: "c2lnMg==",
-          userId: TEST_OTHER_USER_ID,
-        },
-        "user_root_identity_pops_statement_hash_idx",
-      ],
-      [
-        {
-          rootRecoveryKeyFingerprint: TEST_HEX_D,
-          rootSigningKeyFingerprint: TEST_HEX_C,
-          signature: "c2lnMg==",
+          ...otherUserPop,
           statementHash: "f".repeat(64),
           suite: "unknown-suite",
-          userId: TEST_OTHER_USER_ID,
         },
         "user_root_identity_pops_suite_check",
       ],
       [
         {
-          rootRecoveryKeyFingerprint: TEST_HEX_D,
-          rootSigningKeyFingerprint: TEST_HEX_C,
-          signature: "c2lnMg==",
+          ...otherUserPop,
           signedAt: "2026-12-28T20:00:00Z",
           statementHash: "e".repeat(64),
-          userId: TEST_OTHER_USER_ID,
         },
         "user_root_identity_pops_signed_at_format",
       ],

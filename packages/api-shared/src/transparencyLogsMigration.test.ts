@@ -32,9 +32,21 @@ const SAMPLE_CHECKPOINT = {
   witnessCosignatures: [],
 };
 
-function makeTip(
-  overrides: Partial<typeof transparencyLogObjectTips.$inferInsert> = {},
-): typeof transparencyLogObjectTips.$inferInsert {
+const SIGNED_LOG_PATCH = {
+  sequencedTreeSize: 2,
+  signedCheckpoint: SAMPLE_CHECKPOINT,
+  signedTreeSize: 1,
+};
+
+const WITNESSED_LOG_PATCH = {
+  ...SIGNED_LOG_PATCH,
+  witnessedAt: TEST_WITNESSED_AT,
+  witnessedTreeSize: 1,
+};
+
+type TipInsert = typeof transparencyLogObjectTips.$inferInsert;
+
+function makeTip(overrides: Partial<TipInsert> = {}): TipInsert {
   return {
     isTerminal: true,
     latestLeafIndex: 0,
@@ -48,6 +60,21 @@ function makeTip(
       leafKind: "root_identity_pop",
     },
     ...overrides,
+  };
+}
+
+function nonTerminalTip(
+  latestLeafKind: TipInsert["latestLeafKind"],
+  objectKey: string,
+  tipState: TipInsert["tipState"],
+): Partial<TipInsert> {
+  return {
+    isTerminal: false,
+    latestLeafIndex: 2,
+    latestLeafKind,
+    latestLineageHash: TEST_HEX_D,
+    objectKey,
+    tipState,
   };
 }
 
@@ -67,18 +94,13 @@ test("transparency_logs, tips, and tiles enforce NULL-safe JSONB checks, sizes, 
         "transparency_logs_signed_checkpoint_check",
       ],
       [
-        {
-          sequencedTreeSize: 2,
-          signedCheckpoint: {} as never,
-          signedTreeSize: 1,
-        },
+        { ...SIGNED_LOG_PATCH, signedCheckpoint: {} as never },
         "transparency_logs_signed_checkpoint_check",
       ],
       [
         {
-          sequencedTreeSize: 2,
+          ...SIGNED_LOG_PATCH,
           signedCheckpoint: { ...SAMPLE_CHECKPOINT, treeSize: 2 },
-          signedTreeSize: 1,
         },
         "transparency_logs_signed_checkpoint_check",
       ],
@@ -91,9 +113,7 @@ test("transparency_logs, tips, and tiles enforce NULL-safe JSONB checks, sizes, 
       ],
       [
         {
-          sequencedTreeSize: 2,
-          signedCheckpoint: SAMPLE_CHECKPOINT,
-          signedTreeSize: 1,
+          ...SIGNED_LOG_PATCH,
           witnessedCheckpoint: SAMPLE_CHECKPOINT,
           witnessedTreeSize: 1,
         },
@@ -105,31 +125,22 @@ test("transparency_logs, tips, and tiles enforce NULL-safe JSONB checks, sizes, 
       ],
       [
         {
-          sequencedTreeSize: 2,
-          signedCheckpoint: SAMPLE_CHECKPOINT,
-          signedTreeSize: 1,
-          witnessedAt: TEST_WITNESSED_AT,
+          ...WITNESSED_LOG_PATCH,
           witnessedCheckpoint: { ...SAMPLE_CHECKPOINT, treeSize: 0 },
-          witnessedTreeSize: 1,
         },
         "transparency_logs_witnessed_checkpoint_check",
       ],
       [
         {
-          sequencedTreeSize: 2,
+          ...SIGNED_LOG_PATCH,
           signedCheckpoint: { ...SAMPLE_CHECKPOINT, logId: "other-log" },
-          signedTreeSize: 1,
         },
         "transparency_logs_signed_checkpoint_check",
       ],
       [
         {
-          sequencedTreeSize: 2,
-          signedCheckpoint: SAMPLE_CHECKPOINT,
-          signedTreeSize: 1,
-          witnessedAt: TEST_WITNESSED_AT,
+          ...WITNESSED_LOG_PATCH,
           witnessedCheckpoint: { ...SAMPLE_CHECKPOINT, logId: "other-log" },
-          witnessedTreeSize: 1,
         },
         "transparency_logs_witnessed_checkpoint_check",
       ],
@@ -192,162 +203,103 @@ test("transparency_logs, tips, and tiles enforce NULL-safe JSONB checks, sizes, 
     await db
       .update(transparencyLogs)
       .set({
+        ...WITNESSED_LOG_PATCH,
         sequencedLogRoot: TEST_HEX_B,
-        sequencedTreeSize: 2,
-        signedCheckpoint: SAMPLE_CHECKPOINT,
-        signedTreeSize: 1,
-        witnessedAt: TEST_WITNESSED_AT,
         witnessedCheckpoint: SAMPLE_CHECKPOINT,
-        witnessedTreeSize: 1,
       })
       .where(eq(transparencyLogs.logId, TEST_LOG_ID));
 
     await db.insert(transparencyLogObjectTips).values([
       makeTip(),
       makeTip({
-        isTerminal: false,
+        ...nonTerminalTip(
+          "attachment_binding_event",
+          `attachment-slot:${TEST_ORG_ID}:doc-1:${TEST_HEX_A}`,
+          {
+            commitmentHash: TEST_HEX_D,
+            kind: "slot",
+            seenBindingIds: ["bind-1"],
+            state: { bindingId: "bind-1", blobId: "blob-1", status: "bound" },
+          },
+        ),
         latestLeafIndex: 1,
-        latestLeafKind: "attachment_binding_event",
-        latestLineageHash: TEST_HEX_D,
-        objectKey: `attachment-slot:${TEST_ORG_ID}:doc-1:${TEST_HEX_A}`,
-        tipState: {
-          commitmentHash: TEST_HEX_D,
-          kind: "slot",
-          seenBindingIds: ["bind-1"],
-          state: { bindingId: "bind-1", blobId: "blob-1", status: "bound" },
-        },
       }),
     ]);
 
-    const invalidTips: readonly [
-      Partial<typeof transparencyLogObjectTips.$inferInsert>,
-      string,
-    ][] = [
-      [
+    const invalidTips: readonly Partial<TipInsert>[] = [
+      nonTerminalTip("purge_proof", `manifest:document:${TEST_ORG_ID}:doc-1`, {
+        commitmentHash: TEST_HEX_D,
+        counter: 1,
+        kind: "counter",
+        leafKind: "purge_proof" as "access_manifest_head",
+      }),
+      { objectKey: `user:${TEST_OTHER_USER_ID}-empty`, tipState: {} as never },
+      {
+        objectKey: `user:${TEST_OTHER_USER_ID}-no-hash`,
+        tipState: { kind: "terminal", leafKind: "root_identity_pop" } as never,
+      },
+      {
+        objectKey: `user:${TEST_OTHER_USER_ID}-no-kind`,
+        tipState: {
+          commitmentHash: TEST_HEX_C,
+          leafKind: "root_identity_pop",
+        } as never,
+      },
+      nonTerminalTip(
+        "access_manifest_head",
+        `manifest:document:${TEST_ORG_ID}:doc-slot`,
         {
-          isTerminal: false,
-          latestLeafIndex: 2,
-          latestLeafKind: "purge_proof",
-          latestLineageHash: TEST_HEX_D,
-          objectKey: `manifest:document:${TEST_ORG_ID}:doc-1`,
-          tipState: {
-            commitmentHash: TEST_HEX_D,
-            counter: 1,
-            kind: "counter",
-            leafKind: "purge_proof" as "access_manifest_head",
-          },
+          commitmentHash: TEST_HEX_D,
+          kind: "slot",
+          seenBindingIds: [],
+          state: { detachedBindingId: "b1", status: "detached" },
         },
-        "transparency_log_object_tips_state_object",
-      ],
-      [
+      ),
+      {
+        latestLeafIndex: 2,
+        latestLeafKind: "purge_proof",
+        latestLineageHash: TEST_HEX_D,
+        objectKey: `manifest:document:${TEST_ORG_ID}:doc-bad-hash`,
+        tipState: {
+          commitmentHash: TEST_HEX_A,
+          kind: "terminal",
+          leafKind: "purge_proof",
+        },
+      },
+      nonTerminalTip(
+        "user_device_state_head",
+        `device-chain:${TEST_USER_ID}-bad-counter`,
         {
-          objectKey: `user:${TEST_OTHER_USER_ID}-empty`,
-          tipState: {} as never,
+          commitmentHash: TEST_HEX_D,
+          counter: 1,
+          kind: "counter",
+          leafKind: "user_device_state_head" as "access_manifest_head",
         },
-        "transparency_log_object_tips_state_object",
-      ],
-      [
+      ),
+      nonTerminalTip(
+        "attachment_binding_event",
+        `attachment-slot:${TEST_ORG_ID}:doc-1:${TEST_HEX_B}`,
         {
-          objectKey: `user:${TEST_OTHER_USER_ID}-no-hash`,
-          tipState: {
-            kind: "terminal",
-            leafKind: "root_identity_pop",
-          } as never,
+          commitmentHash: TEST_HEX_D,
+          counter: 1,
+          kind: "counter",
+          leafKind: "attachment_binding_event" as "access_manifest_head",
         },
-        "transparency_log_object_tips_state_object",
-      ],
-      [
+      ),
+      nonTerminalTip(
+        "access_manifest_head",
+        `manifest:document:${TEST_ORG_ID}:doc-bad-kind`,
         {
-          objectKey: `user:${TEST_OTHER_USER_ID}-no-kind`,
-          tipState: {
-            commitmentHash: TEST_HEX_C,
-            leafKind: "root_identity_pop",
-          } as never,
+          commitmentHash: TEST_HEX_D,
+          kind: "terminal",
+          leafKind: "access_manifest_head" as "purge_proof",
         },
-        "transparency_log_object_tips_state_object",
-      ],
-      [
-        {
-          isTerminal: false,
-          latestLeafIndex: 2,
-          latestLeafKind: "access_manifest_head",
-          latestLineageHash: TEST_HEX_D,
-          objectKey: `manifest:document:${TEST_ORG_ID}:doc-slot`,
-          tipState: {
-            commitmentHash: TEST_HEX_D,
-            kind: "slot",
-            seenBindingIds: [],
-            state: { detachedBindingId: "b1", status: "detached" },
-          },
-        },
-        "transparency_log_object_tips_state_object",
-      ],
-      [
-        {
-          latestLeafIndex: 2,
-          latestLeafKind: "purge_proof",
-          latestLineageHash: TEST_HEX_D,
-          objectKey: `manifest:document:${TEST_ORG_ID}:doc-bad-hash`,
-          tipState: {
-            commitmentHash: TEST_HEX_A,
-            kind: "terminal",
-            leafKind: "purge_proof",
-          },
-        },
-        "transparency_log_object_tips_state_object",
-      ],
-      [
-        {
-          isTerminal: false,
-          latestLeafIndex: 2,
-          latestLeafKind: "user_device_state_head",
-          latestLineageHash: TEST_HEX_D,
-          objectKey: `device-chain:${TEST_USER_ID}-bad-counter`,
-          tipState: {
-            commitmentHash: TEST_HEX_D,
-            counter: 1,
-            kind: "counter",
-            leafKind: "user_device_state_head" as "access_manifest_head",
-          },
-        },
-        "transparency_log_object_tips_state_object",
-      ],
-      [
-        {
-          isTerminal: false,
-          latestLeafIndex: 2,
-          latestLeafKind: "attachment_binding_event",
-          latestLineageHash: TEST_HEX_D,
-          objectKey: `attachment-slot:${TEST_ORG_ID}:doc-1:${TEST_HEX_B}`,
-          tipState: {
-            commitmentHash: TEST_HEX_D,
-            counter: 1,
-            kind: "counter",
-            leafKind: "attachment_binding_event" as "access_manifest_head",
-          },
-        },
-        "transparency_log_object_tips_state_object",
-      ],
-      [
-        {
-          isTerminal: false,
-          latestLeafIndex: 2,
-          latestLeafKind: "access_manifest_head",
-          latestLineageHash: TEST_HEX_D,
-          objectKey: `manifest:document:${TEST_ORG_ID}:doc-bad-kind`,
-          tipState: {
-            commitmentHash: TEST_HEX_D,
-            kind: "terminal",
-            leafKind: "access_manifest_head" as "purge_proof",
-          },
-        },
-        "transparency_log_object_tips_state_object",
-      ],
+      ),
     ];
-    for (const [override, constraint] of invalidTips) {
+    for (const override of invalidTips) {
       await expectConstraintFailure(
         db.insert(transparencyLogObjectTips).values(makeTip(override)),
-        constraint,
+        "transparency_log_object_tips_state_object",
       );
     }
 

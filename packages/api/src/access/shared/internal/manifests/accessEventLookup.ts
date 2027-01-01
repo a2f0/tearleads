@@ -16,32 +16,47 @@ import {
   readJsonArray,
 } from "./accessManifestJson";
 
-export function toStoredAccessEvent(
-  row: typeof accessEvents.$inferSelect,
-): VerifiedAccessEvent {
+export function toStoredAccessEvent({
+  version,
+  eventId,
+  eventType,
+  objectKind,
+  objectId,
+  organizationId,
+  previousManifestHash,
+  dependencyManifestHashes,
+  bodyHash,
+  signerUserId,
+  signerDeviceId,
+  signerKeyFingerprint,
+  signedAt,
+  signature,
+  body,
+  eventHash,
+}: typeof accessEvents.$inferSelect): VerifiedAccessEvent {
   return makeVerifiedAccessEvent({
     event: {
-      version: readAccessVersion(row.version, "stored access event"),
-      eventId: row.eventId,
-      eventType: row.eventType,
-      objectKind: row.objectKind,
-      objectId: row.objectId,
-      organizationId: row.organizationId,
-      previousManifestHash: row.previousManifestHash,
+      version: readAccessVersion(version, "stored access event"),
+      eventId,
+      eventType,
+      objectKind,
+      objectId,
+      organizationId,
+      previousManifestHash,
       dependencyManifestHashes: readJsonArray<string>(
-        row.dependencyManifestHashes,
+        dependencyManifestHashes,
         "access event dependency hashes",
         isString,
       ),
-      bodyHash: row.bodyHash,
-      signerUserId: row.signerUserId,
-      signerDeviceId: row.signerDeviceId,
-      signerKeyFingerprint: row.signerKeyFingerprint,
-      signedAt: row.signedAt.toISOString(),
-      signature: row.signature,
+      bodyHash,
+      signerUserId,
+      signerDeviceId,
+      signerKeyFingerprint,
+      signedAt: signedAt.toISOString(),
+      signature,
     },
-    body: readKeyingCanonicalJson(row.body, "stored access event body"),
-    eventHash: row.eventHash,
+    body: readKeyingCanonicalJson(body, "stored access event body"),
+    eventHash,
   });
 }
 
