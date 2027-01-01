@@ -252,69 +252,71 @@ test("a traced rotation prints no seed, old or new", async () => {
     expect(`${run.stdout}${run.stderr}`.includes(seed)).toBe(false);
 }, 60_000);
 
-test("a rotation that cannot keep the three files consistent changes none of them", async () => {
+// Each edit makes files that one generated log, witnessed by this tier's own
+// slots, could not replace without losing something.
+test.each<readonly [string, EnvFile, string, string, string]>([
+  [
+    "a second log's signing seeds",
+    "worker.env",
+    "SIGNING_CONFIG_JSON='[",
+    `SIGNING_CONFIG_JSON='[{"logId":"${BASE}/shards/org"},`,
+    "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON must hold exactly the active log",
+  ],
+  [
+    "a second witnessed log",
+    "witness.env",
+    "ALLOWED_LOGS_JSON='[",
+    `ALLOWED_LOGS_JSON='[{"origin":"${BASE}/shards/org"},`,
+    "WITNESS_ALLOWED_LOGS_JSON must hold exactly the active log",
+  ],
+  [
+    "a witness option the generator lacks",
+    "worker.env",
+    '"requiredWitnesses":',
+    '"requestTimeoutMs":20000,"requiredWitnesses":',
+    "sets an option the generator cannot carry over",
+  ],
+  [
+    "an independent witness, which must not quietly become self-hosted",
+    "worker.env",
+    "witness.tearleads.com/w4+",
+    "witness.example.org/main+",
+    "external witnesses must accept a new log first",
+  ],
+  [
+    "an unrelated witness setting",
+    "witness.env",
+    "export WITNESS_SLOTS_JSON",
+    "export OTHER=1\nexport WITNESS_SLOTS_JSON",
+    "Rewriting witness.env would change more than its transparency settings",
+  ],
+  [
+    "a setting on the same line as a rotated one",
+    "app.env",
+    "'\nexport VITE",
+    "' OTHER=1\nexport VITE",
+    "Rewriting app.env would change more than its transparency settings",
+  ],
+])(
+  "a rotation that would lose %s changes no file",
+  async (_lost, name, text, replacement, message) => {
+    const files = await tierFiles();
+    expect(files[name]).toContain(text);
+    await expectRefusal(
+      { ...files, [name]: files[name].replace(text, replacement) },
+      message,
+    );
+  },
+  60_000,
+);
+
+test("a tier with no log, or only external witnesses, has nothing to rotate here", async () => {
   const files = await tierFiles();
   const { "witness.env": _, ...external } = files;
   await expectRefusal(external, "external witnesses must accept a new log");
   await expectRefusal(
     { ...files, "worker.env": "export TWO_FACTOR_SECRET_KEY=key\n" },
     "has no TRANSPARENCY_ACTIVE_LOG_ID",
-  );
-  await expectRefusal(
-    {
-      ...files,
-      "worker.env": files["worker.env"].replace(
-        "SIGNING_CONFIG_JSON='[",
-        `SIGNING_CONFIG_JSON='[{"logId":"${BASE}/shards/org"},`,
-      ),
-    },
-    "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON must hold exactly the active log",
-  );
-  await expectRefusal(
-    {
-      ...files,
-      "witness.env": files["witness.env"].replace(
-        "ALLOWED_LOGS_JSON='[",
-        `ALLOWED_LOGS_JSON='[{"origin":"${BASE}/shards/org"},`,
-      ),
-    },
-    "WITNESS_ALLOWED_LOGS_JSON must hold exactly the active log",
-  );
-  await expectRefusal(
-    {
-      ...files,
-      "worker.env": files["worker.env"].replace(
-        '"requiredWitnesses":',
-        '"requestTimeoutMs":20000,"requiredWitnesses":',
-      ),
-    },
-    "sets an option the generator cannot carry over",
-  );
-  // Independent witnessing must not quietly become self-hosted.
-  await expectRefusal(
-    {
-      ...files,
-      "worker.env": files["worker.env"].replace(
-        "witness.tearleads.com/w4+",
-        "witness.example.org/main+",
-      ),
-    },
-    "external witnesses must accept a new log first",
-  );
-  await expectRefusal(
-    { ...files, "witness.env": `${files["witness.env"]}export OTHER=1\n` },
-    "Rewriting witness.env would change more than its transparency settings",
-  );
-  // A setting that shares a line with a rotated one would be lost with it.
-  await expectRefusal(
-    {
-      ...files,
-      "app.env": files["app.env"].replace(
-        "'\nexport VITE",
-        "' OTHER=1\nexport VITE",
-      ),
-    },
-    "Rewriting app.env would change more than its transparency settings",
   );
 }, 60_000);
 
