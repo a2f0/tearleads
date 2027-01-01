@@ -10,8 +10,10 @@ use thiserror::Error;
 pub use tearleads_core::canonical::{StringMap, StringSet};
 
 mod sql_columns;
+mod sql_value;
 
 pub use sql_columns::{SqlColumns, SqlRowLayout};
+pub use sql_value::SqlValue;
 
 pub use crate::ports_keyring::{
     CreateManifestResult, KeyringManifestStorePort, LocalKeyringManifest, LocalKeyringScope,
@@ -65,36 +67,6 @@ impl PortError {
     #[must_use]
     pub const fn is_storage_full(&self) -> bool {
         matches!(self, Self::StorageFull(_))
-    }
-}
-
-/// Typed SQL parameter or column value crossing [`StoragePort`].
-#[derive(Debug, Clone, PartialEq)]
-pub enum SqlValue {
-    /// SQL `NULL`.
-    Null,
-    /// 64-bit signed integer.
-    Integer(i64),
-    /// 64-bit floating-point number.
-    Real(f64),
-    /// UTF-8 text.
-    Text(String),
-    /// Raw binary blob.
-    Blob(Vec<u8>),
-}
-
-impl SqlValue {
-    /// Human-readable SQLite type tag for diagnostics without formatting column contents.
-    #[must_use]
-    pub const fn kind_name(value: Option<&Self>) -> &'static str {
-        match value {
-            None => "missing",
-            Some(Self::Null) => "NULL",
-            Some(Self::Integer(_)) => "INTEGER",
-            Some(Self::Real(_)) => "REAL",
-            Some(Self::Text(_)) => "TEXT",
-            Some(Self::Blob(_)) => "BLOB",
-        }
     }
 }
 

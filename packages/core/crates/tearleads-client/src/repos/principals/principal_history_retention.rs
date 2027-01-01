@@ -7,8 +7,8 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::principal_history_types::{PrincipalHistoryNode, PrincipalHistoryRootDelta};
 use super::{
-    RepoError, RowReader, exec_sql, in_batches, in_placeholders, opt_text, req_i64, req_text,
-    run_sql, text_binds,
+    RepoError, RowReader, binds, exec_sql, in_batches, in_placeholders, opt_text, req_i64,
+    req_text, run_sql, text_binds,
 };
 
 /// Maximum Merkle proof nodes reclaimed per bounded reclamation pass.
@@ -76,18 +76,14 @@ pub(super) fn upsert_node_row<S: StoragePort + ?Sized>(
              managed = excluded.managed,
              left_hash = excluded.left_hash,
              right_hash = excluded.right_hash"#,
-        vec![
-            SqlValue::Text(node.scope_id.clone()),
-            SqlValue::Text(node.organization_id.clone()),
-            SqlValue::Text(node.hash.clone()),
-            SqlValue::Integer(node.reference_count),
-            SqlValue::Integer(i64::from(node.managed)),
-            node.left_hash
-                .clone()
-                .map_or(SqlValue::Null, SqlValue::Text),
-            node.right_hash
-                .clone()
-                .map_or(SqlValue::Null, SqlValue::Text),
+        binds![
+            &node.scope_id,
+            &node.organization_id,
+            &node.hash,
+            node.reference_count,
+            node.managed,
+            &node.left_hash,
+            &node.right_hash
         ],
     )
 }
@@ -170,11 +166,7 @@ pub(super) fn reclaim_nodes_in_tx<S: StoragePort + ?Sized>(
                  AND reference_count = 0
                ORDER BY hash ASC
                LIMIT ?3"#,
-            vec![
-                SqlValue::Text(scope_id.to_owned()),
-                SqlValue::Text(organization_id.to_owned()),
-                SqlValue::Integer(remaining),
-            ],
+            binds![scope_id, organization_id, remaining],
         )?;
         if res.rows.is_empty() {
             break;
@@ -218,12 +210,7 @@ pub(super) fn reclaim_nodes_in_tx<S: StoragePort + ?Sized>(
                 r#"UPDATE "principal_history_nodes"
                    SET reference_count = MAX(reference_count - ?3, 0)
                    WHERE scope_id = ?1 AND organization_id = ?2 AND hash = ?4"#,
-                vec![
-                    SqlValue::Text(scope_id.to_owned()),
-                    SqlValue::Text(organization_id.to_owned()),
-                    SqlValue::Integer(count),
-                    SqlValue::Text(child_hash),
-                ],
+                binds![scope_id, organization_id, count, child_hash],
             )?;
         }
     }
@@ -246,12 +233,12 @@ pub(super) fn reclaim_completed_stages_for_prefix_in_tx<S: StoragePort + ?Sized>
              AND after_version < ?3
            ORDER BY after_version DESC, touched_at DESC, id ASC
            LIMIT ?4 OFFSET ?5"#,
-        vec![
-            SqlValue::Text(scope_id.to_owned()),
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Integer(prefix_version),
-            SqlValue::Integer(MAX_RECLAIMED_STAGES_PER_PASS),
-            SqlValue::Integer(PROTECTED_PUBLISHED_STAGES),
+        binds![
+            scope_id,
+            organization_id,
+            prefix_version,
+            MAX_RECLAIMED_STAGES_PER_PASS,
+            PROTECTED_PUBLISHED_STAGES
         ],
     )?;
     delete_stage_rows_and_release_roots(tx, scope_id, organization_id, &res.rows)
@@ -286,11 +273,11 @@ pub(super) fn reclaim_excess_stages_for_writer_in_tx<S: StoragePort + ?Sized>(
                      AND after_version < ?3
                    ORDER BY after_version DESC, touched_at DESC, id ASC
                    LIMIT ?4"#,
-                vec![
-                    SqlValue::Text(scope_id.to_owned()),
-                    SqlValue::Text(organization_id.to_owned()),
-                    SqlValue::Integer(prefix_ver),
-                    SqlValue::Integer(PROTECTED_PUBLISHED_STAGES),
+                binds![
+                    scope_id,
+                    organization_id,
+                    prefix_ver,
+                    PROTECTED_PUBLISHED_STAGES
                 ],
             )?;
             for row in &pub_res.rows {
@@ -311,11 +298,7 @@ pub(super) fn reclaim_excess_stages_for_writer_in_tx<S: StoragePort + ?Sized>(
     let ph = in_placeholders(4, protected_ids.len());
     let limit_idx = 4 + protected_ids.len();
     let offset_idx = limit_idx + 1;
-    let mut bindings = vec![
-        SqlValue::Text(scope_id.to_owned()),
-        SqlValue::Text(organization_id.to_owned()),
-        SqlValue::Integer(i64::from(complete)),
-    ];
+    let mut bindings = binds![scope_id, organization_id, complete];
     for id in protected_ids {
         bindings.push(SqlValue::Text(id));
     }

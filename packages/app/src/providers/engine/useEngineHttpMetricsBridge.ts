@@ -94,46 +94,6 @@ function matchProtocolOperation(
   return null;
 }
 
-function readServerTimingDuration(
-  parameters: readonly string[],
-): number | null {
-  for (const parameter of parameters) {
-    const separator = parameter.indexOf("=");
-    if (separator < 0) continue;
-    if (parameter.slice(0, separator).trim().toLowerCase() !== "dur") continue;
-    const value = parameter
-      .slice(separator + 1)
-      .trim()
-      .replace(/^"(.*)"$/, "$1");
-    if (!/^\d+(\.\d+)?$/.test(value)) return null;
-    return Number(value);
-  }
-  return null;
-}
-
-function parseServerTimingHeader(header: string | undefined): {
-  readonly databaseMs: number | null;
-  readonly totalMs: number | null;
-} | null {
-  if (!header) return null;
-  let totalMs: number | null = null;
-  let databaseMs: number | null = null;
-  const seen = new Set<string>();
-  for (const entry of header.split(",")) {
-    const [name = "", ...parameters] = entry.split(";");
-    const metric = name.trim().toLowerCase();
-    if (metric !== "total" && metric !== "db") continue;
-    if (seen.has(metric)) continue;
-    seen.add(metric);
-    const duration = readServerTimingDuration(parameters);
-    if (metric === "total") totalMs = duration;
-    else databaseMs = duration;
-  }
-  return totalMs === null && databaseMs === null
-    ? null
-    : { databaseMs, totalMs };
-}
-
 function resolveTrackedResourceId(
   operation: HttpOperation,
   params: Readonly<Record<string, string>>,
@@ -253,16 +213,13 @@ function handleHttpMetricFinish(
   }
   inFlight.delete(event.requestId);
   active.releaseResource?.();
-  active.finish(event.outcome, parseServerTimingHeader(event.serverTiming));
+  active.finish(event.outcome, event.serverTiming);
 }
 
 interface ActiveHttpMetricMeasurement {
   readonly finish: (
     outcome: "succeeded" | "failed" | "cancelled",
-    serverTiming?: {
-      readonly databaseMs: number | null;
-      readonly totalMs: number | null;
-    } | null,
+    serverTimingHeader?: string,
   ) => void;
   readonly releaseResource: (() => void) | null;
 }

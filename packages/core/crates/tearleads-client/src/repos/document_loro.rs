@@ -4,8 +4,8 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::verdicts_types::{DocumentVoidStage, MAX_LORO_RUNTIME_ATTEMPTS};
 use super::{
-    RepoError, RowReader, exec_changed, exec_sql, in_batches, opt_i64, opt_text, query_all,
-    query_first, req_text, row_exists, run_in_savepoint, run_sql, text_binds,
+    RepoError, RowReader, TableRow, binds, exec_changed, exec_sql, in_batches, opt_i64, opt_text,
+    query_all, req_text, row_exists, run_in_savepoint, run_sql, table_row, text_binds,
 };
 
 /// Window kind stored in `document_loro_windows.kind`.
@@ -151,17 +151,17 @@ pub fn write_loro_window<S: StoragePort + ?Sized>(
     exec_changed(
         storage,
         sql,
-        vec![
-            SqlValue::Text(window.app_kind.clone()),
-            SqlValue::Text(window.local_id.clone()),
-            SqlValue::Text(window.lifetime_id.clone()),
-            SqlValue::Text(window.window_id.clone()),
-            SqlValue::Text(window.document_id.clone()),
-            SqlValue::Text(window.update_ids.clone()),
-            SqlValue::Integer(i64::from(window.counts)),
-            SqlValue::Text(window.judge.clone()),
-            SqlValue::Text(window.opened_at.clone()),
-            SqlValue::Text(window.kind.as_str().to_owned()),
+        binds![
+            &window.app_kind,
+            &window.local_id,
+            &window.lifetime_id,
+            &window.window_id,
+            &window.document_id,
+            &window.update_ids,
+            window.counts,
+            &window.judge,
+            &window.opened_at,
+            window.kind.as_str()
         ],
     )
 }
@@ -272,6 +272,10 @@ pub struct DocumentLoroIsolation {
     pub suspects: String,
 }
 
+table_row! { DocumentLoroIsolation in "document_loro_isolation" =>
+    app_kind, local_id, document_id, suspects
+}
+
 /// Reads `document_loro_isolation` for `(app_kind, local_id)`.
 ///
 /// # Errors
@@ -281,21 +285,10 @@ pub fn get_loro_isolation<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<Option<DocumentLoroIsolation>, RepoError> {
-    query_first(
+    DocumentLoroIsolation::first(
         storage,
-        r#"SELECT app_kind, local_id, document_id, suspects
-           FROM "document_loro_isolation"
-           WHERE app_kind = ?1 AND local_id = ?2"#,
+        "WHERE app_kind = ?1 AND local_id = ?2",
         text_binds(&[app_kind, local_id]),
-        |row| {
-            let table = "document_loro_isolation";
-            Ok(DocumentLoroIsolation {
-                app_kind: req_text(row, table, "app_kind")?,
-                local_id: req_text(row, table, "local_id")?,
-                document_id: req_text(row, table, "document_id")?,
-                suspects: req_text(row, table, "suspects")?,
-            })
-        },
     )
 }
 

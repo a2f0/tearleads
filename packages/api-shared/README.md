@@ -1,10 +1,10 @@
 # @tearleads/api-shared
 
-The API's persistence layer: the Drizzle schema, its generated migrations,
-and the database adapters. Both the [API](../api/README.md) and
-the [operations CLI](../api-cli/README.md) build on it, and those two packages
-never import each other. It stays below them and depends only on
-`@tearleads/crypto`, `@tearleads/loro`, and database drivers.
+The API's persistence layer: the Drizzle schema, its generated migrations, the
+database adapters, and the settings of the blob store. Both the
+[API](../api/README.md) and the [operations CLI](../api-cli/README.md) build on
+it, and those two packages never import each other. It stays below them and
+depends only on `@tearleads/crypto`, `@tearleads/loro`, and database drivers.
 
 ## Entry points
 
@@ -13,12 +13,14 @@ never import each other. It stays below them and depends only on
 | `@tearleads/api-shared` | Database types and lifecycle (`db`, [`initializeApiDatabase`](src/adapters/postgres.ts), [`closeApiDatabase`](src/adapters/postgres.ts)) |
 | `@tearleads/api-shared/postgres` | The database adapter, selected by `API_DATABASE` |
 | `@tearleads/api-shared/postgres-transport` | The Workers Postgres transport, without initializing a database |
+| `@tearleads/api-shared/environment` | The first of several environment variables that is set and not blank |
+| `@tearleads/api-shared/s3-settings` | The S3 blob store's settings, read from the environment. It opens no connection |
 | `@tearleads/api-shared/schema` | Drizzle table definitions |
 | `@tearleads/api-shared/statement-observer` | Every statement the ORM sends, for measurement harnesses: only `packages/performance` and tests may import it. It initializes no database |
 
 [`src/adapters`](src/adapters/) holds the PGlite (memory) and Postgres
-adapters, request-scoped transactions, and the statement counters behind the
-API's request-cost reporting. [API persistence](../../docs/developer/api/api-persistence.md)
+adapters, request-scoped transactions, the statement counters behind the
+API's request-cost reporting, and the readers of environment settings. [API persistence](../../docs/developer/api/api-persistence.md)
 describes each adapter, its environment variables, and the stored-shape
 invariants.
 

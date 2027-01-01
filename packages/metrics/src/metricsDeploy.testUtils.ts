@@ -1,6 +1,6 @@
 import { chmod, cp, mkdir, utimes } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { isRecord } from "./reviews/reviewsFields";
+import { isRecord } from "./recordReaders";
 
 const METRICS_REPO_ROOT = resolve(import.meta.dir, "../../..");
 
@@ -34,6 +34,7 @@ export const METRICS_PREFLIGHT_PATHS = [
   "packages/metrics/src/probes/nightlyProbes.ts",
   "packages/metrics/src/probes/nightlyProbesRegressions.ts",
   "packages/metrics/src/probes/nightlyProbesTypes.ts",
+  "packages/metrics/src/recordReaders.ts",
   "packages/metrics/src/reviews/reviews.ts",
   "packages/metrics/src/reviews/reviewsFields.ts",
   "packages/metrics/src/reviews/reviewsTypes.ts",

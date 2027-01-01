@@ -2,9 +2,9 @@
 //!
 //! The row is a question, not an answer: a verified read of the folder settles it.
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
-use super::{RepoError, exec_changed, exec_sql, query_all, req_bool, req_i64, req_text, run_sql};
+use super::{RepoError, TableRow, binds, exec_changed, exec_sql, req_i64, run_sql, table_row};
 
 const TABLE: &str = "container_restorations";
 
@@ -24,6 +24,10 @@ pub struct ContainerRestoration {
     pub listed_at: String,
     /// Whether the root lane listed it.
     pub root_lane: bool,
+}
+
+table_row! { ContainerRestoration in TABLE =>
+    container_id, generation, listed_row, listed_at, root_lane
 }
 
 /// Number of removals this device has recorded. It changes with every removal, so
@@ -68,13 +72,13 @@ pub fn owe_container_restoration<S: StoragePort + ?Sized>(
              listed_at = excluded.listed_at,
              root_lane = max(excluded.root_lane, held.root_lane),
              tries = min(held.tries, ?6)"#,
-        vec![
-            SqlValue::Text(owed.container_id.clone()),
-            SqlValue::Integer(owed.generation),
-            SqlValue::Text(owed.listed_row.clone()),
-            SqlValue::Text(owed.listed_at.clone()),
-            SqlValue::Integer(i64::from(owed.root_lane)),
-            SqlValue::Integer(MAX_RESTORATION_TRIES - 1),
+        binds![
+            &owed.container_id,
+            owed.generation,
+            &owed.listed_row,
+            &owed.listed_at,
+            owed.root_lane,
+            MAX_RESTORATION_TRIES - 1
         ],
     )
 }
@@ -87,23 +91,11 @@ pub fn owe_container_restoration<S: StoragePort + ?Sized>(
 pub fn list_owed_container_restorations<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<ContainerRestoration>, RepoError> {
-    query_all(
+    ContainerRestoration::all(
         storage,
-        r#"SELECT container_id, generation, listed_row, listed_at, root_lane
-             FROM "container_restorations" WHERE tries < ?1 ORDER BY tries, container_id"#,
-        vec![SqlValue::Integer(MAX_RESTORATION_TRIES)],
-        parse_restoration,
+        "WHERE tries < ?1 ORDER BY tries, container_id",
+        binds![MAX_RESTORATION_TRIES],
     )
-}
-
-fn parse_restoration(row: &SqlRow) -> Result<ContainerRestoration, RepoError> {
-    Ok(ContainerRestoration {
-        container_id: req_text(row, TABLE, "container_id")?,
-        generation: req_i64(row, TABLE, "generation")?,
-        listed_row: req_text(row, TABLE, "listed_row")?,
-        listed_at: req_text(row, TABLE, "listed_at")?,
-        root_lane: req_bool(row, TABLE, "root_lane")?,
-    })
 }
 
 /// Deletes the question about `container_id`, unless a later removal or a newer
@@ -119,11 +111,11 @@ pub fn settle_container_restoration<S: StoragePort + ?Sized>(
         storage,
         r#"DELETE FROM "container_restorations"
            WHERE container_id = ?1 AND generation = ?2 AND listed_row = ?3 AND root_lane = ?4"#,
-        vec![
-            SqlValue::Text(owed.container_id.clone()),
-            SqlValue::Integer(owed.generation),
-            SqlValue::Text(owed.listed_row.clone()),
-            SqlValue::Integer(i64::from(owed.root_lane)),
+        binds![
+            &owed.container_id,
+            owed.generation,
+            &owed.listed_row,
+            owed.root_lane
         ],
     )
 }
@@ -140,10 +132,7 @@ pub fn count_container_restoration_try<S: StoragePort + ?Sized>(
         storage,
         r#"UPDATE "container_restorations" SET tries = tries + 1
            WHERE container_id = ?1 AND generation = ?2"#,
-        vec![
-            SqlValue::Text(owed.container_id.clone()),
-            SqlValue::Integer(owed.generation),
-        ],
+        binds![&owed.container_id, owed.generation],
     )
 }
 

@@ -2,12 +2,12 @@
 //! identity's blob store, retry budgets for transient draw failures, and
 //! candidate queries for thumbnail backfill.
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlRow, StoragePort};
 
 use super::row_reader::RowReader;
 use super::{
-    RepoError, exec_changed, exec_sql, opt_i64_bind, opt_text_bind, query_all, query_first,
-    req_i64, req_text, row_exists, text_binds,
+    RepoError, binds, exec_changed, exec_sql, query_all, query_first, req_i64, req_text,
+    row_exists, text_binds,
 };
 
 const TABLE: &str = "blob_thumbnails";
@@ -128,13 +128,13 @@ pub fn record_blob_thumbnail<S: StoragePort + ?Sized>(
              renderer_version = excluded.renderer_version,
              attempt_count = excluded.attempt_count,
              next_retry_at_ms = excluded.next_retry_at_ms"#,
-        vec![
-            SqlValue::Text(record.storage_key.clone()),
-            SqlValue::Text(record.status.as_str().to_owned()),
-            opt_text_bind(record.mime_type.as_deref()),
-            SqlValue::Integer(i64::from(record.renderer_version)),
-            SqlValue::Integer(i64::from(record.attempt_count)),
-            opt_i64_bind(record.next_retry_at_ms),
+        binds![
+            &record.storage_key,
+            record.status.as_str(),
+            &record.mime_type,
+            record.renderer_version,
+            record.attempt_count,
+            record.next_retry_at_ms
         ],
     )?;
     Ok(())
@@ -375,14 +375,7 @@ pub fn count_blobs_needing_thumbnails<S: StoragePort + ?Sized>(
     now_ms: i64,
 ) -> Result<u64, RepoError> {
     let sql = format!("SELECT COUNT(DISTINCT source.storage_key) AS total {CANDIDATES_FROM}");
-    let res = exec_sql(
-        storage,
-        &sql,
-        vec![
-            SqlValue::Integer(now_ms),
-            SqlValue::Integer(i64::from(renderer_version)),
-        ],
-    )?;
+    let res = exec_sql(storage, &sql, binds![now_ms, renderer_version])?;
     let total = res
         .rows
         .first()
@@ -419,11 +412,11 @@ pub fn list_blobs_needing_thumbnails<S: StoragePort + ?Sized>(
     query_all(
         storage,
         &sql,
-        vec![
-            SqlValue::Integer(now_ms),
-            SqlValue::Integer(i64::from(renderer_version)),
-            SqlValue::Text(after.unwrap_or_default().to_owned()),
-            SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+        binds![
+            now_ms,
+            renderer_version,
+            after.unwrap_or_default(),
+            i64::try_from(limit).unwrap_or(i64::MAX)
         ],
         |row| {
             let byte_length = req_i64(row, TABLE, "byte_length")?;

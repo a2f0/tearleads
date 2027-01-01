@@ -6,6 +6,8 @@
  * artifacts. The metrics site parses the same file at build time.
  */
 
+import { isRecord } from "../jsonRecord";
+
 export const ENGINE_WORKER_LEDGER_SCHEMA_VERSION = 1 as const;
 
 const WASM_ARTIFACTS = {
@@ -52,10 +54,6 @@ export interface EngineWorkerLedger {
 }
 
 const CHECKPOINT_ID = /^\d{3}-[a-z0-9][a-z0-9-]*$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function finiteNumber(value: unknown, path: string): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {

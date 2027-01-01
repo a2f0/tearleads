@@ -14,6 +14,7 @@ import {
 import { retiredRequest } from "../sessionResponse";
 import { SharedRequestScope } from "../sharedRequestScope";
 import {
+  dataOrNull,
   privateRead,
   type RequestResult,
   type RequestResultOptions,
@@ -247,13 +248,13 @@ export class WriterProjectionArea {
     if (options?.stillCurrent)
       return this.getContainerWriterProjectionResult(containerId, {
         stillCurrent: options.stillCurrent,
-      }).then((result) => (result.ok ? result.data : null));
+      }).then(dataOrNull);
 
     return cachedRequest(this.containers.cache, containerId, async () => {
       const result = await singleContainerProjectionRead(this.context.runtime, {
         id: containerId,
       });
-      return result.ok ? result.data : null;
+      return dataOrNull(result);
     });
   }
 
@@ -312,14 +313,14 @@ export class WriterProjectionArea {
           options.signal && this.context.streamingDownloads
             ? "writer-projection"
             : undefined,
-      }).then((result) => (result.ok ? result.data : null));
+      }).then(dataOrNull);
 
     return cachedRequest(this.documents.cache, documentId, async () => {
       const result = await singleDocumentProjectionRead(
         this.context.runtime,
         documentId,
       );
-      return result.ok ? result.data : null;
+      return dataOrNull(result);
     });
   }
 

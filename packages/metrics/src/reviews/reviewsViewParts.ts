@@ -3,6 +3,7 @@
  * renderers.
  */
 
+import { kpiCard } from "../kpiCard";
 import { escapeHtml, formatNumber } from "../web";
 import { formatReviewDuration } from "./reviewsExplorer";
 
@@ -21,7 +22,7 @@ export function renderKpiCard([
   sub,
   badge = "",
 ]: KpiTuple): string {
-  return `<article class="kpi-card"><div class="kpi-head"><span class="kpi-dim">${escapeHtml(dim)}</span>${badge}</div><div class="kpi-label">${escapeHtml(label)}</div><div class="kpi-row"><strong class="kpi-val">${escapeHtml(value)}</strong></div><div class="kpi-sub">${escapeHtml(sub)}</div></article>`;
+  return kpiCard({ dim, label, value, sub, badge });
 }
 
 export function formatRate(numerator: number, denominator: number): string {

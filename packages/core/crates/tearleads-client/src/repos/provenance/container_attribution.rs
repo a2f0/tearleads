@@ -2,13 +2,10 @@
 //! access events (`container.*`) and document link-set / purge events
 //! (`document.link`, `document.unlink`, `document.purge`) (`#4643` Phase 4b).
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlRow, StoragePort};
 use crate::repos::document_attribution::TransparencyProofCoords;
 
-use super::{
-    RepoError, RowReader, opt_i64_bind, opt_text_bind, query_all, run_in_savepoint, run_sql,
-    text_binds,
-};
+use super::{RepoError, RowReader, binds, query_all, run_in_savepoint, run_sql, text_binds};
 
 /// Object kind stored in `container_verified_attribution`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,28 +187,26 @@ fn upsert_one_in_tx<S: StoragePort + ?Sized>(
              transparency_log_id = COALESCE("container_verified_attribution".transparency_log_id, excluded.transparency_log_id),
              transparency_tree_size = COALESCE("container_verified_attribution".transparency_tree_size, excluded.transparency_tree_size),
              transparency_leaf_index = COALESCE("container_verified_attribution".transparency_leaf_index, excluded.transparency_leaf_index)"#,
-        vec![
-            SqlValue::Text(rec.object_kind.as_str().to_owned()),
-            SqlValue::Text(rec.object_id.clone()),
-            SqlValue::Text(rec.event_hash.clone()),
-            SqlValue::Text(rec.organization_id.clone()),
-            SqlValue::Integer(rec.epoch),
-            opt_text_bind(rec.manifest_hash.as_deref().filter(|s| !s.is_empty())),
-            opt_text_bind(
-                rec.previous_manifest_hash
-                    .as_deref()
-                    .filter(|s| !s.is_empty()),
-            ),
-            SqlValue::Text(rec.event_id.clone()),
-            SqlValue::Text(rec.event_type.clone()),
-            SqlValue::Text(rec.signer_user_id.clone()),
-            SqlValue::Text(rec.signer_device_id.clone()),
-            SqlValue::Text(rec.signer_key_fingerprint.clone()),
-            SqlValue::Text(rec.signed_at.clone()),
-            SqlValue::Text(detail.to_owned()),
-            opt_text_bind(rec.transparency.log_id.as_deref()),
-            opt_i64_bind(rec.transparency.tree_size),
-            opt_i64_bind(rec.transparency.leaf_index),
+        binds![
+            rec.object_kind.as_str(),
+            &rec.object_id,
+            &rec.event_hash,
+            &rec.organization_id,
+            rec.epoch,
+            rec.manifest_hash.as_deref().filter(|s| !s.is_empty()),
+            rec.previous_manifest_hash
+                .as_deref()
+                .filter(|s| !s.is_empty()),
+            &rec.event_id,
+            &rec.event_type,
+            &rec.signer_user_id,
+            &rec.signer_device_id,
+            &rec.signer_key_fingerprint,
+            &rec.signed_at,
+            detail,
+            &rec.transparency.log_id,
+            rec.transparency.tree_size,
+            rec.transparency.leaf_index
         ],
     )
 }

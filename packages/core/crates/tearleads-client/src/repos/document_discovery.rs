@@ -2,7 +2,7 @@
 //! `pending_document_discoveries`, `document_discovery_heads`, and
 //! `document_listing_revalidations`.
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlValue, StoragePort};
 
 pub use super::document_discovery_heads::{
     DocumentDiscoveryHead, DocumentListingRevalidation, find_document_listing_revalidation,
@@ -12,8 +12,9 @@ pub use super::document_discovery_heads::{
 };
 use super::tombstone_holds::held_tombstone_retry_delay_ms;
 use super::{
-    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_changed, exec_sql, in_batches,
-    in_placeholders, opt_i64, req_i64, req_text, run_in_savepoint, run_sql, text_binds,
+    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, TableRow, binds, exec_changed, exec_sql,
+    in_batches, in_placeholders, opt_i64, req_i64, req_text, run_in_savepoint, run_sql, table_row,
+    text_binds,
 };
 
 const DISCOVERY_SEQUENCE_ID: &str = "requests";
@@ -148,18 +149,8 @@ pub struct PendingDocumentDiscovery {
     pub attempts: i64,
 }
 
-fn parse_pending_discovery(row: &SqlRow) -> Result<PendingDocumentDiscovery, RepoError> {
-    let mut r = RowReader::new(row, "pending_document_discoveries");
-    let rec = PendingDocumentDiscovery {
-        container_id: r.req_text("container_id"),
-        document_id: r.req_text("document_id"),
-        access_epoch: r.req_i64("access_epoch"),
-        generation: r.req_i64("generation"),
-        input_json: r.req_text("input_json"),
-        retry_at: r.req_i64("retry_at"),
-        attempts: r.req_i64("attempts"),
-    };
-    r.finish(rec)
+table_row! { PendingDocumentDiscovery in "pending_document_discoveries" =>
+    container_id, document_id, access_epoch, generation, input_json, retry_at, attempts
 }
 
 fn assert_valid_json<S: StoragePort + ?Sized>(tx: &mut S, raw_json: &str) -> Result<(), RepoError> {
@@ -274,14 +265,14 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
                      input_json = excluded.input_json,
                      retry_at = excluded.retry_at,
                      attempts = excluded.attempts"#,
-                vec![
-                    SqlValue::Text(entry.container_id.clone()),
-                    SqlValue::Text(entry.document_id.clone()),
-                    SqlValue::Integer(entry.access_epoch),
-                    SqlValue::Integer(generation),
-                    SqlValue::Text(effective_json),
-                    SqlValue::Integer(retry_at),
-                    SqlValue::Integer(attempts),
+                binds![
+                    &entry.container_id,
+                    &entry.document_id,
+                    entry.access_epoch,
+                    generation,
+                    effective_json,
+                    retry_at,
+                    attempts
                 ],
             )?;
         }
@@ -294,10 +285,7 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
                    WHERE document_id = ?1
                      AND generation <= ?2
                      AND json_valid(input_json)"#,
-                vec![
-                    SqlValue::Text(doc_id.clone()),
-                    SqlValue::Integer(generation),
-                ],
+                binds![&doc_id, generation],
             )?;
         }
         for (container_id, document_id) in removed_pairs {
@@ -305,11 +293,7 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
                 tx,
                 r#"DELETE FROM "pending_document_discoveries"
                    WHERE container_id = ?1 AND document_id = ?2 AND generation <= ?3"#,
-                vec![
-                    SqlValue::Text(container_id.clone()),
-                    SqlValue::Text(document_id.clone()),
-                    SqlValue::Integer(generation),
-                ],
+                binds![&container_id, &document_id, generation],
             )?;
         }
         Ok(true)
@@ -339,21 +323,12 @@ pub fn list_due_pending_discoveries<S: StoragePort + ?Sized>(
             chunk.iter().map(|id| SqlValue::Text(id.clone())).collect();
         bindings.push(SqlValue::Integer(now_ms));
         bindings.push(SqlValue::Integer(limit));
-        let res = exec_sql(
-            storage,
-            &format!(
-                r#"SELECT container_id, document_id, access_epoch, generation,
-                          input_json, retry_at, attempts
-                   FROM "pending_document_discoveries"
-                   WHERE container_id IN ({ph}) AND retry_at <= ?{now_idx}
-                   ORDER BY retry_at ASC, document_id ASC, container_id ASC
-                   LIMIT ?{limit_idx}"#
-            ),
-            bindings,
-        )?;
-        for row in &res.rows {
-            out.push(parse_pending_discovery(row)?);
-        }
+        let clauses = format!(
+            "WHERE container_id IN ({ph}) AND retry_at <= ?{now_idx}
+             ORDER BY retry_at ASC, document_id ASC, container_id ASC
+             LIMIT ?{limit_idx}"
+        );
+        out.extend(PendingDocumentDiscovery::all(storage, &clauses, bindings)?);
     }
     tearleads_core::canonical::sort_stable_by(&mut out, |a, b| {
         (a.retry_at, &a.document_id, &a.container_id).cmp(&(
@@ -403,12 +378,12 @@ pub fn defer_pending_discovery<S: StoragePort + ?Sized>(
             r#"UPDATE "pending_document_discoveries"
                SET attempts = ?4, retry_at = ?5
                WHERE container_id = ?1 AND document_id = ?2 AND input_json = ?3"#,
-            vec![
-                SqlValue::Text(container_id.to_owned()),
-                SqlValue::Text(document_id.to_owned()),
-                SqlValue::Text(expected_input_json.to_owned()),
-                SqlValue::Integer(next_attempts),
-                SqlValue::Integer(next_retry),
+            binds![
+                container_id,
+                document_id,
+                expected_input_json,
+                next_attempts,
+                next_retry
             ],
         )
     })

@@ -68,6 +68,14 @@ pub(crate) fn query_all<S: StoragePort + ?Sized, T>(
     res.rows.iter().map(decode).collect()
 }
 
+/// Binds each value in order, as the `From` of `SqlValue` for its type says.
+macro_rules! binds {
+    ($($value:expr),* $(,)?) => {
+        vec![$($crate::ports::SqlValue::from($value)),*]
+    };
+}
+pub(crate) use binds;
+
 /// Binds each string as one `TEXT` value, in order.
 #[inline(never)]
 pub(crate) fn text_binds(values: &[&str]) -> Vec<SqlValue> {

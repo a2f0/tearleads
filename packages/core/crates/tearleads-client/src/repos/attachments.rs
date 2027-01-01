@@ -1,13 +1,13 @@
 //! Repositories for `document_pending_attachments` and
 //! `document_attachment_blob_projection`.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::typed_places::keep_typed_places_for_attachment;
 use super::unused_files::write_row_naming_file;
 use super::{
-    RepoError, RowReader, exec_changed, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind,
-    query_all, req_text, row_exists, run_in_savepoint, text_binds,
+    RepoError, RowReader, TableRow, WritableRow, binds, exec_changed, exec_sql, opt_i64, opt_text,
+    query_all, req_text, row_exists, run_in_savepoint, text_binds, writable_row,
 };
 
 /// Multipart stage parameters attached to a staged pending attachment upload
@@ -113,23 +113,23 @@ pub fn upsert_pending_attachment<S: StoragePort + ?Sized>(
              upload_part_size = excluded.upload_part_size,
              upload_plaintext_sha256 = excluded.upload_plaintext_sha256,
              upload_stage_id = excluded.upload_stage_id"#,
-        vec![
-            SqlValue::Text(record.local_id.clone()),
-            SqlValue::Text(record.slot_id.clone()),
-            SqlValue::Text(record.name.clone()),
-            opt_text_bind(record.mime_type.as_deref()),
-            SqlValue::Text(record.storage_key.clone()),
-            SqlValue::Integer(record.byte_length),
-            SqlValue::Text(record.content_sha256.clone()),
-            SqlValue::Text(record.created_at.clone()),
-            SqlValue::Integer(i64::from(record.requeued)),
-            opt_text_bind(blob_id),
-            opt_text_bind(content_key),
-            opt_text_bind(iv),
-            opt_i64_bind(epoch),
-            opt_i64_bind(part_size),
-            opt_text_bind(plaintext_sha),
-            opt_text_bind(stage_id),
+        binds![
+            &record.local_id,
+            &record.slot_id,
+            &record.name,
+            &record.mime_type,
+            &record.storage_key,
+            record.byte_length,
+            &record.content_sha256,
+            &record.created_at,
+            record.requeued,
+            blob_id,
+            content_key,
+            iv,
+            epoch,
+            part_size,
+            plaintext_sha,
+            stage_id
         ],
     )
 }
@@ -258,6 +258,11 @@ pub struct AttachmentBlobProjectionRecord {
     pub detached_at: Option<String>,
 }
 
+writable_row! { AttachmentBlobProjectionRecord in "document_attachment_blob_projection" =>
+    local_id, slot_id, blob_id, storage_key, mime_type, byte_length, content_sha256,
+    updated_at, detached_at
+}
+
 /// Upserts a `document_attachment_blob_projection` row keyed by `(local_id, slot_id)`,
 /// and keeps its file from being deleted as unused.
 ///
@@ -270,29 +275,18 @@ pub fn upsert_attachment_blob_projection<S: StoragePort + ?Sized>(
     write_row_naming_file(
         storage,
         &record.storage_key,
-        r#"INSERT INTO "document_attachment_blob_projection" (
-             local_id, slot_id, blob_id, storage_key, mime_type, byte_length,
-             content_sha256, updated_at, detached_at
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-           ON CONFLICT (local_id, slot_id) DO UPDATE SET
+        &AttachmentBlobProjectionRecord::insert_sql(
+            "INSERT",
+            "ON CONFLICT (local_id, slot_id) DO UPDATE SET
              blob_id = excluded.blob_id,
              storage_key = excluded.storage_key,
              mime_type = excluded.mime_type,
              byte_length = excluded.byte_length,
              content_sha256 = excluded.content_sha256,
              updated_at = excluded.updated_at,
-             detached_at = excluded.detached_at"#,
-        vec![
-            SqlValue::Text(record.local_id.clone()),
-            SqlValue::Text(record.slot_id.clone()),
-            opt_text_bind(record.blob_id.as_deref()),
-            SqlValue::Text(record.storage_key.clone()),
-            opt_text_bind(record.mime_type.as_deref()),
-            SqlValue::Integer(record.byte_length),
-            SqlValue::Text(record.content_sha256.clone()),
-            SqlValue::Text(record.updated_at.clone()),
-            opt_text_bind(record.detached_at.as_deref()),
-        ],
+             detached_at = excluded.detached_at",
+        ),
+        record.bindings(),
     )
 }
 
@@ -305,15 +299,11 @@ pub fn list_attachment_projections_by_storage_key<S: StoragePort + ?Sized>(
     storage: &mut S,
     storage_key: &str,
 ) -> Result<Vec<AttachmentBlobProjectionRecord>, RepoError> {
-    let res = exec_sql(
+    AttachmentBlobProjectionRecord::all(
         storage,
-        r#"SELECT local_id, slot_id, blob_id, storage_key, mime_type, byte_length,
-                  content_sha256, updated_at, detached_at
-           FROM "document_attachment_blob_projection"
-           WHERE storage_key = ?1 ORDER BY local_id ASC, slot_id ASC"#,
+        "WHERE storage_key = ?1 ORDER BY local_id ASC, slot_id ASC",
         text_binds(&[storage_key]),
-    )?;
-    decode_attachment_projection_rows(&res.rows)
+    )
 }
 
 /// Deletes a `document_pending_attachments` row keyed by `(local_id, slot_id)`.
@@ -351,11 +341,11 @@ pub fn pending_attachment_matches<S: StoragePort + ?Sized>(
            WHERE local_id = ?1 AND slot_id = ?2 AND storage_key = ?3
              AND ((?4 IS NULL AND upload_blob_id IS NULL) OR upload_blob_id = ?4)
            LIMIT 1"#,
-        vec![
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(slot_id.to_owned()),
-            SqlValue::Text(expected_storage_key.to_owned()),
-            opt_text_bind(expected_upload_blob_id),
+        binds![
+            local_id,
+            slot_id,
+            expected_storage_key,
+            expected_upload_blob_id
         ],
     )
 }
@@ -388,18 +378,18 @@ pub fn update_pending_attachment_upload_if_matching<S: StoragePort + ?Sized>(
            WHERE local_id = ?1 AND slot_id = ?2
              AND storage_key = ?3
              AND ((?4 IS NULL AND upload_blob_id IS NULL) OR upload_blob_id = ?4)"#,
-        vec![
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(slot_id.to_owned()),
-            SqlValue::Text(expected_storage_key.to_owned()),
-            opt_text_bind(expected_upload_blob_id),
-            SqlValue::Text(next_upload.blob_id.clone()),
-            SqlValue::Text(next_upload.content_key.clone()),
-            SqlValue::Text(next_upload.iv.clone()),
-            SqlValue::Integer(next_upload.content_key_epoch),
-            opt_i64_bind(part_size),
-            SqlValue::Text(next_upload.plaintext_sha256.clone()),
-            opt_text_bind(stage_id),
+        binds![
+            local_id,
+            slot_id,
+            expected_storage_key,
+            expected_upload_blob_id,
+            &next_upload.blob_id,
+            &next_upload.content_key,
+            &next_upload.iv,
+            next_upload.content_key_epoch,
+            part_size,
+            &next_upload.plaintext_sha256,
+            stage_id
         ],
     )
 }
@@ -454,32 +444,9 @@ pub fn list_attachment_blob_projections<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<Vec<AttachmentBlobProjectionRecord>, RepoError> {
-    let res = exec_sql(
+    AttachmentBlobProjectionRecord::all(
         storage,
-        r#"SELECT local_id, slot_id, blob_id, storage_key, mime_type, byte_length, content_sha256, updated_at, detached_at FROM "document_attachment_blob_projection" WHERE local_id = ?1 ORDER BY slot_id ASC"#,
+        "WHERE local_id = ?1 ORDER BY slot_id ASC",
         text_binds(&[local_id]),
-    )?;
-    decode_attachment_projection_rows(&res.rows)
-}
-
-fn decode_attachment_projection_rows(
-    rows: &[crate::ports::SqlRow],
-) -> Result<Vec<AttachmentBlobProjectionRecord>, RepoError> {
-    rows.iter()
-        .map(|row| {
-            let mut r = RowReader::new(row, "document_attachment_blob_projection");
-            let rec = AttachmentBlobProjectionRecord {
-                local_id: r.req_text("local_id"),
-                slot_id: r.req_text("slot_id"),
-                blob_id: r.opt_text("blob_id"),
-                storage_key: r.req_text("storage_key"),
-                mime_type: r.opt_text("mime_type"),
-                byte_length: r.req_i64("byte_length"),
-                content_sha256: r.req_text("content_sha256"),
-                updated_at: r.req_text("updated_at"),
-                detached_at: r.opt_text("detached_at"),
-            };
-            r.finish(rec)
-        })
-        .collect()
+    )
 }

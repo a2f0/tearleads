@@ -1,9 +1,9 @@
 //! Writes of the `documents` runtime metadata row.
 
-use crate::ports::{SqlQuery, SqlValue, StoragePort};
+use crate::ports::{SqlQuery, StoragePort};
 
 use super::documents::DocumentRecord;
-use super::{RepoError, opt_text_bind};
+use super::{RepoError, binds};
 
 const UPSERT_DOCUMENT: &str = r#"INSERT INTO "documents" (
              app_kind, local_id, document_id, access_epoch, access_state_hash,
@@ -58,26 +58,26 @@ fn document_write(sql: &str, doc: &DocumentRecord) -> Result<SqlQuery, RepoError
     let failure = doc.sync_failure.encode()?;
     Ok(SqlQuery {
         sql: sql.to_owned(),
-        bindings: vec![
-            SqlValue::Text(doc.app_kind.clone()),
-            SqlValue::Text(doc.local_id.clone()),
-            opt_text_bind(doc.document_id.as_deref()),
-            SqlValue::Integer(doc.access_epoch),
-            opt_text_bind(doc.access_state_hash.as_deref()),
-            SqlValue::Text(doc.effective_access_level.clone()),
-            opt_text_bind(doc.last_commit_lsn.as_deref()),
-            opt_text_bind(doc.pending_base_version.as_deref()),
-            opt_text_bind(doc.pull_continuation.as_deref()),
-            opt_text_bind(doc.peer_salt.as_deref()),
-            opt_text_bind(doc.committed_version.as_deref()),
-            SqlValue::Integer(doc.recovery_generation),
-            opt_text_bind(doc.recovery_document_id.as_deref()),
-            SqlValue::Text(doc.snapshot_end_version.clone()),
-            SqlValue::Integer(i64::from(doc.restored_from_backup)),
-            opt_text_bind(failure.code),
-            opt_text_bind(failure.message),
-            opt_text_bind(failure.attempted_at),
-            SqlValue::Text(doc.updated_at.clone()),
+        bindings: binds![
+            &doc.app_kind,
+            &doc.local_id,
+            &doc.document_id,
+            doc.access_epoch,
+            &doc.access_state_hash,
+            &doc.effective_access_level,
+            &doc.last_commit_lsn,
+            &doc.pending_base_version,
+            &doc.pull_continuation,
+            &doc.peer_salt,
+            &doc.committed_version,
+            doc.recovery_generation,
+            &doc.recovery_document_id,
+            &doc.snapshot_end_version,
+            doc.restored_from_backup,
+            failure.code,
+            failure.message,
+            failure.attempted_at,
+            &doc.updated_at
         ],
     })
 }

@@ -5,7 +5,7 @@
  * layer inventory.
  */
 
-import { kpiCard } from "../apiSurfaceView";
+import { kpiCard } from "../kpiCard";
 import {
   renderMilestoneMarkersSvg,
   type UnifiedMilestone,

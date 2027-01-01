@@ -4,7 +4,7 @@
 
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 pub use super::organization_directories::{
     OrganizationPolicyDirectoryRow, max_cached_organization_directory_version,
@@ -25,7 +25,7 @@ pub use super::principal_history_types::{
     PrincipalHistoryRootDelta, PrincipalHistoryStage,
 };
 pub use super::principal_key_archive::clear_principal_policy_caches;
-use super::{RepoError, exec_sql, in_batches, req_i64, req_text, run_in_savepoint, run_sql};
+use super::{RepoError, binds, exec_sql, in_batches, req_i64, req_text, run_in_savepoint, run_sql};
 
 /// Batch-upserts `principal_history_entries` (deduplicating repeated `leaf_hash`, last wins).
 ///
@@ -53,12 +53,12 @@ pub fn write_principal_history_entries<S: StoragePort + ?Sized>(
                      organization_id = excluded.organization_id,
                      identity_bundle_format = excluded.identity_bundle_format,
                      entry_json = excluded.entry_json"#,
-                vec![
-                    SqlValue::Text(entry.scope_id.clone()),
-                    SqlValue::Text(entry.organization_id.clone()),
-                    SqlValue::Text(entry.leaf_hash.clone()),
-                    SqlValue::Integer(entry.identity_bundle_format),
-                    SqlValue::Text(entry.entry_json.clone()),
+                binds![
+                    &entry.scope_id,
+                    &entry.organization_id,
+                    &entry.leaf_hash,
+                    entry.identity_bundle_format,
+                    &entry.entry_json
                 ],
             )?;
         }

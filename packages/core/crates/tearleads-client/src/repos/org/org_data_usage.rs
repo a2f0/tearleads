@@ -1,8 +1,10 @@
 //! Repository for `organization_data_usage_snapshots`.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
-use super::{RepoError, RowReader, exec_sql, run_in_savepoint, run_sql, text_binds};
+use super::{
+    RepoError, TableRow, WritableRow, exec_sql, run_in_savepoint, run_sql, text_binds, writable_row,
+};
 
 /// Current schema version for `organization_data_usage_snapshots`.
 pub const ORGANIZATION_DATA_USAGE_PROJECTION_VERSION: i64 = 1;
@@ -34,6 +36,12 @@ pub struct OrganizationDataUsageSnapshot {
     pub refreshed_at: String,
 }
 
+writable_row! { OrganizationDataUsageSnapshot in "organization_data_usage_snapshots" =>
+    organization_id, requester_user_id, projection_version, blob_count, blob_byte_length,
+    document_byte_length, document_count, document_update_count, total_byte_length,
+    category_breakdown_json, refreshed_at
+}
+
 fn validate_usage_snapshot(snapshot: &OrganizationDataUsageSnapshot) -> bool {
     snapshot.projection_version == ORGANIZATION_DATA_USAGE_PROJECTION_VERSION
         && snapshot.blob_count >= 0
@@ -43,26 +51,6 @@ fn validate_usage_snapshot(snapshot: &OrganizationDataUsageSnapshot) -> bool {
         && snapshot.document_update_count >= 0
         && snapshot.total_byte_length >= 0
         && !snapshot.refreshed_at.is_empty()
-}
-
-fn decode_usage_snapshot(
-    row: &crate::ports::SqlRow,
-) -> Result<OrganizationDataUsageSnapshot, RepoError> {
-    let mut r = RowReader::new(row, "organization_data_usage_snapshots");
-    let rec = OrganizationDataUsageSnapshot {
-        organization_id: r.req_text("organization_id"),
-        requester_user_id: r.req_text("requester_user_id"),
-        projection_version: r.req_i64("projection_version"),
-        blob_count: r.req_i64("blob_count"),
-        blob_byte_length: r.req_i64("blob_byte_length"),
-        document_byte_length: r.req_i64("document_byte_length"),
-        document_count: r.req_i64("document_count"),
-        document_update_count: r.req_i64("document_update_count"),
-        total_byte_length: r.req_i64("total_byte_length"),
-        category_breakdown_json: r.req_text("category_breakdown_json"),
-        refreshed_at: r.req_text("refreshed_at"),
-    };
-    r.finish(rec)
 }
 
 /// Loads an `organization_data_usage_snapshots` row inside a `SAVEPOINT`. If
@@ -77,30 +65,24 @@ pub fn load_org_data_usage_snapshot<S: StoragePort + ?Sized>(
     organization_id: &str,
     requester_user_id: &str,
 ) -> Result<Option<OrganizationDataUsageSnapshot>, RepoError> {
-    run_in_savepoint(storage, "load_org_usage", |tx| {
-        let res = exec_sql(
+    run_in_savepoint(
+        storage,
+        "load_org_usage",
+        |tx| match OrganizationDataUsageSnapshot::first(
             tx,
-            r#"SELECT organization_id, requester_user_id, projection_version,
-                      blob_count, blob_byte_length, document_byte_length,
-                      document_count, document_update_count, total_byte_length,
-                      category_breakdown_json, refreshed_at
-               FROM "organization_data_usage_snapshots"
-               WHERE organization_id = ?1 AND requester_user_id = ?2"#,
+            "WHERE organization_id = ?1 AND requester_user_id = ?2",
             text_binds(&[organization_id, requester_user_id]),
-        )?;
-        let Some(row) = res.rows.first() else {
-            return Ok(None);
-        };
-        match decode_usage_snapshot(row) {
-            Ok(snapshot) if validate_usage_snapshot(&snapshot) => Ok(Some(snapshot)),
+        ) {
+            Ok(None) => Ok(None),
+            Ok(Some(snapshot)) if validate_usage_snapshot(&snapshot) => Ok(Some(snapshot)),
             Ok(_) | Err(RepoError::CorruptRow(_)) => {
                 let _ =
                     purge_org_data_usage_snapshots(tx, organization_id, Some(requester_user_id))?;
                 Ok(None)
             }
             Err(err) => Err(err),
-        }
-    })
+        },
+    )
 }
 
 /// Atomically clears any `'usage'` row in `organization_presentation_denials`
@@ -129,15 +111,9 @@ pub fn save_org_data_usage_snapshot<S: StoragePort + ?Sized>(
                  AND projection = 'usage'"#,
             text_binds(&[&snapshot.organization_id, &snapshot.requester_user_id]),
         )?;
-        run_sql(
+        snapshot.insert(
             tx,
-            r#"INSERT INTO "organization_data_usage_snapshots"
-                 (organization_id, requester_user_id, projection_version,
-                  blob_count, blob_byte_length, document_byte_length,
-                  document_count, document_update_count, total_byte_length,
-                  category_breakdown_json, refreshed_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-               ON CONFLICT (organization_id, requester_user_id) DO UPDATE SET
+            "ON CONFLICT (organization_id, requester_user_id) DO UPDATE SET
                  projection_version = excluded.projection_version,
                  blob_count = excluded.blob_count,
                  blob_byte_length = excluded.blob_byte_length,
@@ -146,20 +122,7 @@ pub fn save_org_data_usage_snapshot<S: StoragePort + ?Sized>(
                  document_update_count = excluded.document_update_count,
                  total_byte_length = excluded.total_byte_length,
                  category_breakdown_json = excluded.category_breakdown_json,
-                 refreshed_at = excluded.refreshed_at"#,
-            vec![
-                SqlValue::Text(snapshot.organization_id.clone()),
-                SqlValue::Text(snapshot.requester_user_id.clone()),
-                SqlValue::Integer(snapshot.projection_version),
-                SqlValue::Integer(snapshot.blob_count),
-                SqlValue::Integer(snapshot.blob_byte_length),
-                SqlValue::Integer(snapshot.document_byte_length),
-                SqlValue::Integer(snapshot.document_count),
-                SqlValue::Integer(snapshot.document_update_count),
-                SqlValue::Integer(snapshot.total_byte_length),
-                SqlValue::Text(snapshot.category_breakdown_json.clone()),
-                SqlValue::Text(snapshot.refreshed_at.clone()),
-            ],
+                 refreshed_at = excluded.refreshed_at",
         )
     })
 }

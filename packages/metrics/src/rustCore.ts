@@ -1,4 +1,10 @@
 import { readFile } from "node:fs/promises";
+import {
+  field,
+  requireNumber,
+  requireRecord,
+  requireString,
+} from "./recordReaders";
 
 export const RUST_CORE_BENCHMARK_SCHEMA_VERSION = 2 as const;
 
@@ -72,53 +78,11 @@ export interface RustCoreBenchmarkLedger {
   readonly runs: readonly RustCoreRunEntry[];
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function requireRecord(
-  value: unknown,
-  path: string,
-): Record<string, unknown> {
-  if (!isRecord(value)) {
-    throw new Error(`Expected object at ${path}`);
-  }
-  return value;
-}
-
-export function requireString(
-  record: Record<string, unknown>,
-  key: string,
-  path: string,
-): string {
-  const value = record[key];
-  if (typeof value !== "string" || value.length === 0) {
-    throw new Error(`Expected non-empty string at ${path}.${key}`);
-  }
-  return value;
-}
-
-export function requireNumber(
-  record: Record<string, unknown>,
-  key: string,
-  path: string,
-): number {
-  const value = record[key];
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error(`Expected finite number at ${path}.${key}`);
-  }
-  return value;
-}
-
 function parseBackend(value: unknown, path: string): ActiveCryptoBackend {
   if (value === "js" || value === "rust-wasm") {
     return value;
   }
   throw new Error(`Expected 'js' or 'rust-wasm' at ${path}`);
-}
-
-export function field(record: Record<string, unknown>, key: string): unknown {
-  return record[key];
 }
 
 /** The Rust latency and its speedup: both recorded, or both `null`. */

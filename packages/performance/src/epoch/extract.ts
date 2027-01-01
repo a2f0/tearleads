@@ -4,6 +4,7 @@ import {
   type CanaryRun,
   loadCanaryReport,
 } from "../canaries/report";
+import { isRecord } from "../jsonRecord";
 import { readCaptureFile } from "../statements/captureFile";
 import {
   normalizeClientSql,
@@ -24,7 +25,6 @@ import type {
   EpochInventoryMetrics,
 } from "./schema";
 import {
-  isObject,
   requireArray,
   requireFiniteNumber,
   requireObject,
@@ -56,7 +56,7 @@ export async function extractInventoryMetrics(
 ): Promise<EpochInventoryMetrics> {
   const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
   if (
-    !isObject(parsed) ||
+    !isRecord(parsed) ||
     Reflect.get(parsed, "scenario") !== "static-inventory"
   ) {
     throw new Error(`${path} is not a valid perf:inventory report.`);

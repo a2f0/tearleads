@@ -7,8 +7,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./c2sp": "./src/c2sp.ts",
+    "./environment": "./src/adapters/environmentValues.ts",
     "./postgres": "./src/adapters/postgres.ts",
     "./postgres-transport": "./src/adapters/postgresTransport.ts",
+    "./s3-settings": "./src/adapters/s3BlobStoreSettings.ts",
     "./schema": "./src/schema.ts",
     "./statement-observer": "./src/adapters/databaseStatementObserver.ts"
   },
