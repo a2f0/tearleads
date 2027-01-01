@@ -55,6 +55,39 @@ fn make_signer(seed: u8, user_id: &str, device_uuid: &str, state_hash: &str) -> 
     }
 }
 
+/// The document that `live` becomes after the server refused the first of `peers`: the
+/// second one has the unsent changes, and `claim`.
+#[track_caller]
+fn rebase_refused_peer(
+    live: &loro::LoroDoc,
+    (old_peer, new_peer): (u64, u64),
+    claim: RebasePeerClaim<'_>,
+) -> loro::LoroDoc {
+    let queued = [QueuedRangeBounds {
+        partial_start_version_vector: empty_version_vector(),
+        partial_end_version_vector: encode_version_vector(live),
+    }];
+    let plan = plan_peer_refusal_recovery_with_claim(
+        live,
+        new_peer,
+        PeerRefusalKind::PeerOwned,
+        &[DocumentPeerFrontier {
+            peer_id: old_peer.to_string(),
+            committed_end_counter: 0,
+        }],
+        &PeerRefusalBounds {
+            committed_version: None,
+            pending_bases: &[None],
+            queued: &queued,
+        },
+        Some(claim),
+    );
+    let PeerRefusalRecovery::Rebase { fork, .. } = plan.unwrap() else {
+        panic!("expected Rebase plan");
+    };
+    fork
+}
+
 fn make_forged_claim_json(doc_id: &str, peer_id: u64) -> String {
     encode_signed_document_peer_claim(&SignedDocumentPeerClaim {
         payload: DocumentPeerClaimPayload {
@@ -235,37 +268,17 @@ fn peer_rebase_with_claim_embeds_fresh_peer_claim_without_carrying_refused_claim
         .unwrap();
     live.commit();
 
-    let live_vv = encode_version_vector(&live);
-    let queued = [QueuedRangeBounds {
-        partial_start_version_vector: empty_version_vector(),
-        partial_end_version_vector: live_vv,
-    }];
-    let plan = plan_peer_refusal_recovery_with_claim(
+    let fork = rebase_refused_peer(
         &live,
-        new_peer,
-        PeerRefusalKind::PeerOwned,
-        &[DocumentPeerFrontier {
-            peer_id: old_peer.to_string(),
-            committed_end_counter: 0,
-        }],
-        &PeerRefusalBounds {
-            committed_version: None,
-            pending_bases: &[None],
-            queued: &queued,
-        },
-        Some(RebasePeerClaim {
+        (old_peer, new_peer),
+        RebasePeerClaim {
             document_id: doc_id,
             peer_salt: new_salt,
             signer: &alice,
             signed_at: "2026-04-12T10:01:00Z",
             hedge: Zeroizing::new([0x42_u8; 32]),
-        }),
-    )
-    .unwrap();
-
-    let PeerRefusalRecovery::Rebase { fork, .. } = plan else {
-        panic!("expected Rebase plan");
-    };
+        },
+    );
     assert_eq!(fork.get_text("text").to_string(), "unsent local draft");
     assert_ne!(encode_version_vector(&fork), "");
 
@@ -305,37 +318,17 @@ fn peer_rebase_with_claim_succeeds_on_container_metadata_doc_without_metadata_ro
         .unwrap();
     live.commit();
 
-    let live_vv = encode_version_vector(&live);
-    let queued = [QueuedRangeBounds {
-        partial_start_version_vector: empty_version_vector(),
-        partial_end_version_vector: live_vv,
-    }];
-    let plan = plan_peer_refusal_recovery_with_claim(
+    let fork = rebase_refused_peer(
         &live,
-        new_peer,
-        PeerRefusalKind::PeerOwned,
-        &[DocumentPeerFrontier {
-            peer_id: old_peer.to_string(),
-            committed_end_counter: 0,
-        }],
-        &PeerRefusalBounds {
-            committed_version: None,
-            pending_bases: &[None],
-            queued: &queued,
-        },
-        Some(RebasePeerClaim {
+        (old_peer, new_peer),
+        RebasePeerClaim {
             document_id: doc_id,
             peer_salt: new_salt,
             signer: &alice,
             signed_at: "2026-04-12T10:02:00Z",
             hedge: Zeroizing::new([0x55_u8; 32]),
-        }),
-    )
-    .expect("container_metadata rebase with PeerClaimSigner must succeed");
-
-    let PeerRefusalRecovery::Rebase { fork, .. } = plan else {
-        panic!("expected Rebase plan");
-    };
+        },
+    );
     assert_eq!(
         fork.get_map("container").get("name").and_then(|v| match v {
             loro::ValueOrContainer::Value(loro::LoroValue::String(s)) => Some((*s).clone()),

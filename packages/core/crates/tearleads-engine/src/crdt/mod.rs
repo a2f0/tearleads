@@ -59,6 +59,20 @@ pub struct DecodedImportBlobMeta {
     pub dependency_version_vector: String,
 }
 
+impl DecodedImportBlobMeta {
+    /// Whether the blob starts, ends and depends where the given version vectors say. A
+    /// version vector that cannot be read matches nothing.
+    pub(crate) fn has_bounds(&self, start: &str, end: &str, dependency: &str) -> bool {
+        [
+            (&self.partial_start_version_vector, start),
+            (&self.partial_end_version_vector, end),
+            (&self.dependency_version_vector, dependency),
+        ]
+        .into_iter()
+        .all(|(own, named)| version_vectors_equal(Some(own), Some(named)).unwrap_or(false))
+    }
+}
+
 /// Boxed payload for [`EngineCrdtError::ReusedOperationId`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("Loro import reuses operation id {counter}@{peer_id} with other content")]

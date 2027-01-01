@@ -10,8 +10,6 @@ use tearleads_client::repos::history::{
 use tearleads_client::sync::settlement::OutgoingSettlementDecision;
 use zeroize::Zeroizing;
 
-use crate::crdt::{decode_base64, get_import_blob_metadata};
-
 pub use crate::sync::documents::document_push_seed::{
     FrozenInitialSeed, snapshot_initial_seed_for_local_doc,
 };
@@ -20,19 +18,19 @@ pub(crate) use crate::sync::documents::document_push_seed::{
     settle_committed_initial_seed_update,
 };
 pub(in crate::sync) use crate::sync::documents::document_push_settle::{
-    handle_push_conflict, rekey_sent_updates_after_conflict, settle_push_success,
+    rekey_sent_updates_after_conflict, settle_push_refusal, settle_push_success,
 };
+use crate::sync::documents::document_seal::{SealedUpdate, UpdateSeal};
 use crate::sync::documents::document_sync_wire::{
     DocumentOutgoingUpdateWire, DocumentPeerFrontier, DocumentPullFrontier,
     DocumentSyncConflictKind, DocumentSyncResponseWire, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
-    MAX_DOCUMENT_SYNC_REQUEST_BYTES, parse_document_sync_conflict, parse_document_sync_response,
+    MAX_DOCUMENT_SYNC_REQUEST_BYTES, parse_document_sync_response,
 };
 pub use crate::sync::documents::document_write::{
     DocumentCreateAck, SignedWriteHeader, WriteHeaderSignInput, create_document_on_server,
     random_uuid_v4, sign_write_header,
 };
 use crate::sync::documents::tail_settlement::PeerRefusalKind;
-use crate::sync::keys::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::transport::remote_reset_plans::is_recovery_outbox_row_id;
 use crate::sync::{SyncError, validate_path_segment};
@@ -197,22 +195,7 @@ where
                 Some(client.transparency_coords()),
             )
         }
-        Err(SyncError::HttpStatus(http))
-            if http.status == 400
-                && http.code.as_deref() == Some("document_sync_content_key_epoch_ahead") =>
-        {
-            Ok(DocumentPushOutcome::ContentKeyEpochAhead)
-        }
-        Err(SyncError::HttpStatus(http))
-            if http.status == 404 && http.code.as_deref() == Some("document_not_found") =>
-        {
-            Ok(DocumentPushOutcome::AuthoritativeNotFound)
-        }
-        Err(SyncError::HttpStatus(ref http)) if http.status == 409 => {
-            let conflict = parse_document_sync_conflict(http.code.as_deref(), http.body.as_ref())?;
-            handle_push_conflict(storage, rng, req, &sent_meta, queued.len(), conflict)
-        }
-        Err(err) => Err(err),
+        Err(err) => settle_push_refusal(storage, rng, req, &sent_meta, queued.len(), err),
     }
 }
 
@@ -225,6 +208,20 @@ pub(in crate::sync) fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: Rng
     let mut outgoing_wires = Vec::new();
     let mut sent_meta = Vec::new();
     let mut approx_bytes = 4_096_usize;
+    let seal = UpdateSeal {
+        organization_id: req.organization_id,
+        document_id: &req.frontier.document_id,
+        content_key_epoch: req.frontier.content_key_epoch,
+        dek: &req.current_dek,
+        link_set_manifest_hash: &req.frontier.expected_link_set_manifest_hash,
+        target_hash: &req.frontier.expected_target_hash,
+        dependency_manifest_hashes: req.dependency_manifest_hashes,
+        writer_user_id: req.writer_user_id,
+        writer_device_id: req.writer_device_id,
+        writer_public_key: req.writer_public_key,
+        writer_secret_key: &req.writer_secret_key,
+        signed_at: req.now_iso,
+    };
     let recovery_republish = queued
         .first()
         .is_some_and(|row| is_recovery_outbox_row_id(&row.id));
@@ -246,59 +243,10 @@ pub(in crate::sync) fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: Rng
             } => (update_id.clone(), *rekey_count),
             HistoryUpdateState::SettledTail { .. } => continue,
         };
-        let raw_bytes = Zeroizing::new(decode_base64(&row.update_data)?);
-        let blob_meta = get_import_blob_metadata(&raw_bytes)?;
-        let enc = encrypt_document_loro_update(
-            crypto,
-            rng,
-            &req.current_dek,
-            &DocumentUpdateRecordMeta {
-                organization_id: req.organization_id,
-                document_id: &req.frontier.document_id,
-                content_key_epoch: req.frontier.content_key_epoch,
-                update_id: &update_id,
-                partial_start_vv: &blob_meta.partial_start_version_vector,
-                partial_end_vv: &blob_meta.partial_end_version_vector,
-                dependency_vv: &blob_meta.dependency_version_vector,
-            },
-            &raw_bytes,
-        )?;
-        let signed_hdr = sign_write_header(
-            rng,
-            &WriteHeaderSignInput {
-                organization_id: req.organization_id,
-                object_kind: "document",
-                object_id: &req.frontier.document_id,
-                access_manifest_hash: &req.frontier.expected_link_set_manifest_hash,
-                content_key_epoch: req.frontier.content_key_epoch,
-                target_hash: &req.frontier.expected_target_hash,
-                content_record_id: &update_id,
-                nonce_domain_hash: &enc.nonce_domain_hash,
-                metadata_hash: &enc.metadata_hash,
-                ciphertext_hash: &enc.ciphertext_hash,
-                dependency_manifest_hashes: req.dependency_manifest_hashes,
-                writer_user_id: req.writer_user_id,
-                writer_device_id: req.writer_device_id,
-                writer_public_key: req.writer_public_key,
-                signed_at: req.now_iso,
-            },
-            &req.writer_secret_key,
-        )?;
-        let writer_key_fingerprint = signed_hdr
-            .header_json
-            .get("writerKeyFingerprint")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let wire = DocumentOutgoingUpdateWire {
-            id: update_id.clone(),
-            dependency_version_vector: blob_meta.dependency_version_vector,
-            partial_start_version_vector: blob_meta.partial_start_version_vector.clone(),
-            partial_end_version_vector: blob_meta.partial_end_version_vector.clone(),
-            plaintext_hash: enc.plaintext_hash,
-            encrypted_data: enc.encrypted_data,
-            write_header: signed_hdr.header_json,
-        };
+        let SealedUpdate {
+            wire,
+            writer_key_fingerprint,
+        } = seal.seal(crypto, rng, &update_id, &row.update_data)?;
         let wire_size = serde_json::to_vec(&wire.to_json())
             .map_err(|e| SyncError::Protocol(format!("failed to serialize outgoing update: {e}")))?
             .len();
@@ -308,17 +256,17 @@ pub(in crate::sync) fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: Rng
             break;
         }
         approx_bytes = approx_bytes.saturating_add(wire_size);
-        outgoing_wires.push(wire);
         sent_meta.push(SentUpdateMeta {
             update_id,
             rekey_count,
-            partial_start_vv: blob_meta.partial_start_version_vector,
-            partial_end_vv: blob_meta.partial_end_version_vector,
+            partial_start_vv: wire.partial_start_version_vector.clone(),
+            partial_end_vv: wire.partial_end_version_vector.clone(),
             writer_user_id: req.writer_user_id.to_owned(),
             writer_device_id: req.writer_device_id.to_owned(),
             writer_key_fingerprint,
             signed_at: req.now_iso.to_owned(),
         });
+        outgoing_wires.push(wire);
     }
     Ok((outgoing_wires, sent_meta, recovery_republish))
 }
