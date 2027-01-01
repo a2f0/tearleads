@@ -3,7 +3,7 @@ import type { EngineClient } from "../../engine";
 import { fakeWorkflowEngine } from "../engineWorkflowFake.testFixtures";
 
 /** Fake engine fixture shared by stepped access-read unit tests. */
-export function createAccessReadTestEngine(
+function createAccessReadTestEngine(
   operation: string,
   hasCredentials = true,
   refusal = new Error(
@@ -32,9 +32,7 @@ export function createAccessReadTestEngine(
   };
 }
 
-export type AccessReadTestEngine = ReturnType<
-  typeof createAccessReadTestEngine
->;
+type AccessReadTestEngine = ReturnType<typeof createAccessReadTestEngine>;
 
 async function beginAccessRead<T>(
   engine: AccessReadTestEngine,

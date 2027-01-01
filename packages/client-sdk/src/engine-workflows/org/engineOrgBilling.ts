@@ -50,6 +50,8 @@ function rethrowBillingError(error: unknown): never {
   throw error;
 }
 
+type WorkflowData = Readonly<Record<string, unknown>>;
+
 async function runBillingWorkflow<T>(
   client: EngineClient,
   input: EngineRemoteBillingWorkflowInput,
@@ -64,8 +66,6 @@ async function runBillingWorkflow<T>(
     rethrowBillingError(error);
   }
 }
-
-type WorkflowData = Readonly<Record<string, unknown>>;
 
 /** What `value` is as `schema` has it, or null if it is not that. */
 function parsedOrNull<T>(
