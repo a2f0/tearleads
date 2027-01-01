@@ -1,5 +1,7 @@
 //! Data types for organization read-model projections and presentation denials.
 
+use crate::repos::table_row;
+
 /// Projection scope stored in `organization_presentation_denials.projection`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OrgPresentationProjection {
@@ -55,6 +57,12 @@ pub struct OrgReadModelStateRow {
     pub organization_member_count: i64,
     /// ISO-8601 updated timestamp.
     pub updated_at: String,
+}
+
+table_row! { OrgReadModelStateRow in "organization_read_model_state" =>
+    organization_id, cursor, profile_document_id, member_group_id, member_group_state_hash,
+    organization_state_hash, organization_state_version, organization_key_epoch,
+    organization_key_fingerprint, organization_member_count, updated_at
 }
 
 /// Requester-scoped read-model row in `organization_read_model_requesters`.

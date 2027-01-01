@@ -2,7 +2,7 @@
 //! `document_recorded_attachment_slots`, and re-exported Loro window/isolation
 //! helpers.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 pub use super::document_loro::{
     DocumentLoroIsolation, DocumentLoroWindow, LoroRuntimeAttemptInput, LoroWindowKind,
@@ -12,8 +12,8 @@ pub use super::document_loro::{
     set_loro_isolation, write_loro_window,
 };
 use super::{
-    RepoError, exec_sql, in_batches, opt_text, query_all, req_text, row_exists, run_in_savepoint,
-    run_sql, text_binds,
+    RepoError, binds, exec_sql, in_batches, opt_text, query_all, req_text, row_exists,
+    run_in_savepoint, run_sql, text_binds,
 };
 
 /// Link operation stored in `document_intent_link_targets.operation`: whether the
@@ -240,13 +240,7 @@ pub fn record_attachment_slots<S: StoragePort + ?Sized>(
                      document_id = excluded.document_id,
                      seen_at = excluded.seen_at
                    WHERE document_recorded_attachment_slots.document_id != excluded.document_id"#,
-                vec![
-                    SqlValue::Text(app_kind.to_owned()),
-                    SqlValue::Text(local_id.to_owned()),
-                    SqlValue::Text(slot_id),
-                    SqlValue::Text(document_id.to_owned()),
-                    SqlValue::Text(seen_at.to_owned()),
-                ],
+                binds![app_kind, local_id, slot_id, document_id, seen_at],
             )?;
         }
         Ok(true)
@@ -412,10 +406,7 @@ pub fn list_document_attachment_repairs_requested<S: StoragePort + ?Sized>(
              AND attachment_repair_requested_at IS NOT NULL
            ORDER BY attachment_repair_requested_at ASC, local_id ASC
            LIMIT ?2"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Integer(limit),
-        ],
+        binds![app_kind, limit],
         |row| {
             Ok((
                 req_text(row, "documents", "local_id")?,

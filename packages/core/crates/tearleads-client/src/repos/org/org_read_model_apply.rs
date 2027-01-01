@@ -1,7 +1,7 @@
 //! Transactional application and binding-integrity checks for organization
 //! read-model snapshots and deltas.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 use tearleads_core::canonical::StringSet;
 
 use super::org_ops::delete_ordinary_org_provisioning_attempt_by_organization_id;
@@ -12,7 +12,7 @@ use super::org_read_model_types::{
     OrgReadModelStateRow, ReplacedGroupMembership,
 };
 use super::{
-    RepoError, exec_sql, in_batches, opt_text_bind, req_bool, req_i64, req_text, row_exists,
+    RepoError, binds, exec_sql, in_batches, req_bool, req_i64, req_text, row_exists,
     run_in_savepoint, run_sql, text_binds,
 };
 
@@ -77,13 +77,7 @@ fn upsert_requester_and_clear_denial<S: StoragePort + ?Sized>(
              is_org_admin = excluded.is_org_admin,
              applied_cursor = excluded.applied_cursor,
              updated_at = excluded.updated_at"#,
-        vec![
-            SqlValue::Text(org_id.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-            SqlValue::Integer(i64::from(is_org_admin)),
-            SqlValue::Text(cursor.to_owned()),
-            SqlValue::Text(updated_at.to_owned()),
-        ],
+        binds![org_id, user_id, is_org_admin, cursor, updated_at],
     )?;
     run_sql(
         tx,
@@ -151,13 +145,13 @@ fn apply_memberships_lane<S: StoragePort + ?Sized>(
                 r#"INSERT INTO "organization_read_model_group_members"
                      (organization_id, group_id, user_id, sort_order, state_hash, role)
                    VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
-                vec![
-                    SqlValue::Text(org_id.to_owned()),
-                    SqlValue::Text(entry.group_id.clone()),
-                    SqlValue::Text(m.user_id.clone()),
-                    SqlValue::Integer(sort_order),
-                    SqlValue::Text(entry.state_hash.clone()),
-                    SqlValue::Text(m.role.as_str().to_owned()),
+                binds![
+                    org_id,
+                    &entry.group_id,
+                    &m.user_id,
+                    sort_order,
+                    &entry.state_hash,
+                    m.role.as_str()
                 ],
             )?;
         }
@@ -314,18 +308,18 @@ fn upsert_org_read_model_state_row<S: StoragePort + ?Sized>(
              organization_key_fingerprint = excluded.organization_key_fingerprint,
              organization_member_count = excluded.organization_member_count,
              updated_at = excluded.updated_at"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(state.cursor.clone()),
-            opt_text_bind(state.profile_document_id.as_deref()),
-            SqlValue::Text(state.member_group_id.clone()),
-            SqlValue::Text(state.member_group_state_hash.clone()),
-            SqlValue::Text(state.organization_state_hash.clone()),
-            SqlValue::Integer(state.organization_state_version),
-            SqlValue::Integer(state.organization_key_epoch),
-            SqlValue::Text(state.organization_key_fingerprint.clone()),
-            SqlValue::Integer(state.organization_member_count),
-            SqlValue::Text(state.updated_at.clone()),
+        binds![
+            organization_id,
+            &state.cursor,
+            &state.profile_document_id,
+            &state.member_group_id,
+            &state.member_group_state_hash,
+            &state.organization_state_hash,
+            state.organization_state_version,
+            state.organization_key_epoch,
+            &state.organization_key_fingerprint,
+            state.organization_member_count,
+            &state.updated_at
         ],
     )
 }

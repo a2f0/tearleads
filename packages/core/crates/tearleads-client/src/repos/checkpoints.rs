@@ -1,7 +1,7 @@
 //! Monotonic anti-rollback checkpoints (`access_manifest_checkpoints`,
 //! `document_purge_checkpoints`, and `principal_policy_checkpoints`).
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 pub use super::checkpoint_decisions::{
     AccessManifestCheckpointDecision, DocumentPurgeCheckpointDecision, DocumentPurgeCheckpointRef,
@@ -15,8 +15,7 @@ pub use super::principal_policy_checkpoints::{
     list_principal_policy_checkpoints, pin_principal_policy_owner,
 };
 use super::restored_checkpoints::{ShownAt, VerifiedState, compare_with_restored_checkpoints};
-use super::row_reader::RowReader;
-use super::{RepoError, query_all, query_first, run_in_savepoint, run_sql, text_binds};
+use super::{RepoError, TableRow, query_all, run_in_savepoint, run_sql, table_row, text_binds};
 
 /// Monotonic anti-rollback pin in `access_manifest_checkpoints`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +34,10 @@ pub struct AccessManifestCheckpoint {
     pub updated_at: String,
 }
 
+table_row! { AccessManifestCheckpoint in "access_manifest_checkpoints" =>
+    object_kind, organization_id, object_id, epoch, manifest_hash, updated_at
+}
+
 /// Reads one `access_manifest_checkpoints` row by primary key.
 ///
 /// # Errors
@@ -45,27 +48,11 @@ pub fn get_access_manifest_checkpoint<S: StoragePort + ?Sized>(
     organization_id: &str,
     object_id: &str,
 ) -> Result<Option<AccessManifestCheckpoint>, RepoError> {
-    query_first(
+    AccessManifestCheckpoint::first(
         storage,
-        r#"SELECT object_kind, organization_id, object_id, epoch, manifest_hash, updated_at
-           FROM "access_manifest_checkpoints"
-           WHERE object_kind = ?1 AND organization_id = ?2 AND object_id = ?3"#,
+        "WHERE object_kind = ?1 AND organization_id = ?2 AND object_id = ?3",
         text_binds(&[object_kind, organization_id, object_id]),
-        decode_access_manifest_checkpoint,
     )
-}
-
-fn decode_access_manifest_checkpoint(row: &SqlRow) -> Result<AccessManifestCheckpoint, RepoError> {
-    let mut r = RowReader::new(row, "access_manifest_checkpoints");
-    let cp = AccessManifestCheckpoint {
-        object_kind: r.req_text("object_kind"),
-        organization_id: r.req_text("organization_id"),
-        object_id: r.req_text("object_id"),
-        epoch: r.req_i64("epoch"),
-        manifest_hash: r.req_text("manifest_hash"),
-        updated_at: r.req_text("updated_at"),
-    };
-    r.finish(cp)
 }
 
 /// Lists the checkpoints of one object under every organization, the first one
@@ -98,7 +85,7 @@ pub fn list_access_manifest_checkpoints_of_object<S: StoragePort + ?Sized>(
              ON c.object_kind = ?1 AND c.organization_id = orgs.id AND c.object_id = ?2
            ORDER BY c.rowid"#,
         text_binds(&[object_kind, object_id]),
-        decode_access_manifest_checkpoint,
+        AccessManifestCheckpoint::decode,
     )
 }
 
@@ -218,23 +205,12 @@ pub fn advance_access_manifest_checkpoint_along<S: StoragePort + ?Sized>(
                 )
             });
         }
-        run_sql(
+        candidate.insert(
             tx,
-            r#"INSERT INTO "access_manifest_checkpoints"
-                 (object_kind, organization_id, object_id, epoch, manifest_hash, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-               ON CONFLICT (object_kind, organization_id, object_id) DO UPDATE SET
+            "ON CONFLICT (object_kind, organization_id, object_id) DO UPDATE SET
                  epoch = excluded.epoch,
                  manifest_hash = excluded.manifest_hash,
-                 updated_at = excluded.updated_at"#,
-            vec![
-                SqlValue::Text(candidate.object_kind.clone()),
-                SqlValue::Text(candidate.organization_id.clone()),
-                SqlValue::Text(candidate.object_id.clone()),
-                SqlValue::Integer(candidate.epoch),
-                SqlValue::Text(candidate.manifest_hash.clone()),
-                SqlValue::Text(candidate.updated_at.clone()),
-            ],
+                 updated_at = excluded.updated_at",
         )?;
         Ok(candidate.clone())
     })
@@ -255,6 +231,10 @@ pub struct DocumentPurgeCheckpoint {
     pub updated_at: String,
 }
 
+table_row! { DocumentPurgeCheckpoint in "document_purge_checkpoints" =>
+    document_id, organization_id, document_manifest_hash, purge_event_hash, updated_at
+}
+
 /// Reads one `document_purge_checkpoints` row by `document_id`.
 ///
 /// # Errors
@@ -263,22 +243,10 @@ pub fn get_document_purge_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
 ) -> Result<Option<DocumentPurgeCheckpoint>, RepoError> {
-    query_first(
+    DocumentPurgeCheckpoint::first(
         storage,
-        r#"SELECT document_id, organization_id, document_manifest_hash, purge_event_hash, updated_at
-           FROM "document_purge_checkpoints" WHERE document_id = ?1"#,
+        "WHERE document_id = ?1",
         text_binds(&[document_id]),
-        |row| {
-            let mut r = RowReader::new(row, "document_purge_checkpoints");
-            let cp = DocumentPurgeCheckpoint {
-                document_id: r.req_text("document_id"),
-                organization_id: r.req_text("organization_id"),
-                document_manifest_hash: r.req_text("document_manifest_hash"),
-                purge_event_hash: r.req_text("purge_event_hash"),
-                updated_at: r.req_text("updated_at"),
-            };
-            r.finish(cp)
-        },
     )
 }
 

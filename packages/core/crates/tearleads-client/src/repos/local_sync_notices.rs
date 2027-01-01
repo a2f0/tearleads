@@ -1,10 +1,10 @@
 //! Repository for the notices of `local_sync_notices` and `folders_left_out`.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::{
-    RepoError, RowReader, exec_changed, exec_sql, opt_text, opt_text_bind, req_text,
-    run_in_savepoint, run_sql, text_binds,
+    RepoError, TableRow, binds, exec_changed, exec_sql, opt_text, req_text, run_in_savepoint,
+    run_sql, table_row, text_binds,
 };
 
 /// Maximum `local_sync_notices` rows retained locally.
@@ -36,6 +36,10 @@ pub struct LocalSyncNoticeRecord {
     pub created_at: String,
 }
 
+table_row! { LocalSyncNoticeRecord in "local_sync_notices" =>
+    id, kind, organization_id, object_id, refusal_code, message, created_at
+}
+
 /// Inserts a `local_sync_notices` row and prunes all overflow beyond
 /// [`MAX_LOCAL_SYNC_NOTICES`] (`200`) in one `LIMIT -1 OFFSET` pass atomically
 /// inside a savepoint.
@@ -47,21 +51,7 @@ pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
     notice: &LocalSyncNoticeRecord,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "record_sync_notice", |tx| {
-        run_sql(
-            tx,
-            r#"INSERT INTO "local_sync_notices"
-                 (id, kind, organization_id, object_id, refusal_code, message, created_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
-            vec![
-                SqlValue::Text(notice.id.clone()),
-                SqlValue::Text(notice.kind.clone()),
-                opt_text_bind(notice.organization_id.as_deref()),
-                SqlValue::Text(notice.object_id.clone()),
-                SqlValue::Text(notice.refusal_code.clone()),
-                SqlValue::Text(notice.message.clone()),
-                SqlValue::Text(notice.created_at.clone()),
-            ],
-        )?;
+        notice.insert(tx, "")?;
         run_sql(
             tx,
             r#"DELETE FROM "local_sync_notices"
@@ -70,9 +60,7 @@ pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
                  ORDER BY created_at DESC, id DESC
                  LIMIT -1 OFFSET ?1
                )"#,
-            vec![SqlValue::Integer(
-                i64::try_from(MAX_LOCAL_SYNC_NOTICES).unwrap_or(200),
-            )],
+            binds![i64::try_from(MAX_LOCAL_SYNC_NOTICES).unwrap_or(200)],
         )
     })
 }
@@ -85,30 +73,8 @@ pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
 pub fn list_local_sync_notices<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<LocalSyncNoticeRecord>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT id, kind, organization_id, object_id, refusal_code, message, created_at
-           FROM "local_sync_notices"
-           ORDER BY created_at DESC, id DESC"#,
-        Vec::new(),
-    )?;
-    let mut notices: Vec<LocalSyncNoticeRecord> = res
-        .rows
-        .iter()
-        .map(|row| {
-            let mut r = RowReader::new(row, "local_sync_notices");
-            let rec = LocalSyncNoticeRecord {
-                id: r.req_text("id"),
-                kind: r.req_text("kind"),
-                organization_id: r.opt_text("organization_id"),
-                object_id: r.req_text("object_id"),
-                refusal_code: r.req_text("refusal_code"),
-                message: r.req_text("message"),
-                created_at: r.req_text("created_at"),
-            };
-            r.finish(rec)
-        })
-        .collect::<Result<_, RepoError>>()?;
+    let mut notices =
+        LocalSyncNoticeRecord::all(storage, "ORDER BY created_at DESC, id DESC", Vec::new())?;
     notices.extend(list_folders_left_out(storage)?);
     Ok(notices)
 }

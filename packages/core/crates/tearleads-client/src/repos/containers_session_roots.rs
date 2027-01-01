@@ -4,7 +4,8 @@
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{
-    RepoError, opt_text_bind, query_all, query_first, req_text, row_exists, run_sql, text_binds,
+    RepoError, TableRow, binds, query_all, query_first, req_text, row_exists, run_sql, table_row,
+    text_binds,
 };
 
 /// Verified root/system-folder binding in `verified_session_roots`.
@@ -46,14 +47,14 @@ pub fn upsert_verified_session_root<S: StoragePort + ?Sized>(
              root_create_signer_user_id = excluded.root_create_signer_user_id,
              parent_id = excluded.parent_id,
              system_slot = excluded.system_slot"#,
-        vec![
-            SqlValue::Text(root.organization_id.clone()),
-            SqlValue::Text(root.container_id.clone()),
-            SqlValue::Text(root.create_signer_user_id.clone()),
-            SqlValue::Text(root.root_container_id.clone()),
-            SqlValue::Text(root.root_create_signer_user_id.clone()),
-            opt_text_bind(root.parent_id.as_deref()),
-            opt_text_bind(root.system_slot.as_deref()),
+        binds![
+            &root.organization_id,
+            &root.container_id,
+            &root.create_signer_user_id,
+            &root.root_container_id,
+            &root.root_create_signer_user_id,
+            &root.parent_id,
+            &root.system_slot
         ],
     )
 }
@@ -74,10 +75,7 @@ pub fn list_verified_organization_roots<S: StoragePort + ?Sized>(
            WHERE organization_id = ?1 AND parent_id IS NULL AND system_slot IS NULL
              AND (?2 IS NULL OR create_signer_user_id = ?2)
            ORDER BY rowid"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            opt_text_bind(create_signer_user_id),
-        ],
+        binds![organization_id, create_signer_user_id],
         |row| req_text(row, "verified_session_roots", "container_id"),
     )
 }
@@ -142,6 +140,11 @@ pub struct PersonalRootProof {
     pub updated_at: String,
 }
 
+table_row! { PersonalRootProof in "personal_root_proofs" =>
+    organization_id, container_id, signer_user_id, signer_key_fingerprint, event_json,
+    body_json, updated_at
+}
+
 fn proof_bindings(proof: &PersonalRootProof) -> Vec<SqlValue> {
     text_binds(&[
         &proof.organization_id,
@@ -152,20 +155,6 @@ fn proof_bindings(proof: &PersonalRootProof) -> Vec<SqlValue> {
         &proof.body_json,
         &proof.updated_at,
     ])
-}
-
-fn read_personal_root_proof(row: &crate::ports::SqlRow) -> Result<PersonalRootProof, RepoError> {
-    let mut r = super::RowReader::new(row, "personal_root_proofs");
-    let rec = PersonalRootProof {
-        organization_id: r.req_text("organization_id"),
-        container_id: r.req_text("container_id"),
-        signer_user_id: r.req_text("signer_user_id"),
-        signer_key_fingerprint: r.req_text("signer_key_fingerprint"),
-        event_json: r.req_text("event_json"),
-        body_json: r.req_text("body_json"),
-        updated_at: r.req_text("updated_at"),
-    };
-    r.finish(rec)
 }
 
 /// Upserts a signed personal-root creation proof into `personal_root_proofs`.
@@ -218,14 +207,7 @@ pub fn insert_personal_root_proof_if_absent<S: StoragePort + ?Sized>(
 pub fn list_personal_root_proofs<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<PersonalRootProof>, RepoError> {
-    query_all(
-        storage,
-        r#"SELECT organization_id, container_id, signer_user_id,
-                  signer_key_fingerprint, event_json, body_json, updated_at
-           FROM "personal_root_proofs""#,
-        Vec::new(),
-        read_personal_root_proof,
-    )
+    PersonalRootProof::all(storage, "", Vec::new())
 }
 
 /// Immutable replay fence row in `superseded_container_bindings`.
@@ -239,6 +221,10 @@ pub struct SupersededContainerBinding {
     pub superseded_at: String,
 }
 
+table_row! { SupersededContainerBinding in "superseded_container_bindings" =>
+    container_id, organization_id, superseded_at
+}
+
 /// Lists all stored `superseded_container_bindings` rows.
 ///
 /// # Errors
@@ -246,21 +232,7 @@ pub struct SupersededContainerBinding {
 pub fn list_superseded_container_bindings<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<SupersededContainerBinding>, RepoError> {
-    query_all(
-        storage,
-        r#"SELECT container_id, organization_id, superseded_at
-           FROM "superseded_container_bindings""#,
-        Vec::new(),
-        |row| {
-            let mut r = super::RowReader::new(row, "superseded_container_bindings");
-            let rec = SupersededContainerBinding {
-                container_id: r.req_text("container_id"),
-                organization_id: r.req_text("organization_id"),
-                superseded_at: r.req_text("superseded_at"),
-            };
-            r.finish(rec)
-        },
-    )
+    SupersededContainerBinding::all(storage, "", Vec::new())
 }
 
 /// Reads the `personal_root_proofs` row for `(organization_id, container_id)`.
@@ -272,14 +244,10 @@ pub fn get_personal_root_proof<S: StoragePort + ?Sized>(
     organization_id: &str,
     container_id: &str,
 ) -> Result<Option<PersonalRootProof>, RepoError> {
-    query_first(
+    PersonalRootProof::first(
         storage,
-        r#"SELECT organization_id, container_id, signer_user_id,
-                  signer_key_fingerprint, event_json, body_json, updated_at
-           FROM "personal_root_proofs"
-           WHERE organization_id = ?1 AND container_id = ?2"#,
+        "WHERE organization_id = ?1 AND container_id = ?2",
         text_binds(&[organization_id, container_id]),
-        read_personal_root_proof,
     )
 }
 

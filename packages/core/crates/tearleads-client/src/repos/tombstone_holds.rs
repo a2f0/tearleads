@@ -6,11 +6,12 @@
 //! [`shown_links_sql`] or [`list_shown_document_container_links`]. Every one that
 //! stores which folder shows a document first does it with [`first_folder_sql`].
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlValue, StoragePort};
 
 use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
-use super::row_reader::RowReader;
-use super::{RepoError, exec_sql, query_all, req_text, run_sql, text_binds};
+use super::{
+    RepoError, TableRow, binds, exec_sql, query_all, req_text, run_sql, table_row, text_binds,
+};
 
 /// Base retry delay (`15 min`) for held container-document tombstones.
 pub const HELD_TOMBSTONE_RETRY_INTERVAL_MS: i64 = 15 * 60 * 1000;
@@ -18,7 +19,6 @@ pub const HELD_TOMBSTONE_RETRY_INTERVAL_MS: i64 = 15 * 60 * 1000;
 pub const HELD_TOMBSTONE_MAX_BACKOFF_DOUBLINGS: u32 = 7;
 
 const TABLE: &str = "container_document_tombstone_holds";
-const COLUMNS: &str = "document_id, container_id, tombstoned_at, attempts, hidden, updated_at";
 
 /// Computes exponential retry delay in milliseconds for `attempts` (capped at 32h).
 #[must_use]
@@ -46,6 +46,10 @@ pub struct ContainerDocumentTombstoneHold {
     pub updated_at: String,
 }
 
+table_row! { ContainerDocumentTombstoneHold in TABLE =>
+    document_id, container_id, tombstoned_at, attempts, hidden, updated_at
+}
+
 impl ContainerDocumentTombstoneHold {
     /// Whether there is no tombstone and no link, but a listing that names the
     /// document in this container.
@@ -59,19 +63,6 @@ impl ContainerDocumentTombstoneHold {
     pub const fn hides_link(&self) -> bool {
         self.hidden && !self.is_claim()
     }
-}
-
-fn parse_hold_row(row: &SqlRow) -> Result<ContainerDocumentTombstoneHold, RepoError> {
-    let mut r = RowReader::new(row, TABLE);
-    let hold = ContainerDocumentTombstoneHold {
-        document_id: r.req_text("document_id"),
-        container_id: r.req_text("container_id"),
-        tombstoned_at: r.req_text("tombstoned_at"),
-        attempts: r.req_i64("attempts"),
-        hidden: r.req_bool("hidden"),
-        updated_at: r.req_text("updated_at"),
-    };
-    r.finish(hold)
 }
 
 /// The link rows that are not hidden, as a table expression with the columns
@@ -129,15 +120,8 @@ fn list_holds<S: StoragePort + ?Sized>(
     condition: &str,
     bindings: Vec<SqlValue>,
 ) -> Result<Vec<ContainerDocumentTombstoneHold>, RepoError> {
-    query_all(
-        storage,
-        &format!(
-            r#"SELECT {COLUMNS} FROM "{TABLE}" WHERE {condition}
-               ORDER BY attempts, document_id, container_id"#
-        ),
-        bindings,
-        parse_hold_row,
-    )
+    let clauses = format!("WHERE {condition} ORDER BY attempts, document_id, container_id");
+    ContainerDocumentTombstoneHold::all(storage, &clauses, bindings)
 }
 
 /// Lists the holds of one document.
@@ -160,11 +144,7 @@ pub fn list_tombstone_holds_below<S: StoragePort + ?Sized>(
     storage: &mut S,
     max_attempts: i64,
 ) -> Result<Vec<ContainerDocumentTombstoneHold>, RepoError> {
-    list_holds(
-        storage,
-        "attempts < ?1",
-        vec![SqlValue::Integer(max_attempts)],
-    )
+    list_holds(storage, "attempts < ?1", binds![max_attempts])
 }
 
 /// Stores `hold` in place of the one for the same placement.
@@ -175,20 +155,14 @@ pub fn save_tombstone_hold<S: StoragePort + ?Sized>(
     storage: &mut S,
     hold: &ContainerDocumentTombstoneHold,
 ) -> Result<(), RepoError> {
+    let columns = ContainerDocumentTombstoneHold::COLUMNS;
     run_sql(
         storage,
         &format!(
-            r#"INSERT OR REPLACE INTO "{TABLE}" ({COLUMNS})
+            r#"INSERT OR REPLACE INTO "{TABLE}" ({columns})
                VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#
         ),
-        vec![
-            SqlValue::Text(hold.document_id.clone()),
-            SqlValue::Text(hold.container_id.clone()),
-            SqlValue::Text(hold.tombstoned_at.clone()),
-            SqlValue::Integer(hold.attempts),
-            SqlValue::Integer(i64::from(hold.hidden)),
-            SqlValue::Text(hold.updated_at.clone()),
-        ],
+        hold.bindings(),
     )
 }
 

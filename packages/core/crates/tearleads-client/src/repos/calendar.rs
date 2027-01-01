@@ -6,9 +6,8 @@ use std::collections::BTreeMap;
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::row_reader::RowReader;
 use super::{
-    RepoError, exec_sql, opt_text_bind, query_all, req_i64, run_in_savepoint, run_sql, text_binds,
+    RepoError, TableRow, binds, exec_sql, req_i64, run_in_savepoint, run_sql, table_row, text_binds,
 };
 
 /// Calendar index ledger row in `document_calendar_index`.
@@ -69,6 +68,12 @@ pub struct DocumentCalendarItem {
     pub row_id: Option<String>,
 }
 
+table_row! { DocumentCalendarItem in "document_calendar_items" =>
+    local_id, item_key, category, title, all_day, start_date, start_time, end_date,
+    end_time, time_zone, location, notes, repeat, repeat_interval, repeat_until, exdates,
+    row_id
+}
+
 const FTS_TABLES: [&str; 2] = [
     "document_calendar_items_fts_word",
     "document_calendar_items_fts_trigram",
@@ -126,24 +131,24 @@ const ITEM_KEY: usize = 1;
 
 /// The values `item` is stored as, one per [`ITEM_COLUMNS`] entry.
 fn item_bindings(local_id: &str, item: &DocumentCalendarItem) -> Vec<SqlValue> {
-    vec![
-        SqlValue::Text(local_id.to_owned()),
-        SqlValue::Text(item.item_key.clone()),
-        SqlValue::Text(item.category.clone()),
-        SqlValue::Text(item.title.clone()),
-        SqlValue::Integer(i64::from(item.all_day)),
-        SqlValue::Text(item.start_date.clone()),
-        opt_text_bind(item.start_time.as_deref()),
-        SqlValue::Text(item.end_date.clone()),
-        opt_text_bind(item.end_time.as_deref()),
-        opt_text_bind(item.time_zone.as_deref()),
-        SqlValue::Text(item.location.clone()),
-        SqlValue::Text(item.notes.clone()),
-        SqlValue::Text(item.repeat.clone()),
-        SqlValue::Integer(item.repeat_interval),
-        opt_text_bind(item.repeat_until.as_deref()),
-        SqlValue::Text(item.exdates.clone()),
-        opt_text_bind(item.row_id.as_deref()),
+    binds![
+        local_id,
+        &item.item_key,
+        &item.category,
+        &item.title,
+        item.all_day,
+        &item.start_date,
+        &item.start_time,
+        &item.end_date,
+        &item.end_time,
+        &item.time_zone,
+        &item.location,
+        &item.notes,
+        &item.repeat,
+        item.repeat_interval,
+        &item.repeat_until,
+        &item.exdates,
+        &item.row_id
     ]
 }
 
@@ -185,7 +190,7 @@ fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
                    FROM "document_calendar_items"
                    WHERE calendar_item_rowid > ?1"#
             ),
-            vec![SqlValue::Integer(last)],
+            binds![last],
         )?;
     }
     Ok(())
@@ -261,11 +266,11 @@ fn remove_stale_calendar_items<S: StoragePort + ?Sized>(
             .zip(kept)
             .filter(|(_, kept)| !kept)
             .map(|(row, _)| {
-                Ok(vec![SqlValue::Integer(req_i64(
+                Ok(binds![req_i64(
                     row,
                     "document_calendar_items",
                     "calendar_item_rowid",
-                )?)])
+                )?])
             })
             .collect::<Result<Vec<_>, RepoError>>()?;
         delete_calendar_items_where(tx, "calendar_item_rowid", &stale)?;
@@ -334,14 +339,14 @@ pub fn replace_document_calendar<S: StoragePort + ?Sized>(
                  calendar_color = excluded.calendar_color,
                  calendar_description = excluded.calendar_description,
                  calendar_time_zone = excluded.calendar_time_zone"#,
-            vec![
-                SqlValue::Text(index.local_id.clone()),
-                SqlValue::Integer(index.index_version),
-                SqlValue::Text(index.snapshot_end_version.clone()),
-                SqlValue::Integer(i64::from(index.is_calendar_source)),
-                opt_text_bind(index.calendar_color.as_deref()),
-                opt_text_bind(index.calendar_description.as_deref()),
-                opt_text_bind(index.calendar_time_zone.as_deref()),
+            binds![
+                &index.local_id,
+                index.index_version,
+                &index.snapshot_end_version,
+                index.is_calendar_source,
+                &index.calendar_color,
+                &index.calendar_description,
+                &index.calendar_time_zone
             ],
         )?;
         insert_calendar_items_and_fts(tx, &missing)
@@ -359,38 +364,12 @@ pub fn query_calendar_items_overlapping<S: StoragePort + ?Sized>(
     start_date: &str,
     end_date: &str,
 ) -> Result<Vec<DocumentCalendarItem>, RepoError> {
-    query_all(
+    DocumentCalendarItem::all(
         storage,
-        r#"SELECT local_id, item_key, category, title, all_day, start_date, start_time,
-                  end_date, end_time, time_zone, location, notes, repeat, repeat_interval,
-                  repeat_until, exdates, row_id
-           FROM "document_calendar_items"
-           WHERE (repeat = '' AND start_date <= ?2 AND end_date >= ?1)
-              OR (repeat <> '' AND start_date <= ?2 AND (repeat_until IS NULL OR repeat_until >= ?1))
-           ORDER BY start_date ASC, local_id ASC, item_key ASC"#,
+        "WHERE (repeat = '' AND start_date <= ?2 AND end_date >= ?1)
+            OR (repeat <> '' AND start_date <= ?2
+                AND (repeat_until IS NULL OR repeat_until >= ?1))
+         ORDER BY start_date ASC, local_id ASC, item_key ASC",
         text_binds(&[start_date, end_date]),
-        |row| {
-            let mut r = RowReader::new(row, "document_calendar_items");
-            let item = DocumentCalendarItem {
-                local_id: r.req_text("local_id"),
-                item_key: r.req_text("item_key"),
-                category: r.req_text("category"),
-                title: r.req_text("title"),
-                all_day: r.req_bool("all_day"),
-                start_date: r.req_text("start_date"),
-                start_time: r.opt_text("start_time"),
-                end_date: r.req_text("end_date"),
-                end_time: r.opt_text("end_time"),
-                time_zone: r.opt_text("time_zone"),
-                location: r.req_text("location"),
-                notes: r.req_text("notes"),
-                repeat: r.req_text("repeat"),
-                repeat_interval: r.req_i64("repeat_interval"),
-                repeat_until: r.opt_text("repeat_until"),
-                exdates: r.req_text("exdates"),
-                row_id: r.opt_text("row_id"),
-            };
-            r.finish(item)
-        },
     )
 }

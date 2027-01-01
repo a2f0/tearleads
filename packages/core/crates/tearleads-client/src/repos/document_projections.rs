@@ -6,8 +6,8 @@ use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
 use super::tombstone_holds::first_folder_sql;
 use super::{
-    RepoError, exec_sql, opt_text_bind, query_all, query_first, req_text, run_in_savepoint,
-    run_sql, text_binds,
+    RepoError, TableRow, binds, exec_sql, query_all, req_text, run_in_savepoint, run_sql,
+    table_row, text_binds,
 };
 
 /// Summary projection row in `document_projection`.
@@ -29,6 +29,11 @@ pub struct DocumentProjectionRecord {
     pub title: String,
     /// ISO-8601 timestamp used for list ordering.
     pub updated_at: String,
+}
+
+table_row! { DocumentProjectionRecord in "document_projection" =>
+    local_id, document_id, container_id, organization_id, document_kind, icon, title,
+    updated_at
 }
 
 /// Atomically replaces a document's projected container links in
@@ -106,16 +111,7 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
                  AND (document_id, container_id, organization_id, document_kind, icon, title)
                    IS (?2, {folder}, ?4, ?5, ?6, ?7)"#
             ),
-            bindings: vec![
-                SqlValue::Text(summary.local_id.clone()),
-                opt_text_bind(summary.document_id.as_deref()),
-                opt_text_bind(summary.container_id.as_deref()),
-                opt_text_bind(summary.organization_id.as_deref()),
-                SqlValue::Text(summary.document_kind.clone()),
-                opt_text_bind(summary.icon.as_deref()),
-                SqlValue::Text(summary.title.clone()),
-                SqlValue::Text(summary.updated_at.clone()),
-            ],
+            bindings: summary.bindings(),
         };
         if tx.exec(&write)?.rows_affected == 0 {
             write.sql = format!(
@@ -140,11 +136,7 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
                ON CONFLICT (local_id) DO UPDATE SET
                  text = excluded.text,
                  attachment_names = excluded.attachment_names"#,
-            vec![
-                SqlValue::Text(summary.local_id.clone()),
-                SqlValue::Text(plain_text.to_owned()),
-                opt_text_bind(attachment_names_json),
-            ],
+            binds![&summary.local_id, plain_text, attachment_names_json],
         )
     })
 }
@@ -174,6 +166,11 @@ pub struct ContactProjectionRecord {
     pub is_self: bool,
     /// ISO-8601 projection timestamp.
     pub updated_at: String,
+}
+
+table_row! { ContactProjectionRecord in "contact_projection" =>
+    local_id, document_id, container_id, first_name, last_name, nickname, birthday, user_id,
+    encapsulation_public_key, is_self, updated_at
 }
 
 /// Deletes a document's summary and text projection rows (`document_projection_text`
@@ -233,19 +230,7 @@ pub fn upsert_contact_projection<S: StoragePort + ?Sized>(
              is_self = excluded.is_self,
              updated_at = excluded.updated_at"#
         ),
-        vec![
-            SqlValue::Text(row.local_id.clone()),
-            opt_text_bind(row.document_id.as_deref()),
-            opt_text_bind(row.container_id.as_deref()),
-            SqlValue::Text(row.first_name.clone()),
-            SqlValue::Text(row.last_name.clone()),
-            SqlValue::Text(row.nickname.clone()),
-            SqlValue::Text(row.birthday.clone()),
-            opt_text_bind(row.user_id.as_deref()),
-            opt_text_bind(row.encapsulation_public_key.as_deref()),
-            SqlValue::Integer(i64::from(row.is_self)),
-            SqlValue::Text(row.updated_at.clone()),
-        ],
+        row.bindings(),
     )
 }
 
@@ -262,24 +247,6 @@ pub fn delete_contact_projection<S: StoragePort + ?Sized>(
         r#"DELETE FROM "contact_projection" WHERE local_id = ?1"#,
         text_binds(&[local_id]),
     )
-}
-
-fn decode_contact_row(row: &crate::ports::SqlRow) -> Result<ContactProjectionRecord, RepoError> {
-    let mut r = super::RowReader::new(row, "contact_projection");
-    let rec = ContactProjectionRecord {
-        local_id: r.req_text("local_id"),
-        document_id: r.opt_text("document_id"),
-        container_id: r.opt_text("container_id"),
-        first_name: r.req_text("first_name"),
-        last_name: r.req_text("last_name"),
-        nickname: r.req_text("nickname"),
-        birthday: r.req_text("birthday"),
-        user_id: r.opt_text("user_id"),
-        encapsulation_public_key: r.opt_text("encapsulation_public_key"),
-        is_self: r.req_bool("is_self"),
-        updated_at: r.req_text("updated_at"),
-    };
-    r.finish(rec)
 }
 
 /// Returns `(has_contact_projection, has_calendar_projection)` for `local_id`
@@ -321,14 +288,7 @@ pub fn get_contact_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<Option<ContactProjectionRecord>, RepoError> {
-    query_first(
-        storage,
-        r#"SELECT local_id, document_id, container_id, first_name, last_name,
-                  nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
-           FROM "contact_projection" WHERE local_id = ?1"#,
-        text_binds(&[local_id]),
-        decode_contact_row,
-    )
+    ContactProjectionRecord::first(storage, "WHERE local_id = ?1", text_binds(&[local_id]))
 }
 
 /// Lists `contact_projection` rows (optionally filtered by `container_id`),
@@ -342,29 +302,16 @@ pub fn list_contact_projections<S: StoragePort + ?Sized>(
     limit: usize,
 ) -> Result<Vec<ContactProjectionRecord>, RepoError> {
     let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-    let res = if let Some(cid) = container_id {
-        exec_sql(
-            storage,
-            r#"SELECT local_id, document_id, container_id, first_name, last_name,
-                      nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
-               FROM "contact_projection"
-               WHERE container_id = ?1
-               ORDER BY first_name ASC, last_name ASC, local_id ASC
-               LIMIT ?2"#,
-            vec![SqlValue::Text(cid.to_owned()), SqlValue::Integer(limit_i64)],
-        )?
-    } else {
-        exec_sql(
-            storage,
-            r#"SELECT local_id, document_id, container_id, first_name, last_name,
-                      nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
-               FROM "contact_projection"
-               ORDER BY first_name ASC, last_name ASC, local_id ASC
-               LIMIT ?1"#,
-            vec![SqlValue::Integer(limit_i64)],
-        )?
+    let Some(container_id) = container_id else {
+        let clauses = "ORDER BY first_name ASC, last_name ASC, local_id ASC LIMIT ?1";
+        return ContactProjectionRecord::all(storage, clauses, binds![limit_i64]);
     };
-    res.rows.iter().map(decode_contact_row).collect()
+    ContactProjectionRecord::all(
+        storage,
+        "WHERE container_id = ?1
+         ORDER BY first_name ASC, last_name ASC, local_id ASC LIMIT ?2",
+        binds![container_id, limit_i64],
+    )
 }
 
 /// Updates the primary `container_id` on `document_projection` and
@@ -386,36 +333,10 @@ pub fn update_document_projection_container<S: StoragePort + ?Sized>(
             &format!(
                 "UPDATE {table} SET container_id = {folder}, updated_at = ?3 WHERE local_id = ?1"
             ),
-            vec![
-                SqlValue::Text(local_id.to_owned()),
-                opt_text_bind(container_id),
-                SqlValue::Text(updated_at.to_owned()),
-            ],
+            binds![local_id, container_id, updated_at],
         )?;
     }
     Ok(())
-}
-
-/// Decodes the `document_projection` columns of `row`, which may carry
-/// columns of joined tables besides.
-///
-/// # Errors
-/// Returns [`RepoError::CorruptRow`].
-pub fn decode_document_projection_row(
-    row: &crate::ports::SqlRow,
-) -> Result<DocumentProjectionRecord, RepoError> {
-    let mut r = super::RowReader::new(row, "document_projection");
-    let rec = DocumentProjectionRecord {
-        local_id: r.req_text("local_id"),
-        document_id: r.opt_text("document_id"),
-        container_id: r.opt_text("container_id"),
-        organization_id: r.opt_text("organization_id"),
-        document_kind: r.req_text("document_kind"),
-        icon: r.opt_text("icon"),
-        title: r.req_text("title"),
-        updated_at: r.req_text("updated_at"),
-    };
-    r.finish(rec)
 }
 
 /// Reads one `document_projection` summary row by `local_id`, if present.
@@ -426,15 +347,7 @@ pub fn get_document_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<Option<DocumentProjectionRecord>, RepoError> {
-    query_first(
-        storage,
-        r#"SELECT local_id, document_id, container_id, organization_id,
-                  document_kind, icon, title, updated_at
-           FROM "document_projection"
-           WHERE local_id = ?1"#,
-        text_binds(&[local_id]),
-        decode_document_projection_row,
-    )
+    DocumentProjectionRecord::first(storage, "WHERE local_id = ?1", text_binds(&[local_id]))
 }
 
 /// Lists `document_projection` summaries in a container ordered newest-first
@@ -446,14 +359,9 @@ pub fn list_document_projections_in_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Vec<DocumentProjectionRecord>, RepoError> {
-    query_all(
+    DocumentProjectionRecord::all(
         storage,
-        r#"SELECT local_id, document_id, container_id, organization_id,
-                  document_kind, icon, title, updated_at
-           FROM "document_projection"
-           WHERE container_id = ?1
-           ORDER BY updated_at DESC, local_id ASC"#,
+        "WHERE container_id = ?1 ORDER BY updated_at DESC, local_id ASC",
         text_binds(&[container_id]),
-        decode_document_projection_row,
     )
 }

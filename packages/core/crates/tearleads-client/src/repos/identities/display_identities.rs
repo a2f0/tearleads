@@ -14,7 +14,7 @@ use crate::ports::{SqlValue, StoragePort};
 use super::device_enrollments::get_user_device_enrollment;
 use super::own_device_labels::{format_own_device_label, list_own_device_labels};
 use super::typed_places::encode_json_string_array;
-use super::{RepoError, RowReader, exec_sql};
+use super::{RepoError, RowReader, binds, exec_sql};
 
 const UNTITLED_CONTACT: &str = "Untitled contact";
 
@@ -141,11 +141,7 @@ fn query_org_directory_display_entries<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         ORG_DIR_DISPLAY_SQL,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            filter_bind,
-            roster_slot_bind,
-        ],
+        binds![organization_id, filter_bind, roster_slot_bind],
     )?;
     // Rows arrive sorted by `(user_id ASC, is_canonical DESC, updated_at DESC, local_id DESC)`,
     // so the first usable display_name per `user_id` is the winner.

@@ -3,7 +3,7 @@
 
 use crate::ports::StoragePort;
 
-use super::{RepoError, query_first, req_text, row_exists, run_in_savepoint, run_sql, text_binds};
+use super::{RepoError, TableRow, row_exists, run_in_savepoint, run_sql, table_row, text_binds};
 
 /// Immutable organization founder pin in `organization_founders`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,10 @@ pub struct OrganizationFounderPin {
     pub genesis_state_hash: String,
 }
 
+table_row! { OrganizationFounderPin in "organization_founders" =>
+    organization_id, user_id, signing_key_fingerprint, genesis_state_hash
+}
+
 /// Loads the immutable `organization_founders` pin for `organization_id`, if any.
 ///
 /// # Errors
@@ -26,23 +30,10 @@ pub fn get_organization_founder<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Option<OrganizationFounderPin>, RepoError> {
-    query_first(
+    OrganizationFounderPin::first(
         storage,
-        r#"SELECT organization_id, user_id, signing_key_fingerprint, genesis_state_hash
-           FROM "organization_founders" WHERE organization_id = ?1"#,
+        "WHERE organization_id = ?1",
         text_binds(&[organization_id]),
-        |row| {
-            Ok(OrganizationFounderPin {
-                organization_id: req_text(row, "organization_founders", "organization_id")?,
-                user_id: req_text(row, "organization_founders", "user_id")?,
-                signing_key_fingerprint: req_text(
-                    row,
-                    "organization_founders",
-                    "signing_key_fingerprint",
-                )?,
-                genesis_state_hash: req_text(row, "organization_founders", "genesis_state_hash")?,
-            })
-        },
     )
 }
 

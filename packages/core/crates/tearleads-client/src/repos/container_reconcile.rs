@@ -1,16 +1,13 @@
 //! Repositories for `container_metadata_revalidations` and
 //! `dormant_container_metadata`.
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 pub use super::dormant_metadata::{
     DormantContainerMetadata, clear_dormant_container_metadata,
     list_dormant_container_metadata_by_org, retain_dormant_container_metadata,
 };
-use super::{
-    RepoError, exec_changed, exec_sql, query_all, query_first, req_i64, req_text, run_sql,
-    text_binds,
-};
+use super::{RepoError, TableRow, exec_changed, exec_sql, query_first, table_row, text_binds};
 
 /// Persisted row in `container_metadata_revalidations`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,14 +22,8 @@ pub struct ContainerMetadataRevalidation {
     pub requested_at: String,
 }
 
-fn parse_meta_reval(row: &SqlRow) -> Result<ContainerMetadataRevalidation, RepoError> {
-    let table = "container_metadata_revalidations";
-    Ok(ContainerMetadataRevalidation {
-        document_id: req_text(row, table, "document_id")?,
-        advertised_update_count: req_i64(row, table, "advertised_update_count")?,
-        revision: req_text(row, table, "revision")?,
-        requested_at: req_text(row, table, "requested_at")?,
-    })
+table_row! { ContainerMetadataRevalidation in "container_metadata_revalidations" =>
+    document_id, advertised_update_count, revision, requested_at
 }
 
 /// Upserts a `container_metadata_revalidations` request, keeping
@@ -53,24 +44,15 @@ pub fn request_container_metadata_revalidation<S: StoragePort + ?Sized>(
             "invalid container metadata revalidation entry",
         ));
     }
-    run_sql(
+    entry.insert(
         storage,
-        r#"INSERT INTO "container_metadata_revalidations"
-             (document_id, advertised_update_count, revision, requested_at)
-           VALUES (?1, ?2, ?3, ?4)
-           ON CONFLICT (document_id) DO UPDATE SET
+        "ON CONFLICT (document_id) DO UPDATE SET
              advertised_update_count = MAX(
                container_metadata_revalidations.advertised_update_count,
                excluded.advertised_update_count
              ),
              revision = excluded.revision,
-             requested_at = excluded.requested_at"#,
-        vec![
-            SqlValue::Text(entry.document_id.clone()),
-            SqlValue::Integer(entry.advertised_update_count),
-            SqlValue::Text(entry.revision.clone()),
-            SqlValue::Text(entry.requested_at.clone()),
-        ],
+             requested_at = excluded.requested_at",
     )
 }
 
@@ -103,7 +85,12 @@ pub fn find_container_metadata_revalidation<S: StoragePort + ?Sized>(
 ) -> Result<Option<ContainerMetadataRevalidation>, RepoError> {
     let sql = r#"SELECT document_id, advertised_update_count, revision, requested_at
                  FROM "container_metadata_revalidations" WHERE document_id = ?1"#;
-    query_first(storage, sql, text_binds(&[document_id]), parse_meta_reval)
+    query_first(
+        storage,
+        sql,
+        text_binds(&[document_id]),
+        ContainerMetadataRevalidation::decode,
+    )
 }
 
 /// Lists all pending `container_metadata_revalidations`, ordered by `document_id ASC`.
@@ -113,14 +100,7 @@ pub fn find_container_metadata_revalidation<S: StoragePort + ?Sized>(
 pub fn list_container_metadata_revalidations<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<ContainerMetadataRevalidation>, RepoError> {
-    query_all(
-        storage,
-        r#"SELECT document_id, advertised_update_count, revision, requested_at
-           FROM "container_metadata_revalidations"
-           ORDER BY document_id ASC"#,
-        Vec::new(),
-        parse_meta_reval,
-    )
+    ContainerMetadataRevalidation::all(storage, "ORDER BY document_id ASC", Vec::new())
 }
 
 /// CAS-settles a `container_metadata_revalidations` row matching `expected_revision`.

@@ -4,8 +4,8 @@
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{
-    RepoError, exec_changed, exec_sql, opt_text, opt_text_bind, query_all, query_first, req_text,
-    run_in_savepoint, run_sql, text_binds,
+    RepoError, TableRow, binds, exec_changed, exec_sql, opt_text, query_all, req_text,
+    run_in_savepoint, run_sql, table_row, text_binds,
 };
 
 /// Sync lane key stored in `container_sync_watermarks`.
@@ -54,10 +54,7 @@ pub fn get_container_sync_watermark<S: StoragePort + ?Sized>(
         r#"SELECT watermark_updated_at, watermark_id, updated_at
            FROM "container_sync_watermarks"
            WHERE lane_kind = ?1 AND lane_id = ?2"#,
-        vec![
-            SqlValue::Text(lane_kind.to_owned()),
-            SqlValue::Text(lane_id),
-        ],
+        binds![lane_kind, lane_id],
     )?;
     let Some(row) = res.rows.first() else {
         return Ok(None);
@@ -123,13 +120,13 @@ pub fn save_container_sync_watermark<S: StoragePort + ?Sized>(
     exec_changed(
         storage,
         sql,
-        vec![
-            SqlValue::Text(lane_kind.to_owned()),
-            SqlValue::Text(lane_id),
-            SqlValue::Text(watermark.watermark_updated_at.clone()),
-            SqlValue::Text(watermark.watermark_id.clone()),
-            SqlValue::Text(watermark.updated_at.clone()),
-            opt_text_bind(checked_at),
+        binds![
+            lane_kind,
+            lane_id,
+            &watermark.watermark_updated_at,
+            &watermark.watermark_id,
+            &watermark.updated_at,
+            checked_at
         ],
     )
 }
@@ -165,15 +162,7 @@ pub fn touch_container_sync_watermark_checked_at<S: StoragePort + ?Sized>(
                  checked_at = excluded.checked_at"#
         }
     };
-    exec_changed(
-        storage,
-        sql,
-        vec![
-            SqlValue::Text(lane_kind.to_owned()),
-            SqlValue::Text(lane_id),
-            SqlValue::Text(checked_at.to_owned()),
-        ],
-    )
+    exec_changed(storage, sql, binds![lane_kind, lane_id, checked_at])
 }
 
 /// Deletes the saved `container_sync_watermarks` row for `lane`, if present.
@@ -189,10 +178,7 @@ pub fn delete_container_sync_watermark<S: StoragePort + ?Sized>(
         storage,
         r#"DELETE FROM "container_sync_watermarks"
            WHERE lane_kind = ?1 AND lane_id = ?2"#,
-        vec![
-            SqlValue::Text(lane_kind.to_owned()),
-            SqlValue::Text(lane_id),
-        ],
+        binds![lane_kind, lane_id],
     )
 }
 
@@ -217,6 +203,10 @@ pub struct DocumentLaneRevalidation {
     pub revision: String,
     /// ISO-8601 request timestamp.
     pub requested_at: String,
+}
+
+table_row! { DocumentLaneRevalidation in "document_lane_revalidations" =>
+    container_id, revision, requested_at
 }
 
 /// Upserts a batch of `document_lane_revalidations` requests using single-prepare
@@ -281,19 +271,10 @@ pub fn get_document_lane_revalidation<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Option<DocumentLaneRevalidation>, RepoError> {
-    query_first(
+    DocumentLaneRevalidation::first(
         storage,
-        r#"SELECT container_id, revision, requested_at
-           FROM "document_lane_revalidations"
-           WHERE container_id = ?1"#,
+        "WHERE container_id = ?1",
         text_binds(&[container_id]),
-        |row| {
-            Ok(DocumentLaneRevalidation {
-                container_id: req_text(row, "document_lane_revalidations", "container_id")?,
-                revision: req_text(row, "document_lane_revalidations", "revision")?,
-                requested_at: req_text(row, "document_lane_revalidations", "requested_at")?,
-            })
-        },
     )
 }
 

@@ -6,7 +6,7 @@ use crate::ports::{SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
 
 use super::document_attribution::clear_attribution_if_progress_rebound;
-use super::{RepoError, exec_sql, opt_i64_bind, opt_text, opt_text_bind, run_sql, text_binds};
+use super::{RepoError, binds, exec_sql, opt_text, run_sql, text_binds};
 
 /// Maximum process lifetimes that may fail an update with a Loro runtime
 /// trap/OOM before it becomes a final void (`MAX_LORO_RUNTIME_ATTEMPTS`).
@@ -303,14 +303,14 @@ pub(super) fn apply_advanced_transition<S: StoragePort + ?Sized>(
              pull_sent_cursor = NULL,
              reconcile_lost_ops = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.reconcile_lost_ops ELSE 0 END,
              own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END"#,
-        vec![
-            SqlValue::Text(input.app_kind.to_owned()),
-            SqlValue::Text(input.local_id.to_owned()),
-            SqlValue::Text(input.document_id.to_owned()),
-            opt_text_bind(uid.as_deref()),
-            opt_i64_bind(count),
-            opt_text_bind(ver.as_deref()),
-            opt_text_bind(judge_val),
+        binds![
+            input.app_kind,
+            input.local_id,
+            input.document_id,
+            &uid,
+            count,
+            &ver,
+            judge_val
         ],
     )
 }
@@ -344,12 +344,7 @@ fn upsert_progress_column<S: StoragePort + ?Sized>(
     run_sql(
         storage,
         &sql,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(document_id.to_owned()),
-            value,
-        ],
+        binds![app_kind, local_id, document_id, value],
     )
 }
 

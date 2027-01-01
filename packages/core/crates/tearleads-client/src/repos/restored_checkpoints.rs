@@ -8,10 +8,10 @@
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::incidents::{SecurityIncidentWrite, append_security_incident};
-use super::{RepoError, exec_sql, req_i64, req_text, run_sql, text_binds};
+use super::{RepoError, TableRow, binds, run_sql, table_row, text_binds};
 
 const TABLE: &str = "restored_checkpoints";
 
@@ -31,6 +31,10 @@ pub struct RestoredCheckpoint {
     pub position: i64,
     /// The hash of the state at `position`.
     pub hash: String,
+}
+
+table_row! { RestoredCheckpoint in TABLE =>
+    object_kind, object_id, organization_id, position, hash
 }
 
 /// A state that this device has just verified.
@@ -108,19 +112,7 @@ pub fn replace_restored_checkpoints<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     run_sql(storage, r#"DELETE FROM "restored_checkpoints""#, Vec::new())?;
     for it in checkpoints {
-        run_sql(
-            storage,
-            r#"INSERT INTO "restored_checkpoints"
-                 (object_kind, object_id, organization_id, position, hash)
-               VALUES (?1, ?2, ?3, ?4, ?5)"#,
-            vec![
-                SqlValue::Text(it.object_kind.clone()),
-                SqlValue::Text(it.object_id.clone()),
-                SqlValue::Text(it.organization_id.clone()),
-                SqlValue::Integer(it.position),
-                SqlValue::Text(it.hash.clone()),
-            ],
-        )?;
+        it.insert(storage, "")?;
     }
     Ok(())
 }
@@ -134,22 +126,11 @@ pub fn list_restored_checkpoints<S: StoragePort + ?Sized>(
     object_kind: &str,
     object_id: &str,
 ) -> Result<Vec<RestoredCheckpoint>, RepoError> {
-    let res = exec_sql(
+    RestoredCheckpoint::all(
         storage,
-        r#"SELECT object_kind, object_id, organization_id, position, hash
-           FROM "restored_checkpoints" WHERE object_kind = ?1 AND object_id = ?2"#,
+        "WHERE object_kind = ?1 AND object_id = ?2",
         text_binds(&[object_kind, object_id]),
-    )?;
-    let read = |row| {
-        Ok(RestoredCheckpoint {
-            object_kind: req_text(row, TABLE, "object_kind")?,
-            object_id: req_text(row, TABLE, "object_id")?,
-            organization_id: req_text(row, TABLE, "organization_id")?,
-            position: req_i64(row, TABLE, "position")?,
-            hash: req_text(row, TABLE, "hash")?,
-        })
-    };
-    res.rows.iter().map(read).collect()
+    )
 }
 
 /// The hash that the history of a verified state shows for an earlier epoch or version, if it
@@ -190,10 +171,10 @@ pub fn compare_with_restored_checkpoints<S: StoragePort + ?Sized>(
             storage,
             r#"DELETE FROM "restored_checkpoints"
                WHERE object_kind = ?1 AND object_id = ?2 AND organization_id = ?3"#,
-            vec![
-                SqlValue::Text(restored.object_kind),
-                SqlValue::Text(restored.object_id),
-                SqlValue::Text(restored.organization_id),
+            binds![
+                restored.object_kind,
+                restored.object_id,
+                restored.organization_id
             ],
         )?;
     }

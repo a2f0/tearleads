@@ -1,12 +1,12 @@
 //! Typed repository for `blob_verified_attribution`: verified attachment
 //! binding, replacement, detachment, and blob upload provenance (`#4643` Phase 4b).
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlRow, StoragePort};
 use crate::repos::document_attribution::TransparencyProofCoords;
 
 use super::{
-    RepoError, RowReader, exec_sql, in_batches, opt_i64_bind, opt_text_bind, query_all,
-    run_in_savepoint, run_sql, text_binds,
+    RepoError, RowReader, binds, exec_sql, in_batches, query_all, run_in_savepoint, run_sql,
+    text_binds,
 };
 
 /// Verified attachment event kind stored in `blob_verified_attribution`.
@@ -203,32 +203,30 @@ fn upsert_one_in_tx<S: StoragePort + ?Sized>(
              transparency_log_id = COALESCE("blob_verified_attribution".transparency_log_id, excluded.transparency_log_id),
              transparency_tree_size = COALESCE("blob_verified_attribution".transparency_tree_size, excluded.transparency_tree_size),
              transparency_leaf_index = COALESCE("blob_verified_attribution".transparency_leaf_index, excluded.transparency_leaf_index)"#,
-        vec![
-            SqlValue::Text(rec.blob_id.clone()),
-            SqlValue::Text(rec.event_hash.clone()),
-            SqlValue::Text(rec.document_id.clone()),
-            opt_text_bind(rec.local_id.as_deref().filter(|s| !s.is_empty())),
-            SqlValue::Text(rec.slot_id.clone()),
-            SqlValue::Text(rec.binding_id.clone()),
-            opt_text_bind(rec.previous_binding_id.as_deref().filter(|s| !s.is_empty())),
-            SqlValue::Text(rec.event_type.as_str().to_owned()),
-            SqlValue::Text(rec.binder_user_id.clone()),
-            SqlValue::Text(rec.binder_device_id.clone()),
-            SqlValue::Text(rec.binder_key_fingerprint.clone()),
-            SqlValue::Text(rec.binder_signed_at.clone()),
-            opt_text_bind(rec.uploader.as_ref().map(|u| u.user_id.as_str())),
-            opt_text_bind(rec.uploader.as_ref().map(|u| u.device_id.as_str())),
-            opt_text_bind(rec.uploader.as_ref().map(|u| u.key_fingerprint.as_str())),
-            opt_text_bind(rec.uploader.as_ref().map(|u| u.signed_at.as_str())),
-            opt_text_bind(
-                rec.uploader
-                    .as_ref()
-                    .and_then(|u| u.write_header_hash.as_deref()),
-            ),
-            SqlValue::Text(rec.document_manifest_hash.clone()),
-            opt_text_bind(rec.transparency.log_id.as_deref()),
-            opt_i64_bind(rec.transparency.tree_size),
-            opt_i64_bind(rec.transparency.leaf_index),
+        binds![
+            &rec.blob_id,
+            &rec.event_hash,
+            &rec.document_id,
+            rec.local_id.as_deref().filter(|s| !s.is_empty()),
+            &rec.slot_id,
+            &rec.binding_id,
+            rec.previous_binding_id.as_deref().filter(|s| !s.is_empty()),
+            rec.event_type.as_str(),
+            &rec.binder_user_id,
+            &rec.binder_device_id,
+            &rec.binder_key_fingerprint,
+            &rec.binder_signed_at,
+            rec.uploader.as_ref().map(|u| u.user_id.as_str()),
+            rec.uploader.as_ref().map(|u| u.device_id.as_str()),
+            rec.uploader.as_ref().map(|u| u.key_fingerprint.as_str()),
+            rec.uploader.as_ref().map(|u| u.signed_at.as_str()),
+            rec.uploader
+                .as_ref()
+                .and_then(|u| u.write_header_hash.as_deref()),
+            &rec.document_manifest_hash,
+            &rec.transparency.log_id,
+            rec.transparency.tree_size,
+            rec.transparency.leaf_index
         ],
     )
 }

@@ -1,10 +1,10 @@
 //! Repositories for `documents`, `document_projection`,
 //! `document_projection_text`, and `document_container_projection`.
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlRow, StoragePort};
 
 use super::{
-    RepoError, exec_changed, opt_text, opt_text_bind, query_all, query_first, req_text, row_exists,
+    RepoError, binds, exec_changed, opt_text, query_all, query_first, req_text, row_exists,
     run_in_savepoint, run_sql, text_binds,
 };
 
@@ -13,12 +13,11 @@ pub use super::document_create_targets::{
     clear_document_create_targets, list_document_create_targets, record_document_create_target,
 };
 pub use super::document_projections::{
-    ContactProjectionRecord, DocumentProjectionRecord, decode_document_projection_row,
-    delete_contact_projection, delete_document_projection, get_contact_projection,
-    get_document_projection, has_secondary_document_projections, list_contact_projections,
-    list_document_container_links, list_document_projections_in_container,
-    replace_document_container_links, update_document_projection_container,
-    upsert_contact_projection, upsert_document_projection,
+    ContactProjectionRecord, DocumentProjectionRecord, delete_contact_projection,
+    delete_document_projection, get_contact_projection, get_document_projection,
+    has_secondary_document_projections, list_contact_projections, list_document_container_links,
+    list_document_projections_in_container, replace_document_container_links,
+    update_document_projection_container, upsert_contact_projection, upsert_document_projection,
 };
 pub use super::document_writes::{touch_or_upsert_document, upsert_document};
 
@@ -345,14 +344,14 @@ pub fn set_document_sync_failure<S: StoragePort + ?Sized>(
                updated_at = ?6
            WHERE app_kind = ?1 AND local_id = ?2
              AND (sync_failure_code IS NULL OR sync_failure_code <> ?7)"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            opt_text_bind(encoded.code),
-            opt_text_bind(encoded.message),
-            opt_text_bind(encoded.attempted_at),
-            SqlValue::Text(updated_at.to_owned()),
-            SqlValue::Text(REMOTELY_PURGED_REFUSAL_CODE.to_owned()),
+        binds![
+            app_kind,
+            local_id,
+            encoded.code,
+            encoded.message,
+            encoded.attempted_at,
+            updated_at,
+            REMOTELY_PURGED_REFUSAL_CODE
         ],
     )
 }
@@ -403,7 +402,7 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
         if let Some(server_id) = existing_server_id
             && server_id != local_id
         {
-            let by_server = vec![SqlValue::Text(server_id)];
+            let by_server = binds![server_id];
             for sql in [
                 r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
                 r#"DELETE FROM "document_listing_revalidations" WHERE document_id = ?1"#,

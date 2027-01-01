@@ -3,9 +3,9 @@
 
 use tearleads_core::canonical::{CanonicalJson, StringMap, parse_canonical_json};
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlRow, StoragePort};
 
-use super::{RepoError, RowReader, exec_sql, opt_text_bind, run_in_savepoint, run_sql, text_binds};
+use super::{RepoError, RowReader, binds, exec_sql, run_in_savepoint, run_sql, text_binds};
 
 /// One cached own-device label/descriptor entry decrypted from `UserDeviceState`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,13 +77,13 @@ pub fn replace_own_device_labels<S: StoragePort + ?Sized>(
                 r#"INSERT OR REPLACE INTO "own_device_labels" (
                     identity_trust_domain, user_id, device_id, label, descriptor_json, updated_at
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
-                vec![
-                    SqlValue::Text(rec.identity_trust_domain.clone()),
-                    SqlValue::Text(rec.user_id.clone()),
-                    SqlValue::Text(rec.device_id.clone()),
-                    opt_text_bind(rec.label.as_deref()),
-                    opt_text_bind(rec.descriptor_json.as_deref()),
-                    SqlValue::Text(rec.updated_at.clone()),
+                binds![
+                    &rec.identity_trust_domain,
+                    &rec.user_id,
+                    &rec.device_id,
+                    &rec.label,
+                    &rec.descriptor_json,
+                    &rec.updated_at
                 ],
             )?;
         }

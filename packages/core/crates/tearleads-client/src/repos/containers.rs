@@ -1,7 +1,7 @@
 //! Repositories for `containers`, `container_hydration_tombstones`,
 //! `verified_session_roots`, and `superseded_container_bindings`.
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::StoragePort;
 use tearleads_core::canonical::StringSet;
 
 use super::checkpoints::list_access_manifest_checkpoints_of_object;
@@ -13,8 +13,8 @@ pub use super::containers_removal::{
     quarantine_containers_discovery_preserving, update_unsynced_container_move_source,
 };
 use super::{
-    RepoError, exec_changed, exec_sql, opt_text_bind, query_all, query_first, req_bool, req_i64,
-    req_text, run_in_savepoint, run_sql, text_binds,
+    RepoError, TableRow, binds, exec_changed, exec_sql, query_first, req_bool, req_i64, req_text,
+    run_in_savepoint, run_sql, table_row, text_binds,
 };
 
 /// Materialized local container row from `containers`.
@@ -48,29 +48,11 @@ pub struct ContainerRecord {
     pub server_updated_at: Option<String>,
 }
 
-fn decode_container(row: &SqlRow) -> Result<ContainerRecord, RepoError> {
-    let mut r = super::RowReader::new(row, "containers");
-    let rec = ContainerRecord {
-        id: r.req_text("id"),
-        organization_id: r.req_text("organization_id"),
-        parent_id: r.opt_text("parent_id"),
-        metadata_document_id: r.opt_text("metadata_document_id"),
-        system_slot: r.opt_text("system_slot"),
-        display_name: r.opt_text("display_name"),
-        icon: r.opt_text("icon"),
-        effective_access_level: r.req_text("effective_access_level"),
-        root_lane_member: r.req_bool("root_lane_member"),
-        local_created_at: r.req_text("local_created_at"),
-        local_updated_at: r.req_text("local_updated_at"),
-        server_created_at: r.opt_text("server_created_at"),
-        server_updated_at: r.opt_text("server_updated_at"),
-    };
-    r.finish(rec)
+table_row! { ContainerRecord in "containers" =>
+    id, organization_id, parent_id, metadata_document_id, system_slot, display_name, icon,
+    effective_access_level, root_lane_member, local_created_at, local_updated_at,
+    server_created_at, server_updated_at
 }
-
-const SELECT_CONTAINER_COLS: &str = "id, organization_id, parent_id, metadata_document_id, \
-    system_slot, display_name, icon, effective_access_level, root_lane_member, \
-    local_created_at, local_updated_at, server_created_at, server_updated_at";
 
 /// Inserts or updates a `containers` row, preserving the original
 /// `local_created_at` on conflict and rejecting cross-organization reassignment
@@ -116,14 +98,9 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
                 ));
             }
         }
-        run_sql(
+        record.insert(
             tx,
-            r#"INSERT INTO "containers" (
-                 id, organization_id, parent_id, metadata_document_id, system_slot,
-                 display_name, icon, effective_access_level, root_lane_member,
-                 local_created_at, local_updated_at, server_created_at, server_updated_at
-               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-               ON CONFLICT (id) DO UPDATE SET
+            "ON CONFLICT (id) DO UPDATE SET
                  organization_id = CASE
                    WHEN containers.organization_id = '' THEN excluded.organization_id
                    ELSE containers.organization_id
@@ -137,22 +114,7 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
                  root_lane_member = excluded.root_lane_member,
                  local_updated_at = excluded.local_updated_at,
                  server_created_at = excluded.server_created_at,
-                 server_updated_at = excluded.server_updated_at"#,
-            vec![
-                SqlValue::Text(record.id.clone()),
-                SqlValue::Text(record.organization_id.clone()),
-                opt_text_bind(record.parent_id.as_deref()),
-                opt_text_bind(record.metadata_document_id.as_deref()),
-                opt_text_bind(record.system_slot.as_deref()),
-                opt_text_bind(record.display_name.as_deref()),
-                opt_text_bind(record.icon.as_deref()),
-                SqlValue::Text(record.effective_access_level.clone()),
-                SqlValue::Integer(i64::from(record.root_lane_member)),
-                SqlValue::Text(record.local_created_at.clone()),
-                SqlValue::Text(record.local_updated_at.clone()),
-                opt_text_bind(record.server_created_at.as_deref()),
-                opt_text_bind(record.server_updated_at.as_deref()),
-            ],
+                 server_updated_at = excluded.server_updated_at",
         )
     })
 }
@@ -165,12 +127,7 @@ pub fn get_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Option<ContainerRecord>, RepoError> {
-    query_first(
-        storage,
-        &format!(r#"SELECT {SELECT_CONTAINER_COLS} FROM "containers" WHERE id = ?1"#),
-        text_binds(&[container_id]),
-        decode_container,
-    )
+    ContainerRecord::first(storage, "WHERE id = ?1", text_binds(&[container_id]))
 }
 
 /// Lists child containers under `parent_id` (using `containers_parent_idx`).
@@ -181,14 +138,10 @@ pub fn list_child_containers<S: StoragePort + ?Sized>(
     storage: &mut S,
     parent_id: &str,
 ) -> Result<Vec<ContainerRecord>, RepoError> {
-    query_all(
+    ContainerRecord::all(
         storage,
-        &format!(
-            r#"SELECT {SELECT_CONTAINER_COLS} FROM "containers"
-               WHERE parent_id = ?1 ORDER BY local_created_at ASC, id ASC"#
-        ),
+        "WHERE parent_id = ?1 ORDER BY local_created_at ASC, id ASC",
         text_binds(&[parent_id]),
-        decode_container,
     )
 }
 
@@ -228,15 +181,10 @@ pub fn list_root_lane_containers<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Vec<ContainerRecord>, RepoError> {
-    query_all(
+    ContainerRecord::all(
         storage,
-        &format!(
-            r#"SELECT {SELECT_CONTAINER_COLS} FROM "containers"
-               WHERE organization_id = ?1 AND root_lane_member = 1
-               ORDER BY id ASC"#
-        ),
+        "WHERE organization_id = ?1 AND root_lane_member = 1 ORDER BY id ASC",
         text_binds(&[organization_id]),
-        decode_container,
     )
 }
 
@@ -247,12 +195,7 @@ pub fn list_root_lane_containers<S: StoragePort + ?Sized>(
 pub fn list_all_containers<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<ContainerRecord>, RepoError> {
-    query_all(
-        storage,
-        &format!(r#"SELECT {SELECT_CONTAINER_COLS} FROM "containers" ORDER BY id ASC"#),
-        Vec::new(),
-        decode_container,
-    )
+    ContainerRecord::all(storage, "ORDER BY id ASC", Vec::new())
 }
 
 /// Reason recorded on a `container_hydration_tombstones` row.
@@ -393,10 +336,7 @@ pub fn clear_container_tombstone_if_generation<S: StoragePort + ?Sized>(
         r#"UPDATE "container_hydration_tombstones"
            SET cleared = 1
            WHERE container_id = ?1 AND generation = ?2 AND cleared = 0"#,
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Integer(expected_generation),
-        ],
+        binds![container_id, expected_generation],
     )
 }
 
