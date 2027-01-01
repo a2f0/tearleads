@@ -17,6 +17,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
+use super::sync_document_voids_tests::{lane_page, lane_results, test_lane_page_resp};
 use super::sync_root_membership_tests::{
     T0, T1, crawl_root, full_item, ids_item, open_test_db, paired_resp, save_root_wm, seed_ctr,
 };
@@ -38,37 +39,22 @@ fn listed_by(organization_id: &str, mut row: Value) -> Value {
 }
 
 fn root_page(items: &[Value]) -> Value {
-    json!({
-        "results": [
-            {
-                "laneId": "root",
-                "page": {
-                    "items": items,
-                    "tombstones": [],
-                    "hasMore": false,
-                    "nextWatermark": { "id": "moved", "updatedAt": T1 },
-                },
-            },
-            {
-                "laneId": "root:membership",
-                "idsPage": { "items": [], "hasMore": false, "nextWatermark": Value::Null },
-            },
-        ]
-    })
+    lane_results(&[
+        lane_page(
+            "root",
+            &json!(items),
+            &json!([]),
+            &json!({ "id": "moved", "updatedAt": T1 }),
+        ),
+        json!({
+            "laneId": "root:membership",
+            "idsPage": { "items": [], "hasMore": false, "nextWatermark": Value::Null },
+        }),
+    ])
 }
 
 fn full_page(items: &[Value]) -> Value {
-    json!({
-        "results": [{
-            "laneId": ROOT_MEMBERSHIP_FULL_LANE_ID,
-            "page": {
-                "items": items,
-                "tombstones": [],
-                "hasMore": false,
-                "nextWatermark": Value::Null,
-            },
-        }]
-    })
+    test_lane_page_resp(ROOT_MEMBERSHIP_FULL_LANE_ID, &json!(items), &json!([]))
 }
 
 fn organization_of(db: &mut NativeSqliteConnection, id: &str) -> Option<String> {

@@ -19,6 +19,9 @@ use tearleads_client::repos::documents::{
     DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, find_document_by_server_id,
     upsert_document,
 };
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
+};
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, save_current_principal_policy_bundle,
 };
@@ -31,6 +34,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::crdt::encode_base64;
 use crate::sync::attachments::{
     AttachmentAccessMaterial, AttachmentEventSigner, BlobContentKeyTargetRef,
 };
@@ -293,6 +297,54 @@ pub(crate) fn seed_container(
     .unwrap();
 }
 
+/// A folder of `org-1` that no listing of the server has shown yet.
+pub(crate) fn seed_unlisted_container(
+    db: &mut impl StoragePort,
+    id: &str,
+    parent_id: Option<&str>,
+) {
+    upsert_container(
+        db,
+        &ContainerRecord {
+            id: id.to_owned(),
+            organization_id: "org-1".to_owned(),
+            parent_id: parent_id.map(str::to_owned),
+            metadata_document_id: Some(format!("meta-{id}")),
+            system_slot: None,
+            display_name: None,
+            icon: None,
+            effective_access_level: "admin".to_owned(),
+            root_lane_member: parent_id.is_none(),
+            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
+            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
+            server_created_at: None,
+            server_updated_at: None,
+        },
+    )
+    .unwrap();
+}
+
+/// An update of a note that was sent or pulled, and is not yet in its snapshot.
+pub(crate) fn settled_note_update(
+    origin: SettledTailOrigin,
+    id: &str,
+    local_id: &str,
+    update: &[u8],
+    created_at: &str,
+) -> DocumentHistoryUpdate {
+    DocumentHistoryUpdate {
+        id: id.to_owned(),
+        app_kind: "notes".to_owned(),
+        local_id: local_id.to_owned(),
+        update_data: encode_base64(update),
+        created_at: created_at.to_owned(),
+        state: HistoryUpdateState::SettledTail {
+            origin,
+            rekey_count: 0,
+        },
+    }
+}
+
 /// The device has verified the policy of `org_id`, which `user_id` founded.
 pub(crate) fn seed_founder(db: &mut impl StoragePort, org_id: &str, user_id: &str) {
     let state = json!({ "version": 1, "signerUserId": user_id });
@@ -332,35 +384,36 @@ pub(crate) fn note_projection(
     }
 }
 
+/// The row of a document that this device has synced and not changed since.
+pub(crate) fn synced_document(app_kind: &str, local_id: &str, document_id: &str) -> DocumentRecord {
+    DocumentRecord {
+        app_kind: app_kind.to_owned(),
+        local_id: local_id.to_owned(),
+        document_id: Some(document_id.to_owned()),
+        access_epoch: 1,
+        access_state_hash: None,
+        effective_access_level: "write".to_owned(),
+        last_commit_lsn: None,
+        pending_base_version: None,
+        pull_continuation: None,
+        peer_salt: None,
+        committed_version: None,
+        recovery_generation: 0,
+        recovery_document_id: None,
+        snapshot_end_version: String::new(),
+        restored_from_backup: false,
+        sync_failure: DocumentSyncFailure::None,
+        updated_at: "2026-04-01T00:00:00Z".to_owned(),
+    }
+}
+
 pub(crate) fn seed_document_stub(
     db: &mut impl StoragePort,
     app_kind: &str,
     local_id: &str,
     document_id: &str,
 ) {
-    upsert_document(
-        db,
-        &DocumentRecord {
-            app_kind: app_kind.to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: Some(document_id.to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
-    )
-    .unwrap();
+    upsert_document(db, &synced_document(app_kind, local_id, document_id)).unwrap();
 }
 
 /// The device stores what a verified head of a document says: that it is in

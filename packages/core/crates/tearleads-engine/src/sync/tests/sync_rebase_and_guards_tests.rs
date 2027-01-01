@@ -7,8 +7,8 @@ use tearleads_client::repos::documents::{
     get_document, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
-    append_remote_history_updates_idempotent, list_history_tail_updates,
+    HistoryUpdateState, SettledTailOrigin, append_remote_history_updates_idempotent,
+    list_history_tail_updates,
 };
 use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_core::pqc::ml_dsa87_keygen;
@@ -22,9 +22,8 @@ use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector,
-    encode_version_vector_counters, export_full_history_snapshot, export_updates_since,
-    import_snapshot, import_update_slice,
+    create_document_with_peer_id, encode_version_vector, encode_version_vector_counters,
+    export_full_history_snapshot, export_updates_since, import_snapshot, import_update_slice,
 };
 use crate::sync::SyncError;
 use crate::sync::containers::crawl_container_document_lane;
@@ -33,6 +32,7 @@ use crate::sync::document_sync_wire::{DocumentPeerFrontier, parse_document_sync_
 use crate::sync::peer_rebase::{PeerRefusalKind, PeerRefusalRecovery, plan_peer_refusal_recovery};
 use crate::test_support::{
     FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head, seed_document_stub,
+    settled_note_update,
 };
 
 fn run_peer_owned_recovery(
@@ -222,17 +222,13 @@ fn idempotent_remote_history_insert_ignores_duplicate_pk() {
     let dir = TempTestDir::new("history-on-conflict");
     let mut db = open_chacha_db(&dir, "hist-oc.db", 0x67);
     let upd_bytes = make_note_update_bytes(506, "remote");
-    let remote_row = DocumentHistoryUpdate {
-        id: "remote:u-1".to_owned(),
-        app_kind: "notes".to_owned(),
-        local_id: "loc-dup".to_owned(),
-        update_data: encode_base64(&upd_bytes),
-        created_at: "2026-04-01T00:00:02Z".to_owned(),
-        state: HistoryUpdateState::SettledTail {
-            origin: SettledTailOrigin::Remote,
-            rekey_count: 0,
-        },
-    };
+    let remote_row = settled_note_update(
+        SettledTailOrigin::Remote,
+        "remote:u-1",
+        "loc-dup",
+        &upd_bytes,
+        "2026-04-01T00:00:02Z",
+    );
     append_remote_history_updates_idempotent(&mut db, std::slice::from_ref(&remote_row)).unwrap();
     append_remote_history_updates_idempotent(&mut db, &[remote_row]).unwrap();
     assert_eq!(

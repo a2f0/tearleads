@@ -1,18 +1,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
-};
+use tearleads_client::repos::history::{SettledTailOrigin, append_history_updates};
 
+use super::sync_document_voids_tests::test_lane_page_resp;
+use super::sync_lane_guards_tests::document_lane;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::crdt::document_shape::read_document_text;
 use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
-    import_update_slice,
+    create_document_with_peer_id, encode_version_vector, export_updates_since, import_update_slice,
 };
 use crate::sync::SyncError;
-use crate::sync::containers::{ContainerDocumentLaneRequest, query_container_document_lanes};
+use crate::sync::containers::query_container_document_lanes;
 use crate::sync::projections::{
     MAX_CONTAINER_KEK_WRAPS_PER_EPOCH, fetch_container_kek_log, fetch_document_dek_log,
     query_document_writer_projections,
@@ -23,7 +22,7 @@ use crate::sync::projections_wire::{
 use crate::sync::tail_settlement::{
     TailCompactionOutcome, compact_deferred_tail_cas, reconstruct_document_from_storage,
 };
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, settled_note_update};
 
 fn make_minimal_doc_manifest_bundle(doc_id: &str) -> (Value, String) {
     let bundle = json!({
@@ -169,20 +168,16 @@ fn fetch_key_log_pages_refuses_non_increasing_empty_has_more_multi_keyring_and_e
 #[test]
 fn document_lane_wire_rejects_non_positive_epoch_and_negative_update_count() {
     let clock = FixedClock(1_765_000_000_000);
-    let zero_epoch_item = json!({
-        "results": [{
-            "laneId": "docs:ctr-1",
-            "page": {
-                "items": [{
-                    "id": "doc-1", "currentAccessEpoch": 0,
-                    "currentAccessStateHash": "a".repeat(64), "effectiveAccessLevel": "read",
-                    "linkedContainerIds": ["ctr-1"], "updateCount": 0,
-                    "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:00Z",
-                }],
-                "tombstones": [], "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
+    let zero_epoch_item = test_lane_page_resp(
+        "docs:ctr-1",
+        &json!([{
+            "id": "doc-1", "currentAccessEpoch": 0,
+            "currentAccessStateHash": "a".repeat(64), "effectiveAccessLevel": "read",
+            "linkedContainerIds": ["ctr-1"], "updateCount": 0,
+            "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:00Z",
+        }]),
+        &json!([]),
+    );
     let neg_count_head = json!({
         "results": [{
             "laneId": "docs:ctr-1",
@@ -205,13 +200,7 @@ fn document_lane_wire_rejects_non_positive_epoch_and_negative_update_count() {
     assert!(matches!(
         query_container_document_lanes(
             &mut client,
-            &[ContainerDocumentLaneRequest {
-                lane_id: "docs:ctr-1".to_owned(),
-                container_id: "ctr-1".to_owned(),
-                watermark: None,
-                limit: Some(10),
-                heads_only: false,
-            }],
+            &[document_lane("docs:ctr-1", "ctr-1", false)],
             None,
         ),
         Err(SyncError::Protocol(_))
@@ -219,13 +208,7 @@ fn document_lane_wire_rejects_non_positive_epoch_and_negative_update_count() {
     assert!(matches!(
         query_container_document_lanes(
             &mut client,
-            &[ContainerDocumentLaneRequest {
-                lane_id: "docs:ctr-1".to_owned(),
-                container_id: "ctr-1".to_owned(),
-                watermark: None,
-                limit: Some(10),
-                heads_only: true,
-            }],
+            &[document_lane("docs:ctr-1", "ctr-1", true)],
             None,
         ),
         Err(SyncError::Protocol(_))
@@ -255,28 +238,20 @@ fn tail_reconstruction_and_compaction_handle_clock_skewed_out_of_order_created_a
     append_history_updates(
         &mut db,
         &[
-            DocumentHistoryUpdate {
-                id: "local-skewed-1".to_owned(),
-                app_kind: "notes".to_owned(),
-                local_id: "loc-skew".to_owned(),
-                update_data: encode_base64(&local_bytes),
-                created_at: "2026-04-01T00:00:01Z".to_owned(),
-                state: HistoryUpdateState::SettledTail {
-                    origin: SettledTailOrigin::Local,
-                    rekey_count: 0,
-                },
-            },
-            DocumentHistoryUpdate {
-                id: "remote:u-1".to_owned(),
-                app_kind: "notes".to_owned(),
-                local_id: "loc-skew".to_owned(),
-                update_data: encode_base64(&remote_bytes),
-                created_at: "2026-04-01T00:05:00Z".to_owned(),
-                state: HistoryUpdateState::SettledTail {
-                    origin: SettledTailOrigin::Remote,
-                    rekey_count: 0,
-                },
-            },
+            settled_note_update(
+                SettledTailOrigin::Local,
+                "local-skewed-1",
+                "loc-skew",
+                &local_bytes,
+                "2026-04-01T00:00:01Z",
+            ),
+            settled_note_update(
+                SettledTailOrigin::Remote,
+                "remote:u-1",
+                "loc-skew",
+                &remote_bytes,
+                "2026-04-01T00:05:00Z",
+            ),
         ],
     )
     .unwrap();

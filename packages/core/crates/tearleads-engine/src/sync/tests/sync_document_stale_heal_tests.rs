@@ -10,15 +10,14 @@ use tearleads_core::keying::KeyingVerificationCode;
 use super::sync_container_query_helpers::encode_document_query_response;
 use super::sync_container_stale_projection_helpers::assert_refused;
 use super::sync_container_test_helpers::{
-    ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    ContainerCtxBundle, ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor,
+    authed_mock_client, make_root_plan, status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
-    CapturedHealedBundle, assert_corrupt_inline_keyring_fails_hard, push_note_with_heal,
-    push_stale_heal_bundle, push_stale_heal_bundle_with_http, queue_local_note_update,
-    sync_ok_resp,
+    CapturedHealedBundle, assert_corrupt_inline_keyring_fails_hard, dek_log_reply,
+    push_note_with_heal, push_stale_heal_bundle, push_stale_heal_bundle_with_http,
+    queue_local_note_update, sync_ok_resp,
 };
-use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::coordinator::SyncLanePorts;
@@ -49,19 +48,8 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     let mut rng = SplitMixRng(0xCAFE_BABE_1234_5678);
     let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
-
-    let caller_keys = alice.caller_keys();
-    let mut user_targets = StringMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
+    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (alice, ctx) = (&bundle.alice, bundle.ctx());
     let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(6_000);
@@ -78,9 +66,9 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
             projection: &root.writer_projection,
             keyring_entries_override: None,
             author: &alice.author,
-            caller_keys: &caller_keys,
-            user_targets: &user_targets,
-            group_policies: &group_policies,
+            caller_keys: ctx.caller_keys,
+            user_targets: ctx.user_targets,
+            group_policies: ctx.group_policies,
             known_keks: &known_keks,
             signed_at: ctx.now_iso,
             checkpoints: &RecipientCheckpoints::none(),
@@ -100,12 +88,12 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
         push_stale_heal_bundle(&mut rng, &clock, &stale_doc_proj, &ctx, &known_keks, None).unwrap();
     assert_eq!(healed2.content_key_epoch, 2);
 
-    let healed2_dek = verify_healed_epoch2_bundle(&alice, &doc_plan, &root_v2, &healed2);
+    let healed2_dek = verify_healed_epoch2_bundle(alice, &doc_plan, &root_v2, &healed2);
     assert_ne!(*healed2_dek, *doc_plan.document_dek);
     verify_dek_log_fallback_epoch3(
         &mut rng,
         &clock,
-        &alice,
+        alice,
         (&doc_plan, &root_v2),
         (&healed2, &healed2_dek),
         (&ctx, &known_keks),
@@ -186,6 +174,28 @@ pub(crate) fn make_stale_doc_projection(
     (proj, target_hash)
 }
 
+/// The healed document key, opened with the key of the one folder it is sealed to.
+fn healed_dek(
+    document_id: &str,
+    epoch: u32,
+    healed: &CapturedHealedBundle,
+    folder: &crate::sync::mutations::ContainerRotationPlan,
+) -> zeroize::Zeroizing<[u8; 32]> {
+    let keks = StringMap::from([(
+        folder.container_key_epoch_id.clone(),
+        folder.container_kek.clone(),
+    )]);
+    unwrap_document_dek_from_targets(
+        document_id,
+        epoch,
+        &healed.content_key_commitment,
+        healed.response_bundle["targets"].as_array(),
+        &keks,
+    )
+    .unwrap()
+    .unwrap()
+}
+
 fn verify_healed_epoch2_bundle(
     alice: &UserActor,
     doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
@@ -202,20 +212,7 @@ fn verify_healed_epoch2_bundle(
         true,
     )
     .unwrap();
-    let mut v2_keks = StringMap::new();
-    v2_keks.insert(
-        root_v2.container_key_epoch_id.clone(),
-        root_v2.container_kek.clone(),
-    );
-    let unwrapped_new = unwrap_document_dek_from_targets(
-        doc_id,
-        2,
-        &healed2.content_key_commitment,
-        healed2.response_bundle["targets"].as_array(),
-        &v2_keks,
-    )
-    .unwrap()
-    .unwrap();
+    let unwrapped_new = healed_dek(doc_id, 2, healed2, root_v2);
     let kr = &healed2.response_bundle["sealedKeyring"];
     let opened_kr = open_document_dek_keyring(
         crypto,
@@ -305,37 +302,18 @@ fn verify_dek_log_fallback_epoch3(
         known_keks,
         None,
         move |req| {
-            assert!(req.url.contains("/dek-log"), "unexpected HTTP {}", req.url);
-            dek_log_calls_ref.set(dek_log_calls_ref.get() + 1);
-            json_resp(
-                200,
-                &json!({
-                    "documentId": did_for_log, "hasMore": false,
-                    "epochs": [
-                        { "contentKeyEpoch": 1, "contentKeyCommitment": ep1_comm, "predecessorBridge": Value::Null, "sealedKeyring": Value::Null, "targets": [] },
-                        { "contentKeyEpoch": 2, "contentKeyCommitment": ep2_comm, "predecessorBridge": ep2_bridge, "sealedKeyring": Value::Null, "targets": [] },
-                    ],
-                }),
+            dek_log_reply(
+                &dek_log_calls_ref,
+                req,
+                &did_for_log,
+                (&ep1_comm, &ep2_comm, &ep2_bridge),
             )
         },
     )
     .unwrap();
     assert_eq!(healed3.content_key_epoch, 3);
     assert_eq!(dek_log_calls.get(), 1);
-    let mut v3_keks = StringMap::new();
-    v3_keks.insert(
-        root_v3.container_key_epoch_id.clone(),
-        root_v3.container_kek.clone(),
-    );
-    let healed3_dek = unwrap_document_dek_from_targets(
-        doc_id,
-        3,
-        &healed3.content_key_commitment,
-        healed3.response_bundle["targets"].as_array(),
-        &v3_keks,
-    )
-    .unwrap()
-    .unwrap();
+    let healed3_dek = healed_dek(doc_id, 3, &healed3, &root_v3);
     let kr3 = &healed3.response_bundle["sealedKeyring"];
     let opened_kr3 = open_document_dek_keyring(
         crypto,

@@ -13,6 +13,7 @@ use tearleads_client::repos::verdicts::{
 };
 use tearleads_core::canonical::StringSet;
 
+use super::sync_document_voids_tests::test_lane_page_resp;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_encoded_version_vector,
@@ -113,12 +114,7 @@ fn seed_caught_up_record<S: StoragePort>(
 }
 
 fn single_lane_page(lane_id: &str, item: &Value) -> Value {
-    json!({
-        "results": [{
-            "laneId": lane_id,
-            "page": { "items": [item], "tombstones": [], "hasMore": false, "nextWatermark": null },
-        }],
-    })
+    test_lane_page_resp(lane_id, &json!([item]), &json!([]))
 }
 
 fn run_doc_lane<S: StoragePort>(db: &mut S, payload: &Value) -> Vec<String> {
