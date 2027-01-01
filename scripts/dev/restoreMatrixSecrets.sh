@@ -34,39 +34,18 @@ with no desktop session.
 EOF
 }
 
-# Resolve relative paths from the caller before changing to the repository root.
-absolute() {
-  case "$1" in
-    /*) printf '%s\n' "$1" ;;
-    *) printf '%s/%s\n' "$PWD" "$1" ;;
-  esac
-}
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+# shellcheck source=scripts/dev/seedLauncherLib.sh
+. "$SCRIPT_DIR/seedLauncherLib.sh"
 
-if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  usage
-  exit 0
-fi
-if [ "$#" -lt 2 ]; then
-  usage >&2
-  exit 1
-fi
-
-case "$1" in
-  dev) target=development ;;
-  staging) target=staging ;;
-  prod) target=production ;;
-  *)
-    usage >&2
-    exit 1
-    ;;
-esac
+seed_init_tier_args 2 "$@"
 # An empty argument, such as an unset variable, would name the current
 # directory and restore it.
 if [ -z "$2" ]; then
   echo "The script needs the matrix-secrets folder; got an empty path." >&2
   exit 1
 fi
-directory=$(absolute "$2")
+directory=$(seed_absolute_path "$2")
 # A link to the folder, such as a clone's .secrets, counts as the folder.
 if [ ! -d "$directory" ] || [ ! -r "$directory" ] || [ ! -x "$directory" ]; then
   echo "Cannot read the folder $directory." >&2
@@ -77,56 +56,27 @@ shift 2
 # Rebuild the options in place, taking each value with its flag. Anything
 # else is refused here, before the build and the recovery key prompt, so a
 # typo costs nothing.
-identity_arg=""
-set_identity() {
-  if [ -n "$identity_arg" ]; then
-    echo "Use --identity only once." >&2
-    exit 1
-  fi
-  if [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; then
-    echo "--identity needs a value." >&2
-    exit 1
-  fi
-  identity_arg="--identity=$1"
-}
-
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
   option=$1
   shift
   remaining=$((remaining - 1))
+  if seed_consume_common_option "$option" "$remaining" "${1:-}"; then
+    if [ "$SEED_CONSUMED" -eq 1 ]; then
+      shift
+      remaining=$((remaining - 1))
+    fi
+    continue
+  fi
   case "$option" in
     --name)
-      if [ "$remaining" -eq 0 ]; then
-        echo "--name needs a value." >&2
-        exit 1
-      fi
+      seed_needs_value "$option" "$remaining"
       # Inline, as the CLI refuses a separate value that starts with "-".
       set -- "$@" "--name=$1"
       shift
       remaining=$((remaining - 1))
       ;;
     --name=*) set -- "$@" "$option" ;;
-    --identity)
-      if [ "$remaining" -eq 0 ]; then
-        echo "--identity needs a value." >&2
-        exit 1
-      fi
-      set_identity "$1"
-      shift
-      remaining=$((remaining - 1))
-      ;;
-    --identity=*)
-      set_identity "${option#--identity=}"
-      ;;
-    --env | --env=* | --api-url | --api-url=*)
-      echo "$option does not apply: the tier picks the API." >&2
-      exit 1
-      ;;
-    --key-stdin)
-      echo "--key-stdin does not apply: it is the default unless --identity is given." >&2
-      exit 1
-      ;;
     *)
       echo "Unknown option $option; the script takes --name and --identity." >&2
       exit 1
@@ -134,11 +84,4 @@ while [ "$remaining" -gt 0 ]; do
   esac
 done
 
-SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
-cd "$SCRIPT_DIR/../.." || exit 1
-
-if [ -n "$identity_arg" ]; then
-  bun run tearleads restore-matrix-secrets "$directory" --env "$target" "$identity_arg" --trace "$@"
-else
-  bun run tearleads restore-matrix-secrets "$directory" --env "$target" --key-stdin --trace "$@"
-fi
+seed_run_tearleads_target "$SCRIPT_DIR" restore-matrix-secrets "$directory" key-stdin "$@"

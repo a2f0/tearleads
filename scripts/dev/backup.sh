@@ -31,32 +31,11 @@ recovery key and backup password without echo.
 EOF
 }
 
-# Resolve relative paths from the caller before changing to the repository root.
-absolute() {
-  case "$1" in
-    /*) printf '%s\n' "$1" ;;
-    *) printf '%s/%s\n' "$PWD" "$1" ;;
-  esac
-}
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+# shellcheck source=scripts/dev/seedLauncherLib.sh
+. "$SCRIPT_DIR/seedLauncherLib.sh"
 
-if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  usage
-  exit 0
-fi
-if [ "$#" -lt 1 ]; then
-  usage >&2
-  exit 1
-fi
-
-case "$1" in
-  dev) target=development ;;
-  staging) target=staging ;;
-  prod) target=production ;;
-  *)
-    usage >&2
-    exit 1
-    ;;
-esac
+seed_init_tier_args 1 "$@"
 shift 1
 
 output_file=""
@@ -64,67 +43,43 @@ if [ "$#" -gt 0 ]; then
   case "$1" in
     -*) ;;
     *)
-      output_file=$(absolute "$1")
+      output_file=$(seed_absolute_path "$1")
       shift 1
       ;;
   esac
 fi
 
-needs_value() {
-  if [ "$2" -eq 0 ]; then
-    echo "$1 needs a value." >&2
-    exit 1
-  fi
-}
-
-identity_arg=""
 offline=0
 ephemeral=0
 has_org=0
-
-set_identity() {
-  if [ -n "$identity_arg" ]; then
-    echo "Use --identity only once." >&2
-    exit 1
-  fi
-  if [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; then
-    echo "--identity needs a value." >&2
-    exit 1
-  fi
-  identity_arg="--identity=$1"
-}
 
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
   option=$1
   shift
   remaining=$((remaining - 1))
-  case "$option" in
-    --identity)
-      needs_value "$option" "$remaining"
-      set_identity "$1"
+  if [ "$option" = "--key-stdin" ]; then
+    echo "--key-stdin does not apply: it is the default unless --identity or --offline is given." >&2
+    exit 1
+  fi
+  if seed_consume_common_option "$option" "$remaining" "${1:-}"; then
+    if [ "$SEED_CONSUMED" -eq 1 ]; then
       shift
       remaining=$((remaining - 1))
-      ;;
-    --identity=*)
-      set_identity "${option#--identity=}"
-      ;;
+    fi
+    continue
+  fi
+  case "$option" in
     --org)
-      needs_value "$option" "$remaining"
-      if [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; then
-        echo "--org needs a value." >&2
-        exit 1
-      fi
+      seed_needs_value "$option" "$remaining"
+      seed_require_non_empty "--org" "$1"
       has_org=1
       set -- "$@" "--org=$1"
       shift
       remaining=$((remaining - 1))
       ;;
     --org=*)
-      if [ -z "$(printf '%s' "${option#--org=}" | tr -d '[:space:]')" ]; then
-        echo "--org needs a value." >&2
-        exit 1
-      fi
+      seed_require_non_empty "--org" "${option#--org=}"
       has_org=1
       set -- "$@" "$option"
       ;;
@@ -138,14 +93,6 @@ while [ "$remaining" -gt 0 ]; do
       ;;
     --no-blobs | --no-password | --force)
       set -- "$@" "$option"
-      ;;
-    --env | --env=* | --api-url | --api-url=*)
-      echo "$option does not apply: the tier picks the API." >&2
-      exit 1
-      ;;
-    --key-stdin)
-      echo "--key-stdin does not apply: it is the default unless --identity or --offline is given." >&2
-      exit 1
       ;;
     *)
       echo "Unknown option $option; the script takes --identity, --offline, --no-blobs, --no-password, --force, --org, and --ephemeral." >&2
@@ -171,13 +118,8 @@ if [ -z "$output_file" ]; then
   output_file="$PWD"
 fi
 
-SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
-cd "$SCRIPT_DIR/../.." || exit 1
-
-if [ -n "$identity_arg" ]; then
-  bun run tearleads backup "$output_file" --env "$target" "$identity_arg" --trace "$@"
-elif [ "$offline" -eq 1 ]; then
-  bun run tearleads backup "$output_file" --env "$target" --trace "$@"
-else
-  bun run tearleads backup "$output_file" --env "$target" --key-stdin --trace "$@"
+auth_mode=key-stdin
+if [ "$offline" -eq 1 ]; then
+  auth_mode=optional
 fi
+seed_run_tearleads_target "$SCRIPT_DIR" backup "$output_file" "$auth_mode" "$@"

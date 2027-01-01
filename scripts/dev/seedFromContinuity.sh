@@ -35,36 +35,18 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 # shellcheck source=scripts/dev/seedLauncherLib.sh
 . "$SCRIPT_DIR/seedLauncherLib.sh"
 
-if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  usage
-  exit 0
-fi
-if [ "$#" -lt 1 ] || ! seed_resolve_tier "$1"; then
-  usage >&2
-  exit 1
-fi
+seed_init_tier_args 1 "$@"
 shift
 
 while [ "$#" -gt 0 ]; do
   option=$1
   shift
-  case "$option" in
-    --identity)
-      seed_needs_value "$option" "$#"
-      seed_set_identity "$1"
-      shift
-      ;;
-    --identity=*)
-      seed_set_identity "${option#--identity=}"
-      ;;
-    --env | --env=* | --api-url | --api-url=* | --key-stdin)
-      seed_reject_managed_flag "$option"
-      ;;
-    *)
-      echo "Unknown option $option; the script takes --identity." >&2
-      exit 1
-      ;;
-  esac
+  if seed_consume_common_option "$option" "$#" "${1:-}"; then
+    [ "$SEED_CONSUMED" -eq 1 ] && shift
+  else
+    echo "Unknown option $option; the script takes --identity." >&2
+    exit 1
+  fi
 done
 
 seed_run_tearleads "$SCRIPT_DIR" seed --roster --accept-terms
