@@ -11,21 +11,27 @@ import type { ProjectionPolicyEvidenceWireResponse } from "@tearleads/validators
 import { and, eq, inArray, or } from "drizzle-orm";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
+import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import {
   resolveCommittedTransparencyLeafHashes,
   resolveTransparencySigningKey,
   type TransparencyDrainGuard,
 } from "../../workflows/transparency/proofEnvelope";
-import { TransparencyLogError } from "../../workflows/transparency/readLog";
 import type { ApiServiceRuntime } from "../runtime";
+import {
+  missingTransparencyLeafOrThrow,
+  principalPolicyTransparencyLeaf,
+  rethrowTransparencyLogError,
+  TransparencyProofServiceError,
+  userDeviceStateTransparencyLeaf,
+} from "./proofAttachment";
 import {
   PRINCIPAL_STATE_LEAF_COLUMNS,
   type PrincipalPolicyTransparencyRef,
-  principalPolicyTransparencyLeaf,
-  TransparencyProofServiceError,
+  principalRefKey,
+  queryPrincipalStateRowsByRef,
   USER_DEVICE_STATE_LEAF_COLUMNS,
-  userDeviceStateTransparencyLeaf,
-} from "./proofAttachment";
+} from "./proofHelpers";
 
 export interface DocumentContentKeyEpochRef {
   readonly contentKeyEpoch: number;
@@ -59,10 +65,9 @@ function resolveDocumentDekLeaf(
 ): CanonicalTransparencyLeaf | null {
   const row = rowByKey.get(dekRefKey(ref));
   if (!row) {
-    if (allowMissing) return null;
-    throw new TransparencyProofServiceError(
+    return missingTransparencyLeafOrThrow(
+      allowMissing,
       "Required document content-key bundle is unavailable for transparency proof",
-      409,
     );
   }
   const prior =
@@ -75,10 +80,9 @@ function resolveDocumentDekLeaf(
         )
       : undefined;
   if (row.contentKeyEpoch > 1 && !prior) {
-    if (allowMissing) return null;
-    throw new TransparencyProofServiceError(
+    return missingTransparencyLeafOrThrow(
+      allowMissing,
       "Previous document content-key epoch is unavailable for transparency proof",
-      409,
     );
   }
   return {
@@ -139,12 +143,10 @@ export async function loadDocumentContentKeyBundleLeaves(
     );
   const rowByKey = new Map(rows.map((row) => [dekRefKey(row), row]));
   const allowMissing = options.allowMissing ?? false;
-  const leaves: CanonicalTransparencyLeaf[] = [];
-  for (const ref of uniqueRefs) {
+  return uniqueRefs.flatMap((ref) => {
     const leaf = resolveDocumentDekLeaf(ref, rowByKey, allowMissing);
-    if (leaf) leaves.push(leaf);
-  }
-  return leaves;
+    return leaf ? [leaf] : [];
+  });
 }
 
 /**
@@ -298,54 +300,24 @@ export async function loadGenesisOrganizationPolicyLeaves(
   );
 }
 
-function policyRefIdentityKey(ref: PrincipalPolicyTransparencyRef): string {
-  return `${ref.principalType}:${ref.principalId}:${ref.stateHash}`;
-}
-
 async function loadPrincipalPolicyPrevStateHashes(
   db: ApiDatabase,
   uniqueRefs: readonly PrincipalPolicyTransparencyRef[],
 ): Promise<Map<string, string | null>> {
   const prevByKey = new Map<string, string | null>();
-  if (uniqueRefs.length === 0) return prevByKey;
-  const principalTypes = [...new Set(uniqueRefs.map((r) => r.principalType))];
-  const batches = await Promise.all(
-    principalTypes.map((principalType) => {
-      const forType = uniqueRefs.filter(
-        (r) => r.principalType === principalType,
-      );
-      return db
-        .select({
-          prevStateHash: principalStates.prevStateHash,
-          principalId: principalStates.principalId,
-          principalType: principalStates.principalType,
-          stateHash: principalStates.stateHash,
-        })
-        .from(principalStates)
-        .where(
-          and(
-            eq(principalStates.principalType, principalType),
-            inArray(principalStates.principalId, [
-              ...new Set(forType.map((r) => r.principalId)),
-            ]),
-            inArray(principalStates.stateHash, [
-              ...new Set(forType.map((r) => r.stateHash)),
-            ]),
-          ),
-        );
-    }),
+  const rows = await queryPrincipalStateRowsByRef(uniqueRefs, (where) =>
+    db
+      .select({
+        prevStateHash: principalStates.prevStateHash,
+        principalId: principalStates.principalId,
+        principalType: principalStates.principalType,
+        stateHash: principalStates.stateHash,
+      })
+      .from(principalStates)
+      .where(where),
   );
-  for (const rows of batches) {
-    for (const row of rows) {
-      prevByKey.set(
-        policyRefIdentityKey({
-          principalId: row.principalId,
-          principalType: row.principalType,
-          stateHash: row.stateHash,
-        }),
-        row.prevStateHash,
-      );
-    }
+  for (const row of rows) {
+    prevByKey.set(principalRefKey(row), row.prevStateHash);
   }
   return prevByKey;
 }
@@ -358,7 +330,7 @@ function applyPrevStateHashesToEvidence<
   >(
     source: T,
   ): T => {
-    const prev = prevByKey.get(policyRefIdentityKey(source.head));
+    const prev = prevByKey.get(principalRefKey(source.head));
     return prev === undefined ? source : { ...source, previousStateHash: prev };
   };
   return {
@@ -368,7 +340,7 @@ function applyPrevStateHashesToEvidence<
       ? withPrev(evidence.organization)
       : null,
     organizationPayloads: evidence.organizationPayloads.map((entry) => {
-      const prev = prevByKey.get(policyRefIdentityKey(entry.reference));
+      const prev = prevByKey.get(principalRefKey(entry.reference));
       return prev === undefined ? entry : { ...entry, previousStateHash: prev };
     }),
   };
@@ -477,13 +449,32 @@ export async function resolveCommittedLeafHashesOrThrow(
         resolveTransparencySigningKey(logId, runtime.transparencySigningKeys),
     });
   } catch (error) {
-    if (error instanceof TransparencyLogError) {
-      throw new TransparencyProofServiceError(
-        error.message,
-        error.status === 404 ? 503 : error.status,
-        { cause: error },
-      );
-    }
-    throw error;
+    rethrowTransparencyLogError(error);
   }
+}
+
+export async function filterCommittedPreparedLeaves<
+  TEntry extends { readonly leaf: CanonicalTransparencyLeaf },
+>(
+  runtime: ApiServiceRuntime,
+  logId: string,
+  entries: readonly TEntry[],
+  drainGuard?: TransparencyDrainGuard | undefined,
+): Promise<TEntry[]> {
+  if (entries.length === 0) return [];
+  const prepared = await Promise.all(
+    entries.map(async (entry) => ({
+      entry,
+      leafHash: (await prepareCanonicalTransparencyLeaf(entry.leaf)).leafHash,
+    })),
+  );
+  const committedHashes = await resolveCommittedLeafHashesOrThrow(
+    runtime,
+    logId,
+    prepared.map((item) => item.leafHash),
+    drainGuard,
+  );
+  return prepared
+    .filter((item) => committedHashes.has(item.leafHash))
+    .map((item) => item.entry);
 }

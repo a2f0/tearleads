@@ -8,7 +8,6 @@ import {
   type TransparencyProofEnvelope,
 } from "@tearleads/validators/response";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
-import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
 import type { ApiServiceRuntime } from "../runtime";
 import {
@@ -22,55 +21,25 @@ import {
   attachOverflowPolicyEvidencePrevStateHashes,
   type DocumentContentKeyEpochRef,
   dekRefKey,
+  filterCommittedPreparedLeaves,
   loadDocumentContentKeyBundleLeaves,
   loadDocumentContentKeyPreviousHashes,
-  resolveCommittedLeafHashesOrThrow,
   uniqueOrderedStrings,
 } from "./objectLeafLoaders";
 import {
   loadAccessManifestLeavesByHash,
   loadPrincipalPolicyLeaves,
-  type PrincipalPolicyTransparencyRef,
   resolveRuntimeActiveTransparencyLogId,
   resolveServiceTransparencyProof,
+  runWithPostCommitProofError,
   type TransparencyProofResolutionOptions,
   TransparencyProofServiceError,
-  wrapPostCommitProofError,
 } from "./proofAttachment";
+import { collectOrderedPolicyRefs, createLeafBudget } from "./proofHelpers";
 import { deferItemsExceedingEnvelopeLeafBudget } from "./pullBatchDeferral";
 
 const TRANSPARENCY_PROOF_UNAVAILABLE_MESSAGE =
   "Required transparency proof is unavailable for this item";
-
-function collectOrderedPurgePolicyRefs(
-  evidence: ProjectionPolicyEvidenceResponse,
-): {
-  readonly historicalPolicyRefs: PrincipalPolicyTransparencyRef[];
-  readonly primaryPolicyRefs: PrincipalPolicyTransparencyRef[];
-} {
-  const seen = new Set<string>();
-  const primaryPolicyRefs: PrincipalPolicyTransparencyRef[] = [];
-  const historicalPolicyRefs: PrincipalPolicyTransparencyRef[] = [];
-  const add = (
-    target: PrincipalPolicyTransparencyRef[],
-    ref: PrincipalPolicyTransparencyRef,
-  ) => {
-    const key = `${ref.principalType}:${ref.principalId}:${ref.stateHash}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    target.push(ref);
-  };
-  if (evidence.organization) {
-    add(primaryPolicyRefs, evidence.organization.head);
-  }
-  for (const group of evidence.groups) {
-    add(primaryPolicyRefs, group.head);
-  }
-  for (const payload of evidence.organizationPayloads) {
-    add(historicalPolicyRefs, payload.reference);
-  }
-  return { historicalPolicyRefs, primaryPolicyRefs };
-}
 
 function budgetDocumentPurgeLeafRefs(response: DocumentPurgeProofResponse) {
   const primaryManifests = uniqueOrderedStrings([
@@ -89,15 +58,11 @@ function budgetDocumentPurgeLeafRefs(response: DocumentPurgeProofResponse) {
       .flat()
       .map((bundle) => bundle.manifestHash),
   ]).filter((hash) => !primaryManifestSet.has(hash));
-  const { historicalPolicyRefs, primaryPolicyRefs } =
-    collectOrderedPurgePolicyRefs(response.policyEvidence);
+  const { historicalPolicyRefs, primaryPolicyRefs } = collectOrderedPolicyRefs([
+    response.policyEvidence,
+  ]);
 
-  let budget = MAX_ENVELOPE_REQUIRED_LEAVES - 1;
-  const take = <T>(items: readonly T[]): readonly T[] => {
-    const taken = items.slice(0, budget);
-    budget -= taken.length;
-    return taken;
-  };
+  const take = createLeafBudget(MAX_ENVELOPE_REQUIRED_LEAVES - 1);
   const budgetedPrimaryManifests = take(primaryManifests);
   const budgetedPrimaryPolicies = take(primaryPolicyRefs);
   const budgetedHistoricalPolicies = take(historicalPolicyRefs);
@@ -134,8 +99,7 @@ export async function resolveDocumentPurgeWithTransparencyProof(
   if (resolveRuntimeActiveTransparencyLogId(runtime) === null) {
     return { policyEvidence: response.policyEvidence };
   }
-  const postCommit = options.postCommit ?? false;
-  try {
+  return runWithPostCommitProofError(options.postCommit, async () => {
     const rawOrganizationId = Reflect.get(
       response.purgeEvent.event,
       "organizationId",
@@ -178,12 +142,7 @@ export async function resolveDocumentPurgeWithTransparencyProof(
       ),
     ]);
     return { policyEvidence, transparencyProof };
-  } catch (error) {
-    if (postCommit) {
-      throw wrapPostCommitProofError(error);
-    }
-    throw error;
-  }
+  });
 }
 
 /**
@@ -232,25 +191,16 @@ async function resolveCommittedPullDekKeys(
     allDekRefs,
     { allowMissing: true },
   );
-  const prepared: { readonly key: string; readonly leafHash: string }[] = [];
-  for (const leaf of leaves) {
-    if (leaf.leafKind !== "document_content_key_bundle") continue;
-    const prep = await prepareCanonicalTransparencyLeaf(leaf);
-    prepared.push({ key: dekRefKey(leaf), leafHash: prep.leafHash });
-  }
-  if (prepared.length === 0) {
-    return new Set();
-  }
-  const committedHashes = await resolveCommittedLeafHashesOrThrow(
+  const committed = await filterCommittedPreparedLeaves(
     runtime,
     activeLogId,
-    prepared.map((entry) => entry.leafHash),
+    leaves.flatMap((leaf) =>
+      leaf.leafKind === "document_content_key_bundle"
+        ? [{ key: dekRefKey(leaf), leaf }]
+        : [],
+    ),
   );
-  return new Set(
-    prepared
-      .filter((entry) => committedHashes.has(entry.leafHash))
-      .map((entry) => entry.key),
-  );
+  return new Set(committed.map((entry) => entry.key));
 }
 
 async function attachOverflowPreviousBundleHashes(
