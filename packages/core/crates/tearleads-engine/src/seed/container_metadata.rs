@@ -433,16 +433,16 @@ where
 /// from the path of a verified container writer projection.
 ///
 /// # Errors
-/// Returns [`SeedError::InvalidSpec`] if the path is empty or lacks an id or a hash.
+/// Returns [`SyncError::Protocol`] if the path is empty or lacks an id or a hash.
 pub(super) fn extract_container_path_refs(
     writer_projection: &Value,
-) -> Result<(Vec<Value>, Vec<String>), SeedError> {
+) -> Result<(Vec<Value>, Vec<String>), SyncError> {
     let path = writer_projection
         .get("path")
         .and_then(Value::as_array)
         .filter(|arr| !arr.is_empty())
         .ok_or_else(|| {
-            SeedError::InvalidSpec("container writer projection missing non-empty path".to_owned())
+            SyncError::Protocol("container writer projection missing non-empty path".to_owned())
         })?;
     let mut path_refs = Vec::with_capacity(path.len());
     let mut dep_hashes = Vec::with_capacity(path.len());
@@ -452,7 +452,7 @@ pub(super) fn extract_container_path_refs(
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
-                SeedError::InvalidSpec("container path bundle missing manifestHash".to_owned())
+                SyncError::Protocol("container path bundle missing manifestHash".to_owned())
             })?
             .to_owned();
         let cid = entry
@@ -461,7 +461,7 @@ pub(super) fn extract_container_path_refs(
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
-                SeedError::InvalidSpec("container path bundle missing state.containerId".to_owned())
+                SyncError::Protocol("container path bundle missing state.containerId".to_owned())
             })?
             .to_owned();
         path_refs.push(json!({ "containerId": cid, "manifestHash": mh }));
