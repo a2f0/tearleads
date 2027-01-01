@@ -5,7 +5,6 @@ use std::ptr;
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::PortError;
-use tearleads_host::error::HostError;
 use tearleads_sqlite::NativeSqliteError;
 use zeroize::Zeroize;
 
@@ -145,15 +144,6 @@ impl From<PortError> for AbiError {
             PortError::Io(_) | PortError::Network(_) => "io",
         };
         Self::new(kind, err.to_string())
-    }
-}
-
-impl From<HostError> for AbiError {
-    fn from(err: HostError) -> Self {
-        match err {
-            HostError::Keychain { kind, message } => Self::new(kind, message),
-            other => Self::new("io", other.to_string()),
-        }
     }
 }
 

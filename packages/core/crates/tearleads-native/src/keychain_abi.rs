@@ -1,10 +1,18 @@
 //! C ABI entry points for native OS credential storage (macOS Security.framework
 //! Keychain, Linux pure-Rust D-Bus Secret Service, and Windows Credential Manager).
 
+use tearleads_host::error::HostError;
 use tearleads_host::keychain::validate_label;
 use zeroize::Zeroizing;
 
 use crate::buffer::{AbiError, answer, read_input_slice};
+
+fn keychain_error(err: HostError) -> AbiError {
+    match err {
+        HostError::Keychain { kind, message } => AbiError::new(kind, message),
+        other => AbiError::new("keychain", other.to_string()),
+    }
+}
 
 #[allow(unsafe_code)]
 unsafe fn read_keychain_label<'a>(
@@ -16,7 +24,7 @@ unsafe fn read_keychain_label<'a>(
     let bytes = unsafe { read_input_slice(ptr_in, len)? };
     let text = std::str::from_utf8(bytes)
         .map_err(|_| AbiError::invalid(format!("Keychain {field} must be valid UTF-8.")))?;
-    validate_label(text, field)?;
+    validate_label(text, field).map_err(keychain_error)?;
     Ok(text)
 }
 
@@ -35,21 +43,23 @@ mod platform {
     use tearleads_host::keychain::{KeychainBackend as _, OsKeychain};
     use zeroize::Zeroizing;
 
-    use super::AbiError;
+    use super::{AbiError, keychain_error};
 
     pub(super) fn get(
         service: &str,
         account: &str,
     ) -> Result<Option<Zeroizing<Vec<u8>>>, AbiError> {
-        Ok(OsKeychain.get(service, account)?)
+        OsKeychain.get(service, account).map_err(keychain_error)
     }
 
     pub(super) fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), AbiError> {
-        Ok(OsKeychain.set(service, account, secret)?)
+        OsKeychain
+            .set(service, account, secret)
+            .map_err(keychain_error)
     }
 
     pub(super) fn delete(service: &str, account: &str) -> Result<bool, AbiError> {
-        Ok(OsKeychain.delete(service, account)?)
+        OsKeychain.delete(service, account).map_err(keychain_error)
     }
 }
 
