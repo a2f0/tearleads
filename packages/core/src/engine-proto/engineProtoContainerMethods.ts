@@ -72,9 +72,12 @@ type ContainerCrudMethodKey =
   | "setContainerPrimaryDocument"
   | "upsertContainer";
 
-const containers = createServiceRpcBinder("containers");
+type ContainerBinder = ReturnType<typeof createServiceRpcBinder<"containers">>;
 
-function createContainerCrudProtoBindings(runtimePeerSeed: string) {
+function createContainerCrudProtoBindings(
+  containers: ContainerBinder,
+  runtimePeerSeed: string,
+) {
   return containers.bind<Pick<EngineContainerMethods, ContainerCrudMethodKey>>({
     bootstrapLocalRootContainer: [
       buildBootstrapRequest,
@@ -113,7 +116,10 @@ function createContainerCrudProtoBindings(runtimePeerSeed: string) {
   });
 }
 
-function createContainerMutationProtoBindings(runtimePeerSeed: string) {
+function createContainerMutationProtoBindings(
+  containers: ContainerBinder,
+  runtimePeerSeed: string,
+) {
   return containers.bind<Omit<EngineContainerMethods, ContainerCrudMethodKey>>({
     cancelContainerMove: [
       (containerId) => ({ containerId }),
@@ -170,8 +176,9 @@ function createContainerMutationProtoBindings(runtimePeerSeed: string) {
 export function createContainerProtoBindings(
   runtimePeerSeed: string,
 ): ProtoMethodBindings<EngineContainerMethods, "containers"> {
+  const containers = createServiceRpcBinder("containers");
   return {
-    ...createContainerCrudProtoBindings(runtimePeerSeed),
-    ...createContainerMutationProtoBindings(runtimePeerSeed),
+    ...createContainerCrudProtoBindings(containers, runtimePeerSeed),
+    ...createContainerMutationProtoBindings(containers, runtimePeerSeed),
   };
 }

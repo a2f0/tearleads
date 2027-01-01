@@ -284,38 +284,42 @@ type EngineBackupMethods = Pick<
   EngineProtoBackupMethodKey
 >;
 
-const backup = createServiceRpcBinder("backup");
-
-export const BACKUP_PROTO_BINDINGS = backup.bind<EngineBackupMethods>({
-  abortBackupSession: [
-    (sessionId) => ({ sessionId }),
-    (res) => ({ aborted: res.aborted, sessionId: res.sessionId }),
-  ],
-  appendBackupRestoreChunk: [
-    buildAppendRestoreChunkRequest,
-    mapAppendRestoreChunkResponse,
-  ],
-  beginBackupExport: [buildBeginExportRequest, mapBeginExportResponse],
-  beginBackupRestore: [
-    buildBeginRestoreRequest,
-    (res) => ({ sessionId: res.sessionId }),
-  ],
-  exportBackup: [buildExportCommonFields, mapExportBackupResponse],
-  finishBackupExport: [(sessionId) => ({ sessionId }), mapFinishExportResponse],
-  finishBackupRestore: [(sessionId) => ({ sessionId }), mapRestoreSummary],
-  inspectBackup: [
-    (archiveBytes, password) => {
-      assertBoundedPayload(archiveBytes, "backup archive");
-      return {
-        archive: archiveBytes,
-        ...(password !== undefined ? { password } : {}),
-      };
-    },
-    mapInspectBackupResponse,
-  ],
-  readBackupExportChunk: [
-    buildReadExportChunkRequest,
-    mapReadExportChunkResponse,
-  ],
-  restoreBackup: [buildRestoreRequest, mapRestoreSummary],
-});
+export function createBackupProtoBindings() {
+  const backup = createServiceRpcBinder("backup");
+  return backup.bind<EngineBackupMethods>({
+    abortBackupSession: [
+      (sessionId) => ({ sessionId }),
+      (res) => ({ aborted: res.aborted, sessionId: res.sessionId }),
+    ],
+    appendBackupRestoreChunk: [
+      buildAppendRestoreChunkRequest,
+      mapAppendRestoreChunkResponse,
+    ],
+    beginBackupExport: [buildBeginExportRequest, mapBeginExportResponse],
+    beginBackupRestore: [
+      buildBeginRestoreRequest,
+      (res) => ({ sessionId: res.sessionId }),
+    ],
+    exportBackup: [buildExportCommonFields, mapExportBackupResponse],
+    finishBackupExport: [
+      (sessionId) => ({ sessionId }),
+      mapFinishExportResponse,
+    ],
+    finishBackupRestore: [(sessionId) => ({ sessionId }), mapRestoreSummary],
+    inspectBackup: [
+      (archiveBytes, password) => {
+        assertBoundedPayload(archiveBytes, "backup archive");
+        return {
+          archive: archiveBytes,
+          ...(password !== undefined ? { password } : {}),
+        };
+      },
+      mapInspectBackupResponse,
+    ],
+    readBackupExportChunk: [
+      buildReadExportChunkRequest,
+      mapReadExportChunkResponse,
+    ],
+    restoreBackup: [buildRestoreRequest, mapRestoreSummary],
+  });
+}

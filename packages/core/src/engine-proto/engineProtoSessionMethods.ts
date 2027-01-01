@@ -19,9 +19,8 @@ type EngineSessionProtoMethods = Pick<
   EngineProtoSessionMethodKey
 >;
 
-const sessions = createServiceRpcBinder("sessions");
-
 export function createSessionProtoBindings(runtimePeerSeed: string) {
+  const sessions = createServiceRpcBinder("sessions");
   return sessions.bind<EngineSessionProtoMethods>({
     applyDocumentSessionEdit: [
       buildApplyDocumentSessionEditRequest,

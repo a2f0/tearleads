@@ -75,14 +75,14 @@ type AllSyncMethods = EngineDomainMethods & EngineWasmSyncMethods;
 type SyncProtoMethods = Pick<AllSyncMethods, EngineProtoSyncMethodKey>;
 type AsyncSyncProtoMethods = AsyncifyMethods<SyncProtoMethods>;
 
-const sync = createServiceRpcBinder("sync");
+type SyncBinder = ReturnType<typeof createServiceRpcBinder<"sync">>;
 
 function syncStatusMapper(method: string) {
   return (res: { readonly status?: SyncStatus | undefined }) =>
     requireProtoSyncStatus(res.status, method);
 }
 
-function createSyncSessionBindings(runtimePeerSeed: string) {
+function createSyncSessionBindings(sync: SyncBinder, runtimePeerSeed: string) {
   return sync.bind<Pick<AllSyncMethods, SyncSessionMethodKey>>({
     syncInit: [
       buildSyncInitRequest,
@@ -130,8 +130,8 @@ function createSyncSessionBindings(runtimePeerSeed: string) {
   });
 }
 
-const SYNC_EVENT_BINDINGS = sync.bind<Pick<AllSyncMethods, SyncEventMethodKey>>(
-  {
+function createSyncEventBindings(sync: SyncBinder) {
+  return sync.bind<Pick<AllSyncMethods, SyncEventMethodKey>>({
     clearRemoteSyncState: [
       buildClearRemoteSyncStateRequest,
       mapClearRemoteSyncStateResponse,
@@ -172,15 +172,16 @@ const SYNC_EVENT_BINDINGS = sync.bind<Pick<AllSyncMethods, SyncEventMethodKey>>(
       syncStatusMapper("GetSyncStatus"),
     ),
     syncStep: [() => ({}), syncStatusMapper("SyncStep")],
-  },
-);
+  });
+}
 
 export function createSyncProtoBindings(
   runtimePeerSeed: string,
 ): ProtoMethodBindings<SyncProtoMethods, "sync"> {
+  const sync = createServiceRpcBinder("sync");
   return {
-    ...SYNC_EVENT_BINDINGS,
-    ...createSyncSessionBindings(runtimePeerSeed),
+    ...createSyncEventBindings(sync),
+    ...createSyncSessionBindings(sync, runtimePeerSeed),
   };
 }
 

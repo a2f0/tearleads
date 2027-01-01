@@ -31,7 +31,7 @@ import type {
   CoreWasmTransport,
 } from "../transport";
 import {
-  BACKUP_PROTO_BINDINGS,
+  createBackupProtoBindings,
   type EngineProtoBackupMethodKey,
   toOptionalBigInt,
 } from "./engineProtoBackupMethods";
@@ -51,16 +51,16 @@ import {
   type EngineProtoDocumentMethodKey,
 } from "./engineProtoDocumentMethods";
 import {
+  createOrgProtoBindings,
   type EngineProtoOrgMethodKey,
-  ORG_PROTO_BINDINGS,
 } from "./engineProtoOrgMethods";
 import {
+  createQueryProtoBindings,
   type EngineProtoQueryMethodKey,
-  QUERY_PROTO_BINDINGS,
 } from "./engineProtoQueryMethods";
 import {
+  createRemoteProtoBindings,
   type EngineProtoRemoteMethodKey,
-  REMOTE_PROTO_BINDINGS,
 } from "./engineProtoRemoteMethods";
 import {
   bindAsyncProtoMethods,
@@ -83,8 +83,8 @@ import {
   type EngineProtoSyncMethodKey,
 } from "./engineProtoSyncMethods";
 import {
+  createThumbnailProtoBindings,
   type EngineProtoThumbnailMethodKey,
-  THUMBNAIL_PROTO_BINDINGS,
 } from "./engineProtoThumbnailMethods";
 
 type EngineProtoCoreMethodKey =
@@ -269,64 +269,65 @@ type NonSliceProtoMethods = Pick<
   Exclude<EngineProtoMethodKey, EngineProtoSliceMethodKey>
 >;
 
-const blobs = createServiceRpcBinder("blobs");
-const system = createServiceRpcBinder("system");
-
-const CORE_PROTO_BINDINGS: ProtoMethodBindings<
+function createCoreProtoBindings(): ProtoMethodBindings<
   Pick<EngineDomainMethods, EngineProtoCoreMethodKey>,
   "blobs" | "system"
-> = {
-  ...blobs.bind<
-    Pick<
-      EngineDomainMethods,
-      | "deleteBlob"
-      | "listBlobAttribution"
-      | "listBlobInfo"
-      | "readBlob"
-      | "writeBlob"
-    >
-  >({
-    deleteBlob: [(storageKey) => ({ storageKey }), () => undefined],
-    listBlobAttribution: [
-      buildListBlobAttributionRequest,
-      mapListBlobAttributionResponse,
-    ],
-    listBlobInfo: [buildListBlobInfoRequest, mapBlobInfoList],
-    readBlob: [(storageKey) => ({ storageKey }), (res) => res.data ?? null],
-    writeBlob: [
-      (storageKey, bytes) => {
-        assertBoundedPayload(bytes, "blob payload");
-        return { data: bytes, storageKey };
-      },
-      (res) => ({ byteLength: Number(res.byteLength) }),
-    ],
-  }),
-  ...system.bind<
-    Pick<
-      EngineDomainMethods,
-      "getDatabaseCharacteristics" | "migrateSchema" | "version"
-    >
-  >({
-    getDatabaseCharacteristics: [() => ({}), mapDatabaseCharacteristics],
-    migrateSchema: [() => ({}), mapMigrateSchema],
-    version: system.rpc("getVersion", () => ({}), mapVersion),
-  }),
-};
+> {
+  const blobs = createServiceRpcBinder("blobs");
+  const system = createServiceRpcBinder("system");
+  return {
+    ...blobs.bind<
+      Pick<
+        EngineDomainMethods,
+        | "deleteBlob"
+        | "listBlobAttribution"
+        | "listBlobInfo"
+        | "readBlob"
+        | "writeBlob"
+      >
+    >({
+      deleteBlob: [(storageKey) => ({ storageKey }), () => undefined],
+      listBlobAttribution: [
+        buildListBlobAttributionRequest,
+        mapListBlobAttributionResponse,
+      ],
+      listBlobInfo: [buildListBlobInfoRequest, mapBlobInfoList],
+      readBlob: [(storageKey) => ({ storageKey }), (res) => res.data ?? null],
+      writeBlob: [
+        (storageKey, bytes) => {
+          assertBoundedPayload(bytes, "blob payload");
+          return { data: bytes, storageKey };
+        },
+        (res) => ({ byteLength: Number(res.byteLength) }),
+      ],
+    }),
+    ...system.bind<
+      Pick<
+        EngineDomainMethods,
+        "getDatabaseCharacteristics" | "migrateSchema" | "version"
+      >
+    >({
+      getDatabaseCharacteristics: [() => ({}), mapDatabaseCharacteristics],
+      migrateSchema: [() => ({}), mapMigrateSchema],
+      version: system.rpc("getVersion", () => ({}), mapVersion),
+    }),
+  };
+}
 
 function createAllEngineProtoBindings(
   runtimePeerSeed: string,
 ): ProtoMethodBindings<NonSliceProtoMethods> {
   return {
-    ...BACKUP_PROTO_BINDINGS,
+    ...createBackupProtoBindings(),
     ...createContainerProtoBindings(runtimePeerSeed),
-    ...CORE_PROTO_BINDINGS,
+    ...createCoreProtoBindings(),
     ...createDocumentProtoBindings(runtimePeerSeed),
-    ...ORG_PROTO_BINDINGS,
-    ...QUERY_PROTO_BINDINGS,
-    ...REMOTE_PROTO_BINDINGS,
+    ...createOrgProtoBindings(),
+    ...createQueryProtoBindings(),
+    ...createRemoteProtoBindings(),
     ...createSessionProtoBindings(runtimePeerSeed),
     ...createSyncProtoBindings(runtimePeerSeed),
-    ...THUMBNAIL_PROTO_BINDINGS,
+    ...createThumbnailProtoBindings(),
   };
 }
 

@@ -78,46 +78,47 @@ type AttributionMethodKey =
   | "inspectDeletedRows"
   | "verifyProvenanceBundle";
 
-const documents = createServiceRpcBinder("documents");
-
-const DOCUMENT_ATTRIBUTION_BINDINGS = documents.bind<
-  Pick<EngineDocumentMethods, AttributionMethodKey>
->({
-  inspectDeletedRegions: [
-    buildInspectDeletedRegionsRequest,
-    mapInspectDeletedRegionsResponse,
-  ],
-  inspectDeletedRows: [
-    buildInspectDeletedRowsRequest,
-    mapInspectDeletedRowsResponse,
-  ],
-  inspectDocumentBlame: [
-    buildInspectDocumentBlameRequest,
-    mapInspectDocumentBlameResponse,
-  ],
-  inspectFieldHistory: [
-    buildInspectFieldHistoryRequest,
-    mapInspectFieldHistoryResponse,
-  ],
-  inspectRowHistory: [
-    buildInspectRowHistoryRequest,
-    mapInspectRowHistoryResponse,
-  ],
-  listDocumentAttribution: [
-    buildListDocumentAttributionRequest,
-    mapListDocumentAttributionResponse,
-  ],
-  verifyProvenanceBundle: [
-    buildVerifyProvenanceBundleRequest,
-    mapVerifyProvenanceBundleResponse,
-  ],
-});
+function createDocumentAttributionBindings(
+  documents: ReturnType<typeof createServiceRpcBinder<"documents">>,
+) {
+  return documents.bind<Pick<EngineDocumentMethods, AttributionMethodKey>>({
+    inspectDeletedRegions: [
+      buildInspectDeletedRegionsRequest,
+      mapInspectDeletedRegionsResponse,
+    ],
+    inspectDeletedRows: [
+      buildInspectDeletedRowsRequest,
+      mapInspectDeletedRowsResponse,
+    ],
+    inspectDocumentBlame: [
+      buildInspectDocumentBlameRequest,
+      mapInspectDocumentBlameResponse,
+    ],
+    inspectFieldHistory: [
+      buildInspectFieldHistoryRequest,
+      mapInspectFieldHistoryResponse,
+    ],
+    inspectRowHistory: [
+      buildInspectRowHistoryRequest,
+      mapInspectRowHistoryResponse,
+    ],
+    listDocumentAttribution: [
+      buildListDocumentAttributionRequest,
+      mapListDocumentAttributionResponse,
+    ],
+    verifyProvenanceBundle: [
+      buildVerifyProvenanceBundleRequest,
+      mapVerifyProvenanceBundleResponse,
+    ],
+  });
+}
 
 export function createDocumentProtoBindings(
   runtimePeerSeed: string,
 ): ProtoMethodBindings<EngineDocumentMethods, "documents"> {
+  const documents = createServiceRpcBinder("documents");
   return {
-    ...DOCUMENT_ATTRIBUTION_BINDINGS,
+    ...createDocumentAttributionBindings(documents),
     ...documents.bind<Omit<EngineDocumentMethods, AttributionMethodKey>>({
       checkDocumentFiles: [
         (localId, files) => ({ files: [...files], localId }),

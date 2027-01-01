@@ -76,62 +76,65 @@ function remoteStatus(method: string) {
     requireProtoSyncStatus(res.status, method, "EngineRemoteWorkflowService");
 }
 
-const identity = createServiceRpcBinder("identity");
-const remote = createServiceRpcBinder("remote");
-
-export const REMOTE_PROTO_BINDINGS: ProtoMethodBindings<
+export function createRemoteProtoBindings(): ProtoMethodBindings<
   RemoteProtoMethods,
   "identity" | "remote"
-> = {
-  ...identity.bind<Pick<RemoteProtoMethods, "closeIdentity" | "openIdentity">>({
-    closeIdentity: [() => ({}), () => undefined],
-    openIdentity: identity.secretRpc(
-      "openIdentity",
-      buildOpenIdentityRequest,
-      mapOpenIdentityResponse,
-    ),
-  }),
-  ...remote.bind<Omit<RemoteProtoMethods, "closeIdentity" | "openIdentity">>({
-    remoteAuthWorkflow: remote.secretRpc(
-      "remoteAuthWorkflow",
-      buildRemoteAuthWorkflowRequest,
-      remoteStatus("RemoteAuthWorkflow"),
-    ),
-    remoteContainerMutation: remote.secretRpc(
-      "remoteContainerMutation",
-      buildRemoteContainerMutationRequest,
-      remoteStatus("RemoteContainerMutation"),
-    ),
-    remoteOrgWorkflow: remote.secretRpc(
-      "remoteOrgWorkflow",
-      buildRemoteOrgWorkflowRequest,
-      remoteStatus("RemoteOrgWorkflow"),
-    ),
-    remoteRootAdmin: [
-      buildRemoteRootAdminRequest,
-      remoteStatus("RemoteRootAdmin"),
-    ],
-    seedLocalContinuity: remote.secretRpc(
-      "seedLocalContinuity",
-      buildSeedLocalContinuityRequest,
-      mapSeedLocalContinuityResponse,
-    ),
-    seedLocalSyncRefusals: remote.secretRpc(
-      "seedLocalSyncRefusals",
-      buildSeedLocalSyncRefusalsRequest,
-      mapSeedLocalSyncRefusalsResponse,
-    ),
-    seedVerifyLocal: remote.secretRpc(
-      "seedVerifyLocal",
-      buildSeedVerifyLocalRequest,
-      mapSeedVerifyLocalResponse,
-    ),
-    takeRemoteWorkflowResult: [
-      (workflowId, claimToken) => ({
-        claimToken,
-        workflowId: toRequiredBigInt(workflowId, "workflowId", true),
-      }),
-      mapTakeRemoteWorkflowResultResponse,
-    ],
-  }),
-};
+> {
+  const identity = createServiceRpcBinder("identity");
+  const remote = createServiceRpcBinder("remote");
+  return {
+    ...identity.bind<
+      Pick<RemoteProtoMethods, "closeIdentity" | "openIdentity">
+    >({
+      closeIdentity: [() => ({}), () => undefined],
+      openIdentity: identity.secretRpc(
+        "openIdentity",
+        buildOpenIdentityRequest,
+        mapOpenIdentityResponse,
+      ),
+    }),
+    ...remote.bind<Omit<RemoteProtoMethods, "closeIdentity" | "openIdentity">>({
+      remoteAuthWorkflow: remote.secretRpc(
+        "remoteAuthWorkflow",
+        buildRemoteAuthWorkflowRequest,
+        remoteStatus("RemoteAuthWorkflow"),
+      ),
+      remoteContainerMutation: remote.secretRpc(
+        "remoteContainerMutation",
+        buildRemoteContainerMutationRequest,
+        remoteStatus("RemoteContainerMutation"),
+      ),
+      remoteOrgWorkflow: remote.secretRpc(
+        "remoteOrgWorkflow",
+        buildRemoteOrgWorkflowRequest,
+        remoteStatus("RemoteOrgWorkflow"),
+      ),
+      remoteRootAdmin: [
+        buildRemoteRootAdminRequest,
+        remoteStatus("RemoteRootAdmin"),
+      ],
+      seedLocalContinuity: remote.secretRpc(
+        "seedLocalContinuity",
+        buildSeedLocalContinuityRequest,
+        mapSeedLocalContinuityResponse,
+      ),
+      seedLocalSyncRefusals: remote.secretRpc(
+        "seedLocalSyncRefusals",
+        buildSeedLocalSyncRefusalsRequest,
+        mapSeedLocalSyncRefusalsResponse,
+      ),
+      seedVerifyLocal: remote.secretRpc(
+        "seedVerifyLocal",
+        buildSeedVerifyLocalRequest,
+        mapSeedVerifyLocalResponse,
+      ),
+      takeRemoteWorkflowResult: [
+        (workflowId, claimToken) => ({
+          claimToken,
+          workflowId: toRequiredBigInt(workflowId, "workflowId", true),
+        }),
+        mapTakeRemoteWorkflowResultResponse,
+      ],
+    }),
+  };
+}
