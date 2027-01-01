@@ -1,53 +1,16 @@
-import { execFileSync } from "node:child_process";
-import {
-  chmod,
-  cp,
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  symlink,
-} from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import {
+  fixtureGit,
+  readLogLines,
+  spawnAndCapture,
+  strippedGitEnv,
+  writeExecutables,
+} from "./releaseFixtures.testUtils";
 
 const sourceRoot = resolve(import.meta.dirname, "../../../..");
 const scripts = "packages/app-electrobun/scripts";
-
-// Every fixture Git call runs with no GIT_* variable, so none can reach the
-// repository running these tests.
-const fixtureEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-);
-
-function git(cwd: string, ...args: string[]) {
-  return execFileSync(
-    "git",
-    [
-      "-c",
-      "commit.gpgsign=false",
-      "-c",
-      "core.hooksPath=/dev/null",
-      "-c",
-      "user.name=Release test",
-      "-c",
-      "user.email=release-test@example.invalid",
-      ...args,
-    ],
-    {
-      cwd,
-      env: fixtureEnv,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  ).trim();
-}
-
-async function write(path: string, source: string) {
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, `${source}\n`);
-  await chmod(path, 0o755);
-}
 
 // Real release shells and secrets loader, a tracked label and sourced .secrets
 // that record which checkout's secrets were read.
@@ -65,76 +28,58 @@ async function createCheckout(root: string, label: string) {
     "terraform/scripts/stripeEnv.sh",
   ])
     await cp(join(sourceRoot, path), join(root, path));
-  await write(
-    join(root, ".gitignore"),
-    ".secrets/\nnested/\npackages/core/pkg/",
-  );
-  // Records which checkout, commit and secrets it prepared, then builds the
-  // core bundle a Linux build context carries.
-  await write(
-    join(root, "scripts/lib/prepareWorkspace.sh"),
-    [
+  const files: Record<string, string | readonly string[]> = {
+    ".gitignore": ".secrets/\nnested/\npackages/core/pkg/",
+    // Records which checkout, commit and secrets it prepared, then builds the
+    // core bundle a Linux build context carries.
+    "scripts/lib/prepareWorkspace.sh": [
       "#!/bin/sh",
       `printf 'step workspace %s %s %s\\n' "$(git rev-parse --show-toplevel)" "$(git rev-parse HEAD)" "$RELEASE_TEST_SECRETS" >> "$RELEASE_TEST_LOG"`,
       "mkdir -p packages/core/pkg/engine packages/core/pkg/page",
       "touch packages/core/pkg/inline.js packages/core/pkg/syncGlue.js packages/core/pkg/tearleads_wasm.js packages/core/pkg/tearleads_wasm_bg.wasm packages/core/pkg/page/inline.js packages/core/pkg/page/tearleads_page_wasm_bg.wasm packages/core/pkg/engine/tearleads_engine_wasm.wasm",
-    ].join("\n"),
-  );
-  await write(join(root, "checkout.txt"), label);
+    ],
+    "checkout.txt": label,
+  };
   for (const tier of ["prod", "staging"]) {
-    await write(
-      join(root, `.secrets/${tier}/shared.env`),
-      [
-        `RELEASE_TEST_SECRETS=${label}`,
-        `printf 'secrets %s\\n' ${label} >> "$RELEASE_TEST_LOG"`,
-      ].join("\n"),
-    );
-    await write(
-      join(root, `.secrets/${tier}/app.env`),
-      [
-        "TF_STATE_ACCESS_KEY_ID=release-test",
-        "TF_STATE_SECRET_ACCESS_KEY=release-test",
-      ].join("\n"),
-    );
+    files[`.secrets/${tier}/shared.env`] = [
+      `RELEASE_TEST_SECRETS=${label}`,
+      `printf 'secrets %s\\n' ${label} >> "$RELEASE_TEST_LOG"`,
+    ];
+    files[`.secrets/${tier}/app.env`] = [
+      "TF_STATE_ACCESS_KEY_ID=release-test",
+      "TF_STATE_SECRET_ACCESS_KEY=release-test",
+    ];
   }
+  await writeExecutables(root, files);
 }
 
 // Stubs outside both checkouts. Git records its directory, how many GIT_*
 // variables reached it and its arguments, then runs the real Git; the first
 // release steps record what they were given and stop the release.
 async function createStubs(bin: string) {
-  await write(
-    join(bin, "git"),
-    [
+  await writeExecutables(bin, {
+    git: [
       "#!/bin/sh",
       `printf 'git %s %s %s\\n' "$(pwd -P)" "$(env | grep -c '^GIT_')" "$*" >> "$RELEASE_TEST_LOG"`,
       'exec "$RELEASE_TEST_GIT" "$@"',
-    ].join("\n"),
-  );
-  await write(join(bin, "uname"), '#!/bin/sh\necho "Darwin arm64"');
-  await write(
-    join(bin, "security"),
-    "#!/bin/sh\necho '1) hash \"Developer ID Application: Test (TEAM)\"'",
-  );
-  await write(
-    join(bin, "bunx"),
-    [
+    ],
+    uname: '#!/bin/sh\necho "Darwin arm64"',
+    security:
+      "#!/bin/sh\necho '1) hash \"Developer ID Application: Test (TEAM)\"'",
+    bunx: [
       "#!/bin/sh",
       `printf 'step bunx %s %s %s\\n' "$(git rev-parse --show-toplevel)" "$(git rev-parse HEAD)" "$RELEASE_TEST_SECRETS" >> "$RELEASE_TEST_LOG"`,
       "exit 3",
-    ].join("\n"),
-  );
-  await write(
-    join(bin, "docker"),
-    [
+    ],
+    docker: [
       "#!/bin/sh",
       'case "$1" in',
       "  info) exit 0 ;;",
       `  build) printf 'step docker %s %s %s\\n' "$BUILD_GIT_SHA" "$RELEASE_TEST_SECRETS" "$(tar -xzOf - checkout.txt)" >> "$RELEASE_TEST_LOG"; exit 3 ;;`,
       "esac",
       "exit 9",
-    ].join("\n"),
-  );
+    ],
+  });
 }
 
 export interface ReleaseCheckouts {
@@ -166,21 +111,25 @@ export async function createReleaseCheckouts(
         join(checkout, scripts, "releaseMacos.sh"),
         join(decoy, scripts, "linkedReleaseMacos.sh"),
       );
-    git(path, "init", "--quiet");
-    git(path, "add", ".");
-    git(path, "commit", "--quiet", "-m", "Fixture");
+    fixtureGit(path, "init", "--quiet");
+    fixtureGit(path, "add", ".");
+    fixtureGit(path, "commit", "--quiet", "-m", "Fixture");
   }
   await createCheckout(join(decoy, "nested"), "nested");
   await mkdir(join(decoy, "nested/.git"));
-  if (dirty) await write(join(checkout, "bunfig.toml"), "preload = []");
   await createStubs(join(root, "bin"));
-  await write(join(root, "AuthKey_test.p8"), "test-only-key");
-  await write(join(root, "ignore-all"), "*");
-  await write(
-    join(root, "hostile.gitconfig"),
-    `[core]\n\tworktree = ${decoy}\n\texcludesFile = ${join(root, "ignore-all")}`,
-  );
-  return { root, checkout, decoy, head: git(checkout, "rev-parse", "HEAD") };
+  await writeExecutables(root, {
+    ...(dirty ? { "checkout/bunfig.toml": "preload = []" } : {}),
+    "AuthKey_test.p8": "test-only-key",
+    "ignore-all": "*",
+    "hostile.gitconfig": `[core]\n\tworktree = ${decoy}\n\texcludesFile = ${join(root, "ignore-all")}`,
+  });
+  return {
+    root,
+    checkout,
+    decoy,
+    head: fixtureGit(checkout, "rev-parse", "HEAD"),
+  };
 }
 
 export async function removeReleaseCheckouts(checkouts?: ReleaseCheckouts) {
@@ -227,9 +176,9 @@ export async function runRelease(
 ) {
   const { root, decoy } = checkouts;
   const { PATH: inheritedPath } = process.env;
-  const { PATH: fixturePath } = fixtureEnv;
+  const { PATH: fixturePath } = strippedGitEnv();
   const log = join(root, `calls-${crypto.randomUUID()}.log`);
-  const child = Bun.spawn([...command], {
+  const { exitCode, stderr } = await spawnAndCapture([...command], {
     cwd: decoy,
     env: {
       ...hostile,
@@ -241,17 +190,8 @@ export async function runRelease(
       APP_STORE_CONNECT_ISSUER_ID: "test-issuer",
       ELECTROBUN_APPLEAPIKEYPATH: join(root, "AuthKey_test.p8"),
     },
-    stdout: "pipe",
-    stderr: "pipe",
   });
-  const [exitCode, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stderr).text(),
-    new Response(child.stdout).text(),
-  ]);
-  const calls = (await Bun.file(log).exists())
-    ? (await Bun.file(log).text()).trim().split("\n")
-    : [];
+  const calls = await readLogLines(log);
   return {
     exitCode,
     stderr,

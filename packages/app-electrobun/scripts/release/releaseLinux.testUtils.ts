@@ -1,20 +1,20 @@
-import { execFileSync } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   r2ReleaseAmbientCredentials,
-  r2ReleaseCredentialProbe,
   r2ReleaseStorageStub,
 } from "./r2Release.testUtils";
-
-export const bunLaunchVariables = [
-  "BUN_OPTIONS",
-  "BUN_INSPECT",
-  "BUN_INSPECT_CONNECT_TO",
-  "BUN_INSPECT_NOTIFY",
-  "BUN_INSPECT_PRELOAD",
-];
+import {
+  awsReleaseStub,
+  bunLaunchLeakProbe,
+  copyElectrobunScripts,
+  fixtureGit,
+  readLogLines,
+  readPublishedFiles,
+  spawnAndCapture,
+  writeExecutables,
+} from "./releaseFixtures.testUtils";
 
 const releaseToken = "release-test-token";
 
@@ -24,10 +24,7 @@ const releaseToken = "release-test-token";
 // preloads or a debugger.
 const leakProbe = [
   `case "$SENTRY_AUTH_TOKEN $*" in *${releaseToken}*) echo token-leak >> "$RELEASE_TEST_LOG" ;; esac`,
-  ...bunLaunchVariables.map(
-    (name) =>
-      `[ -z "\${${name}+x}" ] || echo "bun-launch ${name}" >> "$RELEASE_TEST_LOG"`,
-  ),
+  bunLaunchLeakProbe,
 ].join("\n");
 
 // The staged pairs the container leaves outside its app, under its dist. With
@@ -89,46 +86,15 @@ log(\`sourcemaps \${tier} \${target} \${commit === head ? "head" : commit} \${di
 if (process.env.RELEASE_TEST_FAILURE === "sourcemap-upload" || files.length !== 4) process.exit(9);
 `;
 
-// Fixture Git calls run with no GIT_* variable, so none reaches the repository
-// running these tests.
-function fixtureGit(root: string, ...args: string[]) {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-  );
-  execFileSync("git", args, { cwd: root, env });
-}
-
-async function commitFixture(root: string) {
-  fixtureGit(root, "init", "-q");
-  fixtureGit(root, "add", ".");
-  fixtureGit(
-    root,
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.test",
-    "-c",
-    "commit.gpgsign=false",
-    "commit",
-    "-qm",
-    "fixture",
-  );
-}
-
 async function readCalls(root: string, log: string) {
-  const published: Record<string, string> = {};
-  for (const file of await readdir(join(root, "published")))
-    published[file] = await Bun.file(join(root, "published", file)).text();
   const artifacts = join(root, "packages/app-electrobun/build");
   const built = (await Bun.file(join(artifacts, ".")).exists())
     ? [...new Bun.Glob("**/*").scanSync({ cwd: artifacts, dot: true })]
     : [];
   return {
-    published,
+    published: await readPublishedFiles(root),
     built,
-    calls: (await Bun.file(log).exists())
-      ? (await Bun.file(log).text()).trim().split("\n")
-      : [],
+    calls: await readLogLines(log),
     context: (await Bun.file(join(root, "context.txt")).exists())
       ? await Bun.file(join(root, "context.txt")).text()
       : "",
@@ -143,67 +109,60 @@ export async function runLinuxRelease(
   const { PATH: inheritedPath } = process.env;
   const root = await mkdtemp(join(tmpdir(), "tearleads-linux-release-"));
   const log = join(root, "calls.log");
-  async function write(path: string, source: string) {
-    const target = join(root, path);
-    await mkdir(dirname(target), { recursive: true });
-    await Bun.write(target, `${source}\n`);
-    await chmod(target, 0o755);
-  }
   try {
-    const scripts = join(root, "packages/app-electrobun/scripts");
-    await mkdir(scripts, { recursive: true });
-    for (const name of [
+    const scripts = await copyElectrobunScripts(root, [
       "releaseLinux.sh",
       "publishLinuxRelease.ts",
       "publishDesktopRelease.ts",
       "desktopReleaseStorage.ts",
-    ])
-      await cp(join(import.meta.dirname, "..", name), join(scripts, name));
-    await write(
-      "packages/app-electrobun/scripts/uploadDeferredSourceMaps.ts",
-      sourceMapUploadStub,
-    );
-    await write(
-      "terraform/scripts/run-downloads-stack.sh",
-      r2ReleaseStorageStub,
-    );
-    await write(
-      "terraform/scripts/common.sh",
-      [
+    ]);
+    await writeExecutables(root, {
+      "packages/app-electrobun/scripts/uploadDeferredSourceMaps.ts":
+        sourceMapUploadStub,
+      "terraform/scripts/run-downloads-stack.sh": r2ReleaseStorageStub,
+      "terraform/scripts/common.sh": [
         `load_secrets_env() { echo "secrets $1" >> "$RELEASE_TEST_LOG"; export SENTRY_AUTH_TOKEN=${releaseToken}; }`,
         'validate_tf_state_env() { echo credentials >> "$RELEASE_TEST_LOG"; }',
-      ].join("\n"),
-    );
-    await write(
-      "packages/core/package.json",
-      '{"name":"@tearleads/core","private":true}',
-    );
-    // Stands in for the shared helper: records the call and builds the core
-    // bundle the context carries, or fails like a frozen-lockfile mismatch.
-    await write(
-      "scripts/lib/prepareWorkspace.sh",
-      [
+      ],
+      "packages/core/package.json": '{"name":"@tearleads/core","private":true}',
+      // Stands in for the shared helper: records the call and builds the core
+      // bundle the context carries, or fails like a frozen-lockfile mismatch.
+      "scripts/lib/prepareWorkspace.sh": [
         "#!/bin/sh",
         'echo workspace >> "$RELEASE_TEST_LOG"',
         leakProbe,
         '[ "$RELEASE_TEST_FAILURE" != workspace ] || exit 5',
         'mkdir -p "$RELEASE_TEST_ROOT/packages/core/pkg/engine" "$RELEASE_TEST_ROOT/packages/core/pkg/page"',
         'for f in inline.js syncGlue.js tearleads_wasm.js tearleads_wasm_bg.wasm page/inline.js page/tearleads_page_wasm_bg.wasm engine/tearleads_engine_wasm.wasm; do echo "$f" > "$RELEASE_TEST_ROOT/packages/core/pkg/$f"; done',
-      ].join("\n"),
-    );
-    await write(
-      ".gitignore",
-      ".secrets/\nnode_modules/\nlocal.env\npackages/app-electrobun/build/\npackages/core/pkg/\nbin/\npublished/\ncalls.log\ncontext.txt",
-    );
-    await commitFixture(root);
-    await write(
-      ".secrets/prod/shared.env",
-      `SENTRY_AUTH_TOKEN=${releaseToken}`,
-    );
-    await write("node_modules/host-only", "darwin dependencies");
-    await write("local.env", "ignored-private-fixture");
+      ],
+      ".gitignore":
+        ".secrets/\nnode_modules/\nlocal.env\npackages/app-electrobun/build/\npackages/core/pkg/\nbin/\npublished/\ncalls.log\ncontext.txt",
+    });
+    fixtureGit(root, "init", "-q");
+    fixtureGit(root, "add", ".");
+    fixtureGit(root, "commit", "-qm", "fixture");
+    const channel = args[1] === "staging" ? "canary" : "stable";
+    const discovery = `${channel}-linux-x64-download.json`;
+    await writeExecutables(root, {
+      ".secrets/prod/shared.env": `SENTRY_AUTH_TOKEN=${releaseToken}`,
+      "node_modules/host-only": "darwin dependencies",
+      "local.env": "ignored-private-fixture",
+      "bin/bun": [
+        "#!/bin/sh",
+        'printf "bun %s\\n" "$*" >> "$RELEASE_TEST_LOG"',
+        leakProbe,
+        `exec '${process.execPath}' "$@"`,
+      ],
+      "bin/docker": dockerStub,
+      "bin/aws": awsReleaseStub(
+        leakProbe,
+        'case "$3:$RELEASE_TEST_FAILURE" in *Setup.tar.gz:payload|*.sha256:checksum|*-update.json:metadata) exit 8 ;; esac',
+      ),
+      [`published/${discovery}`]: "previous discovery",
+      "published/previous-Setup.tar.gz": "previous installer",
+      ...(failure === "untracked" ? { "bunfig.toml": "preload = []" } : {}),
+    });
     if (failure === "deleted") await rm(join(root, ".gitignore"));
-    if (failure === "untracked") await write("bunfig.toml", "preload = []");
     if (failure === "dirty" || failure === "staged") {
       await Bun.write(
         join(root, ".gitignore"),
@@ -211,32 +170,7 @@ export async function runLinuxRelease(
       );
       if (failure === "staged") fixtureGit(root, "add", ".gitignore");
     }
-    await write(
-      "bin/bun",
-      [
-        "#!/bin/sh",
-        'printf "bun %s\\n" "$*" >> "$RELEASE_TEST_LOG"',
-        leakProbe,
-        `exec '${process.execPath}' "$@"`,
-      ].join("\n"),
-    );
-    await write("bin/docker", dockerStub);
-    await write(
-      "bin/aws",
-      [
-        "#!/bin/sh",
-        r2ReleaseCredentialProbe,
-        'printf "upload %s\\n" "$*" >> "$RELEASE_TEST_LOG"',
-        leakProbe,
-        'case "$3:$RELEASE_TEST_FAILURE" in *Setup.tar.gz:payload|*.sha256:checksum|*-update.json:metadata) exit 8 ;; esac',
-        'cp "$3" "$RELEASE_TEST_ROOT/published/$(basename "$4")"',
-      ].join("\n"),
-    );
-    const channel = args[1] === "staging" ? "canary" : "stable";
-    const discovery = `${channel}-linux-x64-download.json`;
-    await write(`published/${discovery}`, "previous discovery");
-    await write("published/previous-Setup.tar.gz", "previous installer");
-    const child = Bun.spawn(
+    const result = await spawnAndCapture(
       ["bash", join(scripts, "releaseLinux.sh"), ...args],
       {
         cwd: root,
@@ -249,19 +183,10 @@ export async function runLinuxRelease(
           RELEASE_TEST_FAILURE: failure,
           RELEASE_TEST_TIER: args[1],
         },
-        stdout: "pipe",
-        stderr: "pipe",
       },
     );
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
     return {
-      exitCode,
-      stdout,
-      stderr,
+      ...result,
       discovery,
       ...(await readCalls(root, log)),
     };
@@ -276,42 +201,19 @@ export async function runLinuxNativeBuild(tier: string) {
   const root = await mkdtemp(join(tmpdir(), "tearleads-linux-native-"));
   const log = join(root, "build.log");
   const icons = join(root, "icons.log");
-  async function write(path: string, source: string) {
-    const target = join(root, path);
-    await mkdir(dirname(target), { recursive: true });
-    await Bun.write(target, `${source}\n`);
-    await chmod(target, 0o755);
-  }
   try {
-    const scripts = join(root, "packages/app-electrobun/scripts");
-    await mkdir(scripts, { recursive: true });
-    await cp(
-      join(import.meta.dirname, "..", "buildLinuxNative.sh"),
-      join(scripts, "buildLinuxNative.sh"),
-    );
-    await write("bin/uname", '#!/bin/sh\necho "Linux x86_64"');
-    for (const tool of ["bunx", "bun"])
-      await write(`bin/${tool}`, "#!/bin/sh\nexit 0");
-    await write(
-      "scripts/lib/buildBrandImages.sh",
-      `#!/bin/sh\nprintf '%s\\n' "$*" > '${icons}'`,
-    );
-    await write(
-      "packages/app-electrobun/scripts/buildElectrobun.sh",
-      `#!/bin/sh\nprintf '%s|%s|%s\\n' "$ELECTROBUN_RELEASE_TIER" "$TEARLEADS_ELECTROBUN_SOURCEMAP_UPLOAD" "$*" > '${log}'`,
-    );
-    const child = Bun.spawn(
+    const scripts = await copyElectrobunScripts(root, ["buildLinuxNative.sh"]);
+    await writeExecutables(root, {
+      "bin/uname": '#!/bin/sh\necho "Linux x86_64"',
+      "bin/bunx": "#!/bin/sh\nexit 0",
+      "bin/bun": "#!/bin/sh\nexit 0",
+      "scripts/lib/buildBrandImages.sh": `#!/bin/sh\nprintf '%s\\n' "$*" > '${icons}'`,
+      "packages/app-electrobun/scripts/buildElectrobun.sh": `#!/bin/sh\nprintf '%s|%s|%s\\n' "$ELECTROBUN_RELEASE_TIER" "$TEARLEADS_ELECTROBUN_SOURCEMAP_UPLOAD" "$*" > '${log}'`,
+    });
+    const { exitCode, stderr } = await spawnAndCapture(
       ["bash", join(scripts, "buildLinuxNative.sh"), tier],
-      {
-        env: { PATH: `${root}/bin:/usr/bin:/bin` },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
+      { env: { PATH: `${root}/bin:/usr/bin:/bin` } },
     );
-    const [exitCode, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stderr).text(),
-    ]);
     const built = Bun.file(log);
     const rendered = Bun.file(icons);
     return {
