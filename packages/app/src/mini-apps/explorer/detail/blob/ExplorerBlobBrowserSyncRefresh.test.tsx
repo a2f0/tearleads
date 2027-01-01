@@ -13,9 +13,11 @@ import {
   within,
 } from "@testing-library/react";
 import {
-  createBlobBrowserElement,
   createTestBlobReference,
   createTestBlobRow,
+} from "../../../../../test/helpers/explorer/blobBrowserFixtures";
+import {
+  createBlobBrowserElement,
   createTestBlobStore,
   createWindowedBlobBrowserTree,
 } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";

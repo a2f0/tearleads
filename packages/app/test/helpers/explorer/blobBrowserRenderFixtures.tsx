@@ -1,9 +1,4 @@
-import type {
-  BlobInfo,
-  BlobInfoDocumentReference,
-  BlobInfoInput,
-  BlobStore,
-} from "@tearleads/client-sdk";
+import type { BlobInfo, BlobInfoInput, BlobStore } from "@tearleads/client-sdk";
 import {
   useWindowBackActionValue,
   useWindowTitleBarActions,
@@ -20,7 +15,7 @@ import { useMiniAppDetailBackAction } from "../../../src/components/mini-app/use
 import { ExplorerBlobBrowserPanel } from "../../../src/mini-apps/explorer/detail/blob/ExplorerBlobBrowserPanel";
 import type { BlobBrowserRoute } from "../../../src/mini-apps/explorer/detail/blob/useBlobBrowserData";
 import type { BlobPickTarget } from "../../../src/mini-apps/shared/blob-pick/BlobPickProvider";
-import { EMPTY_BLOB_STORE } from "./blobBrowserFixtures";
+import { createTestBlobRow, EMPTY_BLOB_STORE } from "./blobBrowserFixtures";
 
 export const DEFAULT_BLOB_PICK_TARGET: BlobPickTarget = {
   containerId: "container-1",
@@ -35,49 +30,6 @@ export function createTestBlobStore(
 ): BlobStore {
   return {
     ...EMPTY_BLOB_STORE,
-    ...overrides,
-  };
-}
-
-export function createTestBlobRow(
-  overrides: Partial<BlobInfo> & { blobId?: string | null } = {},
-): BlobInfo {
-  const blobId = overrides.blobId === undefined ? "blob-1" : overrides.blobId;
-  return {
-    blobId,
-    byteLength: 1,
-    createdAt: null,
-    documentCount: 1,
-    key: blobId ? `blob:${blobId}` : "storage:storage-1",
-    mimeType: "text/plain",
-    name: null,
-    organizationId: null,
-    referenceCount: 0,
-    references: [],
-    storageKey: "storage-1",
-    updatedAt: null,
-    ...overrides,
-  };
-}
-
-export function createTestBlobReference(
-  overrides: Partial<BlobInfoDocumentReference> = {},
-): BlobInfoDocumentReference {
-  return {
-    attachmentKind: "local",
-    blobId: "blob-1",
-    byteLength: 1,
-    containerId: "container-1",
-    createdAt: null,
-    documentId: "document-1",
-    documentKind: "note",
-    documentTitle: "Linked Note",
-    localId: "local-document-1",
-    mimeType: "text/plain",
-    name: "linked-note.txt",
-    slotId: "slot-1",
-    storageKey: "storage-1",
-    updatedAt: null,
     ...overrides,
   };
 }

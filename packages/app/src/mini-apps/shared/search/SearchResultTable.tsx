@@ -1,13 +1,10 @@
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import type {
   ContainerNode,
-  DocumentSearchDocumentRow,
   DocumentSearchResultRow,
-  DocumentSearchSort,
-  DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
 import { getStoredDocumentTypeLabel } from "@tearleads/client-sdk";
-import type { KeyboardEvent, MouseEvent, ReactNode, Ref } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import type { MiniAppItemView } from "../../../components/mini-app/item-view/miniAppItemView";
 import {
   type KeyboardRovingItemProps,
@@ -24,7 +21,8 @@ import {
 } from "../../../components/mini-app/MiniAppTable";
 import {
   getMiniAppVirtualFrameStyle,
-  MiniAppVirtualTableSpacerRow,
+  getMiniAppVirtualPadding,
+  MiniAppVirtualTableRows,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
@@ -45,6 +43,7 @@ import {
   getSearchLinkedFoldersBadge,
   SEARCH_RESULT_LABELS,
 } from "./searchResultLabels";
+import type { SearchResultViewProps } from "./searchResultViewProps";
 import "../../../components/mini-app/item-view/MiniAppItemView.css";
 import "./SearchResults.css";
 
@@ -166,10 +165,7 @@ function SearchResultTableRow(props: {
   readonly largeRows: boolean;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
   readonly onActivate: () => void;
-  readonly onRowContextMenu: (
-    event: MouseEvent<HTMLElement>,
-    row: DocumentSearchResultRow,
-  ) => void;
+  readonly onRowContextMenu: SearchResultViewProps["onRowContextMenu"];
   readonly online: boolean;
   readonly row: DocumentSearchResultRow;
   readonly selected: boolean;
@@ -247,30 +243,10 @@ function SearchResultTableRow(props: {
   );
 }
 
-export interface SearchResultTableProps {
-  readonly avatarUrlByLocalId: AvatarUrlById;
+export interface SearchResultTableProps extends SearchResultViewProps {
   readonly compact: boolean;
-  readonly contextRowKey: string | null;
-  readonly frame?: HTMLDivElement | null | undefined;
-  readonly frameRef: Ref<HTMLDivElement>;
-  readonly isSearching: boolean;
-  readonly matchCount?: number | undefined;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
-  readonly onFocusSearch?: (() => boolean) | undefined;
-  readonly onOpenContainer: (containerId: string) => void;
-  readonly onOpenDocument: (row: DocumentSearchDocumentRow) => void;
-  readonly onRowContextMenu: (
-    event: MouseEvent<HTMLElement>,
-    row: DocumentSearchResultRow,
-  ) => void;
-  readonly onSort: (key: DocumentSearchSortKey) => void;
   readonly online: boolean;
-  readonly resetKey?: string | undefined;
-  readonly rowHeight: number;
-  readonly rowOffset: number;
-  readonly rows: ReadonlyArray<DocumentSearchResultRow>;
-  readonly sort: DocumentSearchSort;
-  readonly totalCount: number;
   readonly view: Exclude<MiniAppItemView, "grid">;
 }
 
@@ -289,10 +265,6 @@ export function SearchResultTable(props: SearchResultTableProps) {
     rowHeight: props.rowHeight,
     totalCount: props.totalCount,
   });
-  const topPadding = props.rowOffset * props.rowHeight;
-  const bottomPadding =
-    Math.max(0, props.totalCount - props.rowOffset - props.rows.length) *
-    props.rowHeight;
 
   return (
     <MiniAppTableFrame
@@ -318,43 +290,36 @@ export function SearchResultTable(props: SearchResultTableProps) {
         columnWidths={compact ? undefined : columnWidths}
         ref={keyboard.setContainerNode}
       >
-        {topPadding > 0 ? (
-          <MiniAppVirtualTableSpacerRow
-            colSpan={columns.length}
-            height={topPadding}
-          />
-        ) : null}
-        {props.rows.map((row, localIndex) => {
-          const rowKey = getSearchResultRowKey(row);
-          const onActivate = () =>
-            activateSearchResultRow(row, onOpenContainer, onOpenDocument);
-          return (
-            <SearchResultTableRow
-              avatarUrlByLocalId={props.avatarUrlByLocalId}
-              compact={compact}
-              detailColumnIds={detailColumnIds}
-              key={rowKey}
-              keyboardProps={keyboard.getItemProps({
-                index: props.rowOffset + localIndex,
-                key: rowKey,
-                onActivate,
-              })}
-              largeRows={view === "large-rows"}
-              nodesById={props.nodesById}
-              onActivate={onActivate}
-              onRowContextMenu={props.onRowContextMenu}
-              online={props.online}
-              row={row}
-              selected={props.contextRowKey === rowKey}
-            />
-          );
-        })}
-        {bottomPadding > 0 ? (
-          <MiniAppVirtualTableSpacerRow
-            colSpan={columns.length}
-            height={bottomPadding}
-          />
-        ) : null}
+        <MiniAppVirtualTableRows
+          {...getMiniAppVirtualPadding(props)}
+          colSpan={columns.length}
+        >
+          {props.rows.map((row, localIndex) => {
+            const rowKey = getSearchResultRowKey(row);
+            const onActivate = () =>
+              activateSearchResultRow(row, onOpenContainer, onOpenDocument);
+            return (
+              <SearchResultTableRow
+                avatarUrlByLocalId={props.avatarUrlByLocalId}
+                compact={compact}
+                detailColumnIds={detailColumnIds}
+                key={rowKey}
+                keyboardProps={keyboard.getItemProps({
+                  index: props.rowOffset + localIndex,
+                  key: rowKey,
+                  onActivate,
+                })}
+                largeRows={view === "large-rows"}
+                nodesById={props.nodesById}
+                onActivate={onActivate}
+                onRowContextMenu={props.onRowContextMenu}
+                online={props.online}
+                row={row}
+                selected={props.contextRowKey === rowKey}
+              />
+            );
+          })}
+        </MiniAppVirtualTableRows>
       </MiniAppTable>
     </MiniAppTableFrame>
   );

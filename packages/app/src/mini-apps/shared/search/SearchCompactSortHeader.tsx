@@ -2,7 +2,10 @@ import type {
   DocumentSearchSort,
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
-import { MiniAppCompactSortMenu } from "../../../components/mini-app/MiniAppTable";
+import {
+  MiniAppCompactSortMenu,
+  orderSortKeys,
+} from "../../../components/mini-app/MiniAppTable";
 import {
   getSearchResultCountLabel,
   SEARCH_RESULT_LABELS,
@@ -16,12 +19,12 @@ const COMPACT_SORT_LABELS: Readonly<Record<DocumentSearchSortKey, string>> = {
   type: SEARCH_RESULT_LABELS.typeColumn,
 };
 
-const COMPACT_SORT_KEYS: readonly DocumentSearchSortKey[] = [
+const COMPACT_SORT_KEYS = orderSortKeys<DocumentSearchSortKey>()(
   "relevance",
   "modified",
   "name",
   "type",
-];
+);
 
 /**
  * The one header line a folded table or the grid sorts from. A host with no

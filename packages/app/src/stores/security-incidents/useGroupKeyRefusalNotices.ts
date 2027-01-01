@@ -7,6 +7,7 @@ import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
+import { sameItems } from "../../utils/equality";
 import {
   describeGroupKeyRefusalsByIds,
   type GroupKeyRefusalNotice,
@@ -17,27 +18,13 @@ const NO_REFUSALS: ReadonlyArray<GroupKeyRefusal> = [];
 const NO_NOTICES: ReadonlyArray<GroupKeyRefusalNotice> = [];
 const REFUSAL_SLICE_PARAMS = { incidentLimit: 1, intentLimit: 1 } as const;
 
-function refusalsEqual(
-  left: ReadonlyArray<GroupKeyRefusal>,
-  right: ReadonlyArray<GroupKeyRefusal>,
-): boolean {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    const a = left[i];
-    const b = right[i];
-    if (
-      !a ||
-      !b ||
-      a.organizationId !== b.organizationId ||
-      a.groupId !== b.groupId ||
-      a.userId !== b.userId ||
-      a.reason !== b.reason
-    ) {
-      return false;
-    }
-  }
-  return true;
+function isSameRefusal(left: GroupKeyRefusal, right: GroupKeyRefusal): boolean {
+  return (
+    left.organizationId === right.organizationId &&
+    left.groupId === right.groupId &&
+    left.userId === right.userId &&
+    left.reason === right.reason
+  );
 }
 
 /** Keeps the prior array reference while the refusal contents are unchanged. */
@@ -47,7 +34,7 @@ function useStableGroupKeyRefusals(
   const ref = useRef<ReadonlyArray<GroupKeyRefusal>>(NO_REFUSALS);
   if (raw.length === 0) {
     ref.current = NO_REFUSALS;
-  } else if (!refusalsEqual(ref.current, raw)) {
+  } else if (!sameItems(ref.current, raw, isSameRefusal)) {
     ref.current = raw;
   }
   return ref.current;

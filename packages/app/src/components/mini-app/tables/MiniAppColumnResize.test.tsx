@@ -1,30 +1,22 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  colWidths,
+  doubleClickHandle,
+  mockHeadingWidths,
+  pressHandle,
+  readStoredJson,
+} from "../../../../test/helpers/columnResize";
 import { useMiniAppColumnWidths } from "./MiniAppColumnWidths";
 import { MiniAppTable, type MiniAppTableColumn } from "./MiniAppTable";
 
 const STORAGE_KEY = "test:column-widths";
 
-/**
- * There is no layout here, so each heading reports the width its column would
- * be drawn at: the chosen one when its `<col>` carries pixels, otherwise the
- * `drawn-<px>` its class names.
- */
-function mockHeadingWidths() {
-  return spyOn(
-    HTMLElement.prototype,
-    "getBoundingClientRect",
-  ).mockImplementation(function (this: HTMLElement) {
-    const table = this.closest("table");
-    const index = this instanceof HTMLTableCellElement ? this.cellIndex : -1;
-    const col = table?.querySelectorAll("col")[index];
-    const chosen = col?.style.width.endsWith("px")
-      ? Number.parseFloat(col.style.width)
-      : Number.NaN;
-    const drawn = /drawn-(\d+)/.exec(this.className)?.[1];
-    const width = Number.isNaN(chosen) ? Number(drawn ?? 0) : chosen;
-    return new DOMRect(0, 0, width, 24);
-  });
+/** Each heading is drawn at the `drawn-<px>` its class names. */
+function mockDrawnWidths() {
+  return mockHeadingWidths((heading) =>
+    Number(/drawn-(\d+)/.exec(heading.className)?.[1] ?? 0),
+  );
 }
 
 const COLUMNS: ReadonlyArray<MiniAppTableColumn> = [
@@ -66,37 +58,14 @@ function ResizableTable({
   );
 }
 
-function colWidths(container: HTMLElement) {
-  return [...container.querySelectorAll("col")].map((col) => col.style.width);
-}
-
 function storedWidths(storageKey = STORAGE_KEY): unknown {
-  const stored = globalThis.localStorage.getItem(storageKey);
-  return stored === null ? null : JSON.parse(stored);
+  return readStoredJson(storageKey);
 }
 
-function press(handle: HTMLElement, clientX: number, pointerId = 1) {
-  fireEvent.pointerDown(handle, {
-    button: 0,
-    clientX,
-    isPrimary: true,
-    pointerId,
-  });
-}
-
-/** Two presses that move nothing, then the double-click a browser reports. */
-function doubleClick(handle: HTMLElement) {
-  for (const pointerId of [1, 2]) {
-    press(handle, 500, pointerId);
-    fireEvent.pointerUp(handle, { pointerId });
-  }
-  fireEvent.doubleClick(handle);
-}
-
-let rects: ReturnType<typeof mockHeadingWidths>;
+let rects: ReturnType<typeof mockDrawnWidths>;
 
 beforeEach(() => {
-  rects = mockHeadingWidths();
+  rects = mockDrawnWidths();
 });
 
 afterEach(() => {
@@ -149,7 +118,7 @@ test("dragging a handle trades width between its columns and stores it on releas
     name: "Resize Type and Modified columns",
   });
 
-  press(handle, 500);
+  pressHandle(handle, 500);
   expect(document.body.style.userSelect).toBe("none");
   fireEvent.pointerMove(handle, { clientX: 540, pointerId: 1 });
 
@@ -176,7 +145,7 @@ test("dragging the fill column's edge stores only its neighbour", () => {
     name: "Resize Name and Type columns",
   });
 
-  press(handle, 400);
+  pressHandle(handle, 400);
   fireEvent.pointerMove(handle, { clientX: 370, pointerId: 1 });
   fireEvent.pointerUp(handle, { pointerId: 1 });
 
@@ -190,11 +159,11 @@ test("a press that never moves, and a cancelled drag, store nothing", () => {
     name: "Resize Type and Modified columns",
   });
 
-  press(handle, 500);
+  pressHandle(handle, 500);
   fireEvent.pointerUp(handle, { pointerId: 1 });
   expect(storedWidths()).toBeNull();
 
-  press(handle, 500);
+  pressHandle(handle, 500);
   fireEvent.pointerMove(handle, { clientX: 560, pointerId: 1 });
   fireEvent.pointerCancel(handle, { pointerId: 1 });
 
@@ -259,13 +228,13 @@ test("double-clicking a handle returns its two columns to their declared widths"
   const view = render(<ResizableTable />);
   expect(colWidths(view.container)).toEqual(["", "90px", "300px", "2.25rem"]);
 
-  doubleClick(
+  doubleClickHandle(
     view.getByRole("separator", { name: "Resize Name and Type columns" }),
   );
   expect(colWidths(view.container)).toEqual(["", "8rem", "300px", "2.25rem"]);
   expect(storedWidths()).toEqual({ modified: 300 });
 
-  doubleClick(
+  doubleClickHandle(
     view.getByRole("separator", { name: "Resize Type and Modified columns" }),
   );
   expect(colWidths(view.container)).toEqual(["", "8rem", "11rem", "2.25rem"]);
@@ -280,7 +249,7 @@ test("two short drags in quick succession are not a double-click reset", () => {
   });
 
   for (const pointerId of [1, 2]) {
-    press(handle, 500, pointerId);
+    pressHandle(handle, 500, pointerId);
     fireEvent.pointerMove(handle, { clientX: 504, pointerId });
     fireEvent.pointerUp(handle, { pointerId });
   }
@@ -289,7 +258,7 @@ test("two short drags in quick succession are not a double-click reset", () => {
   expect(storedWidths()).toEqual({ modified: 168, type: 136 });
 
   // One still press after a drag is not two.
-  press(handle, 500, 3);
+  pressHandle(handle, 500, 3);
   fireEvent.pointerUp(handle, { pointerId: 3 });
   fireEvent.doubleClick(handle);
   expect(storedWidths()).toEqual({ modified: 168, type: 136 });
@@ -303,7 +272,7 @@ test("a click's jitter is not a drag, and still counts toward a reset", () => {
   });
 
   for (const pointerId of [1, 2]) {
-    press(handle, 500, pointerId);
+    pressHandle(handle, 500, pointerId);
     fireEvent.pointerMove(handle, { clientX: 502, pointerId });
     // Nothing is drawn differently for a pointer that has barely moved.
     expect(colWidths(view.container)).toEqual(["", "90px", "11rem", "2.25rem"]);
@@ -374,7 +343,7 @@ test("a table that folds mid-drag ends the drag without storing it", () => {
     name: "Resize Type and Modified columns",
   });
 
-  press(handle, 500);
+  pressHandle(handle, 500);
   fireEvent.pointerMove(handle, { clientX: 540, pointerId: 1 });
   expect(document.body.style.userSelect).toBe("none");
 
@@ -389,7 +358,7 @@ test("a table that folds mid-drag ends the drag without storing it", () => {
   const next = view.getByRole("separator", {
     name: "Resize Type and Modified columns",
   });
-  press(next, 500, 2);
+  pressHandle(next, 500, 2);
   fireEvent.pointerMove(next, { clientX: 510, pointerId: 2 });
   fireEvent.pointerUp(next, { pointerId: 2 });
   expect(storedWidths()).toEqual({ modified: 166, type: 138 });
