@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { createWebDirectCheckout } from "../../src/webDirectCheckout";
 import {
-  APPEARANCE,
   type FakeHost,
   fakeStripe,
   host,
-  PRICE,
+  mountCheckout,
+  mountInput,
   startPayment,
   withKey,
 } from "./webDirectCheckout.testUtils";
@@ -19,18 +19,11 @@ test("Stripe's email element sits above the card form and its email is sent", as
   const { confirmInputs, created, stripe } = fakeStripe({
     email: " buyer@example.com ",
   });
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
   const reported: (string | null)[] = [];
   const target = host();
-  const session = await capability.mount({
+  const session = await mountCheckout(stripe, {
     host: target,
-    price: PRICE,
     onBillingEmailChange: (email) => reported.push(email),
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: APPEARANCE,
   });
 
   await session.confirm(startPayment);
@@ -58,17 +51,9 @@ test("Stripe's email element sits above the card form and its email is sent", as
 
 test("confirm without a complete email declines without calling Stripe", async () => {
   const { confirmInputs, stripe } = fakeStripe({ email: null });
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
   const reported: (string | null)[] = [];
-  const session = await capability.mount({
-    host: host(),
-    price: PRICE,
+  const session = await mountCheckout(stripe, {
     onBillingEmailChange: (email) => reported.push(email),
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: APPEARANCE,
   });
 
   expect(await session.confirm(startPayment)).toEqual({
@@ -81,18 +66,8 @@ test("confirm without a complete email declines without calling Stripe", async (
 
 test("unmount destroys both elements and clears only the wrappers it added", async () => {
   const { destroyed, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
   const target = host();
-  const session = await capability.mount({
-    host: target,
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: APPEARANCE,
-  });
+  const session = await mountCheckout(stripe, { host: target });
 
   session.unmount();
 
@@ -110,14 +85,7 @@ test("an abandoned mount's unmount leaves its replacement's form in place", asyn
   });
   const capability = withKey(() => createWebDirectCheckout(() => load));
   const target = host();
-  const input = {
-    host: target,
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: APPEARANCE,
-  };
+  const input = mountInput({ host: target });
   const first = capability.mount(input);
   const second = capability.mount(input);
   release(stripe as never);
@@ -137,21 +105,11 @@ test("an abandoned mount's unmount leaves its replacement's form in place", asyn
 
 test("a failed card element releases the email element and its wrappers", async () => {
   const { destroyed, stripe } = fakeStripe({ failCreate: ["payment"] });
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
   const target = host();
 
-  await expect(
-    capability.mount({
-      host: target,
-      price: PRICE,
-      onBillingEmailChange: () => undefined,
-      onReady: () => undefined,
-      onLoadError: () => undefined,
-      appearance: APPEARANCE,
-    }),
-  ).rejects.toThrow("payment element failed");
+  await expect(mountCheckout(stripe, { host: target })).rejects.toThrow(
+    "payment element failed",
+  );
 
   expect(destroyed).toEqual(["contactDetails"]);
   expect((target as unknown as FakeHost).children).toEqual([]);

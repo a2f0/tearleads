@@ -1,13 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { stripStripeRedirectParams } from "../../src/stripeRedirectParams";
-import { createWebDirectCheckout } from "../../src/webDirectCheckout";
-import {
-  APPEARANCE,
-  fakeStripe,
-  host,
-  PRICE,
-  withKey,
-} from "./webDirectCheckout.testUtils";
+import { fakeStripe, mountCheckout } from "./webDirectCheckout.testUtils";
 
 /**
  * Nothing exists on the server until the buyer pays: the form mounts for the
@@ -15,22 +8,9 @@ import {
  * subscription, then confirms that subscription's payment.
  */
 
-function mountWith(stripe: unknown) {
-  return withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  ).mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: APPEARANCE,
-  });
-}
-
 test("the form mounts for the shown Price, card only, before any intent", async () => {
   const { elementsOptions, stripe } = fakeStripe();
-  await mountWith(stripe);
+  await mountCheckout(stripe);
 
   expect(elementsOptions[0]).toMatchObject({
     mode: "subscription",
@@ -43,7 +23,7 @@ test("the form mounts for the shown Price, card only, before any intent", async 
 
 test("Pay confirms the payment the server started, after the form validates", async () => {
   const { confirmInputs, stripe } = fakeStripe();
-  const session = await mountWith(stripe);
+  const session = await mountCheckout(stripe);
   const startPayment = mock(() => Promise.resolve("pi_started"));
 
   expect(await session.confirm(startPayment)).toEqual({ kind: "succeeded" });
@@ -53,7 +33,7 @@ test("Pay confirms the payment the server started, after the form validates", as
 
 test("switching plans re-prices the open form, and Pay confirms the new start", async () => {
   const { confirmInputs, elementsUpdates, stripe } = fakeStripe();
-  const session = await mountWith(stripe);
+  const session = await mountCheckout(stripe);
 
   session.updatePrice({ amount: 1_000, currency: "usd" });
 
@@ -76,7 +56,7 @@ test("an invalid form is a decline and starts nothing on the server", async () =
       message: "Your card number is incomplete.",
     },
   });
-  const session = await mountWith(stripe);
+  const session = await mountCheckout(stripe);
   const startPayment = mock(() => Promise.resolve("pi_started"));
 
   expect(await session.confirm(startPayment)).toEqual({
@@ -89,7 +69,7 @@ test("an invalid form is a decline and starts nothing on the server", async () =
 
 test("a refused start rejects with the server's error and confirms nothing", async () => {
   const { confirmInputs, stripe } = fakeStripe();
-  const session = await mountWith(stripe);
+  const session = await mountCheckout(stripe);
   const refusal = Object.assign(new Error("price changed"), {
     code: "billing_checkout_price_changed",
   });
@@ -102,7 +82,7 @@ test("a refused start rejects with the server's error and confirms nothing", asy
 
 test("leaving while the form validates starts nothing on the server", async () => {
   const { confirmInputs, stripe } = fakeStripe();
-  const session = await mountWith(stripe);
+  const session = await mountCheckout(stripe);
   const startPayment = mock(() => Promise.resolve("pi_started"));
   // `confirm` is now awaiting `elements.submit()`.
   const outcome = session.confirm(startPayment);
@@ -116,7 +96,7 @@ test("leaving while the form validates starts nothing on the server", async () =
 
 test("leaving while the server starts the payment confirms nothing", async () => {
   const { confirmInputs, stripe } = fakeStripe();
-  const session = await mountWith(stripe);
+  const session = await mountCheckout(stripe);
   const entered = Promise.withResolvers<void>();
   const started = Promise.withResolvers<string>();
   const outcome = session.confirm(() => {
@@ -147,7 +127,7 @@ test("a declined card can be retried with another Pay", async () => {
     }
     return result;
   };
-  const session = await mountWith(stripe);
+  const session = await mountCheckout(stripe);
   const startPayment = () => Promise.resolve("pi_started");
 
   expect(await session.confirm(startPayment)).toEqual({
@@ -163,7 +143,7 @@ test("confirmPayment rejects non-terminal PaymentIntent statuses and allows proc
   stripe.confirmPayment = async () => ({
     paymentIntent: { status: "requires_action" },
   });
-  const session = await mountWith(stripe);
+  const session = await mountCheckout(stripe);
   await expect(
     session.confirm(() => Promise.resolve("pi_action")),
   ).rejects.toThrow("The payment could not be completed.");
@@ -192,43 +172,41 @@ test("rejections thrown after unmount during submit or confirm resolve as cancel
     const els = origElements(opts);
     return { ...els, submit: () => submitDeferred.promise };
   };
-  const session = await mountWith(stripe);
+  const session = await mountCheckout(stripe);
   const promise = session.confirm(() => Promise.resolve("pi_secret"));
   session.unmount();
   submitDeferred.reject(new Error("Element destroyed"));
   expect(await promise).toEqual({ kind: "cancelled" });
 
-  const confirmDeferred = Promise.withResolvers<never>();
-  const { stripe: stripe2 } = fakeStripe();
-  stripe2.confirmPayment = () => confirmDeferred.promise;
-  const session2 = await mountWith(stripe2);
-  const entered = Promise.withResolvers<void>();
-  const promise2 = session2.confirm(() => {
-    entered.resolve();
-    return Promise.resolve("pi_secret");
-  });
-  await entered.promise;
-  await Promise.resolve();
-  session2.unmount();
-  confirmDeferred.reject(new Error("Element destroyed during confirm"));
-  expect(await promise2).toEqual({ kind: "cancelled" });
+  type ConfirmOutcome = {
+    error?: { type?: string; message?: string } | undefined;
+    paymentIntent?: { status?: string } | undefined;
+  };
+  const confirmAfterUnmount = async (
+    settle: (deferred: PromiseWithResolvers<ConfirmOutcome>) => void,
+  ) => {
+    const deferred = Promise.withResolvers<ConfirmOutcome>();
+    const { stripe: nextStripe } = fakeStripe();
+    nextStripe.confirmPayment = () => deferred.promise;
+    const nextSession = await mountCheckout(nextStripe);
+    const entered = Promise.withResolvers<void>();
+    const pending = nextSession.confirm(() => {
+      entered.resolve();
+      return Promise.resolve("pi_secret");
+    });
+    await entered.promise;
+    await Promise.resolve();
+    nextSession.unmount();
+    settle(deferred);
+    expect(await pending).toEqual({ kind: "cancelled" });
+  };
 
-  const incompleteDeferred = Promise.withResolvers<{
-    paymentIntent: { status: string };
-  }>();
-  const { stripe: stripe3 } = fakeStripe();
-  stripe3.confirmPayment = () => incompleteDeferred.promise;
-  const session3 = await mountWith(stripe3);
-  const entered3 = Promise.withResolvers<void>();
-  const promise3 = session3.confirm(() => {
-    entered3.resolve();
-    return Promise.resolve("pi_secret");
-  });
-  await entered3.promise;
-  await Promise.resolve();
-  session3.unmount();
-  incompleteDeferred.resolve({ paymentIntent: { status: "requires_action" } });
-  expect(await promise3).toEqual({ kind: "cancelled" });
+  await confirmAfterUnmount((deferred) =>
+    deferred.reject(new Error("Element destroyed during confirm")),
+  );
+  await confirmAfterUnmount((deferred) =>
+    deferred.resolve({ paymentIntent: { status: "requires_action" } }),
+  );
 });
 
 test("stripStripeRedirectParams removes sensitive Stripe query parameters via replaceState", () => {

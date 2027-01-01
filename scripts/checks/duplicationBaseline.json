@@ -4,7 +4,7 @@
   "threshold": 100,
   "directories": {
     ".": 104,
-    "packages/api-cli/src": 156,
+    "packages/api-cli/src": 155,
     "packages/api-client/src": 221,
     "packages/api-shared/src/schema": 439,
     "packages/api/src": 339,
@@ -56,7 +56,6 @@
     "packages/app-web/e2e/explorer": 102,
     "packages/app-web/e2e/notes": 144,
     "packages/app-web/scripts/benchmark": 114,
-    "packages/app-web/scripts/checkout": 237,
     "packages/app/src": 186,
     "packages/app/src/components/identity/device-pairing": 174,
     "packages/app/src/components/identity/recovery-key": 107,
