@@ -6,6 +6,7 @@
  */
 
 import type { DayCommitTarget } from "../collectLinesLogic";
+import { isRecord } from "../recordReaders";
 import type {
   ByteSize,
   CodeHealthDay,
@@ -93,9 +94,7 @@ export function mergeSampleSeries<T extends { readonly revision: string }>(
 }
 
 function objectOf(value: unknown): Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? { ...value }
-    : {};
+  return isRecord(value) ? value : {};
 }
 
 function listOf(value: unknown): readonly unknown[] {

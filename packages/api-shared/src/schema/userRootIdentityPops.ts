@@ -1,6 +1,5 @@
 import { sql } from "drizzle-orm";
 import {
-  check,
   integer,
   pgTable,
   text,
@@ -8,6 +7,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks, hasMinLength, isSha256Hex } from "./checkRules";
 import { users } from "./users";
 
 /**
@@ -69,38 +69,30 @@ export const userRootIdentityPops = pgTable(
     uniqueIndex("user_root_identity_pops_statement_hash_idx").on(
       table.statementHash,
     ),
-    check("user_root_identity_pops_version_check", sql`${table.version} = 1`),
-    check(
-      "user_root_identity_pops_suite_check",
-      sql`${table.suite} = 'ml-dsa87-root-identity-pop-v1'`,
-    ),
-    check(
-      "user_root_identity_pops_trust_domain_check",
-      sql`char_length(${table.identityTrustDomain}) >= 1`,
-    ),
-    check(
-      "user_root_identity_pops_signing_fp_hex",
-      sql`${table.rootSigningKeyFingerprint} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "user_root_identity_pops_recovery_fp_hex",
-      sql`${table.rootRecoveryKeyFingerprint} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "user_root_identity_pops_bundle_fp_hex",
-      sql`${table.identityBundleFingerprint} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "user_root_identity_pops_signed_at_format",
-      sql`${table.signedAt} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$'`,
-    ),
-    check(
-      "user_root_identity_pops_signature_non_empty",
-      sql`char_length(${table.signature}) >= 1`,
-    ),
-    check(
-      "user_root_identity_pops_statement_hash_hex",
-      sql`${table.statementHash} ~ '^[0-9a-f]{64}$'`,
-    ),
+    ...checks({
+      user_root_identity_pops_version_check: sql`${table.version} = 1`,
+      user_root_identity_pops_suite_check: sql`${table.suite} = 'ml-dsa87-root-identity-pop-v1'`,
+      user_root_identity_pops_trust_domain_check: hasMinLength(
+        table.identityTrustDomain,
+        1,
+      ),
+      user_root_identity_pops_signing_fp_hex: isSha256Hex(
+        table.rootSigningKeyFingerprint,
+      ),
+      user_root_identity_pops_recovery_fp_hex: isSha256Hex(
+        table.rootRecoveryKeyFingerprint,
+      ),
+      user_root_identity_pops_bundle_fp_hex: isSha256Hex(
+        table.identityBundleFingerprint,
+      ),
+      user_root_identity_pops_signed_at_format: sql`${table.signedAt} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$'`,
+      user_root_identity_pops_signature_non_empty: hasMinLength(
+        table.signature,
+        1,
+      ),
+      user_root_identity_pops_statement_hash_hex: isSha256Hex(
+        table.statementHash,
+      ),
+    }),
   ],
 );

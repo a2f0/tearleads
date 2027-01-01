@@ -71,15 +71,9 @@ pub struct TwoFactorSetup {
     pub setup_challenge: String,
 }
 
-impl std::fmt::Debug for TwoFactorSetup {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TwoFactorSetup")
-            .field("otpauth_uri", &"[REDACTED]")
-            .field("secret", &"[REDACTED]")
-            .field("setup_challenge", &self.setup_challenge)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { TwoFactorSetup {
+    otpauth_uri: "[REDACTED]", secret: "[REDACTED]", setup_challenge
+} }
 
 /// Result returned by `POST /auth/two-factor/enable`.
 #[derive(Clone, PartialEq, Eq)]
@@ -92,18 +86,10 @@ pub struct TwoFactorEnableResult {
     pub device_token: Option<Zeroizing<String>>,
 }
 
-impl std::fmt::Debug for TwoFactorEnableResult {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TwoFactorEnableResult")
-            .field("enabled", &self.enabled)
-            .field("recovery_codes_count", &self.recovery_codes.len())
-            .field(
-                "device_token",
-                &self.device_token.as_ref().map(|_| "[REDACTED]"),
-            )
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| TwoFactorEnableResult {
+    enabled, recovery_codes_count = it.recovery_codes.len(),
+    device_token = it.device_token.as_ref().map(|_| "[REDACTED]")
+} }
 
 /// Newly regenerated recovery codes returned by `POST /auth/two-factor/recovery-codes`.
 #[derive(Clone, PartialEq, Eq)]
@@ -112,13 +98,9 @@ pub struct TwoFactorRecoveryCodes {
     pub recovery_codes: Vec<Zeroizing<String>>,
 }
 
-impl std::fmt::Debug for TwoFactorRecoveryCodes {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TwoFactorRecoveryCodes")
-            .field("recovery_codes_count", &self.recovery_codes.len())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| TwoFactorRecoveryCodes {
+    recovery_codes_count = it.recovery_codes.len()
+} }
 
 /// Fetches the authenticated user's 2FA status from `GET /auth/two-factor`.
 ///

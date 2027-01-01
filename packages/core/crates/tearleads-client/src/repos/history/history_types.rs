@@ -3,7 +3,7 @@
 
 use crate::ports::SqlRow;
 
-use super::{RepoError, opt_text, req_i64, req_text};
+use super::{RepoError, opt_text, req_i64, req_text, writable_row};
 
 /// Durable full-history checkpoint row in `document_history_checkpoints`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,10 @@ pub struct DocumentHistoryCheckpoint {
     pub revision: String,
     /// ISO-8601 timestamp when written.
     pub updated_at: String,
+}
+
+writable_row! { DocumentHistoryCheckpoint in "document_history_checkpoints" =>
+    app_kind, local_id, snapshot, end_version_vector, revision, updated_at
 }
 
 /// Origin of a settled (non-queued) replayable tail row in `document_history_updates`.
@@ -273,9 +277,4 @@ pub struct MergedHistoryUpdate<'a> {
     pub partial_end_vv: &'a str,
 }
 
-impl std::fmt::Debug for MergedHistoryUpdate<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MergedHistoryUpdate")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { MergedHistoryUpdate<'_> { .. } }

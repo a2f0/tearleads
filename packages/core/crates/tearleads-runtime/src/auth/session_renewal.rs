@@ -2,8 +2,6 @@
 //! `401 session_refresh_required`: the engine pauses sync, signs in again with
 //! the enrolled device key, and hands the new token to its hosts.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
@@ -205,14 +203,7 @@ pub(crate) struct SessionRenewal {
     trusted_device: Option<(String, Zeroizing<String>)>,
 }
 
-impl fmt::Debug for SessionRenewal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SessionRenewal")
-            .field("standing", &self.standing)
-            .field("first_request_id", &self.first_request_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { SessionRenewal { standing, first_request_id, .. } }
 
 impl Default for SessionRenewal {
     fn default() -> Self {

@@ -255,7 +255,7 @@ export const DocumentSyncRequestSchema = registerJsonSchemaRuntimeRefinements(
     }
 
     const hasOutgoingUpdates = request.outgoingUpdates.length > 0;
-    const hasContainerRekeys = (request.containerRekeys?.length ?? 0) > 0;
+    const hasContainerRekeys = (request.containerRekeys?.length ?? 0) !== 0;
     const carriesWrite =
       hasOutgoingUpdates ||
       hasContainerRekeys ||

@@ -12,7 +12,7 @@ use tearleads_core::transparency::{
     WitnessCosignature,
 };
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlRow, StoragePort};
 
 use super::transparency_pin_codec::{
     encode_unwitnessed_checkpoint_queue_json, parse_canonical_checkpoint_json,
@@ -23,8 +23,8 @@ pub use super::transparency_pin_decisions::{
     TransparencyPinKind, VerifiedCandidateWitnessed, decide_transparency_pin_advance,
 };
 use super::{
-    RepoError, opt_text, opt_text_bind, query_all, query_first, req_text, run_in_savepoint,
-    run_sql, text_binds,
+    RepoError, binds, opt_text, query_all, query_first, req_text, run_in_savepoint, run_sql,
+    text_binds,
 };
 
 const TABLE: &str = "transparency_log_pins";
@@ -212,12 +212,12 @@ fn write_transparency_log_pin_in_tx<S: StoragePort + ?Sized>(
              latest_witnessed_checkpoint_json = excluded.latest_witnessed_checkpoint_json,
              unwitnessed_checkpoints_json = excluded.unwitnessed_checkpoints_json,
              updated_at = excluded.updated_at"#,
-        vec![
-            SqlValue::Text(pin.log_id.clone()),
-            SqlValue::Text(seen_json),
-            opt_text_bind(witnessed_json.as_deref()),
-            SqlValue::Text(queue_json),
-            SqlValue::Text(pin.updated_at.clone()),
+        binds![
+            &pin.log_id,
+            seen_json,
+            &witnessed_json,
+            queue_json,
+            &pin.updated_at
         ],
     )
 }

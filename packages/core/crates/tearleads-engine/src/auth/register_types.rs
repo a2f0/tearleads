@@ -97,33 +97,12 @@ pub struct RegisteredIdentity {
     pub primed: PrimedBootstrapProjections,
 }
 
-impl std::fmt::Debug for RegisteredIdentity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RegisteredIdentity")
-            .field("user_id", &self.user_id)
-            .field("organization_id", &self.organization_id)
-            .field("root_container_id", &self.root_container_id)
-            .field("root_bundle_digest", &self.root_bundle_digest)
-            .field("root_metadata_document_id", &self.root_metadata_document_id)
-            .field(
-                "organization_metadata_container_id",
-                &self.organization_metadata_container_id,
-            )
-            .field(
-                "roster_profile_container_id",
-                &self.roster_profile_container_id,
-            )
-            .field("device_keys", &self.device_keys)
-            .field("device_chain_state_hash", &self.device_chain_state_hash)
-            .field("user_key_epoch1_secret", &"[REDACTED]")
-            .field("login_challenge", &"[REDACTED]")
-            .field("commit_lsn", &self.commit_lsn)
-            .field("commit_lsn_mode", &self.commit_lsn_mode)
-            .field("committed_update_ids", &self.committed_update_ids)
-            .field("primed", &self.primed)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { RegisteredIdentity {
+    user_id, organization_id, root_container_id, root_bundle_digest, root_metadata_document_id,
+    organization_metadata_container_id, roster_profile_container_id, device_keys,
+    device_chain_state_hash, user_key_epoch1_secret: "[REDACTED]", login_challenge: "[REDACTED]",
+    commit_lsn, commit_lsn_mode, committed_update_ids, primed
+} }
 
 /// Typed outcome of [`super::register::register_user`], separating structured
 /// `409` refusals from transport/protocol/verification errors.

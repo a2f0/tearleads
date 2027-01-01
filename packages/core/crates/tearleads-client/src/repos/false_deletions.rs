@@ -5,7 +5,7 @@
 //! false. The rows alone do not tell which, since a server can have planted either.
 
 use super::watermarks::FULL_RESCAN_REVALIDATION_PREFIX;
-use super::{RepoError, exec_sql, req_text, run_sql, text_binds};
+use super::{RepoError, binds, exec_sql, req_text, run_sql, text_binds};
 use crate::ports::{SqlValue, StoragePort};
 
 /// A document that was recorded as deleted in another organization than the one
@@ -120,7 +120,7 @@ pub fn settle_contradicted_deletions<S: StoragePort + ?Sized>(
             storage,
             r#"INSERT OR IGNORE INTO "local_repairs" (name, repaired_at)
                VALUES (?1, unixepoch(?2) * 1000)"#,
-            vec![SqlValue::Text(it.marker()), now()],
+            binds![it.marker(), now()],
         )?;
     }
     if let Some(last) = found.last().filter(|_| is_false) {
@@ -134,11 +134,7 @@ pub fn settle_contradicted_deletions<S: StoragePort + ?Sized>(
                                  WHERE t.container_id = f.id AND t.cleared = 0)
                ON CONFLICT (container_id) DO UPDATE SET
                  revision = excluded.revision, requested_at = excluded.requested_at"#,
-            vec![
-                SqlValue::Text(known_organization_id.to_owned()),
-                SqlValue::Text(revision),
-                now(),
-            ],
+            binds![known_organization_id, revision, now()],
         )?;
     }
     Ok(found)

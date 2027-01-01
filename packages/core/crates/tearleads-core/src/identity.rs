@@ -23,8 +23,6 @@ mod compat;
 mod text;
 mod wordlist;
 
-use core::fmt;
-
 use zeroize::Zeroizing;
 
 pub use self::bundle::user_identity_bundle_fingerprint;
@@ -63,11 +61,7 @@ pub struct SeedPhrase {
     pub entropy: Zeroizing<[u8; SEED_PHRASE_ENTROPY_BYTES]>,
 }
 
-impl fmt::Debug for SeedPhrase {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SeedPhrase").finish_non_exhaustive()
-    }
-}
+crate::debug_fields! { SeedPhrase { .. } }
 
 /// The key generation seeds an identity's entropy derives.
 pub struct IdentitySeeds {
@@ -77,11 +71,7 @@ pub struct IdentitySeeds {
     pub encapsulation: Zeroizing<Vec<u8>>,
 }
 
-impl fmt::Debug for IdentitySeeds {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("IdentitySeeds").finish_non_exhaustive()
-    }
-}
+crate::debug_fields! { IdentitySeeds { .. } }
 
 /// An identity's ML-DSA-87 signing and ML-KEM-1024 encapsulation key pairs.
 pub struct IdentityKeyPairs {
@@ -95,11 +85,7 @@ pub struct IdentityKeyPairs {
     pub encapsulation_secret_key: Zeroizing<Vec<u8>>,
 }
 
-impl fmt::Debug for IdentityKeyPairs {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("IdentityKeyPairs").finish_non_exhaustive()
-    }
-}
+crate::debug_fields! { IdentityKeyPairs { .. } }
 
 /// Encodes 32 bytes of entropy as a 24-word seed phrase.
 ///

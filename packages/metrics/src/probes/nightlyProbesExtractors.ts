@@ -4,7 +4,7 @@
  * `perf:canaries` into the closed nightly-probes v1 schema shapes.
  */
 
-import { isRecord } from "../reviews/reviewsFields";
+import { isRecord } from "../recordReaders";
 import { sanitizeCrateName } from "./nightlyProbesCollectorLogic";
 import {
   NIGHTLY_BROWSERS,

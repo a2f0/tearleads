@@ -1,7 +1,7 @@
 export const serverTimingHeaderName = "Server-Timing";
 
 /** The API's own `total` and `db` Server-Timing durations, when reported. */
-export interface ApiServerTiming {
+interface ApiServerTiming {
   readonly totalMs: number | null;
   readonly databaseMs: number | null;
 }
@@ -28,9 +28,9 @@ function readDuration(parameters: readonly string[]): number | null {
  * wins. Returns null when neither metric is present.
  */
 export function parseServerTiming(
-  header: string | null,
+  header: string | null | undefined,
 ): ApiServerTiming | null {
-  if (header === null) return null;
+  if (!header) return null;
   let totalMs: number | null = null;
   let databaseMs: number | null = null;
   const seen = new Set<string>();

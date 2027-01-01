@@ -11,8 +11,8 @@ pub use super::org_data_usage::{
     load_org_data_usage_snapshot, purge_org_data_usage_snapshots, save_org_data_usage_snapshot,
 };
 use super::{
-    RepoError, RowReader, exec_changed, exec_sql, opt_text_bind, query_first, req_text,
-    run_in_savepoint, run_sql, text_binds,
+    RepoError, TableRow, WritableRow, exec_changed, exec_sql, req_text, run_in_savepoint, run_sql,
+    text_binds, writable_row,
 };
 
 /// Persisted crash-recovery record in `organization_provisioning_attempts`.
@@ -36,24 +36,10 @@ pub struct OrganizationProvisioningAttempt {
     pub created_at: String,
 }
 
-fn parse_provisioning_row(
-    row: &crate::ports::SqlRow,
-) -> Result<OrganizationProvisioningAttempt, RepoError> {
-    let mut r = RowReader::new(row, "organization_provisioning_attempts");
-    let rec = OrganizationProvisioningAttempt {
-        replaced_organization_id: r.req_text("replaced_organization_id"),
-        user_id: r.req_text("user_id"),
-        organization_id: r.req_text("organization_id"),
-        root_container_id: r.req_text("root_container_id"),
-        identity_bundle_format: r.req_i64("identity_bundle_format"),
-        serialized_artifacts: r.req_text("serialized_artifacts"),
-        creation_intent: r.opt_text("creation_intent"),
-        created_at: r.req_text("created_at"),
-    };
-    r.finish(rec)
+writable_row! { OrganizationProvisioningAttempt in "organization_provisioning_attempts" =>
+    replaced_organization_id, user_id, organization_id, root_container_id,
+    identity_bundle_format, serialized_artifacts, creation_intent, created_at
 }
-
-const SELECT_PROVISIONING_COLS: &str = "replaced_organization_id, user_id, organization_id, root_container_id, identity_bundle_format, serialized_artifacts, creation_intent, created_at";
 
 fn validate_provisioning_attempt_ids(
     attempt: &OrganizationProvisioningAttempt,
@@ -69,31 +55,13 @@ fn validate_provisioning_attempt_ids(
     Ok(())
 }
 
-fn provisioning_attempt_bindings(attempt: &OrganizationProvisioningAttempt) -> Vec<SqlValue> {
-    vec![
-        SqlValue::Text(attempt.replaced_organization_id.clone()),
-        SqlValue::Text(attempt.user_id.clone()),
-        SqlValue::Text(attempt.organization_id.clone()),
-        SqlValue::Text(attempt.root_container_id.clone()),
-        SqlValue::Integer(attempt.identity_bundle_format),
-        SqlValue::Text(attempt.serialized_artifacts.clone()),
-        opt_text_bind(attempt.creation_intent.as_deref()),
-        SqlValue::Text(attempt.created_at.clone()),
-    ]
-}
-
 fn select_provisioning_attempt<S: StoragePort + ?Sized>(
     storage: &mut S,
     where_clause: &str,
     bindings: Vec<SqlValue>,
 ) -> Result<Option<OrganizationProvisioningAttempt>, RepoError> {
-    let sql = format!(
-        r#"SELECT {SELECT_PROVISIONING_COLS}
-           FROM "organization_provisioning_attempts"
-           WHERE {where_clause}
-           LIMIT 1"#
-    );
-    query_first(storage, &sql, bindings, parse_provisioning_row)
+    let clauses = format!("WHERE {where_clause} LIMIT 1");
+    OrganizationProvisioningAttempt::first(storage, &clauses, bindings)
 }
 
 fn select_attempt_by_pair<S: StoragePort + ?Sized>(
@@ -196,14 +164,7 @@ pub fn upsert_org_provisioning_attempt<S: StoragePort + ?Sized>(
             &attempt.user_id,
             None,
         )?;
-        run_sql(
-            tx,
-            &format!(
-                r#"INSERT INTO "organization_provisioning_attempts" ({SELECT_PROVISIONING_COLS})
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#
-            ),
-            provisioning_attempt_bindings(attempt),
-        )?;
+        attempt.insert(tx, "")?;
         Ok(prior)
     })
 }
@@ -220,15 +181,7 @@ pub fn load_or_save_org_provisioning_attempt<S: StoragePort + ?Sized>(
 ) -> Result<OrganizationProvisioningAttempt, RepoError> {
     validate_provisioning_attempt_ids(candidate)?;
     run_in_savepoint(storage, "org_prov_attempt", |tx| {
-        run_sql(
-            tx,
-            &format!(
-                r#"INSERT INTO "organization_provisioning_attempts" ({SELECT_PROVISIONING_COLS})
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                   ON CONFLICT DO NOTHING"#
-            ),
-            provisioning_attempt_bindings(candidate),
-        )?;
+        candidate.insert(tx, "ON CONFLICT DO NOTHING")?;
         let existing = match candidate.creation_intent.as_deref() {
             Some(intent) => select_attempt_by_pair(
                 tx,

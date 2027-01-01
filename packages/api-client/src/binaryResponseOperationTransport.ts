@@ -8,10 +8,11 @@ import {
   type OperationRequestInput,
   type RuntimeOperationRequestInput,
 } from "./operationTransport";
-import type {
-  OperationResponseRequestFn,
-  RequestResult,
-  RequestResultOptions,
+import {
+  dataOrNull,
+  type OperationResponseRequestFn,
+  type RequestResult,
+  type RequestResultOptions,
 } from "./types";
 
 export interface BinaryResponseOperation extends HttpOperation {
@@ -117,12 +118,9 @@ export function createBinaryResponseOperationTransport(
 
   return {
     async requestBinaryResponse(operation, input, options) {
-      const result = await requestBinaryResponseResult(
-        operation,
-        input,
-        options,
+      return dataOrNull(
+        await requestBinaryResponseResult(operation, input, options),
       );
-      return result.ok ? result.data : null;
     },
     requestBinaryResponseResult,
   };

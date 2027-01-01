@@ -9,6 +9,7 @@
  */
 
 import { renderCheckpointInspector } from "../checkpoints/checkpointInspector";
+import { kpiCard } from "../kpiCard";
 import type { NightlyProbesHistory } from "../probes/nightlyProbesTypes";
 import { renderNightlyProbesSection } from "../probes/nightlyProbesView";
 import { renderMetricTrendSvg, renderSparklineSvg } from "../svgCharts";
@@ -76,12 +77,14 @@ function renderHeadlineCards(scope: EpochScope): string {
     const { pctText, badgeClass } = formatDeltaBadge(span.delta);
     const spark = renderSparklineSvg(span.points, span.delta.verdict);
     return [
-      `<article class="kpi-card">`,
-      `<div class="kpi-head"><span class="kpi-dim">${escapeHtml(spec.dimension)}</span><span class="badge ${badgeClass}">${escapeHtml(pctText)}</span></div>`,
-      `<div class="kpi-label">${escapeHtml(spec.shortLabel)}</div>`,
-      `<div class="kpi-row"><strong class="kpi-val">${escapeHtml(formatMetricValue(span.last.value, spec.unit))}</strong>${spark}</div>`,
-      `<div class="kpi-sub">from ${escapeHtml(formatMetricValue(span.first.value, spec.unit))} (${escapeHtml(span.first.checkpoint.shortName)})</div>`,
-      `</article>`,
+      kpiCard({
+        dim: spec.dimension,
+        label: spec.shortLabel,
+        value: formatMetricValue(span.last.value, spec.unit),
+        sub: `from ${formatMetricValue(span.first.value, spec.unit)} (${span.first.checkpoint.shortName})`,
+        badge: `<span class="badge ${badgeClass}">${escapeHtml(pctText)}</span>`,
+        chart: spark,
+      }),
     ];
   });
   return `<div class="kpi-grid">${cards.join("")}</div>`;

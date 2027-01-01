@@ -1,8 +1,6 @@
 //! Container `rekey` plan builder, shared rotation assembly helper, and
 //! speculative post-rotation writer-projection synthesis.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::StringMap;
@@ -52,17 +50,10 @@ pub struct ContainerRotationPlan {
     pub writer_projection: Value,
 }
 
-impl fmt::Debug for ContainerRotationPlan {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerRotationPlan")
-            .field("container_id", &self.head.container_id)
-            .field("container_key_epoch", &self.container_key_epoch)
-            .field("container_key_epoch_id", &self.container_key_epoch_id)
-            .field("manifest_hash", &self.head.manifest_hash)
-            .field("container_kek", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| ContainerRotationPlan {
+    container_id = it.head.container_id, container_key_epoch, container_key_epoch_id,
+    manifest_hash = it.head.manifest_hash, container_kek: "[REDACTED]", ..
+} }
 
 /// Shared inputs for container rotation plan builders.
 pub struct ContainerRotationPlanInput<'a> {
@@ -86,15 +77,10 @@ pub struct ContainerRotationPlanInput<'a> {
     pub signed_at: &'a str,
 }
 
-impl fmt::Debug for ContainerRotationPlanInput<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerRotationPlanInput")
-            .field("author", &self.author)
-            .field("has_override", &self.keyring_entries_override.is_some())
-            .field("known_keks_count", &self.known_keks.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| ContainerRotationPlanInput<'_> {
+    author, has_override = it.keyring_entries_override.is_some(),
+    known_keks_count = it.known_keks.len(), ..
+} }
 
 /// Synthesizes the speculative post-rotation `ContainerWriterProjection` for a
 /// rotation plan (`containerWriterProjectionFromRotationPlan` in `rekeyProjection.ts`).

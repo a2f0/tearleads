@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, pgTable, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, pgTable, timestamp, uuid } from "drizzle-orm/pg-core";
+import { checks } from "./checkRules";
 import { organizations } from "./organizations";
 
 /**
@@ -30,6 +31,8 @@ export const operatorOrganization = pgTable(
     designatedAt: timestamp("designated_at").defaultNow().notNull(),
   },
   (table) => [
-    check("operator_organization_singleton", sql`${table.singleton}`),
+    ...checks({
+      operator_organization_singleton: sql`${table.singleton}`,
+    }),
   ],
 );

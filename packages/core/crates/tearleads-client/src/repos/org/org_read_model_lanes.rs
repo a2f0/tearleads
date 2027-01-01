@@ -1,7 +1,7 @@
 //! Directory, group, and container-grant lane helpers for organization
 //! read-model transactional application.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::group_names::forget_names_of_gone_groups;
@@ -11,8 +11,7 @@ use super::org_read_model_types::{
     OrgReadModelMode,
 };
 use super::{
-    RepoError, exec_sql, in_batches, opt_i64, opt_i64_bind, opt_text_bind, req_i64, req_text,
-    run_sql, text_binds,
+    RepoError, binds, exec_sql, in_batches, opt_i64, req_i64, req_text, run_sql, text_binds,
 };
 
 /// Lists `(organization_id, user_key_epoch)` for every locally synced
@@ -189,23 +188,23 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
                  leave_request = excluded.leave_request,
                  two_factor_required = excluded.two_factor_required,
                  user_key_epoch = excluded.user_key_epoch"#,
-            vec![
-                SqlValue::Text(org_id.to_owned()),
-                SqlValue::Text(u.user_id.clone()),
-                SqlValue::Integer(sort_order),
-                SqlValue::Text(u.signing_key_fingerprint.clone()),
-                SqlValue::Text(u.encapsulation_key_fingerprint.clone()),
-                SqlValue::Integer(i64::from(u.is_personal_organization_owner)),
-                SqlValue::Text(u.created_at.clone()),
-                SqlValue::Text(u.status.as_str().to_owned()),
-                opt_text_bind(u.profile_document_id.as_deref()),
-                SqlValue::Text(u.joined_at.clone()),
-                SqlValue::Text(u.updated_at.clone()),
-                opt_text_bind(u.disabled_at.as_deref()),
-                opt_text_bind(u.disabled_by_user_id.as_deref()),
-                opt_text_bind(u.leave_request.as_deref()),
-                SqlValue::Integer(i64::from(u.two_factor_required)),
-                opt_i64_bind(u.user_key_epoch),
+            binds![
+                org_id,
+                &u.user_id,
+                sort_order,
+                &u.signing_key_fingerprint,
+                &u.encapsulation_key_fingerprint,
+                u.is_personal_organization_owner,
+                &u.created_at,
+                u.status.as_str(),
+                &u.profile_document_id,
+                &u.joined_at,
+                &u.updated_at,
+                &u.disabled_at,
+                &u.disabled_by_user_id,
+                &u.leave_request,
+                u.two_factor_required,
+                u.user_key_epoch
             ],
         )?;
     }
@@ -294,23 +293,21 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
                   state_hash, state_version, key_epoch, key_fingerprint,
                   member_count, members_state_hash)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"#,
-            vec![
-                SqlValue::Text(org_id.to_owned()),
-                SqlValue::Text(g.group_id.clone()),
-                SqlValue::Integer(sort_order),
-                SqlValue::Text(g.name.clone()),
-                SqlValue::Text(g.created_at.clone()),
-                SqlValue::Integer(i64::from(g.is_builtin)),
-                opt_text_bind(g.verified_state.as_ref().map(|v| v.state_hash.as_str())),
-                opt_i64_bind(g.verified_state.as_ref().map(|v| v.state_version)),
-                opt_i64_bind(g.verified_state.as_ref().map(|v| v.key_epoch)),
-                opt_text_bind(
-                    g.verified_state
-                        .as_ref()
-                        .map(|v| v.key_fingerprint.as_str()),
-                ),
-                opt_i64_bind(g.verified_state.as_ref().map(|v| v.member_count)),
-                opt_text_bind(members_state_hash.map(String::as_str)),
+            binds![
+                org_id,
+                &g.group_id,
+                sort_order,
+                &g.name,
+                &g.created_at,
+                g.is_builtin,
+                g.verified_state.as_ref().map(|v| v.state_hash.as_str()),
+                g.verified_state.as_ref().map(|v| v.state_version),
+                g.verified_state.as_ref().map(|v| v.key_epoch),
+                g.verified_state
+                    .as_ref()
+                    .map(|v| v.key_fingerprint.as_str()),
+                g.verified_state.as_ref().map(|v| v.member_count),
+                members_state_hash.map(String::as_str)
             ],
         )?;
     }
@@ -345,24 +342,24 @@ pub(super) fn apply_grants_lane<S: StoragePort + ?Sized>(
                   metadata_access_state_hash, metadata_document_id, parent_id, updated_at,
                   user_id, signing_key_fingerprint, group_id)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"#,
-            vec![
-                SqlValue::Text(org_id.to_owned()),
-                SqlValue::Text(g.container_id.clone()),
-                SqlValue::Text(g.subject.subject_type().to_owned()),
-                SqlValue::Text(g.subject.subject_id().to_owned()),
-                SqlValue::Integer(sort_order),
-                SqlValue::Text(g.access_level.clone()),
-                SqlValue::Text(g.created_at.clone()),
-                SqlValue::Integer(g.depth),
-                SqlValue::Integer(i64::from(g.is_builtin)),
-                SqlValue::Integer(g.metadata_access_epoch),
-                SqlValue::Text(g.metadata_access_state_hash.clone()),
-                opt_text_bind(g.metadata_document_id.as_deref()),
-                opt_text_bind(g.parent_id.as_deref()),
-                SqlValue::Text(g.updated_at.clone()),
-                opt_text_bind(user_id),
-                opt_text_bind(signing_fp),
-                opt_text_bind(group_id),
+            binds![
+                org_id,
+                &g.container_id,
+                g.subject.subject_type(),
+                g.subject.subject_id(),
+                sort_order,
+                &g.access_level,
+                &g.created_at,
+                g.depth,
+                g.is_builtin,
+                g.metadata_access_epoch,
+                &g.metadata_access_state_hash,
+                &g.metadata_document_id,
+                &g.parent_id,
+                &g.updated_at,
+                user_id,
+                signing_fp,
+                group_id
             ],
         )?;
     }

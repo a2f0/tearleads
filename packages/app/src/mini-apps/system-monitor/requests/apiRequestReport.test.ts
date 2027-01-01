@@ -14,7 +14,7 @@ test("the copied monitor report includes request totals and endpoint outcomes", 
   const metrics = new ApiRequestMetrics(() => nowMs);
   const first = metrics.begin("alice", listSessionsOperation);
   nowMs += 120;
-  first("succeeded", { totalMs: 80, databaseMs: 4.25 });
+  first("succeeded", "total;dur=80, db;dur=4.25");
   const second = metrics.begin("alice", listSessionsOperation);
   nowMs += 30;
   second("failed");

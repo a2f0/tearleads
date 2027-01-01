@@ -1,14 +1,16 @@
 //! Repositories for `principal_policy_bundles`,
 //! `principal_policy_bundle_references`, and `principal_mutation_journal`.
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 pub use super::principal_policy_journal::{
     PrincipalMutationJournalRow, PrincipalPolicyBundleReference, claim_principal_mutation_journal,
     clear_principal_mutation_journal, get_principal_mutation_journal, get_signed_member_identity,
     index_principal_policy_bundle_references,
 };
-use super::{RepoError, exec_sql, opt_i64, query_all, run_in_savepoint, run_sql, text_binds};
+use super::{
+    RepoError, TableRow, binds, exec_sql, opt_i64, run_in_savepoint, run_sql, table_row, text_binds,
+};
 
 /// Persisted verified bundle row in `principal_policy_bundles`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,23 +41,10 @@ pub struct PrincipalPolicyBundle {
     pub updated_at: String,
 }
 
-fn parse_policy_bundle(row: &SqlRow) -> Result<PrincipalPolicyBundle, RepoError> {
-    let mut r = super::RowReader::new(row, "principal_policy_bundles");
-    let rec = PrincipalPolicyBundle {
-        principal_type: r.req_text("principal_type"),
-        principal_id: r.req_text("principal_id"),
-        state_hash: r.req_text("state_hash"),
-        is_current: r.req_bool("is_current"),
-        identity_bundle_format: r.req_i64("identity_bundle_format"),
-        current_state_json: r.req_text("current_state_json"),
-        current_payload_json: r.req_text("current_payload_json"),
-        current_projection_json: r.req_text("current_projection_json"),
-        current_grants_json: r.req_text("current_grants_json"),
-        current_member_envelopes_json: r.req_text("current_member_envelopes_json"),
-        previous_states_json: r.req_text("previous_states_json"),
-        updated_at: r.req_text("updated_at"),
-    };
-    r.finish(rec)
+table_row! { PrincipalPolicyBundle in "principal_policy_bundles" =>
+    principal_type, principal_id, state_hash, is_current, identity_bundle_format,
+    current_state_json, current_payload_json, current_projection_json, current_grants_json,
+    current_member_envelopes_json, previous_states_json, updated_at
 }
 
 /// The stored bundles that `which` selects and sorts.
@@ -64,15 +53,7 @@ fn select_bundles<S: StoragePort + ?Sized>(
     which: &str,
     bindings: &[&str],
 ) -> Result<Vec<PrincipalPolicyBundle>, RepoError> {
-    let sql = format!(
-        r#"SELECT principal_type, principal_id, state_hash, is_current,
-                  identity_bundle_format, current_state_json, current_payload_json,
-                  current_projection_json, current_grants_json,
-                  current_member_envelopes_json, previous_states_json, updated_at
-           FROM "principal_policy_bundles"
-           {which}"#
-    );
-    query_all(storage, &sql, text_binds(bindings), parse_policy_bundle)
+    PrincipalPolicyBundle::all(storage, which, text_binds(bindings))
 }
 
 fn bundles_content_equal(a: &PrincipalPolicyBundle, b: &PrincipalPolicyBundle) -> bool {
@@ -172,19 +153,19 @@ fn upsert_bundle_row<S: StoragePort + ?Sized>(
              current_member_envelopes_json = excluded.current_member_envelopes_json,
              previous_states_json = excluded.previous_states_json,
              updated_at = excluded.updated_at"#,
-        vec![
-            SqlValue::Text(bundle.principal_type.clone()),
-            SqlValue::Text(bundle.principal_id.clone()),
-            SqlValue::Text(bundle.state_hash.clone()),
-            SqlValue::Integer(i64::from(is_current)),
-            SqlValue::Integer(bundle.identity_bundle_format),
-            SqlValue::Text(bundle.current_state_json.clone()),
-            SqlValue::Text(bundle.current_payload_json.clone()),
-            SqlValue::Text(bundle.current_projection_json.clone()),
-            SqlValue::Text(bundle.current_grants_json.clone()),
-            SqlValue::Text(bundle.current_member_envelopes_json.clone()),
-            SqlValue::Text(bundle.previous_states_json.clone()),
-            SqlValue::Text(bundle.updated_at.clone()),
+        binds![
+            &bundle.principal_type,
+            &bundle.principal_id,
+            &bundle.state_hash,
+            is_current,
+            bundle.identity_bundle_format,
+            &bundle.current_state_json,
+            &bundle.current_payload_json,
+            &bundle.current_projection_json,
+            &bundle.current_grants_json,
+            &bundle.current_member_envelopes_json,
+            &bundle.previous_states_json,
+            &bundle.updated_at
         ],
     )
 }
@@ -345,10 +326,6 @@ pub fn prune_superseded_principal_policy_bundles<S: StoragePort + ?Sized>(
                  AND ref.principal_id = principal_policy_bundles.principal_id
                  AND ref.bundle_state_hash = principal_policy_bundles.state_hash
              )"#,
-        vec![
-            SqlValue::Text(principal_type.to_owned()),
-            SqlValue::Text(principal_id.to_owned()),
-            keep_state_hash.map_or(SqlValue::Null, |hash| SqlValue::Text(hash.to_owned())),
-        ],
+        binds![principal_type, principal_id, keep_state_hash],
     )
 }

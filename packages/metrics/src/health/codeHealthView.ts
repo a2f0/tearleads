@@ -5,6 +5,7 @@
  * state-machine leads, workspace topology, and client footprint.
  */
 
+import { kpiCard } from "../kpiCard";
 import type { UnifiedMilestone } from "../milestones";
 import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "../svgCharts";
 import { escapeHtml, formatIsoDate, formatNumber } from "../web";
@@ -90,7 +91,7 @@ function renderChart<T extends { readonly date: string }>(
 }
 
 function card(dim: string, label: string, value: string, sub: string): string {
-  return `<article class="kpi-card"><div class="kpi-head"><span class="kpi-dim">${escapeHtml(dim)}</span></div><div class="kpi-label">${escapeHtml(label)}</div><div class="kpi-row"><strong class="kpi-val">${escapeHtml(value)}</strong></div><div class="kpi-sub">${escapeHtml(sub)}</div></article>`;
+  return kpiCard({ dim, label, value, sub });
 }
 
 function countOrDash(value: number | null | undefined): string {

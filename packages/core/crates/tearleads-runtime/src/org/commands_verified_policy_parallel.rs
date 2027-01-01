@@ -9,8 +9,6 @@
 //! exclusive drain lease is held. Progressive `"org-policy-history"`
 //! invalidations fire as verified directories and group histories persist.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
@@ -45,14 +43,9 @@ pub(crate) struct ParallelPolicyReadWorkflow {
     pub(crate) step: PolicyHistoryPageReadStep,
 }
 
-impl fmt::Debug for ParallelPolicyReadWorkflow {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ParallelPolicyReadWorkflow")
-            .field("operation", &self.names.operation)
-            .field("in_flight", &self.step.parallel_in_flight_count())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| ParallelPolicyReadWorkflow {
+    operation = it.names.operation, in_flight = it.step.parallel_in_flight_count(), ..
+} }
 
 /// One in-flight HTTP slot belonging to a [`ParallelPolicyReadWorkflow`].
 #[derive(Debug)]

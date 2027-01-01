@@ -44,11 +44,9 @@ pub struct RemoveUserDeviceInput<'a> {
     pub now_iso: &'a str,
 }
 
-super::impl_redacted_debug!(RemoveUserDeviceInput<'_>, "RemoveUserDeviceInput", |s| [
-    ("user_id", &s.user_id),
-    ("target_device_id", &s.target_device_id),
-    ("now_iso", &s.now_iso),
-]);
+tearleads_core::debug_fields! { RemoveUserDeviceInput<'_> {
+    user_id, target_device_id, now_iso, ..
+} }
 
 struct CommittedKeyEpochRotation {
     authored: AuthoredDeviceStateBundle,
@@ -234,11 +232,7 @@ pub(crate) struct RotateUserDeviceKeyEpochInput<'a> {
 }
 
 #[cfg(test)]
-super::impl_redacted_debug!(
-    RotateUserDeviceKeyEpochInput<'_>,
-    "RotateUserDeviceKeyEpochInput",
-    |s| [("user_id", &s.user_id), ("now_iso", &s.now_iso)]
-);
+tearleads_core::debug_fields! { RotateUserDeviceKeyEpochInput<'_> { user_id, now_iso, .. } }
 
 /// Rotates the user's encryption key epoch (`key_epoch + 1`) across all currently
 /// active devices without adding or removing any device, durably recording

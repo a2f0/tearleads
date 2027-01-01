@@ -5,6 +5,7 @@
 
 import { renderCleanupPasses } from "./cleanupPassesView";
 import type { CodebaseLinesHistory } from "./codebaseLines";
+import { kpiCard } from "./kpiCard";
 import { renderLanguagesOverTime } from "./languageMix";
 import type { UnifiedMilestone } from "./milestones";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
@@ -77,10 +78,34 @@ function renderCodebaseKpis(history: CodebaseLinesHistory): string {
 
   return [
     `<div class="kpi-grid">`,
-    `<article class="kpi-card"><div class="kpi-head"><span class="kpi-dim">Source</span></div><div class="kpi-label">Source code lines</div><div class="kpi-row"><strong class="kpi-val" id="cb-kpi-source">${escapeHtml(formatNumber(last.source.code))}</strong></div><div class="kpi-sub">${escapeHtml(formatNumber(last.source.files))} files · from ${escapeHtml(formatNumber(first.source.code))}</div></article>`,
-    `<article class="kpi-card"><div class="kpi-head"><span class="kpi-dim">Tests</span></div><div class="kpi-label">Test code lines</div><div class="kpi-row"><strong class="kpi-val" id="cb-kpi-test">${escapeHtml(formatNumber(last.test.code))}</strong></div><div class="kpi-sub">${escapeHtml(formatNumber(last.test.files))} files · from ${escapeHtml(formatNumber(first.test.code))}</div></article>`,
-    `<article class="kpi-card"><div class="kpi-head"><span class="kpi-dim">Total</span></div><div class="kpi-label">Total tracked code</div><div class="kpi-row"><strong class="kpi-val" id="cb-kpi-total">${escapeHtml(formatNumber(totalCode))}</strong></div><div class="kpi-sub">${escapeHtml(formatNumber(totalFiles))} files across ${history.days.length} commit days</div></article>`,
-    `<article class="kpi-card"><div class="kpi-head"><span class="kpi-dim">Ratio</span></div><div class="kpi-label">Test / source ratio</div><div class="kpi-row"><strong class="kpi-val" id="cb-kpi-ratio">${ratio.toFixed(1)}%</strong></div><div class="kpi-sub">${escapeHtml(formatIsoDate(first.date))} → ${escapeHtml(formatIsoDate(last.date))}</div></article>`,
+    kpiCard({
+      dim: "Source",
+      label: "Source code lines",
+      value: formatNumber(last.source.code),
+      valueId: "cb-kpi-source",
+      sub: `${formatNumber(last.source.files)} files · from ${formatNumber(first.source.code)}`,
+    }),
+    kpiCard({
+      dim: "Tests",
+      label: "Test code lines",
+      value: formatNumber(last.test.code),
+      valueId: "cb-kpi-test",
+      sub: `${formatNumber(last.test.files)} files · from ${formatNumber(first.test.code)}`,
+    }),
+    kpiCard({
+      dim: "Total",
+      label: "Total tracked code",
+      value: formatNumber(totalCode),
+      valueId: "cb-kpi-total",
+      sub: `${formatNumber(totalFiles)} files across ${history.days.length} commit days`,
+    }),
+    kpiCard({
+      dim: "Ratio",
+      label: "Test / source ratio",
+      value: `${ratio.toFixed(1)}%`,
+      valueId: "cb-kpi-ratio",
+      sub: `${formatIsoDate(first.date)} → ${formatIsoDate(last.date)}`,
+    }),
     `</div>`,
   ].join("\n");
 }

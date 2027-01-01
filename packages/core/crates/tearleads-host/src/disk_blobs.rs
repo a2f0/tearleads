@@ -3,7 +3,6 @@
 //! atomic writes, and direct composition with
 //! `tearleads_engine::blobs::EncryptedBlobStore`.
 
-use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -48,15 +47,9 @@ pub struct DiskBlobStore {
     rng: NativeRng,
 }
 
-impl fmt::Debug for DiskBlobStore {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DiskBlobStore")
-            .field("directory", &self.directory)
-            .field("name_key", &"[REDACTED]")
-            .field("guarded", &self.write_guard.is_some())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| DiskBlobStore {
+    directory, name_key: "[REDACTED]", guarded = it.write_guard.is_some(), ..
+} }
 
 impl DiskBlobStore {
     /// Opens an existing real directory under an exclusive [`WriteGuard`]

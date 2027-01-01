@@ -1,4 +1,9 @@
 import { S3Client, type S3ClientConfig } from "@aws-sdk/client-s3";
+import { readEnvironmentValue } from "@tearleads/api-shared/environment";
+import {
+  readS3BlobStoreSettings,
+  type S3BlobStoreEnv,
+} from "@tearleads/api-shared/s3-settings";
 import { readApiCorsOrigins } from "../corsOrigins";
 import type { BlobObjectStore } from "./blobObjectStore";
 import { type LocalS3CorsPolicy, startLocalS3Server } from "./localS3Server";
@@ -8,22 +13,14 @@ import { createS3BlobUploadUrl } from "./s3BlobUploadUrl";
 
 type BlobObjectStoreKind = "memory" | "s3";
 
-interface BlobObjectStoreEnv {
+interface BlobObjectStoreEnv extends S3BlobStoreEnv {
   readonly API_CORS_ORIGINS?: string | undefined;
   readonly API_IDENTITY_TRUST_DOMAIN?: string | undefined;
   readonly API_PUBLIC_ORIGIN?: string | undefined;
-  readonly BLOB_OBJECT_STORE?: string | undefined;
   readonly BLOB_OBJECT_STORE_LOCAL_PORT?: string | undefined;
   readonly BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT?: string | undefined;
-  readonly BLOB_OBJECT_STORE_S3_ACCESS_KEY_ID?: string | undefined;
-  readonly BLOB_OBJECT_STORE_S3_BUCKET?: string | undefined;
-  readonly BLOB_OBJECT_STORE_S3_ENDPOINT?: string | undefined;
-  readonly BLOB_OBJECT_STORE_S3_FORCE_PATH_STYLE?: string | undefined;
   readonly BLOB_OBJECT_STORE_S3_KEY_PREFIX?: string | undefined;
-  readonly BLOB_OBJECT_STORE_S3_REGION?: string | undefined;
-  readonly BLOB_OBJECT_STORE_S3_SECRET_ACCESS_KEY?: string | undefined;
   readonly NODE_ENV?: string | undefined;
-  readonly [key: string]: string | undefined;
 }
 
 type SignedBlobObjectStore = BlobObjectStore &
@@ -36,35 +33,10 @@ export function closeLocalBlobObjectStore(store: BlobObjectStore): void {
   localStoreClosers.get(store)?.();
 }
 
-function requireBlobObjectStoreEnv(
-  env: BlobObjectStoreEnv,
-  key: string,
-  message: string,
-): string {
-  const value = readBlobObjectStoreEnv(env, key);
-  if (!value) {
-    throw new Error(message);
-  }
-
-  return value;
-}
-
-function readBlobObjectStoreEnv(
-  env: BlobObjectStoreEnv,
-  key: string,
-): string | undefined {
-  const value = env[key];
-  if (value && value.trim().length > 0) {
-    return value.trim();
-  }
-
-  return undefined;
-}
-
 function readBlobObjectStoreKind(env: BlobObjectStoreEnv): BlobObjectStoreKind {
-  const configuredValue = readBlobObjectStoreEnv(env, "BLOB_OBJECT_STORE");
+  const configuredValue = readEnvironmentValue(env, "BLOB_OBJECT_STORE");
   if (!configuredValue) {
-    if (readBlobObjectStoreEnv(env, "NODE_ENV") === "production") {
+    if (readEnvironmentValue(env, "NODE_ENV") === "production") {
       throw new Error("BLOB_OBJECT_STORE is required when NODE_ENV=production");
     }
 
@@ -78,24 +50,10 @@ function readBlobObjectStoreKind(env: BlobObjectStoreEnv): BlobObjectStoreKind {
   throw new Error(`Unsupported BLOB_OBJECT_STORE value: ${value}`);
 }
 
-function readBooleanEnv(value: string | undefined): boolean | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (value === "1" || value.toLowerCase() === "true") {
-    return true;
-  }
-  if (value === "0" || value.toLowerCase() === "false") {
-    return false;
-  }
-
-  throw new Error(`Invalid boolean environment value: ${value}`);
-}
-
 function readBlobObjectStoreKeyPrefix(
   env: BlobObjectStoreEnv,
 ): string | undefined {
-  const value = readBlobObjectStoreEnv(env, "BLOB_OBJECT_STORE_S3_KEY_PREFIX");
+  const value = readEnvironmentValue(env, "BLOB_OBJECT_STORE_S3_KEY_PREFIX");
   if (!value) {
     return undefined;
   }
@@ -192,7 +150,7 @@ function createS3BackedBlobObjectStore(input: {
 }
 
 function readLocalPort(env: BlobObjectStoreEnv): number {
-  const raw = readBlobObjectStoreEnv(env, "BLOB_OBJECT_STORE_LOCAL_PORT");
+  const raw = readEnvironmentValue(env, "BLOB_OBJECT_STORE_LOCAL_PORT");
   if (raw === undefined) {
     return 0;
   }
@@ -206,7 +164,7 @@ function readLocalPort(env: BlobObjectStoreEnv): number {
 function readConfiguredPublicEndpoint(
   env: BlobObjectStoreEnv,
 ): string | undefined {
-  const raw = readBlobObjectStoreEnv(
+  const raw = readEnvironmentValue(
     env,
     "BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT",
   );
@@ -233,7 +191,7 @@ const ANDROID_EMULATOR_LOOPBACK_HOST = "10.0.2.2";
 
 function usesAndroidEmulatorAlias(env: BlobObjectStoreEnv): boolean {
   for (const key of ["API_IDENTITY_TRUST_DOMAIN", "API_PUBLIC_ORIGIN"]) {
-    const raw = readBlobObjectStoreEnv(env, key);
+    const raw = readEnvironmentValue(env, key);
     if (!raw) continue;
     try {
       if (new URL(raw).hostname === ANDROID_EMULATOR_LOOPBACK_HOST) {
@@ -247,7 +205,7 @@ function usesAndroidEmulatorAlias(env: BlobObjectStoreEnv): boolean {
 }
 
 function readLocalCorsPolicy(env: BlobObjectStoreEnv): LocalS3CorsPolicy {
-  const configured = readBlobObjectStoreEnv(env, "API_CORS_ORIGINS");
+  const configured = readEnvironmentValue(env, "API_CORS_ORIGINS");
   return configured === undefined ? "local" : readApiCorsOrigins(env);
 }
 
@@ -324,51 +282,16 @@ export function createDefaultBlobObjectStore(
   if (kind === "memory") {
     return createLocalS3BlobObjectStore(env);
   }
-  const bucket = requireBlobObjectStoreEnv(
-    env,
-    "BLOB_OBJECT_STORE_S3_BUCKET",
-    "BLOB_OBJECT_STORE_S3_BUCKET is required when BLOB_OBJECT_STORE=s3",
-  );
+  const settings = readS3BlobStoreSettings(env, "when BLOB_OBJECT_STORE=s3");
   const clientConfig: S3ClientConfig = {
     // R2's multipart API accepts Content-MD5, not SDK-added flexible checksums.
     requestChecksumCalculation: "WHEN_REQUIRED",
     responseChecksumValidation: "WHEN_REQUIRED",
-    region: requireBlobObjectStoreEnv(
-      env,
-      "BLOB_OBJECT_STORE_S3_REGION",
-      "BLOB_OBJECT_STORE_S3_REGION is required when BLOB_OBJECT_STORE=s3",
-    ),
+    ...settings.clientConfig,
   };
-  const endpoint = readBlobObjectStoreEnv(env, "BLOB_OBJECT_STORE_S3_ENDPOINT");
-  if (endpoint !== undefined) {
-    clientConfig.endpoint = endpoint;
-  }
-  const forcePathStyle = readBooleanEnv(
-    readBlobObjectStoreEnv(env, "BLOB_OBJECT_STORE_S3_FORCE_PATH_STYLE"),
-  );
-  if (forcePathStyle !== undefined) {
-    clientConfig.forcePathStyle = forcePathStyle;
-  }
-  const accessKeyId = readBlobObjectStoreEnv(
-    env,
-    "BLOB_OBJECT_STORE_S3_ACCESS_KEY_ID",
-  );
-  const secretAccessKey = readBlobObjectStoreEnv(
-    env,
-    "BLOB_OBJECT_STORE_S3_SECRET_ACCESS_KEY",
-  );
-  if (accessKeyId || secretAccessKey) {
-    if (!accessKeyId || !secretAccessKey) {
-      throw new Error(
-        "Both BLOB_OBJECT_STORE_S3_ACCESS_KEY_ID and BLOB_OBJECT_STORE_S3_SECRET_ACCESS_KEY are required when either is set",
-      );
-    }
-
-    clientConfig.credentials = { accessKeyId, secretAccessKey };
-  }
 
   return createPrefixedBlobObjectStore(
-    createS3BackedBlobObjectStore({ bucket, clientConfig }),
+    createS3BackedBlobObjectStore({ bucket: settings.bucket, clientConfig }),
     readBlobObjectStoreKeyPrefix(env),
   );
 }

@@ -62,12 +62,7 @@ pub struct LocalSeedContainersContext<'a> {
     pub runtime_peer_seed: Option<&'a str>,
 }
 
-impl std::fmt::Debug for LocalSeedContainersContext<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LocalSeedContainersContext")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { LocalSeedContainersContext<'_> { .. } }
 
 /// Row-identity options for [`apply_file_addition_to_doc_with_options`].
 pub struct FileAdditionApplyOptions<'a> {
@@ -83,12 +78,7 @@ pub struct FileAdditionApplyOptions<'a> {
     pub signing_private_key: &'a [u8],
 }
 
-impl std::fmt::Debug for FileAdditionApplyOptions<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FileAdditionApplyOptions")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { FileAdditionApplyOptions<'_> { .. } }
 
 struct LocalFolderLevelCtx<'a> {
     account: &'a LocalSeedContainersContext<'a>,

@@ -4,6 +4,7 @@
  * the load instead of being published.
  */
 
+import { requireExactKeys } from "../recordReaders";
 import type { Counts, NullableCounts } from "./codeHealthTypes";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
@@ -17,18 +18,7 @@ export class ClosedRecord {
   private readonly path: string;
 
   constructor(value: unknown, path: string, keys: readonly string[]) {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      throw new Error(`Expected object at ${path}`);
-    }
-    const record: Readonly<Record<string, unknown>> = { ...value };
-    const allowed = new Set(keys);
-    for (const key of Object.keys(record)) {
-      if (!allowed.has(key)) throw new Error(`Unexpected key ${path}.${key}`);
-    }
-    for (const key of keys) {
-      if (!(key in record)) throw new Error(`Missing key ${path}.${key}`);
-    }
-    this.record = record;
+    this.record = requireExactKeys(value, keys, path);
     this.path = path;
   }
 

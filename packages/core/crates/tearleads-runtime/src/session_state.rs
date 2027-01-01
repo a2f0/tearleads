@@ -43,14 +43,7 @@ impl InstalledBlobEncryption {
     }
 }
 
-impl std::fmt::Debug for InstalledBlobEncryption {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("InstalledBlobEncryption")
-            .field("key", &"[REDACTED]")
-            .field("namespace", &self.namespace)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { InstalledBlobEncryption { key: "[REDACTED]", namespace } }
 
 const MAX_CACHED_BADGE_ORGS: usize = 16;
 const MAX_CACHED_PRIMARY_DOCS: usize = 512;

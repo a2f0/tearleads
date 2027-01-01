@@ -22,8 +22,7 @@ use super::typed_places_sql::{
 };
 pub(super) use super::typed_places_sql::{SHOWN_FOLDERS, SHOWN_PLACES_CTE, SHOWN_PLACES_TAIL};
 use super::{
-    RepoError, exec_changed, exec_sql, opt_text_bind, row_exists, run_in_savepoint, run_sql,
-    text_binds,
+    RepoError, binds, exec_changed, exec_sql, row_exists, run_in_savepoint, run_sql, text_binds,
 };
 
 const DOCUMENTS: &str = "documents";
@@ -101,11 +100,7 @@ pub fn save_signed_place<S: StoragePort + ?Sized>(
     run_sql(
         storage,
         "INSERT INTO container_signed_places(id,parent_id,readers) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,readers=excluded.readers,effective_access_level=CASE WHEN parent_id IS NOT excluded.parent_id THEN NULL ELSE effective_access_level END,direct_access_level=CASE WHEN parent_id IS NOT excluded.parent_id THEN NULL ELSE direct_access_level END,listed_access_level=CASE WHEN parent_id IS NOT excluded.parent_id THEN NULL ELSE listed_access_level END WHERE parent_id IS NOT excluded.parent_id OR readers<>excluded.readers",
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            opt_text_bind(parent_id),
-            SqlValue::Text(readers.to_owned()),
-        ],
+        binds![container_id, parent_id, readers],
     )?;
     forget_listed_place(storage, container_id, parent_id, false)
 }

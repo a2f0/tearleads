@@ -38,14 +38,9 @@ pub struct RecoveredContainerKeks {
     pub by_epoch: EpochSecretMap,
 }
 
-impl fmt::Debug for RecoveredContainerKeks {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RecoveredContainerKeks")
-            .field("epochs", &self.by_epoch.keys().collect::<Vec<_>>())
-            .field("keks", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| RecoveredContainerKeks {
+    epochs = it.by_epoch.keys().collect::<Vec<_>>(), keks: "[REDACTED]"
+} }
 
 /// Recovered historical document DEKs indexed by positive epoch number.
 /// Redacts every secret byte in [`fmt::Debug`].
@@ -55,14 +50,9 @@ pub struct RecoveredDocumentDeks {
     pub by_epoch: EpochSecretMap,
 }
 
-impl fmt::Debug for RecoveredDocumentDeks {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RecoveredDocumentDeks")
-            .field("epochs", &self.by_epoch.keys().collect::<Vec<_>>())
-            .field("deks", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| RecoveredDocumentDeks {
+    epochs = it.by_epoch.keys().collect::<Vec<_>>(), deks: "[REDACTED]"
+} }
 
 /// Inputs for [`recover_container_kek_epochs`]. Redacts secret key material in [`fmt::Debug`].
 pub(crate) struct ContainerKekRecoveryInput<'a> {

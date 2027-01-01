@@ -3,11 +3,11 @@
 
 use tearleads_core::canonical::StringMap;
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::{
-    RepoError, RowReader, exec_sql, in_batches, query_all, req_i64, req_text, run_in_savepoint,
-    run_sql, text_binds,
+    RepoError, TableRow, binds, exec_sql, in_batches, req_i64, req_text, run_in_savepoint, run_sql,
+    table_row, text_binds,
 };
 
 /// Maximum number of retained verified manifest bundles before LRU eviction.
@@ -38,19 +38,9 @@ pub struct VerifiedAccessManifestBundle {
     pub verified_at: String,
 }
 
-fn parse_bundle_row(row: &SqlRow) -> Result<VerifiedAccessManifestBundle, RepoError> {
-    let mut r = RowReader::new(row, "verified_access_manifest_bundles");
-    let rec = VerifiedAccessManifestBundle {
-        manifest_hash: r.req_text("manifest_hash"),
-        organization_id: r.req_text("organization_id"),
-        object_kind: r.req_text("object_kind"),
-        object_id: r.req_text("object_id"),
-        epoch: r.req_i64("epoch"),
-        bundle_json: r.req_text("bundle_json"),
-        bundle_digest: r.req_text("bundle_digest"),
-        verified_at: r.req_text("verified_at"),
-    };
-    r.finish(rec)
+table_row! { VerifiedAccessManifestBundle in "verified_access_manifest_bundles" =>
+    manifest_hash, organization_id, object_kind, object_id, epoch, bundle_json,
+    bundle_digest, verified_at
 }
 
 /// Lists cached manifest bundles for one `(organization_id, object_kind, object_id)`
@@ -68,21 +58,12 @@ pub fn list_object_manifest_bundles<S: StoragePort + ?Sized>(
     if limit <= 0 {
         return Ok(Vec::new());
     }
-    query_all(
+    VerifiedAccessManifestBundle::all(
         storage,
-        r#"SELECT manifest_hash, organization_id, object_kind, object_id,
-                  epoch, bundle_json, bundle_digest, verified_at
-           FROM "verified_access_manifest_bundles"
-           WHERE organization_id = ?1 AND object_kind = ?2 AND object_id = ?3
+        "WHERE organization_id = ?1 AND object_kind = ?2 AND object_id = ?3
            ORDER BY epoch DESC, manifest_hash ASC
-           LIMIT ?4"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(object_kind.to_owned()),
-            SqlValue::Text(object_id.to_owned()),
-            SqlValue::Integer(limit),
-        ],
-        parse_bundle_row,
+           LIMIT ?4",
+        binds![organization_id, object_kind, object_id, limit],
     )
 }
 
@@ -156,7 +137,7 @@ fn evict_excess_verified_manifests<S: StoragePort + ?Sized>(
                  ORDER BY verified_at ASC, manifest_hash ASC
                  LIMIT ?1
                )"#,
-            vec![SqlValue::Integer(excess)],
+            binds![excess],
         )?;
     }
     Ok(())
@@ -259,15 +240,15 @@ pub fn write_verified_manifest_bundles_with_cap<S: StoragePort + ?Sized>(
                              bundle_json = excluded.bundle_json,
                              bundle_digest = excluded.bundle_digest,
                              verified_at = excluded.verified_at"#,
-                        vec![
-                            SqlValue::Text(bundle.manifest_hash.clone()),
-                            SqlValue::Text(bundle.organization_id.clone()),
-                            SqlValue::Text(bundle.object_kind.clone()),
-                            SqlValue::Text(bundle.object_id.clone()),
-                            SqlValue::Integer(bundle.epoch),
-                            SqlValue::Text(bundle.bundle_json.clone()),
-                            SqlValue::Text(bundle.bundle_digest.clone()),
-                            SqlValue::Text(verified_at.to_owned()),
+                        binds![
+                            &bundle.manifest_hash,
+                            &bundle.organization_id,
+                            &bundle.object_kind,
+                            &bundle.object_id,
+                            bundle.epoch,
+                            &bundle.bundle_json,
+                            &bundle.bundle_digest,
+                            verified_at
                         ],
                     )?;
                     if bundle.object_kind == KEK_LEVEL_OBJECT_KIND {

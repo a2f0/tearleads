@@ -21,7 +21,11 @@ import {
   TransparencyMonitorEntriesResponseSchema,
   TransparencyTileResponseSchema,
 } from "../response/transparency";
-import { loosePlainObject, sha256HexStringSchema } from "../schema";
+import {
+  loosePlainObject,
+  sha256HexStringSchema,
+  whenWellFormed,
+} from "../schema";
 import {
   transparencyCheckpointInvariantsRefinement,
   transparencyConsistencyProofOrderRefinement,
@@ -163,6 +167,7 @@ export const TransparencyInclusionProofQuerySchema =
             }
           }
         },
+        whenWellFormed,
       ),
       TransparencyInclusionProofQueryViewSchema,
     ),
@@ -199,6 +204,7 @@ export const TransparencyConsistencyProofQuerySchema =
             });
           }
         },
+        whenWellFormed,
       ),
       TransparencyConsistencyProofQueryViewSchema,
     ),

@@ -8,7 +8,6 @@
 //! the workflow then asks for something else instead of diverging.
 
 use std::cell::Cell;
-use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
@@ -67,15 +66,10 @@ pub(crate) struct AnsweredWorkflowOpState {
     preparation_attempts: u32,
 }
 
-impl fmt::Debug for AnsweredWorkflowOpState {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AnsweredWorkflowOpState")
-            .field("request_id", &self.request_id)
-            .field("operation", &self.workflow.spec.operation_name())
-            .field("answers", &self.workflow.answers.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| AnsweredWorkflowOpState {
+    request_id, operation = it.workflow.spec.operation_name(), answers = it.workflow.answers.len(),
+    ..
+} }
 
 /// How often the next request will have gone out. Only a repeat of the request
 /// that was `asked` carries the count on; another request starts a fresh one.

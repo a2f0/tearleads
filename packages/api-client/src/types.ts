@@ -123,15 +123,24 @@ export interface RequestSuccess<T> {
 
 export type RequestResult<T> = RequestFailure | RequestSuccess<T>;
 
+/** A status-bearing result collapsed to the plain methods' data-or-null. */
+export const dataOrNull = <T>(result: RequestResult<T>): T | null =>
+  result.ok ? result.data : null;
+
+/** What a failure's body can carry to help its caller recover. */
+export const requestFailureHintFields = [
+  "blockingOrganizationIds",
+  "missingContainerIds",
+  "peerFrontiers",
+  "requiredContainerIds",
+  "staleContainerIds",
+  "stalePrincipalHeads",
+  "systemSlotTaken",
+] as const;
+
 export type RequestFailureHints = Pick<
   RequestFailure,
-  | "blockingOrganizationIds"
-  | "missingContainerIds"
-  | "peerFrontiers"
-  | "requiredContainerIds"
-  | "staleContainerIds"
-  | "stalePrincipalHeads"
-  | "systemSlotTaken"
+  (typeof requestFailureHintFields)[number]
 >;
 
 export interface ResponseRequestValidationFailureInput {

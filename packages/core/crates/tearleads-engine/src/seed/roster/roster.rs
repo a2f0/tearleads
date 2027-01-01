@@ -65,17 +65,9 @@ pub struct RegisteredSeedMember {
     pub user_key_epoch: u64,
 }
 
-impl std::fmt::Debug for RegisteredSeedMember {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RegisteredSeedMember")
-            .field("created", &self.created)
-            .field("user_id", &self.user_id)
-            .field("organization_id", &self.organization_id)
-            .field("device_id", &self.device_id)
-            .field("user_key_epoch", &self.user_key_epoch)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { RegisteredSeedMember {
+    created, user_id, organization_id, device_id, user_key_epoch, ..
+} }
 
 impl RegisteredSeedMember {
     /// Computes the member's identity-link v1 commitment for `identity_trust_domain`
@@ -250,18 +242,10 @@ pub struct RosterProvisioningContext<'a> {
     pub signed_at: &'a str,
 }
 
-impl std::fmt::Debug for RosterProvisioningContext<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RosterProvisioningContext")
-            .field("organization_id", &self.organization_id)
-            .field("identity_trust_domain", &self.identity_trust_domain)
-            .field("signer", &self.signer)
-            .field("admin_group_id", &self.admin_group_id)
-            .field("member_group_id", &self.member_group_id)
-            .field("existing_custom_groups", &self.existing_custom_groups.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| RosterProvisioningContext<'_> {
+    organization_id, identity_trust_domain, signer, admin_group_id, member_group_id,
+    existing_custom_groups = it.existing_custom_groups.len(), ..
+} }
 
 /// Summary returned by [`provision_roster_groups`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

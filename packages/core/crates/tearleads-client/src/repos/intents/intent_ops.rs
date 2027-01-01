@@ -19,8 +19,8 @@ use super::intents::{
 };
 use super::search::delete_container_search_entry;
 use super::{
-    RepoError, exec_changed, exec_sql, opt_text, opt_text_bind, query_first, row_exists,
-    run_in_savepoint, run_sql, text_binds,
+    RepoError, binds, exec_changed, exec_sql, opt_text, query_first, row_exists, run_in_savepoint,
+    run_sql, text_binds,
 };
 
 /// Parameters for CAS error/refusal recording on one `local_intents` row.
@@ -177,18 +177,18 @@ pub fn record_local_intent_error_cas<S: StoragePort + ?Sized>(
                last_attempted_at = ?8,
                updated_at = ?8
            WHERE lane = ?1 AND subject_id = ?2 AND id = ?3 AND updated_at = ?4"#,
-        vec![
-            SqlValue::Text(input.lane.as_str().to_owned()),
-            SqlValue::Text(input.subject_id.to_owned()),
-            SqlValue::Text(input.expected_id.to_owned()),
-            SqlValue::Text(input.expected_updated_at.to_owned()),
-            SqlValue::Text(input.sync_status.as_str().to_owned()),
-            opt_text_bind(input.failure_code),
-            SqlValue::Text(input.last_error.to_owned()),
-            SqlValue::Text(input.now_iso.to_owned()),
-            SqlValue::Integer(apply_hold),
-            opt_text_bind(hold_kind),
-            opt_text_bind(hold_since),
+        binds![
+            input.lane.as_str(),
+            input.subject_id,
+            input.expected_id,
+            input.expected_updated_at,
+            input.sync_status.as_str(),
+            input.failure_code,
+            input.last_error,
+            input.now_iso,
+            apply_hold,
+            hold_kind,
+            hold_since
         ],
     )
 }
@@ -212,8 +212,8 @@ pub fn record_local_intent_hold_cas<S: StoragePort + ?Sized>(
     };
     let mut binds = cas_intent_binds(lane, subject_id, expected_id, expected_updated_at);
     binds.extend([
-        opt_text_bind(hold_kind),
-        opt_text_bind(hold_since),
+        SqlValue::from(hold_kind),
+        SqlValue::from(hold_since),
         SqlValue::Text(now_iso.to_owned()),
     ]);
     exec_changed(

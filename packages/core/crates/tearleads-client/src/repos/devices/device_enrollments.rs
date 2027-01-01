@@ -9,11 +9,11 @@ pub use precommit::{
 
 use zeroize::Zeroize as _;
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::{
-    RepoError, exec_changed, exec_sql, query_first, req_i64, req_text, run_in_savepoint, run_sql,
-    text_binds,
+    RepoError, TableRow, binds, exec_changed, exec_sql, req_i64, req_text, run_in_savepoint,
+    run_sql, table_row, text_binds,
 };
 
 /// Enrollment lifecycle state stored in `user_device_enrollments.status`.
@@ -300,19 +300,19 @@ fn write_enrollment_row<S: StoragePort + ?Sized>(
              chain_version = excluded.chain_version,
              chain_state_hash = excluded.chain_state_hash,
              updated_at = excluded.updated_at"#,
-        vec![
-            SqlValue::Text(persisted.identity_trust_domain.clone()),
-            SqlValue::Text(persisted.user_id.clone()),
-            SqlValue::Text(persisted.status.as_str().to_owned()),
-            SqlValue::Text(persisted.device_id.clone()),
-            SqlValue::Text(persisted.signing_public_key.clone()),
-            SqlValue::Text(persisted.signing_private_key.clone()),
-            SqlValue::Text(persisted.encapsulation_public_key.clone()),
-            SqlValue::Text(persisted.encapsulation_secret_key.clone()),
-            SqlValue::Text(persisted.key_epoch_secrets.clone()),
-            SqlValue::Integer(persisted.chain_version),
-            SqlValue::Text(persisted.chain_state_hash.clone()),
-            SqlValue::Text(persisted.updated_at.clone()),
+        binds![
+            &persisted.identity_trust_domain,
+            &persisted.user_id,
+            persisted.status.as_str(),
+            &persisted.device_id,
+            &persisted.signing_public_key,
+            &persisted.signing_private_key,
+            &persisted.encapsulation_public_key,
+            &persisted.encapsulation_secret_key,
+            &persisted.key_epoch_secrets,
+            persisted.chain_version,
+            &persisted.chain_state_hash,
+            &persisted.updated_at
         ],
     )
 }
@@ -387,12 +387,7 @@ pub fn mark_pending_personal_org_rotation<S: StoragePort + ?Sized>(
                excluded.target_key_epoch
              ),
              updated_at = excluded.updated_at"#,
-        vec![
-            SqlValue::Text(identity_trust_domain.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-            SqlValue::Integer(target_key_epoch),
-            SqlValue::Text(updated_at.to_owned()),
-        ],
+        binds![identity_trust_domain, user_id, target_key_epoch, updated_at],
     )
 }
 
@@ -403,6 +398,10 @@ pub struct PendingPersonalOrgRotation {
     pub target_key_epoch: i64,
     /// When it was last asked for.
     pub updated_at: String,
+}
+
+table_row! { PendingPersonalOrgRotation in "pending_personal_org_rotations" =>
+    target_key_epoch, updated_at
 }
 
 /// Reads the highest pending personal-org rotation `target_key_epoch`, if any.
@@ -427,19 +426,10 @@ pub fn read_pending_personal_org_rotation<S: StoragePort + ?Sized>(
     identity_trust_domain: &str,
     user_id: &str,
 ) -> Result<Option<PendingPersonalOrgRotation>, RepoError> {
-    const TABLE: &str = "pending_personal_org_rotations";
-    query_first(
+    PendingPersonalOrgRotation::first(
         storage,
-        r#"SELECT target_key_epoch, updated_at
-           FROM "pending_personal_org_rotations"
-           WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
+        "WHERE identity_trust_domain = ?1 AND user_id = ?2",
         text_binds(&[identity_trust_domain, user_id]),
-        |row| {
-            Ok(PendingPersonalOrgRotation {
-                target_key_epoch: req_i64(row, TABLE, "target_key_epoch")?,
-                updated_at: req_text(row, TABLE, "updated_at")?,
-            })
-        },
     )
 }
 
@@ -460,10 +450,6 @@ pub fn clear_pending_personal_org_rotation<S: StoragePort + ?Sized>(
            WHERE identity_trust_domain = ?1
              AND user_id = ?2
              AND target_key_epoch <= ?3"#,
-        vec![
-            SqlValue::Text(identity_trust_domain.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-            SqlValue::Integer(rotated_key_epoch),
-        ],
+        binds![identity_trust_domain, user_id, rotated_key_epoch],
     )
 }

@@ -37,13 +37,7 @@ impl fmt::Debug for ContainerMutationAckWire<'_> {
 #[repr(transparent)]
 pub struct ContainerMutationAckSliceWire<'a>(&'a [Value]);
 
-impl fmt::Debug for ContainerMutationAckSliceWire<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerMutationAckSliceWire")
-            .field("len", &self.0.len())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| ContainerMutationAckSliceWire<'_> { len = it.0.len() } }
 
 /// Borrowed wire JSON view over an authored metadata document manifest bundle.
 #[derive(Clone, Copy)]

@@ -339,6 +339,10 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
 
 fn file_references_table_in_sql(source: &str, table: &str) -> bool {
     let quoted = format!("\"{table}\"");
+    // `table_row! { Record in "table" => …` writes the statements of a record.
+    if source.contains(&format!(" in {quoted} =>")) {
+        return true;
+    }
     for kw in ["FROM", "INTO", "UPDATE", "JOIN"] {
         let mut search = source;
         while let Some(pos) = search.find(kw) {
@@ -379,7 +383,8 @@ fn all_canonical_sqlite_tables_have_rust_repository_coverage() {
     );
 
     // Also verify every canonical table but the two that the schema owns appears in a SQL
-    // `FROM`/`INTO`/`UPDATE`/`JOIN` clause inside `tearleads-client/src/repos/**/*.rs`.
+    // `FROM`/`INTO`/`UPDATE`/`JOIN` clause, or as the table of a record, inside
+    // `tearleads-client/src/repos/**/*.rs`.
     let repos_dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tearleads-client/src/repos");
     let mut repo_files = Vec::new();

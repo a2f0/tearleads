@@ -2,7 +2,6 @@
 //! orchestration to [`crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep`] and
 //! backfilling `document_verified_attribution` when verification matches.
 
-use std::fmt;
 use tearleads_core::canonical::StringSet;
 
 use loro::LoroDoc;
@@ -307,15 +306,9 @@ pub struct VerifyDocumentHistoryStepMachine {
     pub(in crate::sync) phase: VerifyPhase,
 }
 
-impl fmt::Debug for VerifyDocumentHistoryStepMachine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VerifyDocumentHistoryStepMachine")
-            .field("local_id", &self.local_id)
-            .field("document_id", &self.document_id)
-            .field("max_updates", &self.max_updates)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { VerifyDocumentHistoryStepMachine {
+    local_id, document_id, max_updates, ..
+} }
 
 impl VerifyDocumentHistoryStepMachine {
     /// Creates a new history verification machine with the default

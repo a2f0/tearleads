@@ -76,15 +76,9 @@ pub struct VerifiedContainerProjection {
     pub leaf_manifest_hash: String,
 }
 
-impl fmt::Debug for VerifiedContainerProjection {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VerifiedContainerProjection")
-            .field("leaf_key_epoch_id", &self.leaf_key_epoch_id)
-            .field("leaf_manifest_hash", &self.leaf_manifest_hash)
-            .field("leaf_kek", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { VerifiedContainerProjection {
+    leaf_key_epoch_id, leaf_manifest_hash, leaf_kek: "[REDACTED]", ..
+} }
 
 /// Result of [`crate::sync::runner::executor::DefaultSyncLaneExecutor::create_document`].
 pub struct CreatedDocumentResult {
@@ -100,17 +94,9 @@ pub struct CreatedDocumentResult {
     pub container_id: String,
 }
 
-impl fmt::Debug for CreatedDocumentResult {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CreatedDocumentResult")
-            .field("document_id", &self.ack.id)
-            .field("local_id", &self.local_id)
-            .field("organization_id", &self.organization_id)
-            .field("container_id", &self.container_id)
-            .field("document_dek", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| CreatedDocumentResult {
+    document_id = it.ack.id, local_id, organization_id, container_id, document_dek: "[REDACTED]", ..
+} }
 
 /// Side effects recorded when verified signed container paths change local
 /// container/document `effective_access_level` or wake parked refused folder moves.

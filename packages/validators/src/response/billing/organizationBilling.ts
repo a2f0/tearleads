@@ -8,6 +8,7 @@ import {
   loosePlainObject,
   nonEmptyStringSchema,
   safeNonNegativeIntegerSchema,
+  whenWellFormed,
 } from "../../schema";
 
 export const OrganizationBillingStatusSchema = z.literal([
@@ -92,7 +93,7 @@ export const OrganizationBillingResponseSchema =
           path: ["assignedSeatCount"],
         });
       }
-    }),
+    }, whenWellFormed),
     [organizationBillingAssignedSeatsRefinement],
   );
 

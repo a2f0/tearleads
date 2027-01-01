@@ -1,7 +1,7 @@
 //! SQLite repository for `principal_policy_checkpoints` monotonic ownership
 //! and anti-rollback pins, re-exported through [`super::checkpoints`].
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlRow, StoragePort};
 
 use super::checkpoint_decisions::{
     PrincipalPolicyCheckpointDecision, PrincipalPolicyPinRef, PrincipalPolicyStateRef,
@@ -9,8 +9,8 @@ use super::checkpoint_decisions::{
 };
 use super::restored_checkpoints::{ShownAt, VerifiedState, compare_with_restored_checkpoints};
 use super::{
-    RepoError, opt_i64, opt_text, query_all, query_first, req_text, run_in_savepoint, run_sql,
-    text_binds,
+    RepoError, binds, opt_i64, opt_text, query_all, query_first, req_text, run_in_savepoint,
+    run_sql, text_binds,
 };
 
 /// Pin state for a managed principal in `principal_policy_checkpoints`.
@@ -322,13 +322,13 @@ fn write_checkpoint<S: StoragePort + ?Sized>(
              version = excluded.version,
              state_hash = excluded.state_hash,
              updated_at = excluded.updated_at"#,
-        vec![
-            SqlValue::Text(verified.object_kind.to_owned()),
-            SqlValue::Text(verified.object_id.to_owned()),
-            SqlValue::Text(verified.organization_id.to_owned()),
-            SqlValue::Integer(verified.position),
-            SqlValue::Text(verified.hash.to_owned()),
-            SqlValue::Text(verified.now_iso.to_owned()),
+        binds![
+            verified.object_kind,
+            verified.object_id,
+            verified.organization_id,
+            verified.position,
+            verified.hash,
+            verified.now_iso
         ],
     )?;
     Ok(PrincipalPolicyCheckpoint {

@@ -65,21 +65,11 @@ pub struct SeedDocumentBuildInput<'a> {
     pub strict_validation: bool,
 }
 
-impl std::fmt::Debug for SeedDocumentBuildInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SeedDocumentBuildInput")
-            .field("local_id", &self.local_id)
-            .field("document", &self.document)
-            .field("attachment_count", &self.attachments.len())
-            .field("seed_tag", &self.seed_tag)
-            .field("signing_private_key", &"<redacted>")
-            .field("writer_user_id", &self.writer_user_id)
-            .field("timestamp_iso", &self.timestamp_iso)
-            .field("runtime_peer_seed", &self.runtime_peer_seed)
-            .field("strict_validation", &self.strict_validation)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| SeedDocumentBuildInput<'_> {
+    local_id, document, attachment_count = it.attachments.len(), seed_tag,
+    signing_private_key: "<redacted>", writer_user_id, timestamp_iso, runtime_peer_seed,
+    strict_validation
+} }
 
 /// Built Loro CRDT document with full-history snapshot, initial updates, and
 /// verified projector state across any of the 26 Tearleads document kinds.
@@ -100,18 +90,11 @@ pub struct BuiltSeedDocument {
     pub attachments: Vec<DocumentAttachment>,
 }
 
-impl std::fmt::Debug for BuiltSeedDocument {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BuiltSeedDocument")
-            .field("kind", &self.projected.document_kind)
-            .field("title", &self.projected.title)
-            .field("snapshot_bytes", &self.snapshot.len())
-            .field("updates_bytes", &self.updates.len())
-            .field("seed_tag", &self.seed_tag)
-            .field("attachment_count", &self.attachments.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| BuiltSeedDocument {
+    kind = it.projected.document_kind, title = it.projected.title,
+    snapshot_bytes = it.snapshot.len(), updates_bytes = it.updates.len(), seed_tag,
+    attachment_count = it.attachments.len(), ..
+} }
 
 /// Builds an initial [`LoroDoc`] snapshot for any of the 26 Tearleads document
 /// kinds with structured fields, rows, text, `seedTag`, and attachment intents,

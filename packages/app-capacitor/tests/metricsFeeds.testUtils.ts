@@ -34,6 +34,7 @@ const PREFLIGHT_READERS = [
   "probes/nightlyProbes.ts",
   "probes/nightlyProbesRegressions.ts",
   "probes/nightlyProbesTypes.ts",
+  "recordReaders.ts",
   "reviews/reviews.ts",
   "reviews/reviewsFields.ts",
   "reviews/reviewsTypes.ts",

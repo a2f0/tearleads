@@ -3,7 +3,6 @@
 //! savepoint-atomic SQLite persistence.
 
 use std::borrow::Cow;
-use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -51,16 +50,10 @@ pub struct RotatedContainerResult {
     pub writer_projection: Value,
 }
 
-impl fmt::Debug for RotatedContainerResult {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RotatedContainerResult")
-            .field("container_id", &self.ack.primary.container_id)
-            .field("carried_count", &self.ack.carried_rekeys.len())
-            .field("container_key_epoch_id", &self.container_key_epoch_id)
-            .field("container_kek", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| RotatedContainerResult {
+    container_id = it.ack.primary.container_id, carried_count = it.ack.carried_rekeys.len(),
+    container_key_epoch_id, container_kek: "[REDACTED]", ..
+} }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ShareAttempt {

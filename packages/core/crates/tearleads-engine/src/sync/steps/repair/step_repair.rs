@@ -3,7 +3,6 @@
 //! `submit_rotation_carrying_descendants` with zero HTTP replay).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::fmt;
 use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
@@ -185,15 +184,10 @@ pub(in crate::sync) struct RepairDocumentAncestorsStep {
     pub(in crate::sync) phase: RepairPhase,
 }
 
-impl fmt::Debug for RepairDocumentAncestorsStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RepairDocumentAncestorsStep")
-            .field("document_id", &self.document_id)
-            .field("remaining_targets", &self.targets.len())
-            .field("repaired_count", &self.repaired_containers.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| RepairDocumentAncestorsStep {
+    document_id, remaining_targets = it.targets.len(),
+    repaired_count = it.repaired_containers.len(), ..
+} }
 
 impl RepairDocumentAncestorsStep {
     #[must_use]

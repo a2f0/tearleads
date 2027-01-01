@@ -48,15 +48,9 @@ pub struct SeedSyncRefusalsRemoteInput<'a> {
     pub known_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 }
 
-impl std::fmt::Debug for SeedSyncRefusalsRemoteInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SeedSyncRefusalsRemoteInput")
-            .field("organization_id", &self.organization_id)
-            .field("root_id", &self.root_id)
-            .field("mutation_ctx", &self.mutation_ctx)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { SeedSyncRefusalsRemoteInput<'_> {
+    organization_id, root_id, mutation_ctx, ..
+} }
 
 /// Result of [`seed_sync_refusals_owner_remote`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,15 +251,9 @@ pub struct SeedReadOnlyCollaboratorInput<'a> {
     pub collab_mutation_ctx: &'a ContainerMutationContext<'a>,
 }
 
-impl std::fmt::Debug for SeedReadOnlyCollaboratorInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SeedReadOnlyCollaboratorInput")
-            .field("owner_user_id", &self.owner_target.user_id)
-            .field("collab_root_id", &self.collab_root_id)
-            .field("collab_mutation_ctx", &self.collab_mutation_ctx)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| SeedReadOnlyCollaboratorInput<'_> {
+    owner_user_id = it.owner_target.user_id, collab_root_id, collab_mutation_ctx, ..
+} }
 
 /// Idempotently provisions the derived read-only collaborator account via
 /// `registrar` and shares `"Read-Only Shared Refusals"` (holding `"Read-Only

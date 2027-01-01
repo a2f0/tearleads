@@ -29,14 +29,9 @@ pub struct LocalKeyringSession {
     sqlite_key: Zeroizing<String>,
 }
 
-impl std::fmt::Debug for LocalKeyringSession {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LocalKeyringSession")
-            .field("scope", &self.manifest.scope)
-            .field("provider", &self.manifest.root_key_envelope.provider)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| LocalKeyringSession {
+    scope = it.manifest.scope, provider = it.manifest.root_key_envelope.provider, ..
+} }
 
 impl LocalKeyringSession {
     /// Derives all standard purpose keys from `root_key` and builds a session.

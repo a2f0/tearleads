@@ -6,7 +6,12 @@
  * attribution for `tearleads_wasm_bg.wasm` and `tearleads_engine_wasm.wasm`.
  */
 import { readFile } from "node:fs/promises";
-import { field, requireNumber, requireRecord, requireString } from "./rustCore";
+import {
+  field,
+  requireNumber,
+  requireRecord,
+  requireString,
+} from "./recordReaders";
 
 const ENGINE_WORKER_LEDGER_SCHEMA_VERSION = 1 as const;
 

@@ -10,7 +10,11 @@ import {
   registerJsonSchemaRuntimeRefinements,
   registerJsonSchemaView,
 } from "../../jsonSchema";
-import { arraySchema, boundedNonEmptyArraySchema } from "../../schema";
+import {
+  arraySchema,
+  boundedNonEmptyArraySchema,
+  whenWellFormed,
+} from "../../schema";
 import { EffectiveAccessLevelSchema } from "../accessLevel";
 import { SyncWatermarkSchema } from "../syncWatermark";
 import { ListContainersResponseSchema } from "./container";
@@ -77,6 +81,7 @@ export const ListContainerParentLanesResponseSchema =
     registerJsonSchemaView(
       ListContainerParentLanesResponseViewSchema.superRefine(
         refineContainerReadLaneResults("Container parent lane"),
+        whenWellFormed,
       ),
       ListContainerParentLanesResponseViewSchema,
     ),

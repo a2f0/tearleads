@@ -11,6 +11,7 @@ import {
   latestEngineWasmAsset,
   renderEngineWorkerSections,
 } from "./engineWorkerView";
+import { kpiCard } from "./kpiCard";
 import type {
   RustCoreBenchmarkLedger,
   RustCoreOperationBenchmark,
@@ -149,17 +150,6 @@ export function rustCoreSummary(run: RustCoreRunEntry): string {
   return `${speedup} Rust/WASM crypto speedup across ${compared} compared operations (${migratedCount(run.operations)} of ${run.operations.length} migrated)`;
 }
 
-function kpiCard(input: {
-  readonly dim: string;
-  readonly label: string;
-  readonly value: string;
-  readonly badge?: Badge;
-  readonly sub: string;
-}): string {
-  const badge = input.badge ? badgeHtml(input.badge) : "";
-  return `<article class="kpi-card"><div class="kpi-head"><span class="kpi-dim">${escapeHtml(input.dim)}</span>${badge}</div><div class="kpi-label">${escapeHtml(input.label)}</div><div class="kpi-row"><strong class="kpi-val">${escapeHtml(input.value)}</strong></div><div class="kpi-sub">${escapeHtml(input.sub)}</div></article>`;
-}
-
 function peakGainCard(compared: readonly ComparedOperation[]): string {
   const [first, ...rest] = compared;
   if (!first) {
@@ -218,10 +208,10 @@ function renderKpis(
       ...(compared.length === 0
         ? {}
         : {
-            badge: {
+            badge: badgeHtml({
               className: wallBadge.className,
               text: `${wallBadge.text} wall`,
-            },
+            }),
           }),
       sub: `${formatMs(latest.totalJsMs)} JS → ${formatMs(latest.totalRustWasmMs)} WASM (${compared.length} compared ops)`,
     }),

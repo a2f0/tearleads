@@ -3,7 +3,6 @@ import type { PgColumn } from "drizzle-orm/pg-core";
 import {
   bigint,
   boolean,
-  check,
   index,
   integer,
   jsonb,
@@ -12,6 +11,7 @@ import {
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
+import { checks, hasMinLength, isSafeIndex, isSha256Hex } from "./checkRules";
 
 const TRANSPARENCY_LEAF_KIND_SQL_LIST =
   "'root_identity_pop', 'user_device_state_head', 'principal_policy_head', 'access_manifest_head', 'document_content_key_bundle', 'attachment_binding_event', 'purge_proof', 'document_content_head'";
@@ -208,58 +208,23 @@ export const transparencyLogs = pgTable(
   },
   (table) => [
     index("transparency_logs_status_idx").on(table.status, table.logId),
-    check(
-      "transparency_logs_id_non_empty",
-      sql`char_length(${table.logId}) >= 1`,
-    ),
-    check(
-      "transparency_logs_status_check",
-      sql`${table.status} IN ('draft', 'active', 'frozen', 'retired', 'aborted')`,
-    ),
-    check(
-      "transparency_logs_key_fp_hex",
-      sql`${table.logKeyFingerprint} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "transparency_logs_c2sp_vkey_check",
-      sql`${table.c2spLogVkey} IS NULL OR char_length(${table.c2spLogVkey}) >= 1`,
-    ),
-    check(
-      "transparency_logs_sequenced_size_range",
-      sql`${table.sequencedTreeSize} >= 0 AND ${table.sequencedTreeSize} <= 9007199254740991`,
-    ),
-    check(
-      "transparency_logs_sequenced_root_hex",
-      sql`${table.sequencedLogRoot} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "transparency_logs_signed_size_order",
-      sql`${table.signedTreeSize} >= 0 AND ${table.signedTreeSize} <= ${table.sequencedTreeSize}`,
-    ),
-    check(
-      "transparency_logs_witnessed_size_order",
-      sql`${table.witnessedTreeSize} >= 0 AND ${table.witnessedTreeSize} <= ${table.signedTreeSize}`,
-    ),
-    check(
-      "transparency_logs_genesis_size_range",
-      sql`${table.genesisTreeSize} >= 0 AND ${table.genesisTreeSize} <= 9007199254740991 AND (${table.status} IN ('draft', 'aborted') OR ${table.genesisTreeSize} <= ${table.sequencedTreeSize})`,
-    ),
-    check(
-      "transparency_logs_genesis_root_hex",
-      sql`${table.genesisLogRoot} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "transparency_logs_signed_checkpoint_check",
-      sql`(${table.signedCheckpoint} IS NOT NULL OR ${table.signedTreeSize} = 0) AND (${table.signedCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.signedCheckpoint}) = 'object' AND (${table.signedCheckpoint}->>'logId') = ${table.logId} AND jsonb_typeof(${table.signedCheckpoint}->'treeSize') = 'number' AND (${table.signedCheckpoint}->>'treeSize') = ${table.signedTreeSize}::text, false))`,
-    ),
-    check(
-      "transparency_logs_witnessed_checkpoint_check",
-      sql`(${table.witnessedCheckpoint} IS NOT NULL OR ${table.witnessedTreeSize} = 0) AND ((${table.witnessedCheckpoint} IS NULL) = (${table.witnessedAt} IS NULL)) AND (${table.witnessedCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.witnessedCheckpoint}) = 'object' AND ${table.signedCheckpoint} IS NOT NULL AND (${table.witnessedCheckpoint}->>'logId') = ${table.logId} AND jsonb_typeof(${table.witnessedCheckpoint}->'treeSize') = 'number' AND (${table.witnessedCheckpoint}->>'treeSize') = ${table.witnessedTreeSize}::text, false))`,
-    ),
-    check(
-      "transparency_logs_source_checkpoint_check",
-      sql`(${table.genesisTreeSize} = 0 OR ${table.sourceCheckpoint} IS NOT NULL) AND (${table.sourceCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.sourceCheckpoint}) = 'object' AND char_length(${table.sourceCheckpoint}->>'sourceLogId') >= 1 AND jsonb_typeof(${table.sourceCheckpoint}->'sourceTreeSize') = 'number' AND (${table.sourceCheckpoint}->>'sourceTreeSize') ~ '^[0-9]+$' AND (${table.sourceCheckpoint}->>'sourceLogRoot') ~ '^[0-9a-f]{64}$' AND jsonb_typeof(${table.sourceCheckpoint}->'breakGlassDr') = 'boolean', false))`,
-    ),
+    ...checks({
+      transparency_logs_id_non_empty: hasMinLength(table.logId, 1),
+      transparency_logs_status_check: sql`${table.status} IN ('draft', 'active', 'frozen', 'retired', 'aborted')`,
+      transparency_logs_key_fp_hex: isSha256Hex(table.logKeyFingerprint),
+      transparency_logs_c2sp_vkey_check: sql`${table.c2spLogVkey} IS NULL OR ${hasMinLength(table.c2spLogVkey, 1)}`,
+      transparency_logs_sequenced_size_range: isSafeIndex(
+        table.sequencedTreeSize,
+      ),
+      transparency_logs_sequenced_root_hex: isSha256Hex(table.sequencedLogRoot),
+      transparency_logs_signed_size_order: sql`${table.signedTreeSize} >= 0 AND ${table.signedTreeSize} <= ${table.sequencedTreeSize}`,
+      transparency_logs_witnessed_size_order: sql`${table.witnessedTreeSize} >= 0 AND ${table.witnessedTreeSize} <= ${table.signedTreeSize}`,
+      transparency_logs_genesis_size_range: sql`${table.genesisTreeSize} >= 0 AND ${table.genesisTreeSize} <= 9007199254740991 AND (${table.status} IN ('draft', 'aborted') OR ${table.genesisTreeSize} <= ${table.sequencedTreeSize})`,
+      transparency_logs_genesis_root_hex: isSha256Hex(table.genesisLogRoot),
+      transparency_logs_signed_checkpoint_check: sql`(${table.signedCheckpoint} IS NOT NULL OR ${table.signedTreeSize} = 0) AND (${table.signedCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.signedCheckpoint}) = 'object' AND (${table.signedCheckpoint}->>'logId') = ${table.logId} AND jsonb_typeof(${table.signedCheckpoint}->'treeSize') = 'number' AND (${table.signedCheckpoint}->>'treeSize') = ${table.signedTreeSize}::text, false))`,
+      transparency_logs_witnessed_checkpoint_check: sql`(${table.witnessedCheckpoint} IS NOT NULL OR ${table.witnessedTreeSize} = 0) AND ((${table.witnessedCheckpoint} IS NULL) = (${table.witnessedAt} IS NULL)) AND (${table.witnessedCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.witnessedCheckpoint}) = 'object' AND ${table.signedCheckpoint} IS NOT NULL AND (${table.witnessedCheckpoint}->>'logId') = ${table.logId} AND jsonb_typeof(${table.witnessedCheckpoint}->'treeSize') = 'number' AND (${table.witnessedCheckpoint}->>'treeSize') = ${table.witnessedTreeSize}::text, false))`,
+      transparency_logs_source_checkpoint_check: sql`(${table.genesisTreeSize} = 0 OR ${table.sourceCheckpoint} IS NOT NULL) AND (${table.sourceCheckpoint} IS NULL OR COALESCE(jsonb_typeof(${table.sourceCheckpoint}) = 'object' AND char_length(${table.sourceCheckpoint}->>'sourceLogId') >= 1 AND jsonb_typeof(${table.sourceCheckpoint}->'sourceTreeSize') = 'number' AND (${table.sourceCheckpoint}->>'sourceTreeSize') ~ '^[0-9]+$' AND (${table.sourceCheckpoint}->>'sourceLogRoot') ~ '^[0-9a-f]{64}$' AND jsonb_typeof(${table.sourceCheckpoint}->'breakGlassDr') = 'boolean', false))`,
+    }),
   ],
 );
 
@@ -309,26 +274,22 @@ export const transparencyLogObjectTips = pgTable(
       columns: [table.logId, table.objectKey],
       name: "transparency_log_object_tips_pkey",
     }),
-    check(
-      "transparency_log_object_tips_key_non_empty",
-      sql`char_length(${table.objectKey}) >= 1`,
-    ),
-    check(
-      "transparency_log_object_tips_leaf_index_range",
-      sql`${table.latestLeafIndex} >= 0 AND ${table.latestLeafIndex} <= 9007199254740991`,
-    ),
-    check(
-      "transparency_log_object_tips_kind_check",
-      transparencyLeafKindCheckSql(table.latestLeafKind),
-    ),
-    check(
-      "transparency_log_object_tips_lineage_hash_hex",
-      sql`${table.latestLineageHash} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "transparency_log_object_tips_state_object",
-      sql`COALESCE(jsonb_typeof(${table.tipState}) = 'object' AND (${table.tipState}->>'commitmentHash') = ${table.latestLineageHash} AND (((${table.tipState}->>'kind') = 'counter' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind} AND ${table.latestLeafKind} IN ('access_manifest_head', 'document_content_key_bundle', 'document_content_head') AND NOT ${table.isTerminal}) OR ((${table.tipState}->>'kind') = 'keyed_counter' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind} AND ${table.latestLeafKind} IN ('user_device_state_head', 'principal_policy_head') AND NOT ${table.isTerminal}) OR ((${table.tipState}->>'kind') = 'slot' AND jsonb_typeof(${table.tipState}->'leafKind') IS NULL AND ${table.latestLeafKind} = 'attachment_binding_event' AND NOT ${table.isTerminal}) OR ((${table.tipState}->>'kind') = 'terminal' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind} AND ${table.latestLeafKind} IN ('root_identity_pop', 'purge_proof') AND ${table.isTerminal})), false)`,
-    ),
+    ...checks({
+      transparency_log_object_tips_key_non_empty: hasMinLength(
+        table.objectKey,
+        1,
+      ),
+      transparency_log_object_tips_leaf_index_range: isSafeIndex(
+        table.latestLeafIndex,
+      ),
+      transparency_log_object_tips_kind_check: transparencyLeafKindCheckSql(
+        table.latestLeafKind,
+      ),
+      transparency_log_object_tips_lineage_hash_hex: isSha256Hex(
+        table.latestLineageHash,
+      ),
+      transparency_log_object_tips_state_object: sql`COALESCE(jsonb_typeof(${table.tipState}) = 'object' AND (${table.tipState}->>'commitmentHash') = ${table.latestLineageHash} AND (((${table.tipState}->>'kind') = 'counter' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind} AND ${table.latestLeafKind} IN ('access_manifest_head', 'document_content_key_bundle', 'document_content_head') AND NOT ${table.isTerminal}) OR ((${table.tipState}->>'kind') = 'keyed_counter' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind} AND ${table.latestLeafKind} IN ('user_device_state_head', 'principal_policy_head') AND NOT ${table.isTerminal}) OR ((${table.tipState}->>'kind') = 'slot' AND jsonb_typeof(${table.tipState}->'leafKind') IS NULL AND ${table.latestLeafKind} = 'attachment_binding_event' AND NOT ${table.isTerminal}) OR ((${table.tipState}->>'kind') = 'terminal' AND (${table.tipState}->>'leafKind') = ${table.latestLeafKind} AND ${table.latestLeafKind} IN ('root_identity_pop', 'purge_proof') AND ${table.isTerminal})), false)`,
+    }),
   ],
 );
 
@@ -371,21 +332,11 @@ export const transparencyLogTiles = pgTable(
       columns: [table.logId, table.tileLevel, table.tileIndex],
       name: "transparency_log_tiles_pkey",
     }),
-    check(
-      "transparency_log_tiles_level_range",
-      sql`${table.tileLevel} >= 0 AND ${table.tileLevel} <= 7`,
-    ),
-    check(
-      "transparency_log_tiles_index_range",
-      sql`${table.tileIndex} >= 0 AND ${table.tileIndex} <= 9007199254740991`,
-    ),
-    check(
-      "transparency_log_tiles_width_range",
-      sql`${table.tileWidth} >= 1 AND ${table.tileWidth} <= 256`,
-    ),
-    check(
-      "transparency_log_tiles_hashes_hex_check",
-      sql`char_length(${table.hashesHex}) = ${table.tileWidth} * 64 AND ${table.hashesHex} ~ '^[0-9a-f]+$'`,
-    ),
+    ...checks({
+      transparency_log_tiles_level_range: sql`${table.tileLevel} >= 0 AND ${table.tileLevel} <= 7`,
+      transparency_log_tiles_index_range: isSafeIndex(table.tileIndex),
+      transparency_log_tiles_width_range: sql`${table.tileWidth} >= 1 AND ${table.tileWidth} <= 256`,
+      transparency_log_tiles_hashes_hex_check: sql`char_length(${table.hashesHex}) = ${table.tileWidth} * 64 AND ${table.hashesHex} ~ '^[0-9a-f]+$'`,
+    }),
   ],
 );

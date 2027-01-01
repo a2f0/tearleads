@@ -69,30 +69,21 @@ const SYNC_LANE_TOGGLEABLE_COLUMN_IDS: ReadonlyArray<SyncLaneListColumnId> = [
 const SYNC_LANE_COLUMN_STORAGE_KEY =
   "tearleads.explorer.sync-lanes:hidden-columns";
 
-function getSyncLaneListColumnLabel(id: SyncLaneListColumnId): string {
-  switch (id) {
-    case "lane":
-      return EXPLORER_LABELS.syncLanesLaneColumn;
-    case "phase":
-      return EXPLORER_LABELS.syncLanesPhaseColumn;
-    case "progress":
-      return EXPLORER_LABELS.syncLanesProgressColumn;
-    case "last-action":
-      return EXPLORER_LABELS.syncLanesLastActionColumn;
-    case "counts":
-      return EXPLORER_LABELS.syncLanesCountsColumn;
-    case "last-run":
-      return EXPLORER_LABELS.syncLanesLastRunColumn;
-    case "status":
-      return EXPLORER_LABELS.syncLanesStatusColumn;
-  }
-}
+const SYNC_LANE_COLUMN_LABELS: Record<SyncLaneListColumnId, string> = {
+  lane: EXPLORER_LABELS.syncLanesLaneColumn,
+  phase: EXPLORER_LABELS.syncLanesPhaseColumn,
+  progress: EXPLORER_LABELS.syncLanesProgressColumn,
+  "last-action": EXPLORER_LABELS.syncLanesLastActionColumn,
+  counts: EXPLORER_LABELS.syncLanesCountsColumn,
+  "last-run": EXPLORER_LABELS.syncLanesLastRunColumn,
+  status: EXPLORER_LABELS.syncLanesStatusColumn,
+};
 
 const SYNC_LANE_COLUMN_MENU_OPTIONS: ReadonlyArray<
   MiniAppColumnMenuOption<SyncLaneListColumnId>
 > = SYNC_LANE_TOGGLEABLE_COLUMN_IDS.map((id) => ({
   id,
-  label: getSyncLaneListColumnLabel(id),
+  label: SYNC_LANE_COLUMN_LABELS[id],
 }));
 
 function getVisibleSyncLaneColumnIds(params: {
@@ -127,7 +118,7 @@ function buildSyncLaneColumn(
   compact: boolean,
 ): MiniAppTableColumn {
   return {
-    header: getSyncLaneListColumnLabel(id),
+    header: SYNC_LANE_COLUMN_LABELS[id],
     id,
     // On the phone tier the lane is one of only two columns, so let it flex into
     // the remaining width. Every other column — and the lane in the wide layout
