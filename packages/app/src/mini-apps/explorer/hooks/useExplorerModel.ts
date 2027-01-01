@@ -1,8 +1,5 @@
 import { isContactsSystemContainerNode } from "@tearleads/app-domain/stores/systemContainers";
-import type {
-  ContainerDocumentQueries,
-  DocumentSummary,
-} from "@tearleads/client-sdk";
+import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import { type ReactNode, useMemo } from "react";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
@@ -19,19 +16,17 @@ import {
   canUploadToContainerByRules,
   canWriteContainerNode,
   createExplorerContainerRulesContext,
+  type ExplorerContainerRulesContext,
   hasContainerRules,
 } from "../model/containerRules";
 import { getDocumentCopyTargetOptions } from "../model/targetOptions";
-import {
-  type ExplorerFolderState,
-  resolveExplorerFolderState,
-} from "../shared/ExplorerFolderStatus";
+import { resolveExplorerFolderState } from "../shared/ExplorerFolderStatus";
 import { buildExplorerTree } from "../sidebar/explorerTreeModel";
+import type { ExplorerModelExplorer } from "./explorerModelTypes";
 import type {
-  ExplorerDocumentMutationAction,
-  ExplorerModelExplorer,
-} from "./explorerModelTypes";
-import type { ExplorerPanelState } from "./explorerPanelStateTypes";
+  ExplorerModel,
+  ExplorerPanelState,
+} from "./explorerPanelStateTypes";
 import { getSelectedDocumentMutationState } from "./selectedDocumentMutationState";
 import { useDocumentLinkProjectionVersion } from "./useDocumentLinkProjectionVersion";
 import { useExplorerContextMenuDocumentState } from "./useExplorerContextMenuDocumentState";
@@ -39,122 +34,13 @@ import { useExplorerDocumentViewModel } from "./useExplorerDocumentViewModel";
 import { useExplorerInteractionState } from "./useExplorerInteractionState";
 import { useExplorerPanelState } from "./useExplorerPanelState";
 import { useExplorerPrimarySystemContainers } from "./useExplorerPrimarySystemContainers";
-import type { ExplorerSelectionState } from "./useExplorerSelection";
 
-interface ExplorerModel {
-  accessibleOrganizationIds: ReadonlyArray<string> | undefined;
-  folderState: ExplorerFolderState;
-  activeContainerHasRules: boolean;
-  activateLinkedContainer: ExplorerPanelState["activateLinkedContainer"];
-  canCopyContextMenuDocument: boolean;
-  canCopySelectedDocument: boolean;
-  canCreateChildInActiveContainer: boolean;
-  canCreateContactInActiveContainer: boolean;
-  canCreateStructuredDocumentInActiveContainer: boolean;
-  canDiscardContextMenuDocument: boolean;
-  canUploadToActiveContainer: boolean;
-  canDeleteContextMenuDocument: boolean;
-  canDeleteSelectedDocument: boolean;
-  canDownloadContextMenuDocument: boolean;
-  canEditContextMenuContact: boolean;
-  canLinkContextMenuDocument: boolean;
-  canLinkSelectedDocument: boolean;
-  canMoveContextMenuDocument: boolean;
-  canMoveSelectedDocument: boolean;
-  canMutateDocumentLinks: boolean;
-  canPurgeContextMenuDocument: boolean;
-  canPurgeSelectedDocument: boolean;
-  canShareWithPeer: boolean;
-  canUnlinkSelectedDocument: boolean;
-  /** The Tearleads user a context-menu contact document names, if any. */
-  contextMenuContactUserId: string | null;
-  contextMenuState: ExplorerPanelState["contextMenuState"];
-  consumeInitialDocumentEditing: ExplorerPanelState["consumeInitialDocumentEditing"];
-  deleteDocument: ExplorerPanelState["deleteDocument"];
-  purgeDocument: ExplorerPanelState["purgeDocument"];
-  documentListRevision: number;
-  documentLinkProjectionVersion: number;
-  onRecoveryChanged: () => void;
-  documentQueries: ContainerDocumentQueries;
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  documentVersionCopy: ExplorerPanelState["documentVersionCopy"];
+function useExplorerRulesAndContacts(params: {
+  appData: RuntimeSnapshot;
   explorer: ExplorerModelExplorer;
-  handleCancelRefresh: () => void;
-  handleOpenCatchup: () => Promise<boolean>;
-  handleRebuild: () => Promise<boolean>;
-  handleRefresh: () => Promise<boolean>;
-  uploadManager: ExplorerPanelState["uploadManager"];
-  isActiveContactsContainer: boolean;
-  loadBlobInfo: ExplorerPanelState["loadBlobInfo"];
-  isRefreshing: boolean;
-  loadContainerInfo: ExplorerPanelState["loadContainerInfo"];
-  loadDocumentInfo: ExplorerPanelState["loadDocumentInfo"];
-  loadDocumentSummary: (localId: string) => Promise<DocumentSummary | null>;
-  linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
-  markDocumentStartsInEditMode: ExplorerPanelState["markDocumentStartsInEditMode"];
-  modalState: ExplorerPanelState["modalState"];
-  moveContainerToTrash: ExplorerPanelState["moveContainerToTrash"];
-  purgeRun: ExplorerPanelState["purgeRun"];
-  organizationNamesById: ExplorerPanelState["organizationNamesById"];
-  openInlineDocument: ExplorerPanelState["openInlineDocument"];
-  peerUserId: string | null;
-  currentSelfContactLocalId: string | null;
-  hasDetachedRecoveryItems: boolean;
-  recoveryActions: ExplorerPanelState["recoveryActions"];
-  recoveryCount: number;
-  refreshError: string | null;
-  routeState: ExplorerPanelState["routeState"];
-  selectDocumentProjection: ExplorerPanelState["selectDocumentProjection"];
-  selection: ExplorerSelectionState;
-  selectedDocumentStartsInEditMode: boolean;
-  setDocumentIcon: ExplorerPanelState["setDocumentIcon"];
-  unlinkDocument: ExplorerDocumentMutationAction;
-}
-
-// biome-ignore lint/complexity/noExcessiveLinesPerFunction: The model hook aggregates Explorer route, document, modal, and refresh state for the view.
-export function useExplorerModel(
-  appData: RuntimeSnapshot,
-  baseExplorer: ExplorerModelExplorer,
-  setSidebar: (sidebar: ReactNode | null) => void,
-  canShareWithPeer: boolean,
-  peerUserId: string | null,
-): ExplorerModel {
-  const { documentLinkProjectionVersion, handleDocumentLinksChanged } =
-    useDocumentLinkProjectionVersion();
-  const documentQueries = useDomainDocumentQueries(appData);
-  const selfContactIdentity = useCurrentSelfContactIdentity();
-  const {
-    accessibleOrganizationIds,
-    bumpDocumentListRevision,
-    documentListRevision,
-    linkedContainerIdsByDocumentId,
-    loadDocumentSummary,
-    loadOrphanedDocumentSummary,
-    loadRouteDocumentSummary,
-    mergeDocumentSummaries,
-    mergeDocumentSummary,
-    nodes,
-    documentSummaries,
-    recoveryCount,
-    recoverySummary,
-    selection,
-    setLinkedContainerIdsForDocument,
-  } = useExplorerDocumentViewModel({
-    appData,
-    documentQueries,
-    documentLinkProjectionVersion,
-    nodes: baseExplorer.nodes,
-    ready: baseExplorer.ready,
-  });
-  const explorer = useMemo(
-    () =>
-      nodes === baseExplorer.nodes ? baseExplorer : { ...baseExplorer, nodes },
-    [baseExplorer, nodes],
-  );
-  const treeEntries = useMemo(
-    () => buildExplorerTree(explorer.nodes),
-    [explorer.nodes],
-  );
+  selfContactIdentity: ReturnType<typeof useCurrentSelfContactIdentity>;
+}) {
+  const { appData, explorer, selfContactIdentity } = params;
   const { contactsContainerId, primaryOrganizationId } =
     useExplorerPrimarySystemContainers({
       appData,
@@ -192,88 +78,133 @@ export function useExplorerModel(
       explorer.trashSystemSlot,
     ],
   );
+
+  return {
+    contactsEntries: contactsSnapshot.entries,
+    currentSelfContactLocalId,
+    primaryOrganizationId,
+    rulesContext,
+  };
+}
+
+function resolveActiveContainerCapabilities(params: {
+  activeContainerId: string | null;
+  activeContainerNode: ContainerNode | undefined;
+  contactsSystemSlot: ExplorerModelExplorer["contactsSystemSlot"];
+  rulesContext: ExplorerContainerRulesContext;
+}) {
   const {
-    handleCancelRefresh,
-    handleOpenCatchup,
-    handleRebuild,
-    handleRefresh,
-    isRefreshing,
-    refreshError,
-  } = useExplorerInteractionState({
-    activeContainerId: selection.activeContainerId,
-    explorer,
-    logError: appData.util.logError,
-    mergeDocumentSummaries,
-    onDocumentLinksChanged: handleDocumentLinksChanged,
-  });
-  const startupPending = useCollectionStartupPending(explorer.nodes.length);
-  const syncActive = useDomainStructuralSyncActive(appData.state.domainScope);
-  const folderState = resolveExplorerFolderState({
-    count: explorer.nodes.length,
-    knownCount: explorer.knownNodes.length,
-    online: appData.state.online,
-    ready: explorer.ready,
-    refreshing: Boolean(explorer.hydrating) || isRefreshing,
-    startupPending,
-    syncActive,
-  });
+    activeContainerId,
+    activeContainerNode,
+    contactsSystemSlot,
+    rulesContext,
+  } = params;
+  // Detect the active Contacts folder by its system slot, not by the
+  // primary-org-resolved contactsContainerId: that id is null until an
+  // organization id is assigned, so an account created offline and not yet
+  // synced would fall through to the greyed standard toolbar instead of the New
+  // Contact button. The slot is derived from the signing key and is available
+  // offline, mirroring how Trash is detected (see isTrashSystemContainerNode).
+  const isActiveContactsContainer = isContactsSystemContainerNode(
+    activeContainerNode,
+    contactsSystemSlot,
+  );
+  return {
+    activeContainerHasRules: hasContainerRules(
+      rulesContext,
+      activeContainerNode,
+    ),
+    canCreateChildInActiveContainer:
+      activeContainerId !== null &&
+      canCreateChildContainerByRules(rulesContext, activeContainerNode),
+    canCreateContactInActiveContainer:
+      isActiveContactsContainer &&
+      activeContainerNode !== undefined &&
+      canWriteContainerNode(activeContainerNode),
+    canCreateStructuredDocumentInActiveContainer:
+      activeContainerId !== null &&
+      canCreateStructuredDocumentInContainerByRules(
+        rulesContext,
+        activeContainerNode,
+      ),
+    canUploadToActiveContainer:
+      activeContainerId !== null &&
+      canUploadToContainerByRules(rulesContext, activeContainerNode),
+    isActiveContactsContainer,
+  };
+}
+
+function useCanCopySelectedDocument(params: {
+  dbStatus: RuntimeSnapshot["infra"]["dbStatus"];
+  documentSummaries: ReadonlyArray<DocumentSummary>;
+  nodes: ReadonlyArray<ContainerNode>;
+  rulesContext: ExplorerContainerRulesContext;
+  selectedDocument: DocumentSummary | undefined;
+}) {
+  const { dbStatus, documentSummaries, nodes, rulesContext, selectedDocument } =
+    params;
+  const nodesById = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node])),
+    [nodes],
+  );
+  const documentSummariesById = useMemo(
+    () => new Map(documentSummaries.map((doc) => [doc.id, doc])),
+    [documentSummaries],
+  );
+  return useMemo(() => {
+    if (!selectedDocument || dbStatus !== "ready") return false;
+    return (
+      getDocumentCopyTargetOptions(
+        nodes,
+        selectedDocument.id,
+        { documentSummariesById, nodesById },
+        rulesContext,
+      ).length > 0
+    );
+  }, [
+    dbStatus,
+    documentSummariesById,
+    nodes,
+    nodesById,
+    rulesContext,
+    selectedDocument,
+  ]);
+}
+
+function pickExplorerPanelModelFields(panelState: ExplorerPanelState) {
   const {
-    activateLinkedContainer,
-    canMutateDocumentLinks,
-    consumeInitialDocumentEditing,
-    contextMenuState,
-    deleteDocument,
-    documentVersionCopy,
-    uploadManager,
-    loadBlobInfo,
-    loadContainerInfo,
-    loadDocumentInfo,
-    loadDocumentSummary: loadActiveRouteDocumentSummary,
-    markDocumentStartsInEditMode,
-    modalState,
-    moveContainerToTrash,
-    purgeRun,
-    organizationNamesById,
-    openInlineDocument,
-    purgeDocument,
-    recoveryActions,
-    routeState,
-    selectDocumentProjection,
-    selectedDocumentStartsInEditMode,
-    selectedDocumentLinkedContainerIds,
-    selectedDocumentLinkTargetOptions,
-    selectedDocumentMoveTargetOptions,
-    setDocumentIcon,
-    unlinkDocument,
-  } = useExplorerPanelState({
-    folderState,
+    selectedDocumentLinkedContainerIds: _linked,
+    selectedDocumentLinkTargetOptions: _linkTargets,
+    selectedDocumentMoveTargetOptions: _moveTargets,
+    ...modelFields
+  } = panelState;
+  return modelFields;
+}
+
+function useExplorerDerivedModelState(params: {
+  appData: RuntimeSnapshot;
+  contactsEntries: ReadonlyArray<{ id: string; userId?: string | null }>;
+  documentQueries: ReturnType<typeof useDomainDocumentQueries>;
+  explorer: ExplorerModelExplorer;
+  panelState: ExplorerPanelState;
+  rulesContext: ExplorerContainerRulesContext;
+  viewModel: ReturnType<typeof useExplorerDocumentViewModel>;
+}) {
+  const {
     appData,
+    contactsEntries,
     documentQueries,
     explorer,
-    bumpDocumentListRevision,
-    linkedContainerIdsByDocumentId,
-    loadDocumentSummary,
-    loadOrphanedDocumentSummary,
-    loadRouteDocumentSummary,
-    mergeDocumentSummary,
-    documentSummaries,
-    onDocumentLinksChanged: handleDocumentLinksChanged,
-    canShareWithPeer,
-    peerUserId,
-    primaryOrganizationId,
-    recoveryCount,
+    panelState,
     rulesContext,
-    selection,
-    setLinkedContainerIdsForDocument,
-    setSidebar,
-    treeEntries,
-  });
-  const contextMenuTarget = contextMenuState.contextMenu?.id;
+    viewModel,
+  } = params;
+  const { selection } = viewModel;
+  const contextMenuTarget = panelState.contextMenuState.contextMenu?.id;
   const contextMenuContactUserId =
     contextMenuTarget?.kind === "document"
-      ? (contactsSnapshot.entries.find(
-          (entry) => entry.id === contextMenuTarget.localId,
-        )?.userId ?? null)
+      ? (contactsEntries.find((entry) => entry.id === contextMenuTarget.localId)
+          ?.userId ?? null)
       : null;
   const selectedDocumentMutationState = getSelectedDocumentMutationState({
     appData,
@@ -281,21 +212,24 @@ export function useExplorerModel(
     nodes: explorer.nodes,
     rulesContext,
     selectedDocument: selection.selectedDocument,
-    selectedDocumentLinkTargetOptions,
-    selectedDocumentLinkedContainerIds,
-    selectedDocumentMoveTargetOptions,
+    selectedDocumentLinkTargetOptions:
+      panelState.selectedDocumentLinkTargetOptions,
+    selectedDocumentLinkedContainerIds:
+      panelState.selectedDocumentLinkedContainerIds,
+    selectedDocumentMoveTargetOptions:
+      panelState.selectedDocumentMoveTargetOptions,
     trashContainerId: explorer.trashContainerId,
     trashSystemSlot: explorer.trashSystemSlot,
   });
   const contextMenuDocumentState = useExplorerContextMenuDocumentState({
-    accessibleOrganizationIds,
+    accessibleOrganizationIds: viewModel.accessibleOrganizationIds,
     appData,
-    documentListRevision,
+    documentListRevision: viewModel.documentListRevision,
     canResolveTrashContainer: explorer.canResolveTrashContainer,
-    contextMenu: contextMenuState.contextMenu,
-    documentSummaries,
+    contextMenu: panelState.contextMenuState.contextMenu,
+    documentSummaries: viewModel.documentSummaries,
     documentQueries,
-    linkedContainerIdsByDocumentId,
+    linkedContainerIdsByDocumentId: viewModel.linkedContainerIdsByDocumentId,
     nodes: explorer.nodes,
     rulesContext,
     trashContainerId: explorer.trashContainerId,
@@ -314,120 +248,201 @@ export function useExplorerModel(
     isAuthenticated: appData.auth.isAuthenticated,
     trashSystemSlot: explorer.trashSystemSlot,
   });
-  const canCreateStructuredDocumentInActiveContainer =
-    selection.activeContainerId !== null &&
-    canCreateStructuredDocumentInContainerByRules(
-      rulesContext,
-      activeContainerNode,
-    );
-  const canCreateChildInActiveContainer =
-    selection.activeContainerId !== null &&
-    canCreateChildContainerByRules(rulesContext, activeContainerNode);
-  const canUploadToActiveContainer =
-    selection.activeContainerId !== null &&
-    canUploadToContainerByRules(rulesContext, activeContainerNode);
-  const activeContainerHasRules = hasContainerRules(
-    rulesContext,
+  const activeContainerCapabilities = resolveActiveContainerCapabilities({
+    activeContainerId: selection.activeContainerId,
     activeContainerNode,
-  );
-  // Detect the active Contacts folder by its system slot, not by the
-  // primary-org-resolved contactsContainerId: that id is null until an
-  // organization id is assigned, so an account created offline and not yet
-  // synced would fall through to the greyed standard toolbar instead of the New
-  // Contact button. The slot is derived from the signing key and is available
-  // offline, mirroring how Trash is detected (see isTrashSystemContainerNode).
-  const isActiveContactsContainer = isContactsSystemContainerNode(
-    activeContainerNode,
-    explorer.contactsSystemSlot,
-  );
-  const canCreateContactInActiveContainer =
-    isActiveContactsContainer &&
-    activeContainerNode !== undefined &&
-    canWriteContainerNode(activeContainerNode);
-
-  const nodesById = useMemo(
-    () => new Map(explorer.nodes.map((node) => [node.id, node])),
-    [explorer.nodes],
-  );
-  const documentSummariesById = useMemo(
-    () => new Map(documentSummaries.map((doc) => [doc.id, doc])),
-    [documentSummaries],
-  );
-  const canCopySelectedDocument = useMemo(() => {
-    const selectedDoc = selection.selectedDocument;
-    if (!selectedDoc || appData.infra.dbStatus !== "ready") return false;
-    return (
-      getDocumentCopyTargetOptions(
-        explorer.nodes,
-        selectedDoc.id,
-        { documentSummariesById, nodesById },
-        rulesContext,
-      ).length > 0
-    );
-  }, [
-    appData.infra.dbStatus,
-    documentSummariesById,
-    explorer.nodes,
-    nodesById,
+    contactsSystemSlot: explorer.contactsSystemSlot,
     rulesContext,
-    selection.selectedDocument,
-  ]);
+  });
+  const canCopySelectedDocument = useCanCopySelectedDocument({
+    dbStatus: appData.infra.dbStatus,
+    documentSummaries: viewModel.documentSummaries,
+    nodes: explorer.nodes,
+    rulesContext,
+    selectedDocument: selection.selectedDocument,
+  });
 
   return {
-    ...selectedDocumentMutationState,
-    accessibleOrganizationIds,
+    activeContainerCapabilities,
     canCopySelectedDocument,
-    folderState,
-    onRecoveryChanged: bumpDocumentListRevision,
-    activeContainerHasRules,
-    activateLinkedContainer,
-    canCreateChildInActiveContainer,
-    canCreateContactInActiveContainer,
-    canCreateStructuredDocumentInActiveContainer,
-    canUploadToActiveContainer,
-    ...contextMenuDocumentState,
-    canMutateDocumentLinks,
-    canShareWithPeer,
-    consumeInitialDocumentEditing,
     contextMenuContactUserId,
-    contextMenuState,
-    deleteDocument,
-    purgeDocument,
-    documentLinkProjectionVersion,
-    documentListRevision,
-    documentQueries,
-    documentSummaries,
-    documentVersionCopy,
-    currentSelfContactLocalId,
-    explorer,
-    handleCancelRefresh,
-    handleOpenCatchup,
-    handleRebuild,
-    handleRefresh,
-    uploadManager,
-    isActiveContactsContainer,
-    loadBlobInfo,
-    isRefreshing,
-    loadContainerInfo,
-    loadDocumentInfo,
-    loadDocumentSummary: loadActiveRouteDocumentSummary,
-    linkedContainerIdsByDocumentId,
-    markDocumentStartsInEditMode,
-    modalState,
-    moveContainerToTrash,
-    purgeRun,
-    organizationNamesById,
-    openInlineDocument,
-    peerUserId,
-    hasDetachedRecoveryItems: recoverySummary.detachedOrgItemCount > 0,
-    recoveryActions,
-    recoveryCount,
-    refreshError,
-    routeState,
-    selectDocumentProjection,
-    selection,
-    selectedDocumentStartsInEditMode,
-    setDocumentIcon,
-    unlinkDocument,
+    contextMenuDocumentState,
+    selectedDocumentMutationState,
   };
+}
+
+function assembleExplorerModel(input: {
+  canShareWithPeer: boolean;
+  currentSelfContactLocalId: string | null;
+  derived: ReturnType<typeof useExplorerDerivedModelState>;
+  documentLinkProjectionVersion: number;
+  documentQueries: ReturnType<typeof useDomainDocumentQueries>;
+  explorer: ExplorerModelExplorer;
+  folderState: ReturnType<typeof resolveExplorerFolderState>;
+  interaction: ReturnType<typeof useExplorerInteractionState>;
+  panelState: ExplorerPanelState;
+  peerUserId: string | null;
+  viewModel: ReturnType<typeof useExplorerDocumentViewModel>;
+}): ExplorerModel {
+  const { derived, interaction, panelState, viewModel } = input;
+  return {
+    ...derived.selectedDocumentMutationState,
+    ...derived.activeContainerCapabilities,
+    ...derived.contextMenuDocumentState,
+    ...pickExplorerPanelModelFields(panelState),
+    accessibleOrganizationIds: viewModel.accessibleOrganizationIds,
+    canCopySelectedDocument: derived.canCopySelectedDocument,
+    canShareWithPeer: input.canShareWithPeer,
+    contextMenuContactUserId: derived.contextMenuContactUserId,
+    currentSelfContactLocalId: input.currentSelfContactLocalId,
+    documentLinkProjectionVersion: input.documentLinkProjectionVersion,
+    documentListRevision: viewModel.documentListRevision,
+    documentQueries: input.documentQueries,
+    documentSummaries: viewModel.documentSummaries,
+    explorer: input.explorer,
+    folderState: input.folderState,
+    handleCancelRefresh: interaction.handleCancelRefresh,
+    handleOpenCatchup: interaction.handleOpenCatchup,
+    handleRebuild: interaction.handleRebuild,
+    handleRefresh: interaction.handleRefresh,
+    hasDetachedRecoveryItems:
+      viewModel.recoverySummary.detachedOrgItemCount > 0,
+    isRefreshing: interaction.isRefreshing,
+    linkedContainerIdsByDocumentId: viewModel.linkedContainerIdsByDocumentId,
+    onRecoveryChanged: viewModel.bumpDocumentListRevision,
+    peerUserId: input.peerUserId,
+    recoveryCount: viewModel.recoveryCount,
+    refreshError: interaction.refreshError,
+    selection: viewModel.selection,
+  };
+}
+
+function useExplorerFolderStatusState(params: {
+  appData: RuntimeSnapshot;
+  explorer: ExplorerModelExplorer;
+  isRefreshing: boolean;
+}) {
+  const { appData, explorer, isRefreshing } = params;
+  const startupPending = useCollectionStartupPending(explorer.nodes.length);
+  const syncActive = useDomainStructuralSyncActive(appData.state.domainScope);
+  return resolveExplorerFolderState({
+    count: explorer.nodes.length,
+    knownCount: explorer.knownNodes.length,
+    online: appData.state.online,
+    ready: explorer.ready,
+    refreshing: Boolean(explorer.hydrating) || isRefreshing,
+    startupPending,
+    syncActive,
+  });
+}
+
+function useExplorerTreeProjection(params: {
+  appData: RuntimeSnapshot;
+  baseExplorer: ExplorerModelExplorer;
+  documentLinkProjectionVersion: number;
+  documentQueries: ReturnType<typeof useDomainDocumentQueries>;
+}) {
+  const { appData, baseExplorer, documentLinkProjectionVersion } = params;
+  const viewModel = useExplorerDocumentViewModel({
+    appData,
+    documentQueries: params.documentQueries,
+    documentLinkProjectionVersion,
+    nodes: baseExplorer.nodes,
+    ready: baseExplorer.ready,
+  });
+  const explorer = useMemo(
+    () =>
+      viewModel.nodes === baseExplorer.nodes
+        ? baseExplorer
+        : { ...baseExplorer, nodes: viewModel.nodes },
+    [baseExplorer, viewModel.nodes],
+  );
+  const treeEntries = useMemo(
+    () => buildExplorerTree(explorer.nodes),
+    [explorer.nodes],
+  );
+  return { explorer, treeEntries, viewModel };
+}
+
+export function useExplorerModel(
+  appData: RuntimeSnapshot,
+  baseExplorer: ExplorerModelExplorer,
+  setSidebar: (sidebar: ReactNode | null) => void,
+  canShareWithPeer: boolean,
+  peerUserId: string | null,
+): ExplorerModel {
+  const { documentLinkProjectionVersion, handleDocumentLinksChanged } =
+    useDocumentLinkProjectionVersion();
+  const documentQueries = useDomainDocumentQueries(appData);
+  const selfContactIdentity = useCurrentSelfContactIdentity();
+  const { explorer, treeEntries, viewModel } = useExplorerTreeProjection({
+    appData,
+    baseExplorer,
+    documentLinkProjectionVersion,
+    documentQueries,
+  });
+  const rulesAndContacts = useExplorerRulesAndContacts({
+    appData,
+    explorer,
+    selfContactIdentity,
+  });
+  const interaction = useExplorerInteractionState({
+    activeContainerId: viewModel.selection.activeContainerId,
+    explorer,
+    logError: appData.util.logError,
+    mergeDocumentSummaries: viewModel.mergeDocumentSummaries,
+    onDocumentLinksChanged: handleDocumentLinksChanged,
+  });
+  const folderState = useExplorerFolderStatusState({
+    appData,
+    explorer,
+    isRefreshing: interaction.isRefreshing,
+  });
+  const panelState = useExplorerPanelState({
+    folderState,
+    appData,
+    documentQueries,
+    explorer,
+    bumpDocumentListRevision: viewModel.bumpDocumentListRevision,
+    linkedContainerIdsByDocumentId: viewModel.linkedContainerIdsByDocumentId,
+    loadDocumentSummary: viewModel.loadDocumentSummary,
+    loadOrphanedDocumentSummary: viewModel.loadOrphanedDocumentSummary,
+    loadRouteDocumentSummary: viewModel.loadRouteDocumentSummary,
+    mergeDocumentSummary: viewModel.mergeDocumentSummary,
+    documentSummaries: viewModel.documentSummaries,
+    onDocumentLinksChanged: handleDocumentLinksChanged,
+    canShareWithPeer,
+    peerUserId,
+    primaryOrganizationId: rulesAndContacts.primaryOrganizationId,
+    recoveryCount: viewModel.recoveryCount,
+    rulesContext: rulesAndContacts.rulesContext,
+    selection: viewModel.selection,
+    setLinkedContainerIdsForDocument:
+      viewModel.setLinkedContainerIdsForDocument,
+    setSidebar,
+    treeEntries,
+  });
+  const derived = useExplorerDerivedModelState({
+    appData,
+    contactsEntries: rulesAndContacts.contactsEntries,
+    documentQueries,
+    explorer,
+    panelState,
+    rulesContext: rulesAndContacts.rulesContext,
+    viewModel,
+  });
+
+  return assembleExplorerModel({
+    canShareWithPeer,
+    currentSelfContactLocalId: rulesAndContacts.currentSelfContactLocalId,
+    derived,
+    documentLinkProjectionVersion,
+    documentQueries,
+    explorer,
+    folderState,
+    interaction,
+    panelState,
+    peerUserId,
+    viewModel,
+  });
 }

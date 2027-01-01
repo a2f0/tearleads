@@ -20,6 +20,50 @@ function reportProjectionLoadFailure(
   }
 }
 
+function updateLinkedContainerIdsMap(
+  currentMap: ReadonlyMap<string, ReadonlyArray<string>>,
+  documentId: string,
+  linkedContainerIds: ReadonlyArray<string>,
+): ReadonlyMap<string, ReadonlyArray<string>> {
+  const nextLinkedContainerIds = Array.from(new Set(linkedContainerIds)).sort();
+  const currentLinkedContainerIds = currentMap.get(documentId);
+  if (
+    currentLinkedContainerIds &&
+    currentLinkedContainerIds.length === nextLinkedContainerIds.length &&
+    currentLinkedContainerIds.every(
+      (containerId, index) => containerId === nextLinkedContainerIds[index],
+    )
+  ) {
+    return currentMap;
+  }
+
+  const nextMap = new Map(currentMap);
+  nextMap.set(documentId, nextLinkedContainerIds);
+  return nextMap;
+}
+
+function useStableRequestedDocumentIds(
+  documentSummaries: ReadonlyArray<DocumentSummary>,
+): ReadonlyArray<string> {
+  const nextRequestedDocumentIds = useMemo(
+    () => getRequestedDocumentIds(documentSummaries),
+    [documentSummaries],
+  );
+  // Keep a stable array reference when the sorted document ids are unchanged so
+  // the load effect does not re-run on content-equal summary refreshes.
+  const requestedDocumentIdsRef = useRef(nextRequestedDocumentIds);
+  if (
+    requestedDocumentIdsRef.current.length !==
+      nextRequestedDocumentIds.length ||
+    requestedDocumentIdsRef.current.some(
+      (id, index) => id !== nextRequestedDocumentIds[index],
+    )
+  ) {
+    requestedDocumentIdsRef.current = nextRequestedDocumentIds;
+  }
+  return requestedDocumentIdsRef.current;
+}
+
 export function useDocumentLinkedContainerIdsByDocumentId(params: {
   dbStatus: RuntimeSnapshot["infra"]["dbStatus"];
   documentQueries: ContainerDocumentQueries;
@@ -41,39 +85,16 @@ export function useDocumentLinkedContainerIdsByDocumentId(params: {
   // re-running when a caller passes a new function identity.
   const logErrorRef = useRef(logError);
   logErrorRef.current = logError;
-  const requestedDocumentIds = useMemo(
-    () => getRequestedDocumentIds(documentSummaries),
-    [documentSummaries],
-  );
-  const requestedDocumentIdsKey = requestedDocumentIds.join("\u0000");
+  const requestedDocumentIds = useStableRequestedDocumentIds(documentSummaries);
   const setLinkedContainerIdsForDocument = useCallback(
     (documentId: string, linkedContainerIds: ReadonlyArray<string>) => {
-      setLinkedContainerIdsByDocumentId((currentMap) => {
-        const nextLinkedContainerIds = Array.from(
-          new Set(linkedContainerIds),
-        ).sort();
-        const currentLinkedContainerIds = currentMap.get(documentId);
-        if (
-          currentLinkedContainerIds &&
-          currentLinkedContainerIds.length === nextLinkedContainerIds.length &&
-          currentLinkedContainerIds.every(
-            (containerId, index) =>
-              containerId === nextLinkedContainerIds[index],
-          )
-        ) {
-          return currentMap;
-        }
-
-        const nextMap = new Map(currentMap);
-        nextMap.set(documentId, nextLinkedContainerIds);
-        return nextMap;
-      });
+      setLinkedContainerIdsByDocumentId((currentMap) =>
+        updateLinkedContainerIdsMap(currentMap, documentId, linkedContainerIds),
+      );
     },
     [],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies(requestedDocumentIds): requestedDocumentIdsKey keys the ids by content, so an equal new array does not reload.
-  // biome-ignore lint/correctness/useExhaustiveDependencies(requestedDocumentIds.length): the same content key covers the array's length.
   useEffect(() => {
     if (dbStatus !== "ready" || requestedDocumentIds.length === 0) {
       setLinkedContainerIdsByDocumentId((currentMap) =>
@@ -116,7 +137,7 @@ export function useDocumentLinkedContainerIdsByDocumentId(params: {
     dbStatus,
     documentQueries,
     documentLinkProjectionVersion,
-    requestedDocumentIdsKey,
+    requestedDocumentIds,
   ]);
 
   return { linkedContainerIdsByDocumentId, setLinkedContainerIdsForDocument };

@@ -1,20 +1,11 @@
-import type {
-  ContainerDocumentQueries,
-  DocumentSummary,
-} from "@tearleads/client-sdk";
 import { listEngineLocalOrganizations } from "@tearleads/client-sdk/engine-workflows";
-import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
-import {
-  type RuntimeSnapshot,
-  useTearleads,
-} from "../../../providers/sdk/TearleadsProvider";
+import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import { useExplorerContainerInfoLoader } from "../../../stores/explorer/containerInfo";
 import { useExplorerDocumentInfoLoader } from "../../../stores/explorer/documentInfo";
 import { useExplorerDocumentLinks } from "../../../stores/explorer/documentRuntime";
-import type { ExplorerRouteDocumentSummaryResult } from "../../../stores/explorer/useExplorerDocumentSummaryState";
 import {
   type ExplorerDroppedFileImportLabels,
   type ImportExplorerDroppedFiles,
@@ -31,23 +22,19 @@ import {
   getExplorerDroppedFileImportFailureLog,
   getExplorerDroppedFileTooLargeError,
 } from "../labels";
-import {
-  canUploadToContainerIdByRules,
-  type ExplorerContainerRulesContext,
-} from "../model/containerRules";
-import type { ExplorerFolderState } from "../shared/ExplorerFolderStatus";
+import { canUploadToContainerIdByRules } from "../model/containerRules";
 import { useExplorerSidebarPanel } from "../sidebar/ExplorerTree";
-import type { ExplorerTreeEntry } from "../sidebar/explorerTreeModel";
-import type { ExplorerModelExplorer } from "./explorerModelTypes";
-import type { ExplorerPanelState } from "./explorerPanelStateTypes";
+import type {
+  ExplorerPanelState,
+  ExplorerPanelStateParams,
+} from "./explorerPanelStateTypes";
 import {
   useExplorerContainerTrashActions,
   useExplorerDocumentTrashActions,
   useExplorerSelectionFollowUp,
 } from "./useExplorerContainerTrashActions";
 import { useExplorerDocumentModalState } from "./useExplorerDocumentModalState";
-import { useExplorerRoute } from "./useExplorerRoute";
-import type { ExplorerSelectionState } from "./useExplorerSelection";
+import { type ExplorerRouteState, useExplorerRoute } from "./useExplorerRoute";
 import { useExplorerUploadManager } from "./useExplorerUploadManager";
 import { useInitialDocumentEditing } from "./useInitialDocumentEditing";
 import { useInlineDocumentAction } from "./useInlineDocumentAction";
@@ -62,64 +49,15 @@ const explorerDroppedFileImportLabels: ExplorerDroppedFileImportLabels = {
   getFileTooLargeError: getExplorerDroppedFileTooLargeError,
 };
 
-// biome-ignore lint/complexity/noExcessiveLinesPerFunction: The panel hook coordinates sidebar, document, modal, and context-menu state.
-export function useExplorerPanelState(params: {
-  folderState: ExplorerFolderState;
-  appData: RuntimeSnapshot;
-  documentQueries: ContainerDocumentQueries;
-  explorer: ExplorerModelExplorer;
-  linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
-  bumpDocumentListRevision: () => void;
-  loadDocumentSummary: (
-    localId: string,
-    sourceContainerId?: string,
-  ) => Promise<DocumentSummary | null>;
-  loadOrphanedDocumentSummary: (
-    localId: string,
-  ) => Promise<DocumentSummary | null>;
-  loadRouteDocumentSummary: (
-    localId: string,
-    routeContainerId: string,
-  ) => Promise<ExplorerRouteDocumentSummaryResult>;
-  mergeDocumentSummary: (nextDocument: DocumentSummary) => void;
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  onDocumentLinksChanged: (changedContainerIds: Iterable<string>) => void;
-  canShareWithPeer: boolean;
-  peerUserId: string | null;
-  primaryOrganizationId: string | null;
-  recoveryCount: number;
-  rulesContext: ExplorerContainerRulesContext;
-  selection: ExplorerSelectionState;
-  setLinkedContainerIdsForDocument: (
-    documentId: string,
-    linkedContainerIds: ReadonlyArray<string>,
-  ) => void;
-  setSidebar: (sidebar: ReactNode | null) => void;
-  treeEntries: ReadonlyArray<ExplorerTreeEntry>;
-}): ExplorerPanelState {
+function useExplorerRouteAndInfoState(params: ExplorerPanelStateParams) {
   const {
     appData,
-    documentQueries,
     explorer,
-    linkedContainerIdsByDocumentId,
-    bumpDocumentListRevision,
+    folderState,
     loadDocumentSummary,
-    loadOrphanedDocumentSummary,
     loadRouteDocumentSummary,
-    mergeDocumentSummary,
-    documentSummaries,
-    onDocumentLinksChanged,
-    canShareWithPeer,
-    peerUserId,
-    primaryOrganizationId,
-    recoveryCount,
-    rulesContext,
     selection,
-    setLinkedContainerIdsForDocument,
-    setSidebar,
-    treeEntries,
   } = params;
-  const explorerDocumentLinks = useExplorerDocumentLinks();
   const loadContainerInfo = useExplorerContainerInfoLoader({
     appData,
     nodes: explorer.nodes,
@@ -136,9 +74,7 @@ export function useExplorerPanelState(params: {
   const routeState = useExplorerRoute({
     knownNodes: explorer.knownNodes,
     ready:
-      explorer.ready &&
-      params.folderState !== "loading" &&
-      params.folderState !== "syncing",
+      explorer.ready && folderState !== "loading" && folderState !== "syncing",
     loadDocumentSummary: loadRouteDocumentSummary,
     logError: appData.util.logError,
     nodes: explorer.nodes,
@@ -168,6 +104,19 @@ export function useExplorerPanelState(params: {
     },
     [loadDocumentSummary, loadRouteDocumentSummary, routeState.route],
   );
+
+  return {
+    beginSelectionFollowUp,
+    loadActiveRouteDocumentSummary,
+    loadBlobInfo,
+    loadContainerInfo,
+    loadDocumentInfo,
+    routeState,
+  };
+}
+
+function useExplorerOrganizationNamesState(params: ExplorerPanelStateParams) {
+  const { appData, explorer, primaryOrganizationId } = params;
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
   // Bind + memoize the loader so the resolver hook can depend on a stable
@@ -197,19 +146,231 @@ export function useExplorerPanelState(params: {
       new Map([...localOrganizationNamesById, ...sidebarOrganizationNamesById]),
     [localOrganizationNamesById, sidebarOrganizationNamesById],
   );
+
+  return { organizationNamesById, sidebarOrganizationNamesById };
+}
+
+function useExplorerDroppedFileUploadManager(input: {
+  explorerDocumentLinks: ReturnType<typeof useExplorerDocumentLinks>;
+  params: ExplorerPanelStateParams;
+}) {
+  const { explorerDocumentLinks, params } = input;
+  const importDroppedFilesUnguarded = useExplorerDroppedFileImport({
+    appData: explorerDocumentLinks,
+    documentQueries: params.documentQueries,
+    labels: explorerDroppedFileImportLabels,
+    logError: params.appData.util.logError,
+    mergeDocumentSummary: params.mergeDocumentSummary,
+  });
+  // Enforce the container upload rule on every import path. The context menu
+  // already hides "Upload" for protected folders, but drag-and-drop targets the
+  // container directly, so the rule has to hold here too — otherwise a drop
+  // would bypass the protection and land files in e.g. the Trash. Throwing
+  // surfaces the reason in the drop target's import status.
+  const importDroppedFiles = useCallback<ImportExplorerDroppedFiles>(
+    (containerId, files, options) => {
+      if (
+        !canUploadToContainerIdByRules(
+          params.rulesContext,
+          params.explorer.nodes,
+          containerId,
+        )
+      ) {
+        return Promise.reject(
+          new Error(EXPLORER_LABELS.fileImportBlockedByContainer),
+        );
+      }
+
+      return importDroppedFilesUnguarded(containerId, files, options);
+    },
+    [params.explorer.nodes, importDroppedFilesUnguarded, params.rulesContext],
+  );
+  return useExplorerUploadManager({
+    documentQueries: params.documentQueries,
+    domainScope: params.appData.state.domainScope,
+    importDroppedFiles,
+  });
+}
+
+interface ExplorerPanelActionDeps {
+  beginSelectionFollowUp: ReturnType<typeof useExplorerSelectionFollowUp>;
+  explorerDocumentLinks: ReturnType<typeof useExplorerDocumentLinks>;
+  params: ExplorerPanelStateParams;
+  routeState: ExplorerRouteState;
+  selectedNoteStructuralState: ReturnType<
+    typeof useSelectedDocumentStructuralState
+  >;
+}
+
+function useExplorerUploadAndDocumentActions(
+  input: ExplorerPanelActionDeps & {
+    reportBackgroundError: (message: string | null) => void;
+  },
+) {
+  const {
+    beginSelectionFollowUp,
+    explorerDocumentLinks,
+    params,
+    reportBackgroundError,
+    routeState,
+    selectedNoteStructuralState,
+  } = input;
+  const initialDocumentEditing = useInitialDocumentEditing();
+  const selectedDocumentStartsInEditMode =
+    initialDocumentEditing.documentStartsInEditMode(
+      params.selection.selectedDocument?.id,
+    );
+  const openInlineDocument = useInlineDocumentAction({
+    expandNode: params.selection.expandNode,
+    mergeDocumentSummary: params.mergeDocumentSummary,
+    onCreateDocument: initialDocumentEditing.trackCreatedDocument,
+    setSelectedId: routeState.selectCreatedExplorerItem,
+  });
+  const uploadManager = useExplorerDroppedFileUploadManager({
+    explorerDocumentLinks,
+    params,
+  });
+  const documentVersionCopy = useExplorerDocumentVersionCopy({
+    appData: explorerDocumentLinks,
+    domainScope: params.appData.state.domainScope,
+    loadDocumentSummary: params.documentQueries.loadDocumentSummary,
+    mergeDocumentSummary: params.mergeDocumentSummary,
+    nodes: params.explorer.nodes,
+    rulesContext: params.rulesContext,
+    selectExplorerDocument: routeState.selectExplorerDocument,
+  });
+  const setDocumentIcon = useSetExplorerDocumentIcon({
+    bumpDocumentListRevision: params.bumpDocumentListRevision,
+    dbReady: params.appData.infra.dbStatus === "ready",
+    documentLinks: explorerDocumentLinks,
+    documentQueries: params.documentQueries,
+    domainScope: params.appData.state.domainScope,
+    mergeDocumentSummary: params.mergeDocumentSummary,
+  });
+  const { deleteDocument, purgeDocument } = useExplorerDocumentTrashActions({
+    appData: params.appData,
+    beginSelectionFollowUp,
+    bumpDocumentListRevision: params.bumpDocumentListRevision,
+    explorer: params.explorer,
+    moveDocument: selectedNoteStructuralState.moveDocument,
+    onDocumentLinksChanged: params.onDocumentLinksChanged,
+    purgeDocument: selectedNoteStructuralState.purgeDocument,
+    reportBackgroundError,
+  });
+
+  return {
+    consumeInitialDocumentEditing:
+      initialDocumentEditing.consumeInitialDocumentEditing,
+    deleteDocument,
+    documentVersionCopy,
+    markDocumentStartsInEditMode:
+      initialDocumentEditing.markDocumentStartsInEditMode,
+    openInlineDocument,
+    purgeDocument,
+    selectedDocumentStartsInEditMode,
+    setDocumentIcon,
+    uploadManager,
+  };
+}
+
+function useExplorerPanelModalsAndTrash(input: ExplorerPanelActionDeps) {
+  const {
+    beginSelectionFollowUp,
+    explorerDocumentLinks,
+    params,
+    routeState,
+    selectedNoteStructuralState,
+  } = input;
+  const backgroundErrorRef = useRef<(message: string | null) => void>(
+    () => undefined,
+  );
+  const reportBackgroundError = useCallback(
+    (message: string | null) => backgroundErrorRef.current(message),
+    [],
+  );
+  const { moveContainerToTrash, purgeRun, startContainerPurge } =
+    useExplorerContainerTrashActions({
+      appData: params.appData,
+      beginSelectionFollowUp,
+      explorer: params.explorer,
+      onSettled: params.bumpDocumentListRevision,
+      reportBackgroundError,
+    });
+  const recoveryActions = useExplorerRecoveryDocumentActions({
+    bumpDocumentListRevision: params.bumpDocumentListRevision,
+    cancelContainerMove: params.explorer.cancelContainerMove,
+    discardBlockedContainerCreate:
+      params.explorer.discardBlockedContainerCreate,
+    documentLinks: explorerDocumentLinks,
+    documentQueries: params.documentQueries,
+    domainScope: params.appData.state.domainScope,
+    expandNode: params.selection.expandNode,
+    logError: params.appData.util.logError,
+    mergeDocumentSummary: params.mergeDocumentSummary,
+    onDocumentLinksChanged: params.onDocumentLinksChanged,
+    reportBackgroundError,
+    selectedDocumentId: params.selection.selectedDocument?.id ?? null,
+    selectExplorerDocument: routeState.selectExplorerDocument,
+    selectExplorerItem: routeState.selectExplorerItem,
+    setLinkedContainerIdsForDocument: params.setLinkedContainerIdsForDocument,
+  });
+  const modalState = useExplorerDocumentModalState({
+    copyDocument: recoveryActions.copyDocument,
+    discardLocalDocument: recoveryActions.discardLocalDocument,
+    explorer: params.explorer,
+    linkDocument: selectedNoteStructuralState.linkDocument,
+    logError: params.appData.util.logError,
+    moveDocument: selectedNoteStructuralState.moveDocument,
+    documentSummaries: params.documentSummaries,
+    linkedContainerIdsByDocumentId: params.linkedContainerIdsByDocumentId,
+    online: params.appData.state.online,
+    canShareWithPeer: params.canShareWithPeer,
+    peerUserId: params.peerUserId,
+    rulesContext: params.rulesContext,
+    setSelectedId: routeState.selectExplorerItem,
+    selectionExpandNode: params.selection.expandNode,
+    shareWithUser: params.explorer.shareWithUser,
+    startContainerPurge,
+    startEmptyTrash: purgeRun.startEmptyTrash,
+  });
+  useEffect(() => {
+    backgroundErrorRef.current = modalState.setBackgroundActionError;
+  }, [modalState.setBackgroundActionError]);
+
+  return {
+    modalState,
+    moveContainerToTrash,
+    purgeRun,
+    recoveryActions,
+    reportBackgroundError,
+  };
+}
+
+function useExplorerSidebarAndSelection(input: {
+  explorerDocumentLinks: ReturnType<typeof useExplorerDocumentLinks>;
+  params: ExplorerPanelStateParams;
+  routeState: ExplorerRouteState;
+  sidebarOrganizationNamesById: ReadonlyMap<string, string>;
+}) {
+  const {
+    explorerDocumentLinks,
+    params,
+    routeState,
+    sidebarOrganizationNamesById,
+  } = input;
   const selectedNoteStructuralState = useSelectedDocumentStructuralState({
     appData: explorerDocumentLinks,
-    expandNode: selection.expandNode,
-    linkedContainerIdsByDocumentId,
-    loadDocumentSummary,
-    loadOrphanedDocumentSummary,
-    mergeDocumentSummary,
-    nodes: explorer.nodes,
-    documentSummaries,
-    onDocumentLinksChanged,
-    rulesContext,
-    setLinkedContainerIdsForDocument,
-    selectedDocument: selection.selectedDocument,
+    expandNode: params.selection.expandNode,
+    linkedContainerIdsByDocumentId: params.linkedContainerIdsByDocumentId,
+    loadDocumentSummary: params.loadDocumentSummary,
+    loadOrphanedDocumentSummary: params.loadOrphanedDocumentSummary,
+    mergeDocumentSummary: params.mergeDocumentSummary,
+    nodes: params.explorer.nodes,
+    documentSummaries: params.documentSummaries,
+    onDocumentLinksChanged: params.onDocumentLinksChanged,
+    rulesContext: params.rulesContext,
+    setLinkedContainerIdsForDocument: params.setLinkedContainerIdsForDocument,
+    selectedDocument: params.selection.selectedDocument,
   });
   const selectDocument = useCallback(
     (
@@ -223,191 +384,96 @@ export function useExplorerPanelState(params: {
   );
   const selectDocumentProjection = useSelectDocumentProjection({
     activateLinkedDocument: selectedNoteStructuralState.activateLinkedDocument,
-    loadDocumentSummary,
-    logError: appData.util.logError,
+    loadDocumentSummary: params.loadDocumentSummary,
+    logError: params.appData.util.logError,
     selectDocument,
     setSelectedId: routeState.selectExplorerItem,
   });
   const contextMenuState = useExplorerContextMenu(
-    explorer.nodes,
+    params.explorer.nodes,
     routeState.selectExplorerItem,
-    rulesContext,
-    explorer.trashContainerId,
-    explorer.trashSystemSlot,
+    params.rulesContext,
+    params.explorer.trashContainerId,
+    params.explorer.trashSystemSlot,
   );
   useExplorerSidebarPanel({
-    activeContainerId: selection.activeContainerId,
-    collapsedIds: selection.collapsedIds,
+    activeContainerId: params.selection.activeContainerId,
+    collapsedIds: params.selection.collapsedIds,
     handleContainerContextMenu: contextMenuState.handleContainerContextMenu,
     organizationNamesById: sidebarOrganizationNamesById,
-    primaryOrganizationId,
-    recoveryCount,
+    primaryOrganizationId: params.primaryOrganizationId,
+    recoveryCount: params.recoveryCount,
     folderState: params.folderState,
-    selectedId: selection.selectedId,
+    selectedId: params.selection.selectedId,
     setSelectedId: routeState.selectExplorerItem,
-    setSidebar,
-    toggleCollapsed: selection.toggleCollapsed,
-    treeEntries,
+    setSidebar: params.setSidebar,
+    toggleCollapsed: params.selection.toggleCollapsed,
+    treeEntries: params.treeEntries,
   });
-  const backgroundErrorRef = useRef<(message: string | null) => void>(
-    () => undefined,
-  );
-  const reportBackgroundError = useCallback(
-    (message: string | null) => backgroundErrorRef.current(message),
-    [],
-  );
-  const { moveContainerToTrash, purgeRun, startContainerPurge } =
-    useExplorerContainerTrashActions({
-      appData,
-      beginSelectionFollowUp,
-      explorer,
-      onSettled: bumpDocumentListRevision,
-      reportBackgroundError,
-    });
-  const recoveryActions = useExplorerRecoveryDocumentActions({
-    bumpDocumentListRevision,
-    cancelContainerMove: explorer.cancelContainerMove,
-    discardBlockedContainerCreate: explorer.discardBlockedContainerCreate,
-    documentLinks: explorerDocumentLinks,
-    documentQueries,
-    domainScope: appData.state.domainScope,
-    expandNode: selection.expandNode,
-    logError: appData.util.logError,
-    mergeDocumentSummary,
-    onDocumentLinksChanged,
-    reportBackgroundError,
-    selectedDocumentId: selection.selectedDocument?.id ?? null,
-    selectExplorerDocument: routeState.selectExplorerDocument,
-    selectExplorerItem: routeState.selectExplorerItem,
-    setLinkedContainerIdsForDocument,
-  });
-  const modalState = useExplorerDocumentModalState({
-    copyDocument: recoveryActions.copyDocument,
-    discardLocalDocument: recoveryActions.discardLocalDocument,
-    explorer,
-    linkDocument: selectedNoteStructuralState.linkDocument,
-    logError: appData.util.logError,
-    moveDocument: selectedNoteStructuralState.moveDocument,
-    documentSummaries,
-    linkedContainerIdsByDocumentId,
-    online: appData.state.online,
-    canShareWithPeer,
-    peerUserId,
-    rulesContext,
-    setSelectedId: routeState.selectExplorerItem,
-    selectionExpandNode: selection.expandNode,
-    shareWithUser: explorer.shareWithUser,
-    startContainerPurge,
-    startEmptyTrash: purgeRun.startEmptyTrash,
-  });
-  useEffect(() => {
-    backgroundErrorRef.current = modalState.setBackgroundActionError;
-  }, [modalState.setBackgroundActionError]);
-  const initialDocumentEditing = useInitialDocumentEditing();
-  const selectedDocumentStartsInEditMode =
-    initialDocumentEditing.documentStartsInEditMode(
-      selection.selectedDocument?.id,
-    );
-  const openInlineDocument = useInlineDocumentAction({
-    expandNode: selection.expandNode,
-    mergeDocumentSummary,
-    onCreateDocument: initialDocumentEditing.trackCreatedDocument,
-    setSelectedId: routeState.selectCreatedExplorerItem,
-  });
-  const importDroppedFilesUnguarded = useExplorerDroppedFileImport({
-    appData: explorerDocumentLinks,
-    documentQueries,
-    labels: explorerDroppedFileImportLabels,
-    logError: appData.util.logError,
-    mergeDocumentSummary,
-  });
-  // Enforce the container upload rule on every import path. The context menu
-  // already hides "Upload" for protected folders, but drag-and-drop targets the
-  // container directly, so the rule has to hold here too — otherwise a drop
-  // would bypass the protection and land files in e.g. the Trash. Throwing
-  // surfaces the reason in the drop target's import status.
-  const importDroppedFiles = useCallback<ImportExplorerDroppedFiles>(
-    (containerId, files, options) => {
-      if (
-        !canUploadToContainerIdByRules(
-          rulesContext,
-          explorer.nodes,
-          containerId,
-        )
-      ) {
-        return Promise.reject(
-          new Error(EXPLORER_LABELS.fileImportBlockedByContainer),
-        );
-      }
 
-      return importDroppedFilesUnguarded(containerId, files, options);
-    },
-    [explorer.nodes, importDroppedFilesUnguarded, rulesContext],
-  );
-  const uploadManager = useExplorerUploadManager({
-    documentQueries,
-    domainScope: appData.state.domainScope,
-    importDroppedFiles,
-  });
-  const documentVersionCopy = useExplorerDocumentVersionCopy({
-    appData: explorerDocumentLinks,
-    domainScope: appData.state.domainScope,
-    loadDocumentSummary: documentQueries.loadDocumentSummary,
-    mergeDocumentSummary,
-    nodes: explorer.nodes,
-    rulesContext,
-    selectExplorerDocument: routeState.selectExplorerDocument,
-  });
-  const setDocumentIcon = useSetExplorerDocumentIcon({
-    bumpDocumentListRevision,
-    dbReady: appData.infra.dbStatus === "ready",
-    documentLinks: explorerDocumentLinks,
-    documentQueries,
-    domainScope: appData.state.domainScope,
-    mergeDocumentSummary,
-  });
-  const { deleteDocument, purgeDocument } = useExplorerDocumentTrashActions({
-    appData,
-    beginSelectionFollowUp,
-    bumpDocumentListRevision,
-    explorer,
-    moveDocument: selectedNoteStructuralState.moveDocument,
-    onDocumentLinksChanged,
-    purgeDocument: selectedNoteStructuralState.purgeDocument,
-    reportBackgroundError,
-  });
   return {
+    contextMenuState,
+    selectDocumentProjection,
+    selectedNoteStructuralState,
+  };
+}
+
+export function useExplorerPanelState(
+  params: ExplorerPanelStateParams,
+): ExplorerPanelState {
+  const explorerDocumentLinks = useExplorerDocumentLinks();
+  const routeAndInfo = useExplorerRouteAndInfoState(params);
+  const { routeState } = routeAndInfo;
+  const { organizationNamesById, sidebarOrganizationNamesById } =
+    useExplorerOrganizationNamesState(params);
+  const {
+    contextMenuState,
+    selectDocumentProjection,
+    selectedNoteStructuralState,
+  } = useExplorerSidebarAndSelection({
+    explorerDocumentLinks,
+    params,
+    routeState,
+    sidebarOrganizationNamesById,
+  });
+  const modalsAndTrash = useExplorerPanelModalsAndTrash({
+    beginSelectionFollowUp: routeAndInfo.beginSelectionFollowUp,
+    explorerDocumentLinks,
+    params,
+    routeState,
+    selectedNoteStructuralState,
+  });
+  const actions = useExplorerUploadAndDocumentActions({
+    beginSelectionFollowUp: routeAndInfo.beginSelectionFollowUp,
+    explorerDocumentLinks,
+    params,
+    reportBackgroundError: modalsAndTrash.reportBackgroundError,
+    routeState,
+    selectedNoteStructuralState,
+  });
+
+  return {
+    ...actions,
     activateLinkedContainer: selectedNoteStructuralState.activateLinkedDocument,
     canMutateDocumentLinks: explorerDocumentLinks.canMutateDocumentLinks,
     contextMenuState,
-    deleteDocument,
-    documentVersionCopy,
-    uploadManager,
-    loadBlobInfo,
-    loadContainerInfo,
-    loadDocumentInfo,
-    loadDocumentSummary: loadActiveRouteDocumentSummary,
-    modalState,
-    moveContainerToTrash,
-    purgeRun,
-    openInlineDocument,
-    consumeInitialDocumentEditing:
-      initialDocumentEditing.consumeInitialDocumentEditing,
-    markDocumentStartsInEditMode:
-      initialDocumentEditing.markDocumentStartsInEditMode,
-    purgeDocument,
+    loadBlobInfo: routeAndInfo.loadBlobInfo,
+    loadContainerInfo: routeAndInfo.loadContainerInfo,
+    loadDocumentInfo: routeAndInfo.loadDocumentInfo,
+    loadDocumentSummary: routeAndInfo.loadActiveRouteDocumentSummary,
+    modalState: modalsAndTrash.modalState,
+    moveContainerToTrash: modalsAndTrash.moveContainerToTrash,
     organizationNamesById,
-    recoveryActions,
+    purgeRun: modalsAndTrash.purgeRun,
+    recoveryActions: modalsAndTrash.recoveryActions,
     routeState,
     selectDocumentProjection,
     selectedDocumentLinkedContainerIds:
       selectedNoteStructuralState.selectedDocumentLinkedContainerIds,
-    selectedDocumentStartsInEditMode,
     selectedDocumentLinkTargetOptions:
       selectedNoteStructuralState.selectedDocumentLinkTargetOptions,
     selectedDocumentMoveTargetOptions:
       selectedNoteStructuralState.selectedDocumentMoveTargetOptions,
-    setDocumentIcon,
     unlinkDocument: selectedNoteStructuralState.unlinkDocument,
   };
 }

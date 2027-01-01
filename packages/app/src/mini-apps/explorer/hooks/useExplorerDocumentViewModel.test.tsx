@@ -3,11 +3,13 @@ import {
   type ContainerDocumentQueries,
   type ContainerNode,
   createDomainScope,
+  type DocumentSummary,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import { EMPTY_RECOVERY_SUMMARY } from "../../../stores/sync-queues/useRecoverySummary";
+import { useDocumentLinkedContainerIdsByDocumentId } from "./useDocumentLinkedContainerIdsByDocumentId";
 import { useExplorerDocumentViewModel } from "./useExplorerDocumentViewModel";
 
 const spies: Array<{ mockRestore: () => void }> = [];
@@ -130,4 +132,86 @@ test("falls back to defaultOrganizationId when active organizationId and contain
   await waitFor(() => {
     expect(view.result.current.selection.selectedId).toBe("ffff-personal-root");
   });
+});
+
+function summaryWithDocumentId(
+  id: string,
+  documentId: string,
+  title: string,
+): DocumentSummary {
+  return {
+    containerId: "folder-1",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    documentId,
+    documentKind: "note",
+    id,
+    title,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+}
+
+test("useDocumentLinkedContainerIdsByDocumentId skips reload on equal ids and reloads on changed ids", async () => {
+  const queriedIds: Array<ReadonlyArray<string>> = [];
+  const documentQueries = {
+    listLinkedContainerIdsByDocumentIds: async (
+      documentIds: ReadonlyArray<string>,
+    ) => {
+      queriedIds.push([...documentIds]);
+      return new Map(documentIds.map((id) => [id, [`container-${id}`]]));
+    },
+  } as unknown as ContainerDocumentQueries;
+
+  const { result, rerender } = renderHook(
+    ({ summaries }: { summaries: ReadonlyArray<DocumentSummary> }) =>
+      useDocumentLinkedContainerIdsByDocumentId({
+        dbStatus: "ready",
+        documentLinkProjectionVersion: 0,
+        documentQueries,
+        documentSummaries: summaries,
+        logError: () => undefined,
+      }),
+    {
+      initialProps: {
+        summaries: [
+          summaryWithDocumentId("local-b", "doc-b", "B"),
+          summaryWithDocumentId("local-a", "doc-a", "A"),
+        ],
+      },
+    },
+  );
+
+  await waitFor(() => {
+    expect(result.current.linkedContainerIdsByDocumentId.get("doc-a")).toEqual([
+      "container-doc-a",
+    ]);
+  });
+  expect(queriedIds).toEqual([["doc-a", "doc-b"]]);
+
+  // New array with reordered/updated summaries carrying the same document ids
+  // must preserve referential stability and avoid re-querying.
+  rerender({
+    summaries: [
+      summaryWithDocumentId("local-a", "doc-a", "A renamed"),
+      summaryWithDocumentId("local-b", "doc-b", "B renamed"),
+    ],
+  });
+  await Promise.resolve();
+  expect(queriedIds).toEqual([["doc-a", "doc-b"]]);
+
+  // Changing the document id set must trigger a fresh query.
+  rerender({
+    summaries: [
+      summaryWithDocumentId("local-a", "doc-a", "A renamed"),
+      summaryWithDocumentId("local-c", "doc-c", "C"),
+    ],
+  });
+  await waitFor(() => {
+    expect(result.current.linkedContainerIdsByDocumentId.get("doc-c")).toEqual([
+      "container-doc-c",
+    ]);
+  });
+  expect(queriedIds).toEqual([
+    ["doc-a", "doc-b"],
+    ["doc-a", "doc-c"],
+  ]);
 });
