@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { makeEntry } from "../../../test/helpers/trackers/trackerRowFixtures";
 import { WeightReadTable } from "./WeightReadTable";
 import type { WeightEntryRow } from "./weightEntries";
 
@@ -17,25 +18,6 @@ afterEach(() => {
   cleanup();
   globalThis.localStorage.clear();
 });
-
-function makeEntry(
-  overrides: Partial<WeightEntryRow> & { id: string },
-): WeightEntryRow {
-  return {
-    createdAt: "",
-    createdBy: "",
-    createdByPeer: null,
-    fieldEditors: {},
-    measuredAt: "",
-    notes: "",
-    unit: "lb",
-    updatedAt: "",
-    updatedBy: "",
-    updatedByPeer: null,
-    weight: "",
-    ...overrides,
-  };
-}
 
 function renderWeightTable(entries: WeightEntryRow[]) {
   return render(

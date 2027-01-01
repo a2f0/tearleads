@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useState } from "react";
+import {
+  makeEntry,
+  makeReading,
+  makeVariable,
+} from "../../../../test/helpers/trackers/trackerRowFixtures";
 import { WithWindowToolbar } from "../../../../test/helpers/windowToolbarProbe";
 import { BloodPressureFields } from "../../blood-pressure/BloodPressure";
 import type { BloodPressureReadingRow } from "../../blood-pressure/bloodPressureReadings";
@@ -11,29 +16,9 @@ import type { WeightEntryRow } from "../../weight/weightEntries";
 
 afterEach(cleanup);
 
-function makeBloodPressureReading(
-  overrides: Partial<BloodPressureReadingRow> & { id: string },
-): BloodPressureReadingRow {
-  return {
-    systolic: "",
-    diastolic: "",
-    pulse: "",
-    measuredAt: "",
-    notes: "",
-    createdAt: "",
-    createdBy: "",
-    createdByPeer: null,
-    updatedAt: "",
-    updatedBy: "",
-    updatedByPeer: null,
-    fieldEditors: {},
-    ...overrides,
-  };
-}
-
 function BloodPressureHarness() {
   const [readings, setReadings] = useState<BloodPressureReadingRow[]>([
-    makeBloodPressureReading({ id: "r-existing", systolic: "120" }),
+    makeReading({ id: "r-existing", systolic: "120" }),
   ]);
 
   return (
@@ -44,7 +29,7 @@ function BloodPressureHarness() {
           const id = "r-new";
           setReadings((current) => [
             ...current,
-            makeBloodPressureReading({ id, ...reading }),
+            makeReading({ id, ...reading }),
           ]);
           return Promise.resolve(id);
         }}
@@ -81,28 +66,9 @@ test("edit-mode blood pressure quick-add saves only the added row", async () => 
   expect(view.getByLabelText("Reading 1 systolic")).toBeTruthy();
 });
 
-function makeWeightEntry(
-  overrides: Partial<WeightEntryRow> & { id: string },
-): WeightEntryRow {
-  return {
-    weight: "",
-    unit: "lb",
-    measuredAt: "",
-    notes: "",
-    createdAt: "",
-    createdBy: "",
-    createdByPeer: null,
-    updatedAt: "",
-    updatedBy: "",
-    updatedByPeer: null,
-    fieldEditors: {},
-    ...overrides,
-  };
-}
-
 function WeightHarness() {
   const [entries, setEntries] = useState<WeightEntryRow[]>([
-    makeWeightEntry({ id: "e-existing", weight: "180" }),
+    makeEntry({ id: "e-existing", weight: "180" }),
   ]);
 
   return (
@@ -112,10 +78,7 @@ function WeightHarness() {
         isEditing
         onAddEntry={(entry) => {
           const id = "e-new";
-          setEntries((current) => [
-            ...current,
-            makeWeightEntry({ id, ...entry }),
-          ]);
+          setEntries((current) => [...current, makeEntry({ id, ...entry })]);
           return Promise.resolve(id);
         }}
         onChangeUnit={() => undefined}
@@ -148,26 +111,9 @@ test("edit-mode weight quick-add saves only the added row", async () => {
   expect(view.getByLabelText("Entry 1 weight")).toBeTruthy();
 });
 
-function makeEnvVariable(
-  overrides: Partial<EnvVariableRow> & { id: string },
-): EnvVariableRow {
-  return {
-    key: "",
-    value: "",
-    createdAt: "",
-    createdBy: "",
-    createdByPeer: null,
-    updatedAt: "",
-    updatedBy: "",
-    updatedByPeer: null,
-    fieldEditors: {},
-    ...overrides,
-  };
-}
-
 function EnvFileHarness() {
   const [variables, setVariables] = useState<EnvVariableRow[]>([
-    makeEnvVariable({ id: "v-existing", key: "DEBUG", value: "true" }),
+    makeVariable({ id: "v-existing", key: "DEBUG", value: "true" }),
   ]);
 
   return (
@@ -180,7 +126,7 @@ function EnvFileHarness() {
           const id = "v-new";
           setVariables((current) => [
             ...current,
-            makeEnvVariable({ id, ...variable }),
+            makeVariable({ id, ...variable }),
           ]);
           return Promise.resolve(id);
         }}

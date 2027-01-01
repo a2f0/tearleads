@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
 import { cleanup, render } from "@testing-library/react";
+import { makeVariable } from "../../../test/helpers/trackers/trackerRowFixtures";
 import { EnvFileReadTable } from "./EnvFileReadTable";
-import type { EnvVariableRow } from "./envFileVariables";
 
 /**
  * A masked .env value ends in the four characters that tell two variables apart,
@@ -35,19 +35,8 @@ afterEach(() => {
   });
 });
 
-const variables: EnvVariableRow[] = [
-  {
-    createdAt: "",
-    createdBy: "",
-    createdByPeer: null,
-    fieldEditors: {},
-    id: "v1",
-    key: "API_URL",
-    updatedAt: "",
-    updatedBy: "",
-    updatedByPeer: null,
-    value: "https://api.example.test",
-  },
+const variables = [
+  makeVariable({ id: "v1", key: "API_URL", value: "https://api.example.test" }),
 ];
 
 function renderFoldedEnvTable() {

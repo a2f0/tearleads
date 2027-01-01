@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { makeEntry } from "../../../../test/helpers/trackers/trackerRowFixtures";
 import { WeightReadTable } from "../../weight/WeightReadTable";
-import type { WeightEntryRow } from "../../weight/weightEntries";
 
 /**
  * A tracker's index table folds onto two lines on the phone tier, exactly as the
@@ -56,35 +56,16 @@ function mockPhoneLayout() {
   });
 }
 
-const entries: WeightEntryRow[] = [
-  {
-    createdAt: "",
-    createdBy: "",
-    createdByPeer: null,
-    fieldEditors: {},
+const entries = [
+  makeEntry({
     id: "e1",
+    weight: "180.5",
     measuredAt: "2026-07-16T08:30",
     notes: "Before breakfast",
-    unit: "lb",
     updatedAt: "2026-07-16T08:30:00.000Z",
     updatedBy: "user-alice",
-    updatedByPeer: null,
-    weight: "180.5",
-  },
-  {
-    createdAt: "",
-    createdBy: "",
-    createdByPeer: null,
-    fieldEditors: {},
-    id: "e2",
-    measuredAt: "2026-07-17T08:15",
-    notes: "",
-    unit: "lb",
-    updatedAt: "",
-    updatedBy: "",
-    updatedByPeer: null,
-    weight: "179",
-  },
+  }),
+  makeEntry({ id: "e2", weight: "179", measuredAt: "2026-07-17T08:15" }),
 ];
 
 function renderFoldedWeightTable() {
