@@ -4,7 +4,6 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
-use super::http::AdminHttpClient;
 use super::personal_org_rotation::PersonalOrgRotationActor;
 use super::personal_org_rotation_trust::ResolvedRotationTrust;
 use super::policy_snapshot::{
@@ -13,6 +12,7 @@ use super::policy_snapshot::{
 use super::shared_org_rotation::RotationRun;
 use super::shared_org_rotation_policies::{LoadedOrganization, load_group};
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, GroupPrincipalPolicyRef,
     UserEncryptionTarget,
@@ -28,7 +28,7 @@ pub(super) struct CurrentGroups {
 impl CurrentGroups {
     pub(super) fn load<S, H, K>(
         storage: &mut S,
-        client: &mut AdminHttpClient<'_, H, K>,
+        client: &mut SyncHttpClient<'_, H, K>,
         trust: &ResolvedRotationTrust,
         actor: &PersonalOrgRotationActor<'_>,
         run: &RotationRun<'_>,

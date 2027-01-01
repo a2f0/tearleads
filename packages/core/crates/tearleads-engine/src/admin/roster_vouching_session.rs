@@ -7,7 +7,6 @@ use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_pol
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::http::AdminHttpClient;
 use super::policy_history::parse::{
     CurrentBundlePartsWire, PolicyPageWire, extract_state_hash, parse_head_from_state,
 };
@@ -21,6 +20,7 @@ use super::policy_types::PrincipalHeadRef;
 use super::roster_vouching_cache::{StagedAdmissionCache, populate_staged_signers_for_entries};
 pub(super) use super::roster_vouching_history::{RosterVouching, record_refused_user};
 use super::wire::push_query_param;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::principal_sync::{
     MemberEnvelopesResponseWire, PrincipalPolicySignerKey,
     verify_principal_member_envelopes_response,
@@ -33,7 +33,7 @@ const MAX_ROSTER_HISTORY_PAGES: usize = 512;
 pub(super) struct RosterAdmissionEnv<'a, 'c, S: ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>
 {
     pub(super) storage: &'a mut S,
-    pub(super) client: &'a mut AdminHttpClient<'c, H, K>,
+    pub(super) client: &'a mut SyncHttpClient<'c, H, K>,
     pub(super) cache: &'a mut StagedAdmissionCache,
 }
 

@@ -7,9 +7,9 @@ use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
-use crate::admin::http::AdminHttpClient;
 use crate::admin::org_grants::update_organization_roster_profile;
 use crate::blobs::BlobStorePort;
+use crate::sync::http::SyncHttpClient;
 
 use super::SeedError;
 use super::deterministic::derive_stable_document_id;
@@ -64,7 +64,7 @@ fn roster_profile_document(
 /// permanently deleted stays unnamed.
 pub(super) fn seed_roster_profiles_online<S, B, H, HA, C, R, K, A>(
     ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
+    admin_client: &mut SyncHttpClient<'_, HA, K>,
     roster_members: &[ContinuityGroupMember],
     roster_ctx: &RosterProvisioningContext<'_>,
     report: &mut RosterSeedReport,

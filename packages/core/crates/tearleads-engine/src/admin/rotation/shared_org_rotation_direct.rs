@@ -177,7 +177,7 @@ where
     }
 
     pub(super) fn is_out_of_requests(&mut self) -> bool {
-        self.client.as_sync_client().requests_sent() >= self.run.stop_at
+        self.client.requests_sent() >= self.run.stop_at
     }
 
     pub(super) fn note_folder(&mut self, folder_id: &str, found: DirectFolder) {
@@ -190,12 +190,8 @@ where
         groups: &CurrentGroups,
         batch: &[String],
     ) -> Result<Vec<(String, VerifiedFolderProjection)>, SyncError> {
-        let served = query_container_writer_projections(
-            self.storage,
-            self.client.as_sync_client_mut(),
-            batch,
-            self.held,
-        )?;
+        let served =
+            query_container_writer_projections(self.storage, self.client, batch, self.held)?;
         let mut outdated = Vec::new();
         for item in served.results {
             let mut people = StringSet::new();

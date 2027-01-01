@@ -10,7 +10,6 @@ use tearleads_client::repos::org_read_model::{
     OrgContainerGrantRow, OrgDirectoryUserRow, OrgGroupMemberRow,
 };
 use tearleads_engine::admin::group_metadata::GroupMetadataKey;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, reconcile_organization_read_model,
 };
@@ -163,7 +162,7 @@ pub(crate) struct RosterMemberPolicies<'a> {
 pub(crate) fn prepare_roster_state<H, HA, K>(
     store: &mut NativeAccountStore,
     sync_client: &mut SyncHttpClient<'_, H, K>,
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
+    admin_client: &mut SyncHttpClient<'_, HA, K>,
     account: &mut PersonalAccountContext,
     params: PrepareRosterParams<'_>,
     tracer: &Tracer,
@@ -424,7 +423,7 @@ where
 pub(crate) struct SeedOnlineEngineClients<'a, 'b, 'c, F: HttpPortFactory> {
     pub(crate) store: &'a mut NativeAccountStore,
     pub(crate) client: &'a mut SyncHttpClient<'b, TracingHttpPort<F::Port>, NativeClock>,
-    pub(crate) admin_client: &'a mut AdminHttpClient<'c, TracingHttpPort<F::Port>, NativeClock>,
+    pub(crate) admin_client: &'a mut SyncHttpClient<'c, TracingHttpPort<F::Port>, NativeClock>,
     pub(crate) rng: &'a mut NativeRng,
     pub(crate) asset_source: &'a mut FsSeedAssetSource,
 }

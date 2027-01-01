@@ -18,13 +18,13 @@ use tearleads_client::subsystems::identity::{
 pub(crate) mod parse;
 
 use self::parse::{CreateOrgResponseWire, ProvisioningAttemptBodyWire};
-use super::http::AdminHttpClient;
 use super::org_replacement::resolve_replacement_verifier_key;
 pub use super::org_replacement::{
     OrganizationReplacementAuthorization, pin_organization_replacement_checkpoints,
     sign_organization_replacement_authorization, verify_organization_replacement_response,
 };
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 
 /// Verified summary of a `POST /organizations` 200 response.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +106,7 @@ pub enum CreateOrganizationOutcome {
 /// errors (while retaining the durable attempt for safe replay), or verification refusal.
 pub fn submit_organization_creation<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     req: &CreateOrganizationSubmitRequest,
 ) -> Result<CreateOrganizationOutcome, SyncError>
 where
@@ -221,7 +221,7 @@ where
 
 fn handle_received_organization_creation<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     req: &CreateOrganizationSubmitRequest,
     durable: &OrganizationProvisioningAttempt,
     raw: CreateOrgResponseWire<'_>,
@@ -294,7 +294,7 @@ where
 /// checks fail, HTTP fails, or replacement authorization verification fails.
 pub fn finalize_organization_replacement<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     replaced_organization_id: &str,
     user_id: &str,
     signer_public_key: &[u8],

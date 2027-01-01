@@ -413,7 +413,7 @@ pub(crate) fn exec_settled_personal_org_rotation<H: EngineHostCallbacks>(
     if !spec.include_all_members {
         let settled = settle_unanswered_rotation(
             ctx.storage,
-            ctx.client.as_sync_client_mut(),
+            ctx.client,
             &PureRustBulkCrypto,
             &spec.user_id,
             i64::try_from(ctx.now_ms).unwrap_or(i64::MAX),

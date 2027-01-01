@@ -12,7 +12,6 @@ use tearleads_client::repos::org_read_model::{
     purge_org_access_projection, purge_org_read_model_projection, record_org_presentation_denials,
 };
 
-use super::http::AdminHttpClient;
 use super::org_read_model_apply::build_apply_input;
 pub use super::org_read_model_apply::{
     apply_committed_read_model_delta, apply_provisioned_read_model_snapshot,
@@ -23,6 +22,7 @@ use super::org_read_model_machine::{
 };
 pub use super::org_read_model_parse::{OrgReadModelPageWire, parse_org_read_model_page};
 use super::wire::push_query_param;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, validate_path_segment};
 
 /// Wire format version enforced by the organization read-model reconciler.
@@ -303,7 +303,7 @@ impl OrgReadModelReconciler {
 /// Returns [`SyncError`] on invalid org ID, HTTP/protocol failure, or storage error.
 pub fn reconcile_organization_read_model<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     requester_user_id: &str,
     now_iso: &str,

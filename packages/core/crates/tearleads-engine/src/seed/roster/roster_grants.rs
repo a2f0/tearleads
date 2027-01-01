@@ -7,7 +7,6 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
 
 use crate::admin::group_metadata::encrypt_group_metadata;
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
     InitialGroupPolicyInput, OrgDirectorySuccessorInput, build_initial_group_policy,
     build_organization_directory_successor_policy,
@@ -17,6 +16,7 @@ use crate::admin::policy_types::{
     PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalProjectionEntry,
     encode_organization_authority_descriptor, parse_organization_authority_descriptor,
 };
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::validate_path_segment;
 
@@ -36,7 +36,7 @@ pub(super) struct CustomGroupTarget<'a> {
 }
 
 pub(super) fn ensure_custom_group_with_members<S, HS, H, K, C, R>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,
@@ -95,7 +95,7 @@ where
 
 fn create_new_custom_group<S, H, K, C, R>(
     storage: Option<&mut S>,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
     target: CustomGroupTarget<'_>,

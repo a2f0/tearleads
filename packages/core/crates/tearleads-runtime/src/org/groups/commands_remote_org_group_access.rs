@@ -8,9 +8,9 @@ use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_change_reads::GroupNow;
 use tearleads_engine::admin::group_choice::is_chosen_group;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::UserEncryptionTarget;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -45,7 +45,7 @@ fn is_in(group: &GroupNow, user_id: &String) -> bool {
 /// Returns [`SyncError`] if the members of the organization could not be read.
 pub(super) fn refuse_unknown_newcomer<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     spec: &GroupCommitSpec,
     group: &GroupNow,
     now_iso: &str,

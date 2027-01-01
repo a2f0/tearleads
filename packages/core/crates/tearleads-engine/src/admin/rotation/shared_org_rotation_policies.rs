@@ -2,7 +2,6 @@
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
-use super::http::AdminHttpClient;
 use super::personal_org_rotation_acks::GroupSummaryRead;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, find_group_head_hash, load_group_summary, load_org_and_descriptor,
@@ -10,6 +9,7 @@ use super::personal_org_rotation_trust::{
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_types::OrganizationAuthorityDescriptor;
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 
 pub(super) struct LoadedOrganization {
@@ -25,7 +25,7 @@ pub(super) struct LoadOrganizationError {
 
 pub(super) fn load_organization<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
     organization_id: &str,
     now_iso: &str,
@@ -79,7 +79,7 @@ where
 
 pub(super) fn load_group<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
     organization: &LoadedOrganization,
     group_id: &str,

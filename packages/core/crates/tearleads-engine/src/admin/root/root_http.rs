@@ -3,10 +3,10 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpMethod, HttpPort};
 
-use super::http::AdminHttpClient;
 use super::root_wire::Shape;
 use super::wire::push_query_param;
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 
 /// A request without a body, and the form of its answer.
 pub(super) struct RootRequest {
@@ -48,14 +48,9 @@ impl RootRequest {
     /// Sends the request as the signed-in user and returns the checked answer.
     pub(super) fn send<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         self,
-        client: &mut AdminHttpClient<'_, H, K>,
+        client: &mut SyncHttpClient<'_, H, K>,
     ) -> Result<Value, SyncError> {
-        let answer = client.as_sync_client_mut().send_json_with_prep_retry(
-            self.method,
-            &self.path,
-            None,
-            true,
-        )?;
+        let answer = client.send_json_with_prep_retry(self.method, &self.path, None, true)?;
         self.answer.check(&answer)?;
         Ok(answer)
     }

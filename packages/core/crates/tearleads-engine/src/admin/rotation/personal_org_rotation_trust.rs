@@ -10,7 +10,6 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
 
-use super::http::AdminHttpClient;
 use super::personal_org_rotation::PersonalOrgRotationActor;
 use super::personal_org_rotation_acks::GroupSummaryRead;
 use super::policy_history::{
@@ -25,6 +24,7 @@ use crate::auth::current_enrollment::require_own_device;
 use crate::sync::device_chain::{
     SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain_for_org,
 };
+use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::StateHash;
 use crate::sync::mutations::UserEncryptionTarget;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
@@ -172,7 +172,7 @@ fn unless_about_root_keys(err: SyncError) -> SyncError {
 /// Reads a user's device chain, and checks it against the root keys.
 pub(super) fn read_device_chain<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: Option<&str>,
     user_id: &str,
     root_signing_public_key: &[u8],
@@ -187,7 +187,7 @@ where
     ask_again_if_older(|| {
         sync_user_device_chain_for_org(
             storage,
-            client.as_sync_client_mut(),
+            client,
             organization_id,
             SyncUserDeviceChainParams {
                 user_id,
@@ -205,7 +205,7 @@ where
 /// not even a rotation stored earlier, for a device that was removed itself.
 pub(super) fn trust_own_devices<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     actor: &PersonalOrgRotationActor<'_>,
     now_iso: &str,
 ) -> Result<ResolvedRotationTrust, SyncError>
@@ -223,7 +223,7 @@ where
 /// device is still enrolled.
 pub(super) fn refresh_own_devices<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     actor: &PersonalOrgRotationActor<'_>,
     trust: &mut ResolvedRotationTrust,
     now_iso: &str,
@@ -245,7 +245,7 @@ where
     .map_err(|err| of_devices(actor.user_id, err))?;
     require_own_device(
         storage,
-        client.as_sync_client().api_origin(),
+        client.api_origin(),
         actor.user_id,
         actor.device_id,
         &own_chain.chain,
@@ -255,7 +255,7 @@ where
 
 pub(super) fn ensure_member_targets_resolved<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     trust: &mut ResolvedRotationTrust,
     user_ids: &[String],
@@ -266,7 +266,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let api_origin = client.api_origin().to_owned();
     for uid in user_ids {
         if trust.member_targets.contains_key(uid) {
             continue;
@@ -297,7 +297,7 @@ where
 
 pub(super) fn load_org_and_descriptor<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
     organization_id: &str,
     now_iso: &str,
@@ -338,7 +338,7 @@ where
 
 pub(super) fn load_group_summary<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
     read: &GroupSummaryRead<'_>,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError>
@@ -371,7 +371,7 @@ where
 
 fn read_history<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
     request: &PrincipalHistoryFetchRequest<'_>,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError>

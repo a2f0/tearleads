@@ -11,7 +11,6 @@ use zeroize::Zeroizing;
 use super::admin_personal_org_rotation_fixtures::{
     ADMIN_GRP, ALICE, MEMBER_GRP, NOW_ISO, NOW_MS, ORG_ID, ORIGIN, StatefulPersonalOrgHttp,
 };
-use crate::admin::http::AdminHttpClient;
 use crate::admin::personal_org_rotation::{
     OrgRotationContext, PendingPersonalOrgRotationFlushOutcome, PersonalOrgRotationActor,
     RotationPorts, flush_pending_personal_org_rotation, rotate_personal_org_after_device_removal,
@@ -276,7 +275,7 @@ pub(crate) fn build_user_keys_map(
 pub(crate) fn admin_client<'a>(
     http: &'a mut StatefulPersonalOrgHttp,
     clock: &'a FixedClock,
-) -> AdminHttpClient<'a, StatefulPersonalOrgHttp, FixedClock> {
+) -> SyncHttpClient<'a, StatefulPersonalOrgHttp, FixedClock> {
     super::test_admin_client(http, clock, ALICE, "tok")
 }
 

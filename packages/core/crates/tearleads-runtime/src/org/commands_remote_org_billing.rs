@@ -3,7 +3,6 @@
 //! enabled).
 
 use serde_json::Value;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_billing::{
     NativeSubscriptionStore, OrganizationBilling, OrganizationBillingStatus,
     OrganizationBillingSubscriptionSource, OrganizationBillingView,
@@ -17,6 +16,7 @@ use tearleads_engine::admin::org_billing::{
 use tearleads_engine::admin::root::{RootAdminContext, RootBillingAdminOp, root_billing_admin};
 use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::http::SyncHttpClient;
 
 use crate::host_bridge::FixedClock;
 use crate::org::commands_remote_org::parse_validated_json_body;
@@ -71,7 +71,7 @@ impl RootBillingAdminSpec {
 }
 
 pub(crate) fn execute_root_billing_admin(
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     spec: &RootBillingAdminSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let answer = root_billing_admin(RootAdminContext::new(spec.is_root), client, &spec.op)?;
@@ -79,7 +79,7 @@ pub(crate) fn execute_root_billing_admin(
 }
 
 pub(crate) fn execute_org_billing(
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     org_id: &str,
     action: &OrgBillingOp,
     now_ms: u64,

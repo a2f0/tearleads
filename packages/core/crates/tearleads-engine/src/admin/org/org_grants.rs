@@ -3,7 +3,6 @@
 
 use tearleads_client::ports::{ClockPort, HttpPort};
 
-use super::http::AdminHttpClient;
 use super::org_create::parse::{parse_membership, parse_roster_user};
 pub use super::org_leave::{
     OrganizationLeaveMembersHead, OrganizationLeaveRequest, file_organization_leave_request,
@@ -11,6 +10,7 @@ pub use super::org_leave::{
     withdraw_organization_leave_request,
 };
 use super::wire::{opt_str, req_array, req_non_empty_str, req_obj};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, validate_path_segment};
 
 /// Organization profile binding response (`PUT /organizations/{id}/profile`).
@@ -83,14 +83,14 @@ pub struct OrganizationMembershipsList {
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn update_organization_profile<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     profile_document_id: Option<&str>,
 ) -> Result<OrganizationProfileBinding, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
     let path = format!("/organizations/{organization_id}/profile");
     let body = crate::json_obj! { "profileDocumentId": profile_document_id };
-    let resp = client.put_json(&path, Some(&body), true)?;
+    let resp = client.put_json(&path, &body, true)?;
     let root = req_obj(&resp, "org_profile")?;
     Ok(OrganizationProfileBinding {
         organization_id: req_non_empty_str(root, "organizationId", "org_profile")?,
@@ -104,7 +104,7 @@ pub fn update_organization_profile<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError`] on invalid IDs, HTTP error, or malformed response.
 pub fn update_organization_roster_profile<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     user_id: &str,
     profile_document_id: Option<&str>,
@@ -113,7 +113,7 @@ pub fn update_organization_roster_profile<H: HttpPort + ?Sized, K: ClockPort + ?
     validate_path_segment(user_id, "userId")?;
     let path = format!("/organizations/{organization_id}/roster/{user_id}");
     let body = crate::json_obj! { "profileDocumentId": profile_document_id };
-    let resp = client.put_json(&path, Some(&body), true)?;
+    let resp = client.put_json(&path, &body, true)?;
     parse_roster_user(&resp)
 }
 
@@ -123,7 +123,7 @@ pub fn update_organization_roster_profile<H: HttpPort + ?Sized, K: ClockPort + ?
 /// # Errors
 /// Returns [`SyncError`] on invalid IDs, HTTP error, or malformed response.
 pub fn set_organization_roster_two_factor<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     user_id: &str,
     required: bool,
@@ -132,7 +132,7 @@ pub fn set_organization_roster_two_factor<H: HttpPort + ?Sized, K: ClockPort + ?
     validate_path_segment(user_id, "userId")?;
     let path = format!("/organizations/{organization_id}/roster/{user_id}/two-factor");
     let body = crate::json_obj! { "required": required };
-    let resp = client.put_json(&path, Some(&body), true)?;
+    let resp = client.put_json(&path, &body, true)?;
     parse_roster_user(&resp)
 }
 
@@ -141,7 +141,7 @@ pub fn set_organization_roster_two_factor<H: HttpPort + ?Sized, K: ClockPort + ?
 /// # Errors
 /// Returns [`SyncError`] on HTTP error or malformed response.
 pub fn list_organization_memberships<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
 ) -> Result<OrganizationMembershipsList, SyncError> {
     let resp = client.get_json("/organization-memberships", true)?;
     let root = req_obj(&resp, "organization_memberships")?;
@@ -163,13 +163,13 @@ pub fn list_organization_memberships<H: HttpPort + ?Sized, K: ClockPort + ?Sized
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn update_organization_membership<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     sync_paused: bool,
 ) -> Result<OrganizationMembership, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
     let path = format!("/organization-memberships/{organization_id}");
     let body = crate::json_obj! { "syncPaused": sync_paused };
-    let resp = client.put_json(&path, Some(&body), true)?;
+    let resp = client.put_json(&path, &body, true)?;
     parse_membership(&resp)
 }

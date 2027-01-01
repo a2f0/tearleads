@@ -10,7 +10,6 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::http::AdminHttpClient;
 use super::policy_signer_identities::corroborate_vouched_signers;
 use super::policy_types::PrincipalHeadRef;
 pub use super::roster_vouching_cache::pin_bundle_fingerprint;
@@ -21,6 +20,7 @@ use super::roster_vouching_history::{
 };
 use super::roster_vouching_session::RosterVouching;
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 
 const MAX_ADMISSION_DEPTH: usize = 64;
@@ -77,7 +77,7 @@ pub enum RosterRecipientAdmission {
 /// Returns [`SyncError`] on HTTP failure, cryptographic refusal, or storage error.
 pub fn verify_roster_vouched_recipient<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     input: &VerifyRosterRecipientInput<'_>,
 ) -> Result<RosterRecipientAdmission, SyncError>
 where
@@ -85,7 +85,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let api_origin = client.api_origin().to_owned();
     RosterVouching::new(&api_origin, input.organization_id, input.now_iso)
         .verify(storage, client, input)
 }

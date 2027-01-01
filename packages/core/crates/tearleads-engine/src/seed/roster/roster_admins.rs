@@ -9,7 +9,6 @@ use tearleads_client::repos::org_read_model::{
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
 };
@@ -18,6 +17,7 @@ use crate::admin::policy_types::{
     PrincipalProjectionEntry,
 };
 use crate::sync::hex_lower;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget};
 use crate::sync::validate_path_segment;
 
@@ -111,7 +111,7 @@ pub(super) struct RosterSeedState<'a, 'ctx> {
 /// organization roster (`Members` group), caching the registration in
 /// `state.report` and `state.ctx.known_member_targets`.
 pub(super) fn ensure_contact_registered_and_admitted<S, HS, H, K, C, R, M>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,
@@ -158,7 +158,7 @@ where
 /// `organizationPolicy` while rematerializing `Admins`'s grants on `root` and
 /// `Organization Metadata`).
 pub(super) fn promote_admins_online<S, HS, H, K, C, R>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,
@@ -251,7 +251,7 @@ pub(super) struct AddGroupMemberTarget<'a> {
 /// by `target.current`, commits `{ groupPolicy, organizationPolicy }`, and
 /// returns the updated [`CurrentPrincipalPolicySnapshot`].
 pub(super) fn add_member_to_group_policy<S, HS, H, K, C, R>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,

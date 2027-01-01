@@ -3,9 +3,9 @@
 
 use tearleads_client::ports::{ClockPort, HttpPort};
 
-use super::http::AdminHttpClient;
 pub(crate) use super::org_create::parse::parse_pending_blob_deletions_page;
 use super::wire::push_query_param;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, validate_path_segment};
 
 /// Lifecycle status of a pending blob deletion entry.
@@ -74,7 +74,7 @@ pub struct PendingBlobDeletionsQuery {
 }
 
 fn fetch_organization_pending_blob_deletions<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     suffix: &str,
     query: &PendingBlobDeletionsQuery,
@@ -99,7 +99,7 @@ fn fetch_organization_pending_blob_deletions<H: HttpPort + ?Sized, K: ClockPort 
 /// Returns [`SyncError`] on invalid org ID, invalid query params, HTTP error,
 /// or malformed response.
 pub fn list_organization_pending_blob_deletions<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     query: &PendingBlobDeletionsQuery,
 ) -> Result<PendingBlobDeletionsPage, SyncError> {
@@ -116,7 +116,7 @@ pub fn list_accessible_organization_pending_blob_deletions<
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 >(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     query: &PendingBlobDeletionsQuery,
 ) -> Result<PendingBlobDeletionsPage, SyncError> {

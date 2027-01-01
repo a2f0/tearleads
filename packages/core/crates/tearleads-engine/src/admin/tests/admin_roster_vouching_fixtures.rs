@@ -16,7 +16,6 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use super::admin_policy_history_tests::{chain_entry, wire_state};
 use super::admin_policy_tests::snapshot_from_output;
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput,
     build_add_group_member_policy, build_initial_group_policy,
@@ -485,7 +484,7 @@ pub(crate) fn run_verify(
     members_state_hash: Option<&str>,
 ) -> Result<RosterRecipientAdmission, crate::sync::SyncError> {
     let clock = FixedClock(1_775_100_000_000);
-    let mut client = AdminHttpClient::new(ORIGIN, http, &clock).unwrap();
+    let mut client = SyncHttpClient::new(ORIGIN, http, &clock).unwrap();
     client
         .set_session(authed_session(ALICE, "tok-roster", clock.0))
         .unwrap();

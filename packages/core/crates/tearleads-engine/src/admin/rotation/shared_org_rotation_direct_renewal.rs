@@ -150,7 +150,7 @@ where
         let sink =
             std::cell::RefCell::new(crate::sync::executor::SignedAccessSideEffects::default());
         // It reads the folder again if a folder above it has just changed.
-        let client = self.client.as_sync_client_mut();
+        let client = &mut *self.client;
         let mut lane = SyncLanePorts::new(self.storage, client, self.crypto, self.rng, self.held);
         let rekeyed = rekey_container(
             &mut lane,
@@ -198,7 +198,7 @@ where
             std::cell::RefCell::new(crate::sync::executor::SignedAccessSideEffects::default());
         let recited = recite_held_pinned_descendants(
             self.storage,
-            self.client.as_sync_client_mut(),
+            self.client,
             self.rng,
             self.run.organization_id,
             &self.look.to_recite,
@@ -209,7 +209,7 @@ where
             Ok(recited) => self.effects.evicted_container_ids.extend(recited),
             Err(err) if err.is_temporary() => return Err(err),
             Err(err) => {
-                let api_origin = self.client.as_sync_client().api_origin().to_owned();
+                let api_origin = self.client.api_origin().to_owned();
                 let subject = KeyingIncidentSubject {
                     trust_domain: Some(&api_origin),
                     operation: ROTATION_OPERATION,
@@ -240,7 +240,7 @@ where
         };
         let mut signers = Vec::new();
         for batch in folder_ids.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
-            let client = self.client.as_sync_client_mut();
+            let client = &mut *self.client;
             let served =
                 query_container_writer_projections(self.storage, client, batch, self.held)?;
             for item in served.results {
@@ -279,7 +279,7 @@ where
         } else if err.is_temporary() {
             return Err(err);
         }
-        let api_origin = self.client.as_sync_client().api_origin().to_owned();
+        let api_origin = self.client.api_origin().to_owned();
         refuse_folder(
             self.storage,
             &api_origin,

@@ -5,10 +5,10 @@ use std::cell::Cell;
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::folder_key_currency::{FolderForShare, FolderShareProjection};
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     ContainerMutationContext, ContainerShareRecipient, path_container_ids,
     recite_pinned_descendants_best_effort, share_container,
@@ -52,7 +52,7 @@ impl ContainerMutationSpec {
 /// Returns [`SyncError`] if the members of the organization could not be read.
 pub(crate) fn refuse_unknown_person<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     spec: &ContainerMutationSpec,
     now_iso: &str,
 ) -> Result<Option<Answer>, SyncError> {

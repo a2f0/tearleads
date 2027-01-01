@@ -16,7 +16,6 @@ use super::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, CAROL, DAVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN, RosterUser,
     add_member, init_group,
 };
-use crate::admin::http::AdminHttpClient;
 use crate::admin::leave_request_check::{LeaveRequestCheckReport, check_pending_leave_requests};
 use crate::admin::org_leave::{OrganizationLeaveMembersHead, sign_organization_leave_request};
 use crate::admin::policy_mutations_ops::{
@@ -26,7 +25,7 @@ use crate::admin::policy_mutations_ops::{
 use crate::admin::policy_types::{PrincipalSigner, SignedPrincipalPolicyOutput};
 use crate::admin::roster_vouching::{VerifyRosterRecipientInput, verify_roster_vouched_recipient};
 use crate::sync::SyncError;
-use crate::sync::http::SessionContext;
+use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -231,7 +230,7 @@ impl World {
     pub(crate) fn check(&mut self) -> Result<LeaveRequestCheckReport, SyncError> {
         let clock = FixedClock(1_775_100_000_000);
         self.http.requests.clear();
-        let mut client = AdminHttpClient::new(ORIGIN, &mut self.http, &clock).unwrap();
+        let mut client = SyncHttpClient::new(ORIGIN, &mut self.http, &clock).unwrap();
         client.set_session(session(ALICE)).unwrap();
         check_pending_leave_requests(&mut self.db, &mut client, ORG_ID, NOW_ISO)
     }
@@ -254,7 +253,7 @@ impl World {
         }
         let clock = FixedClock(1_775_100_000_000);
         let mut failing = Device503(&mut self.http);
-        let mut client = AdminHttpClient::new(ORIGIN, &mut failing, &clock).unwrap();
+        let mut client = SyncHttpClient::new(ORIGIN, &mut failing, &clock).unwrap();
         client.set_session(session(ALICE)).unwrap();
         let seeded = [PrincipalPolicySignerKey {
             user_id: ALICE.to_owned(),

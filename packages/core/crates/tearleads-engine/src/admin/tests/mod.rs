@@ -2,8 +2,7 @@
 
 use tearleads_client::ports::{HttpPort, SqlQuery, SqlValue, StoragePort};
 
-use crate::admin::http::AdminHttpClient;
-use crate::sync::http::SessionContext;
+use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::test_support::FixedClock;
 
 pub(crate) const TEST_API_ORIGIN: &str = "https://api.tearleads.test";
@@ -13,10 +12,10 @@ pub(crate) fn test_admin_client<'a, H: HttpPort>(
     clock: &'a FixedClock,
     user_id: &str,
     token: &str,
-) -> AdminHttpClient<'a, H, FixedClock> {
-    let mut client = match AdminHttpClient::new(TEST_API_ORIGIN, http, clock) {
+) -> SyncHttpClient<'a, H, FixedClock> {
+    let mut client = match SyncHttpClient::new(TEST_API_ORIGIN, http, clock) {
         Ok(client) => client,
-        Err(err) => panic!("AdminHttpClient::new failed: {err:?}"),
+        Err(err) => panic!("SyncHttpClient::new failed: {err:?}"),
     };
     if let Err(err) = client.set_session(SessionContext {
         user_id: user_id.to_owned(),
@@ -24,7 +23,7 @@ pub(crate) fn test_admin_client<'a, H: HttpPort>(
         issued_at_ms: clock.0,
         login_ws_ticket: None,
     }) {
-        panic!("AdminHttpClient::set_session failed: {err:?}");
+        panic!("SyncHttpClient::set_session failed: {err:?}");
     }
     client
 }

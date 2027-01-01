@@ -15,7 +15,9 @@ pub(super) use super::register_bundle::{
 pub use super::register_org_create::{
     ProvisionOrganizationInput, ProvisionedOrganization, provision_organization,
 };
-use super::register_persist::{RegistrationPersistInput, persist_registration_state};
+use super::register_persist::{
+    OrgBootstrapPersistInput, RegistrationPersistInput, persist_registration_state,
+};
 use super::register_policies::RegistrationAuthorContext;
 use super::register_priming::build_primed_bootstrap_projections;
 pub use super::register_types::{
@@ -96,17 +98,16 @@ where
         signed_at: input.now_iso,
     };
 
-    let commit_ts_secs = i64::try_from(client.now_ms() / 1_000).unwrap_or(0);
     let spec = FoundingOrgSpec {
         root_container_id: &root_container_id,
         org_metadata_container_id: &org_metadata_container_id,
         organization_profile_name: input.organization_profile_name,
         roster_profile_nickname: input.roster_profile_nickname,
         system_containers: input.system_containers,
-        commit_ts_secs,
+        now_ms: client.now_ms(),
+        checkpoints: RecipientCheckpoints::load(storage)?,
     };
-    let checkpoints = RecipientCheckpoints::load(storage)?;
-    let bundle = build_founding_organization_bundle(crypto, rng, &checkpoints, &ctx, &spec)?;
+    let bundle = build_founding_organization_bundle(crypto, rng, &ctx, &spec)?;
 
     let unsigned_root_pop = UnsignedRootIdentityPop::from_root_keys(
         &user_id,
@@ -169,43 +170,26 @@ where
     let mut committed_set = tearleads_core::canonical::StringSet::from_iter(
         parsed.committed_update_ids.iter().cloned(),
     );
-    if let Some(sys_arr) = resp
-        .get("systemContainers")
-        .and_then(serde_json::Value::as_array)
-    {
-        let ack_cids: tearleads_core::canonical::StringSet = sys_arr
-            .iter()
-            .filter_map(|e| {
-                e.get("container")
-                    .and_then(|c| c.get("containerId"))
-                    .and_then(serde_json::Value::as_str)
-            })
-            .collect();
-        for (plan, meta_doc, _) in &bundle.custom_containers {
-            if ack_cids.contains(plan.container_id.as_str()) {
-                let _ = committed_set.insert(meta_doc.seed_update_id.clone());
-            }
-        }
-    }
+    bundle.add_committed_container_updates(&resp, &mut committed_set);
     persist_registration_state(
         storage,
         &RegistrationPersistInput {
             api_origin: &api_origin,
-            user_id: &user_id,
-            organization_id: &organization_id,
             root_keys: input.root_keys,
             genesis_device: &genesis_device,
-            policies: &[
-                &bundle.admin_policy,
-                &bundle.member_policy,
-                &bundle.org_policy,
-            ],
-            containers: &containers_to_persist,
-            profile_docs: &profile_docs,
-            committed_update_ids: &committed_set,
-            commit_lsn: parsed.commit_lsn.as_deref(),
-            read_model: resp.get("readModel"),
-            now_iso: input.now_iso,
+            organization: OrgBootstrapPersistInput {
+                founder_user_id: &user_id,
+                organization_id: &organization_id,
+                root_signing_public_key: Some(&input.root_keys.signing_public_key),
+                policies: &bundle.policies(),
+                containers: &containers_to_persist,
+                profile_docs: &profile_docs,
+                committed_update_ids: &committed_set,
+                commit_lsn: parsed.commit_lsn.as_deref(),
+                read_model: resp.get("readModel"),
+                now_iso: input.now_iso,
+                adopt_local_tree: true,
+            },
         },
     )?;
 

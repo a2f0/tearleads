@@ -9,7 +9,6 @@ use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 
-use crate::admin::http::AdminHttpClient;
 use crate::admin::org_read_model::reconcile_organization_read_model;
 use crate::admin::tests::admin_org_read_model_tests::{ORG_ID, USER_ID, read_model_snapshot_page};
 use crate::sync::executor::DefaultSyncLaneExecutor;
@@ -96,7 +95,7 @@ pub(super) fn read_the_directory(shared: &mut Shared, named: &[(&str, Option<u64
         json_resp(200, if since_cursor { &unchanged } else { &page })
     });
     let clock = FixedClock(2_000);
-    let mut client = AdminHttpClient::from_sync_client(authed_mock_client(&mut http, &clock));
+    let mut client = authed_mock_client(&mut http, &clock);
     let db = &mut shared.case.world.db;
     let _ = reconcile_organization_read_model(db, &mut client, "org-1", "alice", NOW).unwrap();
 }

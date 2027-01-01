@@ -265,7 +265,7 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
 
 fn run_online_seed_attempt<F: HttpPortFactory, I: CliIo>(
     rt: &mut SeedSessionRuntime<'_, '_, F, I>,
-    admin_client: &mut tearleads_engine::admin::http::AdminHttpClient<
+    admin_client: &mut tearleads_engine::sync::http::SyncHttpClient<
         '_,
         TracingHttpPort<F::Port>,
         NativeClock,
