@@ -7,6 +7,7 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_core::canonical::StringSet;
 
+use super::sync_document_voids_tests::{lane_page, lane_results};
 use super::sync_root_membership_tests::{
     T0, T1, T2, assert_ctr_lvl, crawl_root, full_item, ids_item, open_test_db, paired_resp,
     save_root_wm, seed_ctr, seed_org_root_and_roster,
@@ -68,17 +69,12 @@ fn warm_fallback_skips_historical_ancestor_tombstone_preserving_direct_child_acr
             }
         }]
     });
-    let fb_p2 = json!({
-        "results": [{
-            "laneId": ROOT_MEMBERSHIP_FULL_LANE_ID,
-            "page": {
-                "items": [nested_full_item("child-c", "old-parent", "write")],
-                "tombstones": [],
-                "hasMore": false,
-                "nextWatermark": { "id": "child-c", "updatedAt": T1 }
-            }
-        }]
-    });
+    let fb_p2 = lane_results(&[lane_page(
+        ROOT_MEMBERSHIP_FULL_LANE_ID,
+        &json!([nested_full_item("child-c", "old-parent", "write")]),
+        &json!([]),
+        &json!({ "id": "child-c", "updatedAt": T1 }),
+    )]);
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &pass1),
         json_resp(200, &fb_p1),
@@ -133,25 +129,24 @@ fn same_page_ancestor_tombstone_preserves_newly_granted_child_and_its_subtree() 
             { "laneId": ROOT_MEMBERSHIP_LANE_ID, "idsPage": { "items": [nested_ids_item("child-c", "parent-p", "write"), nested_ids_item("child-live", "parent-p", "write"), ids_item("missing-root", "read")], "hasMore": false, "nextWatermark": Value::Null } }
         ]
     });
-    let round2 = json!({
-        "results": [
-            {
-                "laneId": "root",
-                "page": {
-                    "items": [nested_full_item("child-c", "parent-p", "write")],
-                    "tombstones": [{ "containerId": "parent-p", "parentId": Value::Null, "reason": "access_revoked", "updatedAt": T2 }],
-                    "hasMore": false, "nextWatermark": { "id": "child-c", "updatedAt": T2 }
-                }
-            },
-            {
-                "laneId": ROOT_MEMBERSHIP_FULL_LANE_ID,
-                "page": {
-                    "items": [nested_full_item("child-c", "parent-p", "write"), nested_full_item("child-live", "parent-p", "write"), full_item("missing-root", "read", None)],
-                    "tombstones": [], "hasMore": false, "nextWatermark": { "id": "missing-root", "updatedAt": T2 }
-                }
-            }
-        ]
-    });
+    let round2 = lane_results(&[
+        lane_page(
+            "root",
+            &json!([nested_full_item("child-c", "parent-p", "write")]),
+            &json!([{ "containerId": "parent-p", "parentId": Value::Null, "reason": "access_revoked", "updatedAt": T2 }]),
+            &json!({ "id": "child-c", "updatedAt": T2 }),
+        ),
+        lane_page(
+            ROOT_MEMBERSHIP_FULL_LANE_ID,
+            &json!([
+                nested_full_item("child-c", "parent-p", "write"),
+                nested_full_item("child-live", "parent-p", "write"),
+                full_item("missing-root", "read", None)
+            ]),
+            &json!([]),
+            &json!({ "id": "missing-root", "updatedAt": T2 }),
+        ),
+    ]);
     let mut http = ScriptedHttp::new(vec![json_resp(200, &round1), json_resp(200, &round2)]);
     let _ = crawl_root(&mut db, &mut http, &clock, "r1", T2);
 
@@ -200,17 +195,12 @@ fn later_root_delta_page_grant_survives_earlier_finished_ids_only_sweep() {
         ]
     });
     // Round 2: `"root"` page 2 delivers a mid-crawl direct `"write"` grant on `sub-new`.
-    let round2 = json!({
-        "results": [{
-            "laneId": "root",
-            "page": {
-                "items": [nested_full_item("sub-new", "root-f", "write")],
-                "tombstones": [],
-                "hasMore": false,
-                "nextWatermark": { "id": "sub-new", "updatedAt": T2 }
-            }
-        }]
-    });
+    let round2 = lane_results(&[lane_page(
+        "root",
+        &json!([nested_full_item("sub-new", "root-f", "write")]),
+        &json!([]),
+        &json!({ "id": "sub-new", "updatedAt": T2 }),
+    )]);
     let mut http = ScriptedHttp::new(vec![json_resp(200, &round1), json_resp(200, &round2)]);
     let _ = crawl_root(&mut db, &mut http, &clock, "r1", T2);
 
@@ -298,24 +288,21 @@ fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
     );
 
     // Even a full `"root"` delta item for `moving` must preserve optimistic local `parent_id`.
-    let delta_resp = json!({
-        "results": [
-            {
-                "laneId": "root",
-                "page": {
-                    "items": [nested_full_item("moving", "old-parent", "admin")],
-                    "tombstones": [], "hasMore": false, "nextWatermark": { "id": "moving", "updatedAt": T2 }
-                }
-            },
-            {
-                "laneId": ROOT_MEMBERSHIP_LANE_ID,
-                "idsPage": {
-                    "items": [ids_item("old-parent", "write"), ids_item("new-parent", "write"), nested_ids_item("moving", "old-parent", "admin")],
-                    "hasMore": false, "nextWatermark": Value::Null
-                }
+    let delta_resp = lane_results(&[
+        lane_page(
+            "root",
+            &json!([nested_full_item("moving", "old-parent", "admin")]),
+            &json!([]),
+            &json!({ "id": "moving", "updatedAt": T2 }),
+        ),
+        json!({
+            "laneId": ROOT_MEMBERSHIP_LANE_ID,
+            "idsPage": {
+                "items": [ids_item("old-parent", "write"), ids_item("new-parent", "write"), nested_ids_item("moving", "old-parent", "admin")],
+                "hasMore": false, "nextWatermark": Value::Null
             }
-        ]
-    });
+        }),
+    ]);
     let mut http2 = ScriptedHttp::new(vec![json_resp(200, &delta_resp)]);
     let _ = crawl_root(&mut db, &mut http2, &clock, "r2", T2);
     let moved = get_container(&mut db, "moving").unwrap().unwrap();
@@ -342,20 +329,15 @@ fn unclearable_access_revoked_fence_skips_repeat_fallback_on_next_warm_crawl() {
         &Value::Null,
     );
     // Fallback returns `stuck-revoked`, which stays fenced until its state is read.
-    let fb = json!({
-        "results": [{
-            "laneId": ROOT_MEMBERSHIP_FULL_LANE_ID,
-            "page": {
-                "items": [
-                    full_item("held-root", "read", None),
-                    full_item("stuck-revoked", "write", None),
-                ],
-                "tombstones": [],
-                "hasMore": false,
-                "nextWatermark": { "id": "stuck-revoked", "updatedAt": T1 }
-            }
-        }]
-    });
+    let fb = lane_results(&[lane_page(
+        ROOT_MEMBERSHIP_FULL_LANE_ID,
+        &json!([
+            full_item("held-root", "read", None),
+            full_item("stuck-revoked", "write", None),
+        ]),
+        &json!([]),
+        &json!({ "id": "stuck-revoked", "updatedAt": T1 }),
+    )]);
     let mut fenced_cache = tearleads_core::canonical::StringMap::new();
     let run_cached = |db: &mut tearleads_sqlite::NativeSqliteConnection,
                       http: &mut ScriptedHttp,
@@ -389,17 +371,12 @@ fn paused_org_root_access_change_is_deferred_until_resume() {
     let (_dir, mut db, clock) = open_test_db("root-membership-paused-defer", 0x5b);
     seed_org_root_and_roster(&mut db);
 
-    let full_upgrade = json!({
-        "results": [{
-            "laneId": "root",
-            "page": {
-                "items": [full_item("org-root", "admin", None)],
-                "tombstones": [],
-                "hasMore": false,
-                "nextWatermark": { "id": "org-root", "updatedAt": T1 }
-            }
-        }]
-    });
+    let full_upgrade = lane_results(&[lane_page(
+        "root",
+        &json!([full_item("org-root", "admin", None)]),
+        &json!([]),
+        &json!({ "id": "org-root", "updatedAt": T1 }),
+    )]);
     // While org-1 is paused, full root listing defers the access-level write.
     let paused = StringSet::from(["org-1".to_owned()]);
     let mut http1 = ScriptedHttp::new(vec![json_resp(200, &full_upgrade)]);

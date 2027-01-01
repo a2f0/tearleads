@@ -273,6 +273,7 @@ export function ContactsDetailPanel(params: {
   initialEditing?: boolean | undefined;
   entries: ContactEntries;
   importDraftContact: () => Promise<void>;
+  importing: boolean;
   importError?: string | null | undefined;
   signInAction?: ReactNode;
   isAuthenticated: boolean;
@@ -300,7 +301,6 @@ export function ContactsDetailPanel(params: {
     draftUserId,
     entries,
     importDraftContact,
-    importError,
     isAuthenticated,
     onAreaContextMenu,
     onBackToSelectionRoute,
@@ -352,7 +352,8 @@ export function ContactsDetailPanel(params: {
         canImport={canImport}
         draftUserId={draftUserId}
         importDraftContact={importDraftContact}
-        error={importError}
+        error={params.importError}
+        importing={params.importing}
         signInAction={params.signInAction}
         isAuthenticated={isAuthenticated}
         setDraftUserId={setDraftUserId}

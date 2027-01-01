@@ -39,10 +39,11 @@ interface SuspensionAction {
 }
 
 // Module-level so an unchanged action matches its registration structurally.
-// A lift has no dialog, so its label says it is running; a suspension's
-// confirmation dialog reads "Suspending..." instead.
+// A lift has no dialog, so its label and the view say it is running; a
+// suspension's confirmation dialog reads "Suspending..." instead.
+const LIFTING_LABEL = "Lifting...";
 const LIFT_ACTION: SuspensionAction = {
-  busyLabel: "Lifting...",
+  busyLabel: LIFTING_LABEL,
   icon: <UserCheckIcon aria-hidden size={18} />,
   id: "root-lift-suspension",
   label: "Lift suspension",
@@ -192,6 +193,9 @@ export function IdentitySuspension({
   const confirming = state.status === "confirming" || running === "suspend";
   return (
     <>
+      {running === "lift" && (
+        <MiniAppStatus busy>{LIFTING_LABEL}</MiniAppStatus>
+      )}
       {state.status !== "running" && state.error && (
         <MiniAppStatus tone="error">{state.error}</MiniAppStatus>
       )}

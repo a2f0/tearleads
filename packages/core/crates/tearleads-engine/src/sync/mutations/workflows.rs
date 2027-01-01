@@ -218,9 +218,7 @@ where
         known_keks,
     );
     let plan = build_container_rekey_plan(ports.crypto, ports.rng, &input)?;
-    validate_path_segment(&plan.head.container_id, "containerId")?;
-    let endpoint = format!("/containers/{}/rekey", plan.head.container_id);
-    finish_rotation_workflow(ports, &endpoint, plan, ctx, known_keks)
+    submit_rotation_plan(ports, "rekey", plan, ctx, known_keks)
 }
 
 /// Revokes a direct user or group grant via `POST /containers/{id}/revoke`
@@ -279,14 +277,13 @@ where
     let input = ctx.rotation_input(proj_wire, None, &checkpoints, known_keks);
     let plan =
         build_container_revoke_plan(ports.crypto, ports.rng, &input, subject_type, subject_id)?;
-    validate_path_segment(&plan.head.container_id, "containerId")?;
-    let endpoint = format!("/containers/{}/revoke", plan.head.container_id);
-    finish_rotation_workflow(ports, &endpoint, plan, ctx, known_keks)
+    submit_rotation_plan(ports, "revoke", plan, ctx, known_keks)
 }
 
-pub(super) fn finish_rotation_workflow<S, H, K, C, R>(
+/// Submits `plan` to `POST /containers/{id}/{action}` and stores what the server accepted.
+pub(super) fn submit_rotation_plan<S, H, K, C, R>(
     ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-    endpoint_path: &str,
+    action: &str,
     plan: ContainerRotationPlan,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
@@ -298,6 +295,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let endpoint = plan.head.endpoint(action)?;
     let mut rekey_ports = CarriedRekeyPorts::new(
         ports.storage,
         ports.client,
@@ -305,13 +303,8 @@ where
         ports.rng,
         ports.held_citations,
     );
-    let submitted = submit_rotation_carrying_descendants(
-        &mut rekey_ports,
-        endpoint_path,
-        &plan,
-        ctx,
-        known_keks,
-    )?;
+    let submitted =
+        submit_rotation_carrying_descendants(&mut rekey_ports, &endpoint, &plan, ctx, known_keks)?;
     let entries: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
         std::iter::once((&plan.head, &submitted.ack.primary))
             .chain(

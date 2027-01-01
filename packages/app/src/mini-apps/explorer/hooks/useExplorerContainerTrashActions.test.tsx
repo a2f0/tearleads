@@ -344,6 +344,32 @@ async function deleteForever(
   return { purgeCalls, steps };
 }
 
+test.each(["deleted", "refused"] as const)(
+  "says that a document is being deleted until it is %s",
+  async (end) => {
+    const held = Promise.withResolvers<typeof DELETED>();
+    const { result } = renderHook(() =>
+      useExplorerDocumentTrashActions({
+        ...createHarness(),
+        beginSelectionFollowUp: () => () => undefined,
+        bumpDocumentListRevision: () => undefined,
+        moveDocument: async () => null,
+        onDocumentLinksChanged: () => undefined,
+        purgeDocument: () => held.promise,
+        reportBackgroundError: () => undefined,
+      }),
+    );
+    expect(result.current.purgingDocument).toBe(false);
+    act(() => void result.current.purgeDocument("note", "viewer-trash"));
+    expect(result.current.purgingDocument).toBe(true);
+    await act(async () => {
+      if (end === "deleted") held.resolve(DELETED);
+      else held.reject(new Error("refused"));
+    });
+    expect(result.current.purgingDocument).toBe(false);
+  },
+);
+
 test("a document that Delete Forever kept is reported, and its folder read again", async () => {
   expect((await deleteForever(null)).steps).toEqual([
     "report: null",

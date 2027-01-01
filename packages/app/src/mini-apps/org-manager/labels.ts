@@ -189,6 +189,8 @@ export const ORG_MANAGER_LABELS = {
   loadingBilling: "Loading billing...",
   loadingBillingHistory: "Loading billing history...",
   loadingGrants: "Loading grants...",
+  loadingGroupMembers: "Loading group members...",
+  loadingGroups: "Loading groups...",
   loadingOrganizationProfile: "Loading organization profile...",
   loadingOrganizations: "Loading organizations...",
   loadingOrganizationsDescription: "Fetching the organizations you belong to.",

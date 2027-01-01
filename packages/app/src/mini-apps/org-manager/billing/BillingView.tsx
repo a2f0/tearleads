@@ -109,6 +109,7 @@ export interface BillingViewProps {
   readonly onSubscribe: (option: SyncSubscriptionOption) => void;
   readonly onRestore: () => void;
   readonly onRetryBilling?: () => void;
+  readonly retryingOptions: boolean;
   readonly onRetryOptions: () => void;
 }
 
@@ -333,6 +334,7 @@ function BillingAdminActions({
         !props.purchaseSectionHidden ? (
           <MiniAppButton
             disabled={props.busy !== null}
+            loading={props.retryingOptions}
             onClick={props.onRetryOptions}
           >
             {ORG_MANAGER_LABELS.billingRetryOptions}

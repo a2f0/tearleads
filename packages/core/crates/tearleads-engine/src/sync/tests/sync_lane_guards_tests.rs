@@ -3,7 +3,7 @@
 use serde_json::json;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{
-    ContainerRecord, TombstoneReason, get_container, get_container_tombstone, upsert_container,
+    TombstoneReason, get_container, get_container_tombstone,
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::intents::{
@@ -24,6 +24,7 @@ use crate::sync::document_pull::query_document_pulls;
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::test_support::{
     FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head, seed_document_stub,
+    seed_unlisted_container,
 };
 
 #[test]
@@ -53,13 +54,7 @@ fn container_lane_wire_refuses_ids_only_and_heads_only_shape_mismatches() {
     assert!(matches!(
         query_container_document_lanes(
             &mut client,
-            &[ContainerDocumentLaneRequest {
-                lane_id: "docs:ctr-1".to_owned(),
-                container_id: "ctr-1".to_owned(),
-                watermark: None,
-                limit: Some(10),
-                heads_only: true,
-            }],
+            &[document_lane("docs:ctr-1", "ctr-1", true)],
             None,
         ),
         Err(SyncError::Protocol(_))
@@ -269,26 +264,19 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
     }
 }
 
-fn seed_ctr(db: &mut impl StoragePort, id: &str, parent_id: Option<&str>) {
-    upsert_container(
-        db,
-        &ContainerRecord {
-            id: id.to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: parent_id.map(str::to_owned),
-            metadata_document_id: Some(format!("meta-{id}")),
-            system_slot: None,
-            display_name: None,
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: parent_id.is_none(),
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
-    )
-    .unwrap();
+/// The first page of the documents of a folder.
+pub(crate) fn document_lane(
+    lane_id: &str,
+    container_id: &str,
+    heads_only: bool,
+) -> ContainerDocumentLaneRequest {
+    ContainerDocumentLaneRequest {
+        lane_id: lane_id.to_owned(),
+        container_id: container_id.to_owned(),
+        watermark: None,
+        limit: Some(10),
+        heads_only,
+    }
 }
 
 fn seed_pending_move_intent(db: &mut impl StoragePort, container_id: &str) {
@@ -323,8 +311,8 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_marks_restor
     let dir = TempTestDir::new("quarantine-and-replay");
     let mut db = open_chacha_db(&dir, "qr.db", 0x60);
     let clock = FixedClock(1_765_000_000_000);
-    seed_ctr(&mut db, "ctr-root", None);
-    seed_ctr(&mut db, "ctr-child", Some("ctr-root"));
+    seed_unlisted_container(&mut db, "ctr-root", None);
+    seed_unlisted_container(&mut db, "ctr-child", Some("ctr-root"));
     seed_pending_move_intent(&mut db, "ctr-root");
 
     let r1 = "a".repeat(64);

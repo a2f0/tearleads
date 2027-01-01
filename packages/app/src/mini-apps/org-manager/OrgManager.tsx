@@ -221,6 +221,7 @@ function OrgManagerGroupsContent({
       policyStateHash={model.policyStateHash}
       loadMoreGroupHistory={model.loadMoreGroupHistory}
       groups={model.groups}
+      groupsPending={model.dataPending}
       error={model.error}
       isCreateGroupDialogOpen={model.isCreateGroupDialogOpen}
       memberGroupId={model.memberGroupId}

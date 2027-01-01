@@ -14,7 +14,7 @@ use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, authed_mock_client, status_resp,
+    DynamicMockHttp, authed_mock_client, build_doc_link_set_manifest_bundle, status_resp,
 };
 use crate::test_support::FixedClock;
 
@@ -28,8 +28,8 @@ use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningCon
 use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
 use super::spec::MemoryAssetSource;
 use super::tests_online_helpers::{
-    OnlineSeedFixture, build_doc_link_set_manifest_bundle, extract_doc_id_from_url,
-    handle_container_query_http, handle_create_container_with_meta_http, run_online_seed_pass,
+    OnlineSeedFixture, extract_doc_id_from_url, handle_container_query_http,
+    handle_create_container_with_meta_http, run_online_seed_pass,
 };
 use super::tests_online_resume::{
     build_mini_online_source, doc_create_ack, handle_attachment_upload_http,

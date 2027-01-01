@@ -328,17 +328,11 @@ pub(crate) fn assert_corrupt_inline_keyring_fails_hard(
         known_keks,
         None,
         move |req| {
-            assert!(req.url.contains("/dek-log"), "unexpected HTTP {}", req.url);
-            dek_log_calls_ref.set(dek_log_calls_ref.get() + 1);
-            json_resp(
-                200,
-                &json!({
-                    "documentId": did, "hasMore": false,
-                    "epochs": [
-                        { "contentKeyEpoch": 1, "contentKeyCommitment": ep1_comm, "predecessorBridge": Value::Null, "sealedKeyring": Value::Null, "targets": [] },
-                        { "contentKeyEpoch": 2, "contentKeyCommitment": ep2_comm, "predecessorBridge": Value::Null, "sealedKeyring": Value::Null, "targets": [] },
-                    ],
-                }),
+            dek_log_reply(
+                &dek_log_calls_ref,
+                req,
+                &did,
+                (&ep1_comm, &ep2_comm, &Value::Null),
             )
         },
     )
@@ -349,6 +343,33 @@ pub(crate) fn assert_corrupt_inline_keyring_fails_hard(
         "got {err:?}"
     );
     assert_eq!(dek_log_calls.get(), 1);
+}
+
+/// Serves both epochs of a document's key log, and counts how often it is asked for.
+pub(super) fn dek_log_reply(
+    calls: &Cell<usize>,
+    req: &HttpRequest,
+    document_id: &str,
+    (first_commitment, second_commitment, second_bridge): (&Value, &str, &Value),
+) -> HttpResponse {
+    assert!(req.url.contains("/dek-log"), "unexpected HTTP {}", req.url);
+    calls.set(calls.get() + 1);
+    let epoch = |number: u32, commitment: &Value, bridge: &Value| {
+        json!({
+            "contentKeyEpoch": number, "contentKeyCommitment": commitment,
+            "predecessorBridge": bridge, "sealedKeyring": Value::Null, "targets": [],
+        })
+    };
+    json_resp(
+        200,
+        &json!({
+            "documentId": document_id, "hasMore": false,
+            "epochs": [
+                epoch(1, first_commitment, &Value::Null),
+                epoch(2, &json!(second_commitment), second_bridge),
+            ],
+        }),
+    )
 }
 
 pub(super) fn test_pull_frontier(

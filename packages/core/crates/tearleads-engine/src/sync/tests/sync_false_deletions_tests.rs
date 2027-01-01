@@ -26,12 +26,14 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use zeroize::Zeroizing;
 
+use super::sync_coordinator_tests::notes_engine;
+use super::sync_document_voids_tests::test_lane_page_resp;
 use super::sync_realtime_tests::MockWs;
 use super::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::coordinator::{
-    AttachmentSyncTarget, DocumentSyncTarget, SyncEngine, SyncEngineConfig, SyncEngineDeps,
-    SyncLaneExecutor, SyncLaneKind, SyncLanePorts,
+    AttachmentSyncTarget, DocumentSyncTarget, SyncEngine, SyncEngineDeps, SyncLaneExecutor,
+    SyncLaneKind, SyncLanePorts,
 };
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::false_deletions::DoubtfulCheckTarget;
@@ -98,12 +100,7 @@ fn seed_contradicted_doc<S: StoragePort + ?Sized>(storage: &mut S, pk: &[u8]) {
 }
 
 fn new_test_engine(paused: &[&str]) -> SyncEngine {
-    let mut engine = SyncEngine::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "notes".to_owned(),
-        user_id: "user-test".to_owned(),
-        device_id: "dev-test".to_owned(),
-    });
+    let mut engine = notes_engine("user-test", "dev-test");
     engine
         .set_session(SessionContext {
             user_id: "user-test".to_owned(),
@@ -401,17 +398,7 @@ fn blocking_coordinator_full_rescan_enqueues_dirty_outbound_syncs() {
         &mut storage,
         vec![json_resp(
             200,
-            &json!({
-                "results": [{
-                    "laneId": format!("docs:{CTR_ID}"),
-                    "page": {
-                        "items": [],
-                        "tombstones": [],
-                        "hasMore": false,
-                        "nextWatermark": null,
-                    },
-                }]
-            }),
+            &test_lane_page_resp(&format!("docs:{CTR_ID}"), &json!([]), &json!([])),
         )],
     );
     assert_eq!(

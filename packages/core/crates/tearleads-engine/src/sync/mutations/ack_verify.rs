@@ -30,19 +30,12 @@ pub fn parse_and_verify_container_mutation_ack(
     resp: ContainerMutationAckWire<'_>,
 ) -> Result<ContainerMutationAck, SyncError> {
     let base = resp.parse_base("container mutation response")?;
-    if base.container_id != plan.container_id
-        || base.organization_id != plan.organization_id
-        || base.parent_id != plan.parent_id
-        || base.system_slot != plan.system_slot
-    {
+    if !base.names_folder_of(plan) {
         return Err(SyncError::crypto(
             "Container mutation response object identity or systemSlot mismatch",
         ));
     }
-    if base.manifest_epoch != plan.epoch
-        || base.manifest_hash != plan.manifest_hash
-        || base.event_hash != plan.event_hash
-    {
+    if !base.names_manifest_of(plan) {
         return Err(SyncError::crypto(
             "Container mutation response manifest head mismatch",
         ));
@@ -241,14 +234,7 @@ pub fn parse_and_verify_container_recite_ack(
     resp: ContainerMutationAckWire<'_>,
 ) -> Result<ContainerReciteAck, SyncError> {
     let base = resp.parse_base("container recite response")?;
-    if base.container_id != plan.container_id
-        || base.organization_id != plan.organization_id
-        || base.parent_id != plan.parent_id
-        || base.system_slot != plan.system_slot
-        || base.manifest_epoch != plan.epoch
-        || base.manifest_hash != plan.manifest_hash
-        || base.event_hash != plan.event_hash
-    {
+    if !base.names_folder_of(plan) || !base.names_manifest_of(plan) {
         return Err(SyncError::crypto(
             "Container recitation response does not match the signed plan",
         ));

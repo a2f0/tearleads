@@ -1,3 +1,5 @@
+import type { Device } from "@tearleads/bob-and-alice/harness/device";
+import { readPreparedText } from "@tearleads/bob-and-alice/harness/documentReads";
 import type {
   Folder,
   Group,
@@ -5,6 +7,9 @@ import type {
   User,
   World,
 } from "@tearleads/bob-and-alice/harness/world";
+import { primary } from "@tearleads/bob-and-alice/harness/world";
+import type { ExpectedIncidents } from "./expectedIncidents";
+import { hasWaitingEdit } from "./restoredEdits";
 
 /** Deterministic 32-bit PRNG (Mulberry32) so any seed replays identically. */
 export interface SeededRng {
@@ -50,8 +55,7 @@ export interface ChaosRunState {
   readonly documents: SharedDocument[];
   readonly directGrants: Set<string>;
   readonly groupGrants: Set<string>;
-  /** `${deviceLabel}:${documentId}` pairs where a restore fault dropped a DEK rotation. */
-  readonly expectedRewinds: Set<string>;
+  readonly expectedIncidents: ExpectedIncidents;
   readonly cleanups: Array<() => void | Promise<void>>;
   readonly transcript: string[];
   stepIndex: number;
@@ -72,13 +76,33 @@ export function grantKey(folderId: string, subjectId: string): string {
   return `${folderId}:${subjectId}`;
 }
 
-export function nextEditText(
-  state: ChaosRunState,
-  actor: User,
-  tag: string,
-): string {
+function nextEditText(state: ChaosRunState, actor: User, tag: string): string {
   state.editCounter += 1;
   return `step-${state.stepIndex}-rev-${state.editCounter}-${actor.name}-${tag}\n`;
+}
+
+/**
+ * Edits `document` as `actor`. An edit replaces the whole note, except while a
+ * refused edit waits on some device: then it adds a line, as the refused edit
+ * itself does. Lines of two such edits merge whole, so the model can say what the
+ * note must contain once the waiting one is sent.
+ */
+export async function editNote(
+  state: ChaosRunState,
+  actor: User,
+  document: SharedDocument,
+  tag: string,
+  device: Device = primary(actor),
+): Promise<void> {
+  const { model } = state.world;
+  let text = nextEditText(state, actor, tag);
+  if (!model.canWrite(actor.userId, document.documentId)) {
+    const ref = state.world.documentRef(document);
+    text = `${(await readPreparedText(device, ref)) ?? ""}${text}`;
+  } else if (hasWaitingEdit(state.world, document)) {
+    text = `${model.latestText(document.documentId)}${text}`;
+  }
+  await state.world.editDocument(actor, document, text, device);
 }
 
 export function pushFolderAndDocumentCandidates(
@@ -314,16 +338,11 @@ export function pushEditAndDeviceCandidates(
         !localId &&
         !state.world.model.canRead(actor.userId, doc.documentId)
       ) {
-        const text = nextEditText(state, state.alice, "edit");
-        await state.world.editDocument(state.alice, doc, text);
+        await editNote(state, state.alice, doc, "edit");
         return `editDocument(alice fallback on ${doc.documentId.slice(0, 8)})`;
       }
-      const text = nextEditText(
-        state,
-        actor,
-        canWrite ? "edit" : "refused-edit",
-      );
-      await state.world.editDocument(actor, doc, text, device);
+      const tag = canWrite ? "edit" : "refused-edit";
+      await editNote(state, actor, doc, tag, device);
       return `editDocument(${device.label} ${canWrite ? "authorized" : "unauthorized"} on ${doc.documentId.slice(0, 8)})`;
     },
   });

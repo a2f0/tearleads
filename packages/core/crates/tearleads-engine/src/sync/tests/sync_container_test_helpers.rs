@@ -27,7 +27,7 @@ use crate::sync::mutations::{
     ContainerMutationContext, ContainerRotationPlan, ContainerRotationPlanInput,
     GroupPrincipalPolicyRef, UserEncryptionTarget, build_child_container_create_plan,
     build_container_rekey_plan, build_root_container_create_plan,
-    derive_container_manifest_from_state,
+    derive_container_manifest_from_state, derive_document_link_set_manifest_from_state,
 };
 use crate::sync::projections_wire::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
@@ -253,6 +253,33 @@ pub(crate) fn make_system_folder_plan_in(
         },
     )
     .unwrap()
+}
+
+/// The link set that a create request signs: event hash, manifest hash and the full bundle.
+pub(crate) fn build_doc_link_set_manifest_bundle(req: &Value) -> (String, String, Value) {
+    let ev = &req["event"];
+    let body = &req["body"];
+    let ev_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&serde_json::to_string(ev).unwrap()).unwrap(),
+    ));
+    let derived = derive_document_link_set_manifest_from_state(&json!({
+        "version": 1,
+        "documentId": ev["objectId"],
+        "organizationId": ev["organizationId"],
+        "epoch": 1,
+        "previousManifestHash": Value::Null,
+        "eventHash": ev_hash,
+        "linkedContainerIds": [body["containerId"]],
+    }))
+    .unwrap();
+    let full = json!({
+        "event": { "body": body, "event": ev, "eventHash": ev_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    (ev_hash, derived.manifest_hash, full)
 }
 
 pub(crate) fn ack_from_mutation_request(

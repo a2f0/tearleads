@@ -12,7 +12,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{DocumentRecord, upsert_document};
 use tearleads_client::repos::identity_pins::{
     get_trusted_user_identity_pin, get_user_device_chain_checkpoint,
 };
@@ -29,7 +29,7 @@ use crate::auth::device_keys::{
     AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, author_user_device_state,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, synced_document};
 
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::hex_lower;
@@ -153,23 +153,9 @@ fn runtime_peer_seed_matches_record_peer_derivation_before_and_after_peer_salt()
     ensure_full_database_schema(&mut storage, 1_775_044_800_000).unwrap();
 
     let mut rec = DocumentRecord {
-        app_kind: "documents".to_owned(),
-        local_id: "doc-local-1".to_owned(),
-        document_id: Some("doc-srv-1".to_owned()),
-        access_epoch: 1,
         access_state_hash: Some("a".repeat(64)),
-        effective_access_level: "write".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
-        snapshot_end_version: String::new(),
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
         updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
+        ..synced_document("documents", "doc-local-1", "doc-srv-1")
     };
     upsert_document(&mut storage, &rec).unwrap();
 

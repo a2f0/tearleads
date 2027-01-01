@@ -4,20 +4,24 @@ import {
   MiniAppActions,
   MiniAppButton,
   MiniAppModalBackdrop,
+  MiniAppModalBusyOverlay,
   MiniAppModalForm,
   MiniAppModalHighlight,
   MiniAppModalPanel,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
+import { ORG_MANAGER_BUSY_LABELS } from "../grants/busyLabels";
 import { groupDisplayName, ORG_MANAGER_LABELS } from "../labels";
 import { GROUP_LABELS } from "./groupLabels";
 
 function DeleteGroupConfirmationDialogOpen({
+  deleting,
   disabled,
   group,
   onCancel,
   onConfirm,
 }: {
+  deleting: boolean;
   disabled: boolean;
   group: OrganizationGroupSummary;
   onCancel: () => void;
@@ -26,7 +30,9 @@ function DeleteGroupConfirmationDialogOpen({
   const titleId = useId();
   const messageId = useId();
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef);
+  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef, {
+    escapeDisabled: deleting,
+  });
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -55,6 +61,7 @@ function DeleteGroupConfirmationDialogOpen({
           <MiniAppActions>
             <MiniAppButton
               ref={cancelButtonRef}
+              disabled={deleting}
               onClick={onCancel}
               type="button"
             >
@@ -65,17 +72,25 @@ function DeleteGroupConfirmationDialogOpen({
             </MiniAppButton>
           </MiniAppActions>
         </MiniAppModalForm>
+        {deleting && (
+          <MiniAppModalBusyOverlay
+            description={ORG_MANAGER_BUSY_LABELS.deletingGroupDescription}
+            label={ORG_MANAGER_BUSY_LABELS.deletingGroup}
+          />
+        )}
       </MiniAppModalPanel>
     </MiniAppModalBackdrop>
   );
 }
 
 export function DeleteGroupConfirmationDialog({
+  deleting,
   disabled,
   group,
   onCancel,
   onConfirm,
 }: {
+  deleting: boolean;
   disabled: boolean;
   group: OrganizationGroupSummary | null;
   onCancel: () => void;
@@ -87,6 +102,7 @@ export function DeleteGroupConfirmationDialog({
 
   return (
     <DeleteGroupConfirmationDialogOpen
+      deleting={deleting}
       disabled={disabled}
       group={group}
       onCancel={onCancel}

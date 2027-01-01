@@ -21,16 +21,18 @@ import { usePaneWindowMenuActions } from "./usePaneWindowMenuActions";
 
 interface PaneContextMenuItemsProps {
   surface: "desktop" | "start";
+  generating: boolean;
   identityTransitionInFlight: boolean;
   hasSigningKeyPair: boolean;
   paneLocked: boolean;
   position: MenuPosition;
   onClose: () => void;
-  onGenerateKeyPair: () => void;
+  onGenerateKeyPair: () => Promise<void>;
 }
 
 export function PaneContextMenuItems({
   surface,
+  generating,
   identityTransitionInFlight,
   hasSigningKeyPair,
   paneLocked,
@@ -59,9 +61,9 @@ export function PaneContextMenuItems({
     <>
       {needsIdentity && !provisioning && (
         <MenuItem
-          disabled={identityTransitionInFlight}
+          disabled={generating || identityTransitionInFlight}
           icon={KeyIcon}
-          label="Generate Key Pair"
+          label={generating ? "Generating..." : "Generate Key Pair"}
           onClick={onGenerateKeyPair}
         />
       )}

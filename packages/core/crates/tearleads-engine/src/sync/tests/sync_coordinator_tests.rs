@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame,
 };
@@ -13,6 +13,7 @@ use tearleads_client::repos::watermarks::{
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::canonical::StringSet;
 
+use super::sync_document_voids_tests::test_lane_page_resp;
 use super::sync_realtime_tests::MockWs;
 use super::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
@@ -29,6 +30,7 @@ use crate::test_support::{
     FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container, seed_document_stub,
 };
 
+#[derive(Default)]
 pub(crate) struct RecordingExecutor {
     pub(crate) synced_docs: Vec<String>,
     pub(crate) synced_attachments: Vec<String>,
@@ -75,13 +77,18 @@ where
     }
 }
 
-fn test_engine() -> SyncEngine {
+/// An engine for the notes of a user, on one of the user's devices.
+pub(crate) fn notes_engine(user_id: &str, device_id: &str) -> SyncEngine {
     SyncEngine::new(SyncEngineConfig {
         api_origin: "https://api.tearleads.test".to_owned(),
         app_kind: "notes".to_owned(),
-        user_id: "user-test".to_owned(),
-        device_id: "dev-test".to_owned(),
+        user_id: user_id.to_owned(),
+        device_id: device_id.to_owned(),
     })
+}
+
+fn test_engine() -> SyncEngine {
+    notes_engine("user-test", "dev-test")
 }
 
 fn sign_in(engine: &mut SyncEngine, clock: &FixedClock) {
@@ -118,11 +125,7 @@ fn a_folder_whose_name_document_was_corrected_is_asked_for_again() {
     );
     engine.request_metadata_document_sync("ctr".to_owned(), "meta-listed".to_owned());
 
-    let mut exec = RecordingExecutor {
-        synced_docs: Vec::new(),
-        synced_attachments: Vec::new(),
-        fail_doc_id: None,
-    };
+    let mut exec = RecordingExecutor::default();
     let mut deps = SyncEngineDeps {
         storage: &mut db,
         http: &mut ScriptedHttp::new(Vec::new()),
@@ -277,17 +280,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
     let mut http = ScriptedHttp::new(vec![
         json_resp(
             200,
-            &json!({
-                "results": [{
-                    "laneId": "docs:ctr-active",
-                    "page": {
-                        "items": [],
-                        "tombstones": [],
-                        "hasMore": false,
-                        "nextWatermark": Value::Null,
-                    },
-                }],
-            }),
+            &test_lane_page_resp("docs:ctr-active", &json!([]), &json!([])),
         ),
         // Restoration destination failure response (container refused/unavailable).
         json_resp(

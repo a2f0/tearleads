@@ -5,9 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::json;
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
-};
+use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
     append_history_updates, list_queued_history_updates, save_history_checkpoint_cas,
@@ -27,7 +25,7 @@ use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
     import_updates,
 };
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, synced_document};
 
 use crate::sync::documents::document_pull::document_authorization_key;
 use crate::sync::documents::document_sync_types::{
@@ -141,23 +139,11 @@ fn make_doc_record(
     committed_vv: Option<&str>,
 ) -> DocumentRecord {
     DocumentRecord {
-        app_kind: "note".to_owned(),
-        local_id: local_id.to_owned(),
-        document_id: Some(document_id.to_owned()),
-        access_epoch: 1,
         access_state_hash: Some("a".repeat(64)),
-        effective_access_level: "write".to_owned(),
-        last_commit_lsn: None,
         pending_base_version: committed_vv.map(str::to_owned),
-        pull_continuation: None,
-        peer_salt: None,
         committed_version: committed_vv.map(str::to_owned),
-        recovery_generation: 0,
-        recovery_document_id: None,
-        snapshot_end_version: String::new(),
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
         updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
+        ..synced_document("note", local_id, document_id)
     }
 }
 

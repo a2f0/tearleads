@@ -15,6 +15,7 @@ use tearleads_client::repos::watermarks::{
 use tearleads_core::canonical::StringSet;
 
 use super::sync_coordinator_tests::RecordingExecutor;
+use super::sync_document_voids_tests::{lane_page, lane_results};
 use super::sync_realtime_tests::MockWs;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
@@ -120,12 +121,10 @@ pub(crate) fn full_item(id: &str, level: &str, restoration_id: Option<&str>) -> 
 }
 
 pub(crate) fn paired_resp(ids_items: &[Value], has_more: bool, next_wm: &Value) -> Value {
-    json!({
-        "results": [
-            { "laneId": "root", "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null } },
-            { "laneId": ROOT_MEMBERSHIP_LANE_ID, "idsPage": { "items": ids_items, "hasMore": has_more, "nextWatermark": next_wm } },
-        ]
-    })
+    lane_results(&[
+        lane_page("root", &json!([]), &json!([]), &Value::Null),
+        json!({ "laneId": ROOT_MEMBERSHIP_LANE_ID, "idsPage": { "items": ids_items, "hasMore": has_more, "nextWatermark": next_wm } }),
+    ])
 }
 
 pub(crate) fn crawl_root(
@@ -266,21 +265,16 @@ fn ids_only_missing_root_triggers_fallback_preserving_watermark_and_fences() {
         false,
         &Value::Null,
     );
-    let fallback_resp = json!({
-        "results": [{
-            "laneId": ROOT_MEMBERSHIP_FULL_LANE_ID,
-            "page": {
-                "items": [
-                    full_item("held-root", "read", None),
-                    full_item("new-root", "write", None),
-                    full_item("revoked-root", "write", Some(&rid)),
-                ],
-                "tombstones": [],
-                "hasMore": false,
-                "nextWatermark": { "id": "revoked-root", "updatedAt": T2 }
-            }
-        }]
-    });
+    let fallback_resp = lane_results(&[lane_page(
+        ROOT_MEMBERSHIP_FULL_LANE_ID,
+        &json!([
+            full_item("held-root", "read", None),
+            full_item("new-root", "write", None),
+            full_item("revoked-root", "write", Some(&rid)),
+        ]),
+        &json!([]),
+        &json!({ "id": "revoked-root", "updatedAt": T2 }),
+    )]);
     let mut http2 = ScriptedHttp::new(vec![json_resp(200, &pass1), json_resp(200, &fallback_resp)]);
     let out = crawl_root(&mut db, &mut http2, &clock, "r2", T2);
     assert_eq!(http2.seen.len(), 2);
@@ -365,11 +359,7 @@ fn run_root_access_engine_step_case(
     let mut blobs = MemoryBlobStore::new();
     let crypto = PureRustBulkCrypto;
     let mut ws = MockWs::new();
-    let mut exec = RecordingExecutor {
-        synced_docs: Vec::new(),
-        synced_attachments: Vec::new(),
-        fail_doc_id: None,
-    };
+    let mut exec = RecordingExecutor::default();
 
     seed_org_root_and_roster(&mut db);
     save_root_wm(&mut db, "org-root", T0);
@@ -413,24 +403,21 @@ fn sync_engine_evicts_citations_and_propagates_root_access() {
     // Partial-failure path (`coordinator_exec.rs` error branch): Round 1 commits
     // `org-root = admin` + `sub-child = admin` while triggering fallback, then
     // Round 2 fallback returns HTTP 500 -> citations MUST still evict.
-    let partial_round1 = json!({
-        "results": [
-            {
-                "laneId": "root",
-                "page": {
-                    "items": [full_item("org-root", "admin", None)], "tombstones": [],
-                    "hasMore": false, "nextWatermark": { "id": "org-root", "updatedAt": T1 }
-                }
-            },
-            {
-                "laneId": ROOT_MEMBERSHIP_LANE_ID,
-                "idsPage": {
-                    "items": [ids_item("org-root", "admin"), ids_item("missing-root", "read")],
-                    "hasMore": false, "nextWatermark": Value::Null
-                }
+    let partial_round1 = lane_results(&[
+        lane_page(
+            "root",
+            &json!([full_item("org-root", "admin", None)]),
+            &json!([]),
+            &json!({ "id": "org-root", "updatedAt": T1 }),
+        ),
+        json!({
+            "laneId": ROOT_MEMBERSHIP_LANE_ID,
+            "idsPage": {
+                "items": [ids_item("org-root", "admin"), ids_item("missing-root", "read")],
+                "hasMore": false, "nextWatermark": Value::Null
             }
-        ]
-    });
+        }),
+    ]);
     run_root_access_engine_step_case(
         "root-membership-engine-partial-fail",
         0x5d,

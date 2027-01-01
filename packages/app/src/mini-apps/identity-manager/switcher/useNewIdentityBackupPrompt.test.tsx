@@ -37,6 +37,10 @@ test("a key pair generated in Identity Manager waits for its backup agreement, e
   fireEvent.click(
     await view.findByRole("button", { name: "Generate Key Pair" }),
   );
+  expect(
+    (view.getByRole("button", { name: "Generating..." }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
 
   await view.findByRole(
     "heading",

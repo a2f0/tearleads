@@ -1,19 +1,22 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::repos::documents::{
     list_document_container_links, replace_document_container_links,
 };
 use tearleads_core::canonical::StringSet;
 
-use super::sync_coordinator_tests::RecordingExecutor;
+use super::sync_coordinator_tests::{RecordingExecutor, notes_engine};
+use super::sync_document_voids_tests::{
+    lane_page, lane_results, test_doc_lane_item, test_lane_page_resp,
+};
 use super::sync_realtime_tests::MockWs;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::SyncError;
 use crate::sync::auth::AuthenticateOptions;
 use crate::sync::containers::crawl_container_document_lane;
-use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle};
+use crate::sync::coordinator::{SyncEngineDeps, SyncEngineLifecycle};
 use crate::sync::http::SessionContext;
 use crate::test_support::{
     AttachmentTestFixture, FixedClock, TempTestDir, TestRng, open_chacha_db,
@@ -29,11 +32,7 @@ fn coordinator_pauses_fail_closed_when_unread_or_org_unresolved_and_replay() {
     let crypto = PureRustBulkCrypto;
     let mut blob_store = MemoryBlobStore::new();
     let mut ws = MockWs::new();
-    let mut exec = RecordingExecutor {
-        synced_docs: Vec::new(),
-        synced_attachments: Vec::new(),
-        fail_doc_id: None,
-    };
+    let mut exec = RecordingExecutor::default();
 
     // doc-missing-ctr links to ctr-missing which is NOT cached in `containers`;
     // doc-unlinked has NO rows in `document_container_projection`.
@@ -45,12 +44,7 @@ fn coordinator_pauses_fail_closed_when_unread_or_org_unresolved_and_replay() {
     )
     .unwrap();
 
-    let mut engine = SyncEngine::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "notes".to_owned(),
-        user_id: "user-test".to_owned(),
-        device_id: "dev-1".to_owned(),
-    });
+    let mut engine = notes_engine("user-test", "dev-1");
     // Without a session, step() must NOT admit queued lanes or trigger auth backoff.
     engine.request_document_sync("loc-unlinked".to_owned(), "doc-unlinked".to_owned());
     let mut http_no_sess = ScriptedHttp::new(vec![]);
@@ -87,17 +81,7 @@ fn coordinator_pauses_fail_closed_when_unread_or_org_unresolved_and_replay() {
 
     let mut http = ScriptedHttp::new(vec![json_resp(
         200,
-        &json!({
-            "results": [{
-                "laneId": "docs:ctr-missing",
-                "page": {
-                    "items": [],
-                    "tombstones": [],
-                    "hasMore": false,
-                    "nextWatermark": Value::Null,
-                },
-            }],
-        }),
+        &test_lane_page_resp("docs:ctr-missing", &json!([]), &json!([])),
     )]);
     let mut deps = SyncEngineDeps {
         storage: &mut db,
@@ -159,31 +143,24 @@ fn document_lane_tombstone_compares_iso8601_instants_not_lexicographic_strings()
     // Tombstone is NOT strictly newer, so it MUST NOT wipe the same-page relinked document!
     let mut http = ScriptedHttp::new(vec![json_resp(
         200,
-        &json!({
-            "results": [{
-                "laneId": "docs:ctr-iso",
-                "page": {
-                    "items": [{
-                        "id": "doc-iso-1",
-                        "currentAccessEpoch": 1,
-                        "currentAccessStateHash": "a".repeat(64),
-                        "effectiveAccessLevel": "write",
-                        "linkedContainerIds": ["ctr-iso"],
-                        "updateCount": 1,
-                        "createdAt": "2026-04-01T00:00:00Z",
-                        "updatedAt": "2026-04-01T02:00:01+02:00",
-                    }],
-                    "tombstones": [{
-                        "documentId": "doc-iso-1",
-                        "containerId": "ctr-iso",
-                        "reason": "unlinked",
-                        "updatedAt": "2026-04-01T00:00:01.000Z",
-                    }],
-                    "hasMore": false,
-                    "nextWatermark": { "updatedAt": "2026-04-01T00:00:01Z", "id": "doc-iso-1" },
-                },
-            }],
-        }),
+        &lane_results(&[lane_page(
+            "docs:ctr-iso",
+            &json!([test_doc_lane_item(
+                "doc-iso-1",
+                1,
+                "a",
+                "write",
+                &["ctr-iso"],
+                "2026-04-01T02:00:01+02:00"
+            )]),
+            &json!([{
+                "documentId": "doc-iso-1",
+                "containerId": "ctr-iso",
+                "reason": "unlinked",
+                "updatedAt": "2026-04-01T00:00:01.000Z",
+            }]),
+            &json!({ "updatedAt": "2026-04-01T00:00:01Z", "id": "doc-iso-1" }),
+        )]),
     )]);
     let mut client = authed_client(&mut http, &clock);
     let out = crawl_container_document_lane(
@@ -214,17 +191,8 @@ fn coordinator_authenticate_pins_actor_and_logout_enters_terminal_logged_out_sta
     let crypto = PureRustBulkCrypto;
     let mut blob_store = MemoryBlobStore::new();
     let mut ws = MockWs::new();
-    let mut exec = RecordingExecutor {
-        synced_docs: Vec::new(),
-        synced_attachments: Vec::new(),
-        fail_doc_id: None,
-    };
-    let mut engine = SyncEngine::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "notes".to_owned(),
-        user_id: "user-expected".to_owned(),
-        device_id: "dev-1".to_owned(),
-    });
+    let mut exec = RecordingExecutor::default();
+    let mut engine = notes_engine("user-expected", "dev-1");
     assert_eq!(engine.lifecycle(), SyncEngineLifecycle::Active);
 
     let mut http = ScriptedHttp::new(vec![
@@ -327,17 +295,8 @@ fn coordinator_step_surfaces_realtime_connect_error_and_clears_on_recovery() {
     let crypto = PureRustBulkCrypto;
     let mut blob_store = MemoryBlobStore::new();
     let mut ws = MockWs::new();
-    let mut exec = RecordingExecutor {
-        synced_docs: Vec::new(),
-        synced_attachments: Vec::new(),
-        fail_doc_id: None,
-    };
-    let mut engine = SyncEngine::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "notes".to_owned(),
-        user_id: "user-test".to_owned(),
-        device_id: "dev-1".to_owned(),
-    });
+    let mut exec = RecordingExecutor::default();
+    let mut engine = notes_engine("user-test", "dev-1");
     engine
         .set_session(SessionContext {
             user_id: "user-test".to_owned(),

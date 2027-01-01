@@ -7,7 +7,7 @@
 
 use serde_json::json;
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{DocumentRecord, upsert_document};
 use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_client::subsystems::documents::RemovedSlotSightingWrite;
@@ -32,6 +32,7 @@ use crate::sync::runner::executor_attach_detach::persist_detach_sighting_writes;
 use crate::sync::runner::executor_authz::build_document_write_authorizations_for_updates;
 use crate::sync::runner::executor_principal_signers::resolve_policy_signers_for_bundle;
 use crate::sync::trust::device_chain::SyncedUserDeviceChain;
+use crate::test_support::synced_document;
 
 fn make_author(seed: u8) -> ContainerMutationAuthor {
     let (pub_k, sec_k) = ml_dsa87_keygen(&[seed; 32]).unwrap();
@@ -321,23 +322,9 @@ fn detach_sighting_writes_persist_and_restore_across_restart() {
     let _ = upsert_document(
         &mut storage,
         &DocumentRecord {
-            app_kind: "note".to_owned(),
-            local_id: "loc-att".to_owned(),
-            document_id: Some("doc-att".to_owned()),
-            access_epoch: 1,
             access_state_hash: Some("a".repeat(64)),
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
             updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
+            ..synced_document("note", "loc-att", "doc-att")
         },
     )
     .unwrap();

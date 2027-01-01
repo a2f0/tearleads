@@ -8,8 +8,8 @@ use super::sync_container_query_helpers::{
     sign_document_link_manifest,
 };
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
-    signer_keys_for, status_resp,
+    ContainerCtxBundle, DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client,
+    make_root_plan, status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
     push_note_with_heal, queue_local_note_update, sync_ok_resp, test_pull_frontier,
@@ -163,25 +163,13 @@ fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() 
     let bob = UserActor::new(&mut key_rng, "org-1", "bob", "dev-b");
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
     let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
-    let caller_keys = alice.caller_keys();
-    let user_targets = StringMap::from([
-        ("alice".to_owned(), alice.target.clone()),
-        ("bob".to_owned(), bob.target.clone()),
-    ]);
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice, &bob]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
+    let bundle = ContainerCtxBundle::with_extras(alice, &[&bob], &[&bob], StringMap::new());
+    let (alice, ctx) = (&bundle.alice, bundle.ctx());
     let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(11_000);
 
-    let fx = build_frontier_refresh_fixture(&mut rng, &alice, &bob, &root, &other, &ctx);
+    let fx = build_frontier_refresh_fixture(&mut rng, alice, &bob, &root, &other, &ctx);
     let update_id = "44444444-4444-4444-8444-444444444444";
     queue_local_note_update(&mut db, "local-note-ref", update_id, ctx.now_iso);
 
@@ -273,18 +261,8 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
     let mut rng = SplitMixRng(0xCAFE_0000_0000_0004);
     let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
-    let caller_keys = alice.caller_keys();
-    let mut user_targets = StringMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
+    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (alice, ctx) = (&bundle.alice, bundle.ctx());
     let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(14_000);
@@ -301,8 +279,8 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
             parent_projection: &root.writer_projection,
             initial_group_grants: &[],
             author: &alice.author,
-            caller_keys: &caller_keys,
-            group_policies: &group_policies,
+            caller_keys: ctx.caller_keys,
+            group_policies: ctx.group_policies,
             known_keks: &known_keks,
             signed_at: ctx.now_iso,
             checkpoints: &RecipientCheckpoints::none(),
@@ -311,11 +289,11 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
     .unwrap();
     let doc_plan =
         build_metadata_document_create_plan(&mut rng, &mid, &alice.author, ctx.now_iso).unwrap();
-    let root_v2 = rekey_once(&mut rng, &root.writer_projection, &alice, &ctx);
+    let root_v2 = rekey_once(&mut rng, &root.writer_projection, alice, &ctx);
     let mut stale_mid_proj = mid.writer_projection.clone();
     stale_mid_proj["path"][0] = root_v2.writer_projection["path"][0].clone();
     stale_mid_proj["containerKeks"][0] = root_v2.writer_projection["containerKeks"][0].clone();
-    let fresh_mid_v2 = rekey_once(&mut rng, &stale_mid_proj, &alice, &ctx);
+    let fresh_mid_v2 = rekey_once(&mut rng, &stale_mid_proj, alice, &ctx);
 
     let (stale_doc_proj, fresh_doc_proj, fresh_target_hash) =
         build_repaired_elsewhere_doc_projections(&doc_plan, &stale_mid_proj, &fresh_mid_v2);

@@ -233,6 +233,7 @@ function BillingPanelSummary(input: BillingPanelControlsInput) {
       onSubscribe={actions.subscribe}
       options={actions.options}
       optionsRetryAvailable={actions.optionsRetryAvailable}
+      retryingOptions={actions.retryingOptions}
       purchaseAvailable={nativePurchaseAvailable}
       purchaseSectionHidden={purchaseSectionHidden}
       restoreAvailable={

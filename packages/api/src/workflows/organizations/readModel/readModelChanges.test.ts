@@ -16,6 +16,7 @@ import {
   listCommittedOrganizationReadModelChanges,
   lockOrganizationReadModelHeadForUpdateInTransaction,
   recordOrganizationReadModelChangeAudience,
+  requireOrganizationReadModelHeadLock,
 } from "./readModelChanges";
 
 async function createOrganizationReadModelHead(
@@ -276,6 +277,19 @@ test("organization read-model changes reject a missing cursor head", async () =>
       }),
     ),
   ).rejects.toThrow("Organization read-model cursor head is missing");
+});
+
+test("a mutation that needs the read-model head locked refuses a missing one", async () => {
+  const organizationId = crypto.randomUUID();
+  const lock = () =>
+    db.transaction((tx) =>
+      requireOrganizationReadModelHeadLock(tx, organizationId),
+    );
+  await expect(lock()).rejects.toThrow(
+    "Organization read-model cursor head is missing",
+  );
+  await createOrganizationReadModelHead(organizationId);
+  await expect(lock()).resolves.toBeUndefined();
 });
 
 test("a transaction locks a read-model head once and re-reads a missing one", async () => {

@@ -21,6 +21,7 @@ use tearleads_proto::viewmodels::v1::{
     ValidateDocumentValueResponse,
 };
 
+use super::wire::{WireEnum, invalid, wire_enums};
 use super::{documents_machines, documents_projectors};
 use crate::ViewModelError;
 use crate::documents::calendar::{
@@ -38,11 +39,11 @@ use crate::documents::todo::{
     todo_due_status,
 };
 
-pub(crate) struct DocumentProjectorHandler<const PAGE_ONLY: bool = false>;
-
-fn invalid(msg: &str) -> ViewModelError {
-    ViewModelError::InvalidArgument(msg.to_owned())
+wire_enums! {
+    TodoDueStatus = ProtoDueStatus { None, Overdue, Today, Upcoming }
 }
+
+pub(crate) struct DocumentProjectorHandler<const PAGE_ONLY: bool = false>;
 
 impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
     for DocumentProjectorHandler<PAGE_ONLY>
@@ -217,12 +218,7 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
         &self,
         req: ComputeTodoRecurrenceRequest,
     ) -> Result<ComputeTodoRecurrenceResponse, Self::Error> {
-        let due_status = match todo_due_status(&req.due_date, &req.today_iso) {
-            TodoDueStatus::None => ProtoDueStatus::None,
-            TodoDueStatus::Overdue => ProtoDueStatus::Overdue,
-            TodoDueStatus::Today => ProtoDueStatus::Today,
-            TodoDueStatus::Upcoming => ProtoDueStatus::Upcoming,
-        };
+        let due_status = todo_due_status(&req.due_date, &req.today_iso).to_wire();
         let next_due_date = if req.repeat.is_empty() {
             String::new()
         } else {
@@ -232,7 +228,7 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
         };
         Ok(ComputeTodoRecurrenceResponse {
             next_due_date,
-            due_status: due_status.into(),
+            due_status,
         })
     }
 

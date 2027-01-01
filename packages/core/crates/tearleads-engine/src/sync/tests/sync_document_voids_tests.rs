@@ -222,18 +222,31 @@ pub(crate) fn seed_note_history_update(
     .unwrap();
 }
 
-pub(crate) fn test_lane_page_resp(lane_id: &str, items: &Value, tombstones: &Value) -> Value {
+/// The server answer to one request, with an entry for each lane asked for.
+pub(crate) fn lane_results(lanes: &[Value]) -> Value {
+    json!({ "results": lanes })
+}
+
+/// The last page of one lane, and where a later crawl resumes.
+pub(crate) fn lane_page(
+    lane_id: &str,
+    items: &Value,
+    tombstones: &Value,
+    next_watermark: &Value,
+) -> Value {
     json!({
-        "results": [{
-            "laneId": lane_id,
-            "page": {
-                "items": items,
-                "tombstones": tombstones,
-                "hasMore": false,
-                "nextWatermark": null,
-            },
-        }],
+        "laneId": lane_id,
+        "page": {
+            "items": items,
+            "tombstones": tombstones,
+            "hasMore": false,
+            "nextWatermark": next_watermark,
+        },
     })
+}
+
+pub(crate) fn test_lane_page_resp(lane_id: &str, items: &Value, tombstones: &Value) -> Value {
+    lane_results(&[lane_page(lane_id, items, tombstones, &Value::Null)])
 }
 
 pub(crate) fn test_doc_lane_item(

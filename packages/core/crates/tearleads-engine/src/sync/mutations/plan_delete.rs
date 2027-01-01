@@ -7,11 +7,9 @@ use tearleads_core::keying::enums::ContainerAccessLevel;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::SyncError;
-use super::super::document_write::random_uuid_v4;
-use super::author::{
-    AccessEventSignInput, ContainerMutationAuthor, GroupPrincipalPolicyRef, sign_access_event,
-};
+use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::plan_helpers::read_projection_leaf_wire;
+use super::plan_sign::FolderChange;
 use super::projection_verify::ContainerProjectionWire;
 use super::wraps::assert_author_access_on_projection;
 
@@ -59,22 +57,14 @@ pub(super) fn build_container_delete_request<R: RngPort + ?Sized>(
         "authorizingContainerManifestHashes": Value::from(path_hashes),
         "eventType": "container.delete",
     };
-    let event_id = random_uuid_v4(rng)?;
-    let signed = sign_access_event(
-        rng,
-        &AccessEventSignInput {
-            object_kind: "container",
-            object_id: leaf.container_id,
-            organization_id: leaf.organization_id,
-            event_type: "container.delete",
-            previous_manifest_hash: Some(leaf.manifest_hash),
-            dependency_manifest_hashes: &leaf.unique_sorted_path_hashes(None)?,
-            body: &body,
-            event_id: &event_id,
-            signed_at,
-        },
+    let (body, signed) = FolderChange {
+        leaf: &leaf,
+        destination: None,
+        event_type: "container.delete",
         author,
-    )?;
+        signed_at,
+    }
+    .sign_event(rng, body)?;
     Ok(Some(crate::json_obj! {
         "body": body,
         "event": signed.event,

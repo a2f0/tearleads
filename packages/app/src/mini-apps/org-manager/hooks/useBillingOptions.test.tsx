@@ -195,6 +195,33 @@ test("offers a manual retry when stalled option loading recovers", async () => {
   expect(result.current.actionError).toBeNull();
 });
 
+test("reports a manual retry as running until it settles either way", async () => {
+  const purchases = createPurchases({ syncEntitlementActive: false });
+  let held = Promise.withResolvers<void>();
+  purchases.identify = mock(() => held.promise);
+  const { result } = renderBillingActions({ purchases });
+  // The first load is not one that the user asked for.
+  expect(result.current.retryingOptions).toBe(false);
+  await act(async () => held.reject(new PurchaseProviderStalledError()));
+  await flush();
+  expect(result.current.optionsRetryAvailable).toBe(true);
+
+  held = Promise.withResolvers<void>();
+  act(() => result.current.retryOptions());
+  expect(result.current.retryingOptions).toBe(true);
+  await act(async () => held.reject(new PurchaseProviderStalledError()));
+  await flush();
+  expect(result.current.retryingOptions).toBe(false);
+
+  held = Promise.withResolvers<void>();
+  act(() => result.current.retryOptions());
+  expect(result.current.retryingOptions).toBe(true);
+  await act(async () => held.resolve());
+  await flush();
+  expect(result.current.retryingOptions).toBe(false);
+  expect(result.current.options).toEqual([OPTION]);
+});
+
 test("shows retry guidance when option loading waits too long", async () => {
   const purchases = createPurchases({ syncEntitlementActive: false });
   let attempts = 0;

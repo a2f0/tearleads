@@ -8,34 +8,33 @@ import {
 import type { VerifiedContainerAccessManifest } from "@tearleads/crypto";
 import { assertVerifiedContainerGrantReferencesValid } from "./groupReferences";
 
-function manifestWithGroupGrant(input: {
-  readonly groupId: string;
+/** Validates a manifest whose only grant is to `subjectId`. */
+function validateGrant(input: {
   readonly organizationId?: string;
-}): VerifiedContainerAccessManifest {
-  return {
+  readonly subjectId: string;
+  readonly subjectType: "group" | "user";
+}): Promise<void> {
+  const {
+    organizationId = crypto.randomUUID(),
+    subjectId,
+    subjectType,
+  } = input;
+  const manifest = {
     state: {
-      organizationId: input.organizationId ?? crypto.randomUUID(),
-      directGrants: [
-        {
-          accessLevel: "read",
-          subjectId: input.groupId,
-          subjectType: "group",
-        },
-      ],
+      organizationId,
+      directGrants: [{ accessLevel: "read", subjectId, subjectType }],
     },
   } as VerifiedContainerAccessManifest;
+  return db.transaction((executor) =>
+    assertVerifiedContainerGrantReferencesValid({ executor, manifest }),
+  );
 }
 
 test("verified container grants reject missing groups after locking references", async () => {
   const missingGroupId = crypto.randomUUID();
 
   await expect(
-    db.transaction((executor) =>
-      assertVerifiedContainerGrantReferencesValid({
-        executor,
-        manifest: manifestWithGroupGrant({ groupId: missingGroupId }),
-      }),
-    ),
+    validateGrant({ subjectId: missingGroupId, subjectType: "group" }),
   ).rejects.toMatchObject({
     message: "Container manifest references a missing group",
     status: 409,
@@ -55,12 +54,7 @@ test("verified container grants reject tombstoned groups even if a catalog row e
   });
 
   await expect(
-    db.transaction((executor) =>
-      assertVerifiedContainerGrantReferencesValid({
-        executor,
-        manifest: manifestWithGroupGrant({ groupId, organizationId }),
-      }),
-    ),
+    validateGrant({ subjectId: groupId, organizationId, subjectType: "group" }),
   ).rejects.toMatchObject({
     message: "Container manifest references a deleted group",
     status: 409,
@@ -76,15 +70,11 @@ test("verified container grants reject a group from another organization", async
   });
 
   await expect(
-    db.transaction((executor) =>
-      assertVerifiedContainerGrantReferencesValid({
-        executor,
-        manifest: manifestWithGroupGrant({
-          groupId,
-          organizationId: crypto.randomUUID(),
-        }),
-      }),
-    ),
+    validateGrant({
+      subjectId: groupId,
+      organizationId: crypto.randomUUID(),
+      subjectType: "group",
+    }),
   ).rejects.toMatchObject({
     message: "Container group grants must stay within the organization",
     status: 409,
@@ -95,23 +85,9 @@ test("verified container grants accept active users in the organization", async 
   const organizationId = crypto.randomUUID();
   const userId = crypto.randomUUID();
   await db.insert(organizationRosterEntries).values({ organizationId, userId });
-  const manifest = {
-    state: {
-      organizationId,
-      directGrants: [
-        {
-          accessLevel: "read",
-          subjectId: userId,
-          subjectType: "user",
-        },
-      ],
-    },
-  } as VerifiedContainerAccessManifest;
 
   await expect(
-    db.transaction((executor) =>
-      assertVerifiedContainerGrantReferencesValid({ executor, manifest }),
-    ),
+    validateGrant({ organizationId, subjectId: userId, subjectType: "user" }),
   ).resolves.toBeUndefined();
 });
 
@@ -121,19 +97,9 @@ test("verified container grants reject users outside the organization", async ()
     organizationId: crypto.randomUUID(),
     userId,
   });
-  const manifest = {
-    state: {
-      organizationId: crypto.randomUUID(),
-      directGrants: [
-        { accessLevel: "read", subjectId: userId, subjectType: "user" },
-      ],
-    },
-  } as VerifiedContainerAccessManifest;
 
   await expect(
-    db.transaction((executor) =>
-      assertVerifiedContainerGrantReferencesValid({ executor, manifest }),
-    ),
+    validateGrant({ subjectId: userId, subjectType: "user" }),
   ).rejects.toMatchObject({
     message: "Container user grants require active organization members",
     status: 409,
@@ -148,19 +114,9 @@ test("verified container grants reject disabled organization users", async () =>
     status: "disabled",
     userId,
   });
-  const manifest = {
-    state: {
-      organizationId,
-      directGrants: [
-        { accessLevel: "read", subjectId: userId, subjectType: "user" },
-      ],
-    },
-  } as VerifiedContainerAccessManifest;
 
   await expect(
-    db.transaction((executor) =>
-      assertVerifiedContainerGrantReferencesValid({ executor, manifest }),
-    ),
+    validateGrant({ organizationId, subjectId: userId, subjectType: "user" }),
   ).rejects.toMatchObject({
     message: "Container user grants require active organization members",
     status: 409,
@@ -175,12 +131,7 @@ test("verified container grants reject non-canonical group IDs", async () => {
   });
 
   await expect(
-    db.transaction((executor) =>
-      assertVerifiedContainerGrantReferencesValid({
-        executor,
-        manifest: manifestWithGroupGrant({ groupId: groupId.toUpperCase() }),
-      }),
-    ),
+    validateGrant({ subjectId: groupId.toUpperCase(), subjectType: "group" }),
   ).rejects.toMatchObject({
     message: "Container manifest references a missing group",
     status: 409,

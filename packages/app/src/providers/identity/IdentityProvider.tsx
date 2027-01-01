@@ -74,6 +74,8 @@ export interface IdentityContextValue {
     options?: DestroyKeyOptions,
   ) => Promise<boolean>;
   generateKey: (options?: GenerateKeyOptions) => Promise<boolean>;
+  /** Whether this device's keys are being generated, whoever asked for them. */
+  generatingKey: boolean;
   /**
    * Whether the user has explicitly destroyed the identity this session. The
    * autopilot stops auto-generating once this is set, so "Destroy Key Pair"
@@ -199,15 +201,10 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
     onIdentitiesChanged,
     tearleads,
   );
-  const generateKey = useGenerateKey({
+  const { generateKey, generatingKey } = useGenerateKey({
+    ...input,
     clearDatabase: input.clearDatabaseForIdentitySwitch,
-    ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
-    generationIdRef: input.generationIdRef,
-    generationInFlight: input.generationInFlight,
-    identityKeys: input.identityKeys,
     persistLocalIdentity,
-    skipLegacyDatabaseBootstrap: input.skipLegacyDatabaseBootstrap,
-    tearleads,
   });
   const { destroyKey, identityDestroyed } = useDestroyKey({
     generationIdRef: input.generationIdRef,
@@ -258,6 +255,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
       createIdentity,
       destroyKey,
       generateKey,
+      generatingKey,
       identityDestroyed,
       recoverWithSeedPhrase,
       restoreSeedPhrase,
@@ -268,6 +266,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
       createIdentity,
       destroyKey,
       generateKey,
+      generatingKey,
       identityDestroyed,
       recoverWithSeedPhrase,
       restoreSeedPhrase,

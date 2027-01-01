@@ -23,6 +23,7 @@ use tearleads_proto::viewmodels::v1::{
 };
 
 use super::runtime_connection;
+use super::wire::{WireEnum, invalid, wire_enums};
 use crate::ViewModelError;
 use crate::runtime::app_runtime::{
     AppRuntimeEffect, AppRuntimeEvent, AppRuntimeSnapshot, AppRuntimeStatus, transition_app_runtime,
@@ -38,11 +39,17 @@ use crate::runtime::system_bootstrap::{
 };
 use crate::runtime::{PaneRuntimePolicy, PreferredNavigationMode, resolve_app_host_profile};
 
-pub(crate) struct RuntimeViewModelHandler;
-
-fn invalid(msg: &str) -> ViewModelError {
-    ViewModelError::InvalidArgument(msg.to_owned())
+wire_enums! {
+    RootBootstrapStatus = ProtoRootStatus { Idle, Running, WaitingBusy, Settled }
+    ProvisionedPullStatus = ProtoPullStatus { Idle, Surfacing, Polling, Settled, Abandoned }
+    SystemBootstrapStatus = ProtoSysStatus { Idle, Waiting, Running, Ready, Error, AwaitingAccount }
+    AppRuntimeStatus = ProtoAppRuntimeStatus { Locked, Keyless, OpeningEngine, RestoringSession, Bootstrapping, Ready, Error }
+    PaneRuntimePolicy = ProtoPanePolicy { Shared, Isolated }
+    PreferredNavigationMode = ProtoNavMode { Routed, Windowed }
+    AppRuntimeEffect = ProtoAppRuntimeEffect { None, OpenEngine, CloseEngine, RestoreSession, BootstrapSystem }
 }
+
+pub(crate) struct RuntimeViewModelHandler;
 
 impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
     type Error = ViewModelError;
@@ -52,19 +59,13 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
         req: ResolveAppHostProfileRequest,
     ) -> Result<ResolveAppHostProfileResponse, Self::Error> {
         let profile = resolve_app_host_profile(&req.variant)?;
-        let pane_runtime_policy = match profile.pane_runtime_policy {
-            PaneRuntimePolicy::Shared => ProtoPanePolicy::Shared,
-            PaneRuntimePolicy::Isolated => ProtoPanePolicy::Isolated,
-        };
-        let preferred_navigation_mode = match profile.preferred_navigation_mode {
-            PreferredNavigationMode::Routed => ProtoNavMode::Routed,
-            PreferredNavigationMode::Windowed => ProtoNavMode::Windowed,
-        };
+        let pane_runtime_policy = profile.pane_runtime_policy.to_wire();
+        let preferred_navigation_mode = profile.preferred_navigation_mode.to_wire();
         Ok(ResolveAppHostProfileResponse {
             variant_id: profile.variant_id.to_owned(),
             default_split: profile.default_split,
-            pane_runtime_policy: pane_runtime_policy.into(),
-            preferred_navigation_mode: preferred_navigation_mode.into(),
+            pane_runtime_policy,
+            preferred_navigation_mode,
             windows_maximized: profile.windows_maximized,
             auto_generate_identity: profile.features.auto_generate_identity,
             auto_register_identity: profile.features.auto_register_identity,
@@ -121,13 +122,7 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
         &self,
         req: TransitionRootBootstrapRequest,
     ) -> Result<TransitionRootBootstrapResponse, Self::Error> {
-        let status = match ProtoRootStatus::try_from(req.status) {
-            Ok(ProtoRootStatus::Idle) => RootBootstrapStatus::Idle,
-            Ok(ProtoRootStatus::Running) => RootBootstrapStatus::Running,
-            Ok(ProtoRootStatus::WaitingBusy) => RootBootstrapStatus::WaitingBusy,
-            Ok(ProtoRootStatus::Settled) => RootBootstrapStatus::Settled,
-            _ => return Err(invalid("invalid RootBootstrapStatus")),
-        };
+        let status = RootBootstrapStatus::from_wire(req.status)?;
         let event = match ProtoRootEvent::try_from(req.event_kind) {
             Ok(ProtoRootEvent::Start) => RootBootstrapEvent::Start,
             Ok(ProtoRootEvent::Wanted) => RootBootstrapEvent::Wanted {
@@ -150,14 +145,9 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
             _ => return Err(invalid("invalid RootBootstrapEventKind")),
         };
         let out = transition_root_bootstrap(status, req.wanted, event);
-        let next_status = match out.status {
-            RootBootstrapStatus::Idle => ProtoRootStatus::Idle,
-            RootBootstrapStatus::Running => ProtoRootStatus::Running,
-            RootBootstrapStatus::WaitingBusy => ProtoRootStatus::WaitingBusy,
-            RootBootstrapStatus::Settled => ProtoRootStatus::Settled,
-        };
+        let next_status = out.status.to_wire();
         Ok(TransitionRootBootstrapResponse {
-            status: next_status.into(),
+            status: next_status,
             wanted: out.wanted,
             use_event_attempt: out.use_event_attempt,
             changed: out.changed,
@@ -196,14 +186,7 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
         &self,
         req: TransitionProvisionedPullRequest,
     ) -> Result<TransitionProvisionedPullResponse, Self::Error> {
-        let status = match ProtoPullStatus::try_from(req.status) {
-            Ok(ProtoPullStatus::Idle) => ProvisionedPullStatus::Idle,
-            Ok(ProtoPullStatus::Surfacing) => ProvisionedPullStatus::Surfacing,
-            Ok(ProtoPullStatus::Polling) => ProvisionedPullStatus::Polling,
-            Ok(ProtoPullStatus::Settled) => ProvisionedPullStatus::Settled,
-            Ok(ProtoPullStatus::Abandoned) => ProvisionedPullStatus::Abandoned,
-            _ => return Err(invalid("invalid ProvisionedPullStatus")),
-        };
+        let status = ProvisionedPullStatus::from_wire(req.status)?;
         let event = match ProtoPullEvent::try_from(req.event_kind) {
             Ok(ProtoPullEvent::Start) => ProvisionedPullEvent::Start,
             Ok(ProtoPullEvent::Cancel) => ProvisionedPullEvent::Cancel {
@@ -224,15 +207,9 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
             _ => return Err(invalid("invalid ProvisionedPullEventKind")),
         };
         let out = transition_provisioned_pull(status, req.listings, req.has_pull, req.ticks, event);
-        let next_status = match out.status {
-            ProvisionedPullStatus::Idle => ProtoPullStatus::Idle,
-            ProvisionedPullStatus::Surfacing => ProtoPullStatus::Surfacing,
-            ProvisionedPullStatus::Polling => ProtoPullStatus::Polling,
-            ProvisionedPullStatus::Settled => ProtoPullStatus::Settled,
-            ProvisionedPullStatus::Abandoned => ProtoPullStatus::Abandoned,
-        };
+        let next_status = out.status.to_wire();
         Ok(TransitionProvisionedPullResponse {
-            status: next_status.into(),
+            status: next_status,
             listings: out.listings,
             has_pull: out.has_pull,
             ticks: out.ticks,
@@ -247,15 +224,7 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
         &self,
         req: TransitionSystemBootstrapRequest,
     ) -> Result<TransitionSystemBootstrapResponse, Self::Error> {
-        let status = match ProtoSysStatus::try_from(req.status) {
-            Ok(ProtoSysStatus::Idle) => SystemBootstrapStatus::Idle,
-            Ok(ProtoSysStatus::Waiting) => SystemBootstrapStatus::Waiting,
-            Ok(ProtoSysStatus::Running) => SystemBootstrapStatus::Running,
-            Ok(ProtoSysStatus::Ready) => SystemBootstrapStatus::Ready,
-            Ok(ProtoSysStatus::Error) => SystemBootstrapStatus::Error,
-            Ok(ProtoSysStatus::AwaitingAccount) => SystemBootstrapStatus::AwaitingAccount,
-            _ => return Err(invalid("invalid SystemBootstrapStatus")),
-        };
+        let status = SystemBootstrapStatus::from_wire(req.status)?;
         let event = match ProtoSysEvent::try_from(req.event_kind) {
             Ok(ProtoSysEvent::Disable) => SystemBootstrapEvent::Disable,
             Ok(ProtoSysEvent::InputMissing) => SystemBootstrapEvent::InputMissing,
@@ -283,16 +252,9 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
             wake_pending: req.wake_pending,
         };
         let out = transition_system_bootstrap(snap, event, req.same_run);
-        let next_status = match out.status {
-            SystemBootstrapStatus::Idle => ProtoSysStatus::Idle,
-            SystemBootstrapStatus::Waiting => ProtoSysStatus::Waiting,
-            SystemBootstrapStatus::Running => ProtoSysStatus::Running,
-            SystemBootstrapStatus::Ready => ProtoSysStatus::Ready,
-            SystemBootstrapStatus::Error => ProtoSysStatus::Error,
-            SystemBootstrapStatus::AwaitingAccount => ProtoSysStatus::AwaitingAccount,
-        };
+        let next_status = out.status.to_wire();
         Ok(TransitionSystemBootstrapResponse {
-            status: next_status.into(),
+            status: next_status,
             has_completed: out.has_completed,
             has_attempt: out.has_attempt,
             has_busy_retry_pending: out.has_busy_retry_pending,
@@ -308,16 +270,7 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
         &self,
         req: TransitionAppRuntimeRequest,
     ) -> Result<TransitionAppRuntimeResponse, Self::Error> {
-        let status = match ProtoAppRuntimeStatus::try_from(req.status) {
-            Ok(ProtoAppRuntimeStatus::Locked) => AppRuntimeStatus::Locked,
-            Ok(ProtoAppRuntimeStatus::Keyless) => AppRuntimeStatus::Keyless,
-            Ok(ProtoAppRuntimeStatus::OpeningEngine) => AppRuntimeStatus::OpeningEngine,
-            Ok(ProtoAppRuntimeStatus::RestoringSession) => AppRuntimeStatus::RestoringSession,
-            Ok(ProtoAppRuntimeStatus::Bootstrapping) => AppRuntimeStatus::Bootstrapping,
-            Ok(ProtoAppRuntimeStatus::Ready) => AppRuntimeStatus::Ready,
-            Ok(ProtoAppRuntimeStatus::Error) => AppRuntimeStatus::Error,
-            _ => return Err(invalid("invalid AppRuntimeStatus")),
-        };
+        let status = AppRuntimeStatus::from_wire(req.status)?;
         let event = match ProtoAppRuntimeEvent::try_from(req.event_kind) {
             Ok(ProtoAppRuntimeEvent::Lock) => AppRuntimeEvent::Lock,
             Ok(ProtoAppRuntimeEvent::Unlock) => AppRuntimeEvent::Unlock {
@@ -358,26 +311,12 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
             },
             event,
         );
-        let next_status = match out.status {
-            AppRuntimeStatus::Locked => ProtoAppRuntimeStatus::Locked,
-            AppRuntimeStatus::Keyless => ProtoAppRuntimeStatus::Keyless,
-            AppRuntimeStatus::OpeningEngine => ProtoAppRuntimeStatus::OpeningEngine,
-            AppRuntimeStatus::RestoringSession => ProtoAppRuntimeStatus::RestoringSession,
-            AppRuntimeStatus::Bootstrapping => ProtoAppRuntimeStatus::Bootstrapping,
-            AppRuntimeStatus::Ready => ProtoAppRuntimeStatus::Ready,
-            AppRuntimeStatus::Error => ProtoAppRuntimeStatus::Error,
-        };
-        let effect = match out.effect {
-            AppRuntimeEffect::None => ProtoAppRuntimeEffect::None,
-            AppRuntimeEffect::OpenEngine => ProtoAppRuntimeEffect::OpenEngine,
-            AppRuntimeEffect::CloseEngine => ProtoAppRuntimeEffect::CloseEngine,
-            AppRuntimeEffect::RestoreSession => ProtoAppRuntimeEffect::RestoreSession,
-            AppRuntimeEffect::BootstrapSystem => ProtoAppRuntimeEffect::BootstrapSystem,
-        };
+        let next_status = out.status.to_wire();
+        let effect = out.effect.to_wire();
         Ok(TransitionAppRuntimeResponse {
-            status: next_status.into(),
+            status: next_status,
             generation: out.generation,
-            effect: effect.into(),
+            effect,
             use_event_error: out.use_event_error,
             changed: out.changed,
         })

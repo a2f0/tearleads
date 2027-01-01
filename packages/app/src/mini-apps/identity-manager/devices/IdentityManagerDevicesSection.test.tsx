@@ -401,3 +401,48 @@ test("saves a device's platform once per submit and says why a save failed", asy
     Reflect.set(globalThis, "WebSocket", originalWebSocket);
   }
 });
+
+test("refreshing a list that is already shown spins its button", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+  Reflect.set(globalThis, "WebSocket", TestWebSocket);
+  const device: UserDeviceSummary = {
+    addedAt: "2026-12-04T01:00:00.000Z",
+    descriptor: null,
+    deviceId: "11111111-1111-4111-8111-111111111111",
+    isThisInstall: true,
+    label: "MacBook Pro",
+  };
+  let held: PromiseWithResolvers<UserDeviceSummary[]> | null = null;
+  try {
+    const view = render(
+      <IdentityManagerTestRuntime
+        hostConfig={TEST_HOST_CONFIG}
+        onTearleadsReady={(sdk) => {
+          spyOn(sdk, "requestWebSocketTicket").mockResolvedValue(null);
+          spyOn(sdk.devices, "list").mockImplementation(
+            () => held?.promise ?? Promise.resolve([device]),
+          );
+        }}
+      >
+        <IdentityManagerDevicesSection />
+      </IdentityManagerTestRuntime>,
+    );
+    await view.findByText("MacBook Pro");
+    const refresh = view.getByRole("button", {
+      name: "Refresh",
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(refresh.disabled).toBe(false));
+
+    held = Promise.withResolvers<UserDeviceSummary[]>();
+    fireEvent.click(refresh);
+    expect(refresh.getAttribute("aria-busy")).toBe("true");
+    expect(refresh.disabled).toBe(true);
+    expect(view.getByText("MacBook Pro")).toBeTruthy();
+
+    await act(async () => held?.resolve([device]));
+    await waitFor(() => expect(refresh.disabled).toBe(false));
+    expect(refresh.getAttribute("aria-busy")).not.toBe("true");
+  } finally {
+    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+  }
+});
