@@ -1,12 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-  getPaneRoot,
   getPaneUserId,
-  renderDualPane,
   SHARED_NOTE_TITLE,
-  waitForDualPaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   createChildContainer,
@@ -16,18 +12,17 @@ import {
   waitForExplorerNoteVisible,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
+import { provisionDualPanesWithDefaultHandlers } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { shareContainerWithPeer } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   capturePostShareSyncBaseline,
   waitForNoPostShareSyncFailures,
 } from "../../../../test/helpers/dual-pane/dualPaneSyncKit";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import {
   expectProxiedApiRequestBudget,
   type ProxiedApiRequestBudget,
@@ -82,72 +77,57 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   },
 };
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+async function runProfiledPhase(
+  label: string,
+  action: () => Promise<void>,
+): Promise<void> {
+  const phaseStartIndex = listProxiedApiRequests().length;
+  await action();
+  profileProxiedApiRequests(label, phaseStartIndex);
+}
 
 test(
   "an active roster peer can receive a root grant after attachment writes",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    // The budget below has no room for a late upload of a pane's own contact.
-    await waitForPersonalBootstrap(2);
+    // Provisioning waits for personal bootstrap so late contact uploads cannot
+    // consume the request budget below.
+    const { leftPane, rightPane } =
+      await provisionDualPanesWithDefaultHandlers();
     await importPeerIntoRoster(leftPane, getPaneUserId(rightPane));
     const testRequestStartIndex = listProxiedApiRequests().length;
-    let requestPhaseStartIndex = testRequestStartIndex;
 
-    await openExplorer(leftPane);
-    profileProxiedApiRequests("open left explorer", requestPhaseStartIndex);
-    requestPhaseStartIndex = listProxiedApiRequests().length;
-
-    await openExplorer(rightPane);
-    profileProxiedApiRequests("open right explorer", requestPhaseStartIndex);
-    requestPhaseStartIndex = listProxiedApiRequests().length;
-
-    await createChildContainer(leftPane, "Empty");
-    profileProxiedApiRequests("create empty folder", requestPhaseStartIndex);
-    requestPhaseStartIndex = listProxiedApiRequests().length;
-
-    await createNoteWithAttachment(leftPane);
-    profileProxiedApiRequests(
-      "create note with attachment",
-      requestPhaseStartIndex,
+    await runProfiledPhase("open left explorer", () => openExplorer(leftPane));
+    await runProfiledPhase("open right explorer", () =>
+      openExplorer(rightPane),
     );
-    requestPhaseStartIndex = listProxiedApiRequests().length;
-
-    const postShareBaseline = capturePostShareSyncBaseline();
-    await shareContainerWithPeer(leftPane, "/");
-    await waitForNoPostShareSyncFailures(
-      [leftPane, rightPane],
-      postShareBaseline,
+    await runProfiledPhase("create empty folder", () =>
+      createChildContainer(leftPane, "Empty"),
     );
-    profileProxiedApiRequests(
-      "share root + post-share settle",
-      requestPhaseStartIndex,
+    await runProfiledPhase("create note with attachment", () =>
+      createNoteWithAttachment(leftPane),
     );
-    requestPhaseStartIndex = listProxiedApiRequests().length;
-
-    const postDiscoveryBaseline = capturePostShareSyncBaseline();
-    // The recipient pane re-lists its root containers automatically when the
-    // share arrives (serverEventsBinding handles the "shared_with_you" event),
-    // so the shared note surfaces without a manual refresh.
-    await selectSharedRoot(rightPane);
-    await waitForExplorerNoteVisible(rightPane, SHARED_NOTE_TITLE);
-    await waitForNoPostShareSyncFailures(
-      [leftPane, rightPane],
-      postDiscoveryBaseline,
-    );
-    profileProxiedApiRequests(
-      "auto-discover shared note settle",
-      requestPhaseStartIndex,
-    );
+    await runProfiledPhase("share root + post-share settle", async () => {
+      const postShareBaseline = capturePostShareSyncBaseline();
+      await shareContainerWithPeer(leftPane, "/");
+      await waitForNoPostShareSyncFailures(
+        [leftPane, rightPane],
+        postShareBaseline,
+      );
+    });
+    await runProfiledPhase("auto-discover shared note settle", async () => {
+      const postDiscoveryBaseline = capturePostShareSyncBaseline();
+      // The recipient pane re-lists its root containers automatically when the
+      // share arrives (serverEventsBinding handles the "shared_with_you" event),
+      // so the shared note surfaces without a manual refresh.
+      await selectSharedRoot(rightPane);
+      await waitForExplorerNoteVisible(rightPane, SHARED_NOTE_TITLE);
+      await waitForNoPostShareSyncFailures(
+        [leftPane, rightPane],
+        postDiscoveryBaseline,
+      );
+    });
 
     const shareRequest = listProxiedApiRequests()
       .filter(

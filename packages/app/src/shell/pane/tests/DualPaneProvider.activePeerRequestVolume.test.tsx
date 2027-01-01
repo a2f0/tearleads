@@ -2,77 +2,39 @@ import { afterEach, expect, test } from "bun:test";
 import type { ContainerContentsStore } from "@tearleads/client-sdk";
 import { isCommitOrganizationGroupPolicyRequest } from "@tearleads/validators/request";
 import { isOrganizationReadModelResponse } from "@tearleads/validators/response";
-import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { waitForAppTestRuntimeQuiet } from "../../../../test/helpers/appRuntimeIdle";
 import { ContainerTreeProbe } from "../../../../test/helpers/dual-pane/ContainerTreeProbe";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-  getPaneRoot,
   getPaneUserId,
   interact,
   POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-  renderDualPane,
-  waitForDualPaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
 import {
+  openForeignOrgOption,
+  provisionDualPanesWithDefaultHandlers,
+  readVerifiedPaneSession,
+} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
+import {
   addPeerToAdminsGroup,
   createOrganizationGroup,
-  openOrgManager,
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import { createPeerIdentityLink } from "../../../../test/helpers/identity/identityLinkFixtures";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventDropRules";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
-import { organizationSwitcherOptions } from "../../../../test/helpers/organizationSwitcherOptions";
 import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import type { PaneSide } from "../dual-pane";
 
-interface AuthenticatedSessionResponse {
-  organizationId?: unknown;
-  token?: unknown;
-  userId?: unknown;
-}
-
 const PRE_MUTATION_NETWORK_QUIET_MS = 500;
 const GROUP_MUTATION_TIMEOUT_MS = 10_000;
-
-function readAuthenticatedSession(userId: string): {
-  authorization: string;
-  organizationId: string;
-} {
-  for (const request of listProxiedApiRequests()) {
-    if (
-      request.method !== "POST" ||
-      requestPath(request.url) !== "/auth/verify" ||
-      request.status !== 200
-    ) {
-      continue;
-    }
-    const response = JSON.parse(
-      request.responseBody,
-    ) as AuthenticatedSessionResponse;
-    if (
-      response.userId === userId &&
-      typeof response.token === "string" &&
-      typeof response.organizationId === "string"
-    ) {
-      return {
-        authorization: `Bearer ${response.token}`,
-        organizationId: response.organizationId,
-      };
-    }
-  }
-
-  throw new Error(`Authenticated session for ${userId} was not recorded.`);
-}
 
 function isContainerOrDocumentRequest(url: string): boolean {
   return /^\/(?:containers|documents)(?:\/|$)/u.test(requestPath(url));
@@ -175,26 +137,7 @@ async function switchMountedOrgManagerToForeignOrganization(input: {
   pane: HTMLElement;
   peerAuthorization: string;
 }) {
-  await openOrgManager(input.pane);
-  const organizationSelect = within(input.pane).getByRole("combobox", {
-    name: "Organizations",
-  });
-  invariant(
-    organizationSelect instanceof HTMLButtonElement,
-    "Expected organization switcher.",
-  );
-  await interact(() => {
-    fireEvent.click(organizationSelect);
-  });
-  const foreignOrganizationOption = await waitFor(() => {
-    const options = organizationSwitcherOptions(input.pane);
-    expect(options.length).toBeGreaterThanOrEqual(2);
-    const option = options.find(
-      (candidate) => candidate.getAttribute("aria-selected") === "false",
-    );
-    invariant(option, "Expected a foreign organization option.");
-    return option;
-  });
+  const foreignOrganizationOption = await openForeignOrgOption(input.pane);
 
   const switchRequestStartIndex = listProxiedApiRequests().length;
   await interact(() => {
@@ -308,30 +251,22 @@ async function addPeerToSelectedGroup(
   );
 }
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "an active peer Org Manager reconciles an ungranted group mutation without container fanout",
   async () => {
-    useTestApiAppHandlers();
     const trees = new Map<PaneSide, ContainerContentsStore>();
-    const view = renderDualPane({
-      children: <ContainerTreeProbe trees={trees} />,
-    });
-    const founderPane = getPaneRoot(view, "left");
-    const peerPane = getPaneRoot(view, "right");
-
-    await waitForDualPaneProvisioning(founderPane, peerPane);
-    // The peer's late upload of its own contact would count as a fanout.
-    await waitForPersonalBootstrap(2);
+    // Provisioning waits for personal bootstrap so the peer's late upload of
+    // its own contact cannot count as a fanout.
+    const { leftPane: founderPane, rightPane: peerPane } =
+      await provisionDualPanesWithDefaultHandlers(
+        <ContainerTreeProbe trees={trees} />,
+      );
 
     const peerUserId = getPaneUserId(peerPane);
-    const founderSession = readAuthenticatedSession(getPaneUserId(founderPane));
-    const peerSession = readAuthenticatedSession(peerUserId);
+    const founderSession = readVerifiedPaneSession(getPaneUserId(founderPane));
+    const peerSession = readVerifiedPaneSession(peerUserId);
 
     // Establish the peer as an active roster member and admin so its access to
     // the founder org stays stable throughout the measured custom-group change.

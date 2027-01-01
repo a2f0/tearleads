@@ -1,18 +1,16 @@
 import { afterEach, test } from "bun:test";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-  getPaneRoot,
   getPaneUserId,
   interact,
-  renderDualPane,
-  waitForDualPaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   openExplorer,
   refreshUntil,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
+import { provisionDualPanesWithDefaultHandlers } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   clickRowMenuItem,
   memberOrganizationRow,
@@ -21,23 +19,15 @@ import {
   rowMenuItem,
   rowShowsStatus,
 } from "../../../../test/helpers/dual-pane/dualPaneSharedWithMeKit";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
-import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
-  useTestApiAppHandlers,
-} from "../../../../test/helpers/msw/server";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { ORG_MANAGER_LABELS } from "../../../mini-apps/org-manager/labels";
 import { SHARED_WITH_ME_LABELS } from "../../../mini-apps/shared-with-me/labels";
 
 const SYNC_TIMEOUT_MS = 20_000;
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 /** The founder's roster row showing `status`. */
 function rosterRowWithStatus(
@@ -63,12 +53,8 @@ function rosterRowAskingToLeave(pane: HTMLElement): HTMLElement | null {
 test(
   "a member's request to leave reaches the founder, who approves it",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const founderPane = getPaneRoot(view, "left");
-    const peerPane = getPaneRoot(view, "right");
-    await waitForDualPaneProvisioning(founderPane, peerPane);
-    await waitForPersonalBootstrap(2);
+    const { leftPane: founderPane, rightPane: peerPane } =
+      await provisionDualPanesWithDefaultHandlers();
 
     await importPeerIntoRoster(founderPane, getPaneUserId(peerPane));
     await openSharedWithMe(peerPane);
