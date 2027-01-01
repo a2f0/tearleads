@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
-import {
-  chmodSync,
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import {
+  createExecutableWriter,
+  readLogLines,
+  spawnAndCapture,
+  writeExecutables,
+} from "./releaseFixtures.testUtils";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const wrapper = "terraform/scripts/run-downloads-stack.sh";
@@ -27,33 +26,25 @@ async function runScript(
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "tearleads-downloads-deploy-")),
   );
-  async function write(path: string, source: string) {
-    const target = join(root, path);
-    mkdirSync(dirname(target), { recursive: true });
-    await Bun.write(target, source);
-    chmodSync(target, 0o755);
-  }
+  const write = createExecutableWriter(root, false);
   try {
-    await write(
-      "bin/git",
-      '#!/bin/sh\nprintf "%s\\n" "$DOWNLOADS_TEST_ROOT"\n',
-    );
-    await write(
-      "terraform/scripts/common.sh",
-      [
-        'load_secrets_env() { echo secrets >> "$DOWNLOADS_TEST_LOG"; }',
-        'export_tf_state_env() { echo state >> "$DOWNLOADS_TEST_LOG"; }',
-        "validate_cloudflare_env() { :; }",
-        "validate_domain_env() { :; }",
-      ].join("\n"),
-    );
-    await write(
-      "bin/terraform",
-      [
-        "#!/bin/sh",
-        'printf "terraform %s\\n" "$*" >> "$DOWNLOADS_TEST_LOG"',
-        '[ "$DOWNLOADS_TEST_FAIL_INIT" != true ] || [ "$2" != init ] || exit 8',
-      ].join("\n"),
+    await writeExecutables(
+      root,
+      {
+        "bin/git": '#!/bin/sh\nprintf "%s\\n" "$DOWNLOADS_TEST_ROOT"\n',
+        "terraform/scripts/common.sh": [
+          'load_secrets_env() { echo secrets >> "$DOWNLOADS_TEST_LOG"; }',
+          'export_tf_state_env() { echo state >> "$DOWNLOADS_TEST_LOG"; }',
+          "validate_cloudflare_env() { :; }",
+          "validate_domain_env() { :; }",
+        ],
+        "bin/terraform": [
+          "#!/bin/sh",
+          'printf "terraform %s\\n" "$*" >> "$DOWNLOADS_TEST_LOG"',
+          '[ "$DOWNLOADS_TEST_FAIL_INIT" != true ] || [ "$2" != init ] || exit 8',
+        ],
+      },
+      false,
     );
     for (const tier of ["prod", "staging"]) {
       const stack = `terraform/stacks/${tier}/downloads`;
@@ -73,24 +64,19 @@ async function runScript(
     const log = join(root, "calls.log");
     mkdirSync(dirname(join(root, script)), { recursive: true });
     cpSync(join(repoRoot, script), join(root, script));
-    const child = Bun.spawn(["bash", join(root, script), ...args], {
-      env: {
-        PATH: `${root}/bin:/usr/bin:/bin`,
-        DOWNLOADS_TEST_ROOT: root,
-        DOWNLOADS_TEST_LOG: log,
-        DOWNLOADS_TEST_FAIL_INIT: String(options.failInit ?? false),
+    const { exitCode, stderr } = await spawnAndCapture(
+      ["bash", join(root, script), ...args],
+      {
+        env: {
+          PATH: `${root}/bin:/usr/bin:/bin`,
+          DOWNLOADS_TEST_ROOT: root,
+          DOWNLOADS_TEST_LOG: log,
+          DOWNLOADS_TEST_FAIL_INIT: String(options.failInit ?? false),
+        },
+        ignoreStdout: true,
       },
-      stdout: "ignore",
-      stderr: "pipe",
-    });
-    const [exitCode, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stderr).text(),
-    ]);
-    const calls = (await Bun.file(log).exists())
-      ? (await Bun.file(log).text()).trim().split("\n")
-      : [];
-    return { exitCode, stderr, calls, root };
+    );
+    return { exitCode, stderr, calls: await readLogLines(log), root };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
