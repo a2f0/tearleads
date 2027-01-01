@@ -158,8 +158,12 @@ const METHODS: [DigestMethod; 4] = [
 impl DigestMethod {
     /// Asserts `changed`, which is not the accepted artifact, is refused.
     fn assert_refuses(&self, changed: ArtifactJson, message: &str) {
-        assert_ne!(changed.json, self.accepted);
-        let refusal = (self.call)(Some(changed)).unwrap().unwrap_err();
+        let field = self.field;
+        assert_ne!(changed.json, self.accepted, "{field}");
+        let answer = (self.call)(Some(changed));
+        let Ok(Err(refusal)) = answer else {
+            panic!("{field}: expected a refusal, got {answer:?}");
+        };
         assert_verification_refusal(&refusal, KeyingVerificationCode::InvalidShape, message);
     }
 }

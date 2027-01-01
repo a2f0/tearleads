@@ -16,7 +16,7 @@ use crate::keying::container::kek::{
     ContainerKekTarget, DocumentKekTargets, SealedMeasure, SealedText,
 };
 use crate::keying::document::MAX_SEALED_KEYRING_PART_BYTES;
-use crate::keying::{Draft, JsString, KeyingResult, canonical_text, read_artifact};
+use crate::keying::{Draft, JsString, canonical_text, read_artifact};
 use crate::{CoreError, encode_lower_hex};
 
 fn hex<'t>(digest: &[u8; 32]) -> Draft<'t> {
@@ -173,7 +173,7 @@ pub(super) fn check_sealed_artifact(
         Some(Artifact::PredecessorBridge(bridge)) => (bridge, "predecessor_bridge", Sealed::Bridge),
         Some(Artifact::SealedLength(sealed)) => (sealed, "sealed_length", Sealed::Length),
         Some(Artifact::KeyringKeyEpoch(key_epoch)) => {
-            return Ok(answer_of(kek::expected_sealed_container_kek_keyring_bytes(
+            return Ok(respond(kek::expected_sealed_container_kek_keyring_bytes(
                 *key_epoch,
             )));
         }
@@ -203,9 +203,5 @@ pub(super) fn check_sealed_artifact(
             )
         }
     })?;
-    Ok(answer_of(answer))
-}
-
-fn answer_of(answer: KeyingResult<u32>) -> CheckContainerKekSealedArtifactResponse {
-    respond(answer)
+    Ok(respond(answer))
 }
