@@ -3,7 +3,7 @@ import type {
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
 import { requireDirectOrganizationAccess } from "./access";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "./readModel/readModelChanges";
+import { requireOrganizationReadModelHeadLock } from "./readModel/readModelChanges";
 
 export function withOrganizationAdminTransaction<T>(
   db: ApiDatabase,
@@ -43,12 +43,6 @@ export async function requireSerializedOrganizationMutationAccess(input: {
     userId: input.userId,
   };
   await requireDirectOrganizationAccess(accessInput);
-  const headLocked = await lockOrganizationReadModelHeadForUpdateInTransaction(
-    input.tx,
-    input.organizationId,
-  );
-  if (!headLocked) {
-    throw new Error("Organization read-model cursor head is missing");
-  }
+  await requireOrganizationReadModelHeadLock(input.tx, input.organizationId);
   return requireDirectOrganizationAccess(accessInput);
 }

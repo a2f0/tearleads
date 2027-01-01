@@ -26,20 +26,22 @@ import {
   insertContainerMetadataBinding,
 } from "./metadataDocumentReservation";
 
+const STORED_CONTAINER_COLUMNS = {
+  createdAt: containers.createdAt,
+  systemSlot: containers.systemSlot,
+  depth: containers.depth,
+  id: containers.id,
+  organizationId: containers.organizationId,
+  parentId: containers.parentId,
+  updatedAt: containers.updatedAt,
+};
+
 async function loadContainerRow(
   executor: DatabaseTransaction,
   containerId: string,
 ): Promise<StoredContainerRow | null> {
   const [row] = await executor
-    .select({
-      createdAt: containers.createdAt,
-      systemSlot: containers.systemSlot,
-      depth: containers.depth,
-      id: containers.id,
-      organizationId: containers.organizationId,
-      parentId: containers.parentId,
-      updatedAt: containers.updatedAt,
-    })
+    .select(STORED_CONTAINER_COLUMNS)
     .from(containers)
     .where(eq(containers.id, containerId))
     .limit(1);
@@ -102,15 +104,7 @@ async function persistCreatedContainerStructure(
         updatedAt,
       })
       .onConflictDoNothing({ target: containers.id })
-      .returning({
-        createdAt: containers.createdAt,
-        systemSlot: containers.systemSlot,
-        depth: containers.depth,
-        id: containers.id,
-        organizationId: containers.organizationId,
-        parentId: containers.parentId,
-        updatedAt: containers.updatedAt,
-      }),
+      .returning(STORED_CONTAINER_COLUMNS),
   );
 
   if (!inserted) {
@@ -118,15 +112,7 @@ async function persistCreatedContainerStructure(
   }
 
   await insertContainerMetadataBinding(executor, state);
-  return {
-    createdAt: inserted.createdAt,
-    systemSlot: inserted.systemSlot,
-    depth: inserted.depth,
-    id: inserted.id,
-    organizationId: inserted.organizationId,
-    parentId: inserted.parentId,
-    updatedAt: inserted.updatedAt,
-  };
+  return inserted;
 }
 
 async function touchContainerStructure(
@@ -138,15 +124,7 @@ async function touchContainerStructure(
     .update(containers)
     .set({ updatedAt })
     .where(eq(containers.id, containerId))
-    .returning({
-      createdAt: containers.createdAt,
-      systemSlot: containers.systemSlot,
-      depth: containers.depth,
-      id: containers.id,
-      organizationId: containers.organizationId,
-      parentId: containers.parentId,
-      updatedAt: containers.updatedAt,
-    });
+    .returning(STORED_CONTAINER_COLUMNS);
   if (!updated) {
     throw new ContainerMutationError("Container not found", 404);
   }

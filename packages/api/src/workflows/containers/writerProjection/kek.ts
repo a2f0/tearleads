@@ -262,36 +262,27 @@ async function loadUserRecipientKeysForContainerKek(input: {
   return userRecipientKeys;
 }
 
+interface ContainerKekInput {
+  readonly parentKekState: VerifiedContainerKekState | null;
+  readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
+}
+
 export async function loadContainerKekState(
   context: ContainerWriterProjectionContext,
   manifest: VerifiedContainerAccessManifest,
-  input: {
-    readonly parentKekState: VerifiedContainerKekState | null;
-    readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
-  },
+  input: ContainerKekInput,
 ): Promise<ContainerKekProjection> {
   return cachedProjectionValue(
     context.containerKekStateByCacheKey,
-    containerKekStateCacheKey({
-      manifest,
-      parentKekState: input.parentKekState,
-      principalPolicies: input.principalPolicies,
-    }),
-    async () =>
-      loadUncachedContainerKekState(context, manifest, {
-        parentKekState: input.parentKekState,
-        principalPolicies: input.principalPolicies,
-      }),
+    containerKekStateCacheKey({ manifest, ...input }),
+    async () => loadUncachedContainerKekState(context, manifest, input),
   );
 }
 
 async function loadUncachedContainerKekState(
   context: ContainerWriterProjectionContext,
   manifest: VerifiedContainerAccessManifest,
-  input: {
-    readonly parentKekState: VerifiedContainerKekState | null;
-    readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
-  },
+  input: ContainerKekInput,
 ): Promise<ContainerKekProjection> {
   const containerKeyEpochId = manifest.state.containerKeyEpochId;
   if (!containerKeyEpochId) {

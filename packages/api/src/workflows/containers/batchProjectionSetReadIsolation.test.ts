@@ -10,6 +10,7 @@ import {
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
+import { manifestHeadHash } from "../../../test/helpers/containers/carriedRekeyCapSeed";
 import { createOwnedTree } from "../../../test/helpers/containers/ownedContainerTree";
 import { createPureApiDocument } from "../../../test/helpers/documents/pureApiDocumentOps";
 import { runQueryDocumentWriterProjectionsWorkflow } from "../documents/queryWriterProjections";
@@ -18,17 +19,9 @@ import { runQueryContainerWriterProjectionsWorkflow } from "./queryWriterProject
 type OwnedTree = Awaited<ReturnType<typeof createOwnedTree>>;
 
 async function documentHeadHash(documentId: string): Promise<string> {
-  const [head] = await db
-    .select({ manifestHash: accessManifestHeads.manifestHash })
-    .from(accessManifestHeads)
-    .where(
-      and(
-        eq(accessManifestHeads.objectKind, "document"),
-        eq(accessManifestHeads.objectId, documentId),
-      ),
-    );
-  if (!head) throw new Error("Expected a document head");
-  return head.manifestHash;
+  const manifestHash = await manifestHeadHash("document", documentId);
+  if (!manifestHash) throw new Error("Expected a document head");
+  return manifestHash;
 }
 
 /** One way to damage a document's stored rows, per set read of the batch. */
@@ -80,6 +73,32 @@ const documentDamage = {
 
 type DocumentDamage = keyof typeof documentDamage;
 const DAMAGES = Object.keys(documentDamage) as DocumentDamage[];
+
+const conflict = (code: string, error: string) => ({
+  code,
+  error,
+  status: 409,
+});
+
+/** How a document damaged in each way is refused. */
+const damageFailure: Record<DocumentDamage, object> = {
+  headless: conflict(
+    "document_projection_head_missing",
+    "Document manifest head missing",
+  ),
+  bundleless: conflict(
+    "document_projection_state_invalid",
+    "Document manifest bundle missing",
+  ),
+  linkless: conflict(
+    "document_projection_kek_targets_unavailable",
+    "Document link-set manifest has no linked containers",
+  ),
+  keyless: conflict(
+    "document_projection_content_key_bundle_missing",
+    "Document content-key bundle missing",
+  ),
+};
 
 /** The union KEK resolution fails on this container; each document falls back. */
 async function dropContainerKeyEpochs(containerId: string): Promise<void> {
@@ -150,44 +169,16 @@ test("a container the batch set reads cannot serve is refused alone, as its own 
     expect(batch.map((item) => item.containerId)).toEqual(containerIds);
     expect(batch.map(failureOf)).toEqual([
       null,
-      {
-        metadataDocument: {
-          code: "document_projection_head_missing",
-          error: "Document manifest head missing",
-          status: 409,
-        },
-      },
-      {
-        metadataDocument: {
-          code: "document_projection_state_invalid",
-          error: "Document manifest bundle missing",
-          status: 409,
-        },
-      },
-      {
-        metadataDocument: {
-          code: "document_projection_kek_targets_unavailable",
-          error: "Document link-set manifest has no linked containers",
-          status: 409,
-        },
-      },
-      {
-        metadataDocument: {
-          code: "document_projection_content_key_bundle_missing",
-          error: "Document content-key bundle missing",
-          status: 409,
-        },
-      },
+      ...DAMAGES.map((damage) => ({ metadataDocument: damageFailure[damage] })),
       {
         code: "container_not_found",
         error: "Container not found",
         status: 404,
       },
-      {
-        code: "container_projection_state_invalid",
-        error: "Container KEK epoch missing",
-        status: 409,
-      },
+      conflict(
+        "container_projection_state_invalid",
+        "Container KEK epoch missing",
+      ),
       { error: "Forbidden", status: 403 },
       null,
     ]);
@@ -256,36 +247,16 @@ test("a document the batch set reads cannot serve is refused alone, as its own r
     expect(batch.map((item) => item.documentId)).toEqual(documentIds);
     expect(batch.map(failureOf)).toEqual([
       null,
-      {
-        code: "document_projection_head_missing",
-        error: "Document manifest head missing",
-        status: 409,
-      },
-      {
-        code: "document_projection_state_invalid",
-        error: "Document manifest bundle missing",
-        status: 409,
-      },
-      {
-        code: "document_projection_kek_targets_unavailable",
-        error: "Document link-set manifest has no linked containers",
-        status: 409,
-      },
-      {
-        code: "document_projection_content_key_bundle_missing",
-        error: "Document content-key bundle missing",
-        status: 409,
-      },
+      ...DAMAGES.map((damage) => damageFailure[damage]),
       {
         code: "document_not_found",
         error: "Document not found",
         status: 404,
       },
-      {
-        code: "document_projection_kek_targets_unavailable",
-        error: `Container KEK epoch missing for container ${epochlessFolder}`,
-        status: 409,
-      },
+      conflict(
+        "document_projection_kek_targets_unavailable",
+        `Container KEK epoch missing for container ${epochlessFolder}`,
+      ),
       { error: "Forbidden", status: 403 },
       null,
     ]);

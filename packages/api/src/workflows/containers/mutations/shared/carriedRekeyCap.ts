@@ -1,10 +1,5 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import {
-  accessManifestContainerGrantProjection,
-  accessManifestDocumentLinkProjection,
-  accessManifestHeads,
-  containers,
-} from "@tearleads/api-shared/schema";
+import { containers } from "@tearleads/api-shared/schema";
 import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
@@ -13,6 +8,10 @@ import {
   ContainerMutationError,
   containerCarriedRekeyLimitReached,
 } from "../errors";
+import {
+  directlyGrantedContainersSql,
+  multiLinkedContainersSql,
+} from "./carriedRekeySeedSql";
 
 const carryNodeCountRowSchema = z.object({
   count: z.unknown(),
@@ -36,36 +35,11 @@ export async function countOrganizationCarriedRekeyNodes(
   const result = await executor.execute(sql`
     with recursive seeds as (
       select c.parent_id as id
-      from ${accessManifestHeads} head
-      inner join ${accessManifestContainerGrantProjection} grant_row
-        on grant_row.manifest_hash = head.manifest_hash
-       and grant_row.container_id = head.object_id
-      inner join ${containers} c
-        on c.id = head.object_id
-      where head.organization_id = ${uuidValue(organizationId)}
-        and head.object_kind = 'container'
-        and c.organization_id = ${uuidValue(organizationId)}
-        and c.depth >= 2
+      ${directlyGrantedContainersSql(organizationId, 2)}
         and c.parent_id is not null
       union
       select c.id as id
-      from ${accessManifestHeads} head
-      inner join ${accessManifestDocumentLinkProjection} link
-        on link.manifest_hash = head.manifest_hash
-       and link.document_id = head.object_id
-      inner join ${containers} c
-        on c.id = link.container_id
-      where head.organization_id = ${uuidValue(organizationId)}
-        and head.object_kind = 'document'
-        and c.organization_id = ${uuidValue(organizationId)}
-        and c.depth >= 1
-        and exists (
-          select 1
-          from ${accessManifestDocumentLinkProjection} sibling
-          where sibling.manifest_hash = head.manifest_hash
-            and sibling.document_id = head.object_id
-            and sibling.container_id <> link.container_id
-        )
+      ${multiLinkedContainersSql(organizationId, 1)}
     ),
     carry_nodes as (
       select c.id, c.parent_id, c.depth
