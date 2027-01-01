@@ -4,36 +4,32 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{HttpRequest, HttpResponse, StoragePort};
 use tearleads_client::repos::documents::{
     get_document, get_document_projection, list_document_container_links,
 };
 use tearleads_client::repos::history::get_history_checkpoint;
-use tearleads_core::canonical::StringMap;
 
-use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync::mutations::SyncLanePorts;
+use crate::blobs::{BlobStorePort, MemoryBlobStore};
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::tests::sync_container_query_helpers::{
-    encode_container_query_response, encode_document_query_response,
-};
+use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, authed_mock_client, status_resp,
 };
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::SeedError;
 use super::deterministic::{derive_stable_document_id, seed_local_id};
-use super::runner::{
-    SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,
-};
+use super::runner::SeedContinuityOnlineReport;
 use super::spec::load_continuity_assets;
-use super::tests_idempotency::{child_projection_from_create, updated_projection_from_mutation};
-use super::tests_metadata_guards::{NoRoster, build_meta_doc_projection};
+use super::tests_online_helpers::{
+    OnlineSeedFixture, apply_container_move_http, count_pending_attachments,
+    document_sync_pull_response, extract_doc_id_from_url, handle_container_query_http,
+    handle_create_container_with_meta_http, handle_document_create_with_projection,
+    run_online_seed_pass,
+};
 use super::tests_online_resume::{
-    OnlineSeedActor, OnlineSeedRun, build_mini_online_source, doc_create_ack,
-    handle_attachment_upload_http, handle_document_sync_ack,
+    OnlineSeedRun, build_mini_online_source, handle_attachment_upload_http,
+    handle_document_sync_ack,
 };
 
 pub(super) struct DocRecoveryServer {
@@ -46,6 +42,22 @@ pub(super) struct DocRecoveryServer {
     pub(super) sync_writes: usize,
     pub(super) sync_pulls: usize,
     pub(super) blob_stages: usize,
+}
+
+impl DocRecoveryServer {
+    pub(super) fn new(projections: BTreeMap<String, Value>, fail_first_stage: bool) -> Self {
+        Self {
+            projections,
+            doc_projections: BTreeMap::new(),
+            stored_updates: BTreeMap::new(),
+            force_409_existing: false,
+            fail_first_stage,
+            doc_posts: 0,
+            sync_writes: 0,
+            sync_pulls: 0,
+            blob_stages: 0,
+        }
+    }
 }
 
 pub(super) fn push_served_updates(
@@ -72,41 +84,13 @@ pub(super) fn push_served_updates(
 }
 
 fn handle_sync_endpoint(req: &HttpRequest, st: &mut DocRecoveryServer) -> HttpResponse {
-    let doc_id = req
-        .url
-        .split("/documents/")
-        .nth(1)
-        .unwrap()
-        .strip_suffix("/sync")
-        .unwrap()
-        .to_owned();
+    let doc_id = extract_doc_id_from_url(&req.url, "/sync").to_owned();
     let body: Value = serde_json::from_slice(&req.body).unwrap();
     let outgoing = body["outgoingUpdates"].as_array().unwrap();
     if outgoing.is_empty() {
         st.sync_pulls += 1;
         let updates = st.stored_updates.get(&doc_id).cloned().unwrap_or_default();
-        let through_id = updates
-            .last()
-            .and_then(|u| u.get("id"))
-            .cloned()
-            .unwrap_or(Value::Null);
-        return status_resp(
-            200,
-            &json!({
-                "documentId": doc_id,
-                "commitLsn": "0/16B3749",
-                "commitLsnMode": "tracked",
-                "acceptedOutgoingUpdateIds": [],
-                "contentKeyBundles": [],
-                "pullPage": {
-                    "hasMore": false,
-                    "nextCursor": Value::Null,
-                    "throughUpdateCount": updates.len(),
-                    "throughUpdateId": through_id,
-                },
-                "updates": updates,
-            }),
-        );
+        return document_sync_pull_response(&doc_id, &updates);
     }
     st.sync_writes += 1;
     push_served_updates(&mut st.stored_updates, &doc_id, outgoing);
@@ -118,60 +102,16 @@ fn handle_container_create_or_move(
     st: &mut DocRecoveryServer,
 ) -> Option<HttpResponse> {
     if req.url.ends_with("/containers/with-metadata-document") {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let mut ctr_req = body["container"].clone();
-        let cid = ctr_req["event"]["objectId"].as_str().unwrap().to_owned();
-        if st.force_409_existing && st.projections.contains_key(&cid) {
-            return Some(status_resp(
-                409,
-                &json!({ "code": "conflict", "error": "container already exists" }),
-            ));
-        }
-        let parent_id = ctr_req["body"]["parentContainerId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let sys_slot = body.get("systemSlot").and_then(Value::as_str);
-        let ctr_ack = ack_from_mutation_request(&ctr_req, None, None, Some(&parent_id), sys_slot);
-        if let Some(slot) = sys_slot {
-            ctr_req["body"]["systemSlot"] = json!(slot);
-        }
-        let parent_proj = st.projections.get(&parent_id).unwrap().clone();
-        let child_proj = child_projection_from_create(&parent_proj, &ctr_req, &ctr_ack);
-        let (meta_id, meta_proj) =
-            build_meta_doc_projection(&body["metadataDocument"], &child_proj);
-        st.projections.insert(cid, child_proj);
-        st.doc_projections.insert(meta_id, meta_proj);
-        return Some(status_resp(
-            201,
-            &json!({
-                "container": ctr_ack,
-                "metadataDocument": doc_create_ack(&body["metadataDocument"]),
-            }),
+        return Some(handle_create_container_with_meta_http(
+            req,
+            &mut st.projections,
+            Some(&mut st.doc_projections),
+            st.force_409_existing.then_some("container already exists"),
         ));
     }
     if req.url.ends_with("/move") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
-        let prev_proj = st.projections.get(&cid).unwrap().clone();
-        let prev_state = &prev_proj["path"].as_array().unwrap().last().unwrap()["state"];
-        let prev_kr = &prev_proj["containerKeks"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["keyring"];
-        let kr_opt = (!prev_kr.is_null()).then_some(prev_kr);
-        let ack = ack_from_mutation_request(&body, Some(prev_state), kr_opt, None, None);
-        let pid = body["body"]["parentContainerId"].as_str().unwrap();
-        let target_parent = st.projections.get(pid).cloned();
-        let next_proj = updated_projection_from_mutation(
-            &prev_proj,
-            target_parent.as_ref(),
-            &body,
-            &ack,
-            false,
-        );
-        st.projections.insert(cid, next_proj);
+        let ack = apply_container_move_http(&body, &mut st.projections);
         return Some(status_resp(200, &ack));
     }
     None
@@ -181,11 +121,10 @@ pub(super) fn handle_doc_recovery_http(
     req: &HttpRequest,
     srv: &RefCell<DocRecoveryServer>,
 ) -> HttpResponse {
-    let mut st = srv.borrow_mut();
+    let mut guard = srv.borrow_mut();
+    let st = &mut *guard;
     if req.url.ends_with("/containers/writer-projections/query") {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["containerIds"][0].as_str().unwrap();
-        return encode_container_query_response(&[st.projections.get(cid).unwrap()]);
+        return handle_container_query_http(req, &st.projections);
     }
     if req.url.ends_with("/documents/writer-projections/query") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -202,34 +141,22 @@ pub(super) fn handle_doc_recovery_http(
         }
         return encode_document_query_response(&projection);
     }
-    if let Some(resp) = handle_container_create_or_move(req, &mut st) {
+    if let Some(resp) = handle_container_create_or_move(req, st) {
         return resp;
     }
     if req.url.ends_with("/sync") && req.url.contains("/documents/") {
-        return handle_sync_endpoint(req, &mut st);
+        return handle_sync_endpoint(req, st);
     }
     if req.url.ends_with("/documents") {
         st.doc_posts += 1;
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let doc_id = body["event"]["objectId"].as_str().unwrap().to_owned();
-        if st.force_409_existing && st.doc_projections.contains_key(&doc_id) {
-            return status_resp(
-                409,
-                &json!({ "code": "conflict", "error": "document already exists" }),
-            );
-        }
-        let cid = body["body"]["containerId"].as_str().unwrap();
-        let ctr_proj = st.projections.get(cid).unwrap().clone();
-        let (stored_id, doc_proj) = build_meta_doc_projection(&body, &ctr_proj);
-        st.doc_projections.insert(stored_id.clone(), doc_proj);
-        if let Some(updates) = body
-            .get("initialSync")
-            .and_then(|s| s.get("outgoingUpdates"))
-            .and_then(Value::as_array)
-        {
-            push_served_updates(&mut st.stored_updates, &stored_id, updates);
-        }
-        return status_resp(201, &doc_create_ack(&body));
+        return handle_document_create_with_projection(
+            &body,
+            &st.projections,
+            &mut st.doc_projections,
+            &mut st.stored_updates,
+            st.force_409_existing.then_some("document already exists"),
+        );
     }
     if req.url.ends_with("/blobs/stages/multipart") {
         st.blob_stages += 1;
@@ -249,52 +176,7 @@ pub(super) fn run_recovery_online<H: tearleads_client::ports::HttpPort>(
     blobs: &mut MemoryBlobStore,
     run: &mut OnlineSeedRun<'_, '_, H>,
 ) -> Result<SeedContinuityOnlineReport, SeedError> {
-    let crypto = PureRustBulkCrypto;
-    let caller_keys = run.actor.alice.caller_keys();
-    let user_targets = StringMap::from([("user-alice".to_owned(), run.actor.alice.target.clone())]);
-    let empty_groups = StringMap::new();
-    let signers = signer_keys_for(&[run.actor.alice]);
-    let mut lane = SyncLanePorts::new(db, run.sync_client, &crypto, run.rng, run.held);
-    seed_continuity_online(
-        &mut lane,
-        blobs,
-        run.actor.clock,
-        run.source,
-        SeedContinuityOnlineInput {
-            organization_id: "org-1",
-            root_id: "ctr-root",
-            root_projection: run.actor.root_proj.clone(),
-            signing_private_key: run.actor.signing_key,
-            epoch1_user_encryption_secret_key: &run.actor.alice.kem_sk,
-            reference_date: Some("2026-04-01"),
-            mutation_ctx: make_ctx(
-                run.actor.alice,
-                &caller_keys,
-                &user_targets,
-                &empty_groups,
-                &signers,
-            ),
-            container_projections: BTreeMap::new(),
-            known_keks: StringMap::new(),
-            existing_grants: Vec::new(),
-            owner_self_contact_local_id: None,
-            owner_encapsulation_public_key_b64: None,
-        },
-        NoRoster::None,
-    )
-}
-
-fn count_pending_attachments(db: &mut impl StoragePort) -> i64 {
-    let res = db
-        .exec(&SqlQuery {
-            sql: r#"SELECT COUNT(*) FROM "document_pending_attachments""#.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    match res.rows.first().and_then(|r| r.columns.values().next()) {
-        Some(SqlValue::Integer(n)) => *n,
-        other => panic!("unexpected count result: {other:?}"),
-    }
+    run_online_seed_pass(db, blobs, run, BTreeMap::new())
 }
 
 fn assert_recovered_file_persisted(db: &mut impl StoragePort, file_local: &str, file_doc_id: &str) {
@@ -332,47 +214,38 @@ fn assert_pending_stage_cleaned_up(
 
 #[test]
 fn online_409_recovers_documents_resumes_attachments_and_reruns_cleanly() {
-    let dir = TempTestDir::new("seed-online-409-doc-recovery");
-    let mut rng = TestRng(151);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let signing_key = [61_u8; 32];
-    let srv = RefCell::new(DocRecoveryServer {
-        projections: BTreeMap::from([("ctr-root".to_owned(), root.writer_projection.clone())]),
-        doc_projections: BTreeMap::new(),
-        stored_updates: BTreeMap::new(),
-        force_409_existing: false,
-        fail_first_stage: true,
-        doc_posts: 0,
-        sync_writes: 0,
-        sync_pulls: 0,
-        blob_stages: 0,
-    });
+    let mut fx = OnlineSeedFixture::new("seed-online-409-doc-recovery", 151, [61_u8; 32]);
+    let srv = RefCell::new(DocRecoveryServer::new(
+        BTreeMap::from([("ctr-root".to_owned(), fx.env.root.writer_projection.clone())]),
+        true,
+    ));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_doc_recovery_http(req, &srv));
-    let mut sync_client = authed_mock_client(&mut http, &clock);
-    let mut held = HeldProjectionCitations::default();
-    let mut source = build_mini_online_source();
+    let mut sync_client = authed_mock_client(&mut http, &fx.env.clock);
+    let (mut source, mut held) = (
+        build_mini_online_source(),
+        HeldProjectionCitations::default(),
+    );
     let assets = load_continuity_assets(&mut source).unwrap();
-    let file_local =
-        seed_local_id(&signing_key, "ctr-root", &assets.dataset_sha256, "file/0").unwrap();
-
-    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
-    let mut run = OnlineSeedRun::new(&mut sync_client, &mut rng, &mut source, &mut held, actor);
+    let file_local = seed_local_id(
+        &fx.env.signing_key,
+        "ctr-root",
+        &assets.dataset_sha256,
+        "file/0",
+    )
+    .unwrap();
+    let mut run = fx
+        .env
+        .run(&mut sync_client, &mut fx.rng, &mut source, &mut held);
 
     // Device 1 creates Contacts, contact/0, note/0, file/0, then fails staging file/0's attachment.
-    let mut db1 = open_chacha_db(&dir, "dev1.db", 153);
-    let mut blobs1 = MemoryBlobStore::new();
-    seed_container(&mut db1, "ctr-root", "org-1", None, true);
+    let (mut db1, mut blobs1) = fx.env.open_seeded_db("dev1.db", 153);
     let err1 = run_recovery_online(&mut db1, &mut blobs1, &mut run);
     assert!(matches!(err1, Err(SeedError::Sync(_))));
     assert_pending_stage_cleaned_up(&mut db1, &mut blobs1, &file_local);
 
     // Device 2 starts with a fresh DB (crash before local save) and hits 409 on Contacts + 3 docs.
     srv.borrow_mut().force_409_existing = true;
-    let mut db2 = open_chacha_db(&dir, "dev2.db", 155);
-    let mut blobs2 = MemoryBlobStore::new();
-    seed_container(&mut db2, "ctr-root", "org-1", None, true);
+    let (mut db2, mut blobs2) = fx.env.open_seeded_db("dev2.db", 155);
     let r2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(
         (

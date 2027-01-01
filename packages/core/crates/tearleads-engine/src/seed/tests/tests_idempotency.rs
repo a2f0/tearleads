@@ -13,10 +13,9 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{SyncLanePorts, derive_container_manifest_from_state};
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, make_system_folder_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan,
+    make_system_folder_plan, signer_keys_for, status_resp,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
@@ -24,10 +23,13 @@ use super::SeedError;
 use super::deterministic::{SYNC_REFUSALS_NAMESPACE, derive_seed_local_id};
 use super::refusals::{
     SeedReadOnlyCollaboratorInput, SeedReadOnlyCollaboratorResult,
-    SeedSyncRefusalsOwnerRemoteResult, SeedSyncRefusalsRemoteInput,
-    seed_read_only_collaborator_refusal_share, seed_sync_refusals_owner_remote,
+    SeedSyncRefusalsOwnerRemoteResult, seed_read_only_collaborator_refusal_share,
 };
 use super::roster::{MemberRegistrar, RegisteredSeedMember};
+use super::tests_online_helpers::{
+    OwnerRefusalsRunSpec, apply_container_move_http, apply_container_share_http,
+    handle_container_query_http, handle_create_container_with_meta_http, run_owner_refusals_remote,
+};
 use super::tests_online_resume::{doc_create_ack, handle_document_sync_ack};
 use super::tests_refusals::seed_owner_trash_container;
 
@@ -252,62 +254,21 @@ fn handle_idempotent_refusal_http(
     let mut st = state.borrow_mut();
     if req.url.ends_with("/containers/writer-projections/query") {
         st.calls.push("query-containers".to_owned());
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["containerIds"][0].as_str().unwrap();
-        let proj = st.projections.get(cid).unwrap();
-        return encode_container_query_response(&[proj]);
+        return handle_container_query_http(req, &st.projections);
     }
     if req.url.ends_with("/containers/with-metadata-document") {
         st.calls.push("create-container".to_owned());
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let ctr_req = &body["container"];
-        let parent_id = ctr_req["body"]["parentContainerId"].as_str().unwrap();
-        let ctr_ack = ack_from_mutation_request(ctr_req, None, None, Some(parent_id), None);
-        let cid = ctr_ack["containerId"].as_str().unwrap().to_owned();
-        let parent_proj = st.projections.get(parent_id).unwrap().clone();
-        let child_proj = child_projection_from_create(&parent_proj, ctr_req, &ctr_ack);
-        st.projections.insert(cid, child_proj);
-        return status_resp(
-            201,
-            &json!({
-                "container": ctr_ack,
-                "metadataDocument": doc_create_ack(&body["metadataDocument"]),
-            }),
-        );
+        return handle_create_container_with_meta_http(req, &mut st.projections, None, None);
     }
-    if req.url.ends_with("/move") || req.url.ends_with("/share") {
-        let is_share = req.url.ends_with("/share");
-        st.calls.push(if is_share {
-            "share-container".to_owned()
-        } else {
-            "move-container".to_owned()
-        });
+    if req.url.ends_with("/share") {
+        st.calls.push("share-container".to_owned());
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
-        let prev_proj = st.projections.get(&cid).unwrap().clone();
-        let prev_state = &prev_proj["path"].as_array().unwrap().last().unwrap()["state"];
-        let prev_kr = &prev_proj["containerKeks"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["keyring"];
-        let kr_opt = (!prev_kr.is_null()).then_some(prev_kr);
-        let ack = ack_from_mutation_request(&body, Some(prev_state), kr_opt, None, None);
-        let target_parent = if is_share {
-            None
-        } else {
-            let pid = body["body"]["parentContainerId"].as_str().unwrap();
-            st.projections.get(pid).cloned()
-        };
-        let next_proj = updated_projection_from_mutation(
-            &prev_proj,
-            target_parent.as_ref(),
-            &body,
-            &ack,
-            is_share,
-        );
-        st.projections.insert(cid, next_proj);
-        return status_resp(200, &ack);
+        return status_resp(200, &apply_container_share_http(&body, &mut st.projections));
+    }
+    if req.url.ends_with("/move") {
+        st.calls.push("move-container".to_owned());
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        return status_resp(200, &apply_container_move_http(&body, &mut st.projections));
     }
     if req.url.ends_with("/sync") && req.url.contains("/documents/") {
         st.calls.push("sync-metadata".to_owned());
@@ -367,35 +328,18 @@ impl<S: StoragePort> IdemRefusalStores<'_, S> {
     ) {
         let crypto = PureRustBulkCrypto;
         let empty_groups = StringMap::new();
-        let owner_keys = actors.owner.caller_keys();
-        let owner_targets =
-            StringMap::from([("user-owner".to_owned(), actors.owner.target.clone())]);
-        let owner_signers = signer_keys_for(&[actors.owner]);
-        let owner_ctx = make_ctx(
-            actors.owner,
-            &owner_keys,
-            &owner_targets,
-            &empty_groups,
-            &owner_signers,
-        );
-        let owner_res = seed_sync_refusals_owner_remote(
+        let owner_res = run_owner_refusals_remote(
             self.owner_db,
             client,
-            &crypto,
             rng,
             self.owner_held,
-            SeedSyncRefusalsRemoteInput {
-                organization_id: "org-owner",
-                root_id: "ctr-root",
-                root_projection: actors.root_proj.clone(),
-                trash_projection: actors.trash_proj.clone(),
+            &OwnerRefusalsRunSpec {
+                owner: actors.owner,
+                root_projection: actors.root_proj,
+                trash_projection: actors.trash_proj,
                 signing_private_key: &[21_u8; 32],
-                guide_text: None,
-                mutation_ctx: owner_ctx,
-                known_keks: StringMap::new(),
             },
-        )
-        .unwrap();
+        );
         let collab_keys = actors.collab.caller_keys();
         let collab_targets = StringMap::from([
             ("user-collab".to_owned(), actors.collab.target.clone()),

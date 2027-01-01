@@ -4,11 +4,10 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, RngPort, StoragePort};
+use tearleads_client::ports::{HttpRequest, RngPort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{get_document, get_document_projection};
 use tearleads_client::repos::history::{get_history_checkpoint, list_history_tail_updates};
-use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
@@ -18,14 +17,14 @@ use crate::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, PrincipalHeadRef,
     PrincipalProjectionEntry,
 };
-use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
+    DynamicMockHttp, UserActor, authed_mock_client, make_root_plan,
 };
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 use super::SeedError;
 use super::deterministic::{
@@ -37,14 +36,16 @@ use super::document_builder::{
 };
 use super::documents::SeedDocument;
 use super::ordered_json::OrderedFields;
-use super::refusals::{SeedSyncRefusalsRemoteInput, seed_sync_refusals_owner_remote};
 use super::roster::{MemberRegistrar, RegisteredSeedMember};
 use super::spec::{MemoryAssetSource, load_continuity_assets};
 use super::tests_doc_recovery::{
     DocRecoveryServer, handle_doc_recovery_http, push_served_updates, run_recovery_online,
 };
 use super::tests_metadata_guards::build_meta_doc_projection;
-use super::tests_online_resume::{OnlineSeedActor, OnlineSeedRun, pack_online_source};
+use super::tests_online_helpers::{
+    OnlineSeedFixture, OwnerRefusalsRunSpec, run_owner_refusals_remote,
+};
+use super::tests_online_resume::pack_online_source;
 use super::tests_refusals::seed_owner_trash_container;
 
 fn folder_only_source(folder_name: &str) -> MemoryAssetSource {
@@ -59,35 +60,23 @@ fn folder_only_source(folder_name: &str) -> MemoryAssetSource {
 
 #[test]
 fn fresh_db_409_recovers_remote_metadata_without_overwriting_and_persists_locally() {
-    let dir = TempTestDir::new("seed-online-409-meta-recovery");
-    let mut rng = TestRng(131);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let srv = RefCell::new(DocRecoveryServer {
-        projections: BTreeMap::from([("ctr-root".to_owned(), root.writer_projection.clone())]),
-        doc_projections: BTreeMap::new(),
-        stored_updates: BTreeMap::new(),
-        force_409_existing: false,
-        fail_first_stage: false,
-        doc_posts: 0,
-        sync_writes: 0,
-        sync_pulls: 0,
-        blob_stages: 0,
-    });
+    let mut fx = OnlineSeedFixture::new("seed-online-409-meta-recovery", 131, [51_u8; 32]);
+    let srv = RefCell::new(DocRecoveryServer::new(
+        BTreeMap::from([("ctr-root".to_owned(), fx.env.root.writer_projection.clone())]),
+        false,
+    ));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_doc_recovery_http(req, &srv));
-    let mut sync_client = authed_mock_client(&mut http, &clock);
-    let mut held = HeldProjectionCitations::default();
-    let signing_key = [51_u8; 32];
-    let mut src = folder_only_source("SharedDocs");
-
-    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
-    let mut run = OnlineSeedRun::new(&mut sync_client, &mut rng, &mut src, &mut held, actor);
+    let mut sync_client = authed_mock_client(&mut http, &fx.env.clock);
+    let (mut src, mut held) = (
+        folder_only_source("SharedDocs"),
+        HeldProjectionCitations::default(),
+    );
+    let mut run = fx
+        .env
+        .run(&mut sync_client, &mut fx.rng, &mut src, &mut held);
 
     // Device 1 creates Contacts + SharedDocs and commits their metadata updates to the server.
-    let mut db1 = open_chacha_db(&dir, "dev1.db", 133);
-    let mut blobs1 = MemoryBlobStore::new();
-    seed_container(&mut db1, "ctr-root", "org-1", None, true);
+    let (mut db1, mut blobs1) = fx.env.open_seeded_db("dev1.db", 133);
     let r1 = run_recovery_online(&mut db1, &mut blobs1, &mut run).unwrap();
     assert_eq!(srv.borrow().sync_writes, 2);
 
@@ -95,14 +84,12 @@ fn fresh_db_409_recovers_remote_metadata_without_overwriting_and_persists_locall
     srv.borrow_mut().force_409_existing = true;
     srv.borrow_mut().sync_writes = 0;
     srv.borrow_mut().sync_pulls = 0;
-    let mut db2 = open_chacha_db(&dir, "dev2.db", 137);
-    let mut blobs2 = MemoryBlobStore::new();
-    seed_container(&mut db2, "ctr-root", "org-1", None, true);
+    let (mut db2, mut blobs2) = fx.env.open_seeded_db("dev2.db", 137);
     let r2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(r2.folders_existing, 1);
     assert_eq!(srv.borrow().sync_pulls, 2);
     assert_eq!(srv.borrow().sync_writes, 0);
-    let folder_id = seed_folder_id(&signing_key, "ctr-root", "SharedDocs").unwrap();
+    let folder_id = seed_folder_id(&fx.env.signing_key, "ctr-root", "SharedDocs").unwrap();
     assert_eq!(
         get_container(&mut db2, &folder_id)
             .unwrap()
@@ -180,30 +167,20 @@ fn preload_tampered_file_server(
             .as_array()
             .unwrap(),
     );
-    DocRecoveryServer {
-        projections: BTreeMap::from([("ctr-root".to_owned(), root_proj.clone())]),
-        doc_projections: BTreeMap::from([(stored_id, tampered_proj)]),
-        stored_updates,
-        force_409_existing: true,
-        fail_first_stage: false,
-        doc_posts: 0,
-        sync_writes: 0,
-        sync_pulls: 0,
-        blob_stages: 0,
-    }
+    let mut srv = DocRecoveryServer::new(
+        BTreeMap::from([("ctr-root".to_owned(), root_proj.clone())]),
+        false,
+    );
+    srv.doc_projections.insert(stored_id, tampered_proj);
+    srv.stored_updates = stored_updates;
+    srv.force_409_existing = true;
+    srv
 }
 
 #[test]
 fn online_409_rejects_tampered_remote_doc_and_rolls_back_history() {
-    let dir = TempTestDir::new("seed-online-409-tampered");
-    let mut db = open_chacha_db(&dir, "tampered.db", 161);
-    let mut blobs = MemoryBlobStore::new();
-    let mut rng = TestRng(163);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    seed_container(&mut db, "ctr-root", "org-1", None, true);
-    let signing_key = [63_u8; 32];
+    let mut fx = OnlineSeedFixture::new("seed-online-409-tampered", 163, [63_u8; 32]);
+    let (mut db, mut blobs) = fx.env.open_seeded_db("tampered.db", 161);
 
     let seed_json = json!({
         "schemaVersion": 10,
@@ -217,20 +194,26 @@ fn online_409_rejects_tampered_remote_doc_and_rolls_back_history() {
     .to_string();
     let mut source = pack_online_source(seed_json);
     let assets = load_continuity_assets(&mut source).unwrap();
-    let file_local =
-        seed_local_id(&signing_key, "ctr-root", &assets.dataset_sha256, "file/0").unwrap();
+    let file_local = seed_local_id(
+        &fx.env.signing_key,
+        "ctr-root",
+        &assets.dataset_sha256,
+        "file/0",
+    )
+    .unwrap();
     let srv = RefCell::new(preload_tampered_file_server(
-        &mut rng,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
+        &mut fx.rng,
+        &fx.env.alice,
+        &fx.env.root.writer_projection,
+        &fx.env.signing_key,
         &file_local,
     ));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_doc_recovery_http(req, &srv));
-    let mut sync_client = authed_mock_client(&mut http, &clock);
+    let mut sync_client = authed_mock_client(&mut http, &fx.env.clock);
     let mut held = HeldProjectionCitations::default();
-    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
-    let mut run = OnlineSeedRun::new(&mut sync_client, &mut rng, &mut source, &mut held, actor);
+    let mut run = fx
+        .env
+        .run(&mut sync_client, &mut fx.rng, &mut source, &mut held);
     let err = run_recovery_online(&mut db, &mut blobs, &mut run).unwrap_err();
     assert!(matches!(err, SeedError::VerificationFailed(_)));
     assert_eq!(srv.borrow().blob_stages, 0);
@@ -255,7 +238,6 @@ fn online_409_rejects_tampered_remote_doc_and_rolls_back_history() {
 #[test]
 fn remote_refusal_note_409_recovers_verified_notes_on_fresh_db() {
     let dir = TempTestDir::new("seed-refusal-409-recovery");
-    let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(171);
     let clock = FixedClock(1_775_001_600_000);
     let owner = UserActor::new(&mut rng, "org-owner", "user-owner", "dev-owner");
@@ -263,62 +245,31 @@ fn remote_refusal_note_409_recovers_verified_notes_on_fresh_db() {
     let trash = make_root_plan(&mut rng, "org-owner", "ctr-trash", &owner);
     let signing_key = [67_u8; 32];
 
-    let srv = RefCell::new(DocRecoveryServer {
-        projections: BTreeMap::from([
+    let srv = RefCell::new(DocRecoveryServer::new(
+        BTreeMap::from([
             ("ctr-root".to_owned(), root.writer_projection.clone()),
             ("ctr-trash".to_owned(), trash.writer_projection.clone()),
         ]),
-        doc_projections: BTreeMap::new(),
-        stored_updates: BTreeMap::new(),
-        force_409_existing: false,
-        fail_first_stage: false,
-        doc_posts: 0,
-        sync_writes: 0,
-        sync_pulls: 0,
-        blob_stages: 0,
-    });
+        false,
+    ));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_doc_recovery_http(req, &srv));
     let mut client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();
-    let owner_keys = owner.caller_keys();
-    let owner_targets = StringMap::from([("user-owner".to_owned(), owner.target.clone())]);
-    let empty_groups = StringMap::new();
-    let owner_signers = signer_keys_for(&[&owner]);
-    let mut run_owner = |db: &mut dyn StoragePort| {
-        seed_sync_refusals_owner_remote(
-            db,
-            &mut client,
-            &crypto,
-            &mut rng,
-            &mut held,
-            SeedSyncRefusalsRemoteInput {
-                organization_id: "org-owner",
-                root_id: "ctr-root",
-                root_projection: root.writer_projection.clone(),
-                trash_projection: trash.writer_projection.clone(),
-                signing_private_key: &signing_key,
-                guide_text: None,
-                mutation_ctx: make_ctx(
-                    &owner,
-                    &owner_keys,
-                    &owner_targets,
-                    &empty_groups,
-                    &owner_signers,
-                ),
-                known_keks: StringMap::new(),
-            },
-        )
-        .unwrap()
+    let spec = OwnerRefusalsRunSpec {
+        owner: &owner,
+        root_projection: &root.writer_projection,
+        trash_projection: &trash.writer_projection,
+        signing_private_key: &signing_key,
     };
 
     let mut db1 = open_chacha_db(&dir, "owner1.db", 173);
     seed_owner_trash_container(&mut db1);
-    let first = run_owner(&mut db1);
+    let first = run_owner_refusals_remote(&mut db1, &mut client, &mut rng, &mut held, &spec);
 
     srv.borrow_mut().force_409_existing = true;
     let mut db2 = open_chacha_db(&dir, "owner2.db", 175);
     seed_owner_trash_container(&mut db2);
-    let recovered = run_owner(&mut db2);
+    let recovered = run_owner_refusals_remote(&mut db2, &mut client, &mut rng, &mut held, &spec);
     assert_eq!(recovered, first);
 
     let guide_local =

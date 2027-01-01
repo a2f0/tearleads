@@ -5,33 +5,26 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
-use tearleads_core::canonical::{
-    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
-};
 
-use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::blobs::MemoryBlobStore;
 use crate::sync::SyncError;
-use crate::sync::hex_lower;
-use crate::sync::mutations::{SyncLanePorts, derive_document_link_set_manifest_from_state};
 use crate::sync::projections_wire::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
     to_served_access_manifest_bundle,
 };
-use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, UserActor, authed_mock_client, status_resp,
 };
-use crate::test_support::{
-    FixedClock, TempTestDir, TestRng, make_bind_ack_from_request, open_chacha_db, seed_container,
-};
+use crate::test_support::{FixedClock, TestRng, make_bind_ack_from_request};
 
 use super::SeedError;
 use super::deterministic::seed_digest_bytes;
-use super::runner::{SeedContinuityOnlineInput, seed_continuity_online};
 use super::spec::MemoryAssetSource;
-use super::tests_idempotency::child_projection_from_create;
-use super::tests_metadata_guards::NoRoster;
+use super::tests_online_helpers::{
+    OnlineSeedFixture, build_doc_link_set_manifest_bundle, extract_doc_id_from_url,
+    handle_container_query_http, handle_create_container_with_meta_http, run_online_seed_pass,
+    unavailable_doc_projection_response,
+};
 
 pub(super) fn build_mini_online_source() -> MemoryAssetSource {
     let seed_json = json!({
@@ -92,49 +85,16 @@ fn handle_stateful_online_http(
     let mut st = state.borrow_mut();
     if req.url.ends_with("/containers/writer-projections/query") {
         st.projection_queries += 1;
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["containerIds"][0].as_str().unwrap();
-        let proj = st.projections.get(cid).unwrap();
-        return encode_container_query_response(&[proj]);
+        return handle_container_query_http(req, &st.projections);
     }
     if req.url.ends_with("/documents/writer-projections/query") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let did = body["documentIds"][0].as_str().unwrap();
-        return status_resp(
-            200,
-            &json!({
-                "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
-                "results": [{
-                    "documentId": did,
-                    "failure": { "status": 404, "code": "not_found", "error": "unavailable" }
-                }]
-            }),
-        );
+        return unavailable_doc_projection_response(did, "unavailable");
     }
     if req.url.ends_with("/containers/with-metadata-document") {
         st.container_creates += 1;
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let mut ctr_req = body["container"].clone();
-        let parent_id = ctr_req["body"]["parentContainerId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let sys_slot = body.get("systemSlot").and_then(Value::as_str);
-        let ctr_ack = ack_from_mutation_request(&ctr_req, None, None, Some(&parent_id), sys_slot);
-        if let Some(slot) = sys_slot {
-            ctr_req["body"]["systemSlot"] = json!(slot);
-        }
-        let cid = ctr_ack["containerId"].as_str().unwrap().to_owned();
-        let parent_proj = st.projections.get(&parent_id).unwrap().clone();
-        let child_proj = child_projection_from_create(&parent_proj, &ctr_req, &ctr_ack);
-        st.projections.insert(cid, child_proj);
-        return status_resp(
-            201,
-            &json!({
-                "container": ctr_ack,
-                "metadataDocument": doc_create_ack(&body["metadataDocument"]),
-            }),
-        );
+        return handle_create_container_with_meta_http(req, &mut st.projections, None, None);
     }
     if req.url.ends_with("/purge") && req.url.contains("/documents/") {
         return status_resp(
@@ -199,42 +159,8 @@ fn run_online_pass<H: HttpPort>(
     blobs: &mut MemoryBlobStore,
     run: &mut OnlineSeedRun<'_, '_, H>,
 ) -> Result<super::runner::SeedContinuityOnlineReport, SeedError> {
-    let crypto = PureRustBulkCrypto;
-    let caller_keys = run.actor.alice.caller_keys();
-    let mut user_targets = StringMap::new();
-    user_targets.insert("user-alice".to_owned(), run.actor.alice.target.clone());
-    let empty_groups = StringMap::new();
-    let signers = signer_keys_for(&[run.actor.alice]);
-    let mut initial_projs = BTreeMap::new();
-    initial_projs.insert("ctr-root".to_owned(), run.actor.root_proj.clone());
-    let mut lane = SyncLanePorts::new(db, run.sync_client, &crypto, run.rng, run.held);
-    seed_continuity_online(
-        &mut lane,
-        blobs,
-        run.actor.clock,
-        run.source,
-        SeedContinuityOnlineInput {
-            organization_id: "org-1",
-            root_id: "ctr-root",
-            root_projection: run.actor.root_proj.clone(),
-            signing_private_key: run.actor.signing_key,
-            epoch1_user_encryption_secret_key: &run.actor.alice.kem_sk,
-            reference_date: Some("2026-04-01"),
-            mutation_ctx: make_ctx(
-                run.actor.alice,
-                &caller_keys,
-                &user_targets,
-                &empty_groups,
-                &signers,
-            ),
-            container_projections: initial_projs,
-            known_keks: StringMap::new(),
-            existing_grants: Vec::new(),
-            owner_self_contact_local_id: None,
-            owner_encapsulation_public_key_b64: None,
-        },
-        NoRoster::None,
-    )
+    let initial_projs = BTreeMap::from([("ctr-root".to_owned(), run.actor.root_proj.clone())]);
+    run_online_seed_pass(db, blobs, run, initial_projs)
 }
 
 pub(super) struct OnlineSeedRun<'a, 'c, H: HttpPort> {
@@ -263,35 +189,35 @@ impl<'a, 'c, H: HttpPort> OnlineSeedRun<'a, 'c, H> {
     }
 }
 
-#[test]
-fn online_seeding_retries_vacant_attachments_and_reruns_with_empty_projections() {
-    let dir = TempTestDir::new("seed-online-resume-att");
-    let mut db = open_chacha_db(&dir, "resume.db", 91);
-    let mut blobs = MemoryBlobStore::new();
-    let mut rng = TestRng(93);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    seed_container(&mut db, "ctr-root", "org-1", None, true);
-
-    let mut initial_projs = BTreeMap::new();
-    initial_projs.insert("ctr-root".to_owned(), root.writer_projection.clone());
-    let srv = RefCell::new(StatefulOnlineMock {
-        projections: initial_projs,
-        fail_first_stage: true,
-        force_doc_409: false,
+fn make_stateful_online_mock(
+    root_proj: Value,
+    fail_first_stage: bool,
+    force_doc_409: bool,
+) -> RefCell<StatefulOnlineMock> {
+    RefCell::new(StatefulOnlineMock {
+        projections: BTreeMap::from([("ctr-root".to_owned(), root_proj)]),
+        fail_first_stage,
+        force_doc_409,
         doc_posts: 0,
         container_creates: 0,
         projection_queries: 0,
-    });
-    let mut http = build_stateful_http(&srv);
-    let mut sync_client = authed_mock_client(&mut http, &clock);
-    let mut source = build_mini_online_source();
-    let mut held = HeldProjectionCitations::default();
+    })
+}
 
-    let signing_key = [33_u8; 32];
-    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
-    let mut run = OnlineSeedRun::new(&mut sync_client, &mut rng, &mut source, &mut held, actor);
+#[test]
+fn online_seeding_retries_vacant_attachments_and_reruns_with_empty_projections() {
+    let mut fx = OnlineSeedFixture::new("seed-online-resume-att", 93, [33_u8; 32]);
+    let (mut db, mut blobs) = fx.env.open_seeded_db("resume.db", 91);
+    let srv = make_stateful_online_mock(fx.env.root.writer_projection.clone(), true, false);
+    let mut http = build_stateful_http(&srv);
+    let mut sync_client = authed_mock_client(&mut http, &fx.env.clock);
+    let (mut source, mut held) = (
+        build_mini_online_source(),
+        HeldProjectionCitations::default(),
+    );
+    let mut run = fx
+        .env
+        .run(&mut sync_client, &mut fx.rng, &mut source, &mut held);
 
     // Run 1 persists contact/0, note/0, and file/0, then fails staging attachment.
     let err = run_online_pass(&mut db, &mut blobs, &mut run).unwrap_err();
@@ -324,33 +250,18 @@ fn online_seeding_retries_vacant_attachments_and_reruns_with_empty_projections()
 
 #[test]
 fn online_seeding_fails_cleanly_when_409_doc_projection_is_unavailable() {
-    let dir = TempTestDir::new("seed-online-409");
-    let mut db = open_chacha_db(&dir, "conflict.db", 95);
-    let mut blobs = MemoryBlobStore::new();
-    let mut rng = TestRng(97);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    seed_container(&mut db, "ctr-root", "org-1", None, true);
-
-    let mut initial_projs = BTreeMap::new();
-    initial_projs.insert("ctr-root".to_owned(), root.writer_projection.clone());
-    let srv = RefCell::new(StatefulOnlineMock {
-        projections: initial_projs,
-        fail_first_stage: false,
-        force_doc_409: true,
-        doc_posts: 0,
-        container_creates: 0,
-        projection_queries: 0,
-    });
+    let mut fx = OnlineSeedFixture::new("seed-online-409", 97, [35_u8; 32]);
+    let (mut db, mut blobs) = fx.env.open_seeded_db("conflict.db", 95);
+    let srv = make_stateful_online_mock(fx.env.root.writer_projection.clone(), false, true);
     let mut http = build_stateful_http(&srv);
-    let mut sync_client = authed_mock_client(&mut http, &clock);
-    let mut source = build_mini_online_source();
-    let mut held = HeldProjectionCitations::default();
-
-    let signing_key = [35_u8; 32];
-    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
-    let mut run = OnlineSeedRun::new(&mut sync_client, &mut rng, &mut source, &mut held, actor);
+    let mut sync_client = authed_mock_client(&mut http, &fx.env.clock);
+    let (mut source, mut held) = (
+        build_mini_online_source(),
+        HeldProjectionCitations::default(),
+    );
+    let mut run = fx
+        .env
+        .run(&mut sync_client, &mut fx.rng, &mut source, &mut held);
     let err = run_online_pass(&mut db, &mut blobs, &mut run).unwrap_err();
     assert!(matches!(
         err,
@@ -360,13 +271,7 @@ fn online_seeding_fails_cleanly_when_409_doc_projection_is_unavailable() {
 
 pub(super) fn handle_document_sync_ack(req: &HttpRequest) -> HttpResponse {
     let body: Value = serde_json::from_slice(&req.body).unwrap();
-    let doc_id = req
-        .url
-        .split("/documents/")
-        .nth(1)
-        .unwrap()
-        .strip_suffix("/sync")
-        .unwrap();
+    let doc_id = extract_doc_id_from_url(&req.url, "/sync");
     let accepted: Vec<Value> = body
         .get("outgoingUpdates")
         .and_then(Value::as_array)
@@ -450,37 +355,16 @@ pub(super) fn handle_attachment_upload_http(req: &HttpRequest) -> HttpResponse {
 }
 
 pub(super) fn doc_create_ack(req: &Value) -> Value {
-    let ev = &req["event"];
-    let body = &req["body"];
-    let ev_hash = hex_lower(&keying_domain_hash(
-        KeyingHashDomain::AccessEvent,
-        &parse_canonical_json(&serde_json::to_string(ev).unwrap()).unwrap(),
-    ));
-    let derived = derive_document_link_set_manifest_from_state(&json!({
-        "version": 1,
-        "documentId": ev["objectId"],
-        "organizationId": ev["organizationId"],
-        "epoch": 1,
-        "previousManifestHash": Value::Null,
-        "eventHash": ev_hash,
-        "linkedContainerIds": [body["containerId"]],
-    }))
-    .unwrap();
-    let full = json!({
-        "event": { "body": body, "event": ev, "eventHash": ev_hash },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
+    let (ev_hash, manifest_hash, full) = build_doc_link_set_manifest_bundle(req);
     let digest =
         compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap())
             .unwrap();
     let mut ack = json!({
-        "id": ev["objectId"],
+        "id": req["event"]["objectId"],
         "bundleDigest": digest,
         "contentKeyEpoch": 1,
         "eventHash": ev_hash,
-        "manifestHash": derived.manifest_hash,
+        "manifestHash": manifest_hash,
         "targetHash": req["contentKeyBundle"]["targetHash"],
         "createdAt": "2026-04-01T00:00:00.000Z",
     });

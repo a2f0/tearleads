@@ -4,9 +4,10 @@
 
 use loro::LoroDoc;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
+    DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
+    upsert_document,
 };
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
 use tearleads_core::canonical::StringMap;
@@ -26,7 +27,7 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
-use super::deterministic::seed_system_container_id;
+use super::deterministic::{seed_folder_id, seed_system_container_id};
 use super::runner::{
     LocalSeedSyncMode, SeedContinuityLocalInput, SeedContinuityLocalReport, seed_continuity_local,
 };
@@ -124,6 +125,76 @@ pub(super) fn v9_verify_input(key: &[u8; 32]) -> VerifySeedLocalInput<'_> {
         owner_self_contact_local_id: None,
         owner_encapsulation_public_key_b64: None,
     }
+}
+
+pub(super) fn v9_owner_local_input<'a>(
+    key: &'a [u8; 32],
+    enc_key: Option<&'a [u8; 32]>,
+) -> SeedContinuityLocalInput<'a> {
+    SeedContinuityLocalInput {
+        writer_user_id: "user-owner",
+        epoch1_user_encryption_secret_key: enc_key.map(<[u8; 32]>::as_slice),
+        runtime_peer_seed: None,
+        ..v9_local_input(key, "")
+    }
+}
+
+pub(super) fn v9_owner_verify_input<'a>(
+    key: &'a [u8; 32],
+    enc_key: Option<&'a [u8; 32]>,
+) -> VerifySeedLocalInput<'a> {
+    VerifySeedLocalInput {
+        writer_user_id: "user-owner",
+        epoch1_user_encryption_secret_key: enc_key.map(<[u8; 32]>::as_slice),
+        ..v9_verify_input(key)
+    }
+}
+
+pub(super) fn v9_self_local_input<'a>(
+    key: &'a [u8; 32],
+    self_local: &'a str,
+    enc_pub_b64: Option<&'a str>,
+    peer_seed: &'a str,
+) -> SeedContinuityLocalInput<'a> {
+    SeedContinuityLocalInput {
+        owner_self_contact_local_id: Some(self_local),
+        owner_encapsulation_public_key_b64: enc_pub_b64,
+        ..v9_local_input(key, peer_seed)
+    }
+}
+
+pub(super) fn v9_self_verify_input<'a>(
+    key: &'a [u8; 32],
+    self_local: &'a str,
+    enc_pub_b64: Option<&'a str>,
+) -> VerifySeedLocalInput<'a> {
+    VerifySeedLocalInput {
+        owner_self_contact_local_id: Some(self_local),
+        owner_encapsulation_public_key_b64: enc_pub_b64,
+        ..v9_verify_input(key)
+    }
+}
+
+pub(super) fn seed_v8_family_folder(
+    db: &mut impl StoragePort,
+    key: &[u8; 32],
+    metadata_document_id: Option<String>,
+    server_at: Option<&str>,
+) -> String {
+    let family_id = seed_folder_id(key, "root-1", "Family").unwrap();
+    upsert_container(
+        db,
+        &v9_folder_record(
+            &family_id,
+            "root-1",
+            Some("Family"),
+            metadata_document_id,
+            "2026-01-01T00:00:00.000Z",
+            server_at,
+        ),
+    )
+    .unwrap();
+    family_id
 }
 
 pub(super) fn build_v10_memory_source(
@@ -318,6 +389,15 @@ pub(super) fn seed_v9_remote_doc(
         .unwrap();
         replace_document_container_links(db, local_id, &[cid], "2026-03-01T00:00:00.000Z").unwrap();
     }
+}
+
+pub(super) fn mark_doc_remotely_purged(db: &mut impl StoragePort, local_id: &str) {
+    let mut purged_row = get_document(db, "documents", local_id).unwrap().unwrap();
+    purged_row.sync_failure = DocumentSyncFailure::RemotelyPurged {
+        message: "purged".to_owned(),
+        attempted_at: "2026-04-01T00:00:00.000Z".to_owned(),
+    };
+    upsert_document(db, &purged_row).unwrap();
 }
 
 pub(super) fn delete_attachment_projection(

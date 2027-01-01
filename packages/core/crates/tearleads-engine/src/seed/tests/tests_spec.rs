@@ -364,23 +364,36 @@ fn create_seeded_document_local_never_overwrites_existing_doc_with_different_see
         organization_id: "org-1",
         timestamp_iso: "2026-04-01T00:00:00.000Z",
     };
-    let created = create_seeded_document_local(
+    let seed_note = |db: &mut tearleads_sqlite::NativeSqliteConnection,
+                     blobs: &mut MemoryBlobStore,
+                     document: &SeedDocument,
+                     seed_tag: &str,
+                     timestamp_iso: &str| {
+        create_seeded_document_local(
+            db,
+            blobs,
+            &params,
+            &SeedDocumentBuildInput {
+                local_id: "local-user-note",
+                document,
+                attachments: &[],
+                seed_tag: Some(seed_tag),
+                signing_private_key: &[4_u8; 32],
+                writer_user_id: "user-owner",
+                timestamp_iso,
+                runtime_peer_seed: None,
+                strict_validation: true,
+            },
+        )
+        .unwrap()
+    };
+    let created = seed_note(
         &mut db,
         &mut blobs,
-        &params,
-        &SeedDocumentBuildInput {
-            local_id: "local-user-note",
-            document: &original,
-            attachments: &[],
-            seed_tag: Some("user-tag-v1"),
-            signing_private_key: &[4_u8; 32],
-            writer_user_id: "user-owner",
-            timestamp_iso: "2026-04-01T00:00:00.000Z",
-            runtime_peer_seed: None,
-            strict_validation: true,
-        },
-    )
-    .unwrap();
+        &original,
+        "user-tag-v1",
+        "2026-04-01T00:00:00.000Z",
+    );
     assert!(matches!(created, LocalSeedDocumentOutcome::Created { .. }));
     let before_cp = get_history_checkpoint(&mut db, "documents", "local-user-note")
         .unwrap()
@@ -391,23 +404,13 @@ fn create_seeded_document_local_never_overwrites_existing_doc_with_different_see
         text: Some("SHOULD NOT OVERWRITE".to_owned()),
         ..original
     };
-    let second = create_seeded_document_local(
+    let second = seed_note(
         &mut db,
         &mut blobs,
-        &params,
-        &SeedDocumentBuildInput {
-            local_id: "local-user-note",
-            document: &replacement,
-            attachments: &[],
-            seed_tag: Some("different-seed-tag-v2"),
-            signing_private_key: &[4_u8; 32],
-            writer_user_id: "user-owner",
-            timestamp_iso: "2026-04-02T00:00:00.000Z",
-            runtime_peer_seed: None,
-            strict_validation: true,
-        },
-    )
-    .unwrap();
+        &replacement,
+        "different-seed-tag-v2",
+        "2026-04-02T00:00:00.000Z",
+    );
     assert!(matches!(
         second,
         LocalSeedDocumentOutcome::SkippedExisting { .. }
