@@ -16,6 +16,7 @@ import type { KeyingCanonicalJson } from "../core/canonicalJsonTypes";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
+  recordedFrom,
 } from "../core/keyingVectors.testFixtures";
 import {
   verifyAttachmentBindingEvent,
@@ -131,8 +132,7 @@ test("attachment events answer as their recorded vectors say", async () => {
       "`signerPublicKeyFill`, and `crossing` what of it the core reads beside",
       "the event and its body. Every signature is said to verify where",
       "`signatures` is true, and not to where it is false.",
-      "Recorded from packages/crypto/src/keying/documentAccess at c03bd462e,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("documentAccess", "c03bd462e"),
     ],
     await Promise.all(SCENES.map(caseOf)),
     {

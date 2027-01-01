@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { defaultCoreTransport } from "@tearleads/core/wasm";
-import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
-import { sign } from "../../signing/sign";
 import { MAX_KEYING_ARTIFACT_JSON_LENGTH } from "../core/artifactJson";
 import { computeKeyingDomainHash } from "../core/canonical";
 import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
 import { containerKeyingClient } from "../core/containerKeyingClient";
+import { longestCoreRequest } from "../core/coreRequests.testFixtures";
 import { compareCanonicalStrings } from "../core/shared";
+import { expectSignatureRequired } from "../core/signatureObligations.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import type { ReferencedPrincipalHead } from "../principalPolicy/principalPolicyTypes";
 import { verifySignedAccessEvent } from "./accessEvent";
@@ -113,24 +112,6 @@ function normalized(manifest: AccessManifest): AccessManifest {
   };
 }
 
-/** The longest request handed to the core while `run` runs, in bytes. */
-async function longestRequest(run: () => unknown): Promise<number> {
-  const dispatch = defaultCoreTransport.dispatch;
-  let longest = 0;
-  const spy = spyOn(defaultCoreTransport, "dispatch").mockImplementation(
-    (request) => {
-      longest = Math.max(longest, request.byteLength);
-      return dispatch(request);
-    },
-  );
-  try {
-    await run();
-  } finally {
-    spy.mockRestore();
-  }
-  return longest;
-}
-
 describe("a manifest too long to cross whole", () => {
   const manifest = manifestCiting(HEADS);
 
@@ -148,7 +129,7 @@ describe("a manifest too long to cross whole", () => {
       payload,
     );
     let manifestHash = "";
-    const longest = await longestRequest(async () => {
+    const longest = await longestCoreRequest(async () => {
       manifestHash = await computeAccessManifestHash(manifest);
     });
     expect(manifestHash).toBe(expected);
@@ -347,7 +328,7 @@ describe("an event whose body is too long to cross whole", () => {
       signerPublicKey: fixture.signingPublicKey,
     };
     let result: Awaited<ReturnType<typeof verifySignedAccessEvent>> | undefined;
-    const longest = await longestRequest(async () => {
+    const longest = await longestCoreRequest(async () => {
       result = await verifySignedAccessEvent(input);
     });
     if (!result?.ok) throw result?.error;
@@ -372,45 +353,15 @@ describe("an answer of the core that is not one", () => {
       event: fixture.event,
       signerPublicKey: fixture.signingPublicKey,
     };
-    const answered = containerKeyingClient.verifyAccessEvent({
-      event: { json: JSON.stringify(fixture.event), notes: [] },
-      bodySource: {
-        case: "body",
-        value: { json: JSON.stringify(fixture.body), notes: [] },
-      },
-      signerPublicKey: fixture.signingPublicKey,
-    });
-    expect(answered.obligations).toHaveLength(1);
-    const [obligation] = answered.obligations;
-    if (!obligation) throw new Error("expected an obligation");
-
-    // A signature that verifies, but under a key that is not the signer's.
-    const other = generateSigningSeedAndKeyPair();
-    const faults = [
-      { ...answered, obligations: [] },
-      {
-        ...answered,
-        obligations: [
-          {
-            ...obligation,
-            signature: sign(obligation.message, other.signingPrivateKey),
-            publicKey: other.signingPublicKey,
-          },
-        ],
-      },
-    ];
-    for (const fault of faults) {
-      spyOn(containerKeyingClient, "verifyAccessEvent").mockReturnValue(fault);
-      const result = await verifySignedAccessEvent(input);
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.message).toContain(
-          "without its signer's signature",
-        );
-      }
-      mock.restore();
-    }
-    expect((await verifySignedAccessEvent(input)).ok).toBe(true);
+    const ask = containerKeyingClient.verifyAccessEvent;
+    await expectSignatureRequired(
+      () => verifySignedAccessEvent(input),
+      (change) =>
+        spyOn(containerKeyingClient, "verifyAccessEvent").mockImplementation(
+          (request) => change(ask(request)),
+        ),
+      "@tearleads/core accepted an access event without its signer's signature",
+    );
   });
 
   test("a manifest hash of the wrong size is a fault", async () => {

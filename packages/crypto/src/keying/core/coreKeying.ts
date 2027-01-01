@@ -1,5 +1,6 @@
 import type { KeyingRefusal, SignatureObligation } from "@tearleads/core";
 import { bytesToHex } from "../../primitives/hex";
+import { sameBytes } from "../../primitives/sameBytes";
 import { verify } from "../../signing/verify";
 import type { SignatureVerificationInput } from "../../signing/verifyBatch";
 import type { KeyingArtifactBound } from "./artifactJson";
@@ -66,6 +67,17 @@ export type KeyingOutcome<T> =
   | { readonly case: "value"; readonly value: T }
   | { readonly case: "refusal"; readonly value: KeyingRefusal }
   | { readonly case: undefined; readonly value?: undefined };
+
+/** The value of a keying answer, or the refusal it holds, thrown. */
+export function outcomeValue<TOutcome extends KeyingOutcome<unknown>>(
+  outcome: TOutcome,
+): Extract<TOutcome, { readonly case: "value" }>["value"];
+export function outcomeValue(outcome: KeyingOutcome<unknown>): unknown {
+  if (outcome.case !== "value") {
+    return throwCoreRefusal(outcome.value);
+  }
+  return outcome.value;
+}
 
 /**
  * Checks signatures in order and answers how many of the leading ones
@@ -136,4 +148,25 @@ export async function settleKeyingOutcome<T>(
     );
   }
   return outcome.value;
+}
+
+/**
+ * An artifact with one signer is accepted only on a signature under that
+ * signer's key. The core names that signature as its one obligation; an
+ * acceptance that named none, or one under another key, is a fault in the
+ * core and never an acceptance. `accepted` says what it would have accepted.
+ */
+export function assertSignatureChecked(
+  obligations: readonly { readonly publicKey: Uint8Array }[],
+  signerPublicKey: Uint8Array,
+  accepted: string,
+): void {
+  const [obligation, ...others] = obligations;
+  if (
+    !obligation ||
+    others.length > 0 ||
+    !sameBytes(obligation.publicKey, signerPublicKey)
+  ) {
+    throw new Error(`@tearleads/core accepted ${accepted}`);
+  }
 }

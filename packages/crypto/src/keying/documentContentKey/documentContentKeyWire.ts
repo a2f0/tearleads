@@ -12,8 +12,7 @@ import {
   type KeyingArtifactBound,
 } from "../core/artifactJson";
 import { MAX_INLINE_JSON_LENGTH } from "../core/canonicalPieces";
-import { type KeyingOutcome, recordArtifactBound } from "../core/coreKeying";
-import { throwCoreRefusal } from "../core/coreRefusal";
+import { recordArtifactBound } from "../core/coreKeying";
 import { documentKeyingClient } from "../core/documentKeyingClient";
 import {
   DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
@@ -48,17 +47,14 @@ type ValueOf<Outcome> = Outcome extends {
   : never;
 
 /** A bundle, a keyring, and a bridge as the core answers with one. */
-export type BundleView = ValueOf<
+type BundleView = ValueOf<
   Answer<"normalizeDocumentContentKeyBundle">["outcome"]
 >;
-export type KeyringView = ValueOf<
+type KeyringView = ValueOf<
   Answer<"normalizeDocumentContentKeyKeyring">["outcome"]
 >;
-export type BridgeView = ValueOf<
+type BridgeView = ValueOf<
   Answer<"normalizeDocumentContentKeyPredecessorBridge">["outcome"]
->;
-export type BundleSigningInputView = ValueOf<
-  Answer<"documentContentKeyBundleSigningInput">["outcome"]
 >;
 export type BundleVerifiedView = ValueOf<
   Answer<"verifyDocumentContentKeyBundle">["outcome"]
@@ -116,14 +112,6 @@ export const SEALED_PART_LENGTH = MAX_INLINE_JSON_LENGTH;
 
 /** What stands in a keyring for a sealed text that crosses in parts. */
 const SEALED_STAND_IN = "sealed-in-parts";
-
-/** The value of a keying answer, or the refusal it holds, thrown. */
-export function outcomeValue<T>(outcome: KeyingOutcome<T>): T {
-  if (outcome.case !== "value") {
-    return throwCoreRefusal(outcome.value);
-  }
-  return outcome.value;
-}
 
 /** A number as it crosses in a `double`: itself, or not a number. */
 export function asDouble(value: unknown): number {

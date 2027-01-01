@@ -15,6 +15,7 @@ import {
 } from "./canonicalJson.testFixtures";
 import type { KeyingCanonicalJson } from "./canonicalJsonTypes";
 import { canonicalJsonPieces, MAX_INLINE_JSON_LENGTH } from "./canonicalPieces";
+import { longestCoreRequest } from "./coreRequests.testFixtures";
 import {
   legacyDomainFrame,
   legacySerializeCanonicalJson,
@@ -53,24 +54,6 @@ async function expectLegacyBytes(value: unknown): Promise<void> {
   expect(serialize(value)).toBe(legacySerializeCanonicalJson(value));
   expect(utf8.decode(encodeDomainPayload(DOMAIN, payload))).toBe(frame);
   expect(await computeKeyingDomainHash(DOMAIN, payload)).toBe(sha256Hex(frame));
-}
-
-/** The size of the largest request handed to the core while `run` runs. */
-async function largestRequest(run: () => unknown): Promise<number> {
-  const dispatch = defaultCoreTransport.dispatch;
-  let largest = 0;
-  const spy = spyOn(defaultCoreTransport, "dispatch").mockImplementation(
-    (request) => {
-      largest = Math.max(largest, request.byteLength);
-      return dispatch(request);
-    },
-  );
-  try {
-    await run();
-  } finally {
-    spy.mockRestore();
-  }
-  return largest;
 }
 
 /** What the core answers for `json`, and each text it was handed. */
@@ -241,14 +224,16 @@ describe("a value too long to hand to the core whole", () => {
     for (const value of [ciphertext, keyring, numbers, entries]) {
       const payload = value as KeyingCanonicalJson;
       expect(
-        await largestRequest(() => computeKeyingDomainHash(DOMAIN, payload)),
+        await longestCoreRequest(() =>
+          computeKeyingDomainHash(DOMAIN, payload),
+        ),
       ).toBeLessThanOrEqual(hashBound);
       expect(
-        await largestRequest(() => encodeDomainPayload(DOMAIN, payload)),
+        await longestCoreRequest(() => encodeDomainPayload(DOMAIN, payload)),
       ).toBeLessThanOrEqual(partBound);
-      expect(await largestRequest(() => serialize(value))).toBeLessThanOrEqual(
-        partBound,
-      );
+      expect(
+        await longestCoreRequest(() => serialize(value)),
+      ).toBeLessThanOrEqual(partBound);
       expect(await computeKeyingDomainHash(DOMAIN, payload)).toBe(
         sha256Hex(legacyDomainFrame(DOMAIN, value)),
       );

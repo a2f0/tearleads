@@ -76,19 +76,6 @@ export function makeVerifiedAttachmentDetach(
   };
 }
 
-export interface VerifyAttachmentBindingEventInput
-  extends VerifyAccessEventInput {
-  readonly authorizationMembership?: "current" | "referenced";
-  readonly documentManifest: VerifiedDocumentLinkSetManifest;
-  readonly authorizingContainerPaths?: readonly (readonly VerifiedContainerAccessManifest[])[];
-  readonly principalPolicies?: readonly PrincipalPolicyAuthorization[];
-  readonly expectedBindingId?: string;
-  readonly expectedBlobId?: string;
-  readonly expectedDocumentId?: string;
-  readonly expectedDocumentManifestHash?: string;
-  readonly expectedPreviousBindingId?: string | null;
-}
-
 export interface VerifyAttachmentDetachEventInput
   extends VerifyAccessEventInput {
   readonly authorizationMembership?: "current" | "referenced";
@@ -99,4 +86,9 @@ export interface VerifyAttachmentDetachEventInput
   readonly expectedBlobId?: string;
   readonly expectedDocumentId?: string;
   readonly expectedDocumentManifestHash?: string;
+}
+
+export interface VerifyAttachmentBindingEventInput
+  extends VerifyAttachmentDetachEventInput {
+  readonly expectedPreviousBindingId?: string | null;
 }

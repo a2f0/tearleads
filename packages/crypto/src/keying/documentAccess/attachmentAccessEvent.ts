@@ -1,16 +1,19 @@
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
-import { assertSignatureChecked } from "../access/accessEvent";
 import { makeVerifiedAccessEvent } from "../access/accessEventTypes";
 import {
   hashHex,
   listArtifactBound,
   required,
+  UNSIGNED_EVENT,
   unsignedEventFromValue,
 } from "../access/accessWire";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { normalizeCanonicalJsonValue } from "../core/canonical";
 import type { KeyingCanonicalJson } from "../core/canonicalJsonTypes";
-import { settleKeyingOutcome } from "../core/coreKeying";
+import {
+  assertSignatureChecked,
+  settleKeyingOutcome,
+} from "../core/coreKeying";
 import { documentKeyingClient } from "../core/documentKeyingClient";
 import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
@@ -108,7 +111,11 @@ async function verifyAttachmentEvent(
       verifyHistorySignature.acceptedPrefixLength,
     ),
   );
-  assertSignatureChecked(response.obligations, input.signerPublicKey);
+  assertSignatureChecked(
+    response.obligations,
+    input.signerPublicKey,
+    UNSIGNED_EVENT,
+  );
   const verified = required(settled.event);
   const value = required(verified.event);
   const normalized = attachmentBodyFromJson(settled.body);
