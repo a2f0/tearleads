@@ -31,7 +31,6 @@ import {
   signGroupSuccessor,
   submitSuccessor,
 } from "../../../test/helpers/principals/rotatedReadGroupGrant";
-import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
@@ -39,7 +38,10 @@ import {
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
 import { createRouteApp } from "../../routeApp";
-import type { ApiServiceRuntime } from "../../services/runtime";
+import {
+  type ApiServiceRuntime,
+  getDefaultApiServiceRuntime,
+} from "../../services/runtime";
 
 export const TRANSPARENCY_TEST_LOG_KEY_FP = "1".repeat(64);
 export const TRANSPARENCY_TEST_ISSUED_AT = "2026-12-29T00:00:00.000Z";
@@ -109,15 +111,12 @@ export async function getTransparencyJson(
   app: RouteApp,
   token: string,
   path: string,
-  expectedStatus = 200,
 ) {
   const res = await app.request(path, {
     headers: transparencyAuthHeaders(token),
     method: "GET",
   });
-  expect(res.status, `${path}: ${await res.clone().text()}`).toBe(
-    expectedStatus,
-  );
+  expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
   return res.json();
 }
 
@@ -187,25 +186,25 @@ function createPinnedTransparencyClient(input: {
     return bundle;
   };
 
-  return { getJson, pinnedHeaders, postJson, verifyAndAdvancePin };
+  return { getJson, postJson, verifyAndAdvancePin };
 }
 
 export async function setupPinnedTransparencyActor(
   prefix: string,
   seedByte: number,
-  options?: { readonly useServiceTestRuntime?: boolean },
+  options?: { readonly baseRuntime?: ApiServiceRuntime },
 ) {
   const witnessed = await createWitnessedTransparencyRouteApp(prefix, seedByte);
-  const runtime = options?.useServiceTestRuntime
-    ? {
-        ...createServiceTestRuntime(),
-        transparencyLogId: witnessed.provisioned.logId,
-        transparencySigningKeys: new Map([
-          [witnessed.provisioned.logId, witnessed.provisioned.signingKey],
-        ]),
-      }
-    : undefined;
-  const app = runtime ? createRouteApp({ runtime }) : witnessed.app;
+  const runtime: ApiServiceRuntime = {
+    ...(options?.baseRuntime ?? getDefaultApiServiceRuntime()),
+    transparencyLogId: witnessed.provisioned.logId,
+    transparencySigningKeys: new Map([
+      [witnessed.provisioned.logId, witnessed.provisioned.signingKey],
+    ]),
+  };
+  const app = options?.baseRuntime
+    ? createRouteApp({ runtime })
+    : witnessed.app;
   const alice = await registerActorInTransparencyLog(app);
   const root = await bootstrapRoot(alice);
   const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
@@ -223,7 +222,6 @@ export async function setupPinnedTransparencyActor(
     provisioned: witnessed.provisioned,
     root,
     runtime,
-    witness: witnessed.witness,
   };
 }
 
@@ -383,7 +381,6 @@ export async function createDocumentViaPost(input: {
 }
 
 export async function stageAndBuildAttachmentBind(input: {
-  readonly blobId?: string;
   readonly document: Parameters<typeof buildBind>[0]["document"];
   readonly expectedBindingId?: string;
   readonly owner: TransparencyActor;
@@ -391,7 +388,7 @@ export async function stageAndBuildAttachmentBind(input: {
   readonly runtime: ApiServiceRuntime;
   readonly slotId: string;
 }) {
-  const blobId = input.blobId ?? crypto.randomUUID();
+  const blobId = crypto.randomUUID();
   const staged = await stageBlobEnvelopeFixture(input.runtime, {
     blobId,
     owner: input.owner,

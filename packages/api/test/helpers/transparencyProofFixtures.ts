@@ -413,9 +413,6 @@ export async function createUnwitnessedTransparencyRouteApp(
 
 export async function seedOverflowContainerManifests(input: {
   readonly count: number;
-  readonly extraLeaves?: Parameters<
-    typeof enqueuePendingTransparencyLeaves
-  >[1]["leaves"];
   readonly logId: string;
   readonly organizationId: string;
   readonly tagPrefix: string;
@@ -438,18 +435,15 @@ export async function seedOverflowContainerManifests(input: {
   }));
   await db.insert(accessManifests).values(manifestRows);
   await enqueuePendingTransparencyLeaves(db, {
-    leaves: [
-      ...manifestRows.map((row) => ({
-        epoch: row.epoch,
-        leafKind: "access_manifest_head" as const,
-        manifestHash: row.manifestHash,
-        objectId: row.objectId,
-        objectKind: "container" as const,
-        organizationId: row.organizationId,
-        prevHash: null,
-      })),
-      ...(input.extraLeaves ?? []),
-    ],
+    leaves: manifestRows.map((row) => ({
+      epoch: row.epoch,
+      leafKind: "access_manifest_head" as const,
+      manifestHash: row.manifestHash,
+      objectId: row.objectId,
+      objectKind: "container" as const,
+      organizationId: row.organizationId,
+      prevHash: null,
+    })),
     logId: input.logId,
   });
   return manifestRows;

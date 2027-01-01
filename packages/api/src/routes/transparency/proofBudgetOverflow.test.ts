@@ -70,7 +70,6 @@ describe("Gate 3 Slice 6a overflow leaf-budget priority", () => {
     const overflowCount = MAX_ENVELOPE_REQUIRED_LEAVES + 4;
     const manifestRows = await seedOverflowContainerManifests({
       count: overflowCount,
-      extraLeaves: [],
       logId: provisioned.logId,
       organizationId: org.organizationId,
       tagPrefix: `s6a-ovf-${org.organizationId}`,

@@ -5,8 +5,8 @@ import {
   isListDocumentAttachmentsResponse,
   ListRecoverableDocumentAttachmentsResponseSchema,
 } from "@tearleads/validators/response";
-import invariant from "invariant";
 import { buildDetach } from "../../../test/helpers/blobs/blobAttachmentKit";
+import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { transparencyAuthHeaders } from "../../../test/helpers/transparencyProofFixtures";
 import { createRouteApp } from "../../routeApp";
 import { bindBlobAttachment } from "../../services/blobs/blobMutations";
@@ -35,9 +35,8 @@ describe("Gate 3 Slice 6b attachment proof envelopes", () => {
       runtime,
       verifyAndAdvancePin,
     } = await setupPinnedTransparencyActor("s6b-attach", 0xb1, {
-      useServiceTestRuntime: true,
+      baseRuntime: createServiceTestRuntime(),
     });
-    invariant(runtime, "expected service test runtime");
 
     const doc = await createDocumentViaPost({
       owner: alice,
