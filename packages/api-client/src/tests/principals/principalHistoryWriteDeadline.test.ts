@@ -1,8 +1,5 @@
 import { expect, spyOn } from "bun:test";
-import {
-  commitOrganizationGroupPolicyOperation,
-  isCommitOrganizationGroupPolicyOperationResponse,
-} from "@tearleads/validators/operation";
+import { commitOrganizationGroupPolicyOperation } from "@tearleads/validators/operation";
 import { http, passthrough } from "msw";
 import { createPrincipalPolicyBundleResponse } from "../../../test/helpers/apiClientTestFactories";
 import {
@@ -11,6 +8,7 @@ import {
 } from "../../../test/helpers/apiClientTestHarness";
 import { principalPolicyAcknowledgementFor } from "../../../test/helpers/principalPolicyPage";
 import { ApiRequestRuntime } from "../../apiRequestRuntime";
+import { okResponseGuard } from "../../operationResponse";
 import { principalHistoryRequest } from "../../principalHistoryRequest";
 
 for (const cancel of [false, true]) {
@@ -52,8 +50,7 @@ for (const cancel of [false, true]) {
             path: "/principal",
             body: "{}",
             operation: commitOrganizationGroupPolicyOperation,
-            validator: (value): value is typeof acknowledgement =>
-              isCommitOrganizationGroupPolicyOperationResponse(value),
+            validator: okResponseGuard(commitOrganizationGroupPolicyOperation),
             options: { signal: controller.signal, reportErrors: false },
           },
         );

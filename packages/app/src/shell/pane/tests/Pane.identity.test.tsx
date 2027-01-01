@@ -6,6 +6,7 @@ import {
   openIdentityManagerSection,
   registerAndWaitForUserId,
 } from "../../../../test/helpers/identity/identityPaneTestUtils";
+import { waitForPersistedPaneSession } from "../../../../test/helpers/identity/localIdentityPersistenceTestUtils";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
@@ -24,26 +25,6 @@ import {
 import { enableSystemMonitorDeveloperMode } from "../../../../test/helpers/systemMonitorTestPreferences";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-const LOCAL_CRYPTO_SESSION_STORAGE_PREFIX = "tearleads.local-session:";
-
-function hasPaneLocalCryptoSession(namespace: string): boolean {
-  const prefix = `${LOCAL_CRYPTO_SESSION_STORAGE_PREFIX}${namespace}.left:`;
-  return Object.keys(globalThis.localStorage).some((key) =>
-    key.startsWith(prefix),
-  );
-}
-
-async function waitForPersistedPaneCryptoSession(
-  namespace: string,
-): Promise<void> {
-  await waitFor(
-    () => {
-      expect(hasPaneLocalCryptoSession(namespace)).toBe(true);
-    },
-    { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-  );
-}
 
 function rejectAuthVerifyRequests(): {
   readonly getCallCount: () => number;
@@ -177,7 +158,7 @@ test(
     await waitFor(() => {
       expect(getPaneStatusText(view)).not.toMatch(/session:\s*none/);
     });
-    await waitForPersistedPaneCryptoSession(localIdentityNamespace);
+    await waitForPersistedPaneSession(localIdentityNamespace);
     view.unmount();
 
     const authVerifyGuard = rejectAuthVerifyRequests();

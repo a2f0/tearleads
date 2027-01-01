@@ -4,8 +4,6 @@ import {
   CreateDevicePairingRequestSchema,
   devicePairingIdSchema,
   devicePairingStatusTokenSchema,
-  isCompleteDevicePairingRequest,
-  isCreateDevicePairingRequest,
 } from "../request";
 import {
   CancelDevicePairingResponseSchema,
@@ -13,11 +11,6 @@ import {
   CreateDevicePairingResponseSchema,
   DevicePairingStatusResponseSchema,
   GetDevicePairingResponseSchema,
-  isCancelDevicePairingResponse,
-  isCompleteDevicePairingResponse,
-  isCreateDevicePairingResponse,
-  isDevicePairingStatusResponse,
-  isGetDevicePairingResponse,
 } from "../response";
 import { defineJsonOperation, operationFailures } from "./definition";
 
@@ -125,17 +118,3 @@ export const cancelDevicePairingOperation = defineJsonOperation({
     200: CancelDevicePairingResponseSchema,
   },
 });
-
-export const isCreateDevicePairingOperationRequest =
-  isCreateDevicePairingRequest;
-export const isCreateDevicePairingOperationResponse =
-  isCreateDevicePairingResponse;
-export const isGetDevicePairingOperationResponse = isGetDevicePairingResponse;
-export const isCompleteDevicePairingOperationRequest =
-  isCompleteDevicePairingRequest;
-export const isCompleteDevicePairingOperationResponse =
-  isCompleteDevicePairingResponse;
-export const isGetDevicePairingStatusOperationResponse =
-  isDevicePairingStatusResponse;
-export const isCancelDevicePairingOperationResponse =
-  isCancelDevicePairingResponse;

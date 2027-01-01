@@ -8,6 +8,7 @@ import {
   chooseNewIdentity,
   confirmRecoveryKeyBackup,
   waitForPaneKey,
+  waitForPaneUserId,
 } from "../../test/helpers/identity/accountNamePrompt";
 import { openIdentityManagerFromPane } from "../../test/helpers/identity/identityPaneTestUtils";
 import {
@@ -21,7 +22,6 @@ import {
 import {
   cleanupPaneTestEnvironment,
   clickPaneAppMenuItem,
-  createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
   generateIdentityAndWaitForDb,
   getPaneStatusText,
@@ -59,15 +59,14 @@ async function agreeToLegalTerms(container: HTMLElement): Promise<void> {
   fireEvent.click(proceed);
 }
 
-async function waitForRegistration(
-  view: ReturnType<typeof renderLifecyclePane>["view"],
-): Promise<void> {
-  await waitFor(
-    () => {
-      expect(getPaneStatusText(view)).not.toMatch(/userId:\s*none/);
-    },
-    { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-  );
+/** A device that keeps its identity when its page restarts. */
+function restartableDevice() {
+  const namespace = `test-legal-terms-${crypto.randomUUID()}`;
+  const config = createTestHostConfig({
+    autoProvisionIdentity: true,
+    localIdentityNamespace: namespace,
+  });
+  return { config, namespace };
 }
 
 test(
@@ -105,7 +104,7 @@ test(
     expect(legalTerms.agreedVersion).toBe(LEGAL_TERMS_VERSION);
     await answerAccountNamePrompt(manager);
     await confirmRecoveryKeyBackup(manager);
-    await waitForRegistration(view);
+    await waitForPaneUserId(view);
     expect(register).toHaveBeenCalledTimes(1);
     expect(register.mock.calls[0]?.[3]).toMatchObject({
       acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
@@ -153,7 +152,7 @@ test(
     // With no onboarding step before it, there is nothing to go back to.
     expect(within(contacts).queryByRole("button", { name: "Back" })).toBe(null);
     await agreeToLegalTerms(contacts);
-    await waitForRegistration(view);
+    await waitForPaneUserId(view);
     expect(register).toHaveBeenCalledTimes(1);
     expect(register.mock.calls[0]?.[3]).toMatchObject({
       acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
@@ -188,7 +187,7 @@ test(
       await within(manager).findByRole("button", { name: "Register" }),
     );
     await agreeToLegalTerms(manager);
-    await waitForRegistration(view);
+    await waitForPaneUserId(view);
     expect(legalTerms.agreedVersion).toBe(LEGAL_TERMS_VERSION);
     await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
   },
@@ -199,17 +198,12 @@ test(
   "a restarted identity this device already binds to an account signs back in without asking for the terms, also while its database cannot be read",
   async () => {
     useTestApiAppHandlers();
-    const namespace = `test-legal-terms-${crypto.randomUUID()}`;
-    const config = createTestHostConfig({
-      autoProvisionIdentity: true,
-      createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
-      localIdentityNamespace: namespace,
-    });
+    const { config, namespace } = restartableDevice();
     const agreed = createLegalTermsAgreementStore();
     agreed.agree();
     const first = renderLifecyclePane(config, { legalTermsAgreement: agreed });
     await waitForPersistedPaneLocalIdentity(namespace);
-    await waitForRegistration(first.view);
+    await waitForPaneUserId(first.view);
     const createdUserId = first.sdk().session.userId;
     invariant(createdUserId, "Expected the account to be created");
     const signingFingerprint = first.sdk().identity.signingFingerprint;
@@ -275,12 +269,7 @@ test(
   "a restarted identity that agreed but never registered registers with that agreement, without asking again",
   async () => {
     useTestApiAppHandlers();
-    const namespace = `test-legal-terms-${crypto.randomUUID()}`;
-    const config = createTestHostConfig({
-      autoProvisionIdentity: true,
-      createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
-      localIdentityNamespace: namespace,
-    });
+    const { config, namespace } = restartableDevice();
     const firstAgreement = createLegalTermsAgreementStore();
     const first = renderLifecyclePane(config, {
       legalTermsAgreement: firstAgreement,
@@ -319,7 +308,7 @@ test(
     });
     await waitForPaneKey(second.view);
     expect(second.sdk().identity.signingFingerprint).toBe(signingFingerprint);
-    await waitForRegistration(second.view);
+    await waitForPaneUserId(second.view);
     expect(register).toHaveBeenCalledTimes(1);
     expect(register.mock.calls[0]?.[3]).toMatchObject({
       acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,

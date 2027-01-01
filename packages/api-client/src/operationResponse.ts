@@ -1,5 +1,6 @@
 import {
   type HttpOperation,
+  type JsonOperation,
   type OperationSchemaOutput,
   operationResponseHeaderNames,
 } from "@tearleads/validators/operation";
@@ -71,6 +72,22 @@ export type JsonOperationResponse<Operation extends JsonResponseOperation> = {
     Status
   >;
 }[SuccessStatus<Operation>];
+
+/** A JSON operation that answers a success with its 200 body. */
+export type OkJsonOperation = JsonOperation & {
+  readonly responses: { readonly 200: HttpOperation["params"] };
+};
+
+export type OkResponse<Operation extends OkJsonOperation> =
+  OperationSchemaOutput<Operation["responses"][200]>;
+
+/** Accepts exactly what the operation answers with a 200. */
+export function okResponseGuard<Operation extends OkJsonOperation>(
+  operation: Operation,
+) {
+  return (value: unknown): value is OkResponse<Operation> =>
+    operation.responses[200].safeParse(value).success;
+}
 
 export function additionalOperationSuccessStatuses(
   operation: HttpOperation,

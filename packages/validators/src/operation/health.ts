@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HealthResponseSchema, isHealthResponse } from "../response";
+import { HealthResponseSchema } from "../response";
 import { defineJsonOperation, operationFailures } from "./definition";
 
 const HealthPathParamsSchema = z.strictObject({});
@@ -18,5 +18,3 @@ export const getHealthOperation = defineJsonOperation({
     200: HealthResponseSchema,
   },
 });
-
-export const isGetHealthOperationResponse = isHealthResponse;

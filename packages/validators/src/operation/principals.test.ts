@@ -8,13 +8,13 @@ import {
   PrincipalPolicyReadResponseSchema,
 } from "../response";
 import { PrincipalHistoryPreparationFailureResponseSchema } from "../response/principalHistoryPreparation";
+import { isCurrentPrincipalMemberEnvelopesResponse } from "../response/principalSnapshot";
 import { operationRequestPath, operationRoutePath } from "./definition";
 import { expectSessionContract } from "./operationContract.testUtils";
 import {
   commitOrganizationGroupPolicyOperation,
   getPrincipalMemberEnvelopesOperation,
   getPrincipalPolicyOperation,
-  isGetPrincipalMemberEnvelopesOperationResponse,
   PrincipalPolicyPathParamsSchema,
 } from "./principals";
 
@@ -112,8 +112,8 @@ test("principal member envelope reads name one exact state", () => {
     principalType: "group",
     stateHash: "a".repeat(64),
   };
-  expect(isGetPrincipalMemberEnvelopesOperationResponse(envelopes)).toBe(true);
+  expect(isCurrentPrincipalMemberEnvelopesResponse(envelopes)).toBe(true);
   expect(
-    isGetPrincipalMemberEnvelopesOperationResponse({ ...envelopes, epoch: 0 }),
+    isCurrentPrincipalMemberEnvelopesResponse({ ...envelopes, epoch: 0 }),
   ).toBe(false);
 });

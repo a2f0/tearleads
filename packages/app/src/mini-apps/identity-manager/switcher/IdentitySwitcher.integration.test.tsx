@@ -9,7 +9,6 @@ import { openIdentityManagerFromPane } from "../../../../test/helpers/identity/i
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
-  createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
   generateIdentityAndWaitForDb,
   getPanePublicKey,
@@ -82,7 +81,6 @@ test(
   async () => {
     const localIdentityNamespace = `identity-switch-${crypto.randomUUID()}`;
     const baseHostConfig = createTestHostConfig({
-      createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
       localIdentityNamespace,
     });
     const baseCreateEngineClient = baseHostConfig.createEngineClient;

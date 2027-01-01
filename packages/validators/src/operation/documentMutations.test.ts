@@ -6,12 +6,23 @@ import {
   DocumentPurgeRequestSchema,
 } from "../request";
 import {
+  isDocumentCreateRequest,
+  isDocumentLinkSetMutationRequest,
+  isDocumentPurgeRequest,
+} from "../request/document";
+import {
   DocumentCreateResponseSchema,
   DocumentLinkSetMutationResponseSchema,
   DocumentMutationFailureResponseSchema,
   DocumentPurgeProofResponseSchema,
   DocumentPurgeResponseSchema,
 } from "../response";
+import {
+  isDocumentCreateResponse,
+  isDocumentLinkSetMutationResponse,
+  isDocumentPurgeProofResponse,
+  isDocumentPurgeResponse,
+} from "../response/documents/documentMutation";
 import { PrincipalHistoryPreparationFailureResponseSchema } from "../response/principalHistoryPreparation";
 import { expectSchemaPreservesIdentity } from "../response/response.testFixtures";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
@@ -19,13 +30,6 @@ import {
   createDocumentOperation,
   DocumentMutationPathParamsSchema,
   getDocumentPurgeProofOperation,
-  isCreateDocumentOperationRequest,
-  isCreateDocumentOperationResponse,
-  isDocumentLinkSetMutationOperationRequest,
-  isDocumentLinkSetMutationOperationResponse,
-  isGetDocumentPurgeProofOperationResponse,
-  isPurgeDocumentOperationRequest,
-  isPurgeDocumentOperationResponse,
   linkDocumentOperation,
   purgeDocumentOperation,
   unlinkDocumentOperation,
@@ -99,24 +103,24 @@ test("document mutation guards derive from canonical schemas", () => {
   expectSchemaPreservesIdentity(
     DocumentCreateRequestSchema,
     createDocumentCreateRequest(),
-    isCreateDocumentOperationRequest,
+    isDocumentCreateRequest,
   );
   const createResponse = createDocumentCreateResponse();
   expect(DocumentCreateResponseSchema.safeParse(createResponse).success).toBe(
     true,
   );
-  expect(isCreateDocumentOperationResponse(createResponse)).toBe(true);
+  expect(isDocumentCreateResponse(createResponse)).toBe(true);
 
   expectSchemaPreservesIdentity(
     DocumentLinkSetMutationRequestSchema,
     createDocumentLinkSetMutationRequest(),
-    isDocumentLinkSetMutationOperationRequest,
+    isDocumentLinkSetMutationRequest,
   );
   const linkResponse = createDocumentLinkSetMutationResponse();
   expect(
     DocumentLinkSetMutationResponseSchema.safeParse(linkResponse).success,
   ).toBe(true);
-  expect(isDocumentLinkSetMutationOperationResponse(linkResponse)).toBe(true);
+  expect(isDocumentLinkSetMutationResponse(linkResponse)).toBe(true);
 
   const purgeResponse = createDocumentPurgeResponse();
   expect(DocumentPurgeResponseSchema.safeParse(purgeResponse).success).toBe(
@@ -124,13 +128,13 @@ test("document mutation guards derive from canonical schemas", () => {
   );
   const purgeRequest = createDocumentPurgeRequest();
   expect(DocumentPurgeRequestSchema.safeParse(purgeRequest).success).toBe(true);
-  expect(isPurgeDocumentOperationRequest(purgeRequest)).toBe(true);
-  expect(isPurgeDocumentOperationResponse(purgeResponse)).toBe(true);
+  expect(isDocumentPurgeRequest(purgeRequest)).toBe(true);
+  expect(isDocumentPurgeResponse(purgeResponse)).toBe(true);
   const purgeProof = createDocumentPurgeProofResponse();
   expect(DocumentPurgeProofResponseSchema.safeParse(purgeProof).success).toBe(
     true,
   );
-  expect(isGetDocumentPurgeProofOperationResponse(purgeProof)).toBe(true);
+  expect(isDocumentPurgeProofResponse(purgeProof)).toBe(true);
 });
 
 test("document mutation path parameters preserve string compatibility", () => {

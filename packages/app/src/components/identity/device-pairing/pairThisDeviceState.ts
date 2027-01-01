@@ -12,6 +12,13 @@ export type PairThisDeviceCopyStatus =
 
 const COPY_IDLE: PairThisDeviceCopyStatus = { status: "idle" };
 
+/** What is known of an account once one of its devices approved this one. */
+interface ApprovedPairing {
+  readonly pairing: StartedDevicePairing;
+  readonly rootIdentity?: RootPublicIdentity | undefined;
+  readonly signingFingerprint: string;
+}
+
 type PairThisDeviceStep =
   | { readonly request: symbol; readonly status: "starting" }
   /** The server knows this install's device, so it signs in instead. */
@@ -21,29 +28,20 @@ type PairThisDeviceStep =
       readonly pairing: StartedDevicePairing;
       readonly status: "awaiting-approval";
     }
-  | {
-      readonly pairing: StartedDevicePairing;
-      readonly rootIdentity?: RootPublicIdentity | undefined;
-      readonly signingFingerprint: string;
+  | (ApprovedPairing & {
       readonly status: "confirming-approval";
       readonly userId: string;
-    }
-  | {
+    })
+  | (ApprovedPairing & {
       readonly message: string;
-      readonly pairing: StartedDevicePairing;
       readonly prompt: TwoFactorLoginErrorCode;
-      readonly rootIdentity?: RootPublicIdentity | undefined;
-      readonly signingFingerprint: string;
       readonly status: "awaiting-two-factor";
-    }
-  | {
-      readonly pairing: StartedDevicePairing;
+    })
+  | (ApprovedPairing & {
       readonly request: symbol;
-      readonly rootIdentity?: RootPublicIdentity | undefined;
-      readonly signingFingerprint: string;
       readonly status: "completing";
       readonly twoFactor?: SessionTwoFactorCode | undefined;
-    }
+    })
   | { readonly status: "paired" }
   | { readonly message: string; readonly status: "expired" }
   | {
@@ -144,26 +142,20 @@ function isMatchingAwaiting(
   );
 }
 
-function isMatchingRequest(
-  state: PairThisDeviceState,
-  status: "starting" | "completing",
-  request: symbol,
-): boolean {
-  return state.status === status && state.request === request;
+function isStarting(state: PairThisDeviceState, request: symbol): boolean {
+  return state.status === "starting" && state.request === request;
 }
 
-function optionalRootIdentity(
-  state: Extract<
-    PairThisDeviceState,
-    {
-      readonly status:
-        | "confirming-approval"
-        | "completing"
-        | "awaiting-two-factor";
-    }
-  >,
-) {
-  return state.rootIdentity ? { rootIdentity: state.rootIdentity } : {};
+function approvedPairing({
+  pairing,
+  rootIdentity,
+  signingFingerprint,
+}: ApprovedPairing): ApprovedPairing {
+  return {
+    pairing,
+    ...(rootIdentity ? { rootIdentity } : {}),
+    signingFingerprint,
+  };
 }
 
 function transitionCompletionResult(
@@ -173,20 +165,15 @@ function transitionCompletionResult(
     { readonly type: "two-factor-required" | "paired" | "complete-failed" }
   >,
 ): PairThisDeviceState {
-  if (!isMatchingRequest(state, "completing", event.request)) {
-    return state;
-  }
-  if (state.status !== "completing") {
+  if (state.status !== "completing" || state.request !== event.request) {
     return state;
   }
   switch (event.type) {
     case "two-factor-required":
       return {
+        ...approvedPairing(state),
         message: event.message,
-        pairing: state.pairing,
         prompt: event.prompt,
-        ...optionalRootIdentity(state),
-        signingFingerprint: state.signingFingerprint,
         status: "awaiting-two-factor",
       };
     case "paired":
@@ -217,10 +204,8 @@ function transitionCompletionEvent(
   if (event.type === "confirm-approval") {
     return state.status === "confirming-approval"
       ? {
-          pairing: state.pairing,
+          ...approvedPairing(state),
           request: event.request,
-          ...optionalRootIdentity(state),
-          signingFingerprint: state.signingFingerprint,
           status: "completing",
         }
       : state;
@@ -228,10 +213,8 @@ function transitionCompletionEvent(
   if (event.type === "submit-two-factor") {
     return state.status === "awaiting-two-factor"
       ? {
-          pairing: state.pairing,
+          ...approvedPairing(state),
           request: event.request,
-          ...optionalRootIdentity(state),
-          signingFingerprint: state.signingFingerprint,
           status: "completing",
           twoFactor: event.twoFactor,
         }
@@ -274,9 +257,7 @@ function transitionAwaitingEvent(
         : state;
     case "approved":
       return {
-        pairing: state.pairing,
-        ...(event.rootIdentity ? { rootIdentity: event.rootIdentity } : {}),
-        signingFingerprint: event.signingFingerprint,
+        ...approvedPairing({ ...event, pairing: state.pairing }),
         status: "confirming-approval",
         userId: event.userId,
       };
@@ -303,11 +284,11 @@ function transitionStep(
         status: "starting",
       };
     case "still-registered":
-      return isMatchingRequest(state, "starting", event.request)
+      return isStarting(state, event.request)
         ? { status: "still-registered" }
         : state;
     case "started":
-      return isMatchingRequest(state, "starting", event.request)
+      return isStarting(state, event.request)
         ? {
             copyStatus: COPY_IDLE,
             pairing: event.pairing,
@@ -315,7 +296,7 @@ function transitionStep(
           }
         : state;
     case "start-failed":
-      return isMatchingRequest(state, "starting", event.request)
+      return isStarting(state, event.request)
         ? { message: event.message, status: "error" }
         : state;
     case "copied":

@@ -15,6 +15,7 @@ import {
   createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../test/helpers/pane/paneTestUtils";
+import type { AppHostConfig } from "../host/AppHostConfig";
 
 let restoreCamera: (() => void) | undefined;
 afterEach(async () => {
@@ -23,28 +24,37 @@ afterEach(async () => {
   await cleanupPaneTestEnvironment();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-function onboardingConfig() {
-  return createTestHostConfig({
-    autoProvisionIdentity: true,
-    promptAccountName: true,
-  });
+/** Starts a new device and chooses to restore an identity on it. */
+async function openRestore(overrides: Partial<AppHostConfig> = {}) {
+  useTestApiAppHandlers();
+  const device = renderLifecyclePane(
+    createTestHostConfig({
+      autoProvisionIdentity: true,
+      promptAccountName: true,
+    }).withOverrides(overrides),
+  );
+  const recovery = within(device.pane);
+  fireEvent.click(
+    await recovery.findByRole("button", { name: "Restore identity" }),
+  );
+  return { device, passphrase: createIdentitySeedPhrase(), recovery };
+}
+
+/** Opens the scanner in front of a camera that sees this code. */
+function scan(recovery: ReturnType<typeof within>, code: string) {
+  const camera = installRecoveryQrCamera(code);
+  restoreCamera = camera.restore;
+  fireEvent.click(
+    recovery.getByRole("button", { name: "Restore from QR code" }),
+  );
+  return camera;
 }
 
 test(
   "onboarding restores from a recovery QR code read by the browser camera",
   async () => {
-    useTestApiAppHandlers();
-    const passphrase = createIdentitySeedPhrase();
-    const device = renderLifecyclePane(onboardingConfig());
-    const recovery = within(device.pane);
-    fireEvent.click(
-      await recovery.findByRole("button", { name: "Restore identity" }),
-    );
-    const camera = installRecoveryQrCamera("unrelated QR");
-    restoreCamera = camera.restore;
-    fireEvent.click(
-      recovery.getByRole("button", { name: "Restore from QR code" }),
-    );
+    const { device, passphrase, recovery } = await openRestore();
+    const camera = scan(recovery, "unrelated QR");
     // A code that is not a recovery key keeps the camera open and restores
     // nothing.
     await recovery.findByText(/does not contain a valid recovery key/u);
@@ -67,13 +77,7 @@ test(
 test(
   "a valid recovery QR whose restore fails reports it and offers the scan again",
   async () => {
-    useTestApiAppHandlers();
-    const passphrase = createIdentitySeedPhrase();
-    const device = renderLifecyclePane(onboardingConfig());
-    const recovery = within(device.pane);
-    fireEvent.click(
-      await recovery.findByRole("button", { name: "Restore identity" }),
-    );
+    const { device, passphrase, recovery } = await openRestore();
     // Onboarding installs the restored key package through the SDK identity.
     using importKeyPackage = spyOn(
       device.sdk().identity,
@@ -81,11 +85,7 @@ test(
     ).mockImplementationOnce(async () => {
       throw new Error("Import failed");
     });
-    const camera = installRecoveryQrCamera(passphrase.toUpperCase());
-    restoreCamera = camera.restore;
-    fireEvent.click(
-      recovery.getByRole("button", { name: "Restore from QR code" }),
-    );
+    const camera = scan(recovery, passphrase.toUpperCase());
     const alert = await recovery.findByRole("alert", undefined, {
       timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
     });
@@ -105,23 +105,11 @@ test(
 test(
   "a native shell's photo scanner does not replace the live camera for recovery QR",
   async () => {
-    useTestApiAppHandlers();
-    const passphrase = createIdentitySeedPhrase();
     const capturePhoto = mock(async () => null);
-    const device = renderLifecyclePane(
-      onboardingConfig().withOverrides({
-        createScanner: () => ({ capturePhoto }),
-      }),
-    );
-    const recovery = within(device.pane);
-    fireEvent.click(
-      await recovery.findByRole("button", { name: "Restore identity" }),
-    );
-    const camera = installRecoveryQrCamera(passphrase.toUpperCase());
-    restoreCamera = camera.restore;
-    fireEvent.click(
-      recovery.getByRole("button", { name: "Restore from QR code" }),
-    );
+    const { device, passphrase, recovery } = await openRestore({
+      createScanner: () => ({ capturePhoto }),
+    });
+    const camera = scan(recovery, passphrase.toUpperCase());
     await waitFor(
       () => expect(device.sdk().identity.seedPhrase).toBe(passphrase),
       { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },

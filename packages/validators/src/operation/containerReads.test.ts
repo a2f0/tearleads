@@ -9,20 +9,22 @@ import {
   ListContainerDocumentLanesRequestSchema,
   ListContainerParentLanesRequestSchema,
 } from "../request";
+import { isListContainerDocumentLanesRequest } from "../request/containerDocumentLanes";
+import { isListContainerParentLanesRequest } from "../request/containerParentLanes";
 import {
   CONTAINER_NOT_FOUND_ERROR_CODE,
   ListContainerParentLanesResponseSchema,
 } from "../response";
-import { ListContainerDocumentLanesResponseSchema } from "../response/containers/containerDocumentLanes";
+import { isContainerKekLogResponse } from "../response/containers/container";
+import {
+  isListContainerDocumentLanesResponse,
+  ListContainerDocumentLanesResponseSchema,
+} from "../response/containers/containerDocumentLanes";
+import { isListContainerParentLanesResponse } from "../response/containers/containerParentLanes";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import {
   ContainerKekLogQuerySchema,
   getContainerKekLogOperation,
-  isGetContainerKekLogOperationResponse,
-  isListContainerDocumentLanesOperationRequest,
-  isListContainerDocumentLanesOperationResponse,
-  isListContainerParentLanesOperationRequest,
-  isListContainerParentLanesOperationResponse,
   listContainerDocumentLanesOperation,
   listContainerParentLanesOperation,
 } from "./containerReads";
@@ -223,26 +225,22 @@ test("a heads-only document lane's page carries heads beside its items", () => {
 });
 
 test("container read operation guards derive from canonical schemas", () => {
+  expect(isContainerKekLogResponse(createContainerKekLogResponse())).toBe(true);
   expect(
-    isGetContainerKekLogOperationResponse(createContainerKekLogResponse()),
-  ).toBe(true);
-  expect(
-    isListContainerDocumentLanesOperationRequest(
+    isListContainerDocumentLanesRequest(
       createListContainerDocumentLanesRequest(),
     ),
   ).toBe(true);
   expect(
-    isListContainerDocumentLanesOperationResponse(
+    isListContainerDocumentLanesResponse(
       createListContainerDocumentLanesResponse(),
     ),
   ).toBe(true);
   expect(
-    isListContainerParentLanesOperationRequest(
-      createListContainerParentLanesRequest(),
-    ),
+    isListContainerParentLanesRequest(createListContainerParentLanesRequest()),
   ).toBe(true);
   expect(
-    isListContainerParentLanesOperationResponse(
+    isListContainerParentLanesResponse(
       createListContainerParentLanesResponse(),
     ),
   ).toBe(true);

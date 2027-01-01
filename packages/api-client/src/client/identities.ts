@@ -1,6 +1,8 @@
-import { userIdentityOperation } from "@tearleads/validators/operation";
+import {
+  operationRequestPath,
+  userIdentityOperation,
+} from "@tearleads/validators/operation";
 import { bindPrototypeMethods, cachedRequest } from "../requestInternals";
-import { userIdentity as authUserIdentity } from "../routes/auth/session";
 import type { ApiClientContext } from "./apiClientContext";
 import type { ApiClientSelf } from "./apiClientSelf";
 
@@ -17,19 +19,14 @@ export class IdentityArea {
     return cachedRequest(
       this.context.userIdentityRequestsByUserId,
       userId,
-      () =>
-        this.context.send(
-          authUserIdentity,
-          authUserIdentity.path(userId),
-          userIdentityOperation,
-        ),
+      () => this.context.send(userIdentityOperation, { params: { userId } }),
     );
   }
 
   getUserIdentityRequestFailure(userId: string) {
     return this.self.getRequestFailure({
-      method: authUserIdentity.method,
-      path: authUserIdentity.path(userId),
+      method: userIdentityOperation.method,
+      path: operationRequestPath(userIdentityOperation, { userId }),
     });
   }
 

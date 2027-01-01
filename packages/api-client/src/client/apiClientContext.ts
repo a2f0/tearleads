@@ -1,4 +1,4 @@
-import type { HttpOperation } from "@tearleads/validators/operation";
+import { operationRequestPathForInput } from "@tearleads/validators/operation";
 import type {
   ContainerWriterProjectionResponse,
   DocumentWriterProjectionResponse,
@@ -11,6 +11,15 @@ import { BoundedCache } from "../ApiCache";
 import type { ApiRequestInstrumentation } from "../apiRequestMetrics";
 import { ApiRequestRuntime } from "../apiRequestRuntime";
 import {
+  type OkJsonOperation,
+  type OkResponse,
+  okResponseGuard,
+} from "../operationResponse";
+import type {
+  HeaderlessOperationInput,
+  OperationBodyArguments,
+} from "../operationTransport";
+import {
   createOperationTransport,
   type OperationTransport,
 } from "../operationTransportFactory";
@@ -18,7 +27,6 @@ import { bindPrototypeMethods, normalizeApiBaseUrl } from "../requestInternals";
 import { sessionAuthOrigin } from "../sessionRenewal";
 import type { SharedRequestScope } from "../sharedRequestScope";
 import type {
-  HttpMethod,
   OperationRequestFn,
   OperationRequestResultFn,
   RequestResult,
@@ -40,14 +48,34 @@ export interface InFlightWriterProjectionResult<T> {
   readonly slot: Promise<T | null> | undefined;
 }
 
-/** A route's response guard and method; the caller supplies its path. */
-interface JsonRoute<T> {
-  readonly isResponse: (value: unknown) => value is T;
-  readonly method: HttpMethod;
+function requestArguments<Operation extends OkJsonOperation>(
+  operation: Operation,
+  path: string,
+  body: unknown,
+  options: RequestResultOptions | undefined,
+) {
+  return [
+    path,
+    okResponseGuard(operation),
+    operation.method,
+    body === undefined ? undefined : JSON.stringify(body),
+    options,
+    operation,
+  ] as const;
 }
 
-const jsonBody = (body: unknown) =>
-  body === undefined ? undefined : JSON.stringify(body);
+function inputArguments<Operation extends OkJsonOperation>(
+  operation: Operation,
+  input: HeaderlessOperationInput<Operation>,
+  options: RequestResultOptions | undefined,
+) {
+  return requestArguments(
+    operation,
+    operationRequestPathForInput(operation, input.params, input.query),
+    input.body,
+    options,
+  );
+}
 
 /**
  * The request plumbing and response caches every client area shares: one
@@ -120,41 +148,45 @@ export class ApiClientContext {
     this.transport = createOperationTransport(this.runtime.responseRequest);
   }
 
-  /** One route call; a defined `body` is sent as JSON. */
-  send<T>(
-    route: JsonRoute<T>,
-    path: string,
-    operation: HttpOperation,
-    body?: unknown,
+  /** Runs one operation; a defined `body` is sent as JSON. */
+  send<Operation extends OkJsonOperation>(
+    operation: Operation,
+    input: HeaderlessOperationInput<Operation>,
     options?: RequestResultOptions,
-  ): Promise<T | null> {
-    const { isResponse, method } = route;
-    return this.request(
-      path,
-      isResponse,
-      method,
-      jsonBody(body),
-      options,
-      operation,
-    );
+  ): Promise<OkResponse<Operation> | null> {
+    return this.request(...inputArguments(operation, input, options));
   }
 
   /** Status-bearing {@link send}. */
-  sendResult<T>(
-    route: JsonRoute<T>,
-    path: string,
-    operation: HttpOperation,
-    body?: unknown,
+  sendResult<Operation extends OkJsonOperation>(
+    operation: Operation,
+    input: HeaderlessOperationInput<Operation>,
     options?: RequestResultOptions,
-  ): Promise<RequestResult<T>> {
-    const { isResponse, method } = route;
+  ): Promise<RequestResult<OkResponse<Operation>>> {
+    return this.requestResult(...inputArguments(operation, input, options));
+  }
+
+  /** {@link send} to a path the caller built itself. */
+  sendTo<Operation extends OkJsonOperation>(
+    operation: Operation,
+    path: string,
+    options: RequestResultOptions | undefined,
+    ...sent: OperationBodyArguments<Operation>
+  ): Promise<OkResponse<Operation> | null> {
+    const [body]: readonly unknown[] = sent;
+    return this.request(...requestArguments(operation, path, body, options));
+  }
+
+  /** Status-bearing {@link sendTo}. */
+  sendResultTo<Operation extends OkJsonOperation>(
+    operation: Operation,
+    path: string,
+    options: RequestResultOptions,
+    ...sent: OperationBodyArguments<Operation>
+  ): Promise<RequestResult<OkResponse<Operation>>> {
+    const [body]: readonly unknown[] = sent;
     return this.requestResult(
-      path,
-      isResponse,
-      method,
-      jsonBody(body),
-      options,
-      operation,
+      ...requestArguments(operation, path, body, options),
     );
   }
 

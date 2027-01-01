@@ -16,6 +16,8 @@ import type {
   PairThisDeviceState,
 } from "./pairThisDeviceState";
 
+type EphemeralClientsRef = MutableRefObject<Set<EngineClient>> | undefined;
+
 function dispatchStartOutcome(
   outcome: EngineStartDevicePairingOutcome,
   request: symbol,
@@ -38,7 +40,7 @@ function dispatchStartOutcome(
 
 function releaseEphemeralPairingClient(
   openedEphemeral: EngineClient | null,
-  ephemeralClientsRef?: MutableRefObject<Set<EngineClient>>,
+  ephemeralClientsRef: EphemeralClientsRef,
 ): Promise<void> {
   if (!openedEphemeral) {
     return Promise.resolve();
@@ -49,9 +51,7 @@ function releaseEphemeralPairingClient(
 
 async function resolveStartPairingClient(input: {
   readonly engineClient: EngineClient | null;
-  readonly ephemeralClientsRef?:
-    | MutableRefObject<Set<EngineClient>>
-    | undefined;
+  readonly ephemeralClientsRef: EphemeralClientsRef;
   readonly hostConfig: ReturnType<typeof useOptionalAppHostConfig>;
   readonly isCancelled: () => boolean;
   readonly rustEngineMode: boolean;
@@ -90,9 +90,7 @@ async function resolveStartPairingClient(input: {
 
 function cancelStartedPairingAfterAbort(input: {
   readonly activeClient: EngineClient | null;
-  readonly ephemeralClientsRef?:
-    | MutableRefObject<Set<EngineClient>>
-    | undefined;
+  readonly ephemeralClientsRef: EphemeralClientsRef;
   readonly openedEphemeral: EngineClient | null;
   readonly outcome: Awaited<ReturnType<typeof startEngineDevicePairing>>;
   readonly tearleads: ReturnType<typeof useTearleads>;
@@ -122,9 +120,7 @@ async function startOrCancelPairing(input: {
   readonly detectDeviceDescriptor: ReturnType<typeof useDetectDeviceDescriptor>;
   readonly dispatch: Dispatch<PairThisDeviceEvent>;
   readonly engineClient: EngineClient | null;
-  readonly ephemeralClientsRef?:
-    | MutableRefObject<Set<EngineClient>>
-    | undefined;
+  readonly ephemeralClientsRef: EphemeralClientsRef;
   readonly hostConfig: ReturnType<typeof useOptionalAppHostConfig>;
   readonly isCancelled: () => boolean;
   readonly pairingClientByIdRef?:

@@ -1,13 +1,8 @@
 import {
-  getContainerKekLogOperation,
   type HttpOperation,
-  isGetContainerKekLogOperationResponse,
-  isListContainerDocumentLanesOperationResponse,
-  isListContainerParentLanesOperationResponse,
   listContainerDocumentLanesOperation,
   listContainerParentLanesOperation,
   operationRequestPath,
-  operationRequestPathWithQuery,
 } from "@tearleads/validators/operation";
 import type {
   ListContainerDocumentLanesRequest,
@@ -18,26 +13,8 @@ import {
   type ListContainerDocumentLanesResponse,
   type ListContainerParentLanesResponse,
 } from "@tearleads/validators/response";
+import { okResponseGuard } from "../../operationResponse";
 import type { RequestResult } from "../../types";
-
-export interface ContainerKekLogOptions {
-  readonly afterKeyEpoch?: number;
-  readonly keyringForEpoch?: number;
-}
-
-export const containerKekLog = {
-  isResponse: isGetContainerKekLogOperationResponse,
-  method: getContainerKekLogOperation.method,
-  path: (containerId: string, options: ContainerKekLogOptions = {}) =>
-    operationRequestPathWithQuery(
-      getContainerKekLogOperation,
-      { containerId },
-      {
-        keyringForEpoch: options.keyringForEpoch,
-        afterKeyEpoch: options.afterKeyEpoch,
-      },
-    ),
-} as const;
 
 type LaneResultEntry = {
   readonly laneId: string;
@@ -151,7 +128,7 @@ export const containerDocumentLanes = createContainerLaneRoute<
   ListContainerDocumentLanesResponse,
   typeof listContainerDocumentLanesOperation
 >({
-  isOperationResponse: isListContainerDocumentLanesOperationResponse,
+  isOperationResponse: okResponseGuard(listContainerDocumentLanesOperation),
   matchesLaneResult: (requested, result) => {
     if ("failure" in result) return true;
     const { heads, items } = result.page;
@@ -170,7 +147,7 @@ export const containerParentLanes = createContainerLaneRoute<
   ListContainerParentLanesResponse,
   typeof listContainerParentLanesOperation
 >({
-  isOperationResponse: isListContainerParentLanesOperationResponse,
+  isOperationResponse: okResponseGuard(listContainerParentLanesOperation),
   matchesLaneResult: (requested, result) =>
     "failure" in result ||
     (requested.idsOnly ? "idsPage" in result : "page" in result),

@@ -1,23 +1,22 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { waitFor, within } from "@testing-library/react";
 import {
-  answerAccountNamePrompt,
-  chooseNewIdentity,
-  confirmRecoveryKeyBackup,
+  createNamedIdentity,
   sealedAccountNamingRecord,
 } from "../../test/helpers/identity/accountNamePrompt";
 import { openIdentityManagerFromPane } from "../../test/helpers/identity/identityPaneTestUtils";
+import { persistedPaneSessionKey } from "../../test/helpers/identity/localIdentityPersistenceTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../test/helpers/msw/server";
+import { waitForSoleContact } from "../../test/helpers/pane/paneContactsTestKit";
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
 } from "../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
-  createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
   openContacts,
   PANE_ASYNC_TEST_TIMEOUT_MS,
@@ -34,15 +33,10 @@ import {
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-const LOCAL_CRYPTO_SESSION_STORAGE_PREFIX = "tearleads.local-session:";
-
-function findPersistedSessionKey(namespace: string): string | null {
-  const prefix = `${LOCAL_CRYPTO_SESSION_STORAGE_PREFIX}${namespace}.left:`;
-  for (let index = 0; index < globalThis.localStorage.length; index += 1) {
-    const key = globalThis.localStorage.key(index);
-    if (key?.startsWith(prefix)) return key;
-  }
-  return null;
+/** The left pane's session in this namespace as it is stored, if it has one. */
+function persistedSession(namespace: string): string | null {
+  const key = persistedPaneSessionKey(namespace);
+  return key ? globalThis.localStorage.getItem(key) : null;
 }
 
 test(
@@ -53,7 +47,6 @@ test(
     const storage = createPersistedPaneStorage();
     const hostConfig = createTestHostConfig({
       autoProvisionIdentity: true,
-      createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
       localIdentityNamespace: namespace,
       promptAccountName: true,
     }).withOverrides(storage.hostOverrides());
@@ -94,14 +87,7 @@ test(
       const first = renderLifecyclePane(hostConfig, {
         legalTermsAgreement: agreed,
       });
-      const manager = await openIdentityManagerFromPane(first.view);
-      await chooseNewIdentity(manager);
-      await answerAccountNamePrompt(
-        manager,
-        "Bob",
-        PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-      );
-      await confirmRecoveryKeyBackup(manager, PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
+      await createNamedIdentity(first.view);
       await waitForPersistedPaneLocalIdentity(namespace);
       await verifyHeld.promise;
 
@@ -112,7 +98,7 @@ test(
           expect(first.sdk().session.userId).not.toBeNull();
           expect(first.sdk().session.isAuthenticated).toBe(false);
           expect(first.sdk().session.pendingInitialSignIn).toBe(true);
-          expect(findPersistedSessionKey(namespace)).not.toBeNull();
+          expect(persistedSession(namespace)).not.toBeNull();
         },
         { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
       );
@@ -187,14 +173,7 @@ test(
 
       await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
       const contactsWindow = await openContacts(onlineReload.view);
-      await waitFor(
-        () => {
-          expect(
-            within(contactsWindow).getAllByRole("button", { name: "Bob" }),
-          ).toHaveLength(1);
-        },
-        { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-      );
+      await waitForSoleContact(contactsWindow, "Bob");
       await waitFor(
         () => expect(sealedAccountNamingRecord(namespace)).toBeNull(),
         { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
@@ -202,20 +181,14 @@ test(
 
       // Explicit logout persists a signed-out session without pendingInitialSignIn,
       // so a subsequent reload must stay signed out.
-      const beforeLogoutEnvelope =
-        globalThis.localStorage.getItem(
-          findPersistedSessionKey(namespace) ?? "",
-        ) ?? "";
+      const beforeLogoutEnvelope = persistedSession(namespace);
+      expect(beforeLogoutEnvelope).not.toBeNull();
       await onlineReload.sdk().session.logoutRemote();
       await waitFor(
         () => {
           expect(onlineReload.sdk().session.isAuthenticated).toBe(false);
           expect(onlineReload.sdk().session.pendingInitialSignIn).toBe(false);
-          expect(
-            globalThis.localStorage.getItem(
-              findPersistedSessionKey(namespace) ?? "",
-            ),
-          ).not.toBe(beforeLogoutEnvelope);
+          expect(persistedSession(namespace)).not.toBe(beforeLogoutEnvelope);
         },
         { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
       );

@@ -5,15 +5,11 @@ import {
 } from "../billingWebhookRefinements";
 import { registerJsonSchemaRuntimeRefinements } from "../jsonSchema";
 import {
-  isRevenueCatWebhookRequest,
-  isStripeWebhookRequest,
   RevenueCatWebhookRequestSchema,
   StripeWebhookRequestSchema,
 } from "../request";
 import {
   ErrorResponseSchema,
-  isRevenueCatWebhookResponse,
-  isStripeWebhookResponse,
   RevenueCatWebhookResponseSchema,
   StripeWebhookResponseSchema,
 } from "../response";
@@ -100,10 +96,3 @@ export const receiveStripeWebhookOperation = defineJsonOperation({
   responses: { 200: StripeWebhookResponseSchema },
   runtimeRefinements: [stripeWebhookSignatureRefinement],
 });
-
-export const isReceiveRevenueCatWebhookOperationRequest =
-  isRevenueCatWebhookRequest;
-export const isReceiveRevenueCatWebhookOperationResponse =
-  isRevenueCatWebhookResponse;
-export const isReceiveStripeWebhookOperationRequest = isStripeWebhookRequest;
-export const isReceiveStripeWebhookOperationResponse = isStripeWebhookResponse;

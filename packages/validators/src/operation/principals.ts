@@ -3,19 +3,14 @@ import { organizationProvisioningContainerKeyringRefinement } from "../organizat
 import { organizationReadModelResponseRuntimeRefinements } from "../organizationReadModelRefinements";
 import {
   CommitOrganizationGroupPolicyRequestSchema,
-  isCommitOrganizationGroupPolicyRequest,
   OptionalKnownTransparencyCheckpointsHeadersSchema,
   OrganizationReadModelHeldCursorQuerySchema,
 } from "../request";
 import {
   CommitOrganizationGroupPolicyConflictResponseSchema,
   CommitOrganizationGroupPolicyResponseSchema,
-  type CurrentPrincipalMemberEnvelopesResponse,
   CurrentPrincipalMemberEnvelopesResponseSchema,
-  isCommitOrganizationGroupPolicyResponse,
-  isCurrentPrincipalMemberEnvelopesResponse,
   PrincipalPolicyErrorResponseSchema,
-  type PrincipalPolicyReadResponse,
   PrincipalPolicyReadResponseSchema,
 } from "../response";
 import {
@@ -129,20 +124,3 @@ export const commitOrganizationGroupPolicyOperation = defineJsonOperation({
     ...transparencyProofOperationRefinements,
   ],
 });
-
-export const isCommitOrganizationGroupPolicyOperationRequest =
-  isCommitOrganizationGroupPolicyRequest;
-export const isCommitOrganizationGroupPolicyOperationResponse =
-  isCommitOrganizationGroupPolicyResponse;
-
-export function isGetPrincipalPolicyOperationResponse(
-  value: unknown,
-): value is PrincipalPolicyReadResponse {
-  return PrincipalPolicyReadResponseSchema.safeParse(value).success;
-}
-
-export function isGetPrincipalMemberEnvelopesOperationResponse(
-  value: unknown,
-): value is CurrentPrincipalMemberEnvelopesResponse {
-  return isCurrentPrincipalMemberEnvelopesResponse(value);
-}

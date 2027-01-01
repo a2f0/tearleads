@@ -29,15 +29,6 @@ import type {
 import type { OrganizationLeaveRequest } from "@tearleads/validators/util";
 import { bindPrototypeMethods } from "../requestInternals";
 import { withResourceRequestActivity } from "../resourceRequestActivity";
-import { getOrganizationDataUsage as organizationDataUsage } from "../routes/organizations/dataUsage";
-import {
-  withdrawOrganizationLeaveRequest as leaveRequestDelete,
-  requestOrganizationLeave as leaveRequestPut,
-  listOrganizationMemberships as membershipsList,
-  updateOrganizationMembership as membershipUpdate,
-} from "../routes/organizations/memberships";
-import { updateOrganizationProfile as profileUpdate } from "../routes/organizations/profile";
-import { updateOrganizationRosterEntry as rosterUpdate } from "../routes/organizations/roster";
 import type { RequestResult, RequestResultOptions } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
 import { bindTwoArgOptionalOp } from "./operationBinders";
@@ -101,10 +92,8 @@ export class OrganizationArea {
     options: RequestResultOptions = {},
   ): Promise<RequestResult<OrganizationDataUsageResponse>> {
     return this.context.sendResult(
-      organizationDataUsage,
-      organizationDataUsage.path(organizationId),
       getOrganizationDataUsageOperation,
-      undefined,
+      { params: { organizationId } },
       options,
     );
   }
@@ -115,10 +104,8 @@ export class OrganizationArea {
     input: UpdateOrganizationRosterEntryRequest,
   ) {
     return this.context.send(
-      rosterUpdate,
-      rosterUpdate.path(organizationId, userId),
       updateOrganizationRosterEntryOperation,
-      input,
+      { body: input, params: { organizationId, userId } },
       { expectedPaymentRequiredOrganizationId: organizationId },
     );
   }
@@ -137,11 +124,9 @@ export class OrganizationArea {
 
   /** The session user's own organization memberships; no role required. */
   listOrganizationMemberships() {
-    return this.context.send(
-      membershipsList,
-      membershipsList.path,
-      listOrganizationMembershipsOperation,
-    );
+    return this.context.send(listOrganizationMembershipsOperation, {
+      params: {},
+    });
   }
 
   updateOrganizationMembership(
@@ -149,10 +134,8 @@ export class OrganizationArea {
     input: UpdateOrganizationMembershipRequest,
   ): Promise<RequestResult<OrganizationMembershipResponse>> {
     return this.context.sendResult(
-      membershipUpdate,
-      membershipUpdate.path(organizationId),
       updateOrganizationMembershipOperation,
-      input,
+      { body: input, params: { organizationId } },
       { reportErrors: false },
     );
   }
@@ -164,17 +147,13 @@ export class OrganizationArea {
   ): Promise<RequestResult<OrganizationMembershipResponse>> {
     return request
       ? this.context.sendResult(
-          leaveRequestPut,
-          leaveRequestPut.path(organizationId),
           requestOrganizationLeaveOperation,
-          request,
+          { body: request, params: { organizationId } },
           { reportErrors: false },
         )
       : this.context.sendResult(
-          leaveRequestDelete,
-          leaveRequestDelete.path(organizationId),
           withdrawOrganizationLeaveRequestOperation,
-          undefined,
+          { params: { organizationId } },
           { reportErrors: false },
         );
   }
@@ -188,10 +167,8 @@ export class OrganizationArea {
       { expectedPaymentRequiredOrganizationId: organizationId },
       (options) =>
         this.context.send(
-          profileUpdate,
-          profileUpdate.path(organizationId),
           updateOrganizationProfileOperation,
-          input,
+          { body: input, params: { organizationId } },
           options,
         ),
     );

@@ -4,17 +4,12 @@ import { documentSyncRequestRuntimeRefinements } from "../../documentSyncRefinem
 import {
   BlobAttachmentBindRequestSchema,
   BlobAttachmentDetachRequestSchema,
-  isBlobAttachmentBindRequest,
-  isBlobAttachmentDetachRequest,
   OptionalKnownTransparencyCheckpointsHeadersSchema,
 } from "../../request";
 import {
   BlobAttachmentBindResponseSchema,
   BlobAttachmentDetachResponseSchema,
   BlobMutationFailureResponseSchema,
-  isBlobAttachmentBindResponse,
-  isBlobAttachmentDetachResponse,
-  isListDocumentAttachmentsResponse,
   ListDocumentAttachmentsResponseSchema,
 } from "../../response";
 import { transparencyProofOperationRefinements } from "../../transparencyRefinements";
@@ -103,13 +98,3 @@ export const listDocumentAttachmentsOperation = defineJsonOperation({
   },
   runtimeRefinements: [...transparencyProofOperationRefinements],
 });
-
-export const isBindBlobAttachmentOperationRequest = isBlobAttachmentBindRequest;
-export const isBindBlobAttachmentOperationResponse =
-  isBlobAttachmentBindResponse;
-export const isDetachBlobAttachmentOperationRequest =
-  isBlobAttachmentDetachRequest;
-export const isDetachBlobAttachmentOperationResponse =
-  isBlobAttachmentDetachResponse;
-export const isListDocumentAttachmentsOperationResponse =
-  isListDocumentAttachmentsResponse;

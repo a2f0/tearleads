@@ -1,11 +1,6 @@
 import { z } from "zod";
 import { refinedSchema, registerJsonSchemaFragment } from "../jsonSchema";
 import {
-  isTransparencyConsistencyProofResponse,
-  isTransparencyInclusionProofResponse,
-  isTransparencyLogCheckpointResponse,
-  isTransparencyMonitorEntriesResponse,
-  isTransparencyTileResponse,
   isValidTransparencyLogId,
   MAX_TRANSPARENCY_ENTRIES_LIMIT,
   MAX_TRANSPARENCY_LOG_ID_LENGTH,
@@ -304,14 +299,3 @@ export const listTransparencyEntriesOperation = defineJsonOperation({
   },
   runtimeRefinements: [transparencyMonitorEntriesContiguousRefinement],
 });
-
-export const isGetTransparencyCheckpointOperationResponse =
-  isTransparencyLogCheckpointResponse;
-export const isGetTransparencyTileOperationResponse =
-  isTransparencyTileResponse;
-export const isGetTransparencyInclusionProofOperationResponse =
-  isTransparencyInclusionProofResponse;
-export const isGetTransparencyConsistencyProofOperationResponse =
-  isTransparencyConsistencyProofResponse;
-export const isListTransparencyEntriesOperationResponse =
-  isTransparencyMonitorEntriesResponse;

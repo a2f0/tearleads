@@ -32,6 +32,7 @@ import { PaneWindowingTestProvider } from "./paneWindowingTestProvider";
 
 export function renderPinnedDesktopPane(
   options: {
+    readonly autoProvisionEnabled?: boolean;
     readonly children?: ReactNode;
     readonly hostConfig?: AppHostConfig;
   } = {},
@@ -43,7 +44,7 @@ export function renderPinnedDesktopPane(
         <DualPaneProvider>
           <PaneSideProvider side="left">
             <PaneProvider
-              autoProvisionEnabled
+              autoProvisionEnabled={options.autoProvisionEnabled ?? true}
               hostConfig={options.hostConfig ?? createTestHostConfig()}
             >
               {options.children}
@@ -63,6 +64,21 @@ export async function renderRegisteredPinnedDesktopPane(
   await generateIdentityAndWaitForDb(view);
   await registerAndWaitForUserId(view);
   return view;
+}
+
+/** Waits until the window lists one contact of this name, and no second. */
+export async function waitForSoleContact(
+  contactsWindow: HTMLElement,
+  name: string,
+): Promise<void> {
+  await waitFor(
+    () => {
+      expect(
+        within(contactsWindow).getAllByRole("button", { name }),
+      ).toHaveLength(1);
+    },
+    { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+  );
 }
 
 export async function createContactByFirstName(

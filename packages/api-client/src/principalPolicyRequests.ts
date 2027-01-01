@@ -3,7 +3,8 @@ import {
   createOrganizationGroupOperation,
   deleteOrganizationGroupOperation,
   getPrincipalMemberEnvelopesOperation,
-  type JsonOperation,
+  operationRequestPathForInput,
+  operationRequestPathWithQuery,
 } from "@tearleads/validators/operation";
 import type {
   CommitOrganizationGroupPolicyRequest,
@@ -12,19 +13,14 @@ import type {
 } from "@tearleads/validators/request";
 import type { CurrentPrincipalMemberEnvelopesResponse } from "@tearleads/validators/response";
 import type { ApiRequestRuntime } from "./apiRequestRuntime";
-import { principalHistoryRequest } from "./principalHistoryRequest";
-import { createOrganizationGroup } from "./routes/organizations/createGroup";
-import { deleteOrganizationGroup } from "./routes/organizations/deleteGroup";
 import {
-  commitOrganizationGroupPolicy,
-  getPrincipalMemberEnvelopes,
-} from "./routes/principals/policy";
-import type { HttpMethod, RequestResult, RequestResultOptions } from "./types";
-
-interface GroupMutationRoute<TResponse> {
-  readonly isResponse: (value: unknown) => value is TResponse;
-  readonly method: HttpMethod;
-}
+  type OkJsonOperation,
+  type OkResponse,
+  okResponseGuard,
+} from "./operationResponse";
+import type { HeaderlessOperationInput } from "./operationTransport";
+import { principalHistoryRequest } from "./principalHistoryRequest";
+import type { RequestResult, RequestResultOptions } from "./types";
 
 export class PrincipalPolicyRequests {
   constructor(
@@ -42,43 +38,47 @@ export class PrincipalPolicyRequests {
     principalId: string,
     stateHash: string,
   ): Promise<RequestResult<CurrentPrincipalMemberEnvelopesResponse>> {
+    const operation = getPrincipalMemberEnvelopesOperation;
+    const isMemberEnvelopes = okResponseGuard(operation);
     return principalHistoryRequest(this.runtime, {
-      path: getPrincipalMemberEnvelopes.path(
-        principalType,
-        principalId,
-        stateHash,
+      path: operationRequestPathWithQuery(
+        operation,
+        { principalId, principalType },
+        { stateHash },
       ),
       validator: (value): value is CurrentPrincipalMemberEnvelopesResponse =>
-        getPrincipalMemberEnvelopes.isResponse(value) &&
+        isMemberEnvelopes(value) &&
         value.principalType === principalType &&
         value.principalId === principalId &&
         value.stateHash === stateHash,
-      method: getPrincipalMemberEnvelopes.method,
+      method: operation.method,
       options: { reportErrors: false },
-      operation: getPrincipalMemberEnvelopesOperation,
+      operation,
     });
   }
 
   /** A group write can change any projection's policy evidence. */
-  private async sendGroupMutation<TResponse>(
-    route: GroupMutationRoute<TResponse>,
-    operation: JsonOperation,
+  private async sendGroupMutation<Operation extends OkJsonOperation>(
+    operation: Operation,
+    input: HeaderlessOperationInput<Operation>,
     organizationId: string,
-    resolvePath: () => string,
-    body: unknown,
     options: RequestResultOptions,
-  ): Promise<RequestResult<TResponse>> {
+  ): Promise<RequestResult<OkResponse<Operation>>> {
     try {
       return await principalHistoryRequest(this.runtime, {
-        body: JSON.stringify(body),
-        method: route.method,
+        body: JSON.stringify(input.body),
+        method: operation.method,
         operation,
         options: {
           expectedPaymentRequiredOrganizationId: organizationId,
           ...options,
         },
-        path: resolvePath(),
-        validator: route.isResponse,
+        path: operationRequestPathForInput(
+          operation,
+          input.params,
+          input.query,
+        ),
+        validator: okResponseGuard(operation),
       });
     } finally {
       this.clearWriterProjectionCaches();
@@ -87,32 +87,27 @@ export class PrincipalPolicyRequests {
 
   createResult(
     organizationId: string,
-    input: CreateOrganizationGroupWithPolicyRequest,
-    options: RequestResultOptions = {},
+    body: CreateOrganizationGroupWithPolicyRequest,
+    { readModelCursor, ...options }: RequestResultOptions = {},
   ) {
-    const { readModelCursor, ...requestOptions } = options;
     return this.sendGroupMutation(
-      createOrganizationGroup,
       createOrganizationGroupOperation,
+      { body, params: { organizationId }, query: { readModelCursor } },
       organizationId,
-      () => createOrganizationGroup.path(organizationId, readModelCursor),
-      input,
-      requestOptions,
+      options,
     );
   }
 
   deleteResult(
     organizationId: string,
     groupId: string,
-    input: DeleteOrganizationGroupRequest,
+    body: DeleteOrganizationGroupRequest,
     options: RequestResultOptions = {},
   ) {
     return this.sendGroupMutation(
-      deleteOrganizationGroup,
       deleteOrganizationGroupOperation,
+      { body, params: { groupId, organizationId } },
       organizationId,
-      () => deleteOrganizationGroup.path(organizationId, groupId),
-      input,
       options,
     );
   }
@@ -120,22 +115,14 @@ export class PrincipalPolicyRequests {
   commitResult(
     organizationId: string,
     groupId: string,
-    input: CommitOrganizationGroupPolicyRequest,
-    options: RequestResultOptions = {},
+    body: CommitOrganizationGroupPolicyRequest,
+    { readModelCursor, ...options }: RequestResultOptions = {},
   ) {
-    const { readModelCursor, ...requestOptions } = options;
     return this.sendGroupMutation(
-      commitOrganizationGroupPolicy,
       commitOrganizationGroupPolicyOperation,
+      { body, params: { groupId, organizationId }, query: { readModelCursor } },
       organizationId,
-      () =>
-        commitOrganizationGroupPolicy.path(
-          organizationId,
-          groupId,
-          readModelCursor,
-        ),
-      input,
-      requestOptions,
+      options,
     );
   }
 }
