@@ -6,7 +6,6 @@ import {
 } from "@tearleads/core/native";
 import type { CoLocatedRustEngineCoordinator } from "../sqlite/engine-worker/coLocatedRustCoordinatorTypes";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
-import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -14,6 +13,7 @@ import {
   createWorkerEngineTransport,
   type EngineClient,
 } from ".";
+import { expectRequestChecks } from "./engineClient.testUtils";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 
 const SAMPLE_AUTHOR = {
@@ -254,9 +254,6 @@ describe("EngineClient session, history, backfill, syncInstallCredentials, and d
         method: "syncInstallCredentials",
       },
     ];
-    for (const sample of valid) {
-      expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
-    }
 
     const invalid: unknown[] = [
       {
@@ -315,9 +312,7 @@ describe("EngineClient session, history, backfill, syncInstallCredentials, and d
         method: "syncInstallCredentials",
       },
     ];
-    for (const sample of invalid) {
-      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
-    }
+    expectRequestChecks({ invalid, valid });
   });
 
   test("maps dirty slices in coLocatedRustPushHub for sessions, backfill, and credentials", () => {

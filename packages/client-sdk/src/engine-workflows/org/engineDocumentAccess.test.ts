@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  beginAccessRead,
-  createAccessReadTestEngine,
+  answeredAccessRead,
   registerAccessReadCredentialTests,
 } from "./engineAccessRead.testFixtures";
 import {
@@ -53,11 +52,8 @@ const READ = {
 
 describe("runEngineReadDocumentAccess", () => {
   test("returns verified document access, paths, and attachment bindings", async () => {
-    const engine = createAccessReadTestEngine(OPERATION);
-    const { read } = await beginAccessRead(engine, invoke);
-    engine.answer(READ);
-    const result = await read;
-    expect(result).toEqual(READ as Awaited<typeof read>);
+    const result = await answeredAccessRead(OPERATION, invoke, READ);
+    expect(result).toEqual(READ as typeof result);
     if (result.status !== "read") throw new Error("expected read");
     const remote = buildVerifiedDocumentInfoRemoteDetails({
       access: result,
@@ -68,18 +64,16 @@ describe("runEngineReadDocumentAccess", () => {
   });
 
   test("accepts null documentKeyTargetHash for read-only co-linked documents", async () => {
-    const engine = createAccessReadTestEngine(OPERATION);
-    const { read } = await beginAccessRead(engine, invoke);
-    engine.answer({ ...READ, documentKeyTargetHash: null });
-    const result = await read;
+    const result = await answeredAccessRead(OPERATION, invoke, {
+      ...READ,
+      documentKeyTargetHash: null,
+    });
     expect(result.status).toBe("read");
     if (result.status !== "read") throw new Error("expected read");
     expect(result.documentKeyTargetHash).toBeNull();
   });
 
   test("preserves verified attachment binder and uploader provenance fields", async () => {
-    const engine = createAccessReadTestEngine(OPERATION);
-    const { read } = await beginAccessRead(engine, invoke);
     const enrichedBinding = {
       ...BINDING,
       binderDeviceId: "dev-binder",
@@ -92,17 +86,19 @@ describe("runEngineReadDocumentAccess", () => {
       uploaderSignedAt: "2026-04-01T11:59:00Z",
       uploaderUserId: "user-uploader",
     };
-    engine.answer({ ...READ, activeAttachmentBindings: [enrichedBinding] });
-    const result = await read;
+    const result = await answeredAccessRead(OPERATION, invoke, {
+      ...READ,
+      activeAttachmentBindings: [enrichedBinding],
+    });
     expect(result.status).toBe("read");
     if (result.status !== "read") throw new Error("expected read");
     expect(result.activeAttachmentBindings).toEqual([enrichedBinding]);
   });
 
   test("distinguishes unavailable documents from verification failures", async () => {
-    const engine = createAccessReadTestEngine(OPERATION);
-    const { read } = await beginAccessRead(engine, invoke);
-    engine.answer({ status: "unavailable" });
+    const read = answeredAccessRead(OPERATION, invoke, {
+      status: "unavailable",
+    });
     expect(await read).toEqual({ status: "unavailable" });
   });
 
@@ -117,9 +113,7 @@ describe("runEngineReadDocumentAccess", () => {
     ["non-integer manifestEpoch", { ...READ, manifestEpoch: 1.5 }],
     ["missing contentKeyEpoch", { ...READ, contentKeyEpoch: null }],
   ])("rejects malformed engine answer with %s", async (_name, answer) => {
-    const engine = createAccessReadTestEngine(OPERATION);
-    const { read } = await beginAccessRead(engine, invoke);
-    engine.answer(answer);
+    const read = answeredAccessRead(OPERATION, invoke, answer);
     await expect(read).rejects.toThrow();
   });
 
