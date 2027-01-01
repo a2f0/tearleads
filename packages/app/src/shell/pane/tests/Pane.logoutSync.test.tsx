@@ -1,17 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME } from "@tearleads/client-sdk";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   DUAL_PANE_TEST_TIMEOUT_MS,
-  generatePaneKeyPairFromMenu,
   getPaneRoot,
   getPaneUserId,
   openIdentityManagerForPane,
@@ -20,26 +13,21 @@ import {
   waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import { openExplorer } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { readPaneExplorerDocumentIdentity } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import {
-  downloadPaneRecoveryKey,
-  readPaneExplorerDocumentIdentity,
-  restorePaneRecoveryKey,
-} from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
-import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
+  openOrgManagerAndExpectOrganizationName,
+  recoverSecondaryPaneFromPrimary,
+  resetDualPaneTestEnvironment,
+} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { flattenPaneStatusText } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 async function expectAppRuntimeSettled(): Promise<void> {
   let settled = false;
@@ -126,26 +114,19 @@ test(
       () => waitForPersonalBootstrap(),
     );
 
-    const recoveryKey = await downloadPaneRecoveryKey(primaryPane);
-    await generatePaneKeyPairFromMenu(recoveredPane);
-    await restorePaneRecoveryKey(recoveredPane, recoveryKey);
-    await waitForCondition(
-      () => getPaneUserId(recoveredPane) === primaryUserId,
-      "Recovered pane did not restore the primary identity.",
-      DUAL_PANE_TEST_TIMEOUT_MS,
-    );
+    await recoverSecondaryPaneFromPrimary({
+      errorMessage: "Recovered pane did not restore the primary identity.",
+      primaryPane,
+      primaryUserId,
+      secondaryPane: recoveredPane,
+    });
 
-    await openOrgManager(recoveredPane);
-    await waitForCondition(
-      () =>
-        within(recoveredPane)
-          .queryByRole("combobox", { name: "Organizations" })
-          ?.textContent?.includes(
-            DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
-          ) === true,
-      "Recovered Org Manager did not resolve the personal organization.",
-      DUAL_PANE_TEST_TIMEOUT_MS,
-    );
+    await openOrgManagerAndExpectOrganizationName({
+      errorMessage:
+        "Recovered Org Manager did not resolve the personal organization.",
+      organizationName: DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
+      pane: recoveredPane,
+    });
     await openExplorer(recoveredPane);
     await waitForCondition(
       () =>

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, cleanup } from "@testing-library/react";
+import { act } from "@testing-library/react";
 import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
@@ -14,10 +14,10 @@ import {
   openExplorer,
   openExplorerContainerInfo,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { resetDualPaneTestEnvironment } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
@@ -25,11 +25,7 @@ import {
   summarizeProxiedApiRequests,
 } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 const CONTAINER_WRITER_PROJECTION_PATTERN =
   /^\/containers\/writer-projections\/query$/u;
@@ -40,16 +36,6 @@ const CONTAINER_DOCUMENT_FANOUT_PATTERNS = [
   { method: "POST", pattern: /^\/documents\/[^/]+\/sync$/u },
 ] as const;
 
-function countContainerWriterProjectionReads(
-  requests: readonly { method: string; url: string }[],
-): number {
-  return requests.filter(
-    (request) =>
-      request.method === "POST" &&
-      CONTAINER_WRITER_PROJECTION_PATTERN.test(requestPath(request.url)),
-  ).length;
-}
-
 function countMatchingRequests(
   requests: readonly { method: string; url: string }[],
   method: string,
@@ -59,6 +45,16 @@ function countMatchingRequests(
     (request) =>
       request.method === method && pattern.test(requestPath(request.url)),
   ).length;
+}
+
+function countContainerWriterProjectionReads(
+  requests: readonly { method: string; url: string }[],
+): number {
+  return countMatchingRequests(
+    requests,
+    "POST",
+    CONTAINER_WRITER_PROJECTION_PATTERN,
+  );
 }
 
 function listContainerDocumentFanoutRequests(
@@ -98,6 +94,31 @@ async function settle(): Promise<void> {
   });
 }
 
+async function setupSettledExplorerPane(): Promise<HTMLElement> {
+  useTestApiAppHandlers();
+  const pane = getPaneRoot(renderSinglePane(), "left");
+  await waitForSinglePaneProvisioning(pane);
+  await settle();
+  await openExplorer(pane);
+  await settle();
+  return pane;
+}
+
+async function measureContainerInfoBoundary(
+  pane: HTMLElement,
+  label: string,
+  expectedReadModelRequestCount: number,
+): Promise<void> {
+  const requestStartIndex = listProxiedApiRequests().length;
+  await openExplorerContainerInfo(pane, "/");
+  await settle();
+  expectContainerInfoRequestBoundary(
+    label,
+    listProxiedApiRequests().slice(requestStartIndex),
+    expectedReadModelRequestCount,
+  );
+}
+
 // Creating a container authors its writer projection locally, and the create
 // path now primes it (ApiClient.primeContainerWriterProjection from
 // createWithMetadata). So the first write under a just-created container must
@@ -106,14 +127,7 @@ async function settle(): Promise<void> {
 test(
   "writing into a just-created container reuses its primed writer projection",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderSinglePane();
-    const pane = getPaneRoot(view, "left");
-
-    await waitForSinglePaneProvisioning(pane);
-    await settle();
-    await openExplorer(pane);
-    await settle();
+    const pane = await setupSettledExplorerPane();
 
     await createChildContainer(pane, "PrimedSub");
     await settle();
@@ -147,41 +161,13 @@ test(
 test(
   "container info uses the primed active org read model with zero read-model requests",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderSinglePane();
-    const pane = getPaneRoot(view, "left");
+    const pane = await setupSettledExplorerPane();
 
-    await waitForSinglePaneProvisioning(pane);
-    await settle();
-    await openExplorer(pane);
-    await settle();
-
-    const coldRequestStartIndex = listProxiedApiRequests().length;
-    await openExplorerContainerInfo(pane, "/");
-    await settle();
-
-    const coldRequests = listProxiedApiRequests().slice(coldRequestStartIndex);
-    expectContainerInfoRequestBoundary(
-      "Initial container-info mount",
-      coldRequests,
-      0,
-    );
+    await measureContainerInfoBoundary(pane, "Initial container-info mount", 0);
 
     await selectContainerAndWaitForItemTable(pane, "/");
     await settle();
-    const remountRequestStartIndex = listProxiedApiRequests().length;
-
-    await openExplorerContainerInfo(pane, "/");
-    await settle();
-
-    const remountRequests = listProxiedApiRequests().slice(
-      remountRequestStartIndex,
-    );
-    expectContainerInfoRequestBoundary(
-      "Warm container-info remount",
-      remountRequests,
-      0,
-    );
+    await measureContainerInfoBoundary(pane, "Warm container-info remount", 0);
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
 );

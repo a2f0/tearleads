@@ -1,9 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-  generatePaneKeyPairFromMenu,
   getPaneRoot,
   getPaneUserId,
   interact,
@@ -11,13 +10,13 @@ import {
   waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
-  downloadPaneRecoveryKey,
-  restorePaneRecoveryKey,
-} from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
+  openOrgManagerAndExpectOrganizationName,
+  recoverSecondaryPaneFromPrimary,
+  resetDualPaneTestEnvironment,
+} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
@@ -60,11 +59,7 @@ async function renameOrganization(pane: HTMLElement, name: string) {
   );
 }
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "a recovered session resolves the organization name after the profile was opened on the original device",
@@ -91,24 +86,19 @@ test(
     });
     await renameOrganization(primaryPane, RENAMED_ORGANIZATION_NAME);
 
-    const recoveryKey = await downloadPaneRecoveryKey(primaryPane);
-    await generatePaneKeyPairFromMenu(secondaryPane);
-    await restorePaneRecoveryKey(secondaryPane, recoveryKey);
-    await waitForCondition(
-      () => getPaneUserId(secondaryPane) === primaryUserId,
-      "Secondary pane did not restore the primary identity.",
-      20_000,
-    );
+    await recoverSecondaryPaneFromPrimary({
+      errorMessage: "Secondary pane did not restore the primary identity.",
+      primaryPane,
+      primaryUserId,
+      secondaryPane,
+    });
 
-    await openOrgManager(secondaryPane);
-    await waitForCondition(
-      () =>
-        within(secondaryPane)
-          .queryByRole("combobox", { name: "Organizations" })
-          ?.textContent?.includes(RENAMED_ORGANIZATION_NAME) === true,
-      "Recovered session did not resolve the organization name in the switcher.",
-      20_000,
-    );
+    await openOrgManagerAndExpectOrganizationName({
+      errorMessage:
+        "Recovered session did not resolve the organization name in the switcher.",
+      organizationName: RENAMED_ORGANIZATION_NAME,
+      pane: secondaryPane,
+    });
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
 );

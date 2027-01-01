@@ -1,27 +1,25 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ContainerContentsStore } from "@tearleads/client-sdk";
 import { isDocumentSyncStateStaleErrorResponse } from "@tearleads/validators/response";
-import { act, cleanup } from "@testing-library/react";
+import { act } from "@testing-library/react";
 import { ContainerTreeProbe } from "../../../../test/helpers/dual-pane/ContainerTreeProbe";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-  getPaneRoot,
   getPaneUserId,
   POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-  renderDualPane,
-  waitForDualPaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
+import {
+  provisionStandardDualPanes,
+  resetDualPaneTestEnvironment,
+} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { addPeerToAdminsGroup } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   capturePostShareSyncBaseline,
   waitForNoPostShareSyncFailures,
 } from "../../../../test/helpers/dual-pane/dualPaneSyncKit";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
   expectProxiedApiRequestBudget,
@@ -113,28 +111,17 @@ const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
     "POST /containers/:containerId/recite": 2,
   },
 } satisfies ProxiedApiRequestBudget;
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "adding a peer to the Admins group stays within its network request budget",
   async () => {
-    useTestApiAppHandlers();
     const trees = new Map<PaneSide, ContainerContentsStore>();
-    const view = renderDualPane({
-      children: <ContainerTreeProbe trees={trees} />,
-    });
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    // After authentication, each pane promotes Contacts and then uploads its own
-    // contact into it. Wait for both, and settle, so that the slices measured
-    // below count neither as a request of org manager.
-    await waitForPersonalBootstrap(2);
+    // Provisioning waits for personal bootstrap so neither pane's own-contact
+    // upload is counted as an Org Manager request below.
+    const { leftPane, rightPane } = await provisionStandardDualPanes(
+      <ContainerTreeProbe trees={trees} />,
+    );
     // Login can precede reconciliation of the device-local root into the
     // registered root. Capture the shared parent only after startup settles.
     const founderRootId = trees

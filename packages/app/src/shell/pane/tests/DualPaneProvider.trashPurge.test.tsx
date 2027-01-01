@@ -150,6 +150,23 @@ test(
   TRASH_PURGE_TIMEOUT_MS,
 );
 
+async function moveNoteToTrashAndVerify(
+  pane: HTMLElement,
+  root: HTMLElement,
+): Promise<void> {
+  await clickContextAction(
+    await within(root).findByRole("button", { name: NOTE_TITLE }),
+    "Move to Trash",
+  );
+  await selectContainerAndWaitForItemTable(pane, "Trash");
+  await waitFor(() => {
+    const trash = within(pane).getByRole("table", { name: "Items in Trash" });
+    expect(
+      within(trash).getByRole("button", { name: NOTE_TITLE }),
+    ).toBeDefined();
+  });
+}
+
 test(
   "Empty Trash right after moving a note to Trash waits for the note move",
   async () => {
@@ -158,17 +175,7 @@ test(
     const root = await selectContainerAndWaitForItemTable(pane, "/");
     const beforeMove = listProxiedApiRequests().length;
 
-    await clickContextAction(
-      await within(root).findByRole("button", { name: NOTE_TITLE }),
-      "Move to Trash",
-    );
-    await selectContainerAndWaitForItemTable(pane, "Trash");
-    await waitFor(() => {
-      const trash = within(pane).getByRole("table", { name: "Items in Trash" });
-      expect(
-        within(trash).getByRole("button", { name: NOTE_TITLE }),
-      ).toBeDefined();
-    });
+    await moveNoteToTrashAndVerify(pane, root);
     await clickContextAction(
       getExplorerSidebarItem(pane, "Trash"),
       "Empty Trash",
@@ -254,17 +261,7 @@ test(
     });
 
     const root = await selectContainerAndWaitForItemTable(pane, "/");
-    await clickContextAction(
-      await within(root).findByRole("button", { name: NOTE_TITLE }),
-      "Move to Trash",
-    );
-    await selectContainerAndWaitForItemTable(pane, "Trash");
-    await waitFor(() => {
-      const trash = within(pane).getByRole("table", { name: "Items in Trash" });
-      expect(
-        within(trash).getByRole("button", { name: NOTE_TITLE }),
-      ).toBeDefined();
-    });
+    await moveNoteToTrashAndVerify(pane, root);
     const folder = await selectContainerAndWaitForItemTable(pane, FOLDER_NAME);
     expect(
       within(folder).queryByRole("button", { name: NOTE_TITLE }),

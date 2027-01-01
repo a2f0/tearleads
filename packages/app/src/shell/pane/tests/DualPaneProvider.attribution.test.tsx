@@ -100,6 +100,36 @@ async function expectNoteAttribution(
   expect(attributionRequests).toEqual([]);
 }
 
+async function editNoteAndVerifyAttribution(input: {
+  readonly editorPane: HTMLElement;
+  readonly failureMessage: string;
+  readonly nextText: string;
+  readonly receiverPane: HTMLElement;
+  readonly title: string;
+  readonly writerUserIds: string[];
+}) {
+  await selectExplorerNoteByName(input.editorPane, input.title);
+  await editSelectedNoteText(input.editorPane, input.nextText);
+  await selectContainerAndWaitForItemTable(input.receiverPane, "Attribution");
+  await selectExplorerNoteByName(input.receiverPane, input.title);
+  await waitForSelectedNoteText(
+    input.receiverPane,
+    input.nextText,
+    input.failureMessage,
+  );
+  await waitForPaneRuntimeToSettle();
+  await expectNoteAttribution(
+    input.receiverPane,
+    input.title,
+    input.writerUserIds,
+  );
+  await expectNoteAttribution(
+    input.editorPane,
+    input.title,
+    input.writerUserIds,
+  );
+}
+
 test(
   "shared note attribution loads locally for both peers across edits with zero HTTP attribution calls",
   async () => {
@@ -123,35 +153,26 @@ test(
 
     await shareContainerWithPeer(leftPane, "Attribution");
     await selectPeerSharedContainer(rightPane, "Attribution");
-    await selectExplorerNoteByName(rightPane, title);
     const editedText = `${title}\nEdited by peer two`;
-    await editSelectedNoteText(rightPane, editedText);
-    await selectContainerAndWaitForItemTable(leftPane, "Attribution");
-    await selectExplorerNoteByName(leftPane, title);
-    await waitForSelectedNoteText(
-      leftPane,
-      editedText,
-      "Peer one did not receive peer two's edit.",
-    );
-
-    await waitForPaneRuntimeToSettle();
-    await expectNoteAttribution(leftPane, title, writerUserIds);
-    await expectNoteAttribution(rightPane, title, writerUserIds);
+    await editNoteAndVerifyAttribution({
+      editorPane: rightPane,
+      failureMessage: "Peer one did not receive peer two's edit.",
+      nextText: editedText,
+      receiverPane: leftPane,
+      title,
+      writerUserIds,
+    });
 
     await selectContainerAndWaitForItemTable(leftPane, "Attribution");
-    await selectExplorerNoteByName(leftPane, title);
     const ownerEditedText = `${editedText}\nEdited again by peer one`;
-    await editSelectedNoteText(leftPane, ownerEditedText);
-    await selectContainerAndWaitForItemTable(rightPane, "Attribution");
-    await selectExplorerNoteByName(rightPane, title);
-    await waitForSelectedNoteText(
-      rightPane,
-      ownerEditedText,
-      "Peer two did not receive peer one's edit.",
-    );
-    await waitForPaneRuntimeToSettle();
-    await expectNoteAttribution(rightPane, title, writerUserIds);
-    await expectNoteAttribution(leftPane, title, writerUserIds);
+    await editNoteAndVerifyAttribution({
+      editorPane: leftPane,
+      failureMessage: "Peer two did not receive peer one's edit.",
+      nextText: ownerEditedText,
+      receiverPane: rightPane,
+      title,
+      writerUserIds,
+    });
     expect(
       listProxiedApiRequests().filter((request) =>
         request.url.includes("/attribution"),

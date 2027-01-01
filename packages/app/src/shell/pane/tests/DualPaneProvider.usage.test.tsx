@@ -1,166 +1,35 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
-import { useEffect, useRef } from "react";
+import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
 import {
-  AppTestRuntimeScopeProbe,
-  waitForAppTestRuntimeToSettle,
-} from "../../../../test/helpers/appRuntimeIdle";
+  getPaneRoot,
+  interact,
+  renderSinglePane,
+  waitForSinglePaneProvisioning,
+} from "../../../../test/helpers/dual-pane/dualPaneCore";
+import { resetDualPaneTestEnvironment } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
+import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
-  createTestHostConfig,
-  flattenPaneStatusText,
-} from "../../../../test/helpers/pane/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../../../test/helpers/pane/paneWindowingTestProvider";
-import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
+  requestPath,
+  summarizeProxiedApiRequests,
+  truncateText,
+} from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { useRegisterCurrentIdentity } from "../../../identity/useRegisterCurrentIdentity";
 import { ORG_MANAGER_LABELS } from "../../../mini-apps/org-manager/labels";
 import { DATA_USAGE_LABELS } from "../../../mini-apps/shared/dataUsageLabels";
-import {
-  saveSystemMonitorMode,
-  systemMonitorModeStorageKey,
-} from "../../../mini-apps/system-monitor/systemMonitorMode";
-import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
-import { useDatabase } from "../../../providers/db/DatabaseProvider";
-import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
-import { useIdentity } from "../../../providers/identity/IdentityProvider";
-import { DualPaneProvider, PaneSideProvider } from "../dual-pane";
-import { PaneProvider } from "../runtime/PaneProvider";
-import { Pane } from "../shell/Pane";
 
 const ORG_MANAGER_USAGE_TEST_TIMEOUT_MS = 60_000;
 const BOOTSTRAP_SYNC_SETTLE_TIMEOUT_MS = 6_000;
 const ORG_MANAGER_RENDER_TIMEOUT_MS = 10_000;
 const NETWORK_IDLE_QUIET_MS = 25;
-const MAX_REQUEST_SUMMARY_BODY_LENGTH = 500;
-const PANE_USER_ID_PATTERN =
-  /userId:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/u;
-const PANE_SESSION_PATTERN = /session:\s*(?!none\b)\S+/u;
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-async function interact(operation: () => void): Promise<void> {
-  await act(async () => {
-    operation();
-  });
-}
-
-function PaneAutoProvisioner() {
-  const { status } = useDatabase();
-  const { containerId, userId } = useCryptoSession();
-  const { generateKey, signingKeyPair } = useIdentity();
-  const { canRegisterCurrentIdentity, registerCurrentIdentity } =
-    useRegisterCurrentIdentity();
-  const registrationInFlight = useRef(false);
-
-  useEffect(() => {
-    if (signingKeyPair === null) {
-      generateKey();
-    }
-  }, [generateKey, signingKeyPair]);
-
-  useEffect(() => {
-    if (
-      status !== "ready" ||
-      containerId === null ||
-      userId !== null ||
-      !canRegisterCurrentIdentity ||
-      registrationInFlight.current
-    ) {
-      return;
-    }
-
-    registrationInFlight.current = true;
-    void registerCurrentIdentity().finally(() => {
-      registrationInFlight.current = false;
-    });
-  }, [
-    canRegisterCurrentIdentity,
-    containerId,
-    registerCurrentIdentity,
-    status,
-    userId,
-  ]);
-
-  return null;
-}
-
-function renderSinglePane() {
-  const hostConfig = createTestHostConfig();
-  saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
-
-  // Mirrors production composition: Layout mounts the developer-mode provider
-  // above every Pane.
-  return renderEmptyDesktop(
-    <PaneWindowingTestProvider>
-      <DeveloperModeProvider>
-        <DualPaneProvider>
-          <PaneSideProvider side="left">
-            <PaneProvider hostConfig={hostConfig}>
-              <AppTestRuntimeScopeProbe />
-              <PaneAutoProvisioner />
-              <Pane className="pane pane-left" />
-            </PaneProvider>
-          </PaneSideProvider>
-        </DualPaneProvider>
-      </DeveloperModeProvider>
-    </PaneWindowingTestProvider>,
-  );
-}
-
-function getPaneRoot(view: ReturnType<typeof renderSinglePane>): HTMLElement {
-  const pane = view.container.querySelector<HTMLElement>(".pane-left");
-  invariant(pane, "Expected left pane root.");
-  return pane;
-}
-
-async function waitForSinglePaneProvisioning(pane: HTMLElement) {
-  await waitForCondition(() => {
-    const status = flattenPaneStatusText(pane);
-    return (
-      PANE_USER_ID_PATTERN.test(status) && PANE_SESSION_PATTERN.test(status)
-    );
-  }, "Left pane identity did not finish provisioning.");
-}
-
-async function openOrgManager(pane: HTMLElement) {
-  await interact(() => {
-    fireEvent.contextMenu(pane, {
-      clientX: 160,
-      clientY: 160,
-    });
-  });
-  const openOrgManagerButton = screen.getByRole("button", {
-    name: "Org Manager",
-  });
-  await interact(() => {
-    fireEvent.click(openOrgManagerButton);
-  });
-
-  await waitFor(
-    () => {
-      expect(within(pane).getByRole("button", { name: "Groups" })).toBeTruthy();
-    },
-    { timeout: ORG_MANAGER_RENDER_TIMEOUT_MS },
-  );
-}
+afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 async function openOrgManagerUsage(pane: HTMLElement) {
   await openOrgManager(pane);
@@ -216,42 +85,12 @@ function clickAvailableOrgManagerRefresh(pane: HTMLElement): boolean {
   return false;
 }
 
-function requestPath(url: string): string {
-  try {
-    return new URL(url).pathname;
-  } catch {
-    return url;
-  }
-}
-
 function countOrganizationDataUsageRequests(): number {
   return listProxiedApiRequests().filter(
     (request) =>
       request.method === "GET" &&
       requestPath(request.url).endsWith("/data-usage"),
   ).length;
-}
-
-function truncateText(
-  text: string,
-  maxLength = MAX_REQUEST_SUMMARY_BODY_LENGTH,
-): string {
-  return text.length <= maxLength
-    ? text
-    : `${text.slice(0, maxLength)}... <${text.length} chars>`;
-}
-
-function summarizeRequestBody(body: string | null): string {
-  return body === null ? "null" : `<${body.length} chars>`;
-}
-
-function summarizeProxiedApiRequests(): string {
-  return listProxiedApiRequests()
-    .map(
-      (request) =>
-        `${request.method} ${request.status} ${requestPath(request.url)} request=${summarizeRequestBody(request.requestBody)} response=${truncateText(request.responseBody)}`,
-    )
-    .join("\n");
 }
 
 function listPaneErrorLines(pane: HTMLElement): string[] {
@@ -267,7 +106,7 @@ test(
   async () => {
     useTestApiAppHandlers();
     const view = renderSinglePane();
-    const pane = getPaneRoot(view);
+    const pane = getPaneRoot(view, "left");
 
     await waitForSinglePaneProvisioning(pane);
     await openOrgManagerUsage(pane);

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, waitFor, within } from "@testing-library/react";
+import { waitFor, within } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   DUAL_PANE_TEST_TIMEOUT_MS,
@@ -14,6 +14,7 @@ import {
   moveContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { resetDualPaneTestEnvironment } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   capturePostShareSyncBaseline,
   isDocumentWriterProjectionStaleContentBundleFailure,
@@ -22,32 +23,28 @@ import {
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { summarizeProxiedApiRequests } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 
 const MOVED_NOTE_TITLE = "Moved folder note";
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+async function setupMoveFoldersPane(): Promise<HTMLElement> {
+  useTestApiAppHandlers();
+  const leftPane = getPaneRoot(renderSinglePane(), "left");
+  await waitForSinglePaneProvisioning(leftPane);
+  await openExplorer(leftPane);
+  await createChildContainer(leftPane, "Target");
+  await createChildContainer(leftPane, "Moved");
+  return leftPane;
+}
 
 test(
   "dual pane explorer can move a child container under another sibling",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderSinglePane();
-    const leftPane = getPaneRoot(view, "left");
-
-    await waitForSinglePaneProvisioning(leftPane);
-
-    await openExplorer(leftPane);
-
-    await createChildContainer(leftPane, "Target");
-    await createChildContainer(leftPane, "Moved");
+    const leftPane = await setupMoveFoldersPane();
 
     await selectContainerAndWaitForItemTable(leftPane, "Target");
     await moveContainer(leftPane, "Moved", "Target");
@@ -68,16 +65,7 @@ test(
 test(
   "moving a logged-in container with a note keeps document writer projection current",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderSinglePane();
-    const leftPane = getPaneRoot(view, "left");
-
-    await waitForSinglePaneProvisioning(leftPane);
-
-    await openExplorer(leftPane);
-
-    await createChildContainer(leftPane, "Target");
-    await createChildContainer(leftPane, "Moved");
+    const leftPane = await setupMoveFoldersPane();
     await createNoteInContainer(leftPane, "Moved", MOVED_NOTE_TITLE);
 
     const syncBaseline = capturePostShareSyncBaseline();

@@ -1,27 +1,28 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { waitForAppTestRuntimeQuiet } from "../../../../test/helpers/appRuntimeIdle";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-  getPaneRoot,
   getPaneUserId,
   interact,
   POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-  renderDualPane,
-  waitForDualPaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
+import {
+  openForeignOrgOption,
+  provisionDualPanes,
+  readVerifiedPaneSession,
+  resetDualPaneTestEnvironment,
+} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   addPeerToAdminsGroup,
   createOrganizationGroup,
   openOrgManager,
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
@@ -29,42 +30,8 @@ import {
   listPolicyVersions,
   openOrganizationPolicyHistoryTab,
 } from "../../../../test/helpers/org-manager/policyHistoryTable";
-import { organizationSwitcherOptions } from "../../../../test/helpers/organizationSwitcherOptions";
 import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-
-interface VerifyResponse {
-  organizationId?: unknown;
-  token?: unknown;
-  userId?: unknown;
-}
-
-function readPaneSession(userId: string): {
-  authorization: string;
-  organizationId: string;
-} {
-  for (const request of listProxiedApiRequests()) {
-    if (
-      request.method !== "POST" ||
-      requestPath(request.url) !== "/auth/verify" ||
-      request.status !== 200
-    ) {
-      continue;
-    }
-    const body = JSON.parse(request.responseBody) as VerifyResponse;
-    if (
-      body.userId === userId &&
-      typeof body.token === "string" &&
-      typeof body.organizationId === "string"
-    ) {
-      return {
-        authorization: `Bearer ${body.token}`,
-        organizationId: body.organizationId,
-      };
-    }
-  }
-  throw new Error(`No authenticated session found for ${userId}`);
-}
 
 async function closeOrgManager(pane: HTMLElement): Promise<void> {
   const closeButton = pane.querySelector<HTMLButtonElement>(".window-close");
@@ -78,33 +45,13 @@ async function closeOrgManager(pane: HTMLElement): Promise<void> {
 }
 
 async function switchOrgManagerToForeignOrg(pane: HTMLElement): Promise<void> {
-  await openOrgManager(pane);
-  const switcher = within(pane).getByRole("combobox", {
-    name: "Organizations",
-  });
-  invariant(switcher instanceof HTMLButtonElement, "Expected org switcher.");
-  await interact(() => {
-    fireEvent.click(switcher);
-  });
-  const foreignOption = await waitFor(() => {
-    const options = organizationSwitcherOptions(pane);
-    expect(options.length).toBeGreaterThanOrEqual(2);
-    const option = options.find(
-      (candidate) => candidate.getAttribute("aria-selected") === "false",
-    );
-    invariant(option, "Expected foreign organization option.");
-    return option;
-  });
+  const foreignOption = await openForeignOrgOption(pane);
   await interact(() => {
     fireEvent.click(foreignOption);
   });
 }
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "active organization converges read model, custom group names, and policy history in the background while Org Manager is closed (#3424)",
@@ -133,14 +80,10 @@ test(
     };
 
     try {
-      const view = renderDualPane();
-      const leftPane = getPaneRoot(view, "left");
-      const rightPane = getPaneRoot(view, "right");
-      await waitForDualPaneProvisioning(leftPane, rightPane);
-      await waitForPersonalBootstrap(2);
+      const { leftPane, rightPane } = await provisionDualPanes();
       const leftUserId = getPaneUserId(leftPane);
       const rightUserId = getPaneUserId(rightPane);
-      const leftSession = readPaneSession(leftUserId);
+      const leftSession = readVerifiedPaneSession(leftUserId);
 
       // Add right peer to Admins of left's active personal org, then CLOSE Org Manager on left.
       await importPeerIntoRoster(leftPane, rightUserId);
