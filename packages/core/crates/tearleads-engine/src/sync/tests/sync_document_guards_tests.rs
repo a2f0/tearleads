@@ -323,34 +323,61 @@ fn bad_author_fingerprint_and_transient_crypto_errors_never_void() {
 
 #[test]
 fn document_create_ack_refuses_mismatched_id_seed_and_invalid_lsn() {
+    #[derive(Clone, Copy)]
+    enum ExpectedErr {
+        Crypto,
+        Protocol,
+    }
+
     let dir = TempTestDir::new("doc-create-guards");
     let mut db = open_chacha_db(&dir, "create-g.db", 0x5b);
     let clock = FixedClock(1_765_000_000_000);
     let cases = [
-        (create_ack_json("doc-other", "a", 1, None), true),
         (
+            "wrong_id",
+            create_ack_json("doc-other", "a", 1, None),
+            ExpectedErr::Crypto,
+        ),
+        (
+            "wrong_seed",
             create_ack_json(
                 "doc-1",
                 "a",
                 1,
                 Some(json!({ "acceptedOutgoingUpdateIds": ["other-uid"], "commitLsn": "0/10" })),
             ),
-            false,
+            ExpectedErr::Protocol,
         ),
         (
+            "bad_lsn",
             create_ack_json(
                 "doc-1",
                 "a",
                 1,
                 Some(json!({ "acceptedOutgoingUpdateIds": ["seed-1"], "commitLsn": "not-an-lsn" })),
             ),
-            false,
+            ExpectedErr::Protocol,
         ),
-        (create_ack_json("doc-1", "a", 2, None), true),
-        (create_ack_json("doc-1", "f", 1, None), true),
-        (create_ack_json("doc-1", "a", 1, None), false),
+        (
+            "bad_epoch",
+            create_ack_json("doc-1", "a", 2, None),
+            ExpectedErr::Crypto,
+        ),
+        (
+            "bad_digest",
+            create_ack_json("doc-1", "f", 1, None),
+            ExpectedErr::Crypto,
+        ),
+        (
+            "missing_initial_sync",
+            create_ack_json("doc-1", "a", 1, None),
+            ExpectedErr::Protocol,
+        ),
     ];
-    let responses = cases.iter().map(|(body, _)| json_resp(200, body)).collect();
+    let responses = cases
+        .iter()
+        .map(|(_, body, _)| json_resp(200, body))
+        .collect();
     let mut http = ScriptedHttp::new(responses);
     let mut client = authed_client(&mut http, &clock);
     let exp = DocumentCreatePlanExpectation {
@@ -362,13 +389,22 @@ fn document_create_ack_refuses_mismatched_id_seed_and_invalid_lsn() {
         expected_target_hash: &"d".repeat(64),
         expected_seed_update_id: Some("seed-1"),
     };
-    for (_, expect_crypto) in &cases {
+    for (label, _, expected) in &cases {
         let err =
             create_document_on_server(&mut db, &mut client, &json!({}), &exp, None).unwrap_err();
-        if *expect_crypto {
-            assert!(matches!(err, SyncError::Crypto(_)));
-        } else {
-            assert!(matches!(err, SyncError::Protocol(_)));
+        match expected {
+            ExpectedErr::Crypto => {
+                assert!(
+                    matches!(err, SyncError::Crypto(_)),
+                    "{label}: expected SyncError::Crypto, got {err:?}"
+                );
+            }
+            ExpectedErr::Protocol => {
+                assert!(
+                    matches!(err, SyncError::Protocol(_)),
+                    "{label}: expected SyncError::Protocol, got {err:?}"
+                );
+            }
         }
     }
 

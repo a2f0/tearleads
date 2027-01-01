@@ -256,15 +256,16 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
         document_id: "doc-asked-2".to_owned(),
         ..frontier.clone()
     };
-    for batch in [
-        std::slice::from_ref(&frontier),
-        std::slice::from_ref(&frontier),
-        &[frontier.clone(), frontier2][..],
+    for (label, batch) in [
+        ("unrequested_deferred", std::slice::from_ref(&frontier)),
+        ("unrequested_failure", std::slice::from_ref(&frontier)),
+        ("omitted_requested_doc", &[frontier.clone(), frontier2][..]),
     ] {
-        assert!(matches!(
-            query_document_pulls(&mut db, &mut client, batch),
-            Err(SyncError::Protocol(_))
-        ));
+        let err = query_document_pulls(&mut db, &mut client, batch).unwrap_err();
+        assert!(
+            matches!(err, SyncError::Protocol(_)),
+            "{label}: expected SyncError::Protocol, got {err:?}"
+        );
     }
 }
 
@@ -389,7 +390,8 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_marks_restor
         "LocalWorkSurvives: unsigned quarantine MUST retain local_intents"
     );
 
-    // 2–4. Fresh r1, replayed r1 after second revocation, and fresh r2 all stay fenced; unsent move survives.
+    // 2–4. Fresh r1 (`rev-2`), second revocation (`rev-3`, tombstone only), replayed r1 (`rev-4`),
+    // and fresh r2 (`rev-5`) all keep `ctr-root` fenced; unsent move survives.
     for (rev, ts, expect_fenced) in [
         ("rev-2", "2026-04-01T00:00:02Z", true),
         ("rev-3", "2026-04-01T00:00:03Z", false),
@@ -398,8 +400,11 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_marks_restor
     ] {
         let out = crawl_container_parent_lane(&mut db, &mut client, None, rev, ts).unwrap();
         if expect_fenced {
-            assert_eq!(out.fenced_container_ids, vec!["ctr-root"]);
-            assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
+            assert_eq!(out.fenced_container_ids, vec!["ctr-root"], "{rev}");
+            assert!(
+                get_container(&mut db, "ctr-root").unwrap().is_none(),
+                "{rev}"
+            );
         }
     }
     assert_eq!(pending_move_count(&mut db), 1);
