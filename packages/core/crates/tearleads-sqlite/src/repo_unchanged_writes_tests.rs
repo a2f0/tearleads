@@ -11,19 +11,11 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::search::{DocumentSearchEntry, upsert_document_search_entry};
 
 use crate::NativeSqliteConnection;
-use crate::repo_containers_tests::open_migrated_db;
 use crate::repo_docs_tests::sample_document;
+use crate::test_support::{open_db, query};
 
 const WORD: &str = "document_search_fts_word";
 const TRIGRAM: &str = "document_search_fts_trigram";
-
-fn query(conn: &mut NativeSqliteConnection, sql: &str) -> SqlQueryResult {
-    conn.exec(&SqlQuery {
-        sql: sql.to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap()
-}
 
 /// The rows `write` changed, those FTS5 keeps for itself included.
 fn rows_written(
@@ -79,7 +71,7 @@ fn finds(conn: &mut NativeSqliteConnection, term: &str) -> [bool; 2] {
 
 #[test]
 fn a_search_entry_stored_with_the_same_text_keeps_its_index_entries() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let rowid = upsert_document_search_entry(&mut conn, &entry()).unwrap();
     let mut written = |next: &DocumentSearchEntry| {
         rows_written(&mut conn, |conn| {
@@ -117,7 +109,7 @@ fn a_search_entry_with_any_text_changed_is_indexed_again() {
         (|entry| &mut entry.type_text, "Echo", false),
     ];
     for (field, old, in_trigram) in fields {
-        let mut conn = open_migrated_db();
+        let mut conn = open_db();
         let _ = upsert_document_search_entry(&mut conn, &entry()).unwrap();
         assert_eq!(finds(&mut conn, old), [true, in_trigram], "{old}");
         let mut next = entry();
@@ -193,10 +185,10 @@ fn a_summary_is_stored_whichever_of_its_columns_moved() {
             let stored = query(conn, r#"SELECT * FROM "document_projection""#);
             (fell_back, stored)
         };
-        let mut conn = open_migrated_db();
+        let mut conn = open_db();
         upsert_document_projection(&mut conn, &summary(), "text", None).unwrap();
         let (fell_back, stored) = store(&mut conn);
-        assert_eq!((1, stored), store(&mut open_migrated_db()), "{at}");
+        assert_eq!((1, stored), store(&mut open_db()), "{at}");
         // The first change is of `updated_at` alone.
         assert_eq!(fell_back, usize::from(at > 0), "{at}");
     }
@@ -245,7 +237,7 @@ fn a_document_is_stored_whichever_of_its_columns_moved() {
         let mut next = stored.clone();
         change(&mut next);
         next.updated_at = "2026-01-02".to_owned();
-        let mut conn = open_migrated_db();
+        let mut conn = open_db();
         assert!(upsert_document(&mut conn, &stored).unwrap());
         let fell_back = upserts(&mut conn, "documents", |conn| {
             assert!(touch_or_upsert_document(conn, &next).unwrap());
@@ -262,7 +254,7 @@ fn a_document_is_stored_whichever_of_its_columns_moved() {
 
 #[test]
 fn touching_a_document_honors_the_recovery_and_purge_fences() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let recovered = DocumentRecord {
         recovery_generation: 2,
         ..document()

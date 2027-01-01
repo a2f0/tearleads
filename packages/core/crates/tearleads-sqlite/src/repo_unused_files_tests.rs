@@ -14,8 +14,8 @@ use tearleads_client::repos::unused_files::{
 };
 
 use crate::NativeSqliteConnection;
-use crate::repo_containers_tests::open_migrated_db;
 use crate::repo_docs_tests::sample_document;
+use crate::test_support::open_db;
 
 const NOW: &str = "2026-04-07T00:00:00.000Z";
 const NOTE: &str = "loc-1";
@@ -86,7 +86,7 @@ fn fail_on(db: &mut NativeSqliteConnection, when: &str) {
 }
 
 fn device_with_note() -> NativeSqliteConnection {
-    let mut db = open_migrated_db();
+    let mut db = open_db();
     assert!(upsert_document(&mut db, &sample_document()).unwrap());
     db
 }
@@ -98,7 +98,7 @@ fn delete_note(db: &mut NativeSqliteConnection) {
 
 #[test]
 fn the_queue_is_listed_page_by_page_in_the_order_of_the_names() {
-    let mut db = open_migrated_db();
+    let mut db = open_db();
     let keys = ["key-b", "key-a", "", "key-c", "key-a"].map(str::to_owned);
     queue_orphan_blob_reclaims(&mut db, &keys).unwrap();
     for (after, limit, expected) in [
@@ -118,7 +118,7 @@ fn the_queue_is_listed_page_by_page_in_the_order_of_the_names() {
 #[test]
 fn a_row_that_names_a_file_takes_it_out_of_the_queue() {
     for row in ROWS {
-        let mut db = open_migrated_db();
+        let mut db = open_db();
         queue(&mut db, "blob-local-mine");
         queue(&mut db, "blob-local-other");
         name_file(&mut db, row, (NOTE, "slot-1"), "blob-local-mine", None);
@@ -129,7 +129,7 @@ fn a_row_that_names_a_file_takes_it_out_of_the_queue() {
 /// Otherwise a file could stay out of the queue without any row that names it.
 #[test]
 fn a_file_stays_in_the_queue_if_its_row_cannot_be_written() {
-    let mut db = open_migrated_db();
+    let mut db = open_db();
     queue(&mut db, "blob-local-mine");
     fail_on(
         &mut db,

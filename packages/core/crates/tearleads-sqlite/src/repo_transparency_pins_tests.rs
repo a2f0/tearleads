@@ -1,17 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::persistence::migrations::LocalSchemaState;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::transparency_pins::{
     ExpectedTransparencyPin, TransparencyLogPin, TransparencyLogPinAdvance,
     VerifiedCandidateWitnessed, advance_transparency_log_pin_cas, get_transparency_log_pin,
     list_transparency_log_pins, merge_verified_transparency_log_pin_monotonic,
 };
-use tearleads_client::schema::{
-    CANONICAL_LOCAL_SCHEMA_MIGRATIONS, LOCAL_SCHEMA_LATEST_VERSION, ensure_all_client_tables,
-    migrate_local_schema, migrate_local_schema_subset,
-};
+use tearleads_client::schema::ensure_all_client_tables;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
@@ -23,6 +19,9 @@ use tearleads_core::transparency::{
 };
 
 use crate::NativeSqliteConnection;
+use crate::test_support::{
+    assert_schema_current, assert_upgrades_from, migrate_through, query_with,
+};
 
 const LOG_ID: &str = "transparency.tearleads.com/v1/prod";
 const SHARD_LOG_ID: &str = "transparency.tearleads.com/v1/prod/shards/org-alpha";
@@ -96,24 +95,10 @@ fn try_advance(
 #[test]
 fn migration_v36_to_v37_creates_transparency_log_pins_table() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    let up_to_v36 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..35];
-    assert_eq!(up_to_v36.last().unwrap().version, 36);
-    let _ = migrate_local_schema_subset(&mut conn, up_to_v36, 1_000, |_| Ok(())).unwrap();
+    migrate_through(&mut conn, 36);
 
-    let state = migrate_local_schema(&mut conn, 2_000).unwrap();
-    assert_eq!(
-        state,
-        LocalSchemaState::Behind {
-            version: 36,
-            pending_versions: (37..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
-        }
-    );
-    assert_eq!(
-        migrate_local_schema(&mut conn, 3_000).unwrap(),
-        LocalSchemaState::Current {
-            version: LOCAL_SCHEMA_LATEST_VERSION,
-        }
-    );
+    assert_upgrades_from(&mut conn, 36, 2_000);
+    assert_schema_current(&mut conn, 3_000);
     assert_eq!(get_transparency_log_pin(&mut conn, LOG_ID).unwrap(), None);
 }
 
@@ -235,13 +220,11 @@ fn transparency_log_pins_repo_refuses_conflict_equivocation_rollback_and_corrupt
         Some(&initial)
     );
 
-    let _ = conn
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "transparency_log_pins" SET unwitnessed_checkpoints_json = 'bad' WHERE log_id = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(LOG_ID.to_owned())],
-        })
-        .unwrap();
+    let _ = query_with(
+        &mut conn,
+        r#"UPDATE "transparency_log_pins" SET unwitnessed_checkpoints_json = 'bad' WHERE log_id = ?1"#,
+        vec![SqlValue::Text(LOG_ID.to_owned())],
+    );
     assert!(matches!(
         get_transparency_log_pin(&mut conn, LOG_ID),
         Err(RepoError::CorruptRow(_))

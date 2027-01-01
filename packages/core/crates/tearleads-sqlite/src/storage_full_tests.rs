@@ -7,7 +7,7 @@ use std::fs;
 use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort as _};
 
-use crate::tests::temp_dir;
+use crate::test_support::temp_dir;
 use crate::{NativeSqliteConnection, NativeSqliteError, RowMode};
 
 fn assert_max_page_count_full(conn: &mut NativeSqliteConnection) {

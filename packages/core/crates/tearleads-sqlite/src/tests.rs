@@ -1,37 +1,28 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::fs;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 
+use crate::test_support::{query, temp_dir};
 use crate::{NativeSqliteConnection, NativeSqliteError, RowMode};
 
 #[path = "thread_tests.rs"]
 mod thread_tests;
 
-pub(crate) fn temp_dir(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "tearleads-sqlite-test-{prefix}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+/// Runs `sql`, which has to succeed, and returns each row as an array.
+fn array_rows(conn: &mut NativeSqliteConnection, sql: &str) -> Vec<serde_json::Value> {
+    conn.exec_json(sql, None, RowMode::Array).unwrap()
 }
 
 #[test]
 fn memory_connection_supports_fts5_binds_and_storage_port() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    conn.exec(&SqlQuery {
-        sql: "CREATE VIRTUAL TABLE docs_fts USING fts5(title, body)".to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
+    query(
+        &mut conn,
+        "CREATE VIRTUAL TABLE docs_fts USING fts5(title, body)",
+    );
     conn.exec(&SqlQuery {
         sql: "INSERT INTO docs_fts (title, body) VALUES (?, ?)".to_owned(),
         bindings: vec![
@@ -83,23 +74,14 @@ fn memory_connection_supports_fts5_binds_and_storage_port() {
 
     // Even in-memory databases use our refusing VFS so `PRAGMA temp_store=FILE`
     // cannot spill plaintext sort buffers onto disk.
-    conn.exec_json(
-        "CREATE TABLE big (body TEXT NOT NULL)",
-        None,
-        RowMode::Array,
-    )
-    .unwrap();
-    conn.exec_json(
+    array_rows(&mut conn, "CREATE TABLE big (body TEXT NOT NULL)");
+    array_rows(
+        &mut conn,
         "WITH RECURSIVE c(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM c WHERE v < 20000) \
          INSERT INTO big (body) SELECT 'row-' || v || hex(zeroblob(50)) FROM c",
-        None,
-        RowMode::Array,
-    )
-    .unwrap();
-    conn.exec_json("PRAGMA cache_size=10", None, RowMode::Array)
-        .unwrap();
-    conn.exec_json("PRAGMA temp_store=FILE", None, RowMode::Array)
-        .unwrap();
+    );
+    array_rows(&mut conn, "PRAGMA cache_size=10");
+    array_rows(&mut conn, "PRAGMA temp_store=FILE");
     let temp_err = conn
         .exec_json(
             "SELECT count(*) FROM (SELECT body FROM big ORDER BY body || 'x' DESC)",
@@ -143,12 +125,8 @@ fn persistent_connection_rejects_duplicate_open_and_preserves_journal_sync_order
         matches!(dup_err, NativeSqliteError::InvalidInput(ref msg) if msg.contains("already open in this process"))
     );
 
-    first
-        .exec_json("CREATE TABLE notes (body TEXT)", None, RowMode::Array)
-        .unwrap();
-    first
-        .exec_json("INSERT INTO notes VALUES ('first')", None, RowMode::Array)
-        .unwrap();
+    array_rows(&mut first, "CREATE TABLE notes (body TEXT)");
+    array_rows(&mut first, "INSERT INTO notes VALUES ('first')");
 
     if let Ok(mut list) = SYNCED.get_or_init(|| Mutex::new(Vec::new())).lock() {
         list.clear();
@@ -157,9 +135,7 @@ fn persistent_connection_rejects_duplicate_open_and_preserves_journal_sync_order
     unsafe {
         crate::ffi::tearleads_sqlite_set_sync_observer(Some(record_sync));
     }
-    first
-        .exec_json("UPDATE notes SET body = 'second'", None, RowMode::Array)
-        .unwrap();
+    array_rows(&mut first, "UPDATE notes SET body = 'second'");
     #[allow(unsafe_code)]
     unsafe {
         crate::ffi::tearleads_sqlite_set_sync_observer(None);
@@ -206,20 +182,9 @@ fn write_guard_aborts_mid_statement_and_returns_lock_lost() {
         NativeSqliteConnection::open_persistent_with_guard(path_str, &key, Some(&write_guard))
             .unwrap();
 
-    conn.exec_json(
-        "CREATE TABLE notes (body TEXT NOT NULL)",
-        None,
-        RowMode::Array,
-    )
-    .unwrap();
-    conn.exec_json(
-        "INSERT INTO notes (body) VALUES ('kept')",
-        None,
-        RowMode::Array,
-    )
-    .unwrap();
-    conn.exec_json("PRAGMA cache_size=5", None, RowMode::Array)
-        .unwrap();
+    array_rows(&mut conn, "CREATE TABLE notes (body TEXT NOT NULL)");
+    array_rows(&mut conn, "INSERT INTO notes (body) VALUES ('kept')");
+    array_rows(&mut conn, "PRAGMA cache_size=5");
 
     // Allow lock acquisition and journal creation, then fail mid-statement as
     // dirty pages spill to disk through `xWrite`.
@@ -262,17 +227,10 @@ fn persistent_connection_encrypts_with_chacha20_page_size_8192_and_refuses_wrong
 
     {
         let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
-        let page_size = conn
-            .exec_json("PRAGMA page_size", None, RowMode::Array)
-            .unwrap();
+        let page_size = array_rows(&mut conn, "PRAGMA page_size");
         assert_eq!(page_size, vec![json!([8192])]);
 
-        conn.exec_json(
-            "CREATE TABLE notes (body TEXT NOT NULL)",
-            None,
-            RowMode::Array,
-        )
-        .unwrap();
+        array_rows(&mut conn, "CREATE TABLE notes (body TEXT NOT NULL)");
         conn.exec_json(
             "INSERT INTO notes (body) VALUES (?)",
             Some(&json!([secret])),
@@ -318,20 +276,11 @@ fn persistent_connection_handles_large_schema_rebuild_in_transaction() {
 
     {
         let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
-        let auto_vacuum = conn
-            .exec_json("PRAGMA auto_vacuum", None, RowMode::Array)
-            .unwrap();
+        let auto_vacuum = array_rows(&mut conn, "PRAGMA auto_vacuum");
         assert_eq!(auto_vacuum, vec![json!([0])]);
-        conn.exec_json(
-            "CREATE TABLE init_t (id INTEGER PRIMARY KEY)",
-            None,
-            RowMode::Array,
-        )
-        .unwrap();
-        conn.exec_json("BEGIN IMMEDIATE", None, RowMode::Array)
-            .unwrap();
-        conn.exec_json("DROP TABLE init_t", None, RowMode::Array)
-            .unwrap();
+        array_rows(&mut conn, "CREATE TABLE init_t (id INTEGER PRIMARY KEY)");
+        array_rows(&mut conn, "BEGIN IMMEDIATE");
+        array_rows(&mut conn, "DROP TABLE init_t");
         for idx in 0..60 {
             let cols = (0..12)
                 .map(|c| format!("col_{c}_long_name TEXT NOT NULL DEFAULT 'val'"))
@@ -340,9 +289,9 @@ fn persistent_connection_handles_large_schema_rebuild_in_transaction() {
             let sql = format!(
                 "CREATE TABLE table_{idx}_with_long_name (id TEXT NOT NULL PRIMARY KEY, {cols})"
             );
-            conn.exec_json(&sql, None, RowMode::Array).unwrap();
+            array_rows(&mut conn, &sql);
         }
-        conn.exec_json("COMMIT", None, RowMode::Array).unwrap();
+        array_rows(&mut conn, "COMMIT");
         let integrity = conn
             .exec_json("PRAGMA integrity_check", None, RowMode::Object)
             .unwrap();
@@ -361,23 +310,14 @@ fn persistent_connection_refuses_temp_files_and_symlinks() {
 
     {
         let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
-        conn.exec_json(
-            "CREATE TABLE notes (body TEXT NOT NULL)",
-            None,
-            RowMode::Array,
-        )
-        .unwrap();
-        conn.exec_json(
+        array_rows(&mut conn, "CREATE TABLE notes (body TEXT NOT NULL)");
+        array_rows(
+            &mut conn,
             "WITH RECURSIVE c(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM c WHERE v < 20000) \
              INSERT INTO notes (body) SELECT 'row-' || v || hex(zeroblob(50)) FROM c",
-            None,
-            RowMode::Array,
-        )
-        .unwrap();
-        conn.exec_json("PRAGMA cache_size=10", None, RowMode::Array)
-            .unwrap();
-        conn.exec_json("PRAGMA temp_store=FILE", None, RowMode::Array)
-            .unwrap();
+        );
+        array_rows(&mut conn, "PRAGMA cache_size=10");
+        array_rows(&mut conn, "PRAGMA temp_store=FILE");
         let err = conn
             .exec_json(
                 "SELECT count(*) FROM (SELECT body FROM notes ORDER BY body || 'x' DESC)",

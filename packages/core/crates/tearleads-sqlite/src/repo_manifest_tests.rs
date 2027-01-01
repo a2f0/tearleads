@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::repo_containers_tests::open_migrated_db as open_db;
+use crate::test_support::open_db;
 use tearleads_client::repos::verified_manifests::{
     KEK_LEVEL_OBJECT_KIND, VerifiedAccessManifestBundle, list_object_manifest_bundles,
     write_verified_manifest_bundles_with_cap,

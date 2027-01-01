@@ -8,29 +8,15 @@ use tearleads_client::repos::calendar::{
     DocumentCalendarIndexEntry, DocumentCalendarItem, delete_document_calendar,
     replace_document_calendar,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
+use crate::test_support::{open_db, query};
 
 const DOC: &str = "cal-doc";
 const FTS: [&str; 2] = [
     "document_calendar_items_fts_word",
     "document_calendar_items_fts_trigram",
 ];
-
-fn open() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
-
-fn query(conn: &mut NativeSqliteConnection, sql: &str) -> SqlQueryResult {
-    conn.exec(&SqlQuery {
-        sql: sql.to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap()
-}
 
 fn text(row: &SqlRow, column: &str) -> String {
     match row.columns.get(column) {
@@ -183,7 +169,7 @@ fn two_stored() -> (NativeSqliteConnection, [DocumentCalendarItem; 2]) {
         item(DOC, "a", "Alpha Standup"),
         item(DOC, "b", "Bravo Review"),
     ];
-    let mut conn = open();
+    let mut conn = open_db();
     replace_document_calendar(&mut conn, &index("vv-1"), &items).unwrap();
     (conn, items)
 }
@@ -203,14 +189,14 @@ fn a_replace_leaves_what_a_full_rewrite_leaves() {
         item(DOC, "d", "Delta Planning"),
     ];
 
-    let mut conn = open();
+    let mut conn = open_db();
     seed_neighbour(&mut conn);
     replace_document_calendar(&mut conn, &index("vv-1"), &first).unwrap();
     let before = rowids(&mut conn);
     replace_document_calendar(&mut conn, &index("vv-2"), &second).unwrap();
 
     // The reference: the same end state written from nothing.
-    let mut reference = open();
+    let mut reference = open_db();
     seed_neighbour(&mut reference);
     replace_document_calendar(&mut reference, &index("vv-1"), &first).unwrap();
     delete_document_calendar(&mut reference, DOC).unwrap();
@@ -298,11 +284,11 @@ fn a_change_to_any_one_column_is_written() {
         let mut next = base.clone();
         change(&mut next);
         assert_ne!(next, base);
-        let mut conn = open();
+        let mut conn = open_db();
         replace_document_calendar(&mut conn, &index("vv-1"), std::slice::from_ref(&base)).unwrap();
         replace_document_calendar(&mut conn, &index("vv-2"), std::slice::from_ref(&next)).unwrap();
 
-        let mut reference = open();
+        let mut reference = open_db();
         replace_document_calendar(&mut reference, &index("vv-2"), std::slice::from_ref(&next))
             .unwrap();
         assert_eq!(stored(&mut conn), stored(&mut reference), "{next:?}");
@@ -388,7 +374,7 @@ fn emptying_a_calendar_does_not_read_its_items() {
         .map(|at| item(DOC, &format!("event:{at}"), "Standup"))
         .collect();
     let rows_read = |empty: &dyn Fn(&mut Reading<'_>)| {
-        let mut conn = open();
+        let mut conn = open_db();
         replace_document_calendar(&mut conn, &index("vv-1"), &items).unwrap();
         let mut reading = Reading {
             inner: &mut conn,
@@ -431,11 +417,11 @@ fn a_reordered_calendar_is_matched_by_key() {
     second.insert(0, item(DOC, "event:zzz", "Last key first"));
     second.push(item(DOC, "aaa", "First key last"));
 
-    let mut conn = open();
+    let mut conn = open_db();
     replace_document_calendar(&mut conn, &index("vv-1"), &first).unwrap();
     let before = rowids(&mut conn);
     replace_document_calendar(&mut conn, &index("vv-2"), &second).unwrap();
-    let mut reference = open();
+    let mut reference = open_db();
     replace_document_calendar(&mut reference, &index("vv-2"), &second).unwrap();
     assert_eq!(stored(&mut conn), stored(&mut reference));
     for term in ["Event", "Event010", "Event011", "Event011Moved", "key"] {
@@ -455,7 +441,7 @@ fn a_reordered_calendar_is_matched_by_key() {
 
 #[test]
 fn deleting_a_calendar_removes_its_rows_and_only_its_rows() {
-    let mut conn = open();
+    let mut conn = open_db();
     seed_neighbour(&mut conn);
     replace_document_calendar(
         &mut conn,
@@ -468,7 +454,7 @@ fn deleting_a_calendar_removes_its_rows_and_only_its_rows() {
     .unwrap();
     delete_document_calendar(&mut conn, DOC).unwrap();
 
-    let mut reference = open();
+    let mut reference = open_db();
     seed_neighbour(&mut reference);
     assert_eq!(stored(&mut conn), stored(&mut reference));
     assert_eq!(matches(&mut conn, "Alpha"), both(&["other-doc/a"]));

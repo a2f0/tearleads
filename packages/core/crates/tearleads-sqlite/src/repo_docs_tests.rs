@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::repo_containers_tests::open_migrated_db;
+use crate::test_support::{open_db, query};
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::{
@@ -45,7 +45,7 @@ pub(crate) fn sample_document() -> DocumentRecord {
 
 #[test]
 fn document_records_deferred_tail_index_and_clearable_sync_failure() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let doc = sample_document();
     assert!(upsert_document(&mut conn, &doc).unwrap());
     assert_eq!(
@@ -111,7 +111,7 @@ fn document_records_deferred_tail_index_and_clearable_sync_failure() {
 
 #[test]
 fn document_records_enforce_terminal_purged_guard_and_recovery_fence() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let doc = sample_document();
     assert!(upsert_document(&mut conn, &doc).unwrap());
 
@@ -191,7 +191,7 @@ fn document_records_enforce_terminal_purged_guard_and_recovery_fence() {
 
 #[test]
 fn document_projections_container_links_and_attachments_round_trip() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
 
     upsert_document_projection(
         &mut conn,
@@ -297,7 +297,7 @@ fn make_update(id: &str, data: &str, ts: &str, state: HistoryUpdateState) -> Doc
 
 #[test]
 fn history_checkpoint_cas_settlement_rekey_and_compaction_preserve_queued_rows() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
 
     let cp1 = DocumentHistoryCheckpoint {
         app_kind: "documents".to_owned(),
@@ -399,7 +399,7 @@ fn history_checkpoint_cas_settlement_rekey_and_compaction_preserve_queued_rows()
 
 #[test]
 fn history_updates_reject_invalid_inputs_and_corrupt_queue_states() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
 
     let empty_id = DocumentHistoryUpdate {
         id: "bad-1".to_owned(),
@@ -434,35 +434,29 @@ fn history_updates_reject_invalid_inputs_and_corrupt_queue_states() {
     ));
 
     // A corrupt queued 'remote' row stored directly in SQLite must fail decode with CorruptRow.
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "document_history_updates"
+    query(
+        &mut conn,
+        r#"INSERT INTO "document_history_updates"
                 (id, app_kind, local_id, update_data, origin, created_at, update_id, rekey_count)
-                VALUES ('c-rem', 'documents', 'loc-rem', 'u', 'remote', '2026-01-01', 'uid-rem', 0)"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
+                VALUES ('c-rem', 'documents', 'loc-rem', 'u', 'remote', '2026-01-01', 'uid-rem', 0)"#,
+    );
     assert!(matches!(
         list_queued_history_updates(&mut conn, "documents", "loc-rem"),
         Err(RepoError::CorruptRow(row)) if row.table == "document_history_updates"
     ));
 
     // A corrupt orphaned 'outbox' row with NULL update_id cannot be listed as valid history.
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "document_history_updates"
+    query(
+        &mut conn,
+        r#"INSERT INTO "document_history_updates"
                 (id, app_kind, local_id, update_data, origin, created_at, update_id, rekey_count)
-                VALUES ('c-ob', 'documents', 'loc-ob', 'u', 'local', '2026-01-01', NULL, 0)"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
-    conn.exec(&SqlQuery {
-        sql: r#"UPDATE "document_history_updates"
-                SET partial_start_version_vector = 'vv-1' WHERE id = 'c-ob'"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
+                VALUES ('c-ob', 'documents', 'loc-ob', 'u', 'local', '2026-01-01', NULL, 0)"#,
+    );
+    query(
+        &mut conn,
+        r#"UPDATE "document_history_updates"
+                SET partial_start_version_vector = 'vv-1' WHERE id = 'c-ob'"#,
+    );
     assert!(matches!(
         list_history_tail_updates(&mut conn, "documents", "loc-ob"),
         Err(RepoError::CorruptRow(row)) if row.table == "document_history_updates"

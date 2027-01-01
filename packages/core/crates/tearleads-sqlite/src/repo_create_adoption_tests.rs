@@ -15,7 +15,8 @@ use tearleads_client::repos::intents::{
     list_local_sync_notices, upsert_local_intent,
 };
 
-use crate::repo_containers_tests::{open_migrated_db, sample_container};
+use crate::repo_containers_tests::sample_container;
+use crate::test_support::open_db;
 
 fn seed_create(
     db: &mut crate::NativeSqliteConnection,
@@ -109,7 +110,7 @@ fn assert_cycle_broken_for_archive(conn: &mut crate::NativeSqliteConnection) {
 
 #[test]
 fn adopted_create_settlement_breaks_conflicting_local_move_cycle_and_records_notice() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let now = "2026-04-07T00:05:00.000Z";
     upsert_container(&mut conn, &sample_container("root-1", None, "admin", true)).unwrap();
     let mut pending_f = sample_container("folder-f", Some("root-1"), "admin", false);
@@ -157,7 +158,7 @@ fn an_adopted_create_out_of_a_backup_moves_nothing() {
         ("container.create", "shared", true),
         (RESTORED_CREATE_TYPE, "root-1", false),
     ] {
-        let mut conn = open_migrated_db();
+        let mut conn = open_db();
         for (id, parent) in [
             ("root-1", None),
             ("shared", Some("root-1")),
@@ -202,7 +203,7 @@ fn an_adopted_create_out_of_a_backup_moves_nothing() {
 
 #[test]
 fn startup_and_parent_hydration_wake_non_foreign_creates() {
-    let mut db = open_migrated_db();
+    let mut db = open_db();
     let now = "2026-04-07T00:06:00.000Z";
     for (id, parent) in [
         ("root-1", None),
@@ -272,7 +273,7 @@ fn startup_and_parent_hydration_wake_non_foreign_creates() {
 
 #[test]
 fn adopted_create_rejects_unbreakable_cycle_and_rolls_back_savepoint() {
-    let mut db = open_migrated_db();
+    let mut db = open_db();
     let now = "2026-04-07T00:06:00.000Z";
     upsert_container(&mut db, &sample_container("root-1", None, "admin", true)).unwrap();
     upsert_container(
@@ -303,7 +304,7 @@ fn adopted_create_rejects_unbreakable_cycle_and_rolls_back_savepoint() {
 
 #[test]
 fn adopted_create_settlement_breaks_retargeted_create_intent_cycle() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let now = "2026-04-07T00:07:00.000Z";
     upsert_container(&mut conn, &sample_container("root-1", None, "admin", true)).unwrap();
     for (id, parent) in [("folder-f", "root-1"), ("archive", "folder-f")] {
@@ -349,7 +350,7 @@ fn wake_two_factor_denied_skips_placement_reconciled_and_preserves_targets() {
         LocalIntentHold, LocalIntentRecord, PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
     };
 
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let now = "2026-04-07T00:08:00.000Z";
     let mk = |id: &str, doc: &str, replace: bool, hold: LocalIntentHold| LocalIntentRecord {
         id: id.to_owned(),

@@ -6,7 +6,7 @@ use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
 
 use crate::stmt_cache::{MAX_CACHED_SQL_BYTES, STATEMENT_CACHE_CAPACITY};
-use crate::tests::temp_dir;
+use crate::test_support::temp_dir;
 use crate::{NativeSqliteConnection, NativeSqliteError, RowMode, ffi};
 
 pub(crate) fn run(

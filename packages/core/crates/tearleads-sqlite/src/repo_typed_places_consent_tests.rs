@@ -11,6 +11,7 @@ use tearleads_client::repos::tombstone_holds::{
 use tearleads_client::repos::typed_places::recheck_places_in;
 
 use super::*;
+use crate::test_support::query_with;
 
 fn push_edit(conn: &mut NativeSqliteConnection, local_id: &str, update_id: &str, reemit: bool) {
     let (prefix, state) = if reemit {
@@ -71,12 +72,11 @@ fn set_hidden(conn: &mut NativeSqliteConnection, doc_id: &str, container_id: &st
 }
 
 fn typed_paths(conn: &mut NativeSqliteConnection, local_id: &str) -> Vec<(String, String)> {
-    let res = conn
-        .exec(&SqlQuery {
-            sql: "SELECT container_id, path FROM document_typed_places WHERE app_kind='documents' AND local_id=?1 ORDER BY container_id".to_owned(),
-            bindings: vec![SqlValue::Text(local_id.to_owned())],
-        })
-        .unwrap();
+    let res = query_with(
+        conn,
+        "SELECT container_id, path FROM document_typed_places WHERE app_kind='documents' AND local_id=?1 ORDER BY container_id",
+        vec![SqlValue::Text(local_id.to_owned())],
+    );
     res.rows
         .iter()
         .map(|row| {
@@ -152,14 +152,13 @@ fn keep_places_of_all_unsent_work_records_recovery_sentinel_for_orphaned_unsent_
     let mut conn = open_with_folders(&[("shared", None)]);
     insert_doc_in(&mut conn, "note-orphan", &[]);
     // Insert a queued update directly (simulating pre-upgrade / restored unsent work).
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "document_history_updates"
+    query_with(
+        &mut conn,
+        r#"INSERT INTO "document_history_updates"
                 (id, app_kind, local_id, update_data, origin, created_at, update_id, rekey_count)
-                VALUES ('local:u0', 'documents', 'note-orphan', 'AQ==', 'local', ?1, 'u0', 0)"#
-            .to_owned(),
-        bindings: vec![SqlValue::Text(NOW.to_owned())],
-    })
-    .unwrap();
+                VALUES ('local:u0', 'documents', 'note-orphan', 'AQ==', 'local', ?1, 'u0', 0)"#,
+        vec![SqlValue::Text(NOW.to_owned())],
+    );
 
     keep_places_of_all_unsent_work(&mut conn).unwrap();
     assert_eq!(

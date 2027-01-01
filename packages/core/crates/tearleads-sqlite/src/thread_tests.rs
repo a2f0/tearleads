@@ -6,7 +6,7 @@ use std::thread;
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 
-use crate::tests::temp_dir;
+use crate::test_support::temp_dir;
 use crate::{NativeSqliteConnection, RowMode, ffi};
 
 /// Whether SQLite holds a mutex for `conn`, which it must not.

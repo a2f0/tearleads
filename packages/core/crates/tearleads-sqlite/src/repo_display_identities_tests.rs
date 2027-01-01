@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::display_identities::{
     DisplayIdentityQuery, load_org_directory_display_names, resolve_display_identities,
     short_display_id,
@@ -10,9 +10,10 @@ use tearleads_client::repos::org_read_model::{
     OrgReadModelStateRow, apply_org_read_model_response,
 };
 use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, replace_own_device_labels};
-use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
+use crate::repo_org_read_model_tests::dir_user as org_dir_user;
+use crate::test_support::{open_db, query_with};
 
 const ORG: &str = "00000000-0000-4000-8000-000000000001";
 const DOMAIN: &str = "https://api.tearleads.test";
@@ -25,34 +26,14 @@ const DEV_THIS: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DEV_OTHER: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const DEV_UNKNOWN: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
-fn open_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
-
 fn dir_user(
     user_id: &str,
     status: OrgDirectoryUserStatus,
     profile_doc: Option<&str>,
 ) -> OrgDirectoryUserRow {
     OrgDirectoryUserRow {
-        organization_id: ORG.to_owned(),
-        user_id: user_id.to_owned(),
-        sort_order: 0,
-        signing_key_fingerprint: format!("sig-{user_id}"),
-        encapsulation_key_fingerprint: format!("enc-{user_id}"),
-        is_personal_organization_owner: false,
-        created_at: "2026-04-01T00:00:00Z".to_owned(),
-        status,
         profile_document_id: profile_doc.map(str::to_owned),
-        joined_at: "2026-04-01T00:00:00Z".to_owned(),
-        updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        disabled_at: None,
-        disabled_by_user_id: None,
-        leave_request: None,
-        two_factor_required: false,
-        user_key_epoch: None,
+        ..org_dir_user(ORG, user_id, status)
     }
 }
 
@@ -67,35 +48,33 @@ struct ContactProjectionSeed<'a> {
 }
 
 fn insert_contact_projection(conn: &mut NativeSqliteConnection, seed: &ContactProjectionSeed<'_>) {
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "document_projection" (
+    query_with(
+        conn,
+        r#"INSERT INTO "document_projection" (
              local_id, document_id, container_id, organization_id, document_kind,
              title, updated_at
-           ) VALUES (?1, ?2, 'ctr-roster', ?3, 'contact', ?4, ?5)"#
-            .to_owned(),
-        bindings: vec![
+           ) VALUES (?1, ?2, 'ctr-roster', ?3, 'contact', ?4, ?5)"#,
+        vec![
             SqlValue::Text(seed.local_id.to_owned()),
             SqlValue::Text(seed.document_id.to_owned()),
             SqlValue::Text(ORG.to_owned()),
             SqlValue::Text(seed.title.to_owned()),
             SqlValue::Text(seed.updated_at.to_owned()),
         ],
-    })
-    .unwrap();
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "contact_projection" (
+    );
+    query_with(
+        conn,
+        r#"INSERT INTO "contact_projection" (
              local_id, first_name, last_name, nickname, birthday, is_self, updated_at
-           ) VALUES (?1, ?2, ?3, ?4, '', 0, ?5)"#
-            .to_owned(),
-        bindings: vec![
+           ) VALUES (?1, ?2, ?3, ?4, '', 0, ?5)"#,
+        vec![
             SqlValue::Text(seed.local_id.to_owned()),
             SqlValue::Text(seed.first_name.to_owned()),
             SqlValue::Text(seed.last_name.to_owned()),
             SqlValue::Text(seed.nickname.to_owned()),
             SqlValue::Text(seed.updated_at.to_owned()),
         ],
-    })
-    .unwrap();
+    );
 }
 
 fn seed_org_directory(conn: &mut NativeSqliteConnection) {
@@ -104,18 +83,14 @@ fn seed_org_directory(conn: &mut NativeSqliteConnection) {
             ORG,
         )
         .unwrap();
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "containers" (
+    query_with(
+        conn,
+        r#"INSERT INTO "containers" (
              id, organization_id, parent_id, system_slot, effective_access_level,
              root_lane_member, local_created_at, local_updated_at
-           ) VALUES ('ctr-roster', ?1, NULL, ?2, 'read', 1, '2026-04-01T00:00:00Z', '2026-04-01T00:00:00Z')"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(ORG.to_owned()),
-            SqlValue::Text(roster_slot),
-        ],
-    })
-    .unwrap();
+           ) VALUES ('ctr-roster', ?1, NULL, ?2, 'read', 1, '2026-04-01T00:00:00Z', '2026-04-01T00:00:00Z')"#,
+        vec![SqlValue::Text(ORG.to_owned()), SqlValue::Text(roster_slot)],
+    );
     let _ = apply_org_read_model_response(
         conn,
         &ApplyOrgReadModelInput {
@@ -340,13 +315,13 @@ fn seed_doc_projection(
     kind: &str,
     title: &str,
 ) {
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "document_projection" (
+    query_with(
+        conn,
+        r#"INSERT INTO "document_projection" (
              local_id, document_id, container_id, organization_id, document_kind,
              title, updated_at
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '2026-04-02T00:00:00Z')"#
-            .to_owned(),
-        bindings: vec![
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '2026-04-02T00:00:00Z')"#,
+        vec![
             SqlValue::Text(local_id.to_owned()),
             SqlValue::Text(document_id.to_owned()),
             SqlValue::Text(container_id.to_owned()),
@@ -354,8 +329,7 @@ fn seed_doc_projection(
             SqlValue::Text(kind.to_owned()),
             SqlValue::Text(title.to_owned()),
         ],
-    })
-    .unwrap();
+    );
 }
 
 #[test]
@@ -384,15 +358,14 @@ fn resolve_display_identities_ignores_non_contact_profile_documents() {
 fn resolve_display_identities_ignores_contact_outside_roster_profiles_root() {
     let mut conn = open_db();
     seed_org_directory(&mut conn);
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "containers" (
+    query_with(
+        &mut conn,
+        r#"INSERT INTO "containers" (
              id, organization_id, parent_id, system_slot, effective_access_level,
              root_lane_member, local_created_at, local_updated_at
-           ) VALUES ('ctr-personal-contacts', ?1, 'ctr-root', NULL, 'admin', 0, '2026-04-01T00:00:00Z', '2026-04-01T00:00:00Z')"#
-            .to_owned(),
-        bindings: vec![SqlValue::Text(ORG.to_owned())],
-    })
-    .unwrap();
+           ) VALUES ('ctr-personal-contacts', ?1, 'ctr-root', NULL, 'admin', 0, '2026-04-01T00:00:00Z', '2026-04-01T00:00:00Z')"#,
+        vec![SqlValue::Text(ORG.to_owned())],
+    );
     // Dishonest server points `doc-ada` at a personal contact outside Roster Profiles.
     seed_doc_projection(
         &mut conn,
@@ -415,22 +388,21 @@ fn resolve_display_identities_ignores_contact_outside_roster_profiles_root() {
 #[test]
 fn resolve_display_identities_resolves_own_device_labels_and_signer_fallbacks() {
     let mut conn = open_db();
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "user_device_enrollments" (
+    query_with(
+        &mut conn,
+        r#"INSERT INTO "user_device_enrollments" (
              identity_trust_domain, user_id, status, device_id,
              signing_public_key, signing_private_key,
              encapsulation_public_key, encapsulation_secret_key,
              key_epoch_secrets, chain_version, chain_state_hash, updated_at
-           ) VALUES (?1, ?2, 'enrolled', ?3, 'sig-pub', 'sig-priv', 'enc-pub', 'enc-sec', '[]', 1, ?4, '2026-04-02T00:00:00Z')"#
-            .to_owned(),
-        bindings: vec![
+           ) VALUES (?1, ?2, 'enrolled', ?3, 'sig-pub', 'sig-priv', 'enc-pub', 'enc-sec', '[]', 1, ?4, '2026-04-02T00:00:00Z')"#,
+        vec![
             SqlValue::Text(DOMAIN.to_owned()),
             SqlValue::Text(SELF_UID.to_owned()),
             SqlValue::Text(DEV_THIS.to_owned()),
             SqlValue::Text("a".repeat(64)),
         ],
-    })
-    .unwrap();
+    );
     replace_own_device_labels(
         &mut conn,
         DOMAIN,

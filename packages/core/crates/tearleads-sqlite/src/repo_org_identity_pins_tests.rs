@@ -7,17 +7,13 @@ use tearleads_client::repos::identity_pins::{
     get_org_observed_identity_pin, get_trusted_user_identity_pin, list_verified_user_identities,
     upsert_org_observed_identity_pin, upsert_trusted_user_identity_pin,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
+use crate::test_support::{
+    assert_schema_current, assert_upgrades_from, migrate_through, open_db, query,
+};
 
 const DOMAIN: &str = "https://api.tearleads.test";
-
-fn open_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
 
 fn pin(
     user_id: &str,
@@ -38,6 +34,15 @@ fn pin(
         first_seen_at: "2026-07-01T00:00:00Z".to_owned(),
         provenance,
     }
+}
+
+/// Checks that storing `pin` would contradict a stored pin.
+#[track_caller]
+fn assert_pin_refused(conn: &mut NativeSqliteConnection, pin: &TrustedUserIdentityPin) {
+    assert!(matches!(
+        upsert_trusted_user_identity_pin(conn, pin),
+        Err(RepoError::EquivocationDetected(_))
+    ));
 }
 
 #[test]
@@ -179,10 +184,7 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
     upsert_trusted_user_identity_pin(&mut conn, &fake_bob).unwrap();
 
     // Another unverified `Observed` pin with different keys is still refused.
-    assert!(matches!(
-        upsert_trusted_user_identity_pin(&mut conn, &real_bob_obs),
-        Err(RepoError::EquivocationDetected(_))
-    ));
+    assert_pin_refused(&mut conn, &real_bob_obs);
 
     // A checked `Link` stealing Alice's signing key is still refused.
     let steals_alice = TrustedUserIdentityPin {
@@ -190,10 +192,7 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
         provenance: IdentityPinProvenance::Link,
         ..alice_self
     };
-    assert!(matches!(
-        upsert_trusted_user_identity_pin(&mut conn, &steals_alice),
-        Err(RepoError::EquivocationDetected(_))
-    ));
+    assert_pin_refused(&mut conn, &steals_alice);
 
     // A checked `Link` with Real Bob's keys cleanly replaces the global `Observed` pin.
     let real_bob_link = TrustedUserIdentityPin {
@@ -216,10 +215,7 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
         "bob-third-e",
         IdentityPinProvenance::Link,
     );
-    assert!(matches!(
-        upsert_trusted_user_identity_pin(&mut conn, &third_link),
-        Err(RepoError::EquivocationDetected(_))
-    ));
+    assert_pin_refused(&mut conn, &third_link);
 
     // A checked `Link` evicts another user's stale global `Observed` pin binding the
     // same signing key, while an `Observed` pin is still refused.
@@ -237,10 +233,7 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
         "carol-e",
         IdentityPinProvenance::Observed,
     );
-    assert!(matches!(
-        upsert_trusted_user_identity_pin(&mut conn, &carol_obs),
-        Err(RepoError::EquivocationDetected(_))
-    ));
+    assert_pin_refused(&mut conn, &carol_obs);
 
     let carol_link = TrustedUserIdentityPin {
         provenance: IdentityPinProvenance::Link,
@@ -262,29 +255,17 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
 
 #[test]
 fn step_31_upgrades_v30_leave_request_checks_and_drops_unscoped_device_chain_rows() {
-    use tearleads_client::persistence::migrations::LocalSchemaState;
-    use tearleads_client::ports::{SqlQuery, StoragePort as _};
     use tearleads_client::repos::leave_request_checks::{
         LeaveRequestCheck, list_unchecked_leave_requests, load_verified_leave_request,
         save_leave_request_check,
     };
-    use tearleads_client::schema::{
-        CANONICAL_LOCAL_SCHEMA_MIGRATIONS, LOCAL_SCHEMA_LATEST_VERSION, ensure_all_client_tables,
-        migrate_local_schema, migrate_local_schema_subset,
-    };
+    use tearleads_client::schema::ensure_all_client_tables;
 
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    let prefix_v30 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..29];
-    assert_eq!(prefix_v30.last().unwrap().version, 30);
-    migrate_local_schema_subset(&mut conn, prefix_v30, 1000, |_| Ok(())).unwrap();
+    migrate_through(&mut conn, 30);
 
     let exec = |db: &mut NativeSqliteConnection, sql: &str| {
-        let _ = db
-            .exec(&SqlQuery {
-                sql: sql.to_owned(),
-                bindings: Vec::new(),
-            })
-            .unwrap();
+        let _ = query(db, sql);
     };
     // Create v30 shape of organization_leave_request_checks (no root key columns).
     exec(
@@ -307,18 +288,9 @@ fn step_31_upgrades_v30_leave_request_checks_and_drops_unscoped_device_chain_row
            ('org-1', 'u-root', '{"r":2}', 'm-hash', 'https://api.tearleads.test', NULL, 1)"#,
     );
 
-    let state = migrate_local_schema(&mut conn, 2000).unwrap();
-    assert!(matches!(
-        state,
-        LocalSchemaState::Behind { version: 30, .. }
-    ));
+    assert_upgrades_from(&mut conn, 30, 2000);
     ensure_all_client_tables(&mut conn, 2001).unwrap();
-    assert_eq!(
-        migrate_local_schema(&mut conn, 2002).unwrap(),
-        LocalSchemaState::Current {
-            version: LOCAL_SCHEMA_LATEST_VERSION
-        }
-    );
+    assert_schema_current(&mut conn, 2002);
 
     // Seed read-model tables and verify queries and saves work against the upgraded table.
     exec(

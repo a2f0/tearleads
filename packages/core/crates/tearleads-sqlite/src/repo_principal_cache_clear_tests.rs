@@ -3,9 +3,9 @@
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::{checkpoints, principal_history as ph, principal_policy as pp};
-use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
+use crate::test_support::{open_db, query};
 
 const DERIVED_TABLES: [&str; 7] = [
     "organization_policy_directories",
@@ -67,12 +67,7 @@ const ANCHOR_SEED_SQL: &[&str] = &[
 ];
 
 fn count_rows(db: &mut NativeSqliteConnection, table: &str) -> i64 {
-    let res = db
-        .exec(&SqlQuery {
-            sql: format!(r#"SELECT COUNT(*) AS n FROM "{table}""#),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    let res = query(db, &format!(r#"SELECT COUNT(*) AS n FROM "{table}""#));
     match res.rows[0].columns.get("n") {
         Some(SqlValue::Integer(n)) => *n,
         _ => -1,
@@ -191,8 +186,7 @@ fn seed_org_derived_caches(db: &mut NativeSqliteConnection, org_id: &str, group_
 
 #[test]
 fn clear_principal_policy_caches_scopes_org_and_global_while_preserving_anchors() {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1_765_000_000_000).unwrap();
+    let mut db = open_db();
     seed_org_derived_caches(&mut db, "org-a", "group-a");
     seed_org_derived_caches(&mut db, "org-b", "group-b");
     // Also seed an orphaned bundle row with no checkpoint entry.
