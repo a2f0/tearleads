@@ -2,13 +2,13 @@ import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
 import { sql } from "drizzle-orm";
 import {
   bigint,
-  check,
   pgTable,
   text,
   timestamp,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks, isKeyEpoch, isPositiveSafeInteger } from "./checkRules";
 
 export type PrincipalHistoryVerificationKind = "policy" | "authority";
 
@@ -73,18 +73,13 @@ export const principalHistoryProgress = pgTable(
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
   (table) => [
-    check(
-      "principal_history_progress_key_epoch_range",
-      sql`${table.keyEpoch} >= 1 AND ${table.keyEpoch} <= 9007199254740991 AND ${table.keyEpoch} = CAST(${table.keyEpoch} AS BIGINT)`,
-    ),
-    check(
-      "principal_history_progress_version_range",
-      sql`${table.version} >= 1 AND ${table.version} <= 9007199254740991`,
-    ),
-    check(
-      "principal_history_progress_kind",
-      sql`${table.verificationKind} IN ('policy', 'authority')`,
-    ),
+    ...checks({
+      principal_history_progress_key_epoch_range: isKeyEpoch(table.keyEpoch),
+      principal_history_progress_version_range: isPositiveSafeInteger(
+        table.version,
+      ),
+      principal_history_progress_kind: sql`${table.verificationKind} IN ('policy', 'authority')`,
+    }),
     uniqueIndex("principal_history_progress_version_idx").on(
       table.principalType,
       table.principalId,

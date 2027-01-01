@@ -144,15 +144,16 @@ function propertyKey(name: ts.PropertyName): string | undefined {
     : undefined;
 }
 
-function columnComments(
-  columns: ts.Expression | undefined,
+/** The comments before an object literal's properties, by property key. */
+function propertyComments(
+  object: ts.Expression | undefined,
   text: string,
 ): Map<string, string> {
   const comments = new Map<string, string>();
-  if (columns === undefined || !ts.isObjectLiteralExpression(columns)) {
+  if (object === undefined || !ts.isObjectLiteralExpression(object)) {
     return comments;
   }
-  for (const property of columns.properties) {
+  for (const property of object.properties) {
     if (!ts.isPropertyAssignment(property)) continue;
     const key = propertyKey(property.name);
     const comment = leadingComment(property, text);
@@ -180,12 +181,31 @@ function configElements(
   return [];
 }
 
+/** The `{ name: rule }` of a table's `...checks({ name: rule })`. */
+function checkRules(element: ts.SpreadElement): ts.Expression | undefined {
+  const call = unwrap(element.expression);
+  return ts.isCallExpression(call) &&
+    ts.isIdentifier(call.expression) &&
+    call.expression.text === "checks"
+    ? call.arguments[0]
+    : undefined;
+}
+
 function constraintComments(
   config: ts.Expression | undefined,
   text: string,
 ): Map<string, string> {
   const comments = new Map<string, string>();
   for (const element of configElements(config)) {
+    if (ts.isSpreadElement(element)) {
+      for (const [name, comment] of propertyComments(
+        checkRules(element),
+        text,
+      )) {
+        comments.set(name, comment);
+      }
+      continue;
+    }
     const name = constraintName(element);
     const holder = ts.isPropertyAssignment(element.parent)
       ? element.parent
@@ -234,7 +254,7 @@ function declaredTable(
       key: sqlName,
       exportName,
       comment,
-      columns: columnComments(columns, text),
+      columns: propertyComments(columns, text),
       constraints: constraintComments(config, text),
     };
   }

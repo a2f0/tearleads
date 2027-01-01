@@ -4,7 +4,7 @@
   "threshold": 100,
   "directories": {
     "packages/api-client/src": 188,
-    "packages/api-shared/src/schema": 439,
+    "packages/api-shared/src/schema": 259,
     "packages/app-domain/src/document-types/calendar": 186,
     "packages/app-web/e2e": 139,
     "packages/app-web/e2e/chrome": 200,

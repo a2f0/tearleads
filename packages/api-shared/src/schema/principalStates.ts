@@ -5,10 +5,8 @@ import type {
   PrincipalStateExternalAuthority,
   PrincipalStateMembershipMode,
 } from "@tearleads/crypto";
-import { sql } from "drizzle-orm";
 import {
   bigint,
-  check,
   index,
   integer,
   jsonb,
@@ -18,6 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks, isKeyEpoch, isPositiveSafeInteger } from "./checkRules";
 
 /**
  * Signed state history for managed recipient principals.
@@ -129,14 +128,10 @@ export const principalStates = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
-    check(
-      "principal_states_key_epoch_range",
-      sql`${table.keyEpoch} >= 1 AND ${table.keyEpoch} <= 9007199254740991 AND ${table.keyEpoch} = CAST(${table.keyEpoch} AS BIGINT)`,
-    ),
-    check(
-      "principal_states_version_range",
-      sql`${table.version} >= 1 AND ${table.version} <= 9007199254740991`,
-    ),
+    ...checks({
+      principal_states_key_epoch_range: isKeyEpoch(table.keyEpoch),
+      principal_states_version_range: isPositiveSafeInteger(table.version),
+    }),
     uniqueIndex("principal_states_principal_version_idx").on(
       table.principalType,
       table.principalId,
@@ -350,14 +345,12 @@ export const principalMemberEnvelopes = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
-    check(
-      "principal_member_envelopes_epoch_range",
-      sql`${table.epoch} >= 1 AND ${table.epoch} <= 9007199254740991 AND ${table.epoch} = CAST(${table.epoch} AS BIGINT)`,
-    ),
-    check(
-      "principal_member_envelopes_user_key_epoch_range",
-      sql`${table.userKeyEpoch} >= 1 AND ${table.userKeyEpoch} <= 9007199254740991 AND ${table.userKeyEpoch} = CAST(${table.userKeyEpoch} AS BIGINT)`,
-    ),
+    ...checks({
+      principal_member_envelopes_epoch_range: isKeyEpoch(table.epoch),
+      principal_member_envelopes_user_key_epoch_range: isKeyEpoch(
+        table.userKeyEpoch,
+      ),
+    }),
     uniqueIndex("principal_member_envelopes_state_member_idx").on(
       table.principalType,
       table.principalId,
