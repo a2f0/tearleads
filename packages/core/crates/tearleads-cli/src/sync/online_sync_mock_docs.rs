@@ -27,6 +27,7 @@ use tearleads_engine::sync::{artifact_from_json, hex_lower};
 use tearleads_host::clock_rng::NativeRng;
 
 use crate::error::CliError;
+use crate::online_sync_mock_answers::{MockSignIn, ServedDocument};
 use crate::online_sync_mock_attachments::{BuiltAttachment, build_signed_attachment};
 use crate::online_sync_mock_crypto::{
     ATTACHMENT_BYTES, BuiltContainer, CTR_CHILD, CTR_ROOT, CTR_TEAM, CryptoFixture, DOC_NOTE,
@@ -44,6 +45,18 @@ pub(crate) struct BuiltDoc {
     pub(crate) sync_update: Value,
 }
 
+impl BuiltDoc {
+    pub(crate) fn served(&self) -> ServedDocument<'_> {
+        ServedDocument {
+            id: &self.id,
+            bundle: &self.bundle,
+            history: &[],
+            kek_targets: &self.kek_targets,
+            content_key_bundle: &self.content_key_bundle,
+        }
+    }
+}
+
 pub(crate) struct BuildDocSpec<'a> {
     pub(crate) doc_id: &'a str,
     pub(crate) org_id: &'a str,
@@ -58,8 +71,7 @@ pub(crate) struct BuildDocSpec<'a> {
 }
 
 pub(crate) struct MockSyncDataset {
-    pub(crate) sign_origin: String,
-    pub(crate) challenge_hex: String,
+    pub(crate) sign_in: MockSignIn,
     pub(crate) fx: CryptoFixture,
     pub(crate) containers: BTreeMap<String, BuiltContainer>,
     pub(crate) docs: BTreeMap<String, BuiltDoc>,
@@ -152,8 +164,11 @@ pub(crate) fn build_dataset(
     let _ = containers.insert(ctr_team.id.clone(), ctr_team);
 
     Ok(MockSyncDataset {
-        sign_origin,
-        challenge_hex: "b".repeat(64),
+        sign_in: MockSignIn {
+            origin: sign_origin,
+            challenge_hex: "b".repeat(64),
+            token: "tok-sync",
+        },
         fx,
         containers,
         docs,

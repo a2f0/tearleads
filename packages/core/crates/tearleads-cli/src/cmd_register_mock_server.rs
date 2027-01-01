@@ -8,9 +8,7 @@ use tearleads_client::ports::{
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::pqc::ml_dsa87_verify;
 use tearleads_engine::auth::register::LEGAL_TERMS_OUTDATED_ERROR_CODE;
-use tearleads_engine::sync::crypto::auth_challenge_signing_bytes;
 use tearleads_engine::sync::hex_lower;
 use tearleads_host::error::HostError;
 use tearleads_host::identity_store::RecoveryKeyStore;
@@ -20,6 +18,7 @@ use zeroize::Zeroizing;
 use crate::args::parse_cli_args;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, HttpPortFactory};
+use crate::mock_http::{has_signed_challenge, sign_in_fingerprint};
 use crate::test_support::{argv, empty_env, env_with_keys};
 
 pub(crate) fn lock_state(
@@ -226,10 +225,7 @@ fn handle_challenge(st: &mut MockRegisterState, body: &Value) -> HttpResponse {
     if matches!(st.probe_fault, ProbeFault::ServerError) {
         return json_http_response(503, &json!({ "error": "backend unavailable" }));
     }
-    let fp = body
-        .get("fingerprint")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let fp = sign_in_fingerprint(body);
     if st.accounts.contains_key(fp) || matches!(st.probe_fault, ProbeFault::TwoFactorRequired) {
         json_http_response(200, &json!({ "challenge": st.challenge_hex }))
     } else {
@@ -248,24 +244,19 @@ fn handle_verify(st: &MockRegisterState, body: &Value) -> HttpResponse {
             }),
         );
     }
-    let fp = body
-        .get("fingerprint")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let sig_b64 = body
-        .get("signature")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let fp = sign_in_fingerprint(body);
     let Some(acct) = st.accounts.get(fp) else {
         return json_http_response(
             404,
             &json!({ "authenticated": false, "error": "Unknown fingerprint" }),
         );
     };
-    let valid = decode_canonical_base64(sig_b64).is_some_and(|sig| {
-        auth_challenge_signing_bytes(&st.expected_origin, &st.challenge_hex, fp)
-            .is_ok_and(|msg| ml_dsa87_verify(&sig, &msg, &acct.signing_public_key, &[]))
-    });
+    let valid = has_signed_challenge(
+        body,
+        &st.expected_origin,
+        &st.challenge_hex,
+        &acct.signing_public_key,
+    );
     if valid {
         json_http_response(
             200,

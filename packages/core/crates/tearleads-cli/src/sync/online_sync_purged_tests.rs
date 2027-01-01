@@ -29,7 +29,7 @@ use crate::cmd_seed_additions_doc::{MemberSyncSession, apply_one_member_task};
 use crate::io_ctx::derive_identity_from_phrase;
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_lanes_tests::{QueueHttp, make_authed_client, make_session_for_fixture};
-use crate::online_sync_mock_attachments::empty_policy_evidence;
+use crate::online_sync_mock_answers::empty_policy_evidence;
 use crate::online_sync_mock_crypto::{
     CTR_CHILD, CTR_ROOT, CryptoFixture, DOC_NOTE, NOW, ORG_PERSONAL, USER_ID,
 };

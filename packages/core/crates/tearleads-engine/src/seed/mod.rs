@@ -193,7 +193,9 @@ mod tests_v9_round2;
 #[path = "tests/tests_verify_local.rs"]
 mod tests_verify_local;
 
-pub use self::container_metadata::validate_online_epoch1_contacts_key;
+pub use self::container_metadata::{
+    ContainerDisplayTarget, push_created_container_display, validate_online_epoch1_contacts_key,
+};
 pub use self::runner_local_v9::prepare_org_profile_rename_delta;
 
 use tearleads_client::repos::RepoError;

@@ -2,7 +2,7 @@
 //! command implementations (`restoreMatrixSecrets.ts` and
 //! `exportMatrixSecrets.ts` parity).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use tearleads_client::ports::ClockPort;
@@ -28,7 +28,7 @@ use crate::secrets::{
 };
 use crate::sync_transfer::{
     ResolvePersonalAccountParams, api_label, collect_export_subtree, partial_restore_error, plural,
-    resolve_personal_account, select_export_folder, unique_folder_name,
+    resolve_personal_account, select_export_folder,
 };
 use crate::sync_transfer_doc_create::{RestoreDocumentsParams, create_restored_documents};
 use crate::sync_transfer_doc_read::{PulledDocumentSnapshot, read_subtree_documents};
@@ -84,13 +84,7 @@ pub(crate) fn run_restore_matrix_secrets<K: KeychainBackend, F: HttpPortFactory,
                 .map(str::trim)
                 .find(|s| !s.is_empty())
                 .unwrap_or(DEFAULT_FOLDER_NAME);
-            let siblings: BTreeSet<String> = account
-                .containers
-                .iter()
-                .filter(|c| c.parent_id.as_deref() == Some(account.root_id.as_str()))
-                .filter_map(|c| c.display_name.clone())
-                .collect();
-            let folder_name = unique_folder_name(base_name, &siblings);
+            let folder_name = account.unique_top_folder_name(base_name);
 
             let restore_res = (|| -> Result<String, CliError> {
                 let folders = create_restore_folders(

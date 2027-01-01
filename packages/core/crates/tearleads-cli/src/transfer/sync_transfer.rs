@@ -4,11 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::SyncError;
+use tearleads_engine::seed::deterministic::unique_folder_name;
 use tearleads_engine::sync::auth::AuthenticatedSession;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::ContainerMutationAuthor;
@@ -43,6 +44,20 @@ pub(crate) struct PersonalAccountContext {
     pub(crate) metadata_ready_ids: BTreeSet<String>,
     /// Unique Loro peer ID for this session.
     pub(crate) own_peer_id: u64,
+}
+
+impl PersonalAccountContext {
+    /// Returns `name`, or `name (2)`, `name (3)`, ... when a top folder already has it.
+    #[must_use]
+    pub(crate) fn unique_top_folder_name(&self, name: &str) -> String {
+        let taken = StringSet::from_iter(
+            self.containers
+                .iter()
+                .filter(|c| c.parent_id.as_deref() == Some(self.root_id.as_str()))
+                .filter_map(|c| c.display_name.clone()),
+        );
+        unique_folder_name(name, &taken)
+    }
 }
 
 /// Parameters for [`resolve_personal_account`].
@@ -194,55 +209,6 @@ fn select_personal_org_and_root<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| CliError::Runtime(ROOT_IDENTITY_ERR.to_owned()))?;
     Ok((personal_org.organization_id.clone(), root_id))
-}
-
-/// Returns `name`, or `name (2)`, `name (3)`, ... when a sibling already has it.
-#[must_use]
-pub(crate) fn unique_folder_name(name: &str, sibling_names: &BTreeSet<String>) -> String {
-    if !sibling_names.contains(name) {
-        return name.to_owned();
-    }
-    let mut suffix = 2_usize;
-    loop {
-        let candidate = format!("{name} ({suffix})");
-        if !sibling_names.contains(&candidate) {
-            return candidate;
-        }
-        suffix = suffix.saturating_add(1);
-    }
-}
-
-/// Extracts `[{ containerId, manifestHash }]` and sorted unique `manifestHash`es
-/// from a verified container writer projection.
-pub(crate) fn extract_path_refs_and_hashes(
-    projection: &Value,
-) -> Result<(Vec<Value>, Vec<String>), CliError> {
-    let path = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| {
-            SyncError::Protocol("container writer projection missing path".to_owned())
-        })?;
-    let mut refs = Vec::with_capacity(path.len());
-    let mut hashes = BTreeSet::new();
-    for bundle in path {
-        let cid = bundle
-            .pointer("/state/containerId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol("path bundle missing state.containerId".to_owned())
-            })?;
-        let mh = bundle
-            .get("manifestHash")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| SyncError::Protocol("path bundle missing manifestHash".to_owned()))?;
-        refs.push(json!({ "containerId": cid, "manifestHash": mh }));
-        let _ = hashes.insert(mh.to_owned());
-    }
-    Ok((refs, hashes.into_iter().collect()))
 }
 
 /// Selects the top folder for an export (`exportFolder.ts::selectExportFolder` parity).

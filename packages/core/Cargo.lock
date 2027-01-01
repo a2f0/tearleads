@@ -2326,7 +2326,6 @@ dependencies = [
  "loro",
  "rustix",
  "serde_json",
- "sha1",
  "sha2",
  "subtle",
  "tearleads-client",

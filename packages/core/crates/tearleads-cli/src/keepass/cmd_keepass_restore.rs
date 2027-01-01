@@ -1,6 +1,5 @@
 //! `tearleads restore-keepass` command implementation (`restoreKeepass.ts` parity).
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use tearleads_client::ports::ClockPort;
@@ -23,7 +22,7 @@ use crate::keepass::{
 };
 use crate::sync_transfer::{
     ResolvePersonalAccountParams, api_label, partial_restore_error, plural,
-    resolve_personal_account, unique_folder_name,
+    resolve_personal_account,
 };
 use crate::sync_transfer_doc_create::{RestoreDocumentsParams, create_restored_documents};
 use crate::sync_transfer_folders::{RestoreFolderTree, create_restore_folders};
@@ -146,13 +145,7 @@ where
     )?;
     let base_name =
         choose_restore_folder_name(upload.folder_name_override, upload.database, upload.file);
-    let siblings: BTreeSet<String> = account
-        .containers
-        .iter()
-        .filter(|c| c.parent_id.as_deref() == Some(account.root_id.as_str()))
-        .filter_map(|c| c.display_name.clone())
-        .collect();
-    let folder_name = unique_folder_name(&base_name, &siblings);
+    let folder_name = account.unique_top_folder_name(&base_name);
 
     let restore_res = (|| -> Result<(String, usize), CliError> {
         let folder_tree = RestoreFolderTree {
