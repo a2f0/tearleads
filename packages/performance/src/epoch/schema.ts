@@ -20,9 +20,8 @@ export interface EpochRuntimeInfo {
   readonly cpu: string | null;
 }
 
-export interface EpochManifestEntry {
+interface EpochEntryIdentity {
   readonly id: string;
-  readonly seq: number;
   readonly label: string;
   readonly kind: EpochEntryKind;
   readonly recordedAt: string;
@@ -30,11 +29,17 @@ export interface EpochManifestEntry {
   readonly dirty: boolean;
   readonly pr?: number;
   readonly issues: readonly number[];
-  readonly snapshotFile: string;
   readonly notes?: string;
   readonly agent?: string;
   readonly effort?: string;
 }
+
+export interface EpochManifestEntry extends EpochEntryIdentity {
+  readonly seq: number;
+  readonly snapshotFile: string;
+}
+
+type ReadonlyFields<K extends string, T> = { readonly [P in K]: T };
 
 export interface EpochManifest {
   readonly schemaVersion: typeof EPOCH_SCHEMA_VERSION;
@@ -45,25 +50,20 @@ export interface EpochManifest {
   readonly entries: readonly EpochManifestEntry[];
 }
 
+type EpochDbInventoryCounts = ReadonlyFields<
+  "columns" | "indexes" | "duplicateIndexes" | "unreadTables" | "unreadColumns",
+  number
+>;
+
 export interface EpochInventoryMetrics {
-  readonly postgres: {
+  readonly postgres: EpochDbInventoryCounts & {
     readonly tables: number;
-    readonly columns: number;
-    readonly indexes: number;
     readonly migrations: number;
-    readonly duplicateIndexes: number;
-    readonly unreadTables: number;
-    readonly unreadColumns: number;
   };
-  readonly sqlite: {
+  readonly sqlite: EpochDbInventoryCounts & {
     readonly totalTables: number;
     readonly sdkTables: number;
     readonly appProjectionTables: number;
-    readonly columns: number;
-    readonly indexes: number;
-    readonly duplicateIndexes: number;
-    readonly unreadTables: number;
-    readonly unreadColumns: number;
   };
   readonly openapi: {
     readonly paths: number;
@@ -95,89 +95,84 @@ export interface EpochClientQueryMetrics {
   readonly durationMs: number;
 }
 
-export interface EpochCanaryEntry {
+type EpochCanarySharedMetrics = {
+  readonly wallMs: number;
+} & ReadonlyFields<
+  | "requests"
+  | "requestBytes"
+  | "responseBytes"
+  | "redundantBytes"
+  | "exactHeadRereads"
+  | "apiStatements"
+  | "apiTxStatements"
+  | "apiPureReadRepeats"
+  | "clientSqlStatements"
+  | "clientSqlMaxHoldMs",
+  number | null
+>;
+
+export type EpochCanaryEntry = EpochCanarySharedMetrics & {
   readonly canary: string;
-  readonly wallMs: number;
-  readonly requests: number | null;
-  readonly requestBytes: number | null;
-  readonly responseBytes: number | null;
-  readonly redundantBytes: number | null;
-  readonly exactHeadRereads: number | null;
-  readonly apiStatements: number | null;
-  readonly apiTxStatements: number | null;
-  readonly apiPureReadRepeats: number | null;
-  readonly clientSqlStatements: number | null;
-  readonly clientSqlMaxHoldMs: number | null;
-}
+};
 
-export interface EpochCanariesMetrics {
-  readonly canaryCount: number;
-  readonly wallMs: number;
-  readonly requests: number | null;
-  readonly requestBytes: number | null;
-  readonly responseBytes: number | null;
-  readonly redundantBytes: number | null;
-  readonly echoBytes: number | null;
-  readonly redeliveredBytes: number | null;
-  readonly reDownloadedUploadBytes: number | null;
-  readonly exactHeadRereads: number | null;
-  readonly manifestCitations: number | null;
+export type EpochCanaryAggregateFields = {
   readonly wsHints: number;
-  readonly apiStatements: number | null;
-  readonly apiTxStatements: number | null;
-  readonly apiLockHoldStatements: number | null;
-  readonly apiSameKeyRepeats: number | null;
-  readonly apiPureReadRepeats: number | null;
-  readonly clientSqlStatements: number | null;
-  readonly clientSqlInLock: number | null;
-  readonly clientSqlDurationMs: number | null;
-  readonly clientSqlMutations: number | null;
-  readonly clientSqlTxControls: number | null;
-  readonly clientSqlMaxHoldMs: number | null;
-  readonly clientSqlMaxWaitMs: number | null;
-  readonly topApiRoutes: readonly EpochApiRouteMetrics[];
-  readonly topClientQueries: readonly EpochClientQueryMetrics[];
-  readonly byCanary: readonly EpochCanaryEntry[];
-}
+} & ReadonlyFields<
+  | "echoBytes"
+  | "redeliveredBytes"
+  | "reDownloadedUploadBytes"
+  | "manifestCitations"
+  | "apiLockHoldStatements"
+  | "apiSameKeyRepeats"
+  | "clientSqlInLock"
+  | "clientSqlDurationMs"
+  | "clientSqlMutations"
+  | "clientSqlTxControls"
+  | "clientSqlMaxWaitMs",
+  number | null
+>;
 
-export interface EpochScenarioEntry {
+export type EpochCanariesMetrics = EpochCanarySharedMetrics &
+  EpochCanaryAggregateFields & {
+    readonly canaryCount: number;
+    readonly topApiRoutes: readonly EpochApiRouteMetrics[];
+    readonly topClientQueries: readonly EpochClientQueryMetrics[];
+    readonly byCanary: readonly EpochCanaryEntry[];
+  };
+
+type EpochScenarioMetricTotals = ReadonlyFields<
+  "wallMs" | "requests" | "conflicts" | "requestBytes" | "responseBytes",
+  number
+> &
+  ReadonlyFields<
+    "apiStatements" | "pureReadRepeats" | "clientSqlStatements",
+    number | null
+  >;
+
+export type EpochScenarioEntry = EpochScenarioMetricTotals & {
   readonly scenario: string;
-  readonly wallMs: number;
-  readonly requests: number;
-  readonly conflicts: number;
-  readonly requestBytes: number;
-  readonly responseBytes: number;
-  readonly apiStatements: number | null;
-  readonly pureReadRepeats: number | null;
-  readonly clientSqlStatements: number | null;
-}
+};
 
-export interface EpochScenariosMetrics {
+export type EpochScenariosMetrics = EpochScenarioMetricTotals & {
   readonly scenarioCount: number;
-  readonly wallMs: number;
-  readonly requests: number;
-  readonly conflicts: number;
-  readonly requestBytes: number;
-  readonly responseBytes: number;
-  readonly apiStatements: number | null;
-  readonly pureReadRepeats: number | null;
-  readonly clientSqlStatements: number | null;
   readonly byScenario: readonly EpochScenarioEntry[];
-}
+};
 
-export interface EpochPlansMetrics {
-  readonly inspected: number;
-  readonly planned: number;
-  readonly skipped: number;
-  readonly seqScanQueries: number;
-  readonly sortQueries: number;
-  readonly materializeQueries: number;
+export type EpochPlansMetrics = ReadonlyFields<
+  | "inspected"
+  | "planned"
+  | "skipped"
+  | "seqScanQueries"
+  | "sortQueries"
+  | "materializeQueries",
+  number
+> & {
   readonly flagged: readonly {
     readonly count: number;
     readonly warnings: readonly string[];
     readonly sqlPrefix: string;
   }[];
-}
+};
 
 export interface EpochReloadRow {
   readonly documents: number;
@@ -210,63 +205,52 @@ export interface EpochRealtimeRow {
   readonly bytesReturned: number;
 }
 
-export interface EpochRotationRow {
+type EpochProbeTimingMetrics = {
   readonly phase: string;
+} & ReadonlyFields<
+  | "medianWallMs"
+  | "medianRequests"
+  | "maxConflicts"
+  | "medianPgStatements"
+  | "medianLocalSqlCalls",
+  number
+>;
+
+export type EpochRotationRow = EpochProbeTimingMetrics & {
   readonly rotations: number;
   readonly depth: number;
-  readonly medianWallMs: number;
-  readonly medianRequests: number;
-  readonly maxConflicts: number;
-  readonly medianPgStatements: number;
-  readonly medianLocalSqlCalls: number;
   /** Bytes PostgreSQL returned to the API during the phase. */
   readonly medianPgBytesReturned?: number;
-}
+};
 
-export interface EpochBaselineRow {
-  readonly phase: string;
+export type EpochBaselineRow = EpochProbeTimingMetrics & {
   readonly sizeMiB: number;
   readonly race: boolean;
   readonly baselineMode: string | null;
-  readonly medianWallMs: number;
-  readonly medianRequests: number;
-  readonly maxConflicts: number;
-  readonly medianPgStatements: number;
-  readonly medianLocalSqlCalls: number;
   readonly peakRssDeltaMiB: number;
-}
+};
 
-export interface EpochHydrationRow {
-  readonly folders: number;
-  readonly documents: number;
-  readonly fanout: number;
-  readonly latencyMs: number;
-  readonly medianRequests: number;
-  readonly medianSerialRequests: number;
-  readonly medianTotalMs: number;
-  readonly medianListMs: number;
-  readonly medianMetadataMs: number;
-  readonly medianResponseBytes: number;
-  readonly medianPgStatements: number;
-  readonly medianPgBytesReturned: number;
-  readonly medianLocalStatements: number;
-}
+export type EpochHydrationRow = ReadonlyFields<
+  | "folders"
+  | "documents"
+  | "fanout"
+  | "latencyMs"
+  | "medianRequests"
+  | "medianSerialRequests"
+  | "medianTotalMs"
+  | "medianListMs"
+  | "medianMetadataMs"
+  | "medianResponseBytes"
+  | "medianPgStatements"
+  | "medianPgBytesReturned"
+  | "medianLocalStatements",
+  number
+>;
 
-export interface EpochSnapshot {
+export interface EpochSnapshot extends EpochEntryIdentity {
   readonly schemaVersion: typeof EPOCH_SCHEMA_VERSION;
   readonly epoch: number;
-  readonly id: string;
-  readonly label: string;
-  readonly kind: EpochEntryKind;
-  readonly recordedAt: string;
-  readonly revision: string;
-  readonly dirty: boolean;
-  readonly pr?: number;
-  readonly issues: readonly number[];
   readonly runtime: EpochRuntimeInfo;
-  readonly notes?: string;
-  readonly agent?: string;
-  readonly effort?: string;
   readonly inventory?: EpochInventoryMetrics;
   readonly canaries?: EpochCanariesMetrics;
   readonly scenarios?: EpochScenariosMetrics;

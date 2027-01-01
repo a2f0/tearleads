@@ -2,25 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runEpochCommand } from "./command";
-import { useEpochTempDir, writeSamplePlansReport } from "./epochTestFixtures";
+import {
+  createEpochPlansWorkspace,
+  recordPlansSnapshot,
+  useEpochTempDir,
+  writeSamplePlansReport,
+} from "./epochTestFixtures";
 import { epochUsage } from "./options";
 import type { EpochManifest } from "./schema";
 
 const makeTempDir = useEpochTempDir("tearleads-epoch-cmd-");
-
-function writeSamplePlans(
-  sortQueries: number,
-  path: string,
-  revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  dirty = false,
-): Promise<void> {
-  return writeSamplePlansReport(path, {
-    sortQueries,
-    revision,
-    dirty,
-    includePlans: true,
-  });
-}
 
 describe("runEpochCommand", () => {
   test("prints usage on --help", async () => {
@@ -35,66 +26,43 @@ describe("runEpochCommand", () => {
   });
 
   test("records, updates in-place, renders, and rejects corrupt manifests", async () => {
-    const dir = await makeTempDir();
-    const resultsDir = join(dir, "results");
-    const plans0 = join(dir, "plans-0.json");
-    const plans1 = join(dir, "plans-1.json");
-    const plans2 = join(dir, "plans-2.json");
-    await Promise.all([
-      writeSamplePlans(3, plans0),
-      writeSamplePlans(1, plans1),
-      writeSamplePlans(0, plans2),
-    ]);
-
-    const out: string[] = [];
-    const host = {
-      repoRoot: dir,
+    const {
+      dir,
       resultsDir,
-      print: (line: string) => out.push(line),
-    };
+      planPaths: [plans0 = "", plans1 = "", plans2 = ""],
+      host,
+    } = await createEpochPlansWorkspace(makeTempDir, [3, 1, 0], {
+      includePlans: true,
+    });
     expect(
-      await runEpochCommand(
-        [
-          "record",
-          "--id",
-          "000-baseline",
-          "--label",
-          "Base",
-          "--kind",
-          "baseline",
-          "--plans",
-          plans0,
-        ],
-        host,
-      ),
+      await recordPlansSnapshot(host, {
+        id: "000-baseline",
+        label: "Base",
+        kind: "baseline",
+        plansPath: plans0,
+      }),
     ).toBe(0);
     expect(
-      await runEpochCommand(
-        ["record", "--id", "001-mid", "--label", "Mid", "--plans", plans1],
-        host,
-      ),
+      await recordPlansSnapshot(host, {
+        id: "001-mid",
+        label: "Mid",
+        plansPath: plans1,
+      }),
     ).toBe(0);
     expect(
-      await runEpochCommand(
-        ["record", "--id", "002-end", "--label", "End", "--plans", plans2],
-        host,
-      ),
+      await recordPlansSnapshot(host, {
+        id: "002-end",
+        label: "End",
+        plansPath: plans2,
+      }),
     ).toBe(0);
 
     // Re-recording 001-mid compares 000-baseline -> 001-mid, not 001-mid -> 002-end.
     const updateOut: string[] = [];
     expect(
-      await runEpochCommand(
-        [
-          "record",
-          "--id",
-          "001-mid",
-          "--label",
-          "Mid updated",
-          "--plans",
-          plans1,
-        ],
+      await recordPlansSnapshot(
         { ...host, print: (line) => updateOut.push(line) },
+        { id: "001-mid", label: "Mid updated", plansPath: plans1 },
       ),
     ).toBe(0);
     expect(updateOut.join("\n")).toContain("`000-baseline` -> `001-mid`");
@@ -121,46 +89,35 @@ describe("runEpochCommand", () => {
     await mkdir(join(corruptDir, "epoch-2"), { recursive: true });
     await writeFile(join(corruptDir, "epoch-2/manifest.json"), "{bad json");
     await expect(
-      runEpochCommand(
-        ["record", "--id", "000-base", "--label", "Base", "--plans", plans0],
+      recordPlansSnapshot(
         { ...host, resultsDir: corruptDir },
+        { id: "000-base", label: "Base", plansPath: plans0 },
       ),
     ).rejects.toThrow();
   });
 
   test("analyzes snapshots in markdown/json and validates snapshot shape and errors", async () => {
-    const dir = await makeTempDir();
-    const resultsDir = join(dir, "results");
-    const plans0 = join(dir, "plans-0.json");
-    const plans1 = join(dir, "plans-1.json");
-    await Promise.all([
-      writeSamplePlans(3, plans0),
-      writeSamplePlans(0, plans1),
-    ]);
-
-    const host = { repoRoot: dir, resultsDir, print: () => undefined };
-    await runEpochCommand(
-      [
-        "record",
-        "--id",
-        "000-baseline",
-        "--label",
-        "Base",
-        "--kind",
-        "baseline",
-        "--plans",
-        plans0,
-      ],
+    const {
+      planPaths: [plans0 = "", plans1 = ""],
       host,
-    );
+    } = await createEpochPlansWorkspace(makeTempDir, [3, 0], {
+      includePlans: true,
+    });
+    await recordPlansSnapshot(host, {
+      id: "000-baseline",
+      label: "Base",
+      kind: "baseline",
+      plansPath: plans0,
+    });
     await expect(runEpochCommand(["analyze"], host)).rejects.toThrow(
       /Need at least 2/u,
     );
 
-    await runEpochCommand(
-      ["record", "--id", "001-after", "--label", "After", "--plans", plans1],
-      host,
-    );
+    await recordPlansSnapshot(host, {
+      id: "001-after",
+      label: "After",
+      plansPath: plans1,
+    });
 
     const mdOut: string[] = [];
     expect(
@@ -191,25 +148,20 @@ describe("runEpochCommand", () => {
   });
 
   test("rejects malformed snapshots, duplicate manifest IDs, escapes, and mixed revisions", async () => {
-    const dir = await makeTempDir();
-    const resultsDir = join(dir, "results");
-    const plans0 = join(dir, "plans-0.json");
-    await writeSamplePlans(3, plans0);
-    const host = { repoRoot: dir, resultsDir, print: () => undefined };
-    await runEpochCommand(
-      [
-        "record",
-        "--id",
-        "000-baseline",
-        "--label",
-        "Base",
-        "--kind",
-        "baseline",
-        "--plans",
-        plans0,
-      ],
+    const {
+      dir,
+      resultsDir,
+      planPaths: [plans0 = ""],
       host,
-    );
+    } = await createEpochPlansWorkspace(makeTempDir, [3], {
+      includePlans: true,
+    });
+    await recordPlansSnapshot(host, {
+      id: "000-baseline",
+      label: "Base",
+      kind: "baseline",
+      plansPath: plans0,
+    });
 
     const snapPath = join(resultsDir, "epoch-2/snapshots/000-baseline.json");
     await writeFile(
@@ -267,11 +219,11 @@ describe("runEpochCommand", () => {
 
     const plansRevB = join(dir, "plans-b.json");
     const reloadRevA = join(dir, "reload-a.json");
-    await writeSamplePlans(
-      0,
-      plansRevB,
-      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    );
+    await writeSamplePlansReport(plansRevB, {
+      sortQueries: 0,
+      revision: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      includePlans: true,
+    });
     await writeFile(
       reloadRevA,
       JSON.stringify({
@@ -283,19 +235,14 @@ describe("runEpochCommand", () => {
       }),
     );
     await expect(
-      runEpochCommand(
-        [
-          "record",
-          "--id",
-          "002-mix",
-          "--label",
-          "Mix",
-          "--plans",
-          plansRevB,
-          "--reload",
-          reloadRevA,
-        ],
+      recordPlansSnapshot(
         { ...host, resultsDir: join(dir, "mix") },
+        {
+          id: "002-mix",
+          label: "Mix",
+          plansPath: plansRevB,
+          extraArgs: ["--reload", reloadRevA],
+        },
       ),
     ).rejects.toThrow(/different revisions/u);
   });
