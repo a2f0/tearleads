@@ -8,18 +8,12 @@ use std::collections::BTreeSet;
 use super::c2sp::validate_c2sp_origin;
 use super::checkpoint::SignedTransparencyCheckpoint;
 use super::checkpoint_parse::parse_signed_transparency_checkpoint_value;
-use super::frame::digest_from_hex;
-use super::json_read::{
-    ArrayCapError, expect_exact_object, read_bounded_array, read_hash, read_non_negative_u64,
-    read_required_field, read_string,
-};
+use super::json_read::{Fields, invalid_shape};
 use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf, TransparencyLeafKind};
 use super::leaf_parse::parse_transparency_leaf;
 use super::leaf_validate::safe_u64_to_f64;
 use super::{MAX_CONSISTENCY_PROOF_LEN, MAX_INCLUSION_PATH_LEN};
-use crate::canonical::{
-    CanonicalJson, CanonicalObject, StringMap, parse_canonical_json_within, sort_stable_by,
-};
+use crate::canonical::{CanonicalJson, StringMap, parse_canonical_json_within, sort_stable_by};
 use crate::encode_lower_hex;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_VALUES;
 use crate::keying::{Draft, KeyingResult, KeyingVerificationCode, canonical_text, refuse};
@@ -151,15 +145,11 @@ pub fn parse_known_checkpoints_json(json: &str) -> KeyingResult<Vec<KnownLogChec
     }
     let mut out = Vec::with_capacity(record.entries().len());
     for (log_id, entry_val) in record.entries() {
-        let entry_obj = expect_exact_object(entry_val, &KNOWN_ENTRY_KEYS, KNOWN_ENTRY_LABEL)?;
+        let sizes = Fields::exact(entry_val, &KNOWN_ENTRY_KEYS, KNOWN_ENTRY_LABEL)?;
         let item = KnownLogCheckpoint {
             log_id: log_id.as_ref().to_owned(),
-            seen_tree_size: read_non_negative_u64(entry_obj, "seenTreeSize", KNOWN_ENTRY_LABEL)?,
-            witnessed_tree_size: read_non_negative_u64(
-                entry_obj,
-                "witnessedTreeSize",
-                KNOWN_ENTRY_LABEL,
-            )?,
+            seen_tree_size: sizes.count("seenTreeSize")?,
+            witnessed_tree_size: sizes.count("witnessedTreeSize")?,
         };
         item.validate()?;
         out.push(item);
@@ -305,70 +295,31 @@ impl TransparencyProofEnvelope {
     }
 }
 
-fn read_hex_hash_array(
-    record: &CanonicalObject<'_>,
-    key: &str,
-    max_len: usize,
-    label: &str,
-) -> KeyingResult<Vec<String>> {
-    let items = read_bounded_array(record, key, max_len, label, ArrayCapError::ExceedsMaxLength)?;
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
-        let CanonicalJson::String(text) = item else {
-            return refuse(
-                KeyingVerificationCode::HashMismatch,
-                format!("{label}.{key} entries must be 64-character lowercase hex hashes"),
-            );
-        };
-        if digest_from_hex(text).is_none() {
-            return refuse(
-                KeyingVerificationCode::HashMismatch,
-                format!("{label}.{key} entries must be 64-character lowercase hex hashes"),
-            );
-        }
-        out.push(text.as_ref().to_owned());
-    }
-    Ok(out)
-}
-
 fn parse_inclusion_entry(
     value: &CanonicalJson<'_>,
 ) -> KeyingResult<TransparencyInclusionProofEntry> {
-    let CanonicalJson::Object(rec) = value else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("{INCLUSION_LABEL} must be an object"),
-        );
-    };
-    if !INCLUSION_REQUIRED_KEYS
-        .iter()
-        .all(|key| rec.get(key).is_some())
-        || !rec
-            .entries()
-            .iter()
-            .all(|(key, _)| INCLUSION_ALLOWED_KEYS.contains(&key.as_ref()))
-    {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("{INCLUSION_LABEL} contains missing or unknown keys"),
-        );
+    let entry = Fields::of(value, INCLUSION_LABEL)?;
+    if !entry.has_all(&INCLUSION_REQUIRED_KEYS) || !entry.has_only(&INCLUSION_ALLOWED_KEYS) {
+        return Err(invalid_shape(format!(
+            "{INCLUSION_LABEL} contains missing or unknown keys"
+        )));
     }
-    let canonical_leaf_json = if rec.get("canonicalLeafJson").is_some() {
-        let raw = read_string(rec, "canonicalLeafJson", INCLUSION_LABEL)?;
-        if raw.len() > MAX_CANONICAL_LEAF_JSON_BYTES {
-            return refuse(
-                KeyingVerificationCode::InvalidShape,
-                "transparency inclusion canonicalLeafJson exceeds maximum length",
-            );
-        }
-        Some(raw)
-    } else {
-        None
+    let canonical_leaf_json = match entry.get("canonicalLeafJson") {
+        None => None,
+        Some(_) => Some(entry.text("canonicalLeafJson")?),
     };
+    if canonical_leaf_json
+        .as_ref()
+        .is_some_and(|json| json.len() > MAX_CANONICAL_LEAF_JSON_BYTES)
+    {
+        return Err(invalid_shape(
+            "transparency inclusion canonicalLeafJson exceeds maximum length",
+        ));
+    }
     Ok(TransparencyInclusionProofEntry {
-        leaf_hash: read_hash(rec, "leafHash", INCLUSION_LABEL)?,
-        leaf_index: read_non_negative_u64(rec, "leafIndex", INCLUSION_LABEL)?,
-        audit_path: read_hex_hash_array(rec, "auditPath", MAX_INCLUSION_PATH_LEN, INCLUSION_LABEL)?,
+        leaf_hash: entry.hash("leafHash")?,
+        leaf_index: entry.count("leafIndex")?,
+        audit_path: entry.hashes("auditPath", MAX_INCLUSION_PATH_LEN)?,
         canonical_leaf_json,
     })
 }
@@ -377,39 +328,19 @@ fn parse_log_proof_bundle_value(
     value: &CanonicalJson<'_>,
     max_inclusions_per_log: usize,
 ) -> KeyingResult<LogProofBundle> {
-    let rec = expect_exact_object(value, &BUNDLE_KEYS, BUNDLE_LABEL)?;
-    let log_id = read_string(rec, "logId", BUNDLE_LABEL)?;
+    let bundle = Fields::exact(value, &BUNDLE_KEYS, BUNDLE_LABEL)?;
+    let log_id = bundle.text("logId")?;
     validate_c2sp_origin(&log_id)?;
-    let current_val = read_required_field(rec, "currentCheckpoint", BUNDLE_LABEL)?;
-    let witnessed_val = read_required_field(rec, "witnessedCheckpoint", BUNDLE_LABEL)?;
+    let current_val = bundle.required("currentCheckpoint")?;
+    let witnessed_val = bundle.required("witnessedCheckpoint")?;
     let current_checkpoint = parse_signed_transparency_checkpoint_value(current_val)?;
     let witnessed_checkpoint = parse_signed_transparency_checkpoint_value(witnessed_val)?;
-    let witness_consistency_proof = read_hex_hash_array(
-        rec,
-        "witnessConsistencyProof",
-        MAX_CONSISTENCY_PROOF_LEN,
-        BUNDLE_LABEL,
-    )?;
-    let client_consistency_proof = read_hex_hash_array(
-        rec,
-        "clientConsistencyProof",
-        MAX_CONSISTENCY_PROOF_LEN,
-        BUNDLE_LABEL,
-    )?;
-    let client_witness_consistency_proof = read_hex_hash_array(
-        rec,
-        "clientWitnessConsistencyProof",
-        MAX_CONSISTENCY_PROOF_LEN,
-        BUNDLE_LABEL,
-    )?;
-    let raw_inclusions = read_bounded_array(
-        rec,
-        "inclusions",
-        max_inclusions_per_log,
-        BUNDLE_LABEL,
-        ArrayCapError::Static("transparency log proof bundle.inclusions exceeds maximum cap"),
-    )?;
-    let inclusions = raw_inclusions
+    let consistency = |key| bundle.hashes(key, MAX_CONSISTENCY_PROOF_LEN);
+    let witness_consistency_proof = consistency("witnessConsistencyProof")?;
+    let client_consistency_proof = consistency("clientConsistencyProof")?;
+    let client_witness_consistency_proof = consistency("clientWitnessConsistencyProof")?;
+    let inclusions = bundle
+        .items("inclusions", max_inclusions_per_log, format_args!("cap"))?
         .iter()
         .map(parse_inclusion_entry)
         .collect::<KeyingResult<Vec<_>>>()?;
@@ -443,15 +374,10 @@ pub(crate) fn parse_transparency_proof_envelope_value_with_cap(
     value: &CanonicalJson<'_>,
     max_inclusions_per_log: usize,
 ) -> KeyingResult<TransparencyProofEnvelope> {
-    let rec = expect_exact_object(value, &ENVELOPE_KEYS, ENVELOPE_LABEL)?;
-    let items = read_bounded_array(
-        rec,
-        "logs",
-        MAX_ENVELOPE_LOGS,
-        ENVELOPE_LABEL,
-        ArrayCapError::Static("transparency proof envelope.logs exceeds maximum log count of 64"),
-    )?;
-    let logs = items
+    let envelope = Fields::exact(value, &ENVELOPE_KEYS, ENVELOPE_LABEL)?;
+    let limit = format_args!("log count of {MAX_ENVELOPE_LOGS}");
+    let logs = envelope
+        .items("logs", MAX_ENVELOPE_LOGS, limit)?
         .iter()
         .map(|item| parse_log_proof_bundle_value(item, max_inclusions_per_log))
         .collect::<KeyingResult<Vec<_>>>()?;

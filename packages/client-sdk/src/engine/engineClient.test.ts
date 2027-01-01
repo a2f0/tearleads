@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { openNativeMemoryEngine } from "@tearleads/core/native";
+import { waitUntil } from "../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -15,19 +16,6 @@ import {
   normalizeInvalidatedSlices,
   transitionEngineSliceMachine,
 } from "./engineClientMachine";
-
-async function waitUntil(
-  predicate: () => boolean,
-  timeoutMs = 2_000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) {
-      throw new Error(`waitUntil timed out after ${timeoutMs}ms`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 describe("engineClientMachine", () => {
   test("drops stale out-of-order fetch responses and preserves reference stability", () => {

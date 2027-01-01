@@ -29,8 +29,15 @@ const FILED = {
 };
 const NOT_READY = { outcome: "not_ready" };
 
+const ENROLLED = {
+  credentials: { deviceId: "device-1", mode: "enrolled" },
+} as unknown as Awaited<ReturnType<typeof orgSigner.resolveEngineOrgSigner>>;
+
 /** Asks to leave with an engine that gives `answers`, one after the other. */
-async function askToLeave(answers: ReadonlyArray<Record<string, unknown>>) {
+async function askToLeave(
+  answers: ReadonlyArray<Record<string, unknown>>,
+  signer: typeof ENROLLED | null = ENROLLED,
+) {
   const left = [...answers];
   const steps: unknown[] = [];
   spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
@@ -47,9 +54,7 @@ async function askToLeave(answers: ReadonlyArray<Record<string, unknown>>) {
       return true;
     },
   );
-  spyOn(orgSigner, "resolveEngineOrgSigner").mockResolvedValue({
-    credentials: { deviceId: "device-1", mode: "enrolled" },
-  } as unknown as Awaited<ReturnType<typeof orgSigner.resolveEngineOrgSigner>>);
+  spyOn(orgSigner, "resolveEngineOrgSigner").mockResolvedValue(signer);
   const tearleads = {
     identity: { signingFingerprint: "fp-bob" },
     runtime: {
@@ -114,6 +119,16 @@ test("an organization that stays unknown is asked for twice", async () => {
     status: "failed",
   });
   expect(steps).toHaveLength(4);
+});
+
+test("a device that cannot sign yet is told to connect", async () => {
+  const { result, steps } = await askToLeave([FILED], null);
+  expect(result).toEqual({
+    httpStatus: null,
+    message: "Connect to ask to leave an organization.",
+    status: "failed",
+  });
+  expect(steps).toEqual([]);
 });
 
 test("a root-key install opens the root identity and sends only its fingerprint on leave", async () => {

@@ -7,33 +7,13 @@ use crate::keying::{Draft, JsValue, KeyingResult};
 
 const DEVICE_LABEL: &str = "user device state.devices[]";
 
-/// Who signed a state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignerKind {
-    /// One of the user's devices.
-    Device,
-    /// The root identity.
-    Root,
-}
-
-impl SignerKind {
-    /// The kind as a state spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Device => "device",
-            Self::Root => "root",
-        }
-    }
-
-    /// The kind a state spells as `text`.
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "device" => Some(Self::Device),
-            "root" => Some(Self::Root),
-            _ => None,
-        }
+closed_names! {
+    /// Who signed a state.
+    SignerKind {
+        /// One of the user's devices.
+        Device => "device",
+        /// The root identity.
+        Root => "root",
     }
 }
 

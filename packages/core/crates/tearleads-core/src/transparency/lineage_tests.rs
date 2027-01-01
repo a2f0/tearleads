@@ -13,6 +13,25 @@ pub(super) fn assert_refused<T: std::fmt::Debug>(
     assert_eq!(result.unwrap_err().verification_code(), Some(expected));
 }
 
+/// Applies `leaf` at `index`.
+pub(super) fn accept(
+    tracker: &mut TransparencyLineageTracker,
+    index: u64,
+    leaf: &TransparencyLeaf,
+) {
+    tracker.apply_leaf(index, leaf).unwrap();
+}
+
+/// Asserts that `leaf` is refused at `index`.
+pub(super) fn refuse(
+    tracker: &mut TransparencyLineageTracker,
+    index: u64,
+    leaf: &TransparencyLeaf,
+    code: KeyingVerificationCode,
+) {
+    assert_refused(tracker.apply_leaf(index, leaf), code);
+}
+
 pub(super) fn slot_leaf(
     slot_id_hash: &str,
     blob_id: &str,
@@ -129,21 +148,18 @@ fn purge_proof(
 }
 
 pub(super) fn seed_doc_with_dek(tracker: &mut TransparencyLineageTracker) {
-    tracker
-        .apply_leaf(
-            0,
-            &manifest_leaf(
-                TransparencyManifestObjectKind::Document,
-                "doc-1",
-                1,
-                None,
-                '1',
-            ),
-        )
-        .unwrap();
-    tracker
-        .apply_leaf(1, &dek_leaf("doc-1", 1, None, '2'))
-        .unwrap();
+    accept(
+        tracker,
+        0,
+        &manifest_leaf(
+            TransparencyManifestObjectKind::Document,
+            "doc-1",
+            1,
+            None,
+            '1',
+        ),
+    );
+    accept(tracker, 1, &dek_leaf("doc-1", 1, None, '2'));
 }
 
 #[test]
@@ -154,12 +170,11 @@ fn document_and_container_purge_proofs_terminate_all_child_lineages() {
     let slot = kat_slot_id_hash();
     let mut tracker = TransparencyLineageTracker::new(0);
     seed_doc_with_dek(&mut tracker);
-    tracker
-        .apply_leaf(
-            2,
-            &slot_leaf(&slot, "blob-1", "bind-1", None, Bind, None, '4'),
-        )
-        .unwrap();
+    accept(
+        &mut tracker,
+        2,
+        &slot_leaf(&slot, "blob-1", "bind-1", None, Bind, None, '4'),
+    );
 
     let purge = purge_proof(Document, "doc-1", '1', '8', Some("container-1"));
     let event_hex = hex64('8');
@@ -211,9 +226,7 @@ fn document_and_container_purge_proofs_terminate_all_child_lineages() {
         ),
         KeyingVerificationCode::ObjectMismatch,
     );
-    tracker
-        .apply_leaf(3, &TransparencyLeaf::PurgeProof(purge))
-        .unwrap();
+    accept(&mut tracker, 3, &TransparencyLeaf::PurgeProof(purge));
     assert!(tracker.is_document_purged("org-1", "doc-1"));
 
     for blocked in [
@@ -229,26 +242,28 @@ fn document_and_container_purge_proofs_terminate_all_child_lineages() {
         ),
         content_leaf("doc-1", 1, None, 'b'),
     ] {
-        assert_refused(
-            tracker.apply_leaf(4, &blocked),
+        refuse(
+            &mut tracker,
+            4,
+            &blocked,
             KeyingVerificationCode::Unauthorized,
         );
     }
 
-    tracker
-        .apply_leaf(4, &manifest_leaf(Container, "container-1", 1, None, 'd'))
-        .unwrap();
-    tracker
-        .apply_leaf(
-            5,
-            &TransparencyLeaf::PurgeProof(purge_proof(Container, "container-1", 'd', 'e', None)),
-        )
-        .unwrap();
-    assert_refused(
-        tracker.apply_leaf(
-            6,
-            &manifest_leaf(Container, "container-1", 2, Some('e'), 'f'),
-        ),
+    accept(
+        &mut tracker,
+        4,
+        &manifest_leaf(Container, "container-1", 1, None, 'd'),
+    );
+    accept(
+        &mut tracker,
+        5,
+        &TransparencyLeaf::PurgeProof(purge_proof(Container, "container-1", 'd', 'e', None)),
+    );
+    refuse(
+        &mut tracker,
+        6,
+        &manifest_leaf(Container, "container-1", 2, Some('e'), 'f'),
         KeyingVerificationCode::Unauthorized,
     );
 }
@@ -263,7 +278,7 @@ fn lineage_blocks_root_pop_substitution_counter_and_key_epoch_violations() {
         identity_bundle_fingerprint: hex64('3'),
         statement_hash: hex64('4'),
     });
-    tracker.apply_leaf(0, &pop1).unwrap();
+    accept(&mut tracker, 0, &pop1);
 
     let pop2 = TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
         user_id: "user-1".to_owned(),
@@ -272,48 +287,47 @@ fn lineage_blocks_root_pop_substitution_counter_and_key_epoch_violations() {
         identity_bundle_fingerprint: hex64('b'),
         statement_hash: hex64('c'),
     });
-    assert_refused(
-        tracker.apply_leaf(1, &pop2),
-        KeyingVerificationCode::Unauthorized,
-    );
+    refuse(&mut tracker, 1, &pop2, KeyingVerificationCode::Unauthorized);
 
-    tracker
-        .apply_leaf(1, &device_leaf(1, None, '5', 1, '6'))
-        .unwrap();
+    accept(&mut tracker, 1, &device_leaf(1, None, '5', 1, '6'));
     // Same-epoch version bump (e.g., adding a device without rotation) is valid.
-    tracker
-        .apply_leaf(2, &device_leaf(2, Some('5'), '7', 1, '6'))
-        .unwrap();
+    accept(&mut tracker, 2, &device_leaf(2, Some('5'), '7', 1, '6'));
     // Jump (1 -> 3 at version 3, passing keyEpoch <= version) is caught by continuity.
-    assert_refused(
-        tracker.apply_leaf(3, &device_leaf(3, Some('7'), '8', 3, 'a')),
+    refuse(
+        &mut tracker,
+        3,
+        &device_leaf(3, Some('7'), '8', 3, 'a'),
         KeyingVerificationCode::KeyEpochReuse,
     );
-    tracker
-        .apply_leaf(3, &device_leaf(3, Some('7'), '8', 2, '9'))
-        .unwrap();
+    accept(&mut tracker, 3, &device_leaf(3, Some('7'), '8', 2, '9'));
 
-    assert_refused(
-        tracker.apply_leaf(4, &device_leaf(3, Some('8'), '9', 2, '9')),
+    refuse(
+        &mut tracker,
+        4,
+        &device_leaf(3, Some('8'), '9', 2, '9'),
         KeyingVerificationCode::Rollback,
     );
-    assert_refused(
-        tracker.apply_leaf(4, &device_leaf(5, Some('8'), '9', 2, '9')),
+    refuse(
+        &mut tracker,
+        4,
+        &device_leaf(5, Some('8'), '9', 2, '9'),
         KeyingVerificationCode::StalePredecessor,
     );
     // Decrease, same-epoch key change, and epoch advance without key change all fail.
     for (epoch, fp) in [(1, '6'), (2, 'a'), (3, '9')] {
-        assert_refused(
-            tracker.apply_leaf(4, &device_leaf(4, Some('8'), '9', epoch, fp)),
+        refuse(
+            &mut tracker,
+            4,
+            &device_leaf(4, Some('8'), '9', epoch, fp),
             KeyingVerificationCode::KeyEpochReuse,
         );
     }
 
-    tracker
-        .apply_leaf(4, &content_leaf("doc-live", 5, None, 'd'))
-        .unwrap();
-    assert_refused(
-        tracker.apply_leaf(5, &content_leaf("doc-live", 5, Some('d'), 'f')),
+    accept(&mut tracker, 4, &content_leaf("doc-live", 5, None, 'd'));
+    refuse(
+        &mut tracker,
+        5,
+        &content_leaf("doc-live", 5, Some('d'), 'f'),
         KeyingVerificationCode::Rollback,
     );
 }
@@ -371,7 +385,7 @@ fn lineage_blocks_invalid_first_post_genesis_and_non_dense_leaves() {
             KeyingVerificationCode::MissingDependency,
         ),
     ] {
-        assert_refused(tracker.apply_leaf(idx, &leaf), code);
+        refuse(&mut tracker, idx, &leaf, code);
     }
 }
 
@@ -380,40 +394,42 @@ fn genesis_snapshot_blocks_duplicates_mixed_live_and_purge_and_resurrection() {
     use TransparencyManifestObjectKind::Document;
 
     let mut mixed = TransparencyLineageTracker::new(2);
-    mixed
-        .apply_leaf(0, &dek_leaf("doc-mix", 3, Some('1'), '2'))
-        .unwrap();
-    assert_refused(
-        mixed.apply_leaf(
-            1,
-            &TransparencyLeaf::PurgeProof(purge_proof(Document, "doc-mix", '3', '5', None)),
-        ),
+    accept(&mut mixed, 0, &dek_leaf("doc-mix", 3, Some('1'), '2'));
+    refuse(
+        &mut mixed,
+        1,
+        &TransparencyLeaf::PurgeProof(purge_proof(Document, "doc-mix", '3', '5', None)),
         KeyingVerificationCode::Equivocation,
     );
 
     let group_head = group_leaf(4, Some('1'), '2');
     let mut dup = TransparencyLineageTracker::new(2);
-    dup.apply_leaf(0, &group_head).unwrap();
-    assert_refused(
-        dup.apply_leaf(1, &group_head),
+    accept(&mut dup, 0, &group_head);
+    refuse(
+        &mut dup,
+        1,
+        &group_head,
         KeyingVerificationCode::DuplicateEntry,
     );
 
     let mut tracker = TransparencyLineageTracker::new(2);
-    tracker.apply_leaf(0, &group_head).unwrap();
-    tracker
-        .apply_leaf(
-            1,
-            &TransparencyLeaf::PurgeProof(purge_proof(Document, "doc-purged", '4', '5', None)),
-        )
-        .unwrap();
+    accept(&mut tracker, 0, &group_head);
+    accept(
+        &mut tracker,
+        1,
+        &TransparencyLeaf::PurgeProof(purge_proof(Document, "doc-purged", '4', '5', None)),
+    );
 
-    assert_refused(
-        tracker.apply_leaf(2, &group_leaf(1, None, '6')),
+    refuse(
+        &mut tracker,
+        2,
+        &group_leaf(1, None, '6'),
         KeyingVerificationCode::StalePredecessor,
     );
-    assert_refused(
-        tracker.apply_leaf(2, &manifest_leaf(Document, "doc-purged", 1, None, '8')),
+    refuse(
+        &mut tracker,
+        2,
+        &manifest_leaf(Document, "doc-purged", 1, None, '8'),
         KeyingVerificationCode::Unauthorized,
     );
 }
@@ -453,19 +469,15 @@ fn lineage_blocks_key_epoch_exceeding_version_and_historical_key_reuse() {
 
     // Historical key reuse across epochs (A -> B -> A) is refused as KeyEpochReuse.
     let mut tracker = TransparencyLineageTracker::new(0);
-    tracker
-        .apply_leaf(0, &device_leaf(1, None, '1', 1, 'a'))
-        .unwrap();
-    tracker
-        .apply_leaf(1, &device_leaf(2, Some('1'), '2', 2, 'b'))
-        .unwrap();
-    assert_refused(
-        tracker.apply_leaf(2, &device_leaf(3, Some('2'), '3', 3, 'a')),
+    accept(&mut tracker, 0, &device_leaf(1, None, '1', 1, 'a'));
+    accept(&mut tracker, 1, &device_leaf(2, Some('1'), '2', 2, 'b'));
+    refuse(
+        &mut tracker,
+        2,
+        &device_leaf(3, Some('2'), '3', 3, 'a'),
         KeyingVerificationCode::KeyEpochReuse,
     );
-    tracker
-        .apply_leaf(2, &device_leaf(3, Some('2'), '3', 3, 'c'))
-        .unwrap();
+    accept(&mut tracker, 2, &device_leaf(3, Some('2'), '3', 3, 'c'));
 }
 
 #[test]
@@ -477,17 +489,15 @@ fn skip_opaque_leaf_preserves_dense_indexing_genesis_boundary_and_visible_lineag
         KeyingVerificationCode::InvalidShape,
     );
     tracker.skip_opaque_leaf(0).unwrap();
-    tracker
-        .apply_leaf(1, &device_leaf(4, Some('0'), '4', 2, 'a'))
-        .unwrap();
+    accept(&mut tracker, 1, &device_leaf(4, Some('0'), '4', 2, 'a'));
     // Post-genesis index 2 opaque; index 3 visible device leaf v5 must chain and keep keyEpoch rules.
     tracker.skip_opaque_leaf(2).unwrap();
-    assert_refused(
-        tracker.apply_leaf(3, &device_leaf(5, Some('4'), '5', 2, 'b')),
+    refuse(
+        &mut tracker,
+        3,
+        &device_leaf(5, Some('4'), '5', 2, 'b'),
         KeyingVerificationCode::KeyEpochReuse,
     );
-    tracker
-        .apply_leaf(3, &device_leaf(5, Some('4'), '5', 3, 'b'))
-        .unwrap();
+    accept(&mut tracker, 3, &device_leaf(5, Some('4'), '5', 3, 'b'));
     assert_eq!(tracker.tree_size(), 4);
 }
