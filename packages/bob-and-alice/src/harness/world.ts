@@ -6,7 +6,8 @@ import {
 } from "./accessModel";
 import { startApiServer } from "./apiServer";
 import { Device } from "./device";
-import { readDocument } from "./documentReads";
+import { readPreparedDocument } from "./documentReads";
+import { RefusedEdits } from "./refusedEdits";
 import { readServedKeyEpoch } from "./servedFolder";
 import { trace } from "./trace";
 import {
@@ -45,8 +46,11 @@ export class World {
   private readonly users: User[] = [];
   /** The organization each joined member works in, by user id. */
   private readonly workingOrganizations = new Map<string, string>();
-  /** Texts each device tried to write without write access. */
-  private readonly refusedEdits = new Map<Device, Map<string, Set<string>>>();
+  /**
+   * The edits devices keep without write access. A device may still show its
+   * own; that discloses nothing.
+   */
+  readonly refusedEdits = new RefusedEdits();
   private readonly admitOnce = createAdmitOnce();
 
   private constructor(
@@ -153,11 +157,7 @@ export class World {
     if (index < 0) throw new Error("Device does not belong to this user");
     const next = await reopen();
     user.devices[index] = next;
-    const refused = this.refusedEdits.get(device);
-    if (refused) {
-      this.refusedEdits.set(next, refused);
-      this.refusedEdits.delete(device);
-    }
+    this.refusedEdits.handOver(device, next);
     return next;
   }
 
@@ -248,7 +248,8 @@ export class World {
    * A successful write clears prior refused edits for this document; reads on
    * other devices verify the committed text. A refused edit may stay parked;
    * the model ignores it, so an accepted refused edit appears as a mismatch
-   * in `expectAccess`.
+   * in `expectAccess`. A device that knows its user may only read does not take
+   * the edit, so it has none to show or to send later.
    */
   async editDocument(
     actor: User,
@@ -257,16 +258,18 @@ export class World {
     device: Device = primary(actor),
   ): Promise<void> {
     trace(`editDocument`);
-    const store = await readDocument(device, this.documentRef(document));
+    const store = await readPreparedDocument(
+      device,
+      this.documentRef(document),
+    );
     if (!store) throw device.failure("cannot open the document");
+    const before = store.getSnapshot().text;
     await store.setText(text);
+    const taken = store.getSnapshot().text === text;
     if (!this.model.edit(document.documentId, actor.userId, text)) {
-      const documents =
-        this.refusedEdits.get(device) ?? new Map<string, Set<string>>();
-      const refused = documents.get(document.documentId) ?? new Set<string>();
-      refused.add(text);
-      documents.set(document.documentId, refused);
-      this.refusedEdits.set(device, documents);
+      if (taken) {
+        this.refusedEdits.add(device, document.documentId, before, text);
+      }
       await device.idle().catch(() => undefined);
       return;
     }
@@ -275,7 +278,7 @@ export class World {
       throw device.failure("edit was not applied locally");
     }
     await requireWriteReachedApi(device, document.documentId, "edit");
-    this.refusedEdits.get(device)?.delete(document.documentId);
+    this.refusedEdits.forget(device, document.documentId);
   }
 
   /** The document with every container it is currently linked into. */
@@ -467,14 +470,6 @@ export class World {
     return projection.contentKeyBundle.targets.map(
       (target) => target.containerKeyEpoch,
     );
-  }
-
-  /**
-   * Texts `device` tried to write without write access. A device that lost
-   * access may still show its own refused edit; that discloses nothing.
-   */
-  refusedEditsOn(device: Device, documentId: string): ReadonlySet<string> {
-    return this.refusedEdits.get(device)?.get(documentId) ?? new Set();
   }
 
   get allUsers(): readonly User[] {

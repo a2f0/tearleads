@@ -99,7 +99,20 @@ validity.
 [`src/harness/seededFaults.ts`](src/harness/seededFaults.ts) and
 [`src/harness/seededFaultActions.ts`](src/harness/seededFaultActions.ts) run
 deterministic PRNG-driven sequences interleaving access-control mutations,
-edits, restarts, and recoverable faults against `AccessModel`.
+edits, restarts, and recoverable faults against `AccessModel`. Three outcomes are
+right although no single step asks for them, so the runner expects them, and
+only them:
+
+- [`src/harness/restoredEdits.ts`](src/harness/restoredEdits.ts): a device keeps
+  a refused edit and sends it once its writer may write again. The note must then
+  gain exactly the lines that were kept, or the run fails.
+- [`src/harness/expectedIncidents.ts`](src/harness/expectedIncidents.ts): devices
+  sync by themselves, so any of them may meet an update while it is damaged. Its
+  `invalid_shape` is expected for that document and that time alone.
+- `readPreparedDocument` in bob-and-alice: a server that is rebuilding policy
+  history answers `202`, and a reader comes back a limited number of times.
+
+A seed replays the same choices, not the same background timing.
 
 ## Scenarios
 

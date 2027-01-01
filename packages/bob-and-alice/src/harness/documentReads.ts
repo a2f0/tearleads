@@ -123,6 +123,40 @@ export async function readDocument(
   return store;
 }
 
+/** How often a read may be answered 202 before it counts as it is. */
+const MAX_PREPARING_PULLS = 20;
+const PREPARING_WAIT_MS = 100;
+
+/**
+ * Reads `document`, and again while the server answers the device with 202:
+ * it is rebuilding policy history and has nothing to serve yet, so a client
+ * comes back. Any other answer is final, whatever text it leaves, and so is the
+ * last of a limited number of pulls.
+ */
+export async function readPreparedDocument(
+  device: Device,
+  document: DocumentRef,
+): Promise<DocumentStore | null> {
+  for (let pull = 1; ; pull += 1) {
+    const sent = device.transport.history.length;
+    const store = await readDocument(device, document);
+    const preparing = device.transport.history
+      .slice(sent)
+      .some(({ status }) => status === 202);
+    if (!preparing || pull === MAX_PREPARING_PULLS) return store;
+    await Bun.sleep(PREPARING_WAIT_MS);
+  }
+}
+
+/** The text that `readPreparedDocument` leaves, or null if it has none. */
+export async function readPreparedText(
+  device: Device,
+  document: DocumentRef,
+): Promise<string | null> {
+  const store = await readPreparedDocument(device, document);
+  return store?.getSnapshot().text ?? null;
+}
+
 /** The text `device` ends up with after one pull, or null if it has none. */
 export async function readText(
   device: Device,
