@@ -91,6 +91,14 @@ export function deriveContentKeyTargets(
 
 /** The hash a document's or a blob's content-key targets are named by. */
 export function contentKeyTargetHash(
+  kind: "blob",
+  targets: readonly BlobContentKeyTarget[],
+): string;
+export function contentKeyTargetHash(
+  kind: "document",
+  targets: readonly DocumentContentKeyTarget[],
+): string;
+export function contentKeyTargetHash(
   kind: "blob" | "document",
   targets: readonly DocumentContentKeyTarget[],
 ): string {
