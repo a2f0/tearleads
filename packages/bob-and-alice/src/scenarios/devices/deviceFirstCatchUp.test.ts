@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Device } from "../../harness/device";
+import { localDocumentText } from "../../harness/documentReads";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
 import { until } from "../../harness/until";
@@ -9,7 +10,6 @@ import {
   useScenarioWorld,
 } from "../scenarioSetup.testUtils";
 import {
-  localDocumentText,
   settleQuiet,
   startAcknowledgedDeviceFirst,
 } from "./deviceScenario.testUtils";

@@ -36,6 +36,22 @@ export async function openAsHeld(
   return store;
 }
 
+/** The text `device` holds for the note, without asking the server for it. */
+export async function localDocumentText(
+  device: Device,
+  documentId: string,
+): Promise<string | null> {
+  const localId =
+    await device.sdk.documents.findLocalIdByDocumentId(documentId);
+  if (!localId) return null;
+  const store = device.sdk.documents.open(
+    { documentId, localId },
+    { createIfMissing: false, remoteSyncMode: "on-demand" },
+  );
+  if (!(await store.ensureInitialized())) return null;
+  return store.getSnapshot().text;
+}
+
 async function discover(
   device: Device,
   document: DocumentRef,

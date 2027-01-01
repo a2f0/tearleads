@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "@tearleads/bob-and-alice/harness/device";
-import { readText } from "@tearleads/bob-and-alice/harness/documentReads";
+import {
+  localDocumentText,
+  readText,
+} from "@tearleads/bob-and-alice/harness/documentReads";
 import { expectNoSecurityIncidents } from "@tearleads/bob-and-alice/harness/expectations";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import {
@@ -33,29 +36,19 @@ afterEach(() => {
   world = null;
 });
 
-async function localDocumentText(
+/** Edits the document, then waits until `device` holds the text unasked. */
+async function editAndWaitForLocalText(
+  current: World,
+  author: User,
   device: Device,
-  documentId: string,
-): Promise<string | null> {
-  const localId =
-    await device.sdk.documents.findLocalIdByDocumentId(documentId);
-  if (!localId) return null;
-  const store = device.sdk.documents.open(
-    { documentId, localId },
-    { createIfMissing: false, remoteSyncMode: "on-demand" },
-  );
-  if (!(await store.ensureInitialized())) return null;
-  return store.getSnapshot().text;
-}
-
-async function waitForLocalText(
-  device: Device,
-  documentId: string,
-  expected: string,
+  document: SharedDocument,
+  nextText: string,
   label: string,
 ): Promise<void> {
+  await current.editDocument(author, document, nextText);
   await until(
-    async () => (await localDocumentText(device, documentId)) === expected,
+    async () =>
+      (await localDocumentText(device, document.documentId)) === nextText,
     label,
   );
 }
@@ -295,10 +288,11 @@ test("the live sync engine automatically reconnects with backoff and resumes hin
       "Bob's engine WebSocket to reach acknowledged before hub wipe",
     );
 
-    await current.editDocument(alice, document, "seed\nlive before hub wipe\n");
-    await waitForLocalText(
+    await editAndWaitForLocalText(
+      current,
+      alice,
       bobDevice,
-      document.documentId,
+      document,
       "seed\nlive before hub wipe\n",
       "Bob's engine to pull pre-wipe live edit via automatic WebSocket hint",
     );
@@ -366,14 +360,11 @@ test("the live sync engine automatically reconnects with backoff and resumes hin
       revokedDoc.documentId,
     ).length;
     await current.editDocument(alice, revokedDoc, "revoked v3\n");
-    await current.editDocument(
+    await editAndWaitForLocalText(
+      current,
       alice,
-      document,
-      "seed\nlive before hub wipe\nlive after engine reconnect\n",
-    );
-    await waitForLocalText(
       bobDevice,
-      document.documentId,
+      document,
       "seed\nlive before hub wipe\nlive after engine reconnect\n",
       "Bob's engine to pull post-reconnect edit via automatic live hint",
     );
@@ -435,14 +426,11 @@ test("the live sync engine renews its session and automatically reconnects after
     );
     await bobDevice.idle();
 
-    await current.editDocument(
+    await editAndWaitForLocalText(
+      current,
       alice,
-      document,
-      "seed\nlive after automatic kv and hub recovery\n",
-    );
-    await waitForLocalText(
       bobDevice,
-      document.documentId,
+      document,
       "seed\nlive after automatic kv and hub recovery\n",
       "Bob's engine to pull live edit via hint after automatic session renewal",
     );

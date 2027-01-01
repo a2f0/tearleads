@@ -21,6 +21,7 @@ import {
   observedDocumentUpdateIds,
   omitUpdatesFromBatchPullResponse,
   omitUpdatesFromSyncResponse,
+  rewriteBatchEntry,
   substituteBatchProjectionItem,
 } from "../harness/splitViewProxy";
 
@@ -308,21 +309,11 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
     () => (freshReplay.active ? Response.json(capturedSync) : null),
   );
   carolFresh.transport.rewriteResponses(isBatchPullPath, (body) => {
-    if (!freshReplay.active || !isObjectRecord(body)) return body;
-    const results = field(body, "results");
-    if (!Array.isArray(results)) return body;
-    let changed = false;
-    const nextResults = results.map((item) => {
-      if (
-        isObjectRecord(item) &&
-        field(item, "documentId") === document.documentId
-      ) {
-        changed = true;
-        return { documentId: document.documentId, sync: capturedSync };
-      }
-      return item;
-    });
-    return changed ? { ...body, results: nextResults } : body;
+    if (!freshReplay.active) return body;
+    return rewriteBatchEntry(body, "results", document.documentId, () => ({
+      documentId: document.documentId,
+      sync: capturedSync,
+    }));
   });
 
   expect(await readText(carolFresh, ref)).toBe("seed\n");

@@ -17,6 +17,7 @@ import {
   field,
   isBatchPullPath,
   isObjectRecord,
+  rewriteBatchEntry,
 } from "../harness/splitViewProxy";
 
 let world: World | null = null;
@@ -58,23 +59,14 @@ test("rotating the document sync cursor HMAC key mid-pull recovers without a res
     },
   );
   fresh.transport.rewriteRequests(isBatchPullPath, (body) => {
-    if (!isObjectRecord(body)) return body;
-    const items = field(body, "items");
-    if (!Array.isArray(items)) return body;
-    let matched = false;
-    const nextItems = items.map((item) => {
-      if (
-        isObjectRecord(item) &&
-        field(item, "documentId") === document.documentId
-      ) {
-        matched = true;
-        return { ...item, maxPageUpdates: 1 };
-      }
-      return item;
-    });
-    if (!matched) return body;
-    syncCalls += 1;
-    return { ...body, items: nextItems };
+    const rewritten = rewriteBatchEntry(
+      body,
+      "items",
+      document.documentId,
+      (item) => ({ ...item, maxPageUpdates: 1 }),
+    );
+    if (rewritten !== body) syncCalls += 1;
+    return rewritten;
   });
   fresh.transport.rewriteResponses(
     ({ method, path }) =>

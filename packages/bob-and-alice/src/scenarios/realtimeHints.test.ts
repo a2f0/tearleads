@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Device } from "../harness/device";
+import { localDocumentText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import {
@@ -26,21 +27,6 @@ const LIVE_SYNC_FRAME_TYPES = new Set<unknown>([
 ]);
 
 type RealtimeSocket = Awaited<ReturnType<typeof connectRealtime>>;
-
-async function localDocumentText(
-  device: Device,
-  documentId: string,
-): Promise<string | null> {
-  const localId =
-    await device.sdk.documents.findLocalIdByDocumentId(documentId);
-  if (!localId) return null;
-  const store = device.sdk.documents.open(
-    { documentId, localId },
-    { createIfMissing: false, remoteSyncMode: "on-demand" },
-  );
-  if (!(await store.ensureInitialized())) return null;
-  return store.getSnapshot().text;
-}
 
 async function createSubtreeFolders(world: World) {
   const [alice, bob] = await registerOrgMembers(world, "alice", ["bob"]);

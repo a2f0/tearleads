@@ -7,8 +7,9 @@ import type { CoLocatedEngineOpenOptions } from "../protocol";
 import {
   buildTrappingEngineWasm,
   createFakeDb,
+  createPurgeTrackingHost,
   createTrackingBackend,
-  dispatchEngineRequest,
+  engineAccepts,
 } from "./coLocatedRustEngine.testUtils";
 
 const TEST_OPEN_OPTIONS: CoLocatedEngineOpenOptions = {
@@ -19,7 +20,33 @@ const TEST_OPEN_OPTIONS: CoLocatedEngineOpenOptions = {
   scopeKey: "scope-rust-delete",
 };
 
+const A_OPTIONS = { ...TEST_OPEN_OPTIONS, dbName: "db-A", scopeKey: "scope-A" };
+const B_OPTIONS = { ...TEST_OPEN_OPTIONS, dbName: "db-B", scopeKey: "scope-B" };
+
 const trappingModule = buildTrappingEngineWasm();
+
+/** A purge tracking host whose next database open can be made to fail. */
+function createReopenHost() {
+  let failing = false;
+  return {
+    ...createPurgeTrackingHost(
+      {
+        blobs: () => createInMemoryEngineBlobStore(),
+        wasmModule: trappingModule,
+      },
+      {
+        onOpen: async () => {
+          if (!failing) return;
+          failing = false;
+          throw new Error("transient reopen failure");
+        },
+      },
+    ),
+    failNextOpen() {
+      failing = true;
+    },
+  };
+}
 
 describe("coLocatedRustEngineWorker delete scope and persistence policy", () => {
   test("open A -> open B fails never deletes A; explicit delete(B) purges B only", async () => {
@@ -54,41 +81,21 @@ describe("coLocatedRustEngineWorker delete scope and persistence policy", () => 
       wasmModule: trappingModule,
     });
     expect(
-      (
-        await dispatchEngineRequest(host, {
-          id: 1,
-          method: "open",
-          options: {
-            ...TEST_OPEN_OPTIONS,
-            dbName: "db-A",
-            scopeKey: "scope-A",
-          },
-        })
-      ).ok,
+      await engineAccepts(host, { method: "open", options: A_OPTIONS }),
     ).toBe(true);
-    const failedB = await dispatchEngineRequest(host, {
-      id: 2,
-      method: "open",
-      options: { ...TEST_OPEN_OPTIONS, dbName: "db-B", scopeKey: "scope-B" },
-    });
-    expect(failedB.ok).toBe(false);
+    expect(
+      await engineAccepts(host, { method: "open", options: B_OPTIONS }),
+    ).toBe(false);
 
     // Bare delete after failed open B MUST refuse rather than deleting A.
-    const bareDelete = await dispatchEngineRequest(host, {
-      id: 3,
-      method: "delete",
-    });
-    expect(bareDelete.ok).toBe(false);
+    expect(await engineAccepts(host, { method: "delete" })).toBe(false);
     expect(deletedNames).toEqual([]);
     expect(deletedBlobScopes).toEqual([]);
 
     // Explicit delete(B) deletes B only and leaves A completely untouched.
-    const explicitDeleteB = await dispatchEngineRequest(host, {
-      id: 4,
-      method: "delete",
-      options: { ...TEST_OPEN_OPTIONS, dbName: "db-B", scopeKey: "scope-B" },
-    });
-    expect(explicitDeleteB.ok).toBe(true);
+    expect(
+      await engineAccepts(host, { method: "delete", options: B_OPTIONS }),
+    ).toBe(true);
     expect(deletedNames).toEqual(["db-B"]);
     expect(deletedBlobScopes).toEqual(["scope-B"]);
     host.dispose();
@@ -97,73 +104,30 @@ describe("coLocatedRustEngineWorker delete scope and persistence policy", () => 
   test("cross-scope delete(B) never wipes static store pinned to A; opaque stores stay pinned; persistent opens enforce policy", async () => {
     const staticBlobsA = createInMemoryEngineBlobStore();
     staticBlobsA.writeBlob("k-a", new Uint8Array([9, 8, 7]));
-    const crossTrack = createTrackingBackend();
     const hostCross = createCoLocatedRustEngineWorkerHost({
-      backend: crossTrack.backend,
+      backend: createTrackingBackend().backend,
       blobs: staticBlobsA,
       wasmModule: trappingModule,
     });
     expect(
-      (
-        await dispatchEngineRequest(hostCross, {
-          id: 1,
-          method: "open",
-          options: {
-            ...TEST_OPEN_OPTIONS,
-            dbName: "db-A",
-            scopeKey: "scope-A",
-          },
-        })
-      ).ok,
+      await engineAccepts(hostCross, { method: "open", options: A_OPTIONS }),
     ).toBe(true);
     // Explicit delete(B) while A is open MUST fail and leave A open with A's blobs untouched.
     expect(
-      (
-        await dispatchEngineRequest(hostCross, {
-          id: 2,
-          method: "delete",
-          options: {
-            ...TEST_OPEN_OPTIONS,
-            dbName: "db-B",
-            scopeKey: "scope-B",
-          },
-        })
-      ).ok,
+      await engineAccepts(hostCross, { method: "delete", options: B_OPTIONS }),
     ).toBe(false);
     expect(hostCross.state.status).toBe("open");
     expect(staticBlobsA.readBlob("k-a")).toEqual(new Uint8Array([9, 8, 7]));
 
     // After closing A, explicit delete(B) succeeds without clearing A's static blobs or pin.
+    expect(await engineAccepts(hostCross, { method: "close" })).toBe(true);
     expect(
-      (await dispatchEngineRequest(hostCross, { id: 3, method: "close" })).ok,
-    ).toBe(true);
-    expect(
-      (
-        await dispatchEngineRequest(hostCross, {
-          id: 4,
-          method: "delete",
-          options: {
-            ...TEST_OPEN_OPTIONS,
-            dbName: "db-B",
-            scopeKey: "scope-B",
-          },
-        })
-      ).ok,
+      await engineAccepts(hostCross, { method: "delete", options: B_OPTIONS }),
     ).toBe(true);
     expect(staticBlobsA.readBlob("k-a")).toEqual(new Uint8Array([9, 8, 7]));
     // Static pin remains on scope-A, so opening scope-B still fails, and lastOpenOptions still tracks A.
     expect(
-      (
-        await dispatchEngineRequest(hostCross, {
-          id: 5,
-          method: "open",
-          options: {
-            ...TEST_OPEN_OPTIONS,
-            dbName: "db-B",
-            scopeKey: "scope-B",
-          },
-        })
-      ).ok,
+      await engineAccepts(hostCross, { method: "open", options: B_OPTIONS }),
     ).toBe(false);
     hostCross.dispose();
 
@@ -173,223 +137,93 @@ describe("coLocatedRustEngineWorker delete scope and persistence policy", () => 
       readBlob: () => null,
       writeBlob() {},
     };
-    const opaqueTrack = createTrackingBackend();
     const hostOpaque = createCoLocatedRustEngineWorkerHost({
-      backend: opaqueTrack.backend,
+      backend: createTrackingBackend().backend,
       blobs: opaqueBlobs,
       wasmModule: trappingModule,
     });
     expect(
-      (
-        await dispatchEngineRequest(hostOpaque, {
-          id: 1,
-          method: "open",
-          options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-opaque-A" },
-        })
-      ).ok,
+      await engineAccepts(hostOpaque, {
+        method: "open",
+        options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-opaque-A" },
+      }),
     ).toBe(true);
+    expect(await engineAccepts(hostOpaque, { method: "delete" })).toBe(true);
     expect(
-      (await dispatchEngineRequest(hostOpaque, { id: 2, method: "delete" })).ok,
-    ).toBe(true);
-    expect(
-      (
-        await dispatchEngineRequest(hostOpaque, {
-          id: 3,
-          method: "open",
-          options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-opaque-B" },
-        })
-      ).ok,
+      await engineAccepts(hostOpaque, {
+        method: "open",
+        options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-opaque-B" },
+      }),
     ).toBe(false);
     hostOpaque.dispose();
 
     // Persistent opens require blobs + deleteBlobs (or clearable static store) + runtimePeerSeed.
     const seedTrack = createTrackingBackend();
-    const hostNoDelete = createCoLocatedRustEngineWorkerHost({
-      backend: seedTrack.backend,
-      blobs: opaqueBlobs,
-      runtimePeerSeed: "seed-1",
-      wasmModule: trappingModule,
-    });
-    expect(
-      (
-        await dispatchEngineRequest(hostNoDelete, {
-          id: 1,
+    for (const incomplete of [
+      { runtimePeerSeed: "seed-1" },
+      { deleteBlobs() {} },
+    ]) {
+      const host = createCoLocatedRustEngineWorkerHost({
+        backend: seedTrack.backend,
+        blobs: opaqueBlobs,
+        ...incomplete,
+        wasmModule: trappingModule,
+      });
+      expect(
+        await engineAccepts(host, {
           method: "open",
           options: { ...TEST_OPEN_OPTIONS, persistence: "opfs-sahpool" },
-        })
-      ).ok,
-    ).toBe(false);
-    const hostNoSeed = createCoLocatedRustEngineWorkerHost({
-      backend: seedTrack.backend,
-      blobs: opaqueBlobs,
-      deleteBlobs() {},
-      wasmModule: trappingModule,
-    });
-    expect(
-      (
-        await dispatchEngineRequest(hostNoSeed, {
-          id: 1,
-          method: "open",
-          options: { ...TEST_OPEN_OPTIONS, persistence: "opfs-sahpool" },
-        })
-      ).ok,
-    ).toBe(false);
+        }),
+      ).toBe(false);
+      host.dispose();
+    }
     expect(seedTrack.counts.opened).toBe(0);
-    hostNoDelete.dispose();
-    hostNoSeed.dispose();
   });
 
   test("WASM trap followed by failed reopen of same scope still allows bare delete to purge DB and blobs", async () => {
-    let openAttempt = 0;
-    const deletedScopes: string[] = [];
-    const deletedCount = { value: 0 };
-    const backend = {
-      async open() {
-        openAttempt += 1;
-        if (openAttempt === 2) {
-          throw new Error("transient reopen failure");
-        }
-        return createFakeDb();
-      },
-      async close() {},
-      async delete() {
-        deletedCount.value += 1;
-      },
-    };
-    const trappedOpts: CoLocatedEngineOpenOptions = {
-      ...TEST_OPEN_OPTIONS,
-      dbName: "db-trapped-same",
-      scopeKey: "scope-trapped-same",
-    };
-    const host = createCoLocatedRustEngineWorkerHost({
-      backend,
-      blobs: () => createInMemoryEngineBlobStore(),
-      deleteBlobs(scopeKey) {
-        deletedScopes.push(scopeKey);
-      },
-      wasmModule: trappingModule,
-    });
+    const { counts, deletedScopes, failNextOpen, host } = createReopenHost();
     expect(
-      (
-        await dispatchEngineRequest(host, {
-          id: 1,
-          method: "open",
-          options: trappedOpts,
-        })
-      ).ok,
+      await engineAccepts(host, { method: "open", options: A_OPTIONS }),
     ).toBe(true);
-    // Trigger WASM trap -> transitions to failed(trappedOpts).
-    expect(
-      (await dispatchEngineRequest(host, { id: 2, method: "migrateSchema" }))
-        .ok,
-    ).toBe(false);
+    // Trigger WASM trap -> transitions to failed(A_OPTIONS).
+    expect(await engineAccepts(host, { method: "migrateSchema" })).toBe(false);
     expect(host.state.status).toBe("failed");
 
-    // Failed reopen of the SAME trapped scope preserves trappedOpts in lastOpenOptions.
+    // Failed reopen of the SAME trapped scope preserves A_OPTIONS in lastOpenOptions.
+    failNextOpen();
     expect(
-      (
-        await dispatchEngineRequest(host, {
-          id: 3,
-          method: "open",
-          options: trappedOpts,
-        })
-      ).ok,
+      await engineAccepts(host, { method: "open", options: A_OPTIONS }),
     ).toBe(false);
     expect(host.state.status).toBe("closed");
 
     // Plain delete still purges the trapped DB and its blobs.
-    expect(
-      (await dispatchEngineRequest(host, { id: 4, method: "delete" })).ok,
-    ).toBe(true);
-    expect(deletedCount.value).toBe(1);
-    expect(deletedScopes).toEqual(["scope-trapped-same"]);
+    expect(await engineAccepts(host, { method: "delete" })).toBe(true);
+    expect(counts.deleted).toBe(1);
+    expect(deletedScopes).toEqual(["scope-A"]);
     host.dispose();
   });
 
   test("same-scope failed reopen from closed or open preserves bare delete target; wrong-length blobKey fails", async () => {
-    let failNextOpen = false;
-    const deletedScopes: string[] = [];
-    const deletedCount = { value: 0 };
-    const backend = {
-      async open() {
-        if (failNextOpen) {
-          failNextOpen = false;
-          throw new Error("same-scope reopen failed");
-        }
-        return createFakeDb();
-      },
-      async close() {},
-      async delete() {
-        deletedCount.value += 1;
-      },
-    };
-    const sameOpts: CoLocatedEngineOpenOptions = {
-      ...TEST_OPEN_OPTIONS,
-      dbName: "db-same-scope",
-      scopeKey: "scope-same-reopen",
-    };
-    const host = createCoLocatedRustEngineWorkerHost({
-      backend,
-      blobs: () => createInMemoryEngineBlobStore(),
-      deleteBlobs(scopeKey) {
-        deletedScopes.push(scopeKey);
-      },
-      wasmModule: trappingModule,
-    });
-    // close(A) -> open(A) fails -> bare delete() purges A.
-    expect(
-      (
-        await dispatchEngineRequest(host, {
-          id: 1,
-          method: "open",
-          options: sameOpts,
-        })
-      ).ok,
-    ).toBe(true);
-    expect(
-      (await dispatchEngineRequest(host, { id: 2, method: "close" })).ok,
-    ).toBe(true);
-    failNextOpen = true;
-    expect(
-      (
-        await dispatchEngineRequest(host, {
-          id: 3,
-          method: "open",
-          options: sameOpts,
-        })
-      ).ok,
-    ).toBe(false);
-    expect(
-      (await dispatchEngineRequest(host, { id: 4, method: "delete" })).ok,
-    ).toBe(true);
-    expect(deletedCount.value).toBe(1);
-    expect(deletedScopes).toEqual(["scope-same-reopen"]);
-
-    // open(A) -> open(A) fails -> bare delete() purges A.
-    expect(
-      (
-        await dispatchEngineRequest(host, {
-          id: 5,
-          method: "open",
-          options: sameOpts,
-        })
-      ).ok,
-    ).toBe(true);
-    failNextOpen = true;
-    expect(
-      (
-        await dispatchEngineRequest(host, {
-          id: 6,
-          method: "open",
-          options: sameOpts,
-        })
-      ).ok,
-    ).toBe(false);
-    expect(
-      (await dispatchEngineRequest(host, { id: 7, method: "delete" })).ok,
-    ).toBe(true);
-    expect(deletedCount.value).toBe(2);
-    expect(deletedScopes).toEqual(["scope-same-reopen", "scope-same-reopen"]);
+    const { counts, deletedScopes, failNextOpen, host } = createReopenHost();
+    // [close(A) ->] open(A) fails -> bare delete() purges A.
+    for (const [purges, closesFirst] of [
+      [1, true],
+      [2, false],
+    ] as const) {
+      expect(
+        await engineAccepts(host, { method: "open", options: A_OPTIONS }),
+      ).toBe(true);
+      if (closesFirst) {
+        expect(await engineAccepts(host, { method: "close" })).toBe(true);
+      }
+      failNextOpen();
+      expect(
+        await engineAccepts(host, { method: "open", options: A_OPTIONS }),
+      ).toBe(false);
+      expect(await engineAccepts(host, { method: "delete" })).toBe(true);
+      expect(counts.deleted).toBe(purges);
+      expect(deletedScopes).toEqual(Array(purges).fill("scope-A"));
+    }
     host.dispose();
 
     // Explicit wrong-length blobKey is rejected on open.
@@ -398,12 +232,9 @@ describe("coLocatedRustEngineWorker delete scope and persistence policy", () => 
       blobKey: new Uint8Array(16),
       wasmModule: trappingModule,
     });
-    const badKeyRes = await dispatchEngineRequest(badKeyHost, {
-      id: 1,
-      method: "open",
-      options: sameOpts,
-    });
-    expect(badKeyRes.ok).toBe(false);
+    expect(
+      await engineAccepts(badKeyHost, { method: "open", options: A_OPTIONS }),
+    ).toBe(false);
     badKeyHost.dispose();
   });
 });
