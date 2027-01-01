@@ -57,9 +57,11 @@ type BatchItem<T> =
     };
 
 export class WriterProjectionBatchCoalescer {
-  private containerQueue: QueuedRead<ContainerWriterProjectionResponse>[] = [];
+  private readonly containerQueue: QueuedRead<ContainerWriterProjectionResponse>[] =
+    [];
   private containerFlushScheduled = false;
-  private documentQueue: QueuedRead<DocumentWriterProjectionResponse>[] = [];
+  private readonly documentQueue: QueuedRead<DocumentWriterProjectionResponse>[] =
+    [];
   private readonly documentFlusher = new SlotGatedBatchFlusher({
     getQueueLength: () => this.documentQueue.length,
     maxBatchItems: MAX_WRITER_PROJECTION_BATCH_ITEMS,

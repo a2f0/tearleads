@@ -48,18 +48,6 @@ interface ProjectionSlots<T> {
   ) => Promise<RequestResult<T>>;
 }
 
-interface ProjectionRead<T> {
-  readonly batchPath: string;
-  readonly cacheKey: string;
-  readonly coalesce: (
-    stillCurrent: () => boolean,
-    fallbackSingle: () => Promise<RequestResult<T>>,
-  ) => Promise<RequestResult<T>>;
-  readonly singleRead: (
-    options: RequestResultOptions,
-  ) => Promise<RequestResult<T>>;
-}
-
 /**
  * Container and document writer projections: plain cached reads, coalesced
  * status-bearing reads, and primes from just-authored mutation material.
@@ -104,11 +92,11 @@ export class WriterProjectionArea {
   // result otherwise, and reconcile the cache without ever clobbering an entry
   // that changed while the fetch was in flight.
   private writerProjectionResult<T>(
-    { cache, inFlightResults }: ProjectionSlots<T>,
-    read: ProjectionRead<T>,
+    slots: ProjectionSlots<T>,
+    cacheKey: string,
     options: RequestResultOptions,
   ): Promise<RequestResult<T>> {
-    const { batchPath, cacheKey, singleRead } = read;
+    const { batchPath, cache, inFlightResults, singleRead } = slots;
     // Request-affecting options make the response caller-specific: run the
     // request directly with the caller's options, join no shared fetch, and
     // never publish the outcome to the shared caches. Reporting-only and
@@ -119,6 +107,7 @@ export class WriterProjectionArea {
       options.retryOnSessionExpired !== undefined
     ) {
       return singleRead(
+        cacheKey,
         options.signal ? { ...options, [privateRead]: true } : options,
       );
     }
@@ -161,8 +150,8 @@ export class WriterProjectionArea {
         callers,
         invalidationStamp,
         resultPromise: this.fetchWriterProjectionResult(
-          cache,
-          read,
+          slots,
+          cacheKey,
           callers.current,
         ).finally(() => {
           if (inFlightResults.get(cacheKey) === entry) {
@@ -190,8 +179,8 @@ export class WriterProjectionArea {
   // so a projection an eviction (e.g. after a revoke) meant to drop is never
   // re-cached.
   private async fetchWriterProjectionResult<T>(
-    cache: BoundedCache<Promise<T | null>>,
-    { batchPath, cacheKey, coalesce, singleRead }: ProjectionRead<T>,
+    { batchPath, cache, coalesce, singleRead }: ProjectionSlots<T>,
+    cacheKey: string,
     stillCurrent: () => boolean,
   ): Promise<RequestResult<T>> {
     const session = this.context.runtime.responseRequest.sessionSignal?.();
@@ -220,8 +209,8 @@ export class WriterProjectionArea {
     // and taking only the joined scope is what guarantees nothing
     // request-affecting can be smuggled into the shared fetch.
     const invalidationStamp = cache.invalidationStamp(cacheKey);
-    const result = await coalesce(stillCurrent, () =>
-      singleRead({ reportErrors: false, stillCurrent }),
+    const result = await coalesce(cacheKey, stillCurrent, () =>
+      singleRead(cacheKey, { reportErrors: false, stillCurrent }),
     );
 
     // A retired fetch confirmed nothing, so it leaves the cache as it was.
@@ -268,24 +257,6 @@ export class WriterProjectionArea {
     });
   }
 
-  private readProjectionResult<T>(
-    slots: ProjectionSlots<T>,
-    id: string,
-    options: RequestResultOptions,
-  ): Promise<RequestResult<T>> {
-    return this.writerProjectionResult(
-      slots,
-      {
-        batchPath: slots.batchPath,
-        cacheKey: id,
-        coalesce: (stillCurrent, fallbackSingle) =>
-          slots.coalesce(id, stillCurrent, fallbackSingle),
-        singleRead: (readOptions) => slots.singleRead(id, readOptions),
-      },
-      options,
-    );
-  }
-
   private primeProjection<T>(
     slots: ProjectionSlots<T>,
     describes: (value: unknown) => value is T,
@@ -307,7 +278,7 @@ export class WriterProjectionArea {
     containerId: string,
     options: RequestResultOptions = {},
   ): Promise<RequestResult<ContainerWriterProjectionResponse>> {
-    return this.readProjectionResult(this.containers, containerId, options);
+    return this.writerProjectionResult(this.containers, containerId, options);
   }
 
   queryContainerWriterProjections(
@@ -356,7 +327,7 @@ export class WriterProjectionArea {
     documentId: string,
     options: RequestResultOptions = {},
   ): Promise<RequestResult<DocumentWriterProjectionResponse>> {
-    return this.readProjectionResult(this.documents, documentId, options);
+    return this.writerProjectionResult(this.documents, documentId, options);
   }
 
   /**
