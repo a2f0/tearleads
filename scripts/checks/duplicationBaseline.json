@@ -111,7 +111,7 @@
     "packages/core/crates/tearleads-client/src/backup": 233,
     "packages/core/crates/tearleads-client/src/handlers": 435,
     "packages/core/crates/tearleads-client/src/projectors": 173,
-    "packages/core/crates/tearleads-client/src/repos": 1014,
+    "packages/core/crates/tearleads-client/src/repos": 1030,
     "packages/core/crates/tearleads-client/src/repos/devices": 159,
     "packages/core/crates/tearleads-client/src/repos/history": 106,
     "packages/core/crates/tearleads-client/src/repos/org": 370,

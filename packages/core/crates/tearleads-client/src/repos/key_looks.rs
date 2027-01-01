@@ -2,7 +2,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, query_first, req_i64, req_text, run_sql};
+use super::{RepoError, query_first, req_i64, req_text, run_sql, text_binds};
 
 /// The last finished look at the member keys of one organization.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,13 +30,12 @@ pub fn get_organization_key_look<S: StoragePort + ?Sized>(
     organization_id: &str,
     user_id: &str,
 ) -> Result<Option<OrganizationKeyLook>, RepoError> {
-    let params = [organization_id, user_id].map(|v| SqlValue::Text(v.to_owned()));
     query_first(
         storage,
         r#"SELECT looked_at_ms, feed_cursor, reasons_json, refusals_json, refused_times
            FROM "organization_key_looks"
            WHERE organization_id = ?1 AND user_id = ?2"#,
-        params.into(),
+        text_binds(&[organization_id, user_id]),
         |row| {
             Ok(OrganizationKeyLook {
                 looked_at_ms: req_i64(row, TABLE, "looked_at_ms")?,

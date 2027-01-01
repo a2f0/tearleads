@@ -439,17 +439,14 @@ pub fn record_loro_runtime_attempt<S: StoragePort + ?Sized>(
         } else {
             1
         };
-        let mut bindings: Vec<SqlValue> = [
+        let mut bindings = text_binds(&[
             input.app_kind,
             input.local_id,
             input.document_id,
             input.update_id,
             DocumentVoidStage::LoroRuntime.as_str(),
             input.message,
-        ]
-        .into_iter()
-        .map(|s| SqlValue::Text(s.to_owned()))
-        .collect();
+        ]);
         bindings.push(SqlValue::Integer(next_attempts));
         bindings.push(SqlValue::Text(input.judge.to_owned()));
         bindings.push(SqlValue::Text(input.now_iso.to_owned()));

@@ -1,8 +1,8 @@
 //! Unsent work goes along when the folder that it was written in is merged into another one.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
-use super::{RepoError, run_sql};
+use super::{RepoError, run_sql, text_binds};
 
 /// Of a path that names the folder, only the part from there up is new.
 const FOLLOW_FOLDER: &str = "UPDATE OR REPLACE document_typed_places SET container_id=iif(container_id=?1,?2,container_id),path=substr(path,1,instr('/'||path,'/'||?1||'/')-1)||?3,held_path=NULL WHERE instr('/'||path,'/'||?1||'/')>0";
@@ -19,6 +19,5 @@ pub fn follow_merged_folder<S: StoragePort + ?Sized>(
     into: &str,
     place: &str,
 ) -> Result<(), RepoError> {
-    let bindings = [from, into, place].map(|it| SqlValue::Text(it.to_owned()));
-    run_sql(storage, FOLLOW_FOLDER, bindings.to_vec())
+    run_sql(storage, FOLLOW_FOLDER, text_binds(&[from, into, place]))
 }

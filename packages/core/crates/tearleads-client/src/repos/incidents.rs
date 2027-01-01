@@ -10,7 +10,7 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::{
     RepoError, RowReader, opt_text_bind, query_all, query_first, row_exists, run_in_savepoint,
-    run_sql,
+    run_sql, text_binds,
 };
 
 /// Maximum `security_incidents` rows retained per trust domain.
@@ -246,9 +246,7 @@ pub fn has_security_incident<S: StoragePort + ?Sized>(
            WHERE trust_domain = ?1 AND operation = ?2 AND object_id = ?3
              AND organization_id = ?4
            LIMIT 1"#,
-        [trust_domain, operation, object_id, organization_id]
-            .map(|value| SqlValue::Text(value.to_owned()))
-            .to_vec(),
+        text_binds(&[trust_domain, operation, object_id, organization_id]),
     )
 }
 
