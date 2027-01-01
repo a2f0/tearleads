@@ -227,7 +227,6 @@ describe("canonical transparency leaves and lineage transitions", () => {
       readonly eventHash: string;
       readonly eventType: "attachment.bind" | "attachment.detach";
       readonly prevHash: string | null;
-      readonly previousBindingId?: string | null | undefined;
     }): Extract<
       CanonicalTransparencyLeaf,
       { readonly leafKind: "attachment_binding_event" }
@@ -241,7 +240,7 @@ describe("canonical transparency leaves and lineage transitions", () => {
       leafKind: "attachment_binding_event",
       organizationId: ORG_ID,
       prevHash: input.prevHash,
-      previousBindingId: input.previousBindingId ?? null,
+      previousBindingId: null,
       slotIdHash: h("99"),
     });
     const bind1 = makeAttachmentEvent({

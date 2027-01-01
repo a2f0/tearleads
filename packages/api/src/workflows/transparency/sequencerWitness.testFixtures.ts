@@ -343,14 +343,13 @@ export async function withFreshMigratedTransparencyDb<T>(
 export function createTestWitnessPolicy(input: {
   readonly logId: string;
   readonly maxColludingFaults?: number | undefined;
-  readonly requestTimeoutMs?: number | undefined;
   readonly requiredWitnesses?: number | undefined;
   readonly witnesses: readonly TransparencyWitnessTargetConfig[];
 }): TransparencyLogWitnessPolicyConfig {
   return {
     logId: input.logId,
     maxColludingFaults: input.maxColludingFaults ?? 0,
-    requestTimeoutMs: input.requestTimeoutMs ?? 5_000,
+    requestTimeoutMs: 5_000,
     requiredWitnesses: input.requiredWitnesses ?? input.witnesses.length,
     witnesses: input.witnesses,
   };
