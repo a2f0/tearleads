@@ -264,11 +264,8 @@ fn step_31_upgrades_v30_leave_request_checks_and_drops_unscoped_device_chain_row
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     migrate_through(&mut conn, 30);
 
-    let exec = |db: &mut NativeSqliteConnection, sql: &str| {
-        let _ = query(db, sql);
-    };
     // Create v30 shape of organization_leave_request_checks (no root key columns).
-    exec(
+    query(
         &mut conn,
         r#"CREATE TABLE "organization_leave_request_checks" (
             "organization_id" TEXT NOT NULL,
@@ -281,7 +278,7 @@ fn step_31_upgrades_v30_leave_request_checks_and_drops_unscoped_device_chain_row
             PRIMARY KEY ("organization_id", "user_id")
         )"#,
     );
-    exec(
+    query(
         &mut conn,
         r#"INSERT INTO "organization_leave_request_checks" VALUES
            ('org-1', 'u-device', '{"r":1}', 'm-hash', 'https://api.tearleads.test', 1, 1),
@@ -293,7 +290,7 @@ fn step_31_upgrades_v30_leave_request_checks_and_drops_unscoped_device_chain_row
     assert_schema_current(&mut conn, 2002);
 
     // Seed read-model tables and verify queries and saves work against the upgraded table.
-    exec(
+    query(
         &mut conn,
         r#"INSERT INTO "organization_read_model_state"
            ("organization_id", "cursor", "member_group_id", "member_group_state_hash",
@@ -301,7 +298,7 @@ fn step_31_upgrades_v30_leave_request_checks_and_drops_unscoped_device_chain_row
             "organization_key_fingerprint", "organization_member_count", "updated_at")
            VALUES ('org-1', 'c1', 'grp-m', 'm-hash', 'o-hash', 1, 1, 'o-fp', 2, '2026-07-01T00:00:00Z')"#,
     );
-    exec(
+    query(
         &mut conn,
         r#"INSERT INTO "organization_read_model_directory_users"
            ("organization_id", "user_id", "sort_order", "signing_key_fingerprint",

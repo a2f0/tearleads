@@ -60,14 +60,6 @@ fn advancing_a_device_chain_checkpoint_clears_its_stored_chain() {
     assert_eq!(stored_chain(&mut conn), Some(SqlValue::Null));
 }
 
-fn exec(conn: &mut NativeSqliteConnection, sql: &str) -> Vec<Vec<(String, SqlValue)>> {
-    query(conn, sql)
-        .rows
-        .into_iter()
-        .map(|row| row.columns.into_iter().collect())
-        .collect()
-}
-
 /// Step 27 on a database that created the checkpoint table at version 26 and
 /// holds a checkpoint: the column is added empty and the checkpoint is kept.
 #[test]
@@ -75,7 +67,7 @@ fn step_27_adds_the_stored_chain_column_and_keeps_checkpoints() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     // Versions 2 through 26.
     migrate_through(&mut conn, 26);
-    exec(
+    query(
         &mut conn,
         r#"CREATE TABLE "user_device_chain_checkpoints" (
   "identity_trust_domain" TEXT NOT NULL,
@@ -88,7 +80,7 @@ fn step_27_adds_the_stored_chain_column_and_keeps_checkpoints() {
   PRIMARY KEY ("identity_trust_domain", "user_id", "root_signing_key_fingerprint", "root_recovery_key_fingerprint")
 )"#,
     );
-    exec(
+    query(
         &mut conn,
         r#"INSERT INTO "user_device_chain_checkpoints"
            VALUES ('https://api.tearleads.test', 'alice', 'fp-s', 'fp-e', 4, 'dc-h4', '2026-12-01')"#,
@@ -96,10 +88,14 @@ fn step_27_adds_the_stored_chain_column_and_keeps_checkpoints() {
 
     assert_upgrades_from(&mut conn, 26, 2000);
 
-    let rows = exec(
+    let rows: Vec<Vec<(String, SqlValue)>> = query(
         &mut conn,
         r#"SELECT version, state_hash, verified_progress FROM "user_device_chain_checkpoints""#,
-    );
+    )
+    .rows
+    .into_iter()
+    .map(|row| row.columns.into_iter().collect())
+    .collect();
     assert_eq!(
         rows,
         vec![vec![

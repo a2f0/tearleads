@@ -184,7 +184,7 @@
     "packages/core/crates/tearleads-runtime/src/transparency": 117,
     "packages/core/crates/tearleads-sim/src": 344,
     "packages/core/crates/tearleads-sim/src/attribution": 137,
-    "packages/core/crates/tearleads-sqlite/src": 702,
+    "packages/core/crates/tearleads-sqlite/src": 718,
     "packages/core/crates/tearleads-viewmodels/src/documents": 237,
     "packages/core/crates/tearleads-viewmodels/src/handlers": 674,
     "packages/core/crates/tearleads-viewmodels/src/runtime": 342,
