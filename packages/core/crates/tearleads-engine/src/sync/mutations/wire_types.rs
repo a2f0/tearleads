@@ -146,6 +146,23 @@ pub struct ContainerReciteAck {
     pub updated_at: String,
 }
 
+impl ContainerReciteAck {
+    /// Whether this names the folder of `plan`, in the same place.
+    pub(super) fn names_folder_of(&self, plan: &ContainerMutationPlanHead) -> bool {
+        self.container_id == plan.container_id
+            && self.organization_id == plan.organization_id
+            && self.parent_id == plan.parent_id
+            && self.system_slot == plan.system_slot
+    }
+
+    /// Whether this names the event and the manifest that `plan` signed.
+    pub(super) fn names_manifest_of(&self, plan: &ContainerMutationPlanHead) -> bool {
+        self.manifest_epoch == plan.epoch
+            && self.manifest_hash == plan.manifest_hash
+            && self.event_hash == plan.event_hash
+    }
+}
+
 /// Locally authored container mutation head correlated against a server
 /// acknowledgement before advancing durable SQLite checkpoints and caches.
 #[derive(Debug, Clone)]
