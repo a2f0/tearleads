@@ -49,7 +49,6 @@ export async function resolveNativeStripeBindingState(input: {
   readonly executor: DatabaseSession;
   readonly organizationId: string;
 }): Promise<{
-  readonly binding: OrganizationStripeBindingRow | undefined;
   readonly hasExpiredStripeBinding: boolean;
   readonly hasLiveStripeBinding: boolean;
 }> {
@@ -64,7 +63,6 @@ export async function resolveNativeStripeBindingState(input: {
     organizationId: input.organizationId,
   });
   return {
-    binding,
     hasExpiredStripeBinding,
     hasLiveStripeBinding:
       hasStripeBindingIdentity(binding) && !hasExpiredStripeBinding,

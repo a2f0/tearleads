@@ -38,13 +38,24 @@ function readLifecycleEvents(organizationId: string) {
 }
 
 function readSeatEvents(organizationId: string) {
+  const {
+    billingPeriodEndsAt,
+    billingPeriodStartsAt,
+    eventType,
+    licensedSeatCount,
+    quantityDelta,
+    sourcePrincipalId,
+    sourcePrincipalType,
+  } = organizationBillingSeatEvents;
   return db
     .select({
-      eventType: organizationBillingSeatEvents.eventType,
-      licensedSeatCount: organizationBillingSeatEvents.licensedSeatCount,
-      quantityDelta: organizationBillingSeatEvents.quantityDelta,
-      sourcePrincipalId: organizationBillingSeatEvents.sourcePrincipalId,
-      sourcePrincipalType: organizationBillingSeatEvents.sourcePrincipalType,
+      billingPeriodEndsAt,
+      billingPeriodStartsAt,
+      eventType,
+      licensedSeatCount,
+      quantityDelta,
+      sourcePrincipalId,
+      sourcePrincipalType,
     })
     .from(organizationBillingSeatEvents)
     .where(eq(organizationBillingSeatEvents.organizationId, organizationId));
@@ -113,6 +124,16 @@ test("trial inception and expiration remain durable user-facing lifecycle events
     eventType: "licensed_seat_count_reset",
     licensedSeatCount: 0,
     quantityDelta: -10,
+  });
+  const releasedSeatEvent = seatEvents.find(
+    (event) => event.eventType === "seat_released",
+  );
+  expect(releasedSeatEvent).toMatchObject({
+    billingPeriodEndsAt: trialEndsAt,
+    billingPeriodStartsAt: lifecycle[0]?.periodStartsAt,
+    eventType: "seat_released",
+    licensedSeatCount: 0,
+    quantityDelta: 0,
   });
 
   const assignments = await db
