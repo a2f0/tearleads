@@ -1,20 +1,11 @@
+import { modelNegativeControls } from "./protocolNegativeControlConfig";
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-export const HISTORICAL_POLICY_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
-  {
-    id: "deleted-authority-proof-withheld",
-    module: "formal/tla/container-keying/NoBrickedDevice.tla",
-    config: "formal/tla/container-keying/NoBrickedDevice.cfg",
-    constants: { ServeDeletedAuthority: "FALSE" },
-    expect: { kind: "invariant", name: "HonestServerNeverRefused" },
-    why: "A fresh device must receive public authority evidence after group deletion.",
-  },
-  {
-    id: "history-only-authority-proof-withheld",
-    module: "formal/tla/container-keying/NoBrickedDevice.tla",
-    config: "formal/tla/container-keying/NoBrickedDevice.cfg",
-    constants: { ServeHistoryOnlyAuthority: "FALSE" },
-    expect: { kind: "liveness", name: "DeviceEventuallyCurrent" },
-    why: "Current grants cannot gate proof delivery for citations in served history.",
-  },
-];
+export const HISTORICAL_POLICY_NEGATIVE_CONTROLS: readonly NegativeControl[] =
+  modelNegativeControls(
+    "formal/tla/container-keying/NoBrickedDevice",
+    `
+    deleted-authority-proof-withheld | ServeDeletedAuthority=FALSE | HonestServerNeverRefused | A fresh device must receive public authority evidence after group deletion.
+    history-only-authority-proof-withheld | ServeHistoryOnlyAuthority=FALSE | liveness:DeviceEventuallyCurrent | Current grants cannot gate proof delivery for citations in served history.
+    `,
+  );

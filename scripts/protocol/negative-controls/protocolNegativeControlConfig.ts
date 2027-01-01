@@ -195,19 +195,20 @@ function parseExpected(expect: string): ExpectedViolation {
 }
 
 /**
- * Builds negative controls sharing one registered `<stem>.{tla,cfg}` pair from
+ * Builds negative controls sharing one registered `<stem>.tla` module and
+ * `<config>` (defaulting to `<stem>.cfg`) from
  * `id | Key=Val,... | [kind:]Check | why` rows.
  */
 export function modelNegativeControls(
   stem: string,
   table: string,
+  config = `${stem}.cfg`,
 ): readonly NegativeControl[] {
   const module = `${stem}.tla`;
-  const config = `${stem}.cfg`;
   return table
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line !== "")
+    .filter((line) => line !== "" && !line.startsWith("#"))
     .map((line) => {
       const parts = line.split("|").map((part) => part.trim());
       const [id, overrides, expect, why] = parts;
