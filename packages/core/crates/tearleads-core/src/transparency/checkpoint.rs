@@ -20,33 +20,14 @@ use crate::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ml_dsa87_sign, ml_dsa87_verify};
 /// Wire version of structured `SignedTransparencyCheckpoint` JSON objects.
 pub const TRANSPARENCY_CHECKPOINT_VERSION: u32 = 1;
 
-/// Cryptographic algorithm tag of a witness cosignature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum WitnessCosignatureAlgorithm {
-    /// Stock external C2SP `tlog-witness` Ed25519 cosignature (`0x04`).
-    Ed25519CosignatureV1,
-    /// Option B organization semantic witness post-quantum ML-DSA-87 cosignature.
-    TearleadsMlDsa87,
-}
-
-impl WitnessCosignatureAlgorithm {
-    /// Wire string spelling from the transparency architecture ADR.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Ed25519CosignatureV1 => "ed25519-cosignature-v1",
-            Self::TearleadsMlDsa87 => "tearleads-ml-dsa-87",
-        }
-    }
-
-    /// Parses a wire algorithm tag.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "ed25519-cosignature-v1" => Some(Self::Ed25519CosignatureV1),
-            "tearleads-ml-dsa-87" => Some(Self::TearleadsMlDsa87),
-            _ => None,
-        }
+closed_names! {
+    /// Cryptographic algorithm tag of a witness cosignature.
+    #[derive(PartialOrd, Ord)]
+    WitnessCosignatureAlgorithm {
+        /// Stock external C2SP `tlog-witness` Ed25519 cosignature (`0x04`).
+        Ed25519CosignatureV1 => "ed25519-cosignature-v1",
+        /// Option B organization semantic witness post-quantum ML-DSA-87 cosignature.
+        TearleadsMlDsa87 => "tearleads-ml-dsa-87",
     }
 }
 

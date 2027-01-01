@@ -4,6 +4,9 @@
 //! network dependencies. All callers communicate via explicit data types or
 //! generated Protobuf RPC service dispatchers over `RpcRequest`/`RpcResponse`.
 
+#[macro_use]
+mod names;
+
 /// Canonical JSON, domain-separated framing, and signer names.
 pub mod canonical;
 /// AES-256-GCM and ML-KEM-1024 key wraps.

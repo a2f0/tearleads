@@ -5,11 +5,9 @@ use super::checkpoint::{
     SignedTransparencyCheckpoint, TRANSPARENCY_CHECKPOINT_VERSION, UnsignedTransparencyCheckpoint,
     WitnessCosignature, WitnessCosignatureAlgorithm,
 };
-use super::json_read::{
-    ArrayCapError, check_version, expect_exact_object, read_bounded_array, read_hash,
-    read_non_negative_u64, read_nullable_hash, read_nullable_string, read_string,
-};
-use crate::canonical::{CanonicalJson, CanonicalObject, parse_canonical_json_within};
+use super::json_read::Fields;
+use super::witness::MAX_WITNESS_COSIGNATURES;
+use crate::canonical::{CanonicalJson, parse_canonical_json_within};
 use crate::keying::base64::decode_canonical_base64_of_length;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_VALUES;
 use crate::keying::{KeyingResult, KeyingVerificationCode, decode_canonical_signature, refuse};
@@ -42,20 +40,20 @@ const COSIGNATURE_KEYS: [&str; 4] = [
 pub(crate) fn parse_signed_transparency_checkpoint_value(
     value: &CanonicalJson<'_>,
 ) -> KeyingResult<SignedTransparencyCheckpoint> {
-    let record = expect_exact_object(value, &CHECKPOINT_KEYS, CHECKPOINT_LABEL)?;
-    check_version(record, TRANSPARENCY_CHECKPOINT_VERSION, CHECKPOINT_LABEL)?;
+    let checkpoint = Fields::exact(value, &CHECKPOINT_KEYS, CHECKPOINT_LABEL)?
+        .at_version(TRANSPARENCY_CHECKPOINT_VERSION)?;
     let unsigned = UnsignedTransparencyCheckpoint {
-        log_id: read_string(record, "logId", CHECKPOINT_LABEL)?,
-        tree_size: read_non_negative_u64(record, "treeSize", CHECKPOINT_LABEL)?,
-        log_root: read_hash(record, "logRoot", CHECKPOINT_LABEL)?,
-        map_root: read_nullable_hash(record, "mapRoot", CHECKPOINT_LABEL)?,
-        issued_at: read_string(record, "issuedAt", CHECKPOINT_LABEL)?,
-        log_key_fingerprint: read_hash(record, "logKeyFingerprint", CHECKPOINT_LABEL)?,
+        log_id: checkpoint.text("logId")?,
+        tree_size: checkpoint.count("treeSize")?,
+        log_root: checkpoint.hash("logRoot")?,
+        map_root: checkpoint.nullable_hash("mapRoot")?,
+        issued_at: checkpoint.text("issuedAt")?,
+        log_key_fingerprint: checkpoint.hash("logKeyFingerprint")?,
     };
     let _ = unsigned.validate()?;
-    let signature = read_string(record, "signature", CHECKPOINT_LABEL)?;
-    let c2sp_note_signature = read_nullable_string(record, "c2spNoteSignature", CHECKPOINT_LABEL)?;
-    let witness_cosignatures = read_cosignatures(record)?;
+    let signature = checkpoint.text("signature")?;
+    let c2sp_note_signature = checkpoint.nullable_text("c2spNoteSignature")?;
+    let witness_cosignatures = read_cosignatures(&checkpoint)?;
     if decode_canonical_signature(&signature).is_none() {
         return refuse(
             KeyingVerificationCode::SignatureMismatch,
@@ -118,20 +116,16 @@ pub fn parse_canonical_signed_transparency_checkpoint(
     parse_signed_transparency_checkpoint_inner(json, true)
 }
 
-fn read_cosignatures(record: &CanonicalObject<'_>) -> KeyingResult<Vec<WitnessCosignature>> {
-    let items = read_bounded_array(
-        record,
+fn read_cosignatures(checkpoint: &Fields<'_>) -> KeyingResult<Vec<WitnessCosignature>> {
+    let items = checkpoint.items(
         "witnessCosignatures",
-        super::witness::MAX_WITNESS_COSIGNATURES,
-        CHECKPOINT_LABEL,
-        ArrayCapError::Static(
-            "transparency checkpoint.witnessCosignatures exceeds maximum cap of 64",
-        ),
+        MAX_WITNESS_COSIGNATURES,
+        format_args!("cap of {MAX_WITNESS_COSIGNATURES}"),
     )?;
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        let rec = expect_exact_object(item, &COSIGNATURE_KEYS, COSIGNATURE_LABEL)?;
-        let alg_str = read_string(rec, "algorithm", COSIGNATURE_LABEL)?;
+        let cosignature = Fields::exact(item, &COSIGNATURE_KEYS, COSIGNATURE_LABEL)?;
+        let alg_str = cosignature.text("algorithm")?;
         let Some(algorithm) = WitnessCosignatureAlgorithm::parse(&alg_str) else {
             return refuse(
                 KeyingVerificationCode::InvalidDomain,
@@ -139,14 +133,10 @@ fn read_cosignatures(record: &CanonicalObject<'_>) -> KeyingResult<Vec<WitnessCo
             );
         };
         let cosig = WitnessCosignature {
-            witness_id: read_string(rec, "witnessId", COSIGNATURE_LABEL)?,
+            witness_id: cosignature.text("witnessId")?,
             algorithm,
-            timestamp_unix_seconds: read_non_negative_u64(
-                rec,
-                "timestampUnixSeconds",
-                COSIGNATURE_LABEL,
-            )?,
-            signature: read_string(rec, "signature", COSIGNATURE_LABEL)?,
+            timestamp_unix_seconds: cosignature.count("timestampUnixSeconds")?,
+            signature: cosignature.text("signature")?,
         };
         cosig.validate()?;
         out.push(cosig);
