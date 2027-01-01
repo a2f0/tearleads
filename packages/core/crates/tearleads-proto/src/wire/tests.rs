@@ -29,6 +29,15 @@ impl From<UnknownVariant> for Refused {
     }
 }
 
+fn read_optional_crypto(raw: i32) -> Result<Option<Crypto>, Refused> {
+    let crypto = read_variant!(raw, client::BulkCryptoBackend {
+        Unspecified => None,
+        WebCrypto => Some(Crypto::WebCrypto),
+        NativeRust => Some(Crypto::NativeRust),
+    } else "unknown crypto backend");
+    Ok(crypto)
+}
+
 #[derive(Debug, PartialEq)]
 enum Preview {
     Idle,
@@ -90,6 +99,19 @@ fn an_unknown_wire_value_is_refused_by_name() {
     assert_eq!(
         Crypto::from_wire(0),
         Err(UnknownVariant("name a crypto backend"))
+    );
+}
+
+#[test]
+fn a_list_can_give_unspecified_a_value() {
+    assert_eq!(read_optional_crypto(0), Ok(None));
+    assert_eq!(
+        read_optional_crypto(Crypto::WebCrypto.to_wire()),
+        Ok(Some(Crypto::WebCrypto))
+    );
+    assert_eq!(
+        read_optional_crypto(99),
+        Err(Refused("unknown crypto backend"))
     );
 }
 

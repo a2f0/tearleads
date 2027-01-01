@@ -186,74 +186,20 @@ fn encode_seed_response(
     state: SeedRunnerState,
     changed: bool,
 ) -> proto::TransitionSeedRunnerResponse {
-    let mut resp = proto::TransitionSeedRunnerResponse {
-        status: proto::SeedRunnerStatus::Idle.into(),
-        kind: proto::SeedActionKind::Unspecified.into(),
-        run_id: 0.0,
-        step: String::new(),
-        completed: None,
-        total: None,
-        summary: String::new(),
-        details: Vec::new(),
-        error: String::new(),
+    let mut reply = proto::TransitionSeedRunnerResponse {
         changed,
+        ..proto::TransitionSeedRunnerResponse::default()
     };
-    match state {
-        SeedRunnerState::Idle => {}
-        SeedRunnerState::Running {
-            kind,
-            run_id,
-            step,
-            completed,
-            total,
-        } => {
-            resp.status = proto::SeedRunnerStatus::Running.into();
-            resp.kind = kind.to_wire();
-            resp.run_id = run_id;
-            resp.step = step;
-            resp.completed = completed;
-            resp.total = total;
-        }
-        SeedRunnerState::Cancelling {
-            kind,
-            run_id,
-            step,
-            completed,
-            total,
-        } => {
-            resp.status = proto::SeedRunnerStatus::Cancelling.into();
-            resp.kind = kind.to_wire();
-            resp.run_id = run_id;
-            resp.step = step;
-            resp.completed = completed;
-            resp.total = total;
-        }
-        SeedRunnerState::Settling { run_id } => {
-            resp.status = proto::SeedRunnerStatus::Settling.into();
-            resp.run_id = run_id;
-        }
-        SeedRunnerState::Completed {
-            kind,
-            summary,
-            details,
-        } => {
-            resp.status = proto::SeedRunnerStatus::Completed.into();
-            resp.kind = kind.to_wire();
-            resp.summary = summary;
-            resp.details = details;
-        }
-        SeedRunnerState::Cancelled { kind, summary } => {
-            resp.status = proto::SeedRunnerStatus::Cancelled.into();
-            resp.kind = kind.to_wire();
-            resp.summary = summary;
-        }
-        SeedRunnerState::Failed { kind, error } => {
-            resp.status = proto::SeedRunnerStatus::Failed.into();
-            resp.kind = kind.to_wire();
-            resp.error = error;
-        }
-    }
-    resp
+    write_variant!(reply, state, SeedRunnerState => proto::SeedRunnerStatus {
+        Idle,
+        Running { kind: kind.to_wire(), run_id, step, completed, total },
+        Cancelling { kind: kind.to_wire(), run_id, step, completed, total },
+        Settling { run_id },
+        Completed { kind: kind.to_wire(), summary, details },
+        Cancelled { kind: kind.to_wire(), summary },
+        Failed { kind: kind.to_wire(), error },
+    });
+    reply
 }
 
 pub(crate) fn handle_seed_runner(
