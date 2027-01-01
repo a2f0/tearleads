@@ -107,15 +107,78 @@ export function createContainerMutationResponse(): ContainerMutationResponse {
   };
 }
 
+function createEmptyPolicyEvidence() {
+  return {
+    organization: null,
+    organizationPayloads: [],
+    groups: [],
+  };
+}
+
+function createDocumentContentKeyTarget() {
+  return {
+    containerId: "container-1",
+    containerManifestHash: "container-manifest-hash",
+    containerKeyEpochId: "container-key-epoch-id",
+    containerKeyEpoch: 1,
+    wrappedKey: "wrapped-key",
+    wrappingMetadata: { alg: "test" },
+  };
+}
+
+function createDocumentManifestBundle(eventHash: string) {
+  return {
+    event: {
+      body: { eventType: "document.link" },
+      event: { eventType: "document.link" },
+      eventHash,
+    },
+    manifest: { objectId: "document-1", objectKind: "document" },
+    manifestHash: "document-manifest-hash",
+    state: { documentId: "document-1" },
+  };
+}
+
+function createPrincipalStateBase(overrides: {
+  readonly encapsulationPublicKey: string;
+  readonly keyEpoch: number;
+  readonly keyFingerprint: string;
+  readonly payloadCiphertextHash: string;
+  readonly principalId: string;
+  readonly signedAt: string;
+  readonly signerUserId: string;
+  readonly signerUserKeyFingerprint: string;
+}) {
+  return {
+    principalType: "group" as const,
+    principalId: overrides.principalId,
+    version: 1,
+    prevStateHash: null,
+    keyEpoch: overrides.keyEpoch,
+    encapsulationPublicKey: overrides.encapsulationPublicKey,
+    keyFingerprint: overrides.keyFingerprint,
+    grantCount: 0,
+    grantRoot: "grant-root",
+    membershipMode: "projection" as const,
+    membershipRoot: "membership-root",
+    memberEnvelopesRoot: "member-envelopes-root",
+    projectionRoot: "projection-root",
+    payloadCiphertextHash: overrides.payloadCiphertextHash,
+    externalAuthority: null,
+    memberCount: 1,
+    signedAt: overrides.signedAt,
+    signerDeviceId: "root",
+    signerUserId: overrides.signerUserId,
+    signerUserKeyFingerprint: overrides.signerUserKeyFingerprint,
+    signature: "signature",
+  };
+}
+
 export function createContainerWriterProjectionResponse(): ContainerWriterProjectionResponse {
   const mutationResponse = createContainerMutationResponse();
 
   return {
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
+    policyEvidence: createEmptyPolicyEvidence(),
     containerId: mutationResponse.containerId,
     organizationId: mutationResponse.organizationId,
     path: [createContainerManifestBundle()],
@@ -136,16 +199,7 @@ function createDocumentLinkRequestBase() {
       contentKeyEpoch: 1,
       linkSetManifestHash: "document-manifest-hash",
       targetHash: "target-hash",
-      targets: [
-        {
-          containerId: "container-1",
-          containerManifestHash: "container-manifest-hash",
-          containerKeyEpochId: "container-key-epoch-id",
-          containerKeyEpoch: 1,
-          wrappedKey: "wrapped-key",
-          wrappingMetadata: { alg: "test" },
-        },
-      ],
+      targets: [createDocumentContentKeyTarget()],
     },
   };
 }
@@ -175,23 +229,10 @@ export function createDocumentPurgeResponse(): DocumentPurgeResponse {
     authorizingContainerPath: [authorizingContainer],
     documentContainerManifestHistory: [],
     documentId: "document-1",
-    documentManifest: {
-      event: {
-        body: { eventType: "document.link" },
-        event: { eventType: "document.link" },
-        eventHash: "document-link-event-hash",
-      },
-      manifest: { objectId: "document-1", objectKind: "document" },
-      manifestHash: "document-manifest-hash",
-      state: { documentId: "document-1" },
-    },
+    documentManifest: createDocumentManifestBundle("document-link-event-hash"),
     documentManifestContainerPaths: [],
     documentManifestPredecessors: [],
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
+    policyEvidence: createEmptyPolicyEvidence(),
     purgeEvent: {
       body: { eventType: "document.purge" },
       event: { eventType: "document.purge" },
@@ -217,16 +258,7 @@ export function createDocumentLinkSetMutationResponse(): DocumentLinkSetMutation
     eventHash: "document-event-hash",
     manifestHash: "document-manifest-hash",
     targetHash: "target-hash",
-    accessManifest: {
-      event: {
-        event: { eventType: "document.link" },
-        body: { eventType: "document.link" },
-        eventHash: "document-event-hash",
-      },
-      manifest: { objectId: "document-1", objectKind: "document" },
-      manifestHash: "document-manifest-hash",
-      state: { documentId: "document-1" },
-    },
+    accessManifest: createDocumentManifestBundle("document-event-hash"),
     contentKeyBundle: {
       documentId: "document-1",
       contentKeyCommitment: "c".repeat(64),
@@ -252,16 +284,7 @@ export function createDocumentLinkSetMutationResponse(): DocumentLinkSetMutation
         version: 1,
       },
       targetHash: "target-hash",
-      targets: [
-        {
-          containerId: "container-1",
-          containerManifestHash: "container-manifest-hash",
-          containerKeyEpochId: "container-key-epoch-id",
-          containerKeyEpoch: 1,
-          wrappedKey: "wrapped-key",
-          wrappingMetadata: { alg: "test" },
-        },
-      ],
+      targets: [createDocumentContentKeyTarget()],
     },
     documentKekTargets: {
       documentId: "document-1",
@@ -303,27 +326,16 @@ export function createContainerCreateWithMetadataDocumentResponse(): ContainerCr
 export function createPrincipalPolicyBundleResponse(): PrincipalPolicyBundleResponse {
   return {
     currentState: {
-      principalType: "group",
-      principalId: "group-1",
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 2,
-      encapsulationPublicKey: "principal-public-key",
-      keyFingerprint: "principal-key-fingerprint",
-      grantCount: 0,
-      grantRoot: "grant-root",
-      membershipMode: "projection",
-      membershipRoot: "membership-root",
-      memberEnvelopesRoot: "member-envelopes-root",
-      projectionRoot: "projection-root",
-      payloadCiphertextHash: "payload-ciphertext-hash",
-      externalAuthority: null,
-      memberCount: 1,
-      signedAt: "2026-06-21T12:00:00.000Z",
-      signerDeviceId: "root",
-      signerUserId: "user-1",
-      signerUserKeyFingerprint: "signer-key-fingerprint",
-      signature: "signature",
+      ...createPrincipalStateBase({
+        encapsulationPublicKey: "principal-public-key",
+        keyEpoch: 2,
+        keyFingerprint: "principal-key-fingerprint",
+        payloadCiphertextHash: "payload-ciphertext-hash",
+        principalId: "group-1",
+        signedAt: "2026-06-21T12:00:00.000Z",
+        signerUserId: "user-1",
+        signerUserKeyFingerprint: "signer-key-fingerprint",
+      }),
       stateHash: "state-hash",
       createdAt: "2026-06-21T12:00:00.000Z",
     },
@@ -383,11 +395,7 @@ export function createDocumentWriterProjectionResponse(): DocumentWriterProjecti
   const mutationResponse = createDocumentLinkSetMutationResponse();
 
   return {
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
+    policyEvidence: createEmptyPolicyEvidence(),
     documentId: mutationResponse.id,
     documentManifest: mutationResponse.accessManifest,
     documentManifestHistory: [],
@@ -401,29 +409,16 @@ export function createDocumentWriterProjectionResponse(): DocumentWriterProjecti
 
 export function createPrincipalPolicyRequest(): PutPrincipalPolicyRequest {
   return {
-    state: {
-      principalType: "group",
-      principalId: "550e8400-e29b-41d4-a716-446655440001",
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
+    state: createPrincipalStateBase({
       encapsulationPublicKey: "public-key",
+      keyEpoch: 1,
       keyFingerprint: "key-fingerprint",
-      grantCount: 0,
-      grantRoot: "grant-root",
-      membershipMode: "projection",
-      membershipRoot: "membership-root",
-      memberEnvelopesRoot: "member-envelopes-root",
-      projectionRoot: "projection-root",
       payloadCiphertextHash: "ciphertext-hash",
-      externalAuthority: null,
-      memberCount: 1,
+      principalId: "550e8400-e29b-41d4-a716-446655440001",
       signedAt: "2026-05-12T12:00:00.000Z",
-      signerDeviceId: "root",
       signerUserId: "550e8400-e29b-41d4-a716-446655440002",
       signerUserKeyFingerprint: "signing-fingerprint",
-      signature: "signature",
-    },
+    }),
     encryptedPayload: {
       ciphertext: "ciphertext",
     },
