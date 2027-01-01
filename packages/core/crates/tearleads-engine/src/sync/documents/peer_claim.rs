@@ -41,15 +41,7 @@ pub struct PeerClaimSigner {
     pub key_fingerprint: String,
 }
 
-impl std::fmt::Debug for PeerClaimSigner {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PeerClaimSigner")
-            .field("user_id", &self.user_id)
-            .field("device_id", &self.device_id)
-            .field("key_fingerprint", &self.key_fingerprint)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { PeerClaimSigner { user_id, device_id, key_fingerprint, .. } }
 
 impl PeerClaimSigner {
     /// Builds a [`PeerClaimSigner`] from a [`ContainerMutationAuthor`] if it
@@ -221,17 +213,9 @@ pub struct RebasePeerClaim<'a> {
     pub hedge: Zeroizing<[u8; 32]>,
 }
 
-impl std::fmt::Debug for RebasePeerClaim<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RebasePeerClaim")
-            .field("document_id", &self.document_id)
-            .field("peer_salt", &self.peer_salt)
-            .field("signer", &self.signer)
-            .field("signed_at", &self.signed_at)
-            .field("hedge", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { RebasePeerClaim<'_> {
+    document_id, peer_salt, signer, signed_at, hedge: "[REDACTED]"
+} }
 
 /// Ensures `doc`'s root `metadata` map contains a signed [`SignedDocumentPeerClaim`]
 /// for `peer_id` before committing edits under `peer_id`.

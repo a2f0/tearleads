@@ -125,16 +125,9 @@ impl SeedContinuityOnlineInput<'_> {
     }
 }
 
-impl std::fmt::Debug for SeedContinuityOnlineInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SeedContinuityOnlineInput")
-            .field("organization_id", &self.organization_id)
-            .field("root_id", &self.root_id)
-            .field("mutation_ctx", &self.mutation_ctx)
-            .field("reference_date", &self.reference_date)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { SeedContinuityOnlineInput<'_> {
+    organization_id, root_id, mutation_ctx, reference_date, ..
+} }
 
 /// Summary returned by [`seed_continuity_online_with_progress`] and
 /// [`super::runner::seed_continuity_online`].

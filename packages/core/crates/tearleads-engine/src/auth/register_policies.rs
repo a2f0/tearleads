@@ -62,17 +62,9 @@ pub struct RegistrationAuthorContext<'a> {
     pub signed_at: &'a str,
 }
 
-impl std::fmt::Debug for RegistrationAuthorContext<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RegistrationAuthorContext")
-            .field("api_origin", &self.api_origin)
-            .field("user_id", &self.user_id)
-            .field("organization_id", &self.organization_id)
-            .field("signer_device_id", &self.signer_device_id)
-            .field("user_key_epoch", &self.user_key_epoch)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { RegistrationAuthorContext<'_> {
+    api_origin, user_id, organization_id, signer_device_id, user_key_epoch, ..
+} }
 
 /// Signed version-1 principal policy (group or organization) ready for request & SQLite cache.
 #[derive(Clone)]
@@ -103,11 +95,9 @@ pub struct BuiltPrincipalPolicy {
     pub request_json: Value,
 }
 
-super::impl_redacted_debug!(BuiltPrincipalPolicy, "BuiltPrincipalPolicy", |s| [
-    ("principal_type", &s.principal_type),
-    ("principal_id", &s.principal_id),
-    ("state_hash", &s.state_hash),
-]);
+tearleads_core::debug_fields! { BuiltPrincipalPolicy {
+    principal_type, principal_id, state_hash, ..
+} }
 
 impl BuiltPrincipalPolicy {
     /// Encodes a full v1 `PrincipalHeadRef` JSON object referencing this policy.

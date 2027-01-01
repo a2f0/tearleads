@@ -12,14 +12,7 @@ pub struct LoginWsTicket {
     pub issued_at_ms: u64,
 }
 
-impl std::fmt::Debug for LoginWsTicket {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LoginWsTicket")
-            .field("ticket", &"[REDACTED]")
-            .field("issued_at_ms", &self.issued_at_ms)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { LoginWsTicket { ticket: "[REDACTED]", issued_at_ms } }
 
 /// Actor-bound authenticated session state (`SessionRetryIdentity.tla`).
 #[derive(Clone, PartialEq, Eq)]
@@ -34,16 +27,9 @@ pub struct SessionContext {
     pub login_ws_ticket: Option<LoginWsTicket>,
 }
 
-impl std::fmt::Debug for SessionContext {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SessionContext")
-            .field("user_id", &self.user_id)
-            .field("token", &"[REDACTED]")
-            .field("issued_at_ms", &self.issued_at_ms)
-            .field("login_ws_ticket", &self.login_ws_ticket)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { SessionContext {
+    user_id, token: "[REDACTED]", issued_at_ms, login_ws_ticket
+} }
 
 impl SessionContext {
     /// Replaces this session's token after a renewal, refusing any actor change

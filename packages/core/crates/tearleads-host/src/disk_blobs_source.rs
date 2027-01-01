@@ -2,7 +2,6 @@
 //! - [`FileBlobSource`]: fd-pinned positional reader for single files (e.g. `.tbu` archives).
 //! - [`DiskBlobSource`]: descriptor-free identity-verified reader for multi-blob stores.
 
-use std::fmt;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::ErrorKind;
 #[cfg(not(unix))]
@@ -143,13 +142,7 @@ pub struct FileBlobSource {
     byte_length: u64,
 }
 
-impl fmt::Debug for FileBlobSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FileBlobSource")
-            .field("byte_length", &self.byte_length)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { FileBlobSource { byte_length, .. } }
 
 impl FileBlobSource {
     /// Opens a regular file at `path` for read-only positional streaming,

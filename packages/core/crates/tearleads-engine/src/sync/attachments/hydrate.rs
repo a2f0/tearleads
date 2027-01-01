@@ -79,20 +79,11 @@ pub struct HydrateAttachmentsInput<'a> {
     pub now_iso: &'a str,
 }
 
-impl std::fmt::Debug for HydrateAttachmentsInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HydrateAttachmentsInput")
-            .field("local_id", &self.local_id)
-            .field("document_id", &self.document_id)
-            .field("organization_id", &self.organization_id)
-            .field("slot_count", &self.slots.len())
-            .field("held_slot_count", &self.held_slots.len())
-            .field("kek_count", &self.container_keks_by_epoch_id.len())
-            .field("container_keks_by_epoch_id", &"[REDACTED]")
-            .field("now_iso", &self.now_iso)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| HydrateAttachmentsInput<'_> {
+    local_id, document_id, organization_id, slot_count = it.slots.len(),
+    held_slot_count = it.held_slots.len(), kek_count = it.container_keks_by_epoch_id.len(),
+    container_keks_by_epoch_id: "[REDACTED]", now_iso, ..
+} }
 
 /// Downloads, cryptographically verifies (binding event, anchored `WriteHeader`,
 /// `ciphertextHash`, wrap targets), decrypts, checks content intent, and persists

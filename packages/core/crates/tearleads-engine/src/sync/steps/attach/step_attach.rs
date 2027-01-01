@@ -4,7 +4,6 @@
 //! Loro-driven attachment hydration.
 
 use serde_json::Value;
-use std::fmt;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
@@ -95,14 +94,7 @@ pub struct AttachmentSyncStepMachine {
     pub(in crate::sync) phase: AttachPhase,
 }
 
-impl fmt::Debug for AttachmentSyncStepMachine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AttachmentSyncStepMachine")
-            .field("local_id", &self.local_id)
-            .field("document_id", &self.document_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { AttachmentSyncStepMachine { local_id, document_id, .. } }
 
 impl AttachmentSyncStepMachine {
     /// Creates a new resumable `AttachmentSync` step machine for `(local_id, document_id)`.

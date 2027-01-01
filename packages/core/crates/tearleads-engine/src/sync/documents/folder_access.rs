@@ -1,8 +1,6 @@
 //! Who can open a folder, for a page that shows it. The page gets only what this device has
 //! checked, so a server can leave nobody out of the state that was signed, nor add anybody.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_core::canonical::{StringSet, compare_canonical_strings, sort_stable_by};
@@ -21,13 +19,7 @@ pub struct ReadFolderAccessStepMachine {
     warmed_users: StringSet,
 }
 
-impl fmt::Debug for ReadFolderAccessStepMachine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ReadFolderAccessStepMachine")
-            .field("container_id", &self.container_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { ReadFolderAccessStepMachine { container_id, .. } }
 
 impl ReadFolderAccessStepMachine {
     /// Prepares the read of `container_id`.

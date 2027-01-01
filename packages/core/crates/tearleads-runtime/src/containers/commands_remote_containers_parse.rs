@@ -1,7 +1,5 @@
 //! Parameter types for `remoteContainerMutation` (secrets zeroized on drop).
 
-use std::fmt;
-
 use crate::sync::commands_sync_creds::SyncAuthorInputCore;
 
 /// Specific container mutation operation parameters.
@@ -43,11 +41,6 @@ impl ContainerMutationSpec {
     }
 }
 
-impl fmt::Debug for ContainerMutationSpec {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerMutationSpec")
-            .field("operation", &self.operation_name())
-            .field("author", &self.author)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| ContainerMutationSpec {
+    operation = it.operation_name(), author, ..
+} }

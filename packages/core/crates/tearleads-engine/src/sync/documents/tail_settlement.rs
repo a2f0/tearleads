@@ -37,15 +37,10 @@ pub struct ReconstructedDocumentHistory {
     pub tail_rows: Vec<DocumentHistoryUpdate>,
 }
 
-impl std::fmt::Debug for ReconstructedDocumentHistory {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReconstructedDocumentHistory")
-            .field("peer_id", &self.doc.peer_id())
-            .field("has_checkpoint", &self.checkpoint.is_some())
-            .field("tail_row_count", &self.tail_rows.len())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| ReconstructedDocumentHistory {
+    peer_id = it.doc.peer_id(), has_checkpoint = it.checkpoint.is_some(),
+    tail_row_count = it.tail_rows.len()
+} }
 
 /// Extracts the canonical sorted decimal `PeerID`s whose counters advanced
 /// between `start_vv` and `end_vv`.

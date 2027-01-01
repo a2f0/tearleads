@@ -1,8 +1,6 @@
 //! Access event ML-DSA-87 signing and canonical container/document manifest
 //! derivation backed by `tearleads-core`.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use tearleads_core::canonical::{StringMap, compare_canonical_strings, parse_canonical_json};
@@ -45,17 +43,10 @@ impl ContainerMutationAuthor {
     }
 }
 
-impl fmt::Debug for ContainerMutationAuthor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerMutationAuthor")
-            .field("organization_id", &self.organization_id)
-            .field("signer_user_id", &self.signer_user_id)
-            .field("signer_device_id", &self.signer_device_id)
-            .field("signer_public_key_len", &self.signer_public_key.len())
-            .field("signer_secret_key", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| ContainerMutationAuthor {
+    organization_id, signer_user_id, signer_device_id,
+    signer_public_key_len = it.signer_public_key.len(), signer_secret_key: "[REDACTED]"
+} }
 
 /// Verified recipient user ML-KEM-1024 encryption key target for a user grant.
 #[derive(Debug, Clone, PartialEq, Eq)]

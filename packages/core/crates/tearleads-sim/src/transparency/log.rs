@@ -86,14 +86,9 @@ pub struct SimTransparencyLog {
     pub(crate) last_attachment_event_hash: BTreeMap<(String, String, String), String>,
 }
 
-impl std::fmt::Debug for SimTransparencyLog {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SimTransparencyLog")
-            .field("log_id", &self.trusted_log.log_id)
-            .field("tree_size", &self.leaf_hashes.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| SimTransparencyLog {
+    log_id = it.trusted_log.log_id, tree_size = it.leaf_hashes.len(), ..
+} }
 
 impl SimTransparencyLog {
     /// Generates deterministic log and witness keypairs from `seed` and builds

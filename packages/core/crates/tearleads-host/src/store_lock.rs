@@ -3,7 +3,6 @@
 //! `rustix`, explicit [`LockLifecycle`] state machine driving the background
 //! heartbeat thread + `assert_held` `mtime` renewal, and `WriteGuard`).
 
-use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, Weak};
@@ -182,14 +181,9 @@ pub struct StoreLock {
     inner: Arc<LockInner>,
 }
 
-impl fmt::Debug for StoreLock {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StoreLock")
-            .field("lock_file", &self.inner.lock_file)
-            .field("lifecycle", &self.inner.current_lifecycle())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| StoreLock {
+    lock_file = it.inner.lock_file, lifecycle = it.inner.current_lifecycle(), ..
+} }
 
 impl Drop for StoreLock {
     fn drop(&mut self) {

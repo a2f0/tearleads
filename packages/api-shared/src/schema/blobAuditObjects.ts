@@ -2,7 +2,6 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
-  check,
   index,
   pgTable,
   primaryKey,
@@ -10,6 +9,7 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks, isBlobByteLength } from "./checkRules";
 import type { BlobAuditRetentionMode } from "./shared";
 
 /**
@@ -67,10 +67,9 @@ export const blobAuditObjects = pgTable(
       .where(
         sql`${table.prunedAt} is not null and ${table.objectDeletedAt} is null and ${table.liveStorageKey} is not null`,
       ),
-    check(
-      "blob_audit_objects_byte_length_range",
-      sql`${table.byteLength} >= 1 AND ${table.byteLength} <= 52429025563`,
-    ),
+    ...checks({
+      blob_audit_objects_byte_length_range: isBlobByteLength(table.byteLength),
+    }),
   ],
 );
 

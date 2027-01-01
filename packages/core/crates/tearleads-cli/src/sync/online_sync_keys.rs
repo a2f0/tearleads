@@ -106,14 +106,9 @@ pub(crate) struct CliSyncSession {
     pub(crate) recovered_kek_history_containers: BTreeSet<String>,
 }
 
-impl std::fmt::Debug for CliSyncSession {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CliSyncSession")
-            .field("executor", &self.executor)
-            .field("policy_snapshots", &self.principal_policy_snapshots.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| CliSyncSession {
+    executor, policy_snapshots = it.principal_policy_snapshots.len(), ..
+} }
 
 const UNTRUSTED_SIGNER_PREFIX: &str = "untrusted or unknown signer key for user ";
 

@@ -28,18 +28,9 @@ pub struct PrincipalSigner<'a> {
     pub checkpoints: RecipientCheckpoints,
 }
 
-impl std::fmt::Debug for PrincipalSigner<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PrincipalSigner")
-            .field("user_id", &self.user_id)
-            .field("device_id", &self.device_id)
-            .field(
-                "signing_key_fingerprint",
-                &hex_lower(&sha256_bytes(self.signing_public_key)),
-            )
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| PrincipalSigner<'_> {
+    user_id, device_id, signing_key_fingerprint = hex_lower(&sha256_bytes(it.signing_public_key))
+} }
 
 /// Verified user encryption key target for wrapping a principal's ML-KEM secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,14 +235,9 @@ pub struct SignedPrincipalPolicyOutput {
     pub principal_secret_key: Option<Zeroizing<Vec<u8>>>,
 }
 
-impl std::fmt::Debug for SignedPrincipalPolicyOutput {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SignedPrincipalPolicyOutput")
-            .field("head", &self.head)
-            .field("has_secret_key", &self.principal_secret_key.is_some())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| SignedPrincipalPolicyOutput {
+    head, has_secret_key = it.principal_secret_key.is_some(), ..
+} }
 
 /// Parsed server acknowledgement (`PrincipalPolicyMutationResponse`).
 #[derive(Debug, Clone, PartialEq, Eq)]

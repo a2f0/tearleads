@@ -94,14 +94,9 @@ pub(crate) struct KeepassCredentials<'a> {
     pub(crate) key_file: Option<&'a [u8]>,
 }
 
-impl fmt::Debug for KeepassCredentials<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KeepassCredentials")
-            .field("has_password", &self.password.is_some())
-            .field("has_key_file", &self.key_file.is_some())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| KeepassCredentials<'_> {
+    has_password = it.password.is_some(), has_key_file = it.key_file.is_some()
+} }
 
 /// Counts of recycle-bin items skipped during [`read_keepass_database`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -193,20 +188,10 @@ impl Drop for KeepassEntry {
     }
 }
 
-impl fmt::Debug for KeepassEntry {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KeepassEntry")
-            .field("id", &self.id)
-            .field("title", &self.title)
-            .field("username", &self.username)
-            .field("password", &"[REDACTED]")
-            .field("tags", &self.tags)
-            .field("custom_fields_count", &self.custom_fields.len())
-            .field("attachments_count", &self.attachments.len())
-            .field("history_count", &self.history_count)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| KeepassEntry {
+    id, title, username, password: "[REDACTED]", tags, custom_fields_count = it.custom_fields.len(),
+    attachments_count = it.attachments.len(), history_count, ..
+} }
 
 /// Decrypted `KeePass` group tree node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,15 +249,7 @@ impl Drop for KeepassOutputEntry {
     }
 }
 
-impl fmt::Debug for KeepassOutputEntry {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KeepassOutputEntry")
-            .field("id", &self.id)
-            .field("title", &self.title)
-            .field("password", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { KeepassOutputEntry { id, title, password: "[REDACTED]", .. } }
 
 /// Group tree specification for writing a KDBX 4 database.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -301,17 +278,9 @@ pub(crate) struct KeepassWriteOptions<'a> {
     pub(crate) kdf: KeepassKdfConfig,
 }
 
-impl fmt::Debug for KeepassWriteOptions<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KeepassWriteOptions")
-            .field("name", &self.name)
-            .field("has_password", &self.password.is_some())
-            .field("has_key_file", &self.key_file.is_some())
-            .field("now_iso", &self.now_iso)
-            .field("kdf", &self.kdf)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| KeepassWriteOptions<'_> {
+    name, has_password = it.password.is_some(), has_key_file = it.key_file.is_some(), now_iso, kdf
+} }
 
 /// Decrypts a `KeePass` 2 database (KDBX 3.1 or 4) using `credentials`, with
 /// password/key-file retry and recycle-bin filtering semantics.

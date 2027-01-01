@@ -4,8 +4,6 @@
 //! Each response advances the read once and nothing is replayed, so a read may
 //! run beside background sync even though both fill the same caches.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpHeader, HttpRequest, HttpResponse, PortError};
@@ -97,14 +95,9 @@ pub(crate) struct ReadNames {
     pub(crate) operation: &'static str,
 }
 
-impl fmt::Debug for VerifiedReadOpState {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VerifiedReadOpState")
-            .field("request_id", &self.request_id)
-            .field("operation", &self.workflow.names.operation)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| VerifiedReadOpState {
+    request_id, operation = it.workflow.names.operation, ..
+} }
 
 impl VerifiedReadRequest {
     const fn policy(&self) -> WorkflowExecutionPolicy {

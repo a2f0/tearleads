@@ -1,7 +1,6 @@
 //! Container share (`container.grant`) plan builder (`sharePlanCore.ts` parity).
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
@@ -97,15 +96,9 @@ impl<'a> ContainerSharePlanInput<'a> {
     }
 }
 
-impl fmt::Debug for ContainerSharePlanInput<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerSharePlanInput")
-            .field("recipient", &self.recipient)
-            .field("author", &self.author)
-            .field("known_keks_count", &self.known_keks.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| ContainerSharePlanInput<'_> {
+    recipient, author, known_keks_count = it.known_keks.len(), ..
+} }
 
 /// Authored container share plan ready for `POST /containers/{id}/share`.
 #[derive(Debug, Clone)]

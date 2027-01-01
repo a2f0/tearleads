@@ -1,7 +1,6 @@
 import type { KekRecipientKind } from "@tearleads/crypto";
 import { sql } from "drizzle-orm";
 import {
-  check,
   index,
   integer,
   pgTable,
@@ -10,6 +9,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks } from "./checkRules";
 
 /**
  * Container key-encryption-key epochs.
@@ -91,14 +91,13 @@ export const containerKeyEpochs = pgTable(
     uniqueIndex("container_key_epochs_predecessor_idx").on(
       table.predecessorContainerKeyEpochId,
     ),
-    check(
-      "container_key_epochs_rotation_artifacts_complete",
-      sql`(
+    ...checks({
+      container_key_epochs_rotation_artifacts_complete: sql`(
         (${table.predecessorContainerKeyEpochId} is null and ${table.predecessorBridgeVersion} is null and ${table.predecessorBridgeSuite} is null and ${table.predecessorBridgeIv} is null and ${table.wrappedPredecessorKey} is null and ${table.keyringIv} is null and ${table.sealedKeyring} is null)
         or
         (${table.predecessorContainerKeyEpochId} is not null and ${table.predecessorBridgeVersion} is not null and ${table.predecessorBridgeSuite} is not null and ${table.predecessorBridgeIv} is not null and ${table.wrappedPredecessorKey} is not null and ${table.keyringIv} is not null and ${table.sealedKeyring} is not null)
       )`,
-    ),
+    }),
   ],
 );
 

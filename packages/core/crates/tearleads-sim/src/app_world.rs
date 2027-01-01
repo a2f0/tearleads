@@ -47,13 +47,7 @@ pub struct AppWorld {
     pub(crate) directory: TempSimDir,
 }
 
-impl std::fmt::Debug for AppWorld {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AppWorld")
-            .field("devices", &self.devices)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { AppWorld { devices, .. } }
 
 impl AppWorld {
     /// Creates a user with one enrolled device per name and a personal root
