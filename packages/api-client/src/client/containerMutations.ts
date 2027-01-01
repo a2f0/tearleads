@@ -19,7 +19,6 @@ import type {
   UploadCarriedRekeyStageChunkRequest,
 } from "@tearleads/validators/request";
 import type {
-  CarriedRekeyStageStatusResponse,
   ContainerCreateWithMetadataDocumentResponse,
   ContainerRotationResponse,
   ContainerShareResponse,
@@ -36,6 +35,9 @@ import {
 import type { RequestResult, RequestResultOptions } from "../types";
 import { type ApiClientContext, dataOrNull } from "./apiClientContext";
 import type { ApiClientSelf } from "./apiClientSelf";
+import { bindOneArgOp, bindTwoArgOp } from "./operationBinders";
+
+const stageIdParams = (stageId: string) => ({ params: { stageId } });
 
 /** The rotations that may carry descendant rekeys, each with its operation. */
 const CONTAINER_ROTATIONS = {
@@ -49,6 +51,11 @@ const CONTAINER_ROTATIONS = {
  * change clears the writer-projection caches, whatever its outcome.
  */
 export class ContainerMutationArea {
+  readonly createCarriedRekeyStageResult;
+  readonly getCarriedRekeyStageResult;
+  readonly uploadCarriedRekeyStageChunkResult;
+  readonly abandonCarriedRekeyStageResult;
+
   constructor(
     private readonly context: ApiClientContext,
     private readonly self: Pick<
@@ -56,6 +63,30 @@ export class ContainerMutationArea {
       "clearWriterProjectionCaches" | "shareContainerResult"
     >,
   ) {
+    const t = context.transport;
+    this.createCarriedRekeyStageResult = bindOneArgOp(
+      t,
+      createCarriedRekeyStageOperation,
+      (input: CreateCarriedRekeyStageRequest) => ({ body: input, params: {} }),
+    );
+    this.getCarriedRekeyStageResult = bindOneArgOp(
+      t,
+      getCarriedRekeyStageOperation,
+      stageIdParams,
+    );
+    this.uploadCarriedRekeyStageChunkResult = bindTwoArgOp(
+      t,
+      uploadCarriedRekeyStageChunkOperation,
+      (stageId: string, input: UploadCarriedRekeyStageChunkRequest) => ({
+        body: input,
+        params: { stageId },
+      }),
+    );
+    this.abandonCarriedRekeyStageResult = bindOneArgOp(
+      t,
+      abandonCarriedRekeyStageOperation,
+      stageIdParams,
+    );
     bindPrototypeMethods(this, ContainerMutationArea.prototype);
   }
 
@@ -162,28 +193,19 @@ export class ContainerMutationArea {
    * null. They are also how a rotation learns which descendant rekeys it must
    * carry.
    */
-  rekeyContainerResult(
-    containerId: string,
-    input: ContainerRotationRequest,
-    options: RequestResultOptions = {},
-  ): Promise<RequestResult<ContainerRotationResponse>> {
-    return this.rotationResult("rekey", containerId, input, options);
-  }
+  readonly rekeyContainerResult = this.bindRotationResult("rekey");
+  readonly revokeContainerResult = this.bindRotationResult("revoke");
+  readonly moveContainerResult = this.bindRotationResult("move");
 
-  revokeContainerResult(
+  private bindRotationResult(
+    rotation: keyof typeof CONTAINER_ROTATIONS,
+  ): (
     containerId: string,
     input: ContainerRotationRequest,
-    options: RequestResultOptions = {},
-  ): Promise<RequestResult<ContainerRotationResponse>> {
-    return this.rotationResult("revoke", containerId, input, options);
-  }
-
-  moveContainerResult(
-    containerId: string,
-    input: ContainerRotationRequest,
-    options: RequestResultOptions = {},
-  ): Promise<RequestResult<ContainerRotationResponse>> {
-    return this.rotationResult("move", containerId, input, options);
+    options?: RequestResultOptions,
+  ) => Promise<RequestResult<ContainerRotationResponse>> {
+    return (containerId, input, options = {}) =>
+      this.rotationResult(rotation, containerId, input, options);
   }
 
   reciteContainer(
@@ -209,51 +231,6 @@ export class ContainerMutationArea {
   ) {
     return this.rotationResult("move", containerId, input, options).then(
       dataOrNull,
-    );
-  }
-
-  createCarriedRekeyStageResult(
-    input: CreateCarriedRekeyStageRequest,
-    options: RequestResultOptions = {},
-  ): Promise<RequestResult<CarriedRekeyStageStatusResponse>> {
-    return this.context.transport.requestResult(
-      createCarriedRekeyStageOperation,
-      { body: input, params: {} },
-      options,
-    );
-  }
-
-  getCarriedRekeyStageResult(
-    stageId: string,
-    options: RequestResultOptions = {},
-  ): Promise<RequestResult<CarriedRekeyStageStatusResponse>> {
-    return this.context.transport.requestResult(
-      getCarriedRekeyStageOperation,
-      { params: { stageId } },
-      options,
-    );
-  }
-
-  uploadCarriedRekeyStageChunkResult(
-    stageId: string,
-    input: UploadCarriedRekeyStageChunkRequest,
-    options: RequestResultOptions = {},
-  ): Promise<RequestResult<CarriedRekeyStageStatusResponse>> {
-    return this.context.transport.requestResult(
-      uploadCarriedRekeyStageChunkOperation,
-      { body: input, params: { stageId } },
-      options,
-    );
-  }
-
-  abandonCarriedRekeyStageResult(
-    stageId: string,
-    options: RequestResultOptions = {},
-  ): Promise<RequestResult<undefined>> {
-    return this.context.transport.requestResult(
-      abandonCarriedRekeyStageOperation,
-      { params: { stageId } },
-      options,
     );
   }
 }

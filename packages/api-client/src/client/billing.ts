@@ -74,15 +74,39 @@ export class BillingArea {
     );
   }
 
+  private sendCheckoutResult<T>(
+    route: {
+      readonly isResponse: (value: unknown) => value is T;
+      readonly method: "GET" | "POST";
+      readonly path: (organizationId: string) => string;
+    },
+    operation:
+      | typeof getStripeCheckoutOptionsOperation
+      | typeof createStripeCheckoutOperation
+      | typeof createStripeCheckoutSessionOperation
+      | typeof changeStripePlanOperation,
+    organizationId: string,
+    body: unknown,
+    options: RequestResultOptions,
+  ) {
+    return this.context.sendResult(
+      route,
+      route.path(organizationId),
+      operation,
+      body,
+      options,
+    );
+  }
+
   /** Empty options means unconfigured; 403/409 remain errors. */
   getStripeCheckoutOptions(
     organizationId: string,
     options: RequestResultOptions = {},
   ) {
-    return this.context.sendResult(
+    return this.sendCheckoutResult(
       checkout.options,
-      checkout.options.path(organizationId),
       getStripeCheckoutOptionsOperation,
+      organizationId,
       undefined,
       options,
     );
@@ -98,10 +122,10 @@ export class BillingArea {
     priceId: string,
     options: RequestResultOptions = {},
   ) {
-    return this.context.sendResult(
+    return this.sendCheckoutResult(
       checkout.checkout,
-      checkout.checkout.path(organizationId),
       createStripeCheckoutOperation,
+      organizationId,
       checkout.checkout.body(priceId),
       options,
     );
@@ -117,11 +141,12 @@ export class BillingArea {
     returnUrl: string,
     options: RequestResultOptions = {},
   ) {
-    return this.context.sendResult(
+    const body = checkout.checkoutSession.body(priceId, returnUrl);
+    return this.sendCheckoutResult(
       checkout.checkoutSession,
-      checkout.checkoutSession.path(organizationId),
       createStripeCheckoutSessionOperation,
-      checkout.checkoutSession.body(priceId, returnUrl),
+      organizationId,
+      body,
       options,
     );
   }
@@ -148,11 +173,12 @@ export class BillingArea {
     currentSeatCount: number,
     options: RequestResultOptions = {},
   ) {
-    return this.context.sendResult(
-      checkout.plan,
-      checkout.plan.path(organizationId),
+    const { plan } = checkout;
+    return this.sendCheckoutResult(
+      plan,
       changeStripePlanOperation,
-      checkout.plan.body(priceId, currentSeatCount),
+      organizationId,
+      plan.body(priceId, currentSeatCount),
       options,
     );
   }

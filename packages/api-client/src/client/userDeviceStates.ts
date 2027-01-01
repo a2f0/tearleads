@@ -14,19 +14,18 @@ import type {
   CompleteDevicePairingRequest,
   CreateDevicePairingRequest,
 } from "@tearleads/validators/request";
-import type {
-  CancelDevicePairingResponse,
-  CommitUserDeviceStateResponse,
-  CompleteDevicePairingResponse,
-  CreateDevicePairingResponse,
-  DevicePairingStatusResponse,
-  GetDevicePairingResponse,
-  UserDeviceChainResponse,
-  UserDeviceKeysResponse,
-} from "@tearleads/validators/response";
-import { bindPrototypeMethods } from "../requestInternals";
-import type { RequestResult, RequestResultOptions } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
+import {
+  bindOneArgOp,
+  bindTwoArgOp,
+  bindTwoArgOptionalOp,
+  bindZeroArgOp,
+} from "./operationBinders";
+
+const pairingStatusInput = (pairingId: string, statusToken: string) => ({
+  headers: { [devicePairingWireHeaderKeys.statusToken]: statusToken },
+  params: { pairingId },
+});
 
 /**
  * A user's signed device chain. Each method returns its status-bearing
@@ -35,106 +34,55 @@ import type { ApiClientContext } from "./apiClientContext";
  * Nothing here is trusted as served; the caller verifies every state. A
  * caller that expects those refusals passes `reportErrors: false`.
  */
-export class UserDeviceStateArea {
-  constructor(private readonly context: ApiClientContext) {
-    bindPrototypeMethods(this, UserDeviceStateArea.prototype);
-  }
-
-  commitUserDeviceStateResult(
-    bundle: CommitUserDeviceStateRequest,
-    options?: RequestResultOptions,
-  ): Promise<RequestResult<CommitUserDeviceStateResponse>> {
-    return this.context.transport.requestResult(
-      commitUserDeviceStateOperation,
-      { body: bundle, params: {} },
-      options,
-    );
-  }
-
-  /** One page of `userId`'s chain after `afterVersion`, oldest first. */
-  getUserDeviceChainResult(
-    userId: string,
-    afterVersion = 0,
-    options?: RequestResultOptions,
-  ): Promise<RequestResult<UserDeviceChainResponse>> {
-    return this.context.transport.requestResult(
-      getUserDeviceChainOperation,
-      { params: { userId }, query: { afterVersion } },
-      options,
-    );
-  }
-
-  getUserDeviceKeysResult(
-    options?: RequestResultOptions,
-  ): Promise<RequestResult<UserDeviceKeysResponse>> {
-    return this.context.transport.requestResult(
-      getUserDeviceKeysOperation,
-      { params: {} },
-      options,
-    );
-  }
-
-  createDevicePairingResult(
-    body: CreateDevicePairingRequest,
-    options?: RequestResultOptions,
-  ): Promise<RequestResult<CreateDevicePairingResponse>> {
-    return this.context.transport.requestResult(
-      createDevicePairingOperation,
-      { body, params: {} },
-      options,
-    );
-  }
-
-  getDevicePairingResult(
-    pairingId: string,
-    options?: RequestResultOptions,
-  ): Promise<RequestResult<GetDevicePairingResponse>> {
-    return this.context.transport.requestResult(
-      getDevicePairingOperation,
-      { params: { pairingId } },
-      options,
-    );
-  }
-
-  completeDevicePairingResult(
-    pairingId: string,
-    body: CompleteDevicePairingRequest,
-    options?: RequestResultOptions,
-  ): Promise<RequestResult<CompleteDevicePairingResponse>> {
-    return this.context.transport.requestResult(
-      completeDevicePairingOperation,
-      { body, params: { pairingId } },
-      options,
-    );
-  }
-
-  getDevicePairingStatusResult(
-    pairingId: string,
-    statusToken: string,
-    options?: RequestResultOptions,
-  ): Promise<RequestResult<DevicePairingStatusResponse>> {
-    return this.context.transport.requestResult(
-      getDevicePairingStatusOperation,
-      {
-        headers: { [devicePairingWireHeaderKeys.statusToken]: statusToken },
-        params: { pairingId },
-      },
-      options,
-    );
-  }
-
-  cancelDevicePairingResult(
-    pairingId: string,
-    statusToken: string,
-    options?: RequestResultOptions,
-  ): Promise<RequestResult<CancelDevicePairingResponse>> {
-    return this.context.transport.requestResult(
+export function createUserDeviceStateArea(context: ApiClientContext) {
+  const t = context.transport;
+  return {
+    cancelDevicePairingResult: bindTwoArgOp(
+      t,
       cancelDevicePairingOperation,
-      {
-        headers: { [devicePairingWireHeaderKeys.statusToken]: statusToken },
+      pairingStatusInput,
+    ),
+    commitUserDeviceStateResult: bindOneArgOp(
+      t,
+      commitUserDeviceStateOperation,
+      (bundle: CommitUserDeviceStateRequest) => ({ body: bundle, params: {} }),
+    ),
+    completeDevicePairingResult: bindTwoArgOp(
+      t,
+      completeDevicePairingOperation,
+      (pairingId: string, body: CompleteDevicePairingRequest) => ({
+        body,
         params: { pairingId },
-      },
-      options,
-    );
-  }
+      }),
+    ),
+    createDevicePairingResult: bindOneArgOp(
+      t,
+      createDevicePairingOperation,
+      (body: CreateDevicePairingRequest) => ({ body, params: {} }),
+    ),
+    getDevicePairingResult: bindOneArgOp(
+      t,
+      getDevicePairingOperation,
+      (pairingId: string) => ({ params: { pairingId } }),
+    ),
+    getDevicePairingStatusResult: bindTwoArgOp(
+      t,
+      getDevicePairingStatusOperation,
+      pairingStatusInput,
+    ),
+    /** One page of `userId`'s chain after `afterVersion`, oldest first. */
+    getUserDeviceChainResult: bindTwoArgOptionalOp(
+      t,
+      getUserDeviceChainOperation,
+      (userId: string, afterVersion: number = 0) => ({
+        params: { userId },
+        query: { afterVersion },
+      }),
+    ),
+    getUserDeviceKeysResult: bindZeroArgOp(t, getUserDeviceKeysOperation, {
+      params: {},
+    }),
+  };
 }
+
+export type UserDeviceStateArea = ReturnType<typeof createUserDeviceStateArea>;

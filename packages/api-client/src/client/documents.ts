@@ -41,6 +41,13 @@ import {
   toCoalesceableDocumentPullItem,
 } from "./documentPullBatchCoalescer";
 
+const DOCUMENT_LINK_OPS = {
+  link: { operation: linkDocumentOperation, route: documentLink },
+  unlink: { operation: unlinkDocumentOperation, route: documentUnlink },
+} as const;
+
+type DocumentLinkKind = keyof typeof DOCUMENT_LINK_OPS;
+
 /**
  * Document creates, link-set changes, purges, syncs, and DEK log reads.
  */
@@ -143,69 +150,46 @@ export class DocumentArea {
     );
   }
 
-  linkDocument(
-    documentId: string,
-    input: DocumentLinkSetMutationRequest,
-    options: RequestResultOptions = {},
-  ) {
-    return this.placementWrite(documentId, () =>
-      this.context.send(
-        documentLink,
-        documentLink.path(documentId),
-        linkDocumentOperation,
-        input,
-        options,
-      ),
-    );
+  private bindLink(kind: DocumentLinkKind) {
+    const { operation, route } = DOCUMENT_LINK_OPS[kind];
+    return (
+      documentId: string,
+      input: DocumentLinkSetMutationRequest,
+      options: RequestResultOptions = {},
+    ) =>
+      this.placementWrite(documentId, () =>
+        this.context.send(
+          route,
+          route.path(documentId),
+          operation,
+          input,
+          options,
+        ),
+      );
   }
 
-  linkDocumentResult(
-    documentId: string,
-    input: DocumentLinkSetMutationRequest,
-    options: RequestResultOptions = {},
-  ) {
-    return this.placementWrite(documentId, () =>
-      this.context.sendResult(
-        documentLink,
-        documentLink.path(documentId),
-        linkDocumentOperation,
-        input,
-        options,
-      ),
-    );
+  private bindLinkResult(kind: DocumentLinkKind) {
+    const { operation, route } = DOCUMENT_LINK_OPS[kind];
+    return (
+      documentId: string,
+      input: DocumentLinkSetMutationRequest,
+      options: RequestResultOptions = {},
+    ) =>
+      this.placementWrite(documentId, () =>
+        this.context.sendResult(
+          route,
+          route.path(documentId),
+          operation,
+          input,
+          options,
+        ),
+      );
   }
 
-  unlinkDocument(
-    documentId: string,
-    input: DocumentLinkSetMutationRequest,
-    options: RequestResultOptions = {},
-  ) {
-    return this.placementWrite(documentId, () =>
-      this.context.send(
-        documentUnlink,
-        documentUnlink.path(documentId),
-        unlinkDocumentOperation,
-        input,
-        options,
-      ),
-    );
-  }
-
-  unlinkDocumentResult(
-    documentId: string,
-    input: DocumentLinkSetMutationRequest,
-    options: RequestResultOptions = {},
-  ) {
-    return this.placementWrite(documentId, () =>
-      this.context.sendResult(
-        documentUnlink,
-        documentUnlink.path(documentId),
-        unlinkDocumentOperation,
-        input,
-        options,
-      ),
-    );
-  }
+  readonly linkDocument = this.bindLink("link");
+  readonly linkDocumentResult = this.bindLinkResult("link");
+  readonly unlinkDocument = this.bindLink("unlink");
+  readonly unlinkDocumentResult = this.bindLinkResult("unlink");
 
   purgeDocument(
     documentId: string,

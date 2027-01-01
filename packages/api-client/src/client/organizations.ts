@@ -25,7 +25,6 @@ import type {
   OrganizationDirectoryUserResponse,
   OrganizationMembershipResponse,
   OrganizationReadModelResponse,
-  PendingBlobDeletionsResponse,
 } from "@tearleads/validators/response";
 import type { OrganizationLeaveRequest } from "@tearleads/validators/util";
 import { bindPrototypeMethods } from "../requestInternals";
@@ -41,52 +40,31 @@ import { updateOrganizationProfile as profileUpdate } from "../routes/organizati
 import { updateOrganizationRosterEntry as rosterUpdate } from "../routes/organizations/roster";
 import type { RequestResult, RequestResultOptions } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
+import { bindTwoArgOptionalOp } from "./operationBinders";
+
+const orgPendingBlobDeletionsInput = (
+  organizationId: string,
+  query: PendingBlobDeletionsQuery = {},
+) => ({ params: { organizationId }, query });
 
 /** Organization creation, read model, roster, profile, and memberships. */
 export class OrganizationArea {
+  readonly listOrganizationPendingBlobDeletionsResult;
+  readonly listAccessibleOrganizationPendingBlobDeletionsResult;
+
   constructor(private readonly context: ApiClientContext) {
-    bindPrototypeMethods(this, OrganizationArea.prototype);
-  }
-
-  private requestPendingBlobDeletions(
-    operation:
-      | typeof listOrganizationPendingBlobDeletionsOperation
-      | typeof listAccessibleOrganizationPendingBlobDeletionsOperation,
-    organizationId: string,
-    query: PendingBlobDeletionsQuery,
-    options: RequestResultOptions,
-  ): Promise<RequestResult<PendingBlobDeletionsResponse>> {
-    return this.context.transport.requestResult(
-      operation,
-      { params: { organizationId }, query },
-      options,
-    );
-  }
-
-  listOrganizationPendingBlobDeletionsResult(
-    organizationId: string,
-    query: PendingBlobDeletionsQuery = {},
-    options: RequestResultOptions = {},
-  ): Promise<RequestResult<PendingBlobDeletionsResponse>> {
-    return this.requestPendingBlobDeletions(
+    this.listOrganizationPendingBlobDeletionsResult = bindTwoArgOptionalOp(
+      context.transport,
       listOrganizationPendingBlobDeletionsOperation,
-      organizationId,
-      query,
-      options,
+      orgPendingBlobDeletionsInput,
     );
-  }
-
-  listAccessibleOrganizationPendingBlobDeletionsResult(
-    organizationId: string,
-    query: PendingBlobDeletionsQuery = {},
-    options: RequestResultOptions = {},
-  ): Promise<RequestResult<PendingBlobDeletionsResponse>> {
-    return this.requestPendingBlobDeletions(
-      listAccessibleOrganizationPendingBlobDeletionsOperation,
-      organizationId,
-      query,
-      options,
-    );
+    this.listAccessibleOrganizationPendingBlobDeletionsResult =
+      bindTwoArgOptionalOp(
+        context.transport,
+        listAccessibleOrganizationPendingBlobDeletionsOperation,
+        orgPendingBlobDeletionsInput,
+      );
+    bindPrototypeMethods(this, OrganizationArea.prototype);
   }
 
   createOrganization(request: CreateOrganizationRequest) {
