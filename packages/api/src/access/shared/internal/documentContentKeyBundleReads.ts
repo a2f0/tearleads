@@ -15,49 +15,51 @@ import {
 } from "./documentContentKeyTargets";
 import { accessManifestHeadLockKey } from "./manifests/accessManifestHeadLocks";
 
-const {
-  containerId,
-  containerManifestHash,
-  containerKeyEpochId,
-  containerKeyEpoch,
-  wrappedKey,
-  wrappingMetadata,
-} = documentContentKeyTargets;
-
 /** A stored target envelope, as a read or an insert's `RETURNING` selects it. */
-export const documentContentKeyTargetColumns = {
-  containerId,
-  containerManifestHash,
-  containerKeyEpochId,
-  containerKeyEpoch,
-  wrappedKey,
-  wrappingMetadata,
-};
-
-const {
-  bundleHash,
-  contentKeyCommitment,
-  contentKeyEpoch,
-  documentId,
-  id,
-  linkSetManifestHash,
-  predecessorBridge,
-  signedBundle,
-  targetHash,
-} = documentContentKeyEpochs;
+export const documentContentKeyTargetColumns = (() => {
+  const {
+    containerId,
+    containerManifestHash,
+    containerKeyEpochId,
+    containerKeyEpoch,
+    wrappedKey,
+    wrappingMetadata,
+  } = documentContentKeyTargets;
+  return {
+    containerId,
+    containerManifestHash,
+    containerKeyEpochId,
+    containerKeyEpoch,
+    wrappedKey,
+    wrappingMetadata,
+  };
+})();
 
 /** Epoch columns excluding the O(epoch)-sized `sealedKeyring` blob. */
-const documentContentKeyEpochMetadataColumns = {
-  bundleHash,
-  contentKeyCommitment,
-  contentKeyEpoch,
-  documentId,
-  id,
-  linkSetManifestHash,
-  predecessorBridge,
-  signedBundle,
-  targetHash,
-};
+const documentContentKeyEpochMetadataColumns = (() => {
+  const {
+    bundleHash,
+    contentKeyCommitment,
+    contentKeyEpoch,
+    documentId,
+    id,
+    linkSetManifestHash,
+    predecessorBridge,
+    signedBundle,
+    targetHash,
+  } = documentContentKeyEpochs;
+  return {
+    bundleHash,
+    contentKeyCommitment,
+    contentKeyEpoch,
+    documentId,
+    id,
+    linkSetManifestHash,
+    predecessorBridge,
+    signedBundle,
+    targetHash,
+  };
+})();
 
 export async function loadDocumentContentKeyEpochRow(
   documentId: string,

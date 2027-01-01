@@ -13,12 +13,6 @@ import type {
 } from "./contentKeyStoreTypes";
 import { targetEnvelopeBundlesEqual } from "./targetEnvelopeBundles";
 
-export {
-  assertStoredWriteHeaderVerbatim,
-  createContentWriteHeaderStore,
-  writeHeaderColumns,
-} from "./contentWriteHeaderStore";
-
 type StoredContentKeyBundleWithMeta<TBundle, TCurrentTargets> = TBundle & {
   readonly currentTargets: TCurrentTargets;
   readonly epochCreated: boolean;

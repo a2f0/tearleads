@@ -8,7 +8,7 @@ import {
   firstStoredWriteHeader,
   loadStoredWriteHeaderById,
   writeHeaderColumns,
-  writeHeaderErrorFactories,
+  writeHeaderKindOptions,
 } from "../contentWriteHeaderStore";
 import {
   BlobContentKeyBundleError,
@@ -36,7 +36,7 @@ const store = createContentWriteHeaderStore<
   StoreBlobContentWriteHeaderInput,
   BlobContentWriteHeaderRow
 >({
-  ...writeHeaderErrorFactories(
+  ...writeHeaderKindOptions(
     "blob",
     (message) => new BlobContentKeyBundleError(message, 409),
   ),
@@ -67,8 +67,10 @@ const store = createContentWriteHeaderStore<
       .where(inArray(blobContentWriteHeaders.recordId, recordIds)),
   loadStoredHeader: (recordId, executor) =>
     loadStoredWriteHeaderById(
-      blobContentWriteHeaders,
-      blobContentWriteHeaders.recordId,
+      {
+        recordIdColumn: blobContentWriteHeaders.recordId,
+        table: blobContentWriteHeaders,
+      },
       recordId,
       executor,
     ),

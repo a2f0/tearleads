@@ -46,27 +46,31 @@ export async function firstStoredWriteHeader(
   return row ?? null;
 }
 
-type WriteHeaderTable =
-  typeof documentContentWriteHeaders | typeof blobContentWriteHeaders;
+type WriteHeaderTableSpec =
+  | {
+      readonly recordIdColumn: typeof documentContentWriteHeaders.updateId;
+      readonly table: typeof documentContentWriteHeaders;
+    }
+  | {
+      readonly recordIdColumn: typeof blobContentWriteHeaders.recordId;
+      readonly table: typeof blobContentWriteHeaders;
+    };
 
 export function loadStoredWriteHeaderById(
-  table: WriteHeaderTable,
-  recordIdColumn:
-    | typeof documentContentWriteHeaders.updateId
-    | typeof blobContentWriteHeaders.recordId,
+  spec: WriteHeaderTableSpec,
   recordId: string,
   executor: DatabaseSession,
 ): Promise<StoredContentWriteHeader | null> {
   return firstStoredWriteHeader(
     executor
-      .select(writeHeaderColumns(table))
-      .from(table)
-      .where(eq(recordIdColumn, recordId))
+      .select(writeHeaderColumns(spec.table))
+      .from(spec.table)
+      .where(eq(spec.recordIdColumn, recordId))
       .limit(1),
   );
 }
 
-export function writeHeaderErrorFactories(
+export function writeHeaderKindOptions(
   objectKind: WriteHeader["objectKind"],
   createError: (message: string) => Error,
 ) {

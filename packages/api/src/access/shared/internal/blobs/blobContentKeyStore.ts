@@ -82,27 +82,28 @@ async function loadLatestBlobContentKeyEpochRow(
   return row ?? null;
 }
 
-const {
-  bindingId,
-  documentId,
-  containerId,
-  containerManifestHash,
-  containerKeyEpochId,
-  containerKeyEpoch,
-  wrappedKey,
-  wrappingMetadata,
-} = blobContentKeyTargets;
-
-const blobContentKeyTargetEnvelopeColumns = {
-  bindingId,
-  documentId,
-  containerId,
-  containerManifestHash,
-  containerKeyEpochId,
-  containerKeyEpoch,
-  wrappedKey,
-  wrappingMetadata,
-};
+const blobContentKeyTargetEnvelopeColumns = (() => {
+  const {
+    bindingId,
+    documentId,
+    containerId,
+    containerManifestHash,
+    containerKeyEpochId,
+    containerKeyEpoch,
+    wrappedKey,
+    wrappingMetadata,
+  } = blobContentKeyTargets;
+  return {
+    bindingId,
+    documentId,
+    containerId,
+    containerManifestHash,
+    containerKeyEpochId,
+    containerKeyEpoch,
+    wrappedKey,
+    wrappingMetadata,
+  };
+})();
 
 async function listBlobContentKeyTargetRows(
   blobContentKeyEpochId: string,

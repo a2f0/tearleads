@@ -7,7 +7,7 @@ import {
   firstStoredWriteHeader,
   loadStoredWriteHeaderById,
   writeHeaderColumns,
-  writeHeaderErrorFactories,
+  writeHeaderKindOptions,
 } from "./contentWriteHeaderStore";
 import { DocumentContentKeyBundleError } from "./documentContentKeyTargets";
 
@@ -34,7 +34,7 @@ const documentContentWriteHeaderStore = createContentWriteHeaderStore<
   StoreDocumentContentWriteHeaderInput,
   DocumentContentWriteHeaderRow
 >({
-  ...writeHeaderErrorFactories(
+  ...writeHeaderKindOptions(
     "document",
     (message) => new DocumentContentKeyBundleError(message, 409),
   ),
@@ -64,8 +64,10 @@ const documentContentWriteHeaderStore = createContentWriteHeaderStore<
       .where(inArray(documentContentWriteHeaders.updateId, updateIds)),
   loadStoredHeader: (updateId, executor) =>
     loadStoredWriteHeaderById(
-      documentContentWriteHeaders,
-      documentContentWriteHeaders.updateId,
+      {
+        recordIdColumn: documentContentWriteHeaders.updateId,
+        table: documentContentWriteHeaders,
+      },
       updateId,
       executor,
     ),

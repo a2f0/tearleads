@@ -22,44 +22,45 @@ import {
 } from "./containerKekStoreRecords";
 import { epochPageFilter, sliceEpochPage } from "./contentKeyStore";
 
-const {
-  accessManifestHash,
-  containerId,
-  createdAt,
-  createdByEventHash,
-  createdByManifestHash,
-  id,
-  keyEpoch,
-  parentContainerKeyEpochId,
-  predecessorBridgeIv,
-  predecessorBridgeSuite,
-  predecessorBridgeVersion,
-  predecessorContainerKeyEpochId,
-  wrappedPredecessorKey,
-} = containerKeyEpochs;
-
 /**
  * Every epoch column except the sealed keyring. The keyring is O(its epoch)
  * bytes, so hot paths — projections, target checks, current-epoch lookups —
  * omit it. Only explicit keyring delivery readers select the blob.
  */
-export const EPOCH_COLUMNS_WITHOUT_KEYRING = {
-  accessManifestHash,
-  containerId,
-  createdAt,
-  createdByEventHash,
-  createdByManifestHash,
-  id,
-  keyEpoch,
-  keyringIv: sql<null>`null`,
-  parentContainerKeyEpochId,
-  predecessorBridgeIv,
-  predecessorBridgeSuite,
-  predecessorBridgeVersion,
-  predecessorContainerKeyEpochId,
-  sealedKeyring: sql<null>`null`,
-  wrappedPredecessorKey,
-} as const;
+export const EPOCH_COLUMNS_WITHOUT_KEYRING = (() => {
+  const {
+    accessManifestHash,
+    containerId,
+    createdAt,
+    createdByEventHash,
+    createdByManifestHash,
+    id,
+    keyEpoch,
+    parentContainerKeyEpochId,
+    predecessorBridgeIv,
+    predecessorBridgeSuite,
+    predecessorBridgeVersion,
+    predecessorContainerKeyEpochId,
+    wrappedPredecessorKey,
+  } = containerKeyEpochs;
+  return {
+    accessManifestHash,
+    containerId,
+    createdAt,
+    createdByEventHash,
+    createdByManifestHash,
+    id,
+    keyEpoch,
+    keyringIv: sql<null>`null`,
+    parentContainerKeyEpochId,
+    predecessorBridgeIv,
+    predecessorBridgeSuite,
+    predecessorBridgeVersion,
+    predecessorContainerKeyEpochId,
+    sealedKeyring: sql<null>`null`,
+    wrappedPredecessorKey,
+  } as const;
+})();
 
 /**
  * Reads one epoch row with its sealed keyring — with
