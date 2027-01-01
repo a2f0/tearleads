@@ -50,6 +50,10 @@ interface TrackerDocumentSpec<Row extends TrackerRow, QuickRow> {
     readonly fields: readonly [LabelledValue, ...LabelledValue[]];
     readonly saved: QuickRow;
   };
+  /**
+   * Renders two rows by default, under the ids `edits.updates` names, with
+   * editing on and the document ready.
+   */
   readonly render: (
     params?: TrackerFieldsTestParams<Row, QuickRow>,
   ) => RenderResult;
