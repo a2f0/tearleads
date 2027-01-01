@@ -307,7 +307,7 @@ const architectureChecks: ArchitectureCheck[] = [
     "uses",
     "App production code",
     appProductionSourceEntryPoints,
-    ["data"],
+    ["data", "docs"],
   ),
   createModuleSpecifierCheck({
     entryPoints: appProductionSourceEntryPoints,
@@ -316,13 +316,6 @@ const architectureChecks: ArchitectureCheck[] = [
       "App production code must not import nominal client SDK test fixtures.",
     name: "app-production-does-not-import-sdk-testing",
   }),
-  ...sdkBoundaryChecks(
-    "app-production",
-    "uses",
-    "App production code",
-    appProductionSourceEntryPoints,
-    ["docs"],
-  ),
   ...moduleSpecifierChecks([
     [
       "app-production-does-not-import-sdk-workflows-directly",
@@ -369,54 +362,52 @@ const architectureChecks: ArchitectureCheck[] = [
   ).flatMap(([prefix, subject, entryPoints, kinds, listFiles]) =>
     sdkBoundaryChecks(prefix, "use", subject, entryPoints, kinds, listFiles),
   ),
-  ...[
-    listCheck(
-      "client-sdk-package-status-stays-private-built-package",
-      "Client SDK package metadata should match the documented private package contract with build-output exports.",
-      findClientSdkPackageStatusViolations,
-      (v) => `${clientSdkPackageJsonPath}: ${v.field} ${v.detail}`,
-    ),
-    listCheck(
-      "client-sdk-local-dependencies-use-workspace-ranges",
-      "Client SDK local package dependencies should use workspace:* while the SDK is source-consumed inside the monorepo.",
-      findClientSdkWorkspaceDependencyViolations,
-      (v) =>
-        `${clientSdkPackageJsonPath}: ${v.dependencySection}.${v.dependencyName} is ${JSON.stringify(v.declaredRange)}`,
-    ),
-    listCheck(
-      "client-sdk-package-exports-match-supported-entry-points",
-      "Client SDK package exports should exactly match the documented root, engine-workflows, and SQLite entry points with explicit dist types and default targets.",
-      findClientSdkPackageExportContractViolations,
-      (v) => `${clientSdkPackageJsonPath}: ${v.exportPath} ${v.detail}`,
-    ),
-    ...(
+  listCheck(
+    "client-sdk-package-status-stays-private-built-package",
+    "Client SDK package metadata should match the documented private package contract with build-output exports.",
+    findClientSdkPackageStatusViolations,
+    (v) => `${clientSdkPackageJsonPath}: ${v.field} ${v.detail}`,
+  ),
+  listCheck(
+    "client-sdk-local-dependencies-use-workspace-ranges",
+    "Client SDK local package dependencies should use workspace:* while the SDK is source-consumed inside the monorepo.",
+    findClientSdkWorkspaceDependencyViolations,
+    (v) =>
+      `${clientSdkPackageJsonPath}: ${v.dependencySection}.${v.dependencyName} is ${JSON.stringify(v.declaredRange)}`,
+  ),
+  listCheck(
+    "client-sdk-package-exports-match-supported-entry-points",
+    "Client SDK package exports should exactly match the documented root, engine-workflows, and SQLite entry points with explicit dist types and default targets.",
+    findClientSdkPackageExportContractViolations,
+    (v) => `${clientSdkPackageJsonPath}: ${v.exportPath} ${v.detail}`,
+  ),
+  ...(
+    [
       [
-        [
-          "client-sdk-public-api-docs-match-package-exports",
-          "Client SDK public API docs should match the supported package export entry points exactly.",
-          findClientSdkPublicApiDocsViolations,
-        ],
-        [
-          "client-sdk-workflow-taxonomy-docs-match-package-exports",
-          "Client SDK workflow taxonomy docs should list each exported workflow facade exactly once.",
-          findClientSdkWorkflowTaxonomyDocsViolations,
-        ],
-      ] as const
-    ).map(([name, message, findItems]) =>
-      listCheck(
-        name,
-        message,
-        findItems,
-        (v) => `${v.docsPath}: ${v.entryName} ${v.detail}`,
-      ),
-    ),
+        "client-sdk-public-api-docs-match-package-exports",
+        "Client SDK public API docs should match the supported package export entry points exactly.",
+        findClientSdkPublicApiDocsViolations,
+      ],
+      [
+        "client-sdk-workflow-taxonomy-docs-match-package-exports",
+        "Client SDK workflow taxonomy docs should list each exported workflow facade exactly once.",
+        findClientSdkWorkflowTaxonomyDocsViolations,
+      ],
+    ] as const
+  ).map(([name, message, findItems]) =>
     listCheck(
-      "client-sdk-does-not-export-data-internals",
-      "Client SDK data internals should stay package-internal; promote public contracts through the root entry point instead.",
-      findClientSdkDataPackageExports,
-      (exportPath) => `${clientSdkPackageJsonPath}: ${exportPath}`,
+      name,
+      message,
+      findItems,
+      (v) => `${v.docsPath}: ${v.entryName} ${v.detail}`,
     ),
-  ],
+  ),
+  listCheck(
+    "client-sdk-does-not-export-data-internals",
+    "Client SDK data internals should stay package-internal; promote public contracts through the root entry point instead.",
+    findClientSdkDataPackageExports,
+    (exportPath) => `${clientSdkPackageJsonPath}: ${exportPath}`,
+  ),
   createModuleSpecifierCheck({
     entryPoints: [clientSdkRootIndexPath],
     listFiles: listExactSourceFile,

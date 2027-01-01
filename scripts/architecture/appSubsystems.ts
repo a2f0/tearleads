@@ -1,12 +1,10 @@
 import { packageSourcePath } from "./dependencySourceRoots";
 import { definePackageSubsystems, type Subsystem } from "./subsystemTypes";
 
-const app = packageSourcePath.app;
-
 /** The `packages/app` rows of the subsystem manifest in `subsystems.ts`. */
 export const appSubsystems: readonly Subsystem[] = definePackageSubsystems(
   "app",
-  app,
+  packageSourcePath.app,
   [
     [
       "Explorer",
@@ -96,7 +94,7 @@ export const appSubsystems: readonly Subsystem[] = definePackageSubsystems(
       "The system tray's apps and their registry for windowing's SystemTray: theme, layout, keyboard shortcuts, pair device, sync status, and network control, plus the shell tray with its Settings menu item. Tray apps import no mini-app, and mini-apps import no tray app.",
       "tray-apps/registry; tray-apps/AppSystemTray",
       ["tray-apps/"],
-      [`${app}/tray-apps/AppSystemTray.tsx`, `${app}/tray-apps/registry.ts`],
+      ["tray-apps/AppSystemTray.tsx", "tray-apps/registry.ts"],
     ],
     [
       "Document Types",

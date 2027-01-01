@@ -1,6 +1,6 @@
 import {
-  clientSdkDocumentDataFiles,
   clientSdkSurfaces,
+  documentStorePublicDataFiles,
 } from "./clientSdkSurfaces";
 import { packageSourcePath } from "./dependencySourceRoots";
 import { definePackageSubsystems, type Subsystem } from "./subsystemTypes";
@@ -23,7 +23,7 @@ export const clientSdkSubsystems: readonly Subsystem[] =
         "data/documents; stores/documents/types; workflows/documents",
         [
           "workflows/documents/",
-          ...clientSdkDocumentDataFiles,
+          ...documentStorePublicDataFiles,
           "stores/documents/",
         ],
       ],

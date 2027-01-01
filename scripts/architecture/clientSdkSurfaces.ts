@@ -1,10 +1,11 @@
-import { packageSourcePath } from "./dependencySourceRoots";
+// The files each client SDK subsystem lets other subsystems import (relative
+// to packages/client-sdk/src); see `subsystem-imports-use-declared-surface` in
+// subsystemSurfaces.ts. `null` marks an intentionally open platform subsystem.
 
-// The files each client SDK subsystem lets other subsystems import; see
-// `subsystem-imports-use-declared-surface` in subsystemSurfaces.ts.
-const sdk = packageSourcePath.clientSdk;
-
-export const clientSdkDocumentDataFiles = [
+// Shared between Document Store & Sync ownership (`paths`) and its public
+// surface: adding a file here both claims ownership and lets other client SDK
+// subsystems import it.
+export const documentStorePublicDataFiles = [
   "data/documents/documentAttachment.ts",
   "data/documents/documentCalendarProjection.ts",
   "data/documents/documentConstants.ts",
@@ -17,15 +18,15 @@ export const clientSdkDocumentDataFiles = [
   "data/documents/envFile.ts",
 ] as const;
 
-const clientSdkSurfaceRelativePaths: Readonly<
-  Record<string, readonly string[]>
+export const clientSdkSurfaces: Readonly<
+  Record<string, readonly string[] | null>
 > = {
   "Document Store Client": ["client/documents/index.ts"],
   "Document Projection Contracts": [
     "data/documents/shared/stableDocumentId.ts",
   ],
   "Document Store & Sync": [
-    ...clientSdkDocumentDataFiles,
+    ...documentStorePublicDataFiles,
     "stores/documents/types.ts",
     "workflows/documents/attachments/thumbnailDrawLog.ts",
     "workflows/documents/history/documentHistoryChange.ts",
@@ -81,6 +82,7 @@ const clientSdkSurfaceRelativePaths: Readonly<
     "workflows/registration/registrationIds.ts",
   ],
   "Device-First Sync Client": ["client/deviceFirst/index.ts"],
+  "SQLite Runtime": null,
   "Sync Coordination": [
     "data/shared/domainScope.ts",
     "data/sync/crdtPeerSeed.ts",
@@ -122,6 +124,7 @@ const clientSdkSurfaceRelativePaths: Readonly<
   ],
   "Security Incident Client": ["client/securityIncidents/index.ts"],
   "Security Incident Detection": ["data/shared/securityIncidents.ts"],
+  "SDK Shared Utilities": null,
   "Rust Engine Client": ["engine/index.ts"],
   "Rust Engine Workflows": [
     "engine-workflows/index.ts",
@@ -136,11 +139,3 @@ const clientSdkSurfaceRelativePaths: Readonly<
     "index.ts",
   ],
 };
-
-export const clientSdkSurfaces: Readonly<Record<string, readonly string[]>> =
-  Object.fromEntries(
-    Object.entries(clientSdkSurfaceRelativePaths).map(([name, paths]) => [
-      name,
-      paths.map((relativePath) => `${sdk}/${relativePath}`),
-    ]),
-  );

@@ -1,14 +1,12 @@
-import type { IConfiguration } from "dependency-cruiser";
-
 import {
   allPackageSourceRoots,
   deploymentTargetSourceRoots,
+  type ForbiddenRules,
+  forbidRule,
   packageSourceRoot,
   testFilePattern,
 } from "./dependencySourceRoots";
 import { workspaceRegistry } from "./workspaceRegistry";
-
-type ForbiddenRules = NonNullable<IConfiguration["forbidden"]>;
 
 const deploymentTargetIsolationComment =
   "Deployment targets should stay independently launchable and must not import one another.";
@@ -17,38 +15,34 @@ const deploymentTargets = workspaceRegistry.filter(
   (workspace) => workspace.role === "deployment-target",
 );
 
-const deploymentTargetIsolationRules = deploymentTargets.map(
-  (deploymentTarget) => ({
-    name: `${deploymentTarget.directory}-does-not-import-other-deployment-targets`,
-    severity: "error" as const,
-    comment: deploymentTargetIsolationComment,
-    from: {
-      path: packageSourceRoot[deploymentTarget.key],
-      pathNot: testFilePattern.source,
-    },
-    to: {
-      path: deploymentTargets
-        .filter((candidate) => candidate.key !== deploymentTarget.key)
-        .map((candidate) => packageSourceRoot[candidate.key]),
-    },
-  }),
-) satisfies ForbiddenRules;
+const deploymentTargetIsolationRules: ForbiddenRules = deploymentTargets.map(
+  (deploymentTarget) =>
+    forbidRule(
+      `${deploymentTarget.directory}-does-not-import-other-deployment-targets`,
+      {
+        path: packageSourceRoot[deploymentTarget.key],
+        pathNot: testFilePattern.source,
+      },
+      {
+        path: deploymentTargets
+          .filter((candidate) => candidate.key !== deploymentTarget.key)
+          .map((candidate) => packageSourceRoot[candidate.key]),
+      },
+      deploymentTargetIsolationComment,
+    ),
+);
 
-export const dependencyCruiserDeploymentRules = [
-  {
-    name: "deployment-targets-are-not-reusable-libraries",
-    severity: "error",
-    comment:
-      "Deployment target packages should consume shared packages and app facades, not become dependencies of reusable source packages.",
-    from: {
+export const dependencyCruiserDeploymentRules: ForbiddenRules = [
+  forbidRule(
+    "deployment-targets-are-not-reusable-libraries",
+    {
       path: allPackageSourceRoots.filter(
         (root) => !deploymentTargetSourceRoots.includes(root),
       ),
       pathNot: testFilePattern.source,
     },
-    to: {
-      path: deploymentTargetSourceRoots,
-    },
-  },
+    { path: deploymentTargetSourceRoots },
+    "Deployment target packages should consume shared packages and app facades, not become dependencies of reusable source packages.",
+  ),
   ...deploymentTargetIsolationRules,
-] satisfies ForbiddenRules;
+];
