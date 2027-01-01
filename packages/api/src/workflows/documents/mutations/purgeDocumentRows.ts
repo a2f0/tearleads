@@ -28,7 +28,8 @@ import { uuidValue, wallClockNowExpression } from "../../../utils/postgresSql";
 import { deleteBlobDeletionProvenanceInKeyOrder } from "../../blobs/gc/pendingBlobObjectDeletion";
 import { DocumentMutationError } from "./errors";
 
-// Every table that holds a document's content, in the order it is deleted.
+// The content tables with a documentId, in the order they are deleted.
+// documentContentKeyTargets has none, and goes first through its epochs.
 const DOCUMENT_CONTENT_TABLES = [
   documentContentKeyEpochs,
   documentContentWriteHeaders,
