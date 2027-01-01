@@ -8,7 +8,6 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{DocumentSyncFailure, get_document};
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::crdt::document_shape::read_document_text;
 use tearleads_engine::seed::deterministic::{
     derive_member_recovery_key, derive_stable_document_id, seed_folder_id, seed_local_id,
@@ -25,7 +24,9 @@ use crate::cmd_seed_additions_doc::{
     collect_folder_file_additions, load_owner_doc_in_folder, refresh_owner_collaborative_docs,
 };
 use crate::error::CliError;
-use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
+use crate::io_ctx::{
+    CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase, random_peer_id,
+};
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_orgs::sync_principal_and_unwrap;
 use crate::seed_registrar::with_factory_session;
@@ -374,10 +375,7 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
                 now_ms,
             )?;
             let res = (|| -> Result<(usize, usize), CliError> {
-                let mut peer_seed = [0_u8; 32];
-                rng.fill_bytes(&mut peer_seed)
-                    .map_err(|e| CliError::Runtime(e.to_string()))?;
-                let member_peer_id = derive_peer_id(&peer_seed);
+                let member_peer_id = random_peer_id(rng)?;
                 let mut session = CliSyncSession::bootstrap(
                     store.db_mut(),
                     client,

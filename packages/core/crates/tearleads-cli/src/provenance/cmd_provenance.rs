@@ -7,27 +7,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
-use tearleads_client::ports::RngPort;
+use tearleads_core::provenance::MAX_PROVENANCE_BUNDLE_BYTES;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::provenance::{
     ExportDocumentProvenanceParams, VerifiedProvenanceBundleReport,
     verify_provenance_bundle_offline, verify_provenance_report_to_json,
 };
 use tearleads_host::keychain::KeychainBackend;
 
-use super::cmd_history::ensure_history_doc_target;
+use super::document_session::with_document_session;
+use super::format::{write_json_report, write_printable_lines};
 use crate::args::{GlobalOptions, ProvenanceCommand};
 use crate::error::CliError;
-use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, resolve_api_origin,
-    resolve_credential, with_authenticated_session,
-};
-use crate::online_sync_keys::CliSyncSession;
-use crate::online_sync_orgs::{
-    fetch_organization_memberships, select_target_organizations,
-    sync_principal_and_unwrap_with_refusals,
-};
+use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory, printable};
 use crate::trace::Tracer;
 
 /// Executes `tearleads provenance <subcommand>`.
@@ -78,8 +70,6 @@ struct ProvenanceExportArgs<'a> {
     json_out: bool,
 }
 
-use tearleads_core::provenance::MAX_PROVENANCE_BUNDLE_BYTES;
-
 const MAX_TRUST_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 
 fn read_bounded_utf8_file(path: &Path, label: &str, max_bytes: u64) -> Result<String, CliError> {
@@ -119,7 +109,7 @@ fn sibling_temp_path(target: &Path, attempt: u64) -> PathBuf {
         .map_or_else(|| PathBuf::from(&tmp_name), |p| p.join(&tmp_name))
 }
 
-fn create_new_0600_file(path: &Path, contents: &str) -> std::io::Result<()> {
+fn create_new_0600(path: &Path) -> std::io::Result<fs::File> {
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -127,66 +117,56 @@ fn create_new_0600_file(path: &Path, contents: &str) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let mut file = opts.open(path)?;
+    opts.open(path)
+}
+
+/// Writes and syncs `contents` to the just-created `file`, removing `path` on failure.
+fn write_synced(mut file: fs::File, path: &Path, contents: &str) -> std::io::Result<()> {
     let write_res = file
         .write_all(contents.as_bytes())
         .and_then(|()| file.sync_all());
     drop(file);
-    if let Err(err) = write_res {
+    if write_res.is_err() {
         let _ = fs::remove_file(path);
-        return Err(err);
     }
-    Ok(())
+    write_res
+}
+
+fn overwrite_refusal(path: &Path) -> CliError {
+    CliError::Runtime(format!(
+        "refusing to overwrite existing file '{}' (pass --force to overwrite)",
+        path.display()
+    ))
+}
+
+fn bundle_write_error(path: &Path, err: &std::io::Error) -> CliError {
+    CliError::Runtime(format!(
+        "failed to write provenance bundle '{}': {err}",
+        path.display()
+    ))
+}
+
+fn create_sibling_temp_file(target: &Path) -> Result<(PathBuf, fs::File), CliError> {
+    for attempt in 0..16_u64 {
+        let candidate = sibling_temp_path(target, attempt);
+        match create_new_0600(&candidate) {
+            Ok(file) => return Ok((candidate, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(bundle_write_error(target, &err)),
+        }
+    }
+    Err(CliError::Runtime(format!(
+        "failed to allocate temporary file for provenance bundle '{}'",
+        target.display()
+    )))
 }
 
 pub(crate) fn write_bundle_file(path: &Path, contents: &str, force: bool) -> Result<(), CliError> {
     if !force && path.exists() {
-        return Err(CliError::Runtime(format!(
-            "refusing to overwrite existing file '{}' (pass --force to overwrite)",
-            path.display()
-        )));
+        return Err(overwrite_refusal(path));
     }
-    let mut created: Option<(PathBuf, fs::File)> = None;
-    for attempt in 0..16_u64 {
-        let candidate = sibling_temp_path(path, attempt);
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        match opts.open(&candidate) {
-            Ok(file) => {
-                created = Some((candidate, file));
-                break;
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(err) => {
-                return Err(CliError::Runtime(format!(
-                    "failed to write provenance bundle '{}': {err}",
-                    path.display()
-                )));
-            }
-        }
-    }
-    let (tmp_path, mut file) = created.ok_or_else(|| {
-        CliError::Runtime(format!(
-            "failed to allocate temporary file for provenance bundle '{}'",
-            path.display()
-        ))
-    })?;
-    let write_res = file
-        .write_all(contents.as_bytes())
-        .and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(CliError::Runtime(format!(
-            "failed to write provenance bundle '{}': {err}",
-            path.display()
-        )));
-    }
+    let (tmp_path, file) = create_sibling_temp_file(path)?;
+    write_synced(file, &tmp_path, contents).map_err(|err| bundle_write_error(path, &err))?;
     let publish_res = if force {
         fs::rename(&tmp_path, path)
     } else {
@@ -201,25 +181,19 @@ pub(crate) fn write_bundle_file(path: &Path, contents: &str, force: bool) -> Res
                         | std::io::ErrorKind::PermissionDenied
                 ) =>
             {
-                create_new_0600_file(path, contents)
+                create_new_0600(path).and_then(|file| write_synced(file, path, contents))
             }
             other => other,
         }
     };
-    if let Err(err) = publish_res {
+    publish_res.map_err(|err| {
         let _ = fs::remove_file(&tmp_path);
         if err.kind() == std::io::ErrorKind::AlreadyExists {
-            return Err(CliError::Runtime(format!(
-                "refusing to overwrite existing file '{}' (pass --force to overwrite)",
-                path.display()
-            )));
+            overwrite_refusal(path)
+        } else {
+            bundle_write_error(path, &err)
         }
-        return Err(CliError::Runtime(format!(
-            "failed to write provenance bundle '{}': {err}",
-            path.display()
-        )));
-    }
-    Ok(())
+    })
 }
 
 /// 100% offline verification — touches zero keychain, SQLite store, or network.
@@ -257,98 +231,35 @@ fn run_provenance_export<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         json_out,
     } = *args;
     if !force && output_path.exists() {
-        return Err(CliError::Runtime(format!(
-            "refusing to overwrite existing file '{}' (pass --force to overwrite)",
-            output_path.display()
-        )));
+        return Err(overwrite_refusal(output_path));
     }
     let trust_manifest_json = trust_manifest_path
         .map(|p| read_bounded_utf8_file(p, "trust manifest", MAX_TRUST_MANIFEST_BYTES))
         .transpose()?;
-    let cred = resolve_credential(env, global, io)?;
-    let api_origin = resolve_api_origin(env, global).to_owned();
-    let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
-    let now_iso = env.clock.now_iso();
-    let mut store = open_sync_account_store(env, global, &cred)?;
-
-    let res = with_authenticated_session(
+    let (document_id, exported) = with_document_session(
         env,
-        &api_origin,
-        &cred.derived,
-        expected_uid.as_deref(),
+        global,
+        target,
         tracer,
         io,
-        |client, auth, rng| {
-            let (_local_id, document_id) = ensure_history_doc_target(
-                &mut store,
-                client,
-                rng,
-                (
-                    global,
-                    &cred.derived,
-                    &auth.session.user_id,
-                    target,
-                    &now_iso,
-                ),
-                tracer,
-            )?;
-            let mut peer_seed = [0_u8; 32];
-            rng.fill_bytes(&mut peer_seed)
-                .map_err(|e| CliError::Runtime(e.to_string()))?;
-            let own_peer_id = derive_peer_id(&peer_seed);
-            let crypto = PureRustBulkCrypto;
-            let mut session = tracer.span("sync device chain", || {
-                CliSyncSession::bootstrap(
-                    store.db_mut(),
-                    client,
-                    &crypto,
-                    crate::online_sync_keys::BootstrapSessionParams {
-                        derived: &cred.derived,
-                        own_user_id: &auth.session.user_id,
-                        organization_id: "",
-                        own_peer_id,
-                        now_iso: &now_iso,
-                    },
-                )
-            })?;
-            let selected = tracer.span("read memberships", || {
-                let memberships = fetch_organization_memberships(client)?;
-                select_target_organizations(&memberships, global.org.as_deref())
-            })?;
-            tracer.span("sync principal policies", || {
-                for membership in &selected.selected {
-                    sync_principal_and_unwrap_with_refusals(
-                        &mut session,
-                        store.db_mut(),
-                        client,
-                        crate::online_sync_orgs::PrincipalSyncTarget::organization(
-                            &membership.organization_id,
-                        ),
-                        &now_iso,
-                        None,
-                    )?;
-                }
-                Ok::<(), CliError>(())
-            })?;
+        |store, client, rng, mut doc| {
             let exported = tracer.span("export provenance bundle", || {
-                session.executor.export_document_provenance(
+                doc.sync.executor.export_document_provenance(
                     store.db_mut(),
                     client,
-                    &crypto,
+                    &PureRustBulkCrypto,
                     rng,
-                    &mut session.held_citations,
+                    &mut doc.sync.held_citations,
                     ExportDocumentProvenanceParams {
-                        document_id: &document_id,
+                        document_id: &doc.document_id,
                         trust_manifest_json: trust_manifest_json.as_deref(),
-                        now_iso: &now_iso,
+                        now_iso: &doc.now_iso,
                     },
                 )
             })?;
-            Ok((document_id, exported))
+            Ok((doc.document_id, exported))
         },
-    );
-    store.close_now();
-    let (document_id, exported) = res?;
+    )?;
     write_and_emit_export_result(&document_id, &exported, output_path, force, json_out, io)
 }
 
@@ -376,18 +287,20 @@ fn write_and_emit_export_result<I: CliIo>(
             "byteLength": bundle_json.len(),
             "report": exported.get("report").cloned().unwrap_or(Value::Null),
         });
-        let encoded = serde_json::to_string_pretty(&out)
-            .map_err(|e| CliError::Runtime(format!("failed to serialize export summary: {e}")))?;
-        io.write_stdout_line(&encoded)?;
+        write_json_report(io, &out, "export summary")
     } else {
-        io.write_stdout_line(&printable(&format!(
-            "exported      {} ({} bytes)",
-            output_path.display(),
-            bundle_json.len()
-        )))?;
-        io.write_stdout_line(&printable(&format!("document_id   {document_id}")))?;
+        write_printable_lines(
+            io,
+            vec![
+                format!(
+                    "exported      {} ({} bytes)",
+                    output_path.display(),
+                    bundle_json.len()
+                ),
+                format!("document_id   {document_id}"),
+            ],
+        )
     }
-    Ok(())
 }
 
 fn emit_verified_report<I: CliIo>(
@@ -397,11 +310,7 @@ fn emit_verified_report<I: CliIo>(
 ) -> Result<(), CliError> {
     if json_out {
         let val = verify_provenance_report_to_json(report);
-        let encoded = serde_json::to_string_pretty(&val).map_err(|e| {
-            CliError::Runtime(format!("failed to serialize provenance report: {e}"))
-        })?;
-        io.write_stdout_line(&encoded)?;
-        return Ok(());
+        return write_json_report(io, &val, "provenance report");
     }
     let status_line = if report.used_embedded_trust_manifest {
         "status           verified_unpinned (UNPINNED — embedded trust manifest; pass --trust-manifest)"
@@ -463,8 +372,5 @@ fn emit_verified_report<I: CliIo>(
             c.writer_user_id, c.span_count, c.op_count
         ));
     }
-    for line in lines {
-        io.write_stdout_line(&printable(&line))?;
-    }
-    Ok(())
+    write_printable_lines(io, lines)
 }

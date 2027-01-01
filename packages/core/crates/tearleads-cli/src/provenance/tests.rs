@@ -23,16 +23,32 @@ use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, replace_o
 use tearleads_engine::crdt::document_shape::{initialize_document_kind, set_document_text};
 use tearleads_engine::crdt::{create_document_with_peer_id, encode_base64, export_all_updates};
 use tearleads_host::account_store::NativeAccountStore;
+use tearleads_host::keychain::KeychainBackend;
 use tearleads_host::targets::TargetName;
 
 use crate::args::{Command, HistoryCommand, parse_cli_args};
 use crate::cli_backup_fs_tests::{make_saved_env, seed_rich_account_store};
 use crate::cli_online_sync_tests::make_loopback_env;
 use crate::error::CliError;
+use crate::io_ctx::{CliEnv, HttpPortFactory};
 use crate::online_sync_mock_crypto::{BLOB_ATT_ID, DOC_NOTE};
 use crate::online_sync_mock_server::OnlineSyncMockServer;
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, TempDirGuard, TestIdentity, argv, make_identity};
+use crate::test_support::{
+    MockIo, TempDirGuard, TestIdentity, argv, make_identity, run_json, run_stdout,
+};
+
+const ALICE: &str = "user-cli-test";
+const ALICE_DEVICE: &str = "dev-alice";
+const ALICE_FP: &str = "fp-alice-123456";
+
+/// Runs `args` against the development target and parses the JSON report.
+fn run_dev_json<K: KeychainBackend, F: HttpPortFactory>(
+    env: &mut CliEnv<K, F>,
+    args: &[&str],
+) -> Result<Value, CliError> {
+    run_json(env, &[args, &["--env", "development", "--json"]].concat())
+}
 
 #[test]
 fn parses_and_validates_attribution_and_history_flags() -> Result<(), CliError> {
@@ -79,43 +95,75 @@ fn parses_and_validates_attribution_and_history_flags() -> Result<(), CliError> 
     Ok(())
 }
 
+fn open_store(
+    data_dir: &Path,
+    target: TargetName,
+    id: &TestIdentity,
+) -> Result<NativeAccountStore, CliError> {
+    Ok(NativeAccountStore::open_persistent(
+        data_dir,
+        target,
+        &id.fingerprint,
+        &id.secret_key,
+        1_700_000_000_000,
+    )?)
+}
+
+fn alice_update(
+    update_id: &str,
+    signed_at: &str,
+    server_created_at: &str,
+    span: IncomingAttributionSpan,
+) -> IncomingAttributionUpdate {
+    IncomingAttributionUpdate {
+        update_id: update_id.to_owned(),
+        writer_user_id: ALICE.to_owned(),
+        writer_device_id: ALICE_DEVICE.to_owned(),
+        writer_key_fingerprint: ALICE_FP.to_owned(),
+        authority_kind: AttributionAuthorityKind::Direct,
+        signed_at: signed_at.to_owned(),
+        server_created_at: server_created_at.to_owned(),
+        transparency: TransparencyProofCoords::default(),
+        spans: vec![span],
+    }
+}
+
+fn span_from_start(
+    peer_id: &str,
+    end_counter: i32,
+    peer_author: Option<VerifiedPeerAuthor>,
+) -> IncomingAttributionSpan {
+    IncomingAttributionSpan {
+        peer_id: peer_id.to_owned(),
+        start_counter: 0,
+        end_counter,
+        peer_author,
+    }
+}
+
 fn seed_offline_container_meta_and_skey(db: &mut impl StoragePort) -> Result<(), CliError> {
     let _ = replace_document_verified_attribution(
         db,
         "container-metadata",
         "c-projects",
         &[
+            alice_update(
+                "meta-upd-1",
+                "2026-04-01T10:01:00Z",
+                "2026-04-01T10:01:01Z",
+                span_from_start("2", 4, None),
+            ),
             IncomingAttributionUpdate {
-                update_id: "meta-upd-1".to_owned(),
-                writer_user_id: "user-cli-test".to_owned(),
-                writer_device_id: "dev-alice".to_owned(),
-                writer_key_fingerprint: "fp-alice-123456".to_owned(),
-                authority_kind: AttributionAuthorityKind::Direct,
-                signed_at: "2026-04-01T10:01:00Z".to_owned(),
-                server_created_at: "2026-04-01T10:01:01Z".to_owned(),
-                transparency: TransparencyProofCoords::default(),
-                spans: vec![IncomingAttributionSpan {
-                    peer_id: "2".to_owned(),
-                    start_counter: 0,
-                    end_counter: 4,
-                    peer_author: None,
-                }],
-            },
-            IncomingAttributionUpdate {
-                update_id: "meta-upd-unattributed".to_owned(),
                 writer_user_id: String::new(),
                 writer_device_id: String::new(),
                 writer_key_fingerprint: String::new(),
                 authority_kind: AttributionAuthorityKind::LocalUncommitted,
-                signed_at: String::new(),
-                server_created_at: String::new(),
-                transparency: TransparencyProofCoords::default(),
-                spans: vec![IncomingAttributionSpan {
-                    peer_id: "3".to_owned(),
-                    start_counter: 0,
-                    end_counter: 2,
-                    peer_author: None,
-                }],
+                ..alice_update(
+                    "meta-upd-unattributed",
+                    "",
+                    "",
+                    span_from_start("3", 2, None),
+                )
             },
         ],
     )?;
@@ -136,27 +184,21 @@ fn seed_offline_blob_and_span_rows(db: &mut impl StoragePort) -> Result<(), CliE
         db,
         "documents",
         "doc-plan",
-        &[IncomingAttributionUpdate {
-            update_id: "upd-1".to_owned(),
-            writer_user_id: "user-cli-test".to_owned(),
-            writer_device_id: "dev-alice".to_owned(),
-            writer_key_fingerprint: "fp-alice-123456".to_owned(),
-            authority_kind: AttributionAuthorityKind::Direct,
-            signed_at: "2026-04-01T10:06:00Z".to_owned(),
-            server_created_at: "2026-04-01T10:06:01Z".to_owned(),
-            transparency: TransparencyProofCoords::default(),
-            spans: vec![IncomingAttributionSpan {
-                peer_id: "1".to_owned(),
-                start_counter: 0,
-                end_counter: 12,
-                peer_author: Some(VerifiedPeerAuthor {
-                    author_user_id: "user-cli-test".to_owned(),
-                    author_device_id: "dev-alice".to_owned(),
-                    author_key_fingerprint: "fp-alice-123456".to_owned(),
+        &[alice_update(
+            "upd-1",
+            "2026-04-01T10:06:00Z",
+            "2026-04-01T10:06:01Z",
+            span_from_start(
+                "1",
+                12,
+                Some(VerifiedPeerAuthor {
+                    author_user_id: ALICE.to_owned(),
+                    author_device_id: ALICE_DEVICE.to_owned(),
+                    author_key_fingerprint: ALICE_FP.to_owned(),
                     authority_kind: AttributionAuthorityKind::Authored,
                 }),
-            }],
-        }],
+            ),
+        )],
     )?;
     seed_offline_container_meta_and_skey(db)?;
     record_blob_verified_attribution(
@@ -170,9 +212,9 @@ fn seed_offline_blob_and_span_rows(db: &mut impl StoragePort) -> Result<(), CliE
             binding_id: "bind-1".to_owned(),
             previous_binding_id: None,
             event_type: BlobAttributionEventType::Bind,
-            binder_user_id: "user-cli-test".to_owned(),
-            binder_device_id: "dev-alice".to_owned(),
-            binder_key_fingerprint: "fp-alice-123456".to_owned(),
+            binder_user_id: ALICE.to_owned(),
+            binder_device_id: ALICE_DEVICE.to_owned(),
+            binder_key_fingerprint: ALICE_FP.to_owned(),
             binder_signed_at: "2026-04-01T10:07:00Z".to_owned(),
             uploader: Some(VerifiedBlobUploader {
                 user_id: "user-bob".to_owned(),
@@ -188,23 +230,41 @@ fn seed_offline_blob_and_span_rows(db: &mut impl StoragePort) -> Result<(), CliE
     Ok(())
 }
 
+/// The first access event Alice signed for an object: epoch 1, no predecessor.
+fn alice_access_event(
+    object_kind: VerifiedAccessObjectKind,
+    object_id: &str,
+) -> VerifiedAccessEventAttributionRecord {
+    VerifiedAccessEventAttributionRecord {
+        object_kind,
+        object_id: object_id.to_owned(),
+        event_hash: String::new(),
+        organization_id: "org-1".to_owned(),
+        epoch: 1,
+        manifest_hash: None,
+        previous_manifest_hash: None,
+        event_id: String::new(),
+        event_type: String::new(),
+        signer_user_id: ALICE.to_owned(),
+        signer_device_id: ALICE_DEVICE.to_owned(),
+        signer_key_fingerprint: ALICE_FP.to_owned(),
+        signed_at: String::new(),
+        detail_json: "{}".to_owned(),
+        transparency: TransparencyProofCoords::default(),
+    }
+}
+
 fn seed_offline_provenance_rows(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> {
-    let mut store = NativeAccountStore::open_persistent(
-        data_dir,
-        TargetName::Production,
-        &id.fingerprint,
-        &id.secret_key,
-        1_700_000_000_000,
-    )?;
+    let mut store = open_store(data_dir, TargetName::Production, id)?;
     let api_origin = TargetName::Production.api_origin();
     replace_own_device_labels(
         store.db_mut(),
         api_origin,
-        "user-cli-test",
+        ALICE,
         &[OwnDeviceLabelRecord {
             identity_trust_domain: api_origin.to_owned(),
-            user_id: "user-cli-test".to_owned(),
-            device_id: "dev-alice".to_owned(),
+            user_id: ALICE.to_owned(),
+            device_id: ALICE_DEVICE.to_owned(),
             label: Some("Alice\x1b[31mMac".to_owned()),
             descriptor_json: Some(r#"{"platform":"macos"}"#.to_owned()),
             updated_at: "2026-04-01T10:00:00Z".to_owned(),
@@ -214,74 +274,43 @@ fn seed_offline_provenance_rows(data_dir: &Path, id: &TestIdentity) -> Result<()
         store.db_mut(),
         &[
             VerifiedAccessEventAttributionRecord {
-                object_kind: VerifiedAccessObjectKind::Container,
-                object_id: "c-projects".to_owned(),
                 event_hash: "ev-ctr-create".to_owned(),
-                organization_id: "org-1".to_owned(),
-                epoch: 1,
                 manifest_hash: Some("cmh-1".to_owned()),
-                previous_manifest_hash: None,
                 event_id: "ceid-1".to_owned(),
                 event_type: "container.create".to_owned(),
-                signer_user_id: "user-cli-test".to_owned(),
-                signer_device_id: "dev-alice".to_owned(),
-                signer_key_fingerprint: "fp-alice-123456".to_owned(),
                 signed_at: "2026-04-01T10:00:00Z".to_owned(),
-                detail_json: "{}".to_owned(),
-                transparency: TransparencyProofCoords::default(),
+                ..alice_access_event(VerifiedAccessObjectKind::Container, "c-projects")
             },
             VerifiedAccessEventAttributionRecord {
-                object_kind: VerifiedAccessObjectKind::Container,
-                object_id: "c-projects".to_owned(),
                 event_hash: "ev-ctr-grant".to_owned(),
-                organization_id: "org-1".to_owned(),
                 epoch: 2,
                 manifest_hash: Some("cmh-2".to_owned()),
                 previous_manifest_hash: Some("cmh-1".to_owned()),
                 event_id: "ceid-2".to_owned(),
                 event_type: "container.grant".to_owned(),
-                signer_user_id: "user-cli-test".to_owned(),
-                signer_device_id: "dev-alice".to_owned(),
-                signer_key_fingerprint: "fp-alice-123456".to_owned(),
                 signed_at: "2026-04-01T10:02:00Z".to_owned(),
                 detail_json:
                     r#"{"accessLevel":"write","subjectId":"user-bob","subjectType":"user"}"#
                         .to_owned(),
-                transparency: TransparencyProofCoords::default(),
+                ..alice_access_event(VerifiedAccessObjectKind::Container, "c-projects")
             },
             VerifiedAccessEventAttributionRecord {
-                object_kind: VerifiedAccessObjectKind::Document,
-                object_id: "srv-doc-plan".to_owned(),
                 event_hash: "ev-doc-link".to_owned(),
-                organization_id: "org-1".to_owned(),
-                epoch: 1,
                 manifest_hash: Some("dmh-1".to_owned()),
-                previous_manifest_hash: None,
                 event_id: "deid-1".to_owned(),
                 event_type: "document.link".to_owned(),
-                signer_user_id: "user-cli-test".to_owned(),
-                signer_device_id: "dev-alice".to_owned(),
-                signer_key_fingerprint: "fp-alice-123456".to_owned(),
                 signed_at: "2026-04-01T10:05:00Z".to_owned(),
                 detail_json: r#"{"containerId":"c-projects"}"#.to_owned(),
-                transparency: TransparencyProofCoords::default(),
+                ..alice_access_event(VerifiedAccessObjectKind::Document, "srv-doc-plan")
             },
             VerifiedAccessEventAttributionRecord {
-                object_kind: VerifiedAccessObjectKind::Document,
-                object_id: "srv-doc-plan".to_owned(),
                 event_hash: "ev-doc-purge".to_owned(),
-                organization_id: "org-1".to_owned(),
                 epoch: 0,
-                manifest_hash: None,
                 previous_manifest_hash: Some("dmh-1".to_owned()),
                 event_id: "deid-2".to_owned(),
                 event_type: "document.purge".to_owned(),
-                signer_user_id: "user-cli-test".to_owned(),
-                signer_device_id: "dev-alice".to_owned(),
-                signer_key_fingerprint: "fp-alice-123456".to_owned(),
                 signed_at: "2026-04-01T10:09:00Z".to_owned(),
-                detail_json: "{}".to_owned(),
-                transparency: TransparencyProofCoords::default(),
+                ..alice_access_event(VerifiedAccessObjectKind::Document, "srv-doc-plan")
             },
         ],
     )?;
@@ -303,13 +332,7 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
     let mut env = make_saved_env(data_dir, &id)?;
 
     // 1. Container target via VFS path (text mode verifies control-char stripping).
-    let mut ctr_io = MockIo::new();
-    run_cli(
-        &argv(&["attribution", "/Projects", "--offline"]),
-        &mut env,
-        &mut ctr_io,
-    )?;
-    let ctr_out = ctr_io.stdout_str();
+    let ctr_out = run_stdout(&mut env, &["attribution", "/Projects", "--offline"])?;
     assert!(ctr_out.contains("container.create"), "stdout: {ctr_out}");
     assert!(
         ctr_out.contains("subject=user:user-bob level=write"),
@@ -322,14 +345,10 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
 
     // 1b. Container target in JSON confirms metadata contributors load via
     // local_id = container_id (even without metadata_document_id) and skip empty writers.
-    let mut ctr_json_io = MockIo::new();
-    run_cli(
-        &argv(&["attribution", "c-projects", "--offline", "--json"]),
+    let ctr_json = run_json(
         &mut env,
-        &mut ctr_json_io,
+        &["attribution", "c-projects", "--offline", "--json"],
     )?;
-    let ctr_json: Value = serde_json::from_str(&ctr_json_io.stdout_str())
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
     assert_eq!(
         ctr_json["metadataContributors"].as_array().map(Vec::len),
         Some(1)
@@ -337,14 +356,10 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
     assert_eq!(ctr_json["metadataSpans"].as_array().map(Vec::len), Some(1));
 
     // 2. Document target via VFS path (--json mode).
-    let mut doc_io = MockIo::new();
-    run_cli(
-        &argv(&["attribution", "/Projects/Plan.md", "--offline", "--json"]),
+    let doc_json = run_json(
         &mut env,
-        &mut doc_io,
+        &["attribution", "/Projects/Plan.md", "--offline", "--json"],
     )?;
-    let doc_json: Value =
-        serde_json::from_str(&doc_io.stdout_str()).map_err(|e| CliError::Runtime(e.to_string()))?;
     assert_eq!(doc_json["kind"], "document");
     assert_eq!(doc_json["localId"], "doc-plan");
     assert_eq!(doc_json["spans"].as_array().map(Vec::len), Some(1));
@@ -353,13 +368,7 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
         doc_json["attachmentEvents"].as_array().map(Vec::len),
         Some(1)
     );
-    let mut doc_txt_io = MockIo::new();
-    run_cli(
-        &argv(&["attribution", "/Projects/Plan.md", "--offline"]),
-        &mut env,
-        &mut doc_txt_io,
-    )?;
-    let doc_txt = doc_txt_io.stdout_str();
+    let doc_txt = run_stdout(&mut env, &["attribution", "/Projects/Plan.md", "--offline"])?;
     assert!(doc_txt.contains("document.purge"), "doc text: {doc_txt}");
     assert!(
         !doc_txt.contains("epoch 0"),
@@ -371,59 +380,27 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
     Ok(())
 }
 
-fn assert_offline_blob_targets<
-    K: tearleads_host::keychain::KeychainBackend,
-    F: crate::io_ctx::HttpPortFactory,
->(
-    env: &mut crate::io_ctx::CliEnv<K, F>,
+fn assert_offline_blob_targets<K: KeychainBackend, F: HttpPortFactory>(
+    env: &mut CliEnv<K, F>,
 ) -> Result<(), CliError> {
-    let mut blob_io = MockIo::new();
-    run_cli(
-        &argv(&["attribution", "blob-diagram", "--offline", "--json"]),
-        env,
-        &mut blob_io,
-    )?;
-    let blob_json: Value = serde_json::from_str(&blob_io.stdout_str())
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let blob_json = run_json(env, &["attribution", "blob-diagram", "--offline", "--json"])?;
     assert_eq!(blob_json["kind"], "blob");
     assert_eq!(blob_json["events"][0]["uploaderUserId"], "user-bob");
     assert_eq!(blob_json["events"][0]["binderUserId"], "user-cli-test");
 
     // 4. Storage-key target with blob_id = NULL resolves via local_id/slot_id and notes local-only detaches.
-    let mut skey_io = MockIo::new();
-    run_cli(
-        &argv(&["attribution", "skey-no-blob", "--offline", "--json"]),
-        env,
-        &mut skey_io,
-    )?;
-    let skey_json: Value = serde_json::from_str(&skey_io.stdout_str())
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let skey_json = run_json(env, &["attribution", "skey-no-blob", "--offline", "--json"])?;
     assert_eq!(skey_json["kind"], "blob");
     assert!(skey_json["blobId"].is_null());
     assert_eq!(skey_json["events"].as_array().map(Vec::len), Some(1));
 
-    let mut blob_txt_io = MockIo::new();
-    run_cli(
-        &argv(&["attribution", "blob-diagram", "--offline"]),
-        env,
-        &mut blob_txt_io,
-    )?;
-    assert!(
-        blob_txt_io
-            .stdout_str()
-            .contains("detach events reflect detaches performed on this device")
-    );
+    let blob_txt = run_stdout(env, &["attribution", "blob-diagram", "--offline"])?;
+    assert!(blob_txt.contains("detach events reflect detaches performed on this device"));
     Ok(())
 }
 
 fn corrupt_local_doc_history(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> {
-    let mut store = NativeAccountStore::open_persistent(
-        data_dir,
-        TargetName::Development,
-        &id.fingerprint,
-        &id.secret_key,
-        1_700_000_000_000,
-    )?;
+    let mut store = open_store(data_dir, TargetName::Development, id)?;
     let _ = set_document_sync_failure(
         store.db_mut(),
         "documents",
@@ -481,55 +458,25 @@ fn online_history_verify_passes_on_clean_sync_and_fails_nonzero_on_mismatch() ->
 
     let archive = tmp.path().join("seed.tbu");
     let archive_s = archive.to_string_lossy().into_owned();
-    let mut bk_io = MockIo::new();
-    run_cli(
-        &argv(&[
+    let _ = run_stdout(
+        &mut env,
+        &[
             "backup",
             &archive_s,
             "--no-password",
             "--env",
             "development",
-        ]),
-        &mut env,
-        &mut bk_io,
+        ],
     )?;
 
-    let mut ok_io = MockIo::new();
-    run_cli(
-        &argv(&[
-            "history",
-            "verify",
-            DOC_NOTE,
-            "--env",
-            "development",
-            "--json",
-        ]),
-        &mut env,
-        &mut ok_io,
-    )?;
-    let verified: Value =
-        serde_json::from_str(&ok_io.stdout_str()).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let verified = run_dev_json(&mut env, &["history", "verify", DOC_NOTE])?;
     assert_eq!(verified["status"], "verified", "report: {verified}");
     assert!(
         verified["servedUpdateCount"].as_u64().unwrap_or(0) >= 1,
         "report: {verified}"
     );
 
-    let mut attr_io = MockIo::new();
-    run_cli(
-        &argv(&[
-            "attribution",
-            DOC_NOTE,
-            "--offline",
-            "--env",
-            "development",
-            "--json",
-        ]),
-        &mut env,
-        &mut attr_io,
-    )?;
-    let attr_json: Value = serde_json::from_str(&attr_io.stdout_str())
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let attr_json = run_dev_json(&mut env, &["attribution", DOC_NOTE, "--offline"])?;
     assert_eq!(attr_json["kind"], "document");
     assert!(
         !attr_json["linkEvents"].as_array().is_none_or(Vec::is_empty),
@@ -571,21 +518,7 @@ fn online_ephemeral_attribution_verifies_blob_metadata_and_history_verify_syncs_
 
     // 1. Online ephemeral `attribution <blob-id>` verifies remote attachment bindings
     // without downloading encrypted blob bytes.
-    let mut blob_io = MockIo::new();
-    run_cli(
-        &argv(&[
-            "attribution",
-            BLOB_ATT_ID,
-            "--ephemeral",
-            "--env",
-            "development",
-            "--json",
-        ]),
-        &mut env,
-        &mut blob_io,
-    )?;
-    let blob_json: Value = serde_json::from_str(&blob_io.stdout_str())
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let blob_json = run_dev_json(&mut env, &["attribution", BLOB_ATT_ID, "--ephemeral"])?;
     assert_eq!(blob_json["kind"], "blob", "blob report: {blob_json}");
     assert_eq!(blob_json["blobId"], BLOB_ATT_ID, "blob report: {blob_json}");
     assert_eq!(
@@ -604,21 +537,7 @@ fn online_ephemeral_attribution_verifies_blob_metadata_and_history_verify_syncs_
     );
 
     // 2. Online ephemeral `attribution <doc-id>` includes remote attachment provenance.
-    let mut doc_io = MockIo::new();
-    run_cli(
-        &argv(&[
-            "attribution",
-            DOC_NOTE,
-            "--ephemeral",
-            "--env",
-            "development",
-            "--json",
-        ]),
-        &mut env,
-        &mut doc_io,
-    )?;
-    let doc_json: Value =
-        serde_json::from_str(&doc_io.stdout_str()).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let doc_json = run_dev_json(&mut env, &["attribution", DOC_NOTE, "--ephemeral"])?;
     assert_eq!(doc_json["kind"], "document");
     assert_eq!(
         doc_json["attachmentEvents"].as_array().map(Vec::len),
@@ -635,22 +554,7 @@ fn online_ephemeral_attribution_verifies_blob_metadata_and_history_verify_syncs_
 
     // 3. Online ephemeral `history verify <doc-id>` syncs into the empty ephemeral store
     // first and passes verification.
-    let mut hist_io = MockIo::new();
-    run_cli(
-        &argv(&[
-            "history",
-            "verify",
-            DOC_NOTE,
-            "--ephemeral",
-            "--env",
-            "development",
-            "--json",
-        ]),
-        &mut env,
-        &mut hist_io,
-    )?;
-    let hist_json: Value = serde_json::from_str(&hist_io.stdout_str())
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let hist_json = run_dev_json(&mut env, &["history", "verify", DOC_NOTE, "--ephemeral"])?;
     assert_eq!(
         hist_json["status"], "verified",
         "history report: {hist_json}"

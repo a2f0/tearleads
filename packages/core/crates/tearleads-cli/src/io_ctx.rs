@@ -6,9 +6,10 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tearleads_client::ports::{ClockPort, HttpPort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::{IdentityKeyPairs, derive_identity_key_pairs, read_seed_phrase};
+use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::sync::auth::{
     AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
 };
@@ -264,6 +265,17 @@ pub(crate) fn open_account_store<K: KeychainBackend, F: HttpPortFactory>(
         &cred.derived.keys.signing_secret_key,
         now_ms,
     )?)
+}
+
+/// Draws a fresh random CRDT peer id.
+///
+/// # Errors
+/// Returns [`CliError`] when the random source fails.
+pub(crate) fn random_peer_id<R: RngPort + ?Sized>(rng: &mut R) -> Result<u64, CliError> {
+    let mut peer_seed = [0_u8; 32];
+    rng.fill_bytes(&mut peer_seed)
+        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    Ok(derive_peer_id(&peer_seed))
 }
 
 /// Returns `true` when an online command must use an ephemeral in-memory store

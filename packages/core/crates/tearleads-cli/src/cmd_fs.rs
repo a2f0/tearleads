@@ -1,8 +1,7 @@
 //! Virtual Filesystem commands (`fs ls|stat|cat|tree|export|update-note`)
 //! built directly on `tearleads-host::vfs` and `tearleads-host::vfs_write`.
 
-use tearleads_client::ports::{RngPort, StoragePort};
-use tearleads_engine::crdt::derive_peer_id;
+use tearleads_client::ports::StoragePort;
 use tearleads_host::keychain::KeychainBackend;
 use tearleads_host::vfs::{VfsEntryKind, vfs_read_file, vfs_readdir, vfs_stat};
 use tearleads_host::vfs_write::{vfs_export_tree, vfs_update_note};
@@ -10,7 +9,8 @@ use tearleads_host::vfs_write::{vfs_export_tree, vfs_update_note};
 use crate::args::{FsCommand, GlobalOptions};
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, format_bytes, open_account_store, printable, resolve_credential,
+    CliEnv, CliIo, HttpPortFactory, format_bytes, open_account_store, printable, random_peer_id,
+    resolve_credential,
 };
 
 /// Maximum Markdown note size accepted from stdin by `fs update-note` (16 MiB).
@@ -70,11 +70,7 @@ pub(crate) fn run_fs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             file_name,
         } => {
             let content = pending_note_body.unwrap_or_default();
-            let mut peer_seed = [0_u8; 32];
-            env.rng
-                .fill_bytes(&mut peer_seed)
-                .map_err(|e| CliError::Runtime(e.to_string()))?;
-            let peer_id = derive_peer_id(&peer_seed);
+            let peer_id = random_peer_id(&mut env.rng)?;
             let now_iso = env.clock.now_iso();
             let outcome = vfs_update_note(
                 store.db_mut(),

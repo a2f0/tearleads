@@ -14,8 +14,7 @@ use tearleads_client::repos::history::{
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::{
-    create_document_with_peer_id, derive_peer_id, encode_base64, export_all_updates,
-    get_import_blob_metadata,
+    create_document_with_peer_id, encode_base64, export_all_updates, get_import_blob_metadata,
 };
 use tearleads_engine::sync::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
@@ -31,6 +30,7 @@ use tearleads_host::account_store::NativeAccountStore;
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
+use crate::io_ctx::random_peer_id;
 use crate::sync_transfer::{PersonalAccountContext, extract_path_refs_and_hashes};
 use crate::trace::Tracer;
 
@@ -262,10 +262,7 @@ where
     R: RngPort + ?Sized,
 {
     let crypto = PureRustBulkCrypto;
-    let mut peer_seed = [0_u8; 32];
-    rng.fill_bytes(&mut peer_seed)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let peer_id = derive_peer_id(&peer_seed);
+    let peer_id = random_peer_id(rng)?;
     let doc =
         create_document_with_peer_id(peer_id).map_err(|e| CliError::Runtime(e.to_string()))?;
     doc.get_map("container")

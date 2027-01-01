@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::AuthenticatedSession;
 use tearleads_engine::sync::http::SyncHttpClient;
@@ -17,7 +16,7 @@ use tearleads_host::account_store::NativeAccountStore;
 
 use crate::args::GlobalOptions;
 use crate::error::CliError;
-use crate::io_ctx::DerivedIdentity;
+use crate::io_ctx::{DerivedIdentity, random_peer_id};
 use crate::online_sync_containers::crawl_target_container_tree;
 use crate::online_sync_keys::{BootstrapSessionParams, CliSyncSession};
 use crate::online_sync_lanes::CliSyncPorts;
@@ -95,10 +94,7 @@ where
 {
     let (organization_id, root_id) = select_personal_org_and_root(client, params, tracer)?;
     let crypto = PureRustBulkCrypto;
-    let mut peer_seed = [0_u8; 32];
-    rng.fill_bytes(&mut peer_seed)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let own_peer_id = derive_peer_id(&peer_seed);
+    let own_peer_id = random_peer_id(rng)?;
 
     let mut sync = tracer.span("sync device chain", || {
         CliSyncSession::bootstrap(
