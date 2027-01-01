@@ -127,14 +127,16 @@ test("management identifies Stripe and native subscription ownership", async () 
       await getOrganizationBilling(runtime, organizationId, admin.userId, deps);
     return { canCancelDirectly, subscriptionSource };
   };
-  expect(
-    await getOrganizationBillingManagementUrl(
+  const managementUrl = (
+    deps?: Parameters<typeof getOrganizationBillingManagementUrl>[3],
+  ) =>
+    getOrganizationBillingManagementUrl(
       runtime,
       organizationId,
       admin.userId,
-      stripeDeps,
-    ),
-  ).toEqual({ managementUrl: null });
+      deps,
+    );
+  expect(await managementUrl(stripeDeps)).toEqual({ managementUrl: null });
   expect(await snapshotOwner(stripeDeps)).toEqual({
     canCancelDirectly: true,
     subscriptionSource: "stripe",
@@ -169,14 +171,7 @@ test("management identifies Stripe and native subscription ownership", async () 
         }),
       )) as unknown as typeof fetch,
   };
-  expect(
-    await getOrganizationBillingManagementUrl(
-      runtime,
-      organizationId,
-      admin.userId,
-      { revenueCat },
-    ),
-  ).toEqual({
+  expect(await managementUrl({ revenueCat })).toEqual({
     managementUrl: "https://apps.apple.com/account/subscriptions",
   });
   expect(await snapshotOwner()).toEqual({
@@ -185,14 +180,7 @@ test("management identifies Stripe and native subscription ownership", async () 
   });
 
   await updateOrganizationBillingRow(organizationId, { status: "disabled" });
-  expect(
-    await getOrganizationBillingManagementUrl(
-      runtime,
-      organizationId,
-      admin.userId,
-      { revenueCat },
-    ),
-  ).toEqual({
+  expect(await managementUrl({ revenueCat })).toEqual({
     managementUrl: "https://apps.apple.com/account/subscriptions",
   });
   // While the quarantined Stripe subscription has not yet expired, keep
@@ -222,14 +210,7 @@ test("management identifies Stripe and native subscription ownership", async () 
     providerProductId: "price_solo_test",
     status: "disabled",
   });
-  expect(
-    await getOrganizationBillingManagementUrl(
-      runtime,
-      organizationId,
-      admin.userId,
-      stripeDeps,
-    ),
-  ).toEqual({ managementUrl: null });
+  expect(await managementUrl(stripeDeps)).toEqual({ managementUrl: null });
   // A lapsed Stripe identity no longer owns anything: a new checkout may run.
   expect(await snapshotOwner(stripeDeps)).toEqual({
     canCancelDirectly: false,
@@ -245,13 +226,7 @@ test("management identifies Stripe and native subscription ownership", async () 
     subscriptionId: null,
     subscriptionItemId: "si_rotated",
   });
-  expect(
-    await getOrganizationBillingManagementUrl(
-      runtime,
-      organizationId,
-      admin.userId,
-    ),
-  ).toEqual({ managementUrl: null });
+  expect(await managementUrl()).toEqual({ managementUrl: null });
   expect(await snapshotOwner()).toEqual({
     canCancelDirectly: true,
     subscriptionSource: "stripe",

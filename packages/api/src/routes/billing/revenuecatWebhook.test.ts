@@ -9,7 +9,10 @@ import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
-import { registerBillingOrg } from "../../../test/helpers/billing/billingRouteFixtures";
+import {
+  registerBillingOrg,
+  withIsolatedEnv,
+} from "../../../test/helpers/billing/billingRouteFixtures";
 import {
   expectWebhookEventUnclaimed,
   registerLocalPersonalOrg,
@@ -39,6 +42,50 @@ async function expectWebhookOutcome(
   const response = await postWebhook(payload);
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ received: true, outcome });
+}
+
+async function registerLocalCustomOrg() {
+  const { organizationId: personalOrganizationId, user: admin } =
+    await registerBillingOrg();
+  const request = await createOrganizationRequestBody(admin);
+  const created = await submitCreateOrganization(admin, request);
+  expect(created.status).toBe(200);
+  await setTestOrganizationBillingLocal(request.organizationId);
+  return {
+    admin,
+    organizationId: request.organizationId,
+    personalOrganizationId,
+  };
+}
+
+async function applyPurchaseThenExpiration(input: {
+  readonly deltaMs: number;
+  readonly expectedExpirationOutcome: "applied" | "ignored";
+  readonly expectedFinalStatus: "active" | "disabled";
+}) {
+  const { organizationId, user: admin } = await registerLocalPersonalOrg();
+  const base = Date.now();
+  await expectWebhookOutcome(
+    {
+      appUserId: admin.userId,
+      eventTimestampMs: base,
+      organizationId,
+      type: "INITIAL_PURCHASE",
+    },
+    "applied",
+  );
+  await expectWebhookOutcome(
+    {
+      appUserId: admin.userId,
+      eventTimestampMs: base + input.deltaMs,
+      organizationId,
+      type: "EXPIRATION",
+    },
+    input.expectedExpirationOutcome,
+  );
+  expect((await readBilling(organizationId)).status).toBe(
+    input.expectedFinalStatus,
+  );
 }
 
 test("rejects a webhook with a missing or wrong authorization header", async () => {
@@ -112,24 +159,34 @@ test("an admin purchase activates org sync and records the provider", async () =
   expect(billing.purgeAfter).toBeNull();
 });
 
+async function expectInitialPurchaseOutcome(
+  input: Omit<Parameters<typeof webhookBody>[0], "type">,
+  outcome: "applied" | "ignored",
+  expectedBilling: Record<string, unknown>,
+) {
+  await expectWebhookOutcome({ ...input, type: "INITIAL_PURCHASE" }, outcome);
+  expect(await readBilling(input.organizationId)).toMatchObject(
+    expectedBilling,
+  );
+}
+
 test("a native team purchase grants the fixed tier capacity", async () => {
   const { organizationId, user: admin } = await registerLocalPersonalOrg();
 
-  await expectWebhookOutcome(
+  await expectInitialPurchaseOutcome(
     {
       appUserId: admin.userId,
       organizationId,
       productId: "sync_team_5_monthly",
       store: "APP_STORE",
-      type: "INITIAL_PURCHASE",
     },
     "applied",
+    {
+      providerProductId: "sync_team_5_monthly",
+      seatCount: 5,
+      status: "active",
+    },
   );
-  expect(await readBilling(organizationId)).toMatchObject({
-    providerProductId: "sync_team_5_monthly",
-    seatCount: 5,
-    status: "active",
-  });
 });
 
 test("a paid native tier activates but freezes an oversized roster", async () => {
@@ -140,22 +197,21 @@ test("a paid native tier activates but freezes an oversized roster", async () =>
     .delete(organizationBillingStripeSeats)
     .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
 
-  await expectWebhookOutcome(
+  await expectInitialPurchaseOutcome(
     {
       appUserId: admin.userId,
       organizationId,
       productId: "sync_solo_monthly",
       store: "APP_STORE",
-      type: "INITIAL_PURCHASE",
     },
     "applied",
+    {
+      providerCustomerId: admin.userId,
+      providerProductId: "sync_solo_monthly",
+      seatCount: 1,
+      status: "active",
+    },
   );
-  expect(await readBilling(organizationId)).toMatchObject({
-    providerCustomerId: admin.userId,
-    providerProductId: "sync_solo_monthly",
-    seatCount: 1,
-    status: "active",
-  });
   const staleStripeRows = await db
     .select({ id: organizationBillingStripeSeats.id })
     .from(organizationBillingStripeSeats)
@@ -164,53 +220,43 @@ test("a paid native tier activates but freezes an oversized roster", async () =>
 });
 
 test("a native purchase cannot fund a custom organization", async () => {
-  const { organizationId: personalOrganizationId, user: admin } =
-    await registerBillingOrg();
-  const request = await createOrganizationRequestBody(admin);
-  const created = await submitCreateOrganization(admin, request);
-  expect(created.status).toBe(200);
-  expect(request.organizationId).not.toBe(personalOrganizationId);
-  await setTestOrganizationBillingLocal(request.organizationId);
+  const { admin, organizationId, personalOrganizationId } =
+    await registerLocalCustomOrg();
+  expect(organizationId).not.toBe(personalOrganizationId);
 
-  await expectWebhookOutcome(
+  await expectInitialPurchaseOutcome(
     {
       appUserId: admin.userId,
-      organizationId: request.organizationId,
+      organizationId,
       productId: "sync_team_5_monthly",
       store: "APP_STORE",
-      type: "INITIAL_PURCHASE",
     },
     "ignored",
+    {
+      providerCustomerId: null,
+      status: "local",
+    },
   );
-  expect(await readBilling(request.organizationId)).toMatchObject({
-    providerCustomerId: null,
-    status: "local",
-  });
 });
 
 test("a promotional grant can fund an admin's custom organization", async () => {
-  const { user: admin } = await registerBillingOrg();
-  const request = await createOrganizationRequestBody(admin);
-  const created = await submitCreateOrganization(admin, request);
-  expect(created.status).toBe(200);
-  await setTestOrganizationBillingLocal(request.organizationId);
+  const { admin, organizationId } = await registerLocalCustomOrg();
 
-  await expectWebhookOutcome(
+  await expectInitialPurchaseOutcome(
     {
       appUserId: admin.userId,
-      organizationId: request.organizationId,
+      organizationId,
       productId: "sync_team_5_monthly",
       store: "PROMOTIONAL",
-      type: "INITIAL_PURCHASE",
     },
     "applied",
+    {
+      providerCustomerId: admin.userId,
+      providerProductId: "promotional:sync_team_5_monthly",
+      seatCount: 5,
+      status: "active",
+    },
   );
-  expect(await readBilling(request.organizationId)).toMatchObject({
-    providerCustomerId: admin.userId,
-    providerProductId: "promotional:sync_team_5_monthly",
-    seatCount: 5,
-    status: "active",
-  });
 });
 
 test("a duplicate event id is processed only once", async () => {
@@ -273,29 +319,12 @@ test("a cancellation leaves an active subscription untouched", async () => {
 });
 
 test("a stale out-of-order event does not overwrite newer applied billing", async () => {
-  const { organizationId, user: admin } = await registerLocalPersonalOrg();
-  const newer = Date.now();
-
-  await expectWebhookOutcome(
-    {
-      appUserId: admin.userId,
-      eventTimestampMs: newer,
-      organizationId,
-      type: "INITIAL_PURCHASE",
-    },
-    "applied",
-  );
   // A late pre-purchase EXPIRATION must not disable the fresh purchase.
-  await expectWebhookOutcome(
-    {
-      appUserId: admin.userId,
-      eventTimestampMs: newer - 60_000,
-      organizationId,
-      type: "EXPIRATION",
-    },
-    "ignored",
-  );
-  expect((await readBilling(organizationId)).status).toBe("active");
+  await applyPurchaseThenExpiration({
+    deltaMs: -60_000,
+    expectedExpirationOutcome: "ignored",
+    expectedFinalStatus: "active",
+  });
 });
 
 test("an expired grant event records ignored and does not activate sync", async () => {
@@ -315,34 +344,15 @@ test("an expired grant event records ignored and does not activate sync", async 
 });
 
 test("a newer event still applies after an older one", async () => {
-  const { organizationId, user: admin } = await registerLocalPersonalOrg();
-  const base = Date.now();
-
-  await expectWebhookOutcome(
-    {
-      appUserId: admin.userId,
-      eventTimestampMs: base,
-      organizationId,
-      type: "INITIAL_PURCHASE",
-    },
-    "applied",
-  );
-  await expectWebhookOutcome(
-    {
-      appUserId: admin.userId,
-      eventTimestampMs: base + 60_000,
-      organizationId,
-      type: "EXPIRATION",
-    },
-    "applied",
-  );
-  expect((await readBilling(organizationId)).status).toBe("disabled");
+  await applyPurchaseThenExpiration({
+    deltaMs: 60_000,
+    expectedExpirationOutcome: "applied",
+    expectedFinalStatus: "disabled",
+  });
 });
 
 test("the webhook fails closed when the shared secret is not configured", async () => {
-  const previous = process.env[AUTH_ENV_KEY];
-  delete process.env[AUTH_ENV_KEY];
-  try {
+  await withIsolatedEnv({ [AUTH_ENV_KEY]: undefined }, async () => {
     const response = await postWebhook(
       webhookBody({
         appUserId: crypto.randomUUID(),
@@ -352,9 +362,7 @@ test("the webhook fails closed when the shared secret is not configured", async 
       "Bearer anything",
     );
     expect(response.status).toBe(503);
-  } finally {
-    process.env[AUTH_ENV_KEY] = previous;
-  }
+  });
 });
 
 test("a Stripe-store grant defers end-to-end when the lookup fails", async () => {

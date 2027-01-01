@@ -88,6 +88,14 @@ function postCheckoutSession(
   );
 }
 
+function postCancel(organizationId: string, user?: TestUser) {
+  return requestBillingRoute(
+    routeApp,
+    `/organizations/${organizationId}/billing/stripe/cancel`,
+    { method: "POST", ...(user ? { user } : {}) },
+  );
+}
+
 function getStripeOptions(organizationId: string, user: TestUser) {
   return requestBillingRoute(
     routeApp,
@@ -96,81 +104,100 @@ function getStripeOptions(organizationId: string, user: TestUser) {
   );
 }
 
+async function expectOutsiderRejected(
+  send: (
+    organizationId: string,
+    outsider: TestUser,
+  ) => Response | Promise<Response>,
+) {
+  const { organizationId } = await registerBillingOrg();
+  const { user: outsider } = await registerBillingOrg();
+  const response = await send(organizationId, outsider);
+  expect([403, 404]).toContain(response.status);
+}
+
+async function expectCheckoutSessionStatus(
+  body: Record<string, unknown>,
+  expectedStatus: number,
+  options: {
+    readonly billingStatus?: "active" | "trialing";
+    readonly expectedJson?: unknown;
+  } = {},
+) {
+  const { organizationId, user: admin } = await registerBillingOrg();
+  if (options.billingStatus) {
+    await updateOrganizationBillingRow(organizationId, {
+      status: options.billingStatus,
+    });
+  }
+  const response = await postCheckoutSession(organizationId, body, {
+    user: admin,
+  });
+  expect(response.status).toBe(expectedStatus);
+  if (options.expectedJson !== undefined) {
+    expect(await response.json()).toEqual(options.expectedJson);
+  }
+}
+
+async function expectAdminRouteStatus(
+  send: (
+    organizationId: string,
+    admin: TestUser,
+  ) => Response | Promise<Response>,
+  expectedStatus: number,
+  billingStatus?: "active" | "trialing",
+) {
+  const { organizationId, user: admin } = await registerBillingOrg();
+  if (billingStatus) {
+    await updateOrganizationBillingRow(organizationId, {
+      status: billingStatus,
+    });
+  }
+  const response = await send(organizationId, admin);
+  expect(response.status).toBe(expectedStatus);
+}
+
 test("checkout requires authentication", async () => {
   const response = await postCheckout(MISSING_ORG_ID);
   expect(response.status).toBe(401);
 });
 
 test("checkout rejects a non-admin of the organization", async () => {
-  const { organizationId } = await registerBillingOrg();
-  const { user: outsider } = await registerBillingOrg();
-
-  const response = await postCheckout(organizationId, outsider);
-  expect([403, 404]).toContain(response.status);
+  await expectOutsiderRejected(postCheckout);
 });
 
 test("an unconfigured checkout answers 503 for an admin, not an empty body", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-
-  const response = await postCheckout(organizationId, admin);
-  expect(response.status).toBe(503);
+  await expectAdminRouteStatus(postCheckout, 503);
 });
 
 test("an already-active organization cannot start another checkout", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
   // A second confirmed checkout would create a second Stripe subscription for
   // the same org — double billing — so eligibility is refused up front, before
   // any Stripe configuration is even consulted.
-  await updateOrganizationBillingRow(organizationId, { status: "active" });
-
-  const response = await postCheckout(organizationId, admin);
-  expect(response.status).toBe(409);
+  await expectAdminRouteStatus(postCheckout, 409, "active");
 });
 
 test("a trialing organization may start a checkout (pay before the trial ends)", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
   // A trial is a local status with no subscription yet, so committing early is
   // not a duplicate purchase. Eligibility must pass — the request reaches the
   // Stripe layer and fails only on this test env's missing config (503), NOT
   // the 409 an active org gets.
-  await updateOrganizationBillingRow(organizationId, { status: "trialing" });
-
-  const response = await postCheckout(organizationId, admin);
-  expect(response.status).toBe(503);
+  await expectAdminRouteStatus(postCheckout, 503, "trialing");
 });
 
 test("cancel requires authentication", async () => {
-  const response = await requestBillingRoute(
-    routeApp,
-    `/organizations/${MISSING_ORG_ID}/billing/stripe/cancel`,
-    { method: "POST" },
-  );
+  const response = await postCancel(MISSING_ORG_ID);
   expect(response.status).toBe(401);
 });
 
 test("cancel rejects a non-admin of the organization", async () => {
-  const { organizationId } = await registerBillingOrg();
-  const { user: outsider } = await registerBillingOrg();
-
-  const response = await requestBillingRoute(
-    routeApp,
-    `/organizations/${organizationId}/billing/stripe/cancel`,
-    { method: "POST", user: outsider },
-  );
-  expect([403, 404]).toContain(response.status);
+  await expectOutsiderRejected(postCancel);
 });
 
 test("cancel answers 404 for an admin with no cancellable subscription", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-
-  const response = await requestBillingRoute(
-    routeApp,
-    `/organizations/${organizationId}/billing/stripe/cancel`,
-    { method: "POST", user: admin },
-  );
   // Unconfigured / no Stripe subscription: an admin-actionable "nothing to
   // cancel", not an empty 200.
-  expect(response.status).toBe(404);
+  await expectAdminRouteStatus(postCancel, 404);
 });
 
 test("checkout-session requires authentication", async () => {
@@ -181,45 +208,33 @@ test("checkout-session requires authentication", async () => {
 });
 
 test("checkout-session wraps the service result in a 200 { url } body", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-
-  const response = await postCheckoutSession(
-    organizationId,
-    { priceId: "price_sync", returnUrl: "https://app.example/billing" },
-    { user: admin },
-  );
   // Unconfigured in this env, so the URL is null — but the route still wraps it
   // in { url } with a 200, the shape the client validator requires.
-  expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ url: null });
+  await expectCheckoutSessionStatus(
+    { priceId: "price_sync", returnUrl: "https://app.example/billing" },
+    200,
+    { expectedJson: { url: null } },
+  );
 });
 
 test("checkout-session 409s for an already-active organization", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
   // The eligibility guard runs before any Stripe call and propagates its 409
   // through withReturnUrl/respondForOrganization — a second subscription would
   // double-bill.
-  await updateOrganizationBillingRow(organizationId, { status: "active" });
-
-  const response = await postCheckoutSession(
-    organizationId,
+  await expectCheckoutSessionStatus(
     { priceId: "price_sync", returnUrl: "https://app.example/billing" },
-    { user: admin },
+    409,
+    { billingStatus: "active" },
   );
-  expect(response.status).toBe(409);
 });
 
 test("checkout-session rejects a non-http returnUrl", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-
   // The success/cancel URLs are redirect targets, so only http(s) is accepted
   // — this guard holds even under the dev wildcard origin allowlist.
-  const response = await postCheckoutSession(
-    organizationId,
+  await expectCheckoutSessionStatus(
     { returnUrl: "ftp://app.example/billing" },
-    { user: admin },
+    400,
   );
-  expect(response.status).toBe(400);
 });
 
 test("options answer an empty list when unconfigured", async () => {
@@ -286,11 +301,7 @@ test("options reject an organization above the largest tier", async () => {
 });
 
 test("options reject a caller outside the organization", async () => {
-  const { organizationId } = await registerBillingOrg();
-  const { user: outsider } = await registerBillingOrg();
-
-  const response = await getStripeOptions(organizationId, outsider);
-  expect([403, 404]).toContain(response.status);
+  await expectOutsiderRejected(getStripeOptions);
 });
 
 test("options reject a non-admin organization member", async () => {
@@ -307,15 +318,11 @@ test("options reject a non-admin organization member", async () => {
 });
 
 test("checkout-session rejects a javascript returnUrl", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-
   // A javascript: URL must never round-trip into a browser redirect.
-  const response = await postCheckoutSession(
-    organizationId,
+  await expectCheckoutSessionStatus(
     { priceId: "price_sync", returnUrl: "javascript:alert(1)" },
-    { user: admin },
+    400,
   );
-  expect(response.status).toBe(400);
 });
 
 test("wildcard CORS does not widen Stripe return origins", async () => {

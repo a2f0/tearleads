@@ -9,6 +9,9 @@ import {
   type OrganizationBillingResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import type { MiddlewareHandler } from "hono";
+import { createMiddleware } from "hono/factory";
+import type { SessionEnv } from "../../../src/middleware/session";
 import { billingAuthHeader } from "../organizations/organizationBillingHistory";
 import { registerAndAuthenticateWithOrganization } from "../registerUser";
 
@@ -83,6 +86,26 @@ export async function expectOkBillingHistory(
   return body;
 }
 
+export function createTestSessionAuthMiddleware(
+  userId: string,
+): MiddlewareHandler<SessionEnv> {
+  return createMiddleware<SessionEnv>(async (c, next) => {
+    c.set("session", {
+      createdAt: 0,
+      deviceId: null,
+      fingerprint: "test-fingerprint",
+      id: "test-session",
+      ipAddresses: [],
+      lastActiveAt: 0,
+      lastActiveIp: null,
+      twoFactorRequiredOrganizationIds: [],
+      twoFactorVerified: false,
+      userId,
+    });
+    return next();
+  });
+}
+
 export function createEnvIsolator(keys: readonly string[]) {
   const saved = new Map<string, string | undefined>();
   return {
@@ -108,4 +131,22 @@ export function createEnvIsolator(keys: readonly string[]) {
       }
     },
   };
+}
+
+export async function withIsolatedEnv<T>(
+  overrides: Readonly<Record<string, string | undefined>>,
+  run: () => Promise<T>,
+): Promise<T> {
+  const isolator = createEnvIsolator(Object.keys(overrides));
+  isolator.clear();
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value !== undefined) {
+      process.env[key] = value;
+    }
+  }
+  try {
+    return await run();
+  } finally {
+    isolator.restore();
+  }
 }

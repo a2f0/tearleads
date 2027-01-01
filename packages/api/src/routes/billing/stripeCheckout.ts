@@ -4,7 +4,6 @@ import {
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
   getStripeCheckoutOptionsOperation,
-  operationRoutePath,
 } from "@tearleads/validators/operation";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { readBillingReturnOrigins } from "../../billing/returnOrigins";
@@ -18,13 +17,16 @@ import { getStripeCheckoutOptions } from "../../services/billing/stripeCheckoutO
 import { createStripeCheckoutSession } from "../../services/billing/stripeHostedCheckout";
 import { changeStripePlan } from "../../services/billing/stripePlanChange";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
-import { pathParamsValidator } from "../../validators/pathParams";
 import { RequestBodyTooLargeError } from "../../validators/requestBodyTooLarge";
 import type { SafeParseSchema } from "../../validators/schema";
 import {
   type OrganizationsRouterDeps,
   toOrganizationManagerErrorResponse,
 } from "../organizations/shared";
+import {
+  registerOrgBillingBodyRoute,
+  registerOrgBillingRoute,
+} from "./registerOrgBillingRoute";
 
 /**
  * Direct Stripe checkout routes (issue #1654). User-facing routes are authed
@@ -121,45 +123,29 @@ function registerStripeOptionsAndIntentRoutes(
   route: Hono<SessionEnv>,
   { requireAuth, runtime }: OrganizationsRouterDeps,
 ) {
-  route.on(
-    getStripeCheckoutOptionsOperation.method,
-    operationRoutePath(getStripeCheckoutOptionsOperation),
+  registerOrgBillingRoute(
+    route,
     requireAuth,
-    pathParamsValidator(
-      getStripeCheckoutOptionsOperation.params,
-      "Invalid organizationId",
-    ),
-    (c) => {
-      const { organizationId } = c.req.valid("param");
-      return respondForOrganization(
-        c,
-        organizationId,
-        async (id, sessionUserId) =>
-          c.json(await getStripeCheckoutOptions(runtime, id, sessionUserId)),
-      );
-    },
+    getStripeCheckoutOptionsOperation,
+    (c, organizationId) =>
+      respondForOrganization(c, organizationId, async (id, sessionUserId) =>
+        c.json(await getStripeCheckoutOptions(runtime, id, sessionUserId)),
+      ),
   );
 
-  route.on(
-    createStripeCheckoutOperation.method,
-    operationRoutePath(createStripeCheckoutOperation),
+  registerOrgBillingBodyRoute(
+    route,
     requireAuth,
+    createStripeCheckoutOperation,
     jsonRequestValidator(createStripeCheckoutOperation.body),
-    pathParamsValidator(
-      createStripeCheckoutOperation.params,
-      "Invalid organizationId",
-    ),
-    (c) => {
-      const { organizationId } = c.req.valid("param");
-      const { priceId } = c.req.valid("json");
-      return respondForOrganization(c, organizationId, async (id, userId) => {
+    (c, organizationId, { priceId }) =>
+      respondForOrganization(c, organizationId, async (id, userId) => {
         const intent = await createStripeCheckout(runtime, id, userId, priceId);
         if (!intent) {
           return c.json({ error: "Stripe checkout is not configured" }, 503);
         }
         return c.json(intent);
-      });
-    },
+      }),
   );
 }
 
@@ -168,22 +154,16 @@ function registerStripeCheckoutSessionRoute(
   { requireAuth, runtime }: OrganizationsRouterDeps,
   allowedOrigins: readonly string[],
 ) {
-  route.on(
-    createStripeCheckoutSessionOperation.method,
-    operationRoutePath(createStripeCheckoutSessionOperation),
+  registerOrgBillingBodyRoute(
+    route,
     requireAuth,
+    createStripeCheckoutSessionOperation,
     returnUrlRequestValidator(
       createStripeCheckoutSessionOperation.body,
       allowedOrigins,
     ),
-    pathParamsValidator(
-      createStripeCheckoutSessionOperation.params,
-      "Invalid organizationId",
-    ),
-    (c) => {
-      const { organizationId } = c.req.valid("param");
-      const request = c.req.valid("json");
-      return respondForOrganization(c, organizationId, async (id, userId) => {
+    (c, organizationId, request) =>
+      respondForOrganization(c, organizationId, async (id, userId) => {
         const url = await createStripeCheckoutSession(
           runtime,
           id,
@@ -191,8 +171,7 @@ function registerStripeCheckoutSessionRoute(
           request,
         );
         return c.json({ url });
-      });
-    },
+      }),
   );
 }
 
@@ -200,17 +179,12 @@ function registerStripeCancelRoute(
   route: Hono<SessionEnv>,
   { requireAuth, runtime }: OrganizationsRouterDeps,
 ) {
-  route.on(
-    cancelStripeSubscriptionOperation.method,
-    operationRoutePath(cancelStripeSubscriptionOperation),
+  registerOrgBillingRoute(
+    route,
     requireAuth,
-    pathParamsValidator(
-      cancelStripeSubscriptionOperation.params,
-      "Invalid organizationId",
-    ),
-    (c) => {
-      const { organizationId } = c.req.valid("param");
-      return respondForOrganization(c, organizationId, async (id, userId) => {
+    cancelStripeSubscriptionOperation,
+    (c, organizationId) =>
+      respondForOrganization(c, organizationId, async (id, userId) => {
         const result = await cancelStripeSubscription(runtime, id, userId);
         if (!result) {
           // Unconfigured, or no Stripe subscription bound to this org. Not an
@@ -218,8 +192,7 @@ function registerStripeCancelRoute(
           return c.json({ error: "No cancellable subscription" }, 404);
         }
         return c.json({ cancelAt: result.cancelAt });
-      });
-    },
+      }),
   );
 }
 
@@ -227,26 +200,19 @@ function registerStripePlanChangeRoute(
   route: Hono<SessionEnv>,
   { requireAuth, runtime }: OrganizationsRouterDeps,
 ) {
-  route.on(
-    changeStripePlanOperation.method,
-    operationRoutePath(changeStripePlanOperation),
+  registerOrgBillingBodyRoute(
+    route,
     requireAuth,
+    changeStripePlanOperation,
     jsonRequestValidator(changeStripePlanOperation.body),
-    pathParamsValidator(
-      changeStripePlanOperation.params,
-      "Invalid organizationId",
-    ),
-    (c) => {
-      const { organizationId } = c.req.valid("param");
-      const request = c.req.valid("json");
-      return respondForOrganization(c, organizationId, async (id, userId) => {
+    (c, organizationId, request) =>
+      respondForOrganization(c, organizationId, async (id, userId) => {
         const change = await changeStripePlan(runtime, id, userId, request);
         if (!change) {
           return c.json({ error: "Stripe is not configured" }, 503);
         }
         return c.json({ change });
-      });
-    },
+      }),
   );
 }
 

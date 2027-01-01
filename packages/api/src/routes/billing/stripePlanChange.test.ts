@@ -51,6 +51,29 @@ async function withStripe(
   }
 }
 
+async function expectPlanChangeConflict(input: {
+  readonly body: {
+    readonly currentSeatCount: number;
+    readonly priceId: string;
+  };
+  readonly code: string;
+  readonly declinePayment?: boolean;
+  readonly expectedState: Record<string, unknown>;
+}) {
+  const { admin, organizationId, stripe } = await subscribedOrganization({
+    seatCount: 5,
+  });
+  const response = await withStripe(
+    stripe(input.declinePayment).fetchImpl,
+    () => postPlanChange(organizationId, input.body, admin),
+  );
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ code: input.code });
+  expect(await readPlanState(organizationId)).toMatchObject(
+    input.expectedState,
+  );
+}
+
 test("changing the plan requires authentication", async () => {
   const response = await postPlanChange(
     "11111111-1111-4111-8111-111111111111",
@@ -83,45 +106,18 @@ test("an unconfigured plan change answers 503 for an admin", async () => {
 });
 
 test("a declined upgrade answers 409 billing_plan_change_payment_failed", async () => {
-  const { admin, organizationId, stripe } = await subscribedOrganization({
-    seatCount: 5,
-  });
-
-  const response = await withStripe(stripe(true).fetchImpl, () =>
-    postPlanChange(
-      organizationId,
-      { currentSeatCount: 5, priceId: "price_team_10" },
-      admin,
-    ),
-  );
-
-  expect(response.status).toBe(409);
-  expect(await response.json()).toMatchObject({
+  await expectPlanChangeConflict({
+    body: { currentSeatCount: 5, priceId: "price_team_10" },
     code: "billing_plan_change_payment_failed",
-  });
-  expect(await readPlanState(organizationId)).toMatchObject({
-    billing: { seatCount: 5 },
+    declinePayment: true,
+    expectedState: { billing: { seatCount: 5 } },
   });
 });
 
 test("a plan that changed since it was shown answers 409 billing_plan_change_unavailable", async () => {
-  const { admin, organizationId, stripe } = await subscribedOrganization({
-    seatCount: 5,
-  });
-
-  const response = await withStripe(stripe().fetchImpl, () =>
-    postPlanChange(
-      organizationId,
-      { currentSeatCount: 10, priceId: "price_sync" },
-      admin,
-    ),
-  );
-
-  expect(response.status).toBe(409);
-  expect(await response.json()).toMatchObject({
+  await expectPlanChangeConflict({
+    body: { currentSeatCount: 10, priceId: "price_sync" },
     code: "billing_plan_change_unavailable",
-  });
-  expect(await readPlanState(organizationId)).toMatchObject({
-    seats: { desiredRenewalQuantity: 5 },
+    expectedState: { seats: { desiredRenewalQuantity: 5 } },
   });
 });
