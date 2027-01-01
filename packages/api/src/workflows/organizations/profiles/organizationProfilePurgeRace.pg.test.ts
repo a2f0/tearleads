@@ -1,9 +1,7 @@
 import { organizations } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import {
-  defineProfilePurgeRaceTests,
-  organizationProfileRaceTarget,
-} from "../../../../test/helpers/organizations/profilePurgeRace";
+import { defineProfilePurgeRaceTests } from "../../../../test/helpers/organizations/profilePurgeRace";
+import { organizationProfileRaceTarget } from "../../../../test/helpers/organizations/profileRace";
 
 // The organization profile twin of rosterProfilePurgeRace.
 defineProfilePurgeRaceTests({

@@ -2,7 +2,7 @@ import { organizationRosterEntries } from "@tearleads/api-shared/schema";
 import {
   ownerRosterEntryFilter,
   rosterProfileRaceTarget,
-} from "../../../../test/helpers/organizations/profilePurgeRace";
+} from "../../../../test/helpers/organizations/profileRace";
 import { defineProfileUnlinkRaceTests } from "../../../../test/helpers/organizations/profileUnlinkRace";
 
 defineProfileUnlinkRaceTests({

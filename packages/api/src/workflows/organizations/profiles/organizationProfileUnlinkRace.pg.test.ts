@@ -1,6 +1,6 @@
 import { organizations } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { organizationProfileRaceTarget } from "../../../../test/helpers/organizations/profilePurgeRace";
+import { organizationProfileRaceTarget } from "../../../../test/helpers/organizations/profileRace";
 import { defineProfileUnlinkRaceTests } from "../../../../test/helpers/organizations/profileUnlinkRace";
 
 // The organization profile twin of rosterProfileUnlinkRace: a pointer bind

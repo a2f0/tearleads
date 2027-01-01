@@ -1,9 +1,9 @@
 import { organizationRosterEntries } from "@tearleads/api-shared/schema";
+import { defineProfilePurgeRaceTests } from "../../../../test/helpers/organizations/profilePurgeRace";
 import {
-  defineProfilePurgeRaceTests,
   ownerRosterEntryFilter,
   rosterProfileRaceTarget,
-} from "../../../../test/helpers/organizations/profilePurgeRace";
+} from "../../../../test/helpers/organizations/profileRace";
 
 defineProfilePurgeRaceTests({
   bindBehindPurgeTestName:

@@ -17,7 +17,7 @@ import {
   type ProfileRaceTarget,
   registerProfileRacePair,
   settle,
-} from "./profilePurgeRace";
+} from "./profileRace";
 
 async function createProfileUnlinkRaceFixture(
   stampRoot: ProfileContainerStamper,
