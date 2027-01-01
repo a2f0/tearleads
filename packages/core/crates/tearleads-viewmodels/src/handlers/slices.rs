@@ -1,28 +1,9 @@
 //! RPC handler for `tearleads.viewmodels.v1.SliceViewModelService`.
 
-use tearleads_proto::viewmodels::v1::{
-    ContactAddressEventKind as ProtoAddrEvent, ContactAddressStatus as ProtoAddrStatus,
-    OrgRosterNamesEventKind as ProtoRosterEvent, OrgRosterNamesStatus as ProtoRosterStatus,
-    RosterBindingsSource as ProtoBindingsSource, RosterHydrationEventKind as ProtoHydrEvent,
-    RosterHydrationStatus as ProtoHydrStatus, SelfContactEventKind as ProtoSelfEvent,
-    SelfContactStatus as ProtoSelfStatus, SliceViewModelServiceHandler, StringFieldEntry,
-    TransitionContactAddressCreationRequest, TransitionContactAddressCreationResponse,
-    TransitionDocumentHistoryCopyRequest, TransitionDocumentHistoryCopyResponse,
-    TransitionDocumentHistoryRequest, TransitionDocumentHistoryResponse,
-    TransitionDocumentHistoryRestoreRequest, TransitionDocumentHistoryRestoreResponse,
-    TransitionDocumentHistoryVerificationRequest, TransitionDocumentHistoryVerificationResponse,
-    TransitionDocumentSummaryDirectoryRequest, TransitionDocumentSummaryDirectoryResponse,
-    TransitionDocumentSummaryLoadRequest, TransitionDocumentSummaryLoadResponse,
-    TransitionExplorerUploadItemRequest, TransitionExplorerUploadItemResponse,
-    TransitionOrganizationRosterNamesRequest, TransitionOrganizationRosterNamesResponse,
-    TransitionQueueReadLoopRequest, TransitionQueueReadLoopResponse, TransitionQueueReadRequest,
-    TransitionQueueReadResponse, TransitionRosterProfileHydrationRequest,
-    TransitionRosterProfileHydrationResponse, TransitionSelfContactIdentityRequest,
-    TransitionSelfContactIdentityResponse,
-};
+use tearleads_proto::viewmodels::v1 as proto;
+use tearleads_proto::{WireEnum, forward_rpcs, read_variant, wire_enums, write_variant};
 
-use super::wire::{WireEnum, invalid, wire_enums};
-use super::{slices_history, slices_queues};
+use super::{invalid, slices_history, slices_queues};
 use crate::ViewModelError;
 use crate::slices::documents::{
     ContactAddressEvent, ContactAddressState, FieldEntries, transition_contact_address_creation,
@@ -35,179 +16,109 @@ use crate::slices::org_contacts::{
 };
 
 wire_enums! {
-    SelfContactStatus = ProtoSelfStatus { Pending, Failed, Absent, Ready, Refreshing }
-    RosterBindingsSource = ProtoBindingsSource { None, KeepState, UseEvent }
+    SelfContactStatus = proto::SelfContactStatus { Pending, Failed, Absent, Ready, Refreshing };
+    RosterBindingsSource = proto::RosterBindingsSource { None, KeepState, UseEvent };
 }
 
 pub(crate) struct SliceViewModelHandler;
 
-fn from_field_entries(entries: Vec<StringFieldEntry>) -> FieldEntries {
+fn from_field_entries(entries: Vec<proto::StringFieldEntry>) -> FieldEntries {
     entries.into_iter().map(|e| (e.key, e.value)).collect()
 }
 
-fn to_field_entries(entries: FieldEntries) -> Vec<StringFieldEntry> {
+fn to_field_entries(entries: FieldEntries) -> Vec<proto::StringFieldEntry> {
     entries
         .into_iter()
-        .map(|(key, value)| StringFieldEntry { key, value })
+        .map(|(key, value)| proto::StringFieldEntry { key, value })
         .collect()
 }
 
-impl SliceViewModelServiceHandler for SliceViewModelHandler {
+impl proto::SliceViewModelServiceHandler for SliceViewModelHandler {
     type Error = ViewModelError;
 
-    fn transition_document_history(
-        &self,
-        request: TransitionDocumentHistoryRequest,
-    ) -> Result<TransitionDocumentHistoryResponse, Self::Error> {
-        slices_history::handle_document_history(request)
-    }
-
-    fn transition_document_history_copy(
-        &self,
-        request: TransitionDocumentHistoryCopyRequest,
-    ) -> Result<TransitionDocumentHistoryCopyResponse, Self::Error> {
-        slices_history::handle_document_history_copy(request)
-    }
-
-    fn transition_document_history_restore(
-        &self,
-        request: TransitionDocumentHistoryRestoreRequest,
-    ) -> Result<TransitionDocumentHistoryRestoreResponse, Self::Error> {
-        slices_history::handle_document_history_restore(request)
-    }
-
-    fn transition_document_history_verification(
-        &self,
-        request: TransitionDocumentHistoryVerificationRequest,
-    ) -> Result<TransitionDocumentHistoryVerificationResponse, Self::Error> {
-        slices_history::handle_document_history_verification(request)
-    }
-
-    fn transition_queue_read(
-        &self,
-        request: TransitionQueueReadRequest,
-    ) -> Result<TransitionQueueReadResponse, Self::Error> {
-        slices_queues::handle_queue_read(request)
-    }
-
-    fn transition_queue_read_loop(
-        &self,
-        request: TransitionQueueReadLoopRequest,
-    ) -> Result<TransitionQueueReadLoopResponse, Self::Error> {
-        slices_queues::handle_queue_read_loop(&request)
-    }
-
-    fn transition_explorer_upload_item(
-        &self,
-        request: TransitionExplorerUploadItemRequest,
-    ) -> Result<TransitionExplorerUploadItemResponse, Self::Error> {
-        slices_queues::handle_explorer_upload_item(request)
-    }
-
-    fn transition_document_summary_load(
-        &self,
-        request: TransitionDocumentSummaryLoadRequest,
-    ) -> Result<TransitionDocumentSummaryLoadResponse, Self::Error> {
-        slices_queues::handle_document_summary_load(request)
-    }
-
-    fn transition_document_summary_directory(
-        &self,
-        request: TransitionDocumentSummaryDirectoryRequest,
-    ) -> Result<TransitionDocumentSummaryDirectoryResponse, Self::Error> {
-        slices_queues::handle_document_summary_directory(request)
+    forward_rpcs! {
+        proto;
+        transition_document_history(TransitionDocumentHistoryRequest)
+            -> TransitionDocumentHistoryResponse
+            = slices_history::handle_document_history;
+        transition_document_history_copy(TransitionDocumentHistoryCopyRequest)
+            -> TransitionDocumentHistoryCopyResponse
+            = slices_history::handle_document_history_copy;
+        transition_document_history_restore(TransitionDocumentHistoryRestoreRequest)
+            -> TransitionDocumentHistoryRestoreResponse
+            = slices_history::handle_document_history_restore;
+        transition_document_history_verification(TransitionDocumentHistoryVerificationRequest)
+            -> TransitionDocumentHistoryVerificationResponse
+            = slices_history::handle_document_history_verification;
+        transition_queue_read(TransitionQueueReadRequest) -> TransitionQueueReadResponse
+            = slices_queues::handle_queue_read;
+        transition_queue_read_loop(TransitionQueueReadLoopRequest)
+            -> TransitionQueueReadLoopResponse
+            = |request| slices_queues::handle_queue_read_loop(&request);
+        transition_explorer_upload_item(TransitionExplorerUploadItemRequest)
+            -> TransitionExplorerUploadItemResponse
+            = slices_queues::handle_explorer_upload_item;
+        transition_document_summary_load(TransitionDocumentSummaryLoadRequest)
+            -> TransitionDocumentSummaryLoadResponse
+            = slices_queues::handle_document_summary_load;
+        transition_document_summary_directory(TransitionDocumentSummaryDirectoryRequest)
+            -> TransitionDocumentSummaryDirectoryResponse
+            = slices_queues::handle_document_summary_directory;
     }
 
     fn transition_contact_address_creation(
         &self,
-        req: TransitionContactAddressCreationRequest,
-    ) -> Result<TransitionContactAddressCreationResponse, Self::Error> {
-        let current = match ProtoAddrStatus::try_from(req.status) {
-            Ok(ProtoAddrStatus::Creating) => ContactAddressState::Creating,
-            Ok(ProtoAddrStatus::Refused) => ContactAddressState::Refused,
-            Ok(ProtoAddrStatus::Unconfirmed) => ContactAddressState::Unconfirmed {
-                id: req.current_id,
-                fields: from_field_entries(req.current_fields),
-            },
-            Ok(ProtoAddrStatus::Identified) => ContactAddressState::Identified {
-                id: req.current_id,
-                fields: from_field_entries(req.current_fields),
-            },
-            Ok(ProtoAddrStatus::Updating) => ContactAddressState::Updating {
+        req: proto::TransitionContactAddressCreationRequest,
+    ) -> Result<proto::TransitionContactAddressCreationResponse, Self::Error> {
+        let current = read_variant!(req.status, proto::ContactAddressStatus => ContactAddressState {
+            Creating, Refused,
+            Unconfirmed { id: req.current_id, fields: from_field_entries(req.current_fields) },
+            Identified { id: req.current_id, fields: from_field_entries(req.current_fields) },
+            Updating {
                 id: req.current_id,
                 fields: from_field_entries(req.current_fields),
                 patch: from_field_entries(req.current_patch),
             },
-            _ => return Err(invalid("invalid ContactAddressStatus")),
-        };
-        let event = match ProtoAddrEvent::try_from(req.event_kind) {
-            Ok(ProtoAddrEvent::Refused) => ContactAddressEvent::Refused,
-            Ok(ProtoAddrEvent::Retry) => ContactAddressEvent::Retry,
-            Ok(ProtoAddrEvent::Returned) => ContactAddressEvent::Returned {
-                id: req.event_id,
-                fields: from_field_entries(req.event_fields),
-            },
-            Ok(ProtoAddrEvent::Reconciled) => ContactAddressEvent::Reconciled {
-                exists: req.event_exists,
-            },
-            Ok(ProtoAddrEvent::Edit) => ContactAddressEvent::Edit {
-                fields: from_field_entries(req.event_fields),
-            },
-            Ok(ProtoAddrEvent::Saved) => ContactAddressEvent::Saved,
-            _ => return Err(invalid("invalid ContactAddressEventKind")),
-        };
+        });
+        let event = read_variant!(
+            req.event_kind,
+            proto::ContactAddressEventKind => ContactAddressEvent {
+                Refused, Retry,
+                Returned { id: req.event_id, fields: from_field_entries(req.event_fields) },
+                Reconciled { exists: req.event_exists },
+                Edit { fields: from_field_entries(req.event_fields) },
+                Saved,
+            }
+        );
         let (next, changed) = transition_contact_address_creation(current, event);
-        let mut reply = TransitionContactAddressCreationResponse {
+        let mut reply = proto::TransitionContactAddressCreationResponse {
             changed,
-            ..TransitionContactAddressCreationResponse::default()
+            ..proto::TransitionContactAddressCreationResponse::default()
         };
-        reply.status = match next {
-            ContactAddressState::Creating => ProtoAddrStatus::Creating,
-            ContactAddressState::Refused => ProtoAddrStatus::Refused,
-            ContactAddressState::Unconfirmed { id, fields } => {
-                reply.id = id;
-                reply.fields = to_field_entries(fields);
-                ProtoAddrStatus::Unconfirmed
-            }
-            ContactAddressState::Identified { id, fields } => {
-                reply.id = id;
-                reply.fields = to_field_entries(fields);
-                ProtoAddrStatus::Identified
-            }
-            ContactAddressState::Updating { id, fields, patch } => {
-                reply.id = id;
-                reply.fields = to_field_entries(fields);
-                reply.patch = to_field_entries(patch);
-                ProtoAddrStatus::Updating
-            }
-        }
-        .into();
+        write_variant!(reply, next, ContactAddressState => proto::ContactAddressStatus {
+            Creating, Refused,
+            Unconfirmed { id, fields: to_field_entries(fields) },
+            Identified { id, fields: to_field_entries(fields) },
+            Updating { id, fields: to_field_entries(fields), patch: to_field_entries(patch) },
+        });
         Ok(reply)
     }
 
     fn transition_self_contact_identity(
         &self,
-        req: TransitionSelfContactIdentityRequest,
-    ) -> Result<TransitionSelfContactIdentityResponse, Self::Error> {
+        req: proto::TransitionSelfContactIdentityRequest,
+    ) -> Result<proto::TransitionSelfContactIdentityResponse, Self::Error> {
         let current = SelfContactStatus::from_wire(req.status)?;
-        let event = match ProtoSelfEvent::try_from(req.event_kind) {
-            Ok(ProtoSelfEvent::Started) => SelfContactEvent::Started {
-                same_source: req.same_source,
-                preserve: req.preserve,
-            },
-            Ok(ProtoSelfEvent::Resolved) => SelfContactEvent::Resolved {
-                same_request: req.same_request,
-            },
-            Ok(ProtoSelfEvent::Failed) => SelfContactEvent::Failed {
-                same_request: req.same_request,
-            },
-            Ok(ProtoSelfEvent::Absent) => SelfContactEvent::Absent,
-            _ => return Err(invalid("invalid SelfContactEventKind")),
-        };
+        let event = read_variant!(req.event_kind, proto::SelfContactEventKind => SelfContactEvent {
+            Started { same_source: req.same_source, preserve: req.preserve },
+            Resolved { same_request: req.same_request },
+            Failed { same_request: req.same_request },
+            Absent,
+        });
         let (next, preserve_state_authority, changed) =
             transition_self_contact_identity(current, event);
         let status = next.to_wire();
-        Ok(TransitionSelfContactIdentityResponse {
+        Ok(proto::TransitionSelfContactIdentityResponse {
             status,
             preserve_state_authority,
             changed,
@@ -216,106 +127,83 @@ impl SliceViewModelServiceHandler for SliceViewModelHandler {
 
     fn transition_organization_roster_names(
         &self,
-        req: TransitionOrganizationRosterNamesRequest,
-    ) -> Result<TransitionOrganizationRosterNamesResponse, Self::Error> {
-        let current = match ProtoRosterStatus::try_from(req.status) {
-            Ok(ProtoRosterStatus::Inactive) => OrgRosterNamesState::Inactive,
-            Ok(ProtoRosterStatus::Loading) => OrgRosterNamesState::Loading {
-                scope_key: req.current_scope_key,
-            },
-            Ok(ProtoRosterStatus::Failed) => OrgRosterNamesState::Failed {
-                scope_key: req.current_scope_key,
-            },
-            Ok(ProtoRosterStatus::Ready) => OrgRosterNamesState::Ready {
-                scope_key: req.current_scope_key,
-            },
-            _ => return Err(invalid("invalid OrgRosterNamesStatus")),
-        };
-        let event = match ProtoRosterEvent::try_from(req.event_kind) {
-            Ok(ProtoRosterEvent::ScopeChanged) => OrgRosterNamesEvent::ScopeChanged {
-                scope_key: req.event_scope_key,
-            },
-            Ok(ProtoRosterEvent::Loaded) => OrgRosterNamesEvent::Loaded {
-                scope_key: req
-                    .event_scope_key
-                    .ok_or_else(|| invalid("loaded event requires event_scope_key"))?,
-                has_directory: req.event_has_directory,
-            },
-            Ok(ProtoRosterEvent::Failed) => OrgRosterNamesEvent::Failed {
-                scope_key: req
-                    .event_scope_key
-                    .ok_or_else(|| invalid("failed event requires event_scope_key"))?,
-            },
-            _ => return Err(invalid("invalid OrgRosterNamesEventKind")),
-        };
+        req: proto::TransitionOrganizationRosterNamesRequest,
+    ) -> Result<proto::TransitionOrganizationRosterNamesResponse, Self::Error> {
+        let current = read_variant!(req.status, proto::OrgRosterNamesStatus => OrgRosterNamesState {
+            Inactive,
+            Loading { scope_key: req.current_scope_key },
+            Failed { scope_key: req.current_scope_key },
+            Ready { scope_key: req.current_scope_key },
+        });
+        let event = read_variant!(
+            req.event_kind,
+            proto::OrgRosterNamesEventKind => OrgRosterNamesEvent {
+                ScopeChanged { scope_key: req.event_scope_key },
+                Loaded {
+                    scope_key: req
+                        .event_scope_key
+                        .ok_or_else(|| invalid("loaded event requires event_scope_key"))?,
+                    has_directory: req.event_has_directory,
+                },
+                Failed {
+                    scope_key: req
+                        .event_scope_key
+                        .ok_or_else(|| invalid("failed event requires event_scope_key"))?,
+                },
+            }
+        );
         let (next, use_event_payload, changed) =
             transition_organization_roster_names(current, event);
-        let (status, scope_key) = match next {
-            OrgRosterNamesState::Inactive => (ProtoRosterStatus::Inactive, String::new()),
-            OrgRosterNamesState::Loading { scope_key } => (ProtoRosterStatus::Loading, scope_key),
-            OrgRosterNamesState::Failed { scope_key } => (ProtoRosterStatus::Failed, scope_key),
-            OrgRosterNamesState::Ready { scope_key } => (ProtoRosterStatus::Ready, scope_key),
-        };
-        Ok(TransitionOrganizationRosterNamesResponse {
-            status: status.into(),
-            scope_key,
+        let mut reply = proto::TransitionOrganizationRosterNamesResponse {
             use_event_payload,
             changed,
-        })
+            ..proto::TransitionOrganizationRosterNamesResponse::default()
+        };
+        write_variant!(reply, next, OrgRosterNamesState => proto::OrgRosterNamesStatus {
+            Inactive,
+            Loading { scope_key },
+            Failed { scope_key },
+            Ready { scope_key },
+        });
+        Ok(reply)
     }
 
     fn transition_roster_profile_hydration(
         &self,
-        req: TransitionRosterProfileHydrationRequest,
-    ) -> Result<TransitionRosterProfileHydrationResponse, Self::Error> {
-        let current = match ProtoHydrStatus::try_from(req.status) {
-            Ok(ProtoHydrStatus::Disabled) => RosterHydrationState::Disabled,
-            Ok(ProtoHydrStatus::Idle) => RosterHydrationState::Idle,
-            Ok(ProtoHydrStatus::AwaitingContainer) => RosterHydrationState::AwaitingContainer,
-            Ok(ProtoHydrStatus::Running) => RosterHydrationState::Running {
-                attempt: req.current_attempt,
-                containers_changed: req.current_containers_changed,
-            },
-            Ok(ProtoHydrStatus::WaitingBusy) => RosterHydrationState::WaitingBusy {
-                attempt: req.current_attempt,
-            },
-            Ok(ProtoHydrStatus::Done) => RosterHydrationState::Done,
-            _ => return Err(invalid("invalid RosterHydrationStatus")),
-        };
-        let event = match ProtoHydrEvent::try_from(req.event_kind) {
-            Ok(ProtoHydrEvent::ProfilesMissing) => RosterHydrationEvent::ProfilesMissing {
-                has_bindings: req.event_has_bindings,
-            },
-            Ok(ProtoHydrEvent::ContainersChanged) => RosterHydrationEvent::ContainersChanged,
-            Ok(ProtoHydrEvent::ContainerMissing) => RosterHydrationEvent::ContainerMissing,
-            Ok(ProtoHydrEvent::Finished) => RosterHydrationEvent::Finished,
-            Ok(ProtoHydrEvent::Busy) => RosterHydrationEvent::Busy,
-            Ok(ProtoHydrEvent::BusyPauseEnded) => RosterHydrationEvent::BusyPauseEnded,
-            _ => return Err(invalid("invalid RosterHydrationEventKind")),
-        };
+        req: proto::TransitionRosterProfileHydrationRequest,
+    ) -> Result<proto::TransitionRosterProfileHydrationResponse, Self::Error> {
+        let current = read_variant!(
+            req.status,
+            proto::RosterHydrationStatus => RosterHydrationState {
+                Disabled, Idle, AwaitingContainer,
+                Running {
+                    attempt: req.current_attempt,
+                    containers_changed: req.current_containers_changed,
+                },
+                WaitingBusy { attempt: req.current_attempt },
+                Done,
+            }
+        );
+        let event = read_variant!(
+            req.event_kind,
+            proto::RosterHydrationEventKind => RosterHydrationEvent {
+                ProfilesMissing { has_bindings: req.event_has_bindings },
+                ContainersChanged, ContainerMissing, Finished, Busy, BusyPauseEnded,
+            }
+        );
         let (next, src, changed) = transition_roster_profile_hydration(current, event);
-        let (status, attempt, containers_changed) = match next {
-            RosterHydrationState::Disabled => (ProtoHydrStatus::Disabled, 0.0, false),
-            RosterHydrationState::Idle => (ProtoHydrStatus::Idle, 0.0, false),
-            RosterHydrationState::AwaitingContainer => {
-                (ProtoHydrStatus::AwaitingContainer, 0.0, false)
-            }
-            RosterHydrationState::Running {
-                attempt,
-                containers_changed,
-            } => (ProtoHydrStatus::Running, attempt, containers_changed),
-            RosterHydrationState::WaitingBusy { attempt } => {
-                (ProtoHydrStatus::WaitingBusy, attempt, false)
-            }
-            RosterHydrationState::Done => (ProtoHydrStatus::Done, 0.0, false),
-        };
         let bindings_source = src.to_wire();
-        Ok(TransitionRosterProfileHydrationResponse {
-            status: status.into(),
-            attempt,
-            containers_changed,
+        let mut reply = proto::TransitionRosterProfileHydrationResponse {
             bindings_source,
             changed,
-        })
+            ..proto::TransitionRosterProfileHydrationResponse::default()
+        };
+        write_variant!(reply, next, RosterHydrationState => proto::RosterHydrationStatus {
+            Disabled, Idle, AwaitingContainer,
+            Running { attempt, containers_changed },
+            WaitingBusy { attempt },
+            Done,
+        });
+        Ok(reply)
     }
 }

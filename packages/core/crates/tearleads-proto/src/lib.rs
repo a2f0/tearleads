@@ -1,6 +1,9 @@
 //! Generated Protobuf message types for Tearleads core.
 
+mod wire;
+
 pub use prost::{DecodeError, Message};
+pub use wire::{UnknownVariant, WireEnum};
 
 /// Rejects an empty Protobuf RPC method name with `on_empty`.
 ///

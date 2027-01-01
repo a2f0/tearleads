@@ -2,27 +2,10 @@
 //! (catalog, MIME/import classification, calendar recurrence, and to-do
 //! fractional ordering/recurrence).
 
-use tearleads_proto::viewmodels::v1::{
-    self as proto, CalendarDateMathOp as ProtoDateOp, CalendarDateMathRequest,
-    CalendarDateMathResponse, CalendarOccurrenceSpan as ProtoOccSpan,
-    ClassifyDocumentFileImportRequest, ClassifyDocumentFileImportResponse,
-    ClassifyDocumentKindRequest, ClassifyDocumentKindResponse, ComputeTodoRecurrenceRequest,
-    ComputeTodoRecurrenceResponse, ExpandCalendarOccurrencesRequest,
-    ExpandCalendarOccurrencesResponse, InferFileMimeTypeRequest, InferFileMimeTypeResponse,
-    OrderKeyBetweenRequest, OrderKeyBetweenResponse, OrderedSiblingMessage,
-    PlanOrderPlacementRequest, PlanOrderPlacementResponse, ProjectDocumentRequest,
-    ProjectDocumentResponse, ResolveRepresentativeOccurrenceRequest,
-    ResolveRepresentativeOccurrenceResponse, TodoDueStatus as ProtoDueStatus,
-    TransitionCalendarDocumentViewRequest, TransitionCalendarDocumentViewResponse,
-    TransitionPdfPreviewRequest, TransitionPdfPreviewResponse,
-    TransitionPrimaryDocumentSaveRequest, TransitionPrimaryDocumentSaveResponse,
-    TransitionStructuredDocumentEditingRequest, TransitionStructuredDocumentEditingResponse,
-    TransitionTodoListViewRequest, TransitionTodoListViewResponse, ValidateDocumentValueRequest,
-    ValidateDocumentValueResponse,
-};
+use tearleads_proto::viewmodels::v1 as proto;
+use tearleads_proto::{WireEnum, forward_rpcs, read_variant, wire_enums};
 
-use super::wire::{WireEnum, invalid, wire_enums};
-use super::{documents_machines, documents_projectors};
+use super::{documents_machines, documents_projectors, invalid};
 use crate::ViewModelError;
 use crate::documents::calendar::{
     CalendarRepeat, CalendarSeriesInput, expand_calendar_occurrences,
@@ -40,7 +23,7 @@ use crate::documents::todo::{
 };
 
 wire_enums! {
-    TodoDueStatus = ProtoDueStatus { None, Overdue, Today, Upcoming }
+    TodoDueStatus = proto::TodoDueStatus { None, Overdue, Today, Upcoming };
 }
 
 pub(crate) struct DocumentProjectorHandler<const PAGE_ONLY: bool = false>;
@@ -52,10 +35,10 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
 
     fn classify_document_kind(
         &self,
-        req: ClassifyDocumentKindRequest,
-    ) -> Result<ClassifyDocumentKindResponse, Self::Error> {
+        req: proto::ClassifyDocumentKindRequest,
+    ) -> Result<proto::ClassifyDocumentKindResponse, Self::Error> {
         let out = classify_document_kind(&req.kind);
-        Ok(ClassifyDocumentKindResponse {
+        Ok(proto::ClassifyDocumentKindResponse {
             is_upload_only: out.is_upload_only,
             is_file_backed: out.is_file_backed,
             is_creatable: out.is_creatable,
@@ -64,8 +47,8 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
 
     fn project_document(
         &self,
-        req: ProjectDocumentRequest,
-    ) -> Result<ProjectDocumentResponse, Self::Error> {
+        req: proto::ProjectDocumentRequest,
+    ) -> Result<proto::ProjectDocumentResponse, Self::Error> {
         if PAGE_ONLY {
             documents_projectors::handle_project_document_page(req)
         } else {
@@ -73,19 +56,18 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
         }
     }
 
-    fn validate_document_value(
-        &self,
-        req: ValidateDocumentValueRequest,
-    ) -> Result<ValidateDocumentValueResponse, Self::Error> {
-        documents_projectors::handle_validate_document_value(&req)
+    forward_rpcs! {
+        proto;
+        validate_document_value(ValidateDocumentValueRequest) -> ValidateDocumentValueResponse
+            = |request| documents_projectors::handle_validate_document_value(&request);
     }
 
     fn infer_file_mime_type(
         &self,
-        req: InferFileMimeTypeRequest,
-    ) -> Result<InferFileMimeTypeResponse, Self::Error> {
+        req: proto::InferFileMimeTypeRequest,
+    ) -> Result<proto::InferFileMimeTypeResponse, Self::Error> {
         let out = infer_file_mime_type(&req.file_name, &req.declared_mime_type);
-        Ok(InferFileMimeTypeResponse {
+        Ok(proto::InferFileMimeTypeResponse {
             extension: out.extension,
             normalized_declared_mime: out.normalized_declared_mime,
             inferred_mime_type: out.inferred_mime_type,
@@ -94,10 +76,10 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
 
     fn classify_document_file_import(
         &self,
-        req: ClassifyDocumentFileImportRequest,
-    ) -> Result<ClassifyDocumentFileImportResponse, Self::Error> {
+        req: proto::ClassifyDocumentFileImportRequest,
+    ) -> Result<proto::ClassifyDocumentFileImportResponse, Self::Error> {
         let out = classify_document_file_import(&req.file_name, &req.declared_mime_type);
-        Ok(ClassifyDocumentFileImportResponse {
+        Ok(proto::ClassifyDocumentFileImportResponse {
             document_kind: out.document_kind.to_owned(),
             inferred_mime_type: out.inferred_mime_type,
             is_binary_max_size: out.is_binary_max_size,
@@ -106,42 +88,29 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
 
     fn calendar_date_math(
         &self,
-        req: CalendarDateMathRequest,
-    ) -> Result<CalendarDateMathResponse, Self::Error> {
-        match ProtoDateOp::try_from(req.op) {
-            Ok(ProtoDateOp::AddDays) => Ok(CalendarDateMathResponse {
-                date_iso: add_days_iso(&req.date_iso, i64::from(req.delta)),
-                diff_days: 0,
-            }),
-            Ok(ProtoDateOp::DiffDays) => {
+        req: proto::CalendarDateMathRequest,
+    ) -> Result<proto::CalendarDateMathResponse, Self::Error> {
+        let mut reply = proto::CalendarDateMathResponse::default();
+        let delta = i64::from(req.delta);
+        reply.date_iso = read_variant!(req.op, proto::CalendarDateMathOp {
+            AddDays => add_days_iso(&req.date_iso, delta),
+            DiffDays => {
                 let diff = diff_days_iso(&req.date_iso, &req.end_date_iso);
-                let diff_days = i32::try_from(diff)
+                reply.diff_days = i32::try_from(diff)
                     .map_err(|_| invalid("date difference overflows 32-bit range"))?;
-                Ok(CalendarDateMathResponse {
-                    date_iso: String::new(),
-                    diff_days,
-                })
-            }
-            Ok(ProtoDateOp::AddMonthsAnchored) => Ok(CalendarDateMathResponse {
-                date_iso: add_months_anchored_iso(&req.date_iso, i64::from(req.delta)),
-                diff_days: 0,
-            }),
-            Ok(ProtoDateOp::StartOfWeek) => Ok(CalendarDateMathResponse {
-                date_iso: start_of_week_iso(&req.date_iso, req.week_starts_on),
-                diff_days: 0,
-            }),
-            Ok(ProtoDateOp::EndOfWeek) => Ok(CalendarDateMathResponse {
-                date_iso: end_of_week_iso(&req.date_iso, req.week_starts_on),
-                diff_days: 0,
-            }),
-            _ => Err(invalid("invalid CalendarDateMathOp")),
-        }
+                String::new()
+            },
+            AddMonthsAnchored => add_months_anchored_iso(&req.date_iso, delta),
+            StartOfWeek => start_of_week_iso(&req.date_iso, req.week_starts_on),
+            EndOfWeek => end_of_week_iso(&req.date_iso, req.week_starts_on),
+        });
+        Ok(reply)
     }
 
     fn expand_calendar_occurrences(
         &self,
-        req: ExpandCalendarOccurrencesRequest,
-    ) -> Result<ExpandCalendarOccurrencesResponse, Self::Error> {
+        req: proto::ExpandCalendarOccurrencesRequest,
+    ) -> Result<proto::ExpandCalendarOccurrencesResponse, Self::Error> {
         let input = CalendarSeriesInput {
             start_date: &req.start_date,
             end_date: &req.end_date,
@@ -152,10 +121,10 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
         };
         let limit = req.limit.and_then(|v| usize::try_from(v).ok());
         let spans = expand_calendar_occurrences(&input, &req.range_start, &req.range_end, limit);
-        Ok(ExpandCalendarOccurrencesResponse {
+        Ok(proto::ExpandCalendarOccurrencesResponse {
             occurrences: spans
                 .into_iter()
-                .map(|span| ProtoOccSpan {
+                .map(|span| proto::CalendarOccurrenceSpan {
                     start_date: span.start_date,
                     end_date: span.end_date,
                 })
@@ -165,8 +134,8 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
 
     fn resolve_representative_occurrence(
         &self,
-        req: ResolveRepresentativeOccurrenceRequest,
-    ) -> Result<ResolveRepresentativeOccurrenceResponse, Self::Error> {
+        req: proto::ResolveRepresentativeOccurrenceRequest,
+    ) -> Result<proto::ResolveRepresentativeOccurrenceResponse, Self::Error> {
         let input = CalendarSeriesInput {
             start_date: &req.start_date,
             end_date: &req.end_date,
@@ -176,7 +145,7 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
             exdates: &req.exdates,
         };
         let span = resolve_representative_occurrence(&input, &req.today_iso);
-        Ok(ResolveRepresentativeOccurrenceResponse {
+        Ok(proto::ResolveRepresentativeOccurrenceResponse {
             start_date: span.start_date,
             end_date: span.end_date,
         })
@@ -184,16 +153,16 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
 
     fn order_key_between(
         &self,
-        req: OrderKeyBetweenRequest,
-    ) -> Result<OrderKeyBetweenResponse, Self::Error> {
+        req: proto::OrderKeyBetweenRequest,
+    ) -> Result<proto::OrderKeyBetweenResponse, Self::Error> {
         let key = order_key_between(req.lower.as_deref(), req.upper.as_deref())?;
-        Ok(OrderKeyBetweenResponse { key })
+        Ok(proto::OrderKeyBetweenResponse { key })
     }
 
     fn plan_order_placement(
         &self,
-        req: PlanOrderPlacementRequest,
-    ) -> Result<PlanOrderPlacementResponse, Self::Error> {
+        req: proto::PlanOrderPlacementRequest,
+    ) -> Result<proto::PlanOrderPlacementResponse, Self::Error> {
         let siblings: Vec<OrderedSibling> = req
             .siblings
             .into_iter()
@@ -203,10 +172,10 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
             })
             .collect();
         let writes = plan_order_placement(&siblings, req.index, &req.moving_id)?;
-        Ok(PlanOrderPlacementResponse {
+        Ok(proto::PlanOrderPlacementResponse {
             writes: writes
                 .into_iter()
-                .map(|item| OrderedSiblingMessage {
+                .map(|item| proto::OrderedSiblingMessage {
                     id: item.id,
                     order: item.order,
                 })
@@ -216,8 +185,8 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
 
     fn compute_todo_recurrence(
         &self,
-        req: ComputeTodoRecurrenceRequest,
-    ) -> Result<ComputeTodoRecurrenceResponse, Self::Error> {
+        req: proto::ComputeTodoRecurrenceRequest,
+    ) -> Result<proto::ComputeTodoRecurrenceResponse, Self::Error> {
         let due_status = todo_due_status(&req.due_date, &req.today_iso).to_wire();
         let next_due_date = if req.repeat.is_empty() {
             String::new()
@@ -226,44 +195,26 @@ impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
                 .ok_or_else(|| invalid(&format!("Unknown repeat {}", req.repeat)))?;
             next_todo_occurrence(&req.due_date, repeat, &req.today_iso)
         };
-        Ok(ComputeTodoRecurrenceResponse {
+        Ok(proto::ComputeTodoRecurrenceResponse {
             next_due_date,
             due_status,
         })
     }
 
-    fn transition_structured_document_editing(
-        &self,
-        req: TransitionStructuredDocumentEditingRequest,
-    ) -> Result<TransitionStructuredDocumentEditingResponse, Self::Error> {
-        documents_machines::handle_structured_editing(&req)
-    }
-
-    fn transition_todo_list_view(
-        &self,
-        req: TransitionTodoListViewRequest,
-    ) -> Result<TransitionTodoListViewResponse, Self::Error> {
-        documents_machines::handle_todo_list_view(req)
-    }
-
-    fn transition_calendar_document_view(
-        &self,
-        req: TransitionCalendarDocumentViewRequest,
-    ) -> Result<TransitionCalendarDocumentViewResponse, Self::Error> {
-        documents_machines::handle_calendar_document_view(req)
-    }
-
-    fn transition_pdf_preview(
-        &self,
-        req: TransitionPdfPreviewRequest,
-    ) -> Result<TransitionPdfPreviewResponse, Self::Error> {
-        documents_machines::handle_pdf_preview(req)
-    }
-
-    fn transition_primary_document_save(
-        &self,
-        req: TransitionPrimaryDocumentSaveRequest,
-    ) -> Result<TransitionPrimaryDocumentSaveResponse, Self::Error> {
-        documents_machines::handle_primary_document_save(req)
+    forward_rpcs! {
+        proto;
+        transition_structured_document_editing(TransitionStructuredDocumentEditingRequest)
+            -> TransitionStructuredDocumentEditingResponse
+            = |request| documents_machines::handle_structured_editing(&request);
+        transition_todo_list_view(TransitionTodoListViewRequest) -> TransitionTodoListViewResponse
+            = documents_machines::handle_todo_list_view;
+        transition_calendar_document_view(TransitionCalendarDocumentViewRequest)
+            -> TransitionCalendarDocumentViewResponse
+            = documents_machines::handle_calendar_document_view;
+        transition_pdf_preview(TransitionPdfPreviewRequest) -> TransitionPdfPreviewResponse
+            = documents_machines::handle_pdf_preview;
+        transition_primary_document_save(TransitionPrimaryDocumentSaveRequest)
+            -> TransitionPrimaryDocumentSaveResponse
+            = documents_machines::handle_primary_document_save;
     }
 }
