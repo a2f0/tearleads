@@ -12,15 +12,15 @@ use tearleads_proto::engine::v1::{
     GetSliceSnapshotRequest, GetSliceSnapshotResponse, ListContainersRequest,
     ListContainersResponse, ListRecoveryFoldersRequest, ListRecoveryFoldersResponse,
     MoveContainerRequest, MoveContainerResponse, OrganizationIdFilter, RenameContainerRequest,
-    RenameContainerResponse, SaveDocumentResponse, SetContainerIconRequest,
-    SetContainerIconResponse, SetContainerPrimaryDocumentRequest,
-    SetContainerPrimaryDocumentResponse, UpsertContainerRequest, UpsertContainerResponse,
-    get_slice_snapshot_request, get_slice_snapshot_response,
+    RenameContainerResponse, SetContainerIconRequest, SetContainerIconResponse,
+    SetContainerPrimaryDocumentRequest, SetContainerPrimaryDocumentResponse,
+    UpsertContainerRequest, get_slice_snapshot_request, get_slice_snapshot_response,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::save_doc_proto_req;
+use crate::tests_proto_calls::listed_folder;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 #[path = "tests_proto_local_copies.rs"]
@@ -95,19 +95,16 @@ fn proto_containers_crud_and_search() -> TestRes {
     assert!(!boot_root(&mut h, "root-p1", "org-p1")?.created);
     assert_eq!(h.slice_rev("explorer")?, Some(rev_after_boot));
 
-    let upserted: UpsertContainerResponse = h.call(
-        &ctr_rpc("UpsertContainer"),
-        &UpsertContainerRequest {
-            id: "child-p1".to_owned(),
-            organization_id: "org-p1".to_owned(),
-            parent_id: Some("root-p1".to_owned()),
-            display_name: Some("Engineering Docs".to_owned()),
-            icon: Some("lucide:folder".to_owned()),
-            effective_access_level: Some("admin".to_owned()),
-            root_lane_member: Some(false),
-            ..UpsertContainerRequest::default()
-        },
-    )?;
+    let upserted = h.upsert_container(&UpsertContainerRequest {
+        id: "child-p1".to_owned(),
+        organization_id: "org-p1".to_owned(),
+        parent_id: Some("root-p1".to_owned()),
+        display_name: Some("Engineering Docs".to_owned()),
+        icon: Some("lucide:folder".to_owned()),
+        effective_access_level: Some("admin".to_owned()),
+        root_lane_member: Some(false),
+        ..UpsertContainerRequest::default()
+    })?;
     assert_eq!(upserted.id, "child-p1");
 
     let got: GetContainerResponse = h.call(
@@ -199,10 +196,7 @@ fn proto_containers_rename_icon_and_primary_document() -> TestRes {
         Some("Overview\n\nBody."),
     );
     save_req.document_id = Some("srv-readme".to_owned());
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &save_req,
-    )?;
+    h.save_document(&save_req)?;
     let primary: SetContainerPrimaryDocumentResponse = h.call(
         &ctr_rpc("SetContainerPrimaryDocument"),
         &SetContainerPrimaryDocumentRequest {
@@ -230,20 +224,7 @@ fn proto_containers_move_cancel_and_discard_blocked() -> TestRes {
     let _ = create_child(&mut h, "root-m2", "org-m2", "ctr-blocked", "Blocked", false)?;
     let trash_id = ensure_trash(&mut h, "root-m2", "org-m2")?;
 
-    let _: UpsertContainerResponse = h.call(
-        &ctr_rpc("UpsertContainer"),
-        &UpsertContainerRequest {
-            id: "ctr-synced".to_owned(),
-            organization_id: "org-m2".to_owned(),
-            parent_id: Some("root-m2".to_owned()),
-            metadata_document_id: Some("meta-synced".to_owned()),
-            display_name: Some("Synced".to_owned()),
-            effective_access_level: Some("admin".to_owned()),
-            server_created_at: Some("2026-12-15T00:00:00.000Z".to_owned()),
-            server_updated_at: Some("2026-12-15T00:00:00.000Z".to_owned()),
-            ..UpsertContainerRequest::default()
-        },
-    )?;
+    h.upsert_container(&listed_folder("ctr-synced", "org-m2", "root-m2", "Synced"))?;
     let moved: MoveContainerResponse = h.call(
         &ctr_rpc("MoveContainer"),
         &MoveContainerRequest {
@@ -281,6 +262,22 @@ fn proto_containers_move_cancel_and_discard_blocked() -> TestRes {
     Ok(())
 }
 
+/// The recovery folders shown to someone who can open only this organization.
+fn recovery_folders_for(
+    h: &mut ProtoHarness,
+    organization_id: &str,
+) -> TestRes<ListRecoveryFoldersResponse> {
+    h.call(
+        &ctr_rpc("ListRecoveryFolders"),
+        &ListRecoveryFoldersRequest {
+            current_organization_id: None,
+            accessible_organizations: Some(OrganizationIdFilter {
+                organization_ids: vec![organization_id.to_owned()],
+            }),
+        },
+    )
+}
+
 #[test]
 fn proto_containers_recovery_folders_filter_and_discard() -> TestRes {
     let mut h = ProtoHarness::open_migrated()?;
@@ -309,26 +306,10 @@ fn proto_containers_recovery_folders_filter_and_discard() -> TestRes {
     assert_eq!(current_org.recovery_folders.len(), 1);
     let rev = current_org.recovery_folders[0].revision.clone();
 
-    let hidden: ListRecoveryFoldersResponse = h.call(
-        &ctr_rpc("ListRecoveryFolders"),
-        &ListRecoveryFoldersRequest {
-            current_organization_id: None,
-            accessible_organizations: Some(OrganizationIdFilter {
-                organization_ids: vec!["org-other".to_owned()],
-            }),
-        },
-    )?;
+    let hidden = recovery_folders_for(&mut h, "org-other")?;
     assert_eq!(hidden.recovery_folders.len(), 0);
 
-    let detached: ListRecoveryFoldersResponse = h.call(
-        &ctr_rpc("ListRecoveryFolders"),
-        &ListRecoveryFoldersRequest {
-            current_organization_id: None,
-            accessible_organizations: Some(OrganizationIdFilter {
-                organization_ids: vec!["org-mine".to_owned()],
-            }),
-        },
-    )?;
+    let detached = recovery_folders_for(&mut h, "org-mine")?;
     assert_eq!(detached.recovery_folders.len(), 1);
 
     let rev_before = h.slice_rev("explorer")?.unwrap_or(0);

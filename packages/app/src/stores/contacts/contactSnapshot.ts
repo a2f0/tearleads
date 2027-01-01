@@ -1,6 +1,7 @@
 import type { DocumentRow } from "@tearleads/client-sdk";
 import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
 import { sameDocumentAvatarRef } from "../../document-types/shared/avatar/documentAvatarRef";
+import { sameFields, sameItems } from "../../utils/equality";
 import { sameServerCopy } from "../documents/serverCopy";
 
 const contactCollator = new Intl.Collator(undefined, { sensitivity: "base" });
@@ -50,28 +51,17 @@ function sameRowRecord<T>(
   );
 }
 
-function sameContactRows(
-  left: ReadonlyArray<DocumentRow> | undefined,
-  right: ReadonlyArray<DocumentRow> | undefined,
-): boolean {
-  if (left === right) return true;
-  if (!left || !right || left.length !== right.length) return false;
-  return left.every((row, index) => {
-    const other = right[index];
-    return (
-      other !== undefined &&
-      row.id === other.id &&
-      row.createdBy === other.createdBy &&
-      row.createdAt === other.createdAt &&
-      row.updatedBy === other.updatedBy &&
-      row.updatedAt === other.updatedAt &&
-      row.createdByPeer === other.createdByPeer &&
-      row.updatedByPeer === other.updatedByPeer &&
-      sameRowRecord(row.fields, other.fields) &&
-      sameRowRecord(row.fieldEditors, other.fieldEditors)
-    );
-  });
-}
+const sameContactRow = sameFields<DocumentRow>({
+  createdAt: "identical",
+  createdBy: "identical",
+  createdByPeer: "identical",
+  fieldEditors: sameRowRecord,
+  fields: sameRowRecord,
+  id: "identical",
+  updatedAt: "identical",
+  updatedBy: "identical",
+  updatedByPeer: "identical",
+});
 
 export function sameContactEntry(
   left: ContactEntry,
@@ -81,7 +71,7 @@ export function sameContactEntry(
     left.id === right.id &&
     left.documentId === right.documentId &&
     sameServerCopy(left.serverCopy, right.serverCopy) &&
-    sameContactRows(left.rows, right.rows) &&
+    sameItems(left.rows, right.rows, sameContactRow) &&
     (left.canWrite !== false) === (right.canWrite !== false) &&
     left.firstName === right.firstName &&
     left.lastName === right.lastName &&

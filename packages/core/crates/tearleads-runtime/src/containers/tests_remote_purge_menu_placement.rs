@@ -20,19 +20,17 @@ use crate::containers::tests_remote_purge_placement::{
 use crate::containers::tests_remote_purge_unsent::move_folder_here;
 use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::ROOT_ID;
+use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED};
-use crate::test_host::read_blob_proto;
+use crate::test_host::{NativeCallbackHost, read_blob_proto};
 
 fn run_doc_purge(
     signed_trash: (&str, bool),
-    prepare_local: impl FnOnce(
-        &crate::test_host::NativeCallbackHost,
-        &mut crate::session_state::WasmEngineState,
-    ),
+    prepare_local: impl FnOnce(&NativeCallbackHost, &mut WasmEngineState),
     expected_container_id: &str,
     expected_trash_id: &str,
-) -> (crate::test_host::NativeCallbackHost, Value, Vec<String>) {
+) -> (NativeCallbackHost, Value, Vec<String>) {
     let (host, mut state, actor) = engine_with_trash_tree();
     upsert_synced_ctr(&host, &mut state, HOME, Some(ROOT_ID), "Home", None);
     prepare_local(&host, &mut state);
@@ -52,6 +50,13 @@ fn run_doc_purge(
         crate::test_host::parse_workflow_data_json(&result),
         ops,
     )
+}
+
+/// Nothing was sent, and the note still shows in `CHILD`.
+fn assert_kept_in_child(host: &NativeCallbackHost, data: &Value, ops: &[String]) {
+    assert_eq!(ops, Vec::<String>::new());
+    assert_eq!(data["keptDocumentId"], ONLY);
+    assert_eq!(shown_folder(host, "l-only").as_deref(), Some(CHILD));
 }
 
 #[test]
@@ -88,9 +93,7 @@ fn hydrated_move_within_same_trash_is_kept_by_menu_folder_binding() {
         TRASH,
         TRASH,
     );
-    assert_eq!(ops, Vec::<String>::new());
-    assert_eq!(data["keptDocumentId"], ONLY);
-    assert_eq!(shown_folder(&host, "l-only").as_deref(), Some(CHILD));
+    assert_kept_in_child(&host, &data, &ops);
 }
 
 /// Guard-revert proof for `BindMenuTrash`: when a note sits in subfolder `CHILD`
@@ -109,9 +112,7 @@ fn hydrated_subfolder_restore_out_of_trash_is_kept_by_menu_trash_binding() {
         CHILD,
         TRASH,
     );
-    assert_eq!(ops, Vec::<String>::new());
-    assert_eq!(data["keptDocumentId"], ONLY);
-    assert_eq!(shown_folder(&host, "l-only").as_deref(), Some(CHILD));
+    assert_kept_in_child(&host, &data, &ops);
 }
 
 /// Even when a peer moved the subfolder into a different signed Trash (or a
@@ -137,9 +138,7 @@ fn hydrated_move_to_another_trash_is_kept_by_menu_trash_binding() {
         CHILD,
         TRASH,
     );
-    assert_eq!(ops, Vec::<String>::new());
-    assert_eq!(data["keptDocumentId"], ONLY);
-    assert_eq!(shown_folder(&host, "l-only").as_deref(), Some(CHILD));
+    assert_kept_in_child(&host, &data, &ops);
 }
 
 /// An unsent local move of the enclosing subfolder out of Trash must also keep
@@ -154,9 +153,7 @@ fn unsent_local_subfolder_restore_out_of_trash_keeps_synced_document() {
         CHILD,
         TRASH,
     );
-    assert_eq!(ops, Vec::<String>::new());
-    assert_eq!(data["keptDocumentId"], ONLY);
-    assert_eq!(shown_folder(&host, "l-only").as_deref(), Some(CHILD));
+    assert_kept_in_child(&host, &data, &ops);
 }
 
 fn purge_local_in(

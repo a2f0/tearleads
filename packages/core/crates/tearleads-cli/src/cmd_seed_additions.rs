@@ -21,7 +21,7 @@ use tearleads_host::targets::TargetName;
 
 use crate::cmd_seed_additions_doc::{
     MemberSyncSession, apply_one_member_task, collect_folder_calendar_additions,
-    collect_folder_file_additions, load_owner_doc_in_folder, refresh_owner_collaborative_docs,
+    collect_folder_file_additions, load_seeded_document, refresh_owner_collaborative_docs,
 };
 use crate::error::CliError;
 use crate::io_ctx::{
@@ -310,32 +310,19 @@ pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
             if note.additions.is_empty() {
                 continue;
             }
-            let local_id = seed_local_id(
-                collector.owner_signing_sk,
-                collector.owner_root_id,
-                collector.dataset_sha256,
-                &note.document.key,
-            )?;
-            let doc_id = derive_stable_document_id(&local_id);
-            let Some(doc) = load_owner_doc_in_folder(
-                owner_db,
-                collector.own_peer_id,
-                &local_id,
-                &doc_id,
-                &folder_id,
-                collector.moved_docs,
-            )?
+            let Some(seeded) =
+                load_seeded_document(owner_db, &folder_id, &note.document.key, collector)?
             else {
                 continue;
             };
-            let current_text = read_document_text(&doc);
+            let current_text = read_document_text(&seeded.doc);
             for add in &note.additions {
                 if append_note_addition(&current_text, &add.text).is_some() {
                     collector.out.push(
                         &add.author,
                         PendingMemberTask::Note {
-                            local_id: local_id.clone(),
-                            document_id: doc_id.clone(),
+                            local_id: seeded.local_id.clone(),
+                            document_id: seeded.document_id.clone(),
                             text: add.text.clone(),
                         },
                     );

@@ -452,6 +452,13 @@ impl World {
         get_container(&mut storage, folder).unwrap()?.parent_id
     }
 
+    /// The move is still queued, and waits for a folder this device does not hold.
+    pub(crate) fn assert_folder_missing(&self, folder: &str, status: LocalIntentSyncStatus) {
+        let intent = self.queued_move(folder).expect("the move is still there");
+        let state = (intent.sync_status, intent.failure_code.as_deref());
+        assert_eq!(state, (status, Some("missing_local_container")));
+    }
+
     pub(crate) fn assert_parked(&self, folder: &str) {
         let intent = self.queued_move(folder).expect("the move is still there");
         let state = (intent.sync_status, intent.failure_code.as_deref());

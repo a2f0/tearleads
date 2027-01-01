@@ -7,8 +7,8 @@ use tearleads_host::keychain::KeychainBackend;
 use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, derive_identity_from_phrase, printable, resolve_api_origin,
-    short_fingerprint, with_authenticated_session,
+    CliEnv, CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase, printable,
+    resolve_api_origin, short_fingerprint, with_authenticated_session,
 };
 use crate::trace::Tracer;
 
@@ -56,10 +56,31 @@ pub(crate) fn run_login<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         |_client, auth, _rng| Ok(auth.session.user_id.clone()),
     )?;
 
+    save_identity(
+        env,
+        global,
+        &derived,
+        normalized_label.as_deref(),
+        &user_id,
+        tracer,
+        io,
+    )
+}
+
+/// Saves the recovery key in the key store, and reports the saved identity.
+pub(crate) fn save_identity<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+    env: &CliEnv<K, F>,
+    global: &GlobalOptions,
+    derived: &DerivedIdentity,
+    label: Option<&str>,
+    user_id: &str,
+    tracer: &Tracer,
+    io: &mut I,
+) -> Result<(), CliError> {
     let saved = SavedIdentity {
         signing_fingerprint: derived.signing_fingerprint.clone(),
-        user_id: user_id.clone(),
-        label: normalized_label.clone(),
+        user_id: user_id.to_owned(),
+        label: label.map(str::to_owned),
     };
     let _ = tracer.span(
         &format!("save recovery key in {}", env.key_store.label()),
@@ -70,9 +91,7 @@ pub(crate) fn run_login<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         },
     )?;
 
-    let label_note = normalized_label
-        .as_deref()
-        .map_or_else(String::new, |l| format!(" ({l})"));
+    let label_note = label.map_or_else(String::new, |l| format!(" ({l})"));
     io.write_stdout_line(&printable(&format!(
         "Saved {} identity {}{} for user {} in {}.",
         global.target,

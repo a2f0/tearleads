@@ -1,7 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
+import type { CalendarItemRow } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useMemo, useReducer } from "react";
+import {
+  makeCalendarItem,
+  makeCalendarSource,
+} from "../../../../test/helpers/calendar/calendarRows";
 import { CALENDAR_LABELS } from "../labels";
 import {
   type CalendarAgendaEvent,
@@ -21,54 +25,25 @@ afterEach(() => {
   cleanup();
 });
 
-const SAMPLE_SOURCE: CalendarSourceRow = {
-  canWrite: true,
-  color: "blue",
-  containerId: "root-1",
-  containerName: "/",
-  description: null,
-  documentId: null,
-  linkedContainerCount: 1,
-  localId: "cal-1",
-  organizationId: "org-1",
-  timeZone: null,
-  title: "Personal",
+const SAMPLE_SOURCE = makeCalendarSource({
   updatedAt: "2026-12-01T00:00:00.000Z",
-};
+});
 
-function makeCalendarItem(
+function makeDatedItem(
   id: string,
   title: string,
   dateIso: string,
   overrides: Partial<CalendarItemRow> = {},
 ): CalendarItemRow {
-  return {
-    allDay: true,
-    calendarColor: "blue",
-    canWrite: true,
-    category: "event",
-    containerId: "root-1",
-    documentId: null,
-    documentKind: "calendar",
-    documentTitle: "Personal",
+  return makeCalendarItem({
     endDate: dateIso,
-    endTime: null,
-    exdates: [],
     itemKey: `event:${id}`,
-    localId: "cal-1",
-    location: "",
-    notes: "",
-    repeat: "",
-    repeatInterval: 1,
-    repeatUntil: null,
     rowId: id,
     startDate: dateIso,
-    startTime: null,
-    timeZone: null,
     title,
     updatedAt: "2026-12-01T00:00:00.000Z",
     ...overrides,
-  };
+  });
 }
 
 const MOCK_DAY_HEIGHT = 80;
@@ -239,10 +214,10 @@ test("Agenda renders sparse multi-year events immediately with Today pinned at t
 
   try {
     const items: CalendarItemRow[] = [
-      makeCalendarItem("2020", "2020 Archive", "2020-03-15"),
-      makeCalendarItem("nov", "November Retro", "2026-11-20"),
-      makeCalendarItem("2035", "Passport Renewal", "2035-06-14"),
-      makeCalendarItem("anniv", "Annual Checkup", "2018-09-10", {
+      makeDatedItem("2020", "2020 Archive", "2020-03-15"),
+      makeDatedItem("nov", "November Retro", "2026-11-20"),
+      makeDatedItem("2035", "Passport Renewal", "2035-06-14"),
+      makeDatedItem("anniv", "Annual Checkup", "2018-09-10", {
         repeat: "yearly",
       }),
     ];
@@ -318,7 +293,7 @@ test("Agenda caps rendered DOM days at <= 121 on dense series and shifts window 
 
   try {
     const items: CalendarItemRow[] = [
-      makeCalendarItem("daily", "Daily Standup", "2026-06-01", {
+      makeDatedItem("daily", "Daily Standup", "2026-06-01", {
         repeat: "daily",
         repeatUntil: "2027-06-01",
       }),

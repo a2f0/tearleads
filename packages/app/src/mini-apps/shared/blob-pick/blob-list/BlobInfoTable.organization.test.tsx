@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  EXAMPLE_BLOB,
+  makeBlobInfoTableProps,
+} from "../../../../../test/helpers/explorer/blobListFixtures";
 import { BlobInfoTable } from "./BlobInfoTable";
 
 const STORAGE_KEY = "tearleads.blob-browser:hidden-columns:v3";
@@ -10,66 +13,25 @@ afterEach(() => {
   globalThis.localStorage.clear();
 });
 
-const BLOB_STORE: BlobStore = {
-  deleteBytes: async () => undefined,
-  openByteSource: async () => null,
-  readBytes: async () => null,
-  writeByteSource: async () => undefined,
-  writeBytes: async () => undefined,
-};
-
-function createBlob(organizationId: string | null): BlobInfo {
-  return {
-    blobId: "blob-1",
-    byteLength: 12,
-    createdAt: null,
-    documentCount: 1,
-    key: "blob:blob-1",
-    mimeType: "text/plain",
-    name: "example.txt",
-    organizationId,
-    referenceCount: 1,
-    references: [],
-    storageKey: "storage-1",
-    updatedAt: null,
-  };
-}
-
-function renderTable(params?: {
-  organizationId?: string | null;
-  organizationNamesById?: ReadonlyMap<string, string>;
-}) {
-  const organizationId =
-    params?.organizationId === undefined
-      ? "org-personal"
-      : params.organizationId;
-  const blob = createBlob(organizationId);
+function renderTable(
+  organizationId: string | null,
+  organizationNamesById?: ReadonlyMap<string, string>,
+) {
   return render(
     <BlobInfoTable
-      activeBlob={null}
-      blobStore={BLOB_STORE}
-      compact={false}
-      error={null}
-      frameRef={() => undefined}
-      isLoading={false}
-      largeRows={false}
-      online
-      onSelectBlob={() => undefined}
-      onSort={() => undefined}
-      organizationNamesById={params?.organizationNamesById}
-      rowHeight={36}
-      rowOffset={0}
-      rows={[blob]}
-      sort={{ direction: "desc", key: "updated" }}
-      totalCount={1}
+      {...makeBlobInfoTableProps({
+        organizationNamesById,
+        rows: [{ ...EXAMPLE_BLOB, organizationId }],
+      })}
     />,
   );
 }
 
 test("organization is hidden by default and can be enabled", () => {
-  const view = renderTable({
-    organizationNamesById: new Map([["org-personal", "Personal"]]),
-  });
+  const view = renderTable(
+    "org-personal",
+    new Map([["org-personal", "Personal"]]),
+  );
 
   expect(view.queryByRole("columnheader", { name: "Organization" })).toBeNull();
 
@@ -88,12 +50,12 @@ test("organization is hidden by default and can be enabled", () => {
 
 test("organization cell falls back to its id and handles unknown attribution", () => {
   globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify([]));
-  const knownIdView = renderTable({ organizationId: "org-custom" });
+  const knownIdView = renderTable("org-custom");
 
   expect(knownIdView.getByText("org-custom")).toBeTruthy();
 
   cleanup();
-  const unknownView = renderTable({ organizationId: null });
+  const unknownView = renderTable(null);
   const organizationHeader = unknownView.getByRole("columnheader", {
     name: "Organization",
   });

@@ -7,11 +7,9 @@ use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::seed::calendar_resolve::format_utc_iso_date;
-use tearleads_engine::seed::documents::{
-    ContinuityFolder, SELF_CONTACT_LOCAL_ID_PREFIX, continuity_folders,
-};
+use tearleads_engine::seed::documents::{SELF_CONTACT_LOCAL_ID_PREFIX, continuity_folders};
 use tearleads_engine::seed::runner::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
-use tearleads_engine::seed::spec::{LoadedContinuityAssets, load_continuity_assets};
+use tearleads_engine::seed::spec::load_continuity_assets;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::keychain::KeychainBackend;
 
@@ -26,7 +24,7 @@ use crate::cmd_seed_roster::{
     PrepareRosterParams, SeedOnlineEngineClients, SeedOnlineEngineRun, invoke_seed_online_engine,
     prepare_roster_state,
 };
-use crate::cmd_seed_v9::{SeedV9Params, V9EnhancementClients, apply_online_v9_enhancements};
+use crate::cmd_seed_v9::{SeedSessionParams, V9EnhancementClients, apply_online_v9_enhancements};
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_api_origin, resolve_credential,
@@ -66,7 +64,6 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     }
     let cred = resolve_credential(env, global, io)?;
     let api_origin = resolve_api_origin(env, global).to_owned();
-    let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let now_ms = env.clock.now_ms();
     let now_iso = env.clock.now_iso();
     let reference_date = format_utc_iso_date(now_ms);
@@ -92,7 +89,7 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         http_factory,
         &api_origin,
         &cred.derived,
-        expected_uid.as_deref(),
+        cred.user_id(),
         tracer,
         io,
         |client, auth, rng, inner_io| {
@@ -195,7 +192,7 @@ fn run_seed_session_steps<F: HttpPortFactory, I: CliIo>(
         &mut v9_clients,
         &online.report,
         rt.http_factory,
-        &rt.params.as_v9(),
+        rt.params,
         rt.tracer,
         rt.io,
     )?;
@@ -220,34 +217,6 @@ fn run_seed_session_steps<F: HttpPortFactory, I: CliIo>(
         additions,
         root_docs_total,
     })
-}
-
-pub(crate) struct SeedSessionParams<'a> {
-    pub(crate) target: tearleads_host::targets::TargetName,
-    pub(crate) api_origin: &'a str,
-    pub(crate) derived: &'a crate::io_ctx::DerivedIdentity,
-    pub(crate) roster: bool,
-    pub(crate) accept_terms: bool,
-    pub(crate) now_iso: &'a str,
-    pub(crate) reference_date: &'a str,
-    pub(crate) assets: &'a LoadedContinuityAssets,
-    pub(crate) folders_spec: &'a [ContinuityFolder],
-}
-
-impl<'a> SeedSessionParams<'a> {
-    fn as_v9(&self) -> SeedV9Params<'a> {
-        SeedV9Params {
-            target: self.target,
-            api_origin: self.api_origin,
-            derived: self.derived,
-            roster: self.roster,
-            accept_terms: self.accept_terms,
-            now_iso: self.now_iso,
-            reference_date: self.reference_date,
-            assets: self.assets,
-            folders_spec: self.folders_spec,
-        }
-    }
 }
 
 fn execute_online_seed<F: HttpPortFactory, I: CliIo>(

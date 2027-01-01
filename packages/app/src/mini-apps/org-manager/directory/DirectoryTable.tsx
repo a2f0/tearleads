@@ -26,7 +26,7 @@ import {
 } from "../../../components/mini-app/MiniAppTable";
 import {
   getMiniAppVirtualFrameStyle,
-  MiniAppVirtualTableSpacerRow,
+  MiniAppVirtualTableRows,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { EMPTY_PROFILE_DISPLAY_NAMES, getRosterUserLabel } from "../display";
@@ -333,39 +333,37 @@ export function DirectoryTable({
         columns={columns}
         ref={isRowInteractive ? keyboard.setContainerNode : undefined}
       >
-        <MiniAppVirtualTableSpacerRow
+        <MiniAppVirtualTableRows
+          bottomPadding={virtualUsers.bottomPadding}
           colSpan={columns.length}
-          height={virtualUsers.topPadding}
-        />
-        {virtualUsers.rows.map((user, localIndex) => (
-          <DirectoryUserRow
-            compact={compact}
-            key={user.userId}
-            keyboardProps={
-              isRowInteractive
-                ? keyboard.getItemProps({
-                    index: virtualUsers.offset + localIndex,
-                    key: user.userId,
-                    onActivate: selectUser
-                      ? () => selectUser(user.userId)
-                      : undefined,
-                  })
-                : undefined
-            }
-            openRosterUserContextMenu={openRosterUserContextMenu}
-            profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-            selectedUserId={selectedUserId}
-            selectUser={selectUser}
-            showActions={showActions}
-            syncSeatUserIds={syncSeatUserIds}
-            user={user}
-            visibleColumnIds={visibleColumnIds}
-          />
-        ))}
-        <MiniAppVirtualTableSpacerRow
-          colSpan={columns.length}
-          height={virtualUsers.bottomPadding}
-        />
+          topPadding={virtualUsers.topPadding}
+        >
+          {virtualUsers.rows.map((user, localIndex) => (
+            <DirectoryUserRow
+              compact={compact}
+              key={user.userId}
+              keyboardProps={
+                isRowInteractive
+                  ? keyboard.getItemProps({
+                      index: virtualUsers.offset + localIndex,
+                      key: user.userId,
+                      onActivate: selectUser
+                        ? () => selectUser(user.userId)
+                        : undefined,
+                    })
+                  : undefined
+              }
+              openRosterUserContextMenu={openRosterUserContextMenu}
+              profileDisplayNamesByUserId={profileDisplayNamesByUserId}
+              selectedUserId={selectedUserId}
+              selectUser={selectUser}
+              showActions={showActions}
+              syncSeatUserIds={syncSeatUserIds}
+              user={user}
+              visibleColumnIds={visibleColumnIds}
+            />
+          ))}
+        </MiniAppVirtualTableRows>
       </MiniAppTable>
     </MiniAppTableFrame>
   );

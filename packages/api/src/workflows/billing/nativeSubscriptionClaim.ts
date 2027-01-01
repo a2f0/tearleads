@@ -19,6 +19,7 @@ import { OrganizationManagerError } from "../organizations/errors";
 import { withOrganizationAdminTransaction } from "../organizations/mutationAccess";
 import {
   BILLING_PROVIDER_IDENTITY_COLUMNS,
+  holdsRevenueCatSubscription,
   releaseZeroCapacityOrganizationSeats,
 } from "./billingQueries";
 import { assertNativeClaimEligibility } from "./nativeSubscriptionClaimEligibility";
@@ -61,8 +62,7 @@ async function findCurrentOwner(input: {
     .from(organizationBilling)
     .where(
       and(
-        eq(organizationBilling.provider, "revenuecat"),
-        eq(organizationBilling.providerSubscriptionId, input.subscriptionId),
+        holdsRevenueCatSubscription(input.subscriptionId),
         ne(organizationBilling.organizationId, input.organizationId),
       ),
     )

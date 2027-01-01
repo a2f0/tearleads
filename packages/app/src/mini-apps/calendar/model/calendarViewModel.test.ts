@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
+import type { CalendarSourceRow } from "@tearleads/client-sdk";
+import {
+  makeCalendarItem,
+  makeCalendarSource,
+} from "../../../../test/helpers/calendar/calendarRows";
 import { stepCalendarAnchorDate } from "./calendarAgendaMachine";
 import {
   AGENDA_FUTURE_ACTIVE_DAYS,
@@ -17,54 +21,10 @@ import {
   partitionCalendarSources,
 } from "./calendarViewModel";
 
-function makeItem(overrides: Partial<CalendarItemRow> = {}): CalendarItemRow {
-  return {
-    allDay: true,
-    calendarColor: "blue",
-    canWrite: true,
-    category: "event",
-    containerId: "root-1",
-    documentId: null,
-    documentKind: "calendar",
-    documentTitle: "Personal",
-    endDate: "2026-06-10",
-    endTime: null,
-    exdates: [],
-    itemKey: "event:1",
-    localId: "cal-1",
-    location: "",
-    notes: "",
-    repeat: "",
-    repeatInterval: 1,
-    repeatUntil: null,
-    rowId: "1",
-    startDate: "2026-06-10",
-    startTime: null,
-    timeZone: null,
-    title: "Dentist",
-    updatedAt: "2026-06-01T00:00:00.000Z",
-    ...overrides,
-  };
-}
-
 function makeSource(
   overrides: Partial<CalendarSourceRow> = {},
 ): CalendarSourceRow {
-  return {
-    canWrite: true,
-    color: "green",
-    containerId: "root-1",
-    containerName: "/",
-    description: null,
-    documentId: null,
-    linkedContainerCount: 1,
-    localId: "cal-1",
-    organizationId: "org-1",
-    timeZone: null,
-    title: "Personal",
-    updatedAt: "2026-06-01T00:00:00.000Z",
-    ...overrides,
-  };
+  return makeCalendarSource({ color: "green", ...overrides });
 }
 
 describe("calendarViewModel", () => {
@@ -110,13 +70,13 @@ describe("calendarViewModel", () => {
     const byDay = buildCalendarDayEntries({
       calendarColorByLocalId: new Map([["cal-1", "blue"]]),
       items: [
-        makeItem({
+        makeCalendarItem({
           endDate: "2026-11-20",
           itemKey: "event:past",
           startDate: "2026-11-20",
           title: "Past Retro",
         }),
-        makeItem({
+        makeCalendarItem({
           endDate: "2026-12-18",
           itemKey: "event:future",
           startDate: "2026-12-18",
@@ -160,13 +120,13 @@ describe("calendarViewModel", () => {
     const sparse = buildCalendarAgendaModel({
       calendarColorByLocalId: new Map([["cal-1", "blue"]]),
       items: [
-        makeItem({
+        makeCalendarItem({
           endDate: "2018-04-02",
           itemKey: "event:2018",
           startDate: "2018-04-02",
           title: "Archive Launch",
         }),
-        makeItem({
+        makeCalendarItem({
           category: "expiration",
           endDate: "2055-09-14",
           itemKey: "field:expirationDate",
@@ -174,7 +134,7 @@ describe("calendarViewModel", () => {
           startDate: "2055-09-14",
           title: "Passport expires",
         }),
-        makeItem({
+        makeCalendarItem({
           category: "birthday",
           endDate: "1985-05-10",
           itemKey: "field:birthDate",
@@ -200,7 +160,7 @@ describe("calendarViewModel", () => {
     // Dense daily series (> 1,800 occurrences) strictly caps rendered days at 121
     // and slides backward/forward via pickShiftedWindowCenterDate without gaps.
     const denseItems = [
-      makeItem({
+      makeCalendarItem({
         endDate: "2024-01-01",
         itemKey: "event:daily",
         repeat: "daily",
@@ -242,7 +202,7 @@ describe("calendarViewModel", () => {
     const nearMax = buildCalendarAgendaModel({
       calendarColorByLocalId: new Map([["cal-1", "blue"]]),
       items: [
-        makeItem({
+        makeCalendarItem({
           endDate: "2026-06-15",
           itemKey: "event:yearly",
           repeat: "yearly",
@@ -265,13 +225,13 @@ describe("calendarViewModel", () => {
     const byDay = buildCalendarDayEntries({
       calendarColorByLocalId: new Map([["cal-1", "green"]]),
       items: [
-        makeItem({
+        makeCalendarItem({
           endDate: "2026-06-12",
           itemKey: "event:trip",
           startDate: "2026-06-10",
           title: "Road Trip",
         }),
-        makeItem({
+        makeCalendarItem({
           allDay: false,
           endDate: "2026-06-10",
           endTime: "10:30",
@@ -280,7 +240,7 @@ describe("calendarViewModel", () => {
           startTime: "09:00",
           title: "Standup",
         }),
-        makeItem({
+        makeCalendarItem({
           category: "expiration",
           endDate: "2026-06-10",
           itemKey: "field:expirationDate",
@@ -318,28 +278,28 @@ describe("calendarViewModel", () => {
     const byDay = buildCalendarDayEntries({
       calendarColorByLocalId: new Map([["cal-1", "blue"]]),
       items: [
-        makeItem({
+        makeCalendarItem({
           allDay: false,
           endTime: "10:30",
           itemKey: "event:a",
           startTime: "09:00",
           title: "Design Review",
         }),
-        makeItem({
+        makeCalendarItem({
           allDay: false,
           endTime: "11:00",
           itemKey: "event:b",
           startTime: "09:30",
           title: "1:1 Sync",
         }),
-        makeItem({
+        makeCalendarItem({
           allDay: false,
           endTime: "10:00",
           itemKey: "event:c",
           startTime: "09:15",
           title: "Quick Check-in",
         }),
-        makeItem({
+        makeCalendarItem({
           allDay: false,
           endTime: "15:00",
           itemKey: "event:d",

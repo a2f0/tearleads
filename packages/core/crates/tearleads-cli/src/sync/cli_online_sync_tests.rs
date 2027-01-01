@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use tearleads_host::account_store::NativeAccountStore;
-use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::disk_paths::store_location;
 use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
@@ -18,7 +17,9 @@ use crate::online_sync_mock_crypto::{
 };
 use crate::online_sync_mock_server::OnlineSyncMockServer;
 use crate::runner::{NativeHttpFactory, run_cli};
-use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv, make_identity};
+use crate::test_support::{
+    LoopbackHttpFactory, MockIo, TempDirGuard, argv, env_with_keys, make_identity,
+};
 
 pub(crate) fn make_loopback_env(
     data_dir: Option<PathBuf>,
@@ -42,17 +43,14 @@ pub(crate) fn make_loopback_env(
         },
         &Zeroizing::new(id.phrase.clone()),
     )?;
-    let env = CliEnv {
+    let env = env_with_keys(
         key_store,
-        http_factory: LoopbackHttpFactory {
+        LoopbackHttpFactory {
             loopback_origin: server.origin.clone(),
             expected_origin: TargetName::Development.api_origin().to_owned(),
         },
         data_dir,
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    );
     Ok((env, id))
 }
 
@@ -360,14 +358,7 @@ fn ephemeral_and_key_stdin_never_touch_persistent_store_and_enforce_stdin_guard(
         },
         &Zeroizing::new(id.phrase.clone()),
     )?;
-    let mut env = CliEnv {
-        key_store,
-        http_factory: NativeHttpFactory,
-        data_dir: Some(data_dir.clone()),
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    let mut env = env_with_keys(key_store, NativeHttpFactory, Some(data_dir.clone()));
 
     // 1. Piped `backup --key-stdin` without `--no-password` refuses BEFORE any HTTP call.
     server.reset_counters();

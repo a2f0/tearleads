@@ -77,12 +77,10 @@ export async function recordFreeTrialInitialized(input: {
   readonly trialEndsAt: Date;
   readonly trialStartedAt: Date;
 }): Promise<void> {
+  const { activeSeatCount, licensedSeatCount, quantityDelta } =
+    organizationBillingSeatEvents;
   const [seatSnapshot] = await input.executor
-    .select({
-      activeSeatCount: organizationBillingSeatEvents.activeSeatCount,
-      licensedSeatCount: organizationBillingSeatEvents.licensedSeatCount,
-      quantityDelta: organizationBillingSeatEvents.quantityDelta,
-    })
+    .select({ activeSeatCount, licensedSeatCount, quantityDelta })
     .from(organizationBillingSeatEvents)
     .where(
       and(
@@ -101,15 +99,13 @@ export async function recordFreeTrialInitialized(input: {
   }
 
   await insertLifecycleEvent(input.executor, {
-    activeSeatCount: seatSnapshot.activeSeatCount,
+    ...seatSnapshot,
     createdAt: input.trialStartedAt,
     eventType: "free_trial_initialized",
-    licensedSeatCount: seatSnapshot.licensedSeatCount,
     occurredAt: input.trialStartedAt,
     organizationId: input.organizationId,
     periodEndsAt: input.trialEndsAt,
     periodStartsAt: input.trialStartedAt,
-    quantityDelta: seatSnapshot.quantityDelta,
     sourceId: input.sourceId,
   });
 }

@@ -1,15 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  type ContainerNode,
-  type DocumentSearchResultRow,
-  syncedContainerDocumentObjectSyncState,
-} from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { createRef } from "react";
+import { createContainerNode } from "../../../../test/helpers/explorer-store/containerNodeFixtures";
+import {
+  makeSearchDocumentRow,
+  makeSearchResultGridProps,
+  makeSearchResultTableProps,
+} from "../../../../test/helpers/search/searchResultFixtures";
 import { NoteIcon } from "../../../components/icons/themedIcons";
 import { focusSearchQueryInput } from "./focusSearchQueryInput";
 import { SearchResultGrid } from "./SearchResultGrid";
-import { SearchResultTable } from "./SearchResultTable";
+import {
+  SearchResultTable,
+  type SearchResultTableProps,
+} from "./SearchResultTable";
 import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "./searchResultColumns";
 
 afterEach(() => {
@@ -17,51 +20,31 @@ afterEach(() => {
   globalThis.localStorage.clear();
 });
 
-const ROOT_NODE: ContainerNode = {
-  createdAt: "2026-01-01T00:00:00.000Z",
-  effectiveAccessLevel: "admin",
-  icon: null,
-  id: "root-folder",
-  kind: "container",
-  metadataDocumentId: null,
+const HOME = createContainerNode("root-folder", {
   name: "Home",
-  organizationId: "org-1",
   parentId: null,
-  syncState: syncedContainerDocumentObjectSyncState,
-  systemSlot: null,
-  updatedAt: "2026-01-01T00:00:00.000Z",
-};
+});
+const NODES_BY_ID = new Map([[HOME.id, HOME]]);
 
-const NOTE_ROW: DocumentSearchResultRow = {
-  containerId: "root-folder",
-  documentId: "remote-1",
-  documentKind: "note",
-  icon: null,
-  itemKind: "document",
-  linkedContainerCount: 1,
+const NOTE_ROW = makeSearchDocumentRow({
+  containerId: HOME.id,
   localId: "doc-note",
-  matchSource: "word",
   snippet: {
     field: "body",
     segments: [{ highlighted: false, text: "Quarterly notes" }],
   },
-  syncState: syncedContainerDocumentObjectSyncState,
   title: "Q4 Notes",
   titleSegments: [{ highlighted: false, text: "Q4 Notes" }],
-  updatedAt: "2026-02-01T12:00:00.000Z",
-};
+});
 
-const CONTACT_ROW: DocumentSearchResultRow = {
-  ...NOTE_ROW,
+const CONTACT_ROW = makeSearchDocumentRow({
+  containerId: HOME.id,
   documentId: "remote-2",
   documentKind: "contact",
   localId: "doc-contact",
-  snippet: null,
   title: "Ada Lovelace",
   titleSegments: [{ highlighted: false, text: "Ada Lovelace" }],
-};
-
-const NODES_BY_ID = new Map<string, ContainerNode>([[ROOT_NODE.id, ROOT_NODE]]);
+});
 
 function noteIconPath(weight: "light" | "regular"): string | null {
   const probe = render(<NoteIcon weight={weight} />);
@@ -70,33 +53,10 @@ function noteIconPath(weight: "light" | "regular"): string | null {
   return d;
 }
 
-function renderSearchTable(params: {
-  compact: boolean;
-  matchCount?: number | undefined;
-  rowHeight: number;
-  rows: ReadonlyArray<DocumentSearchResultRow>;
-  view: "large-rows" | "rows";
-}) {
+function renderSearchTable(overrides: Partial<SearchResultTableProps>) {
   return render(
     <SearchResultTable
-      avatarUrlByLocalId={{}}
-      compact={params.compact}
-      contextRowKey={null}
-      frameRef={createRef<HTMLDivElement>()}
-      isSearching={false}
-      matchCount={params.matchCount}
-      nodesById={NODES_BY_ID}
-      onOpenContainer={() => undefined}
-      onOpenDocument={() => undefined}
-      onRowContextMenu={() => undefined}
-      onSort={() => undefined}
-      online
-      rowHeight={params.rowHeight}
-      rowOffset={0}
-      rows={params.rows}
-      sort={{ direction: "asc", key: "relevance" }}
-      totalCount={params.rows.length}
-      view={params.view}
+      {...makeSearchResultTableProps({ nodesById: NODES_BY_ID, ...overrides })}
     />,
   );
 }
@@ -306,20 +266,7 @@ describe("SearchResult item views", () => {
   test("grid tiles use the shared item-view thumbnail and light-stroke icon", () => {
     const view = render(
       <SearchResultGrid
-        avatarUrlByLocalId={{}}
-        columns={3}
-        contextRowKey={null}
-        frameRef={createRef<HTMLDivElement>()}
-        isSearching={false}
-        onOpenContainer={() => undefined}
-        onOpenDocument={() => undefined}
-        onRowContextMenu={() => undefined}
-        onSort={() => undefined}
-        rowHeight={136}
-        rowOffset={0}
-        rows={[NOTE_ROW]}
-        sort={{ direction: "asc", key: "relevance" }}
-        totalCount={1}
+        {...makeSearchResultGridProps({ columns: 3, rows: [NOTE_ROW] })}
       />,
     );
 
@@ -343,24 +290,14 @@ describe("SearchResult item views", () => {
     let focusedSearch = 0;
     const view = render(
       <SearchResultGrid
-        avatarUrlByLocalId={{}}
-        columns={3}
-        contextRowKey={null}
-        frameRef={createRef<HTMLDivElement>()}
-        isSearching={false}
-        onFocusSearch={() => {
-          focusedSearch += 1;
-          return true;
-        }}
-        onOpenContainer={() => undefined}
-        onOpenDocument={() => undefined}
-        onRowContextMenu={() => undefined}
-        onSort={() => undefined}
-        rowHeight={136}
-        rowOffset={0}
-        rows={[NOTE_ROW, CONTACT_ROW]}
-        sort={{ direction: "asc", key: "relevance" }}
-        totalCount={2}
+        {...makeSearchResultGridProps({
+          columns: 3,
+          onFocusSearch: () => {
+            focusedSearch += 1;
+            return true;
+          },
+          rows: [NOTE_ROW, CONTACT_ROW],
+        })}
       />,
     );
 
