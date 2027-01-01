@@ -23,11 +23,11 @@ import {
   contactsNodes,
   isContactsNode,
   listVaultContainers,
+  reopenOnAccountContacts,
 } from "../../../../test/helpers/pane/paneContactsFolders";
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
-  waitForLifecycleConnection,
   waitForLifecycleQuiet,
 } from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
@@ -151,18 +151,13 @@ test(
     releaseHeldListings();
     await waitForPaneRuntimeToSettle();
 
-    const reloaded = renderLifecyclePane(hostConfig);
-    await waitForLifecycleConnection(reloaded.sdk(), 1, reloaded.engineClient);
-    await openExplorer(reloaded.pane);
-    await waitForCondition(
-      async () => {
-        const contacts = await contactsNodes(reloaded.engineClient());
-        return contacts.length === 1 && contacts[0]?.id === accountContacts.id;
-      },
-      "The reloaded device did not end on the account's Contacts.",
-      CONTACTS_FOLD_TIMEOUT_MS,
-    );
-    await waitForLifecycleQuiet();
+    const reloaded = await reopenOnAccountContacts({
+      accountContactsId: accountContacts.id,
+      errorMessage:
+        "The reloaded device did not end on the account's Contacts.",
+      hostConfig,
+      timeoutMs: CONTACTS_FOLD_TIMEOUT_MS,
+    });
 
     const creates = listProxiedApiRequests()
       .slice(start)

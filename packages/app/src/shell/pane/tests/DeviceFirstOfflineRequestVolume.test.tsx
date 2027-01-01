@@ -1,23 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import invariant from "invariant";
+import { clickContextAction } from "../../../../test/helpers/dual-pane/dualPaneContextMenu";
 import {
-  getPaneRoot,
   interact,
-  renderSinglePane,
   selectContainerAndWaitForItemTable,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   createChildContainer,
   createNoteInContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { provisionSinglePane } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
@@ -38,9 +35,7 @@ async function setNetworkMode(pane: HTMLElement, label: string) {
 }
 
 test("offline folder creation, cached note edits and Trash use zero requests and resume after reconnect", async () => {
-  useTestApiAppHandlers();
-  const pane = getPaneRoot(renderSinglePane(), "left");
-  await waitForSinglePaneProvisioning(pane);
+  const pane = await provisionSinglePane();
   // Initial Contacts/self promotion must finish before measuring offline work.
   await waitForPersonalBootstrap();
   await openExplorer(pane);
@@ -91,21 +86,7 @@ test("offline folder creation, cached note edits and Trash use zero requests and
       const item = within(root).getByRole("button", {
         name: "Edited without network",
       });
-      await interact(() => {
-        fireEvent.contextMenu(item.closest("tr") ?? item, {
-          clientX: 220,
-          clientY: 220,
-        });
-      });
-      const menu =
-        pane.querySelector<HTMLElement>(".menu") ??
-        document.querySelector<HTMLElement>(".menu");
-      invariant(menu, "Expected note context menu");
-      await interact(() => {
-        fireEvent.click(
-          within(menu).getByRole("button", { name: "Move to Trash" }),
-        );
-      });
+      await clickContextAction(item, "Move to Trash");
       const trash = await selectContainerAndWaitForItemTable(pane, "Trash");
       await within(trash).findByRole("button", {
         name: "Edited without network",

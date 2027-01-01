@@ -17,7 +17,7 @@ import {
   openRowMenu,
   openSharedWithMe,
   rowMenuItem,
-  rowShowsStatus,
+  waitForMemberOrganizationStatus,
 } from "../../../../test/helpers/dual-pane/dualPaneSharedWithMeKit";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
@@ -79,12 +79,9 @@ test(
       memberOrganizationRow(peerPane),
       SHARED_WITH_ME_LABELS.askToLeave,
     );
-    await waitForCondition(
-      () =>
-        rowShowsStatus(
-          memberOrganizationRow(peerPane),
-          SHARED_WITH_ME_LABELS.leaveRequestedStatus,
-        ),
+    await waitForMemberOrganizationStatus(
+      peerPane,
+      SHARED_WITH_ME_LABELS.leaveRequestedStatus,
       "The peer's leave request was not filed.",
       SYNC_TIMEOUT_MS,
     );

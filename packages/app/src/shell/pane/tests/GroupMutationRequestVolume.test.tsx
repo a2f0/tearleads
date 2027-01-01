@@ -2,22 +2,18 @@ import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import {
-  getPaneRoot,
   getPaneUserId,
   interact,
-  renderDualPane,
-  waitForDualPaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
+import { provisionDualPanesWithDefaultHandlers } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   createOrganizationGroup,
   openOrgManager,
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import { createPeerIdentityLink } from "../../../../test/helpers/identity/identityLinkFixtures";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import {
@@ -37,12 +33,8 @@ const NEVER_READ = {
 };
 
 test("group creation and adding a peer have separate request budgets", async () => {
-  useTestApiAppHandlers();
-  const view = renderDualPane();
-  const pane = getPaneRoot(view, "left");
-  const peer = getPaneRoot(view, "right");
-  await waitForDualPaneProvisioning(pane, peer);
-  await waitForPersonalBootstrap(2);
+  const { leftPane: pane, rightPane: peer } =
+    await provisionDualPanesWithDefaultHandlers();
   await openOrgManager(pane);
   const peerId = getPaneUserId(peer);
   for (const group of ["first", "second"] as const) {

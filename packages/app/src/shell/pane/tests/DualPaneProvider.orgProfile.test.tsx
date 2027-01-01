@@ -3,21 +3,16 @@ import { DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME } from "@tearleads/client-sd
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-  getPaneRoot,
   getPaneUserId,
   interact,
-  renderDualPane,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   openOrgManagerAndExpectOrganizationName,
+  provisionPrimaryPane,
   recoverSecondaryPaneFromPrimary,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
-import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
-} from "../../../../test/helpers/msw/server";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 
@@ -64,12 +59,7 @@ afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 test(
   "a recovered session resolves the organization name after the profile was opened on the original device",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane({ autoProvisionRight: false });
-    const primaryPane = getPaneRoot(view, "left");
-    const secondaryPane = getPaneRoot(view, "right");
-
-    await waitForSinglePaneProvisioning(primaryPane);
+    const { primaryPane, secondaryPane } = await provisionPrimaryPane();
     const primaryUserId = getPaneUserId(primaryPane);
 
     // The original device visits the organization profile editor before the

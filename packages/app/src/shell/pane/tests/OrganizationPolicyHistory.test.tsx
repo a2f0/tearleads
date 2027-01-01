@@ -3,16 +3,14 @@ import { fireEvent, waitFor, within } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   generatePaneKeyPairFromMenu,
-  getPaneRoot,
   getPaneUserId,
   interact,
-  renderDualPane,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   downloadPaneRecoveryKey,
   restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
+import { provisionPrimaryPane } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   createOrganizationGroup,
   openOrgManager,
@@ -21,7 +19,6 @@ import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/wait
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
   inspectPolicyVersionDetail,
@@ -81,14 +78,6 @@ async function readHistory(pane: HTMLElement, newestVersion: number) {
   expect(within(pane).queryByText(UNAVAILABLE)).toBeNull();
 }
 
-async function provisionFounderPane() {
-  useTestApiAppHandlers();
-  const view = renderDualPane({ autoProvisionRight: false });
-  const founder = getPaneRoot(view, "left");
-  await waitForSinglePaneProvisioning(founder);
-  return { founder, view };
-}
-
 async function openOrganizationHistory(
   pane: HTMLElement,
   expectedVersions: number[],
@@ -121,7 +110,7 @@ async function verifyFoundingAndGroupHistory(
 test(
   "a new account can read how its organization and groups were founded",
   async () => {
-    const { founder: pane } = await provisionFounderPane();
+    const { primaryPane: pane } = await provisionPrimaryPane();
     await openOrgManager(pane);
 
     await openOrganizationHistory(pane, [1]);
@@ -136,8 +125,8 @@ test(
 test(
   "a recovered device that holds no history reads it from the server",
   async () => {
-    const { founder, view } = await provisionFounderPane();
-    const recovered = getPaneRoot(view, "right");
+    const { primaryPane: founder, secondaryPane: recovered } =
+      await provisionPrimaryPane();
     await createOrganizationGroup(founder, "Team");
 
     const recoveryKey = await downloadPaneRecoveryKey(founder);
@@ -165,7 +154,7 @@ test(
 test(
   "a warm organization opens Policy history completely offline with zero HTTP requests",
   async () => {
-    const { founder: pane } = await provisionFounderPane();
+    const { primaryPane: pane } = await provisionPrimaryPane();
     await waitForPersonalBootstrap(1);
     await createOrganizationGroup(pane, "Offline Warm Team");
     await waitForPaneRuntimeToSettle();

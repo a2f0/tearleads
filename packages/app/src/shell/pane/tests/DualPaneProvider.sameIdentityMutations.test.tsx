@@ -1,11 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
 import {
@@ -32,13 +26,13 @@ import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventD
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
   requestPath,
   summarizeProxiedApiRequests,
 } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 
 const ATTACHMENT_NAME = "peer-one.png";
@@ -278,11 +272,7 @@ async function purgeNoteAcrossSessions(
   );
 }
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "same-identity sessions converge detach, move-to-Trash, and purge without post-commit Refresh",

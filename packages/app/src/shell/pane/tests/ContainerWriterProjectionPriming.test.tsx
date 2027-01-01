@@ -3,10 +3,7 @@ import { act } from "@testing-library/react";
 import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-  getPaneRoot,
-  renderSinglePane,
   selectContainerAndWaitForItemTable,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   createChildContainer,
@@ -14,10 +11,10 @@ import {
   openExplorer,
   openExplorerContainerInfo,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { provisionSinglePane } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
   requestPath,
@@ -95,9 +92,7 @@ async function settle(): Promise<void> {
 }
 
 async function setupSettledExplorerPane(): Promise<HTMLElement> {
-  useTestApiAppHandlers();
-  const pane = getPaneRoot(renderSinglePane(), "left");
-  await waitForSinglePaneProvisioning(pane);
+  const pane = await provisionSinglePane();
   await settle();
   await openExplorer(pane);
   await settle();

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { runEngineReadFolderAccess } from "@tearleads/client-sdk/engine-workflows";
-import { cleanup, within } from "@testing-library/react";
+import { within } from "@testing-library/react";
 import invariant from "invariant";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
@@ -23,19 +23,15 @@ import {
 } from "../../../../test/helpers/dual-pane/dualPaneSyncKit";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { SHARED_WITH_ME_LABELS } from "../../../mini-apps/shared-with-me/labels";
 
 const DEMO_ROOT_NOTE_TITLE = "Demo root note from Peer 1";
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "demo bootstrap grants Peer 2 read-only access to Peer 1's personal root without sharing Peer 2's root",

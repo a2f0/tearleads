@@ -8,7 +8,6 @@ import {
   openIdentityManagerForPane,
   waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
-import { openExplorer } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import {
   createPaneCustomContact,
   downloadPaneRecoveryKey,
@@ -23,11 +22,11 @@ import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummar
 import {
   CREATE_WITH_METADATA_PATH,
   contactsNodes,
+  reopenOnAccountContacts,
 } from "../../../../test/helpers/pane/paneContactsFolders";
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
-  waitForLifecycleConnection,
   waitForLifecycleQuiet,
 } from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
@@ -201,18 +200,12 @@ test(
     // The first launch comes back and sends its upload again. Both installs
     // uploaded the one current slot, so the API took the first and refuses
     // the rest, and the copy joins the account's folder with what it holds.
-    const reloaded = renderLifecyclePane(firstLaunchConfig);
-    await waitForLifecycleConnection(reloaded.sdk(), 1, reloaded.engineClient);
-    await openExplorer(reloaded.pane);
-    await waitForCondition(
-      async () => {
-        const contacts = await contactsNodes(reloaded.engineClient());
-        return contacts.length === 1 && contacts[0]?.id === accountContacts.id;
-      },
-      "The first launch did not end on the account's Contacts.",
-      CONTACTS_TIMEOUT_MS,
-    );
-    await waitForLifecycleQuiet();
+    const reloaded = await reopenOnAccountContacts({
+      accountContactsId: accountContacts.id,
+      errorMessage: "The first launch did not end on the account's Contacts.",
+      hostConfig: firstLaunchConfig,
+      timeoutMs: CONTACTS_TIMEOUT_MS,
+    });
 
     // One folder reached the API, on a slot that is not the one the first
     // launch made its copy on. Every other upload named that same slot and

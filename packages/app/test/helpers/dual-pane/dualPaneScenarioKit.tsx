@@ -22,8 +22,10 @@ import {
   POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
   readPaneRecoveryKey,
   renderDualPane,
+  renderSinglePane,
   restorePaneFromRecoveryKey,
   waitForDualPaneProvisioning,
+  waitForSinglePaneProvisioning,
 } from "./dualPaneCore";
 import {
   downloadPaneRecoveryKey,
@@ -59,6 +61,40 @@ export function settleDualPaneSync(): Promise<boolean> {
     apiQuietMs: POST_SHARE_NETWORK_IDLE_QUIET_MS,
     timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
   });
+}
+
+/** Settles the app runtime, and fails if it stays busy. */
+export async function expectAppRuntimeSettled(): Promise<void> {
+  expect(
+    await settleAppTestRuntimeInAct({ timeoutMs: DUAL_PANE_TEST_TIMEOUT_MS }),
+  ).toBe(true);
+}
+
+/** Renders one pane over the test API, and provisions it. */
+export async function provisionSinglePane(
+  options?: Parameters<typeof useTestApiAppHandlers>[0],
+): Promise<HTMLElement> {
+  useTestApiAppHandlers(options);
+  const pane = getPaneRoot(renderSinglePane(), "left");
+  await waitForSinglePaneProvisioning(pane);
+  return pane;
+}
+
+/**
+ * Renders both panes over the test API, and provisions only the left one. The
+ * right pane has no identity until the test gives it one.
+ */
+export async function provisionPrimaryPane(): Promise<{
+  readonly primaryPane: HTMLElement;
+  readonly secondaryPane: HTMLElement;
+  readonly view: ReturnType<typeof renderDualPane>;
+}> {
+  useTestApiAppHandlers();
+  const view = renderDualPane({ autoProvisionRight: false });
+  const primaryPane = getPaneRoot(view, "left");
+  const secondaryPane = getPaneRoot(view, "right");
+  await waitForSinglePaneProvisioning(primaryPane);
+  return { primaryPane, secondaryPane, view };
 }
 
 /**

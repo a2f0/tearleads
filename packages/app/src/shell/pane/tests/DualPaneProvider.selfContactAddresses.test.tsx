@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
-import { settleAppTestRuntimeInAct } from "../../../../test/helpers/appRuntimeIdle";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   DUAL_PANE_TEST_TIMEOUT_MS,
@@ -9,12 +8,9 @@ import {
   generatePaneKeyPairFromMenu,
   getExplorerSidebarItemsByName,
   getExplorerWindowRoot,
-  getPaneRoot,
   getPaneUserId,
   interact,
-  renderDualPane,
   selectContainerAndWaitForItemTable,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import { openExplorer } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import {
@@ -22,12 +18,15 @@ import {
   readPaneExplorerDocumentIdentity,
   restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
+import {
+  expectAppRuntimeSettled,
+  provisionPrimaryPane,
+} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   getProxiedApiNetworkActivitySnapshot,
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
@@ -39,12 +38,6 @@ const CABIN = { "Street address": "7 Lake Road" };
 type AddressCards = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-async function settleRuntime() {
-  expect(
-    await settleAppTestRuntimeInAct({ timeoutMs: DUAL_PANE_TEST_TIMEOUT_MS }),
-  ).toBe(true);
-}
 
 async function clickButton(scope: HTMLElement, name: string) {
   await waitFor(() => {
@@ -164,13 +157,10 @@ async function setNetworkMode(pane: HTMLElement, offline: boolean) {
 test(
   "the recovered Me contact preserves addresses and converges offline edits on one remote document",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane({ autoProvisionRight: false });
-    const primary = getPaneRoot(view, "left");
-    const recovered = getPaneRoot(view, "right");
-    await waitForSinglePaneProvisioning(primary);
+    const { primaryPane: primary, secondaryPane: recovered } =
+      await provisionPrimaryPane();
     await waitForPersonalBootstrap();
-    await settleRuntime();
+    await expectAppRuntimeSettled();
     const userId = getPaneUserId(primary);
     await openExplorer(primary);
     await selectOnlySelfContact(primary);
@@ -186,7 +176,7 @@ test(
     await clickButton(getExplorerWindowRoot(primary), "Edit");
     await saveAddress(primary, "Home", HOME);
     await clickButton(getExplorerWindowRoot(primary), "Done");
-    await settleRuntime();
+    await expectAppRuntimeSettled();
     expectAddresses(primary, { Home: HOME });
 
     // The second SQLite database is still pristine when the address is saved.
@@ -199,7 +189,7 @@ test(
       "Second pane did not recover the same signing identity.",
       DUAL_PANE_TEST_TIMEOUT_MS,
     );
-    await settleRuntime();
+    await expectAppRuntimeSettled();
     await openExplorer(recovered);
     // A matching local ID can still belong to provisional bootstrap state.
     // Wait for verified remote adoption before opening the recovered content:
@@ -252,7 +242,7 @@ test(
       await selectOnlySelfContact(pane, identityOn(pane).localId);
       await clickButton(getExplorerWindowRoot(pane), "Edit");
     }
-    await settleRuntime();
+    await expectAppRuntimeSettled();
     // Causal concurrency, not a timed race: neither replica can receive the
     // other's operations until both independent SQLite writes have completed.
     await setNetworkMode(primary, true);
@@ -286,7 +276,7 @@ test(
       expectAddresses(primary, converged);
       expectAddresses(recovered, converged);
     }, WAIT_OPTIONS);
-    await settleRuntime();
+    await expectAppRuntimeSettled();
     for (const pane of [primary, recovered]) {
       expect(
         await readPaneExplorerDocumentIdentity(pane, "You", {

@@ -1,13 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
+import { clickContextAction } from "../../../../test/helpers/dual-pane/dualPaneContextMenu";
 import {
   getExplorerSidebarItem,
-  getPaneRoot,
   interact,
-  renderSinglePane,
   selectContainerAndWaitForItemTable,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   clickExplorerRefresh,
@@ -15,11 +13,11 @@ import {
   createNoteInContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { provisionSinglePane } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
   requestPath,
@@ -32,27 +30,6 @@ afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 const FOLDER_NAME = "Trash race folder";
 const NOTE_TITLE = "Trash race note";
 const TRASH_PURGE_TIMEOUT_MS = 120_000;
-
-async function clickContextAction(item: HTMLElement, name: string) {
-  await interact(() => {
-    fireEvent.contextMenu(item.closest("tr") ?? item, {
-      clientX: 220,
-      clientY: 220,
-    });
-  });
-  // Placement refreshes can remount the action while the menu is open.
-  // Query and click in one turn so the click reaches the live button.
-  await waitFor(() =>
-    interact(() => {
-      const menu = document.querySelector<HTMLElement>(".menu");
-      invariant(menu, `Expected a context menu offering ${name}.`);
-      const action = within(menu).getByRole("button", { name });
-      expect(action.hasAttribute("disabled")).toBe(false);
-      fireEvent.click(action);
-    }),
-  );
-  expect(document.querySelector(".menu")).toBeNull();
-}
 
 async function confirmDialog(dialogName: string, submitName: string) {
   const dialog = await screen.findByRole("dialog", { name: dialogName });
@@ -89,11 +66,9 @@ function listMovePosts(startIndex: number) {
 }
 
 async function renderReadyExplorer(
-  options?: Parameters<typeof useTestApiAppHandlers>[0],
+  options?: Parameters<typeof provisionSinglePane>[0],
 ) {
-  useTestApiAppHandlers(options);
-  const pane = getPaneRoot(renderSinglePane(), "left");
-  await waitForSinglePaneProvisioning(pane);
+  const pane = await provisionSinglePane(options);
   await waitForPersonalBootstrap();
   await openExplorer(pane);
   return pane;

@@ -1,14 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import invariant from "invariant";
+import { clickContextAction } from "../../../../test/helpers/dual-pane/dualPaneContextMenu";
 import {
   DUAL_PANE_TEST_TIMEOUT_MS,
   getExplorerSidebarItem,
-  getPaneRoot,
   interact,
-  renderSinglePane,
   selectContainerAndWaitForItemTable,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   createChildContainer,
@@ -16,11 +13,9 @@ import {
   moveContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { provisionSinglePane } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
-import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
-} from "../../../../test/helpers/msw/server";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
   waitForPaneRuntimeToSettle,
@@ -65,23 +60,6 @@ const MOVE_CONTAINER_MUTATION = {
   count: 1,
 } as const;
 
-async function contextAction(item: HTMLElement, name: string) {
-  await interact(() => {
-    fireEvent.contextMenu(item.closest("tr") ?? item, {
-      clientX: 220,
-      clientY: 220,
-    });
-  });
-  await waitFor(() =>
-    interact(() => {
-      const menu = document.querySelector<HTMLElement>(".menu");
-      invariant(menu, "Expected document menu");
-      const action = within(menu).getByRole("button", { name });
-      expect(action.hasAttribute("disabled")).toBe(false);
-      fireEvent.click(action);
-    }),
-  );
-}
 async function expectNote(pane: HTMLElement, name: string, present: boolean) {
   await selectContainerAndWaitForItemTable(pane, name);
   // A projection refresh can replace the table while the mutation settles.
@@ -161,9 +139,7 @@ async function measureFolderMove(
 }
 
 test("folder creation, document linking, unlinking and trash have separate request budgets", async () => {
-  useTestApiAppHandlers();
-  const pane = getPaneRoot(renderSinglePane(), "left");
-  await waitForSinglePaneProvisioning(pane);
+  const pane = await provisionSinglePane();
   await waitForPersonalBootstrap();
   await openExplorer(pane);
   // The operation discovers the directory once; completed directory,
@@ -214,7 +190,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
     mutations: [LINK_MUTATION],
     operation: async () => {
       const table = await selectContainerAndWaitForItemTable(pane, "/");
-      await contextAction(
+      await clickContextAction(
         within(table).getByRole("button", { name: title }),
         "Link",
       );
@@ -246,7 +222,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
     total: 2,
   });
   const table = await selectContainerAndWaitForItemTable(pane, "/");
-  await contextAction(
+  await clickContextAction(
     within(table).getByRole("button", { name: title }),
     "Get Info",
   );
@@ -348,7 +324,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
     mutations: [LINK_MUTATION, UNLINK_MUTATION],
     operation: async () => {
       const root = await selectContainerAndWaitForItemTable(pane, "/");
-      await contextAction(
+      await clickContextAction(
         within(root).getByRole("button", { name: title }),
         "Move to Trash",
       );
@@ -366,7 +342,7 @@ test("folder creation, document linking, unlinking and trash have separate reque
     destination: "Trash",
     label: "move folder to trash",
     perform: () =>
-      contextAction(getExplorerSidebarItem(pane, folder), "Move to Trash"),
+      clickContextAction(getExplorerSidebarItem(pane, folder), "Move to Trash"),
     total: 4,
   });
   // Subtree interest, batched container writer projections, and read-path

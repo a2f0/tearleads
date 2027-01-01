@@ -1,29 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
 import { waitFor, within } from "@testing-library/react";
-import {
-  getPaneRoot,
-  getPaneUserId,
-  renderDualPane,
-  waitForDualPaneProvisioning,
-} from "../../../../test/helpers/dual-pane/dualPaneCore";
+import { getPaneUserId } from "../../../../test/helpers/dual-pane/dualPaneCore";
+import { provisionDualPanesWithDefaultHandlers } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { addPeerToAdminsGroup } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test("adding an outsider to Admins shows progress and commits both memberships once", async () => {
-  useTestApiAppHandlers();
-  const view = renderDualPane();
-  const pane = getPaneRoot(view, "left");
-  const peer = getPaneRoot(view, "right");
-  await waitForDualPaneProvisioning(pane, peer);
-  await waitForPersonalBootstrap(2);
+  const { leftPane: pane, rightPane: peer } =
+    await provisionDualPanesWithDefaultHandlers();
   let requestStart = 0;
   const adding = addPeerToAdminsGroup(pane, getPaneUserId(peer), () => {
     requestStart = listProxiedApiRequests().length;

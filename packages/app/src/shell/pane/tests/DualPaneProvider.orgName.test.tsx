@@ -4,12 +4,9 @@ import { within } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   getExplorerSidebarItemsByName,
-  getPaneRoot,
   getPaneUserId,
   provisionPaneFromMenu,
-  renderDualPane,
   waitForDualPaneProvisioning,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   createChildContainer,
@@ -17,16 +14,16 @@ import {
   refreshUntil,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
-import { explorerSectionHeadings } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
+import {
+  explorerSectionHeadings,
+  provisionPrimaryPane,
+} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { addPeerToAdminsGroup } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   capturePostShareSyncBaseline,
   waitForNoPostShareSyncFailures,
 } from "../../../../test/helpers/dual-pane/dualPaneSyncKit";
-import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
-} from "../../../../test/helpers/msw/server";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 
 const PEER_PERSONAL_MARKER = "Peer Personal Marker";
@@ -46,16 +43,12 @@ afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 test(
   "a new roster member keeps its personal org primary above the decrypted founder org",
   async () => {
-    useTestApiAppHandlers();
     // Provision serially to reproduce the real two-browser sequence: the
     // founder's server root predates the peer's local personal root. The old
     // first-created-root heuristic therefore promoted the newly shared founder
     // org on the peer even though it was only discovered after both bootstraps.
-    const view = renderDualPane({ autoProvisionRight: false });
-    const founderPane = getPaneRoot(view, "left");
-    const peerPane = getPaneRoot(view, "right");
-
-    await waitForSinglePaneProvisioning(founderPane);
+    const { primaryPane: founderPane, secondaryPane: peerPane } =
+      await provisionPrimaryPane();
     await provisionPaneFromMenu(peerPane);
     await waitForDualPaneProvisioning(founderPane, peerPane);
 
