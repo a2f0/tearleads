@@ -265,6 +265,20 @@ describe("auth device pairing rendezvous routes", () => {
     );
     expect(unknownHeadRes.status).toBe(409);
 
+    const expectCompleteConflict = async (
+      actor: typeof alice,
+      headStateHash: string,
+      expectedError: string,
+    ) => {
+      const response = await postCompletePairing(
+        pairingId,
+        actor.token,
+        buildCompletePairingBody({ headStateHash, rootKeysFrom: actor }),
+      );
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: expectedError });
+    };
+
     // 7. Completing with Alice's REAL current head before adding the paired device
     //    reaches the device-membership check and returns 409.
     const chainRes = await fetchUserDeviceChain(alice.userId, alice.token);
@@ -272,18 +286,11 @@ describe("auth device pairing rendezvous routes", () => {
     const currentHead = (
       (await chainRes.json()) as { head: { stateHash: string } }
     ).head;
-    const realHeadWithoutDeviceRes = await postCompletePairing(
-      pairingId,
-      alice.token,
-      buildCompletePairingBody({
-        headStateHash: currentHead.stateHash,
-        rootKeysFrom: alice,
-      }),
+    await expectCompleteConflict(
+      alice,
+      currentHead.stateHash,
+      "Committed device state head does not include the paired device",
     );
-    expect(realHeadWithoutDeviceRes.status).toBe(409);
-    expect(await realHeadWithoutDeviceRes.json()).toEqual({
-      error: "Committed device state head does not include the paired device",
-    });
 
     // 8. Completing with a stale historical state that once held the device returns 409.
     const addedHead = await commitDeviceChange(carol, {
@@ -294,18 +301,11 @@ describe("auth device pairing rendezvous routes", () => {
       removeDeviceId: device.deviceId,
       signedAt: "2026-12-04T03:03:00.000Z",
     });
-    const staleHistoricalHeadRes = await postCompletePairing(
-      pairingId,
-      carol.token,
-      buildCompletePairingBody({
-        headStateHash: addedHead.stateHash,
-        rootKeysFrom: carol,
-      }),
+    await expectCompleteConflict(
+      carol,
+      addedHead.stateHash,
+      "Committed device state head does not match the current head",
     );
-    expect(staleHistoricalHeadRes.status).toBe(409);
-    expect(await staleHistoricalHeadRes.json()).toEqual({
-      error: "Committed device state head does not match the current head",
-    });
 
     // Session is still intact after rejected attempts and can be cancelled.
     expect((await deletePairingSession(pairingId, statusToken)).status).toBe(

@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
+import {
+  type DatabaseTransaction,
+  db,
+  getDefaultApiDatabaseKind,
+} from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
   organizationReadModelHeads,
@@ -25,7 +29,9 @@ import {
 } from "../../../test/helpers/api/submitCreateOrganization";
 import {
   createSharedOrganizationForAccountDeletion,
+  readRosterEntryStatus,
   readUserDeletedAt,
+  setupSharedOrganizationWithMember,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
 import { authorDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
@@ -260,34 +266,26 @@ test.skipIf(!isPostgres)(
   concurrencyTimeoutMs,
 );
 
+function lockOrgHead(organizationId: string) {
+  return async (tx: DatabaseTransaction) => {
+    await lockOrganizationReadModelHeadForUpdateInTransaction(
+      tx,
+      organizationId,
+    );
+  };
+}
+
 test.skipIf(!isPostgres)(
   "concurrent account deletion and shared-org leave request serialize without deadlock",
   async () => {
-    const admin = createTestUser();
-    const member = createTestUser();
-    await registerAndAuthenticateWithOrganization(admin);
-    await registerAndAuthenticateWithOrganization(member);
-    const sharedOrgId = await createSharedOrganizationForAccountDeletion(
-      admin,
-      { activateBilling: true },
-    );
-    await addMemberGroupUser({
-      actor: admin,
-      memberUserId: member.userId,
-      organizationId: sharedOrgId,
-    });
+    const { member, sharedOrgId } = await setupSharedOrganizationWithMember();
     const leaveRequest = await buildSignedLeaveRequest(member, sharedOrgId);
 
     // Queue account deletion first in the FIFO lock wait queue on `sharedOrgId`
     // before starting the leave request so reversed lock order in
     // `memberships.ts` (`lockUserDeviceChainsShared -> orgHead`) would deadlock.
     const [deleteRes, leaveRes] = await runQueuedBehindLock({
-      acquire: async (tx) => {
-        await lockOrganizationReadModelHeadForUpdateInTransaction(
-          tx,
-          sharedOrgId,
-        );
-      },
+      acquire: lockOrgHead(sharedOrgId),
       first: () => submitDeleteAccount(member.token, {}),
       queryFragment: "organization_read_model_heads",
       second: () =>
@@ -362,9 +360,7 @@ test.skipIf(!isPostgres)(
       organizationId: laterOrgId,
     });
 
-    const laterHeadGate = await holdPostgresLock(async (tx) => {
-      await lockOrganizationReadModelHeadForUpdateInTransaction(tx, laterOrgId);
-    });
+    const laterHeadGate = await holdPostgresLock(lockOrgHead(laterOrgId));
     let deletePromise: Promise<Response> | undefined;
     let cursorAfterEnroll = 0n;
     let syncError: unknown;
@@ -431,12 +427,7 @@ test.skipIf(!isPostgres)(
     });
 
     const [resA, resB] = await runQueuedBehindLock({
-      acquire: async (tx) => {
-        await lockOrganizationReadModelHeadForUpdateInTransaction(
-          tx,
-          sharedOrgId,
-        );
-      },
+      acquire: lockOrgHead(sharedOrgId),
       first: () => submitDeleteAccount(adminA.token, {}),
       queryFragment: "organization_read_model_heads",
       second: () => submitDeleteAccount(adminB.token, {}),
@@ -453,16 +444,9 @@ test.skipIf(!isPostgres)(
     expect(await readUserDeletedAt(deletedAdmin.userId)).not.toBeNull();
     expect(await readUserDeletedAt(survivingAdmin.userId)).toBeNull();
 
-    const [survivingRoster] = await db
-      .select({ status: organizationRosterEntries.status })
-      .from(organizationRosterEntries)
-      .where(
-        and(
-          eq(organizationRosterEntries.organizationId, sharedOrgId),
-          eq(organizationRosterEntries.userId, survivingAdmin.userId),
-        ),
-      );
-    expect(survivingRoster?.status).toBe("active");
+    expect(
+      await readRosterEntryStatus(sharedOrgId, survivingAdmin.userId),
+    ).toBe("active");
   },
   concurrencyTimeoutMs,
 );

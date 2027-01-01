@@ -11,7 +11,10 @@ import { base64ToBytes } from "@tearleads/encoding";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { submitRegistration } from "../../../test/helpers/api";
-import { registerFreshKeys } from "../../../test/helpers/auth/registrationFixtures";
+import {
+  loadRegisteredOrganization,
+  registerFreshKeys,
+} from "../../../test/helpers/auth/registrationFixtures";
 import { get } from "../../adapters/keyValueStore";
 import { listOrganizationContainerGrantRows } from "../../workflows/organizations/containerGrants";
 
@@ -48,16 +51,9 @@ test("POST /auth/register creates a user with the source IP", async () => {
 
 test("POST /auth/register creates reserved admin and member groups in postgres", async () => {
   const { body } = await registerFreshKeys();
+  const organization = await loadRegisteredOrganization(body.organizationId);
 
-  const [organization] = await db
-    .select({
-      adminGroupId: organizations.adminGroupId,
-      memberGroupId: organizations.memberGroupId,
-    })
-    .from(organizations)
-    .where(eq(organizations.id, body.organizationId));
-
-  invariant(organization?.adminGroupId, "expected organization admin group id");
+  invariant(organization.adminGroupId, "expected organization admin group id");
   invariant(
     organization.memberGroupId,
     "expected organization member group id",
@@ -87,15 +83,7 @@ test("POST /auth/register creates reserved admin and member groups in postgres",
 
 test("POST /auth/register marks the bootstrap admin grant as built-in", async () => {
   const { body } = await registerFreshKeys();
-
-  const [organization] = await db
-    .select({
-      adminGroupId: organizations.adminGroupId,
-      rootContainerId: organizations.rootContainerId,
-    })
-    .from(organizations)
-    .where(eq(organizations.id, body.organizationId));
-  invariant(organization, "expected organization row");
+  const organization = await loadRegisteredOrganization(body.organizationId);
   expect(organization.rootContainerId).toBe(body.rootContainerId);
 
   // The root's built-in Admins grant is derived from the organization row.

@@ -43,6 +43,20 @@ function accountDeletionErrorResponse(
   return c.json<DeleteAccountErrorResponse>(body, error.status);
 }
 
+async function respondWithAccountDeletionJson<T extends object>(
+  c: Context<SessionEnv>,
+  work: (userId: string) => Promise<T>,
+): Promise<Response> {
+  try {
+    return c.json<T>(await work(c.get("session").userId));
+  } catch (error) {
+    if (error instanceof AccountDeletionError) {
+      return accountDeletionErrorResponse(c, error);
+    }
+    throw error;
+  }
+}
+
 /** Authenticated account deletion preflight status and permanent deletion. */
 export function createAccountDeletionRoute({
   deps,
@@ -56,22 +70,11 @@ export function createAccountDeletionRoute({
     getAccountDeletionStatusOperation.method,
     operationRoutePath(getAccountDeletionStatusOperation),
     requireAuth,
-    async (c) => {
-      const session = c.get("session");
-      try {
-        const status = await getAccountDeletionStatus(
-          runtime,
-          session.userId,
-          deps,
-        );
-        return c.json<AccountDeletionStatusResponse>(status);
-      } catch (error) {
-        if (error instanceof AccountDeletionError) {
-          return accountDeletionErrorResponse(c, error);
-        }
-        throw error;
-      }
-    },
+    (c) =>
+      respondWithAccountDeletionJson<AccountDeletionStatusResponse>(
+        c,
+        (userId) => getAccountDeletionStatus(runtime, userId, deps),
+      ),
   );
 
   route.on(
@@ -79,27 +82,19 @@ export function createAccountDeletionRoute({
     operationRoutePath(deleteAccountOperation),
     requireAuth,
     jsonRequestValidator(deleteAccountOperation.body),
-    async (c) => {
-      const session = c.get("session");
-      try {
-        const result = await deleteAccount(
+    (c) =>
+      respondWithAccountDeletionJson<DeleteAccountResponse>(c, (userId) =>
+        deleteAccount(
           runtime,
           sessions,
           {
             sourceIpAddress: readRequestIpAddress(c),
-            userId: session.userId,
+            userId,
           },
           c.req.valid("json"),
           deps,
-        );
-        return c.json<DeleteAccountResponse>(result);
-      } catch (error) {
-        if (error instanceof AccountDeletionError) {
-          return accountDeletionErrorResponse(c, error);
-        }
-        throw error;
-      }
-    },
+        ),
+      ),
   );
 
   return route;

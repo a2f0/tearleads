@@ -8,10 +8,11 @@ import {
   organizationRosterEntries,
   users,
 } from "@tearleads/api-shared/schema";
-import type { TestUser } from "@tearleads/test-utils";
+import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import {
   ACCOUNT_DELETE_ERROR_CODES,
   type AccountDeletionStatusResponse,
+  type DeleteAccountResponse,
 } from "@tearleads/validators/response";
 import { and, eq, isNull } from "drizzle-orm";
 import {
@@ -28,6 +29,8 @@ import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../api/submitCreateOrganization";
+import { addMemberGroupUser } from "../organizations/organizationMember";
+import { registerAndAuthenticateWithOrganization } from "../registerUser";
 
 export const ACCOUNT_DELETE_TEST_CLIENT_IP = "203.0.113.77";
 
@@ -263,4 +266,192 @@ export async function seedStripePersonalBilling(input: {
       target: organizationBillingStripeSeats.organizationId,
     });
   return { customerId, itemId, subscriptionId };
+}
+
+export async function seedActiveNativeBilling(input: {
+  readonly currentPeriodEndsAt: Date;
+  readonly organizationId: string;
+  readonly productId?: string;
+  readonly userId: string;
+}): Promise<void> {
+  await db
+    .update(organizationBilling)
+    .set({
+      currentPeriodEndsAt: input.currentPeriodEndsAt,
+      provider: "revenuecat",
+      providerCustomerId: input.userId,
+      providerProductId: input.productId ?? "tearleads_sync_monthly",
+      status: "active",
+    })
+    .where(eq(organizationBilling.organizationId, input.organizationId));
+}
+
+export async function setupSharedOrganizationWithMember(
+  options: { readonly billingStatus?: "local" | "trialing" } = {},
+): Promise<{
+  readonly admin: TestUser;
+  readonly member: TestUser;
+  readonly sharedOrgId: string;
+}> {
+  const admin = createTestUser();
+  const member = createTestUser();
+  await registerAndAuthenticateWithOrganization(admin);
+  await registerAndAuthenticateWithOrganization(member);
+  const sharedOrgId = await createSharedOrganizationForAccountDeletion(admin, {
+    activateBilling: true,
+  });
+  await addMemberGroupUser({
+    actor: admin,
+    memberUserId: member.userId,
+    organizationId: sharedOrgId,
+  });
+  if (options.billingStatus === "local") {
+    await db
+      .update(organizationBilling)
+      .set({ status: "local", trialEndsAt: null })
+      .where(eq(organizationBilling.organizationId, sharedOrgId));
+  }
+  return { admin, member, sharedOrgId };
+}
+
+export function createStripeSubscriptionCancelApp(input: {
+  readonly cancelAtSeconds: number;
+  readonly customerId: string;
+  readonly emptySearch?: boolean;
+  readonly listIncludesSubscription?: boolean;
+  readonly onCancel?: (url: string) => void | Promise<void>;
+  readonly openCheckoutSession?: {
+    readonly createdSeconds: number;
+    readonly id: string;
+    readonly onExpire?: (sessionId: string) => void;
+  };
+  readonly organizationId: string;
+  readonly searchReturnsCustomer?: boolean;
+  readonly subscriptionId: string;
+  readonly userId: string;
+}) {
+  const subscriptionPayload = {
+    customer: input.customerId,
+    id: input.subscriptionId,
+    metadata: { orgId: input.organizationId, userId: input.userId },
+    status: "active",
+  };
+  return createStripeAccountDeletionRoute({
+    stripe: {
+      env: STRIPE_TEST_ENV,
+      fetchImpl: (async (req: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(req);
+        const method = init?.method ?? "GET";
+        if (
+          input.searchReturnsCustomer &&
+          url.includes("/v1/customers/search")
+        ) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: input.customerId }],
+              has_more: false,
+            }),
+          );
+        }
+        if (
+          input.emptySearch &&
+          (url.includes("/v1/subscriptions/search") ||
+            url.includes("/v1/customers/search"))
+        ) {
+          return new Response(JSON.stringify({ data: [], has_more: false }));
+        }
+        if (
+          method === "GET" &&
+          url.includes(`/v1/subscriptions/${input.subscriptionId}`)
+        ) {
+          return new Response(JSON.stringify(subscriptionPayload));
+        }
+        if (
+          method === "POST" &&
+          url.includes(`/v1/subscriptions/${input.subscriptionId}`)
+        ) {
+          await input.onCancel?.(url);
+          return new Response(
+            JSON.stringify({
+              cancel_at: input.cancelAtSeconds,
+              id: input.subscriptionId,
+            }),
+          );
+        }
+        if (method === "GET" && url.includes("/v1/checkout/sessions?")) {
+          const sessions = input.openCheckoutSession
+            ? [
+                {
+                  created: input.openCheckoutSession.createdSeconds,
+                  id: input.openCheckoutSession.id,
+                  status: "open",
+                },
+              ]
+            : [];
+          return new Response(
+            JSON.stringify({ data: sessions, has_more: false }),
+          );
+        }
+        if (
+          input.openCheckoutSession &&
+          method === "POST" &&
+          url.includes(
+            `/v1/checkout/sessions/${input.openCheckoutSession.id}/expire`,
+          )
+        ) {
+          input.openCheckoutSession.onExpire?.(input.openCheckoutSession.id);
+          return new Response(
+            JSON.stringify({
+              id: input.openCheckoutSession.id,
+              status: "expired",
+            }),
+          );
+        }
+        if (method === "GET" && url.includes("/v1/subscriptions?")) {
+          return new Response(
+            JSON.stringify({
+              data: input.listIncludesSubscription ? [subscriptionPayload] : [],
+              has_more: false,
+            }),
+          );
+        }
+        return new Response(`unexpected stripe request: ${method} ${url}`, {
+          status: 500,
+        });
+      }) as unknown as typeof fetch,
+    },
+  });
+}
+
+export async function expectDeleteAccountCancelsStripe(
+  user: TestUser,
+  app: { request: typeof routeApp.request },
+): Promise<DeleteAccountResponse> {
+  const response = await submitDeleteAccount(user.token, {}, app);
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as DeleteAccountResponse;
+  expect(body).toMatchObject({
+    deleted: true,
+    stripeSubscriptionCancelled: true,
+  });
+  return body;
+}
+
+export async function expectNativeSubscriptionAckForDeletion(
+  user: TestUser,
+): Promise<DeleteAccountResponse> {
+  const refused = await submitDeleteAccount(user.token, {});
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({
+    code: ACCOUNT_DELETE_ERROR_CODES.nativeSubscriptionAcknowledgementRequired,
+  });
+  expect(await readUserDeletedAt(user.userId)).toBeNull();
+
+  const accepted = await submitDeleteAccount(user.token, {
+    acknowledgeActiveNativeSubscription: true,
+  });
+  expect(accepted.status).toBe(200);
+  const body = (await accepted.json()) as DeleteAccountResponse;
+  expect(await readUserDeletedAt(user.userId)).not.toBeNull();
+  return body;
 }

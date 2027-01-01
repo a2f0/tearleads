@@ -5,9 +5,10 @@ import { createTestUser } from "@tearleads/test-utils";
 import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import {
-  createSharedOrganizationForAccountDeletion,
   fetchDeletionStatus,
+  seedActiveNativeBilling,
   seedStripePersonalBilling,
+  setupSharedOrganizationWithMember,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
 import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
@@ -58,16 +59,11 @@ test("preflight status reflects normal, 2FA, root, shared-org, Stripe, and nativ
   // Active native subscription on a different user reports hasActiveNativeSubscription=true.
   const nativeUser = createTestUser();
   const nativeOrgId = await registerAndAuthenticateWithOrganization(nativeUser);
-  await db
-    .update(organizationBilling)
-    .set({
-      currentPeriodEndsAt: futureEnd,
-      provider: "revenuecat",
-      providerCustomerId: nativeUser.userId,
-      providerProductId: "tearleads_sync_monthly",
-      status: "active",
-    })
-    .where(eq(organizationBilling.organizationId, nativeOrgId));
+  await seedActiveNativeBilling({
+    currentPeriodEndsAt: futureEnd,
+    organizationId: nativeOrgId,
+    userId: nativeUser.userId,
+  });
   expect((await fetchDeletionStatus(nativeUser.token)).personalBilling).toEqual(
     {
       canCancelDirectly: false,
@@ -87,23 +83,9 @@ test("preflight status reflects normal, 2FA, root, shared-org, Stripe, and nativ
   expect(rootStatus.canDelete).toBe(false);
 
   // Sole admin vs non-blocking member of a shared organization.
-  const admin = createTestUser();
-  await registerAndAuthenticateWithOrganization(admin);
-  const member = createTestUser();
-  await registerAndAuthenticateWithOrganization(member);
-  const sharedOrgId = await createSharedOrganizationForAccountDeletion(admin, {
-    activateBilling: true,
-  });
-  await addMemberGroupUser({
-    actor: admin,
-    memberUserId: member.userId,
-    organizationId: sharedOrgId,
-  });
   // Switch back to local billing so blocking is solely due to other active members.
-  await db
-    .update(organizationBilling)
-    .set({ status: "local", trialEndsAt: null })
-    .where(eq(organizationBilling.organizationId, sharedOrgId));
+  const { admin, member, sharedOrgId } =
+    await setupSharedOrganizationWithMember({ billingStatus: "local" });
 
   const adminStatus = await fetchDeletionStatus(admin.token);
   expect(adminStatus.canDelete).toBe(false);
