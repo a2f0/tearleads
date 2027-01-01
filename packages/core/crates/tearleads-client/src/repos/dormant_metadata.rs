@@ -2,9 +2,7 @@
 
 use crate::ports::StoragePort;
 
-use super::{
-    RepoError, TableRow, exec_sql, in_batches, run_in_savepoint, run_sql, table_row, text_binds,
-};
+use super::{RepoError, TableRow, exec_sql, in_batches, run_in_savepoint, table_row, text_binds};
 
 /// Persisted row in `dormant_container_metadata`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,15 +32,11 @@ pub fn retain_dormant_container_metadata<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "retain_dormant_meta", |tx| {
         for row in rows {
-            run_sql(
+            row.insert(
                 tx,
-                r#"INSERT INTO "dormant_container_metadata"
-                     (container_id, organization_id, retained_at)
-                   VALUES (?1, ?2, ?3)
-                   ON CONFLICT (container_id) DO UPDATE SET
+                "ON CONFLICT (container_id) DO UPDATE SET
                      organization_id = excluded.organization_id,
-                     retained_at = excluded.retained_at"#,
-                text_binds(&[&row.container_id, &row.organization_id, &row.retained_at]),
+                     retained_at = excluded.retained_at",
             )?;
         }
         Ok(())

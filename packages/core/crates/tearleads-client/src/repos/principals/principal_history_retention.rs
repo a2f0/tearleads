@@ -82,12 +82,8 @@ pub(super) fn upsert_node_row<S: StoragePort + ?Sized>(
             &node.hash,
             node.reference_count,
             node.managed,
-            node.left_hash
-                .clone()
-                .map_or(SqlValue::Null, SqlValue::Text),
-            node.right_hash
-                .clone()
-                .map_or(SqlValue::Null, SqlValue::Text)
+            &node.left_hash,
+            &node.right_hash
         ],
     )
 }

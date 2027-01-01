@@ -1,7 +1,7 @@
 //! Verified session root bindings (`verified_session_roots`) and immutable
 //! `superseded_container_bindings` replay fences.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::{
     RepoError, TableRow, binds, query_all, query_first, req_text, row_exists, run_sql, table_row,
@@ -145,18 +145,6 @@ table_row! { PersonalRootProof in "personal_root_proofs" =>
     body_json, updated_at
 }
 
-fn proof_bindings(proof: &PersonalRootProof) -> Vec<SqlValue> {
-    text_binds(&[
-        &proof.organization_id,
-        &proof.container_id,
-        &proof.signer_user_id,
-        &proof.signer_key_fingerprint,
-        &proof.event_json,
-        &proof.body_json,
-        &proof.updated_at,
-    ])
-}
-
 /// Upserts a signed personal-root creation proof into `personal_root_proofs`.
 ///
 /// # Errors
@@ -165,19 +153,14 @@ pub fn upsert_personal_root_proof<S: StoragePort + ?Sized>(
     storage: &mut S,
     proof: &PersonalRootProof,
 ) -> Result<(), RepoError> {
-    run_sql(
+    proof.insert(
         storage,
-        r#"INSERT INTO "personal_root_proofs" (
-             organization_id, container_id, signer_user_id,
-             signer_key_fingerprint, event_json, body_json, updated_at
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-           ON CONFLICT (organization_id, container_id) DO UPDATE SET
+        "ON CONFLICT (organization_id, container_id) DO UPDATE SET
              signer_user_id = excluded.signer_user_id,
              signer_key_fingerprint = excluded.signer_key_fingerprint,
              event_json = excluded.event_json,
              body_json = excluded.body_json,
-             updated_at = excluded.updated_at"#,
-        proof_bindings(proof),
+             updated_at = excluded.updated_at",
     )
 }
 
@@ -196,7 +179,7 @@ pub fn insert_personal_root_proof_if_absent<S: StoragePort + ?Sized>(
              organization_id, container_id, signer_user_id,
              signer_key_fingerprint, event_json, body_json, updated_at
            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
-        proof_bindings(proof),
+        proof.bindings(),
     )
 }
 

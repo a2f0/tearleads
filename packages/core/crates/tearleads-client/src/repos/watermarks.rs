@@ -226,22 +226,17 @@ pub fn request_document_lane_revalidations<S: StoragePort + ?Sized>(
     if requests.is_empty() {
         return Ok(());
     }
-    let batch: Vec<Vec<SqlValue>> = requests
-        .iter()
-        .map(|req| text_binds(&[&req.container_id, &req.revision, &req.requested_at]))
-        .collect();
-    let sql = format!(
-        r#"INSERT INTO "document_lane_revalidations" (container_id, revision, requested_at)
-           VALUES (?1, ?2, ?3)
-           ON CONFLICT (container_id) DO UPDATE SET
+    let batch: Vec<Vec<SqlValue>> = requests.iter().map(TableRow::bindings).collect();
+    let sql = DocumentLaneRevalidation::insert_sql(&format!(
+        "ON CONFLICT (container_id) DO UPDATE SET
              revision = CASE
                WHEN document_lane_revalidations.revision LIKE '{FULL_RESCAN_REVALIDATION_PREFIX}%'
                  AND excluded.revision NOT LIKE '{FULL_RESCAN_REVALIDATION_PREFIX}%'
                THEN '{FULL_RESCAN_REVALIDATION_PREFIX}' || excluded.revision
                ELSE excluded.revision
              END,
-             requested_at = excluded.requested_at"#
-    );
+             requested_at = excluded.requested_at"
+    ));
     run_in_savepoint(storage, "req_lane_revalidations", |tx| {
         let _ = tx.exec_many(&sql, &batch)?;
         Ok(())

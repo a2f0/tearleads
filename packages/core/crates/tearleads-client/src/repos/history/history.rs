@@ -16,7 +16,8 @@ pub use super::history_types::{
 };
 use super::typed_places::{keep_typed_places, preserve_typed_places};
 use super::{
-    RepoError, binds, exec_changed, exec_sql, in_batches, run_in_savepoint, run_sql, text_binds,
+    RepoError, TableRow, binds, exec_changed, exec_sql, in_batches, run_in_savepoint, run_sql,
+    text_binds,
 };
 
 /// Atomically inserts or CAS-replaces a `document_history_checkpoints` row.
@@ -38,14 +39,7 @@ pub fn save_history_checkpoint_cas<S: StoragePort + ?Sized>(
             r#"INSERT OR IGNORE INTO "document_history_checkpoints"
                      (app_kind, local_id, snapshot, end_version_vector, revision, updated_at)
                    VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
-            text_binds(&[
-                &checkpoint.app_kind,
-                &checkpoint.local_id,
-                &checkpoint.snapshot,
-                &checkpoint.end_version_vector,
-                &checkpoint.revision,
-                &checkpoint.updated_at,
-            ]),
+            checkpoint.bindings(),
         ),
         Some(expected) => exec_changed(
             storage,

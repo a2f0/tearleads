@@ -292,19 +292,7 @@ pub fn record_document_purge_checkpoint<S: StoragePort + ?Sized>(
             }
             DocumentPurgeCheckpointDecision::Record => {}
         }
-        run_sql(
-            tx,
-            r#"INSERT INTO "document_purge_checkpoints"
-                 (document_id, organization_id, document_manifest_hash, purge_event_hash, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5)"#,
-            text_binds(&[
-                &pin.document_id,
-                &pin.organization_id,
-                &pin.document_manifest_hash,
-                &pin.purge_event_hash,
-                &pin.updated_at,
-            ]),
-        )?;
+        pin.insert(tx, "")?;
         Ok(pin.clone())
     })
 }

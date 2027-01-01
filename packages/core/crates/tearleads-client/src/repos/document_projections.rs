@@ -2,7 +2,7 @@
 //! (`document_projection`, `document_projection_text`, and
 //! `document_container_projection`).
 
-use crate::ports::{SqlQuery, SqlValue, StoragePort};
+use crate::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 
 use super::tombstone_holds::first_folder_sql;
 use super::{
@@ -34,6 +34,15 @@ pub struct DocumentProjectionRecord {
 table_row! { DocumentProjectionRecord in "document_projection" =>
     local_id, document_id, container_id, organization_id, document_kind, icon, title,
     updated_at
+}
+
+/// Decodes the `document_projection` columns of `row`, which may carry
+/// columns of joined tables besides.
+///
+/// # Errors
+/// Returns [`RepoError::CorruptRow`].
+pub fn decode_document_projection_row(row: &SqlRow) -> Result<DocumentProjectionRecord, RepoError> {
+    DocumentProjectionRecord::decode(row)
 }
 
 /// Atomically replaces a document's projected container links in

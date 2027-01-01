@@ -55,18 +55,7 @@ pub fn pin_organization_founder<S: StoragePort + ?Sized>(
             }
             return Ok(existing);
         }
-        run_sql(
-            tx,
-            r#"INSERT INTO "organization_founders"
-                 (organization_id, user_id, signing_key_fingerprint, genesis_state_hash)
-               VALUES (?1, ?2, ?3, ?4)"#,
-            text_binds(&[
-                &pin.organization_id,
-                &pin.user_id,
-                &pin.signing_key_fingerprint,
-                &pin.genesis_state_hash,
-            ]),
-        )?;
+        pin.insert(tx, "")?;
         Ok(pin.clone())
     })
 }

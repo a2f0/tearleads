@@ -1,7 +1,7 @@
 //! Repositories for `principal_policy_bundles`,
 //! `principal_policy_bundle_references`, and `principal_mutation_journal`.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 pub use super::principal_policy_journal::{
     PrincipalMutationJournalRow, PrincipalPolicyBundleReference, claim_principal_mutation_journal,
@@ -9,8 +9,7 @@ pub use super::principal_policy_journal::{
     index_principal_policy_bundle_references,
 };
 use super::{
-    RepoError, TableRow, binds, exec_sql, opt_i64, query_all, run_in_savepoint, run_sql, table_row,
-    text_binds,
+    RepoError, TableRow, binds, exec_sql, opt_i64, run_in_savepoint, run_sql, table_row, text_binds,
 };
 
 /// Persisted verified bundle row in `principal_policy_bundles`.
@@ -54,20 +53,7 @@ fn select_bundles<S: StoragePort + ?Sized>(
     which: &str,
     bindings: &[&str],
 ) -> Result<Vec<PrincipalPolicyBundle>, RepoError> {
-    let sql = format!(
-        r#"SELECT principal_type, principal_id, state_hash, is_current,
-                  identity_bundle_format, current_state_json, current_payload_json,
-                  current_projection_json, current_grants_json,
-                  current_member_envelopes_json, previous_states_json, updated_at
-           FROM "principal_policy_bundles"
-           {which}"#
-    );
-    query_all(
-        storage,
-        &sql,
-        text_binds(bindings),
-        PrincipalPolicyBundle::decode,
-    )
+    PrincipalPolicyBundle::all(storage, which, text_binds(bindings))
 }
 
 fn bundles_content_equal(a: &PrincipalPolicyBundle, b: &PrincipalPolicyBundle) -> bool {
@@ -340,10 +326,6 @@ pub fn prune_superseded_principal_policy_bundles<S: StoragePort + ?Sized>(
                  AND ref.principal_id = principal_policy_bundles.principal_id
                  AND ref.bundle_state_hash = principal_policy_bundles.state_hash
              )"#,
-        binds![
-            principal_type,
-            principal_id,
-            keep_state_hash.map_or(SqlValue::Null, |hash| SqlValue::Text(hash.to_owned()))
-        ],
+        binds![principal_type, principal_id, keep_state_hash],
     )
 }

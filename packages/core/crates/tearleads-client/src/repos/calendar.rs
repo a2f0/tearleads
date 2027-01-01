@@ -104,55 +104,10 @@ fn delete_calendar_items_where<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// The stored columns of an item besides its rowid, in the order
-/// [`item_bindings`] binds them.
-const ITEM_COLUMNS: [&str; 17] = [
-    "local_id",
-    "item_key",
-    "category",
-    "title",
-    "all_day",
-    "start_date",
-    "start_time",
-    "end_date",
-    "end_time",
-    "time_zone",
-    "location",
-    "notes",
-    "repeat",
-    "repeat_interval",
-    "repeat_until",
-    "exdates",
-    "row_id",
-];
-
-/// Where `item_key` is in [`ITEM_COLUMNS`].
+/// Where `item_key` is among the columns of a [`DocumentCalendarItem`].
 const ITEM_KEY: usize = 1;
 
-/// The values `item` is stored as, one per [`ITEM_COLUMNS`] entry.
-fn item_bindings(local_id: &str, item: &DocumentCalendarItem) -> Vec<SqlValue> {
-    binds![
-        local_id,
-        &item.item_key,
-        &item.category,
-        &item.title,
-        item.all_day,
-        &item.start_date,
-        &item.start_time,
-        &item.end_date,
-        &item.end_time,
-        &item.time_zone,
-        &item.location,
-        &item.notes,
-        &item.repeat,
-        item.repeat_interval,
-        &item.repeat_until,
-        &item.exdates,
-        &item.row_id
-    ]
-}
-
-/// Inserts `batch` (rows of [`item_bindings`]) and indexes exactly those rows
+/// Inserts `batch` (the bindings of items) and indexes exactly those rows
 /// in both FTS5 tables.
 fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
     tx: &mut S,
@@ -173,14 +128,7 @@ fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
         Some(row) => req_i64(row, "document_calendar_items", "last")?,
         None => 0,
     };
-    let _ = tx.exec_many(
-        r#"INSERT INTO "document_calendar_items"
-             (local_id, item_key, category, title, all_day, start_date, start_time,
-              end_date, end_time, time_zone, location, notes, repeat, repeat_interval,
-              repeat_until, exdates, row_id)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"#,
-        batch,
-    )?;
+    let _ = tx.exec_many(&DocumentCalendarItem::insert_sql(""), batch)?;
     for table in FTS_TABLES {
         run_sql(
             tx,
@@ -196,7 +144,7 @@ fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Matches stored rows to the `wanted` items (rows of [`item_bindings`]) they
+/// Matches stored rows to the `wanted` items (their bindings) they
 /// are stored exactly as. Returns which rows are kept and which wanted items
 /// are already stored. A key is stored once, so no two rows match one item.
 fn match_stored_items(stored: &[SqlRow], wanted: &[Vec<SqlValue>]) -> (Vec<bool>, Vec<bool>) {
@@ -220,8 +168,8 @@ fn match_stored_items(stored: &[SqlRow], wanted: &[Vec<SqlValue>]) -> (Vec<bool>
                 return false;
             };
             let same = wanted.get(at).is_some_and(|bindings| {
-                ITEM_COLUMNS
-                    .iter()
+                DocumentCalendarItem::COLUMNS
+                    .split(", ")
                     .zip(bindings)
                     .all(|(column, value)| row.columns.get(column) == Some(value))
             });
@@ -235,7 +183,7 @@ fn match_stored_items(stored: &[SqlRow], wanted: &[Vec<SqlValue>]) -> (Vec<bool>
 }
 
 /// Removes the stored items of `local_id`, and their FTS5 entries, except
-/// those stored exactly as one of `wanted` (rows of [`item_bindings`]).
+/// those stored exactly as one of `wanted` (the bindings of items).
 /// Returns the rows of `wanted` that are not stored, in their order: of two
 /// that are the same, one, which fails on insert as it did.
 fn remove_stale_calendar_items<S: StoragePort + ?Sized>(
@@ -246,13 +194,14 @@ fn remove_stale_calendar_items<S: StoragePort + ?Sized>(
     let sql = if wanted.is_empty() {
         // Nothing to compare: one row says whether there is any to remove.
         r#"SELECT calendar_item_rowid FROM "document_calendar_items" WHERE local_id = ?1 LIMIT 1"#
+            .to_owned()
     } else {
-        r#"SELECT calendar_item_rowid, local_id, item_key, category, title, all_day,
-                  start_date, start_time, end_date, end_time, time_zone, location, notes,
-                  repeat, repeat_interval, repeat_until, exdates, row_id
-           FROM "document_calendar_items" WHERE local_id = ?1"#
+        format!(
+            r#"SELECT calendar_item_rowid, {} FROM "document_calendar_items" WHERE local_id = ?1"#,
+            DocumentCalendarItem::COLUMNS
+        )
     };
-    let stored = exec_sql(tx, sql, text_binds(&[local_id]))?;
+    let stored = exec_sql(tx, &sql, text_binds(&[local_id]))?;
     let (kept, taken) = match_stored_items(&stored.rows, &wanted);
     if !kept.contains(&true) {
         // Nothing is kept: three statements remove them all.
@@ -320,10 +269,7 @@ pub fn replace_document_calendar<S: StoragePort + ?Sized>(
             mismatched.item_key, mismatched.local_id, index.local_id
         )));
     }
-    let wanted = items
-        .iter()
-        .map(|item| item_bindings(&index.local_id, item))
-        .collect();
+    let wanted = items.iter().map(TableRow::bindings).collect();
     run_in_savepoint(storage, "replace_doc_calendar", |tx| {
         let missing = remove_stale_calendar_items(tx, &index.local_id, wanted)?;
         run_sql(

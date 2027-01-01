@@ -7,7 +7,7 @@ pub use super::dormant_metadata::{
     DormantContainerMetadata, clear_dormant_container_metadata,
     list_dormant_container_metadata_by_org, retain_dormant_container_metadata,
 };
-use super::{RepoError, TableRow, exec_changed, exec_sql, query_first, table_row, text_binds};
+use super::{RepoError, TableRow, exec_changed, exec_sql, table_row, text_binds};
 
 /// Persisted row in `container_metadata_revalidations`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,13 +83,10 @@ pub fn find_container_metadata_revalidation<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
 ) -> Result<Option<ContainerMetadataRevalidation>, RepoError> {
-    let sql = r#"SELECT document_id, advertised_update_count, revision, requested_at
-                 FROM "container_metadata_revalidations" WHERE document_id = ?1"#;
-    query_first(
+    ContainerMetadataRevalidation::first(
         storage,
-        sql,
+        "WHERE document_id = ?1",
         text_binds(&[document_id]),
-        ContainerMetadataRevalidation::decode,
     )
 }
 

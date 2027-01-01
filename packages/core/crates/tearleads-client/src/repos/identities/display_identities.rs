@@ -9,7 +9,7 @@
 use tearleads_core::canonical::{ArtifactSigner, StringMap, StringSet, parse_artifact_signer};
 use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::device_enrollments::get_user_device_enrollment;
 use super::own_device_labels::{format_own_device_label, list_own_device_labels};
@@ -133,15 +133,12 @@ fn query_org_directory_display_entries<S: StoragePort + ?Sized>(
     organization_id: &str,
     filter_user_ids_json: Option<&str>,
 ) -> Result<Vec<DirDisplayEntry>, RepoError> {
-    let filter_bind = filter_user_ids_json.map_or(SqlValue::Null, |s| SqlValue::Text(s.to_owned()));
-    let roster_slot_bind =
-        derive_organization_roster_profile_container_system_slot(organization_id)
-            .ok()
-            .map_or(SqlValue::Null, SqlValue::Text);
+    let roster_slot =
+        derive_organization_roster_profile_container_system_slot(organization_id).ok();
     let res = exec_sql(
         storage,
         ORG_DIR_DISPLAY_SQL,
-        binds![organization_id, filter_bind, roster_slot_bind],
+        binds![organization_id, filter_user_ids_json, roster_slot],
     )?;
     // Rows arrive sorted by `(user_id ASC, is_canonical DESC, updated_at DESC, local_id DESC)`,
     // so the first usable display_name per `user_id` is the winner.
