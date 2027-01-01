@@ -25,7 +25,7 @@ function ConfirmStopRetrying(props: {
         <MiniAppButton disabled={props.busy} onClick={props.onKeep}>
           Keep saved request
         </MiniAppButton>
-        <MiniAppButton disabled={props.busy} onClick={props.onStop}>
+        <MiniAppButton loading={props.busy} onClick={props.onStop}>
           Stop retrying this change
         </MiniAppButton>
       </MiniAppActions>

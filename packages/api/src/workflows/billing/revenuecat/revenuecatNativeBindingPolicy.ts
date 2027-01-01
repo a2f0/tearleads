@@ -2,11 +2,11 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { organizationBilling } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq } from "drizzle-orm";
 import {
   normalizeRevenueCatOptionalString,
   type RevenueCatBillingTransition,
 } from "../../../billing/revenuecatWebhook";
+import { holdsRevenueCatSubscription } from "../billingQueries";
 import {
   matchesLockedNativeStore,
   matchesLockedNativeSubscription,
@@ -208,12 +208,7 @@ export async function hasNativeBindingChanged(input: {
   const [owner] = await input.executor
     .select({ organizationId: organizationBilling.organizationId })
     .from(organizationBilling)
-    .where(
-      and(
-        eq(organizationBilling.provider, "revenuecat"),
-        eq(organizationBilling.providerSubscriptionId, subscriptionId),
-      ),
-    )
+    .where(holdsRevenueCatSubscription(subscriptionId))
     .limit(1);
   return owner !== undefined && owner.organizationId !== input.organizationId;
 }

@@ -1,6 +1,9 @@
 import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import type { MouseEvent } from "react";
-import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
+import {
+  MiniAppStatePanel,
+  MiniAppStatus,
+} from "../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppRowActionsCell,
   MiniAppTableRow,
@@ -60,9 +63,20 @@ function getGroupCell(
   }
 }
 
+function GroupListEmpty({ pending }: { pending: boolean }) {
+  return pending ? (
+    <MiniAppStatePanel busy title={ORG_MANAGER_LABELS.loadingGroups} />
+  ) : (
+    <MiniAppStatus className="org-manager-hint">
+      {ORG_MANAGER_LABELS.noGroups}
+    </MiniAppStatus>
+  );
+}
+
 function GroupTable({
   groups,
   openGroupContextMenu,
+  pending,
   selectedGroupId,
   setSelectedGroupId,
 }: {
@@ -71,6 +85,7 @@ function GroupTable({
     event: MouseEvent<HTMLElement>,
     groupId: string | null,
   ) => void;
+  pending: boolean;
   selectedGroupId: string | null;
   setSelectedGroupId: (groupId: string) => void;
 }) {
@@ -83,11 +98,7 @@ function GroupTable({
   });
 
   if (groups.length === 0) {
-    return (
-      <MiniAppStatus className="org-manager-hint">
-        {ORG_MANAGER_LABELS.noGroups}
-      </MiniAppStatus>
-    );
+    return <GroupListEmpty pending={pending} />;
   }
 
   return (
@@ -136,6 +147,7 @@ function GroupTable({
 export function GroupListSection({
   groups,
   openGroupContextMenu,
+  pending,
   selectedGroupId,
   selectGroup,
 }: {
@@ -144,6 +156,7 @@ export function GroupListSection({
     event: MouseEvent<HTMLElement>,
     groupId: string | null,
   ) => void;
+  pending: boolean;
   selectedGroupId: string | null;
   selectGroup: (groupId: string | null) => void;
 }) {
@@ -162,6 +175,7 @@ export function GroupListSection({
       <GroupTable
         groups={groups}
         openGroupContextMenu={openGroupContextMenu}
+        pending={pending}
         selectedGroupId={selectedGroupId}
         setSelectedGroupId={selectGroup}
       />

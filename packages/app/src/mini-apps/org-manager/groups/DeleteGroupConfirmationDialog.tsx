@@ -3,15 +3,18 @@ import {
   MiniAppConfirmDialog,
   MiniAppModalHighlight,
 } from "../../../components/mini-app/MiniAppLayout";
+import { ORG_MANAGER_BUSY_LABELS } from "../grants/busyLabels";
 import { groupDisplayName, ORG_MANAGER_LABELS } from "../labels";
 import { GROUP_LABELS } from "./groupLabels";
 
 export function DeleteGroupConfirmationDialog({
+  deleting,
   disabled,
   group,
   onCancel,
   onConfirm,
 }: {
+  deleting: boolean;
   disabled: boolean;
   group: OrganizationGroupSummary | null;
   onCancel: () => void;
@@ -23,6 +26,11 @@ export function DeleteGroupConfirmationDialog({
 
   return (
     <MiniAppConfirmDialog
+      busy={deleting}
+      busyOverlay={{
+        description: ORG_MANAGER_BUSY_LABELS.deletingGroupDescription,
+        label: ORG_MANAGER_BUSY_LABELS.deletingGroup,
+      }}
       cancelLabel={ORG_MANAGER_LABELS.cancel}
       onCancel={onCancel}
       onSubmit={onConfirm}

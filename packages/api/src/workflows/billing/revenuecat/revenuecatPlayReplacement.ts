@@ -44,6 +44,52 @@ export function matchesVerifiedPlayReplacement(
   );
 }
 
+/** Joins a product change to the live billing row of the subscription it names. */
+export function boundPlaySubscription(appUserId: string) {
+  return and(
+    eq(
+      organizationBilling.organizationId,
+      revenuecatWebhookEvents.organizationId,
+    ),
+    eq(organizationBilling.provider, "revenuecat"),
+    notInArray(organizationBilling.status, ["deleting", "purged"]),
+    eq(organizationBilling.providerCustomerId, appUserId),
+    eq(
+      organizationBilling.providerSubscriptionId,
+      revenuecatWebhookEvents.sourceOriginalTransactionId,
+    ),
+  );
+}
+
+/**
+ * A Play product change of this user to this product: applied with it, or
+ * recorded before its destination was known.
+ */
+export function acceptedPlayProductChange(input: {
+  readonly appUserId: string;
+  readonly productId: string;
+}) {
+  return and(
+    eq(revenuecatWebhookEvents.appUserId, input.appUserId),
+    eq(revenuecatWebhookEvents.eventType, "PRODUCT_CHANGE"),
+    eq(
+      revenuecatWebhookEvents.originalTransactionId,
+      revenuecatWebhookEvents.sourceOriginalTransactionId,
+    ),
+    eq(revenuecatWebhookEvents.store, "PLAY_STORE"),
+    or(
+      and(
+        eq(revenuecatWebhookEvents.outcome, "applied"),
+        eq(revenuecatWebhookEvents.productId, input.productId),
+      ),
+      and(
+        eq(revenuecatWebhookEvents.outcome, "ignored"),
+        isNull(revenuecatWebhookEvents.productId),
+      ),
+    ),
+  );
+}
+
 async function findPlayReplacementCandidates(input: {
   readonly appUserId: string;
   readonly db: ApiDatabase;
@@ -57,44 +103,13 @@ async function findPlayReplacementCandidates(input: {
         revenuecatWebhookEvents.sourceOriginalTransactionId,
     })
     .from(revenuecatWebhookEvents)
-    .innerJoin(
-      organizationBilling,
-      and(
-        eq(
-          organizationBilling.organizationId,
-          revenuecatWebhookEvents.organizationId,
-        ),
-        eq(organizationBilling.provider, "revenuecat"),
-        notInArray(organizationBilling.status, ["deleting", "purged"]),
-        eq(organizationBilling.providerCustomerId, input.appUserId),
-        eq(
-          organizationBilling.providerSubscriptionId,
-          revenuecatWebhookEvents.sourceOriginalTransactionId,
-        ),
-      ),
-    )
+    .innerJoin(organizationBilling, boundPlaySubscription(input.appUserId))
     .where(
       and(
-        eq(revenuecatWebhookEvents.appUserId, input.appUserId),
-        eq(revenuecatWebhookEvents.eventType, "PRODUCT_CHANGE"),
-        eq(
-          revenuecatWebhookEvents.originalTransactionId,
-          revenuecatWebhookEvents.sourceOriginalTransactionId,
-        ),
-        eq(revenuecatWebhookEvents.store, "PLAY_STORE"),
-        ...(input.organizationId
-          ? [eq(revenuecatWebhookEvents.organizationId, input.organizationId)]
-          : []),
-        or(
-          and(
-            eq(revenuecatWebhookEvents.outcome, "applied"),
-            eq(revenuecatWebhookEvents.productId, input.productId),
-          ),
-          and(
-            eq(revenuecatWebhookEvents.outcome, "ignored"),
-            isNull(revenuecatWebhookEvents.productId),
-          ),
-        ),
+        acceptedPlayProductChange(input),
+        input.organizationId
+          ? eq(revenuecatWebhookEvents.organizationId, input.organizationId)
+          : undefined,
       ),
     )
     .groupBy(

@@ -5,8 +5,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 
 use crate::error::CliError;
 use crate::secrets::documents::{
-    ExportSecretDocument, PASSCODE_DOCUMENT_KIND, SecretFileResult, secret_document_from_file,
-    secret_file_from_document,
+    ExportSecretDocument, PASSCODE_DOCUMENT_KIND, RestoreDocumentSpec, SecretFileResult,
+    secret_document_from_file, secret_file_from_document,
 };
 use crate::secrets::env_file::{
     EnvFileLine, EnvLinesLeftOut, EnvVariable, env_lines_left_out, format_env_file_line,
@@ -234,39 +234,13 @@ fn safe_exporter_writes_0700_0600_and_refuses_collisions_and_nonempty_targets()
 
     // Case-insensitive collision refusal (before creating target).
     let case_dest = tmp.path().join("case-collide");
-    let case_tree = MatrixSecretsOutputFolder {
-        name: "x".to_owned(),
-        files: vec![
-            MatrixSecretsOutputFile {
-                name: "App.env".to_owned(),
-                content: MatrixSecretsOutputContent::Text("A=1\n".to_owned()),
-            },
-            MatrixSecretsOutputFile {
-                name: "app.env".to_owned(),
-                content: MatrixSecretsOutputContent::Text("A=2\n".to_owned()),
-            },
-        ],
-        folders: Vec::new(),
-    };
+    let case_tree = two_file_folder("App.env", "app.env");
     assert!(write_matrix_secrets(&case_dest, &case_tree).is_err());
     assert!(!case_dest.exists());
 
     // Unicode NFC/NFD collision refusal.
     let nfc_dest = tmp.path().join("nfc-collide");
-    let nfc_tree = MatrixSecretsOutputFolder {
-        name: "x".to_owned(),
-        files: vec![
-            MatrixSecretsOutputFile {
-                name: "cafe\u{0301}.env".to_owned(),
-                content: MatrixSecretsOutputContent::Text("A=1\n".to_owned()),
-            },
-            MatrixSecretsOutputFile {
-                name: "caf\u{00e9}.env".to_owned(),
-                content: MatrixSecretsOutputContent::Text("A=2\n".to_owned()),
-            },
-        ],
-        folders: Vec::new(),
-    };
+    let nfc_tree = two_file_folder("cafe\u{0301}.env", "caf\u{00e9}.env");
     assert!(write_matrix_secrets(&nfc_dest, &nfc_tree).is_err());
     assert!(!nfc_dest.exists());
 
@@ -284,25 +258,49 @@ fn safe_exporter_writes_0700_0600_and_refuses_collisions_and_nonempty_targets()
     Ok(())
 }
 
+fn secret_file(name: &str, content: MatrixSecretsFileContent) -> MatrixSecretsFile {
+    MatrixSecretsFile {
+        name: name.to_owned(),
+        path: name.to_owned(),
+        modified_at: "2026-04-01T12:00:00.000Z".to_owned(),
+        content,
+    }
+}
+
+/// The file that the document made from `spec` is exported as.
+fn file_from_spec(spec: RestoreDocumentSpec) -> SecretFileResult {
+    secret_file_from_document(&ExportSecretDocument {
+        kind: spec.kind,
+        fields: spec.fields,
+        rows: spec.rows,
+    })
+}
+
+fn two_file_folder(first: &str, second: &str) -> MatrixSecretsOutputFolder {
+    let file = |name: &str, text: &str| MatrixSecretsOutputFile {
+        name: name.to_owned(),
+        content: MatrixSecretsOutputContent::Text(text.to_owned()),
+    };
+    MatrixSecretsOutputFolder {
+        name: "x".to_owned(),
+        files: vec![file(first, "A=1\n"), file(second, "A=2\n")],
+        folders: Vec::new(),
+    }
+}
+
 #[test]
 fn secret_document_mappers_roundtrip_env_text_binary_and_flag_problems() {
     let env_spec = secret_document_from_file(
         "ctr-1",
-        &MatrixSecretsFile {
-            name: "api.env".to_owned(),
-            path: "api.env".to_owned(),
-            modified_at: "2026-04-01T12:00:00.000Z".to_owned(),
-            content: MatrixSecretsFileContent::Env("HOST=localhost\nTOKEN='a b'\n".to_owned()),
-        },
+        &secret_file(
+            "api.env",
+            MatrixSecretsFileContent::Env("HOST=localhost\nTOKEN='a b'\n".to_owned()),
+        ),
     );
     assert_eq!(env_spec.kind, "env_file");
     assert_eq!(env_spec.rows.len(), 2);
 
-    let env_back = secret_file_from_document(&ExportSecretDocument {
-        kind: env_spec.kind.clone(),
-        fields: env_spec.fields.clone(),
-        rows: env_spec.rows.clone(),
-    });
+    let env_back = file_from_spec(env_spec);
     assert_eq!(
         env_back,
         SecretFileResult::EnvFile(MatrixSecretsOutputFile {
@@ -314,19 +312,13 @@ fn secret_document_mappers_roundtrip_env_text_binary_and_flag_problems() {
     // Text passcode with `Contents`.
     let txt_spec = secret_document_from_file(
         "ctr-1",
-        &MatrixSecretsFile {
-            name: "tls.pem".to_owned(),
-            path: "tls.pem".to_owned(),
-            modified_at: "2026-04-01T12:00:00.000Z".to_owned(),
-            content: MatrixSecretsFileContent::Text("PEM-BODY".to_owned()),
-        },
+        &secret_file(
+            "tls.pem",
+            MatrixSecretsFileContent::Text("PEM-BODY".to_owned()),
+        ),
     );
     assert_eq!(txt_spec.kind, PASSCODE_DOCUMENT_KIND);
-    let txt_back = secret_file_from_document(&ExportSecretDocument {
-        kind: txt_spec.kind,
-        fields: txt_spec.fields,
-        rows: txt_spec.rows,
-    });
+    let txt_back = file_from_spec(txt_spec);
     assert_eq!(
         txt_back,
         SecretFileResult::Passcode(MatrixSecretsOutputFile {
@@ -339,18 +331,12 @@ fn secret_document_mappers_roundtrip_env_text_binary_and_flag_problems() {
     let bin_bytes = vec![0_u8, 1, 2, 0xFF, 0x10];
     let bin_spec = secret_document_from_file(
         "ctr-1",
-        &MatrixSecretsFile {
-            name: "key.der".to_owned(),
-            path: "key.der".to_owned(),
-            modified_at: "2026-04-01T12:00:00.000Z".to_owned(),
-            content: MatrixSecretsFileContent::Binary(bin_bytes.clone()),
-        },
+        &secret_file(
+            "key.der",
+            MatrixSecretsFileContent::Binary(bin_bytes.clone()),
+        ),
     );
-    let bin_back = secret_file_from_document(&ExportSecretDocument {
-        kind: bin_spec.kind,
-        fields: bin_spec.fields,
-        rows: bin_spec.rows,
-    });
+    let bin_back = file_from_spec(bin_spec);
     assert_eq!(
         bin_back,
         SecretFileResult::Passcode(MatrixSecretsOutputFile {

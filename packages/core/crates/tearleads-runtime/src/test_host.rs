@@ -31,11 +31,11 @@ pub(crate) use crate::test_host_mutations::{
     upsert_synced_container_proto, upsert_synced_ctr_req,
 };
 pub(crate) use crate::test_host_proto::{
-    SeedFolderNote, apply_session_action_proto, apply_session_edit_proto, apply_session_edit_req,
-    assert_proto_cmd_err_tag, assert_proto_err_tag, attachment_input_proto, call_proto,
-    call_proto_err, call_proto_ok, call_proto_raw, close_session_proto, delete_document_proto,
-    deliver_http_json_proto, deliver_http_with_headers_proto, find_send_http_effect,
-    get_blob_thumbnail_proto, get_container_proto, install_blob_key_proto,
+    SeedFolderNote, add_file_edit, apply_session_action_proto, apply_session_edit_proto,
+    apply_session_edit_req, assert_proto_cmd_err_tag, assert_proto_err_tag, attachment_input_proto,
+    call_proto, call_proto_err, call_proto_ok, call_proto_raw, close_session_proto,
+    delete_document_proto, deliver_http_json_proto, deliver_http_with_headers_proto,
+    find_send_http_effect, get_blob_thumbnail_proto, get_container_proto, install_blob_key_proto,
     last_remote_workflow_result, list_slice_revisions_proto, nullable_fields,
     open_new_session_proto, open_session_req, purge_container_proto, queue_attachment_sync_proto,
     queue_doc_sync_if_needed_proto, queue_doc_sync_proto, read_blob_proto,

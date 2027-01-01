@@ -22,8 +22,9 @@ use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
 
-use crate::cmd_seed::{OnlineSeedOutput, SeedSessionParams};
+use crate::cmd_seed::OnlineSeedOutput;
 use crate::cmd_seed_delegated_session::{CoAdminSessionInput, execute_co_admin_session};
+use crate::cmd_seed_v9::SeedSessionParams;
 use crate::error::CliError;
 use crate::io_ctx::{
     CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase, random_peer_id,

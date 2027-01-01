@@ -11,14 +11,13 @@ use tearleads_client::repos::document_attribution::{
 use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, replace_own_device_labels};
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_proto::engine::v1::{
-    InspectDocumentBlameRequest, InspectDocumentBlameResponse, InspectDocumentHistoryRequest,
-    InspectDocumentHistoryResponse, ListDocumentAttributionRequest,
-    ListDocumentAttributionResponse, SaveDocumentRequest, SaveDocumentResponse, SyncInitRequest,
+    InspectDocumentHistoryRequest, InspectDocumentHistoryResponse, SyncInitRequest,
     SyncInitResponse,
 };
 
 use crate::containers::tests_proto_containers::TestRes;
 use crate::host_bridge::HostStoragePort;
+use crate::test_host::save_doc_proto_req;
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_slices::upsert_slice_folder;
 
@@ -79,16 +78,14 @@ fn setup_relayed_note_fixture() -> TestRes<(ProtoHarness, String)> {
     let mut h = ProtoHarness::open_migrated()?;
     upsert_slice_folder(&mut h)?;
     init_alice_sync(&mut h)?;
-    let mut save = SaveDocumentRequest::default();
-    save.local_id = "relayed-note-1".to_owned();
-    save.container_id = Some("ctr-slice-1".to_owned());
-    save.document_kind = Some("note".to_owned());
-    save.runtime_peer_seed = "seed-relayed-1".to_owned();
-    save.text = Some("Authored by Alice offline".to_owned());
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &save,
-    )?;
+    h.save_document(&save_doc_proto_req(
+        "relayed-note-1",
+        "seed-relayed-1",
+        Some("ctr-slice-1"),
+        None,
+        Some("note"),
+        Some("Authored by Alice offline"),
+    ))?;
     let mut hist_req = InspectDocumentHistoryRequest::default();
     hist_req.local_id = "relayed-note-1".to_owned();
     let history: InspectDocumentHistoryResponse = h.call(
@@ -147,13 +144,7 @@ fn relayed_attribution_credits_uploader_and_surfaces_claim_author() -> TestRes<(
         "fp-bob",
         &alice_dev,
     )?;
-    let listed: ListDocumentAttributionResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/ListDocumentAttribution",
-        &ListDocumentAttributionRequest {
-            local_id: "relayed-note-1".to_owned(),
-            app_kind: None,
-        },
-    )?;
+    let listed = h.list_attribution("relayed-note-1")?;
     assert_eq!(listed.spans.len(), 1);
     let span = &listed.spans[0];
     assert_eq!(span.authority_kind, "relayed");
@@ -173,15 +164,7 @@ fn relayed_attribution_credits_uploader_and_surfaces_claim_author() -> TestRes<(
         Some("user-bob")
     );
 
-    let blame: InspectDocumentBlameResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectDocumentBlame",
-        &InspectDocumentBlameRequest {
-            local_id: "relayed-note-1".to_owned(),
-            app_kind: None,
-            max_characters: None,
-            stop_index: None,
-        },
-    )?;
+    let blame = h.inspect_blame("relayed-note-1")?;
     let report = blame.blame.expect("blame report");
     assert_eq!(report.contributors.len(), 1);
     assert_eq!(report.contributors[0].writer_user_id, "user-bob");
@@ -199,13 +182,7 @@ fn relayed_attribution_credits_uploader_and_surfaces_claim_author() -> TestRes<(
         "fp-alice-phone",
         &alice_dev,
     )?;
-    let self_relayed: ListDocumentAttributionResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/ListDocumentAttribution",
-        &ListDocumentAttributionRequest {
-            local_id: "relayed-note-1".to_owned(),
-            app_kind: None,
-        },
-    )?;
+    let self_relayed = h.list_attribution("relayed-note-1")?;
     assert_eq!(
         self_relayed.spans[0].author_device_label.as_deref(),
         Some("MacBook Pro")
@@ -307,7 +284,9 @@ fn vfs_update_note_uses_enrolled_hkdf_peer_and_embeds_peer_claim() -> TestRes<()
     use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
     use tearleads_engine::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
     use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
-    use tearleads_proto::engine::v1::{VfsUpdateNoteRequest, VfsUpdateNoteResponse};
+    use tearleads_proto::engine::v1::{
+        SaveDocumentRequest, VfsUpdateNoteRequest, VfsUpdateNoteResponse,
+    };
 
     let mut h = ProtoHarness::open_migrated()?;
     upsert_slice_folder(&mut h)?;
@@ -345,10 +324,7 @@ fn vfs_update_note_uses_enrolled_hkdf_peer_and_embeds_peer_claim() -> TestRes<()
     save.runtime_peer_seed = "seed-vfs-1".to_owned();
     save.user_id = Some("user-alice".to_owned());
     save.text = Some("VfsTitle\nInitial body".to_owned());
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &save,
-    )?;
+    h.save_document(&save)?;
 
     let vfs_resp: VfsUpdateNoteResponse = h.call(
         "tearleads.engine.v1.EngineVfsService/VfsUpdateNote",

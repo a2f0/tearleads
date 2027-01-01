@@ -1,11 +1,6 @@
 use std::collections::HashMap;
 
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
-use tearleads_client::repos::document_attribution::{
-    AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
-    TransparencyProofCoords, replace_document_verified_attribution,
-};
-use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::ErrorCode;
 
@@ -16,8 +11,32 @@ use crate::test_host::{
     apply_session_edit_req, assert_proto_cmd_err_tag, call_proto, close_session_proto,
     install_blob_key_proto, open_new_session_proto, open_session_proto, open_session_req,
     save_doc_proto_req, search_documents_proto, set_text_edit, setup_migrated_host, slice_rev,
-    upsert_container_req_proto,
+    upsert_container_proto, upsert_container_req_proto,
 };
+use crate::tests_proto_calls::record_alice_as_writer;
+
+/// A host whose folder "Notes" holds a new note, open for writing.
+pub(super) fn host_with_open_note(
+    local_id: &str,
+    runtime_peer_seed: &str,
+    text: &str,
+) -> (
+    NativeCallbackHost,
+    WasmEngineState,
+    pb::DocumentSessionSnapshot,
+) {
+    let (host, mut state) = setup_migrated_host();
+    upsert_container_proto(&host, &mut state, "ctr-1", "org-1", Some("Notes"));
+    let opened = open_new_session_proto(
+        &host,
+        &mut state,
+        local_id,
+        runtime_peer_seed,
+        Some("ctr-1"),
+        Some(text),
+    );
+    (host, state, opened)
+}
 
 fn upsert_admin_container(
     host: &NativeCallbackHost,
@@ -120,31 +139,6 @@ fn wasm_session_lifecycle_edits_history_blame_and_eviction()
     verify_history_blame_and_relink(&host, &mut state)
 }
 
-fn seed_session_alice_attribution(
-    host: &NativeCallbackHost,
-    local_id: &str,
-    peer_id: String,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut storage = HostStoragePort::new(host);
-    replace_document_verified_attribution(
-        &mut storage,
-        DOCUMENTS_APP_KIND,
-        local_id,
-        &[IncomingAttributionUpdate {
-            update_id: "upd-s1".to_owned(),
-            writer_user_id: "user-alice".to_owned(),
-            writer_device_id: "dev-alice".to_owned(),
-            writer_key_fingerprint: "fp-alice".to_owned(),
-            authority_kind: AttributionAuthorityKind::Direct,
-            signed_at: "2026-04-10T10:00:00Z".to_owned(),
-            server_created_at: "2026-04-10T10:00:01Z".to_owned(),
-            transparency: TransparencyProofCoords::default(),
-            spans: vec![IncomingAttributionSpan::plain(peer_id, 0, 1000)],
-        }],
-    )?;
-    Ok(())
-}
-
 fn verify_history_blame_and_relink(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -172,7 +166,7 @@ fn verify_history_blame_and_relink(
         .clone();
     let last_stop_idx = i64::try_from(first_inspect.stop_count.saturating_sub(1)).unwrap_or(0);
 
-    seed_session_alice_attribution(host, "doc-s1", peer_id)?;
+    record_alice_as_writer(host, "doc-s1", peer_id, 1000)?;
 
     let mut full_req = pb::InspectDocumentHistoryRequest::default();
     full_req.local_id = "doc-s1".to_owned();

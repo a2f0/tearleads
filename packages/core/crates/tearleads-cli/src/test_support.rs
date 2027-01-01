@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -8,15 +9,18 @@ use std::thread;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError, RngPort};
+use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::{derive_identity_key_pairs, seed_phrase_from_entropy};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_verify;
 use tearleads_engine::sync::crypto::auth_challenge_signing_bytes;
 use tearleads_engine::sync::hex_lower;
-use tearleads_host::clock_rng::NativeRng;
+use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
-use tearleads_host::keychain::KeychainBackend;
+use tearleads_host::identity_store::RecoveryKeyStore;
+use tearleads_host::keychain::{KeychainBackend, MemoryKeychain};
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
@@ -385,6 +389,115 @@ fn verify_auth_req(
         ),
         None => (401, json!({ "error": "invalid signature" })),
     }
+}
+
+/// A CLI environment with `key_store`, the real clock and no tracing.
+pub(crate) fn env_with_keys<K: KeychainBackend, F: HttpPortFactory>(
+    key_store: RecoveryKeyStore<K>,
+    http_factory: F,
+    data_dir: Option<PathBuf>,
+) -> CliEnv<K, F> {
+    CliEnv {
+        key_store,
+        http_factory,
+        data_dir,
+        clock: NativeClock,
+        rng: NativeRng,
+        trace_by_default: false,
+    }
+}
+
+/// [`env_with_keys`] with no saved identity.
+pub(crate) fn empty_env<F: HttpPortFactory>(
+    http_factory: F,
+    data_dir: Option<PathBuf>,
+) -> CliEnv<MemoryKeychain, F> {
+    env_with_keys(
+        RecoveryKeyStore::new(MemoryKeychain::new()),
+        http_factory,
+        data_dir,
+    )
+}
+
+/// A writable top folder that the server has not confirmed.
+pub(crate) fn local_folder(
+    id: &str,
+    organization_id: &str,
+    display_name: &str,
+    now: &str,
+) -> ContainerRecord {
+    ContainerRecord {
+        id: id.to_owned(),
+        organization_id: organization_id.to_owned(),
+        parent_id: None,
+        metadata_document_id: None,
+        system_slot: None,
+        display_name: Some(display_name.to_owned()),
+        icon: None,
+        effective_access_level: "write".to_owned(),
+        root_lane_member: true,
+        local_created_at: now.to_owned(),
+        local_updated_at: now.to_owned(),
+        server_created_at: None,
+        server_updated_at: None,
+    }
+}
+
+/// A document that has not been synced.
+pub(crate) fn local_document(
+    local_id: &str,
+    document_id: &str,
+    snapshot_end_version: String,
+    now: &str,
+) -> DocumentRecord {
+    DocumentRecord {
+        app_kind: "documents".to_owned(),
+        local_id: local_id.to_owned(),
+        document_id: Some(document_id.to_owned()),
+        access_epoch: 1,
+        access_state_hash: None,
+        effective_access_level: "admin".to_owned(),
+        last_commit_lsn: None,
+        pending_base_version: None,
+        pull_continuation: None,
+        peer_salt: None,
+        committed_version: None,
+        recovery_generation: 0,
+        recovery_document_id: None,
+        snapshot_end_version,
+        restored_from_backup: false,
+        sync_failure: DocumentSyncFailure::None,
+        updated_at: now.to_owned(),
+    }
+}
+
+/// Writes `seed` to `dir` as a dataset with no expectations and a valid manifest.
+pub(crate) fn write_seed_dataset(dir: &Path, seed: &Value) -> Result<(), CliError> {
+    let json_bytes = |value: &Value| {
+        serde_json::to_vec_pretty(value).map_err(|e| CliError::Runtime(e.to_string()))
+    };
+    let seed_bytes = json_bytes(seed)?;
+    let expectations_bytes = b"{}\n";
+    fs::create_dir_all(dir.join("tearleads"))?;
+    fs::write(dir.join("tearleads/seed.json"), &seed_bytes)?;
+    fs::write(dir.join("tearleads/expectations.json"), expectations_bytes)?;
+    let manifest = json!({
+        "asOf": "2026-10-01",
+        "files": [
+            {
+                "bytes": expectations_bytes.len(),
+                "path": "tearleads/expectations.json",
+                "sha256": hex_lower(&sha256_bytes(expectations_bytes))
+            },
+            {
+                "bytes": seed_bytes.len(),
+                "path": "tearleads/seed.json",
+                "sha256": hex_lower(&sha256_bytes(&seed_bytes))
+            }
+        ]
+    });
+    fs::write(dir.join("manifest.json"), json_bytes(&manifest)?)?;
+    Ok(())
 }
 
 pub(crate) fn argv(items: &[&str]) -> Vec<String> {

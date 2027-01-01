@@ -29,7 +29,7 @@ interface GroupsViewProps {
   canRevokeGrants: boolean;
   closeCreateGroupDialog: () => void;
   createGroup: () => void;
-  deleteGroup: (groupId: string) => void;
+  deleteGroup: (groupId: string) => Promise<void>;
   directory: OrganizationDirectory | null;
   error: string | null;
   grants: NamedGrants | null;
@@ -38,6 +38,7 @@ interface GroupsViewProps {
   groupPolicyHistory: OrganizationGroupPolicyHistory | null;
   loadMoreGroupHistory?: (() => Promise<void>) | undefined;
   groups: ReadonlyArray<OrganizationGroupSummary>;
+  groupsPending: boolean;
   isCreateGroupDialogOpen: boolean;
   memberGroupId: string | null;
   members: OrganizationGroupMembers | null;
@@ -72,6 +73,7 @@ export function GroupsView(props: GroupsViewProps) {
     error,
     groupNameDraft,
     groups,
+    groupsPending,
     isCreateGroupDialogOpen,
     mutating,
     openCreateGroupDialog,
@@ -105,6 +107,7 @@ export function GroupsView(props: GroupsViewProps) {
         <GroupListSection
           groups={groups}
           openGroupContextMenu={openContextMenu}
+          pending={groupsPending}
           selectedGroupId={selectedGroupId}
           selectGroup={selectGroup}
         />
@@ -130,6 +133,7 @@ export function GroupsView(props: GroupsViewProps) {
         setGroupNameDraft={setGroupNameDraft}
       />
       <DeleteGroupConfirmationDialog
+        deleting={deletion.deleting}
         disabled={deletion.disabled}
         group={deletion.group}
         onCancel={deletion.cancel}

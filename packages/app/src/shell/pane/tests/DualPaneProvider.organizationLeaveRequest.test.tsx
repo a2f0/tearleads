@@ -22,6 +22,7 @@ import {
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
+import { ORG_MANAGER_BUSY_LABELS } from "../../../mini-apps/org-manager/grants/busyLabels";
 import { ORG_MANAGER_LABELS } from "../../../mini-apps/org-manager/labels";
 import { SHARED_WITH_ME_LABELS } from "../../../mini-apps/shared-with-me/labels";
 
@@ -106,13 +107,16 @@ test(
       if (!row) throw new Error("Expected the peer's roster row");
       fireEvent.contextMenu(row, { clientX: 200, clientY: 200 });
     });
-    await interact(() => {
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: ORG_MANAGER_LABELS.approveLeaveRequestAction,
-        }),
-      );
-    });
+    // The click renders the busy dialog before the removal starts.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: ORG_MANAGER_LABELS.approveLeaveRequestAction,
+      }),
+    );
+    const approving = {
+      name: ORG_MANAGER_BUSY_LABELS.approvingLeaveRequest,
+    };
+    within(founderPane).getByRole("dialog", approving);
 
     // Approval is the ordinary signed removal, so the peer loses the
     // organization's metadata root and with it the organization.
@@ -120,6 +124,11 @@ test(
       () =>
         rosterRowWithStatus(founderPane, ORG_MANAGER_LABELS.disabled) !== null,
       "The founder's roster did not show the peer removed.",
+      SYNC_TIMEOUT_MS,
+    );
+    await waitForCondition(
+      () => within(founderPane).queryByRole("dialog", approving) === null,
+      "The busy dialog outlived the approval.",
       SYNC_TIMEOUT_MS,
     );
     // A removed member gets no hint for what it lost; refreshing lists the

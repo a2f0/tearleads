@@ -355,17 +355,9 @@ export async function isRevenueCatEventClaimed(
   return claimed !== undefined;
 }
 
-async function runRevenueCatWebhookTransaction(input: {
-  readonly allowSandboxEvents: boolean;
-  readonly event: RevenueCatWebhookEvent;
-  readonly executor: DatabaseSession;
-  readonly now: Date;
-  readonly organizationId: string | null;
-  readonly stripeResolution: ImmutableStripeStoreOrgResolution;
-  readonly stripeTierUnresolved: boolean;
-  readonly transition: RevenueCatBillingTransition;
-  readonly verifiedReplacement: VerifiedPlayReplacement | null;
-}): Promise<RevenueCatWebhookOutcome> {
+async function runRevenueCatWebhookTransaction(
+  input: RevenueCatPreclaimInput,
+): Promise<RevenueCatWebhookOutcome> {
   if (await isRevenueCatEventClaimed(input.executor, input.event.id)) {
     return { status: "duplicate" };
   }

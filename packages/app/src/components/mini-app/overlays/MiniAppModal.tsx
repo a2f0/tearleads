@@ -1,6 +1,7 @@
 import {
   type FormHTMLAttributes,
   type HTMLAttributes,
+  type Ref,
   useLayoutEffect,
   useRef,
 } from "react";
@@ -57,7 +58,10 @@ export function MiniAppModalPanel({
   floating = false,
   tabIndex = -1,
   ...props
-}: HTMLAttributes<HTMLDivElement> & { floating?: boolean }) {
+}: HTMLAttributes<HTMLDivElement> & {
+  floating?: boolean;
+  ref?: Ref<HTMLDivElement> | undefined;
+}) {
   return (
     <div
       {...props}

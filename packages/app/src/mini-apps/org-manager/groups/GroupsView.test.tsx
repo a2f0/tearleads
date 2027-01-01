@@ -5,7 +5,13 @@ import type {
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  within,
+} from "@testing-library/react";
 import { mockPhoneRoutedLayout } from "../../../../test/helpers/compactTableFold";
 import {
   createDirectoryFixture,
@@ -90,7 +96,7 @@ function renderGroupsView(input: {
   canCreateGroup?: boolean | undefined;
   closeCreateGroupDialog?: (() => void) | undefined;
   createGroup?: (() => void) | undefined;
-  deleteGroup?: ((groupId: string) => void) | undefined;
+  deleteGroup?: ((groupId: string) => Promise<void>) | undefined;
   directory?: OrganizationDirectory | null | undefined;
   error?: string | null | undefined;
   groupNameDraft?: string | undefined;
@@ -117,13 +123,14 @@ function renderGroupsView(input: {
       canRevokeGrants={false}
       closeCreateGroupDialog={input.closeCreateGroupDialog ?? (() => undefined)}
       createGroup={input.createGroup ?? (() => undefined)}
-      deleteGroup={input.deleteGroup ?? (() => undefined)}
+      deleteGroup={input.deleteGroup ?? (async () => undefined)}
       directory={input.directory ?? null}
       grants={null}
       grantsPending={false}
       groupNameDraft={input.groupNameDraft ?? ""}
       groupPolicyHistory={input.groupPolicyHistory ?? null}
       groups={input.groups ?? [group]}
+      groupsPending={false}
       error={input.error ?? null}
       isCreateGroupDialogOpen={input.isCreateGroupDialogOpen ?? false}
       memberGroupId={null}
@@ -343,11 +350,13 @@ for (const mode of ["windowed", "routed"] as const) {
     const selectedGroup = target === "detail" ? customGroup : null;
     test.each([cancel, deleteGroupAction])(
       `org manager group deletion (${mode}, ${target}, %s)`,
-      (action) => {
+      async (action) => {
         document.documentElement.setAttribute("data-navigation-mode", mode);
         const deletedGroupIds: string[] = [];
         const view = renderGroupsView({
-          deleteGroup: (groupId) => deletedGroupIds.push(groupId),
+          deleteGroup: async (groupId) => {
+            deletedGroupIds.push(groupId);
+          },
           groups: [customGroup],
           selectedGroup,
           selectedGroupId: selectedGroup?.groupId ?? null,
@@ -366,7 +375,9 @@ for (const mode of ["windowed", "routed"] as const) {
         expect(deletedGroupIds).toEqual([]);
         const dialog = view.getByRole("dialog", { name: deleteGroupAction });
         expect(within(dialog).getByText(/Operators/)).toBeTruthy();
-        fireEvent.click(within(dialog).getByRole("button", { name: action }));
+        await act(async () => {
+          fireEvent.click(within(dialog).getByRole("button", { name: action }));
+        });
         expect(deletedGroupIds).toEqual(
           action === cancel ? [] : [customGroup.groupId],
         );

@@ -534,6 +534,23 @@ pub(crate) fn set_text_edit(text: &str) -> pb::document_session_edit::Edit {
     })
 }
 
+/// Adds one file of no particular type to a document.
+pub(crate) fn add_file_edit(
+    slot_id: &str,
+    name: &str,
+    data: &[u8],
+) -> pb::document_session_edit::Edit {
+    pb::document_session_edit::Edit::AddAttachments(pb::AddAttachmentsSessionEdit {
+        settle_deferred_initial_update: false,
+        attachments: vec![pb::DocumentAttachmentEditInput {
+            slot_id: slot_id.to_owned(),
+            name: name.to_owned(),
+            mime_type: Some("application/octet-stream".to_owned()),
+            data: data.to_vec(),
+        }],
+    })
+}
+
 pub(crate) fn apply_session_edit_req(
     local_id: &str,
     edit: pb::document_session_edit::Edit,
