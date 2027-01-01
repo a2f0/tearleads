@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { userGrant } from "../containerAccess/containerAccessScenario.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
-import { expectVerificationError } from "../core/verificationError.testFixtures";
+import {
+  expectVerificationError,
+  expectVerified,
+} from "../core/verificationError.testFixtures";
 import { createVerifiedAttachmentBinding } from "../documentAccess/attachmentAccessEvent.testFixtures";
 import type { VerifiedContainerKekState } from "../index";
 import {
@@ -94,11 +97,8 @@ test("deriveDocumentKekTargets resolves every linked container KEK target", asyn
     containerKekStates: [secondKekState, firstKekState],
   });
 
-  expect(result.ok).toBe(true);
-  if (!result.ok) {
-    throw result.error;
-  }
-  expect(result.value.targets).toEqual([
+  const derived = expectVerified(result);
+  expect(derived.targets).toEqual([
     {
       containerId: firstContainer.state.containerId,
       containerManifestHash: firstContainer.manifestHash,
@@ -112,8 +112,8 @@ test("deriveDocumentKekTargets resolves every linked container KEK target", asyn
       containerKeyEpoch: secondKekState.containerKeyEpoch,
     },
   ]);
-  expect(result.value.documentKeyTargetHash).toBe(
-    await computeDocumentContentKeyTargetHash(result.value.targets),
+  expect(derived.documentKeyTargetHash).toBe(
+    await computeDocumentContentKeyTargetHash(derived.targets),
   );
 
   const missingTargetResult = await deriveDocumentKekTargets({
@@ -220,11 +220,8 @@ test("deriveBlobKekTargets resolves the union of every active attachment binding
     containerKekStates: [secondKekState, firstKekState],
   });
 
-  expect(result.ok).toBe(true);
-  if (!result.ok) {
-    throw result.error;
-  }
-  expect(result.value.targets).toEqual([
+  const derived = expectVerified(result);
+  expect(derived.targets).toEqual([
     {
       bindingId: "binding-a",
       documentId: "blob-document-a",
@@ -250,8 +247,8 @@ test("deriveBlobKekTargets resolves the union of every active attachment binding
       containerKeyEpoch: secondKekState.containerKeyEpoch,
     },
   ]);
-  expect(result.value.blobKeyTargetHash).toBe(
-    await computeBlobContentKeyTargetHash(result.value.targets),
+  expect(derived.blobKeyTargetHash).toBe(
+    await computeBlobContentKeyTargetHash(derived.targets),
   );
 });
 

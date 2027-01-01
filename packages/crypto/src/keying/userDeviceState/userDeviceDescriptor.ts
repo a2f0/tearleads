@@ -2,13 +2,13 @@ import {
   MAX_USER_DEVICE_DESCRIPTOR_BYTES,
   MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES,
 } from "@tearleads/validators/util";
+import { keyingDomainBytes } from "../core/canonical";
 import { assertExactKeys, throwVerification } from "../core/shared";
 import {
   decodeUtf8OrNull,
   openDeviceField,
   readSealedDeviceField,
   sealDeviceField,
-  sealedDeviceFieldAad,
 } from "./sealedDeviceField";
 import {
   USER_DEVICE_PLATFORMS,
@@ -194,7 +194,7 @@ function additionalData(input: {
   readonly userId: string;
   readonly deviceId: string;
 }): Uint8Array {
-  return sealedDeviceFieldAad("tearleads.user-device-descriptor.aad", {
+  return keyingDomainBytes("tearleads.user-device-descriptor.aad", {
     version: 1,
     userId: input.userId,
     deviceId: input.deviceId,

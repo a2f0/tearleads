@@ -11,11 +11,9 @@ use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
-use super::super::document_write::random_uuid_v4;
 use super::author::{
-    AccessEventSignInput, ContainerMutationAuthor, DerivedAccessManifestResult,
-    GroupPrincipalPolicyRef, SignedAccessEventResult, UserEncryptionTarget,
-    build_container_key_epoch_json, derive_container_manifest_from_state, sign_access_event,
+    ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
+    build_container_key_epoch_json,
 };
 use super::codec::plan_wire::{
     DirectGrantsWire, ancestor_override_path_and_keks, replace_projection_path_and_keks,
@@ -29,11 +27,12 @@ use super::plan_kek_rotate::{
     RotatedKekArtifacts, RotationRecipientWraps, RotationWrapSpec, build_rotation_wraps,
     mint_and_seal_rotated_kek, refresh_principal_heads, refresh_user_device_heads_for_input,
 };
+use super::plan_sign::{
+    FolderChange, NextManifest, SignedFolderChange, assert_author_access, current_kek,
+};
 use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::ContainerMutationPlanHead;
-use super::wraps::{
-    CallerUnwrapKeys, assert_author_access_on_projection, unwrap_container_kek_path_for_mutation,
-};
+use super::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Authored container rotation plan (`rekey`, `revoke`, or `move`) carrying the
@@ -120,12 +119,6 @@ pub fn speculative_projection_from_rotation_plan(
     }
 
     let history = prev_leaf.collect_rotation_history(ancestors_override.is_some());
-    let next_manifest = crate::json_obj! {
-        "event": crate::json_obj! { "body": &head.body, "event": &head.event, "eventHash": &head.event_hash },
-        "manifest": &head.manifest,
-        "manifestHash": &head.manifest_hash,
-        "state": &head.state,
-    };
     let next_kek = build_speculative_kek_level(&SpeculativeKekLevelInput {
         container_id: &head.container_id,
         manifest_hash: &head.manifest_hash,
@@ -144,7 +137,7 @@ pub fn speculative_projection_from_rotation_plan(
         let (anc_path, anc_keks) = prev_leaf.ancestor_slices();
         (anc_path.to_vec(), anc_keks.to_vec())
     };
-    next_path.push(next_manifest);
+    next_path.push(head.manifest_bundle_json());
     next_keks.push(next_kek);
 
     Ok(replace_projection_path_and_keks(
@@ -168,14 +161,11 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
 ) -> Result<ContainerRotationPlan, SyncError> {
     let proj_wire = ContainerProjectionWire::from_wire(input.projection);
     let leaf = read_projection_leaf_wire(proj_wire)?;
-    let all_policies: Vec<GroupPrincipalPolicyRef> =
-        input.group_policies.values().cloned().collect();
-    assert_author_access_on_projection(
+    assert_author_access(
         proj_wire,
-        &input.author.signer_user_id,
-        &input.author.organization_id,
+        input.author,
+        input.group_policies,
         ContainerAccessLevel::Write,
-        &all_policies,
     )?;
     let unwrapped = unwrap_container_kek_path_for_mutation(
         crypto,
@@ -183,17 +173,12 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
         input.caller_keys,
         input.known_keks,
     )?;
-    let pred_kek = unwrapped.get(leaf.key_epoch_id).ok_or_else(|| {
-        SyncError::ContainerKekTargetUnreachable {
-            container_id: leaf.container_id.to_owned(),
-        }
-    })?;
     let rotated = mint_and_seal_rotated_kek(
         crypto,
         rng,
         proj_wire,
         &leaf,
-        pred_kek,
+        current_kek(&unwrapped, &leaf)?,
         input.keyring_entries_override,
     )?;
 
@@ -203,10 +188,10 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     let user_heads = refresh_user_device_heads_for_input(&leaf, grants_wire, input)?;
     let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
         sort_grants_and_heads(grants_raw, principal_heads, user_heads);
-    let parent_manifest_hash = leaf.parent_manifest_hash()?;
+    let place = RotationPlace::unchanged(&leaf)?;
     let body = crate::json_obj! {
         "eventType": "container.rekey",
-        "parentManifestHash": parent_manifest_hash,
+        "parentManifestHash": place.parent_manifest_hash,
         "containerKeyEpochId": &rotated.next_epoch_id,
         "containerKeyPublicKey": &rotated.next_public_key_b64,
         "keyringHash": &rotated.keyring_hash,
@@ -222,11 +207,8 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             event_type: "container.rekey",
             body,
             rotated,
-            new_parent_id: leaf.parent_id,
-            new_parent_manifest_hash: parent_manifest_hash,
-            parent_target: leaf.parent_target()?,
+            place,
             unwrapped_keks: &unwrapped,
-            destination: None,
             direct_grants,
             referenced_principal_heads,
             referenced_user_device_heads,
@@ -240,17 +222,34 @@ pub(super) struct MoveDestination<'a> {
     pub(super) projection: ContainerProjectionWire<'a>,
 }
 
+/// Where a rotation leaves the folder.
+pub(super) struct RotationPlace<'a> {
+    pub(super) parent_id: Option<&'a str>,
+    pub(super) parent_manifest_hash: Option<&'a str>,
+    pub(super) parent_target: Option<ParentTarget<'a>>,
+    pub(super) destination: Option<MoveDestination<'a>>,
+}
+
+impl<'a> RotationPlace<'a> {
+    /// The place that the folder in `leaf` has now.
+    pub(super) fn unchanged(leaf: &ProjectionLeaf<'a>) -> Result<Self, SyncError> {
+        Ok(Self {
+            parent_id: leaf.parent_id,
+            parent_manifest_hash: leaf.parent_manifest_hash()?,
+            parent_target: leaf.parent_target()?,
+            destination: None,
+        })
+    }
+}
+
 pub(super) struct RotationFinalizeInput<'a> {
     pub(super) input: &'a ContainerRotationPlanInput<'a>,
     pub(super) leaf: &'a ProjectionLeaf<'a>,
     pub(super) event_type: &'a str,
     pub(super) body: Value,
     pub(super) rotated: RotatedKekArtifacts,
-    pub(super) new_parent_id: Option<&'a str>,
-    pub(super) new_parent_manifest_hash: Option<&'a str>,
-    pub(super) parent_target: Option<ParentTarget<'a>>,
+    pub(super) place: RotationPlace<'a>,
     pub(super) unwrapped_keks: &'a StringMap<Zeroizing<[u8; 32]>>,
-    pub(super) destination: Option<MoveDestination<'a>>,
     pub(super) direct_grants: Vec<Value>,
     pub(super) referenced_principal_heads: Vec<Value>,
     pub(super) referenced_user_device_heads: Vec<Value>,
@@ -261,47 +260,29 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
     rng: &mut R,
     spec: &RotationFinalizeInput<'_>,
 ) -> Result<ContainerRotationPlan, SyncError> {
-    let dest_leaf = spec.destination.as_ref().map(|d| d.leaf);
-    let dep_hashes = spec.leaf.unique_sorted_path_hashes(dest_leaf)?;
-    let event_id = random_uuid_v4(rng)?;
-    let signed = sign_access_event(
+    let dest_leaf = spec.place.destination.as_ref().map(|d| d.leaf);
+    let change = FolderChange {
+        leaf: spec.leaf,
+        destination: dest_leaf,
+        event_type: spec.event_type,
+        author: spec.input.author,
+        signed_at: spec.input.signed_at,
+    }
+    .sign(
         rng,
-        &AccessEventSignInput {
-            object_kind: "container",
-            object_id: spec.leaf.container_id,
-            organization_id: spec.leaf.organization_id,
-            event_type: spec.event_type,
-            previous_manifest_hash: Some(spec.leaf.manifest_hash),
-            dependency_manifest_hashes: &dep_hashes,
-            body: &spec.body,
-            event_id: &event_id,
-            signed_at: spec.input.signed_at,
+        spec.body.clone(),
+        NextManifest {
+            parent_id: spec.place.parent_id,
+            parent_manifest_hash: spec.place.parent_manifest_hash.into(),
+            key_epoch_id: &spec.rotated.next_epoch_id,
+            key_public_key: &spec.rotated.next_public_key_b64,
+            direct_grants: spec.direct_grants.clone().into(),
+            referenced_principal_heads: spec.referenced_principal_heads.clone().into(),
+            referenced_user_device_heads: spec.referenced_user_device_heads.clone().into(),
         },
-        spec.input.author,
     )?;
-    let next_epoch = spec
-        .leaf
-        .epoch
-        .checked_add(1)
-        .ok_or_else(|| SyncError::protocol("manifest epoch overflow"))?;
-    let derived = derive_container_manifest_from_state(&crate::json_obj! {
-        "version": 1,
-        "containerId": spec.leaf.container_id,
-        "organizationId": spec.leaf.organization_id,
-        "epoch": next_epoch,
-        "previousManifestHash": spec.leaf.manifest_hash,
-        "eventHash": &signed.event_hash,
-        "parentContainerId": spec.new_parent_id,
-        "parentManifestHash": spec.new_parent_manifest_hash,
-        "metadataDocumentId": spec.leaf.metadata_document_id,
-        "systemSlot": spec.leaf.system_slot,
-        "containerKeyEpochId": &spec.rotated.next_epoch_id,
-        "containerKeyPublicKey": &spec.rotated.next_public_key_b64,
-        "directGrants": &spec.direct_grants,
-        "referencedPrincipalHeads": &spec.referenced_principal_heads,
-        "referencedUserDeviceHeads": &spec.referenced_user_device_heads,
-    })?;
     let parent_ep_id = spec
+        .place
         .parent_target
         .as_ref()
         .map(ParentTarget::key_epoch_id)
@@ -310,17 +291,17 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
         spec.leaf.container_id,
         &spec.rotated.next_epoch_id,
         spec.rotated.next_key_epoch,
-        &derived.manifest_hash,
-        &signed.event_hash,
+        &change.derived.manifest_hash,
+        &change.signed.event_hash,
         parent_ep_id,
     );
     let wraps_out = build_rotation_wraps(
         rng,
         &RotationWrapSpec {
             container_key_epoch_id: &spec.rotated.next_epoch_id,
-            manifest_hash: &derived.manifest_hash,
+            manifest_hash: &change.derived.manifest_hash,
             next_kek: &spec.rotated.next_kek,
-            parent_target: spec.parent_target.as_ref(),
+            parent_target: spec.place.parent_target.as_ref(),
             unwrapped_keks: spec.unwrapped_keks,
             direct_grants: DirectGrantsWire::from_slice(&spec.direct_grants),
             user_targets: spec.input.user_targets,
@@ -328,44 +309,29 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
             checkpoints: spec.input.checkpoints,
         },
     )?;
-    build_rotation_plan_output(
-        spec,
-        RotationPlanArtifacts {
-            next_epoch,
-            signed,
-            derived,
-            key_epoch,
-            wraps_out,
-        },
-    )
-}
-
-struct RotationPlanArtifacts {
-    next_epoch: u64,
-    signed: SignedAccessEventResult,
-    derived: DerivedAccessManifestResult,
-    key_epoch: Value,
-    wraps_out: RotationRecipientWraps,
+    build_rotation_plan_output(spec, change, key_epoch, wraps_out)
 }
 
 fn build_rotation_plan_output(
     spec: &RotationFinalizeInput<'_>,
-    out: RotationPlanArtifacts,
+    change: SignedFolderChange,
+    key_epoch: Value,
+    wraps_out: RotationRecipientWraps,
 ) -> Result<ContainerRotationPlan, SyncError> {
-    let dest_leaf = spec.destination.as_ref().map(|d| d.leaf);
+    let dest_leaf = spec.place.destination.as_ref().map(|d| d.leaf);
     let mut request = crate::json_obj! {
         "body": &spec.body,
-        "event": &out.signed.event,
-        "expectedManifestHash": &out.derived.manifest_hash,
-        "keyEpoch": &out.key_epoch,
+        "event": &change.signed.event,
+        "expectedManifestHash": &change.derived.manifest_hash,
+        "keyEpoch": &key_epoch,
         "keyring": &spec.rotated.keyring_json,
-        "parentKekRef": out.wraps_out.parent_kek_ref,
+        "parentKekRef": wraps_out.parent_kek_ref,
         "predecessorBridge": &spec.rotated.bridge_json,
         "previousContainerPathRefs": spec.leaf.path_refs()?,
         "previousManifestRef": spec.leaf.manifest_ref()?,
         "principalPolicyRefs": spec.leaf.collect_policy_refs(dest_leaf, spec.input.group_policies, &[]),
-        "userRecipientKeys": out.wraps_out.user_recipient_keys,
-        "wraps": &out.wraps_out.wraps,
+        "userRecipientKeys": wraps_out.user_recipient_keys,
+        "wraps": &wraps_out.wraps,
     };
     if let (Some(dest), Some(obj)) = (dest_leaf, request.as_object_mut()) {
         obj.insert(
@@ -374,30 +340,17 @@ fn build_rotation_plan_output(
         );
     }
     let head = ContainerMutationPlanHead {
-        container_id: spec.leaf.container_id.to_owned(),
-        organization_id: spec.leaf.organization_id.to_owned(),
-        parent_id: spec.new_parent_id.map(str::to_owned),
-        metadata_document_id: spec.leaf.metadata_document_id.to_owned(),
-        system_slot: spec.leaf.system_slot.map(str::to_owned),
-        epoch: out.next_epoch,
-        event_hash: out.signed.event_hash,
-        manifest_hash: out.derived.manifest_hash,
-        body: spec.body.clone(),
-        event: out.signed.event,
-        manifest: out.derived.manifest,
-        state: out.derived.state,
-        key_epoch: Some(out.key_epoch),
+        key_epoch: Some(key_epoch),
         keyring: Some(spec.rotated.keyring_json.clone()),
-        previous_keyring: None,
-        wraps: out.wraps_out.wraps,
-        effective_access_level: spec.effective_access_level.to_owned(),
+        wraps: wraps_out.wraps,
+        ..change.into_head(spec.leaf, spec.place.parent_id, spec.effective_access_level)
     };
     let writer_projection = speculative_projection_from_rotation_plan(
         ContainerProjectionWire::from_wire(spec.input.projection),
         &head,
         spec.rotated.next_key_epoch,
         &spec.rotated.next_epoch_id,
-        spec.destination.as_ref().map(|d| d.projection),
+        spec.place.destination.as_ref().map(|d| d.projection),
     )?;
     Ok(ContainerRotationPlan {
         head,

@@ -1,14 +1,7 @@
-import { containerKeyingClient } from "../core/containerKeyingClient";
-import { digestHex } from "../core/coreKeying";
 import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import type { DocumentContentKeyTarget } from "./containerKekTypes";
-import {
-  answerList,
-  answerOf,
-  answerRecord,
-  answerText,
-} from "./containerKekWire";
+import { answerList, answerText } from "./containerKekWire";
 import { documentKekTargetEvidence } from "./contentKeyTargetEvidence";
 import type {
   DeriveDocumentKekTargetsInput,
@@ -16,8 +9,9 @@ import type {
 } from "./contentKeyTargetTypes";
 import { makeVerifiedDocumentKekTargets } from "./contentKeyTargetTypes";
 import {
+  contentKeyTargetHash,
+  deriveContentKeyTargets,
   documentTargetFromAnswer,
-  targetArtifact,
 } from "./contentKeyTargetWire";
 
 /*
@@ -29,13 +23,7 @@ import {
 export async function computeDocumentContentKeyTargetHash(
   targets: readonly DocumentContentKeyTarget[],
 ): Promise<string> {
-  const { outcome } = containerKeyingClient.containerKekPartHash({
-    part: {
-      case: "documentContentKeyTargets",
-      value: targetArtifact(targets, "document content-key targets"),
-    },
-  });
-  return digestHex(outcome);
+  return contentKeyTargetHash("document", targets);
 }
 
 /**
@@ -51,17 +39,9 @@ export async function deriveDocumentKekTargets(
   input: DeriveDocumentKekTargetsInput,
 ): Promise<KeyingVerificationResult<VerifiedDocumentKekTargets>> {
   return runVerifier(async () => {
-    const { outcome } = containerKeyingClient.deriveContentKeyKekTargets({
-      evidence: {
-        case: "document",
-        value: targetArtifact(
-          documentKekTargetEvidence(input),
-          "document KEK target derivation",
-        ),
-      },
-    });
-    const { documentKeyTargetHash, targets: derived } = answerRecord(
-      answerOf(outcome),
+    const { documentKeyTargetHash, targets: derived } = deriveContentKeyTargets(
+      "document",
+      documentKekTargetEvidence(input),
     );
     const targets = answerList(derived).map(documentTargetFromAnswer);
     return makeVerifiedDocumentKekTargets({

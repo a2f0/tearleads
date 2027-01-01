@@ -1,13 +1,8 @@
 import type { DocumentAttachment } from "@tearleads/client-sdk";
-import { type FormEvent, useCallback, useId, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import {
-  MiniAppActions,
-  MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalForm,
+  MiniAppConfirmDialog,
   MiniAppModalHighlight,
-  MiniAppModalPanel,
-  useModalEscapeAndFocusRestore,
 } from "../../components/mini-app/MiniAppLayout";
 import { NOTE_DOCUMENT_LABELS } from "./noteDocumentLabels";
 
@@ -73,48 +68,18 @@ export function RemoveAttachmentConfirmationDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const titleId = useId();
-  const messageId = useId();
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
-
-  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef);
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    onConfirm();
-  };
-
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        role="dialog"
-        aria-describedby={messageId}
-        aria-labelledby={titleId}
-        aria-modal="true"
-      >
-        <MiniAppModalForm onSubmit={handleSubmit}>
-          <h2 id={titleId}>
-            {NOTE_DOCUMENT_LABELS.removeAttachmentConfirmTitle}
-          </h2>
-          <p id={messageId}>
-            {NOTE_DOCUMENT_LABELS.removeAttachmentConfirmMessageLead}{" "}
-            <MiniAppModalHighlight>{attachment.name}</MiniAppModalHighlight>
-            {NOTE_DOCUMENT_LABELS.removeAttachmentConfirmMessageTail}
-          </p>
-          <MiniAppActions>
-            <MiniAppButton
-              onClick={onCancel}
-              ref={cancelButtonRef}
-              type="button"
-            >
-              {NOTE_DOCUMENT_LABELS.removeAttachmentConfirmCancel}
-            </MiniAppButton>
-            <MiniAppButton type="submit" variant="danger">
-              {NOTE_DOCUMENT_LABELS.removeAttachmentConfirmConfirm}
-            </MiniAppButton>
-          </MiniAppActions>
-        </MiniAppModalForm>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+    <MiniAppConfirmDialog
+      cancelLabel={NOTE_DOCUMENT_LABELS.removeAttachmentConfirmCancel}
+      onCancel={onCancel}
+      onSubmit={onConfirm}
+      submitLabel={NOTE_DOCUMENT_LABELS.removeAttachmentConfirmConfirm}
+      submitVariant="danger"
+      title={NOTE_DOCUMENT_LABELS.removeAttachmentConfirmTitle}
+    >
+      {NOTE_DOCUMENT_LABELS.removeAttachmentConfirmMessageLead}{" "}
+      <MiniAppModalHighlight>{attachment.name}</MiniAppModalHighlight>
+      {NOTE_DOCUMENT_LABELS.removeAttachmentConfirmMessageTail}
+    </MiniAppConfirmDialog>
   );
 }

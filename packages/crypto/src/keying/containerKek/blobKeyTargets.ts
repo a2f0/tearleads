@@ -1,14 +1,7 @@
-import { containerKeyingClient } from "../core/containerKeyingClient";
-import { digestHex } from "../core/coreKeying";
 import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import type { BlobContentKeyTarget } from "./containerKekTypes";
-import {
-  answerList,
-  answerOf,
-  answerRecord,
-  answerText,
-} from "./containerKekWire";
+import { answerList, answerText } from "./containerKekWire";
 import { blobKekTargetEvidence } from "./contentKeyTargetEvidence";
 import type {
   DeriveBlobKekTargetsInput,
@@ -18,7 +11,8 @@ import { makeVerifiedBlobKekTargets } from "./contentKeyTargetTypes";
 import {
   answerTexts,
   blobTargetFromAnswer,
-  targetArtifact,
+  contentKeyTargetHash,
+  deriveContentKeyTargets,
 } from "./contentKeyTargetWire";
 
 /*
@@ -39,15 +33,6 @@ export async function deriveBlobKekTargets(
   input: DeriveBlobKekTargetsInput,
 ): Promise<KeyingVerificationResult<VerifiedBlobKekTargets>> {
   return runVerifier(async () => {
-    const { outcome } = containerKeyingClient.deriveContentKeyKekTargets({
-      evidence: {
-        case: "blob",
-        value: targetArtifact(
-          blobKekTargetEvidence(input),
-          "blob KEK target derivation",
-        ),
-      },
-    });
     const {
       activeBindingIds,
       blobAccessManifestHash,
@@ -57,7 +42,7 @@ export async function deriveBlobKekTargets(
       linkedContainerManifestHashes,
       organizationId,
       targets,
-    } = answerRecord(answerOf(outcome));
+    } = deriveContentKeyTargets("blob", blobKekTargetEvidence(input));
     return makeVerifiedBlobKekTargets({
       blobId: input.blobId,
       organizationId: answerText(organizationId),
@@ -76,11 +61,5 @@ export async function deriveBlobKekTargets(
 export async function computeBlobContentKeyTargetHash(
   targets: readonly BlobContentKeyTarget[],
 ): Promise<string> {
-  const { outcome } = containerKeyingClient.containerKekPartHash({
-    part: {
-      case: "blobContentKeyTargets",
-      value: targetArtifact(targets, "blob content-key targets"),
-    },
-  });
-  return digestHex(outcome);
+  return contentKeyTargetHash("blob", targets);
 }
