@@ -8,7 +8,7 @@
 use tearleads_proto::v1::{self as proto, PrincipalKeyingServiceHandler};
 
 use crate::CoreError;
-use crate::handlers::answer::respond;
+use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::{invalid, judge_artifact};
 use crate::keying::principal::{
     self, CollectionCarry, PrincipalCollectionKind, PrincipalState, RootStep,
@@ -172,10 +172,10 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         let answer = read_artifact(request.authorization.as_ref(), "authorization", |value| {
             principal::verify_organization_replacement(value, &request.public_key, &mut obligations)
         })?;
-        Ok(proto::VerifyOrganizationReplacementResponse {
-            obligations: obligations.into_wire(),
-            ..respond(answer.map(|()| proto::OrganizationReplacementVerified {}))
-        })
+        Ok(respond_owing(
+            answer.map(|()| proto::OrganizationReplacementVerified {}),
+            obligations,
+        ))
     }
 
     fn organization_leave_request_frame(

@@ -8,7 +8,7 @@
 use tearleads_proto::v1::{self as proto, ContainerKeyingServiceHandler};
 
 use crate::CoreError;
-use crate::handlers::answer::{owed_if_accepted, respond};
+use crate::handlers::answer::{respond, respond_owing_if_accepted};
 use crate::handlers::request::{ANSWER, invalid, path_within_one_part, whole_checkpoint_path};
 use crate::keying::container::access::{
     self, AccessEvent, AccessEventBody, IdentityCheckpointStanding, IdentityStateHead,
@@ -84,10 +84,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             }
             None => return Err(invalid("body is required")),
         };
-        Ok(proto::VerifyAccessEventResponse {
-            obligations: owed_if_accepted(&answer, obligations),
-            ..respond(answer)
-        })
+        Ok(respond_owing_if_accepted(answer, obligations))
     }
 
     fn access_event_hash(

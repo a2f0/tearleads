@@ -10,7 +10,7 @@
 use tearleads_proto::v1 as proto;
 
 use crate::CoreError;
-use crate::handlers::answer::respond;
+use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::invalid;
 use crate::keying::document::{
     self, BridgeBinding, DocumentContentKeyBundle, DocumentContentKeyBundleInput,
@@ -178,10 +178,7 @@ pub(super) fn verify_bundle(
             })
         },
     )?;
-    Ok(proto::VerifyDocumentContentKeyBundleResponse {
-        obligations: obligations.into_wire(),
-        ..respond(answer)
-    })
+    Ok(respond_owing(answer, obligations))
 }
 
 pub(super) fn normalize_keyring(

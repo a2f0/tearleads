@@ -13,7 +13,7 @@ use tearleads_proto::v1::{
     VerifyDocumentPurgeEventResponse,
 };
 
-use crate::handlers::answer::respond;
+use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::{ANSWER, absent, invalid, whole_checkpoint_path, within_bytes};
 use crate::keying::container::access::{
     check_access_manifest_local_checkpoint, verify_access_manifest_snapshot, wire as access_wire,
@@ -296,10 +296,7 @@ pub(super) fn verify_attachment_event(
     // A refusal reached before the signature travels alone; one reached
     // after it travels with the obligation, and is the answer only if the
     // signature holds.
-    Ok(VerifyAttachmentEventResponse {
-        obligations: obligations.into_wire(),
-        ..respond(answer)
-    })
+    Ok(respond_owing(answer, obligations))
 }
 
 pub(super) fn verify_purge_event(

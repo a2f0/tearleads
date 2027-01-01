@@ -7,7 +7,7 @@ use tearleads_proto::v1::{
 
 use super::access::within_bound;
 use crate::CoreError;
-use crate::handlers::answer::{owed_if_accepted, respond};
+use crate::handlers::answer::{respond, respond_owing_if_accepted};
 use crate::handlers::request::absent;
 use crate::keying::document::header::{WriteHeader, WriteHeaderInput, verify_write_header};
 use crate::keying::{JsValue, Obligations, canonical_text, read_artifact, read_artifacts};
@@ -80,8 +80,5 @@ pub(super) fn verify(
             })
         },
     )?;
-    Ok(VerifyWriteHeaderResponse {
-        obligations: owed_if_accepted(&answer, obligations),
-        ..respond(answer)
-    })
+    Ok(respond_owing_if_accepted(answer, obligations))
 }

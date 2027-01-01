@@ -1,11 +1,10 @@
 //! `TransparencyService` through the full encoded RPC path.
 
-use tearleads_proto::v1::{ErrorCode, TransparencyConsistencyProof, TransparencyInclusionProof};
-
 use tearleads_proto::v1::{
     CreateConsistencyProofRequest, CreateConsistencyProofResponse, CreateInclusionProofRequest,
-    CreateInclusionProofResponse, MerkleNodeHashRequest, MerkleNodeHashResponse, MerkleRootRequest,
-    MerkleRootResponse, TransparencyAcceptance, TransparencyCheckpoint, TransparencyRefusal,
+    CreateInclusionProofResponse, ErrorCode, MerkleNodeHashRequest, MerkleNodeHashResponse,
+    MerkleRootRequest, MerkleRootResponse, TransparencyAcceptance, TransparencyCheckpoint,
+    TransparencyConsistencyProof, TransparencyInclusionProof, TransparencyRefusal,
     TransparencyRefusalCode, VerifyConsistencyProofRequest, VerifyConsistencyProofResponse,
     VerifyInclusionProofRequest, VerifyInclusionProofResponse, create_consistency_proof_response,
     create_inclusion_proof_response, verify_consistency_proof_response,

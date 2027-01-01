@@ -11,7 +11,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::CoreError;
-use crate::handlers::answer::respond;
+use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::invalid;
 use crate::keying::device::pairing::{
     device_pairing_approval_tag, device_pairing_request, format_device_pairing_sas_code,
@@ -61,10 +61,7 @@ pub(super) fn verify_device_pairing_request_rpc(
     let answer = read_artifact(request.request.as_ref(), "request", |pairing| {
         device_pairing_request(pairing, &mut obligations)
     })?;
-    Ok(VerifyDevicePairingRequestResponse {
-        obligations: obligations.into_wire(),
-        ..respond(answer)
-    })
+    Ok(respond_owing(answer, obligations))
 }
 
 pub(super) fn device_pairing_approval_tag_rpc(

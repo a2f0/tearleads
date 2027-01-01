@@ -11,7 +11,7 @@ use tearleads_proto::v1::{
 
 use super::wire::{chain_advance, state_value, trusted_chain, trusted_state};
 use crate::CoreError;
-use crate::handlers::answer::respond;
+use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::invalid;
 use crate::keying::device::bundle::{HeadArtifacts, assert_bundle_shape};
 use crate::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
@@ -201,10 +201,7 @@ pub(super) fn verify_user_device_state_bundle_rpc(
             artifacts: Some(artifacts_value(artifacts?)),
         })
     });
-    Ok(VerifyUserDeviceStateBundleResponse {
-        obligations: obligations.into_wire(),
-        ..respond(verified)
-    })
+    Ok(respond_owing(verified, obligations))
 }
 
 /// A link in canonical form as a response holds one: nothing of it borrows

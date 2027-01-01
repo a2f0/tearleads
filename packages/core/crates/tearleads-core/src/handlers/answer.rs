@@ -8,57 +8,80 @@ use crate::keying::Obligations;
 /// A response whose `outcome` is an accepted value or a refusal.
 pub(super) trait Answer {
     type Accepted;
+    /// What the response has beside its outcome: nothing, or [`Owed`].
+    type Beside;
 
-    fn accepted(value: Self::Accepted) -> Self;
-    fn refused(refusal: KeyingRefusal) -> Self;
+    fn answer(outcome: Result<Self::Accepted, KeyingRefusal>, beside: Self::Beside) -> Self;
 }
 
-/// The response that carries `answer`, and no obligations.
-pub(super) fn respond<Response: Answer, Refused: Into<KeyingRefusal>>(
+/// The signature checks an answer depends on.
+type Owed = (Vec<proto::SignatureObligation>,);
+
+/// The response that carries `answer`. One that has a list of obligations
+/// takes [`respond_owing`], so that none can be left out of it.
+pub(super) fn respond<Response: Answer<Beside = ()>, Refused: Into<KeyingRefusal>>(
     answer: Result<Response::Accepted, Refused>,
 ) -> Response {
-    match answer {
-        Ok(value) => Response::accepted(value),
-        Err(refused) => Response::refused(refused.into()),
-    }
+    Response::answer(answer.map_err(Into::into), ())
 }
 
-/// What is owed for `answer` where its verifier refuses before it reaches a
-/// signature or not at all: a refusal is then the whole answer.
-pub(super) fn owed_if_accepted<T, Refused>(
-    answer: &Result<T, Refused>,
+/// The response that carries `answer`, which is the answer only if the
+/// signatures of `obligations` hold, a refusal too.
+pub(super) fn respond_owing<Response: Answer<Beside = Owed>, Refused: Into<KeyingRefusal>>(
+    answer: Result<Response::Accepted, Refused>,
     obligations: Obligations,
-) -> Vec<proto::SignatureObligation> {
-    answer
+) -> Response {
+    Response::answer(answer.map_err(Into::into), (obligations.into_wire(),))
+}
+
+/// As [`respond_owing`], where the verifier refuses before it reaches a
+/// signature or not at all: a refusal is then the whole answer.
+pub(super) fn respond_owing_if_accepted<
+    Response: Answer<Beside = Owed>,
+    Refused: Into<KeyingRefusal>,
+>(
+    answer: Result<Response::Accepted, Refused>,
+    obligations: Obligations,
+) -> Response {
+    let owed = answer
         .as_ref()
-        .map_or_else(|_| Vec::new(), |_| obligations.into_wire())
+        .map_or_else(|_| Obligations::new(), |_| obligations);
+    respond_owing(answer, owed)
 }
 
 /// Names the case of each response's `outcome` that holds an accepted value,
-/// and what the handler gives for it. A list the response has beside its
-/// outcome starts empty.
+/// what the handler gives for it, and the list of obligations if it has one.
 macro_rules! answers {
     ($(
-        $response:ident $({ $empty:ident })?: $outcome:ident::$case:ident($accepted:ty),
+        $response:ident $({ $owed:ident })?: $outcome:ident::$case:ident($accepted:ty),
     )+) => {$(
         impl Answer for proto::$response {
             type Accepted = $accepted;
+            type Beside = beside!($($owed)?);
 
-            fn accepted(value: Self::Accepted) -> Self {
-                Self {
-                    outcome: Some(proto::$outcome::Outcome::$case(value.into())),
-                    $($empty: Vec::new(),)?
-                }
-            }
-
-            fn refused(refusal: KeyingRefusal) -> Self {
-                Self {
-                    outcome: Some(proto::$outcome::Outcome::Refusal(refusal)),
-                    $($empty: Vec::new(),)?
-                }
+            fn answer(
+                outcome: Result<Self::Accepted, KeyingRefusal>,
+                beside: Self::Beside,
+            ) -> Self {
+                use proto::$outcome::Outcome;
+                let ($($owed,)?) = beside;
+                let outcome = match outcome {
+                    Ok(value) => Outcome::$case(value.into()),
+                    Err(refusal) => Outcome::Refusal(refusal),
+                };
+                Self { outcome: Some(outcome), $($owed,)? }
             }
         }
     )+};
+}
+
+macro_rules! beside {
+    () => {
+        ()
+    };
+    (obligations) => {
+        Owed
+    };
 }
 
 answers! {
@@ -194,4 +217,31 @@ answers! {
         verify_user_device_state_bundle_response::Value(proto::UserDeviceStateBundleVerified),
     VerifyWriteHeaderResponse { obligations }:
         verify_write_header_response::Value(proto::WriteHeaderRead),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keying::KeyingRefusal as Refusal;
+
+    #[test]
+    fn a_refusal_owes_its_signatures_unless_it_is_the_whole_answer() {
+        let refused = || Err::<proto::WriteHeaderRead, _>(Refusal::error("too late"));
+        let accepted = || Ok::<_, Refusal>(proto::WriteHeaderRead::default());
+        let owed = || {
+            let mut obligations = Obligations::new();
+            obligations.require(
+                vec![1],
+                vec![2],
+                &[3],
+                Refusal::error("signature is invalid"),
+            );
+            obligations
+        };
+        let count = |response: proto::VerifyWriteHeaderResponse| response.obligations.len();
+        assert_eq!(count(respond_owing(refused(), owed())), 1);
+        assert_eq!(count(respond_owing(accepted(), owed())), 1);
+        assert_eq!(count(respond_owing_if_accepted(refused(), owed())), 0);
+        assert_eq!(count(respond_owing_if_accepted(accepted(), owed())), 1);
+    }
 }

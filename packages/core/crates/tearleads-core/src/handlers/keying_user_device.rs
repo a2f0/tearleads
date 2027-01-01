@@ -9,7 +9,7 @@ use tearleads_proto::v1::{self as proto, UserDeviceStateServiceHandler};
 
 use self::wire::{chain_advance, state_value, trusted_chain, trusted_state};
 use crate::CoreError;
-use crate::handlers::answer::respond;
+use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::{carried_bytes, invalid};
 use crate::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
 use crate::keying::device::state::UserDeviceState;
@@ -168,10 +168,7 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
             let (state, signature) = UserDeviceState::normalize_signed(state)?;
             state.require_signature(signature, &request.signer_public_key, &mut obligations)
         })?;
-        Ok(proto::CheckUserDeviceStateSignatureResponse {
-            obligations: obligations.into_wire(),
-            ..respond(answer.map(|()| true))
-        })
+        Ok(respond_owing(answer.map(|()| true), obligations))
     }
 
     fn user_device_state_transition(
@@ -214,10 +211,7 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
             }
         }
         let advance = run.and_then(ChainRun::finish).map(chain_advance);
-        Ok(proto::VerifyUserDeviceChainResponse {
-            obligations: obligations.into_wire(),
-            ..respond(advance)
-        })
+        Ok(respond_owing(advance, obligations))
     }
 }
 
