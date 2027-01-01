@@ -1,16 +1,21 @@
 import { expect, test } from "bun:test";
 import { deriveBuiltInSystemContainers } from "@tearleads/app-domain/stores/systemContainers";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
-import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import {
   createExplorerOrphanedDocumentsNode,
   EXPLORER_ORPHANED_DOCUMENTS_ID,
 } from "../../../stores/explorer/orphanedDocuments";
 import { createCanonicalSelfContactIdentity } from "./canonicalSelfContact.testUtils";
+import type { ExplorerContainerRulesContext } from "./containerRules";
 import {
-  createExplorerContainerRulesContext,
-  type ExplorerContainerRulesContext,
-} from "./containerRules";
+  CONTACTS_CONTAINER_ID,
+  CONTACTS_SLOT,
+  containerNode,
+  documentSummary as createDocumentSummary,
+  createTestRulesContext,
+  TRASH_CONTAINER_ID,
+  TRASH_SLOT,
+} from "./containerRules.testUtils";
 import {
   createExplorerTargetLookups,
   getDocumentLinkTargetOptions,
@@ -18,33 +23,14 @@ import {
   getMoveTargetOptions,
 } from "./targetOptions";
 
-const CONTACTS_SLOT = "contacts-slot";
-const TRASH_SLOT = "trash-slot";
-const CONTACTS_CONTAINER_ID = "contacts-container";
-const TRASH_CONTAINER_ID = "trash-container";
 const selfContactIdentity = await createCanonicalSelfContactIdentity("abc");
 
-const rulesContext = createExplorerContainerRulesContext({
-  contactsContainerId: CONTACTS_CONTAINER_ID,
-  contactsSystemSlot: CONTACTS_SLOT,
-  currentOrganizationId: "org-1",
+const rulesContext = createTestRulesContext({ selfContactIdentity });
+// The same viewer before their organization has loaded.
+const noOrganizationRulesContext = createTestRulesContext({
+  currentOrganizationId: null,
   selfContactIdentity,
-  trashSystemSlot: TRASH_SLOT,
 });
-
-function containerNode(
-  overrides: Partial<ContainerNode> & Pick<ContainerNode, "id">,
-): ContainerNode {
-  return {
-    effectiveAccessLevel: "admin",
-    kind: "container",
-    name: overrides.name ?? overrides.id,
-    organizationId: "org-1",
-    parentId: "root-container",
-    syncState: syncedContainerDocumentObjectSyncState,
-    ...overrides,
-  };
-}
 
 const nodes: ReadonlyArray<ContainerNode> = [
   containerNode({ id: "root-container", name: "/", parentId: null }),
@@ -56,13 +42,7 @@ const nodes: ReadonlyArray<ContainerNode> = [
 function documentSummary(
   overrides: Partial<DocumentSummary> & Pick<DocumentSummary, "id">,
 ): DocumentSummary {
-  return {
-    containerId: "user-container",
-    documentId: "document-1",
-    title: "Document",
-    updatedAt: "2026-06-01T00:00:00.000Z",
-    ...overrides,
-  };
+  return createDocumentSummary({ containerId: "user-container", ...overrides });
 }
 
 const NO_LINKS: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
@@ -144,13 +124,7 @@ test("an unlinked null-container document can be moved from recovery", () => {
     nodes,
     [orphanedDocument],
     orphanedDocument.id,
-    createExplorerContainerRulesContext({
-      contactsContainerId: CONTACTS_CONTAINER_ID,
-      contactsSystemSlot: CONTACTS_SLOT,
-      currentOrganizationId: "org-1",
-      selfContactIdentity,
-      trashSystemSlot: TRASH_SLOT,
-    }),
+    rulesContext,
     new Map([["document-1", []]]),
   );
 
@@ -251,13 +225,6 @@ test("a custom contact in contacts can only be moved to trash", () => {
 });
 
 test("the self contact in contacts cannot be moved to trash", () => {
-  const selfContactRulesContext = createExplorerContainerRulesContext({
-    contactsContainerId: CONTACTS_CONTAINER_ID,
-    contactsSystemSlot: CONTACTS_SLOT,
-    currentOrganizationId: null,
-    selfContactIdentity,
-    trashSystemSlot: TRASH_SLOT,
-  });
   const contactDocument = documentSummary({
     id: "self_contact_v1_abc",
     documentId: selfContactIdentity.identity.documentId,
@@ -268,7 +235,7 @@ test("the self contact in contacts cannot be moved to trash", () => {
     nodes,
     [contactDocument],
     contactDocument.id,
-    selfContactRulesContext,
+    noOrganizationRulesContext,
   );
 
   expect(options).toEqual([]);
@@ -279,13 +246,6 @@ test("the self contact cannot be moved out of a linked user container", () => {
   // container pin does not apply; the identity guard must still yield no move
   // targets — otherwise it could be moved to Trash, a delete-equivalent that
   // bypasses the self-contact delete protection.
-  const selfContactRulesContext = createExplorerContainerRulesContext({
-    contactsContainerId: CONTACTS_CONTAINER_ID,
-    contactsSystemSlot: CONTACTS_SLOT,
-    currentOrganizationId: null,
-    selfContactIdentity,
-    trashSystemSlot: TRASH_SLOT,
-  });
   const linkedSelfContact = documentSummary({
     id: "self_contact_v1_abc",
     documentId: selfContactIdentity.identity.documentId,
@@ -295,7 +255,7 @@ test("the self contact cannot be moved out of a linked user container", () => {
     nodes,
     [linkedSelfContact],
     linkedSelfContact.id,
-    selfContactRulesContext,
+    noOrganizationRulesContext,
   );
 
   expect(options).toEqual([]);
@@ -306,7 +266,7 @@ const ORGANIZATION_METADATA_CONTAINER_ID = "organization-metadata-container";
 
 async function createBuiltInSystemContainerFixture(): Promise<{
   builtInNodes: ReadonlyArray<ContainerNode>;
-  builtInRulesContext: ReturnType<typeof createExplorerContainerRulesContext>;
+  builtInRulesContext: ExplorerContainerRulesContext;
 }> {
   const builtInSystemContainers = await deriveBuiltInSystemContainers({
     organizationId: "org-1",
@@ -327,13 +287,10 @@ async function createBuiltInSystemContainerFixture(): Promise<{
         }),
       ),
     ],
-    builtInRulesContext: createExplorerContainerRulesContext({
+    builtInRulesContext: createTestRulesContext({
       builtInSystemContainers,
-      contactsContainerId: CONTACTS_CONTAINER_ID,
-      contactsSystemSlot: CONTACTS_SLOT,
       currentOrganizationId: null,
       selfContactIdentity,
-      trashSystemSlot: TRASH_SLOT,
     }),
   };
 }
@@ -431,10 +388,9 @@ test("recovery is never a container, document move, or link target", () => {
 });
 
 test("system-slotted folders whose rules are unresolved are excluded from link, move, and folder-move targets", () => {
-  const unresolvedRulesContext = createExplorerContainerRulesContext({
+  const unresolvedRulesContext = createTestRulesContext({
     contactsContainerId: null,
     contactsSystemSlot: null,
-    currentOrganizationId: "org-1",
     selfContactIdentity,
     trashSystemSlot: null,
   });

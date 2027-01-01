@@ -152,7 +152,10 @@ export function clickPaneAppMenuItem(
   fireEvent.click(within(menu).getByRole("button", { name }));
 }
 
-export async function openExplorer(view: ReturnType<typeof renderPane>) {
+/** Opens Explorer from the pane menu, whether or not it can show its items. */
+export async function openExplorerWindow(
+  view: ReturnType<typeof renderPane>,
+): Promise<HTMLElement> {
   fireEvent.contextMenu(view.getByRole("application"), {
     clientX: 120,
     clientY: 120,
@@ -167,18 +170,21 @@ export async function openExplorer(view: ReturnType<typeof renderPane>) {
   });
 
   invariant(explorerWindow, "explorer window not found");
+  return explorerWindow;
+}
+
+export async function openExplorer(view: ReturnType<typeof renderPane>) {
+  const explorerWindow = await openExplorerWindow(view);
 
   await waitFor(() => {
     expect(
-      within(explorerWindow as HTMLElement).getByRole("table", {
-        name: "Items in /",
-      }),
+      within(explorerWindow).getByRole("table", { name: "Items in /" }),
     ).toBeTruthy();
   });
 
   await showExplorerSidebar(explorerWindow);
   await waitForExplorerContainerItem(explorerWindow, "/");
-  return explorerWindow as HTMLElement;
+  return explorerWindow;
 }
 
 export async function openExplorerNewStructuredDocumentRoute(
