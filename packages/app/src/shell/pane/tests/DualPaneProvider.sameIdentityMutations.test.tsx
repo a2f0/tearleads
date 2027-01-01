@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
+import { clickContextAction } from "../../../../test/helpers/dual-pane/dualPaneContextMenu";
 import {
   getPaneRoot,
   getPaneUserId,
@@ -82,22 +83,6 @@ async function restorePrimaryIdentityIntoSecondary(
     "Secondary pane websocket did not reconnect after identity restore.",
     20_000,
   );
-}
-
-async function clickDocumentContextAction(
-  itemButton: HTMLElement,
-  actionName: "Delete Forever" | "Move to Trash",
-) {
-  const row = itemButton.closest("tr") ?? itemButton;
-  await interact(() => {
-    fireEvent.contextMenu(row, { clientX: 220, clientY: 220 });
-  });
-  const menu = document.querySelector<HTMLElement>(".menu");
-  invariant(menu, `Expected ${actionName} document context menu.`);
-  const action = await within(menu).findByRole("button", { name: actionName });
-  await interact(() => {
-    fireEvent.click(action);
-  });
 }
 
 async function waitForItemAbsent(
@@ -192,7 +177,7 @@ async function moveNoteToTrashAcrossSessions(
     ).toBeTruthy();
   });
   const moveRequestStart = listProxiedApiRequests().length;
-  await clickDocumentContextAction(
+  await clickContextAction(
     within(secondaryRootTable).getByRole("button", { name: noteTitle }),
     "Move to Trash",
   );
@@ -253,7 +238,7 @@ async function purgeNoteAcrossSessions(
   tables: SameIdentityTrashTables,
   noteTitle: string,
 ) {
-  await clickDocumentContextAction(
+  await clickContextAction(
     within(tables.secondary).getByRole("button", { name: noteTitle }),
     "Delete Forever",
   );
@@ -333,7 +318,7 @@ test(
         Reflect.get(event, "type") === "document_mutation_created" &&
         Reflect.get(event, "eventType") === "document.purge",
     );
-    await clickDocumentContextAction(
+    await clickContextAction(
       within(missedPurgeTrashTables.secondary).getByRole("button", {
         name: MISSED_PURGE_NOTE_TITLE,
       }),
