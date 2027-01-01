@@ -571,6 +571,8 @@ fn built_principal_policy_redacts_debug_output() {
 fn http_requests_and_responses_hide_credentials_bodies_and_signed_queries() {
     use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest, HttpResponse};
 
+    use crate::auth::device_pairing::PAIRING_STATUS_TOKEN_HEADER;
+
     let header = |name: &str, value: &str| HttpHeader {
         name: name.to_owned(),
         value: value.to_owned(),
@@ -582,6 +584,8 @@ fn http_requests_and_responses_hide_credentials_bodies_and_signed_queries() {
             header("Accept", "application/json"),
             header("authorization", "Bearer SECRET_BEARER_2"),
             header("Authorization", "Bearer SECRET_BEARER_2"),
+            header(PAIRING_STATUS_TOKEN_HEADER, "SECRET_STATUS_TOKEN_3"),
+            header("X-Added-Later", "SECRET_UNKNOWN_4"),
         ],
         body: vec![0x6e_u8; 3],
     };
@@ -591,10 +595,17 @@ fn http_requests_and_responses_hide_credentials_bodies_and_signed_queries() {
         body: vec![0x6e_u8; 4],
     };
     let out = format!("{request:?}\n{request:#?}\n{response:?}");
-    let secrets = ["SECRET_SIGNATURE_1", "SECRET_BEARER_2", "110, 110"];
+    let secrets = [
+        "SECRET_SIGNATURE_1",
+        "SECRET_BEARER_2",
+        "SECRET_STATUS_TOKEN_3",
+        "SECRET_UNKNOWN_4",
+        "110, 110",
+    ];
     assert_debug_redacts(&out, &secrets, "[REDACTED]");
     for shown in [
         "Post",
+        "X-Added-Later",
         "https://r2.example/put",
         "application/json",
         "etag-1",
