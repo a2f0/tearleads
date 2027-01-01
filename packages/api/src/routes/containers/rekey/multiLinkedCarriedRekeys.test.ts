@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { postContainerAction } from "../../../../test/helpers/containers/carriedRekeyStages";
 import { buildRevokeRequest } from "../../../../test/helpers/containers/containerMutationRotations";
 import { postMutation } from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
@@ -13,16 +14,16 @@ import {
   createPureApiDocument,
   linkPureApiDocument,
 } from "../../../../test/helpers/documents/pureApiDocumentOps";
-import { routeApp } from "../../../routeApp";
 
-function postRekey(token: string, containerId: string, body: unknown) {
-  return routeApp.request(`/containers/${containerId}/rekey`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
+async function expectDescendantRekeysRefusal(
+  response: Response,
+  requiredContainerIds: readonly string[],
+  code = "container_descendant_rekeys_required",
+) {
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({
+    code,
+    requiredContainerIds: [...requiredContainerIds],
   });
 }
 
@@ -62,33 +63,32 @@ test("ancestor rotation carries multi-linked containers and their ancestors, exc
     // Bare root rekey is refused and names `{mid, other}` (depth 1, sorted)
     // followed by `linkedLeaf` (depth 2). `singleOnly` is never owed.
     const expectedRootClosure = [...[mid, other].sort(), linkedLeaf];
-    const refusedRoot = await postRekey(
-      tree.owner.token,
-      tree.rootId,
-      await tree.bareRootRekeyRequest(),
+    await expectDescendantRekeysRefusal(
+      await postContainerAction(
+        tree.owner.token,
+        tree.rootId,
+        "rekey",
+        await tree.bareRootRekeyRequest(),
+      ),
+      expectedRootClosure,
     );
-    expect(refusedRoot.status).toBe(409);
-    expect(await refusedRoot.json()).toMatchObject({
-      code: "container_descendant_rekeys_required",
-      requiredContainerIds: expectedRootClosure,
-    });
 
     // Bare rekey of `mid` owes only `linkedLeaf` (not `other` on a sibling branch).
-    const refusedMid = await postRekey(
-      tree.owner.token,
-      mid,
-      await tree.bareRekeyRequest(mid),
+    await expectDescendantRekeysRefusal(
+      await postContainerAction(
+        tree.owner.token,
+        mid,
+        "rekey",
+        await tree.bareRekeyRequest(mid),
+      ),
+      [linkedLeaf],
     );
-    expect(refusedMid.status).toBe(409);
-    expect(await refusedMid.json()).toMatchObject({
-      code: "container_descendant_rekeys_required",
-      requiredContainerIds: [linkedLeaf],
-    });
 
     // Rotating `linkedLeaf` itself owes nothing (not strictly below itself).
-    const rotatedLeaf = await postRekey(
+    const rotatedLeaf = await postContainerAction(
       tree.owner.token,
       linkedLeaf,
+      "rekey",
       await tree.bareRekeyRequest(linkedLeaf),
     );
     expect(rotatedLeaf.status).toBe(200);
@@ -117,16 +117,15 @@ test("multi-linked document spanning root (depth 0) and child (depth 1) owes chi
       targetContainerId: child,
     });
 
-    const refused = await postRekey(
-      tree.owner.token,
-      tree.rootId,
-      await tree.bareRootRekeyRequest(),
+    await expectDescendantRekeysRefusal(
+      await postContainerAction(
+        tree.owner.token,
+        tree.rootId,
+        "rekey",
+        await tree.bareRootRekeyRequest(),
+      ),
+      [child],
     );
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toMatchObject({
-      code: "container_descendant_rekeys_required",
-      requiredContainerIds: [child],
-    });
     expect(await tree.rotateRoot()).toEqual([child]);
     expect(isPathCurrent(await tree.keksOf(child))).toBe(true);
   } finally {
@@ -169,16 +168,15 @@ test("self-revoke above an ungranted multi-linked container refuses with contain
       revokedUser: adminMember,
       signer: adminMember,
     });
-    const refusal = await postMutation({
-      path: `/containers/${branch}/revoke`,
-      request: revokeReq,
-      token: adminMember.token,
-    });
-    expect(refusal.status).toBe(409);
-    expect(await refusal.json()).toMatchObject({
-      code: "container_descendant_rekeys_inaccessible",
-      requiredContainerIds: [sub],
-    });
+    await expectDescendantRekeysRefusal(
+      await postMutation({
+        path: `/containers/${branch}/revoke`,
+        request: revokeReq,
+        token: adminMember.token,
+      }),
+      [sub],
+      "container_descendant_rekeys_inaccessible",
+    );
     // Rollback verified: `sub` stayed on its original epoch.
     expect(isPathCurrent(await tree.keksOf(sub))).toBe(true);
   } finally {

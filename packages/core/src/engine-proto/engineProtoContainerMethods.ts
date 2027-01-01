@@ -1,10 +1,5 @@
 import type { EngineDomainMethods } from "../engine/engineCommandTypes";
 import { mapListContainerAttributionResponse } from "../provenance/engineProvenanceMappers";
-import type { AsyncifyMethods } from "../transport";
-import type {
-  AsyncEngineProtoClients,
-  EngineProtoClients,
-} from "./engineProtoClients";
 import {
   buildCreateChildContainerRequest,
   buildEnsureSystemContainerRequest,
@@ -23,6 +18,10 @@ import {
   mapPurgeContainerResponse,
   mapRecoveryFolder,
 } from "./engineProtoContainerMappers";
+import {
+  createServiceRpcBinder,
+  type ProtoMethodBindings,
+} from "./engineProtoRpc";
 
 export type EngineProtoContainerMethodKey =
   | "bootstrapLocalRootContainer"
@@ -49,8 +48,6 @@ type EngineContainerMethods = Pick<
   EngineProtoContainerMethodKey
 >;
 
-type AsyncContainerMethods = AsyncifyMethods<EngineContainerMethods>;
-
 function buildBootstrapRequest(options?: {
   readonly containerId?: string;
   readonly organizationId?: string;
@@ -65,11 +62,7 @@ function buildBootstrapRequest(options?: {
   };
 }
 
-function createContainerCrudProtoMethods(
-  clients: EngineProtoClients,
-  runtimePeerSeed: string,
-): Pick<
-  EngineContainerMethods,
+type ContainerCrudMethodKey =
   | "bootstrapLocalRootContainer"
   | "discardRecoveryFolder"
   | "getContainer"
@@ -77,332 +70,119 @@ function createContainerCrudProtoMethods(
   | "listContainerAttribution"
   | "listRecoveryFolders"
   | "setContainerPrimaryDocument"
-  | "upsertContainer"
-> {
-  return {
-    bootstrapLocalRootContainer(options) {
-      const res = clients.containers.bootstrapLocalRootContainer(
-        buildBootstrapRequest(options),
-      );
-      return { containerId: res.containerId, created: res.created };
-    },
-    discardRecoveryFolder(containerId, organizationId, expectedRevision) {
-      const res = clients.containers.discardRecoveryFolder({
+  | "upsertContainer";
+
+type ContainerBinder = ReturnType<typeof createServiceRpcBinder<"containers">>;
+
+function createContainerCrudProtoBindings(
+  containers: ContainerBinder,
+  runtimePeerSeed: string,
+) {
+  return containers.bind<
+    Pick<EngineContainerMethods, ContainerCrudMethodKey>
+  >()({
+    bootstrapLocalRootContainer: [
+      buildBootstrapRequest,
+      (res) => ({ containerId: res.containerId, created: res.created }),
+    ],
+    discardRecoveryFolder: [
+      (containerId, organizationId, expectedRevision) => ({
         containerId,
         expectedRevision,
         organizationId,
-      });
-      return { containerId: res.containerId, discarded: res.discarded };
-    },
-    getContainer(id) {
-      const res = clients.containers.getContainer({ id });
-      return res.container ? mapContainerSummary(res.container) : null;
-    },
-    listContainers(organizationId) {
-      return clients.containers
-        .listContainers(organizationId !== undefined ? { organizationId } : {})
-        .containers.map(mapContainerSummary);
-    },
-    listContainerAttribution(input) {
-      return mapListContainerAttributionResponse(
-        clients.containers.listContainerAttribution({
-          containerId: input.containerId,
-        }),
-      );
-    },
-    listRecoveryFolders(options) {
-      return clients.containers
-        .listRecoveryFolders(buildListRecoveryFoldersRequest(options))
-        .recoveryFolders.map(mapRecoveryFolder);
-    },
-    setContainerPrimaryDocument(params) {
-      return mapNodeResponse(
-        clients.containers.setContainerPrimaryDocument(
-          buildSetPrimaryDocRequest(params, runtimePeerSeed),
-        ),
-        "setContainerPrimaryDocument",
-      );
-    },
-    upsertContainer(params) {
-      return {
-        id: clients.containers.upsertContainer(
-          buildUpsertContainerRequest(params),
-        ).id,
-      };
-    },
-  };
+      }),
+      (res) => ({ containerId: res.containerId, discarded: res.discarded }),
+    ],
+    getContainer: [
+      (id) => ({ id }),
+      (res) => (res.container ? mapContainerSummary(res.container) : null),
+    ],
+    listContainerAttribution: [
+      (input) => ({ containerId: input.containerId }),
+      mapListContainerAttributionResponse,
+    ],
+    listContainers: [
+      (organizationId) =>
+        organizationId !== undefined ? { organizationId } : {},
+      (res) => res.containers.map(mapContainerSummary),
+    ],
+    listRecoveryFolders: [
+      buildListRecoveryFoldersRequest,
+      (res) => res.recoveryFolders.map(mapRecoveryFolder),
+    ],
+    setContainerPrimaryDocument: [
+      (params) => buildSetPrimaryDocRequest(params, runtimePeerSeed),
+      (res) => mapNodeResponse(res, "setContainerPrimaryDocument"),
+    ],
+    upsertContainer: [buildUpsertContainerRequest, (res) => ({ id: res.id })],
+  });
 }
 
-function createContainerMutationProtoMethods(
-  clients: EngineProtoClients,
+function createContainerMutationProtoBindings(
+  containers: ContainerBinder,
   runtimePeerSeed: string,
-): Omit<
-  EngineContainerMethods,
-  | "bootstrapLocalRootContainer"
-  | "discardRecoveryFolder"
-  | "getContainer"
-  | "listContainers"
-  | "listContainerAttribution"
-  | "listRecoveryFolders"
-  | "setContainerPrimaryDocument"
-  | "upsertContainer"
-> {
-  return {
-    cancelContainerMove(containerId) {
-      return mapCancelContainerMoveResponse(
-        clients.containers.cancelContainerMove({ containerId }),
-      );
-    },
-    createChildContainer(params) {
-      return mapCreateChildResponse(
-        clients.containers.createChildContainer(
-          buildCreateChildContainerRequest(params, runtimePeerSeed),
-        ),
-      );
-    },
-    deleteContainer(containerId, requiredAncestorId) {
-      return mapDeleteContainerResponse(
-        clients.containers.deleteContainer({
-          containerId,
-          ...(requiredAncestorId !== undefined ? { requiredAncestorId } : {}),
-        }),
-      );
-    },
-    discardBlockedContainerCreate(containerId) {
-      const res = clients.containers.discardBlockedContainerCreate({
+) {
+  return containers.bind<
+    Omit<EngineContainerMethods, ContainerCrudMethodKey>
+  >()({
+    cancelContainerMove: [
+      (containerId) => ({ containerId }),
+      mapCancelContainerMoveResponse,
+    ],
+    createChildContainer: [
+      (params) => buildCreateChildContainerRequest(params, runtimePeerSeed),
+      mapCreateChildResponse,
+    ],
+    deleteContainer: [
+      (containerId, requiredAncestorId) => ({
         containerId,
-      });
-      return { containerId: res.containerId, discarded: res.discarded };
-    },
-    emptyTrash(trashContainerId, continuation) {
-      return mapPurgeContainerResponse(
-        clients.containers.emptyTrash({
-          trashContainerId,
-          ...(continuation !== undefined ? { continuation } : {}),
-        }),
-        "emptyTrash",
-      );
-    },
-    ensureSystemContainer(params) {
-      return mapEnsureSystemResponse(
-        clients.containers.ensureSystemContainer(
-          buildEnsureSystemContainerRequest(params, runtimePeerSeed),
-        ),
-      );
-    },
-    moveContainer(containerId, targetParentId) {
-      return mapMoveContainerResponse(
-        clients.containers.moveContainer({ containerId, targetParentId }),
-      );
-    },
-    purgeContainer(containerId, continuation) {
-      return mapPurgeContainerResponse(
-        clients.containers.purgeContainer({
-          containerId,
-          ...(continuation !== undefined ? { continuation } : {}),
-        }),
-        "purgeContainer",
-      );
-    },
-    renameContainer(params) {
-      return mapNodeResponse(
-        clients.containers.renameContainer(
-          buildRenameContainerRequest(params, runtimePeerSeed),
-        ),
-        "renameContainer",
-      );
-    },
-    setContainerIcon(params) {
-      return mapNodeResponse(
-        clients.containers.setContainerIcon(
-          buildSetContainerIconRequest(params, runtimePeerSeed),
-        ),
-        "setContainerIcon",
-      );
-    },
-  };
-}
-
-export function createContainerProtoMethods(
-  clients: EngineProtoClients,
-  runtimePeerSeed: string,
-): EngineContainerMethods {
-  return {
-    ...createContainerCrudProtoMethods(clients, runtimePeerSeed),
-    ...createContainerMutationProtoMethods(clients, runtimePeerSeed),
-  };
-}
-
-function createAsyncContainerCrudProtoMethods(
-  clients: AsyncEngineProtoClients,
-  runtimePeerSeed: string,
-): Pick<
-  AsyncContainerMethods,
-  | "bootstrapLocalRootContainer"
-  | "discardRecoveryFolder"
-  | "getContainer"
-  | "listContainers"
-  | "listContainerAttribution"
-  | "listRecoveryFolders"
-  | "setContainerPrimaryDocument"
-  | "upsertContainer"
-> {
-  return {
-    async bootstrapLocalRootContainer(options) {
-      const res = await clients.containers.bootstrapLocalRootContainer(
-        buildBootstrapRequest(options),
-      );
-      return { containerId: res.containerId, created: res.created };
-    },
-    async discardRecoveryFolder(containerId, organizationId, expectedRevision) {
-      const res = await clients.containers.discardRecoveryFolder({
+        ...(requiredAncestorId !== undefined ? { requiredAncestorId } : {}),
+      }),
+      mapDeleteContainerResponse,
+    ],
+    discardBlockedContainerCreate: [
+      (containerId) => ({ containerId }),
+      (res) => ({ containerId: res.containerId, discarded: res.discarded }),
+    ],
+    emptyTrash: [
+      (trashContainerId, continuation) => ({
+        trashContainerId,
+        ...(continuation !== undefined ? { continuation } : {}),
+      }),
+      (res) => mapPurgeContainerResponse(res, "emptyTrash"),
+    ],
+    ensureSystemContainer: [
+      (params) => buildEnsureSystemContainerRequest(params, runtimePeerSeed),
+      mapEnsureSystemResponse,
+    ],
+    moveContainer: [
+      (containerId, targetParentId) => ({ containerId, targetParentId }),
+      mapMoveContainerResponse,
+    ],
+    purgeContainer: [
+      (containerId, continuation) => ({
         containerId,
-        expectedRevision,
-        organizationId,
-      });
-      return { containerId: res.containerId, discarded: res.discarded };
-    },
-    async getContainer(id) {
-      const res = await clients.containers.getContainer({ id });
-      return res.container ? mapContainerSummary(res.container) : null;
-    },
-    async listContainers(organizationId) {
-      return (
-        await clients.containers.listContainers(
-          organizationId !== undefined ? { organizationId } : {},
-        )
-      ).containers.map(mapContainerSummary);
-    },
-    async listContainerAttribution(input) {
-      return mapListContainerAttributionResponse(
-        await clients.containers.listContainerAttribution({
-          containerId: input.containerId,
-        }),
-      );
-    },
-    async listRecoveryFolders(options) {
-      return (
-        await clients.containers.listRecoveryFolders(
-          buildListRecoveryFoldersRequest(options),
-        )
-      ).recoveryFolders.map(mapRecoveryFolder);
-    },
-    async setContainerPrimaryDocument(params) {
-      return mapNodeResponse(
-        await clients.containers.setContainerPrimaryDocument(
-          buildSetPrimaryDocRequest(params, runtimePeerSeed),
-        ),
-        "setContainerPrimaryDocument",
-      );
-    },
-    async upsertContainer(params) {
-      return {
-        id: (
-          await clients.containers.upsertContainer(
-            buildUpsertContainerRequest(params),
-          )
-        ).id,
-      };
-    },
-  };
+        ...(continuation !== undefined ? { continuation } : {}),
+      }),
+      (res) => mapPurgeContainerResponse(res, "purgeContainer"),
+    ],
+    renameContainer: [
+      (params) => buildRenameContainerRequest(params, runtimePeerSeed),
+      (res) => mapNodeResponse(res, "renameContainer"),
+    ],
+    setContainerIcon: [
+      (params) => buildSetContainerIconRequest(params, runtimePeerSeed),
+      (res) => mapNodeResponse(res, "setContainerIcon"),
+    ],
+  });
 }
 
-function createAsyncContainerMutationProtoMethods(
-  clients: AsyncEngineProtoClients,
+export function createContainerProtoBindings(
   runtimePeerSeed: string,
-): Omit<
-  AsyncContainerMethods,
-  | "bootstrapLocalRootContainer"
-  | "discardRecoveryFolder"
-  | "getContainer"
-  | "listContainers"
-  | "listContainerAttribution"
-  | "listRecoveryFolders"
-  | "setContainerPrimaryDocument"
-  | "upsertContainer"
-> {
+): ProtoMethodBindings<EngineContainerMethods, "containers"> {
+  const containers = createServiceRpcBinder("containers");
   return {
-    async cancelContainerMove(containerId) {
-      return mapCancelContainerMoveResponse(
-        await clients.containers.cancelContainerMove({ containerId }),
-      );
-    },
-    async createChildContainer(params) {
-      return mapCreateChildResponse(
-        await clients.containers.createChildContainer(
-          buildCreateChildContainerRequest(params, runtimePeerSeed),
-        ),
-      );
-    },
-    async deleteContainer(containerId, requiredAncestorId) {
-      return mapDeleteContainerResponse(
-        await clients.containers.deleteContainer({
-          containerId,
-          ...(requiredAncestorId !== undefined ? { requiredAncestorId } : {}),
-        }),
-      );
-    },
-    async discardBlockedContainerCreate(containerId) {
-      const res = await clients.containers.discardBlockedContainerCreate({
-        containerId,
-      });
-      return { containerId: res.containerId, discarded: res.discarded };
-    },
-    async emptyTrash(trashContainerId, continuation) {
-      return mapPurgeContainerResponse(
-        await clients.containers.emptyTrash({
-          trashContainerId,
-          ...(continuation !== undefined ? { continuation } : {}),
-        }),
-        "emptyTrash",
-      );
-    },
-    async ensureSystemContainer(params) {
-      return mapEnsureSystemResponse(
-        await clients.containers.ensureSystemContainer(
-          buildEnsureSystemContainerRequest(params, runtimePeerSeed),
-        ),
-      );
-    },
-    async moveContainer(containerId, targetParentId) {
-      return mapMoveContainerResponse(
-        await clients.containers.moveContainer({ containerId, targetParentId }),
-      );
-    },
-    async purgeContainer(containerId, continuation) {
-      return mapPurgeContainerResponse(
-        await clients.containers.purgeContainer({
-          containerId,
-          ...(continuation !== undefined ? { continuation } : {}),
-        }),
-        "purgeContainer",
-      );
-    },
-    async renameContainer(params) {
-      return mapNodeResponse(
-        await clients.containers.renameContainer(
-          buildRenameContainerRequest(params, runtimePeerSeed),
-        ),
-        "renameContainer",
-      );
-    },
-    async setContainerIcon(params) {
-      return mapNodeResponse(
-        await clients.containers.setContainerIcon(
-          buildSetContainerIconRequest(params, runtimePeerSeed),
-        ),
-        "setContainerIcon",
-      );
-    },
-  };
-}
-
-export function createAsyncContainerProtoMethods(
-  clients: AsyncEngineProtoClients,
-  runtimePeerSeed: string,
-): AsyncContainerMethods {
-  return {
-    ...createAsyncContainerCrudProtoMethods(clients, runtimePeerSeed),
-    ...createAsyncContainerMutationProtoMethods(clients, runtimePeerSeed),
+    ...createContainerCrudProtoBindings(containers, runtimePeerSeed),
+    ...createContainerMutationProtoBindings(containers, runtimePeerSeed),
   };
 }

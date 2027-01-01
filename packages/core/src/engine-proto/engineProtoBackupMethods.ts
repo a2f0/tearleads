@@ -29,11 +29,7 @@ import type {
   ReadBackupExportChunkResponse,
 } from "../generated/tearleads/engine/v1/backup_pb";
 import { TearleadsCoreError } from "../rpc";
-import type { AsyncifyMethods } from "../transport";
-import type {
-  AsyncEngineProtoClients,
-  EngineProtoClients,
-} from "./engineProtoClients";
+import { createServiceRpcBinder } from "./engineProtoRpc";
 
 export function toOptionalBigInt(
   value: number | undefined,
@@ -288,141 +284,42 @@ type EngineBackupMethods = Pick<
   EngineProtoBackupMethodKey
 >;
 
-type AsyncBackupMethods = AsyncifyMethods<EngineBackupMethods>;
-
-export function createBackupProtoMethods(
-  clients: EngineProtoClients,
-): EngineBackupMethods {
-  return {
-    abortBackupSession(sessionId) {
-      const res = clients.backup.abortBackupSession({ sessionId });
-      return { aborted: res.aborted, sessionId: res.sessionId };
-    },
-    appendBackupRestoreChunk(sessionId, bytes, chunkIndex) {
-      return mapAppendRestoreChunkResponse(
-        clients.backup.appendBackupRestoreChunk(
-          buildAppendRestoreChunkRequest(sessionId, bytes, chunkIndex),
-        ),
-      );
-    },
-    beginBackupExport(options) {
-      return mapBeginExportResponse(
-        clients.backup.beginBackupExport(buildBeginExportRequest(options)),
-      );
-    },
-    beginBackupRestore(options) {
-      return {
-        sessionId: clients.backup.beginBackupRestore(
-          buildBeginRestoreRequest(options),
-        ).sessionId,
-      };
-    },
-    exportBackup(exportOpts) {
-      return mapExportBackupResponse(
-        clients.backup.exportBackup(buildExportCommonFields(exportOpts)),
-      );
-    },
-    finishBackupExport(sessionId) {
-      return mapFinishExportResponse(
-        clients.backup.finishBackupExport({ sessionId }),
-      );
-    },
-    finishBackupRestore(sessionId) {
-      return mapRestoreSummary(
-        clients.backup.finishBackupRestore({ sessionId }),
-      );
-    },
-    inspectBackup(archiveBytes, password) {
-      assertBoundedPayload(archiveBytes, "backup archive");
-      return mapInspectBackupResponse(
-        clients.backup.inspectBackup({
+export function createBackupProtoBindings() {
+  const backup = createServiceRpcBinder("backup");
+  return backup.bind<EngineBackupMethods>()({
+    abortBackupSession: [
+      (sessionId) => ({ sessionId }),
+      (res) => ({ aborted: res.aborted, sessionId: res.sessionId }),
+    ],
+    appendBackupRestoreChunk: [
+      buildAppendRestoreChunkRequest,
+      mapAppendRestoreChunkResponse,
+    ],
+    beginBackupExport: [buildBeginExportRequest, mapBeginExportResponse],
+    beginBackupRestore: [
+      buildBeginRestoreRequest,
+      (res) => ({ sessionId: res.sessionId }),
+    ],
+    exportBackup: [buildExportCommonFields, mapExportBackupResponse],
+    finishBackupExport: [
+      (sessionId) => ({ sessionId }),
+      mapFinishExportResponse,
+    ],
+    finishBackupRestore: [(sessionId) => ({ sessionId }), mapRestoreSummary],
+    inspectBackup: [
+      (archiveBytes, password) => {
+        assertBoundedPayload(archiveBytes, "backup archive");
+        return {
           archive: archiveBytes,
           ...(password !== undefined ? { password } : {}),
-        }),
-      );
-    },
-    readBackupExportChunk(sessionId, chunkIndex) {
-      return mapReadExportChunkResponse(
-        clients.backup.readBackupExportChunk(
-          buildReadExportChunkRequest(sessionId, chunkIndex),
-        ),
-      );
-    },
-    restoreBackup(archiveBytes, restoreOpts) {
-      return mapRestoreSummary(
-        clients.backup.restoreBackup(
-          buildRestoreRequest(archiveBytes, restoreOpts),
-        ),
-      );
-    },
-  };
-}
-
-export function createAsyncBackupProtoMethods(
-  clients: AsyncEngineProtoClients,
-): AsyncBackupMethods {
-  return {
-    async abortBackupSession(sessionId) {
-      const res = await clients.backup.abortBackupSession({ sessionId });
-      return { aborted: res.aborted, sessionId: res.sessionId };
-    },
-    async appendBackupRestoreChunk(sessionId, bytes, chunkIndex) {
-      return mapAppendRestoreChunkResponse(
-        await clients.backup.appendBackupRestoreChunk(
-          buildAppendRestoreChunkRequest(sessionId, bytes, chunkIndex),
-        ),
-      );
-    },
-    async beginBackupExport(options) {
-      return mapBeginExportResponse(
-        await clients.backup.beginBackupExport(
-          buildBeginExportRequest(options),
-        ),
-      );
-    },
-    async beginBackupRestore(options) {
-      const res = await clients.backup.beginBackupRestore(
-        buildBeginRestoreRequest(options),
-      );
-      return { sessionId: res.sessionId };
-    },
-    async exportBackup(exportOpts) {
-      return mapExportBackupResponse(
-        await clients.backup.exportBackup(buildExportCommonFields(exportOpts)),
-      );
-    },
-    async finishBackupExport(sessionId) {
-      return mapFinishExportResponse(
-        await clients.backup.finishBackupExport({ sessionId }),
-      );
-    },
-    async finishBackupRestore(sessionId) {
-      return mapRestoreSummary(
-        await clients.backup.finishBackupRestore({ sessionId }),
-      );
-    },
-    async inspectBackup(archiveBytes, password) {
-      assertBoundedPayload(archiveBytes, "backup archive");
-      return mapInspectBackupResponse(
-        await clients.backup.inspectBackup({
-          archive: archiveBytes,
-          ...(password !== undefined ? { password } : {}),
-        }),
-      );
-    },
-    async readBackupExportChunk(sessionId, chunkIndex) {
-      return mapReadExportChunkResponse(
-        await clients.backup.readBackupExportChunk(
-          buildReadExportChunkRequest(sessionId, chunkIndex),
-        ),
-      );
-    },
-    async restoreBackup(archiveBytes, restoreOpts) {
-      return mapRestoreSummary(
-        await clients.backup.restoreBackup(
-          buildRestoreRequest(archiveBytes, restoreOpts),
-        ),
-      );
-    },
-  };
+        };
+      },
+      mapInspectBackupResponse,
+    ],
+    readBackupExportChunk: [
+      buildReadExportChunkRequest,
+      mapReadExportChunkResponse,
+    ],
+    restoreBackup: [buildRestoreRequest, mapRestoreSummary],
+  });
 }

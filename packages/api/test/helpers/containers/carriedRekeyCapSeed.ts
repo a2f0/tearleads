@@ -6,8 +6,17 @@ import {
   accessManifestHeads,
   containers,
 } from "@tearleads/api-shared/schema";
+import { createTestUser } from "@tearleads/test-utils";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
+import { bootstrapRoot } from "../keyingWriterProjectionKit";
+import { addOrganizationMember } from "../organizations/organizationMembership";
+import { registerAndAuthenticate } from "../registerUser";
+import {
+  accessManifestFromResponse,
+  createChild,
+  kekStateFromResponse,
+} from "./containerMutationRoutes";
 
 function nextSeedHash(): string {
   return `${crypto.randomUUID().replaceAll("-", "")}${crypto.randomUUID().replaceAll("-", "")}`;
@@ -136,4 +145,50 @@ export async function expectCarriedRekeyLimitReached(response: Response) {
     code: CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached,
     error: "Organization carried descendant rekey limit reached",
   });
+}
+
+export async function bootstrapCarryCapOrg(memberCount = 0) {
+  const owner = createTestUser();
+  const members = Array.from({ length: memberCount }, () => createTestUser());
+  for (const user of [owner, ...members]) {
+    await registerAndAuthenticate(user);
+  }
+  const root = await bootstrapRoot(owner);
+  const organizationId = String(
+    Reflect.get(root.bundle.state, "organizationId"),
+  );
+  for (const member of members) {
+    await addOrganizationMember({ actor: owner, member, organizationId });
+  }
+  return { members, organizationId, owner, root };
+}
+
+export async function createChildWithState(
+  input: Parameters<typeof createChild>[0],
+) {
+  const response = await createChild(input);
+  return {
+    bundle: accessManifestFromResponse(response),
+    containerId: response.containerId,
+    kekState: kekStateFromResponse(response),
+    response,
+  };
+}
+
+export async function createMidAndLeaf(
+  root: Awaited<ReturnType<typeof bootstrapRoot>>,
+  signer: Parameters<typeof createChild>[0]["signer"],
+) {
+  const mid = await createChildWithState({
+    parent: root.bundle,
+    parentKekState: root.kekState,
+    signer,
+  });
+  const leaf = await createChildWithState({
+    parent: mid.bundle,
+    parentContainerPath: [root.bundle, mid.bundle],
+    parentKekState: mid.kekState,
+    signer,
+  });
+  return { leaf, mid };
 }

@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
+import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
 import {
+  bootstrapCarryCapOrg,
   containerStructureOf,
+  createChildWithState,
+  createMidAndLeaf,
   expectCarriedRekeyLimitReached,
   manifestHeadHash,
   seedCarryNodes,
@@ -19,7 +22,6 @@ import {
 } from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
-  createChild,
   expectMutationSuccess,
   kekStateFromResponse,
   postJson,
@@ -31,54 +33,35 @@ import {
   movePureApiContainer,
   sharePureApiContainer,
 } from "../../../../test/helpers/containers/pureApiContainerOps";
-import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { addOrganizationMember } from "../../../../test/helpers/organizations/organizationMembership";
-import { registerAndAuthenticate } from "../../../../test/helpers/registerUser";
+
+async function expectLeafAction(
+  containerId: string,
+  action: "rekey" | "revoke" | "share",
+  request: ContainerMutationRequest,
+  token: string,
+) {
+  const response = await expectMutationSuccess(
+    await postMutation({
+      path: `/containers/${containerId}/${action}`,
+      request,
+      token,
+    }),
+  );
+  return {
+    bundle: accessManifestFromResponse(response),
+    kekState: kekStateFromResponse(response),
+  };
+}
 
 test("share enforces the 1,024 carry-node cap atomically while depth-1 share, revoke, and rekey never refuse", async () => {
-  const owner = createTestUser();
-  const recipient = createTestUser();
-  const secondRecipient = createTestUser();
-  for (const user of [owner, recipient, secondRecipient]) {
-    await registerAndAuthenticate(user);
-  }
-  const root = await bootstrapRoot(owner);
-  const organizationId = String(
-    Reflect.get(root.bundle.state, "organizationId"),
-  );
-  for (const member of [recipient, secondRecipient]) {
-    await addOrganizationMember({ actor: owner, member, organizationId });
-  }
+  const { members, organizationId, owner, root } =
+    await bootstrapCarryCapOrg(2);
+  const [recipient, secondRecipient] = members;
+  if (!recipient || !secondRecipient) throw new Error("Expected recipients");
 
-  const mid1 = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
-  const mid1Bundle = accessManifestFromResponse(mid1);
-  const mid1Kek = kekStateFromResponse(mid1);
-  const leaf1 = await createChild({
-    parent: mid1Bundle,
-    parentContainerPath: [root.bundle, mid1Bundle],
-    parentKekState: mid1Kek,
-    signer: owner,
-  });
-
-  const mid2 = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
-  const mid2Bundle = accessManifestFromResponse(mid2);
-  const mid2Kek = kekStateFromResponse(mid2);
-  const leaf2 = await createChild({
-    parent: mid2Bundle,
-    parentContainerPath: [root.bundle, mid2Bundle],
-    parentKekState: mid2Kek,
-    signer: owner,
-  });
-
-  const depth1Target = await createChild({
+  const { leaf: leaf1, mid: mid1 } = await createMidAndLeaf(root, owner);
+  const { leaf: leaf2, mid: mid2 } = await createMidAndLeaf(root, owner);
+  const depth1Target = await createChildWithState({
     parent: root.bundle,
     parentKekState: root.kekState,
     signer: owner,
@@ -92,25 +75,21 @@ test("share enforces the 1,024 carry-node cap atomically while depth-1 share, re
   );
 
   // 1,023 -> 1,024: first share of `leaf1` (adds `mid1`) succeeds.
-  const leaf1Bundle1 = accessManifestFromResponse(leaf1);
-  const leaf1Kek1 = kekStateFromResponse(leaf1);
-  const leaf1Shared1 = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${leaf1.containerId}/share`,
-      request: await buildContainerGrantRequest({
-        parentKekState: mid1Kek,
-        previous: leaf1Bundle1,
-        previousContainerPath: [root.bundle, mid1Bundle, leaf1Bundle1],
-        previousKekState: leaf1Kek1,
-        recipient,
-        signer: owner,
-      }),
-      token: owner.token,
+  const leaf1AfterFirst = await expectLeafAction(
+    leaf1.containerId,
+    "share",
+    await buildContainerGrantRequest({
+      parentKekState: mid1.kekState,
+      previous: leaf1.bundle,
+      previousContainerPath: [root.bundle, mid1.bundle, leaf1.bundle],
+      previousKekState: leaf1.kekState,
+      recipient,
+      signer: owner,
     }),
+    owner.token,
   );
 
   // 1,024 -> 1,025: sharing `leaf2` (would add `mid2`) is refused atomically.
-  const leaf2Bundle = accessManifestFromResponse(leaf2);
   const leaf2HeadBefore = await manifestHeadHash(
     "container",
     leaf2.containerId,
@@ -119,10 +98,10 @@ test("share enforces the 1,024 carry-node cap atomically while depth-1 share, re
     await postMutation({
       path: `/containers/${leaf2.containerId}/share`,
       request: await buildContainerGrantRequest({
-        parentKekState: mid2Kek,
-        previous: leaf2Bundle,
-        previousContainerPath: [root.bundle, mid2Bundle, leaf2Bundle],
-        previousKekState: kekStateFromResponse(leaf2),
+        parentKekState: mid2.kekState,
+        previous: leaf2.bundle,
+        previousContainerPath: [root.bundle, mid2.bundle, leaf2.bundle],
+        previousKekState: leaf2.kekState,
         recipient,
         signer: owner,
       }),
@@ -135,92 +114,75 @@ test("share enforces the 1,024 carry-node cap atomically while depth-1 share, re
 
   // At 1,024, adding a second grant to already-granted `leaf1` does not grow the
   // carry set and still succeeds.
-  const leaf1Bundle2 = accessManifestFromResponse(leaf1Shared1);
-  const leaf1Kek2 = kekStateFromResponse(leaf1Shared1);
-  const leaf1Shared2 = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${leaf1.containerId}/share`,
-      request: await buildContainerGrantRequest({
-        containerManifestHistory: [leaf1Bundle1],
-        parentKekState: mid1Kek,
-        previous: leaf1Bundle2,
-        previousContainerPath: [root.bundle, mid1Bundle, leaf1Bundle2],
-        previousKekState: leaf1Kek2,
-        recipient: secondRecipient,
-        signer: owner,
-      }),
-      token: owner.token,
+  const leaf1AfterSecond = await expectLeafAction(
+    leaf1.containerId,
+    "share",
+    await buildContainerGrantRequest({
+      containerManifestHistory: [leaf1.bundle],
+      parentKekState: mid1.kekState,
+      previous: leaf1AfterFirst.bundle,
+      previousContainerPath: [root.bundle, mid1.bundle, leaf1AfterFirst.bundle],
+      previousKekState: leaf1AfterFirst.kekState,
+      recipient: secondRecipient,
+      signer: owner,
     }),
+    owner.token,
   );
 
   // At 1,024, sharing a depth-1 container directly under root adds 0 carry nodes
   // and still succeeds.
-  const depth1Bundle1 = accessManifestFromResponse(depth1Target);
-  await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${depth1Target.containerId}/share`,
-      request: await buildContainerGrantRequest({
-        parentKekState: root.kekState,
-        previous: depth1Bundle1,
-        previousContainerPath: [root.bundle, depth1Bundle1],
-        previousKekState: kekStateFromResponse(depth1Target),
-        recipient,
-        signer: owner,
-      }),
-      token: owner.token,
+  await expectLeafAction(
+    depth1Target.containerId,
+    "share",
+    await buildContainerGrantRequest({
+      parentKekState: root.kekState,
+      previous: depth1Target.bundle,
+      previousContainerPath: [root.bundle, depth1Target.bundle],
+      previousKekState: depth1Target.kekState,
+      recipient,
+      signer: owner,
     }),
+    owner.token,
   );
 
   // At 1,024, rekey and revoke NEVER refuse for the carry cap.
-  const leaf1Bundle3 = accessManifestFromResponse(leaf1Shared2);
-  const leaf1Kek3 = kekStateFromResponse(leaf1Shared2);
-  const leaf1Rekeyed = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${leaf1.containerId}/rekey`,
-      request: await buildRekeyRequest({
-        parentKekState: mid1Kek,
-        previous: leaf1Bundle3,
-        previousContainerPath: [root.bundle, mid1Bundle, leaf1Bundle3],
-        previousKekState: leaf1Kek3,
-        signer: owner,
-      }),
-      token: owner.token,
+  const leaf1AfterRekey = await expectLeafAction(
+    leaf1.containerId,
+    "rekey",
+    await buildRekeyRequest({
+      parentKekState: mid1.kekState,
+      previous: leaf1AfterSecond.bundle,
+      previousContainerPath: [
+        root.bundle,
+        mid1.bundle,
+        leaf1AfterSecond.bundle,
+      ],
+      previousKekState: leaf1AfterSecond.kekState,
+      signer: owner,
     }),
+    owner.token,
   );
-  const leaf1Bundle4 = accessManifestFromResponse(leaf1Rekeyed);
-  const leaf1Kek4 = kekStateFromResponse(leaf1Rekeyed);
-  await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${leaf1.containerId}/revoke`,
-      request: await buildRevokeRequest({
-        parentKekState: mid1Kek,
-        previous: leaf1Bundle4,
-        previousContainerPath: [root.bundle, mid1Bundle, leaf1Bundle4],
-        previousKekState: leaf1Kek4,
-        revokedUser: secondRecipient,
-        signer: owner,
-      }),
-      token: owner.token,
+  await expectLeafAction(
+    leaf1.containerId,
+    "revoke",
+    await buildRevokeRequest({
+      parentKekState: mid1.kekState,
+      previous: leaf1AfterRekey.bundle,
+      previousContainerPath: [root.bundle, mid1.bundle, leaf1AfterRekey.bundle],
+      previousKekState: leaf1AfterRekey.kekState,
+      revokedUser: secondRecipient,
+      signer: owner,
     }),
+    owner.token,
   );
 }, 60_000);
 
 test("move enforces the 1,024 carry-node cap atomically while move-to-root shrinks and unblocks", async () => {
-  const owner = createTestUser();
-  const recipient = createTestUser();
-  for (const user of [owner, recipient]) {
-    await registerAndAuthenticate(user);
-  }
-  const root = await bootstrapRoot(owner);
+  const { members, organizationId, owner, root } =
+    await bootstrapCarryCapOrg(1);
+  const [recipient] = members;
+  if (!recipient) throw new Error("Expected recipient");
   const rootId = root.kekState.containerId;
-  const organizationId = String(
-    Reflect.get(root.bundle.state, "organizationId"),
-  );
-  await addOrganizationMember({
-    actor: owner,
-    member: recipient,
-    organizationId,
-  });
 
   const mid1 = await createPureApiChild(owner, rootId);
   const leaf1 = await createPureApiChild(owner, mid1);
@@ -297,28 +259,16 @@ test("move enforces the 1,024 carry-node cap atomically while move-to-root shrin
 }, 60_000);
 
 test("container create with inline direct grant at depth 2 enforces the 1,024 carry-node cap atomically", async () => {
-  const owner = createTestUser();
-  const recipient = createTestUser();
-  for (const user of [owner, recipient]) {
-    await registerAndAuthenticate(user);
-  }
-  const root = await bootstrapRoot(owner);
-  const organizationId = String(
-    Reflect.get(root.bundle.state, "organizationId"),
-  );
-  await addOrganizationMember({
-    actor: owner,
-    member: recipient,
-    organizationId,
-  });
+  const { members, organizationId, owner, root } =
+    await bootstrapCarryCapOrg(1);
+  const [recipient] = members;
+  if (!recipient) throw new Error("Expected recipient");
 
-  const mid = await createChild({
+  const mid = await createChildWithState({
     parent: root.bundle,
     parentKekState: root.kekState,
     signer: owner,
   });
-  const midBundle = accessManifestFromResponse(mid);
-  const midKek = kekStateFromResponse(mid);
 
   // Fill the org to 1,024 structural carry nodes; creating a granted child under
   // ungranted `mid` would turn `mid` into carry node #1,025 -> 409 + rollback.
@@ -332,16 +282,16 @@ test("container create with inline direct grant at depth 2 enforces the 1,024 ca
   const container = await buildCreateRequest({
     containerId,
     directUserGrant: recipient,
-    parent: midBundle,
-    parentContainerPath: [root.bundle, midBundle],
-    parentKekState: midKek,
+    parent: mid.bundle,
+    parentContainerPath: [root.bundle, mid.bundle],
+    parentKekState: mid.kekState,
     signer: owner,
   });
   const metadataDocument = await buildMetadataDocumentCreateRequest({
     containerId,
     containerRequest: container,
-    parent: midBundle,
-    parentContainerPath: [root.bundle, midBundle],
+    parent: mid.bundle,
+    parentContainerPath: [root.bundle, mid.bundle],
     signer: owner,
   });
   const metadataDocumentId = String(

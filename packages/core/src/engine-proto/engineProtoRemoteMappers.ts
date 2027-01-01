@@ -21,7 +21,7 @@ import {
 import { assertWellFormedString, TearleadsCoreError } from "../rpc";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
-import { zeroizeBuffers } from "./engineProtoSyncMappers";
+import { zeroizeBuffers } from "./engineProtoRpc";
 import { mapRemoteWorkflowKind, parseJsonRecord } from "./engineProtoSyncTypes";
 
 function encodeSeedAssets(

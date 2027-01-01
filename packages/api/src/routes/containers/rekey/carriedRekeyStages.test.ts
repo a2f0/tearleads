@@ -1,35 +1,30 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { carriedRekeyStages } from "@tearleads/api-shared/schema";
 import type { createTestUser } from "@tearleads/test-utils";
-import {
-  CARRIED_REKEY_STAGE_ERROR_CODES,
-  isContainerRotationResponse,
-} from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
+import { CARRIED_REKEY_STAGE_ERROR_CODES } from "@tearleads/validators/response";
 import {
   abandonCarriedRekeyStageRequest,
-  carriedRekeyStageHeaders,
   createContainerRotationStage,
   expectCarriedRekeyStageStatus,
   getCarriedRekeyStageRequest,
+  postContainerAction,
+  promoteContainerRotationWithStage,
   rekeyContainerWithStage,
+  signChildRekeyAndDerive,
+  signChildRekeyRequest,
+  uploadCarriedRekeyStageChunk,
   uploadCarriedRekeyStageChunkRequest,
 } from "../../../../test/helpers/containers/carriedRekeyStages";
-import { buildRekeyRequest } from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   createOwnedTree,
   isPathCurrent,
 } from "../../../../test/helpers/containers/ownedContainerTree";
 import {
   buildBareRekeyMutation,
-  deriveRotatedContainerState,
   fetchContainerProjection,
 } from "../../../../test/helpers/containers/pureApiContainerOps";
 import { getCurrentContainerKeyEpoch } from "../../../access/read/containerKekStore";
-import { routeApp } from "../../../routeApp";
 
-const authHeaders = carriedRekeyStageHeaders;
 const getStage = getCarriedRekeyStageRequest;
 const uploadChunk = uploadCarriedRekeyStageChunkRequest;
 const expectStageStatus = expectCarriedRekeyStageStatus;
@@ -41,28 +36,18 @@ async function signTwoLevelChain(input: {
   readonly upper: string;
 }) {
   const rootRekey = await buildBareRekeyMutation(input.owner, input.rootId);
-  const upperProj = await fetchContainerProjection(input.owner, input.upper);
-  const upperReq = await buildRekeyRequest({
-    parentKekState: rootRekey.kekState,
-    previous: upperProj.bundle,
-    previousContainerPath: [rootRekey.bundle, upperProj.bundle],
-    previousKekState: upperProj.kekState,
-    signer: input.owner,
-  });
-  const upperRotated = await deriveRotatedContainerState({
-    parentBundle: rootRekey.bundle,
-    parentKekState: rootRekey.kekState,
-    paths: [[rootRekey.bundle, upperProj.bundle]],
-    previous: upperProj.bundle,
-    request: upperReq,
-  });
-  const middleProj = await fetchContainerProjection(input.owner, input.middle);
-  const middlePath = [rootRekey.bundle, upperRotated.bundle, middleProj.bundle];
-  const middleReq = await buildRekeyRequest({
+  const { request: upperReq, rotated: upperRotated } =
+    await signChildRekeyAndDerive({
+      childId: input.upper,
+      parentBundle: rootRekey.bundle,
+      parentKekState: rootRekey.kekState,
+      signer: input.owner,
+    });
+  const middleReq = await signChildRekeyRequest({
+    childId: input.middle,
+    parentBundle: upperRotated.bundle,
     parentKekState: upperRotated.kekState,
-    previous: middleProj.bundle,
-    previousContainerPath: middlePath,
-    previousKekState: middleProj.kekState,
+    parentPathPrefix: [rootRekey.bundle],
     signer: input.owner,
   });
   return { middleReq, rootRekey, upperReq, upperRotated };
@@ -76,11 +61,18 @@ async function setupTwoLevelTree() {
   const middle = await tree.createChild(upper);
   const leaf = await tree.createChild(middle);
   await tree.share(leaf, writer.userId);
-  return { leaf, middle, tree, upper, writer };
+  const openStage = () =>
+    createContainerRotationStage(tree.owner.token, {
+      expectedContainerIds: [upper, middle],
+      organizationId: tree.organizationId,
+      targetContainerId: tree.rootId,
+    });
+  return { leaf, middle, openStage, tree, upper, writer };
 }
 
 test("container rotation stages chunks, enforces completeness and mutual exclusion, promotes atomically, and deletes stage", async () => {
-  const { leaf, middle, tree, upper, writer } = await setupTwoLevelTree();
+  const { leaf, middle, openStage, tree, upper, writer } =
+    await setupTwoLevelTree();
   const upperEpochBefore = await getCurrentContainerKeyEpoch(upper, db);
 
   const { middleReq, rootRekey, upperReq } = await signTwoLevelChain({
@@ -90,21 +82,16 @@ test("container rotation stages chunks, enforces completeness and mutual exclusi
     upper,
   });
 
-  const stage = await createContainerRotationStage(tree.owner.token, {
-    expectedContainerIds: [upper, middle],
-    organizationId: tree.organizationId,
-    targetContainerId: tree.rootId,
-  });
+  const stage = await openStage();
   expect(stage.stagedContainerIds).toEqual([]);
   expect(stage.missingContainerIds).toEqual([upper, middle]);
   expect(stage.staleContainerIds).toEqual([]);
 
   // Chunk 1 uploads `upper`; uncommitted stage stays invisible to committed epochs.
-  const afterChunk1 = await expectStageStatus(
-    await uploadChunk(tree.owner.token, stage.stageId, [
-      { containerId: upper, request: upperReq },
-    ]),
-    200,
+  const afterChunk1 = await uploadCarriedRekeyStageChunk(
+    tree.owner.token,
+    stage.stageId,
+    [{ containerId: upper, request: upperReq }],
   );
   expect(afterChunk1.stagedContainerIds).toEqual([upper]);
   expect(afterChunk1.missingContainerIds).toEqual([middle]);
@@ -126,38 +113,33 @@ test("container rotation stages chunks, enforces completeness and mutual exclusi
   });
 
   // Chunk 2 uploads `middle`.
-  const afterChunk2 = await expectStageStatus(
-    await uploadChunk(tree.owner.token, stage.stageId, [
-      { containerId: middle, request: middleReq },
-    ]),
-    200,
+  const afterChunk2 = await uploadCarriedRekeyStageChunk(
+    tree.owner.token,
+    stage.stageId,
+    [{ containerId: middle, request: middleReq }],
   );
   expect(afterChunk2.missingContainerIds).toEqual([]);
   expect(afterChunk2.staleContainerIds).toEqual([]);
 
   // Combining `carriedRekeyStageId` with inline `containerRekeys` is 400.
-  const mixed = await routeApp.request(`/containers/${tree.rootId}/rekey`, {
-    body: JSON.stringify({
+  const mixed = await postContainerAction(
+    tree.owner.token,
+    tree.rootId,
+    "rekey",
+    {
       ...rootRekey.request,
       carriedRekeyStageId: stage.stageId,
       containerRekeys: [upperReq],
-    }),
-    headers: authHeaders(tree.owner.token),
-    method: "POST",
-  });
+    },
+  );
   expect(mixed.status).toBe(400);
 
   // Non-rotating routes (`/share`) cannot promote a stage.
-  const shareWithStage = await routeApp.request(
-    `/containers/${tree.rootId}/share`,
-    {
-      body: JSON.stringify({
-        ...rootRekey.request,
-        carriedRekeyStageId: stage.stageId,
-      }),
-      headers: authHeaders(tree.owner.token),
-      method: "POST",
-    },
+  const shareWithStage = await postContainerAction(
+    tree.owner.token,
+    tree.rootId,
+    "share",
+    { ...rootRekey.request, carriedRekeyStageId: stage.stageId },
   );
   expect(shareWithStage.status).toBe(400);
 
@@ -187,30 +169,15 @@ test("container rotation stages chunks, enforces completeness and mutual exclusi
   ).toBe(404);
 
   // Atomic promotion commits root + staged [upper, middle] and deletes stage.
-  const promoted = await rekeyContainerWithStage(
-    tree.owner.token,
-    tree.rootId,
-    rootRekey.request,
-    stage.stageId,
-  );
-  expect(promoted.status, (await promoted.clone().text()).slice(0, 300)).toBe(
-    200,
-  );
-  const promotedBody: unknown = await promoted.json();
-  expect(isContainerRotationResponse(promotedBody)).toBe(true);
-  if (isContainerRotationResponse(promotedBody)) {
-    expect(promotedBody.containerRekeys?.map((r) => r.containerId)).toEqual([
-      upper,
-      middle,
-    ]);
-  }
+  await promoteContainerRotationWithStage({
+    action: "rekey",
+    containerId: tree.rootId,
+    expectedCarriedIds: [upper, middle],
+    request: rootRekey.request,
+    stageId: stage.stageId,
+    token: tree.owner.token,
+  });
   expect(isPathCurrent((await tree.keksOf(leaf)).slice(0, -1))).toBe(true);
-  expect(
-    await db
-      .select({ id: carriedRekeyStages.id })
-      .from(carriedRekeyStages)
-      .where(eq(carriedRekeyStages.id, stage.stageId)),
-  ).toEqual([]);
 
   // Replaying promotion with the consumed stage returns 409 stage_not_found (never 404).
   const replayed = await rekeyContainerWithStage(
@@ -226,7 +193,7 @@ test("container rotation stages chunks, enforces completeness and mutual exclusi
 }, 180_000);
 
 test("concurrent descendant advance triggers direct + cascading parent-chain staleness until re-signed parent-first", async () => {
-  const { leaf, middle, tree, upper } = await setupTwoLevelTree();
+  const { leaf, middle, openStage, tree, upper } = await setupTwoLevelTree();
 
   const initial = await signTwoLevelChain({
     middle,
@@ -234,45 +201,29 @@ test("concurrent descendant advance triggers direct + cascading parent-chain sta
     rootId: tree.rootId,
     upper,
   });
-  const stage = await createContainerRotationStage(tree.owner.token, {
-    expectedContainerIds: [upper, middle],
-    organizationId: tree.organizationId,
-    targetContainerId: tree.rootId,
-  });
-  await expectStageStatus(
-    await uploadChunk(tree.owner.token, stage.stageId, [
-      { containerId: upper, request: initial.upperReq },
-      { containerId: middle, request: initial.middleReq },
-    ]),
-    200,
-  );
+  const stage = await openStage();
+  await uploadCarriedRekeyStageChunk(tree.owner.token, stage.stageId, [
+    { containerId: upper, request: initial.upperReq },
+    { containerId: middle, request: initial.middleReq },
+  ]);
 
   // Concurrently advance `upper` (carrying `middle` cleanly on its own).
   const concurrentUpper = await buildBareRekeyMutation(tree.owner, upper);
   const middleProjBefore = await fetchContainerProjection(tree.owner, middle);
   const rootPathEntry = middleProjBefore.path[0];
   if (!rootPathEntry) throw new Error("Expected root path entry");
-  const concurrentMiddle = await buildRekeyRequest({
+  const concurrentMiddle = await signChildRekeyRequest({
+    childId: middle,
+    parentBundle: concurrentUpper.bundle,
     parentKekState: concurrentUpper.kekState,
-    previous: middleProjBefore.bundle,
-    previousContainerPath: [
-      rootPathEntry,
-      concurrentUpper.bundle,
-      middleProjBefore.bundle,
-    ],
-    previousKekState: middleProjBefore.kekState,
+    parentPathPrefix: [rootPathEntry],
     signer: tree.owner,
   });
-  const concurrentCommit = await routeApp.request(
-    `/containers/${upper}/rekey`,
-    {
-      body: JSON.stringify({
-        ...concurrentUpper.request,
-        containerRekeys: [concurrentMiddle],
-      }),
-      headers: authHeaders(tree.owner.token),
-      method: "POST",
-    },
+  const concurrentCommit = await postContainerAction(
+    tree.owner.token,
+    upper,
+    "rekey",
+    { ...concurrentUpper.request, containerRekeys: [concurrentMiddle] },
   );
   expect(concurrentCommit.status).toBe(200);
 
@@ -304,20 +255,18 @@ test("concurrent descendant advance triggers direct + cascading parent-chain sta
     rootId: tree.rootId,
     upper,
   });
-  const afterUpperResign = await expectStageStatus(
-    await uploadChunk(tree.owner.token, stage.stageId, [
-      { containerId: upper, request: resigned.upperReq },
-    ]),
-    200,
+  const afterUpperResign = await uploadCarriedRekeyStageChunk(
+    tree.owner.token,
+    stage.stageId,
+    [{ containerId: upper, request: resigned.upperReq }],
   );
   expect(afterUpperResign.staleContainerIds).toEqual([middle]);
 
   // Re-sign `middle` citing `upper`'s new speculative state -> stage is fresh and promotes.
-  const afterMiddleResign = await expectStageStatus(
-    await uploadChunk(tree.owner.token, stage.stageId, [
-      { containerId: middle, request: resigned.middleReq },
-    ]),
-    200,
+  const afterMiddleResign = await uploadCarriedRekeyStageChunk(
+    tree.owner.token,
+    stage.stageId,
+    [{ containerId: middle, request: resigned.middleReq }],
   );
   expect(afterMiddleResign.staleContainerIds).toEqual([]);
 

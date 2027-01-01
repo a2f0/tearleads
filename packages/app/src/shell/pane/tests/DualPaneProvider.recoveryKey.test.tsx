@@ -1,11 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME } from "@tearleads/client-sdk";
-import { act, cleanup, fireEvent, within } from "@testing-library/react";
+import { act, fireEvent, within } from "@testing-library/react";
 import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   DUAL_PANE_TEST_TIMEOUT_MS,
-  generatePaneKeyPairFromMenu,
   getPaneRoot,
   getPaneUserId,
   renderDualPane,
@@ -21,16 +20,16 @@ import {
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import {
   createPaneCustomContact,
-  downloadPaneRecoveryKey,
   readPaneExplorerDocumentIdentity,
-  restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
-import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
+import {
+  openOrgManagerAndExpectOrganizationName,
+  recoverSecondaryPaneFromPrimary,
+} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
@@ -38,6 +37,7 @@ import {
   summarizeProxiedApiRequests,
   truncateText,
 } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 
 const CUSTOM_CONTACT_NICKNAME = "Recovery Friend";
@@ -46,11 +46,26 @@ const NESTED_NOTE_TITLE = "Recovery nested note";
 const NESTED_ATTACHMENT_NAME = "recovery-nested.png";
 const ROOT_NOTE_TITLE = "Recovery root note";
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+async function selectContainerAndExpectNote(
+  pane: HTMLElement,
+  containerName: string,
+  noteTitle: string,
+  errorMessage: string,
+): Promise<void> {
+  const itemsTable = await selectContainerAndWaitForItemTable(
+    pane,
+    containerName,
+  );
+  await waitForCondition(
+    () =>
+      within(itemsTable).queryByRole("button", { name: noteTitle }) !== null,
+    errorMessage,
+    20_000,
+  );
+  await selectExplorerNoteByName(pane, noteTitle);
+}
 
 async function expectAppRuntimeSettled() {
   let settled = false;
@@ -115,33 +130,30 @@ test(
     await createNoteInContainer(primaryPane, "/", ROOT_NOTE_TITLE);
     await expectAppRuntimeSettled();
 
-    const recoveryKey = await downloadPaneRecoveryKey(primaryPane);
-
     // A pristine pane must initialize its local keychain before Identity Manager
     // becomes available. Do not register that disposable local identity.
-    await generatePaneKeyPairFromMenu(secondaryPane);
-    const restoreRequestStartIndex = listProxiedApiRequests().length;
-    await restorePaneRecoveryKey(secondaryPane, recoveryKey);
-    expect(
-      within(secondaryPane).queryAllByText(/Recovery key restored$/u),
-    ).toHaveLength(1);
-    await waitForCondition(
-      () => getPaneUserId(secondaryPane) === primaryUserId,
-      "Secondary pane did not restore the primary identity.",
-      20_000,
-    );
+    let restoreRequestStartIndex = 0;
+    await recoverSecondaryPaneFromPrimary({
+      errorMessage: "Secondary pane did not restore the primary identity.",
+      onAfterRestore: () => {
+        expect(
+          within(secondaryPane).queryAllByText(/Recovery key restored$/u),
+        ).toHaveLength(1);
+      },
+      onBeforeRestore: () => {
+        restoreRequestStartIndex = listProxiedApiRequests().length;
+      },
+      primaryPane,
+      primaryUserId,
+      secondaryPane,
+    });
 
-    await openOrgManager(secondaryPane);
-    await waitForCondition(
-      () =>
-        within(secondaryPane)
-          .queryByRole("combobox", { name: "Organizations" })
-          ?.textContent?.includes(
-            DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
-          ) === true,
-      "Recovered Org Manager did not resolve the personal organization name.",
-      20_000,
-    );
+    await openOrgManagerAndExpectOrganizationName({
+      errorMessage:
+        "Recovered Org Manager did not resolve the personal organization name.",
+      organizationName: DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
+      pane: secondaryPane,
+    });
 
     await openExplorer(secondaryPane);
     await waitForCondition(
@@ -192,38 +204,24 @@ test(
       "Recovered nested container did not rematerialize.",
       20_000,
     );
-    const nestedItemsTable = await selectContainerAndWaitForItemTable(
+    await selectContainerAndExpectNote(
       secondaryPane,
       NESTED_CONTAINER_NAME,
-    );
-    await waitForCondition(
-      () =>
-        within(nestedItemsTable).queryByRole("button", {
-          name: NESTED_NOTE_TITLE,
-        }) !== null,
+      NESTED_NOTE_TITLE,
       "Recovered nested note did not rematerialize.",
-      20_000,
     );
-    await selectExplorerNoteByName(secondaryPane, NESTED_NOTE_TITLE);
     await waitForCondition(
       () => within(secondaryPane).queryByText(NESTED_ATTACHMENT_NAME) !== null,
       "Recovered nested note attachment did not rematerialize.",
       20_000,
     );
 
-    const rootItemsTable = await selectContainerAndWaitForItemTable(
+    await selectContainerAndExpectNote(
       secondaryPane,
       "/",
-    );
-    await waitForCondition(
-      () =>
-        within(rootItemsTable).queryByRole("button", {
-          name: ROOT_NOTE_TITLE,
-        }) !== null,
+      ROOT_NOTE_TITLE,
       "Recovered root note did not rematerialize.",
-      20_000,
     );
-    await selectExplorerNoteByName(secondaryPane, ROOT_NOTE_TITLE);
     await waitForCondition(
       () => {
         const editor = within(secondaryPane).queryByRole("textbox", {

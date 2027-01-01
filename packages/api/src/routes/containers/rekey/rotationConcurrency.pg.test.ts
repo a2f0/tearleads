@@ -1,22 +1,16 @@
 import { expect, test } from "bun:test";
-import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { accessManifestHeads } from "@tearleads/api-shared/schema";
+import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { createTestUser } from "@tearleads/test-utils";
-import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import {
   CONTAINER_MUTATION_ERROR_CODES,
   type ContainerMutationResponse,
 } from "@tearleads/validators/response";
-import { and, eq } from "drizzle-orm";
-import { authenticate } from "../../../../test/helpers/authenticate";
+import { manifestHeadHash } from "../../../../test/helpers/containers/carriedRekeyCapSeed";
+import { postContainerAction } from "../../../../test/helpers/containers/carriedRekeyStages";
 import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containers/containerRekey";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
-import {
-  holdAccessManifestHeadForUpdate,
-  waitForPostgresLockWait,
-} from "../../../../test/helpers/postgresConcurrency";
-import { registerUser } from "../../../../test/helpers/registerUser";
-import { routeApp } from "../../../routeApp";
+import { queueBehindAccessManifestHead } from "../../../../test/helpers/postgresConcurrency";
+import { registerAndAuthenticate } from "../../../../test/helpers/registerUser";
 
 const concurrencyTimeoutMs = 30_000;
 const RACE_ROUNDS = 3;
@@ -24,29 +18,11 @@ type RekeyFixture = Parameters<
   typeof buildRootContainerRekeyMutation
 >[0]["previous"];
 
-function postRekey(input: {
-  readonly containerId: string;
-  readonly request: ContainerMutationRequest;
-  readonly token: string;
-}): Promise<Response> {
-  return Promise.resolve(
-    routeApp.request(`/containers/${input.containerId}/rekey`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(input.request),
-    }),
-  );
-}
-
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "concurrent container rotations commit exactly one winner",
   async () => {
     const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
+    await registerAndAuthenticate(owner);
     let current: RekeyFixture = await bootstrapRoot(owner);
 
     for (let round = 0; round < RACE_ROUNDS; round += 1) {
@@ -54,44 +30,23 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         buildRootContainerRekeyMutation({ previous: current, signer: owner }),
         buildRootContainerRekeyMutation({ previous: current, signer: owner }),
       ]);
-      const headLock = await holdAccessManifestHeadForUpdate({
+      const responses = await queueBehindAccessManifestHead({
         objectId: current.kekState.containerId,
         objectKind: "container",
+        queryFragments: [
+          "access_manifest_heads",
+          "organization_read_model_heads",
+        ],
+        requests: candidates.map(
+          (candidate) => () =>
+            postContainerAction(
+              owner.token,
+              current.kekState.containerId,
+              "rekey",
+              candidate.request,
+            ),
+        ),
       });
-      const contenders: Promise<Response>[] = [];
-      let synchronizationError: unknown;
-      try {
-        contenders.push(
-          postRekey({
-            containerId: current.kekState.containerId,
-            request: candidates[0].request,
-            token: owner.token,
-          }),
-        );
-        await waitForPostgresLockWait({
-          blockerPid: headLock.backendPid,
-          queryFragment: "access_manifest_heads",
-        });
-        contenders.push(
-          postRekey({
-            containerId: current.kekState.containerId,
-            request: candidates[1].request,
-            token: owner.token,
-          }),
-        );
-        await waitForPostgresLockWait({
-          blockerPid: headLock.backendPid,
-          queryFragment: "organization_read_model_heads",
-        });
-      } catch (error) {
-        synchronizationError = error;
-      } finally {
-        await headLock.release();
-      }
-      const responses = await Promise.all(contenders);
-      if (synchronizationError) {
-        throw synchronizationError;
-      }
       expect(responses.map((response) => response.status).sort()).toEqual([
         200, 409,
       ]);
@@ -114,17 +69,9 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       expect(winnerResponse?.manifestHead.manifestHash).toBe(
         winner.request.expectedManifestHash,
       );
-
-      const [head] = await db
-        .select({ manifestHash: accessManifestHeads.manifestHash })
-        .from(accessManifestHeads)
-        .where(
-          and(
-            eq(accessManifestHeads.objectKind, "container"),
-            eq(accessManifestHeads.objectId, current.kekState.containerId),
-          ),
-        );
-      expect(head?.manifestHash).toBe(winner.request.expectedManifestHash);
+      expect(
+        await manifestHeadHash("container", current.kekState.containerId),
+      ).toBe(winner.request.expectedManifestHash);
       current = winner.container;
     }
   },

@@ -111,25 +111,42 @@ export async function waitForPostgresLockWait(input: {
 /**
  * Holds an object's manifest head row locked while each request, in order,
  * queues behind it, then releases the lock and resolves every response.
+ * Optional `queryFragments` must match `requests.length`, specifying the lock
+ * wait query fragment for each contender (defaulting every contender to
+ * `"access_manifest_heads"`).
  */
 export async function queueBehindAccessManifestHead(input: {
   readonly objectId: string;
   readonly objectKind: "blob" | "container" | "document";
+  readonly queryFragments?: readonly string[];
   readonly requests: readonly (() => Promise<Response>)[];
 }): Promise<Response[]> {
+  if (
+    input.queryFragments !== undefined &&
+    input.queryFragments.length !== input.requests.length
+  ) {
+    throw new Error(
+      `Expected ${input.requests.length} queryFragments, got ${input.queryFragments.length}`,
+    );
+  }
   const headLock = await holdAccessManifestHeadForUpdate({
     objectId: input.objectId,
     objectKind: input.objectKind,
   });
   const contenders: Promise<Response>[] = [];
+  const waitersByFragment = new Map<string, number>();
   let synchronizationError: unknown;
   try {
-    for (const request of input.requests) {
+    for (const [index, request] of input.requests.entries()) {
       contenders.push(request());
+      const queryFragment =
+        input.queryFragments?.[index] ?? "access_manifest_heads";
+      const minimumWaiters = (waitersByFragment.get(queryFragment) ?? 0) + 1;
+      waitersByFragment.set(queryFragment, minimumWaiters);
       await waitForPostgresLockWait({
         blockerPid: headLock.backendPid,
-        minimumWaiters: contenders.length,
-        queryFragment: "access_manifest_heads",
+        minimumWaiters,
+        queryFragment,
       });
     }
   } catch (error) {

@@ -26,13 +26,8 @@ import { assertWellFormedString, TearleadsCoreError } from "../rpc";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
+import { zeroizeBuffers } from "./engineProtoRpc";
 import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
-
-export function zeroizeBuffers(buffers: ReadonlyArray<Uint8Array>): void {
-  for (const buf of buffers) {
-    buf.fill(0);
-  }
-}
 
 export function toRequiredUint32(value: number, field: string): number {
   const parsed = toOptionalUint32(value, field);
