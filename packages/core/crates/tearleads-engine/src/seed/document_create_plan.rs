@@ -327,11 +327,11 @@ fn sign_link_and_key_bundle<R: RngPort + ?Sized>(
 /// `WriteHeader`) from a container `writer_projection` and [`BuiltSeedDocument`].
 ///
 /// # Errors
-/// Returns [`SeedError::InvalidSpec`] if the container projection lacks a field or
-/// the update is too large to send. Returns [`SeedError::Sync`] if the folder's key
-/// levels disagree, its key has to be renewed first
-/// ([`SyncError::ContainerKekRepairRequired`](crate::sync::SyncError)), the update is
-/// malformed, or cryptography fails.
+/// Returns [`SeedError::InvalidSpec`] or [`SeedError::Sync`] if the container
+/// projection is malformed. Returns the former also if the update is too large to
+/// send, and the latter also if the folder's key has to be renewed first
+/// ([`ContainerKekRepairRequired`](crate::sync::SyncError::ContainerKekRepairRequired)),
+/// the update is malformed, or cryptography fails.
 pub fn build_seeded_document_create_plan<C, R>(
     crypto: &C,
     rng: &mut R,
