@@ -4,6 +4,7 @@
  * summary, or `null` when that commit's file is absent or unreadable.
  */
 
+import { field, isRecord } from "../recordReaders";
 import { recordOf } from "./codeHealthReader";
 import {
   type DuplicationReading,
@@ -39,24 +40,14 @@ const DRIZZLE_MIGRATION = /^(.*\/)?drizzle\/\d+_[^/]+\.sql$/u;
 
 function parseObject(text: string): Record<string, unknown> | null {
   try {
-    const value: unknown = JSON.parse(text);
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? { ...value }
-      : null;
+    return asObject(JSON.parse(text));
   } catch {
     return null;
   }
 }
 
 function asObject(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? { ...value }
-    : null;
-}
-
-/** Reads one key of a JSON object; `undefined` for anything else. */
-function field(value: unknown, key: string): unknown {
-  return asObject(value)?.[key];
+  return isRecord(value) ? value : null;
 }
 
 function countOf(value: unknown): number {

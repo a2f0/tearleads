@@ -6,13 +6,13 @@
  * with their rank shifts.
  */
 
+import { isRecord } from "../recordReaders";
 import {
   escapeHtml,
   formatMetricValue,
   formatNumber,
   formatSignedPercent,
 } from "../web";
-import { isRecord } from "./epochMetricHelpers";
 import { matchingCanaryAggregatePair } from "./epochPairPickers";
 import type { EpochCheckpoint, TopApiRoute } from "./epochs";
 

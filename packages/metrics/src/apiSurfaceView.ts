@@ -14,6 +14,7 @@ import {
   splitEndpoint,
   summarizeEndpoints,
 } from "./apiSurfaceLogic";
+import { kpiCard } from "./kpiCard";
 import type { UnifiedMilestone } from "./milestones";
 import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
 import {
@@ -47,16 +48,6 @@ function shiftIsoDate(date: string, days: number): string {
 function formatSigned(value: number): string {
   if (value === 0) return "0";
   return `${value > 0 ? "+" : "−"}${formatNumber(Math.abs(value))}`;
-}
-
-/** One KPI card; the Formal Verification view reuses it. */
-export function kpiCard(input: {
-  readonly dim: string;
-  readonly label: string;
-  readonly value: string;
-  readonly sub: string;
-}): string {
-  return `<article class="kpi-card"><div class="kpi-head"><span class="kpi-dim">${escapeHtml(input.dim)}</span></div><div class="kpi-label">${escapeHtml(input.label)}</div><div class="kpi-row"><strong class="kpi-val">${escapeHtml(input.value)}</strong></div><div class="kpi-sub">${escapeHtml(input.sub)}</div></article>`;
 }
 
 function renderKpis(days: readonly ResolvedApiSurfaceDay[]): string {

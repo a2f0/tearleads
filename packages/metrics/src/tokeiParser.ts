@@ -4,6 +4,8 @@
  * `scripts/checks/countLines.ts`.
  */
 
+import { isRecord } from "./recordReaders";
+
 export interface LineStats {
   readonly files: number;
   readonly blank: number;
@@ -45,10 +47,6 @@ const GENERATED_DATA_PATTERNS = [
   /^formal\/.+\.json$/u,
   /(?:^|\/)(?:test|e2e)-timings\.json$/u,
 ] as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function emptyLineStats(): LineStats {
   return { files: 0, blank: 0, comment: 0, code: 0 };

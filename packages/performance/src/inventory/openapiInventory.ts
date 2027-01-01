@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isRecord } from "../jsonRecord";
 import { buildProductionTokenIndex, isReferencedOutside } from "./fileWalk";
 
 const httpMethods = new Set(["get", "post", "put", "patch", "delete"]);
@@ -15,10 +16,6 @@ export interface OpenApiInventory {
   readonly byMethod: Readonly<Record<string, number>>;
   readonly distinctResponseFields: number;
   readonly unreadResponseFields: readonly UnreadResponseFieldLead[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function resolveSchemaRef(

@@ -5,7 +5,8 @@
  * sets change between checkpoints.
  */
 
-import { field, fieldNum, isRecord } from "./epochMetricHelpers";
+import { field, isRecord } from "../recordReaders";
+import { fieldNum } from "./epochMetricHelpers";
 
 type SnapshotRow = Record<string, unknown>;
 type NumPair = readonly [number, number];
@@ -148,9 +149,7 @@ function sharedSectionAggregatePair(
   ) {
     return undefined;
   }
-  const bv = fieldNum(bSection, key);
-  const av = fieldNum(aSection, key);
-  return bv !== undefined && av !== undefined ? [bv, av] : undefined;
+  return pairNum([bSection, aSection], key);
 }
 
 export function sharedCanarySumPair(
@@ -185,9 +184,7 @@ export function matchingCanaryAggregatePair(
       .map((e) => field(e, "canary"))
       .filter((v): v is string => typeof v === "string");
   if (!sameSortedNames(namesOf(bc), namesOf(ac))) return undefined;
-  const bv = fieldNum(bc, key);
-  const av = fieldNum(ac, key);
-  return bv !== undefined && av !== undefined ? [bv, av] : undefined;
+  return pairNum([bc, ac], key);
 }
 
 export function sharedScenarioSumPair(
