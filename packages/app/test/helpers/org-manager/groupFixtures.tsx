@@ -1,5 +1,6 @@
 import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import type { ComponentProps } from "react";
+import { makeGroup } from "../../../src/mini-apps/org-manager/grants/grantFixtures.testUtils";
 import { GroupDetailSection } from "../../../src/mini-apps/org-manager/groups/GroupDetailSection";
 import { withOrgManagerRoute } from "./orgManagerRoute";
 
@@ -7,8 +8,7 @@ import { withOrgManagerRoute } from "./orgManagerRoute";
 export function createGroupFixture(
   overrides: Partial<OrganizationGroupSummary> = {},
 ): OrganizationGroupSummary {
-  return {
-    createdAt: "2026-05-20T12:00:00.000Z",
+  return makeGroup({
     currentState: {
       keyEpoch: 2,
       keyFingerprint: "group-key-fingerprint",
@@ -19,10 +19,9 @@ export function createGroupFixture(
     groupId: "550e8400-e29b-41d4-a716-446655440010",
     isBuiltin: true,
     name: "Admins",
-    nameUnreadable: false,
     organizationId: "organization-1",
     ...overrides,
-  };
+  });
 }
 
 /** A group's detail page, opened at its members. */

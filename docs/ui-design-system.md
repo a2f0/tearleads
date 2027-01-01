@@ -351,7 +351,8 @@ re-declare a panel's size in feature CSS.
   [`MiniAppFormDialog`](../packages/app/src/components/mini-app/overlays/MiniAppFormDialog.tsx),
   or a `MiniAppConfirmDialog` when one question is all it says. They lock
   Cancel, Escape, and the action while it runs, and focus Cancel first unless
-  the dialog has an input to fill in.
+  the dialog has an input to fill in. Only a dialog they cannot express, such
+  as one with a spinner in its button, lays out its own form.
 - The backdrop paints an opaque surface over its region, and the panel fills
   it. The panel keeps its content in one column at the form measure,
   centered both ways, and scrolls from the title once the content is taller
