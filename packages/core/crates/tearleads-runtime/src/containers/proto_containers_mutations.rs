@@ -231,22 +231,15 @@ pub(crate) fn handle_discard_blocked_container_create<H: EngineHostCallbacks>(
     })
 }
 
-pub(crate) fn bump_delete_purge_slices(
-    state: &mut crate::session_state::WasmEngineState,
-    effects: &[tearleads_client::execution::HostEffect],
-) {
-    let mut dirty = DELETE_PURGE_SLICES.to_vec();
-    push_host_effect_slices(effects, &mut dirty);
-    state.bump_slices(&dirty);
-}
-
 pub(crate) fn finish_remote_delete_purge_status(
     state: &mut crate::session_state::WasmEngineState,
     effects: &[tearleads_client::execution::HostEffect],
     workflow: Option<&serde_json::Value>,
     action: &str,
 ) -> Result<SyncStatus, EngineProtoError> {
-    bump_delete_purge_slices(state, effects);
+    let mut dirty = DELETE_PURGE_SLICES.to_vec();
+    push_host_effect_slices(effects, &mut dirty);
+    state.bump_slices(&dirty);
     state
         .sync
         .as_ref()

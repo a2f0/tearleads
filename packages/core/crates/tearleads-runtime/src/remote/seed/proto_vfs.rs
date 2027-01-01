@@ -19,7 +19,7 @@ use crate::backup::commands_backup::MAX_BACKUP_ARCHIVE_BYTES;
 use crate::blobs::proto_blobs::override_ref;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u64, validate_opt_non_empty,
 };
 use crate::session_state::WasmEngineState;
 use crate::slice_dirty::dirty_slices_for_document_write;
@@ -307,7 +307,7 @@ impl<H: EngineHostCallbacks> EngineVfsServiceHandler for EngineDispatchCtx<'_, H
 
         Ok(message_from!(outcome => VfsUpdateNoteResponse {
             local_id, document_id, file_name, title, queued_update_id,
-            byte_length: u64::try_from(outcome.byte_length).unwrap_or(u64::MAX),
+            byte_length: usize_to_u64(outcome.byte_length),
         }))
     }
 }

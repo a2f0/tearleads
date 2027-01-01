@@ -41,7 +41,7 @@ use crate::documents::proto_documents_attribution::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u64, validate_opt_non_empty,
 };
 use tearleads_proto::message_from;
 
@@ -136,7 +136,7 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
             &request.storage_key,
             request.encryption.as_ref(),
         )?;
-        let byte_length = u64::try_from(request.data.len()).unwrap_or(u64::MAX);
+        let byte_length = usize_to_u64(request.data.len());
         write_blob_with_encryption(self.host, &enc, storage_key, &request.data)?;
         self.state
             .bump_slices(&[SliceId::DocumentSession, SliceId::SystemMonitor]);
