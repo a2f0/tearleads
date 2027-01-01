@@ -7,13 +7,10 @@ import {
   isCreateOrganizationGroupResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { buildContainerGrantRequest } from "../../../../test/helpers/containers/containerGrantMutation";
-import { createChildContainerFixture } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
-  accessManifestFromContainerResponse,
-  bootstrapRoot,
-  kekStateFromContainerResponse,
-} from "../../../../test/helpers/keyingWriterProjectionKit";
+  buildOwnerChildReadGrant,
+  createOwnerMemberChildContainer,
+} from "../../../../test/helpers/organizations/groupRouteFixtures";
 import { createGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
 import { addMemberGroupUser } from "../../../../test/helpers/organizations/organizationMember";
 import { getDefaultOrganizationId } from "../../../../test/helpers/organizations/organizationMembership";
@@ -173,27 +170,10 @@ test("a held cursor behind or beside the head the commit advanced from earns no 
 });
 
 test("a share that stamps grants carries the sharer's delta", async () => {
-  const owner = createTestUser();
-  const member = createTestUser();
-  await registerAndAuthenticateUsers(owner, member);
-  const organizationId = await getDefaultOrganizationId(owner.userId);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainerFixture({
-    parent: { bundle: root.bundle, kekState: root.kekState },
-    signer: owner,
-  });
-  const childBundle = await accessManifestFromContainerResponse(child.response);
-  const childKek = await kekStateFromContainerResponse(child.response);
+  const fixture = await createOwnerMemberChildContainer();
+  const { childKek, member, organizationId, owner } = fixture;
   // Building the grant enrolls the recipient, which advances the head.
-  const grant = await buildContainerGrantRequest({
-    accessLevel: "read",
-    parentKekState: root.kekState,
-    previous: childBundle,
-    previousContainerPath: [root.bundle, childBundle],
-    previousKekState: childKek,
-    recipient: member,
-    signer: owner,
-  });
+  const grant = await buildOwnerChildReadGrant(fixture);
   const snapshot = await loadOrganizationReadModelSnapshot(
     owner,
     organizationId,

@@ -1,7 +1,6 @@
 import {
   listAccessibleOrganizationPendingBlobDeletionsOperation,
   listOrganizationPendingBlobDeletionsOperation,
-  operationRoutePath,
 } from "@tearleads/validators/operation";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
@@ -13,6 +12,7 @@ import {
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { respondToStatusError } from "../errorResponse";
+import { registerOrgParamQueryRoute } from "./registerOrgRoute";
 import {
   type OrganizationsRouterDeps,
   toOrganizationPresentationErrorResponse,
@@ -29,21 +29,16 @@ export function createOrganizationPendingBlobDeletionsRoute({
       | typeof listAccessibleOrganizationPendingBlobDeletionsOperation,
     list: typeof listOrganizationPendingBlobDeletions,
   ) => {
-    route.on(
-      operation.method,
-      operationRoutePath(operation),
+    registerOrgParamQueryRoute(
+      route,
       requireAuth,
+      operation,
       pathParamsValidator(operation.params, "Invalid organizationId"),
       queryParamsValidator(operation.query, "Invalid query"),
-      async (c) => {
+      async (c, { organizationId }, query) => {
         try {
           return c.json(
-            await list(
-              runtime,
-              c.req.valid("param").organizationId,
-              c.get("session").userId,
-              c.req.valid("query"),
-            ),
+            await list(runtime, organizationId, c.get("session").userId, query),
           );
         } catch (error) {
           const response = toOrganizationPresentationErrorResponse(error);
