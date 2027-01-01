@@ -1,4 +1,5 @@
 import {
+  principalMemberEnvelopes,
   principalMembershipProjection,
   principalStatePayloads,
   principalStates,
@@ -10,10 +11,10 @@ import {
   type PrincipalContainerGrant,
   type PrincipalProjectionMember,
   type PrincipalProjectionRole,
-  type PrincipalStateExternalAuthority,
   type PrincipalStateMemberEnvelope,
   type SignedPrincipalState,
 } from "@tearleads/crypto";
+import { type AnyColumn, and, eq, inArray, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 export interface StoredPrincipalState extends SignedPrincipalState {
@@ -74,112 +75,216 @@ export interface PrincipalStateReference {
   readonly keyFingerprint: string;
 }
 
-export const principalStateSelect = {
-  principalType: principalStates.principalType,
-  principalId: principalStates.principalId,
-  version: principalStates.version,
-  prevStateHash: principalStates.prevStateHash,
-  keyEpoch: principalStates.keyEpoch,
-  encapsulationPublicKey: principalStates.encapsulationPublicKey,
-  keyFingerprint: principalStates.keyFingerprint,
-  membershipMode: principalStates.membershipMode,
-  membershipRoot: principalStates.membershipRoot,
-  memberEnvelopesRoot: principalStates.memberEnvelopesRoot,
-  projectionRoot: principalStates.projectionRoot,
-  grantRoot: principalStates.grantRoot,
-  payloadCiphertextHash: principalStates.payloadCiphertextHash,
-  memberCount: principalStates.memberCount,
-  grantCount: principalStates.grantCount,
-  externalAuthority: principalStates.externalAuthority,
-  signedAt: principalStates.signedAt,
-  signerUserId: principalStates.signerUserId,
-  signerDeviceId: principalStates.signerDeviceId,
-  signerUserKeyFingerprint: principalStates.signerUserKeyFingerprint,
-  signature: principalStates.signature,
-  stateHash: principalStates.stateHash,
-  createdAt: principalStates.createdAt,
-} as const;
+export const principalStateSelect = (() => {
+  const {
+    principalType,
+    principalId,
+    version,
+    prevStateHash,
+    keyEpoch,
+    encapsulationPublicKey,
+    keyFingerprint,
+    membershipMode,
+    membershipRoot,
+    memberEnvelopesRoot,
+    projectionRoot,
+    grantRoot,
+    payloadCiphertextHash,
+    memberCount,
+    grantCount,
+    externalAuthority,
+    signedAt,
+    signerUserId,
+    signerDeviceId,
+    signerUserKeyFingerprint,
+    signature,
+    stateHash,
+    createdAt,
+  } = principalStates;
+  return {
+    principalType,
+    principalId,
+    version,
+    prevStateHash,
+    keyEpoch,
+    encapsulationPublicKey,
+    keyFingerprint,
+    membershipMode,
+    membershipRoot,
+    memberEnvelopesRoot,
+    projectionRoot,
+    grantRoot,
+    payloadCiphertextHash,
+    memberCount,
+    grantCount,
+    externalAuthority,
+    signedAt,
+    signerUserId,
+    signerDeviceId,
+    signerUserKeyFingerprint,
+    signature,
+    stateHash,
+    createdAt,
+  } as const;
+})();
 
-export const principalStatePayloadSelect = {
-  principalType: principalStatePayloads.principalType,
-  principalId: principalStatePayloads.principalId,
-  stateHash: principalStatePayloads.stateHash,
-  ciphertext: principalStatePayloads.ciphertext,
-  createdAt: principalStatePayloads.createdAt,
-} as const;
+export const principalStatePayloadSelect = (() => {
+  const { principalType, principalId, stateHash, ciphertext, createdAt } =
+    principalStatePayloads;
+  return {
+    principalType,
+    principalId,
+    stateHash,
+    ciphertext,
+    createdAt,
+  } as const;
+})();
 
-export const principalProjectionMemberSelect = {
-  principalType: principalMembershipProjection.principalType,
-  principalId: principalMembershipProjection.principalId,
-  stateHash: principalMembershipProjection.stateHash,
-  userId: principalMembershipProjection.userId,
-  role: principalMembershipProjection.role,
-  identityBundleFingerprint:
-    principalMembershipProjection.identityBundleFingerprint,
-  createdAt: principalMembershipProjection.createdAt,
-} as const;
+export const principalProjectionMemberSelect = (() => {
+  const {
+    principalType,
+    principalId,
+    stateHash,
+    userId,
+    role,
+    identityBundleFingerprint,
+    createdAt,
+  } = principalMembershipProjection;
+  return {
+    principalType,
+    principalId,
+    stateHash,
+    userId,
+    role,
+    identityBundleFingerprint,
+    createdAt,
+  } as const;
+})();
 
-interface PrincipalStateRow {
-  principalType: ManagedRecipientPrincipalType;
-  principalId: string;
-  version: number;
-  prevStateHash: string | null;
-  keyEpoch: number;
-  encapsulationPublicKey: string;
-  keyFingerprint: string;
-  membershipMode: "projection";
-  membershipRoot: string;
-  memberEnvelopesRoot: string;
-  projectionRoot: string;
-  grantRoot: string;
-  payloadCiphertextHash: string;
-  memberCount: number;
-  grantCount: number;
-  externalAuthority: PrincipalStateExternalAuthority | null;
+export const principalMemberEnvelopeSelect = (() => {
+  const {
+    principalType,
+    principalId,
+    stateHash,
+    epoch,
+    userId,
+    userDeviceStateHash,
+    userKeyEpoch,
+    memberKeyFingerprint,
+    kemCipherText,
+    wrappedKey,
+    createdAt,
+  } = principalMemberEnvelopes;
+  return {
+    principalType,
+    principalId,
+    stateHash,
+    epoch,
+    userId,
+    userDeviceStateHash,
+    userKeyEpoch,
+    memberKeyFingerprint,
+    kemCipherText,
+    wrappedKey,
+    createdAt,
+  } as const;
+})();
+
+interface PrincipalStateScopedTable {
+  readonly principalId: AnyColumn;
+  readonly principalType: AnyColumn;
+  readonly stateHash: AnyColumn;
+}
+
+export function principalStateKeyWhere(
+  table: PrincipalStateScopedTable,
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  stateHash: string,
+): SQL | undefined {
+  return and(
+    eq(table.principalType, principalType),
+    eq(table.principalId, principalId),
+    eq(table.stateHash, stateHash),
+  );
+}
+
+export function principalStateBatchWhere(
+  table: PrincipalStateScopedTable,
+  principalType: ManagedRecipientPrincipalType,
+  principalIds: readonly string[],
+  stateHashes: readonly string[],
+): SQL | undefined {
+  return and(
+    eq(table.principalType, principalType),
+    inArray(table.principalId, principalIds),
+    inArray(table.stateHash, stateHashes),
+  );
+}
+
+interface PrincipalStateRow extends Omit<SignedPrincipalState, "signedAt"> {
   signedAt: Date;
-  signerUserId: string;
-  signerDeviceId: string;
-  signerUserKeyFingerprint: string;
-  signature: string;
   stateHash: string;
   createdAt: Date;
 }
 
-interface PrincipalProjectionMemberRow {
-  principalType: ManagedRecipientPrincipalType;
-  principalId: string;
-  stateHash: string;
-  userId: string;
-  role: PrincipalProjectionRole;
-  identityBundleFingerprint: string;
-  createdAt: Date;
+type PrincipalProjectionMemberRow = StoredPrincipalProjectionMember;
+
+function pickSignedPrincipalState(
+  {
+    principalType,
+    principalId,
+    version,
+    prevStateHash,
+    keyEpoch,
+    encapsulationPublicKey,
+    keyFingerprint,
+    membershipMode,
+    membershipRoot,
+    memberEnvelopesRoot,
+    projectionRoot,
+    grantRoot,
+    payloadCiphertextHash,
+    memberCount,
+    grantCount,
+    externalAuthority,
+    signerUserId,
+    signerDeviceId,
+    signerUserKeyFingerprint,
+    signature,
+  }: Omit<SignedPrincipalState, "signedAt">,
+  signedAt: string,
+): SignedPrincipalState {
+  return {
+    principalType,
+    principalId,
+    version,
+    prevStateHash,
+    keyEpoch,
+    encapsulationPublicKey,
+    keyFingerprint,
+    membershipMode,
+    membershipRoot,
+    memberEnvelopesRoot,
+    projectionRoot,
+    grantRoot,
+    payloadCiphertextHash,
+    memberCount,
+    grantCount,
+    externalAuthority,
+    signedAt,
+    signerUserId,
+    signerDeviceId,
+    signerUserKeyFingerprint,
+    signature,
+  };
 }
 
 export function toStoredPrincipalState(
   row: PrincipalStateRow,
 ): StoredPrincipalState {
   return {
-    principalType: row.principalType,
-    principalId: row.principalId,
-    version: row.version,
-    prevStateHash: row.prevStateHash,
-    keyEpoch: row.keyEpoch,
-    encapsulationPublicKey: row.encapsulationPublicKey,
-    keyFingerprint: row.keyFingerprint,
-    membershipMode: row.membershipMode,
-    membershipRoot: row.membershipRoot,
-    memberEnvelopesRoot: row.memberEnvelopesRoot,
-    projectionRoot: row.projectionRoot,
-    grantRoot: row.grantRoot,
-    payloadCiphertextHash: row.payloadCiphertextHash,
-    memberCount: row.memberCount,
-    grantCount: row.grantCount,
-    externalAuthority: row.externalAuthority,
-    signedAt: row.signedAt.toISOString(),
-    signerUserId: row.signerUserId,
-    signerDeviceId: row.signerDeviceId,
-    signerUserKeyFingerprint: row.signerUserKeyFingerprint,
-    signature: row.signature,
+    ...pickSignedPrincipalState(row, row.signedAt.toISOString()),
     stateHash: row.stateHash,
     createdAt: row.createdAt,
   };
@@ -204,45 +309,23 @@ export function readStoredPrincipalContainerGrants(
   throw new Error("Stored principal container grants are invalid");
 }
 
-export function toStoredProjectionMember(
-  row: PrincipalProjectionMemberRow,
-): StoredPrincipalProjectionMember {
+export function toStoredProjectionMember({
+  principalType,
+  principalId,
+  stateHash,
+  userId,
+  role,
+  identityBundleFingerprint,
+  createdAt,
+}: PrincipalProjectionMemberRow): StoredPrincipalProjectionMember {
   return {
-    principalType: row.principalType,
-    principalId: row.principalId,
-    stateHash: row.stateHash,
-    userId: row.userId,
-    role: row.role,
-    identityBundleFingerprint: row.identityBundleFingerprint,
-    createdAt: row.createdAt,
-  };
-}
-
-function stripSignedPrincipalStateArtifacts(
-  state: SignedPrincipalState,
-): SignedPrincipalState {
-  return {
-    principalType: state.principalType,
-    principalId: state.principalId,
-    version: state.version,
-    prevStateHash: state.prevStateHash,
-    keyEpoch: state.keyEpoch,
-    encapsulationPublicKey: state.encapsulationPublicKey,
-    keyFingerprint: state.keyFingerprint,
-    membershipMode: state.membershipMode,
-    membershipRoot: state.membershipRoot,
-    memberEnvelopesRoot: state.memberEnvelopesRoot,
-    projectionRoot: state.projectionRoot,
-    grantRoot: state.grantRoot,
-    payloadCiphertextHash: state.payloadCiphertextHash,
-    memberCount: state.memberCount,
-    grantCount: state.grantCount,
-    externalAuthority: state.externalAuthority,
-    signedAt: state.signedAt,
-    signerUserId: state.signerUserId,
-    signerDeviceId: state.signerDeviceId,
-    signerUserKeyFingerprint: state.signerUserKeyFingerprint,
-    signature: state.signature,
+    principalType,
+    principalId,
+    stateHash,
+    userId,
+    role,
+    identityBundleFingerprint,
+    createdAt,
   };
 }
 
@@ -250,18 +333,27 @@ export function normalizePrincipalStateWriteInput(
   input: PrincipalStateBundleInput,
 ): PrincipalStateBundleInput {
   return {
-    state: stripSignedPrincipalStateArtifacts(input.state),
+    state: pickSignedPrincipalState(input.state, input.state.signedAt),
     encryptedPayload: { ciphertext: input.encryptedPayload.ciphertext },
     projection: normalizePrincipalProjectionMembers(input.projection),
     grants: normalizePrincipalContainerGrants(input.grants),
-    memberEnvelopes: input.memberEnvelopes.map((envelope) => ({
-      userId: envelope.userId,
-      userDeviceStateHash: envelope.userDeviceStateHash,
-      userKeyEpoch: envelope.userKeyEpoch,
-      memberKeyFingerprint: envelope.memberKeyFingerprint,
-      kemCipherText: envelope.kemCipherText,
-      wrappedKey: envelope.wrappedKey,
-    })),
+    memberEnvelopes: input.memberEnvelopes.map(
+      ({
+        userId,
+        userDeviceStateHash,
+        userKeyEpoch,
+        memberKeyFingerprint,
+        kemCipherText,
+        wrappedKey,
+      }) => ({
+        userId,
+        userDeviceStateHash,
+        userKeyEpoch,
+        memberKeyFingerprint,
+        kemCipherText,
+        wrappedKey,
+      }),
+    ),
   };
 }
 

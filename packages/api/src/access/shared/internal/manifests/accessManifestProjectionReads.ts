@@ -30,22 +30,37 @@ export interface StoredAccessManifestDocumentLinkProjection {
   readonly containerId: string;
 }
 
+const principalHeadProjectionColumns = (() => {
+  const {
+    manifestHash,
+    objectKind,
+    objectId,
+    principalType,
+    principalId,
+    version,
+    keyEpoch,
+    stateHash,
+    keyFingerprint,
+  } = accessManifestPrincipalHeadProjection;
+  return {
+    manifestHash,
+    objectKind,
+    objectId,
+    principalType,
+    principalId,
+    version,
+    keyEpoch,
+    stateHash,
+    keyFingerprint,
+  };
+})();
+
 export async function listAccessManifestPrincipalHeadProjection(
   manifestHash: string,
   executor: DatabaseSession,
 ): Promise<StoredAccessManifestPrincipalHeadProjection[]> {
   return executor
-    .select({
-      manifestHash: accessManifestPrincipalHeadProjection.manifestHash,
-      objectKind: accessManifestPrincipalHeadProjection.objectKind,
-      objectId: accessManifestPrincipalHeadProjection.objectId,
-      principalType: accessManifestPrincipalHeadProjection.principalType,
-      principalId: accessManifestPrincipalHeadProjection.principalId,
-      version: accessManifestPrincipalHeadProjection.version,
-      keyEpoch: accessManifestPrincipalHeadProjection.keyEpoch,
-      stateHash: accessManifestPrincipalHeadProjection.stateHash,
-      keyFingerprint: accessManifestPrincipalHeadProjection.keyFingerprint,
-    })
+    .select(principalHeadProjectionColumns)
     .from(accessManifestPrincipalHeadProjection)
     .where(eq(accessManifestPrincipalHeadProjection.manifestHash, manifestHash))
     .orderBy(

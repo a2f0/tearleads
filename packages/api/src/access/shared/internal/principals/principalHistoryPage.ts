@@ -1,7 +1,7 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { principalStates } from "@tearleads/api-shared/schema";
 import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
-import { and, asc, eq, gt, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lte, type SQL } from "drizzle-orm";
 import { beginPrincipalHistoryVerification } from "../../../../utils/principalHistoryWork";
 import {
   loadPrincipalHistoryArtifacts,
@@ -15,6 +15,33 @@ import {
   type StoredPrincipalStateChainEntry,
   toStoredPrincipalState,
 } from "./principalStateRecords";
+
+function selectPrincipalStatesWithGrants(
+  executor: DatabaseSession,
+  whereClause: SQL | undefined,
+) {
+  return executor
+    .select({
+      ...principalStateSelect,
+      containerGrants: principalStates.containerGrants,
+    })
+    .from(principalStates)
+    .where(whereClause)
+    .orderBy(asc(principalStates.version));
+}
+
+function hydratePrincipalHistoryRows(
+  executor: DatabaseSession,
+  rows: Awaited<ReturnType<typeof selectPrincipalStatesWithGrants>>,
+) {
+  return loadPrincipalHistoryArtifacts(
+    executor,
+    rows.map(({ containerGrants, ...row }) => ({
+      state: toStoredPrincipalState(row),
+      grants: readStoredPrincipalContainerGrants(containerGrants),
+    })),
+  );
+}
 
 /**
  * Read one range by version, with an inclusive head fixed by the caller.
@@ -50,29 +77,16 @@ export async function readPrincipalHistoryPage(
       },
       artifactRead,
     );
-  const rows = await executor
-    .select({
-      ...principalStateSelect,
-      containerGrants: principalStates.containerGrants,
-    })
-    .from(principalStates)
-    .where(
-      and(
-        eq(principalStates.principalType, input.principalType),
-        eq(principalStates.principalId, input.principalId),
-        gt(principalStates.version, input.afterVersion),
-        lte(principalStates.version, input.throughVersion),
-      ),
-    )
-    .orderBy(asc(principalStates.version))
-    .limit(PRINCIPAL_HISTORY_BATCH_SIZE);
-  return loadPrincipalHistoryArtifacts(
+  const rows = await selectPrincipalStatesWithGrants(
     executor,
-    rows.map(({ containerGrants, ...row }) => ({
-      state: toStoredPrincipalState(row),
-      grants: readStoredPrincipalContainerGrants(containerGrants),
-    })),
-  );
+    and(
+      eq(principalStates.principalType, input.principalType),
+      eq(principalStates.principalId, input.principalId),
+      gt(principalStates.version, input.afterVersion),
+      lte(principalStates.version, input.throughVersion),
+    ),
+  ).limit(PRINCIPAL_HISTORY_BATCH_SIZE);
+  return hydratePrincipalHistoryRows(executor, rows);
 }
 
 /**
@@ -98,27 +112,15 @@ export async function readPrincipalHistoryEntriesAtVersions(
   const versions = [...new Set(input.versions)];
   if (versions.length === 0) return [];
   beginPrincipalHistoryVerification();
-  const rows = await executor
-    .select({
-      ...principalStateSelect,
-      containerGrants: principalStates.containerGrants,
-    })
-    .from(principalStates)
-    .where(
-      and(
-        eq(principalStates.principalType, input.principalType),
-        eq(principalStates.principalId, input.principalId),
-        inArray(principalStates.version, versions),
-      ),
-    )
-    .orderBy(asc(principalStates.version));
-  return loadPrincipalHistoryArtifacts(
+  const rows = await selectPrincipalStatesWithGrants(
     executor,
-    rows.map(({ containerGrants, ...row }) => ({
-      state: toStoredPrincipalState(row),
-      grants: readStoredPrincipalContainerGrants(containerGrants),
-    })),
+    and(
+      eq(principalStates.principalType, input.principalType),
+      eq(principalStates.principalId, input.principalId),
+      inArray(principalStates.version, versions),
+    ),
   );
+  return hydratePrincipalHistoryRows(executor, rows);
 }
 
 /** Collect a complete prefix using bounded storage reads. */

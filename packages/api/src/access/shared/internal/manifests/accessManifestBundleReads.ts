@@ -20,30 +20,41 @@ import {
   readJsonArray,
 } from "./accessManifestJson";
 
-function toStoredAccessManifest(
-  row: typeof accessManifests.$inferSelect,
-): AccessManifest {
+function toStoredAccessManifest({
+  version,
+  objectKind,
+  objectId,
+  organizationId,
+  epoch,
+  previousManifestHash,
+  eventHash,
+  structuralHash,
+  grantRoot,
+  referencedPrincipalHeads,
+  referencedUserDeviceHeads,
+  keyTargetHash,
+}: typeof accessManifests.$inferSelect): AccessManifest {
   return {
-    version: readAccessVersion(row.version, "stored access manifest"),
-    objectKind: row.objectKind,
-    objectId: row.objectId,
-    organizationId: row.organizationId,
-    epoch: row.epoch,
-    previousManifestHash: row.previousManifestHash,
-    eventHash: row.eventHash,
-    structuralHash: row.structuralHash,
-    grantRoot: row.grantRoot,
+    version: readAccessVersion(version, "stored access manifest"),
+    objectKind,
+    objectId,
+    organizationId,
+    epoch,
+    previousManifestHash,
+    eventHash,
+    structuralHash,
+    grantRoot,
     referencedPrincipalHeads: readJsonArray<ReferencedPrincipalHead>(
-      row.referencedPrincipalHeads,
+      referencedPrincipalHeads,
       "access manifest referenced principal heads",
       isReferencedPrincipalHead,
     ),
     referencedUserDeviceHeads: readJsonArray<ReferencedUserDeviceHead>(
-      row.referencedUserDeviceHeads,
+      referencedUserDeviceHeads,
       "access manifest referenced user device heads",
       isReferencedUserDeviceHead,
     ),
-    keyTargetHash: row.keyTargetHash,
+    keyTargetHash,
   };
 }
 

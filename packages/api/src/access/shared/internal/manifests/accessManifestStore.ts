@@ -36,6 +36,7 @@ import {
   accessManifestReferencedHeads,
   accessManifestReferencedUserDeviceHeads,
   accessManifestState,
+  accessRecordIdentityMatches,
   documentLinkSetState,
   referencedPrincipalHeadsCanonicalJson,
   referencedUserDeviceHeadsCanonicalJson,
@@ -65,24 +66,35 @@ async function insertAccessManifest(
   verifiedManifest: AnyVerifiedAccessManifest,
   executor: DatabaseSession,
 ): Promise<typeof accessManifests.$inferSelect | null> {
-  const manifest = verifiedManifest.manifest;
+  const {
+    version,
+    objectKind,
+    objectId,
+    organizationId,
+    epoch,
+    previousManifestHash,
+    eventHash,
+    structuralHash,
+    grantRoot,
+    keyTargetHash,
+  } = verifiedManifest.manifest;
 
   const [insertedManifest] = await executor
     .insert(accessManifests)
     .values({
-      version: manifest.version,
-      objectKind: manifest.objectKind,
-      objectId: manifest.objectId,
-      organizationId: manifest.organizationId,
-      epoch: manifest.epoch,
-      previousManifestHash: manifest.previousManifestHash,
-      eventHash: manifest.eventHash,
-      structuralHash: manifest.structuralHash,
-      grantRoot: manifest.grantRoot,
+      version,
+      objectKind,
+      objectId,
+      organizationId,
+      epoch,
+      previousManifestHash,
+      eventHash,
+      structuralHash,
+      grantRoot,
       referencedPrincipalHeads: accessManifestReferencedHeads(verifiedManifest),
       referencedUserDeviceHeads:
         accessManifestReferencedUserDeviceHeads(verifiedManifest),
-      keyTargetHash: manifest.keyTargetHash,
+      keyTargetHash,
       manifestHash: verifiedManifest.manifestHash,
       state: accessManifestState(verifiedManifest),
     })
@@ -112,12 +124,8 @@ async function ensureStoredAccessManifestMatches(
 
   const manifest = verifiedManifest.manifest;
   if (
-    storedManifest.version !== manifest.version ||
-    storedManifest.objectKind !== manifest.objectKind ||
-    storedManifest.objectId !== manifest.objectId ||
-    storedManifest.organizationId !== manifest.organizationId ||
+    !accessRecordIdentityMatches(storedManifest, manifest) ||
     storedManifest.epoch !== manifest.epoch ||
-    storedManifest.previousManifestHash !== manifest.previousManifestHash ||
     storedManifest.eventHash !== manifest.eventHash ||
     storedManifest.structuralHash !== manifest.structuralHash ||
     storedManifest.grantRoot !== manifest.grantRoot ||
@@ -184,26 +192,27 @@ async function advanceAccessManifestHead(
   verifiedManifest: AnyVerifiedAccessManifest,
   executor: DatabaseSession,
 ): Promise<StoredAccessManifestHead> {
-  const manifest = verifiedManifest.manifest;
+  const { objectKind, objectId, organizationId, epoch } =
+    verifiedManifest.manifest;
 
   const [advancedHead] = await executor
     .insert(accessManifestHeads)
     .values({
-      objectKind: manifest.objectKind,
-      objectId: manifest.objectId,
-      organizationId: manifest.organizationId,
-      epoch: manifest.epoch,
+      objectKind,
+      objectId,
+      organizationId,
+      epoch,
       manifestHash: verifiedManifest.manifestHash,
     })
     .onConflictDoUpdate({
       target: [accessManifestHeads.objectKind, accessManifestHeads.objectId],
       set: {
-        organizationId: manifest.organizationId,
-        epoch: manifest.epoch,
+        organizationId,
+        epoch,
         manifestHash: verifiedManifest.manifestHash,
         updatedAt: new Date(),
       },
-      setWhere: lt(accessManifestHeads.epoch, manifest.epoch),
+      setWhere: lt(accessManifestHeads.epoch, epoch),
     })
     .returning();
 
@@ -212,15 +221,15 @@ async function advanceAccessManifestHead(
     // else until it ends, as a FOR UPDATE lock would hold it.
     recordTransactionLock(
       executor,
-      accessManifestHeadLockKey(manifest.objectKind, manifest.objectId),
+      accessManifestHeadLockKey(objectKind, objectId),
       "exclusive",
     );
     return toStoredAccessManifestHead(advancedHead);
   }
 
   const currentHead = await loadCurrentAccessManifestHead(
-    manifest.objectKind,
-    manifest.objectId,
+    objectKind,
+    objectId,
     executor,
   );
 
@@ -229,7 +238,7 @@ async function advanceAccessManifestHead(
   }
 
   if (
-    manifest.epoch === currentHead.epoch &&
+    epoch === currentHead.epoch &&
     verifiedManifest.manifestHash !== currentHead.manifestHash
   ) {
     throw new Error("Access manifest head epoch conflict");
