@@ -6,7 +6,7 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, desc, eq, inArray, or, type SQL } from "drizzle-orm";
 import type { OrganizationBillingHistoryEvent } from "../../billing/organizationBilling";
 import { isRevenueCatGrantEventType } from "../../billing/revenuecatWebhook";
 import { isRecognizedNativeRevenueCatStore } from "./revenuecat/revenuecatBuyerPolicy";
@@ -73,26 +73,32 @@ type LifecycleHistoryRow = Awaited<
 type InternalLifecycleHistoryRow = Awaited<
   ReturnType<typeof loadInternalLifecycleHistory>
 >[number];
-type SeatHistoryRow = Awaited<ReturnType<typeof loadSeatHistory>>[number];
+type SeatHistoryRow = Awaited<
+  ReturnType<typeof queryOrganizationSeatHistory>
+>[number];
 type InvoiceHistoryRow = Awaited<ReturnType<typeof loadInvoiceHistory>>[number];
 
-async function loadSeatHistory(
+const SEAT_EVENT_HISTORY_COLUMNS = {
+  id: organizationBillingSeatEvents.id,
+  eventType: organizationBillingSeatEvents.eventType,
+  seatDelta: organizationBillingSeatEvents.quantityDelta,
+  seatCount: organizationBillingSeatEvents.licensedSeatCount,
+  activeSeatCount: organizationBillingSeatEvents.activeSeatCount,
+  periodStartsAt: organizationBillingSeatEvents.billingPeriodStartsAt,
+  periodEndsAt: organizationBillingSeatEvents.billingPeriodEndsAt,
+  sourceType: organizationBillingSeatEvents.sourceType,
+  sourceId: organizationBillingSeatEvents.sourceId,
+  occurredAt: organizationBillingSeatEvents.createdAt,
+};
+
+function queryOrganizationSeatHistory(
   executor: DatabaseSession,
   organizationId: string,
+  extraFilters: readonly SQL[],
+  limit: number,
 ) {
   return executor
-    .select({
-      id: organizationBillingSeatEvents.id,
-      eventType: organizationBillingSeatEvents.eventType,
-      seatDelta: organizationBillingSeatEvents.quantityDelta,
-      seatCount: organizationBillingSeatEvents.licensedSeatCount,
-      activeSeatCount: organizationBillingSeatEvents.activeSeatCount,
-      periodStartsAt: organizationBillingSeatEvents.billingPeriodStartsAt,
-      periodEndsAt: organizationBillingSeatEvents.billingPeriodEndsAt,
-      sourceType: organizationBillingSeatEvents.sourceType,
-      sourceId: organizationBillingSeatEvents.sourceId,
-      occurredAt: organizationBillingSeatEvents.createdAt,
-    })
+    .select(SEAT_EVENT_HISTORY_COLUMNS)
     .from(organizationBillingSeatEvents)
     .where(
       and(
@@ -101,13 +107,26 @@ async function loadSeatHistory(
           organizationBillingSeatEvents.eventType,
           LICENSED_SEAT_EVENT_TYPES,
         ),
+        ...extraFilters,
       ),
     )
     .orderBy(
       desc(organizationBillingSeatEvents.createdAt),
       desc(organizationBillingSeatEvents.id),
     )
-    .limit(BILLING_HISTORY_EVENT_LIMIT);
+    .limit(limit);
+}
+
+async function loadSeatHistory(
+  executor: DatabaseSession,
+  organizationId: string,
+) {
+  return queryOrganizationSeatHistory(
+    executor,
+    organizationId,
+    [],
+    BILLING_HISTORY_EVENT_LIMIT,
+  );
 }
 
 async function loadInternalLifecycleHistory(
@@ -145,37 +164,15 @@ async function loadLifecycleSeatHistory(
   if (providerEventIds.length === 0) {
     return [];
   }
-
-  return executor
-    .select({
-      id: organizationBillingSeatEvents.id,
-      eventType: organizationBillingSeatEvents.eventType,
-      seatDelta: organizationBillingSeatEvents.quantityDelta,
-      seatCount: organizationBillingSeatEvents.licensedSeatCount,
-      activeSeatCount: organizationBillingSeatEvents.activeSeatCount,
-      periodStartsAt: organizationBillingSeatEvents.billingPeriodStartsAt,
-      periodEndsAt: organizationBillingSeatEvents.billingPeriodEndsAt,
-      sourceType: organizationBillingSeatEvents.sourceType,
-      sourceId: organizationBillingSeatEvents.sourceId,
-      occurredAt: organizationBillingSeatEvents.createdAt,
-    })
-    .from(organizationBillingSeatEvents)
-    .where(
-      and(
-        eq(organizationBillingSeatEvents.organizationId, organizationId),
-        eq(organizationBillingSeatEvents.sourceType, "provider_event"),
-        inArray(
-          organizationBillingSeatEvents.eventType,
-          LICENSED_SEAT_EVENT_TYPES,
-        ),
-        inArray(organizationBillingSeatEvents.sourceId, providerEventIds),
-      ),
-    )
-    .orderBy(
-      desc(organizationBillingSeatEvents.createdAt),
-      desc(organizationBillingSeatEvents.id),
-    )
-    .limit(LIFECYCLE_SEAT_CORRELATION_LIMIT);
+  return queryOrganizationSeatHistory(
+    executor,
+    organizationId,
+    [
+      eq(organizationBillingSeatEvents.sourceType, "provider_event"),
+      inArray(organizationBillingSeatEvents.sourceId, providerEventIds),
+    ],
+    LIFECYCLE_SEAT_CORRELATION_LIMIT,
+  );
 }
 
 async function loadInvoiceHistory(
@@ -283,6 +280,41 @@ function appliedNativeGrantTier(row: LifecycleHistoryRow) {
     : null;
 }
 
+function buildBillingHistoryEvent(
+  event: Pick<
+    OrganizationBillingHistoryEvent,
+    | "category"
+    | "eventTimestamp"
+    | "eventType"
+    | "id"
+    | "outcome"
+    | "periodEndsAt"
+    | "periodStartsAt"
+    | "provider"
+  > &
+    Partial<OrganizationBillingHistoryEvent>,
+): OrganizationBillingHistoryEvent {
+  return {
+    environment: null,
+    productId: null,
+    transactionId: null,
+    invoiceId: null,
+    subscriptionId: null,
+    billingReason: null,
+    seatCount: null,
+    seatDelta: null,
+    activeSeatCount: null,
+    priceId: null,
+    unitAmount: null,
+    currency: null,
+    interval: null,
+    intervalCount: null,
+    totalAmount: null,
+    totalCurrency: null,
+    ...event,
+  };
+}
+
 function projectLifecycleHistory(
   rows: readonly LifecycleHistoryRow[],
   seatsByProviderEventId: ReadonlyMap<string, SeatHistoryRow>,
@@ -295,7 +327,7 @@ function projectLifecycleHistory(
     // A separate paid total is exposed only for a production charge event with
     // RevenueCat's purchased-currency transaction price.
     const tier = appliedNativeGrantTier(row);
-    return {
+    return buildBillingHistoryEvent({
       id: row.id,
       category: "lifecycle",
       provider: "revenuecat",
@@ -305,13 +337,9 @@ function projectLifecycleHistory(
       eventTimestamp: row.occurredAt,
       productId: row.productId,
       transactionId: row.transactionId,
-      invoiceId: null,
-      subscriptionId: null,
-      billingReason: null,
       seatCount: seat?.seatCount ?? tier?.seatLimit ?? null,
       seatDelta: seat?.seatDelta ?? null,
       activeSeatCount: seat?.activeSeatCount ?? null,
-      priceId: null,
       unitAmount: tier?.monthlyPriceUsdCents ?? null,
       currency: tier ? "usd" : null,
       interval: tier ? "month" : null,
@@ -320,39 +348,28 @@ function projectLifecycleHistory(
       totalCurrency: paidTotal?.currency ?? null,
       periodStartsAt: seat?.periodStartsAt ?? row.periodStartsAt,
       periodEndsAt: seat?.periodEndsAt ?? row.periodEndsAt,
-    };
+    });
   });
 }
 
 function projectInternalLifecycleHistory(
   rows: readonly InternalLifecycleHistoryRow[],
 ): OrganizationBillingHistoryEvent[] {
-  return rows.map((row) => ({
-    id: row.id,
-    category: "lifecycle",
-    provider: "internal",
-    environment: null,
-    eventType: row.eventType,
-    outcome: "applied",
-    eventTimestamp: row.occurredAt,
-    productId: null,
-    transactionId: null,
-    invoiceId: null,
-    subscriptionId: null,
-    billingReason: null,
-    seatCount: row.licensedSeatCount,
-    seatDelta: row.quantityDelta,
-    activeSeatCount: row.activeSeatCount,
-    priceId: null,
-    unitAmount: null,
-    currency: null,
-    interval: null,
-    intervalCount: null,
-    totalAmount: null,
-    totalCurrency: null,
-    periodStartsAt: row.periodStartsAt,
-    periodEndsAt: row.periodEndsAt,
-  }));
+  return rows.map((row) =>
+    buildBillingHistoryEvent({
+      id: row.id,
+      category: "lifecycle",
+      provider: "internal",
+      eventType: row.eventType,
+      outcome: "applied",
+      eventTimestamp: row.occurredAt,
+      seatCount: row.licensedSeatCount,
+      seatDelta: row.quantityDelta,
+      activeSeatCount: row.activeSeatCount,
+      periodStartsAt: row.periodStartsAt,
+      periodEndsAt: row.periodEndsAt,
+    }),
+  );
 }
 
 function projectSeatHistory(
@@ -371,63 +388,49 @@ function projectSeatHistory(
             LICENSED_SEAT_EVENT_TYPE_SET.has(row.eventType))
         ),
     )
-    .map((row) => ({
-      id: row.id,
-      category: "seat",
-      provider: "internal",
-      environment: null,
-      eventType: row.eventType,
-      outcome: "applied",
-      eventTimestamp: row.occurredAt,
-      productId: null,
-      transactionId: null,
-      invoiceId: null,
-      subscriptionId: null,
-      billingReason: null,
-      seatCount: row.seatCount,
-      seatDelta: row.seatDelta,
-      activeSeatCount: row.activeSeatCount,
-      priceId: null,
-      unitAmount: null,
-      currency: null,
-      interval: null,
-      intervalCount: null,
-      totalAmount: null,
-      totalCurrency: null,
-      periodStartsAt: row.periodStartsAt,
-      periodEndsAt: row.periodEndsAt,
-    }));
+    .map((row) =>
+      buildBillingHistoryEvent({
+        id: row.id,
+        category: "seat",
+        provider: "internal",
+        eventType: row.eventType,
+        outcome: "applied",
+        eventTimestamp: row.occurredAt,
+        seatCount: row.seatCount,
+        seatDelta: row.seatDelta,
+        activeSeatCount: row.activeSeatCount,
+        periodStartsAt: row.periodStartsAt,
+        periodEndsAt: row.periodEndsAt,
+      }),
+    );
 }
 
 function projectInvoiceHistory(
   rows: readonly InvoiceHistoryRow[],
 ): OrganizationBillingHistoryEvent[] {
-  return rows.map((row) => ({
-    id: row.id,
-    category: "invoice",
-    provider: "stripe",
-    environment: null,
-    eventType: "INVOICE_PAID",
-    outcome: "applied",
-    eventTimestamp: row.occurredAt,
-    productId: null,
-    transactionId: null,
-    invoiceId: row.invoiceId,
-    subscriptionId: row.subscriptionId,
-    billingReason: row.billingReason,
-    seatCount: row.seatCount,
-    seatDelta: null,
-    activeSeatCount: null,
-    priceId: row.priceId,
-    unitAmount: row.unitAmount,
-    currency: row.currency,
-    interval: row.interval,
-    intervalCount: row.intervalCount,
-    totalAmount: row.totalAmount,
-    totalCurrency: row.currency,
-    periodStartsAt: row.periodStartsAt,
-    periodEndsAt: row.periodEndsAt,
-  }));
+  return rows.map((row) =>
+    buildBillingHistoryEvent({
+      id: row.id,
+      category: "invoice",
+      provider: "stripe",
+      eventType: "INVOICE_PAID",
+      outcome: "applied",
+      eventTimestamp: row.occurredAt,
+      invoiceId: row.invoiceId,
+      subscriptionId: row.subscriptionId,
+      billingReason: row.billingReason,
+      seatCount: row.seatCount,
+      priceId: row.priceId,
+      unitAmount: row.unitAmount,
+      currency: row.currency,
+      interval: row.interval,
+      intervalCount: row.intervalCount,
+      totalAmount: row.totalAmount,
+      totalCurrency: row.currency,
+      periodStartsAt: row.periodStartsAt,
+      periodEndsAt: row.periodEndsAt,
+    }),
+  );
 }
 
 /**

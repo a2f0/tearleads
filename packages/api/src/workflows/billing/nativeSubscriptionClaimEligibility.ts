@@ -1,24 +1,15 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
-import { organizationBillingStripeSeats } from "@tearleads/api-shared/schema";
 import {
   getSyncBillingTierForNativeProduct,
   type NativeSubscriptionStore,
 } from "@tearleads/validators/billing";
-import { eq } from "drizzle-orm";
 import { OrganizationManagerError } from "../organizations/errors";
 import {
-  blocksNativePurchaseForStripeCheckoutAttempt,
-  resolveNativePurchaseEligibility,
+  evaluateNativePurchaseEligibilityInTransaction,
+  type resolveNativePurchaseEligibility,
 } from "./nativePurchaseEligibility";
-import {
-  hasAcceptedPlayReplacement,
-  resolvePersistedNativeSubscriptionStore,
-} from "./nativeSubscriptionIdentity";
+import { hasAcceptedPlayReplacement } from "./nativeSubscriptionIdentity";
 import type { VerifiedPlayReplacement } from "./revenuecat/revenuecatPlayReplacement";
-import {
-  hasAppliedStripeExpiration,
-  hasStripeBindingIdentity,
-} from "./stripe/stripeBindingPolicy";
 
 type NativeClaimBilling = Parameters<
   typeof resolveNativePurchaseEligibility
@@ -37,21 +28,6 @@ interface NativeClaimEligibilityInput {
   readonly subscriptionId: string;
   readonly target: NativeClaimBilling;
   readonly verifiedReplacement?: VerifiedPlayReplacement | null | undefined;
-}
-
-async function loadStripeBinding(
-  executor: DatabaseSession,
-  organizationId: string,
-) {
-  const [binding] = await executor
-    .select({
-      subscriptionId: organizationBillingStripeSeats.subscriptionId,
-      subscriptionItemId: organizationBillingStripeSeats.subscriptionItemId,
-    })
-    .from(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId))
-    .limit(1);
-  return binding;
 }
 
 async function hasConflictingActiveNativeBinding(
@@ -80,35 +56,17 @@ async function hasConflictingActiveNativeBinding(
 export async function assertNativeClaimEligibility(
   input: NativeClaimEligibilityInput,
 ): Promise<{ readonly deleteExpiredStripeBinding: boolean }> {
-  const binding = await loadStripeBinding(
-    input.executor,
-    input.target.organizationId,
-  );
-  const hasActiveStripeCheckoutAttempt =
-    blocksNativePurchaseForStripeCheckoutAttempt({
-      attemptExpiresAt: input.target.checkoutAttemptExpiresAt,
-      attemptId: input.target.checkoutAttemptId,
-      now: input.now,
-    });
-  const hasStripeBinding = hasStripeBindingIdentity(binding);
-  const hasExpiredStripeBinding = await hasAppliedStripeExpiration({
-    billingStatus: input.target.status,
-    binding,
-    executor: input.executor,
-    organizationId: input.target.organizationId,
-  });
-  const eligibility = resolveNativePurchaseEligibility({
-    billing: input.target,
+  const {
+    eligibility,
     hasActiveStripeCheckoutAttempt,
     hasExpiredStripeBinding,
-    hasStripeBinding: hasStripeBinding && !hasExpiredStripeBinding,
+  } = await evaluateNativePurchaseEligibilityInTransaction({
+    billing: input.target,
+    executor: input.executor,
     isOrgAdmin: true,
     isPersonalOrganization: true,
-    persistedNativeStore: await resolvePersistedNativeSubscriptionStore({
-      billing: input.target,
-      executor: input.executor,
-      organizationId: input.target.organizationId,
-    }),
+    now: input.now,
+    organizationId: input.target.organizationId,
     sessionUserId: input.appUserId,
     targetNativeStore: input.store,
   });

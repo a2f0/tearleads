@@ -1,14 +1,13 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
-import {
-  type OrganizationBillingProvider,
-  type OrganizationBillingStatus,
-  organizationBillingStripeSeats,
+import type {
+  OrganizationBillingProvider,
+  OrganizationBillingStatus,
 } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
 import type { OrganizationBillingSubscriptionSource } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
 import type { StripeApiDeps } from "../../billing/stripeApi";
 import { getSyncBillingTierForStripePrice } from "../../billing/stripeHttp";
+import { loadOrganizationStripeBinding } from "./billingQueries";
 import {
   hasActiveStripeBinding,
   hasAppliedStripeExpiration,
@@ -121,17 +120,10 @@ export async function resolveOrganizationSubscriptionOwnershipInTransaction(inpu
   };
   readonly stripe?: StripeApiDeps;
 }): Promise<OrganizationSubscriptionOwnership> {
-  const [binding] = await input.executor
-    .select({
-      priceId: organizationBillingStripeSeats.priceId,
-      subscriptionId: organizationBillingStripeSeats.subscriptionId,
-      subscriptionItemId: organizationBillingStripeSeats.subscriptionItemId,
-    })
-    .from(organizationBillingStripeSeats)
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, input.organizationId),
-    )
-    .limit(1);
+  const binding = await loadOrganizationStripeBinding(
+    input.executor,
+    input.organizationId,
+  );
   const stripeBinding = await resolveStripeBindingOwnershipState({
     billingStatus: input.persisted.status,
     binding,

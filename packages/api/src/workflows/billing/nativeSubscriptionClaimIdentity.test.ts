@@ -3,55 +3,37 @@ import { db } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
   revenuecatWebhookEvents,
-  users,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { runClaimNativeSubscriptionWorkflow } from "./nativeSubscriptionClaim";
+import {
+  registerPersonalOrganization,
+  seedActiveNativeBillingRow,
+} from "../../../test/helpers/billing/revenuecatTransferFixtures";
+import {
+  buildNativeClaimSubscription,
+  claimNativeSubscription,
+} from "../../../test/helpers/billing/stripeWorkflowFixtures";
 
 test("an exact-token claim cannot supply missing durable native-store identity", async () => {
-  const user = createTestUser();
-  await registerUser(user);
-  const [registered] = await db
-    .select({ organizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, user.userId));
-  if (!registered) throw new Error("Expected registered organization");
-  const { organizationId } = registered;
+  const { organizationId, user } = await registerPersonalOrganization();
   const subscriptionId = `GPA.${crypto.randomUUID()}`;
   const eventId = crypto.randomUUID();
-  const productId = "sync_team_5_monthly:monthly";
-  await db
-    .update(organizationBilling)
-    .set({
-      provider: "revenuecat",
-      providerCustomerId: user.userId,
-      providerProductId: productId,
-      providerSubscriptionId: subscriptionId,
-      seatCount: 5,
-      status: "active",
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  await seedActiveNativeBillingRow({
+    organizationId,
+    subscriptionId,
+    userId: user.userId,
+  });
   const billingBefore = await db
     .select()
     .from(organizationBilling)
     .where(eq(organizationBilling.organizationId, organizationId));
   await expect(
-    runClaimNativeSubscriptionWorkflow({
+    claimNativeSubscription({
       appUserId: user.userId,
       auditEvent: { eventId, eventTimestamp: new Date() },
-      db,
       organizationId,
-      requireSessionAccess: false,
       sourceId: eventId,
-      subscription: {
-        currentPeriodEndsAt: new Date("2030-02-01T00:00:00Z"),
-        currentPeriodStartsAt: new Date("2030-01-01T00:00:00Z"),
-        productId,
-        store: "play_store",
-        subscriptionId,
-      },
+      subscription: buildNativeClaimSubscription(subscriptionId),
     }),
   ).rejects.toMatchObject({ status: 409 });
   expect(

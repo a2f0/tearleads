@@ -11,34 +11,48 @@ import { reconcileOrganizationBillingSeats } from "./organizationSeats";
 const NOW = new Date("2026-07-15T00:00:00.000Z");
 const PERIOD_END = new Date("2026-08-01T00:00:00.000Z");
 
-test("fresh seat capacity assigns an active administrator before other members", async () => {
-  const adminUserId = crypto.randomUUID();
-  const otherUserIds = Array.from({ length: 10 }, () => crypto.randomUUID());
+async function seedAndReconcileAdminOrg(input: {
+  readonly adminUserId: string;
+  readonly billing: Parameters<typeof createSyntheticBillableOrg>[0];
+  readonly memberUserIds: readonly string[];
+  readonly prefix: string;
+  readonly source: Parameters<
+    typeof reconcileOrganizationBillingSeats
+  >[0]["source"];
+}): Promise<string> {
   const { adminGroupId, memberGroupId, organizationId } =
-    await createSyntheticBillableOrg({
-      seatCount: 0,
-      status: "trialing",
-      trialEndsAt: PERIOD_END,
-    });
+    await createSyntheticBillableOrg(input.billing);
   await seedSyntheticGroupState({
     groupId: memberGroupId,
     signedAt: NOW,
-    signerUserId: adminUserId,
-    stateHash: "admin-priority-members",
-    userIds: [adminUserId, ...otherUserIds],
+    signerUserId: input.adminUserId,
+    stateHash: `${input.prefix}-members`,
+    userIds: input.memberUserIds,
   });
   await seedSyntheticGroupState({
     groupId: adminGroupId,
     signedAt: NOW,
-    signerUserId: adminUserId,
-    stateHash: "admin-priority-admins",
-    userIds: [adminUserId],
+    signerUserId: input.adminUserId,
+    stateHash: `${input.prefix}-admins`,
+    userIds: [input.adminUserId],
   });
-
   await reconcileOrganizationBillingSeats({
     executor: db,
     now: NOW,
     organizationId,
+    source: input.source,
+  });
+  return organizationId;
+}
+
+test("fresh seat capacity assigns an active administrator before other members", async () => {
+  const adminUserId = crypto.randomUUID();
+  const otherUserIds = Array.from({ length: 10 }, () => crypto.randomUUID());
+  const organizationId = await seedAndReconcileAdminOrg({
+    adminUserId,
+    billing: { seatCount: 0, status: "trialing", trialEndsAt: PERIOD_END },
+    memberUserIds: [adminUserId, ...otherUserIds],
+    prefix: "admin-priority",
     source: { sourceId: "trial-start", sourceType: "billing_transition" },
   });
 
@@ -50,32 +64,16 @@ test("fresh seat capacity assigns an active administrator before other members",
 test("an active zero-capacity row initializes and assigns a fixed tier", async () => {
   const adminUserId = crypto.randomUUID();
   const memberUserId = crypto.randomUUID();
-  const { adminGroupId, memberGroupId, organizationId } =
-    await createSyntheticBillableOrg({
+  const organizationId = await seedAndReconcileAdminOrg({
+    adminUserId,
+    billing: {
       currentPeriodEndsAt: PERIOD_END,
       currentPeriodStartsAt: NOW,
       seatCount: 0,
       status: "active",
-    });
-  await seedSyntheticGroupState({
-    groupId: memberGroupId,
-    signedAt: NOW,
-    signerUserId: adminUserId,
-    stateHash: "active-zero-members",
-    userIds: [adminUserId, memberUserId],
-  });
-  await seedSyntheticGroupState({
-    groupId: adminGroupId,
-    signedAt: NOW,
-    signerUserId: adminUserId,
-    stateHash: "active-zero-admins",
-    userIds: [adminUserId],
-  });
-
-  await reconcileOrganizationBillingSeats({
-    executor: db,
-    now: NOW,
-    organizationId,
+    },
+    memberUserIds: [adminUserId, memberUserId],
+    prefix: "active-zero",
     source: { sourceId: "active-zero", sourceType: "provider_event" },
   });
 

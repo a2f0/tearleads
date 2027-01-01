@@ -6,7 +6,7 @@ import {
   organizationBillingSeatAssignments,
   organizationBillingSeatEvents,
 } from "@tearleads/api-shared/schema";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import {
   expectOkBillingHistory,
   registerBillingOrg,
@@ -35,6 +35,19 @@ function readLifecycleEvents(organizationId: string) {
       eq(organizationBillingLifecycleEvents.organizationId, organizationId),
     )
     .orderBy(asc(organizationBillingLifecycleEvents.occurredAt));
+}
+
+function readSeatEvents(organizationId: string) {
+  return db
+    .select({
+      eventType: organizationBillingSeatEvents.eventType,
+      licensedSeatCount: organizationBillingSeatEvents.licensedSeatCount,
+      quantityDelta: organizationBillingSeatEvents.quantityDelta,
+      sourcePrincipalId: organizationBillingSeatEvents.sourcePrincipalId,
+      sourcePrincipalType: organizationBillingSeatEvents.sourcePrincipalType,
+    })
+    .from(organizationBillingSeatEvents)
+    .where(eq(organizationBillingSeatEvents.organizationId, organizationId));
 }
 
 function clearLifecycleEvents(organizationId: string) {
@@ -92,23 +105,11 @@ test("trial inception and expiration remain durable user-facing lifecycle events
   expect(lifecycle[1]?.periodStartsAt).toEqual(lifecycle[0]?.periodStartsAt);
   expect(lifecycle[1]?.sourceId).toBe(lifecycle[0]?.sourceId);
 
-  const [capacityReset] = await db
-    .select({
-      eventType: organizationBillingSeatEvents.eventType,
-      licensedSeatCount: organizationBillingSeatEvents.licensedSeatCount,
-      quantityDelta: organizationBillingSeatEvents.quantityDelta,
-    })
-    .from(organizationBillingSeatEvents)
-    .where(
-      and(
-        eq(organizationBillingSeatEvents.organizationId, organizationId),
-        eq(
-          organizationBillingSeatEvents.eventType,
-          "licensed_seat_count_reset",
-        ),
-      ),
-    );
-  expect(capacityReset).toEqual({
+  const seatEvents = await readSeatEvents(organizationId);
+  const capacityReset = seatEvents.find(
+    (event) => event.eventType === "licensed_seat_count_reset",
+  );
+  expect(capacityReset).toMatchObject({
     eventType: "licensed_seat_count_reset",
     licensedSeatCount: 0,
     quantityDelta: -10,
@@ -145,18 +146,9 @@ test("trial inception and expiration remain durable user-facing lifecycle events
     seatDelta: 10,
   });
 
-  const [assignmentEvent] = await db
-    .select({
-      sourcePrincipalId: organizationBillingSeatEvents.sourcePrincipalId,
-      sourcePrincipalType: organizationBillingSeatEvents.sourcePrincipalType,
-    })
-    .from(organizationBillingSeatEvents)
-    .where(
-      and(
-        eq(organizationBillingSeatEvents.organizationId, organizationId),
-        eq(organizationBillingSeatEvents.eventType, "seat_assigned"),
-      ),
-    );
+  const assignmentEvent = seatEvents.find(
+    (event) => event.eventType === "seat_assigned",
+  );
   expect(assignmentEvent).toMatchObject({
     sourcePrincipalType: "group",
   });

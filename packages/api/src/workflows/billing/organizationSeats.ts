@@ -9,12 +9,17 @@ import {
   organizationBillingStripeSeats,
   organizations,
 } from "@tearleads/api-shared/schema";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
   organizationCanSync,
   organizationSeatPeriodKey,
 } from "../../billing/organizationBilling";
 import { listUsersReachableFromCurrentGroup } from "../organizations/principalReachability";
+import {
+  listOpenOrganizationSeatAssignments,
+  markSeatAssignmentsReleased,
+  type OpenOrganizationSeatAssignment,
+} from "./billingQueries";
 import {
   licensedSeatCountChangeEventType,
   operatorOrganizationSql,
@@ -50,35 +55,49 @@ interface BillingSeatState {
   readonly seatPeriodKey: string | null;
 }
 
-interface OpenSeatAssignment {
-  readonly assignedAt: Date;
-  readonly id: string;
-  readonly userId: string;
-}
-
-function buildSeatEvent(input: {
+interface SeatReconciliationContext {
   readonly activeSeatCount: number;
   readonly billing: BillingSeatState;
-  readonly eventType: OrganizationBillingSeatEventType;
+  readonly events: SeatEventInsert[];
+  readonly executor: DatabaseSession;
   readonly licensedSeatCount: number;
-  readonly quantityDelta: number;
+  readonly now: Date;
   readonly source: BillingSeatSource;
-  readonly userId?: string | null;
-}): SeatEventInsert {
+}
+
+function buildSeatEvent(
+  ctx: Pick<
+    SeatReconciliationContext,
+    "activeSeatCount" | "billing" | "licensedSeatCount" | "source"
+  >,
+  eventType: OrganizationBillingSeatEventType,
+  quantityDelta: number,
+  userId: string | null = null,
+): SeatEventInsert {
   return {
-    activeSeatCount: input.activeSeatCount,
-    billingPeriodEndsAt: input.billing.currentPeriodEndsAt,
-    billingPeriodStartsAt: input.billing.currentPeriodStartsAt,
-    eventType: input.eventType,
-    licensedSeatCount: input.licensedSeatCount,
-    organizationId: input.billing.organizationId,
-    quantityDelta: input.quantityDelta,
-    sourceId: input.source.sourceId,
-    sourcePrincipalId: input.source.sourcePrincipalId ?? null,
-    sourcePrincipalType: input.source.sourcePrincipalType ?? null,
-    sourceType: input.source.sourceType,
-    userId: input.userId ?? null,
+    activeSeatCount: ctx.activeSeatCount,
+    billingPeriodEndsAt: ctx.billing.currentPeriodEndsAt,
+    billingPeriodStartsAt: ctx.billing.currentPeriodStartsAt,
+    eventType,
+    licensedSeatCount: ctx.licensedSeatCount,
+    organizationId: ctx.billing.organizationId,
+    quantityDelta,
+    sourceId: ctx.source.sourceId,
+    sourcePrincipalId: ctx.source.sourcePrincipalId ?? null,
+    sourcePrincipalType: ctx.source.sourcePrincipalType ?? null,
+    sourceType: ctx.source.sourceType,
+    userId,
   };
+}
+
+function appendUserSeatEvents(
+  ctx: SeatReconciliationContext,
+  eventType: "seat_assigned" | "seat_released",
+  userIds: readonly string[],
+): void {
+  for (const userId of userIds) {
+    ctx.events.push(buildSeatEvent(ctx, eventType, 0, userId));
+  }
 }
 
 async function loadBillingSeatState(input: {
@@ -133,32 +152,6 @@ async function loadBillingSeatState(input: {
     : null;
 }
 
-async function listOpenSeatAssignments(input: {
-  readonly executor: DatabaseSession;
-  readonly organizationId: string;
-}): Promise<OpenSeatAssignment[]> {
-  return input.executor
-    .select({
-      assignedAt: organizationBillingSeatAssignments.assignedAt,
-      id: organizationBillingSeatAssignments.id,
-      userId: organizationBillingSeatAssignments.userId,
-    })
-    .from(organizationBillingSeatAssignments)
-    .where(
-      and(
-        eq(
-          organizationBillingSeatAssignments.organizationId,
-          input.organizationId,
-        ),
-        isNull(organizationBillingSeatAssignments.releasedAt),
-      ),
-    )
-    .orderBy(
-      asc(organizationBillingSeatAssignments.assignedAt),
-      asc(organizationBillingSeatAssignments.userId),
-    );
-}
-
 async function insertSeatEvents(
   executor: DatabaseSession,
   events: SeatEventInsert[],
@@ -169,138 +162,81 @@ async function insertSeatEvents(
   await executor.insert(organizationBillingSeatEvents).values(events);
 }
 
-async function releaseAssignments(input: {
-  readonly activeSeatCount: number;
-  readonly assignments: readonly OpenSeatAssignment[];
-  readonly billing: BillingSeatState;
-  readonly events: SeatEventInsert[];
-  readonly executor: DatabaseSession;
-  readonly licensedSeatCount: number;
-  readonly now: Date;
-  readonly source: BillingSeatSource;
-}): Promise<void> {
-  if (input.assignments.length === 0) {
+async function releaseAssignments(
+  ctx: SeatReconciliationContext,
+  assignments: readonly OpenOrganizationSeatAssignment[],
+): Promise<void> {
+  if (assignments.length === 0) {
     return;
   }
-
-  await input.executor
-    .update(organizationBillingSeatAssignments)
-    .set({
-      releasedAt: input.now,
-      releaseSourceId: input.source.sourceId,
-      releaseSourceType: input.source.sourceType,
-      updatedAt: input.now,
-    })
-    .where(
-      inArray(
-        organizationBillingSeatAssignments.id,
-        input.assignments.map((assignment) => assignment.id),
-      ),
-    );
-
-  for (const assignment of input.assignments) {
-    input.events.push(
-      buildSeatEvent({
-        activeSeatCount: input.activeSeatCount,
-        billing: input.billing,
-        eventType: "seat_released",
-        licensedSeatCount: input.licensedSeatCount,
-        quantityDelta: 0,
-        source: input.source,
-        userId: assignment.userId,
-      }),
-    );
-  }
+  await markSeatAssignmentsReleased({
+    assignmentIds: assignments.map((assignment) => assignment.id),
+    executor: ctx.executor,
+    releasedAt: ctx.now,
+    sourceId: ctx.source.sourceId,
+    sourceType: ctx.source.sourceType,
+    updatedAt: ctx.now,
+  });
+  appendUserSeatEvents(
+    ctx,
+    "seat_released",
+    assignments.map((assignment) => assignment.userId),
+  );
 }
 
-async function assignSeats(input: {
-  readonly activeSeatCount: number;
-  readonly billing: BillingSeatState;
-  readonly events: SeatEventInsert[];
-  readonly executor: DatabaseSession;
-  readonly licensedSeatCount: number;
-  readonly now: Date;
-  readonly source: BillingSeatSource;
-  readonly userIds: readonly string[];
-}): Promise<void> {
-  if (input.userIds.length === 0) {
+async function assignSeats(
+  ctx: SeatReconciliationContext,
+  userIds: readonly string[],
+): Promise<void> {
+  if (userIds.length === 0) {
     return;
   }
 
-  const assignments: SeatAssignmentInsert[] = input.userIds.map((userId) => ({
-    assignedAt: input.now,
-    assignmentSourceId: input.source.sourceId,
-    assignmentSourceType: input.source.sourceType,
-    billingPeriodEndsAt: input.billing.currentPeriodEndsAt,
-    billingPeriodStartsAt: input.billing.currentPeriodStartsAt,
-    organizationId: input.billing.organizationId,
+  const assignments: SeatAssignmentInsert[] = userIds.map((userId) => ({
+    assignedAt: ctx.now,
+    assignmentSourceId: ctx.source.sourceId,
+    assignmentSourceType: ctx.source.sourceType,
+    billingPeriodEndsAt: ctx.billing.currentPeriodEndsAt,
+    billingPeriodStartsAt: ctx.billing.currentPeriodStartsAt,
+    organizationId: ctx.billing.organizationId,
     userId,
   }));
-  await input.executor
+  await ctx.executor
     .insert(organizationBillingSeatAssignments)
     .values(assignments);
-
-  for (const userId of input.userIds) {
-    input.events.push(
-      buildSeatEvent({
-        activeSeatCount: input.activeSeatCount,
-        billing: input.billing,
-        eventType: "seat_assigned",
-        licensedSeatCount: input.licensedSeatCount,
-        quantityDelta: 0,
-        source: input.source,
-        userId,
-      }),
-    );
-  }
+  appendUserSeatEvents(ctx, "seat_assigned", userIds);
 }
 
-async function updateLicensedSeatCount(input: {
-  readonly activeSeatCount: number;
-  readonly billing: BillingSeatState;
-  readonly eventType: OrganizationBillingSeatEventType;
-  readonly events: SeatEventInsert[];
-  readonly executor: DatabaseSession;
-  readonly nextSeatCount: number;
-  readonly now: Date;
-  readonly source: BillingSeatSource;
-}): Promise<void> {
-  if (input.nextSeatCount === input.billing.seatCount) {
+async function updateLicensedSeatCount(
+  ctx: SeatReconciliationContext,
+  eventType: OrganizationBillingSeatEventType,
+): Promise<void> {
+  if (ctx.licensedSeatCount === ctx.billing.seatCount) {
     return;
   }
 
-  await input.executor
+  await ctx.executor
     .update(organizationBilling)
-    .set({ seatCount: input.nextSeatCount, updatedAt: input.now })
-    .where(
-      eq(organizationBilling.organizationId, input.billing.organizationId),
-    );
+    .set({ seatCount: ctx.licensedSeatCount, updatedAt: ctx.now })
+    .where(eq(organizationBilling.organizationId, ctx.billing.organizationId));
 
-  input.events.push(
-    buildSeatEvent({
-      activeSeatCount: input.activeSeatCount,
-      billing: input.billing,
-      eventType: input.eventType,
-      licensedSeatCount: input.nextSeatCount,
-      quantityDelta: input.nextSeatCount - input.billing.seatCount,
-      source: input.source,
-    }),
+  ctx.events.push(
+    buildSeatEvent(
+      ctx,
+      eventType,
+      ctx.licensedSeatCount - ctx.billing.seatCount,
+    ),
   );
 }
 
 async function rotateOpenAssignmentsToBillingPeriod(input: {
   readonly activeAdminUserIds: readonly string[];
   readonly activeUserIds: readonly string[];
-  readonly billing: BillingSeatState;
-  readonly events: SeatEventInsert[];
-  readonly executor: DatabaseSession;
-  readonly now: Date;
-  readonly openAssignments: readonly OpenSeatAssignment[];
-  readonly licensedSeatCount: number;
-  readonly source: BillingSeatSource;
+  readonly ctx: SeatReconciliationContext;
+  readonly openAssignments: readonly OpenOrganizationSeatAssignment[];
   readonly periodChanged: boolean;
 }): Promise<{
-  readonly currentAssignments: readonly OpenSeatAssignment[];
+  readonly currentAssignments: readonly OpenOrganizationSeatAssignment[];
   readonly preferredUserIds: readonly string[];
 }> {
   const activeUserIdSet = new Set(input.activeUserIds);
@@ -314,16 +250,7 @@ async function rotateOpenAssignmentsToBillingPeriod(input: {
   const previouslyAssignedActiveUserIds = input.openAssignments
     .filter((assignment) => activeUserIdSet.has(assignment.userId))
     .map((assignment) => assignment.userId);
-  await releaseAssignments({
-    activeSeatCount: input.activeUserIds.length,
-    assignments: input.openAssignments,
-    billing: input.billing,
-    events: input.events,
-    executor: input.executor,
-    licensedSeatCount: input.licensedSeatCount,
-    now: input.now,
-    source: input.source,
-  });
+  await releaseAssignments(input.ctx, input.openAssignments);
 
   return {
     currentAssignments: [],
@@ -336,14 +263,9 @@ async function rotateOpenAssignmentsToBillingPeriod(input: {
 
 async function reconcileSeatAssignments(input: {
   readonly activeUserIds: readonly string[];
-  readonly billing: BillingSeatState;
-  readonly currentAssignments: readonly OpenSeatAssignment[];
-  readonly events: SeatEventInsert[];
-  readonly executor: DatabaseSession;
-  readonly licensedSeatCount: number;
-  readonly now: Date;
+  readonly ctx: SeatReconciliationContext;
+  readonly currentAssignments: readonly OpenOrganizationSeatAssignment[];
   readonly preferredUserIds: readonly string[];
-  readonly source: BillingSeatSource;
 }): Promise<void> {
   const activeUserIdSet = new Set(input.activeUserIds);
   const activeAssignments = input.currentAssignments.filter((assignment) =>
@@ -351,42 +273,30 @@ async function reconcileSeatAssignments(input: {
   );
   const retainedAssignments = activeAssignments.slice(
     0,
-    input.licensedSeatCount,
+    input.ctx.licensedSeatCount,
   );
   const retainedUserIds = new Set(
     retainedAssignments.map((assignment) => assignment.userId),
   );
-  await releaseAssignments({
-    activeSeatCount: input.activeUserIds.length,
-    assignments: input.currentAssignments.filter(
+  await releaseAssignments(
+    input.ctx,
+    input.currentAssignments.filter(
       (assignment) => !retainedUserIds.has(assignment.userId),
     ),
-    billing: input.billing,
-    events: input.events,
-    executor: input.executor,
-    licensedSeatCount: input.licensedSeatCount,
-    now: input.now,
-    source: input.source,
-  });
+  );
 
   const availableSeatCount = Math.max(
     0,
-    input.licensedSeatCount - retainedAssignments.length,
+    input.ctx.licensedSeatCount - retainedAssignments.length,
   );
-  await assignSeats({
-    activeSeatCount: input.activeUserIds.length,
-    billing: input.billing,
-    events: input.events,
-    executor: input.executor,
-    licensedSeatCount: input.licensedSeatCount,
-    now: input.now,
-    source: input.source,
-    userIds: input.preferredUserIds
+  await assignSeats(
+    input.ctx,
+    input.preferredUserIds
       .filter(
         (userId) => activeUserIdSet.has(userId) && !retainedUserIds.has(userId),
       )
       .slice(0, availableSeatCount),
-  });
+  );
 }
 
 /** Reconciles stable assignments against roster membership and licensed capacity. */
@@ -428,55 +338,45 @@ export async function reconcileOrganizationBillingSeats(input: {
   const requiredSeatCount =
     input.licensedSeatCount ??
     requiredLicensedSeatCount(billing, activeUserIds.length);
-  const openAssignments = await listOpenSeatAssignments({
-    executor: input.executor,
-    organizationId: input.organizationId,
-  });
+  const openAssignments = await listOpenOrganizationSeatAssignments(
+    input.executor,
+    input.organizationId,
+  );
   const nextSeatPeriodKey = organizationSeatPeriodKey(billing);
   const events: SeatEventInsert[] = [];
+  const ctx: SeatReconciliationContext = {
+    activeSeatCount: activeUserIds.length,
+    billing,
+    events,
+    executor: input.executor,
+    licensedSeatCount: requiredSeatCount,
+    now,
+    source: input.source,
+  };
   if (requiredSeatCount !== billing.seatCount) {
-    await updateLicensedSeatCount({
-      activeSeatCount: activeUserIds.length,
-      billing,
-      eventType: licensedSeatCountChangeEventType(
-        billing.seatCount,
-        requiredSeatCount,
-      ),
-      events,
-      executor: input.executor,
-      nextSeatCount: requiredSeatCount,
-      now,
-      source: input.source,
-    });
+    await updateLicensedSeatCount(
+      ctx,
+      licensedSeatCountChangeEventType(billing.seatCount, requiredSeatCount),
+    );
   }
   const { currentAssignments, preferredUserIds } =
     await rotateOpenAssignmentsToBillingPeriod({
       activeAdminUserIds,
       activeUserIds,
-      billing,
-      events,
-      executor: input.executor,
-      now,
+      ctx,
       openAssignments,
-      licensedSeatCount: requiredSeatCount,
       // A null key is a pre-column row being lazily initialized, not proof of a
       // renewal. Preserve its current-period paid high-water on first touch.
       periodChanged:
         billing.seatPeriodKey !== null &&
         billing.seatPeriodKey !== nextSeatPeriodKey,
-      source: input.source,
     });
 
   await reconcileSeatAssignments({
     activeUserIds,
-    billing,
+    ctx,
     currentAssignments,
-    events,
-    executor: input.executor,
-    licensedSeatCount: requiredSeatCount,
-    now,
     preferredUserIds,
-    source: input.source,
   });
 
   await input.executor

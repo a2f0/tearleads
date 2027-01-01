@@ -4,13 +4,11 @@ import type {
 } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
-  organizationBillingSeatAssignments,
-  organizationBillingSeatEvents,
   organizationBillingStripeSeats,
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
-import { and, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import {
   LAPSED_BILLING_PURGE_GRACE_MS,
   organizationSeatPeriodKey,
@@ -19,6 +17,10 @@ import type { ActiveNativeSubscription } from "../../billing/revenueCatApi";
 import { requireDirectOrganizationAccess } from "../organizations/access";
 import { OrganizationManagerError } from "../organizations/errors";
 import { withOrganizationAdminTransaction } from "../organizations/mutationAccess";
+import {
+  BILLING_PROVIDER_IDENTITY_COLUMNS,
+  releaseZeroCapacityOrganizationSeats,
+} from "./billingQueries";
 import { assertNativeClaimEligibility } from "./nativeSubscriptionClaimEligibility";
 import {
   isOperatorOrganization,
@@ -31,17 +33,10 @@ import type { VerifiedPlayReplacement } from "./revenuecat/revenuecatPlayReplace
 async function lockBilling(executor: DatabaseSession, organizationId: string) {
   const query = executor
     .select({
-      checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
-      checkoutAttemptId: organizationBilling.checkoutAttemptId,
+      ...BILLING_PROVIDER_IDENTITY_COLUMNS,
       organizationId: organizationBilling.organizationId,
       nativeRestoreClaimedAt: organizationBilling.nativeRestoreClaimedAt,
       nativeRestoreUserId: organizationBilling.nativeRestoreUserId,
-      provider: organizationBilling.provider,
-      providerCustomerId: organizationBilling.providerCustomerId,
-      providerProductId: organizationBilling.providerProductId,
-      providerSubscriptionId: organizationBilling.providerSubscriptionId,
-      providerTransactionId: organizationBilling.providerTransactionId,
-      status: organizationBilling.status,
     })
     .from(organizationBilling)
     .where(eq(organizationBilling.organizationId, organizationId))
@@ -116,54 +111,14 @@ async function releasePreviousOwnerSeats(input: {
   readonly organizationId: string;
   readonly sourceId: string;
 }): Promise<void> {
-  const assignments = await input.executor
-    .select({
-      billingPeriodEndsAt:
-        organizationBillingSeatAssignments.billingPeriodEndsAt,
-      billingPeriodStartsAt:
-        organizationBillingSeatAssignments.billingPeriodStartsAt,
-      id: organizationBillingSeatAssignments.id,
-      userId: organizationBillingSeatAssignments.userId,
-    })
-    .from(organizationBillingSeatAssignments)
-    .where(
-      and(
-        eq(
-          organizationBillingSeatAssignments.organizationId,
-          input.organizationId,
-        ),
-        isNull(organizationBillingSeatAssignments.releasedAt),
-      ),
-    );
-  if (assignments.length === 0) return;
-  await input.executor
-    .update(organizationBillingSeatAssignments)
-    .set({
-      releasedAt: input.now,
-      releaseSourceId: input.sourceId,
-      releaseSourceType: "provider_event",
-      updatedAt: input.now,
-    })
-    .where(
-      inArray(
-        organizationBillingSeatAssignments.id,
-        assignments.map((assignment) => assignment.id),
-      ),
-    );
-  const events: Array<typeof organizationBillingSeatEvents.$inferInsert> =
-    assignments.map((assignment) => ({
-      activeSeatCount: 0,
-      billingPeriodEndsAt: assignment.billingPeriodEndsAt,
-      billingPeriodStartsAt: assignment.billingPeriodStartsAt,
-      eventType: "seat_released",
-      licensedSeatCount: 0,
-      organizationId: input.organizationId,
-      quantityDelta: 0,
-      sourceId: input.sourceId,
-      sourceType: "provider_event",
-      userId: assignment.userId,
-    }));
-  await input.executor.insert(organizationBillingSeatEvents).values(events);
+  await releaseZeroCapacityOrganizationSeats({
+    executor: input.executor,
+    organizationId: input.organizationId,
+    releasedAt: input.now,
+    sourceId: input.sourceId,
+    sourceType: "provider_event",
+    updatedAt: input.now,
+  });
 }
 
 async function activateNewOwner(input: {
@@ -279,6 +234,34 @@ async function applyNativeSubscriptionClaim(input: {
   return { sourceOrganizationId: source?.organizationId ?? null };
 }
 
+async function assertNotOperatorOrganization(
+  executor: DatabaseSession,
+  organizationId: string,
+): Promise<void> {
+  if (await isOperatorOrganization(executor, organizationId)) {
+    throw new OrganizationManagerError(
+      OPERATOR_ORGANIZATION_BILLING_REASON,
+      409,
+    );
+  }
+}
+
+async function isAuthorizedNativeRestoreTarget(input: {
+  readonly executor: DatabaseSession;
+  readonly nativeRestoreUserId: string | null;
+  readonly organizationId: string;
+  readonly userId: string;
+}): Promise<boolean> {
+  return (
+    input.nativeRestoreUserId === input.userId ||
+    isPurgedPersonalOrganizationReplacement(
+      input.executor,
+      input.userId,
+      input.organizationId,
+    )
+  );
+}
+
 /** Authorizes the API call before the provider request runs outside a DB tx. */
 export async function runAuthorizeNativeSubscriptionClaimWorkflow(
   db: ApiDatabase,
@@ -290,20 +273,15 @@ export async function runAuthorizeNativeSubscriptionClaimWorkflow(
     { organizationId, userId: sessionUserId },
     async (tx) => {
       const target = await lockBilling(tx, organizationId);
-      if (await isOperatorOrganization(tx, organizationId)) {
-        throw new OrganizationManagerError(
-          OPERATOR_ORGANIZATION_BILLING_REASON,
-          409,
-        );
-      }
-      const isAuthorizedRestoreTarget =
-        target.nativeRestoreUserId === sessionUserId ||
-        (await isPurgedPersonalOrganizationReplacement(
-          tx,
-          sessionUserId,
+      await assertNotOperatorOrganization(tx, organizationId);
+      if (
+        !(await isAuthorizedNativeRestoreTarget({
+          executor: tx,
+          nativeRestoreUserId: target.nativeRestoreUserId,
           organizationId,
-        ));
-      if (!isAuthorizedRestoreTarget) {
+          userId: sessionUserId,
+        }))
+      ) {
         throw new OrganizationManagerError(
           "Native subscription restore requires a fresh restore organization",
           409,
@@ -351,12 +329,7 @@ async function authorizeNativeSubscriptionClaimTarget(input: {
     });
   }
   const target = await lockBilling(input.executor, input.organizationId);
-  if (await isOperatorOrganization(input.executor, input.organizationId)) {
-    throw new OrganizationManagerError(
-      OPERATOR_ORGANIZATION_BILLING_REASON,
-      409,
-    );
-  }
+  await assertNotOperatorOrganization(input.executor, input.organizationId);
   if (target.status === "deleting" || target.status === "purged") {
     throw new OrganizationManagerError(
       "Organization purge is terminal; provision a replacement organization",
@@ -372,15 +345,14 @@ async function authorizeNativeSubscriptionClaimTarget(input: {
     throw new NativeSubscriptionTransferAwaitingClaimError();
   }
   if (input.requireRestoreIntent) {
-    const isAuthorizedRestoreTarget =
-      target.nativeRestoreUserId === input.appUserId ||
-      (await isPurgedPersonalOrganizationReplacement(
-        input.executor,
-        input.appUserId,
-        input.organizationId,
-      ));
+    const isAuthorized = await isAuthorizedNativeRestoreTarget({
+      executor: input.executor,
+      nativeRestoreUserId: target.nativeRestoreUserId,
+      organizationId: input.organizationId,
+      userId: input.appUserId,
+    });
     if (
-      !isAuthorizedRestoreTarget ||
+      !isAuthorized ||
       (target.nativeRestoreClaimedAt !== null && !alreadyOwned)
     ) {
       throw new OrganizationManagerError(
