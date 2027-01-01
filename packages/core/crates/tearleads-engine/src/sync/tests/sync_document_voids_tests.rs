@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
@@ -30,8 +31,9 @@ use crate::sync::document_pull::{
     judge_and_apply_pulled_document_page,
 };
 use crate::sync::document_sync_wire::{
-    DirectContainerAuthFixture, DocumentSyncPullPageWire, DocumentSyncResponseWire,
-    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
+    DirectContainerAuthFixture, DocumentPullFrontier, DocumentSyncPullPageWire,
+    DocumentSyncResponseWire, DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
+    WriterKeyIdentity, WriterKeyMap,
 };
 use crate::sync::document_write::{WriteHeaderSignInput, sign_write_header};
 use crate::sync::projections_logs::RecoveredDocumentDeks;
@@ -146,11 +148,151 @@ pub(crate) fn make_single_dek(dek: [u8; 32]) -> RecoveredDocumentDeks {
     RecoveredDocumentDeks { by_epoch: map }
 }
 
-pub(crate) fn make_valid_note_update_bytes() -> Vec<u8> {
-    let doc = create_document_with_peer_id(303).unwrap();
+pub(crate) fn make_note_update_bytes(peer_id: u64, text: &str) -> Vec<u8> {
+    let doc = create_document_with_peer_id(peer_id).unwrap();
     initialize_document_kind(&doc, "note").unwrap();
-    set_document_text(&doc, "Valid survivor").unwrap();
+    set_document_text(&doc, text).unwrap();
     export_updates_since(&doc, None).unwrap()
+}
+
+pub(crate) fn make_valid_note_update_bytes() -> Vec<u8> {
+    make_note_update_bytes(303, "Valid survivor")
+}
+
+pub(crate) fn single_page_resp(
+    doc_id: &str,
+    lsn: &str,
+    updates: Vec<DocumentSyncUpdateWire>,
+) -> DocumentSyncResponseWire {
+    DocumentSyncResponseWire {
+        document_id: doc_id.to_owned(),
+        accepted_outgoing_update_ids: Vec::new(),
+        accepted_outgoing_update_created_at: None,
+        commit_lsn: Some(lsn.to_owned()),
+        commit_lsn_tracked: true,
+        content_key_bundles: Vec::new(),
+        pull_page: DocumentSyncPullPageWire {
+            through_update_count: i64::try_from(updates.len()).unwrap(),
+            through_update_id: updates.last().map(|u| u.id.clone()),
+            ..DocumentSyncPullPageWire::default()
+        },
+        updates,
+    }
+}
+
+pub(crate) fn test_pull_frontier(
+    document_id: &str,
+    content_key_epoch: u32,
+    manifest_ch: &str,
+    target_ch: &str,
+) -> DocumentPullFrontier {
+    DocumentPullFrontier {
+        document_id: document_id.to_owned(),
+        content_key_epoch,
+        expected_link_set_manifest_hash: manifest_ch.repeat(64),
+        expected_target_hash: target_ch.repeat(64),
+        local_version_vector: None,
+        max_page_updates: None,
+        min_lsn: None,
+        processed_through_update_id: None,
+        pull_cursor: None,
+    }
+}
+
+pub(crate) fn seed_note_history_update(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    id: &str,
+    local_id: &str,
+    (peer_id, text): (u64, &str),
+    created_at: &str,
+    state: HistoryUpdateState,
+) {
+    let bytes = make_note_update_bytes(peer_id, text);
+    append_history_updates(
+        db,
+        &[DocumentHistoryUpdate {
+            id: id.to_owned(),
+            app_kind: "notes".to_owned(),
+            local_id: local_id.to_owned(),
+            update_data: encode_base64(&bytes),
+            created_at: created_at.to_owned(),
+            state,
+        }],
+    )
+    .unwrap();
+}
+
+pub(crate) fn test_lane_page_resp(lane_id: &str, items: &Value, tombstones: &Value) -> Value {
+    json!({
+        "results": [{
+            "laneId": lane_id,
+            "page": {
+                "items": items,
+                "tombstones": tombstones,
+                "hasMore": false,
+                "nextWatermark": null,
+            },
+        }],
+    })
+}
+
+pub(crate) fn test_doc_lane_item(
+    id: &str,
+    epoch: i64,
+    hash_ch: &str,
+    access_level: &str,
+    links: &[&str],
+    updated_at: &str,
+) -> Value {
+    json!({
+        "id": id,
+        "currentAccessEpoch": epoch,
+        "currentAccessStateHash": hash_ch.repeat(64),
+        "effectiveAccessLevel": access_level,
+        "linkedContainerIds": links,
+        "updateCount": 1,
+        "createdAt": "2026-04-01T00:00:00Z",
+        "updatedAt": updated_at,
+    })
+}
+
+pub(crate) fn test_empty_sync_resp_json(
+    doc_id: &str,
+    accepted_ids: &[&str],
+    commit_lsn: &str,
+) -> Value {
+    json!({
+        "documentId": doc_id,
+        "acceptedOutgoingUpdateIds": accepted_ids,
+        "commitLsn": commit_lsn,
+        "commitLsnMode": "tracked",
+        "contentKeyBundles": [],
+        "pullPage": {
+            "hasMore": false,
+            "nextCursor": null,
+            "throughUpdateCount": 0,
+            "throughUpdateId": null,
+        },
+        "updates": [],
+    })
+}
+
+pub(crate) fn query_doc_container_links(db: &mut impl StoragePort, doc_id: &str) -> Vec<String> {
+    let res = db
+        .exec(&SqlQuery {
+            sql: r#"SELECT container_id FROM "document_container_projection"
+                    WHERE document_id = ?1 ORDER BY container_id ASC"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(doc_id.to_owned())],
+        })
+        .unwrap();
+    res.rows
+        .iter()
+        .filter_map(|r| match r.columns.get("container_id") {
+            Some(SqlValue::Text(s)) => Some(s.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 pub(crate) fn make_doc_auths(
@@ -227,20 +369,7 @@ fn commitment_mismatch_never_voids_while_corrupt_ciphertext_voids_without_stalli
         (&pub_k, &priv_k),
         false,
     );
-    let resp = DocumentSyncResponseWire {
-        document_id: "doc-v".to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        accepted_outgoing_update_created_at: None,
-        commit_lsn: Some("0/1".to_owned()),
-        commit_lsn_tracked: true,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            through_update_count: 2,
-            through_update_id: Some(u_good.id.clone()),
-            ..DocumentSyncPullPageWire::default()
-        },
-        updates: vec![u_bad_ct.clone(), u_good.clone()],
-    };
+    let resp = single_page_resp("doc-v", "0/1", vec![u_bad_ct.clone(), u_good.clone()]);
     let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k);
     let doc_auths = make_doc_auths("doc-v", "org-1", "writer-1", "write");
 
@@ -294,25 +423,17 @@ fn commitment_mismatch_never_voids_while_corrupt_ciphertext_voids_without_stalli
 }
 
 pub(crate) fn seed_own_peer_tail(db: &mut tearleads_sqlite::NativeSqliteConnection) {
-    let own_doc = create_document_with_peer_id(999).unwrap();
-    initialize_document_kind(&own_doc, "note").unwrap();
-    set_document_text(&own_doc, "own local original").unwrap();
-    let own_bytes = export_updates_since(&own_doc, None).unwrap();
-    append_history_updates(
+    seed_note_history_update(
         db,
-        &[DocumentHistoryUpdate {
-            id: "hist-own-1".to_owned(),
-            app_kind: "notes".to_owned(),
-            local_id: "loc-b".to_owned(),
-            update_data: encode_base64(&own_bytes),
-            created_at: "2026-04-01T00:00:00Z".to_owned(),
-            state: HistoryUpdateState::SettledTail {
-                origin: SettledTailOrigin::Local,
-                rekey_count: 0,
-            },
-        }],
-    )
-    .unwrap();
+        "hist-own-1",
+        "loc-b",
+        (999, "own local original"),
+        "2026-04-01T00:00:00Z",
+        HistoryUpdateState::SettledTail {
+            origin: SettledTailOrigin::Local,
+            rekey_count: 0,
+        },
+    );
 }
 
 fn build_budget_test_page(
@@ -327,15 +448,8 @@ fn build_budget_test_page(
     DocumentSyncUpdateWire,
 ) {
     let valid_bytes = make_valid_note_update_bytes();
-    let forged_peer_doc = create_document_with_peer_id(999).unwrap();
-    initialize_document_kind(&forged_peer_doc, "note").unwrap();
-    set_document_text(&forged_peer_doc, "EVIL FORGED REUSE OF PEER 999").unwrap();
-    let reused_delta = export_updates_since(&forged_peer_doc, None).unwrap();
-
-    let d_before = create_document_with_peer_id(202).unwrap();
-    initialize_document_kind(&d_before, "note").unwrap();
-    set_document_text(&d_before, "accepted before bad").unwrap();
-    let before_bytes = export_updates_since(&d_before, None).unwrap();
+    let reused_delta = make_note_update_bytes(999, "EVIL FORGED REUSE OF PEER 999");
+    let before_bytes = make_note_update_bytes(202, "accepted before bad");
     let u_before = build_encrypted_wire_update(
         rng,
         WireUpdateTarget::new("doc-b", "org-1", "55555555-5555-4555-8555-555555555555", 1),
@@ -360,20 +474,11 @@ fn build_budget_test_page(
         (pub_k, priv_k),
         false,
     );
-    let resp = DocumentSyncResponseWire {
-        document_id: "doc-b".to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        accepted_outgoing_update_created_at: None,
-        commit_lsn: Some("0/2".to_owned()),
-        commit_lsn_tracked: true,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            through_update_count: 3,
-            through_update_id: Some(u_after_bad.id.clone()),
-            ..DocumentSyncPullPageWire::default()
-        },
-        updates: vec![u_before.clone(), u_bad_loro.clone(), u_after_bad.clone()],
-    };
+    let resp = single_page_resp(
+        "doc-b",
+        "0/2",
+        vec![u_before.clone(), u_bad_loro.clone(), u_after_bad.clone()],
+    );
     (resp, u_before, u_bad_loro, u_after_bad)
 }
 

@@ -305,15 +305,19 @@ async function storeContainerWithDirectUserGrant(input: {
   });
 }
 
-test("listContainers admits users added by current managed grants when they extend the referenced policy head", async () => {
+async function seedManagedGroupListFixture(
+  containerSpecs: ReadonlyArray<{
+    readonly depth?: number;
+    readonly id: string;
+    readonly parentId: string | null;
+  }>,
+) {
   const owner = createTestUser();
   const member = createTestUser();
   owner.userId = crypto.randomUUID();
   member.userId = crypto.randomUUID();
 
   const organizationId = crypto.randomUUID();
-  const containerId = crypto.randomUUID();
-  const metadataDocumentId = crypto.randomUUID();
   const groupId = crypto.randomUUID();
   const memberGroupId = crypto.randomUUID();
 
@@ -328,40 +332,63 @@ test("listContainers admits users added by current managed grants when they exte
     .values({ organizationId, status: "active" });
   await storeTestUser({ organizationId, user: owner });
   await storeTestUser({ organizationId, user: member });
-  await db.insert(containers).values({
-    id: containerId,
-    organizationId,
-    parentId: null,
-  });
+  await db.insert(containers).values(
+    containerSpecs.map((spec) => ({
+      ...(spec.depth !== undefined ? { depth: spec.depth } : {}),
+      id: spec.id,
+      organizationId,
+      parentId: spec.parentId,
+    })),
+  );
 
+  const signer = {
+    signerKeyFingerprint: owner.fingerprint,
+    signerPrivateKey: owner.signing.signingPrivateKey,
+    signerUserId: owner.userId,
+  };
   const originalGroupPolicy = await storeGroupPolicy({
+    ...signer,
     groupId,
     keyEpoch: 1,
     members: [],
     previousStateHash: null,
-    signerKeyFingerprint: owner.fingerprint,
-    signerPrivateKey: owner.signing.signingPrivateKey,
-    signerUserId: owner.userId,
     version: 1,
   });
   const currentGroupPolicy = await storeGroupPolicy({
+    ...signer,
     groupId,
     keyEpoch: 2,
     members: [{ userId: member.userId }],
     previousStateHash: originalGroupPolicy.stateHash,
-    signerKeyFingerprint: owner.fingerprint,
-    signerPrivateKey: owner.signing.signingPrivateKey,
-    signerUserId: owner.userId,
     version: 2,
   });
+
+  return {
+    currentGroupPolicy,
+    member,
+    organizationId,
+    originalGroupPolicy,
+    signer,
+  };
+}
+
+test("listContainers admits users added by current managed grants when they extend the referenced policy head", async () => {
+  const containerId = crypto.randomUUID();
+  const metadataDocumentId = crypto.randomUUID();
+  const {
+    currentGroupPolicy,
+    member,
+    organizationId,
+    originalGroupPolicy,
+    signer,
+  } = await seedManagedGroupListFixture([{ id: containerId, parentId: null }]);
+
   await storeContainerWithReferencedGroup({
+    ...signer,
     containerId,
     groupReference: principalReference(originalGroupPolicy),
     metadataDocumentId,
     organizationId,
-    signerKeyFingerprint: owner.fingerprint,
-    signerPrivateKey: owner.signing.signingPrivateKey,
-    signerUserId: owner.userId,
   });
 
   const listed = await listContainers(
@@ -377,81 +404,29 @@ test("listContainers admits users added by current managed grants when they exte
 });
 
 test("listContainers keeps valid containers when a sibling candidate uses a historical managed grant", async () => {
-  const owner = createTestUser();
-  const member = createTestUser();
-  owner.userId = crypto.randomUUID();
-  member.userId = crypto.randomUUID();
-
-  const organizationId = crypto.randomUUID();
   const staleContainerId = crypto.randomUUID();
   const readableContainerId = crypto.randomUUID();
-  const groupId = crypto.randomUUID();
-  const memberGroupId = crypto.randomUUID();
+  const { member, organizationId, originalGroupPolicy, signer } =
+    await seedManagedGroupListFixture([
+      { id: staleContainerId, parentId: null },
+      { depth: 1, id: readableContainerId, parentId: staleContainerId },
+    ]);
 
-  await db.insert(organizations).values({
-    adminGroupId: groupId,
-    id: organizationId,
-    memberGroupId,
-    rootContainerId: crypto.randomUUID(),
-  });
-  await db
-    .insert(organizationBilling)
-    .values({ organizationId, status: "active" });
-  await storeTestUser({ organizationId, user: owner });
-  await storeTestUser({ organizationId, user: member });
-  await db.insert(containers).values([
-    {
-      id: staleContainerId,
-      organizationId,
-      parentId: null,
-    },
-    {
-      id: readableContainerId,
-      organizationId,
-      parentId: staleContainerId,
-      depth: 1,
-    },
-  ]);
-
-  const originalGroupPolicy = await storeGroupPolicy({
-    groupId,
-    keyEpoch: 1,
-    members: [],
-    previousStateHash: null,
-    signerKeyFingerprint: owner.fingerprint,
-    signerPrivateKey: owner.signing.signingPrivateKey,
-    signerUserId: owner.userId,
-    version: 1,
-  });
-  await storeGroupPolicy({
-    groupId,
-    keyEpoch: 2,
-    members: [{ userId: member.userId }],
-    previousStateHash: originalGroupPolicy.stateHash,
-    signerKeyFingerprint: owner.fingerprint,
-    signerPrivateKey: owner.signing.signingPrivateKey,
-    signerUserId: owner.userId,
-    version: 2,
-  });
   const staleManifestHash = await storeContainerWithReferencedGroup({
+    ...signer,
     containerId: staleContainerId,
     groupReference: principalReference(originalGroupPolicy),
     metadataDocumentId: crypto.randomUUID(),
     organizationId,
-    signerKeyFingerprint: owner.fingerprint,
-    signerPrivateKey: owner.signing.signingPrivateKey,
-    signerUserId: owner.userId,
   });
   await storeContainerWithDirectUserGrant({
+    ...signer,
     containerId: readableContainerId,
     grantedUserId: member.userId,
     metadataDocumentId: crypto.randomUUID(),
     organizationId,
     parentContainerId: staleContainerId,
     parentManifestHash: staleManifestHash,
-    signerKeyFingerprint: owner.fingerprint,
-    signerPrivateKey: owner.signing.signingPrivateKey,
-    signerUserId: owner.userId,
   });
 
   const listed = await listContainers(

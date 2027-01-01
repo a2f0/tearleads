@@ -7,7 +7,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { fixture } from "./softReset.testUtils";
+import {
+  fixture,
+  type SoftResetFixture,
+  writeRootFile,
+} from "./softReset.testUtils";
 
 export async function waitFor(check: () => boolean, milliseconds = 5000) {
   const deadline = performance.now() + milliseconds;
@@ -142,4 +146,42 @@ process.exitCode = await run.finish(success);
       rmSync(f.root, { recursive: true, force: true });
     },
   };
+}
+
+export async function withSpawnedReset(
+  faultFile: string,
+  run: (ctx: {
+    f: SoftResetFixture;
+    child: ReturnType<typeof Bun.spawn>;
+    stdout: Promise<string>;
+    stderr: Promise<string>;
+    pids: number[];
+  }) => Promise<void>,
+): Promise<void> {
+  const f = fixture();
+  writeRootFile(f, faultFile);
+  const child = Bun.spawn(f.command, {
+    cwd: f.repo,
+    env: f.env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const stdout = new Response(child.stdout).text();
+  const stderr = new Response(child.stderr).text();
+  let pids: number[] = [];
+  try {
+    await waitFor(() => existsSync(join(f.root, "child-pids.json")), 15_000);
+    pids = JSON.parse(readFileSync(join(f.root, "child-pids.json"), "utf8"));
+    await run({ f, child, stdout, stderr, pids });
+  } finally {
+    child.kill("SIGKILL");
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
+    rmSync(f.root, { recursive: true, force: true });
+  }
 }

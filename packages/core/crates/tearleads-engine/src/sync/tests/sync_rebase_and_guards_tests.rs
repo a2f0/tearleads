@@ -1,19 +1,23 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use loro::LoroDoc;
 use serde_json::json;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
+    get_document, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
+    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
     append_remote_history_updates_idempotent, list_history_tail_updates,
 };
 use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use zeroize::Zeroizing;
 
+use super::sync_document_voids_tests::{
+    make_note_update_bytes, query_doc_container_links, seed_note_history_update,
+    test_doc_lane_item, test_empty_sync_resp_json, test_lane_page_resp, test_pull_frontier,
+};
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
@@ -25,11 +29,32 @@ use crate::crdt::{
 use crate::sync::SyncError;
 use crate::sync::containers::crawl_container_document_lane;
 use crate::sync::document_push::{DocumentPushRequest, push_queued_document_updates};
-use crate::sync::document_sync_wire::{
-    DocumentPeerFrontier, DocumentPullFrontier, parse_document_sync_response,
-};
+use crate::sync::document_sync_wire::{DocumentPeerFrontier, parse_document_sync_response};
 use crate::sync::peer_rebase::{PeerRefusalKind, PeerRefusalRecovery, plan_peer_refusal_recovery};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head};
+use crate::test_support::{
+    FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head, seed_document_stub,
+};
+
+fn run_peer_owned_recovery(
+    doc: &LoroDoc,
+    new_peer: u64,
+    cut_101: i32,
+    committed_vv: &str,
+    history_tail_vv: &str,
+) -> Result<PeerRefusalRecovery, SyncError> {
+    plan_peer_refusal_recovery(
+        doc,
+        new_peer,
+        PeerRefusalKind::PeerOwned,
+        &[DocumentPeerFrontier {
+            peer_id: "101".to_owned(),
+            committed_end_counter: cut_101,
+        }],
+        Some(committed_vv),
+        &[Some(history_tail_vv)],
+        &[],
+    )
+}
 
 #[test]
 fn close_causal_cut_transitively_cuts_dependent_peers_and_preserves_independent_ops() {
@@ -71,19 +96,8 @@ fn close_causal_cut_transitively_cuts_dependent_peers_and_preserves_independent_
     // Server refuses ONLY peer 101 back to init_end_101.
     // Peer 202's B1 and Peer 303's C1 depend transitively on A1 so BOTH must be cut,
     // while Peer 202's independent committed B0 must stay kept!
-    let recovery = plan_peer_refusal_recovery(
-        &doc_c,
-        999,
-        PeerRefusalKind::PeerOwned,
-        &[DocumentPeerFrontier {
-            peer_id: "101".to_owned(),
-            committed_end_counter: init_end_101,
-        }],
-        Some(&committed_vv),
-        &[Some(&committed_vv)],
-        &[],
-    )
-    .unwrap();
+    let recovery =
+        run_peer_owned_recovery(&doc_c, 999, init_end_101, &committed_vv, &committed_vv).unwrap();
     let PeerRefusalRecovery::Rebase { fork, .. } = recovery else {
         panic!("expected Rebase, got {recovery:?}");
     };
@@ -101,19 +115,8 @@ fn close_causal_cut_transitively_cuts_dependent_peers_and_preserves_independent_
         ("202".to_owned(), b1_end_202),
     ]);
     let forged_committed = encode_version_vector_counters(&forged_map).unwrap();
-    let err = plan_peer_refusal_recovery(
-        &doc_c,
-        999,
-        PeerRefusalKind::PeerOwned,
-        &[DocumentPeerFrontier {
-            peer_id: "101".to_owned(),
-            committed_end_counter: init_end_101,
-        }],
-        Some(&forged_committed),
-        &[Some(&committed_vv)],
-        &[],
-    )
-    .unwrap_err();
+    let err = run_peer_owned_recovery(&doc_c, 999, init_end_101, &forged_committed, &committed_vv)
+        .unwrap_err();
     assert!(matches!(err, SyncError::Protocol(_)));
 }
 
@@ -142,19 +145,7 @@ fn close_causal_cut_handles_split_mid_change_counters_and_multi_change_walk() {
 
     // Cut peer 101 mid-change at c0 + 3 (leaving "abc" kept, cutting "def" + XYZ + UVW).
     let mid_cut = c0 + 3;
-    let recovery = plan_peer_refusal_recovery(
-        &doc_b,
-        888,
-        PeerRefusalKind::PeerOwned,
-        &[DocumentPeerFrontier {
-            peer_id: "101".to_owned(),
-            committed_end_counter: mid_cut,
-        }],
-        Some(&base_vv),
-        &[Some(&base_vv)],
-        &[],
-    )
-    .unwrap();
+    let recovery = run_peer_owned_recovery(&doc_b, 888, mid_cut, &base_vv, &base_vv).unwrap();
     let PeerRefusalRecovery::Rebase { fork, .. } = recovery else {
         panic!("expected mid-change Rebase, got {recovery:?}");
     };
@@ -167,15 +158,7 @@ fn close_causal_cut_handles_split_mid_change_counters_and_multi_change_walk() {
 
 #[test]
 fn tracked_commit_lsn_validation_refuses_malformed_lsn() {
-    let bad_lsn_resp = json!({
-        "documentId": "doc-1",
-        "acceptedOutgoingUpdateIds": [],
-        "commitLsn": "not-a-wal-lsn",
-        "commitLsnMode": "tracked",
-        "contentKeyBundles": [],
-        "pullPage": { "hasMore": false, "nextCursor": null, "throughUpdateCount": 0, "throughUpdateId": null },
-        "updates": [],
-    });
+    let bad_lsn_resp = test_empty_sync_resp_json("doc-1", &[], "not-a-wal-lsn");
     assert!(matches!(
         parse_document_sync_response(&bad_lsn_resp, "doc-1", 1),
         Err(SyncError::Protocol(_))
@@ -191,73 +174,25 @@ fn cross_document_push_settlement_refuses_rebind() {
     let mut rng = TestRng(77);
     let (pub_k, priv_k) = ml_dsa87_keygen(&[0x77_u8; 32]).unwrap();
 
-    let _ = upsert_document(
-        &mut db,
-        &DocumentRecord {
-            app_kind: "notes".to_owned(),
-            local_id: "loc-bound".to_owned(),
-            document_id: Some("doc-original".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
-    )
-    .unwrap();
-    let doc = create_document_with_peer_id(505).unwrap();
-    initialize_document_kind(&doc, "note").unwrap();
-    set_document_text(&doc, "draft").unwrap();
-    let upd_bytes = export_updates_since(&doc, None).unwrap();
+    seed_document_stub(&mut db, "notes", "loc-bound", "doc-original");
     let uid = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-    append_history_updates(
+    seed_note_history_update(
         &mut db,
-        &[DocumentHistoryUpdate {
-            id: "hist-1".to_owned(),
-            app_kind: "notes".to_owned(),
-            local_id: "loc-bound".to_owned(),
-            update_data: encode_base64(&upd_bytes),
-            created_at: "2026-04-01T00:00:00Z".to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: uid.to_owned(),
-                partial: None,
-                rekey_count: 0,
-            },
-        }],
-    )
-    .unwrap();
+        "hist-1",
+        "loc-bound",
+        (505, "draft"),
+        "2026-04-01T00:00:00Z",
+        HistoryUpdateState::QueuedLocal {
+            update_id: uid.to_owned(),
+            partial: None,
+            rekey_count: 0,
+        },
+    );
 
-    let ok_resp = json!({
-        "documentId": "doc-different",
-        "acceptedOutgoingUpdateIds": [uid],
-        "commitLsn": "0/1A",
-        "commitLsnMode": "tracked",
-        "contentKeyBundles": [],
-        "pullPage": { "hasMore": false, "nextCursor": null, "throughUpdateCount": 0, "throughUpdateId": null },
-        "updates": [],
-    });
+    let ok_resp = test_empty_sync_resp_json("doc-different", &[uid], "0/1A");
     let mut http = ScriptedHttp::new(vec![json_resp(200, &ok_resp)]);
     let mut client = authed_client(&mut http, &clock);
-    let frontier = DocumentPullFrontier {
-        document_id: "doc-different".to_owned(),
-        content_key_epoch: 1,
-        expected_link_set_manifest_hash: "a".repeat(64),
-        expected_target_hash: "b".repeat(64),
-        local_version_vector: None,
-        max_page_updates: None,
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
-    };
+    let frontier = test_pull_frontier("doc-different", 1, "a", "b");
     let deps = vec!["1".repeat(64)];
     let req = DocumentPushRequest {
         app_kind: "notes",
@@ -286,10 +221,7 @@ fn cross_document_push_settlement_refuses_rebind() {
 fn idempotent_remote_history_insert_ignores_duplicate_pk() {
     let dir = TempTestDir::new("history-on-conflict");
     let mut db = open_chacha_db(&dir, "hist-oc.db", 0x67);
-    let doc = create_document_with_peer_id(506).unwrap();
-    initialize_document_kind(&doc, "note").unwrap();
-    set_document_text(&doc, "remote").unwrap();
-    let upd_bytes = export_updates_since(&doc, None).unwrap();
+    let upd_bytes = make_note_update_bytes(506, "remote");
     let remote_row = DocumentHistoryUpdate {
         id: "remote:u-1".to_owned(),
         app_kind: "notes".to_owned(),
@@ -311,83 +243,42 @@ fn idempotent_remote_history_insert_ignores_duplicate_pk() {
     );
 }
 
-fn query_links_for_doc_id(db: &mut impl StoragePort, doc_id: &str) -> Vec<String> {
-    let res = db
-        .exec(&SqlQuery {
-            sql: r#"SELECT container_id FROM "document_container_projection"
-                    WHERE document_id = ?1 ORDER BY container_id ASC"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(doc_id.to_owned())],
-        })
-        .unwrap();
-    res.rows
-        .iter()
-        .filter_map(|r| match r.columns.get("container_id") {
-            Some(SqlValue::Text(s)) => Some(s.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
 #[test]
 fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs() {
     let dir = TempTestDir::new("doc-lane-server-id-links");
     let mut db = open_chacha_db(&dir, "srv-links.db", 0x6a);
     let clock = FixedClock(1_765_000_000_000);
 
-    let _ = upsert_document(
-        &mut db,
-        &DocumentRecord {
-            app_kind: "notes".to_owned(),
-            local_id: "loc-uuid-99".to_owned(),
-            document_id: Some("doc-srv-99".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: "v1".to_owned(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
-    )
-    .unwrap();
+    seed_document_stub(&mut db, "notes", "loc-uuid-99", "doc-srv-99");
+    let mut seeded = get_document(&mut db, "notes", "loc-uuid-99")
+        .unwrap()
+        .unwrap();
+    seeded.snapshot_end_version = "v1".to_owned();
+    let _ = upsert_document(&mut db, &seeded).unwrap();
     replace_document_container_links(&mut db, "doc-srv-99", &["ctr-old"], "2026-04-01T00:00:00Z")
         .unwrap();
 
-    let discover_page = json!({
-        "results": [{
-            "laneId": "docs:ctr-live",
-            "page": {
-                "items": [{
-                    "id": "doc-srv-99", "currentAccessEpoch": 2,
-                    "currentAccessStateHash": "2".repeat(64), "effectiveAccessLevel": "admin",
-                    "linkedContainerIds": ["ctr-live", "ctr-extra"], "updateCount": 1,
-                    "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:01Z",
-                }],
-                "tombstones": [], "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
-    let unlink_page = json!({
-        "results": [{
-            "laneId": "docs:ctr-live",
-            "page": {
-                "items": [],
-                "tombstones": [{
-                    "containerId": "ctr-live", "documentId": "doc-srv-99",
-                    "updatedAt": "2026-04-01T00:00:02Z",
-                }],
-                "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
+    let discover_page = test_lane_page_resp(
+        "docs:ctr-live",
+        &json!([test_doc_lane_item(
+            "doc-srv-99",
+            2,
+            "2",
+            "admin",
+            &["ctr-live", "ctr-extra"],
+            "2026-04-01T00:00:01Z",
+        )]),
+        &json!([]),
+    );
+    let unlink_page = test_lane_page_resp(
+        "docs:ctr-live",
+        &json!([]),
+        &json!([{
+            "containerId": "ctr-live",
+            "documentId": "doc-srv-99",
+            "updatedAt": "2026-04-01T00:00:02Z",
+        }]),
+    );
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &discover_page),
         json_resp(200, &unlink_page),
@@ -408,11 +299,11 @@ fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs(
     let in_both = ["ctr-live", "ctr-extra"];
     read_document_head(&mut db, "notes", "doc-srv-99", 2, &in_both);
     assert_eq!(
-        query_links_for_doc_id(&mut db, "doc-srv-99"),
+        query_doc_container_links(&mut db, "doc-srv-99"),
         vec!["ctr-extra".to_owned(), "ctr-live".to_owned()]
     );
     assert_eq!(
-        query_links_for_doc_id(&mut db, "loc-uuid-99"),
+        query_doc_container_links(&mut db, "loc-uuid-99"),
         Vec::<String>::new()
     );
 
@@ -432,7 +323,7 @@ fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs(
         vec!["ctr-extra".to_owned()]
     );
     read_document_head(&mut db, "notes", "doc-srv-99", 3, &["ctr-extra"]);
-    let links = query_links_for_doc_id(&mut db, "doc-srv-99");
+    let links = query_doc_container_links(&mut db, "doc-srv-99");
     assert_eq!(links, ["ctr-extra"]);
 }
 

@@ -88,6 +88,25 @@ export function parentIdPredicate(
   return sql`${parentIdExpression} = ${parentId}`;
 }
 
+function directGrantContainerFromClause(): SQL {
+  return sql`
+    from grant_subjects subject
+    cross join ${accessManifestContainerGrantProjection} grant_projection
+    cross join ${accessManifestHeads} h
+    cross join ${containers} c
+  `;
+}
+
+function directGrantContainerWhereConditions(): SQL {
+  return sql`
+    grant_projection.subject_type = subject.principal_type
+    and grant_projection.subject_id = subject.principal_id
+    and h.manifest_hash = grant_projection.manifest_hash
+    and h.object_kind = ${"container"}
+    and c.id = h.object_id
+  `;
+}
+
 export function accessibleContainersQuery(input: {
   readonly limit: number;
   readonly parentId: string | null;
@@ -218,17 +237,10 @@ export function accessibleContainersQuery(input: {
           row_number() over (partition by c.id order by h.epoch desc) as rn
         -- The root lane, driven from this user's grant subjects through the
         -- subject index. Postgres treats these CROSS JOINs as inner joins.
-        from grant_subjects subject
-        cross join ${accessManifestContainerGrantProjection} grant_projection
-        cross join ${accessManifestHeads} h
-        cross join ${containers} c
+        ${directGrantContainerFromClause()}
         cross join ${accessManifests} m
         where
-          grant_projection.subject_type = subject.principal_type
-          and grant_projection.subject_id = subject.principal_id
-          and h.manifest_hash = grant_projection.manifest_hash
-          and h.object_kind = ${"container"}
-          and c.id = h.object_id
+          ${directGrantContainerWhereConditions()}
           and m.manifest_hash = h.manifest_hash
           ${watermark}
       ) ranked_direct_grants
@@ -389,16 +401,9 @@ export function accessibleContainerIdsQuery(input: {
       ${textExpression(sql`c.id`)} as "id",
       c.discovery_order::text as "discoveryOrder",
       ${syncTimestampExpression(sql`c.updated_at`)} as "updatedAt"
-    from grant_subjects subject
-    cross join ${accessManifestContainerGrantProjection} grant_projection
-    cross join ${accessManifestHeads} h
-    cross join ${containers} c
+    ${directGrantContainerFromClause()}
     where
-      grant_projection.subject_type = subject.principal_type
-      and grant_projection.subject_id = subject.principal_id
-      and h.manifest_hash = grant_projection.manifest_hash
-      and h.object_kind = ${"container"}
-      and c.id = h.object_id
+      ${directGrantContainerWhereConditions()}
       ${watermark}
     group by
       c.id,

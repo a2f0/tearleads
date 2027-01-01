@@ -1,4 +1,70 @@
+import { expect } from "bun:test";
+import { validateResourceDrift } from "./softResetDrift";
+
 // Synthetic Terraform observations only; never derived from private plans.
+function managedStorageUpdate<T extends Record<string, unknown>>(
+  address: string,
+  before: T,
+  after: T,
+) {
+  return {
+    address,
+    mode: "managed",
+    change: {
+      actions: ["update"],
+      before,
+      after,
+      after_unknown: {} as unknown,
+    },
+  };
+}
+
+const NON_UPDATE_ACTIONS: readonly string[][] = [
+  ["create"],
+  ["delete"],
+  ["delete", "create"],
+  ["create", "delete"],
+  ["read"],
+  ["update", "no-op"],
+  [],
+];
+
+export const INVALID_AFTER_UNKNOWN_SHAPES: readonly unknown[] = [
+  undefined,
+  null,
+  true,
+  false,
+  [],
+  "{}",
+];
+
+export function expectStorageDriftGuards(
+  makeDrift: () => {
+    address: string;
+    mode: string;
+    change: { actions: string[] };
+  },
+  rejectedAddresses: readonly string[],
+): void {
+  const message = "Terraform drift requires manual reconciliation.";
+  for (const address of rejectedAddresses) {
+    const drift = makeDrift();
+    drift.address = address;
+    expect(() => validateResourceDrift([drift], "storage")).toThrow(message);
+  }
+  expect(() => validateResourceDrift([makeDrift()], "postgres")).toThrow(
+    message,
+  );
+  const dataMode = makeDrift();
+  dataMode.mode = "data";
+  expect(() => validateResourceDrift([dataMode], "storage")).toThrow(message);
+  for (const actions of NON_UPDATE_ACTIONS) {
+    const drift = makeDrift();
+    drift.change.actions = actions;
+    expect(() => validateResourceDrift([drift], "storage")).toThrow(message);
+  }
+}
+
 export function bucketLocationDrift(tier: "prod" | "staging" = "prod") {
   const before: Record<string, unknown> & {
     location?: unknown;
@@ -12,16 +78,10 @@ export function bucketLocationDrift(tier: "prod" | "staging" = "prod") {
     storage_class: "Standard",
     creation_date: "2026-01-01T00:00:00Z",
   };
-  return {
-    address: "cloudflare_r2_bucket.blobs",
-    mode: "managed",
-    change: {
-      actions: ["update"],
-      before,
-      after: { ...before, location: "ENAM" } as typeof before,
-      after_unknown: {} as unknown,
-    },
-  };
+  return managedStorageUpdate("cloudflare_r2_bucket.blobs", before, {
+    ...before,
+    location: "ENAM",
+  } as typeof before);
 }
 
 export function metadataDrift(
@@ -131,17 +191,12 @@ export function tokenModifiedOnDrift(tier: "prod" | "staging" = "prod") {
       },
     ],
   };
-  return {
-    address: "module.storage.cloudflare_account_token.objects",
-    mode: "managed",
-    change: {
-      actions: ["update"],
-      before,
-      after: {
-        ...structuredClone(before),
-        modified_on: "2026-01-01T00:00:01Z",
-      } as typeof before,
-      after_unknown: {} as unknown,
-    },
-  };
+  return managedStorageUpdate(
+    "module.storage.cloudflare_account_token.objects",
+    before,
+    {
+      ...structuredClone(before),
+      modified_on: "2026-01-01T00:00:01Z",
+    } as typeof before,
+  );
 }

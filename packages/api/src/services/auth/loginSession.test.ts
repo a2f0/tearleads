@@ -6,6 +6,17 @@ import { openLoginSession } from "./loginSession";
 const ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111";
 const USER_ID = "22222222-2222-4222-8222-222222222222";
 
+function standingWith(overrides: Partial<UserStanding> = {}): UserStanding {
+  return {
+    activeDeviceIds: [],
+    deleted: false,
+    suspended: false,
+    twoFactorEnabled: false,
+    twoFactorRequiredOrganizationIds: [ORGANIZATION_ID],
+    ...overrides,
+  };
+}
+
 function recordingRuntime(standing: UserStanding | undefined) {
   const runtime = createServiceTestRuntime();
   const opened: (readonly string[])[] = [];
@@ -41,13 +52,7 @@ function open(
 }
 
 test("a requirement committed while signing in reissues the session with it", async () => {
-  const { opened, revoked, runtime } = recordingRuntime({
-    deleted: false,
-    suspended: false,
-    activeDeviceIds: [],
-    twoFactorEnabled: false,
-    twoFactorRequiredOrganizationIds: [ORGANIZATION_ID],
-  });
+  const { opened, revoked, runtime } = recordingRuntime(standingWith());
 
   expect(await open(runtime, false)).toEqual({
     sessionId: "session-2",
@@ -59,13 +64,7 @@ test("a requirement committed while signing in reissues the session with it", as
 });
 
 test("a session that passed a second factor ignores requirements", async () => {
-  const { opened, revoked, runtime } = recordingRuntime({
-    deleted: false,
-    suspended: false,
-    activeDeviceIds: [],
-    twoFactorEnabled: false,
-    twoFactorRequiredOrganizationIds: [ORGANIZATION_ID],
-  });
+  const { opened, revoked, runtime } = recordingRuntime(standingWith());
 
   expect((await open(runtime, true)).status).toBe("open");
   expect(opened).toEqual([[]]);
@@ -73,26 +72,18 @@ test("a session that passed a second factor ignores requirements", async () => {
 });
 
 test("a suspension read after storing revokes the session", async () => {
-  const { revoked, runtime } = recordingRuntime({
-    deleted: false,
-    suspended: true,
-    activeDeviceIds: [],
-    twoFactorEnabled: false,
-    twoFactorRequiredOrganizationIds: [ORGANIZATION_ID],
-  });
+  const { revoked, runtime } = recordingRuntime(
+    standingWith({ suspended: true }),
+  );
 
   expect(await open(runtime, false)).toEqual({ status: "suspended" });
   expect(revoked).toEqual(["session-1"]);
 });
 
 test("a deletion read after storing revokes the session", async () => {
-  const { revoked, runtime } = recordingRuntime({
-    deleted: true,
-    suspended: false,
-    activeDeviceIds: [],
-    twoFactorEnabled: false,
-    twoFactorRequiredOrganizationIds: [ORGANIZATION_ID],
-  });
+  const { revoked, runtime } = recordingRuntime(
+    standingWith({ deleted: true }),
+  );
 
   expect(await open(runtime, false)).toEqual({ status: "deleted" });
   expect(revoked).toEqual(["session-1"]);
@@ -101,13 +92,9 @@ test("a deletion read after storing revokes the session", async () => {
 test("two-factor turned on while signing in refuses a session without it", async () => {
   // The sign-in read the record before two-factor was on; turning it on swept
   // the user's sessions before this one was stored.
-  const { revoked, runtime } = recordingRuntime({
-    deleted: false,
-    suspended: false,
-    activeDeviceIds: [],
-    twoFactorEnabled: true,
-    twoFactorRequiredOrganizationIds: [ORGANIZATION_ID],
-  });
+  const { revoked, runtime } = recordingRuntime(
+    standingWith({ twoFactorEnabled: true }),
+  );
 
   expect(await open(runtime, false)).toEqual({
     status: "two_factor_required",
@@ -116,13 +103,12 @@ test("two-factor turned on while signing in refuses a session without it", async
 });
 
 test("a session that passed a second factor stands once two-factor is on", async () => {
-  const { revoked, runtime } = recordingRuntime({
-    deleted: false,
-    suspended: false,
-    activeDeviceIds: [],
-    twoFactorEnabled: true,
-    twoFactorRequiredOrganizationIds: [],
-  });
+  const { revoked, runtime } = recordingRuntime(
+    standingWith({
+      twoFactorEnabled: true,
+      twoFactorRequiredOrganizationIds: [],
+    }),
+  );
 
   expect((await open(runtime, true)).status).toBe("open");
   expect(revoked).toEqual([]);

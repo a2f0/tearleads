@@ -28,16 +28,18 @@ function identifiedResource(value: unknown) {
   return fields;
 }
 
-export function bucketLocationCasingOnly(
+function storageSingleFieldUpdate(
   resource: StorageRecord,
   stack: string,
-) {
+  address: string,
+  exemptField: string,
+): { readonly before: unknown; readonly after: unknown } | undefined {
   if (
     stack !== "storage" ||
-    resource.address !== "cloudflare_r2_bucket.blobs" ||
+    resource.address !== address ||
     resource.mode !== "managed"
   )
-    return false;
+    return undefined;
   const change = record(resource.change);
   if (
     !change ||
@@ -45,21 +47,35 @@ export function bucketLocationCasingOnly(
     (Object.hasOwn(change, "after_unknown") &&
       !isDeepStrictEqual(change.after_unknown, {}))
   )
-    return false;
+    return undefined;
   const before = identifiedResource(change.before);
   const after = identifiedResource(change.after);
-  if (!before || !after) return false;
-  const { location: oldLocation, ...oldValues } = before;
-  const { location: newLocation, ...newValues } = after;
+  if (!before || !after) return undefined;
+  const { [exemptField]: oldValue, ...oldValues } = before;
+  const { [exemptField]: newValue, ...newValues } = after;
+  if (!isDeepStrictEqual(oldValues, newValues)) return undefined;
+  return { before: oldValue, after: newValue };
+}
+
+export function bucketLocationCasingOnly(
+  resource: StorageRecord,
+  stack: string,
+) {
+  const field = storageSingleFieldUpdate(
+    resource,
+    stack,
+    "cloudflare_r2_bucket.blobs",
+    "location",
+  );
   // Cloudflare 5.30's finite location codes, not a generic string normalizer.
   // IDs, credentials, policy and every unlisted field still compare exactly.
   return (
-    typeof oldLocation === "string" &&
-    typeof newLocation === "string" &&
-    /^(apac|eeur|enam|weur|wnam|oc)$/i.test(oldLocation) &&
-    oldLocation !== newLocation &&
-    oldLocation.toLowerCase() === newLocation.toLowerCase() &&
-    isDeepStrictEqual(oldValues, newValues)
+    field !== undefined &&
+    typeof field.before === "string" &&
+    typeof field.after === "string" &&
+    /^(apac|eeur|enam|weur|wnam|oc)$/i.test(field.before) &&
+    field.before !== field.after &&
+    field.before.toLowerCase() === field.after.toLowerCase()
   );
 }
 
@@ -71,29 +87,15 @@ function timestamp(value: unknown) {
 }
 
 export function tokenModifiedOnOnly(resource: StorageRecord, stack: string) {
-  if (
-    stack !== "storage" ||
-    resource.address !== "module.storage.cloudflare_account_token.objects" ||
-    resource.mode !== "managed"
-  )
-    return false;
-  const change = record(resource.change);
-  if (
-    !change ||
-    !isDeepStrictEqual(change.actions, ["update"]) ||
-    (Object.hasOwn(change, "after_unknown") &&
-      !isDeepStrictEqual(change.after_unknown, {}))
-  )
-    return false;
-  const before = identifiedResource(change.before);
-  const after = identifiedResource(change.after);
-  if (!before || !after) return false;
-  const { modified_on: oldTime, ...oldValues } = before;
-  const { modified_on: newTime, ...newValues } = after;
+  const field = storageSingleFieldUpdate(
+    resource,
+    stack,
+    "module.storage.cloudflare_account_token.objects",
+    "modified_on",
+  );
   // This computed timestamp may settle after creation. Token identity,
   // credentials, status, expiry and serialized permissions remain exact.
   return (
-    timestamp(newTime) > timestamp(oldTime) &&
-    isDeepStrictEqual(oldValues, newValues)
+    field !== undefined && timestamp(field.after) > timestamp(field.before)
   );
 }

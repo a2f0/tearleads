@@ -2,9 +2,7 @@
 
 use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
-};
+use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
     append_history_updates, list_history_tail_updates, list_queued_history_updates,
@@ -12,11 +10,13 @@ use tearleads_client::repos::history::{
 };
 use tearleads_client::sync::settlement::MAX_CONSECUTIVE_REKEY_ONLY_PASSES;
 use tearleads_core::pqc::ml_dsa87_keygen;
+use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use super::sync_document_voids_tests::{
     WireUpdateTarget, build_encrypted_wire_update, make_apply_input, make_doc_auths,
-    make_single_dek, make_valid_note_update_bytes, make_writer_keys,
+    make_single_dek, make_valid_note_update_bytes, make_writer_keys, seed_note_history_update,
+    single_page_resp, test_pull_frontier,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
@@ -30,14 +30,12 @@ use crate::sync::document_pull::judge_and_apply_pulled_document_page;
 use crate::sync::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
 };
-use crate::sync::document_sync_wire::{
-    DocumentPeerFrontier, DocumentPullFrontier, DocumentSyncPullPageWire, DocumentSyncResponseWire,
-};
+use crate::sync::document_sync_wire::DocumentPeerFrontier;
 use crate::sync::peer_rebase::{
     PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds, plan_peer_refusal_recovery,
 };
 use crate::sync::tail_settlement::{TailCompactionOutcome, compact_deferred_tail_cas};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_document_stub};
 
 #[test]
 fn peer_refusal_recovery_rebases_unsent_ops_relays_lost_history_and_rejects_forged_cuts() {
@@ -53,18 +51,32 @@ fn peer_refusal_recovery_rebases_unsent_ops_relays_lost_history_and_rejects_forg
         partial_start_version_vector: committed_vv.clone(),
         partial_end_version_vector: end_vv,
     }];
+    let frontier = |counter: i32| {
+        [DocumentPeerFrontier {
+            peer_id: "500".to_owned(),
+            committed_end_counter: counter,
+        }]
+    };
+    let plan = |new_peer: u64,
+                kind: PeerRefusalKind,
+                frontiers: &[DocumentPeerFrontier],
+                q: &[QueuedRangeBounds]| {
+        plan_peer_refusal_recovery(
+            &live,
+            new_peer,
+            kind,
+            frontiers,
+            Some(&committed_vv),
+            &[],
+            q,
+        )
+    };
 
     // 1. 409 document_sync_peer_owned -> rebases unsent ops onto peer 600, preserving deep value!
-    let rebase = plan_peer_refusal_recovery(
-        &live,
+    let rebase = plan(
         600,
         PeerRefusalKind::PeerOwned,
-        &[DocumentPeerFrontier {
-            peer_id: "500".to_owned(),
-            committed_end_counter: committed_counter,
-        }],
-        Some(&committed_vv),
-        &[],
+        &frontier(committed_counter),
         &queued,
     )
     .unwrap();
@@ -84,16 +96,10 @@ fn peer_refusal_recovery_rebases_unsent_ops_relays_lost_history_and_rejects_forg
     }
 
     // 2. 409 document_sync_dependency_uncommitted at counter 0 -> Relay lost committed + unsent!
-    let relay = plan_peer_refusal_recovery(
-        &live,
+    let relay = plan(
         600,
         PeerRefusalKind::DependencyUncommitted,
-        &[DocumentPeerFrontier {
-            peer_id: "500".to_owned(),
-            committed_end_counter: 0,
-        }],
-        Some(&committed_vv),
-        &[],
+        &frontier(0),
         &queued,
     )
     .unwrap();
@@ -103,98 +109,58 @@ fn peer_refusal_recovery_rebases_unsent_ops_relays_lost_history_and_rejects_forg
     ));
 
     // 3. NothingToCut (empty frontiers) and NothingToRelay (queued range already starts at 0).
-    let no_cut = plan_peer_refusal_recovery(
-        &live,
-        600,
-        PeerRefusalKind::PeerOwned,
-        &[],
-        Some(&committed_vv),
-        &[],
-        &queued,
-    )
-    .unwrap();
-    assert!(matches!(no_cut, PeerRefusalRecovery::NothingToCut));
+    assert!(matches!(
+        plan(600, PeerRefusalKind::PeerOwned, &[], &queued).unwrap(),
+        PeerRefusalRecovery::NothingToCut
+    ));
     let full_queued = [QueuedRangeBounds {
         partial_start_version_vector: String::new(),
         partial_end_version_vector: encode_version_vector(&live),
     }];
-    let no_relay = plan_peer_refusal_recovery(
-        &live,
-        600,
-        PeerRefusalKind::DependencyUncommitted,
-        &[DocumentPeerFrontier {
-            peer_id: "500".to_owned(),
-            committed_end_counter: 0,
-        }],
-        Some(&committed_vv),
-        &[],
-        &full_queued,
-    )
-    .unwrap();
-    assert!(matches!(no_relay, PeerRefusalRecovery::NothingToRelay));
+    assert!(matches!(
+        plan(
+            600,
+            PeerRefusalKind::DependencyUncommitted,
+            &frontier(0),
+            &full_queued
+        )
+        .unwrap(),
+        PeerRefusalRecovery::NothingToRelay
+    ));
 
     // 4. Security negative: reusing an existing peer ID (500) as new_peer MUST be refused!
     assert!(
-        plan_peer_refusal_recovery(
-            &live,
+        plan(
             500,
             PeerRefusalKind::PeerOwned,
-            &[DocumentPeerFrontier {
-                peer_id: "500".to_owned(),
-                committed_end_counter: committed_counter,
-            }],
-            Some(&committed_vv),
-            &[],
-            &queued,
+            &frontier(committed_counter),
+            &queued
         )
         .is_err()
     );
 }
 
-fn seed_queued_doc_for_conflict_test(db: &mut tearleads_sqlite::NativeSqliteConnection) {
-    let _ = upsert_document(
+fn seed_queued_doc_for_conflict_test(db: &mut NativeSqliteConnection) {
+    seed_document_stub(db, "notes", "loc-c", "doc-c");
+    seed_note_history_update(
         db,
-        &DocumentRecord {
-            app_kind: "notes".to_owned(),
-            local_id: "loc-c".to_owned(),
-            document_id: Some("doc-c".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
+        "hist-c-1",
+        "loc-c",
+        (700, "queued edit"),
+        "2026-04-01T00:00:00Z",
+        HistoryUpdateState::QueuedLocal {
+            update_id: "88888888-8888-4888-8888-888888888888".to_owned(),
+            partial: None,
+            rekey_count: 0,
         },
-    )
-    .unwrap();
-    let doc = create_document_with_peer_id(700).unwrap();
-    initialize_document_kind(&doc, "note").unwrap();
-    set_document_text(&doc, "queued edit").unwrap();
-    let upd = export_updates_since(&doc, None).unwrap();
-    append_history_updates(
-        db,
-        &[DocumentHistoryUpdate {
-            id: "hist-c-1".to_owned(),
-            app_kind: "notes".to_owned(),
-            local_id: "loc-c".to_owned(),
-            update_data: encode_base64(&upd),
-            created_at: "2026-04-01T00:00:00Z".to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: "88888888-8888-4888-8888-888888888888".to_owned(),
-                partial: None,
-                rekey_count: 0,
-            },
-        }],
-    )
-    .unwrap();
+    );
+}
+
+fn first_queued_update_id(db: &mut NativeSqliteConnection, local_id: &str) -> String {
+    match &list_queued_history_updates(db, "notes", local_id).unwrap()[0].state {
+        HistoryUpdateState::QueuedLocal { update_id, .. } => update_id.clone(),
+        _ => unreachable!(),
+    }
 }
 
 #[test]
@@ -208,17 +174,7 @@ fn push_handles_409_rekey_bound_400_epoch_ahead_and_authoritative_404_rules() {
     let (pub_k, priv_k) = ml_dsa87_keygen(&[0x64_u8; 32]).unwrap();
     let dek = [0x44_u8; 32];
 
-    let frontier = DocumentPullFrontier {
-        document_id: "doc-c".to_owned(),
-        content_key_epoch: 2,
-        expected_link_set_manifest_hash: "3".repeat(64),
-        expected_target_hash: "5".repeat(64),
-        local_version_vector: None,
-        max_page_updates: None,
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
-    };
+    let frontier = test_pull_frontier("doc-c", 2, "3", "5");
     let mut http = ScriptedHttp::new(vec![
         json_resp(409, &json!({ "code": "document_sync_update_id_conflict" })),
         json_resp(409, &json!({ "code": "document_sync_update_id_conflict" })),
@@ -253,10 +209,7 @@ fn push_handles_409_rekey_bound_400_epoch_ahead_and_authoritative_404_rules() {
         now_iso: "2026-04-01T00:00:01.000Z",
     };
 
-    let old_uid = match &list_queued_history_updates(&mut db, "notes", "loc-c").unwrap()[0].state {
-        HistoryUpdateState::QueuedLocal { update_id, .. } => update_id.clone(),
-        _ => unreachable!(),
-    };
+    let old_uid = first_queued_update_id(&mut db, "loc-c");
     let out1 = push_queued_document_updates(&mut db, &mut client, &crypto, &mut rng, &make_req(0))
         .unwrap();
     assert!(matches!(
@@ -264,11 +217,7 @@ fn push_handles_409_rekey_bound_400_epoch_ahead_and_authoritative_404_rules() {
         DocumentPushOutcome::RekeyedForRetry { rekeyed_count: 1, ref settlement }
             if settlement.should_rearm && settlement.next_rekey_only_pass_count == 1
     ));
-    let new_uid = match &list_queued_history_updates(&mut db, "notes", "loc-c").unwrap()[0].state {
-        HistoryUpdateState::QueuedLocal { update_id, .. } => update_id.clone(),
-        _ => unreachable!(),
-    };
-    assert_ne!(old_uid, new_uid);
+    assert_ne!(old_uid, first_queued_update_id(&mut db, "loc-c"));
 
     let out2 = push_queued_document_updates(
         &mut db,
@@ -401,26 +350,18 @@ fn pull_never_pollutes_committed_version_with_unsent_queued_local_ops() {
     let doc_auths = make_doc_auths("doc-q", "org-1", "writer-1", "write");
 
     // Queue an UNSENT local edit authored by own peer 999.
-    let local_doc = create_document_with_peer_id(999).unwrap();
-    initialize_document_kind(&local_doc, "note").unwrap();
-    set_document_text(&local_doc, "unsent local draft").unwrap();
-    let unsent_bytes = export_updates_since(&local_doc, None).unwrap();
-    append_history_updates(
+    seed_note_history_update(
         &mut db,
-        &[DocumentHistoryUpdate {
-            id: "hist-unsent-1".to_owned(),
-            app_kind: "notes".to_owned(),
-            local_id: "loc-q".to_owned(),
-            update_data: encode_base64(&unsent_bytes),
-            created_at: "2026-04-01T00:00:00Z".to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_owned(),
-                partial: None,
-                rekey_count: 0,
-            },
-        }],
-    )
-    .unwrap();
+        "hist-unsent-1",
+        "loc-q",
+        (999, "unsent local draft"),
+        "2026-04-01T00:00:00Z",
+        HistoryUpdateState::QueuedLocal {
+            update_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_owned(),
+            partial: None,
+            rekey_count: 0,
+        },
+    );
 
     // Pull a remote update authored by peer 303.
     let remote_bytes = make_valid_note_update_bytes();
@@ -433,20 +374,7 @@ fn pull_never_pollutes_committed_version_with_unsent_queued_local_ops() {
         false,
     );
     let expected_remote_vv = u_rem.partial_end_version_vector.clone();
-    let resp = DocumentSyncResponseWire {
-        document_id: "doc-q".to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        accepted_outgoing_update_created_at: None,
-        commit_lsn: Some("0/7".to_owned()),
-        commit_lsn_tracked: true,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            through_update_count: 1,
-            through_update_id: Some(u_rem.id.clone()),
-            ..DocumentSyncPullPageWire::default()
-        },
-        updates: vec![u_rem],
-    };
+    let resp = single_page_resp("doc-q", "0/7", vec![u_rem]);
     let _ = judge_and_apply_pulled_document_page(
         &mut db,
         &crypto,

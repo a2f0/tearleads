@@ -206,14 +206,17 @@ type SummaryCandidateRow = AccessibleContainerRow & {
   metadataDocumentId: string;
 };
 
-function toVisibleContainerSummary(
-  containerRow: SummaryCandidateRow,
-  accessResult: Awaited<
-    ReturnType<typeof resolveReadableContainerAccessBatch>
-  > extends Map<string, infer Entry>
-    ? Entry | undefined
-    : never,
-): ContainerSummary | null {
+type ContainerAccessBatchEntry =
+  Awaited<ReturnType<typeof resolveReadableContainerAccessBatch>> extends Map<
+    string,
+    infer Entry
+  >
+    ? Entry
+    : never;
+
+function unwrapReadableContainerAccess(
+  accessResult: ContainerAccessBatchEntry | undefined,
+): Extract<ContainerAccessBatchEntry, { status: "fulfilled" }>["value"] | null {
   if (!accessResult || accessResult.status === "rejected") {
     if (accessResult?.reason instanceof KeyingReadAccessError) {
       // 403/404 reflects concurrent revocation or deletion between the
@@ -227,6 +230,17 @@ function toVisibleContainerSummary(
     }
     throw new Error("Readable container access batch omitted a candidate");
   }
+  return accessResult.value;
+}
+
+function toVisibleContainerSummary(
+  containerRow: SummaryCandidateRow,
+  accessResult: ContainerAccessBatchEntry | undefined,
+): ContainerSummary | null {
+  const access = unwrapReadableContainerAccess(accessResult);
+  if (!access) {
+    return null;
+  }
 
   const systemSlot = isContainerSystemSlot(containerRow.systemSlot)
     ? containerRow.systemSlot
@@ -238,14 +252,14 @@ function toVisibleContainerSummary(
       : {}),
     createdAt: containerRow.createdAt,
     depth: containerRow.depth,
-    effectiveAccessLevel: accessResult.value.accessLevel,
+    effectiveAccessLevel: access.accessLevel,
     hasChildContainers: containerRow.hasChildContainers,
     id: containerRow.id,
     metadataAccessEpoch: containerRow.metadataAccessEpoch,
     metadataAccessStateHash: containerRow.metadataAccessStateHash,
     metadataDocumentId: containerRow.metadataDocumentId,
     metadataReferencedPrincipals:
-      collectReferencedPrincipalsFromContainerAccess([accessResult.value]),
+      collectReferencedPrincipalsFromContainerAccess([access]),
     metadataUpdateCount: containerRow.metadataUpdateCount,
     organizationId: containerRow.organizationId,
     parentId: containerRow.parentId,
@@ -375,24 +389,13 @@ export async function listContainers(
 }
 
 function toVerifiedContainerIdItem(
-  accessResult:
-    | (Awaited<
-        ReturnType<typeof resolveReadableContainerAccessBatch>
-      > extends Map<string, infer Entry>
-        ? Entry
-        : never)
-    | undefined,
+  accessResult: ContainerAccessBatchEntry | undefined,
 ): ContainerParentLaneIdsPage["items"][number] | null {
-  if (!accessResult || accessResult.status === "rejected") {
-    if (accessResult?.reason instanceof KeyingReadAccessError) {
-      if (accessResult.reason.status === 409) {
-        throw accessResult.reason;
-      }
-      return null;
-    }
-    throw new Error("Readable container access batch omitted a candidate");
+  const access = unwrapReadableContainerAccess(accessResult);
+  if (!access) {
+    return null;
   }
-  const leaf = accessResult.value.verifiedPath.at(-1);
+  const leaf = access.verifiedPath.at(-1);
   if (!leaf) {
     throw new KeyingReadAccessError("Container access path missing leaf", 409);
   }
@@ -401,7 +404,7 @@ function toVerifiedContainerIdItem(
     : null;
   return {
     ...(systemSlot ? { systemSlot } : {}),
-    effectiveAccessLevel: accessResult.value.accessLevel,
+    effectiveAccessLevel: access.accessLevel,
     id: leaf.state.containerId,
     organizationId: leaf.state.organizationId,
     parentId: leaf.state.parentContainerId,

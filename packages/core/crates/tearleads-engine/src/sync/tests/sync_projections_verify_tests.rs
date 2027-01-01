@@ -106,6 +106,36 @@ pub(crate) fn sign_access_event_fixture(
     (unsigned, ev_hash)
 }
 
+fn build_manifest_bundle(
+    (object_kind, object_id, org_id): (&str, &str, &str),
+    (event, body, event_hash): (Value, Value, String),
+    (structural_hash, grant_root, key_target_hash): (String, String, String),
+    user_heads: &[Value],
+    manifest_hash: &str,
+    state: &Value,
+) -> Value {
+    let manifest_val = json!({
+        "version": 1,
+        "objectKind": object_kind,
+        "objectId": object_id,
+        "organizationId": org_id,
+        "epoch": 1,
+        "previousManifestHash": Value::Null,
+        "eventHash": event_hash,
+        "structuralHash": structural_hash,
+        "grantRoot": grant_root,
+        "referencedPrincipalHeads": [],
+        "referencedUserDeviceHeads": user_heads,
+        "keyTargetHash": key_target_hash,
+    });
+    json!({
+        "event": { "event": event, "body": body },
+        "manifest": manifest_val,
+        "manifestHash": manifest_hash,
+        "state": state,
+    })
+}
+
 pub(crate) fn build_signed_root_container_bundle(
     container_id: &str,
     org_id: &str,
@@ -157,51 +187,41 @@ pub(crate) fn build_signed_root_container_bundle(
         &body,
         FixtureSigner::new(signer_user_id, signer_pub, signer_priv),
     );
-    let state = json!({
-        "version": 1,
-        "containerId": container_id,
-        "organizationId": org_id,
-        "epoch": 1,
-        "previousManifestHash": Value::Null,
-        "eventHash": event_hash,
-        "metadataDocumentId": format!("meta-{container_id}"),
-        "parentContainerId": Value::Null,
-        "parentManifestHash": Value::Null,
-        "systemSlot": Value::Null,
-        "directGrants": direct_grants,
-        "referencedPrincipalHeads": [],
-        "referencedUserDeviceHeads": user_heads,
-        "containerKeyEpochId": kek_epoch_id,
-        "containerKeyPublicKey": kek_pk,
-    });
+    let mut state = body.clone();
+    let obj = state.as_object_mut().unwrap();
+    obj.remove("eventType");
+    obj.extend([
+        ("version".to_owned(), json!(1)),
+        ("containerId".to_owned(), json!(container_id)),
+        ("organizationId".to_owned(), json!(org_id)),
+        ("epoch".to_owned(), json!(1)),
+        ("previousManifestHash".to_owned(), Value::Null),
+        ("eventHash".to_owned(), json!(event_hash)),
+    ]);
     let st_art = artifact_from_json(&state).unwrap();
-    let (manifest_val, manifest_hash) = read_artifact(Some(&st_art), "state", |v| {
+    let (hashes, manifest_hash) = read_artifact(Some(&st_art), "state", |v| {
         let derived = ContainerAccessManifestState::normalize(v)?.derive()?;
-        let hashed = hash_access_manifest(derived.manifest(), None)?;
-        let m = json!({
-            "version": 1,
-            "objectKind": "container",
-            "objectId": container_id,
-            "organizationId": org_id,
-            "epoch": 1,
-            "previousManifestHash": Value::Null,
-            "eventHash": event_hash,
-            "structuralHash": derived.structural_hash,
-            "grantRoot": derived.grant_root,
-            "referencedPrincipalHeads": [],
-            "referencedUserDeviceHeads": user_heads,
-            "keyTargetHash": derived.key_target_hash,
-        });
-        Ok::<_, tearleads_core::keying::KeyingRefusal>((m, hex_lower(&hashed.manifest_hash)))
+        let manifest_hash =
+            hex_lower(&hash_access_manifest(derived.manifest(), None)?.manifest_hash);
+        Ok::<_, tearleads_core::keying::KeyingRefusal>((
+            (
+                derived.structural_hash,
+                derived.grant_root,
+                derived.key_target_hash,
+            ),
+            manifest_hash,
+        ))
     })
     .unwrap()
     .unwrap();
-    json!({
-        "event": { "event": event, "body": body },
-        "manifest": manifest_val,
-        "manifestHash": manifest_hash,
-        "state": state,
-    })
+    build_manifest_bundle(
+        ("container", container_id, org_id),
+        (event, body, event_hash),
+        hashes,
+        &user_heads,
+        &manifest_hash,
+        &state,
+    )
 }
 
 pub(crate) fn build_signed_doc_link_bundle(
@@ -239,33 +259,29 @@ pub(crate) fn build_signed_doc_link_bundle(
         "linkedContainerIds": [container_id],
     });
     let st_art = artifact_from_json(&state).unwrap();
-    let (manifest_val, manifest_hash) = read_artifact(Some(&st_art), "docState", |v| {
+    let (hashes, manifest_hash) = read_artifact(Some(&st_art), "docState", |v| {
         let derived = DocumentLinkSetManifestState::normalize(v)?.derive()?;
-        let hashed = hash_access_manifest(derived.manifest(), None)?;
-        let m = json!({
-            "version": 1,
-            "objectKind": "document",
-            "objectId": doc_id,
-            "organizationId": org_id,
-            "epoch": 1,
-            "previousManifestHash": Value::Null,
-            "eventHash": event_hash,
-            "structuralHash": derived.structural_hash,
-            "grantRoot": derived.grant_root,
-            "referencedPrincipalHeads": [],
-            "referencedUserDeviceHeads": [],
-            "keyTargetHash": derived.key_target_hash,
-        });
-        Ok::<_, tearleads_core::keying::KeyingRefusal>((m, hex_lower(&hashed.manifest_hash)))
+        let manifest_hash =
+            hex_lower(&hash_access_manifest(derived.manifest(), None)?.manifest_hash);
+        Ok::<_, tearleads_core::keying::KeyingRefusal>((
+            (
+                derived.structural_hash,
+                derived.grant_root,
+                derived.key_target_hash,
+            ),
+            manifest_hash,
+        ))
     })
     .unwrap()
     .unwrap();
-    json!({
-        "event": { "event": event, "body": body },
-        "manifest": manifest_val,
-        "manifestHash": manifest_hash,
-        "state": state,
-    })
+    build_manifest_bundle(
+        ("document", doc_id, org_id),
+        (event, body, event_hash),
+        hashes,
+        &[],
+        &manifest_hash,
+        &state,
+    )
 }
 
 fn mk_ctr_ctx<'a>(bundle: &'a Value, pk: &'a [u8]) -> ContainerBundleVerificationContext<'a> {
@@ -279,6 +295,27 @@ fn mk_ctr_ctx<'a>(bundle: &'a Value, pk: &'a [u8]) -> ContainerBundleVerificatio
         principal_policies: None,
         now_iso: "2026-04-01T00:00:00Z",
         persist_checkpoint: true,
+    }
+}
+
+fn mk_doc_ctx<'a>(
+    bundle: &'a Value,
+    pk: &'a [u8],
+    target_path: &'a Value,
+    historical: bool,
+    now_iso: &'a str,
+    persist_checkpoint: bool,
+) -> DocumentBundleVerificationContext<'a> {
+    DocumentBundleVerificationContext {
+        bundle,
+        signer_public_key: pk,
+        previous_manifest: None,
+        target_container_path: target_path,
+        authorizing_paths: None,
+        principal_policies: None,
+        historical,
+        now_iso,
+        persist_checkpoint,
     }
 }
 
@@ -319,17 +356,14 @@ fn real_ml_dsa_87_container_and_document_manifest_verification_enforces_purge_fe
     }]);
     let verified_doc = verify_document_link_set_bundle(
         &mut db,
-        &DocumentBundleVerificationContext {
-            bundle: &doc_bundle,
-            signer_public_key: &admin_pub,
-            previous_manifest: None,
-            target_container_path: &target_path,
-            authorizing_paths: None,
-            principal_policies: None,
-            historical: false,
-            now_iso: "2026-04-01T00:00:01Z",
-            persist_checkpoint: true,
-        },
+        &mk_doc_ctx(
+            &doc_bundle,
+            &admin_pub,
+            &target_path,
+            false,
+            "2026-04-01T00:00:01Z",
+            true,
+        ),
     )
     .unwrap();
     assert_eq!(verified_doc.document_id, "doc-v1");
@@ -349,17 +383,14 @@ fn real_ml_dsa_87_container_and_document_manifest_verification_enforces_purge_fe
     .unwrap();
     let purged_err = verify_document_link_set_bundle(
         &mut db,
-        &DocumentBundleVerificationContext {
-            bundle: &doc_bundle,
-            signer_public_key: &admin_pub,
-            previous_manifest: None,
-            target_container_path: &target_path,
-            authorizing_paths: None,
-            principal_policies: None,
-            historical: false,
-            now_iso: "2026-04-01T00:00:03Z",
-            persist_checkpoint: false,
-        },
+        &mk_doc_ctx(
+            &doc_bundle,
+            &admin_pub,
+            &target_path,
+            false,
+            "2026-04-01T00:00:03Z",
+            false,
+        ),
     )
     .unwrap_err();
     assert!(matches!(purged_err, SyncError::Protocol(_)));
@@ -367,17 +398,14 @@ fn real_ml_dsa_87_container_and_document_manifest_verification_enforces_purge_fe
     // Historical verification MUST refuse persisting head checkpoints.
     let hist_cp_err = verify_document_link_set_bundle(
         &mut db,
-        &DocumentBundleVerificationContext {
-            bundle: &doc_bundle,
-            signer_public_key: &admin_pub,
-            previous_manifest: None,
-            target_container_path: &target_path,
-            authorizing_paths: None,
-            principal_policies: None,
-            historical: true,
-            now_iso: "2026-04-01T00:00:03Z",
-            persist_checkpoint: true,
-        },
+        &mk_doc_ctx(
+            &doc_bundle,
+            &admin_pub,
+            &target_path,
+            true,
+            "2026-04-01T00:00:03Z",
+            true,
+        ),
     )
     .unwrap_err();
     assert!(matches!(hist_cp_err, SyncError::Protocol(_)));
@@ -404,15 +432,8 @@ fn assert_container_checkpoint_rollback_refuses(
     let rollback_err = verify_container_manifest_bundle(
         db,
         &ContainerBundleVerificationContext {
-            bundle: ctr_bundle,
-            signer_public_key: admin_pub,
-            previous_manifest: None,
-            previous_container_path: None,
-            parent_container_path: None,
-            destination_parent_container_path: None,
-            principal_policies: None,
             now_iso: "2026-04-01T00:00:05Z",
-            persist_checkpoint: true,
+            ..mk_ctr_ctx(ctr_bundle, admin_pub)
         },
     )
     .unwrap_err();
