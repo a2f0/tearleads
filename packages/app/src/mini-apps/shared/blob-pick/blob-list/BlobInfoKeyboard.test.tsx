@@ -40,6 +40,21 @@ const PENDING_PHOTO: BlobInfo = {
   key: "storage:storage-1",
 };
 
+/** The three blobs in a table, and the keys of those it has opened. */
+function renderPickTable() {
+  const selected: string[] = [];
+  const view = render(
+    <BlobInfoTable
+      {...makeBlobInfoTableProps({
+        isRowSelectable: isNotBlocked,
+        onSelectBlob: (blob) => selected.push(blob.key),
+        rows: BLOBS,
+      })}
+    />,
+  );
+  return { selected, view };
+}
+
 function rowControl(view: RenderResult, id: string): HTMLElement | null {
   return view.container.querySelector<HTMLElement>(
     `[data-keyboard-item-key="storage:storage-${id}"]`,
@@ -63,16 +78,7 @@ function stepToNextAndOpen(
 }
 
 test("BlobInfoTable skips unselectable rows with arrows and activates selectable rows on Enter", () => {
-  const selected: string[] = [];
-  const view = render(
-    <BlobInfoTable
-      {...makeBlobInfoTableProps({
-        isRowSelectable: isNotBlocked,
-        onSelectBlob: (blob) => selected.push(blob.key),
-        rows: BLOBS,
-      })}
-    />,
-  );
+  const { selected, view } = renderPickTable();
 
   const alpha = rowControl(view, "1");
   const gamma = rowControl(view, "3");
@@ -81,6 +87,15 @@ test("BlobInfoTable skips unselectable rows with arrows and activates selectable
   }
   expect(rowControl(view, "2")).toBeNull();
   stepToNextAndOpen(alpha, gamma, "ArrowDown");
+  expect(selected).toEqual(["blob:3"]);
+});
+
+test("clicking a BlobInfoTable row opens its blob unless it cannot be picked", () => {
+  const { selected, view } = renderPickTable();
+
+  fireEvent.click(view.getByText("blocked.txt"));
+  expect(selected).toEqual([]);
+  fireEvent.click(view.getByText("gamma.txt"));
   expect(selected).toEqual(["blob:3"]);
 });
 

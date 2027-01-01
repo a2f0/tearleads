@@ -112,6 +112,10 @@ describe("searchQueryMachine", () => {
     expect(getNextSearchSort(asc("name"), "relevance")).toEqual(
       asc("relevance"),
     );
+    // Relevance has one direction, so picking it again changes nothing.
+    expect(getNextSearchSort(asc("relevance"), "relevance")).toEqual(
+      asc("relevance"),
+    );
   });
 
   test("checks window coverage strictly against the ready state and matching query token", () => {
