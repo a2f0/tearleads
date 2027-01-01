@@ -3,7 +3,7 @@ import { defaultProfileHost, executeProfileCommand } from "../profileRunner";
 import type { ProfileHostBase } from "../profileSummary";
 import { discoverScenarios, type Scenario, selectScenarios } from "./discover";
 import { formatScenarioComparison, formatScenarioReport } from "./markdown";
-import { scenarioUsage } from "./options";
+import { scenarioCliConfig, scenarioUsage } from "./options";
 import {
   loadScenarioReport,
   type ScenarioReport,
@@ -62,10 +62,9 @@ export async function runScenarioCommand(
   host = defaultHost,
 ): Promise<number> {
   return executeProfileCommand(args, host, {
-    filterFlag: "scenario",
+    cliConfig: scenarioCliConfig,
     usage: scenarioUsage,
     filePrefix: "scenarios",
-    pluralNoun: "scenarios",
     select: selectScenarios,
     loadReport: loadScenarioReport,
     runItem: ({ item, sample, name, logsDir, log, captures }) =>

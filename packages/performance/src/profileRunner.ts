@@ -75,15 +75,26 @@ export type ProfileReportCommonOptions = {
   readonly samples: number;
 } & ProfileCaptureFlagOptions;
 
+export interface ProfileCliConfig {
+  readonly filterFlag: "canary" | "scenario";
+  readonly pluralNoun: string;
+}
+
+export function profileCliConfig(
+  filterFlag: ProfileCliConfig["filterFlag"],
+  pluralNoun: string,
+): ProfileCliConfig {
+  return { filterFlag, pluralNoun };
+}
+
 export interface ProfileCommandSpec<
   TItem extends NamedProfileItem,
   TRun extends LoggedProfileRun,
   TReport extends IdentifiableProfileReport,
 > {
-  readonly filterFlag: "canary" | "scenario";
+  readonly cliConfig: ProfileCliConfig;
   readonly usage: string;
   readonly filePrefix: string;
-  readonly pluralNoun: string;
   readonly select: (
     items: readonly TItem[],
     filters: readonly string[],
@@ -141,12 +152,9 @@ function parseCompareOptions(
 }
 
 /** Parses shared CLI flags for `perf:canaries` and `perf:scenarios`. */
-export function parseProfileCliOptions(
+function parseProfileCliOptions(
   args: string[],
-  config: {
-    readonly filterFlag: "canary" | "scenario";
-    readonly pluralNoun: string;
-  },
+  config: ProfileCliConfig,
 ): ProfileCliOptions | null {
   const parsed =
     config.filterFlag === "canary"
@@ -206,6 +214,28 @@ export function parseProfileCliOptions(
     payloadAudit: values["payload-audit"],
     stacks: values.stacks,
   };
+}
+
+/** Parses CLI options and maps run-mode filters into a caller-specific shape. */
+export function parseProfileOptionsWith<TRun>(
+  args: string[],
+  config: ProfileCliConfig,
+  toRun: (
+    common: Omit<ProfileRunFlagOptions, "filters">,
+    filters: readonly string[],
+  ) => TRun,
+):
+  | TRun
+  | {
+      readonly mode: "compare";
+      readonly before: string;
+      readonly after: string;
+    }
+  | null {
+  const parsed = parseProfileCliOptions(args, config);
+  if (!parsed || parsed.mode === "compare") return parsed;
+  const { filters, ...common } = parsed;
+  return toRun(common, filters);
 }
 
 /** Shared default host wiring for `perf:canaries` and `perf:scenarios`. */
@@ -373,7 +403,7 @@ async function measureProfileRuns<
   const reportOptions = profileReportOptions(options);
   const runs: TRun[] = [];
   host.print(
-    `${items.length} ${spec.pluralNoun}, ${options.samples} sample(s) each; logs in ${logsDir}`,
+    `${items.length} ${spec.cliConfig.pluralNoun}, ${options.samples} sample(s) each; logs in ${logsDir}`,
   );
   for (let sample = 1; sample <= options.samples; sample += 1) {
     for (const item of items) {
@@ -421,10 +451,7 @@ export async function executeProfileCommand<
   host: ProfileHostBase<TItem>,
   spec: ProfileCommandSpec<TItem, TRun, TReport>,
 ): Promise<number> {
-  const options = parseProfileCliOptions(args, {
-    filterFlag: spec.filterFlag,
-    pluralNoun: spec.pluralNoun,
-  });
+  const options = parseProfileCliOptions(args, spec.cliConfig);
   if (!options) {
     host.print(spec.usage);
     return 0;

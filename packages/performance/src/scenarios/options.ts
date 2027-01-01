@@ -1,7 +1,9 @@
-import { parseProfileCliOptions } from "../profileRunner";
+import { parseProfileOptionsWith, profileCliConfig } from "../profileRunner";
 import type { ProfileOptionsFor } from "../profileSummary";
 
 export type ScenarioOptions = ProfileOptionsFor<"scenarios">;
+
+export const scenarioCliConfig = profileCliConfig("scenario", "scenarios");
 
 export const scenarioUsage = `Profile packages/bob-and-alice end-to-end multi-party scenarios.
 
@@ -19,11 +21,13 @@ scenarios whose name contains the text, ignoring case. --baseline compares this
 run with an earlier report; --compare only compares two saved reports.`;
 
 export function parseScenarioOptions(args: string[]): ScenarioOptions | null {
-  const parsed = parseProfileCliOptions(args, {
-    filterFlag: "scenario",
-    pluralNoun: "scenarios",
-  });
-  if (!parsed || parsed.mode === "compare") return parsed;
-  const { filters, ...rest } = parsed;
-  return { ...rest, scenarios: filters };
+  return parseProfileOptionsWith(
+    args,
+    scenarioCliConfig,
+    (common, scenarios) => ({
+      mode: "run",
+      scenarios,
+      ...common,
+    }),
+  );
 }

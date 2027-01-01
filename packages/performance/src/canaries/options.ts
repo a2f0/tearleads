@@ -1,7 +1,9 @@
-import { parseProfileCliOptions } from "../profileRunner";
+import { parseProfileOptionsWith, profileCliConfig } from "../profileRunner";
 import type { ProfileOptionsFor } from "../profileSummary";
 
 export type CanaryOptions = ProfileOptionsFor<"canaries">;
+
+export const canaryCliConfig = profileCliConfig("canary", "canaries");
 
 export const canaryUsage = `Run the app's request-volume canaries and record their request profiles.
 
@@ -26,11 +28,9 @@ manifest citations, and exact-head re-reads without storing raw bodies or
 tokens; --stacks adds filtered issuer stacks.`;
 
 export function parseCanaryOptions(args: string[]): CanaryOptions | null {
-  const parsed = parseProfileCliOptions(args, {
-    filterFlag: "canary",
-    pluralNoun: "canaries",
-  });
-  if (!parsed || parsed.mode === "compare") return parsed;
-  const { filters, ...rest } = parsed;
-  return { ...rest, canaries: filters };
+  return parseProfileOptionsWith(args, canaryCliConfig, (common, canaries) => ({
+    mode: "run",
+    canaries,
+    ...common,
+  }));
 }

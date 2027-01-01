@@ -30,10 +30,15 @@ export interface ProfileRuntime {
 }
 
 export interface ProfileCaptureFlagOptions {
+  /** Capture the API's statements beside the request profile. */
   readonly statements: boolean;
+  /** Hash each statement's bind values to split pure read repeats. */
   readonly paramHash: boolean;
+  /** Record local client SQLite statements and mutation-lock holds. */
   readonly clientStatements: boolean;
+  /** Record sanitized per-pane/device field bytes, echoes, redeliveries, and head re-reads. */
   readonly payloadAudit: boolean;
+  /** Capture filtered issuer call stacks beside `--payload-audit`. */
   readonly stacks: boolean;
 }
 
@@ -57,13 +62,15 @@ export interface ProfileHostBase<TItem> {
 }
 
 export interface ProfileRunBase {
+  /** Path relative to the target package (`packages/app` or `packages/bob-and-alice`). */
   readonly file: string;
-  /** 1-based. */
+  /** 1-based sample number. */
   readonly sample: number;
   readonly status: ProfileRunStatus;
   readonly exitCode: number | null;
   readonly wallMs: number;
   readonly tests: TestCounts | null;
+  /** The run's complete output, private beside the report. */
   readonly log: string;
 }
 

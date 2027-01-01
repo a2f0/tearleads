@@ -2,7 +2,7 @@ import { defaultProfileHost, executeProfileCommand } from "../profileRunner";
 import type { ProfileHostBase } from "../profileSummary";
 import { type Canary, discoverCanaries, selectCanaries } from "./discover";
 import { formatCanaryReport, formatComparison } from "./markdown";
-import { canaryUsage } from "./options";
+import { canaryCliConfig, canaryUsage } from "./options";
 import {
   type CanaryReport,
   type CanaryRun,
@@ -49,10 +49,9 @@ export async function runCanaryCommand(
   host = defaultHost,
 ): Promise<number> {
   return executeProfileCommand(args, host, {
-    filterFlag: "canary",
+    cliConfig: canaryCliConfig,
     usage: canaryUsage,
     filePrefix: "canaries",
-    pluralNoun: "canaries",
     select: selectCanaries,
     loadReport: loadCanaryReport,
     runItem: ({ item, sample, log, captures }) =>
