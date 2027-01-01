@@ -87,7 +87,7 @@ interface RuntimeJsonOperationResponseEnvelope {
   readonly status: number;
 }
 
-export function operationResponseFailure(
+function operationResponseFailure(
   request: OperationResponseRequestFn,
   operation: HttpOperation,
   response: Response,
@@ -108,7 +108,7 @@ export function operationResponseFailure(
   });
 }
 
-export function decodeOperationResponseHeaders(
+function decodeOperationResponseHeaders(
   operation: HttpOperation,
   response: Response,
 ): { readonly data: unknown; readonly ok: true } | { readonly ok: false } {
@@ -129,44 +129,85 @@ export function decodeOperationResponseHeaders(
   return parsed.success ? { data: parsed.data, ok: true } : { ok: false };
 }
 
+export function prepareOperationResponse(
+  request: OperationResponseRequestFn,
+  operation: HttpOperation,
+  response: Response,
+  path: string,
+  rawOptions: RequestResultOptions,
+  session: AbortSignal | undefined,
+  invalidStatusMessage: () => string | null,
+):
+  | {
+      readonly headers: unknown;
+      readonly ok: true;
+      readonly options: RequestResultOptions;
+    }
+  | { readonly ok: false; readonly result: RequestResult<never> } {
+  const options =
+    request.optionsFor?.(rawOptions, operation, "response") ?? rawOptions;
+  if (requestRetired(session, options)) {
+    void response.body?.cancel().catch(() => {});
+    return { ok: false, result: retiredRequest(operation.method, path) };
+  }
+  const statusError = invalidStatusMessage();
+  if (statusError !== null) {
+    return {
+      ok: false,
+      result: operationResponseFailure(
+        request,
+        operation,
+        response,
+        path,
+        options,
+        statusError,
+      ),
+    };
+  }
+  const headers = decodeOperationResponseHeaders(operation, response);
+  if (!headers.ok) {
+    return {
+      ok: false,
+      result: operationResponseFailure(
+        request,
+        operation,
+        response,
+        path,
+        options,
+        `Invalid response headers for ${path}`,
+      ),
+    };
+  }
+  return { headers: headers.data, ok: true, options };
+}
+
 export async function decodeJsonOperationResponse(
   request: OperationResponseRequestFn,
   operation: JsonResponseOperation,
   response: Response,
   path: string,
-  options: RequestResultOptions,
+  rawOptions: RequestResultOptions,
   session?: AbortSignal,
 ): Promise<RequestResult<RuntimeJsonOperationResponseEnvelope>> {
-  options = request.optionsFor?.(options, operation, "response") ?? options;
-  if (requestRetired(session, options)) {
-    void response.body?.cancel().catch(() => {});
-    return retiredRequest(operation.method, path);
-  }
   const schema = operation.responses[response.status];
   const isEmpty =
     operation.emptyResponseStatuses?.includes(response.status) ?? false;
-  if (!schema && !isEmpty) {
-    return operationResponseFailure(
-      request,
-      operation,
-      response,
-      path,
-      options,
-      `Invalid response status ${response.status} for ${path}`,
-    );
+  const prepared = prepareOperationResponse(
+    request,
+    operation,
+    response,
+    path,
+    rawOptions,
+    session,
+    () =>
+      !schema && !isEmpty
+        ? `Invalid response status ${response.status} for ${path}`
+        : null,
+  );
+  if (!prepared.ok) {
+    return prepared.result;
   }
-
-  const headers = decodeOperationResponseHeaders(operation, response);
-  if (!headers.ok) {
-    return operationResponseFailure(
-      request,
-      operation,
-      response,
-      path,
-      options,
-      `Invalid response headers for ${path}`,
-    );
-  }
+  const { headers, options } = prepared;
 
   let data: unknown;
   if (!isEmpty && schema) {
@@ -197,7 +238,7 @@ export async function decodeJsonOperationResponse(
   }
 
   return {
-    data: { data, headers: headers.data, status: response.status },
+    data: { data, headers, status: response.status },
     ok: true,
   };
 }

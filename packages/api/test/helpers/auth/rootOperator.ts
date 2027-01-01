@@ -5,6 +5,8 @@ import {
 } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
+import { createRouteApp } from "../../../src/routeApp";
+import { getDefaultApiServiceRuntime } from "../../../src/services/runtime";
 import {
   addUserToAdminGroup,
   prepareUserRemovalFromAdminGroup,
@@ -103,5 +105,33 @@ export async function revokeTestRootAccess(user: TestUser): Promise<void> {
         `Failed to remove an operator: ${response.status} ${await response.text()}`,
       );
     }
+  });
+}
+
+/** Route app whose DB `insert` throws so root audit writes fail before handlers run. */
+export function createAuditStoreUnavailableApp(options?: {
+  readonly onTransaction?: () => void;
+}) {
+  const runtime = getDefaultApiServiceRuntime();
+  const transaction: typeof runtime.db.transaction = options?.onTransaction
+    ? (callback, config) => {
+        options.onTransaction?.();
+        return runtime.db.transaction(callback, config);
+      }
+    : runtime.db.transaction.bind(runtime.db);
+  return createRouteApp({
+    runtime: {
+      ...runtime,
+      db: {
+        delete: runtime.db.delete.bind(runtime.db),
+        execute: runtime.db.execute.bind(runtime.db),
+        insert: () => {
+          throw new Error("audit store unavailable");
+        },
+        select: runtime.db.select.bind(runtime.db),
+        transaction,
+        update: runtime.db.update.bind(runtime.db),
+      },
+    },
   });
 }

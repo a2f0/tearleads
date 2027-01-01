@@ -20,11 +20,14 @@ import invariant from "invariant";
 import { createOrganizationRequestBody } from "../../../test/helpers/api/submitCreateOrganization";
 import {
   createSharedOrganizationForAccountDeletion,
-  createStripeAccountDeletionRoute,
+  createStripeSubscriptionCancelApp,
+  expectDeleteAccountCancelsStripe,
+  expectNativeSubscriptionAckForDeletion,
   expectStripeOutageFailsClosed,
   readUserDeletedAt,
-  STRIPE_TEST_ENV,
+  seedActiveNativeBilling,
   seedStripePersonalBilling,
+  setupSharedOrganizationWithMember,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
 import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
@@ -33,7 +36,6 @@ import {
   enableTwoFactorForTest,
 } from "../../../test/helpers/auth/twoFactor";
 import { authorDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
-import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { isLiveUserSession, listUserSessions } from "../../middleware/session";
@@ -65,25 +67,8 @@ test("refuses root operator deletion with 409 account_delete_root_forbidden", as
 });
 
 test("refuses sole admin of shared organization with other members or active billing", async () => {
-  const admin = createTestUser();
-  await registerAndAuthenticateWithOrganization(admin);
-  const member = createTestUser();
-  await registerAndAuthenticateWithOrganization(member);
-  const sharedOrgWithMember = await createSharedOrganizationForAccountDeletion(
-    admin,
-    {
-      activateBilling: true,
-    },
-  );
-  await addMemberGroupUser({
-    actor: admin,
-    memberUserId: member.userId,
-    organizationId: sharedOrgWithMember,
-  });
-  await db
-    .update(organizationBilling)
-    .set({ status: "local", trialEndsAt: null })
-    .where(eq(organizationBilling.organizationId, sharedOrgWithMember));
+  const { admin, sharedOrgId: sharedOrgWithMember } =
+    await setupSharedOrganizationWithMember({ localBilling: true });
 
   const sharedOrgWithBilling =
     await createSharedOrganizationForAccountDeletion(admin);
@@ -196,62 +181,20 @@ test("cancels Stripe subscription before tombstoning and fails closed with 502 i
   // Stripe succeeds -> cancels subscription directly BEFORE tombstoning and deletes account.
   const cancelledSubIds: string[] = [];
   let deletedAtDuringCancel: Date | null | undefined;
-  const succeedingApp = createStripeAccountDeletionRoute({
-    stripe: {
-      env: STRIPE_TEST_ENV,
-      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = init?.method ?? "GET";
-        if (method === "GET" && url.includes(`/v1/subscriptions/${subId}`)) {
-          return new Response(
-            JSON.stringify({
-              customer: customerId,
-              id: subId,
-              metadata: { orgId: personalOrgId, userId: user.userId },
-              status: "active",
-            }),
-          );
-        }
-        if (method === "POST" && url.includes(`/v1/subscriptions/${subId}`)) {
-          deletedAtDuringCancel = await readUserDeletedAt(user.userId);
-          cancelledSubIds.push(url);
-          return new Response(
-            JSON.stringify({
-              cancel_at: Math.floor(futureEnd.getTime() / 1000),
-              id: subId,
-            }),
-          );
-        }
-        if (method === "GET" && url.includes("/v1/checkout/sessions?")) {
-          return new Response(JSON.stringify({ data: [], has_more: false }));
-        }
-        if (method === "GET" && url.includes("/v1/subscriptions?")) {
-          return new Response(
-            JSON.stringify({
-              data: [
-                {
-                  customer: customerId,
-                  id: subId,
-                  metadata: { orgId: personalOrgId, userId: user.userId },
-                  status: "active",
-                },
-              ],
-              has_more: false,
-            }),
-          );
-        }
-        return new Response(`unexpected stripe request: ${method} ${url}`, {
-          status: 500,
-        });
-      }) as unknown as typeof fetch,
+  const succeedingApp = createStripeSubscriptionCancelApp({
+    allowDirectLookup: true,
+    cancelAtSeconds: Math.floor(futureEnd.getTime() / 1000),
+    customerId,
+    listIncludesSubscription: true,
+    onCancel: async (url) => {
+      deletedAtDuringCancel = await readUserDeletedAt(user.userId);
+      cancelledSubIds.push(url);
     },
+    organizationId: personalOrgId,
+    subscriptionId: subId,
+    userId: user.userId,
   });
-  const okRes = await submitDeleteAccount(user.token, {}, succeedingApp);
-  expect(okRes.status).toBe(200);
-  expect(await okRes.json()).toMatchObject({
-    deleted: true,
-    stripeSubscriptionCancelled: true,
-  });
+  await expectDeleteAccountCancelsStripe(user, succeedingApp);
   expect(deletedAtDuringCancel).toBeNull();
   expect(cancelledSubIds).toHaveLength(1);
   expect(await readUserDeletedAt(user.userId)).not.toBeNull();
@@ -261,34 +204,17 @@ test("requires acknowledgement for active native store subscription without hard
   const user = createTestUser();
   const personalOrgId = await registerAndAuthenticateWithOrganization(user);
   const futureEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-  await db
-    .update(organizationBilling)
-    .set({
-      currentPeriodEndsAt: futureEnd,
-      provider: "revenuecat",
-      providerCustomerId: user.userId,
-      providerProductId: "tearleads_sync_monthly",
-      status: "active",
-    })
-    .where(eq(organizationBilling.organizationId, personalOrgId));
-
-  const refused = await submitDeleteAccount(user.token, {});
-  expect(refused.status).toBe(409);
-  expect(await refused.json()).toMatchObject({
-    code: ACCOUNT_DELETE_ERROR_CODES.nativeSubscriptionAcknowledgementRequired,
+  await seedActiveNativeBilling({
+    currentPeriodEndsAt: futureEnd,
+    organizationId: personalOrgId,
+    userId: user.userId,
   });
-  expect(await readUserDeletedAt(user.userId)).toBeNull();
 
-  const accepted = await submitDeleteAccount(user.token, {
-    acknowledgeActiveNativeSubscription: true,
-  });
-  expect(accepted.status).toBe(200);
-  expect(await accepted.json()).toMatchObject({
+  expect(await expectNativeSubscriptionAckForDeletion(user)).toMatchObject({
     deleted: true,
     personalOrganizationPurged: true,
     stripeSubscriptionCancelled: false,
   });
-  expect(await readUserDeletedAt(user.userId)).not.toBeNull();
 });
 
 test("surviving websocket liveness check and raced login both refuse a deleted account", async () => {

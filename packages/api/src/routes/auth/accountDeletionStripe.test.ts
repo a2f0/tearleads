@@ -6,6 +6,8 @@ import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import {
   createStripeAccountDeletionRoute,
+  createStripeSubscriptionCancelApp,
+  expectDeleteAccountCancelsStripe,
   expectStripeOutageFailsClosed,
   readUserDeletedAt,
   STRIPE_TEST_ENV,
@@ -59,81 +61,28 @@ test("retires open Stripe checkout and cancels pre-webhook live subscription bef
   const cancelledSubs: string[] = [];
   let deletedAtDuringCancel: Date | null | undefined;
 
-  const succeedingApp = createStripeAccountDeletionRoute({
-    stripe: {
-      env: STRIPE_TEST_ENV,
-      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = init?.method ?? "GET";
-        if (url.includes("/v1/customers/search")) {
-          return new Response(
-            JSON.stringify({ data: [{ id: customerId }], has_more: false }),
-          );
-        }
-        if (method === "GET" && url.includes("/v1/checkout/sessions?")) {
-          return new Response(
-            JSON.stringify({
-              data: [
-                {
-                  created: Math.floor(now.getTime() / 1000),
-                  id: openSessionId,
-                  status: "open",
-                },
-              ],
-              has_more: false,
-            }),
-          );
-        }
-        if (
-          method === "POST" &&
-          url.includes(`/v1/checkout/sessions/${openSessionId}/expire`)
-        ) {
-          expiredSessions.push(openSessionId);
-          return new Response(
-            JSON.stringify({ id: openSessionId, status: "expired" }),
-          );
-        }
-        if (method === "GET" && url.includes("/v1/subscriptions?")) {
-          return new Response(
-            JSON.stringify({
-              data: [
-                {
-                  customer: customerId,
-                  id: liveSubId,
-                  metadata: { orgId: personalOrgId, userId: user.userId },
-                  status: "active",
-                },
-              ],
-              has_more: false,
-            }),
-          );
-        }
-        if (
-          method === "POST" &&
-          url.includes(`/v1/subscriptions/${liveSubId}`)
-        ) {
-          deletedAtDuringCancel = await readUserDeletedAt(user.userId);
-          cancelledSubs.push(liveSubId);
-          return new Response(
-            JSON.stringify({
-              cancel_at: Math.floor(now.getTime() / 1000) + 86400,
-              id: liveSubId,
-            }),
-          );
-        }
-        return new Response(`unexpected stripe request: ${method} ${url}`, {
-          status: 500,
-        });
-      }) as unknown as typeof fetch,
+  const succeedingApp = createStripeSubscriptionCancelApp({
+    cancelAtSeconds: Math.floor(now.getTime() / 1000) + 86400,
+    customerId,
+    listIncludesSubscription: true,
+    onCancel: async () => {
+      deletedAtDuringCancel = await readUserDeletedAt(user.userId);
+      cancelledSubs.push(liveSubId);
     },
+    openCheckoutSession: {
+      createdSeconds: Math.floor(now.getTime() / 1000),
+      id: openSessionId,
+      onExpire: (sessionId) => {
+        expiredSessions.push(sessionId);
+      },
+    },
+    organizationId: personalOrgId,
+    search: "customer",
+    subscriptionId: liveSubId,
+    userId: user.userId,
   });
 
-  const okRes = await submitDeleteAccount(user.token, {}, succeedingApp);
-  expect(okRes.status).toBe(200);
-  expect(await okRes.json()).toMatchObject({
-    deleted: true,
-    stripeSubscriptionCancelled: true,
-  });
+  await expectDeleteAccountCancelsStripe(user, succeedingApp);
   expect(expiredSessions).toEqual([openSessionId]);
   expect(cancelledSubs).toEqual([liveSubId]);
   expect(deletedAtDuringCancel).toBeNull();
@@ -192,63 +141,20 @@ test("uses direct subscription/customer lookups when Stripe Search returns empty
   });
   const cancelledSubs: string[] = [];
 
-  const directApp = createStripeAccountDeletionRoute({
-    stripe: {
-      env: STRIPE_TEST_ENV,
-      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = init?.method ?? "GET";
-        if (
-          url.includes("/v1/subscriptions/search") ||
-          url.includes("/v1/customers/search")
-        ) {
-          return new Response(JSON.stringify({ data: [], has_more: false }));
-        }
-        if (
-          method === "GET" &&
-          url.includes(`/v1/subscriptions/${subscriptionId}`)
-        ) {
-          return new Response(
-            JSON.stringify({
-              customer: customerId,
-              id: subscriptionId,
-              metadata: { orgId: directOrgId, userId: directUser.userId },
-              status: "active",
-            }),
-          );
-        }
-        if (
-          method === "POST" &&
-          url.includes(`/v1/subscriptions/${subscriptionId}`)
-        ) {
-          cancelledSubs.push(subscriptionId);
-          return new Response(
-            JSON.stringify({
-              cancel_at: Math.floor(futureEnd.getTime() / 1000),
-              id: subscriptionId,
-            }),
-          );
-        }
-        if (
-          method === "GET" &&
-          (url.includes("/v1/checkout/sessions?") ||
-            url.includes("/v1/subscriptions?"))
-        ) {
-          return new Response(JSON.stringify({ data: [], has_more: false }));
-        }
-        return new Response(`unexpected stripe request: ${method} ${url}`, {
-          status: 500,
-        });
-      }) as unknown as typeof fetch,
+  const directApp = createStripeSubscriptionCancelApp({
+    allowDirectLookup: true,
+    cancelAtSeconds: Math.floor(futureEnd.getTime() / 1000),
+    customerId,
+    onCancel: () => {
+      cancelledSubs.push(subscriptionId);
     },
+    organizationId: directOrgId,
+    search: "empty",
+    subscriptionId,
+    userId: directUser.userId,
   });
 
-  const directRes = await submitDeleteAccount(directUser.token, {}, directApp);
-  expect(directRes.status).toBe(200);
-  expect(await directRes.json()).toMatchObject({
-    deleted: true,
-    stripeSubscriptionCancelled: true,
-  });
+  await expectDeleteAccountCancelsStripe(directUser, directApp);
   expect(cancelledSubs).toEqual([subscriptionId]);
 
   // (b) Pending checkoutAttemptId with no persisted customerId and empty Search -> fails closed 502.

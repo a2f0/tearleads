@@ -2,15 +2,12 @@ import {
   getRootJobRunOperation,
   listRootJobRunsOperation,
   listRootJobsOperation,
-  operationRoutePath,
 } from "@tearleads/validators/operation";
 import type {
   RootJobRunResponse,
   RootJobRunsResponse,
   RootJobsResponse,
 } from "@tearleads/validators/response";
-import { Hono } from "hono";
-import type { SessionEnv } from "../../middleware/session";
 import {
   getRootJobRun,
   listRootJobRuns,
@@ -19,68 +16,31 @@ import {
 } from "../../services/root/jobs";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
-import { respondToStatusError } from "../errorResponse";
-import { auditRootRequest, type RootRouterDeps } from "./shared";
+import { createRootRouteBuilder, type RootRouterDeps } from "./shared";
 
-export function createRootJobsRoute({
-  requireAuth,
-  requireRoot,
-  runtime,
-}: RootRouterDeps) {
-  const route = new Hono<SessionEnv>();
-  route.on(
-    listRootJobsOperation.method,
-    operationRoutePath(listRootJobsOperation),
-    requireAuth,
-    requireRoot,
-    async (c) => {
-      await auditRootRequest(c, runtime, { action: listRootJobsOperation.id });
-      return c.json<RootJobsResponse>(await listRootJobs(runtime));
-    },
+export function createRootJobsRoute(deps: RootRouterDeps) {
+  const { runtime } = deps;
+  const root = createRootRouteBuilder(deps, RootJobsError);
+  root.on(
+    listRootJobsOperation,
+    (): Promise<RootJobsResponse> => listRootJobs(runtime),
   );
-  route.on(
-    listRootJobRunsOperation.method,
-    operationRoutePath(listRootJobRunsOperation),
-    requireAuth,
-    requireRoot,
+  root.onParamQuery(
+    listRootJobRunsOperation,
     pathParamsValidator(listRootJobRunsOperation.params, "Invalid jobId"),
     queryParamsValidator(listRootJobRunsOperation.query, "Invalid query"),
-    async (c) => {
-      try {
-        const { jobId } = c.req.valid("param");
-        const query = c.req.valid("query");
-        await auditRootRequest(c, runtime, {
-          action: listRootJobRunsOperation.id,
-          filters: { jobId, status: query.status },
-        });
-        return c.json<RootJobRunsResponse>(
-          await listRootJobRuns(runtime, jobId, query),
-        );
-      } catch (error) {
-        return respondToStatusError(c, error, RootJobsError);
-      }
-    },
+    ({ jobId }, query) => ({
+      filters: { jobId, status: query.status },
+    }),
+    ({ jobId }, query): Promise<RootJobRunsResponse> =>
+      listRootJobRuns(runtime, jobId, query),
   );
-  route.on(
-    getRootJobRunOperation.method,
-    operationRoutePath(getRootJobRunOperation),
-    requireAuth,
-    requireRoot,
+  root.onParam(
+    getRootJobRunOperation,
     pathParamsValidator(getRootJobRunOperation.params, "Invalid job run"),
-    async (c) => {
-      try {
-        const { jobId, runId } = c.req.valid("param");
-        await auditRootRequest(c, runtime, {
-          action: getRootJobRunOperation.id,
-          filters: { jobId, runId },
-        });
-        return c.json<RootJobRunResponse>(
-          await getRootJobRun(runtime, jobId, runId),
-        );
-      } catch (error) {
-        return respondToStatusError(c, error, RootJobsError);
-      }
-    },
+    ({ jobId, runId }) => ({ filters: { jobId, runId } }),
+    ({ jobId, runId }): Promise<RootJobRunResponse> =>
+      getRootJobRun(runtime, jobId, runId),
   );
-  return route;
+  return root.route;
 }

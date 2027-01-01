@@ -5,13 +5,15 @@ import { authChallengeSigningBytes, sign } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
 import { requestChallenge, submitVerify } from "../../../test/helpers/api";
-import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
+import {
+  createAuditStoreUnavailableApp,
+  grantTestRootAccess,
+} from "../../../test/helpers/auth/rootOperator";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { get, replaceKeepTtl } from "../../adapters/keyValueStore";
 import { isLiveUserSession, listUserSessions } from "../../middleware/session";
 import { createRouteApp, routeApp } from "../../routeApp";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
 
 const root = createTestUser();
 const otherRoot = createTestUser();
@@ -173,22 +175,7 @@ test("only root may suspend", async () => {
 });
 
 test("a suspension whose audit event cannot be written changes nothing", async () => {
-  const runtime = getDefaultApiServiceRuntime();
-  const app = createRouteApp({
-    runtime: {
-      ...runtime,
-      db: {
-        delete: runtime.db.delete.bind(runtime.db),
-        execute: runtime.db.execute.bind(runtime.db),
-        insert: () => {
-          throw new Error("audit store unavailable");
-        },
-        select: runtime.db.select.bind(runtime.db),
-        transaction: runtime.db.transaction.bind(runtime.db),
-        update: runtime.db.update.bind(runtime.db),
-      },
-    },
-  });
+  const app = createAuditStoreUnavailableApp();
 
   const response = await suspension(member.userId, "PUT", app);
 
