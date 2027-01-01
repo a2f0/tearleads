@@ -3,11 +3,14 @@ import { principalKeyingClient } from "../core/principalKeyingClient";
 import { verifyPrincipalPolicyCurrent } from "../principalPolicyCurrent/principalPolicyCurrent";
 import { verifyPrincipalPolicyCurrentMutation } from "../principalPolicyCurrent/principalPolicyCurrentMutation";
 import { verifyPrincipalPolicyBundleAgainstHistory } from "../principalPolicyHistory/principalPolicyBundleHistory";
-import { createPrincipalPolicyHistoryVerifier } from "../principalPolicyHistory/principalPolicyHistory";
 import { createPrincipalHistoryIndexProof } from "../principalPolicyHistory/principalPolicyHistoryIndex";
 import { verifyPrincipalPolicyHistoryReferences } from "../principalPolicyHistory/principalPolicyHistoryReferences";
-import { historyHead } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
+import {
+  historyHead,
+  verifiedHistoryOf,
+} from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
 import { normalizePrincipalPolicyStateChainEntry } from "./principalPolicyChainEntry";
+import { chunkLimit } from "./principalPolicyStreamCrossing";
 import { expectVerificationError } from "./principalPolicyTestFixtures";
 import {
   authorityHead,
@@ -18,12 +21,8 @@ import {
   chainEntry,
   envelopeOf,
   member,
-  publicKeyOf,
   type VectorEntry,
-  withPolicySignaturesSaidTo,
 } from "./principalPolicyVectors.testFixtures";
-
-const GROUP = { principalId: "group-1", principalType: "group" } as const;
 
 let world: Awaited<ReturnType<typeof policyWorld>>;
 
@@ -36,27 +35,10 @@ afterEach(() => {
 });
 
 async function verifiedHistory(entries: readonly VectorEntry[]) {
-  const verifier = createPrincipalPolicyHistoryVerifier(GROUP);
-  const { value: appended } = await withPolicySignaturesSaidTo(true, () =>
-    verifier.append({
-      entries: entries.map(chainEntry),
-      signerPublicKeys: [
-        {
-          userId: world.admin.userId,
-          signingKeyFingerprint: world.admin.signingKeyFingerprint,
-          signingPublicKey: publicKeyOf(world.admin),
-        },
-      ],
-    }),
-  );
-  if (!appended.ok) throw appended.error;
-  const last = entries.at(-1);
-  if (!last) throw new Error("missing entry");
-  const finished = verifier.finish(historyHead(last.state));
-  if (!finished.ok) throw finished.error;
+  const { history, indexNodes } = await verifiedHistoryOf(entries, world.admin);
   return {
-    history: finished.value,
-    nodes: new Map(appended.value.indexNodes.map((node) => [node.hash, node])),
+    history,
+    nodes: new Map(indexNodes.map((node) => [node.hash, node])),
   };
 }
 
@@ -228,4 +210,23 @@ test("oversized history reference and bundle history preserve exact refusal orde
     code: "hash_mismatch",
     message: "principal policy state hash does not match signed state",
   });
+});
+
+const weighing = (...weights: number[]) =>
+  weights.map((weight) => ({ weight }));
+
+test("a request takes entries up to its count", () => {
+  expect(chunkLimit(weighing(1, 1, 1), 2, 100)).toBe(2);
+  expect(chunkLimit(weighing(1, 1), 2, 100)).toBe(2);
+  expect(chunkLimit(weighing(1), 2, 100)).toBe(1);
+  expect(chunkLimit([], 2, 100)).toBe(0);
+});
+
+test("a request takes entries up to its text budget", () => {
+  expect(chunkLimit(weighing(4, 6, 1), 10, 10)).toBe(2);
+  expect(chunkLimit(weighing(4, 7, 1), 10, 10)).toBe(1);
+});
+
+test("a request takes an entry longer than the text budget alone", () => {
+  expect(chunkLimit(weighing(11, 1), 10, 10)).toBe(1);
 });

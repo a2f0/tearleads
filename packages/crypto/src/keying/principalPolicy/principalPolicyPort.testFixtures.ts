@@ -1,5 +1,6 @@
 import { generateKemSeedAndKeyPair } from "../../encapsulation/generateKeyPair";
 import type { KeyingVerificationResult } from "../core/verificationError";
+import { verifyPrincipalPolicyBundle } from "./principalPolicy";
 import {
   createBundle,
   createPolicySigner,
@@ -8,6 +9,7 @@ import {
 } from "./principalPolicyTestFixtures";
 import type {
   PrincipalPolicyBundle,
+  PrincipalPolicySignerPublicKey,
   PrincipalPolicySnapshot,
 } from "./principalPolicyTypes";
 
@@ -61,6 +63,14 @@ export function snapshotOf(
     currentGrants: bundle.currentGrants,
     previousStates: bundle.previousStates,
   };
+}
+
+/** What verifying `bundle` with its signers' keys answers. */
+export function bundleAnswer(
+  bundle: PrincipalPolicyBundle,
+  signerPublicKeys: readonly PrincipalPolicySignerPublicKey[],
+) {
+  return answerOf(verifyPrincipalPolicyBundle({ bundle, signerPublicKeys }));
 }
 
 export async function answerOf<T>(

@@ -1,14 +1,11 @@
 import { expect, test } from "bun:test";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { generateKemSeedAndKeyPair } from "../encapsulation/generateKeyPair";
 import {
   createPolicySigner,
   policyMember,
 } from "../keying/principalPolicy/principalPolicyTestFixtures";
 import { toFingerprint } from "../primitives/fingerprint";
-import { generateSigningSeedAndKeyPair } from "../signing/generateKeyPair";
 import {
-  buildPrincipalStateSigningInput,
   computePrincipalMembershipRoot,
   computePrincipalProjectionRoot,
   computePrincipalStateHash,
@@ -17,12 +14,21 @@ import {
   serializeUnsignedPrincipalState,
   signPrincipalState,
 } from "./principalState";
+import { createPrincipalStateInput } from "./principalStateInput.testFixtures";
 import { verifySignedPrincipalState } from "./principalStateVerification";
 
+async function createSignedState(
+  fields?: Parameters<typeof createPrincipalStateInput>[0],
+) {
+  const { signingInput, signingPrivateKey, signingPublicKey } =
+    await createPrincipalStateInput(fields);
+  return {
+    signedState: await signPrincipalState(signingInput, signingPrivateKey),
+    signingPublicKey,
+  };
+}
+
 test("signPrincipalState normalizes members and produces a verifiable state hash", async () => {
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
   const members = [
     {
       userId: "bob",
@@ -34,28 +40,13 @@ test("signPrincipalState normalizes members and produces a verifiable state hash
   const alice = await createPolicySigner("alice");
   const bob = await createPolicySigner("bob");
   const projection = derivePrincipalProjectionMembers([bob, alice]);
-  const signedState = await signPrincipalState(
-    await buildPrincipalStateSigningInput({
-      principalType: "group",
-      principalId: crypto.randomUUID(),
-      version: 2,
-      prevStateHash: "prev-state-hash",
-      keyEpoch: 3,
-      encapsulationPublicKey: bytesToBase64(publicKey),
-      keyFingerprint: await toFingerprint(publicKey),
-      members,
-      memberEnvelopes: [],
-      projection,
-      grants: [],
-      payloadCiphertext: "ciphertext-1",
-      externalAuthority: null,
-      signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
-      signerDeviceId: "root",
-      signerUserId: crypto.randomUUID(),
-      signerUserKeyFingerprint: await toFingerprint(signingPublicKey),
-    }),
-    signingPrivateKey,
-  );
+  const { signedState, signingPublicKey } = await createSignedState({
+    version: 2,
+    prevStateHash: "prev-state-hash",
+    keyEpoch: 3,
+    members,
+    projection,
+  });
 
   const serializedState = await serializeUnsignedPrincipalState(signedState);
   expect(serializedState).toContain('"membershipMode":"projection"');
@@ -77,9 +68,6 @@ test("signPrincipalState normalizes members and produces a verifiable state hash
 });
 
 test("signPrincipalState computes membershipRoot and key fingerprint from normalized inputs", async () => {
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
   const expectedMembershipRoot = await computePrincipalMembershipRoot([
     {
       userId: "bob",
@@ -96,59 +84,17 @@ test("signPrincipalState computes membershipRoot and key fingerprint from normal
       userId: "bob",
     },
   ];
-  const signedState = await signPrincipalState(
-    await buildPrincipalStateSigningInput({
-      principalType: "organization",
-      principalId: crypto.randomUUID(),
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(publicKey),
-      keyFingerprint: await toFingerprint(publicKey),
-      members,
-      memberEnvelopes: [],
-      projection: derivePrincipalProjectionMembers(
-        await Promise.all(
-          members.map(({ userId }) => createPolicySigner(userId)),
-        ),
-      ),
-      grants: [],
-      payloadCiphertext: "ciphertext-2",
-      externalAuthority: null,
-      signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
-      signerDeviceId: "root",
-      signerUserId: crypto.randomUUID(),
-      signerUserKeyFingerprint: await toFingerprint(signingPublicKey),
-    }),
-    signingPrivateKey,
-  );
+  const { signedState } = await createSignedState({
+    principalType: "organization",
+    members,
+  });
 
   expect(signedState.membershipRoot).toBe(expectedMembershipRoot);
 });
 
 test("principal states require canonical, exact-length ML-KEM-1024 public keys", async () => {
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signingInput = await buildPrincipalStateSigningInput({
-    principalType: "group",
-    principalId: crypto.randomUUID(),
-    version: 1,
-    prevStateHash: null,
-    keyEpoch: 1,
-    encapsulationPublicKey: bytesToBase64(publicKey),
-    keyFingerprint: await toFingerprint(publicKey),
-    members: [],
-    memberEnvelopes: [],
-    projection: [],
-    grants: [],
-    payloadCiphertext: "ciphertext",
-    externalAuthority: null,
-    signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
-    signerDeviceId: "root",
-    signerUserId: crypto.randomUUID(),
-    signerUserKeyFingerprint: await toFingerprint(signingPublicKey),
-  });
+  const { publicKey, signingInput, signingPrivateKey } =
+    await createPrincipalStateInput();
 
   await expect(
     signPrincipalState(
@@ -202,40 +148,9 @@ test("principal roots reject duplicate members after normalization", async () =>
 });
 
 test("verifySignedPrincipalState rejects tampered membership roots", async () => {
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const members = [
-    {
-      userId: "alice",
-    },
-  ];
-  const signedState = await signPrincipalState(
-    await buildPrincipalStateSigningInput({
-      principalType: "group",
-      principalId: crypto.randomUUID(),
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(publicKey),
-      keyFingerprint: await toFingerprint(publicKey),
-      members,
-      memberEnvelopes: [],
-      projection: derivePrincipalProjectionMembers(
-        await Promise.all(
-          members.map(({ userId }) => createPolicySigner(userId)),
-        ),
-      ),
-      grants: [],
-      payloadCiphertext: "ciphertext-3",
-      externalAuthority: null,
-      signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
-      signerDeviceId: "root",
-      signerUserId: crypto.randomUUID(),
-      signerUserKeyFingerprint: await toFingerprint(signingPublicKey),
-    }),
-    signingPrivateKey,
-  );
+  const { signedState, signingPublicKey } = await createSignedState({
+    members: [{ userId: "alice" }],
+  });
 
   expect(
     await verifySignedPrincipalState(
@@ -249,31 +164,7 @@ test("verifySignedPrincipalState rejects tampered membership roots", async () =>
 });
 
 test("principal states reject missing current commitment fields at runtime", async () => {
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signedState = await signPrincipalState(
-    await buildPrincipalStateSigningInput({
-      principalType: "group",
-      principalId: crypto.randomUUID(),
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(publicKey),
-      keyFingerprint: await toFingerprint(publicKey),
-      members: [],
-      memberEnvelopes: [],
-      projection: [],
-      grants: [],
-      payloadCiphertext: "ciphertext-4",
-      externalAuthority: null,
-      signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
-      signerDeviceId: "root",
-      signerUserId: crypto.randomUUID(),
-      signerUserKeyFingerprint: await toFingerprint(signingPublicKey),
-    }),
-    signingPrivateKey,
-  );
+  const { signedState, signingPublicKey } = await createSignedState();
   const missingCommitment: Partial<SignedPrincipalState> = {
     ...signedState,
   };

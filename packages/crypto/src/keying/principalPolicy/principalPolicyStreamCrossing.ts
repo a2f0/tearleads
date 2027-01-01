@@ -142,6 +142,27 @@ export function sortByKey<T, P>(
   return keyed;
 }
 
+/**
+ * How many of the leading entries one request takes: at most `maxCount`, and
+ * at least one however long it is, with `textBudget` over all of them.
+ */
+export function chunkLimit(
+  entries: readonly { readonly weight: number }[],
+  maxCount: number,
+  textBudget: number,
+): number {
+  let limit = 0;
+  let weight = 0;
+  while (limit < entries.length && limit < maxCount) {
+    const entry = entries[limit];
+    if (!entry) break;
+    if (limit > 0 && weight + entry.weight > textBudget) break;
+    weight += entry.weight;
+    limit += 1;
+  }
+  return limit;
+}
+
 export function nextChunkOrNull<T>(
   rest: readonly { readonly item: T; readonly weight: number }[],
   maxCount: number,
@@ -151,17 +172,8 @@ export function nextChunkOrNull<T>(
   readonly more: boolean;
   readonly payload: unknown;
 } | null {
-  let limit = 0;
-  let weight = 0;
-  while (limit < rest.length && limit < maxCount) {
-    const entry = rest[limit];
-    if (!entry) break;
-    if (limit > 0 && weight + entry.weight > RUN_TEXT_BUDGET) break;
-    weight += entry.weight;
-    limit += 1;
-  }
   for (
-    let count = Math.max(1, limit);
+    let count = Math.max(1, chunkLimit(rest, maxCount, RUN_TEXT_BUDGET));
     count >= 1;
     count = Math.ceil(count / 2)
   ) {

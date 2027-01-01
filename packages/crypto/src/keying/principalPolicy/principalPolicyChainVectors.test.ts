@@ -8,13 +8,11 @@ import {
 import { structuralCases } from "./principalPolicyStructuralCases.testUtils";
 import {
   casesOf,
-  recorded,
+  policyVectorHeader,
+  recordedAnswer,
   type VectorSignerKey,
 } from "./principalPolicyVectorCases.testFixtures";
-import {
-  publicKeyOf,
-  withPolicySignaturesSaidTo,
-} from "./principalPolicyVectors.testFixtures";
+import { signerPublicKeyOf } from "./principalPolicyVectors.testFixtures";
 
 const SNAPSHOT = "verifyPrincipalPolicySnapshot";
 
@@ -27,34 +25,15 @@ interface SnapshotArgs {
   readonly expectedReference?: never;
 }
 
-async function verifyWith(signaturesVerify: boolean, args: SnapshotArgs) {
-  const { value: result, asked } = await withPolicySignaturesSaidTo(
-    signaturesVerify,
-    () =>
-      verifyPrincipalPolicySnapshot({
-        snapshot: args.snapshot,
-        externalAuthority: args.externalAuthority,
-        expectedReference: args.expectedReference,
-        signerPublicKeys: args.signerPublicKeys.map((key) => ({
-          userId: key.userId as string,
-          signingKeyFingerprint: key.signingKeyFingerprint as string,
-          signingPublicKey: publicKeyOf(key),
-        })),
-      } as never),
+const verifyWith = (signaturesVerify: boolean, args: SnapshotArgs) =>
+  recordedAnswer(signaturesVerify, () =>
+    verifyPrincipalPolicySnapshot({
+      ...args,
+      signerPublicKeys: args.signerPublicKeys.map(signerPublicKeyOf),
+    }),
   );
-  if (!result.ok) {
-    throw result.error;
-  }
-  return recorded(result.value, asked);
-}
 
-const HEADER = [
-  "verifyPrincipalPolicySnapshot, with every signature said to verify and",
-  "(signatureRefused) with every one said not to. A signer's key is spelled",
-  "as its length and the byte it is filled with.",
-  "Recorded from packages/crypto/src/keying/principalPolicy at df0f5b51e,",
-  "before the core replaced it, under Bun 1.4.3.",
-];
+const HEADER = policyVectorHeader(SNAPSHOT);
 
 const operations = {
   [SNAPSHOT]: (args: SnapshotArgs) => verifyWith(true, args),

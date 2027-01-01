@@ -10,8 +10,7 @@ import { bytesToHex, hexToBytes } from "../../primitives/hex";
 import { decryptWithDek, encryptWithDek } from "../../primitives/symmetric";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { keyingDomainBytes } from "../core/canonical";
-import { digestHex } from "../core/coreKeying";
-import { throwCoreRefusal } from "../core/coreRefusal";
+import { digestHex, outcomeValue } from "../core/coreKeying";
 import {
   assertKeyRecordLayout,
   decodeKeyRecords,
@@ -29,7 +28,7 @@ import {
 import {
   SEALED_USER_KEYRING_BOUND,
   sealedUserKeyringFromValue,
-  trustedUserDeviceState,
+  verifiedHeadArtifact,
 } from "./userDeviceWire";
 import {
   computeUserEncryptionKeyFingerprint,
@@ -68,16 +67,12 @@ function normalized(value: unknown) {
   const { outcome } = userDeviceStateClient.normalizeSealedUserKeyring({
     sealedUserKeyring: encodeArtifactJson(value, SEALED_USER_KEYRING_BOUND),
   });
-  if (outcome.case !== "value") {
-    return throwCoreRefusal(outcome.value);
-  }
-  const sealedUserKeyring = sealedUserKeyringFromValue(
-    outcome.value.sealedUserKeyring,
-  );
-  if (!sealedUserKeyring) {
+  const { sealedUserKeyring, hash } = outcomeValue(outcome);
+  const keyring = sealedUserKeyringFromValue(sealedUserKeyring);
+  if (!keyring) {
     throw new Error("@tearleads/core answered without a sealed user keyring");
   }
-  return { keyring: sealedUserKeyring, hash: outcome.value.hash };
+  return { keyring, hash };
 }
 
 export function normalizeSealedUserKeyring(value: unknown): SealedUserKeyring {
@@ -98,14 +93,13 @@ export async function assertSealedUserKeyringMatchesState(
   state: UnsignedUserDeviceState,
   value: unknown,
 ): Promise<SealedUserKeyring | null> {
-  const { outcome } = userDeviceStateClient.verifyUserDeviceHeadArtifacts({
-    head: trustedUserDeviceState(state),
-    sealedUserKeyring: encodeArtifactJson(value, SEALED_USER_KEYRING_BOUND),
-  });
-  if (outcome.case !== "value") {
-    return throwCoreRefusal(outcome.value);
-  }
-  return sealedUserKeyringFromValue(outcome.value.sealedUserKeyring);
+  const { sealedUserKeyring } = verifiedHeadArtifact(
+    state,
+    "sealedUserKeyring",
+    value,
+    SEALED_USER_KEYRING_BOUND,
+  );
+  return sealedUserKeyringFromValue(sealedUserKeyring);
 }
 
 async function encodeEntries(

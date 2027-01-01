@@ -16,12 +16,11 @@ import { policyWorld } from "./principalPolicyVectorCases.testFixtures";
 import {
   bundleOf,
   chainEntry,
+  GROUP,
   member,
-  publicKeyOf,
+  signerPublicKeyOf,
   withPolicySignaturesSaidTo,
 } from "./principalPolicyVectors.testFixtures";
-
-const GROUP = { principalId: "group-1", principalType: "group" } as const;
 
 let world: Awaited<ReturnType<typeof policyWorld>>;
 
@@ -34,11 +33,7 @@ afterEach(() => {
 });
 
 function worldAdminSigner() {
-  return {
-    userId: world.admin.userId,
-    signingKeyFingerprint: world.admin.signingKeyFingerprint,
-    signingPublicKey: publicKeyOf(world.admin),
-  };
+  return signerPublicKeyOf(world.admin);
 }
 
 async function appendSignedHistory(

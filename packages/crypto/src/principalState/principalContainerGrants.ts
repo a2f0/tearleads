@@ -1,13 +1,11 @@
 import { PrincipalCollectionKind } from "@tearleads/core";
 import {
-  normalizePrincipalCollection,
-  type PrincipalCollection,
-  principalCollectionRoot,
+  principalCollection,
+  refusesOversize,
 } from "./principalCollectionKeying";
-import { throwPrincipalPolicyValidationError } from "./principalPolicyValidationError";
 import type { PrincipalContainerGrant } from "./principalStateTypes";
 
-const GRANTS: PrincipalCollection<PrincipalContainerGrant> = {
+const containerGrants = principalCollection<PrincipalContainerGrant>({
   kind: PrincipalCollectionKind.GRANTS,
   runLength: 2048,
   pick: (grant) => ({
@@ -15,21 +13,8 @@ const GRANTS: PrincipalCollection<PrincipalContainerGrant> = {
     containerId: grant.containerId,
   }),
   key: (grant) => grant.containerId,
-  refuseOversize: () =>
-    throwPrincipalPolicyValidationError(
-      "invalid_shape",
-      "Principal container grants are larger than a keying request carries",
-    ),
-};
+  refuseOversize: refusesOversize("Principal container grants are"),
+});
 
-export function normalizePrincipalContainerGrants(
-  grants: ReadonlyArray<PrincipalContainerGrant>,
-): PrincipalContainerGrant[] {
-  return normalizePrincipalCollection(GRANTS, grants);
-}
-
-export async function computePrincipalContainerGrantRoot(
-  grants: ReadonlyArray<PrincipalContainerGrant>,
-): Promise<string> {
-  return principalCollectionRoot(GRANTS, grants);
-}
+export const normalizePrincipalContainerGrants = containerGrants.normalize;
+export const computePrincipalContainerGrantRoot = containerGrants.root;

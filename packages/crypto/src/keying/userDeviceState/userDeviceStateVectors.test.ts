@@ -17,7 +17,7 @@ import {
 import { expectUserDeviceSceneVectors } from "./userDeviceStateScenario.testFixtures";
 import type { UnsignedUserDeviceState } from "./userDeviceStateTypes";
 import {
-  sceneOperation,
+  sceneOperationOn,
   type UserDeviceVectorScene,
 } from "./userDeviceVectorScene.testFixtures";
 
@@ -345,21 +345,11 @@ test("user device states normalize and hash as their recorded vectors say", asyn
       "Recorded from packages/crypto/src/keying/userDeviceState/userDeviceState.ts",
       "at 30a318fc7, before the core replaced it, under Bun 1.4.3.",
     ],
-    (scene) => [
-      ...stateCases(scene),
-      ...refusalCases(scene),
-      ...probeCases(scene),
-    ],
+    [stateCases, refusalCases, probeCases],
     {
-      [UNSIGNED]: sceneOperation((args: { state: unknown }) =>
-        normalizeUnsignedUserDeviceState(args.state),
-      ),
-      [SIGNED]: sceneOperation((args: { state: unknown }) =>
-        normalizeSignedUserDeviceState(args.state),
-      ),
-      [HASH]: sceneOperation((args: { state: UnsignedUserDeviceState }) =>
-        computeUserDeviceStateHash(args.state),
-      ),
+      [UNSIGNED]: sceneOperationOn("state", normalizeUnsignedUserDeviceState),
+      [SIGNED]: sceneOperationOn("state", normalizeSignedUserDeviceState),
+      [HASH]: sceneOperationOn("state", computeUserDeviceStateHash),
     },
   );
 });
