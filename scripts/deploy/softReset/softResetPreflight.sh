@@ -79,7 +79,10 @@ case "$MODE" in
         # app.env would ship an app that cannot sync. A rebuilt log starts empty.
         for manifest in BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON VITE_TRANSPARENCY_TRUST_MANIFEST_JSON; do
           [[ -z "${!manifest:-}" ]] ||
-            bun scripts/exportTransparencyManifest.ts --tier "$TIER" --genesis-tree-size 0 --verify-env "$manifest"
+            bun scripts/exportTransparencyManifest.ts --tier "$TIER" --genesis-tree-size 0 --verify-env "$manifest" || {
+              echo "$manifest does not pin an empty $TRANSPARENCY_ACTIVE_LOG_ID; \`bun run rotate:transparency-log $TIER\` replaces it." >&2
+              exit 1
+            }
         done
       )
     fi

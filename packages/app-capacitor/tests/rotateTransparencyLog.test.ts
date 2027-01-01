@@ -247,6 +247,31 @@ test("a rotation that cannot keep the three files consistent changes none of the
     },
     "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON must hold exactly the active log",
   );
+  await expectRefusal(
+    {
+      ...files,
+      "witness.env": files["witness.env"].replace(
+        "ALLOWED_LOGS_JSON='[",
+        `ALLOWED_LOGS_JSON='[{"origin":"${BASE}/shards/org"},`,
+      ),
+    },
+    "WITNESS_ALLOWED_LOGS_JSON must hold exactly the active log",
+  );
+  // Independent witnessing must not quietly become self-hosted.
+  await expectRefusal(
+    {
+      ...files,
+      "worker.env": files["worker.env"].replace(
+        "witness.tearleads.com/w4+",
+        "witness.example.org/main+",
+      ),
+    },
+    "external witnesses must accept a new log first",
+  );
+  await expectRefusal(
+    { ...files, "witness.env": `${files["witness.env"]}export OTHER=1\n` },
+    "Rewriting witness.env would change more than its transparency settings",
+  );
   // A setting that shares a line with a rotated one would be lost with it.
   await expectRefusal(
     {
@@ -260,21 +285,24 @@ test("a rotation that cannot keep the three files consistent changes none of the
   );
 }, 60_000);
 
-test.each([
-  ["the active log", BASE],
-  ["another tier's log", "transparency.tearleads.com/v1/staging/r2"],
-  ["a shard log", `${BASE}/shards/org`],
-])(
-  "--log-id refuses %s",
-  async (_name, logId) => {
-    await expectRefusal(await tierFiles(), "must be a fresh epoch under", [
+test("--log-id only skips ahead on the tier's own log", async () => {
+  const files = await tierFiles({ logId: `${BASE}/r5` });
+  for (const logId of [
+    `${BASE}/r5`,
+    `${BASE}/r2`,
+    BASE,
+    `${BASE}/shards/org`,
+    "transparency.tearleads.com/v1/staging/r6",
+  ])
+    await expectRefusal(files, "The new log ID must be", [
       "prod",
       "--log-id",
       logId,
     ]);
-  },
-  60_000,
-);
+  const run = await rotate(files, ["prod", "--log-id", `${BASE}/r8`]);
+  expect(run.exitCode, run.stderr).toBe(0);
+  expect(run.stdout).toContain(`from ${BASE}/r5 to ${BASE}/r8.`);
+}, 60_000);
 
 test.each([
   [[]],

@@ -13,13 +13,13 @@ tier before any other deploy. `bun run soft-reset` runs this itself when the
 live database already holds the configured log.
 
 The new log ID defaults to the next epoch: .../v1/<tier>, then /r2, /r3, and so
-on. Never reuse an old one: witnesses and clients remember its history.
-Witness counts and quorum carry over. All three files are checked against each
+on. --log-id can only skip ahead, because witnesses and clients remember the
+history of every earlier log. Witness counts and quorum carry over. All three files are checked against each
 other before any is replaced, and the originals are kept as <file>.bak-<time>
 beside them, or in --backup-dir.
 
-Only the self-hosted witness (witness.env) rotates here. External witnesses
-must accept the new log first; see docs/keying-design/witnessing.md.
+Only a quorum of self-hosted witnesses (witness.env) rotates here. External
+witnesses must accept the new log first; see docs/keying-design/witnessing.md.
 USAGE
 }
 
@@ -28,6 +28,9 @@ fail() {
   return 1
 }
 
+# worker.env names the active log, so it is replaced last: a rotation cut short
+# leaves the old log active, and running this again replaces all three.
+ENV_FILES=(app.env witness.env worker.env)
 MANIFEST_NAMES=(
   BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON
   VITE_TRANSPARENCY_TRUST_MANIFEST_JSON
@@ -41,21 +44,49 @@ TRANSPARENCY_NAMES=(
   "${MANIFEST_NAMES[@]}"
 )
 
-next_log_id() {
-  local current="$1" base="$2" epoch="${1#"$2"/r}"
-  if [[ "$current" == "$base" ]]; then
-    echo "$base/r2"
-  elif [[ "$current" == "$base/r$epoch" && "$epoch" =~ ^[1-9][0-9]{0,8}$ ]]; then
-    echo "$base/r$((epoch + 1))"
-  else
-    fail "Cannot pick the log ID after $current; pass --log-id."
+# The epoch a log ID names: 1 for .../v1/<tier>, N for .../v1/<tier>/rN, and
+# nothing for any other ID.
+log_epoch() {
+  local log_id="$1" base="$2" epoch="${1#"$2"/r}"
+  if [[ "$log_id" == "$base" ]]; then
+    echo 1
+  elif [[ "$log_id" == "$base/r$epoch" && "$epoch" =~ ^[1-9][0-9]{0,8}$ ]]; then
+    echo "$epoch"
+  fi
+}
+
+# The generator writes one log witnessed only by this tier's own slots, so
+# rewriting any other configuration would silently drop part of it.
+require_one_self_hosted_log() {
+  local name slots allowed
+  for name in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON TRANSPARENCY_WITNESS_CONFIG_JSON; do
+    if ! jq -e --arg id "$TRANSPARENCY_ACTIVE_LOG_ID" \
+      'length == 1 and .[0].logId == $id' <<<"${!name:-}" >/dev/null 2>&1; then
+      fail "$name must hold exactly the active log; rotate other logs by hand."
+      return 1
+    fi
+  done
+  slots="$(_source_env_file "$SECRETS/witness.env" && printf '%s' "${WITNESS_SLOTS_JSON:-}")"
+  allowed="$(_source_env_file "$SECRETS/witness.env" && printf '%s' "${WITNESS_ALLOWED_LOGS_JSON:-}")"
+  if ! jq -e --arg id "$TRANSPARENCY_ACTIVE_LOG_ID" \
+    'length == 1 and .[0].origin == $id' <<<"$allowed" >/dev/null 2>&1; then
+    fail "WITNESS_ALLOWED_LOGS_JSON must hold exactly the active log; rotate other logs by hand."
+    return 1
+  fi
+  # A policy names a witness by ID, or by a vkey that starts with that ID.
+  if ! jq -e -s '
+    (.[0][0].witnesses | map(.witnessId // (.vkey | split("+")[0])) | sort) ==
+    (.[1] | map(.witnessId) | sort)' \
+    <<<"$TRANSPARENCY_WITNESS_CONFIG_JSON $slots" >/dev/null 2>&1; then
+    fail "The witness quorum is not exactly witness.env's slots; external witnesses must accept a new log first (docs/keying-design/witnessing.md)."
   fi
 }
 
 # Everything an env file sets besides the transparency settings, to prove a
-# rewrite left the rest of the file alone.
+# rewrite left the rest of the file alone. In an empty environment bash can take
+# itself for a remote login and run ~/.bashrc, hence --norc.
 other_settings() {
-  env -i PATH="$PATH" bash -c '
+  env -i PATH="$PATH" bash --norc -c '
     set -a
     source "$1" >/dev/null
     set +a
@@ -107,7 +138,7 @@ stage_files() {
 # Loads the staged files the way the deploys do and checks they agree.
 check_staged_files() {
   local file name
-  for file in worker.env app.env; do
+  for file in "${ENV_FILES[@]}"; do
     if [[ "$(other_settings "$SECRETS/$file")" != "$(other_settings "$STAGED/$file")" ]]; then
       fail "Rewriting $file would change more than its transparency settings; rotate it by hand."
       return 1
@@ -115,7 +146,7 @@ check_staged_files() {
   done
   (
     unset "${TRANSPARENCY_NAMES[@]}"
-    for file in app.env worker.env witness.env; do
+    for file in "${ENV_FILES[@]}"; do
       _source_env_file "$STAGED/$file"
     done
     bun "$REPO_ROOT/packages/witness/scripts/validateWitnessEnv.ts"
@@ -177,13 +208,7 @@ main() {
   if [[ ! -f "$SECRETS/witness.env" ]]; then
     fail "$TIER has no witness.env, so external witnesses must accept a new log first; see docs/keying-design/witnessing.md."
   fi
-  # The generator writes one log, so rewriting would drop any other.
-  for name in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON TRANSPARENCY_WITNESS_CONFIG_JSON; do
-    if ! jq -e --arg id "$TRANSPARENCY_ACTIVE_LOG_ID" \
-      'length == 1 and .[0].logId == $id' <<<"${!name:-}" >/dev/null 2>&1; then
-      fail "$name must hold exactly the active log; rotate other logs by hand."
-    fi
-  done
+  require_one_self_hosted_log
   for name in "${MANIFEST_NAMES[@]}"; do
     if [[ -n "${!name:-}" ]] && ! grep -qE "^(export )?$name=" "$SECRETS/app.env"; then
       fail "$name is set outside $SECRETS/app.env; move it there first."
@@ -191,9 +216,15 @@ main() {
   done
 
   local base="transparency.$TF_VAR_domain/v1/$TIER" old_log_id="$TRANSPARENCY_ACTIVE_LOG_ID"
-  [[ -n "$log_id" ]] || log_id="$(next_log_id "$old_log_id" "$base")"
-  if [[ "$log_id" == "$old_log_id" || "$log_id" != "$base/"?* || "$log_id" == "$base/shards/"* ]]; then
-    fail "The new log ID must be a fresh epoch under $base/, not '$log_id'."
+  local old_epoch new_epoch
+  old_epoch="$(log_epoch "$old_log_id" "$base")"
+  if [[ -z "$log_id" ]]; then
+    [[ -n "$old_epoch" ]] || fail "Cannot pick the log ID after $old_log_id; pass --log-id."
+    log_id="$base/r$((old_epoch + 1))"
+  fi
+  new_epoch="$(log_epoch "$log_id" "$base")"
+  if [[ -z "$new_epoch" || "$new_epoch" -le "${old_epoch:-1}" ]]; then
+    fail "The new log ID must be $base/r<N>, later than $old_log_id, not '$log_id'."
   fi
 
   # Staged beside the originals, so each replacement is one rename.
@@ -205,12 +236,10 @@ main() {
   local stamp
   stamp="$(date +%Y%m%d-%H%M%S)"
   backup_dir="${backup_dir:-$SECRETS}"
-  for file in worker.env witness.env app.env; do
+  for file in "${ENV_FILES[@]}"; do
     cp -p "$SECRETS/$file" "$backup_dir/$file.bak-$stamp"
   done
-  # worker.env names the active log, so it goes last: a rotation cut short
-  # leaves the old log active, and running this again replaces all three.
-  for file in app.env witness.env worker.env; do
+  for file in "${ENV_FILES[@]}"; do
     mv -f "$STAGED/$file" "$SECRETS/$file"
   done
   echo "Rotated the $TIER transparency log from $old_log_id to $log_id."

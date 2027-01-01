@@ -208,7 +208,9 @@ step, `rotate-transparency-log`, and keeps the originals in the run's `private`
 directory until the reset completes. If a run stops after that step but before
 `maintenance`, the live tier still serves the old log: restore the originals
 before deploying anything, or keep the new files for the next reset. The reset
-also refuses a client manifest in `app.env` that does not pin the configured log.
+also refuses a client manifest in `app.env` that does not pin the configured log
+at tree size `0`, such as one from a disaster-recovery cutover; rotate by hand
+first to replace it.
 
 For any other reset, rotate by hand just before it:
 
@@ -219,10 +221,12 @@ bun run rotate:transparency-log prod
 [`rotateTransparencyLog.sh`](../../scripts/admin/rotateTransparencyLog.sh)
 generates new log and witness seeds, keeps the witness count and quorum, and
 rewrites `worker.env`, `witness.env`, and the client manifests already in
-`app.env` together, after checking them against each other. Until the reset, the
-live database still holds the old log, so do not deploy the API, witness, or
-apps in between. Clients never accept a `logId` their manifest does not pin:
-rebuild desktop and mobile releases that shipped the old one.
+`app.env` together, after checking them against each other. It refuses a quorum
+with any [external witness](#cutting-over-to-independent-external-c2sp-witnesses),
+which must accept the new log first. Until the reset, the live database still
+holds the old log, so do not deploy the API, witness, or apps in between.
+Clients never accept a `logId` their manifest does not pin: rebuild desktop and
+mobile releases that shipped the old one.
 
 ## Cutting Over To Independent External C2SP Witnesses
 
