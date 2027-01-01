@@ -23,6 +23,7 @@ import {
   plainRecordSchema,
   positiveIntegerSchema,
   sha256HexStringSchema,
+  whenWellFormed,
 } from "../../schema";
 import {
   DOCUMENT_DEK_LOG_PAGE_LIMIT,
@@ -128,7 +129,7 @@ export const DocumentDekLogResponseSchema =
           path: ["epochs"],
         });
       }
-    }),
+    }, whenWellFormed),
     [documentDekLogSingleKeyringRefinement],
   );
 
@@ -192,28 +193,22 @@ export type DocumentSyncPullPageResponse = z.infer<
   typeof DocumentSyncPullPageResponseSchema
 >;
 
-function contentKeyEpochOf(bundle: unknown): number | null {
-  if (typeof bundle !== "object" || bundle === null) return null;
-  const contentKeyEpoch: unknown = Reflect.get(bundle, "contentKeyEpoch");
-  return typeof contentKeyEpoch === "number" ? contentKeyEpoch : null;
-}
-
 /**
  * The client already holds the current epoch's bundle, so the array holds the
  * distinct older epochs that served updates cite; the client rejects any epoch
- * not older than the one it planned against. Field issues do not stop this
- * object refinement, so it judges only epochs that parsed.
+ * not older than the one it planned against.
  */
 function addHistoricalContentKeyBundleIssues(
-  response: { readonly contentKeyBundles: unknown },
+  response: {
+    readonly contentKeyBundles: ReadonlyArray<{
+      readonly contentKeyEpoch: number;
+    }>;
+  },
   context: z.RefinementCtx,
 ): void {
-  if (!Array.isArray(response.contentKeyBundles)) return;
   const seenEpochs = new Set<number>();
   // forEach skips holes exactly as arraySchema's item validation does.
-  response.contentKeyBundles.forEach((bundle: unknown, index: number) => {
-    const contentKeyEpoch = contentKeyEpochOf(bundle);
-    if (contentKeyEpoch === null) return;
+  response.contentKeyBundles.forEach(({ contentKeyEpoch }, index) => {
     if (seenEpochs.has(contentKeyEpoch)) {
       context.addIssue({
         code: "custom",
@@ -281,10 +276,7 @@ export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
       MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
     ),
   }).superRefine((response, context) => {
-    if (
-      response.pullPage !== undefined &&
-      response.pullPage.hasMore !== (response.pullPage.nextCursor !== null)
-    ) {
+    if (response.pullPage.hasMore !== (response.pullPage.nextCursor !== null)) {
       context.addIssue({
         code: "custom",
         message: "pull page continuation does not match hasMore",
@@ -292,9 +284,8 @@ export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
       });
     }
     if (
-      response.pullPage !== undefined &&
       (response.pullPage.throughUpdateId === null) !==
-        (response.pullPage.throughUpdateCount === 0)
+      (response.pullPage.throughUpdateCount === 0)
     ) {
       context.addIssue({
         code: "custom",
@@ -304,7 +295,7 @@ export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
     }
     addCommitLsnIssues(response, context);
     addHistoricalContentKeyBundleIssues(response, context);
-  }),
+  }, whenWellFormed),
   [
     documentSyncResponseCommitLsnModeRefinement,
     documentSyncResponseCommitLsnSentinelRefinement,

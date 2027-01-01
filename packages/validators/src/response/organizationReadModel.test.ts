@@ -1,76 +1,15 @@
 import { expect, test } from "bun:test";
+import { brokenCopies } from "../brokenCopies.testUtils";
 import { isOrganizationReadModelResponse } from "./organizationReadModel";
-
-const organizationId = "organization-1";
-const directory = {
+import {
+  directory,
+  grant,
+  grants,
+  groupMemberships,
+  groups,
   organizationId,
-  profileDocumentId: null,
-  users: [],
-};
-const groups = {
-  organizationId,
-  memberGroupId: "member-group-1",
-  groups: [
-    {
-      groupId: "group-1",
-      organizationId,
-
-      createdAt: "2026-07-16T00:00:00.000Z",
-      isBuiltin: true,
-      currentState: {
-        stateHash: "group-state-1",
-        version: 1,
-        keyEpoch: 1,
-        keyFingerprint: "group-key-fingerprint-1",
-        memberCount: 1,
-      },
-    },
-  ],
-};
-const organizationPolicy = {
-  organizationId,
-  currentState: {
-    stateHash: "organization-state-1",
-    version: 1,
-    keyEpoch: 1,
-    keyFingerprint: "organization-key-fingerprint-1",
-    memberCount: 1,
-  },
-};
-const grant = {
-  accessLevel: "admin",
-  containerId: "container-1",
-  createdAt: "2026-07-16T00:00:00.000Z",
-  depth: 0,
-  isBuiltin: true,
-  metadataAccessEpoch: 1,
-  metadataAccessStateHash: "manifest-1",
-  metadataDocumentId: "document-1",
-  parentId: null,
-  updatedAt: "2026-07-16T00:00:00.000Z",
-  subjectType: "group",
-  subjectId: "group-1",
-  userId: null,
-  signingKeyFingerprint: null,
-  groupId: "group-1",
-};
-const grants = { organizationId, grants: [grant] };
-const groupMemberships = {
-  organizationId,
-  deletedGroupIds: [],
-  groups: [
-    {
-      groupId: "member-group-1",
-      stateHash: "member-state-1",
-      members: [
-        {
-          userId: "user-1",
-          role: "admin",
-        },
-      ],
-    },
-  ],
-};
+  organizationPolicy,
+} from "./organizationReadModel.testFixtures";
 
 test("validates organization read-model snapshots and deltas", () => {
   expect(
@@ -112,6 +51,37 @@ test("validates organization read-model snapshots and deltas", () => {
       lanes: {},
     }),
   ).toBe(true);
+});
+
+test("refuses a read model with a malformed row without throwing", () => {
+  const lanes = {
+    directory,
+    grants,
+    groupMemberships,
+    groups,
+    organizationPolicy,
+  };
+  const answer = {
+    version: 6,
+    mode: "snapshot",
+    organizationId,
+    nextCursor: "cursor-1",
+    hasMore: false,
+    currentUser: { isOrgAdmin: true },
+    lanes,
+  };
+  expect(isOrganizationReadModelResponse(answer)).toBe(true);
+  for (const malformed of [
+    { grants: { ...grants, grants: [null] } },
+    { groups: { ...groups, groups: [null] } },
+    { groupMemberships: { ...groupMemberships, groups: [{}] } },
+  ]) {
+    const broken = { ...answer, lanes: { ...lanes, ...malformed } };
+    expect(isOrganizationReadModelResponse(broken)).toBe(false);
+  }
+  for (const broken of brokenCopies(answer)) {
+    expect(() => isOrganizationReadModelResponse(broken)).not.toThrow();
+  }
 });
 
 test("rejects legacy protocols and incomplete snapshots", () => {

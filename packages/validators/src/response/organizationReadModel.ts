@@ -4,7 +4,7 @@ import {
   registerJsonSchemaView,
 } from "../jsonSchema";
 import { organizationReadModelResponseRuntimeRefinements } from "../organizationReadModelRefinements";
-import { arraySchema } from "../schema";
+import { arraySchema, whenWellFormed } from "../schema";
 import {
   OrganizationContainerGrantResponseShape,
   OrganizationDirectoryCurrentUserResponseShape,
@@ -263,7 +263,10 @@ function withReadModelRefinements<
   Schema extends z.ZodType<OrganizationReadModelResponseView>,
 >(schema: Schema) {
   return registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(schema.refine(hasValidReadModelSemantics), schema),
+    registerJsonSchemaView(
+      schema.refine(hasValidReadModelSemantics, whenWellFormed),
+      schema,
+    ),
     organizationReadModelResponseRuntimeRefinements,
   );
 }
