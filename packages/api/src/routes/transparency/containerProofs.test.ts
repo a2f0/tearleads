@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { accessEvents } from "@tearleads/api-shared/schema";
 import {
-  isContainerCreateWithMetadataDocumentResponse,
   isContainerDeleteResponse,
   isContainerKekLogResponse,
   isContainerReciteResponse,
@@ -12,126 +11,47 @@ import {
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
-import {
-  buildCreateRequest,
-  withMetadataDocumentForCreate,
-} from "../../../test/helpers/containers/containerCreateRequests";
 import { buildContainerDeleteRequest } from "../../../test/helpers/containers/containerDelete";
 import {
   buildMoveRequest,
   buildRekeyRequest,
   buildRevokeRequest,
-  loadPrincipalPoliciesForContainerPaths,
 } from "../../../test/helpers/containers/containerMutationRotations";
 import { buildReciteRequest } from "../../../test/helpers/containers/containerRecite";
 import { buildGrantRequest } from "../../../test/helpers/containers/containerShareRequests";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
-  bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
 import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
-import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
-import {
-  buildManagedGroupGrantMutation,
-  signGroupSuccessor,
-  submitSuccessor,
-} from "../../../test/helpers/principals/rotatedReadGroupGrant";
-import {
-  createWitnessedTransparencyRouteApp,
-  registerActorInTransparencyLog,
-  transparencyAuthHeaders,
-  verifyProofEnvelopeInRust,
-} from "../../../test/helpers/transparencyProofFixtures";
+import { registerActorInTransparencyLog } from "../../../test/helpers/transparencyProofFixtures";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
-
-type PinnedCheckpoint = { readonly root: string; readonly size: number };
+import {
+  createChildContainerWithMetadata,
+  grantReadGroupToContainer,
+  setupPinnedTransparencyActor,
+} from "./transparencyRoute.testFixtures";
 
 describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () => {
   test("all 8 container routes and both writer-projection queries serve Rust-verified proofs", async () => {
-    const { app, provisioned, witness } =
-      await createWitnessedTransparencyRouteApp("s6a-containers", 0x85);
-    const alice = await registerActorInTransparencyLog(app);
+    const { alice, app, getJson, orgId, postJson, root, verifyAndAdvancePin } =
+      await setupPinnedTransparencyActor("s6a-containers", 0x85);
     const bob = await registerActorInTransparencyLog(app);
-    const root = await bootstrapRoot(alice);
-    const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
-
-    let pinnedSeen: PinnedCheckpoint | undefined;
-    let pinnedWitnessed: PinnedCheckpoint | undefined;
-    const pinnedHeaders = (jsonBody: boolean) =>
-      transparencyAuthHeaders(
-        alice.token,
-        pinnedSeen && pinnedWitnessed
-          ? {
-              [provisioned.logId]: {
-                seenTreeSize: pinnedSeen.size,
-                witnessedTreeSize: pinnedWitnessed.size,
-              },
-            }
-          : undefined,
-        jsonBody,
-      );
-    const postJson = async (path: string, body: unknown) => {
-      const res = await app.request(path, {
-        body: JSON.stringify(body),
-        headers: pinnedHeaders(true),
-        method: "POST",
-      });
-      expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
-      return res.json();
-    };
-    const verifyAndAdvancePin = async (
-      envelope: unknown,
-      minInclusions: number,
-    ) => {
-      const bundle = await verifyProofEnvelopeInRust({
-        envelope,
-        minInclusions,
-        pinnedSeen,
-        pinnedWitnessed,
-        provisioned,
-        witness,
-      });
-      pinnedSeen = {
-        root: bundle.currentCheckpoint.logRoot,
-        size: bundle.currentCheckpoint.treeSize,
-      };
-      pinnedWitnessed = {
-        root: bundle.witnessedCheckpoint.logRoot,
-        size: bundle.witnessedCheckpoint.treeSize,
-      };
-      return bundle;
-    };
-    const createLoggedChild = async () => {
-      const containerId = crypto.randomUUID();
-      const created = await postJson(
-        "/containers/with-metadata-document",
-        await withMetadataDocumentForCreate({
-          container: await buildCreateRequest({
-            containerId,
-            parent: root.bundle,
-            parentKekState: root.kekState,
-            signer: alice,
-          }),
-          parent: root.bundle,
-          signer: alice,
-        }),
-      );
-      expect(isContainerCreateWithMetadataDocumentResponse(created)).toBe(true);
-      await verifyAndAdvancePin(created.transparencyProof, 3);
-      return {
-        bundle: await accessManifestFromContainerResponse(created.container),
-        containerId,
-        kek: await kekStateFromContainerResponse(created.container),
-        metadataDocumentId: created.metadataDocument.id as string,
-      };
-    };
 
     // 1. POST /containers/with-metadata-document (child + sibling destination)
-    const child = await createLoggedChild();
-    const sibling = await createLoggedChild();
+    const child = await createChildContainerWithMetadata({
+      actor: alice,
+      postJson,
+      root,
+      verifyAndAdvancePin,
+    });
+    const sibling = await createChildContainerWithMetadata({
+      actor: alice,
+      postJson,
+      root,
+      verifyAndAdvancePin,
+    });
     let childBundle = child.bundle;
     let childKek = child.kek;
 
@@ -208,12 +128,9 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
     );
 
     // 7. GET /containers/:containerId/kek-log
-    const kekLogRes = await app.request(
+    const kekLogJson = await getJson(
       `/containers/${child.containerId}/kek-log`,
-      { headers: pinnedHeaders(false), method: "GET" },
     );
-    expect(kekLogRes.status, await kekLogRes.clone().text()).toBe(200);
-    const kekLogJson = await kekLogRes.json();
     expect(isContainerKekLogResponse(kekLogJson)).toBe(true);
     expect(kekLogJson.epochs.length).toBeGreaterThanOrEqual(4);
     await verifyAndAdvancePin(
@@ -260,49 +177,23 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
     // 10. Group-grant child, then POST /containers/:containerId/delete
     //     (proves BOTH container + torn-down metadata document purge_proof leaves),
     //     then POST /containers/writer-projections/query (includeDeletionProofs).
-    const readGroupId = crypto.randomUUID();
-    await postJson(
-      `/organizations/${orgId}/groups`,
-      await createGroupRequest({
+    const { mutationResponse: groupMutation } = await grantReadGroupToContainer(
+      {
         actor: alice,
-        groupId: readGroupId,
-        includeActorAsAdmin: true,
-        name: "DeleteProofReaders",
-      }),
-    );
-    const readGroupPolicy = await loadVerifiedPrincipalPolicy(
-      db,
-      "group",
-      readGroupId,
-    );
-    const grantedGroup = await signGroupSuccessor({
-      actor: alice,
-      current: readGroupPolicy,
-      grants: [{ accessLevel: "read", containerId: child.containerId }],
-    });
-    const prevPath = [root.bundle, sibling.bundle, childBundle];
-    const groupMutation = await submitSuccessor({
-      actor: alice,
-      containerMutation: await buildManagedGroupGrantMutation({
-        accessLevel: "read",
-        actor: alice,
+        app,
         container: {
           bundle: childBundle,
-          kekState: childKek,
-          plaintextKek: new Uint8Array(32).fill(9),
+          containerId: child.containerId,
+          kek: childKek,
         },
+        groupName: "DeleteProofReaders",
+        organizationId: orgId,
         parentKekState: sibling.kek,
-        policy: grantedGroup.policy,
-        previousContainerPath: prevPath,
-        principalPolicies: await loadPrincipalPoliciesForContainerPaths([
-          prevPath,
-        ]),
-      }),
-      groupId: readGroupId,
-      organizationId: orgId,
-      request: (path, init) => app.request(path, init),
-      successor: grantedGroup,
-    });
+        plaintextKekFill: 9,
+        postGroup: postJson,
+        previousContainerPath: [root.bundle, sibling.bundle, childBundle],
+      },
+    );
     childBundle = await accessManifestFromContainerResponse(groupMutation);
     const deleteRes = await postJson(
       `/containers/${child.containerId}/delete`,
