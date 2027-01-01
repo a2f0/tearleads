@@ -57,7 +57,8 @@ export interface PrincipalStateExternalAuthority {
   keyFingerprint: string;
 }
 
-export interface UnsignedPrincipalState {
+/** What a state says as it was given: nothing here is computed from it. */
+interface PrincipalStateHeader {
   principalType: ManagedRecipientPrincipalType;
   principalId: string;
   version: number;
@@ -65,6 +66,14 @@ export interface UnsignedPrincipalState {
   keyEpoch: number;
   encapsulationPublicKey: string;
   keyFingerprint: string;
+  externalAuthority: PrincipalStateExternalAuthority | null;
+  signedAt: string;
+  signerDeviceId: string;
+  signerUserId: string;
+  signerUserKeyFingerprint: string;
+}
+
+export interface UnsignedPrincipalState extends PrincipalStateHeader {
   membershipMode: PrincipalStateMembershipMode;
   membershipRoot: string;
   memberEnvelopesRoot: string;
@@ -73,33 +82,16 @@ export interface UnsignedPrincipalState {
   payloadCiphertextHash: string;
   memberCount: number;
   grantCount: number;
-  externalAuthority: PrincipalStateExternalAuthority | null;
-  signedAt: string;
-  signerDeviceId: string;
-  signerUserId: string;
-  signerUserKeyFingerprint: string;
 }
 
 export type PrincipalStateSigningInput = UnsignedPrincipalState;
 
-export interface PrincipalStateHeaderInput {
-  principalType: ManagedRecipientPrincipalType;
-  principalId: string;
-  version: number;
-  prevStateHash: string | null;
-  keyEpoch: number;
-  encapsulationPublicKey: string;
-  keyFingerprint: string;
+export interface PrincipalStateHeaderInput extends PrincipalStateHeader {
   members: PrincipalStateMember[];
   memberEnvelopes: PrincipalStateMemberEnvelope[];
   projection: PrincipalProjectionMember[];
   grants: PrincipalContainerGrant[];
   payloadCiphertext: string;
-  externalAuthority: PrincipalStateExternalAuthority | null;
-  signedAt: string;
-  signerDeviceId: string;
-  signerUserId: string;
-  signerUserKeyFingerprint: string;
 }
 
 export interface SignedPrincipalState extends UnsignedPrincipalState {

@@ -10,16 +10,16 @@ import {
   beside,
   casesOf,
   type NamedArgs,
+  policyVectorHeader,
   policyWorld,
-  recorded,
+  recordedAnswer,
   type VectorSignerKey,
 } from "./principalPolicyVectorCases.testFixtures";
 import {
   bundleOf,
   envelopeOf,
-  publicKeyOf,
+  signerPublicKeyOf,
   type VectorEntry,
-  withPolicySignaturesSaidTo,
 } from "./principalPolicyVectors.testFixtures";
 
 const BUNDLE = "verifyPrincipalPolicyBundle";
@@ -277,41 +277,18 @@ interface BundleArgs {
   readonly localCheckpoint?: never;
 }
 
-async function verifyWith(signaturesVerify: boolean, args: BundleArgs) {
-  const { value: result, asked } = await withPolicySignaturesSaidTo(
-    signaturesVerify,
-    () =>
-      verifyPrincipalPolicyBundle({
-        bundle: args.bundle,
-        externalAuthority: args.externalAuthority,
-        expectedReference: args.expectedReference,
-        localCheckpoint: args.localCheckpoint,
-        signerPublicKeys: args.signerPublicKeys.map((key) => ({
-          userId: key.userId as string,
-          signingKeyFingerprint: key.signingKeyFingerprint as string,
-          signingPublicKey: publicKeyOf(key),
-        })),
-      } as never),
+const verifyWith = (signaturesVerify: boolean, args: BundleArgs) =>
+  recordedAnswer(signaturesVerify, () =>
+    verifyPrincipalPolicyBundle({
+      ...args,
+      signerPublicKeys: args.signerPublicKeys.map(signerPublicKeyOf),
+    }),
   );
-  if (!result.ok) {
-    throw result.error;
-  }
-  if (!result.value.history) {
-    throw new Error("a verified bundle holds its history");
-  }
-  return recorded({ ...result.value, history: result.value.history }, asked);
-}
 
 test("policy bundles answer as their recorded vectors say", async () => {
   await expectKeyingVectorFile(
     "principal/policy_bundle.jsonl",
-    [
-      "verifyPrincipalPolicyBundle, with every signature said to verify and",
-      "(signatureRefused) with every one said not to. A signer's key is spelled",
-      "as its length and the byte it is filled with.",
-      "Recorded from packages/crypto/src/keying/principalPolicy at df0f5b51e,",
-      "before the core replaced it, under Bun 1.4.3.",
-    ],
+    policyVectorHeader(BUNDLE),
     casesOf(BUNDLE, await bundleCases()),
     {
       [BUNDLE]: (args: BundleArgs) => verifyWith(true, args),

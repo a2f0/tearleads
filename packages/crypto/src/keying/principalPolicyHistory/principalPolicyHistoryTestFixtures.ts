@@ -12,6 +12,14 @@ import type {
   ReferencedPrincipalHead,
 } from "../principalPolicy/principalPolicyTypes";
 import {
+  chainEntry,
+  GROUP,
+  signerPublicKeyOf,
+  type VectorEntry,
+  type VectorSignerKey,
+  withPolicySignaturesSaidTo,
+} from "../principalPolicy/principalPolicyVectors.testFixtures";
+import {
   createPrincipalPolicyHistoryVerifier,
   restorePrincipalPolicyHistoryVerifier,
 } from "./principalPolicyHistory";
@@ -32,6 +40,25 @@ export function historyHead(
     keyEpoch: state.keyEpoch,
     keyFingerprint: state.keyFingerprint,
   };
+}
+
+/** The history a verifier issues for `entries` of `GROUP`, which `admin` signed. */
+export async function verifiedHistoryOf(
+  entries: readonly VectorEntry[],
+  admin: VectorSignerKey,
+) {
+  const verifier = createPrincipalPolicyHistoryVerifier(GROUP);
+  const { value: appended } = await withPolicySignaturesSaidTo(true, () =>
+    verifier.append({
+      entries: entries.map(chainEntry),
+      signerPublicKeys: [signerPublicKeyOf(admin)],
+    }),
+  );
+  const { indexNodes } = accepted(appended);
+  const last = entries.at(-1);
+  if (!last) throw new Error("missing entry");
+  const history = accepted(verifier.finish(historyHead(last.state)));
+  return { history, indexNodes, last };
 }
 
 export async function historyFixture() {

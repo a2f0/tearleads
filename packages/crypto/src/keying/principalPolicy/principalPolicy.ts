@@ -12,6 +12,7 @@ import { dischargePrincipalPolicySignatures } from "./principalPolicySignatures"
 import { verifyOversizedPolicyChainInCore } from "./principalPolicyStreamChain";
 import type {
   NormalizedPrincipalPolicyStateChainEntry,
+  PrincipalPolicySnapshot,
   VerifiedPrincipalPolicy,
   VerifiedPrincipalPolicySnapshot,
   VerifyPrincipalPolicyBundleInput,
@@ -99,9 +100,22 @@ async function settlePolicyChain(
   });
 }
 
-function verifiedFields(
-  history: NormalizedPrincipalPolicyStateChainEntry[],
-): Omit<VerifiedPrincipalPolicySnapshot, symbol> {
+/** The policy `snapshot` holds, once its chain is accepted on `evidence`. */
+async function verifiedFields(
+  snapshot: PrincipalPolicySnapshot,
+  evidence: Omit<PolicyChainToCross, keyof PrincipalPolicySnapshot>,
+): Promise<Omit<VerifiedPrincipalPolicySnapshot, symbol>> {
+  const chain: PolicyChainToCross = {
+    previousStates: snapshot.previousStates,
+    currentState: snapshot.currentState,
+    currentProjection: snapshot.currentProjection,
+    currentGrants: snapshot.currentGrants,
+    ...evidence,
+  };
+  const crossed = crossPolicyChain(chain);
+  const history = crossed
+    ? await settlePolicyChain(crossed)
+    : await verifyOversizedPolicyChainInCore(chain);
   const current = history.at(-1);
   if (!current) {
     throw new Error(
@@ -137,27 +151,20 @@ export async function verifyPrincipalPolicyBundle({
 }: VerifyPrincipalPolicyBundleInput): Promise<
   KeyingVerificationResult<VerifiedPrincipalPolicy>
 > {
-  return runVerifier(async () => {
-    const chain: PolicyChainToCross = {
-      previousStates: bundle.previousStates,
-      currentState: bundle.currentState,
-      currentProjection: bundle.currentProjection,
-      currentGrants: bundle.currentGrants,
-      signerPublicKeys,
-      externalAuthority,
-      expectedReference,
-      localCheckpoint,
-      currentArtifacts: {
-        ciphertext: bundle.currentPayload?.ciphertext,
-        memberEnvelopes: bundle.currentMemberEnvelopes,
-      },
-    };
-    const crossed = crossPolicyChain(chain);
-    const history = crossed
-      ? await settlePolicyChain(crossed)
-      : await verifyOversizedPolicyChainInCore(chain);
-    return makeVerifiedPrincipalPolicy(verifiedFields(history));
-  });
+  return runVerifier(async () =>
+    makeVerifiedPrincipalPolicy(
+      await verifiedFields(bundle, {
+        signerPublicKeys,
+        externalAuthority,
+        expectedReference,
+        localCheckpoint,
+        currentArtifacts: {
+          ciphertext: bundle.currentPayload?.ciphertext,
+          memberEnvelopes: bundle.currentMemberEnvelopes,
+        },
+      }),
+    ),
+  );
 }
 
 export async function verifyPrincipalPolicySnapshot({
@@ -168,21 +175,14 @@ export async function verifyPrincipalPolicySnapshot({
 }: VerifyPrincipalPolicySnapshotInput): Promise<
   KeyingVerificationResult<VerifiedPrincipalPolicySnapshot>
 > {
-  return runVerifier(async () => {
-    const chain: PolicyChainToCross = {
-      previousStates: snapshot.previousStates,
-      currentState: snapshot.currentState,
-      currentProjection: snapshot.currentProjection,
-      currentGrants: snapshot.currentGrants,
-      signerPublicKeys,
-      externalAuthority,
-      expectedReference,
-      localCheckpoint: null,
-    };
-    const crossed = crossPolicyChain(chain);
-    const history = crossed
-      ? await settlePolicyChain(crossed)
-      : await verifyOversizedPolicyChainInCore(chain);
-    return makeVerifiedPrincipalPolicySnapshot(verifiedFields(history));
-  });
+  return runVerifier(async () =>
+    makeVerifiedPrincipalPolicySnapshot(
+      await verifiedFields(snapshot, {
+        signerPublicKeys,
+        externalAuthority,
+        expectedReference,
+        localCheckpoint: null,
+      }),
+    ),
+  );
 }

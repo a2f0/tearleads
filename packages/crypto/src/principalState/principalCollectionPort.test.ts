@@ -71,6 +71,25 @@ test("a collection item of another type is refused", async () => {
   }
 });
 
+test("an item longer than a request carries is refused by its collection", () => {
+  const long = "x".repeat(600_000);
+  expect(() => normalizePrincipalStateMembers([{ userId: long }])).toThrow(
+    "Principal state members are larger than a keying request carries",
+  );
+  expect(() =>
+    normalizePrincipalProjectionMembers([
+      { userId: long, role: "member", identityBundleFingerprint: "1" },
+    ]),
+  ).toThrow("Principal projection is larger than a keying request carries");
+  expect(() =>
+    normalizePrincipalContainerGrants([
+      { containerId: long, accessLevel: "read" },
+    ]),
+  ).toThrow(
+    "Principal container grants are larger than a keying request carries",
+  );
+});
+
 const kem = bytesToBase64(new Uint8Array(1568).fill(1));
 const wrapped = bytesToBase64(new Uint8Array(3184).fill(1));
 const enveloped = (userId: string) => ({

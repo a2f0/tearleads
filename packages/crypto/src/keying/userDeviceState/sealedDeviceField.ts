@@ -5,6 +5,7 @@ import {
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
+import { keyingDomainBytes } from "../core/canonical";
 import { throwVerification } from "../core/shared";
 
 /**
@@ -13,6 +14,14 @@ import { throwVerification } from "../core/shared";
  * server stores it and cannot read it.
  */
 const SEALED_OVERHEAD_BYTES = AES_GCM_IV_BYTES + AES_GCM_TAG_BYTES;
+
+/** What binds a sealed field of `domain` to the device it is of. */
+export function deviceFieldAdditionalData(
+  domain: string,
+  { userId, deviceId }: { readonly userId: string; readonly deviceId: string },
+): Uint8Array {
+  return keyingDomainBytes(domain, { version: 1, userId, deviceId });
+}
 
 /** Canonical base64 of an IV, 1 to `maxPlaintextBytes` bytes, and a tag. */
 export function readSealedDeviceField(
