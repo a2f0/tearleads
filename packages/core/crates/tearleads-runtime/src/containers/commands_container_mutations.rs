@@ -22,6 +22,7 @@ use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::sync_refused_moves::clear_refused_move_for_state;
+use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_stored_device::{
     resolve_active_peer_claim_signer, resolve_record_writer_for_signer,
 };
@@ -67,7 +68,7 @@ fn resolve_metadata_writer<H: EngineHostCallbacks>(
         state
             .sync
             .as_ref()
-            .map(|rt| rt.engine.config().user_id.as_str())
+            .map(WasmSyncRuntime::user_id)
             .filter(|s| !s.is_empty())
     });
     let claim_signer = resolve_active_peer_claim_signer(storage, state, resolved_user);
@@ -128,7 +129,7 @@ pub(crate) fn ensure_system_container_core<H: EngineHostCallbacks>(
         state
             .sync
             .as_ref()
-            .map(|rt| rt.engine.config().user_id.as_str())
+            .map(WasmSyncRuntime::user_id)
             .filter(|s| !s.is_empty())
     });
     let claim_signer = resolve_active_peer_claim_signer(&mut storage, state, resolved_user);

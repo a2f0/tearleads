@@ -8,7 +8,9 @@ use tearleads_proto::v1::{
     verify_container_delete_event_response::Outcome,
 };
 
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+};
 
 const SERVICE: &str = "tearleads.core.v1.ContainerKeyingService";
 const ROOT: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
@@ -67,13 +69,11 @@ fn a_body_is_answered_with_its_path_in_order() {
     };
     assert_eq!(value.authorizing_container_manifest_hashes, [ROOT, CHILD]);
     let other = body().replace("container.delete", "container.revoke");
-    let Some(Outcome::Refusal(refusal)) = call(Some(&other)).unwrap().outcome else {
-        panic!("another event's body was normalized");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        call(Some(&other)).unwrap().outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::InvalidDomain,
-        "container delete event body must use container.delete",
+        "container delete event body must use container.delete"
     );
     assert_malformed(&call(None).unwrap_err(), "body is required");
 }

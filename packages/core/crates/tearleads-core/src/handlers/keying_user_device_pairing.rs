@@ -7,12 +7,11 @@ use tearleads_proto::v1::{
     FormatDevicePairingTokenRequest, FormatDevicePairingTokenResponse,
     ParseDevicePairingTokenRequest, ParseDevicePairingTokenResponse,
     VerifyDevicePairingRequestRequest, VerifyDevicePairingRequestResponse,
-    device_pairing_approval_tag_response, format_device_pairing_sas_code_response,
-    format_device_pairing_token_response, verify_device_pairing_request_response,
+    device_pairing_approval_tag_response,
 };
 
 use crate::CoreError;
-use crate::handlers::answer::outcome_of;
+use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::invalid;
 use crate::keying::device::pairing::{
     device_pairing_approval_tag, device_pairing_request, format_device_pairing_sas_code,
@@ -37,7 +36,6 @@ pub(super) fn parse_device_pairing_token_rpc(
 pub(super) fn format_device_pairing_token_rpc(
     request: &FormatDevicePairingTokenRequest,
 ) -> Result<FormatDevicePairingTokenResponse, CoreError> {
-    use format_device_pairing_token_response::Outcome;
     let token = request
         .token
         .as_ref()
@@ -47,40 +45,23 @@ pub(super) fn format_device_pairing_token_rpc(
         &token.pairing_nonce_hex,
         &token.commitment_hex,
     );
-    Ok(FormatDevicePairingTokenResponse {
-        outcome: Some(outcome_of(
-            formatted,
-            |value| Outcome::Value(value.to_string()),
-            Outcome::Refusal,
-        )),
-    })
+    Ok(respond(formatted.map(|value| value.to_string())))
 }
 
 pub(super) fn format_device_pairing_sas_code_rpc(
     request: &FormatDevicePairingSasCodeRequest,
 ) -> FormatDevicePairingSasCodeResponse {
-    use format_device_pairing_sas_code_response::Outcome;
-    FormatDevicePairingSasCodeResponse {
-        outcome: Some(outcome_of(
-            format_device_pairing_sas_code(&request.commitment_hex),
-            Outcome::Value,
-            Outcome::Refusal,
-        )),
-    }
+    respond(format_device_pairing_sas_code(&request.commitment_hex))
 }
 
 pub(super) fn verify_device_pairing_request_rpc(
     request: &VerifyDevicePairingRequestRequest,
 ) -> Result<VerifyDevicePairingRequestResponse, CoreError> {
-    use verify_device_pairing_request_response::Outcome;
     let mut obligations = Obligations::new();
     let answer = read_artifact(request.request.as_ref(), "request", |pairing| {
         device_pairing_request(pairing, &mut obligations)
     })?;
-    Ok(VerifyDevicePairingRequestResponse {
-        obligations: obligations.into_wire(),
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
-    })
+    Ok(respond_owing(answer, obligations))
 }
 
 pub(super) fn device_pairing_approval_tag_rpc(

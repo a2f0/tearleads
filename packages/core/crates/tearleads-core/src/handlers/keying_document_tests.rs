@@ -1,74 +1,10 @@
 use tearleads_proto::v1::{
-    ArtifactJson, CommittedDocumentPeer, ContentRecordNonceDomainHashRequest,
-    ContentRecordNonceDomainHashResponse, DocumentPeerCounter, DocumentPeerFrontier,
-    DocumentPeerOwner, DocumentPeerVerdictKind, DocumentUpdatePeers, ErrorResponse, JsValueKind,
-    JudgeDocumentPeerSpansRequest, JudgeDocumentPeerSpansResponse, KeyingRefusal,
-    KeyingVerificationCode, content_record_nonce_domain_hash_response::Outcome,
+    CommittedDocumentPeer, DocumentPeerCounter, DocumentPeerFrontier, DocumentPeerOwner,
+    DocumentPeerVerdictKind, DocumentUpdatePeers, ErrorResponse, JudgeDocumentPeerSpansRequest,
+    JudgeDocumentPeerSpansResponse,
 };
 
-use crate::encode_lower_hex;
-use crate::handlers::testing::{
-    artifact, assert_malformed, assert_reads_an_artifact, assert_verification_refusal,
-    noted_artifact, rpc_call,
-};
-
-const METHOD: &str = "tearleads.core.v1.DocumentKeyingService/ContentRecordNonceDomainHash";
-
-/// An artifact the TypeScript accepted, and the digest it gave it.
-const ACCEPTED: &str = r#"{"version":1,"organizationId":"organization-1","objectKind":"document","objectId":"document-1","contentKeyEpoch":3,"encryptionSuite":"aes-256-gcm-hkdf-sha256-record-key","contentRecordId":"123e4567-e89b-42d3-a456-426614174000"}"#;
-const DIGEST: &str = "3525525510c4eee473e4a72bd25b1842d23731d918fff60185e8d3df36feaf4e";
-
-/// The digest or the refusal the method answers an artifact with.
-fn call(domain: Option<ArtifactJson>) -> Result<Result<Vec<u8>, KeyingRefusal>, ErrorResponse> {
-    let response: ContentRecordNonceDomainHashResponse =
-        rpc_call(METHOD, &ContentRecordNonceDomainHashRequest { domain })?;
-    Ok(match response.outcome.unwrap() {
-        Outcome::Digest(digest) => Ok(digest),
-        Outcome::Refusal(refusal) => Err(refusal),
-    })
-}
-
-#[test]
-fn an_accepted_artifact_is_answered_with_its_digest() {
-    let digest = call(Some(artifact(ACCEPTED))).unwrap().unwrap();
-    assert_eq!(encode_lower_hex(&digest), DIGEST);
-}
-
-#[test]
-fn a_refused_artifact_is_answered_with_its_refusal_and_not_an_rpc_error() {
-    let refused = ACCEPTED.replace(r#""contentKeyEpoch":3"#, r#""contentKeyEpoch":0"#);
-    let refusal = call(Some(artifact(&refused))).unwrap().unwrap_err();
-    assert_verification_refusal(
-        &refusal,
-        KeyingVerificationCode::InvalidShape,
-        "content record nonce domain.contentKeyEpoch must be a positive integer",
-    );
-}
-
-#[test]
-fn a_noted_value_is_refused_as_the_value_it_was() {
-    let stand_in = ACCEPTED.replace(r#""organization-1""#, r#""organization-\ufffd""#);
-    // The id the stand-in is of: its last code unit is a lone surrogate.
-    let mut id: Vec<u16> = "organization-".encode_utf16().collect();
-    id.push(0xd800);
-    let noted = noted_artifact(
-        &stand_in,
-        &["organizationId"],
-        JsValueKind::IllFormedString,
-        &id,
-    );
-    let refusal = call(Some(noted)).unwrap().unwrap_err();
-    assert_verification_refusal(
-        &refusal,
-        KeyingVerificationCode::InvalidShape,
-        "payload.payload.organizationId must be well-formed Unicode",
-    );
-}
-
-#[test]
-fn a_request_that_is_not_well_formed_is_an_rpc_error() {
-    assert_reads_an_artifact(call, "domain", ACCEPTED);
-}
+use crate::handlers::testing::{assert_malformed, rpc_call};
 
 const PEER_SPANS_METHOD: &str = "tearleads.core.v1.DocumentKeyingService/JudgeDocumentPeerSpans";
 const DEVICE_A_ID: &str = "11111111-2222-4333-8444-555555555555";

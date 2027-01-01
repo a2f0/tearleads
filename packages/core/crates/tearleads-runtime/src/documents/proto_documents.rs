@@ -30,7 +30,7 @@ use crate::documents::proto_documents_attribution::{
     handle_list_document_attribution, handle_verify_provenance_bundle,
 };
 use crate::documents::proto_documents_encode::{
-    decode_opt_stop_index, encode_attachment_info, encode_blame_report_proto,
+    decode_document_key, decode_opt_stop_index, encode_attachment_info, encode_blame_report_proto,
     encode_raw_field_value, encode_row_data, extract_blob_override,
 };
 use crate::documents::proto_documents_mutations::{
@@ -277,9 +277,8 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         &mut self,
         request: InspectDocumentBlameRequest,
     ) -> Result<InspectDocumentBlameResponse, Self::Error> {
-        let local_id = require_non_empty(&request.local_id, "localId")?;
-        let app_kind = validate_opt_non_empty(request.app_kind.as_deref(), "appKind")?
-            .unwrap_or(DOCUMENTS_APP_KIND);
+        let (local_id, app_kind) =
+            decode_document_key(&request.local_id, request.app_kind.as_deref())?;
         let max_characters = match request.max_characters {
             None => None,
             Some(0) => {

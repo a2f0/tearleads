@@ -90,46 +90,36 @@ fn seed_oplog_rpc_fixture(h: &mut ProtoHarness) -> TestRes<()> {
     open_req.user_id = Some("user-bob".to_owned());
     let _: OpenDocumentSessionResponse = h.call(&sess_rpc("OpenDocumentSession"), &open_req)?;
 
-    let _ = apply_doc_session_edit(
-        h,
-        "oplog-doc-1",
-        document_session_edit::Edit::SetField(SetFieldSessionEdit {
-            key: "firstName".to_owned(),
-            value: Some("Grace".to_owned()),
-        }),
-        DocumentSessionCommitMode::Immediate,
-    )?;
-    let _ = apply_doc_session_edit(
-        h,
-        "oplog-doc-1",
-        document_session_edit::Edit::UpsertRow(UpsertRowSessionEdit {
+    let mut edit = |edit| {
+        apply_doc_session_edit(h, "oplog-doc-1", edit, DocumentSessionCommitMode::Immediate)
+            .map(|_| ())
+    };
+    edit(document_session_edit::Edit::SetField(SetFieldSessionEdit {
+        key: "firstName".to_owned(),
+        value: Some("Grace".to_owned()),
+    }))?;
+    edit(document_session_edit::Edit::UpsertRow(
+        UpsertRowSessionEdit {
             row_id: "row-1".to_owned(),
             fields: HashMap::from([("email".to_owned(), "grace@v2".to_owned())]),
             replace_all_fields: false,
             user_id: Some("user-bob".to_owned()),
             at: None,
-        }),
-        DocumentSessionCommitMode::Immediate,
-    )?;
-    let _ = apply_doc_session_edit(
-        h,
-        "oplog-doc-1",
-        document_session_edit::Edit::SpliceText(SpliceTextSessionEdit {
+        },
+    ))?;
+    edit(document_session_edit::Edit::SpliceText(
+        SpliceTextSessionEdit {
             pos: 6,
             delete_len: 7,
             insert: String::new(),
             encoding: TextSpliceEncoding::Unicode.into(),
-        }),
-        DocumentSessionCommitMode::Immediate,
-    )?;
-    let _ = apply_doc_session_edit(
-        h,
-        "oplog-doc-1",
-        document_session_edit::Edit::DeleteRow(DeleteRowSessionEdit {
+        },
+    ))?;
+    edit(document_session_edit::Edit::DeleteRow(
+        DeleteRowSessionEdit {
             row_id: "row-1".to_owned(),
-        }),
-        DocumentSessionCommitMode::Immediate,
-    )?;
+        },
+    ))?;
     let _: CloseDocumentSessionResponse = h.call(
         &sess_rpc("CloseDocumentSession"),
         &CloseDocumentSessionRequest {
@@ -157,129 +147,114 @@ fn seed_oplog_rpc_fixture(h: &mut ProtoHarness) -> TestRes<()> {
     )
 }
 
-#[test]
-fn proto_oplog_blame_rpcs_return_field_history_row_history_and_tombstones() -> TestRes<()> {
+/// What the four inspections answer about the fixture's document, as of `stop_index`.
+struct Inspected {
+    field: InspectFieldHistoryResponse,
+    row: InspectRowHistoryResponse,
+    regions: InspectDeletedRegionsResponse,
+    rows: InspectDeletedRowsResponse,
+}
+
+fn inspect_fixture(stop_index: Option<i64>) -> TestRes<Inspected> {
     let mut h = ProtoHarness::open_migrated()?;
     seed_oplog_rpc_fixture(&mut h)?;
+    let local_id = "oplog-doc-1".to_owned();
+    let rpc = |op: &str| format!("tearleads.engine.v1.EngineDocumentService/{op}");
+    let inspected = Inspected {
+        field: h.call(
+            &rpc("InspectFieldHistory"),
+            &InspectFieldHistoryRequest {
+                local_id: local_id.clone(),
+                field_key: "firstName".to_owned(),
+                app_kind: None,
+                stop_index,
+            },
+        )?,
+        row: h.call(
+            &rpc("InspectRowHistory"),
+            &InspectRowHistoryRequest {
+                local_id: local_id.clone(),
+                row_id: "row-1".to_owned(),
+                app_kind: None,
+                stop_index,
+            },
+        )?,
+        regions: h.call(
+            &rpc("InspectDeletedRegions"),
+            &InspectDeletedRegionsRequest {
+                local_id: local_id.clone(),
+                app_kind: None,
+                stop_index,
+            },
+        )?,
+        rows: h.call(
+            &rpc("InspectDeletedRows"),
+            &InspectDeletedRowsRequest {
+                local_id: local_id.clone(),
+                app_kind: None,
+                stop_index,
+            },
+        )?,
+    };
+    for answered in [
+        &inspected.field.local_id,
+        &inspected.row.local_id,
+        &inspected.regions.local_id,
+        &inspected.rows.local_id,
+    ] {
+        assert_eq!(answered, &local_id);
+    }
+    assert_eq!(inspected.field.field_key, "firstName");
+    assert_eq!(inspected.row.row_id, "row-1");
+    Ok(inspected)
+}
 
-    let fh: InspectFieldHistoryResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectFieldHistory",
-        &InspectFieldHistoryRequest {
-            local_id: "oplog-doc-1".to_owned(),
-            field_key: "firstName".to_owned(),
-            app_kind: None,
-            stop_index: None,
-        },
-    )?;
-    assert_eq!(fh.entries.len(), 2);
-    assert_eq!(fh.entries[0].value.as_deref(), Some("Ada"));
-    assert_eq!(user_of(fh.entries[0].writer.as_ref()), Some("user-alice"));
-    assert_eq!(fh.entries[1].value.as_deref(), Some("Grace"));
-    assert_eq!(user_of(fh.entries[1].writer.as_ref()), Some("user-bob"));
+#[test]
+fn proto_oplog_blame_rpcs_return_field_history_row_history_and_tombstones() -> TestRes<()> {
+    let found = inspect_fixture(None)?;
 
-    let rh: InspectRowHistoryResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectRowHistory",
-        &InspectRowHistoryRequest {
-            local_id: "oplog-doc-1".to_owned(),
-            row_id: "row-1".to_owned(),
-            app_kind: None,
-            stop_index: None,
-        },
-    )?;
-    let actions: Vec<&str> = rh.entries.iter().map(|e| e.action.as_str()).collect();
-    assert_eq!(actions, vec!["created", "updated", "deleted"]);
+    let fields = &found.field.entries;
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].value.as_deref(), Some("Ada"));
+    assert_eq!(user_of(fields[0].writer.as_ref()), Some("user-alice"));
+    assert_eq!(fields[1].value.as_deref(), Some("Grace"));
+    assert_eq!(user_of(fields[1].writer.as_ref()), Some("user-bob"));
 
-    let dr: InspectDeletedRegionsResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectDeletedRegions",
-        &InspectDeletedRegionsRequest {
-            local_id: "oplog-doc-1".to_owned(),
-            app_kind: None,
-            stop_index: None,
-        },
-    )?;
-    assert_eq!(dr.regions.len(), 1);
-    assert_eq!(dr.regions[0].text, "secret ");
-    assert_eq!(user_of(dr.regions[0].author.as_ref()), Some("user-alice"));
-    assert_eq!(user_of(dr.regions[0].deleter.as_ref()), Some("user-bob"));
+    assert_eq!(actions(&found.row), ["created", "updated", "deleted"]);
 
-    let drows: InspectDeletedRowsResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectDeletedRows",
-        &InspectDeletedRowsRequest {
-            local_id: "oplog-doc-1".to_owned(),
-            app_kind: None,
-            stop_index: None,
-        },
-    )?;
-    assert_eq!(drows.rows.len(), 1);
-    assert_eq!(drows.rows[0].row_id, "row-1");
+    let regions = &found.regions.regions;
+    assert_eq!(regions.len(), 1);
+    assert_eq!(regions[0].text, "secret ");
+    assert_eq!(user_of(regions[0].author.as_ref()), Some("user-alice"));
+    assert_eq!(user_of(regions[0].deleter.as_ref()), Some("user-bob"));
+
+    let rows = &found.rows.rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].row_id, "row-1");
     assert_eq!(
-        drows.rows[0].fields.get("email").map(String::as_str),
+        rows[0].fields.get("email").map(String::as_str),
         Some("grace@v2")
     );
-    assert_eq!(
-        user_of(drows.rows[0].created_by.as_ref()),
-        Some("user-alice")
-    );
-    assert_eq!(user_of(drows.rows[0].deleted_by.as_ref()), Some("user-bob"));
+    assert_eq!(user_of(rows[0].created_by.as_ref()), Some("user-alice"));
+    assert_eq!(user_of(rows[0].deleted_by.as_ref()), Some("user-bob"));
     Ok(())
+}
+
+fn actions(row: &InspectRowHistoryResponse) -> Vec<&str> {
+    row.entries.iter().map(|e| e.action.as_str()).collect()
 }
 
 /// The document was made at the first stop. All else happened later.
 #[test]
 fn proto_oplog_blame_rpcs_answer_as_of_the_stop_they_name() -> TestRes<()> {
-    let mut h = ProtoHarness::open_migrated()?;
-    seed_oplog_rpc_fixture(&mut h)?;
-    let local_id = "oplog-doc-1".to_owned();
-
-    let field: InspectFieldHistoryResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectFieldHistory",
-        &InspectFieldHistoryRequest {
-            local_id: local_id.clone(),
-            stop_index: Some(0),
-            field_key: "firstName".to_owned(),
-            ..Default::default()
-        },
-    )?;
-    let values: Vec<_> = field.entries.iter().map(|e| e.value.as_deref()).collect();
-    assert_eq!(
-        (field.local_id, values),
-        (local_id.clone(), vec![Some("Ada")])
-    );
-
-    let row: InspectRowHistoryResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectRowHistory",
-        &InspectRowHistoryRequest {
-            local_id: local_id.clone(),
-            stop_index: Some(0),
-            row_id: "row-1".to_owned(),
-            ..Default::default()
-        },
-    )?;
-    let actions: Vec<_> = row.entries.iter().map(|e| e.action.as_str()).collect();
-    assert_eq!((row.local_id, actions), (local_id.clone(), vec!["created"]));
-
-    let regions: InspectDeletedRegionsResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectDeletedRegions",
-        &InspectDeletedRegionsRequest {
-            local_id: local_id.clone(),
-            stop_index: Some(0),
-            ..Default::default()
-        },
-    )?;
-    assert_eq!(
-        (regions.local_id, regions.regions),
-        (local_id.clone(), vec![])
-    );
-
-    let rows: InspectDeletedRowsResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectDeletedRows",
-        &InspectDeletedRowsRequest {
-            local_id: local_id.clone(),
-            stop_index: Some(0),
-            ..Default::default()
-        },
-    )?;
-    assert_eq!((rows.local_id, rows.rows), (local_id, vec![]));
+    let found = inspect_fixture(Some(0))?;
+    let values: Vec<_> = (found.field.entries.iter())
+        .map(|e| e.value.as_deref())
+        .collect();
+    assert_eq!(values, [Some("Ada")]);
+    assert_eq!(actions(&found.row), ["created"]);
+    assert_eq!(found.regions.regions, []);
+    assert_eq!(found.rows.rows, []);
     Ok(())
 }
 

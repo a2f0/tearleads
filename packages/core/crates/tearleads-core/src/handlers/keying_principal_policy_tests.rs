@@ -8,7 +8,7 @@ use tearleads_proto::v1::{
     verify_principal_policy_chain_response::Outcome,
 };
 
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, rpc_call};
 use crate::handlers::vector_fixtures::{text, with_arguments};
 use crate::keying::limits::{
     MAX_KEYING_ARTIFACT_JSON_LENGTH, ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SIGNATURE_BYTES,
@@ -106,28 +106,24 @@ fn a_bundle_is_checked_against_its_payload_and_envelopes_behind_its_signatures()
     };
     let response = verify(&other_payload).unwrap();
     assert_eq!(response.obligations.len(), 1);
-    match response.outcome {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::HashMismatch,
-            "principal policy payload hash does not match current state",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        response.outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::HashMismatch,
+        "principal policy payload hash does not match current state"
+    );
 
     // A payload that held no text is refused, and not hashed as empty.
     let no_payload = VerifyPrincipalPolicyChainRequest {
         payload_ciphertext: None,
         ..bundle.clone()
     };
-    match verify(&no_payload).unwrap().outcome {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::InvalidShape,
-            "principal policy payload ciphertext must be a string",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        verify(&no_payload).unwrap().outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::InvalidShape,
+        "principal policy payload ciphertext must be a string"
+    );
 
     // The same chain as a snapshot's is not checked against either.
     let snapshot = VerifyPrincipalPolicyChainRequest {
@@ -149,14 +145,12 @@ fn a_chain_refused_before_its_signatures_names_none() {
     };
     let response = verify(&no_keys).unwrap();
     assert_eq!(response.obligations.len(), 0);
-    match response.outcome {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::InvalidShape,
-            "principal policy signers do not pair with their public keys",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        response.outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::InvalidShape,
+        "principal policy signers do not pair with their public keys"
+    );
 }
 
 #[test]
@@ -229,14 +223,12 @@ fn a_refused_chain_entry_is_answered_with_its_refusal() {
     use normalize_principal_policy_chain_entry_response::Outcome;
     let entry =
         entry_of("normalizePrincipalPolicyStateChainEntry of a state with another state's hash");
-    match normalize(Some(entry)).unwrap().outcome {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::HashMismatch,
-            "principal policy state hash does not match signed state",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        normalize(Some(entry)).unwrap().outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::HashMismatch,
+        "principal policy state hash does not match signed state"
+    );
     assert_malformed(&normalize(None).unwrap_err(), "entry is required");
 }
 

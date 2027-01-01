@@ -164,6 +164,11 @@ pub(crate) struct WasmSyncRuntime {
 }
 
 impl WasmSyncRuntime {
+    /// The user that the sync session belongs to, empty if none is signed in.
+    pub(crate) fn user_id(&self) -> &str {
+        &self.engine.config().user_id
+    }
+
     pub(crate) fn new(config: SyncEngineConfig) -> Self {
         Self {
             engine: SyncEngine::new(config),

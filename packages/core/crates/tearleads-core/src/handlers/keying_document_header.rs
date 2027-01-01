@@ -7,14 +7,13 @@ use tearleads_proto::v1::{
 
 use super::access::within_bound;
 use crate::CoreError;
-use crate::handlers::answer::outcome_of;
+use crate::handlers::answer::{respond, respond_owing_if_accepted};
 use crate::handlers::request::absent;
 use crate::keying::document::header::{WriteHeader, WriteHeaderInput, verify_write_header};
 use crate::keying::{JsValue, Obligations, canonical_text, read_artifact, read_artifacts};
 
 pub(super) fn read(request: &ReadWriteHeaderRequest) -> Result<ReadWriteHeaderResponse, CoreError> {
-    use tearleads_proto::v1::read_write_header_response::Outcome;
-    let answer = read_artifact(request.header.as_ref(), "header", |header| {
+    read_artifact(request.header.as_ref(), "header", |header| {
         if request.signed {
             let header = WriteHeader::normalize(header)?;
             return Ok(WriteHeaderRead {
@@ -30,10 +29,8 @@ pub(super) fn read(request: &ReadWriteHeaderRequest) -> Result<ReadWriteHeaderRe
             header: canonical_text(header.unsigned_draft())?,
             header_hash: Vec::new(),
         })
-    })?;
-    Ok(ReadWriteHeaderResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 /// `value[key]`, or `value` itself where it is no object: `undefined` for
@@ -45,7 +42,6 @@ fn part<'t>(value: JsValue<'t>, key: &str) -> JsValue<'t> {
 pub(super) fn verify(
     request: &VerifyWriteHeaderRequest,
 ) -> Result<VerifyWriteHeaderResponse, CoreError> {
-    use tearleads_proto::v1::verify_write_header_response::Outcome;
     within_bound(&[
         request.header.as_ref(),
         request.evidence.as_ref(),
@@ -84,16 +80,5 @@ pub(super) fn verify(
             })
         },
     )?;
-    Ok(match answer {
-        Ok(value) => VerifyWriteHeaderResponse {
-            obligations: obligations.into_wire(),
-            outcome: Some(Outcome::Value(value)),
-        },
-        // The verifier refuses before it reaches the signature or not at
-        // all, so a refusal is the whole answer.
-        Err(refusal) => VerifyWriteHeaderResponse {
-            obligations: Vec::new(),
-            outcome: Some(Outcome::Refusal(refusal.into())),
-        },
-    })
+    Ok(respond_owing_if_accepted(answer, obligations))
 }
