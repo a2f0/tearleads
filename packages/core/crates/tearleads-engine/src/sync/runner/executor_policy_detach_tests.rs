@@ -114,13 +114,13 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
     };
     let resolved = resolve(&valid_bundle).unwrap();
     assert_eq!(resolved.len(), 2);
-    let assert_refused = |bundle: &serde_json::Value, reason: &str| {
+    let assert_refused = |case: &str, bundle: &serde_json::Value, reason: &str| {
         let refusal = resolve(bundle).unwrap_err().to_string();
-        assert!(refusal.contains(reason), "{refusal}");
+        assert!(refusal.contains(reason), "{case}: {refusal}");
     };
 
-    // Refused: removed d1 signing under post-removal head h3.
     assert_refused(
+        "removed d1 signs under post-removal head h3",
         &json!({
             "previousStates": [],
             "currentState": state_json(1, &f.d1_at_h3, &f.d1_fp),
@@ -128,9 +128,10 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
         "not active at cited chain state",
     );
 
-    // Refused: monotonicity — v1 already proved chain v3 (where d1 was removed),
-    // so v2 cannot be signed by removed d1 citing pre-removal h1.
+    // v1 already proved chain v3 (where d1 was removed), so v2 cannot be signed by
+    // removed d1 citing pre-removal h1.
     assert_refused(
+        "removed d1 signs after a state that proves its removal",
         &json!({
             "previousStates": [{ "state": state_json(1, &f.d2_at_h3, &f.d2_fp) }],
             "currentState": state_json(2, &f.d1_at_h1, &f.d1_fp),
@@ -138,8 +139,8 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
         "already removed in an earlier policy state",
     );
 
-    // Refused: pre-enrollment citation d2@h1.
     assert_refused(
+        "d2 cites h1, from before its enrollment",
         &json!({
             "previousStates": [],
             "currentState": state_json(1, &f.d2_at_h1, &f.d2_fp),
@@ -147,8 +148,8 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
         "not active at cited chain state",
     );
 
-    // Refused: device key posing under root signer name.
     assert_refused(
+        "a device key signs under the root's name",
         &json!({
             "previousStates": [],
             "currentState": state_json(1, "root", &f.d2_fp),
