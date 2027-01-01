@@ -1,34 +1,17 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { groups } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
 import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
 import {
   putGroupPolicy,
   readCommittedGroupPolicy,
 } from "../../../test/helpers/principals/principalPolicy";
 import {
-  registerAndAuthenticateWithOrganization,
-  registeredUser,
-} from "../../../test/helpers/registerUser";
+  expectJsonErrorResponse,
+  setupOrgAdminAndMemberWithGroup,
+} from "../../../test/helpers/principals/principalRouteFixtures";
 
 test("a direct group admin cannot manage policy without built-in Admins authority", async () => {
-  const orgAdmin = createTestUser();
-  const organizationId =
-    await registerAndAuthenticateWithOrganization(orgAdmin);
-  const groupAdmin = await registeredUser();
-  await addOrganizationMember({
-    actor: orgAdmin,
-    member: groupAdmin,
-    organizationId,
-  });
-
-  const groupId = crypto.randomUUID();
-  await db.insert(groups).values({
-    id: groupId,
-    organizationId,
-  });
+  const { groupAdmin, groupId, orgAdmin, organizationId } =
+    await setupOrgAdminAndMemberWithGroup();
   const projection = [
     { userId: orgAdmin.userId, role: "admin" as const },
     { userId: groupAdmin.userId, role: "admin" as const },
@@ -62,8 +45,5 @@ test("a direct group admin cannot manage policy without built-in Admins authorit
     signedState: successor,
   });
 
-  expect(response.status).toBe(403);
-  expect(await response.json()).toEqual({
-    error: "Organization admin required",
-  });
+  await expectJsonErrorResponse(response, 403, "Organization admin required");
 }, 10_000);

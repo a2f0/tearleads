@@ -1,11 +1,8 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
 import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
 import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
 import { createOwnedTree } from "../../../test/helpers/containers/ownedContainerTree";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
@@ -15,12 +12,11 @@ import {
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import {
   prepareRotation,
+  prepareTwoLevelCarriedRekeyTree,
   putPolicy,
 } from "../../../test/helpers/principals/policyRotationFixture";
-import { registerUser } from "../../../test/helpers/registerUser";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
-import { routeApp } from "../../routeApp";
 
 // #2340 finding 1. A policy rotation rematerializes the root, which is a
 // rotation like any other: with a user granted two levels below it, the
@@ -29,63 +25,8 @@ import { routeApp } from "../../routeApp";
 // only with that rekey carried after the rematerializations.
 
 test("a policy rotation carries the levels above a granted container", async () => {
-  const grantee = createTestUser();
-  await registerUser(grantee);
-  await authenticate(grantee);
-  let tree: {
-    lower: string;
-    upper: string;
-    upperBundle: Awaited<
-      ReturnType<typeof accessManifestFromContainerResponse>
-    >;
-    upperKek: Awaited<ReturnType<typeof kekStateFromContainerResponse>>;
-  } | null = null;
-  const prepared = await prepareRotation({
-    beforeSigning: async (owner, root) => {
-      const upper = await createChildContainer({ parent: root, signer: owner });
-      const upperBundle = await accessManifestFromContainerResponse(upper);
-      const upperKek = await kekStateFromContainerResponse(upper);
-      const lower = await createChildContainer({
-        parent: { bundle: upperBundle, kekState: upperKek },
-        parentPath: [root.bundle],
-        signer: owner,
-      });
-      const lowerBundle = await accessManifestFromContainerResponse(lower);
-      const granted = await routeApp.request(
-        `/containers/${lower.containerId}/share`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${owner.token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(
-            await buildContainerGrantRequest({
-              parentKekState: upperKek,
-              previous: lowerBundle,
-              previousContainerPath: [root.bundle, upperBundle, lowerBundle],
-              previousKekState: await kekStateFromContainerResponse(lower),
-              recipient: grantee,
-              signer: owner,
-            }),
-          ),
-        },
-      );
-      expect(granted.status, (await granted.clone().text()).slice(0, 300)).toBe(
-        200,
-      );
-      tree = {
-        lower: lower.containerId,
-        upper: upper.containerId,
-        upperBundle,
-        upperKek,
-      };
-      // Creating children never moves the root's head or epoch.
-      return root;
-    },
-  });
-  invariant(tree, "expected the tree");
-  const { upper, upperBundle, upperKek } = tree;
+  const { carriedUpper, prepared, upper } =
+    await prepareTwoLevelCarriedRekeyTree();
 
   const refused = await putPolicy(prepared);
   expect(refused.status, (await refused.clone().text()).slice(0, 300)).toBe(
@@ -106,18 +47,7 @@ test("a policy rotation carries the levels above a granted container", async () 
     )?.stateHash,
   ).toBe(prepared.currentPolicy.stateHash);
 
-  // Signed against the root epoch the same batch mints, and placed where the
-  // client puts it: parent-first, between the rematerializations.
-  const carriedUpper = await buildRekeyRequest({
-    parentKekState: prepared.rootRekey.kekState,
-    previous: upperBundle,
-    previousContainerPath: [prepared.rootRekey.bundle, upperBundle],
-    previousKekState: upperKek,
-    // The path cites the policy this very batch rotates, so like the root
-    // rekey it must cite the successor.
-    replacementPrincipalPolicy: prepared.nextPolicy,
-    signer: prepared.owner,
-  });
+  // Placed where the client puts it: parent-first, between the rematerializations.
   const [rootRekey, ...metadataMutations] = prepared.containerMutations;
   invariant(rootRekey, "expected the root rekey");
   const committed = await putPolicy(prepared, [

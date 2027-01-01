@@ -5,30 +5,28 @@ import {
   organizationRosterEntries,
   principalPolicyCommits,
 } from "@tearleads/api-shared/schema";
-import { computePrincipalStateHash } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import {
-  isCommitOrganizationGroupPolicyResponse,
-  ORGANIZATION_TWO_FACTOR_ERROR_CODES,
-} from "@tearleads/validators/response";
+import { ORGANIZATION_TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { withGroupMembershipContainerMutations } from "../../../test/helpers/organizations/organizationMembershipGrants";
-import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
 import {
   expectPrincipalStateHashes,
   loadDefaultOrganization,
-  signDirectoryPolicySuccessor,
   submitPolicyCommitRequest,
 } from "../../../test/helpers/principals/compoundPolicyFixtures";
 import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
+import {
+  expectCommittedGroupPolicyResponse,
+  expectJsonErrorResponse,
+  signGroupSuccessorWithOrganizationDirectory,
+} from "../../../test/helpers/principals/principalRouteFixtures";
 import {
   registeredUser,
   registerUser,
 } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
-import { loadAuthoritativeOrganizationGroupHeads } from "../../workflows/organizations/groups/organizationGroupDirectoryValidation";
 import { getPrincipalPolicyForStateWithExecutor } from "../../workflows/principals/reads/getCurrentPrincipalPolicy";
 
 async function prepareCompoundPolicy(input: {
@@ -37,63 +35,22 @@ async function prepareCompoundPolicy(input: {
   groupPayload?: Record<string, unknown>;
 }) {
   const organization = await loadDefaultOrganization(input.actor.userId);
-  const groupState = await getCurrentPrincipalState(
-    "group",
-    organization.memberGroupId,
-    db,
-  );
-  invariant(groupState, "expected Members policy");
-  const groupBundle = await getPrincipalPolicyForStateWithExecutor(
-    db,
-    groupState,
-  );
-  const groupPolicy = await signPrincipalStateBundle({
-    principalType: "group",
-    principalId: organization.memberGroupId,
-    version: groupState.version + 1,
-    prevStateHash: groupState.stateHash,
-    keyEpoch: groupState.keyEpoch,
-    encapsulationPublicKey: groupState.encapsulationPublicKey,
-    keyFingerprint: groupState.keyFingerprint,
-    members: groupBundle.currentProjection.map(({ userId }) => ({ userId })),
-    projection: groupBundle.currentProjection,
-    grants: groupBundle.currentGrants,
-    externalAuthority: null,
-    payloadCiphertext:
-      input.groupPayload === undefined
-        ? groupBundle.currentPayload.ciphertext
-        : Buffer.from(JSON.stringify(input.groupPayload)).toString("base64"),
-    signedAt: "2026-08-11T12:00:00.000Z",
-    signerUserId: input.actor.userId,
-    signerUserKeyFingerprint: input.actor.fingerprint,
-    signingPrivateKey: input.actor.signing.signingPrivateKey,
-    memberEnvelopes: groupBundle.currentMemberEnvelopes.envelopes,
+  const signed = await signGroupSuccessorWithOrganizationDirectory({
+    actor: input.actor,
+    commitNextGroupHead: input.commitNextGroupHead,
+    groupId: organization.memberGroupId,
+    groupSignedAt: "2026-08-11T12:00:00.000Z",
+    orgSignedAt: "2026-08-11T12:00:01.000Z",
+    ...(input.groupPayload === undefined
+      ? {}
+      : {
+          payloadCiphertext: Buffer.from(
+            JSON.stringify(input.groupPayload),
+          ).toString("base64"),
+        }),
   });
-  const nextGroupHead = {
-    principalType: "group" as const,
-    principalId: organization.memberGroupId,
-    version: groupPolicy.state.version,
-    keyEpoch: groupPolicy.state.keyEpoch,
-    stateHash: await computePrincipalStateHash(groupPolicy.state),
-    keyFingerprint: groupPolicy.state.keyFingerprint,
-  };
-  const currentHeads = await loadAuthoritativeOrganizationGroupHeads({
-    executor: db,
-    organizationId: organization.organizationId,
-  });
-  const groupHeads = input.commitNextGroupHead
-    ? currentHeads.map((head) =>
-        head.principalId === nextGroupHead.principalId ? nextGroupHead : head,
-      )
-    : currentHeads;
-  const { organizationPolicy, previousOrganizationStateHash } =
-    await signDirectoryPolicySuccessor({
-      actor: input.actor,
-      groupHeads,
-      organization,
-      signedAt: "2026-08-11T12:00:01.000Z",
-    });
   return {
+    ...signed,
     groupPolicy: await withGroupMembershipContainerMutations({
       actor: input.actor,
       currentPolicy: await loadVerifiedPrincipalPolicy(
@@ -101,13 +58,8 @@ async function prepareCompoundPolicy(input: {
         "group",
         organization.memberGroupId,
       ),
-      signedState: groupPolicy,
+      signedState: signed.groupPolicy,
     }),
-    nextGroupHead,
-    organization,
-    organizationPolicy,
-    previousGroupStateHash: groupState.stateHash,
-    previousOrganizationStateHash,
   };
 }
 
@@ -158,13 +110,8 @@ test("group policy commits atomically advance the signed organization directory"
     commitNextGroupHead: true,
   });
 
-  const response = await commitPrepared(actor, prepared);
-
-  expect(response.status).toBe(200);
-  const body = await response.json();
-  invariant(
-    isCommitOrganizationGroupPolicyResponse(body),
-    "expected compound policy response",
+  const body = await expectCommittedGroupPolicyResponse(
+    await commitPrepared(actor, prepared),
   );
   expect(body.groupPolicy.head.stateHash).toBe(
     prepared.nextGroupHead.stateHash,
@@ -174,21 +121,42 @@ test("group policy commits atomically advance the signed organization directory"
   );
 });
 
+async function expectPreparedCommitRejected(options: {
+  readonly beforeCommit?: (
+    prepared: Awaited<ReturnType<typeof prepareCompoundPolicy>>,
+  ) => Promise<void>;
+  readonly commitOverrides?: (
+    prepared: Awaited<ReturnType<typeof prepareCompoundPolicy>>,
+  ) => Parameters<typeof commitPrepared>[2];
+  readonly error: string;
+  readonly groupPayload?: Record<string, unknown>;
+  readonly status: number;
+}): Promise<void> {
+  const actor = await registeredUser();
+  const prepared = await prepareCompoundPolicy({
+    actor,
+    commitNextGroupHead: true,
+    ...(options.groupPayload === undefined
+      ? {}
+      : { groupPayload: options.groupPayload }),
+  });
+  await options.beforeCommit?.(prepared);
+  await expectJsonErrorResponse(
+    await commitPrepared(actor, prepared, options.commitOverrides?.(prepared)),
+    options.status,
+    options.error,
+  );
+  await expectCompoundUnchanged(prepared);
+}
+
 test.each([{}, { name: "Other" }, { name: "Mem\u200bbers" }])(
   "group successors cannot discard or change their encrypted creation metadata: %j",
   async (groupPayload) => {
-    const actor = await registeredUser();
-    const prepared = await prepareCompoundPolicy({
-      actor,
-      commitNextGroupHead: true,
-      groupPayload,
-    });
-    const response = await commitPrepared(actor, prepared);
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
+    await expectPreparedCommitRejected({
       error: "Group metadata cannot change during a policy update",
+      groupPayload,
+      status: 400,
     });
-    await expectCompoundUnchanged(prepared);
   },
 );
 
@@ -203,12 +171,11 @@ test("a stateless group row blocks organization policy commits", async () => {
     organizationId: prepared.organization.organizationId,
   });
 
-  const response = await commitPrepared(actor, prepared);
-
-  expect(response.status).toBe(409);
-  expect(await response.json()).toEqual({
-    error: "Organization group policy is missing",
-  });
+  await expectJsonErrorResponse(
+    await commitPrepared(actor, prepared),
+    409,
+    "Organization group policy is missing",
+  );
   await expectPrincipalStateHashes([
     {
       principalType: "group",
@@ -225,13 +192,11 @@ test("a stale signed directory rejects and rolls back its paired group successor
     commitNextGroupHead: false,
   });
 
-  const response = await commitPrepared(actor, prepared);
-
-  expect(response.status).toBe(409);
-  expect(await response.json()).toEqual({
-    error:
-      "Organization authority descriptor must commit every current group head",
-  });
+  await expectJsonErrorResponse(
+    await commitPrepared(actor, prepared),
+    409,
+    "Organization authority descriptor must commit every current group head",
+  );
   const storedGroup = await getCurrentPrincipalState(
     "group",
     prepared.organization.memberGroupId,
@@ -249,52 +214,37 @@ test("a stale signed directory rejects and rolls back its paired group successor
 });
 
 test("compound commits reject organization policies signed by another user", async () => {
-  const actor = await registeredUser();
-  const prepared = await prepareCompoundPolicy({
-    actor,
-    commitNextGroupHead: true,
-  });
-
-  const response = await commitPrepared(actor, prepared, {
-    organizationPolicy: {
-      ...prepared.organizationPolicy,
-      state: {
-        ...prepared.organizationPolicy.state,
-        signerUserId: crypto.randomUUID(),
+  await expectPreparedCommitRejected({
+    commitOverrides: (prepared) => ({
+      organizationPolicy: {
+        ...prepared.organizationPolicy,
+        state: {
+          ...prepared.organizationPolicy.state,
+          signerUserId: crypto.randomUUID(),
+        },
       },
-    },
-  });
-
-  expect(response.status).toBe(403);
-  expect(await response.json()).toEqual({
+    }),
     error: "Principal policy signer does not match authenticated requester",
+    status: 403,
   });
-  await expectCompoundUnchanged(prepared);
 });
 
 test("compound commits reject groups rebound to another organization", async () => {
-  const actor = await registeredUser();
-  const prepared = await prepareCompoundPolicy({
-    actor,
-    commitNextGroupHead: true,
-  });
-  const foreignOwner = createTestUser();
-  await registerUser(foreignOwner);
-  const foreignOrganization = await loadDefaultOrganization(
-    foreignOwner.userId,
-  );
-  await db
-    .update(groups)
-    .set({ organizationId: foreignOrganization.organizationId })
-    .where(eq(groups.id, prepared.organization.memberGroupId));
-
-  const response = await commitPrepared(actor, prepared);
-
-  expect(response.status).toBe(404);
-  expect(await response.json()).toEqual({
+  await expectPreparedCommitRejected({
+    beforeCommit: async (prepared) => {
+      const foreignOwner = createTestUser();
+      await registerUser(foreignOwner);
+      const foreignOrganization = await loadDefaultOrganization(
+        foreignOwner.userId,
+      );
+      await db
+        .update(groups)
+        .set({ organizationId: foreignOrganization.organizationId })
+        .where(eq(groups.id, prepared.organization.memberGroupId));
+    },
     error: "Group does not belong to the committed organization",
+    status: 404,
   });
-  await expectCompoundUnchanged(prepared);
 });
 
 test("replayed groupPolicy cannot bypass 2FA standing for a new memberPolicy", async () => {

@@ -12,6 +12,10 @@ import {
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principals/principalPolicy";
+import {
+  expectJsonErrorResponse,
+  signSoloGroupPolicyState,
+} from "../../../test/helpers/principals/principalRouteFixtures";
 
 test("compound outcome replay checks the requester's current organization authority", async () => {
   const actor = createTestUser();
@@ -25,14 +29,7 @@ test("compound outcome replay checks the requester's current organization author
   });
   const groupId = crypto.randomUUID();
   await createPolicyTestGroup(successor.userId, groupId);
-  const groupPolicy = await createSignedPrincipalState({
-    principalType: "group",
-    principalId: groupId,
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
-    members: [{ userId: actor.userId }],
-  });
+  const groupPolicy = await signSoloGroupPolicyState(actor, groupId);
   let original: { path: string; init: RequestInit } | undefined;
   const committed = await submitOrganizationGroupPolicyCommit({
     actor,
@@ -81,6 +78,5 @@ test("compound outcome replay checks the requester's current organization author
     original.path,
     original.init,
   );
-  expect(replay.status).toBe(403);
-  expect(await replay.json()).toEqual({ error: "Organization admin required" });
+  await expectJsonErrorResponse(replay, 403, "Organization admin required");
 });

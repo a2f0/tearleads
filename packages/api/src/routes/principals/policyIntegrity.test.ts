@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  principalMembershipProjection,
-  users,
-} from "@tearleads/api-shared/schema";
+import { users } from "@tearleads/api-shared/schema";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
@@ -14,6 +11,10 @@ import {
 } from "../../../test/helpers/principals/policyFixtures";
 import { loadOrganizationGroups } from "../../../test/helpers/principals/principalPolicyFixture";
 import {
+  expectJsonErrorResponse,
+  tamperProjectionRoleToMember,
+} from "../../../test/helpers/principals/principalRouteFixtures";
+import {
   registerAndAuthenticateWithOrganization,
   registeredUser,
 } from "../../../test/helpers/registerUser";
@@ -23,17 +24,13 @@ test("GET principal policy rejects a database-tampered projection", async () => 
   const { principalId } = await seedGroupPolicy({ actor });
   expect((await requestGroupPolicy(actor, principalId)).status).toBe(200);
 
-  await db
-    .update(principalMembershipProjection)
-    .set({ role: "member" })
-    .where(eq(principalMembershipProjection.principalId, principalId));
+  await tamperProjectionRoleToMember(principalId);
 
-  const getResponse = await requestGroupPolicy(actor, principalId);
-  expect(getResponse.status).toBe(409);
-  expect(await getResponse.json()).toEqual({
-    error:
-      "Stored principal policy failed integrity verification: principal policy projection root does not match projection",
-  });
+  await expectJsonErrorResponse(
+    await requestGroupPolicy(actor, principalId),
+    409,
+    "Stored principal policy failed integrity verification: principal policy projection root does not match projection",
+  );
 });
 
 test("GET principal policy rejects a signer key edited after verification", async () => {
@@ -51,12 +48,11 @@ test("GET principal policy rejects a signer key edited after verification", asyn
     })
     .where(eq(users.id, actor.userId));
 
-  const getResponse = await requestGroupPolicy(actor, principalId);
-  expect(getResponse.status).toBe(409);
-  expect(await getResponse.json()).toEqual({
-    error:
-      "Stored principal policy failed integrity verification: principal policy signer key fingerprint does not match public key",
-  });
+  await expectJsonErrorResponse(
+    await requestGroupPolicy(actor, principalId),
+    409,
+    "Stored principal policy failed integrity verification: principal policy signer key fingerprint does not match public key",
+  );
 });
 
 test("GET externally administered policy rejects an edited cached authority", async () => {
@@ -71,15 +67,11 @@ test("GET externally administered policy rejects an edited cached authority", as
   });
   expect((await requestGroupPolicy(actor, groupId)).status).toBe(200);
 
-  await db
-    .update(principalMembershipProjection)
-    .set({ role: "member" })
-    .where(eq(principalMembershipProjection.principalId, adminGroupId));
+  await tamperProjectionRoleToMember(adminGroupId);
 
-  const getResponse = await requestGroupPolicy(actor, groupId);
-  expect(getResponse.status).toBe(409);
-  expect(await getResponse.json()).toEqual({
-    error:
-      "Stored external admin policy failed integrity verification: principal policy projection root does not match projection",
-  });
+  await expectJsonErrorResponse(
+    await requestGroupPolicy(actor, groupId),
+    409,
+    "Stored external admin policy failed integrity verification: principal policy projection root does not match projection",
+  );
 });

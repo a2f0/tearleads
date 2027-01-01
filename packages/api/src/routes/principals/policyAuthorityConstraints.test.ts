@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import type {
   PrincipalContainerGrant,
@@ -21,6 +21,7 @@ import {
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principals/principalPolicy";
 import { loadOrganizationGroups } from "../../../test/helpers/principals/principalPolicyFixture";
+import { expectJsonErrorResponse } from "../../../test/helpers/principals/principalRouteFixtures";
 import {
   registerAndAuthenticateWithOrganization,
   registerUser,
@@ -90,10 +91,11 @@ test("PUT policy rejects non-admin roles in the reserved Admins group", async ()
     organizationId,
   });
 
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({
-    error: "Reserved Admins policy must contain only direct admin users",
-  });
+  await expectJsonErrorResponse(
+    response,
+    400,
+    "Reserved Admins policy must contain only direct admin users",
+  );
 });
 
 test("PUT policy rejects an organization descriptor with the wrong reserved groups", async () => {
@@ -141,30 +143,26 @@ test("PUT policy rejects an organization descriptor with the wrong reserved grou
     organizationPolicy: successor,
   });
 
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({
-    error: "Organization authority descriptor scope is invalid",
-  });
+  await expectJsonErrorResponse(
+    response,
+    400,
+    "Organization authority descriptor scope is invalid",
+  );
 });
 
-test("PUT policy rejects organization container grants and preserves its head", async () => {
-  const actor = createTestUser();
-  await registerAndAuthenticateWithOrganization(actor);
-  const prepared = await prepareOrganizationPolicySuccessor({
-    actor,
-    grants: [{ accessLevel: "admin", containerId: crypto.randomUUID() }],
-  });
-
+async function expectRejectedOrganizationSuccessor(input: {
+  readonly actor: TestUser;
+  readonly expectedError: string;
+  readonly grants?: readonly PrincipalContainerGrant[];
+  readonly projection?: PrincipalProjectionMember[];
+}): Promise<void> {
+  const prepared = await prepareOrganizationPolicySuccessor(input);
   const response = await putOrganizationPolicyCommit({
-    actor,
+    actor: input.actor,
     organizationId: prepared.organizationId,
     organizationPolicy: prepared.successor,
   });
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({
-    error: "Organization policy cannot contain container grants",
-  });
+  await expectJsonErrorResponse(response, 400, input.expectedError);
   await expectPrincipalStateHashes([
     {
       principalType: "organization",
@@ -172,36 +170,29 @@ test("PUT policy rejects organization container grants and preserves its head", 
       stateHash: prepared.currentState.stateHash,
     },
   ]);
+}
+
+test("PUT policy rejects organization container grants and preserves its head", async () => {
+  const actor = createTestUser();
+  await registerAndAuthenticateWithOrganization(actor);
+  await expectRejectedOrganizationSuccessor({
+    actor,
+    expectedError: "Organization policy cannot contain container grants",
+    grants: [{ accessLevel: "admin", containerId: crypto.randomUUID() }],
+  });
 });
 
 test("PUT policy rejects projections that diverge from Admins and preserves its head", async () => {
   const actor = createTestUser();
   await registerAndAuthenticateWithOrganization(actor);
-  const prepared = await prepareOrganizationPolicySuccessor({
+  await expectRejectedOrganizationSuccessor({
     actor,
+    expectedError:
+      "Organization policy projection must match the current Admins policy",
     projection: await registeredProjection([
       { role: "member", userId: actor.userId },
     ]),
   });
-
-  const response = await putOrganizationPolicyCommit({
-    actor,
-    organizationId: prepared.organizationId,
-    organizationPolicy: prepared.successor,
-  });
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({
-    error:
-      "Organization policy projection must match the current Admins policy",
-  });
-  await expectPrincipalStateHashes([
-    {
-      principalType: "organization",
-      principalId: prepared.organizationId,
-      stateHash: prepared.currentState.stateHash,
-    },
-  ]);
 });
 
 test("PUT policy rejects a stale signed Admins authority head", async () => {
@@ -246,10 +237,11 @@ test("PUT policy rejects a stale signed Admins authority head", async () => {
     organizationId,
   });
 
-  expect(response.status).toBe(403);
-  expect(await response.json()).toEqual({
-    error: "Principal state signer must be an admin",
-  });
+  await expectJsonErrorResponse(
+    response,
+    403,
+    "Principal state signer must be an admin",
+  );
   await expectPrincipalStateHashes([
     {
       principalType: "group",
