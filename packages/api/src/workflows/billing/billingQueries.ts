@@ -34,16 +34,14 @@ export async function loadOrganizationStripeBinding(
   executor: DatabaseSession,
   organizationId: string,
 ): Promise<OrganizationStripeBindingRow | undefined> {
-  const [binding] = await executor
-    .select({
-      priceId: organizationBillingStripeSeats.priceId,
-      subscriptionId: organizationBillingStripeSeats.subscriptionId,
-      subscriptionItemId: organizationBillingStripeSeats.subscriptionItemId,
-    })
+  const { priceId, subscriptionId, subscriptionItemId } =
+    organizationBillingStripeSeats;
+  const rows = await executor
+    .select({ priceId, subscriptionId, subscriptionItemId })
     .from(organizationBillingStripeSeats)
     .where(eq(organizationBillingStripeSeats.organizationId, organizationId))
     .limit(1);
-  return binding;
+  return rows[0];
 }
 
 export async function resolveNativeStripeBindingState(input: {
@@ -85,27 +83,30 @@ export async function listOpenOrganizationSeatAssignments(
   executor: DatabaseSession,
   organizationId: string,
 ): Promise<OpenOrganizationSeatAssignment[]> {
+  const {
+    assignedAt,
+    billingPeriodEndsAt,
+    billingPeriodStartsAt,
+    id,
+    releasedAt,
+    userId,
+  } = organizationBillingSeatAssignments;
   return executor
     .select({
-      assignedAt: organizationBillingSeatAssignments.assignedAt,
-      billingPeriodEndsAt:
-        organizationBillingSeatAssignments.billingPeriodEndsAt,
-      billingPeriodStartsAt:
-        organizationBillingSeatAssignments.billingPeriodStartsAt,
-      id: organizationBillingSeatAssignments.id,
-      userId: organizationBillingSeatAssignments.userId,
+      assignedAt,
+      billingPeriodEndsAt,
+      billingPeriodStartsAt,
+      id,
+      userId,
     })
     .from(organizationBillingSeatAssignments)
     .where(
       and(
         eq(organizationBillingSeatAssignments.organizationId, organizationId),
-        isNull(organizationBillingSeatAssignments.releasedAt),
+        isNull(releasedAt),
       ),
     )
-    .orderBy(
-      asc(organizationBillingSeatAssignments.assignedAt),
-      asc(organizationBillingSeatAssignments.userId),
-    );
+    .orderBy(asc(assignedAt), asc(userId));
 }
 
 export async function markSeatAssignmentsReleased(input: {
