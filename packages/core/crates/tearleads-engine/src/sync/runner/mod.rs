@@ -42,4 +42,6 @@ pub(in crate::sync) mod executor_tests;
 pub(crate) mod executor_trust;
 pub(in crate::sync) mod executor_types;
 pub(in crate::sync) mod executor_workflows;
+#[cfg(test)]
+pub(in crate::sync) mod fixtures;
 pub(crate) mod parse;

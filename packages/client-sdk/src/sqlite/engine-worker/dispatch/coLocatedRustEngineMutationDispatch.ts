@@ -2,11 +2,14 @@ import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import type {
   CoLocatedRustEngineMutationCommand,
   CoLocatedRustEngineMutationResultPayload,
+  ContainerMutationCommand,
+  DeletionCommand,
 } from "../protocol/coLocatedRustEngineMutationProtocol";
 import {
   type DispatchEngineHost,
   editFolderThenKickAfterWrite,
 } from "./coLocatedRustDispatchSync";
+import { answer, pickDefined } from "./commandAnswers";
 
 export function assertLocalSeedingAllowed(
   method: string,
@@ -59,60 +62,9 @@ async function mapWithRemoteStatus<
   return wrap(result);
 }
 
-type ContainerMutationCommand = Extract<
-  CoLocatedRustEngineMutationCommand,
-  {
-    readonly method:
-      | "createChildContainer"
-      | "ensureSystemContainer"
-      | "renameContainer"
-      | "setContainerIcon"
-      | "moveContainer"
-      | "cancelContainerMove"
-      | "discardBlockedContainerCreate"
-      | "deleteContainer"
-      | "purgeContainer"
-      | "emptyTrash"
-      | "purgeDocument";
-  }
->;
-
-type DeletePurgeMutationCommand = Extract<
-  ContainerMutationCommand,
-  {
-    readonly method:
-      | "deleteContainer"
-      | "purgeContainer"
-      | "emptyTrash"
-      | "purgeDocument";
-  }
->;
-
-function purgeDocumentOptions(
-  request: Extract<
-    DeletePurgeMutationCommand,
-    { readonly method: "purgeDocument" }
-  >,
-) {
-  if (
-    request.expectedContainerId === undefined &&
-    request.expectedTrashId === undefined
-  ) {
-    return undefined;
-  }
-  return {
-    ...(request.expectedContainerId !== undefined
-      ? { expectedContainerId: request.expectedContainerId }
-      : {}),
-    ...(request.expectedTrashId !== undefined
-      ? { expectedTrashId: request.expectedTrashId }
-      : {}),
-  };
-}
-
 async function dispatchDeletePurgeMutation(
   engine: DispatchEngineHost,
-  request: DeletePurgeMutationCommand,
+  request: DeletionCommand,
   applyStatus: ApplySyncStatus,
 ): Promise<MutationDispatchResult> {
   switch (request.method) {
@@ -120,36 +72,42 @@ async function dispatchDeletePurgeMutation(
       return mapWithRemoteStatus(
         engine.deleteContainer(request.containerId, request.requiredAncestorId),
         applyStatus,
-        (result) => ({ kind: "containerDeleted", result }),
+        (result) => answer("containerDeleted", result),
       );
     case "purgeContainer":
       return mapWithRemoteStatus(
         engine.purgeContainer(request.containerId, request.continuation),
         applyStatus,
-        (result) => ({ kind: "containerPurged", result }),
+        (result) => answer("containerPurged", result),
       );
     case "emptyTrash":
       return mapWithRemoteStatus(
         engine.emptyTrash(request.trashContainerId, request.continuation),
         applyStatus,
-        (result) => ({ kind: "containerPurged", result }),
+        (result) => answer("containerPurged", result),
       );
-    case "purgeDocument":
+    case "purgeDocument": {
+      const expected = pickDefined(
+        request,
+        "expectedContainerId",
+        "expectedTrashId",
+      );
       return mapWithRemoteStatus(
         engine.purgeDocument(
           request.localId,
           request.documentId,
-          purgeDocumentOptions(request),
+          Object.keys(expected).length > 0 ? expected : undefined,
         ),
         applyStatus,
-        (result) => ({ kind: "documentPurged", result }),
+        (result) => answer("documentPurged", result),
       );
+    }
   }
 }
 
 async function dispatchContainerMutation(
   engine: DispatchEngineHost,
-  request: ContainerMutationCommand,
+  request: ContainerMutationCommand | DeletionCommand,
   kickAsyncSync: KickAsyncSync,
   applyStatus: ApplySyncStatus,
 ): Promise<MutationDispatchResult> {
@@ -159,7 +117,7 @@ async function dispatchContainerMutation(
         engine.createChildContainer(request.params),
         (r) => r.intentEnqueued,
         kickAsyncSync,
-        (result) => ({ kind: "childContainerCreated", result }),
+        (result) => answer("childContainerCreated", result),
       );
     case "ensureSystemContainer":
       return kickAndWrap(
@@ -170,41 +128,41 @@ async function dispatchContainerMutation(
           r.metadataUpdated ||
           r.documentsMoved,
         kickAsyncSync,
-        (result) => ({ kind: "systemContainerEnsured", result }),
+        (result) => answer("systemContainerEnsured", result),
       );
     case "renameContainer":
-      return {
-        kind: "containerMetadataUpdated",
-        result: await editFolderThenKickAfterWrite(kickAsyncSync, () =>
+      return answer(
+        "containerMetadataUpdated",
+        await editFolderThenKickAfterWrite(kickAsyncSync, () =>
           engine.renameContainer(request.params),
         ),
-      };
+      );
     case "setContainerIcon":
-      return {
-        kind: "containerMetadataUpdated",
-        result: await editFolderThenKickAfterWrite(kickAsyncSync, () =>
+      return answer(
+        "containerMetadataUpdated",
+        await editFolderThenKickAfterWrite(kickAsyncSync, () =>
           engine.setContainerIcon(request.params),
         ),
-      };
+      );
     case "moveContainer":
       return kickAndWrap(
         engine.moveContainer(request.containerId, request.targetParentId),
         (r) => r.moved || r.intentEnqueued,
         kickAsyncSync,
-        (result) => ({ kind: "containerMoved", result }),
+        (result) => answer("containerMoved", result),
       );
     case "cancelContainerMove":
       return kickAndWrap(
         engine.cancelContainerMove(request.containerId),
         (r) => r.cancelled,
         kickAsyncSync,
-        (result) => ({ kind: "containerMoveCancelled", result }),
+        (result) => answer("containerMoveCancelled", result),
       );
     case "discardBlockedContainerCreate":
-      return {
-        kind: "blockedContainerCreateDiscarded",
-        result: await engine.discardBlockedContainerCreate(request.containerId),
-      };
+      return answer(
+        "blockedContainerCreateDiscarded",
+        await engine.discardBlockedContainerCreate(request.containerId),
+      );
     default:
       return dispatchDeletePurgeMutation(engine, request, applyStatus);
   }
@@ -222,21 +180,21 @@ export async function dispatchAsyncMutationEngineShared(
         engine.copyDocument(request.params),
         () => true,
         kickAsyncSync,
-        (result) => ({ kind: "documentCopied", result }),
+        (result) => answer("documentCopied", result),
       );
     case "relinkDocument":
       return kickAndWrap(
         engine.relinkDocument(request.params),
         (r) => r.changed || r.intentEnqueued,
         kickAsyncSync,
-        (result) => ({ kind: "documentRelinked", result }),
+        (result) => answer("documentRelinked", result),
       );
     case "restoreDocumentContent":
       return kickAndWrap(
         engine.restoreDocumentContent(request.params),
         (r) => r.changed,
         kickAsyncSync,
-        (result) => ({ kind: "documentContentRestored", result }),
+        (result) => answer("documentContentRestored", result),
       );
     case "syncRefreshRootLane": {
       const status = await engine.syncRefreshRootLane(request.options);
@@ -244,20 +202,20 @@ export async function dispatchAsyncMutationEngineShared(
       return { kind: "syncStatus", status };
     }
     case "seedLocalContinuity":
-      return {
-        kind: "localContinuitySeeded",
-        result: await engine.seedLocalContinuity(request.params),
-      };
+      return answer(
+        "localContinuitySeeded",
+        await engine.seedLocalContinuity(request.params),
+      );
     case "seedLocalSyncRefusals":
-      return {
-        kind: "localSyncRefusalsSeeded",
-        result: await engine.seedLocalSyncRefusals(request.params),
-      };
+      return answer(
+        "localSyncRefusalsSeeded",
+        await engine.seedLocalSyncRefusals(request.params),
+      );
     case "seedVerifyLocal":
-      return {
-        kind: "localSeedVerified",
-        result: await engine.seedVerifyLocal(request.params),
-      };
+      return answer(
+        "localSeedVerified",
+        await engine.seedVerifyLocal(request.params),
+      );
     default:
       return dispatchContainerMutation(
         engine,

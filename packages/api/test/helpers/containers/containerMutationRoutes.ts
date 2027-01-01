@@ -10,7 +10,6 @@ import {
   isContainerCreateWithMetadataDocumentResponse,
   isContainerMutationResponse,
 } from "@tearleads/validators/response";
-import { routeApp } from "../../../src/routeApp";
 import {
   bootstrapRoot,
   type StoredRootFixture,
@@ -23,6 +22,7 @@ import {
 import { buildContainerGrantRequest } from "./containerGrantMutation";
 import { buildRevokeRequest } from "./containerMutationRotations";
 import { buildGrantRequest } from "./containerShareRequests";
+import { postJson } from "./postJson";
 import {
   type StoredContainerMutation,
   withStoredContainerMutation,
@@ -55,21 +55,6 @@ export async function postMutation(input: {
   readonly token: string;
 }): Promise<Response> {
   return postJson(input);
-}
-
-export async function postJson(input: {
-  readonly path: string;
-  readonly request: unknown;
-  readonly token: string;
-}): Promise<Response> {
-  return routeApp.request(input.path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${input.token}`,
-    },
-    body: JSON.stringify(input.request),
-  });
 }
 
 export async function expectMutationSuccess(
@@ -165,44 +150,54 @@ export function headRequestBase(input: ContainerHead) {
 
 type SignedHeadInput = ContainerHead & { readonly signer: TestUser };
 
-async function commitToHead(
-  input: SignedHeadInput,
-  operation: "revoke" | "share",
+type HeadOperation = "move" | "rekey" | "revoke" | "share";
+
+export async function submitHeadMutation(
+  head: StoredContainerMutation,
+  operation: HeadOperation,
   request: ContainerMutationRequest,
+  signer: TestUser,
+) {
+  const response = await postMutation({
+    path: `/containers/${head.containerId}/${operation}`,
+    request,
+    token: signer.token,
+  });
+  return { request, response };
+}
+
+/** Builds a mutation of the head from `input` and posts it as the signer. */
+export async function postHeadMutation<Input extends SignedHeadInput>(
+  input: Input,
+  operation: HeadOperation,
+  build: (
+    input: ReturnType<typeof headRequestBase> & Input,
+  ) => Promise<ContainerMutationRequest>,
+) {
+  const request = await build({ ...headRequestBase(input), ...input });
+  return submitHeadMutation(input.head, operation, request, input.signer);
+}
+
+/** Posts a mutation of the head like `postHeadMutation`, expecting the commit. */
+async function commitHeadMutation<Input extends SignedHeadInput>(
+  ...mutation: Parameters<typeof postHeadMutation<Input>>
 ): Promise<StoredContainerMutation> {
-  return expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${input.head.containerId}/${operation}`,
-      request,
-      token: input.signer.token,
-    }),
-  );
+  const { response } = await postHeadMutation(...mutation);
+  return expectMutationSuccess(response);
 }
 
 /** Grants `recipient` read access on the head, expecting the commit. */
 export async function shareWithUser(
   input: SignedHeadInput & { readonly recipient: TestUser },
 ): Promise<StoredContainerMutation> {
-  const { recipient, signer } = input;
-  const base = headRequestBase(input);
-  return commitToHead(
-    input,
-    "share",
-    await buildGrantRequest({ ...base, recipient, signer }),
-  );
+  return commitHeadMutation(input, "share", buildGrantRequest);
 }
 
 /** Revokes `revokedUser`'s direct grant on the head, expecting the commit. */
 export async function revokeUser(
   input: SignedHeadInput & { readonly revokedUser: TestUser },
 ): Promise<StoredContainerMutation> {
-  const { revokedUser, signer } = input;
-  const base = headRequestBase(input);
-  return commitToHead(
-    input,
-    "revoke",
-    await buildRevokeRequest({ ...base, revokedUser, signer }),
-  );
+  return commitHeadMutation(input, "revoke", buildRevokeRequest);
 }
 
 /** `container` as a fixture that carries `policies`' principal policies. */

@@ -4,7 +4,7 @@ import {
   isListContainerParentLanesResponse,
   type ListContainersResponse,
 } from "@tearleads/validators/response";
-import { routeApp } from "../../../src/routeApp";
+import { postJson } from "./postJson";
 
 type ParentLaneRequest = Omit<
   ListContainerParentLanesRequest["lanes"][number],
@@ -19,21 +19,16 @@ export function requestContainerParentLanes(
   token: string,
   lanes: ReadonlyArray<ParentLaneRequest>,
 ): Promise<Response> {
-  return Promise.resolve(
-    routeApp.request("/containers/parent-lanes/query", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        lanes: lanes.map((lane) => ({
-          ...lane,
-          watermark: lane.watermark ?? null,
-        })),
-      }),
-    }),
-  );
+  return postJson({
+    path: "/containers/parent-lanes/query",
+    request: {
+      lanes: lanes.map((lane) => ({
+        ...lane,
+        watermark: lane.watermark ?? null,
+      })),
+    },
+    token,
+  });
 }
 
 export function requestSingleContainerParentLane(input: {

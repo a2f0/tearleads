@@ -1,16 +1,5 @@
 import {
-  type AccessEvent,
-  type AccessManifest,
-  type ContainerAccessManifestState,
-  type ContainerCreateAccessEventBody,
   type ContainerKekRecipientTarget,
-  type ContainerKeyEpoch,
-  type ContainerKeyWrap,
-  computeAccessManifestHash,
-  computeContainerKekMaterialId,
-  computeContainerKekRecipientTargetHash,
-  computeContainerKeyEpochHash,
-  deriveContainerAccessManifest,
   deriveContainerKekWrappingPublicKey,
   wrapDekForRecipients,
 } from "@tearleads/crypto";
@@ -22,221 +11,128 @@ import type {
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { parentKekRef } from "../containers/containerKeying";
 import { containerManifestRefs } from "../containers/containerManifestRefs";
-import { wrapRootContainerKeyForManagedPrincipal } from "./containerKeyWraps";
 import {
-  principalHeadFromInitialGroupPolicy,
-  principalPolicyRefFromInitialGroupPolicy,
-} from "./groupPolicyHeads";
+  type ContainerCreateArtifacts,
+  createContainerArtifacts,
+  createContainerKey,
+  initialGroupRecipient,
+  type WrappedContainerKey,
+} from "./containerArtifacts";
 import type { RootContainerCreateArtifacts } from "./rootContainer";
-import { signRegistrationEvent } from "./signing";
+import type { RegistrationSigner } from "./signing";
 import { toWireRecord, toWireRecords } from "./wire";
 
-interface ChildContainerCreateArtifacts {
-  body: ContainerCreateAccessEventBody;
-  containerKey: Uint8Array;
-  containerKeyEpochId: string;
-  event: AccessEvent;
-  eventHash: string;
-  keyEpoch: ContainerKeyEpoch;
-  keyEpochHash: string;
-  keyTargetHash: string;
-  manifest: AccessManifest;
-  manifestHash: string;
-  metadataDocumentId: string;
-  recipientTargets: ContainerKekRecipientTarget[];
+interface ChildContainerCreateArtifacts extends ContainerCreateArtifacts {
   request: ContainerMutationRequest;
-  state: ContainerAccessManifestState;
-  wraps: ContainerKeyWrap[];
 }
 
-export async function createChildContainerArtifacts(input: {
-  metadataDocumentId: string;
-  systemSlot: string;
-  managedGrant?:
-    | { accessLevel: "read"; group: CreateOrganizationGroupRequest }
-    | undefined;
-  parent: RootContainerCreateArtifacts;
-  parentProjection: ContainerWriterProjectionResponse;
-  signerDeviceId: string;
-  signerKeyFingerprint: string;
-  signingPrivateKey: Uint8Array;
-  userId: string;
-}): Promise<ChildContainerCreateArtifacts> {
-  const parentKek = input.parentProjection.containerKeks.at(-1);
+type ServedContainerKek =
+  ContainerWriterProjectionResponse["containerKeks"][number];
+
+/** Wraps a child's key for its parent, whose key is `parentKey`. */
+async function wrapForParent(
+  parentKek: ServedContainerKek,
+  parentKey: Uint8Array,
+  key: WrappedContainerKey,
+) {
+  const parentPublicKey = await deriveContainerKekWrappingPublicKey({
+    containerId: parentKek.containerId,
+    keyMaterial: parentKey,
+  });
+  const [wrapped] = await wrapDekForRecipients(key.containerKey, [
+    base64ToBytes(parentPublicKey),
+  ]);
+  if (!wrapped) throw new Error("Missing parent wrapping fixture");
+  const recipientTarget: ContainerKekRecipientTarget = {
+    recipientKind: "container",
+    recipientId: parentKek.containerId,
+    recipientKeyEpochId: parentKek.containerKeyEpochId,
+    recipientKeyFingerprint: parentKek.keyEpochHash,
+  };
+  return {
+    recipientTarget,
+    wrap: {
+      ...recipientTarget,
+      containerKeyEpochId: key.containerKeyEpochId,
+      kemCipherText: bytesToBase64(wrapped.kemCipherText),
+      wrappedKey: bytesToBase64(wrapped.wrappedKey),
+      wrapManifestHash: key.manifestHash,
+    },
+  };
+}
+
+export async function createChildContainerArtifacts(
+  input: RegistrationSigner & {
+    metadataDocumentId: string;
+    systemSlot: string;
+    managedGrant?:
+      | { accessLevel: "read"; group: CreateOrganizationGroupRequest }
+      | undefined;
+    parent: RootContainerCreateArtifacts;
+    parentProjection: ContainerWriterProjectionResponse;
+  },
+): Promise<ChildContainerCreateArtifacts> {
+  const { managedGrant, parent, parentProjection } = input;
+  const parentKek = parentProjection.containerKeks.at(-1);
   if (!parentKek) {
     throw new Error("Missing parent container KEK for child fixture");
   }
 
-  const containerKey = crypto.getRandomValues(new Uint8Array(32));
   const containerId = input.metadataDocumentId;
-  const containerKeyEpochId = await computeContainerKekMaterialId({
-    containerId,
-    keyEpoch: 1,
-    keyMaterial: containerKey,
-  });
-  const managedGrant = input.managedGrant;
-  const managedHead = managedGrant
-    ? await principalHeadFromInitialGroupPolicy({
-        group: managedGrant.group,
-      })
-    : null;
-  const body: ContainerCreateAccessEventBody = {
-    containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
-      containerId,
-      keyMaterial: containerKey,
-    }),
-    systemSlot: input.systemSlot,
-    eventType: "container.create",
-    parentContainerId: input.parent.state.containerId,
-    parentManifestHash: input.parent.manifestHash,
-    metadataDocumentId: input.metadataDocumentId,
-    containerKeyEpochId,
-    directGrants:
-      managedGrant && managedHead
+  const key = await createContainerKey(containerId);
+  const managed = managedGrant && {
+    accessLevel: managedGrant.accessLevel,
+    ...(await initialGroupRecipient(managedGrant.group)),
+  };
+  const { artifacts, request } = await createContainerArtifacts({
+    body: {
+      ...key.commitment,
+      systemSlot: input.systemSlot,
+      eventType: "container.create",
+      parentContainerId: parent.state.containerId,
+      parentManifestHash: parent.manifestHash,
+      metadataDocumentId: input.metadataDocumentId,
+      directGrants: managed
         ? [
             {
-              accessLevel: managedGrant.accessLevel,
-              subjectId: managedHead.principalId,
-              subjectType: managedHead.principalType,
+              accessLevel: managed.accessLevel,
+              subjectId: managed.head.principalId,
+              subjectType: managed.head.principalType,
             },
           ]
         : [],
-    referencedPrincipalHeads: managedHead ? [managedHead] : [],
-    referencedUserDeviceHeads: [],
-  };
-  const { event, eventHash } = await signRegistrationEvent({
-    body,
-    dependencyManifestHashes: input.parentProjection.path.map(
+      referencedPrincipalHeads: managed ? [managed.head] : [],
+      referencedUserDeviceHeads: [],
+    },
+    containerId,
+    key,
+    dependencyManifestHashes: parentProjection.path.map(
       (bundle) => bundle.manifestHash,
     ),
-    eventType: "container.create",
-    objectKind: "container",
-    objectId: containerId,
-    organizationId: input.parent.state.organizationId,
-    previousManifestHash: null,
-    signerDeviceId: input.signerDeviceId,
-    signerKeyFingerprint: input.signerKeyFingerprint,
-    signerPrivateKey: input.signingPrivateKey,
-    signerUserId: input.userId,
-  });
-  const state: ContainerAccessManifestState = {
-    containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
-      containerId,
-      keyMaterial: containerKey,
-    }),
-    systemSlot: input.systemSlot,
-    version: 1,
-    containerId,
-    organizationId: input.parent.state.organizationId,
-    epoch: 1,
-    previousManifestHash: null,
-    eventHash,
-    parentContainerId: input.parent.state.containerId,
-    parentManifestHash: input.parent.manifestHash,
-    metadataDocumentId: input.metadataDocumentId,
-    containerKeyEpochId,
-    directGrants: body.directGrants,
-    referencedPrincipalHeads: body.referencedPrincipalHeads,
-    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
-  };
-  const manifest = await deriveContainerAccessManifest(state);
-  const manifestHash = await computeAccessManifestHash(manifest);
-  const keyEpoch: ContainerKeyEpoch = {
-    id: containerKeyEpochId,
-    containerId,
-    keyEpoch: 1,
-    accessManifestHash: manifestHash,
+    label: "child",
+    organizationId: parent.state.organizationId,
     parentContainerKeyEpochId: parentKek.containerKeyEpochId,
-    createdByEventHash: eventHash,
-    createdByManifestHash: manifestHash,
-  };
-  const parentTarget: ContainerKekRecipientTarget = {
-    recipientKind: "container",
-    recipientId: parentKek.containerId,
-    recipientKeyEpochId: parentKek.containerKeyEpochId,
-    recipientKeyFingerprint: parentKek.keyEpochHash,
-  };
-  const parentPublicKey = await deriveContainerKekWrappingPublicKey({
-    containerId: parentKek.containerId,
-    keyMaterial: input.parent.containerKey,
+    recipients: async (key) => [
+      await wrapForParent(parentKek, parent.containerKey, key),
+      ...(managed ? [await managed.wrap(key)] : []),
+    ],
+    signer: input,
   });
-  const [wrappedContainerKey] = await wrapDekForRecipients(containerKey, [
-    base64ToBytes(parentPublicKey),
-  ]);
-  if (!wrappedContainerKey) throw new Error("Missing parent wrapping fixture");
-  const parentWrap: ContainerKeyWrap = {
-    containerKeyEpochId,
-    recipientKind: "container",
-    recipientId: parentKek.containerId,
-    recipientKeyEpochId: parentKek.containerKeyEpochId,
-    recipientKeyFingerprint: parentKek.keyEpochHash,
-    kemCipherText: bytesToBase64(wrappedContainerKey.kemCipherText),
-    wrappedKey: bytesToBase64(wrappedContainerKey.wrappedKey),
-    wrapManifestHash: manifestHash,
-  };
-  const managedRecipient =
-    managedGrant && managedHead
-      ? await wrapRootContainerKeyForManagedPrincipal({
-          containerKey,
-          containerKeyEpochId,
-          manifestHash,
-          principalEncapsulationPublicKey:
-            managedGrant.group.initialGroupPolicy.state.encapsulationPublicKey,
-          principalHead: managedHead,
-        })
-      : null;
-  const recipientTargets: ContainerKekRecipientTarget[] = managedRecipient
-    ? [parentTarget, managedRecipient.recipientTarget]
-    : [parentTarget];
-  const wraps: ContainerKeyWrap[] = managedRecipient
-    ? [parentWrap, managedRecipient.wrap]
-    : [parentWrap];
-  const keyTargetHash =
-    await computeContainerKekRecipientTargetHash(recipientTargets);
-  const keyEpochHash = await computeContainerKeyEpochHash(keyEpoch);
-  // The Members group policy justifies the group KEK recipient target; the
-  // parent's Admins policy justifies writing under the root parent.
-  const principalPolicies =
-    managedGrant && managedHead
-      ? [
-          ...input.parent.principalPolicies,
-          await principalPolicyRefFromInitialGroupPolicy({
-            group: managedGrant.group,
-          }),
-        ]
-      : input.parent.principalPolicies;
 
   return {
-    body,
-    containerKey,
-    containerKeyEpochId,
-    event,
-    eventHash,
-    keyEpoch,
-    keyEpochHash,
-    keyTargetHash,
-    manifest,
-    manifestHash,
-    metadataDocumentId: input.metadataDocumentId,
-    recipientTargets,
+    ...artifacts,
     request: {
-      event: toWireRecord(event, "child container request event"),
-      body: toWireRecord(body, "child container request body"),
-      expectedManifestHash: manifestHash,
-      previousManifestRef: null,
-      parentContainerPathRefs: containerManifestRefs(
-        input.parentProjection.path,
-      ),
-      principalPolicyRefs: principalPolicies,
-      keyEpoch: toWireRecord(keyEpoch, "child container request key epoch"),
-      predecessorBridge: null,
-      keyring: null,
-      wraps: toWireRecords(wraps, "child container request wraps"),
+      ...request,
+      parentContainerPathRefs: containerManifestRefs(parentProjection.path),
+      // The Members group policy justifies the group KEK recipient target; the
+      // parent's Admins policy justifies writing under the root parent.
+      principalPolicyRefs: [
+        ...parent.principalPolicies,
+        ...(managed ? [managed.policyRef] : []),
+      ],
       parentKekRef: parentKekRef(parentKek),
       userRecipientKeys: [],
     },
-    state,
-    wraps,
   };
 }
 

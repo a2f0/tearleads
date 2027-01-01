@@ -1,32 +1,29 @@
 import {
-  computeAccessManifestHash,
-  computeDocumentContentKeyTargetHash,
   type DocumentContentKeyTarget,
-  type DocumentLinkAccessEventBody,
-  type DocumentLinkSetManifestState,
   deriveContainerKekWrappingPublicKey,
   deriveDocumentContentKeyCommitment,
-  deriveDocumentLinkSetManifest,
   signDocumentContentKeyBundle,
   wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
 import type { DocumentCreateRequest } from "@tearleads/validators/request";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
+import {
+  createdDocumentBody,
+  createdDocumentLinkSet,
+} from "../documents/createdLinkSet";
 import { rememberRequestManifest } from "../requestManifests";
 import { fixtureDocumentContentKey } from "../signedDocumentContentKeyBundleFixture";
-import { signRegistrationEvent } from "./signing";
+import { type RegistrationSigner, signRegistrationEvent } from "./signing";
 import { toWireRecord } from "./wire";
 
-export async function createRootMetadataDocumentRequest(input: {
-  containerKey: Uint8Array;
-  containerProjection: ContainerWriterProjectionResponse;
-  organizationId: string;
-  rootMetadataDocumentId: string;
-  signerDeviceId: string;
-  signerKeyFingerprint: string;
-  signingPrivateKey: Uint8Array;
-  userId: string;
-}): Promise<DocumentCreateRequest> {
+export async function createRootMetadataDocumentRequest(
+  input: RegistrationSigner & {
+    containerKey: Uint8Array;
+    containerProjection: ContainerWriterProjectionResponse;
+    organizationId: string;
+    rootMetadataDocumentId: string;
+  },
+): Promise<DocumentCreateRequest> {
   const targetContainerKek = input.containerProjection.containerKeks.at(-1);
   if (!targetContainerKek) {
     throw new Error("Missing root container KEK for metadata document fixture");
@@ -38,39 +35,25 @@ export async function createRootMetadataDocumentRequest(input: {
     containerKeyEpochId: targetContainerKek.containerKeyEpochId,
     containerKeyEpoch: targetContainerKek.containerKeyEpoch,
   };
-  const body: DocumentLinkAccessEventBody = {
-    blobRewraps: [],
-    eventType: "document.link",
-    containerId: target.containerId,
-    containerManifestHash: target.containerManifestHash,
-  };
+  const body = createdDocumentBody(target);
   const { event, eventHash } = await signRegistrationEvent({
     body,
     dependencyManifestHashes: input.containerProjection.path.map(
       (bundle) => bundle.manifestHash,
     ),
-    eventType: "document.link",
     objectKind: "document",
     objectId: input.rootMetadataDocumentId,
     organizationId: input.organizationId,
-    previousManifestHash: null,
-    signerDeviceId: input.signerDeviceId,
-    signerKeyFingerprint: input.signerKeyFingerprint,
-    signerPrivateKey: input.signingPrivateKey,
-    signerUserId: input.userId,
+    signer: input,
   });
-  const state: DocumentLinkSetManifestState = {
-    version: 1,
-    documentId: input.rootMetadataDocumentId,
-    organizationId: input.organizationId,
-    epoch: 1,
-    previousManifestHash: null,
-    eventHash,
-    linkedContainerIds: [target.containerId],
-  };
-  const manifest = await deriveDocumentLinkSetManifest(state);
-  const manifestHash = await computeAccessManifestHash(manifest);
-  const targetHash = await computeDocumentContentKeyTargetHash([target]);
+  const { manifest, manifestHash, targetHash } = await createdDocumentLinkSet(
+    {
+      documentId: input.rootMetadataDocumentId,
+      eventHash,
+      organizationId: input.organizationId,
+    },
+    target,
+  );
   const contentKey = fixtureDocumentContentKey(input.rootMetadataDocumentId, 1);
   const contentKeyCommitment = await deriveDocumentContentKeyCommitment({
     contentKey,

@@ -26,177 +26,120 @@ import type {
   EngineSetContainerIconInput,
   EngineWasmRefreshRootLaneOptions,
 } from "@tearleads/core/engine-wasm";
+import type {
+  EngineCommandOf,
+  EngineRequestOf,
+  EngineResultOf,
+  WithoutRequestId,
+} from "./engineMessageTypes";
+
+/** Changes of documents, and the commands that seed a store. */
+interface DocumentMutationFields {
+  readonly copyDocument: { readonly params: EngineCopyDocumentInput };
+  readonly relinkDocument: { readonly params: EngineRelinkDocumentInput };
+  readonly restoreDocumentContent: {
+    readonly params: Omit<EngineRestoreDocumentContentInput, "runtimePeerSeed">;
+  };
+  readonly syncRefreshRootLane: {
+    readonly options?: EngineWasmRefreshRootLaneOptions;
+  };
+  readonly seedLocalContinuity: {
+    readonly params: EngineSeedLocalContinuityInput;
+  };
+  readonly seedLocalSyncRefusals: {
+    readonly params: EngineSeedLocalSyncRefusalsInput;
+  };
+  readonly seedVerifyLocal: { readonly params: EngineSeedVerifyLocalInput };
+}
+
+/** Changes of folders. */
+interface ContainerMutationFields {
+  readonly createChildContainer: {
+    readonly params: Omit<EngineCreateChildContainerInput, "runtimePeerSeed">;
+  };
+  readonly ensureSystemContainer: {
+    readonly params: Omit<EngineEnsureSystemContainerInput, "runtimePeerSeed">;
+  };
+  readonly renameContainer: {
+    readonly params: Omit<EngineRenameContainerInput, "runtimePeerSeed">;
+  };
+  readonly setContainerIcon: {
+    readonly params: Omit<EngineSetContainerIconInput, "runtimePeerSeed">;
+  };
+  readonly moveContainer: {
+    readonly containerId: string;
+    readonly targetParentId: string;
+  };
+  readonly cancelContainerMove: { readonly containerId: string };
+  readonly discardBlockedContainerCreate: { readonly containerId: string };
+}
+
+/** Deletions, which the server may have to confirm. */
+interface DeletionFields {
+  readonly deleteContainer: {
+    readonly containerId: string;
+    readonly requiredAncestorId?: string;
+  };
+  readonly purgeContainer: {
+    readonly containerId: string;
+    readonly continuation?: string;
+  };
+  readonly emptyTrash: {
+    readonly trashContainerId: string;
+    readonly continuation?: string;
+  };
+  readonly purgeDocument: {
+    readonly localId: string;
+    readonly documentId?: string;
+    readonly expectedContainerId?: string;
+    readonly expectedTrashId?: string;
+  };
+}
 
 export type CoLocatedRustEngineMutationRequest =
-  | {
-      readonly id: number;
-      readonly method: "createChildContainer";
-      readonly params: Omit<EngineCreateChildContainerInput, "runtimePeerSeed">;
-    }
-  | {
-      readonly id: number;
-      readonly method: "ensureSystemContainer";
-      readonly params: Omit<
-        EngineEnsureSystemContainerInput,
-        "runtimePeerSeed"
-      >;
-    }
-  | {
-      readonly id: number;
-      readonly method: "renameContainer";
-      readonly params: Omit<EngineRenameContainerInput, "runtimePeerSeed">;
-    }
-  | {
-      readonly id: number;
-      readonly method: "setContainerIcon";
-      readonly params: Omit<EngineSetContainerIconInput, "runtimePeerSeed">;
-    }
-  | {
-      readonly id: number;
-      readonly method: "moveContainer";
-      readonly containerId: string;
-      readonly targetParentId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "cancelContainerMove";
-      readonly containerId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "discardBlockedContainerCreate";
-      readonly containerId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "deleteContainer";
-      readonly containerId: string;
-      readonly requiredAncestorId?: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "purgeContainer";
-      readonly containerId: string;
-      readonly continuation?: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "emptyTrash";
-      readonly trashContainerId: string;
-      readonly continuation?: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "purgeDocument";
-      readonly localId: string;
-      readonly documentId?: string;
-      readonly expectedContainerId?: string;
-      readonly expectedTrashId?: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "copyDocument";
-      readonly params: EngineCopyDocumentInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "relinkDocument";
-      readonly params: EngineRelinkDocumentInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "restoreDocumentContent";
-      readonly params: Omit<
-        EngineRestoreDocumentContentInput,
-        "runtimePeerSeed"
-      >;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncRefreshRootLane";
-      readonly options?: EngineWasmRefreshRootLaneOptions;
-    }
-  | {
-      readonly id: number;
-      readonly method: "seedLocalContinuity";
-      readonly params: EngineSeedLocalContinuityInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "seedLocalSyncRefusals";
-      readonly params: EngineSeedLocalSyncRefusalsInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "seedVerifyLocal";
-      readonly params: EngineSeedVerifyLocalInput;
-    };
-
-type OmitMutationRequestId<T> = T extends { readonly id: number }
-  ? Omit<T, "id">
-  : never;
+  | EngineRequestOf<DocumentMutationFields>
+  | EngineRequestOf<ContainerMutationFields>
+  | EngineRequestOf<DeletionFields>;
 
 export type CoLocatedRustEngineMutationCommand =
-  OmitMutationRequestId<CoLocatedRustEngineMutationRequest>;
+  WithoutRequestId<CoLocatedRustEngineMutationRequest>;
+
+interface MutationResultFields {
+  readonly childContainerCreated: {
+    readonly result: EngineCreateChildContainerResult;
+  };
+  readonly systemContainerEnsured: {
+    readonly result: EngineEnsureSystemContainerResult;
+  };
+  readonly containerMetadataUpdated: {
+    readonly result: EngineContainerNodeResult;
+  };
+  readonly containerMoved: { readonly result: EngineMoveContainerResult };
+  readonly containerMoveCancelled: {
+    readonly result: EngineCancelContainerMoveResult;
+  };
+  readonly blockedContainerCreateDiscarded: {
+    readonly result: EngineDiscardBlockedContainerCreateResult;
+  };
+  readonly containerDeleted: { readonly result: EngineDeleteContainerResult };
+  readonly containerPurged: { readonly result: EnginePurgeContainerResult };
+  readonly documentPurged: { readonly result: EnginePurgeDocumentResult };
+  readonly documentCopied: { readonly result: EngineCopyDocumentResult };
+  readonly documentRelinked: { readonly result: EngineRelinkDocumentResult };
+  readonly documentContentRestored: {
+    readonly result: EngineRestoreDocumentContentResult;
+  };
+  readonly localContinuitySeeded: {
+    readonly result: EngineSeedLocalContinuityResult;
+  };
+  readonly localSyncRefusalsSeeded: {
+    readonly result: EngineSeedLocalSyncRefusalsResult;
+  };
+  readonly localSeedVerified: { readonly result: EngineSeedVerifyLocalResult };
+}
 
 export type CoLocatedRustEngineMutationResultPayload =
-  | {
-      readonly kind: "childContainerCreated";
-      readonly result: EngineCreateChildContainerResult;
-    }
-  | {
-      readonly kind: "systemContainerEnsured";
-      readonly result: EngineEnsureSystemContainerResult;
-    }
-  | {
-      readonly kind: "containerMetadataUpdated";
-      readonly result: EngineContainerNodeResult;
-    }
-  | {
-      readonly kind: "containerMoved";
-      readonly result: EngineMoveContainerResult;
-    }
-  | {
-      readonly kind: "containerMoveCancelled";
-      readonly result: EngineCancelContainerMoveResult;
-    }
-  | {
-      readonly kind: "blockedContainerCreateDiscarded";
-      readonly result: EngineDiscardBlockedContainerCreateResult;
-    }
-  | {
-      readonly kind: "containerDeleted";
-      readonly result: EngineDeleteContainerResult;
-    }
-  | {
-      readonly kind: "containerPurged";
-      readonly result: EnginePurgeContainerResult;
-    }
-  | {
-      readonly kind: "documentPurged";
-      readonly result: EnginePurgeDocumentResult;
-    }
-  | {
-      readonly kind: "documentCopied";
-      readonly result: EngineCopyDocumentResult;
-    }
-  | {
-      readonly kind: "documentRelinked";
-      readonly result: EngineRelinkDocumentResult;
-    }
-  | {
-      readonly kind: "documentContentRestored";
-      readonly result: EngineRestoreDocumentContentResult;
-    }
-  | {
-      readonly kind: "localContinuitySeeded";
-      readonly result: EngineSeedLocalContinuityResult;
-    }
-  | {
-      readonly kind: "localSyncRefusalsSeeded";
-      readonly result: EngineSeedLocalSyncRefusalsResult;
-    }
-  | {
-      readonly kind: "localSeedVerified";
-      readonly result: EngineSeedVerifyLocalResult;
-    };
+  EngineResultOf<MutationResultFields>;
+
+export type ContainerMutationCommand = EngineCommandOf<ContainerMutationFields>;
+export type DeletionCommand = EngineCommandOf<DeletionFields>;

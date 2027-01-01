@@ -8,7 +8,7 @@ import {
   asVerifiedContainerManifest,
   createSignedAccessEvent,
 } from "../keyingWriterProjectionKit";
-import { postJson } from "./containerMutationRoutes";
+import { postJson } from "./postJson";
 import { fetchContainerProjection } from "./pureApiContainerState";
 
 /**

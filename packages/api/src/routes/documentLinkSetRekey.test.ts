@@ -12,7 +12,7 @@ import {
   isDocumentLinkSetMutationResponse,
 } from "@tearleads/validators/response";
 import { buildRekeyRequest } from "../../test/helpers/containers/containerMutationRotations";
-import { postJson } from "../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../test/helpers/containers/postJson";
 import type { StoredContainerMutation } from "../../test/helpers/containers/storedContainerMutation";
 import { withDocumentMutationArtifacts } from "../../test/helpers/documents/documentAcknowledgementFixture";
 import {

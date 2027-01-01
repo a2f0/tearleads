@@ -5,7 +5,7 @@ import { encryptGroupMetadata, type GroupMetadataKey } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { postJson } from "../../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../../test/helpers/containers/postJson";
 import { createGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
 import { loadOrganizationGroupMetadataKey } from "../../../../test/helpers/organizations/organizationMetadataContainer";
 import {

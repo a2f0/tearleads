@@ -12,7 +12,7 @@ import {
   buildBind,
   stageBlob,
 } from "../../../test/helpers/blobs/blobAttachmentKit";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { buildMalformedContentKeyEnvelopes } from "../../../test/helpers/documents/createDocumentFixtures";
 import {
   createDocumentRequest,

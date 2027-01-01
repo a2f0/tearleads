@@ -16,14 +16,12 @@ import {
   MAX_DOCUMENT_CONTENT_KEY_EPOCH,
 } from "@tearleads/validators/util";
 import { and, eq } from "drizzle-orm";
-import {
-  signAndCheckContainerEvent,
-  withMetadataDocumentForCreate,
-} from "../../../test/helpers/containers/containerCreateRequests";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containers/containerCreateRequests";
 import {
   buildContainerDeleteRequest,
   postContainerDelete,
 } from "../../../test/helpers/containers/containerDelete";
+import { createSignedContainerEvent } from "../../../test/helpers/containers/containerEventWire";
 import { createTestContainerKekId } from "../../../test/helpers/containers/containerKekMaterial";
 import {
   createContainerKeyEpoch,
@@ -37,7 +35,6 @@ import {
 import { buildChildCreateRequest } from "../../../test/helpers/containers/containerMutationArtifactKit";
 import {
   createManifestBundle,
-  createSignedContainerEvent,
   loadPrincipalPoliciesForContainerPaths,
 } from "../../../test/helpers/containers/containerMutationRotations";
 import {
@@ -46,11 +43,11 @@ import {
   createChild,
   expectMutationSuccess,
   kekStateFromResponse,
-  postJson,
   postMutation,
   test,
 } from "../../../test/helpers/containers/containerMutationRoutes";
 import { buildGrantRequest } from "../../../test/helpers/containers/containerShareRequests";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
@@ -92,7 +89,7 @@ async function buildCustomMetadataContainerRequest(input: {
     ...sharedFields,
     eventType: "container.create" as const,
   };
-  const event = await signAndCheckContainerEvent({
+  const event = await createSignedContainerEvent({
     body,
     dependencyManifestHashes: [input.root.bundle.manifestHash],
     objectId: input.containerId,

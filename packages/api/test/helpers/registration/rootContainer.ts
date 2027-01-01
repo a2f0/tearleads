@@ -1,18 +1,5 @@
 import {
-  type AccessEvent,
-  type AccessManifest,
-  type ContainerAccessManifestState,
-  type ContainerCreateAccessEventBody,
-  type ContainerKekRecipientTarget,
-  type ContainerKeyEpoch,
-  type ContainerKeyWrap,
   type ContainerUserRecipientKey,
-  computeAccessManifestHash,
-  computeContainerKekMaterialId,
-  computeContainerKekRecipientTargetHash,
-  computeContainerKeyEpochHash,
-  deriveContainerAccessManifest,
-  deriveContainerKekWrappingPublicKey,
   normalizeContainerAccessEventBody,
   readKeyingCanonicalJson,
   toFingerprint,
@@ -24,256 +11,135 @@ import type {
   PrincipalPolicyRef,
 } from "@tearleads/validators/request";
 import {
-  wrapRootContainerKeyForManagedPrincipal,
-  wrapRootContainerKeyForUser,
-} from "./containerKeyWraps";
-import {
-  principalHeadFromInitialGroupPolicy,
-  principalPolicyRefFromInitialGroupPolicy,
-} from "./groupPolicyHeads";
-import { signRegistrationEvent } from "./signing";
-import { toWireRecord, toWireRecords } from "./wire";
+  type ContainerCreateArtifacts,
+  createContainerArtifacts,
+  createContainerKey,
+  initialGroupRecipient,
+  type WrappedContainerKey,
+} from "./containerArtifacts";
+import { wrapRootContainerKeyForUser } from "./containerKeyWraps";
+import type { RegistrationSigner } from "./signing";
+import { toWireRecords } from "./wire";
 
-export interface RootContainerCreateArtifacts {
-  body: ContainerCreateAccessEventBody;
-  containerKey: Uint8Array;
-  containerKeyEpochId: string;
-  event: AccessEvent;
-  eventHash: string;
-  keyEpoch: ContainerKeyEpoch;
-  keyEpochHash: string;
-  keyTargetHash: string;
-  manifest: AccessManifest;
-  manifestHash: string;
-  metadataDocumentId: string;
+export interface RootContainerCreateArtifacts extends ContainerCreateArtifacts {
   principalPolicies: PrincipalPolicyRef[];
-  recipientTargets: ContainerKekRecipientTarget[];
   request: ContainerMutationRequest;
-  state: ContainerAccessManifestState;
   userRecipientKeys: ContainerUserRecipientKey[];
-  wraps: ContainerKeyWrap[];
 }
 
-export async function createRootContainerArtifacts(input: {
+/** The groups and the user a registration's roots grant, and who signs them. */
+export interface RegistrationRootInput extends RegistrationSigner {
   adminGroup?: CreateOrganizationGroupRequest | undefined;
-  memberGroup?: CreateOrganizationGroupRequest | undefined;
-  systemSlot?: ContainerSystemSlot | null | undefined;
   encapsulationPublicKey: Uint8Array;
-  userDeviceStateHash?: string | undefined;
-  userKeyEpoch?: number | undefined;
+  memberGroup?: CreateOrganizationGroupRequest | undefined;
   organizationId: string;
-  rootContainerId: string;
-  rootMetadataDocumentId: string;
-  signerDeviceId: string;
-  signerKeyFingerprint: string;
-  signingPrivateKey: Uint8Array;
-  userId: string;
-}): Promise<RootContainerCreateArtifacts> {
-  const containerKey = crypto.getRandomValues(new Uint8Array(32));
-  const containerKeyEpochId = await computeContainerKekMaterialId({
-    containerId: input.rootContainerId,
-    keyEpoch: 1,
-    keyMaterial: containerKey,
-  });
-  const adminPrincipalHead = input.adminGroup
-    ? await principalHeadFromInitialGroupPolicy({
-        group: input.adminGroup,
-      })
+}
+
+export async function createRootContainerArtifacts(
+  input: RegistrationRootInput & {
+    rootContainerId: string;
+    rootMetadataDocumentId: string;
+    systemSlot?: ContainerSystemSlot | null | undefined;
+    userDeviceStateHash?: string | undefined;
+    userKeyEpoch?: number | undefined;
+  },
+): Promise<RootContainerCreateArtifacts> {
+  const key = await createContainerKey(input.rootContainerId);
+  const admin = input.adminGroup
+    ? await initialGroupRecipient(input.adminGroup)
     : null;
-  const memberPrincipalHead = input.memberGroup
-    ? await principalHeadFromInitialGroupPolicy({
-        group: input.memberGroup,
-      })
+  const member = input.memberGroup
+    ? await initialGroupRecipient(input.memberGroup)
     : null;
-  const principalPolicies = [
-    ...(input.adminGroup
-      ? [
-          await principalPolicyRefFromInitialGroupPolicy({
-            group: input.adminGroup,
-          }),
-        ]
-      : []),
-    ...(input.memberGroup
-      ? [
-          await principalPolicyRefFromInitialGroupPolicy({
-            group: input.memberGroup,
-          }),
-        ]
-      : []),
-  ];
-  const userDeviceStateHash = input.userDeviceStateHash ?? "0".repeat(64);
-  const userKeyEpoch = input.userKeyEpoch ?? 1;
-  const directUserDeviceHeads = adminPrincipalHead
-    ? []
-    : [
-        {
-          userId: input.userId,
-          userDeviceStateHash,
-          userKeyEpoch,
-          keyFingerprint: await toFingerprint(input.encapsulationPublicKey),
-        },
-      ];
-  const containerKeyPublicKey = await deriveContainerKekWrappingPublicKey({
-    containerId: input.rootContainerId,
-    keyMaterial: containerKey,
-  });
-  const rawBody: ContainerCreateAccessEventBody = {
-    containerKeyPublicKey,
-    systemSlot: input.systemSlot ?? null,
-    eventType: "container.create",
-    parentContainerId: null,
-    parentManifestHash: null,
-    metadataDocumentId: input.rootMetadataDocumentId,
-    containerKeyEpochId,
-    directGrants: [
-      {
-        accessLevel: "admin",
-        subjectId: adminPrincipalHead?.principalId ?? input.userId,
-        subjectType: adminPrincipalHead?.principalType ?? "user",
-      },
-      ...(memberPrincipalHead
-        ? [
-            {
-              accessLevel: "read" as const,
-              subjectId: memberPrincipalHead.principalId,
-              subjectType: "group" as const,
-            },
-          ]
-        : []),
-    ],
-    referencedPrincipalHeads: [
-      ...(adminPrincipalHead ? [adminPrincipalHead] : []),
-      ...(memberPrincipalHead ? [memberPrincipalHead] : []),
-    ],
-    referencedUserDeviceHeads: directUserDeviceHeads,
+  const groups = [admin, member].filter((group) => group !== null);
+  const userDeviceHead = {
+    userId: input.userId,
+    userDeviceStateHash: input.userDeviceStateHash ?? "0".repeat(64),
+    userKeyEpoch: input.userKeyEpoch ?? 1,
   };
-  const normalizedBody = normalizeContainerAccessEventBody(
-    readKeyingCanonicalJson(rawBody, "root container create body"),
+  const body = normalizeContainerAccessEventBody(
+    readKeyingCanonicalJson(
+      {
+        ...key.commitment,
+        systemSlot: input.systemSlot ?? null,
+        eventType: "container.create",
+        parentContainerId: null,
+        parentManifestHash: null,
+        metadataDocumentId: input.rootMetadataDocumentId,
+        directGrants: [
+          {
+            accessLevel: "admin",
+            subjectId: admin?.head.principalId ?? input.userId,
+            subjectType: admin?.head.principalType ?? "user",
+          },
+          ...(member
+            ? [
+                {
+                  accessLevel: "read",
+                  subjectId: member.head.principalId,
+                  subjectType: member.head.principalType,
+                },
+              ]
+            : []),
+        ],
+        referencedPrincipalHeads: groups.map(({ head }) => head),
+        referencedUserDeviceHeads: admin
+          ? []
+          : [
+              {
+                ...userDeviceHead,
+                keyFingerprint: await toFingerprint(
+                  input.encapsulationPublicKey,
+                ),
+              },
+            ],
+      },
+      "root container create body",
+    ),
   );
-  if (normalizedBody.eventType !== "container.create") {
+  if (body.eventType !== "container.create") {
     throw new Error("Expected normalized container.create body");
   }
-  const body = normalizedBody;
-  const { event, eventHash } = await signRegistrationEvent({
-    body,
-    eventType: "container.create",
-    objectKind: "container",
-    objectId: input.rootContainerId,
-    organizationId: input.organizationId,
-    previousManifestHash: null,
-    signerDeviceId: input.signerDeviceId,
-    signerKeyFingerprint: input.signerKeyFingerprint,
-    signerPrivateKey: input.signingPrivateKey,
-    signerUserId: input.userId,
-  });
-  const state: ContainerAccessManifestState = {
-    containerKeyPublicKey,
-    systemSlot: body.systemSlot,
-    version: 1,
-    containerId: input.rootContainerId,
-    organizationId: input.organizationId,
-    epoch: 1,
-    previousManifestHash: null,
-    eventHash,
-    parentContainerId: null,
-    parentManifestHash: null,
-    metadataDocumentId: input.rootMetadataDocumentId,
-    containerKeyEpochId,
-    directGrants: body.directGrants,
-    referencedPrincipalHeads: body.referencedPrincipalHeads,
-    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
-  };
-  const manifest = await deriveContainerAccessManifest(state);
-  const manifestHash = await computeAccessManifestHash(manifest);
-  const keyEpoch: ContainerKeyEpoch = {
-    id: containerKeyEpochId,
-    containerId: input.rootContainerId,
-    keyEpoch: 1,
-    accessManifestHash: manifestHash,
-    parentContainerKeyEpochId: null,
-    createdByEventHash: eventHash,
-    createdByManifestHash: manifestHash,
-  };
-  const rootRecipient =
-    adminPrincipalHead && input.adminGroup
-      ? {
-          ...(await wrapRootContainerKeyForManagedPrincipal({
-            containerKey,
-            containerKeyEpochId,
-            manifestHash,
-            principalEncapsulationPublicKey:
-              input.adminGroup.initialGroupPolicy.state.encapsulationPublicKey,
-            principalHead: adminPrincipalHead,
-          })),
-          userRecipientKey: null,
-        }
-      : await wrapRootContainerKeyForUser({
-          containerKey,
-          containerKeyEpochId,
+  const wrapForAdmin = async (key: WrappedContainerKey) =>
+    admin
+      ? { ...(await admin.wrap(key)), userRecipientKey: null }
+      : wrapRootContainerKeyForUser({
+          ...key,
+          ...userDeviceHead,
           encapsulationPublicKey: input.encapsulationPublicKey,
-          manifestHash,
-          userDeviceStateHash,
-          userKeyEpoch,
-          userId: input.userId,
         });
-  const memberRecipient =
-    memberPrincipalHead && input.memberGroup
-      ? await wrapRootContainerKeyForManagedPrincipal({
-          containerKey,
-          containerKeyEpochId,
-          manifestHash,
-          principalEncapsulationPublicKey:
-            input.memberGroup.initialGroupPolicy.state.encapsulationPublicKey,
-          principalHead: memberPrincipalHead,
-        })
-      : null;
-  const recipientTargets = [
-    rootRecipient.recipientTarget,
-    ...(memberRecipient ? [memberRecipient.recipientTarget] : []),
-  ];
-  const wraps = [
-    rootRecipient.wrap,
-    ...(memberRecipient ? [memberRecipient.wrap] : []),
-  ];
-  const userRecipientKeys = rootRecipient.userRecipientKey
-    ? [rootRecipient.userRecipientKey]
-    : [];
-  const keyTargetHash =
-    await computeContainerKekRecipientTargetHash(recipientTargets);
-  const keyEpochHash = await computeContainerKeyEpochHash(keyEpoch);
+  const { artifacts, recipients, request } = await createContainerArtifacts({
+    body,
+    containerId: input.rootContainerId,
+    key,
+    label: "root",
+    organizationId: input.organizationId,
+    parentContainerKeyEpochId: null,
+    recipients: async (key) => [
+      await wrapForAdmin(key),
+      ...(member
+        ? [{ ...(await member.wrap(key)), userRecipientKey: null }]
+        : []),
+    ],
+    signer: input,
+  });
+  const principalPolicies = groups.map(({ policyRef }) => policyRef);
+  const userRecipientKeys = recipients.flatMap(({ userRecipientKey }) =>
+    userRecipientKey ? [userRecipientKey] : [],
+  );
 
   return {
-    body,
-    containerKey,
-    containerKeyEpochId,
-    event,
-    eventHash,
-    keyEpoch,
-    keyEpochHash,
-    keyTargetHash,
-    manifest,
-    manifestHash,
-    metadataDocumentId: input.rootMetadataDocumentId,
+    ...artifacts,
     principalPolicies,
-    recipientTargets,
     request: {
-      event: toWireRecord(event, "root container request event"),
-      body: toWireRecord(body, "root container request body"),
-      expectedManifestHash: manifestHash,
-      previousManifestRef: null,
+      ...request,
       parentContainerPathRefs: [],
       principalPolicyRefs: principalPolicies,
-      keyEpoch: toWireRecord(keyEpoch, "root container request key epoch"),
-      predecessorBridge: null,
-      keyring: null,
-      wraps: toWireRecords(wraps, "root container request wraps"),
       userRecipientKeys: toWireRecords(
         userRecipientKeys,
         "root container request user recipient keys",
       ),
     },
-    state,
     userRecipientKeys,
-    wraps,
   };
 }

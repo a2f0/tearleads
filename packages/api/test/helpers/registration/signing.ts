@@ -1,57 +1,85 @@
 import {
   type AccessEvent,
-  type AccessEventType,
   type AccessObjectKind,
   type ContainerCreateAccessEventBody,
   computeAccessEventBodyHash,
   computeAccessEventHash,
   type DocumentLinkAccessEventBody,
   signAccessEvent,
-  type UnsignedAccessEvent,
+  toFingerprint,
 } from "@tearleads/crypto";
 import { toWireJson } from "./wire";
 
 export const REGISTER_SIGNED_AT = "2026-04-07T00:00:00.000Z";
 
-interface SignedRegistrationEventInput {
-  body: ContainerCreateAccessEventBody | DocumentLinkAccessEventBody;
-  dependencyManifestHashes?: readonly string[];
-  eventType: AccessEventType;
-  objectId: string;
-  objectKind: AccessObjectKind;
-  organizationId: string;
-  previousManifestHash: string | null;
+/** Who signs a registration's artifacts, and with what key. */
+export interface RegistrationSigner {
   signerDeviceId: string;
   signerKeyFingerprint: string;
-  signerPrivateKey: Uint8Array;
-  signerUserId: string;
+  signingPrivateKey: Uint8Array;
+  userId: string;
 }
 
-export function createSignerDeviceId(signingFingerprint: string): string {
+/** A signer other than the registering user's own root. */
+export interface ArtifactSigner {
+  readonly signerDeviceId: string;
+  readonly signingPrivateKey: Uint8Array;
+  readonly signingPublicKey: Uint8Array;
+}
+
+/** Who signs for the user `input` registers: its artifact signer, or its root. */
+export async function registrationSigner(input: {
+  artifactSigner?: ArtifactSigner | undefined;
+  signingPrivateKey: Uint8Array;
+  signingPublicKey: Uint8Array;
+  userId: string;
+}): Promise<RegistrationSigner> {
+  const { signingPrivateKey, signingPublicKey } = input.artifactSigner ?? input;
+  const signerKeyFingerprint = await toFingerprint(signingPublicKey);
+  return {
+    signerDeviceId:
+      input.artifactSigner?.signerDeviceId ??
+      createSignerDeviceId(signerKeyFingerprint),
+    signerKeyFingerprint,
+    signingPrivateKey,
+    userId: input.userId,
+  };
+}
+
+function createSignerDeviceId(signingFingerprint: string): string {
   return `signing-key:${signingFingerprint}`;
 }
 
-export async function signRegistrationEvent(
-  input: SignedRegistrationEventInput,
-): Promise<{ event: AccessEvent; eventHash: string }> {
-  const unsigned: UnsignedAccessEvent = {
-    version: 1,
-    eventId: crypto.randomUUID(),
-    eventType: input.eventType,
-    objectKind: input.objectKind,
-    objectId: input.objectId,
-    organizationId: input.organizationId,
-    previousManifestHash: input.previousManifestHash,
-    dependencyManifestHashes: [...(input.dependencyManifestHashes ?? [])],
-    bodyHash: await computeAccessEventBodyHash(
-      toWireJson(input.body, `${input.eventType} event body`),
-    ),
-    signerUserId: input.signerUserId,
-    signerDeviceId: input.signerDeviceId,
-    signerKeyFingerprint: input.signerKeyFingerprint,
-    signedAt: REGISTER_SIGNED_AT,
-  };
-  const event = await signAccessEvent(unsigned, input.signerPrivateKey);
+/** Signs the event that creates `objectId`. */
+export async function signRegistrationEvent(input: {
+  body: ContainerCreateAccessEventBody | DocumentLinkAccessEventBody;
+  dependencyManifestHashes?: readonly string[];
+  objectId: string;
+  objectKind: AccessObjectKind;
+  organizationId: string;
+  signer: RegistrationSigner;
+}): Promise<{ event: AccessEvent; eventHash: string }> {
+  const { body, signer } = input;
+  const event = await signAccessEvent(
+    {
+      version: 1,
+      eventId: crypto.randomUUID(),
+      eventType: body.eventType,
+      objectKind: input.objectKind,
+      objectId: input.objectId,
+      organizationId: input.organizationId,
+      previousManifestHash: null,
+      dependencyManifestHashes: [...(input.dependencyManifestHashes ?? [])],
+      bodyHash: await computeAccessEventBodyHash(
+        toWireJson(body, `${body.eventType} event body`),
+      ),
+      signerUserId: signer.userId,
+      signerDeviceId: signer.signerDeviceId,
+      signerKeyFingerprint: signer.signerKeyFingerprint,
+      signedAt: REGISTER_SIGNED_AT,
+    },
+    signer.signingPrivateKey,
+  );
 
   return {
     event,

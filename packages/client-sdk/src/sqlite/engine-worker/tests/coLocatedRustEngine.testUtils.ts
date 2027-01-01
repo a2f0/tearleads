@@ -16,6 +16,7 @@ import type {
   CoLocatedRustEngineRequest,
   CoLocatedRustEngineResponse,
 } from "../protocol/coLocatedRustEngineProtocol";
+import type { WithoutRequestId } from "../protocol/engineMessageTypes";
 
 function encUleb(n: number): number[] {
   const out: number[] = [];
@@ -272,10 +273,8 @@ export function createPurgeTrackingHost(
 
 type WorkerHost = ReturnType<typeof createCoLocatedRustEngineWorkerHost>;
 
-type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
-
 /** A command or lifecycle request, numbered or not. */
-type EngineRequestInput = OmitId<CoLocatedRustEngineRequest> & {
+type EngineRequestInput = WithoutRequestId<CoLocatedRustEngineRequest> & {
   readonly id?: number;
 };
 
@@ -450,7 +449,7 @@ export function createScopeBridge(host: WorkerHost) {
     getTransferredFrameAnswers: () => transferredFrameAnswers,
     post,
     /** Sends one engine request as the leader tab would. */
-    send: (request: OmitId<CoLocatedRustEngineRequest>) =>
+    send: (request: WithoutRequestId<CoLocatedRustEngineRequest>) =>
       dispatch({ ...request, id: nextId++ }),
   };
 }

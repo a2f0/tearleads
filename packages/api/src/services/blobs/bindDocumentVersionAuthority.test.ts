@@ -18,7 +18,7 @@ import { postDocumentSync } from "../../../test/helpers/blobs/staleBundleHealKit
 import { withMetadataDocumentForCreate } from "../../../test/helpers/containers/containerCreateRequests";
 import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
 import { buildChildCreateRequest } from "../../../test/helpers/containers/containerMutationArtifactKit";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
   accessManifestFromContainerResponse,

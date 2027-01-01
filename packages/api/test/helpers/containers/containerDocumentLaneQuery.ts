@@ -4,7 +4,7 @@ import type {
   ListContainerDocumentLanesResponse,
   ListContainerDocumentsResponse,
 } from "@tearleads/validators/response";
-import { routeApp } from "../../../src/routeApp";
+import { postJson } from "./postJson";
 
 type ContainerDocumentLaneResult =
   ListContainerDocumentLanesResponse["results"][number];
@@ -26,24 +26,19 @@ export function requestContainerDocumentLanes(
   token: string,
   lanes: ReadonlyArray<ContainerDocumentLaneInput>,
 ): Promise<Response> {
-  return Promise.resolve(
-    routeApp.request("/containers/documents/query", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        lanes: lanes.map((lane, index) => ({
-          containerId: lane.containerId,
-          ...(lane.headsOnly ? { headsOnly: true } : {}),
-          laneId: lane.laneId ?? `lane-${index}`,
-          ...(lane.limit === undefined ? {} : { limit: lane.limit }),
-          watermark: lane.watermark ?? null,
-        })),
-      }),
-    }),
-  );
+  return postJson({
+    path: "/containers/documents/query",
+    request: {
+      lanes: lanes.map((lane, index) => ({
+        containerId: lane.containerId,
+        ...(lane.headsOnly ? { headsOnly: true } : {}),
+        laneId: lane.laneId ?? `lane-${index}`,
+        ...(lane.limit === undefined ? {} : { limit: lane.limit }),
+        watermark: lane.watermark ?? null,
+      })),
+    },
+    token,
+  });
 }
 
 export async function readContainerDocumentLaneResults(

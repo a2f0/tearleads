@@ -25,6 +25,7 @@ import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,
 } from "../servedWriterProjection";
+import { withoutRevokedSubject } from "./containerEventWire";
 import {
   asVerifiedContainerManifest,
   buildRekeyRequest,
@@ -113,16 +114,7 @@ function nextStateForRotation(
   if (body.eventType === "container.revoke") {
     return {
       ...base,
-      directGrants: previousState.directGrants.filter(
-        (grant) =>
-          grant.subjectType !== body.subjectType ||
-          grant.subjectId !== body.subjectId,
-      ),
-      referencedPrincipalHeads: previousState.referencedPrincipalHeads.filter(
-        (head) =>
-          head.principalType !== body.subjectType ||
-          head.principalId !== body.subjectId,
-      ),
+      ...withoutRevokedSubject(previousState, body),
     };
   }
   return {

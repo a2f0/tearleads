@@ -3,6 +3,7 @@ import {
   type AttachmentAccessEventBody,
   type ContainerAccessEventBody,
   type ContainerAccessManifestState,
+  type ContainerCreateAccessEventBody,
   type ContainerDeleteAccessEventBody,
   type ContainerGrantSubjectType,
   computeAccessEventBodyHash,
@@ -59,7 +60,7 @@ export function uniqueManifestHashes(
   return [...new Set(bundles.map((bundle) => bundle.manifestHash))];
 }
 
-export async function signAccessEventForTest(input: {
+export interface AccessEventSignInput {
   readonly body:
     | AttachmentAccessEventBody
     | ContainerAccessEventBody
@@ -71,10 +72,16 @@ export async function signAccessEventForTest(input: {
   readonly objectKind: "blob" | "container" | "document";
   readonly organizationId: string;
   readonly previousManifestHash: string | null;
-  readonly signedAt: string;
   readonly signer: TestUser;
-  readonly signerDeviceId?: string;
-}) {
+}
+
+/** Signs an access event, expecting it to verify. */
+export async function signAccessEventForTest(
+  input: AccessEventSignInput & {
+    readonly signedAt: string;
+    readonly signerDeviceId?: string;
+  },
+): Promise<VerifiedAccessEvent> {
   const event = await signAccessEvent(
     {
       version: 1,
@@ -95,11 +102,43 @@ export async function signAccessEventForTest(input: {
     },
     input.signer.signing.signingPrivateKey,
   );
-  return verifySignedAccessEvent({
+  const verified = await verifySignedAccessEvent({
     body: input.body as unknown as KeyingCanonicalJson,
     event,
     signerPublicKey: input.signer.signing.signingPublicKey,
   });
+  if (!verified.ok) {
+    throw verified.error;
+  }
+  return verified.value;
+}
+
+export function createSignedContainerEvent(
+  input: ContainerEventSignInput,
+): Promise<VerifiedAccessEvent> {
+  return signAccessEventForTest({
+    ...input,
+    objectKind: "container",
+    signedAt: "2026-04-26T12:00:00.000Z",
+  });
+}
+
+/** A container's state once the event of `body` has created it. */
+export function createdContainerState(
+  { eventType: _, ...fields }: ContainerCreateAccessEventBody,
+  created: {
+    readonly containerId: string;
+    readonly eventHash: string;
+    readonly organizationId: string;
+  },
+): ContainerAccessManifestState {
+  return {
+    ...fields,
+    ...created,
+    version: 1,
+    epoch: 1,
+    previousManifestHash: null,
+  };
 }
 
 export async function createManifestBundle(
@@ -158,36 +197,62 @@ export async function loadPrincipalPoliciesForContainerPaths(
   return uniquePrincipalPolicies(principalPolicies);
 }
 
+interface GrantSubject {
+  readonly subjectId: string;
+  readonly subjectType: ContainerGrantSubjectType;
+}
+
+/** The grant a revocation removes: `revokedGrant`, or else `revokedUser`'s. */
+export interface RevokedSubject {
+  readonly revokedGrant?: GrantSubject;
+  readonly revokedUser?: TestUser;
+}
+
+/** The grants and principal heads that stay once `subject` is revoked. */
+export function withoutRevokedSubject(
+  state: ContainerAccessManifestState,
+  { subjectId, subjectType }: GrantSubject,
+) {
+  return {
+    directGrants: state.directGrants.filter(
+      (grant) =>
+        grant.subjectType !== subjectType || grant.subjectId !== subjectId,
+    ),
+    referencedPrincipalHeads: state.referencedPrincipalHeads.filter(
+      (head) =>
+        head.principalType !== subjectType || head.principalId !== subjectId,
+    ),
+  };
+}
+
+/** What the previous head keeps once the grant `input` names is revoked. */
 export function filterRevokedContainerState(
-  previousState: ContainerAccessManifestState,
-  previousRecipientTargets: VerifiedContainerKekState["recipientTargets"],
-  revokedGrant: {
-    readonly subjectId: string;
-    readonly subjectType: ContainerGrantSubjectType;
+  input: RevokedSubject & {
+    readonly previous: AccessManifestBundleWire;
+    readonly previousKekState: VerifiedContainerKekState;
   },
 ) {
-  const remainingUserHeads =
-    revokedGrant.subjectType === "user"
-      ? previousState.referencedUserDeviceHeads.filter(
-          (head) => head.userId !== revokedGrant.subjectId,
-        )
-      : previousState.referencedUserDeviceHeads;
+  const subjectId = input.revokedGrant?.subjectId ?? input.revokedUser?.userId;
+  const subjectType = input.revokedGrant?.subjectType ?? "user";
+  if (!subjectId) {
+    throw new Error("a revoke request requires a revoked grant");
+  }
+  const { state } = asVerifiedContainerManifest(input.previous);
   return {
-    directGrants: previousState.directGrants.filter(
-      (grant) =>
-        grant.subjectType !== revokedGrant.subjectType ||
-        grant.subjectId !== revokedGrant.subjectId,
-    ),
-    referencedPrincipalHeads: previousState.referencedPrincipalHeads.filter(
-      (head) =>
-        head.principalType !== revokedGrant.subjectType ||
-        head.principalId !== revokedGrant.subjectId,
-    ),
-    referencedUserDeviceHeads: remainingUserHeads,
-    remainingTargets: previousRecipientTargets.filter(
+    revokedGrant: { subjectId, subjectType },
+    remainingState: {
+      ...withoutRevokedSubject(state, { subjectId, subjectType }),
+      referencedUserDeviceHeads:
+        subjectType === "user"
+          ? state.referencedUserDeviceHeads.filter(
+              (head) => head.userId !== subjectId,
+            )
+          : state.referencedUserDeviceHeads,
+    },
+    remainingTargets: input.previousKekState.recipientTargets.filter(
       (target) =>
-        target.recipientKind !== revokedGrant.subjectType ||
-        target.recipientId !== revokedGrant.subjectId,
+        target.recipientKind !== subjectType ||
+        target.recipientId !== subjectId,
     ),
   };
 }

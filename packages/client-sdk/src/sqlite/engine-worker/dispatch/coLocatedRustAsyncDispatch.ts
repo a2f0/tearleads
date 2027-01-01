@@ -1,19 +1,18 @@
 import { dispatchAsyncEngineSliceSnapshot } from "@tearleads/core/engine-wasm";
-import type { CoLocatedRustEngineWorkflowCommand } from "../coLocatedRustEngineWorkflowProtocol";
 import type { CoLocatedRustSyncEffectRunner } from "../coLocatedRustSyncRunner";
 import type { CoLocatedRustEngineCommand as EngineClientCommand } from "../protocol/coLocatedRustCommandTypes";
-import type { CoLocatedRustEngineMutationCommand } from "../protocol/coLocatedRustEngineMutationProtocol";
-import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "../protocol/coLocatedRustEngineProtocol";
-import type { CoLocatedRustEngineQueryCommand } from "../protocol/coLocatedRustEngineQueryProtocol";
+import type {
+  DocumentCommand,
+  OrgCommand,
+} from "../protocol/coLocatedRustEngineExtraProtocol";
+import type {
+  CoLocatedRustEngineResultPayload as EngineClientCommandResult,
+  StoreCommand,
+  SyncControlCommand,
+} from "../protocol/coLocatedRustEngineProtocol";
 import { dispatchAsyncQueryOrSyncCommand } from "./coLocatedRustAsyncQueryDispatch";
-import {
-  type AsyncSessionBackfillCommand,
-  dispatchAsyncSessionCommand,
-} from "./coLocatedRustAsyncSessionDispatch";
-import {
-  dispatchAsyncSyncCommand,
-  type SyncRemoteCommand,
-} from "./coLocatedRustAsyncSyncDispatch";
+import { dispatchAsyncSessionCommand } from "./coLocatedRustAsyncSessionDispatch";
+import { dispatchAsyncSyncCommand } from "./coLocatedRustAsyncSyncDispatch";
 import { dispatchAsyncWorkflowCommand } from "./coLocatedRustAsyncWorkflowDispatch";
 import {
   createRunnerDispatchSync,
@@ -21,44 +20,26 @@ import {
   type EngineDispatchSync,
   type NativeSyncDispatchHooks,
 } from "./coLocatedRustDispatchSync";
+import { answer, pickDefined } from "./commandAnswers";
 
-type CoreRemoteCommand = Extract<
+/** Every command but the sync control ones a host's own runner handles. */
+export type ForwardedEngineCommand = Exclude<
   EngineClientCommand,
-  {
-    readonly method:
-      | "version"
-      | "migrateSchema"
-      | "upsertContainer"
-      | "listContainers"
-      | "saveDocument"
-      | "readDocument"
-      | "listDocuments"
-      | "searchDocuments"
-      | "queryCalendar"
-      | "writeBlob"
-      | "readBlob"
-      | "deleteBlob"
-      | "exportBackup"
-      | "inspectBackup"
-      | "restoreBackup";
-  }
+  SyncControlCommand
 >;
 
-type ExtraRemoteCommand = Exclude<
-  EngineClientCommand,
-  CoreRemoteCommand | SyncRemoteCommand
->;
+type ExtraRemoteCommand = Exclude<ForwardedEngineCommand, StoreCommand>;
 
 async function dispatchCoreCommand(
   engine: DispatchEngineHost,
-  command: CoreRemoteCommand,
+  command: StoreCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "version":
       return { kind: "version", version: await engine.version() };
     case "migrateSchema":
-      return { kind: "migrated", result: await engine.migrateSchema() };
+      return answer("migrated", await engine.migrateSchema());
     case "upsertContainer":
       return {
         id: (await engine.upsertContainer(command.params)).id,
@@ -109,18 +90,15 @@ async function dispatchCoreCommand(
       await engine.deleteBlob(command.storageKey);
       return { kind: "blobDeleted" };
     case "exportBackup":
-      return {
-        kind: "backupExported",
-        result: await engine.exportBackup(command.options),
-      };
+      return answer(
+        "backupExported",
+        await engine.exportBackup(command.options),
+      );
     case "inspectBackup":
-      return {
-        kind: "backupInspected",
-        result: await engine.inspectBackup(
-          command.archiveBytes,
-          command.password,
-        ),
-      };
+      return answer(
+        "backupInspected",
+        await engine.inspectBackup(command.archiveBytes, command.password),
+      );
     case "restoreBackup": {
       const result = await engine.restoreBackup(
         command.archiveBytes,
@@ -133,31 +111,9 @@ async function dispatchCoreCommand(
   }
 }
 
-type ContainerDocExtraCommand = Extract<
-  ExtraRemoteCommand,
-  {
-    readonly method:
-      | "getContainer"
-      | "deleteDocument"
-      | "checkDocumentFiles"
-      | "listDocumentContainerLinks"
-      | "listDocumentHistory"
-      | "listContacts";
-  }
->;
-
-type OrgSliceExtraCommand = Exclude<
-  ExtraRemoteCommand,
-  | ContainerDocExtraCommand
-  | AsyncSessionBackfillCommand
-  | CoLocatedRustEngineMutationCommand
-  | CoLocatedRustEngineQueryCommand
-  | CoLocatedRustEngineWorkflowCommand
->;
-
 async function dispatchContainerDocExtra(
   engine: DispatchEngineHost,
-  command: ContainerDocExtraCommand,
+  command: DocumentCommand,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "getContainer":
@@ -166,16 +122,13 @@ async function dispatchContainerDocExtra(
         kind: "container",
       };
     case "deleteDocument":
-      return {
-        kind: "documentDeleted",
-        result: await engine.deleteDocument(command.localId, {
-          ...(command.force !== undefined ? { force: command.force } : {}),
-          ...(command.onlyIf !== undefined ? { onlyIf: command.onlyIf } : {}),
-          ...(command.purgeBlobs !== undefined
-            ? { purgeBlobs: command.purgeBlobs }
-            : {}),
-        }),
-      };
+      return answer(
+        "documentDeleted",
+        await engine.deleteDocument(
+          command.localId,
+          pickDefined(command, "force", "onlyIf", "purgeBlobs"),
+        ),
+      );
     case "checkDocumentFiles":
       return {
         files: await engine.checkDocumentFiles(command.localId, command.files),
@@ -189,12 +142,10 @@ async function dispatchContainerDocExtra(
     case "listDocumentHistory":
       return {
         kind: "documentHistory",
-        updates: await engine.listDocumentHistory(command.localId, {
-          ...(command.includePayloads !== undefined
-            ? { includePayloads: command.includePayloads }
-            : {}),
-          ...(command.limit !== undefined ? { limit: command.limit } : {}),
-        }),
+        updates: await engine.listDocumentHistory(
+          command.localId,
+          pickDefined(command, "includePayloads", "limit"),
+        ),
       };
     case "listContacts":
       return {
@@ -206,7 +157,7 @@ async function dispatchContainerDocExtra(
 
 async function dispatchOrgSliceExtra(
   engine: DispatchEngineHost,
-  command: OrgSliceExtraCommand,
+  command: OrgCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
@@ -377,12 +328,6 @@ function dispatchExtraCommand(
   }
 }
 
-/** Every command but the sync control ones a host's own runner handles. */
-export type ForwardedEngineCommand = Exclude<
-  EngineClientCommand,
-  SyncRemoteCommand
->;
-
 /**
  * Runs one command that is not sync control over an async engine host,
  * leaving the sync side effects to `sync`.
@@ -416,7 +361,7 @@ export async function dispatchAsyncForwardedEngineCommand(
 
 export function isSyncControlCommand(
   command: EngineClientCommand,
-): command is SyncRemoteCommand {
+): command is SyncControlCommand {
   switch (command.method) {
     case "syncStart":
     case "syncSetSession":

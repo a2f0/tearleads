@@ -20,6 +20,7 @@ import {
 } from "@tearleads/validators/request";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { signWithDocumentEnvelope } from "./documents/documentEnvelopeFixture";
+import type { RegistrationSigner } from "./registration/signing";
 import { toWireRecord } from "./registration/wire";
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -75,61 +76,47 @@ export function deriveOrganizationMetadataContainerSystemSlot(
   );
 }
 
-export async function createProvisionedTrashFixture(input: {
+/** Who seeds a provisioned document, for which organization. */
+interface DocumentAuthor extends RegistrationSigner {
+  organizationId: string;
+}
+
+/** A document's first name, and the label its fixture bytes carry. */
+interface DocumentSeed {
+  fixtureLabel: string;
+  initialName: string;
+}
+
+interface CreatedMetadataContainer {
   container: ContainerMutationRequest;
   containerProjection: ContainerWriterProjectionResponse;
   metadataDocument: DocumentCreateRequest;
-  metadataDocumentId: string;
-  organizationId: string;
-  signerDeviceId: string;
-  signerKeyFingerprint: string;
-  signingPrivateKey: Uint8Array;
-  userId: string;
-}): Promise<ProvisionedSystemContainerRequest> {
+}
+
+export async function createProvisionedTrashFixture(
+  input: DocumentAuthor &
+    CreatedMetadataContainer & { metadataDocumentId: string },
+): Promise<ProvisionedSystemContainerRequest> {
   return createProvisionedMetadataContainerFixture({
-    container: input.container,
-    containerProjection: input.containerProjection,
-    initialName: "Trash",
-    metadataDocument: input.metadataDocument,
+    ...input,
     documentId: input.metadataDocumentId,
     fixtureLabel: "trash-metadata",
-    organizationId: input.organizationId,
-    signerDeviceId: input.signerDeviceId,
-    signerKeyFingerprint: input.signerKeyFingerprint,
-    signingPrivateKey: input.signingPrivateKey,
+    initialName: "Trash",
     systemSlot: await deriveOrganizationSystemSlot(
       "tearleads.trash",
       input.organizationId,
     ),
-    userId: input.userId,
   });
 }
 
-export async function createProvisionedMetadataContainerFixture(input: {
-  container: ContainerMutationRequest;
-  containerProjection: ContainerWriterProjectionResponse;
-  documentId: string;
-  fixtureLabel: string;
-  initialName: string;
-  metadataDocument: DocumentCreateRequest;
-  organizationId: string;
-  signerDeviceId: string;
-  signerKeyFingerprint: string;
-  signingPrivateKey: Uint8Array;
-  systemSlot: string;
-  userId: string;
-}): Promise<ProvisionedSystemContainerRequest> {
+export async function createProvisionedMetadataContainerFixture(
+  input: DocumentAuthor &
+    DocumentSeed &
+    CreatedMetadataContainer & { documentId: string; systemSlot: string },
+): Promise<ProvisionedSystemContainerRequest> {
   const provisionedDocument = await createProvisionedDocumentFixture({
-    containerProjection: input.containerProjection,
+    ...input,
     document: input.metadataDocument,
-    documentId: input.documentId,
-    fixtureLabel: input.fixtureLabel,
-    initialName: input.initialName,
-    organizationId: input.organizationId,
-    signerDeviceId: input.signerDeviceId,
-    signerKeyFingerprint: input.signerKeyFingerprint,
-    signingPrivateKey: input.signingPrivateKey,
-    userId: input.userId,
   });
 
   return {
@@ -140,18 +127,14 @@ export async function createProvisionedMetadataContainerFixture(input: {
   };
 }
 
-export async function createProvisionedDocumentFixture(input: {
-  containerProjection: ContainerWriterProjectionResponse;
-  document: DocumentCreateRequest;
-  documentId: string;
-  fixtureLabel: string;
-  initialName: string;
-  organizationId: string;
-  signerDeviceId: string;
-  signerKeyFingerprint: string;
-  signingPrivateKey: Uint8Array;
-  userId: string;
-}): Promise<ProvisionedDocumentRequest> {
+export async function createProvisionedDocumentFixture(
+  input: DocumentAuthor &
+    DocumentSeed & {
+      containerProjection: ContainerWriterProjectionResponse;
+      document: DocumentCreateRequest;
+      documentId: string;
+    },
+): Promise<ProvisionedDocumentRequest> {
   const updateId = crypto.randomUUID();
   const document = await createLoroDocument(
     `${input.fixtureLabel}-${updateId}`,
@@ -222,27 +205,23 @@ export async function createProvisionedDocumentFixture(input: {
   };
 }
 
-export async function createOptionalProvisionedDocumentFixture(input: {
-  containerProjection: ContainerWriterProjectionResponse | undefined;
-  document: DocumentCreateRequest | undefined;
-  documentId: string | undefined;
-  fixtureLabel: string;
-  initialName: string;
-  organizationId: string;
-  signerDeviceId: string;
-  signerKeyFingerprint: string;
-  signingPrivateKey: Uint8Array;
-  userId: string;
-}): Promise<ProvisionedDocumentRequest | undefined> {
-  if (!input.containerProjection || !input.document || !input.documentId) {
-    return undefined;
-  }
-  return createProvisionedDocumentFixture({
-    ...input,
-    containerProjection: input.containerProjection,
-    document: input.document,
-    documentId: input.documentId,
-  });
+export async function createOptionalProvisionedDocumentFixture(
+  input: DocumentAuthor &
+    DocumentSeed & {
+      containerProjection: ContainerWriterProjectionResponse | undefined;
+      document: DocumentCreateRequest | undefined;
+      documentId: string | undefined;
+    },
+): Promise<ProvisionedDocumentRequest | undefined> {
+  const { containerProjection, document, documentId } = input;
+  return containerProjection && document && documentId
+    ? createProvisionedDocumentFixture({
+        ...input,
+        containerProjection,
+        document,
+        documentId,
+      })
+    : undefined;
 }
 
 /**

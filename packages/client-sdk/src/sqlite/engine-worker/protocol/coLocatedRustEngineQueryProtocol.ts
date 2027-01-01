@@ -32,231 +32,175 @@ import type {
   EngineSetIdentityAccountBindingInput,
   EngineWasmDocumentSummary,
 } from "@tearleads/core/engine-wasm";
+import type {
+  EngineCommandOf,
+  EngineRequestOf,
+  EngineResultOf,
+  WithoutRequestId,
+} from "./engineMessageTypes";
+
+/** Asks sync for one thing, and steps it. */
+interface SyncRequestFields {
+  readonly syncRequestDocumentSync: {
+    readonly localId: string;
+    readonly documentId: string;
+    readonly ifNeeded?: boolean;
+  };
+  readonly syncRequestAttachmentSync: {
+    readonly localId: string;
+    readonly documentId: string;
+  };
+  readonly syncWantGroupNames: { readonly organizationId: string };
+}
+
+/** The identity of the store, and searches. */
+interface IdentityQueryFields {
+  readonly bootstrapLocalRootContainer: {
+    readonly containerId?: string;
+    readonly organizationId?: string;
+  };
+  readonly getBoundUserId: {
+    readonly identityTrustDomain: string;
+    readonly signingKeyFingerprint: string;
+  };
+  readonly getOrganizationRoot: { readonly input: EngineOrganizationRootInput };
+  readonly setIdentityAccountBinding: {
+    readonly input: EngineSetIdentityAccountBindingInput;
+  };
+  readonly getDatabaseCharacteristics: unknown;
+  readonly listLocalOrganizations: unknown;
+  readonly loadDocumentSummary: {
+    readonly localId: string;
+    readonly requireHydrated?: boolean;
+  };
+  readonly findDocumentSummary: {
+    readonly documentId: string;
+    readonly options?: EngineFindDocumentSummaryOptions;
+  };
+  readonly searchDocumentsDetailed: {
+    readonly options: EngineSearchDocumentsDetailedInput;
+  };
+  readonly queryCalendarDetailed: {
+    readonly options: EngineQueryCalendarDetailedInput;
+  };
+  readonly listCalendarSources: {
+    readonly options?: EngineListCalendarSourcesInput;
+  };
+}
+
+/** Lists of documents. */
+interface DocumentListFields {
+  readonly listAllDocuments: {
+    readonly options?: EngineListAllDocumentsOptions;
+  };
+  readonly listItemWindow: { readonly input: EngineListItemWindowInput };
+  readonly digestDocuments: { readonly options?: EngineDigestDocumentsOptions };
+  readonly digestDocumentFolders: unknown;
+  readonly listDocumentFinalVoidUpdateIds: { readonly documentId: string };
+}
+
+/** What waits for sync, and thumbnails. */
+interface QueueAndThumbnailFields {
+  readonly listPendingWrites: {
+    readonly limit?: number;
+    readonly withLeavers?: boolean;
+  };
+  readonly loadDocumentSyncState: { readonly localId: string };
+  readonly confirmHeldPlace: { readonly input: EngineConfirmHeldPlaceInput };
+  readonly dismissLocalSyncNotice: { readonly noticeId: string };
+  readonly getBlobThumbnail: { readonly storageKey: string };
+  readonly recordBlobThumbnail: {
+    readonly storageKey: string;
+    readonly status: EngineBlobThumbnailStatus;
+    readonly mimeType: string | null;
+    readonly rendererVersion?: number;
+  };
+  readonly deleteBlobThumbnail: { readonly storageKey: string };
+  readonly clearBlobThumbnails: unknown;
+  readonly listBlobsNeedingThumbnails: {
+    readonly after?: string | null;
+    readonly limit?: number;
+    readonly rendererVersion?: number;
+  };
+  readonly listContactIdentityCandidates: {
+    readonly options?: EngineListContactIdentityCandidatesOptions;
+  };
+}
 
 export type CoLocatedRustEngineQueryRequest =
-  | {
-      readonly id: number;
-      readonly method: "bootstrapLocalRootContainer";
-      readonly containerId?: string;
-      readonly organizationId?: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "getBoundUserId";
-      readonly identityTrustDomain: string;
-      readonly signingKeyFingerprint: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "getOrganizationRoot";
-      readonly input: EngineOrganizationRootInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "setIdentityAccountBinding";
-      readonly input: EngineSetIdentityAccountBindingInput;
-    }
-  | { readonly id: number; readonly method: "getDatabaseCharacteristics" }
-  | { readonly id: number; readonly method: "listLocalOrganizations" }
-  | {
-      readonly id: number;
-      readonly method: "listAllDocuments";
-      readonly options?: EngineListAllDocumentsOptions;
-    }
-  | {
-      readonly id: number;
-      readonly method: "listItemWindow";
-      readonly input: EngineListItemWindowInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "digestDocuments";
-      readonly options?: EngineDigestDocumentsOptions;
-    }
-  | { readonly id: number; readonly method: "digestDocumentFolders" }
-  | {
-      readonly id: number;
-      readonly method: "loadDocumentSummary";
-      readonly localId: string;
-      readonly requireHydrated?: boolean;
-    }
-  | {
-      readonly id: number;
-      readonly method: "findDocumentSummary";
-      readonly documentId: string;
-      readonly options?: EngineFindDocumentSummaryOptions;
-    }
-  | {
-      readonly id: number;
-      readonly method: "listDocumentFinalVoidUpdateIds";
-      readonly documentId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "searchDocumentsDetailed";
-      readonly options: EngineSearchDocumentsDetailedInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "queryCalendarDetailed";
-      readonly options: EngineQueryCalendarDetailedInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "listCalendarSources";
-      readonly options?: EngineListCalendarSourcesInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "listPendingWrites";
-      readonly limit?: number;
-      readonly withLeavers?: boolean;
-    }
-  | {
-      readonly id: number;
-      readonly method: "loadDocumentSyncState";
-      readonly localId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "confirmHeldPlace";
-      readonly input: EngineConfirmHeldPlaceInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "dismissLocalSyncNotice";
-      readonly noticeId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "getBlobThumbnail";
-      readonly storageKey: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "recordBlobThumbnail";
-      readonly storageKey: string;
-      readonly status: EngineBlobThumbnailStatus;
-      readonly mimeType: string | null;
-      readonly rendererVersion?: number;
-    }
-  | {
-      readonly id: number;
-      readonly method: "deleteBlobThumbnail";
-      readonly storageKey: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "clearBlobThumbnails";
-    }
-  | {
-      readonly id: number;
-      readonly method: "listBlobsNeedingThumbnails";
-      readonly after?: string | null;
-      readonly limit?: number;
-      readonly rendererVersion?: number;
-    }
-  | {
-      readonly id: number;
-      readonly method: "listContactIdentityCandidates";
-      readonly options?: EngineListContactIdentityCandidatesOptions;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncRequestDocumentSync";
-      readonly localId: string;
-      readonly documentId: string;
-      readonly ifNeeded?: boolean;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncRequestAttachmentSync";
-      readonly localId: string;
-      readonly documentId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncWantGroupNames";
-      readonly organizationId: string;
-    };
-
-type OmitQueryRequestId<T> = T extends { readonly id: number }
-  ? Omit<T, "id">
-  : never;
+  | EngineRequestOf<SyncRequestFields>
+  | EngineRequestOf<IdentityQueryFields>
+  | EngineRequestOf<DocumentListFields>
+  | EngineRequestOf<QueueAndThumbnailFields>;
 
 export type CoLocatedRustEngineQueryCommand =
-  OmitQueryRequestId<CoLocatedRustEngineQueryRequest>;
+  WithoutRequestId<CoLocatedRustEngineQueryRequest>;
 
-type QueryResult<K extends string, R> = {
-  readonly kind: K;
-  readonly result: R;
-};
+interface QueryResultFields {
+  readonly localRootBootstrapped: {
+    readonly result: EngineBootstrapLocalRootResult;
+  };
+  readonly allDocuments: { readonly result: EngineListAllDocumentsResult };
+  readonly itemWindow: { readonly result: EngineListItemWindowResult };
+  readonly searchDocumentsDetailed: {
+    readonly result: EngineSearchDocumentsDetailedResult;
+  };
+  readonly calendarDetailed: {
+    readonly result: EngineQueryCalendarDetailedResult;
+  };
+  readonly calendarSources: {
+    readonly result: EngineListCalendarSourcesResult;
+  };
+  readonly pendingWrites: { readonly result: EnginePendingWritesResult };
+  readonly heldPlaceConfirmed: {
+    readonly result: EngineConfirmHeldPlaceResult;
+  };
+  readonly localSyncNoticeDismissed: {
+    readonly result: EngineDismissLocalSyncNoticeResult;
+  };
+  readonly boundUserId: { readonly userId: string | null };
+  readonly organizationRoot: { readonly root: EngineOrganizationRootResult };
+  readonly identityAccountBinding: {
+    readonly binding: EngineIdentityAccountBindingResult;
+  };
+  readonly databaseCharacteristics: {
+    readonly characteristics: EngineDatabaseCharacteristicsResult;
+  };
+  readonly localOrganizations: {
+    readonly organizations: ReadonlyArray<EngineLocalOrganizationSummary>;
+  };
+  readonly documentDigests: {
+    readonly shards: ReadonlyArray<EngineDocumentShardDigest>;
+  };
+  readonly documentFolderDigests: {
+    readonly folders: ReadonlyArray<EngineDocumentFolderDigest>;
+  };
+  readonly documentSummary: {
+    readonly document: EngineWasmDocumentSummary | null;
+  };
+  readonly documentFinalVoidUpdateIds: {
+    readonly updateIds: ReadonlyArray<string>;
+  };
+  readonly documentSyncState: { readonly state: EngineDocumentSyncState };
+  readonly blobThumbnail: {
+    readonly thumbnail: EngineBlobThumbnailRecord | null;
+  };
+  readonly blobThumbnailDeleted: {
+    readonly storageKey: string;
+    readonly deleted: boolean;
+  };
+  readonly blobThumbnailsCleared: { readonly clearedCount: number };
+  readonly blobsNeedingThumbnails: {
+    readonly result: EngineBlobsNeedingThumbnailsResult;
+  };
+  readonly contactIdentityCandidates: {
+    readonly candidates: ReadonlyArray<EngineContactIdentityCandidate>;
+  };
+}
 
 export type CoLocatedRustEngineQueryResultPayload =
-  | QueryResult<"localRootBootstrapped", EngineBootstrapLocalRootResult>
-  | { readonly kind: "boundUserId"; readonly userId: string | null }
-  | {
-      readonly kind: "organizationRoot";
-      readonly root: EngineOrganizationRootResult;
-    }
-  | {
-      readonly kind: "identityAccountBinding";
-      readonly binding: EngineIdentityAccountBindingResult;
-    }
-  | {
-      readonly kind: "databaseCharacteristics";
-      readonly characteristics: EngineDatabaseCharacteristicsResult;
-    }
-  | {
-      readonly kind: "localOrganizations";
-      readonly organizations: ReadonlyArray<EngineLocalOrganizationSummary>;
-    }
-  | QueryResult<"allDocuments", EngineListAllDocumentsResult>
-  | QueryResult<"itemWindow", EngineListItemWindowResult>
-  | {
-      readonly kind: "documentDigests";
-      readonly shards: ReadonlyArray<EngineDocumentShardDigest>;
-    }
-  | {
-      readonly kind: "documentFolderDigests";
-      readonly folders: ReadonlyArray<EngineDocumentFolderDigest>;
-    }
-  | {
-      readonly kind: "documentSummary";
-      readonly document: EngineWasmDocumentSummary | null;
-    }
-  | {
-      readonly kind: "documentFinalVoidUpdateIds";
-      readonly updateIds: ReadonlyArray<string>;
-    }
-  | QueryResult<"searchDocumentsDetailed", EngineSearchDocumentsDetailedResult>
-  | QueryResult<"calendarDetailed", EngineQueryCalendarDetailedResult>
-  | QueryResult<"calendarSources", EngineListCalendarSourcesResult>
-  | QueryResult<"pendingWrites", EnginePendingWritesResult>
-  | {
-      readonly kind: "documentSyncState";
-      readonly state: EngineDocumentSyncState;
-    }
-  | QueryResult<"heldPlaceConfirmed", EngineConfirmHeldPlaceResult>
-  | QueryResult<"localSyncNoticeDismissed", EngineDismissLocalSyncNoticeResult>
-  | {
-      readonly kind: "blobThumbnail";
-      readonly thumbnail: EngineBlobThumbnailRecord | null;
-    }
-  | {
-      readonly kind: "blobThumbnailDeleted";
-      readonly storageKey: string;
-      readonly deleted: boolean;
-    }
-  | {
-      readonly kind: "blobThumbnailsCleared";
-      readonly clearedCount: number;
-    }
-  | {
-      readonly kind: "blobsNeedingThumbnails";
-      readonly result: EngineBlobsNeedingThumbnailsResult;
-    }
-  | {
-      readonly kind: "contactIdentityCandidates";
-      readonly candidates: ReadonlyArray<EngineContactIdentityCandidate>;
-    };
+  EngineResultOf<QueryResultFields>;
+
+export type IdentityQueryCommand = EngineCommandOf<IdentityQueryFields>;
+export type DocumentListCommand = EngineCommandOf<DocumentListFields>;
+export type QueueAndThumbnailCommand = EngineCommandOf<QueueAndThumbnailFields>;

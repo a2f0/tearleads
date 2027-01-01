@@ -12,17 +12,28 @@ import {
 } from "./opfsSahPoolBlobStore";
 import { FakeOpfsDir, MemorySyncFile } from "./opfsSahPoolBlobStore.testUtils";
 
-function expectPackOpenFailure(
-  active: MemorySyncFile,
-  pack0: MemorySyncFile,
-  pack1: MemorySyncFile,
-  pattern: RegExp,
-): void {
-  const handles = {
+/** The files of a pack, which `openPack` opens as they are at that moment. */
+function packFiles() {
+  const active = new MemorySyncFile();
+  const pack0 = new MemorySyncFile();
+  const pack1 = new MemorySyncFile();
+  const openHandles = () => ({
     active: active.createHandle(),
     pack0: pack0.createHandle(),
     pack1: pack1.createHandle(),
-  };
+  });
+  const openPack = (
+    scopeKey: string,
+    options?: Parameters<typeof createOpfsSahPoolBlobPack>[2],
+  ) => createOpfsSahPoolBlobPack(scopeKey, openHandles(), options);
+  return { active, openHandles, openPack, pack0, pack1 };
+}
+
+function expectPackOpenFailure(
+  files: ReturnType<typeof packFiles>,
+  pattern: RegExp,
+): void {
+  const handles = files.openHandles();
   try {
     expect(() => createOpfsSahPoolBlobPack("scope-crc", handles)).toThrow(
       pattern,
@@ -36,15 +47,9 @@ function expectPackOpenFailure(
 
 describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", () => {
   test("persists puts, overwrites, empty blobs, and deletes across reopen and recovers torn tails", () => {
-    const active = new MemorySyncFile();
-    const pack0 = new MemorySyncFile();
-    const pack1 = new MemorySyncFile();
+    const { openPack, pack0 } = packFiles();
 
-    const store1 = createOpfsSahPoolBlobPack("scope-1", {
-      active: active.createHandle(),
-      pack0: pack0.createHandle(),
-      pack1: pack1.createHandle(),
-    });
+    const store1 = openPack("scope-1");
     store1.writeBlob("k-a", new Uint8Array([1, 2, 3, 4]));
     store1.writeBlob("k-empty", new Uint8Array(0));
     store1.writeBlob("k-b", new Uint8Array([9, 8]));
@@ -65,11 +70,7 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     pack0.data = torn;
 
     // Reopen MUST truncate torn tail and preserve every committed record intact.
-    const store2 = createOpfsSahPoolBlobPack("scope-1", {
-      active: active.createHandle(),
-      pack0: pack0.createHandle(),
-      pack1: pack1.createHandle(),
-    });
+    const store2 = openPack("scope-1");
     expect(pack0.data.byteLength).toBe(validLen);
     expect(store2.readBlob("k-a")).toEqual(new Uint8Array([5, 6, 7]));
     expect(store2.readBlob("k-empty")).toEqual(new Uint8Array(0));
@@ -90,19 +91,9 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
   });
 
   test("dual-pack compaction reclaims dead bytes atomically and survives inactive-pack leftovers", () => {
-    const active = new MemorySyncFile();
-    const pack0 = new MemorySyncFile();
-    const pack1 = new MemorySyncFile();
+    const { active, openPack, pack0, pack1 } = packFiles();
 
-    const store = createOpfsSahPoolBlobPack(
-      "scope-compact",
-      {
-        active: active.createHandle(),
-        pack0: pack0.createHandle(),
-        pack1: pack1.createHandle(),
-      },
-      { compactThresholdBytes: 64 },
-    );
+    const store = openPack("scope-compact", { compactThresholdBytes: 64 });
     for (let i = 0; i < 6; i += 1) {
       store.writeBlob("hot-key", new Uint8Array(40).fill(i + 1));
     }
@@ -115,11 +106,7 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
 
     // Simulate crashed compaction leftovers in inactive pack0 -> reopen cleans pack0 and keeps pack1.
     pack0.data = new Uint8Array([1, 2, 3, 4, 5]);
-    const reopened = createOpfsSahPoolBlobPack("scope-compact", {
-      active: active.createHandle(),
-      pack0: pack0.createHandle(),
-      pack1: pack1.createHandle(),
-    });
+    const reopened = openPack("scope-compact");
     expect(pack0.data.byteLength).toBe(0);
     expect(reopened.readBlob("hot-key")).toEqual(new Uint8Array(40).fill(6));
     reopened.clear();
@@ -130,20 +117,12 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
   });
 
   test("best-effort compaction failure under quota pressure still preserves committed writeBlob", () => {
-    const active = new MemorySyncFile();
-    const pack0 = new MemorySyncFile();
-    const pack1 = new MemorySyncFile();
+    const { active, openPack, pack1 } = packFiles();
     pack1.failWritesAfterBytes = 10;
 
-    const store = createOpfsSahPoolBlobPack(
-      "scope-quota-compact",
-      {
-        active: active.createHandle(),
-        pack0: pack0.createHandle(),
-        pack1: pack1.createHandle(),
-      },
-      { compactThresholdBytes: 32 },
-    );
+    const store = openPack("scope-quota-compact", {
+      compactThresholdBytes: 32,
+    });
     store.writeBlob("k", new Uint8Array(40).fill(1));
     // Second write triggers maybeCompact() which fails on pack1 quota, but writeBlob MUST succeed.
     store.writeBlob("k", new Uint8Array(40).fill(2));
@@ -194,15 +173,10 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
   });
 
   test("CRC-32 catches version, header, and body corruption while recovering zero and truncated tails", () => {
-    const active = new MemorySyncFile();
-    const pack0 = new MemorySyncFile();
-    const pack1 = new MemorySyncFile();
+    const files = packFiles();
+    const { openPack, pack0 } = files;
 
-    const store = createOpfsSahPoolBlobPack("scope-crc", {
-      active: active.createHandle(),
-      pack0: pack0.createHandle(),
-      pack1: pack1.createHandle(),
-    });
+    const store = openPack("scope-crc");
     store.writeBlob("k-1", new Uint8Array([10, 20, 30, 40]));
     store.writeBlob("k-2", new Uint8Array([50, 60, 70, 80]));
     store.close();
@@ -213,11 +187,7 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     const zeroTail = new Uint8Array(cleanSnapshot.byteLength + 32);
     zeroTail.set(cleanSnapshot);
     pack0.data = zeroTail;
-    const recoveredZero = createOpfsSahPoolBlobPack("scope-crc", {
-      active: active.createHandle(),
-      pack0: pack0.createHandle(),
-      pack1: pack1.createHandle(),
-    });
+    const recoveredZero = openPack("scope-crc");
     expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
     expect(recoveredZero.readBlob("k-2")).toEqual(
       new Uint8Array([50, 60, 70, 80]),
@@ -225,28 +195,18 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     recoveredZero.close();
 
     // 2) Authentic v2 record truncated mid-body at EOF is treated as torn tail and truncated cleanly.
-    const extraActive = new MemorySyncFile();
-    const extraPack0 = new MemorySyncFile();
-    const extraPack1 = new MemorySyncFile();
-    const extraStore = createOpfsSahPoolBlobPack("scope-torn-body", {
-      active: extraActive.createHandle(),
-      pack0: extraPack0.createHandle(),
-      pack1: extraPack1.createHandle(),
-    });
+    const extra = packFiles();
+    const extraStore = extra.openPack("scope-torn-body");
     extraStore.writeBlob("k-torn", new Uint8Array(64).fill(9));
     extraStore.close();
-    const tornBodyFrame = extraPack0.data.subarray(0, 40);
+    const tornBodyFrame = extra.pack0.data.subarray(0, 40);
     const truncated = new Uint8Array(
       cleanSnapshot.byteLength + tornBodyFrame.byteLength,
     );
     truncated.set(cleanSnapshot);
     truncated.set(tornBodyFrame, cleanSnapshot.byteLength);
     pack0.data = truncated;
-    const recoveredTrunc = createOpfsSahPoolBlobPack("scope-crc", {
-      active: active.createHandle(),
-      pack0: pack0.createHandle(),
-      pack1: pack1.createHandle(),
-    });
+    const recoveredTrunc = openPack("scope-crc");
     expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
     recoveredTrunc.close();
 
@@ -254,30 +214,20 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     const inflatedValLen = cleanSnapshot.slice();
     inflatedValLen[11] = (inflatedValLen[11] ?? 0) ^ 0x40;
     pack0.data = inflatedValLen;
-    expectPackOpenFailure(
-      active,
-      pack0,
-      pack1,
-      /header CRC-32 checksum mismatch/i,
-    );
+    expectPackOpenFailure(files, /header CRC-32 checksum mismatch/i);
     expect(pack0.data.byteLength).toBe(inflatedValLen.byteLength);
 
     // 3) Invalid record magic fails closed on open.
     const invalidMagic = cleanSnapshot.slice();
     invalidMagic[3] = 0x50; // "TLBP"
     pack0.data = invalidMagic;
-    expectPackOpenFailure(active, pack0, pack1, /invalid record magic/i);
+    expectPackOpenFailure(files, /invalid record magic/i);
 
     // 4) Mid-file header/key bit-flip fails closed on open (header CRC-32) without truncating.
     const corruptedHeader = cleanSnapshot.slice();
     corruptedHeader[21] = (corruptedHeader[21] ?? 0) ^ 0xff; // flip key byte in record #1
     pack0.data = corruptedHeader;
-    expectPackOpenFailure(
-      active,
-      pack0,
-      pack1,
-      /header CRC-32 checksum mismatch/i,
-    );
+    expectPackOpenFailure(files, /header CRC-32 checksum mismatch/i);
     expect(pack0.data.byteLength).toBe(corruptedHeader.byteLength);
 
     // 5) Body bit-flip passes O(metadata) open, then fails closed on readBlob and compact().
@@ -285,11 +235,7 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     const bodyIdx = corruptedBody.byteLength - 6;
     corruptedBody[bodyIdx] = (corruptedBody[bodyIdx] ?? 0) ^ 0xff;
     pack0.data = corruptedBody;
-    const bodyStore = createOpfsSahPoolBlobPack("scope-crc", {
-      active: active.createHandle(),
-      pack0: pack0.createHandle(),
-      pack1: pack1.createHandle(),
-    });
+    const bodyStore = openPack("scope-crc");
     expect(() => bodyStore.readBlob("k-2")).toThrow(
       /body CRC-32 checksum mismatch/i,
     );
@@ -299,7 +245,7 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     // 6) Short read during scan fails closed instead of silently truncating valid records.
     pack0.data = cleanSnapshot.slice();
     pack0.shortReadNext = true;
-    expectPackOpenFailure(active, pack0, pack1, /short read/i);
+    expectPackOpenFailure(files, /short read/i);
     expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
   });
 

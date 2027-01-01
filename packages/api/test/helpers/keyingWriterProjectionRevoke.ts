@@ -1,7 +1,4 @@
-import type {
-  ContainerGrantSubjectType,
-  VerifiedContainerKekState,
-} from "@tearleads/crypto";
+import type { VerifiedContainerKekState } from "@tearleads/crypto";
 import {
   computeContainerKekKeyringHash,
   computeContainerKekPredecessorBridgeHash,
@@ -16,6 +13,7 @@ import {
   asVerifiedContainerManifest,
   filterRevokedContainerState,
   loadPrincipalPoliciesForContainerPaths,
+  type RevokedSubject,
 } from "./containers/containerEventWire";
 import {
   createTestContainerKekKeyring,
@@ -34,16 +32,13 @@ import {
   verifyKekState,
 } from "./keyingWriterProjectionKit";
 
-export async function buildRootRevokeRequest(input: {
-  readonly previous: AccessManifestBundleWire;
-  readonly previousKekState: VerifiedContainerKekState;
-  readonly revokedGrant?: {
-    readonly subjectId: string;
-    readonly subjectType: ContainerGrantSubjectType;
-  };
-  readonly revokedUser?: TestUser;
-  readonly signer: TestUser;
-}): Promise<ContainerMutationRequest> {
+export async function buildRootRevokeRequest(
+  input: RevokedSubject & {
+    readonly previous: AccessManifestBundleWire;
+    readonly previousKekState: VerifiedContainerKekState;
+    readonly signer: TestUser;
+  },
+): Promise<ContainerMutationRequest> {
   const previous = asVerifiedContainerManifest(input.previous);
   const principalPolicies = await loadPrincipalPoliciesForContainerPaths([
     [input.previous],
@@ -74,21 +69,8 @@ export async function buildRootRevokeRequest(input: {
     successorContainerKey: plaintextKek,
     successorContainerKeyEpochId: containerKeyEpochId,
   });
-  const revokedGrant = input.revokedGrant ?? {
-    subjectId: input.revokedUser?.userId,
-    subjectType: "user" as const,
-  };
-  if (!revokedGrant.subjectId) {
-    throw new Error("buildRootRevokeRequest requires a revoked grant");
-  }
-  const filtered = filterRevokedContainerState(
-    previous.state,
-    input.previousKekState.recipientTargets,
-    {
-      subjectId: revokedGrant.subjectId,
-      subjectType: revokedGrant.subjectType,
-    },
-  );
+  const { remainingState, remainingTargets, revokedGrant } =
+    filterRevokedContainerState(input);
   const body = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest(containerKeyEpochId),
@@ -98,15 +80,14 @@ export async function buildRootRevokeRequest(input: {
     keyringHash: await computeContainerKekKeyringHash(keyring),
     predecessorBridgeHash:
       await computeContainerKekPredecessorBridgeHash(predecessorBridge),
-    referencedUserDeviceHeads: filtered.referencedUserDeviceHeads,
-    subjectType: revokedGrant.subjectType,
-    subjectId: revokedGrant.subjectId,
+    referencedUserDeviceHeads: remainingState.referencedUserDeviceHeads,
+    ...revokedGrant,
   };
   const { bundle, keyEpoch, request, wraps } =
     await assembleContainerRotationRequest({
       body,
       buildWraps: (nextBundle) =>
-        filtered.remainingTargets.map((recipientTarget) =>
+        remainingTargets.map((recipientTarget) =>
           createContainerKeyWrapForRecipientTarget({
             containerKeyEpochId,
             recipientTarget,
@@ -116,11 +97,7 @@ export async function buildRootRevokeRequest(input: {
       containerManifestHistory: [input.previous],
       dependencyManifestHashes: [input.previous.manifestHash],
       keyring,
-      nextStatePatch: {
-        directGrants: filtered.directGrants,
-        referencedPrincipalHeads: filtered.referencedPrincipalHeads,
-        referencedUserDeviceHeads: filtered.referencedUserDeviceHeads,
-      },
+      nextStatePatch: remainingState,
       parentKekState: null,
       predecessorBridge,
       previous: input.previous,
@@ -130,17 +107,14 @@ export async function buildRootRevokeRequest(input: {
       signEvent: (eventInput) =>
         createSignedAccessEvent({ ...eventInput, objectKind: "container" }),
       signer: input.signer,
-      userRecipientKeys: userRecipientKeysFromRecipientTargets(
-        filtered.remainingTargets,
-      ),
+      userRecipientKeys:
+        userRecipientKeysFromRecipientTargets(remainingTargets),
     });
   const kekState = await verifyKekState({
     bundle,
     keyEpoch,
     principalPolicies,
-    userRecipientKeys: userRecipientKeysFromRecipientTargets(
-      filtered.remainingTargets,
-    ),
+    userRecipientKeys: userRecipientKeysFromRecipientTargets(remainingTargets),
     wraps,
   });
 

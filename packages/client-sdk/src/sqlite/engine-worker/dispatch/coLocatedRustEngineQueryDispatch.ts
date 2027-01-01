@@ -2,8 +2,12 @@ import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import type {
   CoLocatedRustEngineQueryCommand,
   CoLocatedRustEngineQueryResultPayload,
+  DocumentListCommand,
+  IdentityQueryCommand,
+  QueueAndThumbnailCommand,
 } from "../protocol/coLocatedRustEngineQueryProtocol";
 import type { DispatchEngineHost } from "./coLocatedRustDispatchSync";
+import { answer, pickDefined } from "./commandAnswers";
 
 type ApplySyncStatus = (status: EngineWasmSyncStatus) => void;
 
@@ -11,73 +15,20 @@ export type QueryOrSyncDispatchResult =
   | CoLocatedRustEngineQueryResultPayload
   | { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus };
 
-type SyncExtraCommand = Extract<
-  CoLocatedRustEngineQueryCommand,
-  {
-    readonly method:
-      | "syncRequestDocumentSync"
-      | "syncRequestAttachmentSync"
-      | "syncWantGroupNames";
-  }
->;
-
-type LocalQueryCommand = Exclude<
-  CoLocatedRustEngineQueryCommand,
-  SyncExtraCommand
->;
-
-type IdentityOrQueryCommand = Extract<
-  LocalQueryCommand,
-  {
-    readonly method:
-      | "bootstrapLocalRootContainer"
-      | "getBoundUserId"
-      | "getOrganizationRoot"
-      | "setIdentityAccountBinding"
-      | "getDatabaseCharacteristics"
-      | "listLocalOrganizations"
-      | "loadDocumentSummary"
-      | "findDocumentSummary"
-      | "searchDocumentsDetailed"
-      | "queryCalendarDetailed"
-      | "listCalendarSources";
-  }
->;
-
-type DocumentListCommand = Extract<
-  LocalQueryCommand,
-  {
-    readonly method:
-      | "digestDocumentFolders"
-      | "digestDocuments"
-      | "listAllDocuments"
-      | "listDocumentFinalVoidUpdateIds"
-      | "listItemWindow";
-  }
->;
-
-type QueueOrThumbnailCommand = Exclude<
-  LocalQueryCommand,
-  DocumentListCommand | IdentityOrQueryCommand
->;
-
+// Each of these runs its own group of queries and hands the rest to the one
+// above it, so that the compiler sees every query run.
 async function dispatchIdentityOrQuery(
   engine: DispatchEngineHost,
-  request: IdentityOrQueryCommand,
+  request: IdentityQueryCommand,
 ): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "bootstrapLocalRootContainer":
-      return {
-        kind: "localRootBootstrapped",
-        result: await engine.bootstrapLocalRootContainer({
-          ...(request.containerId !== undefined
-            ? { containerId: request.containerId }
-            : {}),
-          ...(request.organizationId !== undefined
-            ? { organizationId: request.organizationId }
-            : {}),
-        }),
-      };
+      return answer(
+        "localRootBootstrapped",
+        await engine.bootstrapLocalRootContainer(
+          pickDefined(request, "containerId", "organizationId"),
+        ),
+      );
     case "getBoundUserId":
       return {
         kind: "boundUserId",
@@ -125,38 +76,35 @@ async function dispatchIdentityOrQuery(
         kind: "documentSummary",
       };
     case "searchDocumentsDetailed":
-      return {
-        kind: "searchDocumentsDetailed",
-        result: await engine.searchDocumentsDetailed(request.options),
-      };
+      return answer(
+        "searchDocumentsDetailed",
+        await engine.searchDocumentsDetailed(request.options),
+      );
     case "queryCalendarDetailed":
-      return {
-        kind: "calendarDetailed",
-        result: await engine.queryCalendarDetailed(request.options),
-      };
+      return answer(
+        "calendarDetailed",
+        await engine.queryCalendarDetailed(request.options),
+      );
     case "listCalendarSources":
-      return {
-        kind: "calendarSources",
-        result: await engine.listCalendarSources(request.options),
-      };
+      return answer(
+        "calendarSources",
+        await engine.listCalendarSources(request.options),
+      );
   }
 }
 
 async function dispatchDocumentList(
   engine: DispatchEngineHost,
-  request: DocumentListCommand,
+  request: DocumentListCommand | IdentityQueryCommand,
 ): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "listAllDocuments":
-      return {
-        kind: "allDocuments",
-        result: await engine.listAllDocuments(request.options),
-      };
+      return answer(
+        "allDocuments",
+        await engine.listAllDocuments(request.options),
+      );
     case "listItemWindow":
-      return {
-        kind: "itemWindow",
-        result: await engine.listItemWindow(request.input),
-      };
+      return answer("itemWindow", await engine.listItemWindow(request.input));
     case "digestDocuments":
       return {
         kind: "documentDigests",
@@ -174,39 +122,41 @@ async function dispatchDocumentList(
           request.documentId,
         ),
       };
+    default:
+      return dispatchIdentityOrQuery(engine, request);
   }
 }
 
-async function dispatchQueueOrThumbnail(
+async function dispatchLocalQuery(
   engine: DispatchEngineHost,
-  request: QueueOrThumbnailCommand,
+  request:
+    | QueueAndThumbnailCommand
+    | DocumentListCommand
+    | IdentityQueryCommand,
 ): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "listPendingWrites":
-      return {
-        kind: "pendingWrites",
-        result: await engine.listPendingWrites({
-          ...(request.limit !== undefined ? { limit: request.limit } : {}),
-          ...(request.withLeavers !== undefined
-            ? { withLeavers: request.withLeavers }
-            : {}),
-        }),
-      };
+      return answer(
+        "pendingWrites",
+        await engine.listPendingWrites(
+          pickDefined(request, "limit", "withLeavers"),
+        ),
+      );
     case "loadDocumentSyncState":
       return {
         kind: "documentSyncState",
         state: await engine.loadDocumentSyncState(request.localId),
       };
     case "confirmHeldPlace":
-      return {
-        kind: "heldPlaceConfirmed",
-        result: await engine.confirmHeldPlace(request.input),
-      };
+      return answer(
+        "heldPlaceConfirmed",
+        await engine.confirmHeldPlace(request.input),
+      );
     case "dismissLocalSyncNotice":
-      return {
-        kind: "localSyncNoticeDismissed",
-        result: await engine.dismissLocalSyncNotice(request.noticeId),
-      };
+      return answer(
+        "localSyncNoticeDismissed",
+        await engine.dismissLocalSyncNotice(request.noticeId),
+      );
     case "getBlobThumbnail":
       return {
         kind: "blobThumbnail",
@@ -217,9 +167,7 @@ async function dispatchQueueOrThumbnail(
         kind: "blobThumbnail",
         thumbnail: await engine.recordBlobThumbnail({
           mimeType: request.mimeType,
-          ...(request.rendererVersion !== undefined
-            ? { rendererVersion: request.rendererVersion }
-            : {}),
+          ...pickDefined(request, "rendererVersion"),
           status: request.status,
           storageKey: request.storageKey,
         }),
@@ -240,54 +188,25 @@ async function dispatchQueueOrThumbnail(
       };
     }
     case "listBlobsNeedingThumbnails":
-      return {
-        kind: "blobsNeedingThumbnails",
-        result: await engine.listBlobsNeedingThumbnails({
-          ...(request.after !== undefined ? { after: request.after } : {}),
-          ...(request.limit !== undefined ? { limit: request.limit } : {}),
-          ...(request.rendererVersion !== undefined
-            ? { rendererVersion: request.rendererVersion }
-            : {}),
-        }),
-      };
+      return answer(
+        "blobsNeedingThumbnails",
+        await engine.listBlobsNeedingThumbnails(
+          pickDefined(request, "after", "limit", "rendererVersion"),
+        ),
+      );
     case "listContactIdentityCandidates":
       return {
         candidates: await engine.listContactIdentityCandidates(request.options),
         kind: "contactIdentityCandidates",
       };
-  }
-}
-
-async function dispatchLocalQuery(
-  engine: DispatchEngineHost,
-  request: LocalQueryCommand,
-): Promise<QueryOrSyncDispatchResult> {
-  switch (request.method) {
-    case "listPendingWrites":
-    case "loadDocumentSyncState":
-    case "confirmHeldPlace":
-    case "dismissLocalSyncNotice":
-    case "getBlobThumbnail":
-    case "recordBlobThumbnail":
-    case "deleteBlobThumbnail":
-    case "clearBlobThumbnails":
-    case "listBlobsNeedingThumbnails":
-    case "listContactIdentityCandidates":
-      return dispatchQueueOrThumbnail(engine, request);
-    case "digestDocuments":
-    case "digestDocumentFolders":
-    case "listAllDocuments":
-    case "listDocumentFinalVoidUpdateIds":
-    case "listItemWindow":
-      return dispatchDocumentList(engine, request);
     default:
-      return dispatchIdentityOrQuery(engine, request);
+      return dispatchDocumentList(engine, request);
   }
 }
 
-async function dispatchExtraSyncCommand(
+export async function dispatchAsyncQueryOrSyncExtraShared(
   engine: DispatchEngineHost,
-  request: SyncExtraCommand,
+  request: CoLocatedRustEngineQueryCommand,
   applyStatus: ApplySyncStatus,
 ): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
@@ -307,23 +226,10 @@ async function dispatchExtraSyncCommand(
     case "syncWantGroupNames":
       await engine.syncWantGroupNames(request.organizationId);
       break;
+    default:
+      return dispatchLocalQuery(engine, request);
   }
   const status = await engine.syncStep();
   applyStatus(status);
   return { kind: "syncStatus", status };
-}
-
-export async function dispatchAsyncQueryOrSyncExtraShared(
-  engine: DispatchEngineHost,
-  request: CoLocatedRustEngineQueryCommand,
-  applyStatus: ApplySyncStatus,
-): Promise<QueryOrSyncDispatchResult> {
-  switch (request.method) {
-    case "syncRequestDocumentSync":
-    case "syncRequestAttachmentSync":
-    case "syncWantGroupNames":
-      return dispatchExtraSyncCommand(engine, request, applyStatus);
-    default:
-      return dispatchLocalQuery(engine, request);
-  }
 }
