@@ -50,7 +50,7 @@ impl RootRequest {
         self,
         client: &mut SyncHttpClient<'_, H, K>,
     ) -> Result<Value, SyncError> {
-        let answer = client.send_json_with_prep_retry(self.method, &self.path, None, true)?;
+        let answer = client.send_json_with_headers(self.method, &self.path, None, true, &[])?;
         self.answer.check(&answer)?;
         Ok(answer)
     }
