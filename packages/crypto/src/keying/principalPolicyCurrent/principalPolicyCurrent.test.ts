@@ -151,19 +151,7 @@ test("checkpoint connection selects a retained version rather than its array pos
   const policy = accepted(
     await verifyPrincipalPolicyCurrent({
       history,
-      current: {
-        currentState: third.state,
-        currentProjection: third.entry.projection,
-        currentGrants: third.entry.grants,
-        currentPayload: third.payload,
-        currentMemberEnvelopes: {
-          principalType: "group",
-          principalId: shared.principalId,
-          stateHash: third.state.stateHash,
-          epoch: third.state.keyEpoch,
-          envelopes: third.memberEnvelopes,
-        },
-      },
+      current: currentArtifacts(third),
     }),
   );
   expect(() =>

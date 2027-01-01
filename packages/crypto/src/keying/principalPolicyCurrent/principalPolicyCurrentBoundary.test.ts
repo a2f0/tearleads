@@ -3,6 +3,7 @@ import { generateKemSeedAndKeyPair } from "../../encapsulation/generateKeyPair";
 import {
   accepted,
   createPolicySigner,
+  currentArtifacts,
   policyMember,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
@@ -53,19 +54,7 @@ async function fixture() {
   return {
     first,
     history: accepted(verifier.finish(historyHead(second.state))),
-    current: {
-      currentState: second.state,
-      currentProjection: second.entry.projection,
-      currentGrants: second.entry.grants,
-      currentPayload: second.payload,
-      currentMemberEnvelopes: {
-        principalType: "group" as const,
-        principalId: shared.principalId,
-        stateHash: second.state.stateHash,
-        epoch: second.state.keyEpoch,
-        envelopes: second.memberEnvelopes,
-      },
-    },
+    current: currentArtifacts(second),
   };
 }
 
