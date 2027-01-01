@@ -9,6 +9,7 @@ import {
 import { ROUTED_MINI_APP_NAV_ITEMS } from "../../../mini-apps/catalog";
 import { MINI_APPS } from "../../../mini-apps/registry";
 import { filterVisibleMiniAppItems } from "../../../mini-apps/shared/launcher/miniAppVisibility";
+import { isFocusInPopup } from "../../../mini-apps/shared/popupFocus";
 
 // The windowing package's routed shell owns its own behavior (see its
 // RoutedPane tests); these cover what the app puts into it.
@@ -74,6 +75,29 @@ test("the launcher offers the session's mini-apps, in menu order", () => {
       }),
     );
     expect(view.queryByRole("link", { name: "Root" })).toBeNull();
+  } finally {
+    view?.unmount();
+    restoreMatchMedia();
+  }
+});
+
+test("focus on a launcher tile counts as in a popup while the launcher is open", () => {
+  const restoreMatchMedia = forceMobileRoutedTier();
+  let view: ReturnType<typeof renderRoutedPane> | undefined;
+
+  try {
+    view = renderRoutedPane();
+    fireEvent.click(view.getByRole("button", { name: "Menu" }));
+    const tile = view.container.querySelector<HTMLElement>(
+      ".routed-pane-sheet-tile",
+    );
+    act(() => tile?.focus());
+    expect(document.activeElement).toBe(tile);
+    expect(isFocusInPopup(document)).toBe(true);
+
+    fireEvent.click(view.getByRole("button", { name: "Close menu" }));
+    act(() => tile?.focus());
+    expect(isFocusInPopup(document)).toBe(false);
   } finally {
     view?.unmount();
     restoreMatchMedia();
