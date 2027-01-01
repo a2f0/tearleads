@@ -33,7 +33,11 @@ pub trait KeychainBackend: Send + Sync {
     fn delete(&self, service: &str, account: &str) -> Result<bool, HostError>;
 }
 
-fn validate_label(value: &str, field: &str) -> Result<(), HostError> {
+/// Checks the service or the account of a credential.
+///
+/// # Errors
+/// Returns [`HostError::Keychain`] if `value` is empty or has a NUL byte.
+pub fn validate_label(value: &str, field: &str) -> Result<(), HostError> {
     if value.is_empty() {
         return Err(HostError::Keychain {
             kind: "invalid",
@@ -167,7 +171,7 @@ mod platform {
     const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
     const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308;
 
-    fn map_error(err: SecurityError) -> HostError {
+    pub(super) fn map_error(err: SecurityError) -> HostError {
         let code = err.code();
         let detail = format!("Keychain OSStatus {code}: {err}");
         let (kind, message) = match code {
@@ -181,7 +185,9 @@ mod platform {
             ERR_SEC_NO_SUCH_KEYCHAIN => ("unavailable", detail),
             ERR_SEC_INVALID_OWNER_EDIT => (
                 "keychain",
-                format!("{detail} (existing item is owned by another application)"),
+                format!(
+                    "{detail} (existing item is owned by another application; delete it in Keychain Access or with `security delete-generic-password` and retry)"
+                ),
             ),
             _ => ("keychain", detail),
         };
@@ -225,7 +231,7 @@ mod platform {
 
     pub(super) const LABEL: &str = "the keyring";
 
-    fn map_error(err: &Error) -> HostError {
+    pub(super) fn map_error(err: &Error) -> HostError {
         let kind = match err {
             Error::Locked | Error::Prompt => "locked",
             Error::Unavailable | Error::NoResult | Error::PromptDisconnected => "unavailable",
@@ -237,7 +243,9 @@ mod platform {
         }
     }
 
-    fn attrs<'a>(service: &'a str, account: &'a str) -> HashMap<&'a str, &'a str> {
+    // The schema that `Bun.secrets` uses (`service` and `account` attributes), so items
+    // written before the native migration read back and replace cleanly.
+    pub(super) fn attrs<'a>(service: &'a str, account: &'a str) -> HashMap<&'a str, &'a str> {
         HashMap::from([("service", service), ("account", account)])
     }
 
@@ -321,3 +329,7 @@ mod platform {
         Err(unsupported())
     }
 }
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[path = "keychain_tests.rs"]
+mod tests;

@@ -17,6 +17,7 @@ use tearleads_proto::engine::v1::{
     RootAdminOperation, SaveDocumentRequest, SyncInitRequest, SyncSetSessionRequest,
     UpsertContainerRequest, WriteBlobRequest, sync_workflow_result,
 };
+use tearleads_runtime::EngineHostCallbacks as _;
 
 use crate::{
     tearleads_native_engine_close, tearleads_native_engine_open_memory,
@@ -56,7 +57,7 @@ pub(crate) fn call_proto<
     Resp::decode(bytes.as_slice()).unwrap()
 }
 
-fn temp_dir(prefix: &str) -> PathBuf {
+pub(crate) fn temp_dir(prefix: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -278,6 +279,23 @@ fn native_engine_persistent_encrypts_sqlite_and_disk_blobs_across_reopen() {
     assert_eq!(unsafe { tearleads_native_engine_close(handle2) }, 0);
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn only_a_persistent_engine_locks_its_file_for_each_statement() {
+    let dir = temp_dir("engine-locks");
+    let (db, blobs) = (dir.join("store.db"), dir.join("blobs"));
+    fs::create_dir_all(&blobs).unwrap();
+    let persistent =
+        open_persistent_handle(db.to_str().unwrap(), &[1; 32], blobs.to_str().unwrap());
+    for (handle, locks) in [(persistent, true), (open_memory_handle(), false)] {
+        let entry = crate::engine_entry::lookup_engine(handle).unwrap();
+        let instance = entry.instance.lock().unwrap();
+        assert_eq!(instance.as_ref().unwrap().host.locks_per_statement(), locks);
+        drop(instance);
+        assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
+    }
 }
 
 pub(crate) fn open_seeded_memory_handle(blob_key: &[u8; 32]) -> u64 {

@@ -9,9 +9,7 @@ use serde_json::Value;
 use tearleads_sqlite::{NativeSqliteConnection, NativeSqliteError, RowMode, WriteGuard};
 use zeroize::Zeroizing;
 
-use crate::buffer::{
-    STATUS_ERROR, STATUS_OK, ffi_guard, read_input_slice, write_error_json, write_output_buffer,
-};
+use crate::buffer::{AbiError, STATUS_OK, answer, ffi_guard, open_handle, read_input_slice};
 
 struct ConnectionTable {
     next_id: u64,
@@ -46,21 +44,6 @@ static CONNECTIONS: OnceLock<Mutex<ConnectionTable>> = OnceLock::new();
 
 fn table() -> &'static Mutex<ConnectionTable> {
     CONNECTIONS.get_or_init(|| Mutex::new(ConnectionTable::new()))
-}
-
-#[allow(unsafe_code)]
-unsafe fn write_sqlite_error(err: &NativeSqliteError, out_ptr: *mut u64, out_len: *mut u64) -> i32 {
-    // SAFETY: Caller supplies valid output pointers (or null).
-    unsafe {
-        write_error_json(
-            err.kind(),
-            &err.to_string(),
-            err.sqlite_message(),
-            out_ptr,
-            out_len,
-        );
-    }
-    STATUS_ERROR
 }
 
 fn register_connection(conn: NativeSqliteConnection) -> Result<u64, String> {
@@ -121,30 +104,8 @@ pub unsafe extern "C" fn tearleads_native_sqlite_open_memory(
 ) -> i32 {
     // SAFETY: Guarded FFI entry point writing only to caller-supplied out pointers.
     unsafe {
-        ffi_guard(out_err_ptr, out_err_len, || {
-            if out_handle.is_null() {
-                write_error_json(
-                    "invalid",
-                    "Null out_handle pointer.",
-                    None,
-                    out_err_ptr,
-                    out_err_len,
-                );
-                return STATUS_ERROR;
-            }
-            match NativeSqliteConnection::open_memory() {
-                Ok(conn) => match register_connection(conn) {
-                    Ok(handle) => {
-                        *out_handle = handle;
-                        STATUS_OK
-                    }
-                    Err(msg) => {
-                        write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
-                        STATUS_ERROR
-                    }
-                },
-                Err(err) => write_sqlite_error(&err, out_err_ptr, out_err_len),
-            }
+        open_handle(out_handle, out_err_ptr, out_err_len, || {
+            Ok(register_connection(NativeSqliteConnection::open_memory()?)?)
         })
     }
 }
@@ -167,6 +128,19 @@ pub(crate) unsafe fn decode_guard_fn(guard_fn_addr: u64) -> Result<Option<WriteG
             Err("Store write guard refused SQLite I/O.".to_owned())
         }
     })))
+}
+
+/// Reads the 32-byte key of a store.
+#[allow(unsafe_code)]
+pub(crate) unsafe fn read_store_key(
+    key_ptr: *const u8,
+    key_len: u64,
+) -> Result<Zeroizing<[u8; 32]>, String> {
+    // SAFETY: Caller guarantees the key is readable for the duration of the call.
+    let key = unsafe { read_input_slice(key_ptr, key_len)? };
+    <[u8; 32]>::try_from(key)
+        .map(Zeroizing::new)
+        .map_err(|_| "A store key is 32 bytes.".to_owned())
 }
 
 /// Opens a persistent ChaCha20-encrypted `SQLite3MultipleCiphers` connection.
@@ -193,72 +167,14 @@ pub unsafe extern "C" fn tearleads_native_sqlite_open_persistent(
 ) -> i32 {
     // SAFETY: Guarded FFI entry point reading validated slices and writing caller out pointers.
     unsafe {
-        ffi_guard(out_err_ptr, out_err_len, || {
-            if out_handle.is_null() {
-                write_error_json(
-                    "invalid",
-                    "Null out_handle pointer.",
-                    None,
-                    out_err_ptr,
-                    out_err_len,
-                );
-                return STATUS_ERROR;
-            }
-            let path_bytes = match read_input_slice(path_ptr, path_len) {
-                Ok(slice) => slice,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
-                    return STATUS_ERROR;
-                }
-            };
-            let Ok(path) = std::str::from_utf8(path_bytes) else {
-                write_error_json(
-                    "invalid",
-                    "Database path is not valid UTF-8.",
-                    None,
-                    out_err_ptr,
-                    out_err_len,
-                );
-                return STATUS_ERROR;
-            };
-            let key_bytes = match read_input_slice(key_ptr, key_len) {
-                Ok(slice) => slice,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
-                    return STATUS_ERROR;
-                }
-            };
-            let Ok(key_array) = <[u8; 32]>::try_from(key_bytes) else {
-                write_error_json(
-                    "invalid",
-                    "A store key is 32 bytes.",
-                    None,
-                    out_err_ptr,
-                    out_err_len,
-                );
-                return STATUS_ERROR;
-            };
-            let guard = match decode_guard_fn(guard_fn_addr) {
-                Ok(guard) => guard,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
-                    return STATUS_ERROR;
-                }
-            };
-            let key = Zeroizing::new(key_array);
-            match NativeSqliteConnection::open_persistent_with_guard(path, &key, guard.as_ref()) {
-                Ok(conn) => match register_connection(conn) {
-                    Ok(handle) => {
-                        *out_handle = handle;
-                        STATUS_OK
-                    }
-                    Err(msg) => {
-                        write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
-                        STATUS_ERROR
-                    }
-                },
-                Err(err) => write_sqlite_error(&err, out_err_ptr, out_err_len),
-            }
+        open_handle(out_handle, out_err_ptr, out_err_len, || {
+            let path = std::str::from_utf8(read_input_slice(path_ptr, path_len)?)
+                .map_err(|_| AbiError::invalid("Database path is not valid UTF-8."))?;
+            let key = read_store_key(key_ptr, key_len)?;
+            let guard = decode_guard_fn(guard_fn_addr)?;
+            let conn =
+                NativeSqliteConnection::open_persistent_with_guard(path, &key, guard.as_ref())?;
+            Ok(register_connection(conn)?)
         })
     }
 }
@@ -279,51 +195,16 @@ pub unsafe extern "C" fn tearleads_native_sqlite_exec(
 ) -> i32 {
     // SAFETY: Guarded FFI entry point reading validated input and writing caller out pointers.
     unsafe {
-        ffi_guard(out_ptr, out_len, || {
-            let req_bytes = match read_input_slice(req_ptr, req_len) {
-                Ok(slice) => slice,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_ptr, out_len);
-                    return STATUS_ERROR;
-                }
-            };
-            let (sql, bind, row_mode) = match parse_exec_request(req_bytes) {
-                Ok(parsed) => parsed,
-                Err(err) => return write_sqlite_error(&err, out_ptr, out_len),
-            };
-            let conn_arc = match lookup_connection(handle) {
-                Ok(arc) => arc,
-                Err(err) => return write_sqlite_error(&err, out_ptr, out_len),
-            };
-            let Ok(mut conn) = conn_arc.lock() else {
-                write_error_json(
-                    "invalid",
-                    "SQLite connection lock poisoned.",
-                    None,
-                    out_ptr,
-                    out_len,
-                );
-                return STATUS_ERROR;
-            };
-            match conn.exec_json(&sql, bind.as_ref(), row_mode) {
-                Ok(rows) => match serde_json::to_vec(&Value::Array(rows)) {
-                    Ok(json_bytes) => {
-                        write_output_buffer(json_bytes, out_ptr, out_len);
-                        STATUS_OK
-                    }
-                    Err(err) => {
-                        write_error_json(
-                            "sqlite",
-                            &format!("Failed to serialize SQLite rows: {err}"),
-                            None,
-                            out_ptr,
-                            out_len,
-                        );
-                        STATUS_ERROR
-                    }
-                },
-                Err(err) => write_sqlite_error(&err, out_ptr, out_len),
-            }
+        answer(out_ptr, out_len, || {
+            let (sql, bind, row_mode) = parse_exec_request(read_input_slice(req_ptr, req_len)?)?;
+            let connection = lookup_connection(handle)?;
+            let mut conn = connection
+                .lock()
+                .map_err(|_| AbiError::invalid("SQLite connection lock poisoned."))?;
+            let rows = conn.exec_json(&sql, bind.as_ref(), row_mode)?;
+            serde_json::to_vec(&Value::Array(rows)).map_err(|err| {
+                AbiError::new("sqlite", format!("Failed to serialize SQLite rows: {err}"))
+            })
         })
     }
 }
