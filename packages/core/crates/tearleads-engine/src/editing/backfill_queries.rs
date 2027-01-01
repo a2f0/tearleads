@@ -28,7 +28,7 @@ pub const CALENDAR_INDEXABLE_DOCUMENT_KINDS: &[&str] = &[
     "calendar",
 ];
 
-pub(super) const CALENDAR_KINDS_SQL: &str = "'contact', 'birth_certificate', 'credit_card', \
+const CALENDAR_KINDS_SQL: &str = "'contact', 'birth_certificate', 'credit_card', \
     'drivers_license', 'passport', 'insurance_policy', 'license', 'passcode', \
     'eyeglass_prescription', 'tool', 'appliance', 'vehicle', 'todo_list', 'calendar'";
 
@@ -66,7 +66,7 @@ pub(super) struct StaleDocumentCandidate {
     pub needs_calendar: bool,
 }
 
-pub(super) fn row_usize(row: &SqlRow, col: &str) -> usize {
+fn row_usize(row: &SqlRow, col: &str) -> usize {
     match row.columns.get(col) {
         Some(SqlValue::Integer(n)) if *n > 0 => usize::try_from(*n).unwrap_or(usize::MAX),
         _ => 0,
