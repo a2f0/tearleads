@@ -212,6 +212,29 @@ test("a second rotation counts on, and a tier without client manifests gains non
   expect(run.after["app.env"]).toBe(files["app.env"]);
 }, 60_000);
 
+// The soft reset keeps the live tier's seeds in its private run record.
+test("--backup-dir keeps the originals there and out of the secrets folder", async () => {
+  const files = await tierFiles();
+  const backups = await createRealTempDir("tearleads-rotate-backup-");
+  try {
+    const run = await rotate(files, ["prod", "--backup-dir", backups]);
+    expect(run.exitCode, run.stderr).toBe(0);
+    expect(run.names).toEqual([...FILES, "shared.env"].sort());
+    const kept = (await readdir(backups)).sort();
+    expect(kept.map((name) => name.split(".bak-")[0])).toEqual([...FILES]);
+    expect(
+      await Promise.all(
+        kept.map((name) => readFile(resolve(backups, name), "utf8")),
+      ),
+    ).toEqual(FILES.map((name) => files[name]));
+
+    const missing = resolve(backups, "missing");
+    await expectRefusal(files, "missing", ["prod", "--backup-dir", missing]);
+  } finally {
+    await removeDir(backups);
+  }
+}, 60_000);
+
 test("a traced rotation prints no seed, old or new", async () => {
   const files = await tierFiles();
   const run = await rotate(files, ["prod"], { traced: true });
@@ -256,6 +279,16 @@ test("a rotation that cannot keep the three files consistent changes none of the
       ),
     },
     "WITNESS_ALLOWED_LOGS_JSON must hold exactly the active log",
+  );
+  await expectRefusal(
+    {
+      ...files,
+      "worker.env": files["worker.env"].replace(
+        '"requiredWitnesses":',
+        '"requestTimeoutMs":20000,"requiredWitnesses":',
+      ),
+    },
+    "sets an option the generator cannot carry over",
   );
   // Independent witnessing must not quietly become self-hosted.
   await expectRefusal(

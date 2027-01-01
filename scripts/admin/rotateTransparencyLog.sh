@@ -14,9 +14,9 @@ live database already holds the configured log.
 
 The new log ID defaults to the next epoch: .../v1/<tier>, then /r2, /r3, and so
 on. --log-id can only skip ahead, because witnesses and clients remember the
-history of every earlier log. Witness counts and quorum carry over. All three files are checked against each
-other before any is replaced, and the originals are kept as <file>.bak-<time>
-beside them, or in --backup-dir.
+history of every earlier log. Witness counts and quorum carry over. All three
+files are checked against each other before any is replaced, and the originals
+are kept as <file>.bak-<time> beside them, or in --backup-dir.
 
 Only a quorum of self-hosted witnesses (witness.env) rotates here. External
 witnesses must accept the new log first; see docs/keying-design/witnessing.md.
@@ -28,9 +28,8 @@ fail() {
   return 1
 }
 
-# worker.env names the active log, so it is replaced last. A rotation cut short
-# between replacements leaves files that disagree, which this script and the
-# soft reset both refuse until the printed originals are restored.
+# worker.env names the active log, so it is replaced last. After a rotation cut
+# short between replacements, restore the printed originals.
 ENV_FILES=(app.env witness.env worker.env)
 MANIFEST_NAMES=(
   BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON
@@ -72,6 +71,11 @@ require_one_self_hosted_log() {
   if ! jq -e --arg id "$TRANSPARENCY_ACTIVE_LOG_ID" \
     'length == 1 and .[0].origin == $id' <<<"$allowed" >/dev/null 2>&1; then
     fail "WITNESS_ALLOWED_LOGS_JSON must hold exactly the active log; rotate other logs by hand."
+    return 1
+  fi
+  if ! jq -e '.[0] | keys - ["logId", "maxColludingFaults", "requiredWitnesses", "witnesses"] == []' \
+    <<<"$TRANSPARENCY_WITNESS_CONFIG_JSON" >/dev/null 2>&1; then
+    fail "TRANSPARENCY_WITNESS_CONFIG_JSON sets an option the generator cannot carry over; rotate it by hand."
     return 1
   fi
   # A policy names a witness by ID, or by a vkey that starts with that ID.
