@@ -118,7 +118,7 @@ export async function assertReusedContentRecordDomainRejected(input: {
   ).rejects.toMatchObject(input.conflictError);
 }
 
-export async function assertCanonicalWriteHeaderPersistence(input: {
+export async function assertCanonicalWriteHeaderPersistence<TEntry>(input: {
   readonly objectKind: "document" | "blob";
   readonly wrongObjectKind: "document" | "blob";
   readonly firstRecordId: string;
@@ -130,8 +130,11 @@ export async function assertCanonicalWriteHeaderPersistence(input: {
   readonly storeHeader: StoreWriteHeader;
   readonly listHeaders: (
     entryIds: string[],
-  ) => Promise<ReadonlyMap<string, unknown>>;
-  readonly listedEntry: (header: WriteHeader, headerHash: string) => unknown;
+  ) => Promise<ReadonlyMap<string, TEntry>>;
+  readonly listedEntry: (
+    header: WriteHeader,
+    headerHash: string,
+  ) => NoInfer<TEntry>;
 }) {
   const firstEntryId = crypto.randomUUID();
   const objectId = crypto.randomUUID();
@@ -210,7 +213,7 @@ export async function assertCanonicalWriteHeaderPersistence(input: {
   });
 
   expect(await input.listHeaders([firstEntryId, secondEntryId])).toEqual(
-    new Map([
+    new Map<string, TEntry>([
       [firstEntryId, input.listedEntry(firstHeader, firstHeaderHash)],
       [secondEntryId, input.listedEntry(secondHeader, secondHeaderHash)],
     ]),
