@@ -52,6 +52,24 @@ async function setupStaleDocumentWithHealBundle() {
   };
 }
 
+type StaleHealSetup = Awaited<
+  ReturnType<typeof setupStaleDocumentWithHealBundle>
+>;
+
+function buildHealSyncRequest(
+  setup: StaleHealSetup,
+  contentKeyCommitment = setup.healedBundle.contentKeyCommitment,
+) {
+  return buildHealedDocumentSyncRequest({
+    contentKeyBundle: setup.healedBundle,
+    contentKeyCommitment,
+    created: setup.created,
+    owner: setup.owner,
+    revokedKek: setup.revokedKek,
+    revokedManifest: setup.revokedManifest,
+  });
+}
+
 // The epoch-advance invariants of the stale-bundle heal: opening a new epoch
 // requires a signed bundle + DEK bridge/keyring, updates must commit to the
 // new epoch's key, superseded stale reads receive a coded stale 409, retries
@@ -59,20 +77,13 @@ async function setupStaleDocumentWithHealBundle() {
 // a coded stale conflict. See keyingWriterProjectionStaleBundle.test.ts for
 // projection and read tolerance.
 test("a heal that advances the content-key epoch enforces signed bundle, commitment, idempotent retry, and losing-healer stale conflict", async () => {
-  const { created, healedBundle, owner, revokedKek, revokedManifest } =
-    await setupStaleDocumentWithHealBundle();
+  const setup = await setupStaleDocumentWithHealBundle();
+  const { created, healedBundle, owner } = setup;
   const healedCommitment = healedBundle.contentKeyCommitment;
 
   // Opening a new epoch without its signed bundle or DEK bridge/keyring is
   // refused even when the targets match the current container KEKs.
-  const unsignedHeal = await buildHealedDocumentSyncRequest({
-    contentKeyBundle: healedBundle,
-    contentKeyCommitment: healedCommitment,
-    created,
-    owner,
-    revokedKek,
-    revokedManifest,
-  });
+  const unsignedHeal = await buildHealSyncRequest(setup);
   const unsignedHealBundle = unsignedHeal.request.contentKeyBundle;
   if (!unsignedHealBundle) throw new Error("Expected heal contentKeyBundle");
   const unsignedHealResponse = await postDocumentSync(owner, created.id, {
@@ -89,14 +100,10 @@ test("a heal that advances the content-key epoch enforces signed bundle, commitm
 
   // An update encrypted under another key than the one the heal's bundle
   // commits to would be unreadable to every reader of the new epoch.
-  const otherKeyHeal = await buildHealedDocumentSyncRequest({
-    contentKeyBundle: healedBundle,
-    contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
-    created,
-    owner,
-    revokedKek,
-    revokedManifest,
-  });
+  const otherKeyHeal = await buildHealSyncRequest(
+    setup,
+    CONTENT_KEY_COMMITMENT_FIXTURE,
+  );
   const otherKeyResponse = await postDocumentSync(owner, created.id, {
     ...otherKeyHeal.request,
     contentKeyBundle: {
@@ -113,14 +120,7 @@ test("a heal that advances the content-key epoch enforces signed bundle, commitm
 
   // The healing writer submits the signed epoch-2 bundle with an update
   // committed to epoch 2's content key.
-  const winningHeal = await buildHealedDocumentSyncRequest({
-    contentKeyBundle: healedBundle,
-    contentKeyCommitment: healedCommitment,
-    created,
-    owner,
-    revokedKek,
-    revokedManifest,
-  });
+  const winningHeal = await buildHealSyncRequest(setup);
   const healed = await expectDocumentSyncResponse(
     await postDocumentSync(owner, created.id, winningHeal.request),
   );
@@ -163,14 +163,7 @@ test("a heal that advances the content-key epoch enforces signed bundle, commitm
   // now-occupied epoch. That conflict must be coded stale — the client's
   // retry path refetches the healed projection and resubmits against it —
   // never an uncoded terminal 409 that strands the loser's queued writes.
-  const losingHeal = await buildHealedDocumentSyncRequest({
-    contentKeyBundle: healedBundle,
-    contentKeyCommitment: LOSING_COMMITMENT,
-    created,
-    owner,
-    revokedKek,
-    revokedManifest,
-  });
+  const losingHeal = await buildHealSyncRequest(setup, LOSING_COMMITMENT);
   const losingHealBundle = losingHeal.request.contentKeyBundle;
   if (!losingHealBundle) throw new Error("Expected losing heal bundle");
   const losingHealResponse = await postDocumentSync(owner, created.id, {
@@ -195,14 +188,8 @@ test("a heal that advances the content-key epoch enforces signed bundle, commitm
 }, 20_000);
 
 test("a heal advances the content-key epoch over committed history and preserves cold-pull and dek-log readback", async () => {
-  const {
-    created,
-    healedBundle,
-    owner,
-    preRevokeSync,
-    revokedKek,
-    revokedManifest,
-  } = await setupStaleDocumentWithHealBundle();
+  const setup = await setupStaleDocumentWithHealBundle();
+  const { created, healedBundle, owner, preRevokeSync } = setup;
   const preRevokeUpdateIds = preRevokeSync.request.outgoingUpdates.map(
     (update) => update.id,
   );
@@ -210,14 +197,7 @@ test("a heal advances the content-key epoch over committed history and preserves
 
   // Submit a heal: epoch 2 signedBundle + predecessorBridge + sealedKeyring +
   // an ordinary epoch-2 update.
-  const healSync = await buildHealedDocumentSyncRequest({
-    contentKeyBundle: healedBundle,
-    contentKeyCommitment: healedBundle.contentKeyCommitment,
-    created,
-    owner,
-    revokedKek,
-    revokedManifest,
-  });
+  const healSync = await buildHealSyncRequest(setup);
   const healBody = await expectDocumentSyncResponse(
     await postDocumentSync(owner, created.id, healSync.request),
   );

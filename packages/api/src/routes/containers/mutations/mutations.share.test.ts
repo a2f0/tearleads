@@ -12,7 +12,8 @@ import {
 } from "@tearleads/api-shared/schema";
 import { toFingerprint } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
+import { eq, type SQL } from "drizzle-orm";
+import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import invariant from "invariant";
 import { userRecipientKey } from "../../../../test/helpers/containers/containerGrantMutation";
 import {
@@ -43,52 +44,58 @@ interface SeededDownstreamContentKeyRows {
   readonly documentId: string;
 }
 
+async function countEpochsAndTargets(input: {
+  readonly epochIdColumn: AnyPgColumn;
+  readonly epochTable: PgTable;
+  readonly filter: SQL;
+  readonly targetEpochIdColumn: AnyPgColumn;
+  readonly targetIdColumn: AnyPgColumn;
+  readonly targetTable: PgTable;
+}): Promise<{ readonly epochs: number; readonly targets: number }> {
+  const [epochs, targets] = await Promise.all([
+    db
+      .select({ id: input.epochIdColumn })
+      .from(input.epochTable)
+      .where(input.filter),
+    db
+      .select({ id: input.targetIdColumn })
+      .from(input.targetTable)
+      .innerJoin(
+        input.epochTable,
+        eq(input.targetEpochIdColumn, input.epochIdColumn),
+      )
+      .where(input.filter),
+  ]);
+  return { epochs: epochs.length, targets: targets.length };
+}
+
 async function countDownstreamContentKeyRows(
   seeded: SeededDownstreamContentKeyRows,
 ): Promise<DownstreamContentKeyRowCounts> {
-  const [
-    blobContentKeyEpochRows,
-    blobContentKeyTargetRows,
-    documentContentKeyEpochRows,
-    documentContentKeyTargetRows,
-  ] = await Promise.all([
-    db
-      .select({ id: blobContentKeyEpochs.id })
-      .from(blobContentKeyEpochs)
-      .where(eq(blobContentKeyEpochs.blobId, seeded.blobId)),
-    db
-      .select({ id: blobContentKeyTargets.id })
-      .from(blobContentKeyTargets)
-      .innerJoin(
-        blobContentKeyEpochs,
-        eq(
-          blobContentKeyTargets.blobContentKeyEpochId,
-          blobContentKeyEpochs.id,
-        ),
-      )
-      .where(eq(blobContentKeyEpochs.blobId, seeded.blobId)),
-    db
-      .select({ id: documentContentKeyEpochs.id })
-      .from(documentContentKeyEpochs)
-      .where(eq(documentContentKeyEpochs.documentId, seeded.documentId)),
-    db
-      .select({ id: documentContentKeyTargets.id })
-      .from(documentContentKeyTargets)
-      .innerJoin(
-        documentContentKeyEpochs,
-        eq(
-          documentContentKeyTargets.documentContentKeyEpochId,
-          documentContentKeyEpochs.id,
-        ),
-      )
-      .where(eq(documentContentKeyEpochs.documentId, seeded.documentId)),
+  const [blobCounts, documentCounts] = await Promise.all([
+    countEpochsAndTargets({
+      epochIdColumn: blobContentKeyEpochs.id,
+      epochTable: blobContentKeyEpochs,
+      filter: eq(blobContentKeyEpochs.blobId, seeded.blobId),
+      targetEpochIdColumn: blobContentKeyTargets.blobContentKeyEpochId,
+      targetIdColumn: blobContentKeyTargets.id,
+      targetTable: blobContentKeyTargets,
+    }),
+    countEpochsAndTargets({
+      epochIdColumn: documentContentKeyEpochs.id,
+      epochTable: documentContentKeyEpochs,
+      filter: eq(documentContentKeyEpochs.documentId, seeded.documentId),
+      targetEpochIdColumn: documentContentKeyTargets.documentContentKeyEpochId,
+      targetIdColumn: documentContentKeyTargets.id,
+      targetTable: documentContentKeyTargets,
+    }),
   ]);
 
   return {
-    blobContentKeyEpochs: blobContentKeyEpochRows.length,
-    blobContentKeyTargets: blobContentKeyTargetRows.length,
-    documentContentKeyEpochs: documentContentKeyEpochRows.length,
-    documentContentKeyTargets: documentContentKeyTargetRows.length,
+    blobContentKeyEpochs: blobCounts.epochs,
+    blobContentKeyTargets: blobCounts.targets,
+    documentContentKeyEpochs: documentCounts.epochs,
+    documentContentKeyTargets: documentCounts.targets,
   };
 }
 
@@ -192,18 +199,31 @@ async function seedDownstreamContentKeyRows(input: {
   };
 }
 
+function buildChildShareRequest(input: {
+  readonly child: Awaited<ReturnType<typeof arrangeRootChild>>["child"];
+  readonly recipient: TestUser;
+  readonly root: Awaited<ReturnType<typeof arrangeRootChild>>["root"];
+  readonly signer: TestUser;
+}) {
+  const childBundle = accessManifestFromResponse(input.child);
+  return buildGrantRequest({
+    parentKekState: input.root.kekState,
+    previous: childBundle,
+    previousContainerPath: [input.root.bundle, childBundle],
+    previousKekState: kekStateFromResponse(input.child),
+    recipient: input.recipient,
+    signer: input.signer,
+  });
+}
+
 test("POST /containers/:containerId/share rejects grants signed without admin access", async () => {
   const { child: created, owner, recipient, root } = await arrangeRootChild();
   const intruder = await registeredUser();
   await joinOrg(created.organizationId, owner, recipient);
-  const childBundle = accessManifestFromResponse(created);
-  const childKek = kekStateFromResponse(created);
-  const request = await buildGrantRequest({
-    parentKekState: root.kekState,
-    previous: childBundle,
-    previousContainerPath: [root.bundle, childBundle],
-    previousKekState: childKek,
+  const request = await buildChildShareRequest({
+    child: created,
     recipient,
+    root,
     signer: intruder,
   });
 
@@ -218,14 +238,10 @@ test("POST /containers/:containerId/share rejects grants signed without admin ac
 
 test("POST /containers/:containerId/share stores signed grants", async () => {
   const { child: created, owner, recipient, root } = await arrangeRootChild();
-  const childBundle = accessManifestFromResponse(created);
-  const childKek = kekStateFromResponse(created);
-  const request = await buildGrantRequest({
-    parentKekState: root.kekState,
-    previous: childBundle,
-    previousContainerPath: [root.bundle, childBundle],
-    previousKekState: childKek,
+  const request = await buildChildShareRequest({
+    child: created,
     recipient,
+    root,
     signer: owner,
   });
   const grantDelta = await grants.trackDelta(

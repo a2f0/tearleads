@@ -81,8 +81,25 @@ test("POST /containers/:containerId/rekey materializes a writer KEK rotation", a
   ]);
 });
 
+async function expectRekeyRejected(
+  input: Pick<
+    Awaited<ReturnType<typeof arrangeChildRekey>>,
+    "created" | "owner" | "request"
+  >,
+  expectedError: string,
+) {
+  const response = await postMutation({
+    path: `/containers/${input.created.containerId}/rekey`,
+    request: input.request,
+    token: input.owner.token,
+  });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: expectedError });
+}
+
 test("POST /containers/:containerId/rekey rejects recipient-set changes", async () => {
-  const { childBundle, created, owner, request } = await arrangeChildRekey();
+  const arranged = await arrangeChildRekey();
+  const { childBundle, owner, request } = arranged;
   const previous = asVerifiedContainerManifest(childBundle);
   const event = request.event as unknown as AccessEvent;
   const body = request.body as {
@@ -121,20 +138,15 @@ test("POST /containers/:containerId/rekey rejects recipient-set changes", async 
   request.expectedManifestHash =
     await computeAccessManifestHash(tamperedManifest);
 
-  const response = await postMutation({
-    path: `/containers/${created.containerId}/rekey`,
-    request,
-    token: owner.token,
-  });
-
-  expect(response.status).toBe(409);
-  expect(await response.json()).toEqual({
-    error: "container access manifest hash does not match derived state",
-  });
+  await expectRekeyRejected(
+    arranged,
+    "container access manifest hash does not match derived state",
+  );
 });
 
 test("POST /containers/:containerId/rekey rejects KEK wraps outside the verified target set", async () => {
-  const { created, owner, request } = await arrangeChildRekey();
+  const arranged = await arrangeChildRekey();
+  const { owner, request } = arranged;
   const ownerRecipientKey = await userRecipientKey(owner);
   const keyEpoch = request.keyEpoch as unknown as ContainerKeyEpoch;
   request.wraps = [
@@ -149,14 +161,8 @@ test("POST /containers/:containerId/rekey rejects KEK wraps outside the verified
     }) as unknown as Record<string, unknown>,
   ];
 
-  const response = await postMutation({
-    path: `/containers/${created.containerId}/rekey`,
-    request,
-    token: owner.token,
-  });
-
-  expect(response.status).toBe(409);
-  expect(await response.json()).toEqual({
-    error: "container key wrap is not justified by its manifest",
-  });
+  await expectRekeyRejected(
+    arranged,
+    "container key wrap is not justified by its manifest",
+  );
 });

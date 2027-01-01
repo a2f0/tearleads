@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { isDocumentCreateResponse } from "@tearleads/validators/response";
-import { buildContainerGrantRequest } from "../../test/helpers/containers/containerGrantMutation";
-import { postJson } from "../../test/helpers/containers/containerMutationRoutes";
-import { buildRootContainerRekeyMutation } from "../../test/helpers/containers/containerRekey";
-import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
-  accessManifestFromContainerResponse,
-  kekStateFromContainerResponse,
-  registeredRoot,
-} from "../../test/helpers/keyingWriterProjectionKit";
+  accessManifestFromResponse,
+  kekStateFromResponse,
+} from "../../test/helpers/containers/containerMutationRoutes";
+import { buildRootContainerRekeyMutation } from "../../test/helpers/containers/containerRekey";
+import { postContainerUserGrant } from "../../test/helpers/containers/mutationFixtures";
+import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
+import { registeredRoot } from "../../test/helpers/keyingWriterProjectionKit";
 import { registeredUser } from "../../test/helpers/registerUser";
 import {
   expectCurrentContainerKeyEpochId,
@@ -17,6 +16,13 @@ import {
   prepareDocumentCreateWithInlineRootRekeys,
 } from "../../test/helpers/routes/writerProjectionFixtures";
 import { getCurrentContainerKeyEpochPins } from "../access/read/containerKekStore";
+
+async function postDocumentCreateWithInlineRootRekeys(
+  input: Parameters<typeof prepareDocumentCreateWithInlineRootRekeys>[0],
+) {
+  const request = await prepareDocumentCreateWithInlineRootRekeys(input);
+  return postCreateDocument(input.owner, request);
+}
 
 test("document create applies a chained container rekey batch", async () => {
   const { owner, root } = await registeredRoot();
@@ -28,13 +34,11 @@ test("document create applies a chained container rekey batch", async () => {
     previous: firstRekey.container,
     signer: owner,
   });
-  const request = await prepareDocumentCreateWithInlineRootRekeys({
+  const response = await postDocumentCreateWithInlineRootRekeys({
     owner,
     rekeys: [firstRekey, secondRekey],
     root,
   });
-
-  const response = await postCreateDocument(owner, request);
 
   expect(response.status).toBe(200);
   expect(isDocumentCreateResponse(await response.json())).toBe(true);
@@ -65,25 +69,19 @@ test("an inline rekey that strands a granted path refuses the whole write", asyn
   const { owner, root } = await registeredRoot();
   const grantee = await registeredUser();
   const upper = await createChildContainer({ parent: root, signer: owner });
-  const upperBundle = await accessManifestFromContainerResponse(upper);
-  const upperKek = await kekStateFromContainerResponse(upper);
+  const upperBundle = accessManifestFromResponse(upper);
+  const upperKek = kekStateFromResponse(upper);
   const lower = await createChildContainer({
     parent: { bundle: upperBundle, kekState: upperKek },
     parentPath: [root.bundle],
     signer: owner,
   });
-  const lowerBundle = await accessManifestFromContainerResponse(lower);
-  const granted = await postJson({
-    path: `/containers/${lower.containerId}/share`,
-    request: await buildContainerGrantRequest({
-      parentKekState: upperKek,
-      previous: lowerBundle,
-      previousContainerPath: [root.bundle, upperBundle, lowerBundle],
-      previousKekState: await kekStateFromContainerResponse(lower),
-      recipient: grantee,
-      signer: owner,
-    }),
-    token: owner.token,
+  const granted = await postContainerUserGrant({
+    ancestors: [root.bundle, upperBundle],
+    head: lower,
+    parentKekState: upperKek,
+    recipient: grantee,
+    signer: owner,
   });
   expect(granted.status, (await granted.clone().text()).slice(0, 300)).toBe(
     200,
@@ -94,12 +92,11 @@ test("an inline rekey that strands a granted path refuses the whole write", asyn
     previous: root,
     signer: owner,
   });
-  const request = await prepareDocumentCreateWithInlineRootRekeys({
+  const response = await postDocumentCreateWithInlineRootRekeys({
     owner,
     rekeys: [rekey],
     root,
   });
-  const response = await postCreateDocument(owner, request);
   expect(response.status).toBe(409);
   expect(await response.json()).toMatchObject({
     code: "document_sync_descendant_rekeys_required",

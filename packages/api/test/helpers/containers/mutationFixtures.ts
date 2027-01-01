@@ -16,7 +16,11 @@ import type {
 import { commitUserDeviceState } from "../api";
 import { registeredDeviceChain } from "../auth/userDeviceChain";
 import type { StoredRootFixture } from "../keyingWriterProjectionKit";
-import { putGroupPrincipalPolicy } from "../principals/groupPolicyContainerCommits";
+import { joinOrg } from "../organizations/organizationMembership";
+import {
+  putGroupPrincipalPolicy,
+  shareWithNewGroup,
+} from "../principals/groupPolicyContainerCommits";
 import { asVerifiedContainerManifest } from "./containerEventWire";
 import { buildContainerGrantRequest } from "./containerGrantMutation";
 import {
@@ -26,6 +30,7 @@ import {
 } from "./containerMutationRotations";
 import {
   accessManifestFromResponse,
+  arrangeRootChild,
   type ContainerHead,
   createChild,
   expectMutationSuccess,
@@ -33,6 +38,7 @@ import {
   kekStateFromResponse,
   postMutation,
 } from "./containerMutationRoutes";
+import { expectLaneBaselineContains } from "./laneFixtures";
 import type { StoredContainerMutation } from "./storedContainerMutation";
 
 async function submitHeadMutation(
@@ -164,6 +170,33 @@ export async function postContainerUserGrant(
     input.signer.token,
   );
   return response;
+}
+
+/** Arranges a root child shared with a new group containing `recipient`, plus the recipient's lane baseline. */
+export async function arrangeGroupSharedChild() {
+  const { child: created, owner, recipient, root } = await arrangeRootChild();
+  await joinOrg(created.organizationId, owner, recipient);
+  const { grantedGroup, groupPrincipalId, shared } = await shareWithNewGroup({
+    ancestors: [root.bundle],
+    head: created,
+    members: [{ userId: recipient.userId }],
+    parentKekState: root.kekState,
+    signer: owner,
+  });
+  const recipientBaseline = await expectLaneBaselineContains({
+    containerId: created.containerId,
+    token: recipient.token,
+  });
+  return {
+    created,
+    grantedGroup,
+    groupPrincipalId,
+    owner,
+    recipient,
+    recipientBaseline,
+    root,
+    shared,
+  };
 }
 
 /** Rotates a group policy and rekeys a single container head against it. */
