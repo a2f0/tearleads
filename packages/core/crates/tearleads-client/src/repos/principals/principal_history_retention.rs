@@ -7,8 +7,8 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::principal_history_types::{PrincipalHistoryNode, PrincipalHistoryRootDelta};
 use super::{
-    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text, req_i64,
-    req_text,
+    RepoError, RowReader, exec_sql, in_batches, in_placeholders, opt_text, req_i64, req_text,
+    run_sql, text_binds,
 };
 
 /// Maximum Merkle proof nodes reclaimed per bounded reclamation pass.
@@ -32,13 +32,7 @@ pub(super) fn load_nodes_by_hashes<S: StoragePort + ?Sized>(
     }
     let table = "principal_history_nodes";
     let mut out = StringMap::new();
-    for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
-        let ph = in_placeholders(2, chunk.len());
-        let mut bindings = Vec::with_capacity(1 + chunk.len());
-        bindings.push(SqlValue::Text(scope_id.to_owned()));
-        for h in chunk {
-            bindings.push(SqlValue::Text(h.clone()));
-        }
+    for (ph, bindings) in in_batches(&[scope_id], hashes) {
         let res = exec_sql(
             tx,
             &format!(
@@ -71,7 +65,7 @@ pub(super) fn upsert_node_row<S: StoragePort + ?Sized>(
     tx: &mut S,
     node: &PrincipalHistoryNode,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"INSERT INTO "principal_history_nodes"
              (scope_id, organization_id, hash, reference_count, managed, left_hash, right_hash)
@@ -95,8 +89,7 @@ pub(super) fn upsert_node_row<S: StoragePort + ?Sized>(
                 .clone()
                 .map_or(SqlValue::Null, SqlValue::Text),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 pub(super) fn apply_root_deltas_in_tx<S: StoragePort + ?Sized>(
@@ -209,7 +202,7 @@ pub(super) fn reclaim_nodes_in_tx<S: StoragePort + ?Sized>(
         for h in &to_delete {
             bindings.push(SqlValue::Text(h.clone()));
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             &format!(
                 r#"DELETE FROM "principal_history_nodes"
@@ -220,7 +213,7 @@ pub(super) fn reclaim_nodes_in_tx<S: StoragePort + ?Sized>(
         total_reclaimed += to_delete.len();
 
         for (child_hash, count) in child_decrements.into_sorted_vec() {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"UPDATE "principal_history_nodes"
                    SET reference_count = MAX(reference_count - ?3, 0)
@@ -279,10 +272,7 @@ pub(super) fn reclaim_excess_stages_for_writer_in_tx<S: StoragePort + ?Sized>(
                FROM "principal_history_prefixes"
                WHERE scope_id = ?1 AND organization_id = ?2
                LIMIT 1"#,
-            vec![
-                SqlValue::Text(scope_id.to_owned()),
-                SqlValue::Text(organization_id.to_owned()),
-            ],
+            text_binds(&[scope_id, organization_id]),
         )?;
         if let Some(prefix_row) = prefix_res.rows.first() {
             let prefix_ver = req_i64(prefix_row, "principal_history_prefixes", "version")?;
@@ -370,7 +360,7 @@ fn delete_stage_rows_and_release_roots<S: StoragePort + ?Sized>(
         }
     }
     let ph = in_placeholders(1, ids.len());
-    let _ = exec_sql(
+    run_sql(
         tx,
         &format!(r#"DELETE FROM "principal_history_stages" WHERE id IN ({ph})"#),
         ids.iter().map(|id| SqlValue::Text(id.clone())).collect(),

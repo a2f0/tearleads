@@ -12,8 +12,8 @@ pub use super::document_loro::{
     set_loro_isolation, write_loro_window,
 };
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text, query_all, req_text,
-    row_exists, run_in_savepoint, run_sql, text_binds,
+    RepoError, exec_sql, in_batches, opt_text, query_all, req_text, row_exists, run_in_savepoint,
+    run_sql, text_binds,
 };
 
 /// Link operation stored in `document_intent_link_targets.operation`: whether the
@@ -97,8 +97,7 @@ pub fn list_intent_link_targets<S: StoragePort + ?Sized>(
     let table = "document_intent_link_targets";
     let mut grouped: tearleads_core::canonical::StringMap<Vec<DocumentIntentLinkTarget>> =
         tearleads_core::canonical::StringMap::new();
-    for chunk in intent_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-        let ph = in_placeholders(1, chunk.len());
+    for (ph, bindings) in in_batches(&[], intent_ids) {
         let res = exec_sql(
             storage,
             &format!(
@@ -107,7 +106,7 @@ pub fn list_intent_link_targets<S: StoragePort + ?Sized>(
                    WHERE intent_id IN ({ph})
                    ORDER BY intent_id ASC, container_id ASC"#
             ),
-            chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
+            bindings,
         )?;
         for row in &res.rows {
             let intent_id = req_text(row, table, "intent_id")?;
@@ -269,12 +268,7 @@ pub fn forget_attachment_slots<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "forget_att_slots", |tx| {
         let mut deleted = 0_u64;
-        for chunk in slot_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-            let ph = in_placeholders(3, chunk.len());
-            let mut bindings = text_binds(&[app_kind, local_id]);
-            for id in chunk {
-                bindings.push(SqlValue::Text(id.clone()));
-            }
+        for (ph, bindings) in in_batches(&[app_kind, local_id], slot_ids) {
             let res = exec_sql(
                 tx,
                 &format!(

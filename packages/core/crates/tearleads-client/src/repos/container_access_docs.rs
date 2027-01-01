@@ -12,8 +12,7 @@ use super::listed_places::{
     SignedAccessInfo, SignedDirectAccess, find_signed_access, record_signed_access_level,
 };
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text,
-    run_in_savepoint, run_sql, text_binds,
+    RepoError, exec_sql, in_batches, req_i64, req_text, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Local `documents.app_kind` for per-container metadata CRDT documents.
@@ -165,12 +164,7 @@ pub(crate) fn list_document_ids_linked_to_containers<S: StoragePort + ?Sized>(
         return Ok(Vec::new());
     }
     let mut doc_ids = StringSet::new();
-    for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-        let placeholders = in_placeholders(1, chunk.len());
-        let bindings = chunk
-            .iter()
-            .map(|cid| SqlValue::Text((*cid).to_owned()))
-            .collect();
+    for (placeholders, bindings) in in_batches(&[], container_ids) {
         let baseline = server_placement_baseline_links_sql("t.container_id", &placeholders);
         let res = exec_sql(
             storage,
@@ -262,9 +256,7 @@ pub fn recompute_documents_effective_access_for_server_ids<S: StoragePort + ?Siz
         return Ok(0);
     }
     let mut total_updated = 0_usize;
-    for chunk in unique.chunks(SQLITE_IN_BATCH_SIZE) {
-        let placeholders = in_placeholders(1, chunk.len());
-        let bindings = chunk.iter().cloned().map(SqlValue::Text).collect();
+    for (placeholders, bindings) in in_batches(&[], &unique) {
         let res = exec_sql(
             storage,
             &build_server_doc_access_query(&placeholders),

@@ -2,7 +2,7 @@
 
 use crate::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
 
-use super::RepoError;
+use super::{RepoError, SQLITE_IN_BATCH_SIZE, in_placeholders};
 
 /// Decodes one row, refusing it as a corrupt row when a column does not fit.
 pub(crate) type DecodeRow<T> = fn(&SqlRow) -> Result<T, RepoError>;
@@ -75,4 +75,21 @@ pub(crate) fn text_binds(values: &[&str]) -> Vec<SqlValue> {
         .iter()
         .map(|value| SqlValue::Text((*value).to_owned()))
         .collect()
+}
+
+/// Splits `ids` into batches that fit one `IN (...)` list. Each item holds the
+/// placeholders of the list and the values to bind: `leading`, then the batch.
+pub(crate) fn in_batches<'a, I: AsRef<str>>(
+    leading: &'a [&'a str],
+    ids: &'a [I],
+) -> impl Iterator<Item = (String, Vec<SqlValue>)> + 'a {
+    ids.chunks(SQLITE_IN_BATCH_SIZE).map(move |batch| {
+        let mut bindings = text_binds(leading);
+        bindings.extend(
+            batch
+                .iter()
+                .map(|id| SqlValue::Text(id.as_ref().to_owned())),
+        );
+        (in_placeholders(leading.len() + 1, batch.len()), bindings)
+    })
 }

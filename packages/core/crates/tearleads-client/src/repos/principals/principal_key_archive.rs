@@ -1,9 +1,9 @@
 //! Repository for clearing derived principal policy and history SQLite cache
 //! tables while preserving durable checkpoints and security anchors.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
-use super::{RepoError, exec_sql, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, req_text, run_in_savepoint, run_sql, text_binds};
 
 const ORG_HISTORY_CACHE_TABLES: &[&str] = &[
     "organization_policy_directories",
@@ -48,20 +48,20 @@ pub fn clear_principal_policy_caches<S: StoragePort + ?Sized>(
                 .iter()
                 .chain(POLICY_BUNDLE_CACHE_TABLES.iter())
             {
-                let _ = exec_sql(tx, &format!(r#"DELETE FROM "{table}""#), Vec::new())?;
+                run_sql(tx, &format!(r#"DELETE FROM "{table}""#), Vec::new())?;
             }
             return Ok(None);
         };
-        let bindings = vec![SqlValue::Text(org_id.to_owned())];
+        let bindings = text_binds(&[org_id]);
         for table in ORG_HISTORY_CACHE_TABLES {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 &format!(r#"DELETE FROM "{table}" WHERE "organization_id" = ?1"#),
                 bindings.clone(),
             )?;
         }
         for table in POLICY_BUNDLE_CACHE_TABLES {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 &format!(
                     r#"DELETE FROM "{table}"

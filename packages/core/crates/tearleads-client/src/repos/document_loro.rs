@@ -4,8 +4,8 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::verdicts_types::{DocumentVoidStage, MAX_LORO_RUNTIME_ATTEMPTS};
 use super::{
-    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_changed, exec_sql, in_placeholders, opt_i64,
-    opt_text, query_all, query_first, req_text, row_exists, run_in_savepoint, run_sql, text_binds,
+    RepoError, RowReader, exec_changed, exec_sql, in_batches, opt_i64, opt_text, query_all,
+    query_first, req_text, row_exists, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Window kind stored in `document_loro_windows.kind`.
@@ -347,13 +347,7 @@ pub fn delete_document_loro_state<S: StoragePort + ?Sized>(
         return Ok(());
     }
     run_in_savepoint(storage, "delete_doc_loro_state", |tx| {
-        for chunk in local_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-            let ph = in_placeholders(2, chunk.len());
-            let mut bindings = Vec::with_capacity(1 + chunk.len());
-            bindings.push(SqlValue::Text(app_kind.to_owned()));
-            for id in chunk {
-                bindings.push(SqlValue::Text(id.clone()));
-            }
+        for (ph, bindings) in in_batches(&[app_kind], local_ids) {
             for table in ["document_loro_windows", "document_loro_isolation"] {
                 run_sql(
                     tx,

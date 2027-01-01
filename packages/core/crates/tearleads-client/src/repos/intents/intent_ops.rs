@@ -18,7 +18,10 @@ use super::intents::{
     LocalSyncNoticeRecord, SELECT_INTENT_COLS, decode_local_intent, record_local_sync_notice,
 };
 use super::search::delete_container_search_entry;
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, run_in_savepoint};
+use super::{
+    RepoError, exec_changed, exec_sql, opt_text, opt_text_bind, query_first, run_in_savepoint,
+    run_sql, text_binds,
+};
 
 /// Parameters for CAS error/refusal recording on one `local_intents` row.
 #[derive(Debug, Clone)]
@@ -71,18 +74,15 @@ pub fn get_local_intent<S: StoragePort + ?Sized>(
     lane: LocalIntentLane,
     subject_id: &str,
 ) -> Result<Option<LocalIntentRecord>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         &format!(
             r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents"
                WHERE lane = ?1 AND subject_id = ?2 LIMIT 1"#
         ),
-        vec![
-            SqlValue::Text(lane.as_str().to_owned()),
-            SqlValue::Text(subject_id.to_owned()),
-        ],
-    )?;
-    res.rows.first().map(decode_local_intent).transpose()
+        text_binds(&[lane.as_str(), subject_id]),
+        decode_local_intent,
+    )
 }
 
 /// Deletes a `local_intents` row (and any `document_intent_link_targets`) by `(lane, subject_id)`.
@@ -95,26 +95,19 @@ pub fn delete_local_intent_by_lane_subject<S: StoragePort + ?Sized>(
     subject_id: &str,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "delete_local_intent", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_intent_link_targets"
                WHERE intent_id IN (
                  SELECT id FROM "local_intents" WHERE lane = ?1 AND subject_id = ?2
                )"#,
-            vec![
-                SqlValue::Text(lane.as_str().to_owned()),
-                SqlValue::Text(subject_id.to_owned()),
-            ],
+            text_binds(&[lane.as_str(), subject_id]),
         )?;
-        let res = exec_sql(
+        exec_changed(
             tx,
             r#"DELETE FROM "local_intents" WHERE lane = ?1 AND subject_id = ?2"#,
-            vec![
-                SqlValue::Text(lane.as_str().to_owned()),
-                SqlValue::Text(subject_id.to_owned()),
-            ],
-        )?;
-        Ok(res.rows_affected > 0)
+            text_binds(&[lane.as_str(), subject_id]),
+        )
     })
 }
 
@@ -124,12 +117,7 @@ pub(super) fn cas_intent_binds(
     expected_id: &str,
     expected_updated_at: &str,
 ) -> Vec<SqlValue> {
-    vec![
-        SqlValue::Text(lane.as_str().to_owned()),
-        SqlValue::Text(subject_id.to_owned()),
-        SqlValue::Text(expected_id.to_owned()),
-        SqlValue::Text(expected_updated_at.to_owned()),
-    ]
+    text_binds(&[lane.as_str(), subject_id, expected_id, expected_updated_at])
 }
 
 /// Atomically settles (deletes) one `local_intents` row and its
@@ -154,10 +142,10 @@ pub fn delete_local_intent_cas<S: StoragePort + ?Sized>(
         if res.rows_affected == 0 {
             return Ok(false);
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_intent_link_targets" WHERE intent_id = ?1"#,
-            vec![SqlValue::Text(expected_id.to_owned())],
+            text_binds(&[expected_id]),
         )?;
         Ok(true)
     })
@@ -178,7 +166,7 @@ pub fn record_local_intent_error_cas<S: StoragePort + ?Sized>(
             (1_i64, Some(kind.as_str()), Some(since.as_str()))
         }
     };
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"UPDATE "local_intents"
            SET sync_status = ?5,
@@ -202,8 +190,7 @@ pub fn record_local_intent_error_cas<S: StoragePort + ?Sized>(
             opt_text_bind(hold_kind),
             opt_text_bind(hold_since),
         ],
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// Records or clears a typed hold (`hold_kind`, `hold_since`) on one intent via CAS.
@@ -229,7 +216,7 @@ pub fn record_local_intent_hold_cas<S: StoragePort + ?Sized>(
         opt_text_bind(hold_since),
         SqlValue::Text(now_iso.to_owned()),
     ]);
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"UPDATE "local_intents"
            SET hold_kind = ?5,
@@ -238,8 +225,7 @@ pub fn record_local_intent_hold_cas<S: StoragePort + ?Sized>(
                updated_at = ?7
            WHERE lane = ?1 AND subject_id = ?2 AND id = ?3 AND updated_at = ?4"#,
         binds,
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 pub(super) fn exec_sql_text3<S: StoragePort + ?Sized>(
@@ -249,16 +235,7 @@ pub(super) fn exec_sql_text3<S: StoragePort + ?Sized>(
     p2: &str,
     p3: &str,
 ) -> Result<u64, RepoError> {
-    Ok(exec_sql(
-        tx,
-        sql,
-        vec![
-            SqlValue::Text(p1.to_owned()),
-            SqlValue::Text(p2.to_owned()),
-            SqlValue::Text(p3.to_owned()),
-        ],
-    )?
-    .rows_affected)
+    Ok(exec_sql(tx, sql, text_binds(&[p1, p2, p3]))?.rows_affected)
 }
 
 /// Resets replayable `Denied` intents parked for `two_factor_required` back to
@@ -287,12 +264,7 @@ pub fn wake_two_factor_denied_intents<S: StoragePort + ?Sized>(
            WHERE sync_status = 'denied'
              AND failure_code = 'two_factor_required'
              AND COALESCE(hold_kind, '') <> ?2"#,
-        vec![
-            SqlValue::Text(now_iso.to_owned()),
-            SqlValue::Text(super::intents::PLACEMENT_RECONCILED_HOLD_KIND.to_owned()),
-            SqlValue::Text(super::intents::CANCELLED_HOLD_KIND.to_owned()),
-            SqlValue::Text(super::intents::WOKEN_REFUSED_MOVE_HOLD_KIND.to_owned()),
-        ],
+        text_binds(&[now_iso, super::intents::PLACEMENT_RECONCILED_HOLD_KIND, super::intents::CANCELLED_HOLD_KIND, super::intents::WOKEN_REFUSED_MOVE_HOLD_KIND]),
     )?
     .rows_affected)
 }
@@ -349,7 +321,7 @@ pub fn abandon_container_move_intent_cas<S: StoragePort + ?Sized>(
             exec_sql(
                 tx,
                 r#"DELETE FROM "local_intents" WHERE lane = 'container.move' AND subject_id = ?1"#,
-                vec![SqlValue::Text(input.container_id.to_owned())],
+                text_binds(&[input.container_id]),
             )?
             .rows_affected
         };
@@ -412,7 +384,7 @@ fn ensure_blocked_create_unreferenced<S: StoragePort + ?Sized>(
         (intent_check, "is referenced by other local intents"),
     ];
     for (sql, reason) in checks {
-        if !exec_sql(tx, sql, vec![SqlValue::Text(container_id.to_owned())])?
+        if !exec_sql(tx, sql, text_binds(&[container_id]))?
             .rows
             .is_empty()
         {
@@ -437,7 +409,7 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
         let ctr = exec_sql(
             tx,
             r#"SELECT server_created_at, metadata_document_id FROM "containers" WHERE id = ?1 LIMIT 1"#,
-            vec![SqlValue::Text(container_id.to_owned())],
+            text_binds(&[container_id]),
         )?;
         let Some(row) = ctr.rows.first() else {
             return Ok(false);
@@ -482,7 +454,7 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
             delete_intents_sql,
             r#"DELETE FROM "containers" WHERE id = ?1"#,
         ] {
-            let _ = exec_sql(tx, sql, vec![SqlValue::Text(container_id.to_owned())])?;
+            run_sql(tx, sql, text_binds(&[container_id]))?;
         }
         let _ = delete_container_search_entry(tx, container_id)?;
         Ok(true)

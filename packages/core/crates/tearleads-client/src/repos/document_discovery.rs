@@ -12,8 +12,8 @@ pub use super::document_discovery_heads::{
 };
 use super::tombstone_holds::held_tombstone_retry_delay_ms;
 use super::{
-    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_changed, exec_sql, in_placeholders, opt_i64,
-    req_i64, req_text, run_in_savepoint, run_sql, text_binds,
+    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_changed, exec_sql, in_batches,
+    in_placeholders, opt_i64, req_i64, req_text, run_in_savepoint, run_sql, text_binds,
 };
 
 const DISCOVERY_SEQUENCE_ID: &str = "requests";
@@ -104,12 +104,11 @@ pub fn clear_discovery_evidence_on_remote_reset<S: StoragePort + ?Sized>(
             ("container_id", container_ids),
             ("document_id", document_ids),
         ] {
-            for chunk in ids.chunks(SQLITE_IN_BATCH_SIZE) {
-                let ph = in_placeholders(1, chunk.len());
+            for (ph, bindings) in in_batches(&[], ids) {
                 run_sql(
                     tx,
                     &format!(r#"DELETE FROM "pending_document_discoveries" WHERE {col} IN ({ph})"#),
-                    chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
+                    bindings,
                 )?;
             }
         }
@@ -458,16 +457,11 @@ pub fn next_pending_discovery_retry_at<S: StoragePort + ?Sized>(
         return Ok(None);
     }
     let mut min_retry: Option<i64> = None;
-    for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-        let ph = in_placeholders(1, chunk.len());
+    for (ph, bindings) in in_batches(&[], container_ids) {
         let sql = format!(
             r#"SELECT MIN(retry_at) AS min_retry FROM "pending_document_discoveries" WHERE container_id IN ({ph})"#
         );
-        let res = exec_sql(
-            storage,
-            &sql,
-            chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
-        )?;
+        let res = exec_sql(storage, &sql, bindings)?;
         if let Some(row) = res.rows.first()
             && let Some(val) = opt_i64(row, "pending_document_discoveries", "min_retry")?
         {

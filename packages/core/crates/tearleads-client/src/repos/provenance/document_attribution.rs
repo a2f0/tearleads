@@ -11,7 +11,9 @@ pub use super::document_attribution_reducer::{
     compare_peer_id_numeric, reduce_verified_attribution_spans,
     reduce_verified_attribution_spans_with_baseline, sort_attribution_spans,
 };
-use super::{RepoError, RowReader, exec_sql, opt_i64_bind, opt_text_bind, run_in_savepoint};
+use super::{
+    RepoError, RowReader, exec_sql, opt_i64_bind, opt_text_bind, run_in_savepoint, text_binds,
+};
 
 const SELECT_ATTRIBUTION_SQL: &str = r#"SELECT peer_id, start_counter, end_counter, update_id,
     receive_order, writer_user_id, writer_device_id, writer_key_fingerprint,
@@ -134,10 +136,7 @@ pub fn list_document_verified_attribution<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         SELECT_ATTRIBUTION_SQL,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
+        text_binds(&[app_kind, local_id]),
     )?;
     let mut rows = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
@@ -196,6 +195,19 @@ pub fn record_document_verified_attribution_with_baseline<S: StoragePort + ?Size
     })
 }
 
+/// Binds the key of one stored span after the values in `bindings`.
+fn span_key_binds(
+    mut bindings: Vec<SqlValue>,
+    app_kind: &str,
+    local_id: &str,
+    peer_id: &str,
+    start_counter: i32,
+) -> Vec<SqlValue> {
+    bindings.extend(text_binds(&[app_kind, local_id, peer_id]));
+    bindings.push(SqlValue::Integer(i64::from(start_counter)));
+    bindings
+}
+
 fn apply_attribution_plan<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
@@ -207,12 +219,7 @@ fn apply_attribution_plan<S: StoragePort + ?Sized>(
             .delete_keys
             .iter()
             .map(|(peer_id, start_counter)| {
-                vec![
-                    SqlValue::Text(app_kind.to_owned()),
-                    SqlValue::Text(local_id.to_owned()),
-                    SqlValue::Text(peer_id.clone()),
-                    SqlValue::Integer(i64::from(*start_counter)),
-                ]
+                span_key_binds(vec![], app_kind, local_id, peer_id, *start_counter)
             })
             .collect();
         let _ = tx.exec_many(
@@ -234,13 +241,13 @@ fn apply_attribution_plan<S: StoragePort + ?Sized>(
             .backfill_server_created_at
             .iter()
             .map(|(peer_id, start_counter, ts)| {
-                vec![
-                    SqlValue::Text(ts.clone()),
-                    SqlValue::Text(app_kind.to_owned()),
-                    SqlValue::Text(local_id.to_owned()),
-                    SqlValue::Text(peer_id.clone()),
-                    SqlValue::Integer(i64::from(*start_counter)),
-                ]
+                span_key_binds(
+                    vec![SqlValue::Text(ts.clone())],
+                    app_kind,
+                    local_id,
+                    peer_id,
+                    *start_counter,
+                )
             })
             .collect();
         let _ = tx.exec_many(
@@ -256,15 +263,17 @@ fn apply_attribution_plan<S: StoragePort + ?Sized>(
             .backfill_transparency
             .iter()
             .map(|(peer_id, start_counter, coords)| {
-                vec![
-                    opt_text_bind(coords.log_id.as_deref()),
-                    opt_i64_bind(coords.tree_size),
-                    opt_i64_bind(coords.leaf_index),
-                    SqlValue::Text(app_kind.to_owned()),
-                    SqlValue::Text(local_id.to_owned()),
-                    SqlValue::Text(peer_id.clone()),
-                    SqlValue::Integer(i64::from(*start_counter)),
-                ]
+                span_key_binds(
+                    vec![
+                        opt_text_bind(coords.log_id.as_deref()),
+                        opt_i64_bind(coords.tree_size),
+                        opt_i64_bind(coords.leaf_index),
+                    ],
+                    app_kind,
+                    local_id,
+                    peer_id,
+                    *start_counter,
+                )
             })
             .collect();
         let _ = tx.exec_many(
@@ -313,10 +322,7 @@ pub fn delete_document_verified_attribution<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"DELETE FROM "document_verified_attribution" WHERE app_kind = ?1 AND local_id = ?2"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
+        text_binds(&[app_kind, local_id]),
     )?;
     Ok(res.rows_affected)
 }
@@ -335,15 +341,11 @@ pub fn delete_local_uncommitted_attribution<S: StoragePort + ?Sized>(
         storage,
         r#"DELETE FROM "document_verified_attribution"
            WHERE app_kind = ?1 AND local_id = ?2 AND authority_kind = ?3"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(
-                AttributionAuthorityKind::LocalUncommitted
-                    .as_str()
-                    .to_owned(),
-            ),
-        ],
+        text_binds(&[
+            app_kind,
+            local_id,
+            AttributionAuthorityKind::LocalUncommitted.as_str(),
+        ]),
     )?;
     Ok(res.rows_affected)
 }
@@ -365,11 +367,7 @@ pub(crate) fn clear_attribution_if_progress_rebound<S: StoragePort + ?Sized>(
         r#"SELECT 1 FROM "document_sync_progress"
            WHERE app_kind = ?1 AND local_id = ?2 AND document_id <> ?3
            LIMIT 1"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(next_document_id.to_owned()),
-        ],
+        text_binds(&[app_kind, local_id, next_document_id]),
     )?;
     if rebound.rows.is_empty() {
         return Ok(false);

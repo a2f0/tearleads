@@ -1,10 +1,9 @@
 //! Repository for `dormant_container_metadata`.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, query_all, req_text,
-    run_in_savepoint, run_sql, text_binds,
+    RepoError, exec_sql, in_batches, query_all, req_text, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Persisted row in `dormant_container_metadata`.
@@ -59,14 +58,13 @@ pub fn clear_dormant_container_metadata<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "clear_dormant_meta", |tx| {
         let mut deleted = 0_u64;
-        for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-            let placeholders = in_placeholders(1, chunk.len());
+        for (placeholders, bindings) in in_batches(&[], container_ids) {
             let res = exec_sql(
                 tx,
                 &format!(
                     r#"DELETE FROM "dormant_container_metadata" WHERE container_id IN ({placeholders})"#
                 ),
-                chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
+                bindings,
             )?;
             deleted = deleted.saturating_add(res.rows_affected);
         }
