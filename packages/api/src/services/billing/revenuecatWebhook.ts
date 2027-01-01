@@ -258,12 +258,12 @@ async function processVerifiedRevenueCatTransfer(input: {
     });
   }
   if (resolved.kind === "customer_not_found") {
-    const destination = await resolveTransferDestinationOrOutcome(input);
-    if (!destination.ok) {
-      return destination.outcome;
+    const resolution = await resolveTransferDestinationOrOutcome(input);
+    if (!resolution.ok) {
+      return resolution.outcome;
     }
     return deferUnconfirmedTransfer({
-      destination: destination.destination,
+      destination: resolution.destination,
       event: input.event,
       reason: "Transferred subscription has not propagated to RevenueCat",
       runtime: input.runtime,
@@ -279,15 +279,15 @@ async function processVerifiedRevenueCatTransfer(input: {
         })
       : { reason, status: "retry" };
   }
-  const destination = await resolveTransferDestinationOrOutcome({
+  const resolution = await resolveTransferDestinationOrOutcome({
     ...input,
     subscriptionId: resolved.subscription.subscriptionId,
   });
-  if (!destination.ok) {
-    return destination.outcome;
+  if (!resolution.ok) {
+    return resolution.outcome;
   }
   return claimTransferredSubscription({
-    destination: destination.destination,
+    destination: resolution.destination,
     event: input.event,
     runtime: input.runtime,
     subscription: resolved.subscription,

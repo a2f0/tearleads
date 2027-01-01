@@ -347,7 +347,12 @@ export async function expectPlanChangesUnavailable(input: {
   });
 }
 
-export async function expectSoloRenewalBlocksTeam10(input: {
+/**
+ * Sets the Stripe seat row to the renewed Solo period while `organizationBilling`
+ * still holds an outdated or unknown period, then verifies Team 10 is refused
+ * without writing to Stripe.
+ */
+export async function expectTeam10BlockedByBillingPeriod(input: {
   readonly change: SubscribedOrg["change"];
   readonly organizationId: string;
   readonly stripe: SubscribedOrg["stripe"];

@@ -224,11 +224,6 @@ async function setQuantity(input: {
   }
 }
 
-/**
- * Runs the claim's in-flight capacity operation: restores the paid baseline
- * and prorates up to its target. Returns the capacity paid for and the
- * quantity Stripe now holds.
- */
 function setNoProrationQuantity(input: {
   readonly claim: StripeSeatSyncClaim;
   readonly deps: StripeSeatSyncDeps;
@@ -248,6 +243,11 @@ function setNoProrationQuantity(input: {
   });
 }
 
+/**
+ * Runs the claim's in-flight capacity operation: restores the paid baseline
+ * and prorates up to its target. Returns the capacity paid for and the
+ * quantity Stripe now holds.
+ */
 async function applyCapacityOperation(input: {
   readonly binding: ValidSeatBinding;
   readonly claim: StripeSeatSyncClaim;

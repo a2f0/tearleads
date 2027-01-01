@@ -6,7 +6,7 @@ import {
   beginTeam10Upgrade,
   bindExtendedPeriod,
   expectPlanChangesUnavailable,
-  expectSoloRenewalBlocksTeam10,
+  expectTeam10BlockedByBillingPeriod,
   finishTeam10Upgrade,
   PERIOD_END,
   PERIOD_START,
@@ -87,7 +87,7 @@ test("every plan change waits while billing still tracks the previous period", a
     ),
   });
   // Team 10 would be charged from the Team 5 capacity of the old period.
-  await expectSoloRenewalBlocksTeam10({ change, organizationId, stripe });
+  await expectTeam10BlockedByBillingPeriod({ change, organizationId, stripe });
 });
 
 test("every plan change waits while a paid upgrade is not yet recorded", async () => {

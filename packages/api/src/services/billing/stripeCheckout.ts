@@ -181,19 +181,24 @@ interface PaidSubscriptionInvoiceInput {
   readonly runtime: ApiServiceRuntime;
 }
 
-function mapSeatMutationOutcomeFailure(outcome: {
-  readonly status: string;
-}): StripeAuthenticatedWebhookOutcome | null {
-  if (outcome.status === "retry") {
-    return {
-      status: "retry",
-      reason: "Stripe subscription ordering is ambiguous",
-    };
+type StripeSeatMutationOutcome =
+  | Awaited<ReturnType<typeof runBindOrganizationStripeSeatsWorkflow>>
+  | Awaited<ReturnType<typeof runRecordStripeSeatRenewalWorkflow>>;
+
+function mapSeatMutationOutcomeFailure(
+  outcome: StripeSeatMutationOutcome,
+): StripeAuthenticatedWebhookOutcome | null {
+  switch (outcome.status) {
+    case "retry":
+      return {
+        status: "retry",
+        reason: "Stripe subscription ordering is ambiguous",
+      };
+    case "stale":
+      return { status: "ignored", reason: "Stale Stripe subscription invoice" };
+    case "accepted":
+      return null;
   }
-  if (outcome.status === "stale") {
-    return { status: "ignored", reason: "Stale Stripe subscription invoice" };
-  }
-  return null;
 }
 
 async function fulfillSeatPeriodInvoice(

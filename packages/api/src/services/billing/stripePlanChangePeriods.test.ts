@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import {
   beginTeam10Upgrade as beginTeam10,
   bindExtendedPeriod,
-  expectSoloRenewalBlocksTeam10,
+  expectTeam10BlockedByBillingPeriod,
   finishTeam10Upgrade,
   PERIOD_END,
   PERIOD_START,
@@ -166,7 +166,7 @@ test("every plan change waits while billing's period is unknown", async () => {
     .set({ currentPeriodStartsAt: null })
     .where(eq(organizationBilling.organizationId, organizationId));
   // Team 10 would otherwise be charged from Team 5 never paid this period.
-  await expectSoloRenewalBlocksTeam10({ change, organizationId, stripe });
+  await expectTeam10BlockedByBillingPeriod({ change, organizationId, stripe });
 });
 
 test("a late upgrade settled during a worker claim keeps its paid capacity", async () => {
