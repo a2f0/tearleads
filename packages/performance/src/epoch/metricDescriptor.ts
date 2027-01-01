@@ -39,3 +39,57 @@ export interface MetricDescriptor {
     after: EpochSnapshot,
   ) => readonly [number, number] | undefined;
 }
+
+export interface MetricDescriptorMeta {
+  readonly key: string;
+  readonly dimension: MetricDimension;
+  readonly label: string;
+  readonly unit: string;
+  readonly noiseThresholdPct: number;
+  readonly direction: "lower-is-better" | "neutral";
+}
+
+export function buildMetricDescriptor(
+  meta: MetricDescriptorMeta,
+  pick: MetricDescriptor["pick"],
+  pickPair?: MetricDescriptor["pickPair"],
+): MetricDescriptor {
+  return {
+    key: meta.key,
+    dimension: meta.dimension,
+    label: meta.label,
+    unit: meta.unit,
+    direction: meta.direction,
+    noiseThresholdPct: meta.noiseThresholdPct,
+    pick,
+    ...(pickPair ? { pickPair } : {}),
+  };
+}
+
+export function pairedRowDescriptor<TRow>(
+  meta: MetricDescriptorMeta,
+  pickRow: (snapshot: EpochSnapshot) => TRow | undefined,
+  pickShared: (
+    before: EpochSnapshot,
+    after: EpochSnapshot,
+  ) => readonly [TRow, TRow] | undefined,
+  pickField: (row: TRow) => number | undefined,
+  skipPair?: (beforeRow: TRow, afterRow: TRow) => boolean,
+): MetricDescriptor {
+  return buildMetricDescriptor(
+    meta,
+    (snapshot) => {
+      const row = pickRow(snapshot);
+      return row ? pickField(row) : undefined;
+    },
+    (before, after) => {
+      const pair = pickShared(before, after);
+      if (!pair || skipPair?.(pair[0], pair[1])) return undefined;
+      const beforeVal = pickField(pair[0]);
+      const afterVal = pickField(pair[1]);
+      return beforeVal !== undefined && afterVal !== undefined
+        ? [beforeVal, afterVal]
+        : undefined;
+    },
+  );
+}

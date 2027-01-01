@@ -1,19 +1,14 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runEpochCommand } from "./command";
+import { useEpochTempDir, writeSamplePlansReport } from "./epochTestFixtures";
 import { parseEpochOptions } from "./options";
 
-const tempDirs: string[] = [];
-afterEach(async () => {
-  for (const dir of tempDirs.splice(0))
-    await rm(dir, { recursive: true, force: true });
-});
+const makeTempDir = useEpochTempDir("tearleads-epoch-annotate-");
 
 async function recordedLedger() {
-  const dir = await mkdtemp(join(tmpdir(), "tearleads-epoch-annotate-"));
-  tempDirs.push(dir);
+  const dir = await makeTempDir();
   const resultsDir = join(dir, "results");
   const out: string[] = [];
   const host = {
@@ -23,22 +18,11 @@ async function recordedLedger() {
   };
   const plans = async (name: string, sortQueries: number) => {
     const path = join(dir, name);
-    await writeFile(
-      path,
-      JSON.stringify({
-        scenario: "postgres-query-plans",
-        revision: "a".repeat(40),
-        dirty: false,
-        summary: {
-          inspected: 25,
-          planned: 25,
-          skipped: 0,
-          seqScanQueries: 0,
-          sortQueries,
-          plans: [],
-        },
-      }),
-    );
+    await writeSamplePlansReport(path, {
+      sortQueries,
+      planned: 25,
+      skipped: 0,
+    });
     return path;
   };
   const record = (id: string, path: string, more: readonly string[] = []) =>
@@ -179,22 +163,12 @@ test("annotate leaves a snapshot holding fields it does not read", async () => {
 test("record and annotate persist agent and effort in snapshots, manifests, and trends", async () => {
   const { host, read } = await recordedLedger();
   const recordedPlansPath = join(host.repoRoot, "p2.json");
-  await writeFile(
-    recordedPlansPath,
-    JSON.stringify({
-      scenario: "postgres-query-plans",
-      revision: "b".repeat(40),
-      dirty: false,
-      summary: {
-        inspected: 25,
-        planned: 25,
-        skipped: 0,
-        seqScanQueries: 0,
-        sortQueries: 0,
-        plans: [],
-      },
-    }),
-  );
+  await writeSamplePlansReport(recordedPlansPath, {
+    sortQueries: 0,
+    revision: "b".repeat(40),
+    planned: 25,
+    skipped: 0,
+  });
   expect(
     await runEpochCommand(
       [

@@ -25,67 +25,102 @@ import {
   requireStringArray,
 } from "./validate";
 
+interface RowReaders {
+  readonly num: (field: string) => number;
+  readonly opt: (field: string) => number | null;
+  readonly str: (field: string) => string;
+  readonly nullableStr: (field: string) => string | null;
+  readonly bool: (field: string) => boolean;
+  readonly strArr: (field: string) => readonly string[];
+}
+
+function rowReaders(row: Record<string, unknown>, path: string): RowReaders {
+  return {
+    num: (field) => requireFiniteNumber(row, field, path),
+    opt: (field) => requireNullableFiniteNumber(row, field, path),
+    str: (field) => requireString(row, field, path),
+    nullableStr: (field) => requireNullableString(row, field, path),
+    bool: (field) => requireBoolean(row, field, path),
+    strArr: (field) => requireStringArray(row, field, path),
+  };
+}
+
+function parseSectionRows<T>(
+  raw: unknown,
+  path: string,
+  section: string,
+  parseRow: (row: Record<string, unknown>, fields: RowReaders) => T,
+): readonly T[] {
+  if (!Array.isArray(raw)) {
+    throw new Error(`${path} ${section} must be an array.`);
+  }
+  return raw.map((entry, idx) => {
+    const row = requireObject(entry, `${path} ${section}[${idx}]`);
+    return parseRow(row, rowReaders(row, path));
+  });
+}
+
+function parseInventoryPostgres(raw: unknown, path: string) {
+  const { num } = rowReaders(
+    requireObject(raw, `${path} inventory.postgres`),
+    path,
+  );
+  return {
+    tables: num("tables"),
+    columns: num("columns"),
+    indexes: num("indexes"),
+    migrations: num("migrations"),
+    duplicateIndexes: num("duplicateIndexes"),
+    unreadTables: num("unreadTables"),
+    unreadColumns: num("unreadColumns"),
+  };
+}
+
+function parseInventorySqlite(raw: unknown, path: string) {
+  const { num } = rowReaders(
+    requireObject(raw, `${path} inventory.sqlite`),
+    path,
+  );
+  return {
+    totalTables: num("totalTables"),
+    sdkTables: num("sdkTables"),
+    appProjectionTables: num("appProjectionTables"),
+    columns: num("columns"),
+    indexes: num("indexes"),
+    duplicateIndexes: num("duplicateIndexes"),
+    unreadTables: num("unreadTables"),
+    unreadColumns: num("unreadColumns"),
+  };
+}
+
 export function parseInventorySection(
   raw: unknown,
   path: string,
 ): EpochInventoryMetrics {
   const inv = requireObject(raw, `${path} inventory`);
-  const pg = requireObject(
-    Reflect.get(inv, "postgres"),
-    `${path} inventory.postgres`,
+  const oa = rowReaders(
+    requireObject(Reflect.get(inv, "openapi"), `${path} inventory.openapi`),
+    path,
   );
-  const sq = requireObject(
-    Reflect.get(inv, "sqlite"),
-    `${path} inventory.sqlite`,
-  );
-  const oa = requireObject(
-    Reflect.get(inv, "openapi"),
-    `${path} inventory.openapi`,
-  );
-  const ca = requireObject(
-    Reflect.get(inv, "canaries"),
-    `${path} inventory.canaries`,
+  const ca = rowReaders(
+    requireObject(Reflect.get(inv, "canaries"), `${path} inventory.canaries`),
+    path,
   );
   return {
-    postgres: {
-      tables: requireFiniteNumber(pg, "tables", path),
-      columns: requireFiniteNumber(pg, "columns", path),
-      indexes: requireFiniteNumber(pg, "indexes", path),
-      migrations: requireFiniteNumber(pg, "migrations", path),
-      duplicateIndexes: requireFiniteNumber(pg, "duplicateIndexes", path),
-      unreadTables: requireFiniteNumber(pg, "unreadTables", path),
-      unreadColumns: requireFiniteNumber(pg, "unreadColumns", path),
-    },
-    sqlite: {
-      totalTables: requireFiniteNumber(sq, "totalTables", path),
-      sdkTables: requireFiniteNumber(sq, "sdkTables", path),
-      appProjectionTables: requireFiniteNumber(sq, "appProjectionTables", path),
-      columns: requireFiniteNumber(sq, "columns", path),
-      indexes: requireFiniteNumber(sq, "indexes", path),
-      duplicateIndexes: requireFiniteNumber(sq, "duplicateIndexes", path),
-      unreadTables: requireFiniteNumber(sq, "unreadTables", path),
-      unreadColumns: requireFiniteNumber(sq, "unreadColumns", path),
-    },
+    postgres: parseInventoryPostgres(Reflect.get(inv, "postgres"), path),
+    sqlite: parseInventorySqlite(Reflect.get(inv, "sqlite"), path),
     openapi: {
-      paths: requireFiniteNumber(oa, "paths", path),
-      operations: requireFiniteNumber(oa, "operations", path),
-      distinctResponseFields: requireFiniteNumber(
-        oa,
-        "distinctResponseFields",
-        path,
-      ),
-      unreadResponseFieldLeads: requireFiniteNumber(
-        oa,
-        "unreadResponseFieldLeads",
-        path,
-      ),
-      unreadFields: requireStringArray(oa, "unreadFields", path),
+      paths: oa.num("paths"),
+      operations: oa.num("operations"),
+      distinctResponseFields: oa.num("distinctResponseFields"),
+      unreadResponseFieldLeads: oa.num("unreadResponseFieldLeads"),
+      unreadFields: oa.strArr("unreadFields"),
     },
     canaries: {
-      budgetAssertions: requireFiniteNumber(ca, "budgetAssertions", path),
-      driftedPhases: requireFiniteNumber(ca, "driftedPhases", path),
-      maxHeadroom: requireFiniteNumber(ca, "maxHeadroom", path),
-      totalHeadroom: requireFiniteNumber(ca, "totalHeadroom", path),
+      budgetAssertions: ca.num("budgetAssertions"),
+      driftedPhases: ca.num("driftedPhases"),
+      maxHeadroom: ca.num("maxHeadroom"),
+      totalHeadroom: ca.num("totalHeadroom"),
     },
   };
 }
@@ -95,64 +130,53 @@ function parseCanaryEntry(
   path: string,
   idx: number,
 ): EpochCanaryEntry {
-  const row = requireObject(raw, `${path} canaries.byCanary[${idx}]`);
+  const { num, opt, str } = rowReaders(
+    requireObject(raw, `${path} canaries.byCanary[${idx}]`),
+    path,
+  );
   return {
-    canary: requireString(row, "canary", path),
-    wallMs: requireFiniteNumber(row, "wallMs", path),
-    requests: requireNullableFiniteNumber(row, "requests", path),
-    requestBytes: requireNullableFiniteNumber(row, "requestBytes", path),
-    responseBytes: requireNullableFiniteNumber(row, "responseBytes", path),
-    redundantBytes: requireNullableFiniteNumber(row, "redundantBytes", path),
-    exactHeadRereads: requireNullableFiniteNumber(
-      row,
-      "exactHeadRereads",
-      path,
-    ),
-    apiStatements: requireNullableFiniteNumber(row, "apiStatements", path),
-    apiTxStatements: requireNullableFiniteNumber(row, "apiTxStatements", path),
-    apiPureReadRepeats: requireNullableFiniteNumber(
-      row,
-      "apiPureReadRepeats",
-      path,
-    ),
-    clientSqlStatements: requireNullableFiniteNumber(
-      row,
-      "clientSqlStatements",
-      path,
-    ),
-    clientSqlMaxHoldMs: requireNullableFiniteNumber(
-      row,
-      "clientSqlMaxHoldMs",
-      path,
-    ),
+    canary: str("canary"),
+    wallMs: num("wallMs"),
+    requests: opt("requests"),
+    requestBytes: opt("requestBytes"),
+    responseBytes: opt("responseBytes"),
+    redundantBytes: opt("redundantBytes"),
+    exactHeadRereads: opt("exactHeadRereads"),
+    apiStatements: opt("apiStatements"),
+    apiTxStatements: opt("apiTxStatements"),
+    apiPureReadRepeats: opt("apiPureReadRepeats"),
+    clientSqlStatements: opt("clientSqlStatements"),
+    clientSqlMaxHoldMs: opt("clientSqlMaxHoldMs"),
   };
 }
 
 function parseTopApiRoutes(c: Record<string, unknown>, path: string) {
   return requireArray(c, "topApiRoutes", path).map((r, i) => {
-    const row = requireObject(r, `${path} topApiRoutes[${i}]`);
+    const { num, opt, str } = rowReaders(
+      requireObject(r, `${path} topApiRoutes[${i}]`),
+      path,
+    );
     return {
-      route: requireString(row, "route", path),
-      requests: requireFiniteNumber(row, "requests", path),
-      statements: requireFiniteNumber(row, "statements", path),
-      txStatements: requireFiniteNumber(row, "txStatements", path),
-      lockHoldStatements: requireFiniteNumber(row, "lockHoldStatements", path),
-      pureReadRepeats: requireNullableFiniteNumber(
-        row,
-        "pureReadRepeats",
-        path,
-      ),
+      route: str("route"),
+      requests: num("requests"),
+      statements: num("statements"),
+      txStatements: num("txStatements"),
+      lockHoldStatements: num("lockHoldStatements"),
+      pureReadRepeats: opt("pureReadRepeats"),
     };
   });
 }
 
 function parseTopClientQueries(c: Record<string, unknown>, path: string) {
   return requireArray(c, "topClientQueries", path).map((r, i) => {
-    const row = requireObject(r, `${path} topClientQueries[${i}]`);
+    const { num, str } = rowReaders(
+      requireObject(r, `${path} topClientQueries[${i}]`),
+      path,
+    );
     return {
-      sql: requireString(row, "sql", path),
-      count: requireFiniteNumber(row, "count", path),
-      durationMs: requireFiniteNumber(row, "durationMs", path),
+      sql: str("sql"),
+      count: num("count"),
+      durationMs: num("durationMs"),
     };
   });
 }
@@ -162,8 +186,7 @@ export function parseCanariesSection(
   path: string,
 ): EpochCanariesMetrics {
   const c = requireObject(raw, `${path} canaries`);
-  const num = (field: string) => requireFiniteNumber(c, field, path);
-  const opt = (field: string) => requireNullableFiniteNumber(c, field, path);
+  const { num, opt } = rowReaders(c, path);
   return {
     canaryCount: num("canaryCount"),
     wallMs: num("wallMs"),
@@ -197,26 +220,31 @@ export function parseCanariesSection(
   };
 }
 
+function parseScenarioMetricFields({ num, opt }: RowReaders) {
+  return {
+    wallMs: num("wallMs"),
+    requests: num("requests"),
+    conflicts: num("conflicts"),
+    requestBytes: num("requestBytes"),
+    responseBytes: num("responseBytes"),
+    apiStatements: opt("apiStatements"),
+    pureReadRepeats: opt("pureReadRepeats"),
+    clientSqlStatements: opt("clientSqlStatements"),
+  };
+}
+
 function parseScenarioEntry(
   raw: unknown,
   path: string,
   idx: number,
 ): EpochScenarioEntry {
-  const row = requireObject(raw, `${path} scenarios.byScenario[${idx}]`);
+  const fields = rowReaders(
+    requireObject(raw, `${path} scenarios.byScenario[${idx}]`),
+    path,
+  );
   return {
-    scenario: requireString(row, "scenario", path),
-    wallMs: requireFiniteNumber(row, "wallMs", path),
-    requests: requireFiniteNumber(row, "requests", path),
-    conflicts: requireFiniteNumber(row, "conflicts", path),
-    requestBytes: requireFiniteNumber(row, "requestBytes", path),
-    responseBytes: requireFiniteNumber(row, "responseBytes", path),
-    apiStatements: requireNullableFiniteNumber(row, "apiStatements", path),
-    pureReadRepeats: requireNullableFiniteNumber(row, "pureReadRepeats", path),
-    clientSqlStatements: requireNullableFiniteNumber(
-      row,
-      "clientSqlStatements",
-      path,
-    ),
+    scenario: fields.str("scenario"),
+    ...parseScenarioMetricFields(fields),
   };
 }
 
@@ -225,20 +253,10 @@ export function parseScenariosSection(
   path: string,
 ): EpochScenariosMetrics {
   const s = requireObject(raw, `${path} scenarios`);
+  const fields = rowReaders(s, path);
   return {
-    scenarioCount: requireFiniteNumber(s, "scenarioCount", path),
-    wallMs: requireFiniteNumber(s, "wallMs", path),
-    requests: requireFiniteNumber(s, "requests", path),
-    conflicts: requireFiniteNumber(s, "conflicts", path),
-    requestBytes: requireFiniteNumber(s, "requestBytes", path),
-    responseBytes: requireFiniteNumber(s, "responseBytes", path),
-    apiStatements: requireNullableFiniteNumber(s, "apiStatements", path),
-    pureReadRepeats: requireNullableFiniteNumber(s, "pureReadRepeats", path),
-    clientSqlStatements: requireNullableFiniteNumber(
-      s,
-      "clientSqlStatements",
-      path,
-    ),
+    scenarioCount: fields.num("scenarioCount"),
+    ...parseScenarioMetricFields(fields),
     byScenario: requireArray(s, "byScenario", path).map((r, i) =>
       parseScenarioEntry(r, path, i),
     ),
@@ -250,19 +268,23 @@ export function parsePlansSection(
   path: string,
 ): EpochPlansMetrics {
   const p = requireObject(raw, `${path} plans`);
+  const { num } = rowReaders(p, path);
   return {
-    inspected: requireFiniteNumber(p, "inspected", path),
-    planned: requireFiniteNumber(p, "planned", path),
-    skipped: requireFiniteNumber(p, "skipped", path),
-    seqScanQueries: requireFiniteNumber(p, "seqScanQueries", path),
-    sortQueries: requireFiniteNumber(p, "sortQueries", path),
-    materializeQueries: requireFiniteNumber(p, "materializeQueries", path),
+    inspected: num("inspected"),
+    planned: num("planned"),
+    skipped: num("skipped"),
+    seqScanQueries: num("seqScanQueries"),
+    sortQueries: num("sortQueries"),
+    materializeQueries: num("materializeQueries"),
     flagged: requireArray(p, "flagged", path).map((r, i) => {
-      const row = requireObject(r, `${path} plans.flagged[${i}]`);
+      const row = rowReaders(
+        requireObject(r, `${path} plans.flagged[${i}]`),
+        path,
+      );
       return {
-        count: requireFiniteNumber(row, "count", path),
-        warnings: requireStringArray(row, "warnings", path),
-        sqlPrefix: requireString(row, "sqlPrefix", path),
+        count: row.num("count"),
+        warnings: row.strArr("warnings"),
+        sqlPrefix: row.str("sqlPrefix"),
       };
     }),
   };
@@ -272,142 +294,91 @@ export function parseReloadSection(
   raw: unknown,
   path: string,
 ): readonly EpochReloadRow[] {
-  if (!Array.isArray(raw)) throw new Error(`${path} reload must be an array.`);
-  return raw.map((r, i) => {
-    const row = requireObject(r, `${path} reload[${i}]`);
-    return {
-      documents: requireFiniteNumber(row, "documents", path),
-      folders: requireFiniteNumber(row, "folders", path),
-      reload: requireString(row, "reload", path),
-      medianRequests: requireFiniteNumber(row, "medianRequests", path),
-      medianSettledMs: requireFiniteNumber(row, "medianSettledMs", path),
-      medianApiStatements: requireFiniteNumber(
-        row,
-        "medianApiStatements",
-        path,
-      ),
-      medianClientStatements: requireFiniteNumber(
-        row,
-        "medianClientStatements",
-        path,
-      ),
-      ...optionalReloadBytes(row, path),
-    };
-  });
+  return parseSectionRows(raw, path, "reload", (row, { num, str }) => ({
+    documents: num("documents"),
+    folders: num("folders"),
+    reload: str("reload"),
+    medianRequests: num("medianRequests"),
+    medianSettledMs: num("medianSettledMs"),
+    medianApiStatements: num("medianApiStatements"),
+    medianClientStatements: num("medianClientStatements"),
+    ...optionalReloadBytes(row, path),
+  }));
 }
 
 export function parseRealtimeSection(
   raw: unknown,
   path: string,
 ): readonly EpochRealtimeRow[] {
-  if (!Array.isArray(raw))
-    throw new Error(`${path} realtime must be an array.`);
-  return raw.map((r, i) => {
-    const row = requireObject(r, `${path} realtime[${i}]`);
-    return {
-      size: requireFiniteNumber(row, "size", path),
-      pass: requireRealtimePass(row, path),
-      medianDurationMs: requireFiniteNumber(row, "medianDurationMs", path),
-      medianCpuMs: requireFiniteNumber(row, "medianCpuMs", path),
-      statements: requireFiniteNumber(row, "statements", path),
-      roundTrips: requireFiniteNumber(row, "roundTrips", path),
-      rows: requireFiniteNumber(row, "rows", path),
-      bytesReturned: requireFiniteNumber(row, "bytesReturned", path),
-    };
-  });
+  return parseSectionRows(raw, path, "realtime", (row, { num }) => ({
+    size: num("size"),
+    pass: requireRealtimePass(row, path),
+    medianDurationMs: num("medianDurationMs"),
+    medianCpuMs: num("medianCpuMs"),
+    statements: num("statements"),
+    roundTrips: num("roundTrips"),
+    rows: num("rows"),
+    bytesReturned: num("bytesReturned"),
+  }));
 }
 
 export function parseRotationsSection(
   raw: unknown,
   path: string,
 ): readonly EpochRotationRow[] {
-  if (!Array.isArray(raw))
-    throw new Error(`${path} rotations must be an array.`);
-  return raw.map((r, i) => {
-    const row = requireObject(r, `${path} rotations[${i}]`);
-    return {
-      phase: requireString(row, "phase", path),
-      rotations: requireFiniteNumber(row, "rotations", path),
-      depth: requireFiniteNumber(row, "depth", path),
-      medianWallMs: requireFiniteNumber(row, "medianWallMs", path),
-      medianRequests: requireFiniteNumber(row, "medianRequests", path),
-      maxConflicts: requireFiniteNumber(row, "maxConflicts", path),
-      medianPgStatements: requireFiniteNumber(row, "medianPgStatements", path),
-      medianLocalSqlCalls: requireFiniteNumber(
-        row,
-        "medianLocalSqlCalls",
-        path,
-      ),
-      ...optionalPgBytesReturned(row, path),
-    };
-  });
+  return parseSectionRows(raw, path, "rotations", (row, { num, str }) => ({
+    phase: str("phase"),
+    rotations: num("rotations"),
+    depth: num("depth"),
+    medianWallMs: num("medianWallMs"),
+    medianRequests: num("medianRequests"),
+    maxConflicts: num("maxConflicts"),
+    medianPgStatements: num("medianPgStatements"),
+    medianLocalSqlCalls: num("medianLocalSqlCalls"),
+    ...optionalPgBytesReturned(row, path),
+  }));
 }
 
 export function parseBaselinesSection(
   raw: unknown,
   path: string,
 ): readonly EpochBaselineRow[] {
-  if (!Array.isArray(raw))
-    throw new Error(`${path} baselines must be an array.`);
-  return raw.map((r, i) => {
-    const row = requireObject(r, `${path} baselines[${i}]`);
-    return {
-      phase: requireString(row, "phase", path),
-      sizeMiB: requireFiniteNumber(row, "sizeMiB", path),
-      race: requireBoolean(row, "race", path),
-      baselineMode: requireNullableString(row, "baselineMode", path),
-      medianWallMs: requireFiniteNumber(row, "medianWallMs", path),
-      medianRequests: requireFiniteNumber(row, "medianRequests", path),
-      maxConflicts: requireFiniteNumber(row, "maxConflicts", path),
-      medianPgStatements: requireFiniteNumber(row, "medianPgStatements", path),
-      medianLocalSqlCalls: requireFiniteNumber(
-        row,
-        "medianLocalSqlCalls",
-        path,
-      ),
-      peakRssDeltaMiB: requireFiniteNumber(row, "peakRssDeltaMiB", path),
-    };
-  });
+  return parseSectionRows(
+    raw,
+    path,
+    "baselines",
+    (_row, { bool, nullableStr, num, str }) => ({
+      phase: str("phase"),
+      sizeMiB: num("sizeMiB"),
+      race: bool("race"),
+      baselineMode: nullableStr("baselineMode"),
+      medianWallMs: num("medianWallMs"),
+      medianRequests: num("medianRequests"),
+      maxConflicts: num("maxConflicts"),
+      medianPgStatements: num("medianPgStatements"),
+      medianLocalSqlCalls: num("medianLocalSqlCalls"),
+      peakRssDeltaMiB: num("peakRssDeltaMiB"),
+    }),
+  );
 }
 
 export function parseHydrationSection(
   raw: unknown,
   path: string,
 ): readonly EpochHydrationRow[] {
-  if (!Array.isArray(raw))
-    throw new Error(`${path} hydration must be an array.`);
-  return raw.map((r, i) => {
-    const row = requireObject(r, `${path} hydration[${i}]`);
-    return {
-      folders: requireFiniteNumber(row, "folders", path),
-      documents: requireFiniteNumber(row, "documents", path),
-      fanout: requireFiniteNumber(row, "fanout", path),
-      latencyMs: requireFiniteNumber(row, "latencyMs", path),
-      medianRequests: requireFiniteNumber(row, "medianRequests", path),
-      medianSerialRequests: requireFiniteNumber(
-        row,
-        "medianSerialRequests",
-        path,
-      ),
-      medianTotalMs: requireFiniteNumber(row, "medianTotalMs", path),
-      medianListMs: requireFiniteNumber(row, "medianListMs", path),
-      medianMetadataMs: requireFiniteNumber(row, "medianMetadataMs", path),
-      medianResponseBytes: requireFiniteNumber(
-        row,
-        "medianResponseBytes",
-        path,
-      ),
-      medianPgStatements: requireFiniteNumber(row, "medianPgStatements", path),
-      medianPgBytesReturned: requireFiniteNumber(
-        row,
-        "medianPgBytesReturned",
-        path,
-      ),
-      medianLocalStatements: requireFiniteNumber(
-        row,
-        "medianLocalStatements",
-        path,
-      ),
-    };
-  });
+  return parseSectionRows(raw, path, "hydration", (_row, { num }) => ({
+    folders: num("folders"),
+    documents: num("documents"),
+    fanout: num("fanout"),
+    latencyMs: num("latencyMs"),
+    medianRequests: num("medianRequests"),
+    medianSerialRequests: num("medianSerialRequests"),
+    medianTotalMs: num("medianTotalMs"),
+    medianListMs: num("medianListMs"),
+    medianMetadataMs: num("medianMetadataMs"),
+    medianResponseBytes: num("medianResponseBytes"),
+    medianPgStatements: num("medianPgStatements"),
+    medianPgBytesReturned: num("medianPgBytesReturned"),
+    medianLocalStatements: num("medianLocalStatements"),
+  }));
 }

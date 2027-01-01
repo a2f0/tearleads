@@ -267,7 +267,7 @@
     "packages/metrics/scripts": 127,
     "packages/metrics/src": 274,
     "packages/performance/src/canaries": 475,
-    "packages/performance/src/epoch": 1223,
+    "packages/performance/src/epoch": 648,
     "packages/performance/src/rustCore": 162,
     "packages/performance/src/rustCore/suites": 375,
     "packages/performance/src/scenarios": 488,
