@@ -214,7 +214,7 @@ fn collect_req_prev_manifest_hashes(
 }
 
 #[inline(never)]
-pub(super) fn push_container_manifest_head(
+fn push_container_manifest_head(
     out: &mut ExtractedObligation,
     container_resp: &Value,
     default_org_id: Option<&str>,
