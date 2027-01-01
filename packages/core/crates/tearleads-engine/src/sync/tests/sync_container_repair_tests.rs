@@ -8,69 +8,48 @@ use tearleads_core::keying::KeyingRefusalKind;
 use tearleads_core::verification::KeyingVerificationCode;
 
 use super::sync_container_query_helpers::{
-    encode_container_query_response, share_container_at, sign_document_link_manifest,
+    LinkedDocPairFixture, encode_container_query_response, share_container_at,
+    sign_document_link_manifest,
 };
 use super::sync_container_test_helpers::{
-    ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request,
-    authed_mock_client, make_ctx, make_root_plan, next_state_fields_for_event, signer_keys_for,
-    status_resp,
+    ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor,
+    ack_from_mutation_request, alice_bob_root, authed_mock_client, make_ctx, make_mid_leaf_plans,
+    make_rekey_plan, next_state_fields_for_event, status_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::{
-    ChildContainerCreateInput, ContainerRotationPlanInput, ContainerShareRecipient,
-    build_child_container_create_plan, build_container_rekey_plan,
-    build_metadata_document_create_plan, derive_container_manifest_from_state,
-    projection_with_current_ancestors, rebase_container_writer_projection, share_container,
-    verify_document_writer_projection,
+    ContainerShareRecipient, build_metadata_document_create_plan,
+    derive_container_manifest_from_state, projection_with_current_ancestors,
+    rebase_container_writer_projection, share_container, verify_document_writer_projection,
 };
-use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::TestRng;
 
 #[test]
 fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
-    let dir = TempTestDir::new("ctr-ancestor-repair");
-    let mut db = open_chacha_db(&dir, "client.db", 4);
+    let mut env = ContainerTestDb::new("ctr-ancestor-repair", "client.db", 4, 4_000);
     let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(41);
-    let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
-    let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-
-    let caller_keys = alice.caller_keys();
-    let mut user_targets = StringMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
-    user_targets.insert("bob".to_owned(), bob.target.clone());
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice, &bob]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
-    let mut known_keks = StringMap::new();
-    let mut held = HeldProjectionCitations::default();
-    let clock = FixedClock(4_000);
+    let (alice, bob, root) = alice_bob_root(&mut rng);
+    let bundle = ContainerCtxBundle::with_extras(alice, &[&bob], &[&bob], StringMap::new());
+    let ctx = bundle.ctx();
 
     let (mid_stale, leaf_stale, leaf_with_direct) =
-        build_stale_three_level_tree(&mut rng, (&alice, &bob), &root, &ctx);
-    assert!(known_keks.is_empty());
+        build_stale_three_level_tree(&mut rng, (&bundle.alice, &bob), &root, &ctx);
+    assert!(env.known_keks.is_empty());
 
     let state = RefCell::new((mid_stale, leaf_stale.clone(), Vec::<String>::new()));
     let mut http = DynamicMockHttp::new(|req| handle_repair_http(&state, req));
     let share_ack = {
-        let mut client = authed_mock_client(&mut http, &clock);
+        let mut client = authed_mock_client(&mut http, &env.clock);
         let mut lane = crate::sync::mutations::SyncLanePorts::new(
-            &mut db,
+            &mut env.db,
             &mut client,
             &crypto,
             &mut rng,
-            &mut held,
+            &mut env.held,
         );
         share_container(
             &mut lane,
@@ -82,7 +61,7 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
             },
             None,
             &ctx,
-            &mut known_keks,
+            &mut env.known_keks,
         )
         .unwrap()
     };
@@ -92,17 +71,13 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
         ["rekey:ctr-mid", "rekey:ctr-leaf", "share:ctr-leaf"]
     );
 
+    let mut bob_db = env.open_extra_db("bob.db", 3);
     verify_inaccessible_ancestor_refusal_and_fallback(
-        ContainerTestEnv::new(
-            &mut open_chacha_db(&dir, "bob.db", 3),
-            &mut rng,
-            &mut held,
-            &clock,
-        ),
+        ContainerTestEnv::new(&mut bob_db, &mut rng, &mut env.held, &env.clock),
         &bob,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
+        &bundle.user_targets,
+        &bundle.group_policies,
+        &bundle.signer_keys,
         (leaf_stale, leaf_with_direct),
     );
 }
@@ -156,44 +131,8 @@ fn build_stale_three_level_tree(
     root: &crate::sync::mutations::ContainerCreatePlan,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
 ) -> (Value, Value, Value) {
-    let crypto = &PureRustBulkCrypto;
     let empty_keks = StringMap::new();
-    let mid = build_child_container_create_plan(
-        crypto,
-        rng,
-        &ChildContainerCreateInput {
-            container_id: Some("ctr-mid"),
-            metadata_document_id: Some("meta-mid"),
-            system_slot: None,
-            parent_projection: &root.writer_projection,
-            initial_group_grants: &[],
-            author: &alice.author,
-            caller_keys: ctx.caller_keys,
-            group_policies: ctx.group_policies,
-            known_keks: &empty_keks,
-            signed_at: ctx.now_iso,
-            checkpoints: &RecipientCheckpoints::none(),
-        },
-    )
-    .unwrap();
-    let leaf = build_child_container_create_plan(
-        crypto,
-        rng,
-        &ChildContainerCreateInput {
-            container_id: Some("ctr-leaf"),
-            metadata_document_id: Some("meta-leaf"),
-            system_slot: None,
-            parent_projection: &mid.writer_projection,
-            initial_group_grants: &[],
-            author: &alice.author,
-            caller_keys: ctx.caller_keys,
-            group_policies: ctx.group_policies,
-            known_keks: &empty_keks,
-            signed_at: ctx.now_iso,
-            checkpoints: &RecipientCheckpoints::none(),
-        },
-    )
-    .unwrap();
+    let (mid, leaf) = make_mid_leaf_plans(rng, &root.writer_projection, ctx);
     let (leaf_with_direct, _) = share_container_at(
         &mut SplitMixRng(0xB0B),
         &leaf.writer_projection,
@@ -202,22 +141,7 @@ fn build_stale_three_level_tree(
         "admin",
         ctx.now_iso,
     );
-    let root_v2 = build_container_rekey_plan(
-        crypto,
-        rng,
-        &ContainerRotationPlanInput {
-            projection: &root.writer_projection,
-            keyring_entries_override: None,
-            author: &alice.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
-            known_keks: &empty_keks,
-            signed_at: ctx.now_iso,
-            checkpoints: &RecipientCheckpoints::none(),
-        },
-    )
-    .unwrap();
+    let root_v2 = make_rekey_plan(rng, &root.writer_projection, ctx, &empty_keks);
     let mid_stale =
         rebase_container_writer_projection(&mid.writer_projection, &root_v2.writer_projection)
             .unwrap();
@@ -357,27 +281,21 @@ pub(crate) fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &
 
 #[test]
 fn trusted_non_writer_document_link_refused() {
-    let mut key_rng = TestRng(137);
-    let mut rng = SplitMixRng(0xBAD0_0000_0000_0007);
-    let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
-    let bob = UserActor::new(&mut key_rng, "org-1", "bob", "dev-b");
-    let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
-    let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
-    let signer_keys = signer_keys_for(&[&alice, &bob]);
-    let now = "2026-04-01T00:00:00.000Z";
+    let mut fx = LinkedDocPairFixture::new(137, 0xBAD0_0000_0000_0007, 0);
 
     // Alice owns ctr-root but has NO grant on Bob's ctr-other, yet signs a structurally
     // valid `document.link` linking the document into Bob's ctr-other.
     let doc_plan =
-        build_metadata_document_create_plan(&mut rng, &root, &alice.author, now).unwrap();
+        build_metadata_document_create_plan(&mut fx.rng, &fx.root, &fx.alice.author, fx.now)
+            .unwrap();
     let (forged_doc_v2, forged_mh) = sign_document_link_manifest(
-        &mut rng,
+        &mut fx.rng,
         &doc_plan,
-        &root.head.manifest_hash,
+        &fx.root.head.manifest_hash,
         "ctr-other",
-        &other.head.manifest_hash,
-        &alice,
-        now,
+        &fx.other.head.manifest_hash,
+        &fx.alice,
+        fx.now,
     );
     let mut ckb = doc_plan.request["contentKeyBundle"].clone();
     ckb["documentId"] = json!(doc_plan.document_id);
@@ -385,10 +303,10 @@ fn trusted_non_writer_document_link_refused() {
         "documentId": doc_plan.document_id,
         "documentManifest": forged_doc_v2,
         "documentManifestHistory": [doc_plan.manifest_bundle],
-        "authorizingContainerPaths": [root.writer_projection],
+        "authorizingContainerPaths": [fx.root.writer_projection],
         "linkedContainerPublicPaths": [{
             "containerId": "ctr-other", "containerKeyEpoch": 1,
-            "path": other.writer_projection["path"],
+            "path": fx.other.writer_projection["path"],
         }],
         "contentKeyBundle": ckb,
         "documentKekTargets": {
@@ -398,7 +316,7 @@ fn trusted_non_writer_document_link_refused() {
     });
     let err = verify_document_writer_projection(
         crate::sync::mutations::projection_verify::DocumentProjectionWire::from_wire(&forged_proj),
-        &signer_keys,
+        &fx.signer_keys,
         &StringMap::new(),
     )
     .unwrap_err();

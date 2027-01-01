@@ -7,12 +7,12 @@ use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
 
 use super::sync_container_query_helpers::{
-    encode_container_query_response, share_container_with_writer, sign_document_link_manifest,
+    LinkedDocPairFixture, build_linked_public_path_doc_projection, encode_container_query_response,
 };
 use super::sync_container_stale_projection_helpers::folder_in;
 use super::sync_container_test_helpers::{
-    ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for,
+    ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor,
+    alice_bob_root, authed_mock_client, make_child_plan, make_rekey_plan, signer_keys_for,
 };
 use super::sync_document_stale_heal_keyring_helpers::push_stale_heal_for_actor;
 use crate::blobs::PureRustBulkCrypto;
@@ -24,87 +24,35 @@ use crate::sync::mutations::projection_verify::parse::{
     ContainerProjectionWire, ManifestBundleSliceWire,
 };
 use crate::sync::mutations::{
-    ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
-    ContainerShareRecipient, build_child_container_create_plan, build_container_rekey_plan,
-    build_container_share_plan, build_metadata_document_create_plan,
+    ContainerCreatePlan, ContainerShareRecipient, build_container_share_plan,
     derive_container_manifest_from_state, plan_carried_descendant_rekeys, rekey_container,
     replay_move_container, unwrap_container_kek_path_for_mutation,
     verify_container_writer_projection,
 };
-use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TestRng};
 
 #[test]
 fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
-    let mut key_rng = TestRng(83);
-    let mut rng = SplitMixRng(0xA11C_E000_0000_0001);
-    let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
-    let bob = UserActor::new(&mut key_rng, "org-1", "bob", "dev-b");
-    let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
-    let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
-    let signer_keys = signer_keys_for(&[&alice, &bob]);
-    let known_keks = StringMap::new();
-    let clock = FixedClock(8_000);
-    let now = "2026-04-01T00:00:00.000Z";
+    let mut fx = LinkedDocPairFixture::new(83, 0xA11C_E000_0000_0001, 8_000);
 
-    let doc_plan =
-        build_metadata_document_create_plan(&mut rng, &root, &alice.author, now).unwrap();
     // Alice grants Bob `write` on ctr-root so Bob legitimately links doc into Bob's ctr-other
     // (leaving Alice without access to ctr-other, so ctr-other is a linked public path).
-    let (root_shared, root_shared_mh) =
-        share_container_with_writer(&mut rng, &root.writer_projection, &alice, &bob, now);
-    let (doc_v2_manifest, doc_v2_mh) = sign_document_link_manifest(
-        &mut rng,
-        &doc_plan,
-        &root_shared_mh,
-        "ctr-other",
-        &other.head.manifest_hash,
-        &bob,
-        now,
+    let (doc_plan, honest_proj) = build_linked_public_path_doc_projection(
+        &mut fx.rng,
+        (&fx.alice, &fx.bob),
+        (&fx.root, &fx.other),
+        1,
+        fx.now,
     );
-    let targets = json!([
-        {
-            "containerId": "ctr-other",
-            "containerManifestHash": other.head.manifest_hash,
-            "containerKeyEpochId": other.container_key_epoch_id,
-            "containerKeyEpoch": 1,
-        },
-        {
-            "containerId": "ctr-root",
-            "containerManifestHash": root_shared_mh,
-            "containerKeyEpochId": root.container_key_epoch_id,
-            "containerKeyEpoch": 1,
-        },
-    ]);
-    let target_hash = compute_document_content_key_target_hash(&targets).unwrap();
-    let mut stale_ckb = doc_plan.request["contentKeyBundle"].clone();
-    stale_ckb["documentId"] = json!(doc_plan.document_id);
-    let honest_proj = json!({
-        "documentId": doc_plan.document_id,
-        "documentManifest": doc_v2_manifest,
-        "documentManifestHistory": [doc_plan.manifest_bundle],
-        "authorizingContainerPaths": [root_shared],
-        "linkedContainerPublicPaths": [{
-            "containerId": "ctr-other",
-            "containerKeyEpoch": 1,
-            "path": other.writer_projection["path"],
-        }],
-        "contentKeyBundle": stale_ckb,
-        "documentKekTargets": {
-            "linkSetManifestHash": doc_v2_mh,
-            "documentKeyTargetHash": target_hash,
-            "targets": targets,
-        },
-    });
 
     let healed = push_stale_heal_for_actor(
-        &mut rng,
-        &clock,
+        &mut fx.rng,
+        &fx.clock,
         &honest_proj,
-        &alice,
-        &signer_keys,
-        &known_keks,
+        &fx.alice,
+        &fx.signer_keys,
+        &fx.known_keks,
         Some(("org-1", "bob")),
     )
     .unwrap();
@@ -123,15 +71,15 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
         .unwrap()
         .unwrap()
     };
-    assert_eq!(*unwrap_for(&other), *unwrap_for(&root));
+    assert_eq!(*unwrap_for(&fx.other), *unwrap_for(&fx.root));
 
     assert_forged_public_path_variants_refused(
-        &clock,
-        &mut rng,
-        &alice,
-        &root,
+        &fx.clock,
+        &mut fx.rng,
+        &fx.alice,
+        &fx.root,
         &honest_proj,
-        &signer_keys,
+        &fx.signer_keys,
     );
 }
 
@@ -248,60 +196,44 @@ fn forge_container_public_key(proj: &Value) -> Value {
 
 #[test]
 fn forged_container_public_key_and_grant_history_refused_across_workflows() {
-    let dir = TempTestDir::new("ctr-sec-forged");
-    let mut db = open_chacha_db(&dir, "client.db", 9);
+    let mut env = ContainerTestDb::new("ctr-sec-forged", "client.db", 9, 9_000);
     let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(91);
-    let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
-    let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let caller_keys = alice.caller_keys();
-    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
-    let mut known_keks = StringMap::new();
-    let mut held = HeldProjectionCitations::default();
-    let clock = FixedClock(9_000);
+    let (alice, bob, root) = alice_bob_root(&mut rng);
+    let bundle = ContainerCtxBundle::alice_only(alice);
+    let ctx = bundle.ctx();
     let forged_root = forge_container_public_key(&root.writer_projection);
 
-    let forged_wire = crate::sync::mutations::ContainerProjectionWire::from_wire(&forged_root);
+    let forged_wire = ContainerProjectionWire::from_wire(&forged_root);
     assert!(matches!(
-        unwrap_container_kek_path_for_mutation(&crypto, forged_wire, &caller_keys, &known_keks),
+        unwrap_container_kek_path_for_mutation(
+            &crypto,
+            forged_wire,
+            &bundle.caller_keys,
+            &env.known_keks,
+        ),
         Err(SyncError::Crypto(_))
     ));
     assert!(matches!(
-        build_child_container_create_plan(
-            &crypto,
+        make_child_plan(
             &mut rng,
-            &ChildContainerCreateInput {
-                container_id: Some("ctr-c"),
-                metadata_document_id: Some("meta-c"),
-                system_slot: None,
-                parent_projection: &forged_root,
-                initial_group_grants: &[],
-                author: &alice.author,
-                caller_keys: &caller_keys,
-                group_policies: &group_policies,
-                known_keks: &known_keks,
-                signed_at: ctx.now_iso,
-                checkpoints: &RecipientCheckpoints::none(),
-            },
+            &forged_root,
+            ("ctr-c", "meta-c"),
+            &ctx,
+            &env.known_keks
         ),
         Err(SyncError::Crypto(_))
     ));
 
     let mut http_unused = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     {
-        let mut cu = authed_mock_client(&mut http_unused, &clock);
+        let mut cu = authed_mock_client(&mut http_unused, &env.clock);
         let mut lane = crate::sync::mutations::SyncLanePorts::new(
-            &mut db, &mut cu, &crypto, &mut rng, &mut held,
+            &mut env.db,
+            &mut cu,
+            &crypto,
+            &mut rng,
+            &mut env.held,
         );
         assert!(matches!(
             rekey_container(
@@ -309,7 +241,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
                 ContainerProjectionWire::from_wire(&forged_root),
                 None,
                 &ctx,
-                &mut known_keks,
+                &mut env.known_keks,
             ),
             Err(SyncError::Keying(_) | SyncError::Crypto(_))
         ));
@@ -318,23 +250,27 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     let mut http_replay =
         DynamicMockHttp::new(move |_| encode_container_query_response(&[&fr_replay]));
     {
-        let mut cr = authed_mock_client(&mut http_replay, &clock);
+        let mut cr = authed_mock_client(&mut http_replay, &env.clock);
         let mut lane = crate::sync::mutations::SyncLanePorts::new(
-            &mut db, &mut cr, &crypto, &mut rng, &mut held,
+            &mut env.db,
+            &mut cr,
+            &crypto,
+            &mut rng,
+            &mut env.held,
         );
         assert!(matches!(
-            replay_move_container(&mut lane, "ctr-root", "ctr-dest", &ctx, &mut known_keks),
+            replay_move_container(&mut lane, "ctr-root", "ctr-dest", &ctx, &mut env.known_keks,),
             Err(SyncError::Keying(_) | SyncError::Crypto(_))
         ));
     }
 
     assert_forged_carried_and_missing_grant_history_refused(
-        ContainerTestEnv::new(&mut db, &mut rng, &mut held, &clock),
-        (&alice, &bob),
+        ContainerTestEnv::new(&mut env.db, &mut rng, &mut env.held, &env.clock),
+        (&bundle.alice, &bob),
         &root,
         forged_root,
         &ctx,
-        &known_keks,
+        &env.known_keks,
     );
 }
 
@@ -348,22 +284,7 @@ fn assert_forged_carried_and_missing_grant_history_refused(
 ) {
     let (db, rng, held, clock) = env.parts();
     let crypto = PureRustBulkCrypto;
-    let primary = build_container_rekey_plan(
-        &crypto,
-        rng,
-        &ContainerRotationPlanInput {
-            projection: &root.writer_projection,
-            keyring_entries_override: None,
-            author: &alice.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
-            known_keks,
-            signed_at: ctx.now_iso,
-            checkpoints: &RecipientCheckpoints::none(),
-        },
-    )
-    .unwrap();
+    let primary = make_rekey_plan(rng, &root.writer_projection, ctx, known_keks);
     let child = folder_in(
         &mut SplitMixRng(92),
         &root.writer_projection,
@@ -413,7 +334,7 @@ fn assert_forged_carried_and_missing_grant_history_refused(
         &crypto,
         rng,
         &crate::sync::mutations::ContainerSharePlanInput::from_context(
-            crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
+            ContainerProjectionWire::from_wire(&root.writer_projection),
             &share_recipient,
             ctx,
             &checkpoints,
