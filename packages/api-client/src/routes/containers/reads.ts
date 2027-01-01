@@ -90,7 +90,7 @@ function createContainerLaneRoute<
   TRequest extends { readonly lanes: readonly TRequested[] },
   TResult extends LaneResultEntry,
   TResponse extends { readonly results: readonly TResult[] },
-  TOperation extends Pick<HttpOperation, "id" | "method" | "params" | "path">,
+  TOperation extends Pick<HttpOperation, "method" | "path">,
 >(input: {
   readonly isOperationResponse: (value: unknown) => value is TResponse;
   readonly matchesLaneResult: (

@@ -64,7 +64,7 @@ export class PrincipalPolicyRequests {
     route: GroupMutationRoute<TResponse>,
     operation: JsonOperation,
     organizationId: string,
-    path: string,
+    resolvePath: () => string,
     body: unknown,
     options: RequestResultOptions,
   ): Promise<RequestResult<TResponse>> {
@@ -77,7 +77,7 @@ export class PrincipalPolicyRequests {
           expectedPaymentRequiredOrganizationId: organizationId,
           ...options,
         },
-        path,
+        path: resolvePath(),
         validator: route.isResponse,
       });
     } finally {
@@ -95,7 +95,7 @@ export class PrincipalPolicyRequests {
       createOrganizationGroup,
       createOrganizationGroupOperation,
       organizationId,
-      createOrganizationGroup.path(organizationId, readModelCursor),
+      () => createOrganizationGroup.path(organizationId, readModelCursor),
       input,
       requestOptions,
     );
@@ -111,7 +111,7 @@ export class PrincipalPolicyRequests {
       deleteOrganizationGroup,
       deleteOrganizationGroupOperation,
       organizationId,
-      deleteOrganizationGroup.path(organizationId, groupId),
+      () => deleteOrganizationGroup.path(organizationId, groupId),
       input,
       options,
     );
@@ -128,11 +128,12 @@ export class PrincipalPolicyRequests {
       commitOrganizationGroupPolicy,
       commitOrganizationGroupPolicyOperation,
       organizationId,
-      commitOrganizationGroupPolicy.path(
-        organizationId,
-        groupId,
-        readModelCursor,
-      ),
+      () =>
+        commitOrganizationGroupPolicy.path(
+          organizationId,
+          groupId,
+          readModelCursor,
+        ),
       input,
       requestOptions,
     );
