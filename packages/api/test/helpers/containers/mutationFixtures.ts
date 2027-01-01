@@ -9,10 +9,7 @@ import {
   type VerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
-import type {
-  AccessManifestBundleWire,
-  ContainerMutationRequest,
-} from "@tearleads/validators/request";
+import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import { commitUserDeviceState } from "../api";
 import { registeredDeviceChain } from "../auth/userDeviceChain";
 import type { StoredRootFixture } from "../keyingWriterProjectionKit";
@@ -21,7 +18,10 @@ import {
   putGroupPrincipalPolicy,
   shareWithNewGroup,
 } from "../principals/groupPolicyContainerCommits";
-import { asVerifiedContainerManifest } from "./containerEventWire";
+import {
+  asVerifiedContainerManifest,
+  type RevokedSubject,
+} from "./containerEventWire";
 import { buildContainerGrantRequest } from "./containerGrantMutation";
 import {
   buildMoveRequest,
@@ -36,24 +36,11 @@ import {
   expectMutationSuccess,
   headRequestBase,
   kekStateFromResponse,
-  postMutation,
+  postHeadMutation,
+  submitHeadMutation,
 } from "./containerMutationRoutes";
 import { expectLaneBaselineContains } from "./laneFixtures";
 import type { StoredContainerMutation } from "./storedContainerMutation";
-
-async function submitHeadMutation(
-  containerId: string,
-  operation: "move" | "rekey" | "revoke" | "share",
-  request: ContainerMutationRequest,
-  token: string,
-) {
-  const response = await postMutation({
-    path: `/containers/${containerId}/${operation}`,
-    request,
-    token,
-  });
-  return { request, response };
-}
 
 /** Creates a child container beneath a committed container head. */
 export function createChildUnder(input: {
@@ -79,17 +66,7 @@ export async function postContainerRekey(
     readonly signer: TestUser;
   },
 ) {
-  const { ancestors, head, parentKekState, ...rekeyOptions } = input;
-  const request = await buildRekeyRequest({
-    ...headRequestBase({ ancestors, head, parentKekState }),
-    ...rekeyOptions,
-  });
-  return submitHeadMutation(
-    head.containerId,
-    "rekey",
-    request,
-    input.signer.token,
-  );
+  return postHeadMutation(input, "rekey", buildRekeyRequest);
 }
 
 export interface MoveContainerInput {
@@ -112,12 +89,7 @@ export async function postContainerMove(input: MoveContainerInput) {
     previousKekState: kekStateFromResponse(input.head),
     signer: input.signer,
   });
-  return submitHeadMutation(
-    input.head.containerId,
-    "move",
-    request,
-    input.signer.token,
-  );
+  return submitHeadMutation(input.head, "move", request, input.signer);
 }
 
 export async function moveContainer(
@@ -128,26 +100,9 @@ export async function moveContainer(
 }
 
 export async function postContainerRevoke(
-  input: ContainerHead & {
-    readonly revokedGrant?: {
-      readonly subjectId: string;
-      readonly subjectType: "group" | "user";
-    };
-    readonly revokedUser?: TestUser;
-    readonly signer: TestUser;
-  },
+  input: ContainerHead & RevokedSubject & { readonly signer: TestUser },
 ) {
-  const { ancestors, head, parentKekState, ...revokeOptions } = input;
-  const request = await buildRevokeRequest({
-    ...headRequestBase({ ancestors, head, parentKekState }),
-    ...revokeOptions,
-  });
-  return submitHeadMutation(
-    head.containerId,
-    "revoke",
-    request,
-    input.signer.token,
-  );
+  return postHeadMutation(input, "revoke", buildRevokeRequest);
 }
 
 export async function postContainerUserGrant(
@@ -158,16 +113,10 @@ export async function postContainerUserGrant(
     readonly signer: TestUser;
   },
 ): Promise<Response> {
-  const { ancestors, head, parentKekState, ...grantOptions } = input;
-  const request = await buildContainerGrantRequest({
-    ...headRequestBase({ ancestors, head, parentKekState }),
-    ...grantOptions,
-  });
-  const { response } = await submitHeadMutation(
-    head.containerId,
+  const { response } = await postHeadMutation(
+    input,
     "share",
-    request,
-    input.signer.token,
+    buildContainerGrantRequest,
   );
   return response;
 }

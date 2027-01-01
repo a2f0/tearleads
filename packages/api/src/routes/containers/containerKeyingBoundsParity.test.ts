@@ -16,10 +16,7 @@ import {
   MAX_DOCUMENT_CONTENT_KEY_EPOCH,
 } from "@tearleads/validators/util";
 import { and, eq } from "drizzle-orm";
-import {
-  signAndCheckContainerEvent,
-  withMetadataDocumentForCreate,
-} from "../../../test/helpers/containers/containerCreateRequests";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containers/containerCreateRequests";
 import {
   buildContainerDeleteRequest,
   postContainerDelete,
@@ -92,7 +89,7 @@ async function buildCustomMetadataContainerRequest(input: {
     ...sharedFields,
     eventType: "container.create" as const,
   };
-  const event = await signAndCheckContainerEvent({
+  const event = await createSignedContainerEvent({
     body,
     dependencyManifestHashes: [input.root.bundle.manifestHash],
     objectId: input.containerId,

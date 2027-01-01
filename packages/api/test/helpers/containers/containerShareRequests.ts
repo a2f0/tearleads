@@ -11,9 +11,9 @@ import type {
   AccessManifestBundleWire,
   ContainerMutationRequest,
 } from "@tearleads/validators/request";
-import { signAndCheckContainerEvent } from "./containerCreateRequests";
 import {
   asVerifiedContainerManifest,
+  createSignedContainerEvent,
   loadPrincipalPoliciesForContainerPaths,
   uniquePrincipalPolicies,
 } from "./containerEventWire";
@@ -36,7 +36,7 @@ export async function buildGrantRequest(input: {
     previousContainerPath: input.previousContainerPath,
     previousKekState: input.previousKekState,
     recipient: input.recipient,
-    signEvent: signAndCheckContainerEvent,
+    signEvent: createSignedContainerEvent,
     signer: input.signer,
   });
 }
@@ -122,7 +122,7 @@ export async function buildGroupGrantRequestWithBundle(input: {
       input.principalReference,
     ],
     referencedUserDeviceHead: null,
-    signEvent: signAndCheckContainerEvent,
+    signEvent: createSignedContainerEvent,
     signer: input.signer,
     userRecipientKeys: input.userRecipientKeys ?? [],
   });

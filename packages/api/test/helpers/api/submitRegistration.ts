@@ -1,16 +1,10 @@
 import {
   authorUserDeviceState,
-  buildPrincipalStateSigningInput,
   computePrincipalStateHash,
-  computeUserIdentityBundleFingerprint,
   createUserKeyEpochSecret,
   deriveUserEncryptionKeyPair,
-  generateKemSeedAndKeyPair,
   generateUserDeviceKeys,
-  signPrincipalState,
-  toFingerprint,
   type UserDeviceKeys,
-  wrapDekForRecipients,
 } from "@tearleads/crypto";
 import { signRootIdentityPop } from "@tearleads/crypto/transparency";
 import { bytesToBase64 } from "@tearleads/encoding";
@@ -23,45 +17,27 @@ import {
   createInitialAdminGroupRequest,
   createInitialMemberGroupRequest,
 } from "../registration/initialGroups";
-import { createSignerDeviceId } from "../registration/signing";
+import {
+  type InitialPolicyMember,
+  signInitialPolicy,
+} from "../registration/initialPolicy";
+import type { ArtifactSigner } from "../registration/signing";
 
-async function createInitialOrganizationPolicy(input: {
-  artifactSigner?:
-    | {
-        readonly signerDeviceId: string;
-        readonly signingPrivateKey: Uint8Array;
-        readonly signingPublicKey: Uint8Array;
-      }
-    | undefined;
-  identityTrustDomain: string;
-  adminGroupId: string;
-  encapsulationPublicKey: Uint8Array;
-  userEncryptionPublicKey: Uint8Array;
-  userDeviceStateHash: string;
-  userKeyEpoch: number;
-  groupHeads: readonly {
-    readonly keyEpoch: number;
-    readonly keyFingerprint: string;
-    readonly principalId: string;
-    readonly principalType: "group";
-    readonly stateHash: string;
-    readonly version: number;
-  }[];
-  memberGroupId: string;
-  organizationId: string;
-  signingPrivateKey: Uint8Array;
-  signingPublicKey: Uint8Array;
-  userId: string;
-}): Promise<RegistrationRequest["initialOrganizationPolicy"]> {
-  const organizationKem = generateKemSeedAndKeyPair();
-  const projection = [
-    {
-      userId: input.userId,
-      role: "admin" as const,
-      identityBundleFingerprint:
-        await computeUserIdentityBundleFingerprint(input),
-    },
-  ];
+async function createInitialOrganizationPolicy(
+  input: InitialPolicyMember & {
+    adminGroupId: string;
+    groupHeads: readonly {
+      readonly keyEpoch: number;
+      readonly keyFingerprint: string;
+      readonly principalId: string;
+      readonly principalType: "group";
+      readonly stateHash: string;
+      readonly version: number;
+    }[];
+    memberGroupId: string;
+    organizationId: string;
+  },
+): Promise<RegistrationRequest["initialOrganizationPolicy"]> {
   const payloadCiphertext = bytesToBase64(
     new TextEncoder().encode(
       JSON.stringify({
@@ -73,63 +49,12 @@ async function createInitialOrganizationPolicy(input: {
       }),
     ),
   );
-  const [memberEnvelope] = await wrapDekForRecipients(
-    organizationKem.secretKey,
-    [input.userEncryptionPublicKey],
-  );
-
-  if (!memberEnvelope) {
-    throw new Error("Failed to wrap organization key for test user");
-  }
-  const memberEnvelopes = [
-    {
-      userId: input.userId,
-      userDeviceStateHash: input.userDeviceStateHash,
-      userKeyEpoch: input.userKeyEpoch,
-      memberKeyFingerprint: await toFingerprint(input.userEncryptionPublicKey),
-      kemCipherText: bytesToBase64(memberEnvelope.kemCipherText),
-      wrappedKey: bytesToBase64(memberEnvelope.wrappedKey),
-    },
-  ];
-  const signerPublicKey =
-    input.artifactSigner?.signingPublicKey ?? input.signingPublicKey;
-  const signerPrivateKey =
-    input.artifactSigner?.signingPrivateKey ?? input.signingPrivateKey;
-  const signerUserKeyFingerprint = await toFingerprint(signerPublicKey);
-  const state = await signPrincipalState(
-    await buildPrincipalStateSigningInput({
-      principalType: "organization",
-      principalId: input.organizationId,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(organizationKem.publicKey),
-      keyFingerprint: await toFingerprint(organizationKem.publicKey),
-      members: [{ userId: input.userId }],
-      memberEnvelopes,
-      projection,
-      grants: [],
-      payloadCiphertext,
-      externalAuthority: null,
-      signedAt: new Date("2026-04-07T00:00:00.000Z").toISOString(),
-      signerDeviceId:
-        input.artifactSigner?.signerDeviceId ??
-        createSignerDeviceId(signerUserKeyFingerprint),
-      signerUserId: input.userId,
-      signerUserKeyFingerprint,
-    }),
-    signerPrivateKey,
-  );
-
-  return {
-    state,
-    encryptedPayload: {
-      ciphertext: payloadCiphertext,
-    },
-    projection,
+  return signInitialPolicy(input, {
     grants: [],
-    memberEnvelopes,
-  };
+    payloadCiphertext,
+    principalId: input.organizationId,
+    principalType: "organization",
+  });
 }
 
 export async function submitRegistration(
@@ -163,13 +88,7 @@ export async function createRegistrationRequestBody(
   signingPrivateKey: Uint8Array,
   encapsulationPublicKey: Uint8Array,
   options: {
-    artifactSigner?:
-      | {
-          readonly signerDeviceId: string;
-          readonly signingPrivateKey: Uint8Array;
-          readonly signingPublicKey: Uint8Array;
-        }
-      | undefined;
+    artifactSigner?: ArtifactSigner | undefined;
     identityTrustDomain?: string;
     userId?: string | undefined;
     organizationId?: string | undefined;

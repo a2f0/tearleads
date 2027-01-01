@@ -21,6 +21,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import { eq, inArray } from "drizzle-orm";
 import { routeApp } from "../../../src/routeApp";
 import { authenticate } from "../authenticate";
+import { postJson } from "../containers/postJson";
 import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope";
 import { createChildContainer } from "../keyingWriterProjectionChild";
 import {
@@ -77,17 +78,12 @@ export async function postBlobRewrap(
   request: unknown,
   app = routeApp,
 ) {
-  const response = await app.request(
-    `/documents/${fixture.document.id}/${operation}`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${fixture.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    },
-  );
+  const response = await postJson({
+    app,
+    path: `/documents/${fixture.document.id}/${operation}`,
+    request,
+    token: fixture.owner.token,
+  });
   return { status: response.status, body: await response.json() };
 }
 

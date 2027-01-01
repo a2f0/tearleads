@@ -2,9 +2,8 @@ import { expect } from "bun:test";
 import { withDatabaseStatementCounter } from "@tearleads/api-shared/postgres";
 import { readKeyingCanonicalJson } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { routeApp } from "../../../src/routeApp";
 import { authenticate } from "../authenticate";
-import { createChild } from "../containers/containerMutationRoutes";
+import { createChild, postJson } from "../containers/containerMutationRoutes";
 import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope";
 import { withDocumentMutationArtifacts } from "../documents/documentAcknowledgementFixture";
 import {
@@ -101,17 +100,11 @@ export async function prepareBlobUnlink(
     ).toBe(200);
   }
   const post = async (operation: "link" | "unlink", request: unknown) => {
-    const response = await routeApp.request(
-      `/documents/${document.id}/${operation}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${input.owner.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(request),
-      },
-    );
+    const response = await postJson({
+      path: `/documents/${document.id}/${operation}`,
+      request,
+      token: input.owner.token,
+    });
     return { status: response.status, body: await response.json() };
   };
   const link = await buildDocumentLinkRequest({

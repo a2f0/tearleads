@@ -2,11 +2,7 @@ import {
   type ContainerGrantPrincipalHead,
   computePrincipalStateHash,
 } from "@tearleads/crypto";
-import type {
-  CreateOrganizationGroupRequest,
-  PrincipalPolicyRef,
-} from "@tearleads/validators/request";
-import { principalPolicyRef } from "../principals/principalPolicyRefs";
+import type { CreateOrganizationGroupRequest } from "@tearleads/validators/request";
 
 export async function principalHeadFromInitialGroupPolicy(input: {
   group: CreateOrganizationGroupRequest;
@@ -21,10 +17,4 @@ export async function principalHeadFromInitialGroupPolicy(input: {
     stateHash: await computePrincipalStateHash(initialGroupPolicy.state),
     keyFingerprint: initialGroupPolicy.state.keyFingerprint,
   };
-}
-
-export async function principalPolicyRefFromInitialGroupPolicy(input: {
-  group: CreateOrganizationGroupRequest;
-}): Promise<PrincipalPolicyRef> {
-  return principalPolicyRef(await principalHeadFromInitialGroupPolicy(input));
 }

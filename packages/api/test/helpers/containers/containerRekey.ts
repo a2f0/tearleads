@@ -55,18 +55,12 @@ export interface BuiltContainerRekeyMutation {
   readonly request: ContainerMutationRequest;
 }
 
-async function signContainerRekeyEvent(input: ContainerEventSignInput) {
-  const verified = await signAccessEventForTest({
+function signContainerRekeyEvent(input: ContainerEventSignInput) {
+  return signAccessEventForTest({
     ...input,
     objectKind: "container",
     signedAt: "2026-04-27T12:00:00.000Z",
   });
-
-  if (!verified.ok) {
-    throw verified.error;
-  }
-
-  return verified.value;
 }
 
 export function appendUnexpectedUserWrapToRekey(
