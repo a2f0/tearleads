@@ -21,6 +21,36 @@ import {
   policyMember,
 } from "./principalPolicyTestFixtures";
 
+type Signed = Awaited<ReturnType<typeof signNextPolicyState>>;
+
+/** `next` after `first`, both signed by `signer`. */
+const verifyStep = (
+  first: Signed,
+  next: Signed,
+  signer: Awaited<ReturnType<typeof createPolicySigner>>,
+) =>
+  verifySignedPolicyChain({
+    current: next,
+    previous: [first.entry],
+    signerPublicKeys: [signer],
+  });
+
+/** A group of `signer`, its admin, and Bob, signed with `principalKeyPair`. */
+async function signGroupWithBob(
+  principalId: string,
+  principalKeyPair = generateKemSeedAndKeyPair(),
+) {
+  const signer = await createPolicySigner();
+  const bob = await createPolicySigner("user-bob");
+  const first = await signInitialPolicyState({
+    principalId,
+    principalKeyPair,
+    projection: [policyMember(signer, "admin"), policyMember(bob)],
+    signer,
+  });
+  return { bob, first, principalKeyPair, signer };
+}
+
 test("policy signer fixtures commit their actual signing and KEM identity", async () => {
   const signer = await createPolicySigner("fixture-user");
   expect(signer.identityBundleFingerprint).toMatch(/^[0-9a-f]{64}$/);
@@ -89,15 +119,9 @@ test("verifyPrincipalPolicyBundle accepts additive membership without key epoch 
 });
 
 test("verifyPrincipalPolicyBundle rejects direct member removal without a new key epoch", async () => {
-  const signer = await createPolicySigner();
-  const bob = await createPolicySigner("user-bob");
-  const principalKeyPair = generateKemSeedAndKeyPair();
-  const first = await signInitialPolicyState({
-    principalId: "group-direct-shrink",
-    principalKeyPair,
-    projection: [policyMember(signer, "admin"), policyMember(bob)],
-    signer,
-  });
+  const { first, principalKeyPair, signer } = await signGroupWithBob(
+    "group-direct-shrink",
+  );
   const second = await signNextPolicyState({
     previous: first,
     principalKeyPair,
@@ -105,11 +129,7 @@ test("verifyPrincipalPolicyBundle rejects direct member removal without a new ke
     signer,
   });
 
-  const result = await verifySignedPolicyChain({
-    current: second,
-    previous: [first.entry],
-    signerPublicKeys: [signer],
-  });
+  const result = await verifyStep(first, second, signer);
 
   expectVerificationError(result, "key_epoch_reuse");
 });
@@ -139,11 +159,7 @@ test("verifyPrincipalPolicyBundle rejects role demotion and same-epoch key chang
     signer,
   });
 
-  const demotionResult = await verifySignedPolicyChain({
-    current: demoted,
-    previous: [first.entry],
-    signerPublicKeys: [signer],
-  });
+  const demotionResult = await verifyStep(first, demoted, signer);
   expectVerificationError(demotionResult, "key_epoch_reuse");
   expect(
     getPrincipalPolicyTransitionMismatch({
@@ -162,23 +178,12 @@ test("verifyPrincipalPolicyBundle rejects role demotion and same-epoch key chang
     projection: firstProjection,
     signer,
   });
-  const keyChangeResult = await verifySignedPolicyChain({
-    current: sameEpochKeyChange,
-    previous: [first.entry],
-    signerPublicKeys: [signer],
-  });
+  const keyChangeResult = await verifyStep(first, sameEpochKeyChange, signer);
   expectVerificationError(keyChangeResult, "key_epoch_reuse");
 });
 
 test("verifyPrincipalPolicyBundle accepts shrink with a rotated key epoch", async () => {
-  const signer = await createPolicySigner();
-  const bob = await createPolicySigner("user-bob");
-  const first = await signInitialPolicyState({
-    principalId: "group-rotated-shrink",
-    principalKeyPair: generateKemSeedAndKeyPair(),
-    projection: [policyMember(signer, "admin"), policyMember(bob)],
-    signer,
-  });
+  const { first, signer } = await signGroupWithBob("group-rotated-shrink");
   const second = await signNextPolicyState({
     previous: first,
     principalKeyPair: generateKemSeedAndKeyPair(),
@@ -187,11 +192,7 @@ test("verifyPrincipalPolicyBundle accepts shrink with a rotated key epoch", asyn
     signer,
   });
 
-  const result = await verifySignedPolicyChain({
-    current: second,
-    previous: [first.entry],
-    signerPublicKeys: [signer],
-  });
+  const result = await verifyStep(first, second, signer);
 
   expect(result.ok).toBe(true);
 });

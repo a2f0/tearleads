@@ -8,8 +8,9 @@ import {
 } from "../principalPolicy/principalPolicyVectorCases.testFixtures";
 import {
   chainEntry,
+  GROUP,
   member,
-  publicKeyOf,
+  signerPublicKeyOf,
   type VectorEntry,
   withPolicySignaturesSaidTo,
 } from "../principalPolicy/principalPolicyVectors.testFixtures";
@@ -31,7 +32,6 @@ import type { PrincipalPolicyHistoryPage } from "./principalPolicyHistoryTypes";
  * core could not have meant.
  */
 
-const GROUP = { principalId: "group-1", principalType: "group" } as const;
 /** States enough that a page of them is longer than one keying request. */
 const STATES = 70;
 
@@ -62,13 +62,7 @@ afterEach(() => {
 function pageOf(given: readonly VectorEntry[]): PrincipalPolicyHistoryPage {
   return {
     entries: given.map(chainEntry),
-    signerPublicKeys: [
-      {
-        userId: world.admin.userId,
-        signingKeyFingerprint: world.admin.signingKeyFingerprint,
-        signingPublicKey: publicKeyOf(world.admin),
-      },
-    ],
+    signerPublicKeys: [signerPublicKeyOf(world.admin)],
   };
 }
 

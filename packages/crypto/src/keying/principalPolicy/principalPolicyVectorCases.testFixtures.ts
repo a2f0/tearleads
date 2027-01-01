@@ -1,6 +1,11 @@
 import type { PrincipalStateExternalAuthority } from "../../principalState/principalStateTypes";
 import type { KeyingVectorCase } from "../core/keyingVectors.testFixtures";
-import type { VerifiedPrincipalPolicySnapshot } from "./principalPolicyTypes";
+import type { KeyingVerificationResult } from "../core/verificationError";
+import { accepted } from "./principalPolicyTestFixtures";
+import type {
+  VerifiedPrincipalPolicy,
+  VerifiedPrincipalPolicySnapshot,
+} from "./principalPolicyTypes";
 import {
   type AskedPolicySignature,
   member,
@@ -11,6 +16,7 @@ import {
   type VectorStateInput,
   vectorEntry,
   vectorSigner,
+  withPolicySignaturesSaidTo,
 } from "./principalPolicyVectors.testFixtures";
 
 /*
@@ -140,7 +146,7 @@ export function authorityHead(
 }
 
 /** A verified policy as a vector records it: what a caller reads of it. */
-export function recorded(
+function recorded(
   policy: Omit<VerifiedPrincipalPolicySnapshot, symbol>,
   asked: readonly AskedPolicySignature[],
 ) {
@@ -160,6 +166,37 @@ export function recorded(
     })),
     asked,
   };
+}
+
+/** What `verify` answers with every signature said to verify, or not to. */
+export async function recordedAnswer(
+  signaturesVerify: boolean,
+  verify: () => Promise<
+    KeyingVerificationResult<
+      VerifiedPrincipalPolicy | VerifiedPrincipalPolicySnapshot
+    >
+  >,
+) {
+  const { value: result, asked } = await withPolicySignaturesSaidTo(
+    signaturesVerify,
+    verify,
+  );
+  const { history, ...policy } = accepted(result);
+  if (!history) {
+    throw new Error("a verified policy holds its history");
+  }
+  return recorded({ ...policy, history }, asked);
+}
+
+/** The opening lines of a vector file of the policy verifier `name`. */
+export function policyVectorHeader(name: string): string[] {
+  return [
+    `${name}, with every signature said to verify and`,
+    "(signatureRefused) with every one said not to. A signer's key is spelled",
+    "as its length and the byte it is filled with.",
+    "Recorded from packages/crypto/src/keying/principalPolicy at df0f5b51e,",
+    "before the core replaced it, under Bun 1.4.3.",
+  ];
 }
 
 export interface NamedArgs {

@@ -21,6 +21,7 @@ import { clearPrincipalPolicySignatureCaches } from "./principalPolicySignatures
 import type {
   PrincipalPolicyBundle,
   PrincipalPolicySignedState,
+  PrincipalPolicySignerPublicKey,
   PrincipalPolicySnapshot,
   PrincipalPolicyStateChainEntry,
 } from "./principalPolicyTypes";
@@ -39,6 +40,12 @@ import type {
 const SIGNATURE_BYTES = 4627;
 const PUBLIC_KEY_BYTES = 2592;
 
+/** The group the vectors' chains are of. */
+export const GROUP = {
+  principalId: "group-1",
+  principalType: "group",
+} as const;
+
 /** A signature that is canonical base64 of a signature's length. */
 export const SIGNATURE = signatureOf(SIGNATURE_BYTES);
 /** Text that is no signature, and a tenth as long in a vector's line. */
@@ -54,6 +61,17 @@ export interface VectorSignerKey {
 
 export function publicKeyOf(key: VectorSignerKey): Uint8Array {
   return new Uint8Array(key.publicKeyBytes).fill(key.publicKeyFill);
+}
+
+/** The key as a verifier is given it. */
+export function signerPublicKeyOf(
+  key: VectorSignerKey,
+): PrincipalPolicySignerPublicKey {
+  return {
+    userId: key.userId as string,
+    signingKeyFingerprint: key.signingKeyFingerprint as string,
+    signingPublicKey: publicKeyOf(key),
+  };
 }
 
 /** A signer whose fingerprint is of its key. */

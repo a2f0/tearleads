@@ -15,8 +15,14 @@ import {
 } from "@tearleads/validators/util";
 import { ML_KEM1024_CIPHERTEXT_BYTES } from "../../encapsulation/generateKeyPair";
 import { AES_GCM_TAG_BYTES } from "../../primitives/symmetric";
-import type { ArtifactJson, KeyingArtifactBound } from "../core/artifactJson";
+import {
+  type ArtifactJson,
+  encodeArtifactJson,
+  type KeyingArtifactBound,
+} from "../core/artifactJson";
+import { outcomeValue } from "../core/coreKeying";
 import { throwVerification } from "../core/shared";
+import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import {
   type SealedUserKeyring,
   type UnsignedUserDeviceState,
@@ -181,6 +187,25 @@ export function userDeviceStateFromValue(
   };
 }
 
+/** What a state and a chain both hold of a device. */
+function trustedDevice(
+  device: Pick<
+    UnsignedUserDeviceState["devices"][number],
+    | "deviceId"
+    | "signingKeyFingerprint"
+    | "encapsulationKeyFingerprint"
+    | "addedAt"
+  >,
+  what: string,
+) {
+  return {
+    deviceId: text(device.deviceId, what),
+    signingKeyFingerprint: text(device.signingKeyFingerprint, what),
+    encapsulationKeyFingerprint: text(device.encapsulationKeyFingerprint, what),
+    addedAt: text(device.addedAt, what),
+  };
+}
+
 /** A state a caller holds in canonical form, as trusted evidence. */
 export function trustedUserDeviceState(state: UnsignedUserDeviceState) {
   const what = "a state field";
@@ -196,13 +221,7 @@ export function trustedUserDeviceState(state: UnsignedUserDeviceState) {
       what,
     ),
     devices: state.devices.map((device) => ({
-      deviceId: text(device.deviceId, what),
-      signingKeyFingerprint: text(device.signingKeyFingerprint, what),
-      encapsulationKeyFingerprint: text(
-        device.encapsulationKeyFingerprint,
-        what,
-      ),
-      addedAt: text(device.addedAt, what),
+      ...trustedDevice(device, what),
       encryptedLabel: nullableText(device.encryptedLabel, what),
       encryptedDescriptor: nullableText(device.encryptedDescriptor, what),
     })),
@@ -213,6 +232,20 @@ export function trustedUserDeviceState(state: UnsignedUserDeviceState) {
     signerDeviceId: nullableText(state.signerDeviceId, what),
     signerKeyFingerprint: text(state.signerKeyFingerprint, what),
   };
+}
+
+/** What the core answers for the one artifact `value` of the head `state`. */
+export function verifiedHeadArtifact(
+  state: UnsignedUserDeviceState,
+  field: "keyEnvelopes" | "sealedUserKeyring",
+  value: unknown,
+  bound: KeyingArtifactBound,
+): UserDeviceHeadArtifactsValue {
+  const { outcome } = userDeviceStateClient.verifyUserDeviceHeadArtifacts({
+    head: trustedUserDeviceState(state),
+    [field]: encodeArtifactJson(value, bound),
+  });
+  return outcomeValue(outcome);
 }
 
 type SigningKey =
@@ -273,13 +306,7 @@ export function trustedUserDeviceChain(
       const first = !seen.has(device.deviceId);
       seen.add(device.deviceId);
       return {
-        deviceId: text(device.deviceId, what),
-        signingKeyFingerprint: text(device.signingKeyFingerprint, what),
-        encapsulationKeyFingerprint: text(
-          device.encapsulationKeyFingerprint,
-          what,
-        ),
-        addedAt: text(device.addedAt, what),
+        ...trustedDevice(device, what),
         active: device.removedVersion === null,
         signingKey: heldSigningKey(
           signers && first && active.has(device.deviceId)

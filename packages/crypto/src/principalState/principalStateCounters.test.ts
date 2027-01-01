@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { PutPrincipalPolicyRequestSchema } from "@tearleads/validators/request";
 import {
   CurrentPrincipalMemberEnvelopesResponseSchema,
@@ -8,18 +7,16 @@ import {
   PrincipalStateResponseSchema,
   ReferencedPrincipalStateResponseSchema,
 } from "@tearleads/validators/response";
-import { generateKemSeedAndKeyPair } from "../encapsulation/generateKeyPair";
 import { normalizeReferencedPrincipalHead } from "../keying/access/accessEvent";
 import {
   createPolicySigner,
   policyMember,
 } from "../keying/principalPolicy/principalPolicyTestFixtures";
-import { toFingerprint } from "../primitives/fingerprint";
 import {
-  buildPrincipalStateSigningInput,
   computePrincipalStateHash,
   signPrincipalState,
 } from "./principalState";
+import { createPrincipalStateInput } from "./principalStateInput.testFixtures";
 import { verifySignedPrincipalState } from "./principalStateVerification";
 
 // A principal state carries two monotonic counters, its history version and
@@ -56,29 +53,18 @@ function withCounter<T extends Record<CounterField, number>>(
 }
 
 async function fixture(principalType: "group" | "organization", label: string) {
-  const kem = generateKemSeedAndKeyPair();
   const signing = await createPolicySigner(crypto.randomUUID());
-  const signerUserId = signing.userId;
   const projection = [policyMember(signing, "admin")];
-  const state = await buildPrincipalStateSigningInput({
-    principalType,
-    principalId: crypto.randomUUID(),
-    version: 1,
-    prevStateHash: null,
-    keyEpoch: 1,
-    encapsulationPublicKey: bytesToBase64(kem.publicKey),
-    keyFingerprint: await toFingerprint(kem.publicKey),
-    members: [{ userId: signerUserId }],
-    memberEnvelopes: [],
-    projection,
-    grants: [],
-    payloadCiphertext: `${label}-boundary`,
-    externalAuthority: null,
-    signedAt: "2026-10-04T12:00:00.000Z",
-    signerDeviceId: "root",
-    signerUserId,
-    signerUserKeyFingerprint: await toFingerprint(signing.signingPublicKey),
-  });
+  const { signingInput: state } = await createPrincipalStateInput(
+    {
+      principalType,
+      members: [{ userId: signing.userId }],
+      projection,
+      payloadCiphertext: `${label}-boundary`,
+      signerUserId: signing.userId,
+    },
+    signing,
+  );
   return {
     signing,
     request: {

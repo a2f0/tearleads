@@ -4,6 +4,7 @@ import { fieldProbeCases } from "../keying/core/keyingVectorProbes.testFixtures"
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
+  type KeyingVectorOperations,
 } from "../keying/core/keyingVectors.testFixtures";
 import {
   computePrincipalContainerGrantRoot,
@@ -19,12 +20,6 @@ import {
   normalizePrincipalProjectionMembers,
   normalizePrincipalStateMembers,
 } from "./principalState";
-import type {
-  PrincipalContainerGrant,
-  PrincipalProjectionMember,
-  PrincipalStateMember,
-  PrincipalStateMemberEnvelope,
-} from "./principalStateTypes";
 
 /*
  * The four collections a principal state commits to: members, the projection,
@@ -360,6 +355,23 @@ const cases: KeyingVectorCase[] = [
   ]),
 ];
 
+/** Each function of a collection, as an operation on its items. */
+const operations: KeyingVectorOperations = Object.fromEntries(
+  Object.entries({
+    normalizePrincipalStateMembers,
+    computePrincipalMembershipRoot,
+    normalizePrincipalProjectionMembers,
+    computePrincipalProjectionRoot,
+    normalizePrincipalContainerGrants,
+    computePrincipalContainerGrantRoot,
+    normalizePrincipalStateMemberEnvelopes,
+    computePrincipalMemberEnvelopesRoot,
+  }).map(([name, run]) => [
+    name,
+    (args: { readonly items: never[] }) => run(args.items),
+  ]),
+);
+
 test("principal collections answer as their recorded vectors say", async () => {
   await expectKeyingVectorFile(
     "principal/collections.jsonl",
@@ -370,31 +382,6 @@ test("principal collections answer as their recorded vectors say", async () => {
       "the core replaced it, under Bun 1.4.3.",
     ],
     cases,
-    {
-      normalizePrincipalStateMembers: (args: {
-        items: PrincipalStateMember[];
-      }) => normalizePrincipalStateMembers(args.items),
-      computePrincipalMembershipRoot: (args: {
-        items: PrincipalStateMember[];
-      }) => computePrincipalMembershipRoot(args.items),
-      normalizePrincipalProjectionMembers: (args: {
-        items: PrincipalProjectionMember[];
-      }) => normalizePrincipalProjectionMembers(args.items),
-      computePrincipalProjectionRoot: (args: {
-        items: PrincipalProjectionMember[];
-      }) => computePrincipalProjectionRoot(args.items),
-      normalizePrincipalContainerGrants: (args: {
-        items: PrincipalContainerGrant[];
-      }) => normalizePrincipalContainerGrants(args.items),
-      computePrincipalContainerGrantRoot: (args: {
-        items: PrincipalContainerGrant[];
-      }) => computePrincipalContainerGrantRoot(args.items),
-      normalizePrincipalStateMemberEnvelopes: (args: {
-        items: PrincipalStateMemberEnvelope[];
-      }) => normalizePrincipalStateMemberEnvelopes(args.items),
-      computePrincipalMemberEnvelopesRoot: (args: {
-        items: PrincipalStateMemberEnvelope[];
-      }) => computePrincipalMemberEnvelopesRoot(args.items),
-    },
+    operations,
   );
 });

@@ -8,6 +8,7 @@ import {
 import { normalizePrincipalPolicyStateChainEntry } from "./principalPolicyChainEntry";
 import {
   answerOf,
+  bundleAnswer,
   chainOf,
   snapshotOf,
 } from "./principalPolicyPort.testFixtures";
@@ -86,24 +87,13 @@ test("a signer with no key refuses a chain before any signature is verified", as
   );
   clearPrincipalPolicySignatureCaches();
   const verifications = watchCoreVerification();
-  expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({ bundle, signerPublicKeys: [first] }),
-    ),
-  ).toEqual({
+  expect(await bundleAnswer(bundle, [first])).toEqual({
     ok: false,
     code: "missing_dependency",
     message: "principal policy signer public key is unavailable",
   });
   expect(verifications.counts()).toEqual({ single: 0, batch: 0, batched: [] });
-  expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({
-        bundle,
-        signerPublicKeys: [first, second],
-      }),
-    ),
-  ).toEqual({ ok: true });
+  expect(await bundleAnswer(bundle, [first, second])).toEqual({ ok: true });
 });
 
 test("an answer that accepts a chain without its signatures is a fault, never a policy", async () => {
@@ -119,10 +109,7 @@ test("an answer that accepts a chain without its signatures is a fault, never a 
       "@tearleads/core accepted a principal policy chain without its signatures",
   };
   const answered = spyOn(principalKeyingClient, "verifyPrincipalPolicyChain");
-  const verify = () =>
-    answerOf(
-      verifyPrincipalPolicyBundle({ bundle, signerPublicKeys: [signer] }),
-    );
+  const verify = () => bundleAnswer(bundle, [signer]);
 
   // No signature at all.
   answered.mockImplementation((request) => ({
@@ -197,24 +184,15 @@ test("an answer that accepts a chain without its signatures is a fault, never a 
 test("a signer's key that is no bytes, and a payload that is no text, are refused", async () => {
   const { signer, bundle } = await chainOf(1);
   const noKey: unknown = { ...signer, signingPublicKey: "key" };
-  expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({
-        bundle,
-        signerPublicKeys: [noKey as never],
-      }),
-    ),
-  ).toEqual({
+  expect(await bundleAnswer(bundle, [noKey as never])).toEqual({
     ok: false,
     code: "invalid_shape",
     message: "principal policy signer public key missing",
   });
   expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({
-        bundle: { ...bundle, currentPayload: { ciphertext: 7 as never } },
-        signerPublicKeys: [signer],
-      }),
+    await bundleAnswer(
+      { ...bundle, currentPayload: { ciphertext: 7 as never } },
+      [signer],
     ),
   ).toEqual({
     ok: false,
@@ -297,12 +275,7 @@ test("a bundle whose payload is too long for one keying request is verified in c
   const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
   const long = { ciphertext: "p".repeat(600 * 1024) };
   expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({
-        bundle: { ...bundle, currentPayload: long },
-        signerPublicKeys: [signer],
-      }),
-    ),
+    await bundleAnswer({ ...bundle, currentPayload: long }, [signer]),
   ).toEqual({
     ok: false,
     code: "hash_mismatch",
@@ -311,11 +284,7 @@ test("a bundle whose payload is too long for one keying request is verified in c
   expect(whole).not.toHaveBeenCalled();
   expect(current).toHaveBeenCalledTimes(1);
   expect(stepped.mock.calls.length).toBeGreaterThan(1);
-  expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({ bundle, signerPublicKeys: [signer] }),
-    ),
-  ).toEqual({ ok: true });
+  expect(await bundleAnswer(bundle, [signer])).toEqual({ ok: true });
   expect(whole).toHaveBeenCalledTimes(1);
 });
 
@@ -324,12 +293,7 @@ test("a state too long to cross alone is refused inside a chain as it is alone",
   const long = { ...bundle.currentState, signerDeviceId: "d".repeat(70_000) };
   const whole = spyOn(principalKeyingClient, "verifyPrincipalPolicyChain");
   expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({
-        bundle: { ...bundle, currentState: long },
-        signerPublicKeys: [signer],
-      }),
-    ),
+    await bundleAnswer({ ...bundle, currentState: long }, [signer]),
   ).toEqual({
     ok: false,
     code: "invalid_shape",
@@ -339,12 +303,7 @@ test("a state too long to cross alone is refused inside a chain as it is alone",
   // A state with a long field its signature does not cover crosses.
   const noted = { ...bundle.currentState, note: "n".repeat(70_000) };
   expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({
-        bundle: { ...bundle, currentState: noted },
-        signerPublicKeys: [signer],
-      }),
-    ),
+    await bundleAnswer({ ...bundle, currentState: noted }, [signer]),
   ).toEqual({ ok: true });
   expect(whole).toHaveBeenCalledTimes(1);
 });

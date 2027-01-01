@@ -4,11 +4,7 @@ import {
   PrincipalPolicyValidationCode,
 } from "@tearleads/core";
 import { keyingRefusalToError } from "../keying/core/coreRefusal";
-import {
-  normalizePrincipalCollection,
-  type PrincipalCollection,
-  principalCollectionRoot,
-} from "./principalCollectionKeying";
+import { principalCollection } from "./principalCollectionKeying";
 import { PrincipalPolicyValidationError } from "./principalPolicyValidationError";
 import type { PrincipalStateMemberEnvelope } from "./principalStateTypes";
 
@@ -24,7 +20,10 @@ export class PrincipalMemberEnvelopeValidationError extends PrincipalPolicyValid
  * now that a principal cannot contain another principal. An envelope is about
  * 6.5 KiB of JSON, so 64 of them fit one keying request.
  */
-const ENVELOPES: PrincipalCollection<PrincipalStateMemberEnvelope> = {
+export const {
+  normalize: normalizePrincipalStateMemberEnvelopes,
+  root: computePrincipalMemberEnvelopesRoot,
+} = principalCollection<PrincipalStateMemberEnvelope>({
   kind: PrincipalCollectionKind.MEMBER_ENVELOPES,
   runLength: 64,
   pick: (envelope) => ({
@@ -47,16 +46,4 @@ const ENVELOPES: PrincipalCollection<PrincipalStateMemberEnvelope> = {
     refusal.policyCode === PrincipalPolicyValidationCode.INVALID_ARTIFACT
       ? new PrincipalMemberEnvelopeValidationError(refusal.message)
       : keyingRefusalToError(refusal),
-};
-
-export function normalizePrincipalStateMemberEnvelopes(
-  envelopes: ReadonlyArray<PrincipalStateMemberEnvelope>,
-): PrincipalStateMemberEnvelope[] {
-  return normalizePrincipalCollection(ENVELOPES, envelopes);
-}
-
-export async function computePrincipalMemberEnvelopesRoot(
-  envelopes: ReadonlyArray<PrincipalStateMemberEnvelope>,
-): Promise<string> {
-  return principalCollectionRoot(ENVELOPES, envelopes);
-}
+});

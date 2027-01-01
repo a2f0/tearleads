@@ -296,49 +296,6 @@ export function normalizeUniqueSortedStrings(
   return sortedValues;
 }
 
-function isAccessEventType(value: string): value is AccessEventType {
-  return (
-    value === "attachment.bind" ||
-    value === "attachment.detach" ||
-    value === "container.create" ||
-    value === "container.delete" ||
-    value === "container.grant" ||
-    value === "container.move" ||
-    value === "container.recite" ||
-    value === "container.rekey" ||
-    value === "container.revoke" ||
-    value === "document.link" ||
-    value === "document.purge" ||
-    value === "document.unlink"
-  );
-}
-
-function isAccessObjectKind(value: string): value is AccessObjectKind {
-  return value === "blob" || value === "container" || value === "document";
-}
-
-function isManagedPrincipalKind(value: string): value is ManagedPrincipalKind {
-  return value === "group" || value === "organization";
-}
-
-function isKekRecipientKind(value: string): value is KekRecipientKind {
-  return value === "container" || value === "group" || value === "user";
-}
-
-function isContentObjectKind(value: string): value is ContentObjectKind {
-  return value === "blob" || value === "document";
-}
-
-function isContainerAccessLevel(value: string): value is ContainerAccessLevel {
-  return value === "admin" || value === "read" || value === "write";
-}
-
-function isContainerGrantSubjectType(
-  value: string,
-): value is ContainerGrantSubjectType {
-  return value === "group" || value === "user";
-}
-
 export function expectedObjectKindForEventType(
   eventType: AccessEventType,
 ): AccessObjectKind {
@@ -353,102 +310,66 @@ export function expectedObjectKindForEventType(
   return "blob";
 }
 
-export function normalizeAccessEventType(
-  value: unknown,
-  label: string,
-): AccessEventType {
-  if (typeof value !== "string" || !isAccessEventType(value)) {
-    throwVerification("invalid_domain", `${label}.eventType is unsupported`);
-  }
-
-  return value;
+/** Reads a field whose value is one of a closed set of names. */
+function nameReader<Name extends string>(
+  field: string,
+  names: readonly Name[],
+): (value: unknown, label: string) => Name {
+  return (value, label) =>
+    names.find((name) => name === value) ??
+    throwVerification("invalid_domain", `${label}.${field} is unsupported`);
 }
 
-export function normalizeAccessObjectKind(
-  value: unknown,
-  label: string,
-): AccessObjectKind {
-  if (typeof value !== "string" || !isAccessObjectKind(value)) {
-    throwVerification("invalid_domain", `${label}.objectKind is unsupported`);
-  }
+export const normalizeAccessEventType = nameReader<AccessEventType>(
+  "eventType",
+  [
+    "attachment.bind",
+    "attachment.detach",
+    "container.create",
+    "container.delete",
+    "container.grant",
+    "container.move",
+    "container.recite",
+    "container.rekey",
+    "container.revoke",
+    "document.link",
+    "document.purge",
+    "document.unlink",
+  ],
+);
 
-  return value;
-}
+export const normalizeAccessObjectKind = nameReader<AccessObjectKind>(
+  "objectKind",
+  ["blob", "container", "document"],
+);
 
-export function normalizeManagedPrincipalKind(
-  value: unknown,
-  label: string,
-): ManagedPrincipalKind {
-  if (typeof value !== "string" || !isManagedPrincipalKind(value)) {
-    throwVerification(
-      "invalid_domain",
-      `${label}.principalType is unsupported`,
-    );
-  }
+export const normalizeManagedPrincipalKind = nameReader<ManagedPrincipalKind>(
+  "principalType",
+  ["group", "organization"],
+);
 
-  return value;
-}
+export const normalizeKekRecipientKind = nameReader<KekRecipientKind>(
+  "recipientKind",
+  ["container", "group", "user"],
+);
 
-export function normalizeKekRecipientKind(
-  value: unknown,
-  label: string,
-): KekRecipientKind {
-  if (typeof value !== "string" || !isKekRecipientKind(value)) {
-    throwVerification(
-      "invalid_domain",
-      `${label}.recipientKind is unsupported`,
-    );
-  }
+export const normalizeContentObjectKind = nameReader<ContentObjectKind>(
+  "objectKind",
+  ["blob", "document"],
+);
 
-  return value;
-}
+export const normalizeContentRecordEncryptionSuite =
+  nameReader<ContentRecordEncryptionSuite>("encryptionSuite", [
+    CONTENT_RECORD_ENCRYPTION_SUITE,
+  ]);
 
-export function normalizeContentObjectKind(
-  value: unknown,
-  label: string,
-): ContentObjectKind {
-  if (typeof value !== "string" || !isContentObjectKind(value)) {
-    throwVerification("invalid_domain", `${label}.objectKind is unsupported`);
-  }
+export const normalizeContainerAccessLevel = nameReader<ContainerAccessLevel>(
+  "accessLevel",
+  ["admin", "read", "write"],
+);
 
-  return value;
-}
-
-export function normalizeContentRecordEncryptionSuite(
-  value: unknown,
-  label: string,
-): ContentRecordEncryptionSuite {
-  if (value !== CONTENT_RECORD_ENCRYPTION_SUITE) {
-    throwVerification(
-      "invalid_domain",
-      `${label}.encryptionSuite is unsupported`,
-    );
-  }
-
-  return value;
-}
-
-export function normalizeContainerAccessLevel(
-  value: unknown,
-  label: string,
-): ContainerAccessLevel {
-  if (typeof value !== "string" || !isContainerAccessLevel(value)) {
-    throwVerification("invalid_domain", `${label}.accessLevel is unsupported`);
-  }
-
-  return value;
-}
-
-export function normalizeContainerGrantSubjectType(
-  value: unknown,
-  label: string,
-): ContainerGrantSubjectType {
-  if (typeof value !== "string" || !isContainerGrantSubjectType(value)) {
-    throwVerification("invalid_domain", `${label}.subjectType is unsupported`);
-  }
-
-  return value;
-}
+export const normalizeContainerGrantSubjectType =
+  nameReader<ContainerGrantSubjectType>("subjectType", ["group", "user"]);
 
 export function readHashArray(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) {

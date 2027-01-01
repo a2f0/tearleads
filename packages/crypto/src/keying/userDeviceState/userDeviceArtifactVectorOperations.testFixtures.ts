@@ -17,6 +17,7 @@ import {
   rootIdentity,
   type SceneIdentity,
   sceneOperation,
+  sceneOperationOn,
   type UserDeviceVectorScene,
 } from "./userDeviceVectorScene.testFixtures";
 import {
@@ -54,21 +55,25 @@ export async function artifactHashes(
 }
 
 export const ARTIFACT_OPERATIONS: KeyingVectorOperations = {
-  [ARTIFACT_VECTOR_OPS.envelopes]: sceneOperation((args: { value: unknown }) =>
-    normalizeUserKeyEnvelopes(args.value),
+  [ARTIFACT_VECTOR_OPS.envelopes]: sceneOperationOn(
+    "value",
+    normalizeUserKeyEnvelopes,
   ),
-  [ARTIFACT_VECTOR_OPS.envelopesHash]: sceneOperation(
-    (args: { value: unknown }) => computeUserKeyEnvelopesHash(args.value),
+  [ARTIFACT_VECTOR_OPS.envelopesHash]: sceneOperationOn(
+    "value",
+    computeUserKeyEnvelopesHash,
   ),
   [ARTIFACT_VECTOR_OPS.envelopesMatch]: sceneOperation(
     (args: { state: UnsignedUserDeviceState; value: unknown }) =>
       assertUserKeyEnvelopesMatchState(args.state, args.value),
   ),
-  [ARTIFACT_VECTOR_OPS.keyring]: sceneOperation((args: { value: unknown }) =>
-    normalizeSealedUserKeyring(args.value),
+  [ARTIFACT_VECTOR_OPS.keyring]: sceneOperationOn(
+    "value",
+    normalizeSealedUserKeyring,
   ),
-  [ARTIFACT_VECTOR_OPS.keyringHash]: sceneOperation(
-    (args: { value: unknown }) => computeSealedUserKeyringHash(args.value),
+  [ARTIFACT_VECTOR_OPS.keyringHash]: sceneOperationOn(
+    "value",
+    computeSealedUserKeyringHash,
   ),
   [ARTIFACT_VECTOR_OPS.headArtifacts]: sceneOperation(
     async (args: {
@@ -96,7 +101,8 @@ export const ARTIFACT_OPERATIONS: KeyingVectorOperations = {
         }),
       ),
   ),
-  [ARTIFACT_VECTOR_OPS.normalizeBundle]: sceneOperation(
-    (args: { bundle: unknown }) => normalizeUserDeviceStateBundle(args.bundle),
+  [ARTIFACT_VECTOR_OPS.normalizeBundle]: sceneOperationOn(
+    "bundle",
+    normalizeUserDeviceStateBundle,
   ),
 };
