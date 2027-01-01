@@ -30,7 +30,6 @@
     "packages/api/src/routes/containers/mutations": 200,
     "packages/api/src/routes/documents": 184,
     "packages/api/src/routes/principals": 118,
-    "packages/api/src/routes/root": 328,
     "packages/api/src/routes/transparency": 268,
     "packages/api/src/services/auth": 102,
     "packages/api/src/services/billing": 349,

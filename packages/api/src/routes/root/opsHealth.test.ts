@@ -4,11 +4,13 @@ import { rootAuditEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { RootOpsHealthReportResponseSchema } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
+import {
+  createAuditStoreUnavailableApp,
+  grantTestRootAccess,
+} from "../../../test/helpers/auth/rootOperator";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { createRouteApp, routeApp } from "../../routeApp";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
+import { routeApp } from "../../routeApp";
 
 const root = createTestUser();
 const member = createTestUser();
@@ -65,24 +67,10 @@ test("a root session gets the report, and the request is audited", async () => {
 });
 
 test("the report is not served when its audit event cannot be written", async () => {
-  const runtime = getDefaultApiServiceRuntime();
   let reportRead = false;
-  const app = createRouteApp({
-    runtime: {
-      ...runtime,
-      db: {
-        delete: runtime.db.delete.bind(runtime.db),
-        execute: runtime.db.execute.bind(runtime.db),
-        insert: () => {
-          throw new Error("audit store unavailable");
-        },
-        select: runtime.db.select.bind(runtime.db),
-        transaction: ((...args: Parameters<typeof runtime.db.transaction>) => {
-          reportRead = true;
-          return runtime.db.transaction(...args);
-        }) as typeof runtime.db.transaction,
-        update: runtime.db.update.bind(runtime.db),
-      },
+  const app = createAuditStoreUnavailableApp({
+    onTransaction: () => {
+      reportRead = true;
     },
   });
 

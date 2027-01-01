@@ -185,10 +185,17 @@ test("the job list shows each schedule, latest run, and health, and is audited",
   expect(await auditCount(root.userId, "root.jobs.list")).toBe(before + 1);
 });
 
-test("a job's runs page newest first, and the failed filter includes abandoned runs", async () => {
-  const all = RootJobRunsResponseSchema.parse(
-    await (await request("/root/jobs/storage-maintenance/runs")).json(),
+async function fetchJobRuns(query = "") {
+  const suffix = query ? `?${query}` : "";
+  return RootJobRunsResponseSchema.parse(
+    await (
+      await request(`/root/jobs/storage-maintenance/runs${suffix}`)
+    ).json(),
   );
+}
+
+test("a job's runs page newest first, and the failed filter includes abandoned runs", async () => {
+  const all = await fetchJobRuns();
   expect(all.runs.map((run) => [run.id, run.status])).toEqual([
     [latestRunId, "running"],
     [failedRunId, "failed"],
@@ -201,28 +208,16 @@ test("a job's runs page newest first, and the failed filter includes abandoned r
   });
   expect(all.runs[2]?.error).toContain("never finished");
 
-  const first = RootJobRunsResponseSchema.parse(
-    await (
-      await request("/root/jobs/storage-maintenance/runs?status=failed&limit=1")
-    ).json(),
-  );
+  const first = await fetchJobRuns("status=failed&limit=1");
   expect(first.runs.map((run) => run.id)).toEqual([failedRunId]);
   expect(first.nextCursor).not.toBeNull();
-  const second = RootJobRunsResponseSchema.parse(
-    await (
-      await request(
-        `/root/jobs/storage-maintenance/runs?status=failed&limit=1&cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
-      )
-    ).json(),
+  const second = await fetchJobRuns(
+    `status=failed&limit=1&cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
   );
   expect(second.runs.map((run) => run.id)).toEqual([abandonedRunId]);
   expect(second.nextCursor).toBeNull();
 
-  const running = RootJobRunsResponseSchema.parse(
-    await (
-      await request("/root/jobs/storage-maintenance/runs?status=running")
-    ).json(),
-  );
+  const running = await fetchJobRuns("status=running");
   expect(running.runs.map((run) => run.id)).toEqual([latestRunId]);
 
   // A cursor is bound to its listing.
@@ -259,32 +254,22 @@ test("a run's detail carries its steps, labels, and captured output", async () =
 });
 
 test("unknown jobs and runs, and malformed ids, are refused", async () => {
-  expect((await request("/root/jobs/no-such-job/runs")).status).toBe(404);
-  expect(
-    (await request(`/root/jobs/no-such-job/runs/${failedRunId}`)).status,
-  ).toBe(404);
-  // A run is read only under its own job.
-  expect(
-    (await request(`/root/jobs/billing-maintenance/runs/${failedRunId}`))
-      .status,
-  ).toBe(404);
-  expect((await request("/root/jobs/Bad_Job/runs")).status).toBe(400);
-  expect(
-    (await request("/root/jobs/storage-maintenance/runs/not-a-uuid")).status,
-  ).toBe(400);
-  expect(
-    (await request("/root/jobs/storage-maintenance/runs?status=abandoned"))
-      .status,
-  ).toBe(400);
+  for (const [path, status] of [
+    ["/root/jobs/no-such-job/runs", 404],
+    [`/root/jobs/no-such-job/runs/${failedRunId}`, 404],
+    // A run is read only under its own job.
+    [`/root/jobs/billing-maintenance/runs/${failedRunId}`, 404],
+    ["/root/jobs/Bad_Job/runs", 400],
+    ["/root/jobs/storage-maintenance/runs/not-a-uuid", 400],
+    ["/root/jobs/storage-maintenance/runs?status=abandoned", 400],
+  ] as const) {
+    expect((await request(path)).status).toBe(status);
+  }
 });
 
 // Last in the file: it deletes a run the earlier tests read.
 test("a page whose anchor run was deleted by retention is refused, not empty", async () => {
-  const first = RootJobRunsResponseSchema.parse(
-    await (
-      await request("/root/jobs/storage-maintenance/runs?status=failed&limit=1")
-    ).json(),
-  );
+  const first = await fetchJobRuns("status=failed&limit=1");
   expect(first.runs.map((run) => run.id)).toEqual([failedRunId]);
   await db.delete(jobRuns).where(eq(jobRuns.id, failedRunId));
   const next = await request(

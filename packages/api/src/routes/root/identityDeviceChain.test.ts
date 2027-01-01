@@ -54,30 +54,40 @@ beforeAll(async () => {
   await grantTestRootAccess(root);
 });
 
+async function expectDeviceChain(
+  label: string,
+  expected: {
+    readonly activeDeviceCount: number;
+    readonly keyEpoch: number;
+    readonly length: number;
+    readonly removedDeviceCount: number;
+  },
+) {
+  const chain = await fetchDeviceChain(member.userId);
+  invariant(chain, label);
+  expect(chain).toMatchObject(expected);
+  expect(chain.byteLength).toBe(await storedChainBytes(member.userId));
+  return chain;
+}
+
 test("measures an identity's device chain as devices are added and removed", async () => {
-  const genesis = await fetchDeviceChain(member.userId);
-  invariant(genesis, "expected a genesis chain");
-  expect(genesis).toMatchObject({
+  const genesis = await expectDeviceChain("expected a genesis chain", {
     activeDeviceCount: 1,
     keyEpoch: 1,
     length: 1,
     removedDeviceCount: 0,
   });
-  expect(genesis.byteLength).toBe(await storedChainBytes(member.userId));
 
   await commitDeviceChange(member, {
     add: generateUserDeviceKeys(),
     signedAt: "2026-12-11T00:00:00.000Z",
   });
-  const added = await fetchDeviceChain(member.userId);
-  invariant(added, "expected a chain after the add");
-  expect(added).toMatchObject({
+  const added = await expectDeviceChain("expected a chain after the add", {
     activeDeviceCount: 2,
     keyEpoch: 1,
     length: 2,
     removedDeviceCount: 0,
   });
-  expect(added.byteLength).toBe(await storedChainBytes(member.userId));
   expect(added.byteLength).toBeGreaterThan(genesis.byteLength);
   expect(Date.parse(added.headStoredAt)).toBeGreaterThanOrEqual(
     Date.parse(genesis.headStoredAt),
@@ -87,15 +97,12 @@ test("measures an identity's device chain as devices are added and removed", asy
     removeDeviceId: member.device.deviceId,
     signedAt: "2026-12-11T01:00:00.000Z",
   });
-  const removed = await fetchDeviceChain(member.userId);
-  invariant(removed, "expected a chain after the removal");
-  expect(removed).toMatchObject({
+  await expectDeviceChain("expected a chain after the removal", {
     activeDeviceCount: 1,
     keyEpoch: 2,
     length: 3,
     removedDeviceCount: 1,
   });
-  expect(removed.byteLength).toBe(await storedChainBytes(member.userId));
 });
 
 test("reports no device chain for an identity that stores no state", async () => {
