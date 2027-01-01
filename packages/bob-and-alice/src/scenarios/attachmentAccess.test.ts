@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   attachAndBind,
   bytesOf,
@@ -8,13 +8,15 @@ import {
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
-import { World } from "../harness/world";
+import { primary } from "../harness/world";
+import {
+  detachAttachmentAndWait,
+  openSharedDocumentForBob,
+  openSharedFolderForBobAndCarol,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 // Attachments ride on the document's content key. A current reader downloads
 // and decrypts exact bytes and records the download; revoking a member rotates
@@ -23,22 +25,10 @@ afterEach(() => {
 // fresh installs decrypt both historical and post-revocation attachments via
 // the folder keyring. Removing an attachment detaches it for every reader.
 test("attachments decrypt across devices, stay confidential after revocation, and propagate removal", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const carol = await world.register("carol");
-  await world.addToOrganization(alice, bob);
-  await world.addToOrganization(alice, carol);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
+  const world = await scenario.create();
+  const { alice, aliceDevice, bob, bobDevice, carolDevice, folder } =
+    await openSharedFolderForBobAndCarol(world);
   const document = await world.createDocument(alice, folder, "v1");
-  await world.shareWithUser(alice, folder, bob);
-  await world.shareWithUser(alice, folder, carol);
-  const aliceDevice = alice.devices[0];
-  const bobDevice = bob.devices[0];
-  const carolDevice = carol.devices[0];
-  if (!aliceDevice || !bobDevice || !carolDevice) {
-    throw new Error("Expected original devices");
-  }
 
   const aliceStore = await readDocument(
     aliceDevice,
@@ -106,15 +96,13 @@ test("attachments decrypt across devices, stay confidential after revocation, an
   }
 
   // Removing an attachment detaches it on the API and clears it on peers.
-  aliceStore.removeAttachment(beforeSlotId);
-  await until(
-    async () =>
-      !(
-        await listServerAttachmentSlotIds(aliceDevice, document.documentId)
-      ).includes(beforeSlotId),
+  await detachAttachmentAndWait(
+    aliceDevice,
+    aliceStore,
+    document.documentId,
+    beforeSlotId,
     "before.txt to detach",
   );
-  await aliceDevice.idle();
   const carolAfterRemove = await readDocument(
     carolDevice,
     world.documentRef(document),
@@ -131,16 +119,9 @@ test("attachments decrypt across devices, stay confidential after revocation, an
 // bind at a version covering it, and both the edit and the file converge on
 // every device.
 test("an attachment bind racing a peer edit retries at a version covering both", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const document = await world.createDocument(alice, folder, "seed\n");
-  await world.shareWithUser(alice, folder, bob);
-  const aliceDevice = alice.devices[0];
-  const bobDevice = bob.devices[0];
-  if (!aliceDevice || !bobDevice) throw new Error("Expected original devices");
+  const world = await scenario.create();
+  const { alice, aliceDevice, bobDevice, document } =
+    await openSharedDocumentForBob(world, "seed\n");
 
   const bobStore = await readDocument(bobDevice, world.documentRef(document));
   if (!bobStore) throw bobDevice.failure("cannot open document");
@@ -198,7 +179,7 @@ test("an attachment bind racing a peer edit retries at a version covering both",
 // detach event with its device key (#3503). The API accepts them under that
 // device's citation, and a reader verifies them from the writer's device chain.
 test("an enrolled install binds and detaches an attachment under its device key", async () => {
-  world = await World.create();
+  const world = await scenario.create();
   const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
@@ -211,8 +192,7 @@ test("an enrolled install binds and detaches an attachment under its device key"
   const folder = await world.createFolder(alice, root, "Shared");
   const document = await world.createDocument(alice, folder, "v1");
   await world.shareWithUser(alice, folder, bob);
-  const [bobDevice] = bob.devices;
-  if (!bobDevice) throw new Error("Expected Bob's device");
+  const bobDevice = primary(bob);
 
   const store = await readDocument(laptop, world.documentRef(document));
   if (!store) throw laptop.failure("cannot open document");
@@ -227,15 +207,13 @@ test("an enrolled install binds and detaches an attachment under its device key"
     await readAttachmentText(bobDevice, world, document, "signed.txt"),
   ).toBe("bound by a device");
 
-  store.removeAttachment(slotId);
-  await until(
-    async () =>
-      !(
-        await listServerAttachmentSlotIds(laptop, document.documentId)
-      ).includes(slotId),
+  await detachAttachmentAndWait(
+    laptop,
+    store,
+    document.documentId,
+    slotId,
     "signed.txt to detach",
   );
-  await laptop.idle();
   const bobAfter = await readDocument(bobDevice, world.documentRef(document));
   expect(bobAfter?.getSnapshot().attachments).toEqual([]);
   expectNoSecurityIncidents(world);

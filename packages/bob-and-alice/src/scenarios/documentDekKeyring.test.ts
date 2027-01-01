@@ -1,27 +1,36 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   computeDocumentContentKeyKeyringHash,
   type DocumentContentKeyKeyring,
   signDocumentContentKeyBundle,
   type UnsignedDocumentContentKeyBundle,
 } from "@tearleads/crypto";
+import type { Device } from "../harness/device";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import type { ObservedRequest } from "../harness/transport";
-import { World } from "../harness/world";
+import { primary } from "../harness/world";
+import {
+  registerOrgMembers,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 function isDocumentUnlink(documentId: string) {
   return (request: ObservedRequest): boolean =>
     request.method === "POST" &&
     request.path.endsWith(`/documents/${documentId}/unlink`);
+}
+
+function dekLogCalls(device: Device, documentId: string) {
+  return device.transport.history.filter(
+    (exchange) =>
+      exchange.method === "GET" &&
+      exchange.path.endsWith(`/documents/${documentId}/dek-log`),
+  );
 }
 
 interface UnlinkRequestBodyShape {
@@ -94,10 +103,8 @@ function poisonKeyring(signingPrivateKey: Uint8Array) {
 // all historical DEKs from epoch 3's `sealedKeyring` in O(1) without calling
 // `/dek-log` and replays v1 + v2 + v3.
 test("cold device opens O(1) sealed DEK keyring across rotations", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
+  const world = await scenario.create();
+  const [alice, bob] = await registerOrgMembers(world, "alice", ["bob"]);
 
   const folderA = await world.createFolder(
     alice,
@@ -116,8 +123,7 @@ test("cold device opens O(1) sealed DEK keyring across rotations", async () => {
   );
 
   const document = await world.createDocument(alice, folderA, "v1 epoch 1");
-  const aliceDevice = alice.devices[0];
-  if (!aliceDevice) throw new Error("Expected Alice initial device");
+  const aliceDevice = primary(alice);
 
   // Epoch 1 -> Epoch 2 (unlink of folderB).
   await world.linkDocument(alice, document, folderB);
@@ -157,12 +163,7 @@ test("cold device opens O(1) sealed DEK keyring across rotations", async () => {
   await world.shareWithUser(alice, folderA, bob);
   const coldBob = await world.newDevice(bob);
   await expectAccess(world, document);
-  const dekLogCalls = coldBob.transport.history.filter(
-    (exchange) =>
-      exchange.method === "GET" &&
-      exchange.path.endsWith(`/documents/${document.documentId}/dek-log`),
-  );
-  expect(dekLogCalls).toHaveLength(0);
+  expect(dekLogCalls(coldBob, document.documentId)).toHaveLength(0);
   expectNoSecurityIncidents(world);
 }, 300_000);
 
@@ -174,7 +175,7 @@ test("cold device opens O(1) sealed DEK keyring across rotations", async () => {
 // `/dek-log` (`WrapBackstop`), recovers authentic epochs 1 & 2, and seals a
 // repaired `sealedKeyring` so cold Charlie reads v1 + v2 + v3 in O(1).
 test("poisoned sealed DEK keyring recovers via WrapBackstop dek-log and self-heals on next honest rotation", async () => {
-  world = await World.create();
+  const world = await scenario.create();
   const alice = await world.register("alice");
   const mallory = await world.register("mallory", { persistent: true });
   const bob = await world.register("bob");
@@ -200,11 +201,8 @@ test("poisoned sealed DEK keyring recovers via WrapBackstop dek-log and self-hea
   await world.shareWithUser(alice, folderA, bob);
   await expectAccess(world, document);
 
-  const malloryDevice = mallory.devices[0];
-  const aliceDevice = alice.devices[0];
-  if (!malloryDevice || !aliceDevice) {
-    throw new Error("Expected initial devices");
-  }
+  const malloryDevice = primary(mallory);
+  const aliceDevice = primary(alice);
   const mallorySigningPrivateKey =
     malloryDevice.heldSecrets().artifactSigner?.privateKey ??
     malloryDevice.sdk.identity.signingKeyPair?.signingPrivateKey;
@@ -230,20 +228,17 @@ test("poisoned sealed DEK keyring recovers via WrapBackstop dek-log and self-hea
   // Alice's rotation must invoke GET /documents/{id}/dek-log to recover epoch 1
   // past Mallory's poisoned epoch-2 keyring and seal a repaired epoch-3 keyring.
   await world.revoke(alice, folderA, mallory);
-  const aliceDekLogCountBefore = aliceDevice.transport.history.filter(
-    (exchange) =>
-      exchange.method === "GET" &&
-      exchange.path.endsWith(`/documents/${document.documentId}/dek-log`),
+  const aliceDekLogCountBefore = dekLogCalls(
+    aliceDevice,
+    document.documentId,
   ).length;
   await world.editDocument(alice, document, "v3 repaired by honest Alice");
   expect(await world.contentKeyEpoch(alice, document)).toBe(3);
 
-  const aliceDekLogCallsAfter = aliceDevice.transport.history.filter(
-    (exchange) =>
-      exchange.method === "GET" &&
-      exchange.path.endsWith(`/documents/${document.documentId}/dek-log`) &&
-      exchange.status === 200,
-  );
+  const aliceDekLogCallsAfter = dekLogCalls(
+    aliceDevice,
+    document.documentId,
+  ).filter((exchange) => exchange.status === 200);
   expect(aliceDekLogCallsAfter.length).toBeGreaterThan(aliceDekLogCountBefore);
 
   // Cold Charlie joins Folder A after Alice's repair and opens epochs 1..3 in
@@ -251,11 +246,6 @@ test("poisoned sealed DEK keyring recovers via WrapBackstop dek-log and self-hea
   await world.shareWithUser(alice, folderA, charlie);
   const coldCharlie = await world.newDevice(charlie);
   await expectAccess(world, document);
-  const charlieDekLogCalls = coldCharlie.transport.history.filter(
-    (exchange) =>
-      exchange.method === "GET" &&
-      exchange.path.endsWith(`/documents/${document.documentId}/dek-log`),
-  );
-  expect(charlieDekLogCalls).toHaveLength(0);
+  expect(dekLogCalls(coldCharlie, document.documentId)).toHaveLength(0);
   expectNoSecurityIncidents(world);
 }, 300_000);

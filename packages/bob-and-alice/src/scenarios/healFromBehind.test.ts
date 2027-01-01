@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import {
   readDocument,
@@ -6,7 +6,10 @@ import {
   readText,
 } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
-import { World } from "../harness/world";
+import {
+  openSharedFolderForBobAndCarol,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
 function responseCode(body: unknown): unknown {
   return typeof body === "object" && body !== null
@@ -53,31 +56,23 @@ function writeSyncExchanges(device: Device, from: number, path?: string) {
     }));
 }
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 // Bob edits offline. Meanwhile Carol writes and is then revoked, which rotates
 // the folder key and leaves the document's content-key bundle stale. Nobody
 // heals it before Bob returns, so Bob's queued edit must heal it, and his
 // history lacks Carol's committed update.
 test("a writer behind the committed frontier heals a stale bundle directly with a DEK keyring", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const carol = await world.register("carol");
-  await world.addToOrganization(alice, bob);
-  await world.addToOrganization(alice, carol);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
+  const world = await scenario.create();
+  const {
+    alice,
+    bobDevice: device,
+    carol,
+    folder,
+  } = await openSharedFolderForBobAndCarol(world);
   const document = await world.createDocument(alice, folder, "v1");
-  await world.shareWithUser(alice, folder, bob);
-  await world.shareWithUser(alice, folder, carol);
   const ref = world.documentRef(document);
 
-  const device = bob.devices[0];
-  if (!device) throw new Error("Expected Bob's device");
   const store = await readDocument(device, ref);
   if (!store) throw device.failure("cannot open the document");
   await device.idle();
@@ -126,18 +121,14 @@ test("a writer behind the committed frontier heals a stale bundle directly with 
 // renames it and is revoked, and Bob's queued rename has to heal the
 // metadata's stale bundle from a history that lacks Carol's rename.
 test("a folder rename behind the committed frontier heals directly with a DEK keyring", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const carol = await world.register("carol");
-  await world.addToOrganization(alice, bob);
-  await world.addToOrganization(alice, carol);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  await world.shareWithUser(alice, folder, bob);
-  await world.shareWithUser(alice, folder, carol);
-  const device = bob.devices[0];
-  const other = carol.devices[0];
-  if (!device || !other) throw new Error("Expected Bob's and Carol's devices");
+  const world = await scenario.create();
+  const {
+    alice,
+    bobDevice: device,
+    carol,
+    carolDevice: other,
+    folder,
+  } = await openSharedFolderForBobAndCarol(world);
   await device.holdFolder(folder.id);
   await other.holdFolder(folder.id);
   // Wait for both devices to hydrate Alice's initial metadata ("Shared") before

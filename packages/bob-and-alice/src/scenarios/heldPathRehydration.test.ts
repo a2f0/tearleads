@@ -1,16 +1,18 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { trace } from "../harness/trace";
-import { World } from "../harness/world";
+import {
+  createNestedFolders3,
+  createTeamGroup,
+  epochsOf,
+  registerOrgMembers,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 // root -> a -> b -> c. Every device reads both documents, then `a` rotates
 // three times, under a revoke, a group shrink, and a second revoke, while no
@@ -18,25 +20,16 @@ afterEach(() => {
 // before the first rotation: the API refuses the stale path, and the device
 // refetches, repairs what it may, and commits without anyone else's help.
 test("writers holding a path from before several rotations rehydrate and write", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const carol = await world.register("carol");
-  const dave = await world.register("dave");
-  const erin = await world.register("erin");
-  const frank = await world.register("frank");
-  for (const member of [bob, carol, dave, erin, frank]) {
-    await world.addToOrganization(alice, member);
-  }
-
-  const a = await world.createFolder(alice, world.root(alice), "a");
-  const b = await world.createFolder(alice, a, "b");
-  const c = await world.createFolder(alice, b, "c");
+  const world = await scenario.create();
+  const [alice, bob, carol, dave, erin, frank] = await registerOrgMembers(
+    world,
+    "alice",
+    ["bob", "carol", "dave", "erin", "frank"],
+  );
+  const [a, b, c] = await createNestedFolders3(world, alice);
   const upper = await world.createDocument(alice, b, "upper v1");
   const lower = await world.createDocument(alice, c, "lower v1");
-  const team = await world.createGroup(alice, "Team");
-  await world.addToGroup(alice, team, bob);
-  await world.addToGroup(alice, team, carol);
+  const team = await createTeamGroup(world, alice, [bob, carol]);
   await world.shareWithGroup(alice, a, team, "write");
   await world.shareWithUser(alice, c, dave);
   await world.shareWithUser(alice, a, erin);
@@ -45,13 +38,11 @@ test("writers holding a path from before several rotations rehydrate and write",
   await expectAccess(world, lower);
 
   const path = [a, b, c];
-  const epochs = async () =>
-    Promise.all(path.map((folder) => world?.keyEpoch(alice, folder) ?? 0));
-  const before = await epochs();
+  const before = await epochsOf(world, alice, path);
   await world.revoke(alice, a, erin);
   await world.removeFromGroup(alice, team, carol);
   await world.revoke(alice, a, frank);
-  const afterRotations = await epochs();
+  const afterRotations = await epochsOf(world, alice, path);
   trace(`a b c epochs ${before} -> ${afterRotations}`);
   // `a` and `b` rotate with each change; `c` waits for its grantee.
   expect(afterRotations).toEqual(
@@ -63,7 +54,7 @@ test("writers holding a path from before several rotations rehydrate and write",
   await world.editDocument(bob, lower, "lower v3 bob");
   await world.editDocument(carol, upper, "carol after leaving the team");
   await world.editDocument(erin, lower, "erin after her revoke");
-  expect(await epochs()).toEqual(
+  expect(await epochsOf(world, alice, path)).toEqual(
     afterRotations.map((epoch, level) => (level < 2 ? epoch : epoch + 1)),
   );
   for (const user of [alice, carol, dave, erin, frank]) {

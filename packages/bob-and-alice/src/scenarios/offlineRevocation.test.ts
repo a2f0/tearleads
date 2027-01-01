@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readDocument, readText } from "../harness/documentReads";
 import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import {
@@ -6,29 +6,27 @@ import {
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { documentWrite } from "../harness/transport";
-import { World } from "../harness/world";
+import {
+  openSharedDocumentForBob,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
 keepPersistentDeviceBacking(
   "restarts an offline device over its retained outbox",
 );
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 test("an offline outbox survives restart, blocks revoked writes, and recovers after regrant", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const document = await world.createDocument(alice, folder, "v1");
-  await world.shareWithUser(alice, folder, bob);
+  const world = await scenario.create();
+  const {
+    alice,
+    bob,
+    bobDevice: device,
+    document,
+    folder,
+  } = await openSharedDocumentForBob(world, "v1");
   await expectAccess(world, document);
-  const device = bob.devices[0];
-  if (!device) throw new Error("Expected Bob's original device");
   const store = await readDocument(device, world.documentRef(document));
   if (!store) throw new Error("Expected Bob's held editor");
   device.setOnline(false);

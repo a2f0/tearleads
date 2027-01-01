@@ -1,17 +1,17 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { attachAndBind, readAttachmentText } from "../harness/attachments";
 import { readDocument } from "../harness/documentReads";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
-import { World } from "../harness/world";
+import { primary } from "../harness/world";
+import {
+  registerOrgMembers,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 // #3588 Option 2B + B1 end-to-end:
 // A document is linked across two folders with disjoint membership (Alice has
@@ -23,14 +23,12 @@ afterEach(() => {
 // ML-KEM-1024 public key in `linkedContainerPublicPaths`, writes an edit, and
 // attaches a blob. Bob decrypts both; revoked Charlie cannot decrypt either.
 test("cross-boundary multi-linked document heals, edits, and attaches blobs without a spanning member", async () => {
-  world = await World.create();
-  const owner = await world.register("owner");
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const charlie = await world.register("charlie");
-  for (const member of [alice, bob, charlie]) {
-    await world.addToOrganization(owner, member);
-  }
+  const world = await scenario.create();
+  const [owner, alice, bob, charlie] = await registerOrgMembers(
+    world,
+    "owner",
+    ["alice", "bob", "charlie"],
+  );
 
   const parentA = await world.createFolder(owner, world.root(owner), "Org A");
   const folderA = await world.createFolder(owner, parentA, "Folder A");
@@ -52,9 +50,8 @@ test("cross-boundary multi-linked document heals, edits, and attaches blobs with
 
   // Verify Alice's projection exposes ONLY public manifest data for Folder B:
   // zero KEKs/wraps/keyrings and zero cleartext folder name.
-  const aliceDevice = alice.devices[0];
-  const bobDevice = bob.devices[0];
-  if (!aliceDevice || !bobDevice) throw new Error("Expected initial devices");
+  const aliceDevice = primary(alice);
+  const bobDevice = primary(bob);
   const aliceProjection = await aliceDevice.sdk.documents
     .workflowRuntime()
     .apiClient.getDocumentWriterProjection(document.documentId);

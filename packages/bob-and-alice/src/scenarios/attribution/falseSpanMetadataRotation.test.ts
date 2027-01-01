@@ -1,22 +1,18 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readFolderName } from "../../harness/documentReads";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
 import {
-  encodeVersionVectorCounters,
-  mergeVersionVectors,
-} from "../../harness/versionVectors";
-import { World } from "../../harness/world";
+  openSharedFolderForBobAndCarol,
+  useScenarioWorld,
+} from "../scenarioSetup.testUtils";
+import { queueAndSendForgedFolderRename } from "./falseSpan.testUtils";
 
 keepPersistentDeviceBacking(
   "restarts an offline writer and forges queued metadata spans via SQL",
 );
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 // A folder's metadata holds a rename whose declared span claims operations no
 // version holds. A reader that voided the forged rename still heals the
@@ -24,44 +20,27 @@ afterEach(() => {
 // content-key rotation, and fresh installs void the forged rename and read the
 // honest post-rotation rename.
 test("a folder whose metadata holds a false-span rename still rotates", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const carol = await world.register("carol");
-  await world.addToOrganization(alice, bob);
-  await world.addToOrganization(alice, carol);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  await world.shareWithUser(alice, folder, bob);
-  await world.shareWithUser(alice, folder, carol);
-  const reader = bob.devices[0];
-  const offline = carol.devices[0];
-  if (!reader || !offline)
-    throw new Error("Expected Bob's and Carol's devices");
+  const world = await scenario.create();
+  const {
+    alice,
+    bobDevice: reader,
+    carol,
+    carolDevice: offline,
+    folder,
+  } = await openSharedFolderForBobAndCarol(world);
   await reader.holdFolder(folder.id);
   await offline.holdFolder(folder.id);
   expect(await readFolderName(reader, folder.id)).toBe("Shared");
   expect(await readFolderName(offline, folder.id)).toBe("Shared");
 
-  offline.setOnline(false);
-  expect(
-    await (await offline.tree()).renameContainer(folder.id, "Forged"),
-  ).not.toBeNull();
-  const liar = await world.restartDevice(carol, offline, false);
-  expect(
-    await liar.forgeQueuedUpdateSpans(
-      ({ end, start }) => ({
-        end: mergeVersionVectors([
-          end,
-          encodeVersionVectorCounters({ "4242": 7 }),
-        ]),
-        start,
-      }),
-      "container-metadata",
-    ),
-  ).toBe(1);
-  liar.setOnline(true);
-  await (await liar.tree()).refresh();
-  await liar.idle();
+  await queueAndSendForgedFolderRename(
+    world,
+    carol,
+    offline,
+    folder.id,
+    "Forged",
+    (count) => expect(count).toBe(1),
+  );
   expect(await readFolderName(reader, folder.id)).toBe("Shared");
 
   // Removing the liar rotates the folder's key, so the next rename of the
