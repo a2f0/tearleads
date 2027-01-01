@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { grantAccessLevelForUser } from "../containerAccess/containerPathAccess";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import {
+  accepted,
   createBundle,
   createPolicySigner,
   expectVerificationError,
@@ -13,11 +13,6 @@ import { historyHead } from "../principalPolicyHistory/principalPolicyHistoryTes
 import { verifyPrincipalPolicyCurrent } from "./principalPolicyCurrent";
 import { selectPrincipalPolicyCurrentPredecessorReferences } from "./principalPolicyCurrentPredecessorReferences";
 import { verifyPrincipalPolicyCurrentSuccessor } from "./principalPolicyCurrentSuccessor";
-
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
 
 async function fixture() {
   const signer = await createPolicySigner();

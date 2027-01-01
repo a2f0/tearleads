@@ -7,23 +7,15 @@ import {
 import { verifyPrincipalPolicyBundleAgainstHistory } from "./principalPolicyBundleHistory";
 import { appendPrincipalHistoryIndex } from "./principalPolicyHistoryIndex";
 import { indexedHistoryFixture } from "./principalPolicyHistoryReferenceTestFixtures";
-import { historyHead } from "./principalPolicyHistoryTestFixtures";
+import {
+  currentArtifacts,
+  historyHead,
+} from "./principalPolicyHistoryTestFixtures";
 
 async function fixture() {
   const indexed = await indexedHistoryFixture();
-  const last = indexed.third;
   const bundle = {
-    currentState: last.state,
-    currentProjection: last.entry.projection,
-    currentGrants: last.entry.grants,
-    currentPayload: last.payload,
-    currentMemberEnvelopes: {
-      principalType: last.state.principalType,
-      principalId: last.state.principalId,
-      stateHash: last.state.stateHash,
-      epoch: last.state.keyEpoch,
-      envelopes: last.memberEnvelopes,
-    },
+    ...currentArtifacts(indexed.third),
     previousStates: [indexed.first.entry, indexed.second.entry],
   };
   return { ...indexed, bundle };

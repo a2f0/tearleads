@@ -13,6 +13,7 @@ import {
 import {
   historyFixture,
   historyHead,
+  progressProtection,
 } from "./principalPolicyHistoryTestFixtures";
 import type { PrincipalPolicyHistoryInput } from "./principalPolicyHistoryTypes";
 
@@ -50,7 +51,19 @@ beforeAll(async () => {
 });
 
 function scope(): PrincipalPolicyHistoryInput {
-  return { principalId: fixture.shared.principalId, principalType: "group" };
+  return fixture.scope;
+}
+
+/** The fixture's scope with a local checkpoint at its first state. */
+function checkpointScope(): PrincipalPolicyHistoryInput {
+  return {
+    ...scope(),
+    localCheckpoint: {
+      ...scope(),
+      version: 1,
+      stateHash: fixture.first.state.stateHash,
+    },
+  };
 }
 
 function progress() {
@@ -67,10 +80,7 @@ function progress() {
 // These are deliberately authenticated with a local test key so each case
 // reaches validation after decryption. They do not simulate an API knowing it.
 async function restore(value: unknown, input = scope()) {
-  const options = {
-    localKey: crypto.getRandomValues(new Uint8Array(32)),
-    context: "authenticated-shape-tests",
-  };
+  const options = progressProtection("authenticated-shape-tests");
   const sealed = await sealPrincipalHistoryProgress(
     JSON.stringify(value),
     ownPrincipalHistoryProgressProtection(
@@ -171,14 +181,7 @@ test.each([
 );
 
 test("authenticated progress cannot omit an already reached checkpoint", async () => {
-  const input = {
-    ...scope(),
-    localCheckpoint: {
-      ...scope(),
-      version: 1,
-      stateHash: fixture.first.state.stateHash,
-    },
-  };
+  const input = checkpointScope();
   const valid = await restore(
     {
       ...progress(),
@@ -194,14 +197,7 @@ test("authenticated progress cannot omit an already reached checkpoint", async (
 });
 
 test("authenticated progress retains the signed checkpoint entry for atomic admission", async () => {
-  const input = {
-    ...scope(),
-    localCheckpoint: {
-      ...scope(),
-      version: 1,
-      stateHash: fixture.first.state.stateHash,
-    },
-  };
+  const input = checkpointScope();
   const result = await restore(
     { ...progress(), checkpointHash: fixture.first.state.stateHash },
     input,
@@ -213,14 +209,7 @@ test("authenticated progress retains the signed checkpoint entry for atomic admi
 test("authenticated checkpoint retention rejects 130 entries before normalization", async () => {
   const result = await restore(
     { ...progress(), retained: Array(130).fill(null) },
-    {
-      ...scope(),
-      localCheckpoint: {
-        ...scope(),
-        version: 1,
-        stateHash: fixture.first.state.stateHash,
-      },
-    },
+    checkpointScope(),
   );
   expect(result.ok).toBe(false);
   if (!result.ok) {
@@ -243,14 +232,7 @@ test("authenticated checkpoint retention rejects a signed fork at the same versi
       checkpointHash: fixture.first.state.stateHash,
       retained: [fork.entry],
     },
-    {
-      ...scope(),
-      localCheckpoint: {
-        ...scope(),
-        version: 1,
-        stateHash: fixture.first.state.stateHash,
-      },
-    },
+    checkpointScope(),
   );
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.code).toBe("missing_dependency");

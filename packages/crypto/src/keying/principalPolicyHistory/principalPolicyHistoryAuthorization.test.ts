@@ -2,29 +2,24 @@ import { expect, test } from "bun:test";
 import { generateKemSeedAndKeyPair } from "../../encapsulation/generateKeyPair";
 import {
   createPolicySigner,
-  expectVerificationError,
   policyMember,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
-import { createPrincipalPolicyHistoryVerifier } from "./principalPolicyHistory";
 import {
+  expectPageAccepted,
+  expectPageRefused,
   historyFixture,
   historyHead,
   roundTripHistoryVerifier,
 } from "./principalPolicyHistoryTestFixtures";
 
+type SignedPolicy = Awaited<ReturnType<typeof signPolicyState>>;
+
 test("a later page still requires a predecessor admin and verifies grant commitments", async () => {
   const { create, shared, signer, first } = await historyFixture();
   const outsider = await createPolicySigner("outsider");
   const verifier = create();
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [first.entry], [signer]);
   const unauthorized = await signPolicyState({
     ...shared,
     version: 2,
@@ -36,12 +31,11 @@ test("a later page still requires a predecessor admin and verifies grant commitm
       policyMember(outsider, "admin"),
     ],
   });
-  expectVerificationError(
-    await verifier.append({
-      entries: [unauthorized.entry],
-      signerPublicKeys: [outsider],
-    }),
+  await expectPageRefused(
+    verifier,
     "unauthorized",
+    [unauthorized.entry],
+    [outsider],
   );
   const grants = await signPolicyState({
     ...shared,
@@ -49,27 +43,19 @@ test("a later page still requires a predecessor admin and verifies grant commitm
     prevStateHash: first.state.stateHash,
     grants: [{ containerId: "root", accessLevel: "read" }],
   });
-  expectVerificationError(
-    await verifier.append({
-      entries: [{ ...grants.entry, grants: [] }],
-      signerPublicKeys: [signer],
-    }),
+  await expectPageRefused(
+    verifier,
     "hash_mismatch",
+    [{ ...grants.entry, grants: [] }],
+    [signer],
   );
-  expect(
-    (
-      await verifier.append({
-        entries: [grants.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [grants.entry], [signer]);
 });
 
 test.each([false, true])(
   "a page boundary cannot bypass key rotation for member removal (restart=%s)",
   async (restart) => {
-    const { shared, signer } = await historyFixture();
+    const { create, scope, shared, signer } = await historyFixture();
     const first = await signPolicyState({
       ...shared,
       members: [...shared.members, { userId: "removed" }],
@@ -85,26 +71,14 @@ test.each([false, true])(
       version: 2,
       prevStateHash: first.state.stateHash,
     });
-    const input = {
-      principalId: shared.principalId,
-      principalType: "group" as const,
-    };
-    let verifier = createPrincipalPolicyHistoryVerifier(input);
-    expect(
-      (
-        await verifier.append({
-          entries: [first.entry],
-          signerPublicKeys: [signer],
-        })
-      ).ok,
-    ).toBe(true);
-    if (restart) verifier = await roundTripHistoryVerifier(verifier, input);
-    expectVerificationError(
-      await verifier.append({
-        entries: [second.entry],
-        signerPublicKeys: [signer],
-      }),
+    let verifier = create();
+    await expectPageAccepted(verifier, [first.entry], [signer]);
+    if (restart) verifier = await roundTripHistoryVerifier(verifier, scope);
+    await expectPageRefused(
+      verifier,
       "key_epoch_reuse",
+      [second.entry],
+      [signer],
     );
     const rotated = await signPolicyState({
       ...shared,
@@ -113,238 +87,162 @@ test.each([false, true])(
       keyEpoch: 2,
       principalKeyPair: generateKemSeedAndKeyPair(),
     });
-    expect(
-      (
-        await verifier.append({
-          entries: [rotated.entry],
-          signerPublicKeys: [signer],
-        })
-      ).ok,
-    ).toBe(true);
+    await expectPageAccepted(verifier, [rotated.entry], [signer]);
     expect(verifier.finish(historyHead(rotated.state)).ok).toBe(true);
   },
 );
 
+/** A history whose later entries may cite an external admin group's two heads. */
+async function externalAuthorityFixture() {
+  const history = await historyFixture();
+  const { shared, first } = history;
+  const external = await createPolicySigner("external");
+  const admins = {
+    principalId: "admins",
+    members: [{ userId: external.userId }],
+    signer: external,
+  };
+  const authorityFirst = await signPolicyState({
+    ...admins,
+    version: 1,
+    prevStateHash: null,
+  });
+  const authoritySecond = await signPolicyState({
+    ...admins,
+    version: 2,
+    prevStateHash: authorityFirst.state.stateHash,
+    keyEpoch: 2,
+  });
+  const groupHead = ({ state }: SignedPolicy) => ({
+    ...historyHead(state),
+    principalType: "group" as const,
+  });
+  const oldHead = groupHead(authorityFirst);
+  const newHead = groupHead(authoritySecond);
+  const oldAuthority = {
+    currentHead: oldHead,
+    states: [{ head: oldHead, projection: authorityFirst.entry.projection }],
+  };
+  const newAuthority = {
+    currentHead: newHead,
+    states: [
+      ...oldAuthority.states,
+      { head: newHead, projection: authoritySecond.entry.projection },
+    ],
+  };
+  const signAsExternal = (
+    version: number,
+    previous: SignedPolicy,
+    externalAuthority: typeof oldHead,
+  ) =>
+    signPolicyState({
+      ...shared,
+      projection: first.entry.projection,
+      version,
+      prevStateHash: previous.state.stateHash,
+      externalAuthority,
+      signer: external,
+    });
+  return {
+    ...history,
+    external,
+    newAuthority,
+    newHead,
+    oldAuthority,
+    oldHead,
+    signAsExternal,
+  };
+}
+
 test.each([false, true])(
   "external authority cannot regress across an uncited page (restart=%s)",
   async (restart) => {
-    const { shared, signer, first } = await historyFixture();
-    const external = await createPolicySigner("external");
-    const authorityFirst = await signPolicyState({
-      principalId: "admins",
-      members: [{ userId: external.userId }],
-      signer: external,
-      version: 1,
-      prevStateHash: null,
-    });
-    const authoritySecond = await signPolicyState({
-      principalId: "admins",
-      members: [{ userId: external.userId }],
-      signer: external,
-      version: 2,
-      prevStateHash: authorityFirst.state.stateHash,
-      keyEpoch: 2,
-    });
-    const oldHead = {
-      ...historyHead(authorityFirst.state),
-      principalType: "group" as const,
-    };
-    const newHead = {
-      ...historyHead(authoritySecond.state),
-      principalType: "group" as const,
-    };
-    const authority = {
-      currentHead: newHead,
-      states: [
-        { head: oldHead, projection: authorityFirst.entry.projection },
-        { head: newHead, projection: authoritySecond.entry.projection },
-      ],
-    };
-    const second = await signPolicyState({
-      ...shared,
-      projection: first.entry.projection,
-      version: 2,
-      prevStateHash: first.state.stateHash,
-      externalAuthority: newHead,
-      signer: external,
-    });
+    const {
+      create,
+      external,
+      first,
+      newAuthority,
+      newHead,
+      oldHead,
+      scope,
+      shared,
+      signAsExternal,
+      signer,
+    } = await externalAuthorityFixture();
+    const second = await signAsExternal(2, first, newHead);
     const third = await signPolicyState({
       ...shared,
       version: 3,
       prevStateHash: second.state.stateHash,
     });
-    const fourth = await signPolicyState({
-      ...shared,
-      projection: first.entry.projection,
-      version: 4,
-      prevStateHash: third.state.stateHash,
-      externalAuthority: oldHead,
-      signer: external,
-    });
-    let verifier = createPrincipalPolicyHistoryVerifier({
-      principalId: shared.principalId,
-      principalType: "group",
-    });
+    const fourth = await signAsExternal(4, third, oldHead);
+    let verifier = create();
     expect(verifier.getExternalAuthorityReference()).toBeNull();
-    expect(
-      (
-        await verifier.append({
-          entries: [first.entry, second.entry],
-          signerPublicKeys: [signer, external],
-          externalAuthority: authority,
-        })
-      ).ok,
-    ).toBe(true);
-    expect(
-      (
-        await verifier.append({
-          entries: [third.entry],
-          signerPublicKeys: [signer],
-        })
-      ).ok,
-    ).toBe(true);
-    if (restart)
-      verifier = await roundTripHistoryVerifier(verifier, {
-        principalId: shared.principalId,
-        principalType: "group",
-      });
+    await expectPageAccepted(
+      verifier,
+      [first.entry, second.entry],
+      [signer, external],
+      { externalAuthority: newAuthority },
+    );
+    await expectPageAccepted(verifier, [third.entry], [signer]);
+    if (restart) verifier = await roundTripHistoryVerifier(verifier, scope);
     const citation = verifier.getExternalAuthorityReference();
     expect(citation).toEqual(newHead);
     if (!citation) throw new Error("Missing accepted authority citation");
     Reflect.set(citation, "stateHash", "f".repeat(64));
     expect(verifier.getExternalAuthorityReference()).toEqual(newHead);
-    expectVerificationError(
-      await verifier.append({
-        entries: [fourth.entry],
-        signerPublicKeys: [external],
-        externalAuthority: authority,
-      }),
-      "rollback",
-    );
-    expect(verifier.finish(historyHead(third.state)).ok).toBe(true);
-    const validFourth = await signPolicyState({
-      ...shared,
-      projection: first.entry.projection,
-      version: 4,
-      prevStateHash: third.state.stateHash,
-      externalAuthority: newHead,
-      signer: external,
+    await expectPageRefused(verifier, "rollback", [fourth.entry], [external], {
+      externalAuthority: newAuthority,
     });
-    expect(
-      (
-        await verifier.append({
-          entries: [validFourth.entry],
-          signerPublicKeys: [external],
-          externalAuthority: authority,
-        })
-      ).ok,
-    ).toBe(true);
+    expect(verifier.finish(historyHead(third.state)).ok).toBe(true);
+    const validFourth = await signAsExternal(4, third, newHead);
+    await expectPageAccepted(verifier, [validFourth.entry], [external], {
+      externalAuthority: newAuthority,
+    });
   },
 );
 
 test.each([false, true])(
   "a failed page cannot advance the remembered external authority (restart=%s)",
   async (restart) => {
-    const { shared, signer, first } = await historyFixture();
-    const external = await createPolicySigner("external");
-    const authorityFirst = await signPolicyState({
-      principalId: "admins",
-      members: [{ userId: external.userId }],
-      signer: external,
-      version: 1,
-      prevStateHash: null,
-    });
-    const authoritySecond = await signPolicyState({
-      principalId: "admins",
-      members: [{ userId: external.userId }],
-      signer: external,
-      version: 2,
-      prevStateHash: authorityFirst.state.stateHash,
-      keyEpoch: 2,
-    });
-    const oldHead = {
-      ...historyHead(authorityFirst.state),
-      principalType: "group" as const,
-    };
-    const newHead = {
-      ...historyHead(authoritySecond.state),
-      principalType: "group" as const,
-    };
-    const oldAuthority = {
-      currentHead: oldHead,
-      states: [{ head: oldHead, projection: authorityFirst.entry.projection }],
-    };
-    const newAuthority = {
-      currentHead: newHead,
-      states: [
-        ...oldAuthority.states,
-        { head: newHead, projection: authoritySecond.entry.projection },
-      ],
-    };
-    const second = await signPolicyState({
-      ...shared,
-      projection: first.entry.projection,
-      version: 2,
-      prevStateHash: first.state.stateHash,
-      externalAuthority: oldHead,
-      signer: external,
-    });
-    let verifier = createPrincipalPolicyHistoryVerifier({
-      principalId: shared.principalId,
-      principalType: "group",
-    });
-    expect(
-      (
-        await verifier.append({
-          entries: [first.entry, second.entry],
-          signerPublicKeys: [signer, external],
-          externalAuthority: oldAuthority,
-        })
-      ).ok,
-    ).toBe(true);
-    const third = await signPolicyState({
-      ...shared,
-      projection: first.entry.projection,
-      version: 3,
-      prevStateHash: second.state.stateHash,
-      externalAuthority: newHead,
-      signer: external,
-    });
-    expectVerificationError(
-      await verifier.append({
-        entries: [
-          {
-            ...third.entry,
-            state: { ...third.state, signature: second.state.signature },
-          },
-        ],
-        signerPublicKeys: [external],
-        externalAuthority: newAuthority,
-      }),
-      "signature_mismatch",
+    const {
+      create,
+      external,
+      first,
+      newAuthority,
+      newHead,
+      oldAuthority,
+      oldHead,
+      scope,
+      signAsExternal,
+      signer,
+    } = await externalAuthorityFixture();
+    const second = await signAsExternal(2, first, oldHead);
+    let verifier = create();
+    await expectPageAccepted(
+      verifier,
+      [first.entry, second.entry],
+      [signer, external],
+      { externalAuthority: oldAuthority },
     );
-    if (restart)
-      verifier = await roundTripHistoryVerifier(verifier, {
-        principalId: shared.principalId,
-        principalType: "group",
-      });
-    const validThird = await signPolicyState({
-      ...shared,
-      projection: first.entry.projection,
-      version: 3,
-      prevStateHash: second.state.stateHash,
-      externalAuthority: oldHead,
-      signer: external,
+    const third = await signAsExternal(3, second, newHead);
+    await expectPageRefused(
+      verifier,
+      "signature_mismatch",
+      [
+        {
+          ...third.entry,
+          state: { ...third.state, signature: second.state.signature },
+        },
+      ],
+      [external],
+      { externalAuthority: newAuthority },
+    );
+    if (restart) verifier = await roundTripHistoryVerifier(verifier, scope);
+    const validThird = await signAsExternal(3, second, oldHead);
+    await expectPageAccepted(verifier, [validThird.entry], [external], {
+      externalAuthority: newAuthority,
     });
-    expect(
-      (
-        await verifier.append({
-          entries: [validThird.entry],
-          signerPublicKeys: [external],
-          externalAuthority: newAuthority,
-        })
-      ).ok,
-    ).toBe(true);
     expect(verifier.finish(historyHead(validThird.state)).ok).toBe(true);
   },
 );

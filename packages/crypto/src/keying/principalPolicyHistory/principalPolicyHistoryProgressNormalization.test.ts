@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import {
+  accepted,
   createPolicySigner,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
@@ -11,19 +11,10 @@ import {
 import {
   historyFixture,
   historyHead,
+  progressProtection,
 } from "./principalPolicyHistoryTestFixtures";
 
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
-
-function protection() {
-  return {
-    localKey: crypto.getRandomValues(new Uint8Array(32)),
-    context: "normalization",
-  };
-}
+const protection = () => progressProtection("normalization");
 
 test("accepted state metadata does not prevent progress export", async () => {
   const fixture = await historyFixture();

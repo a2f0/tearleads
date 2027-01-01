@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import {
+  accepted,
   createPolicySigner,
   policyMember,
   signPolicyState,
@@ -9,11 +9,7 @@ import {
   createPrincipalPolicyHistoryVerifier,
   restorePrincipalPolicyHistoryVerifier,
 } from "./principalPolicyHistory";
-
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
+import { progressProtection } from "./principalPolicyHistoryTestFixtures";
 
 test("the last accepted projection is an owned copy that survives sealed progress", async () => {
   const signer = await createPolicySigner();
@@ -54,10 +50,7 @@ test("the last accepted projection is an owned copy that survives sealed progres
   expect(latest).toEqual(expected);
   latest?.projection.splice(0);
   expect(verifier.getLatestAcceptedProjection()).toEqual(expected);
-  const protection = {
-    localKey: crypto.getRandomValues(new Uint8Array(32)),
-    context: "boundary-projection",
-  };
+  const protection = progressProtection("boundary-projection");
   const restored = accepted(
     await restorePrincipalPolicyHistoryVerifier(
       input,

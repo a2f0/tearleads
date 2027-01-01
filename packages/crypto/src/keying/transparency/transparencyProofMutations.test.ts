@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   computeTransparencyMerkleRoot,
+  type KeyingVerificationCode,
   type TransparencyConsistencyProof,
   type TransparencyInclusionProof,
   verifyTransparencyConsistencyProof,
@@ -19,6 +20,43 @@ import {
   withAuditPath,
   withNodes,
 } from "./transparencyProofs.testFixtures";
+
+type NodeMutation = readonly [
+  name: string,
+  hashes: readonly string[],
+  code: KeyingVerificationCode,
+];
+
+/** Every appended, dropped, replaced and swapped node of an honest proof. */
+function nodeMutations(
+  nodes: readonly string[],
+  foreign: string,
+): NodeMutation[] {
+  return [
+    ["appended node", [...nodes, foreign], "invalid_shape"],
+    ...nodes.flatMap((_, index): NodeMutation[] => [
+      [
+        `dropped node ${index}`,
+        nodes.filter((_node, at) => at !== index),
+        "missing_dependency",
+      ],
+      [
+        `replaced node ${index}`,
+        replaced(nodes, index, foreign),
+        "hash_mismatch",
+      ],
+    ]),
+    ...nodes
+      .slice(1)
+      .map(
+        (_, index): NodeMutation => [
+          `swapped nodes ${index},${index + 1}`,
+          swapped(nodes, index),
+          "hash_mismatch",
+        ],
+      ),
+  ];
+}
 
 /**
  * Mutation negatives for every prefix and every leaf through size 32: each
@@ -41,37 +79,11 @@ test("consistency mutations at every node position through size 32 are refused",
         verifyTransparencyConsistencyProof({ ...honest, proof });
 
       expect((await verify(honest.proof)).ok).toBe(true);
-      expectCode(
-        `${label} appended node`,
-        await verify(withNodes(honest.proof, [...nodes, foreign])),
-        "invalid_shape",
-      );
-      cases += 1;
-      for (let index = 0; index < nodes.length; index += 1) {
+      for (const [name, hashes, code] of nodeMutations(nodes, foreign)) {
         expectCode(
-          `${label} dropped node ${index}`,
-          await verify(
-            withNodes(
-              honest.proof,
-              nodes.filter((_, at) => at !== index),
-            ),
-          ),
-          "missing_dependency",
-        );
-        expectCode(
-          `${label} replaced node ${index}`,
-          await verify(
-            withNodes(honest.proof, replaced(nodes, index, foreign)),
-          ),
-          "hash_mismatch",
-        );
-        cases += 2;
-      }
-      for (let index = 0; index + 1 < nodes.length; index += 1) {
-        expectCode(
-          `${label} swapped nodes ${index},${index + 1}`,
-          await verify(withNodes(honest.proof, swapped(nodes, index))),
-          "hash_mismatch",
+          `${label} ${name}`,
+          await verify(withNodes(honest.proof, hashes)),
+          code,
         );
         cases += 1;
       }
@@ -131,11 +143,6 @@ test("inclusion mutations at every node position through size 32 are refused", a
         "hash_mismatch",
       );
       expectCode(
-        `${label} appended node`,
-        await verify(withAuditPath(honest.proof, [...path, foreign])),
-        "invalid_shape",
-      );
-      expectCode(
         `${label} index out of range`,
         await verify({ ...honest.proof, leafIndex: treeSize }),
         "invalid_shape",
@@ -148,32 +155,12 @@ test("inclusion mutations at every node position through size 32 are refused", a
         }),
         "object_mismatch",
       );
-      cases += 4;
-      for (let index = 0; index < path.length; index += 1) {
+      cases += 3;
+      for (const [name, hashes, code] of nodeMutations(path, foreign)) {
         expectCode(
-          `${label} dropped node ${index}`,
-          await verify(
-            withAuditPath(
-              honest.proof,
-              path.filter((_, at) => at !== index),
-            ),
-          ),
-          "missing_dependency",
-        );
-        expectCode(
-          `${label} replaced node ${index}`,
-          await verify(
-            withAuditPath(honest.proof, replaced(path, index, foreign)),
-          ),
-          "hash_mismatch",
-        );
-        cases += 2;
-      }
-      for (let index = 0; index + 1 < path.length; index += 1) {
-        expectCode(
-          `${label} swapped nodes ${index},${index + 1}`,
-          await verify(withAuditPath(honest.proof, swapped(path, index))),
-          "hash_mismatch",
+          `${label} ${name}`,
+          await verify(withAuditPath(honest.proof, hashes)),
+          code,
         );
         cases += 1;
       }

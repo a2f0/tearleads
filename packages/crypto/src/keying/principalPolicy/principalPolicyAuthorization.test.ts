@@ -3,20 +3,15 @@ import {
   grantAccessLevelForUser,
   principalPolicyMatchesReference,
 } from "../containerAccess/containerPathAccess";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import { verifyPrincipalPolicyCurrent } from "../principalPolicyCurrent/principalPolicyCurrent";
 import { createPrincipalPolicyHistoryVerifier } from "../principalPolicyHistory/principalPolicyHistory";
 import { historyHead } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
 import {
+  accepted,
   createPolicySigner,
   policyMember,
   signPolicyState,
 } from "./principalPolicyTestFixtures";
-
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
 
 test("retained citations authorize exact historical membership while current access honors revocation", async () => {
   const signer = await createPolicySigner();

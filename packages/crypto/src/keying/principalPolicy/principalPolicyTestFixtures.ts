@@ -38,6 +38,12 @@ export function expectVerificationError<T>(
   expect(result.error.code).toBe(code);
 }
 
+/** The verified value, or the refusal thrown. */
+export function accepted<T>(result: KeyingVerificationResult<T>): T {
+  if (!result.ok) throw result.error;
+  return result.value;
+}
+
 export const POLICY_FIXTURE_IDENTITY_TRUST_DOMAIN = "https://api.example.test";
 
 export function policyMember(

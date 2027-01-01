@@ -6,6 +6,7 @@ import {
   KeyingVerificationError,
   type KeyingVerificationResult,
   type VerifyTransparencyConsistencyProofInput,
+  type VerifyTransparencyInclusionProofInput,
   verifyTransparencyConsistencyProof,
   verifyTransparencyInclusionProof,
 } from "../index";
@@ -47,6 +48,23 @@ function refused(result: KeyingVerificationResult<unknown>): Refusal {
     throw new Error("expected a refusal");
   }
   return [result.error.code, result.error.message];
+}
+
+const refusedInclusion = async (input: VerifyTransparencyInclusionProofInput) =>
+  refused(await verifyTransparencyInclusionProof(input));
+
+const refusedConsistency = async (
+  input: VerifyTransparencyConsistencyProofInput,
+) => refused(await verifyTransparencyConsistencyProof(input));
+
+/** Checks the refusal of `honest` input once some of it is overridden. */
+function expectRefusals<Input extends object>(
+  refusal: (input: Input) => Promise<Refusal>,
+  honest: Input,
+) {
+  return async (overrides: Partial<Input>, ...expected: Refusal) => {
+    expect(await refusal({ ...honest, ...overrides })).toEqual([...expected]);
+  };
 }
 
 const NOT_AN_INDEX = [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 64];
@@ -158,73 +176,43 @@ test("a proof far longer than any tree's is refused as extra nodes", async () =>
 
   const inclusion = await honestInclusion(7, 5);
   const longPath = withAuditPath(inclusion.proof, flood);
-  expect(
-    refused(
-      await verifyTransparencyInclusionProof({ ...inclusion, proof: longPath }),
-    ),
-  ).toEqual([
+  expect(await refusedInclusion({ ...inclusion, proof: longPath })).toEqual([
     "invalid_shape",
     "transparency inclusion proof has extra audit path nodes",
   ]);
   // The checks that come before the path still win over it.
   expect(
-    refused(
-      await verifyTransparencyInclusionProof({
+    (
+      await refusedInclusion({
         ...inclusion,
         checkpoint: checkpoint(8, inclusion.checkpoint.rootHash),
         proof: longPath,
-      }),
+      })
     )[0],
   ).toBe("object_mismatch");
   // Every node is still read as a hash, including those that do not cross.
   expect(
-    refused(
-      await verifyTransparencyInclusionProof({
-        ...inclusion,
-        proof: withAuditPath(inclusion.proof, [...flood, "not-a-hash"]),
-      }),
-    ),
+    await refusedInclusion({
+      ...inclusion,
+      proof: withAuditPath(inclusion.proof, [...flood, "not-a-hash"]),
+    }),
   ).toEqual([
     "hash_mismatch",
     "transparency inclusion proof.auditPath[5000] must be a 64-character lowercase hex hash",
   ]);
 
-  const consistency = await honestConsistency(3, 7);
-  expect(
-    refused(
-      await verifyTransparencyConsistencyProof({
-        ...consistency,
-        proof: withNodes(consistency.proof, flood),
-      }),
-    ),
-  ).toEqual([
-    "invalid_shape",
-    "transparency consistency proof has extra nodes",
-  ]);
-  const fromEmpty = await honestConsistency(0, 7);
-  expect(
-    refused(
-      await verifyTransparencyConsistencyProof({
-        ...fromEmpty,
-        proof: withNodes(fromEmpty.proof, flood),
-      }),
-    ),
-  ).toEqual([
-    "invalid_shape",
-    "transparency consistency proof for empty tree must be empty",
-  ]);
-  const sameSize = await honestConsistency(7, 7);
-  expect(
-    refused(
-      await verifyTransparencyConsistencyProof({
-        ...sameSize,
-        proof: withNodes(sameSize.proof, flood),
-      }),
-    ),
-  ).toEqual([
-    "invalid_shape",
-    "same-size transparency consistency proof must be empty",
-  ]);
+  for (const [previousTreeSize, message] of [
+    [3, "transparency consistency proof has extra nodes"],
+    [0, "transparency consistency proof for empty tree must be empty"],
+    [7, "same-size transparency consistency proof must be empty"],
+  ] as const) {
+    const honest = await honestConsistency(previousTreeSize, 7);
+    const proof = withNodes(honest.proof, flood);
+    expect(await refusedConsistency({ ...honest, proof })).toEqual([
+      "invalid_shape",
+      message,
+    ]);
+  }
 });
 
 test("log ids that differ only in a lone surrogate are not taken for one log", async () => {
@@ -280,21 +268,21 @@ test("tree sizes cross exactly up to 64 bits and are refused beyond", async () =
 
   // Above 2^53 a size is still the integer the number holds.
   expect(
-    refused(
-      await verifyTransparencyInclusionProof({
+    (
+      await refusedInclusion({
         leafHash: leaf,
         checkpoint: checkpoint(huge, root),
         proof: { version: 1, treeSize: huge, leafIndex: 0, auditPath: [] },
-      }),
+      })
     )[0],
   ).toBe("missing_dependency");
   expect(
-    refused(
-      await verifyTransparencyInclusionProof({
+    (
+      await refusedInclusion({
         leafHash: leaf,
         checkpoint: checkpoint(huge + 256, root),
         proof: { version: 1, treeSize: huge, leafIndex: 0, auditPath: [] },
-      }),
+      })
     )[0],
   ).toBe("object_mismatch");
   const fromEmpty: VerifyTransparencyConsistencyProofInput = {
@@ -309,12 +297,12 @@ test("tree sizes cross exactly up to 64 bits and are refused beyond", async () =
   };
   expect((await verifyTransparencyConsistencyProof(fromEmpty)).ok).toBe(true);
   expect(
-    refused(
-      await verifyTransparencyConsistencyProof({
+    (
+      await refusedConsistency({
         previousCheckpoint: checkpoint(huge, leaf),
         checkpoint: checkpoint(huge, root),
         proof: { ...fromEmpty.proof, previousTreeSize: huge },
-      }),
+      })
     )[0],
   ).toBe("equivocation");
 
@@ -322,22 +310,18 @@ test("tree sizes cross exactly up to 64 bits and are refused beyond", async () =
   // taken for equal: each is refused outright.
   for (const size of [2 ** 64, 2 ** 70, Number.MAX_VALUE]) {
     expect(
-      refused(
-        await verifyTransparencyInclusionProof({
-          leafHash: leaf,
-          checkpoint: checkpoint(size, root),
-          proof: { version: 1, treeSize: size, leafIndex: 0, auditPath: [] },
-        }),
-      ),
+      await refusedInclusion({
+        leafHash: leaf,
+        checkpoint: checkpoint(size, root),
+        proof: { version: 1, treeSize: size, leafIndex: 0, auditPath: [] },
+      }),
     ).toEqual(tooLarge);
     expect(
-      refused(
-        await verifyTransparencyConsistencyProof({
-          previousCheckpoint: checkpoint(size, root),
-          checkpoint: checkpoint(size, root),
-          proof: { ...fromEmpty.proof, previousTreeSize: size, treeSize: size },
-        }),
-      ),
+      await refusedConsistency({
+        previousCheckpoint: checkpoint(size, root),
+        checkpoint: checkpoint(size, root),
+        proof: { ...fromEmpty.proof, previousTreeSize: size, treeSize: size },
+      }),
     ).toEqual(tooLarge);
   }
 });
@@ -347,142 +331,109 @@ test("every refusal carries the engine's code and message", async () => {
   const foreign = await foreignNodeHash();
   const inclusion = await honestInclusion(7, 5);
   const path = inclusion.proof.auditPath;
-  const verifyInclusion = async (
-    overrides: Partial<typeof inclusion>,
-  ): Promise<Refusal> =>
-    refused(
-      await verifyTransparencyInclusionProof({ ...inclusion, ...overrides }),
-    );
+  const expectInclusionRefused = expectRefusals(refusedInclusion, inclusion);
 
-  expect(
-    await verifyInclusion({ checkpoint: checkpoint(8, roots[8] ?? "") }),
-  ).toEqual([
+  await expectInclusionRefused(
+    { checkpoint: checkpoint(8, roots[8] ?? "") },
     "object_mismatch",
     "transparency inclusion proof tree size does not match tree head",
-  ]);
-  expect(
-    await verifyInclusion({ proof: { ...inclusion.proof, leafIndex: 7 } }),
-  ).toEqual([
+  );
+  await expectInclusionRefused(
+    { proof: { ...inclusion.proof, leafIndex: 7 } },
     "invalid_shape",
     "transparency inclusion proof leafIndex is out of bounds",
-  ]);
-  expect(
-    await verifyInclusion({
-      proof: withAuditPath(inclusion.proof, path.slice(1)),
-    }),
-  ).toEqual([
+  );
+  await expectInclusionRefused(
+    { proof: withAuditPath(inclusion.proof, path.slice(1)) },
     "missing_dependency",
     "transparency inclusion proof is missing an audit path node",
-  ]);
-  expect(
-    await verifyInclusion({
-      proof: withAuditPath(inclusion.proof, [...path, foreign]),
-    }),
-  ).toEqual([
+  );
+  await expectInclusionRefused(
+    { proof: withAuditPath(inclusion.proof, [...path, foreign]) },
     "invalid_shape",
     "transparency inclusion proof has extra audit path nodes",
-  ]);
-  expect(await verifyInclusion({ leafHash: foreign })).toEqual([
+  );
+  await expectInclusionRefused(
+    { leafHash: foreign },
     "hash_mismatch",
     "transparency inclusion proof root does not match tree head",
-  ]);
+  );
   // Intentional wire-normalization split vs Rust/Lean (`formal/lean/README.md#limits`):
   // TypeScript rejects `proof.treeSize = 0` via `readPositiveInteger` before
   // crossing to Rust, even when `checkpoint.treeSize > 0` (where Rust/Lean
   // return `object_mismatch`).
-  expect(
-    await verifyInclusion({
-      proof: { ...inclusion.proof, treeSize: 0, leafIndex: 0, auditPath: [] },
-    }),
-  ).toEqual([
+  await expectInclusionRefused(
+    { proof: { ...inclusion.proof, treeSize: 0, leafIndex: 0, auditPath: [] } },
     "invalid_shape",
     "transparency inclusion proof.treeSize must be a positive integer",
-  ]);
+  );
 
   const consistency = await honestConsistency(3, 7);
   const nodes = consistency.proof.nodeHashes;
-  const verifyConsistency = async (
-    overrides: Partial<typeof consistency>,
-  ): Promise<Refusal> =>
-    refused(
-      await verifyTransparencyConsistencyProof({
-        ...consistency,
-        ...overrides,
-      }),
-    );
+  const expectConsistencyRefused = expectRefusals(
+    refusedConsistency,
+    consistency,
+  );
 
-  expect(
-    await verifyConsistency({
+  await expectConsistencyRefused(
+    {
       previousCheckpoint: { ...consistency.previousCheckpoint, logId: "other" },
-    }),
-  ).toEqual([
+    },
     "object_mismatch",
     "transparency consistency proof log id does not match",
-  ]);
-  expect(
-    await verifyConsistency({
-      proof: { ...consistency.proof, previousTreeSize: 4 },
-    }),
-  ).toEqual([
+  );
+  await expectConsistencyRefused(
+    { proof: { ...consistency.proof, previousTreeSize: 4 } },
     "object_mismatch",
     "transparency consistency proof previous tree size does not match",
-  ]);
-  expect(
-    await verifyConsistency({ proof: { ...consistency.proof, treeSize: 8 } }),
-  ).toEqual([
+  );
+  await expectConsistencyRefused(
+    { proof: { ...consistency.proof, treeSize: 8 } },
     "object_mismatch",
     "transparency consistency proof tree size does not match",
-  ]);
-  expect(
-    await verifyConsistency({
+  );
+  await expectConsistencyRefused(
+    {
       previousCheckpoint: checkpoint(9, roots[9] ?? ""),
       proof: { ...consistency.proof, previousTreeSize: 9 },
-    }),
-  ).toEqual([
+    },
     "rollback",
     "transparency tree head is older than the local checkpoint",
-  ]);
-  expect(
-    await verifyConsistency({
+  );
+  await expectConsistencyRefused(
+    {
       previousCheckpoint: checkpoint(0, foreign),
       proof: { ...consistency.proof, previousTreeSize: 0 },
-    }),
-  ).toEqual([
+    },
     "hash_mismatch",
     "empty transparency tree checkpoint root is invalid",
-  ]);
-  expect(
-    await verifyConsistency({
+  );
+  await expectConsistencyRefused(
+    {
       previousCheckpoint: checkpoint(7, foreign),
       proof: withNodes({ ...consistency.proof, previousTreeSize: 7 }, []),
-    }),
-  ).toEqual(["equivocation", "same-size transparency tree head root changed"]);
-  expect(
-    await verifyConsistency({
-      proof: withNodes(consistency.proof, nodes.slice(1)),
-    }),
-  ).toEqual([
+    },
+    "equivocation",
+    "same-size transparency tree head root changed",
+  );
+  await expectConsistencyRefused(
+    { proof: withNodes(consistency.proof, nodes.slice(1)) },
     "missing_dependency",
     "transparency consistency proof is missing a node",
-  ]);
-  expect(
-    await verifyConsistency({
-      proof: withNodes(consistency.proof, [...nodes, foreign]),
-    }),
-  ).toEqual([
+  );
+  await expectConsistencyRefused(
+    { proof: withNodes(consistency.proof, [...nodes, foreign]) },
     "invalid_shape",
     "transparency consistency proof has extra nodes",
-  ]);
-  expect(
-    await verifyConsistency({ previousCheckpoint: checkpoint(3, foreign) }),
-  ).toEqual([
+  );
+  await expectConsistencyRefused(
+    { previousCheckpoint: checkpoint(3, foreign) },
     "hash_mismatch",
     "transparency consistency proof previous root mismatch",
-  ]);
-  expect(
-    await verifyConsistency({ checkpoint: checkpoint(7, foreign) }),
-  ).toEqual([
+  );
+  await expectConsistencyRefused(
+    { checkpoint: checkpoint(7, foreign) },
     "hash_mismatch",
     "transparency consistency proof current root mismatch",
-  ]);
+  );
 });

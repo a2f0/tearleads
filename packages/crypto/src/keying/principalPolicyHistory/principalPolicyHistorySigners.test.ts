@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import type { KeyingVerificationResult } from "../core/verificationError";
-import { expectVerificationError } from "../principalPolicy/principalPolicyTestFixtures";
+import {
+  accepted,
+  expectVerificationError,
+} from "../principalPolicy/principalPolicyTestFixtures";
 import { restorePrincipalPolicyHistoryVerifier } from "./principalPolicyHistory";
 import { normalizePrincipalHistoryInput } from "./principalPolicyHistoryChecks";
 import {
@@ -11,13 +13,9 @@ import {
 import {
   historyFixture,
   historyHead,
+  progressProtection,
   roundTripHistoryVerifier,
 } from "./principalPolicyHistoryTestFixtures";
-
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
 
 async function savedAfterFirstPage() {
   const fixture = await historyFixture();
@@ -62,10 +60,7 @@ test("finish returns each signer once, bound to its committed bundle, across a r
 
 test("authenticated progress refuses malformed, duplicate or unordered signers", async () => {
   const { input, verifier } = await savedAfterFirstPage();
-  const protection = {
-    localKey: crypto.getRandomValues(new Uint8Array(32)),
-    context: "history-signer-validation",
-  };
+  const protection = progressProtection("history-signer-validation");
   // Each seal or open takes its own copy of the protection key.
   const own = () =>
     ownPrincipalHistoryProgressProtection(

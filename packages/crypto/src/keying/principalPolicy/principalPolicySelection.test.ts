@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { principalPolicyMatchesReference } from "../containerAccess/containerPathAccess";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import type { VerifiedPrincipalPolicyCurrent } from "../principalPolicyCurrent/principalPolicyCurrent";
 import { createPrincipalPolicyHistoryVerifier } from "../principalPolicyHistory/principalPolicyHistory";
 import {
@@ -8,6 +7,7 @@ import {
   historyHead,
 } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
 import { selectPrincipalPolicyAuthorization } from "./principalPolicySelection";
+import { accepted } from "./principalPolicyTestFixtures";
 import type {
   AnyVerifiedPrincipalPolicy,
   VerifiedPrincipalPolicySelection,
@@ -19,11 +19,6 @@ const isFullPolicy: VerifiedPrincipalPolicySelection extends AnyVerifiedPrincipa
 const isCurrentPolicy: VerifiedPrincipalPolicySelection extends VerifiedPrincipalPolicyCurrent
   ? true
   : false = false;
-
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
 
 async function fixture() {
   const { shared, signer, first, second, third } = await historyFixture();

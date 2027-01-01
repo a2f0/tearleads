@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import {
+  accepted,
   createPolicySigner,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
@@ -11,10 +11,6 @@ import {
 import { verifyPrincipalPolicyCurrent } from "./principalPolicyCurrent";
 import { verifyPrincipalPolicyCurrentSuccessor } from "./principalPolicyCurrentSuccessor";
 
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
 function artifacts(signed: Awaited<ReturnType<typeof signPolicyState>>) {
   const { state, entry, payload, memberEnvelopes } = signed;
   return {

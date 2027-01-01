@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { generateKemSeedAndKeyPair } from "../../encapsulation/generateKeyPair";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import {
+  accepted,
   createPolicySigner,
   policyMember,
   signPolicyState,
@@ -18,11 +18,6 @@ import {
 const assignableToFullPolicy: VerifiedPrincipalPolicyCurrent extends AnyVerifiedPrincipalPolicy
   ? true
   : false = false;
-
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
 
 async function fixture() {
   const signer = await createPolicySigner();

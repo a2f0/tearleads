@@ -53,9 +53,9 @@ async function insertBareUser() {
   return { fingerprint, genesis, kem, signing, userId };
 }
 
-async function rotateBareUserKeyEpoch(
-  user: Awaited<ReturnType<typeof insertBareUser>>,
-) {
+type BareUser = Awaited<ReturnType<typeof insertBareUser>>;
+
+async function rotateBareUserKeyEpoch(user: BareUser) {
   const [genesisRow] = await db
     .select()
     .from(userDeviceStates)
@@ -139,62 +139,91 @@ async function rotateBareUserKeyEpoch(
   };
 }
 
+type GroupKem = ReturnType<typeof generateKemSeedAndKeyPair>;
+type UserKey = Pick<
+  BareUser["genesis"],
+  | "keyEpoch"
+  | "stateHash"
+  | "userEncryptionKem"
+  | "userEncryptionKeyFingerprint"
+>;
+
+/** The group's key wrapped to each member's user key, as their envelopes. */
+async function groupKeyEnvelopes(
+  groupKem: GroupKem,
+  members: readonly (readonly [user: BareUser, key: UserKey])[],
+) {
+  const wraps = await wrapDekForRecipients(
+    groupKem.secretKey,
+    members.map(([, key]) => key.userEncryptionKem.publicKey),
+  );
+  return members.map(([user, key], index) => {
+    const wrap = wraps[index];
+    invariant(wrap, "expected member wrap");
+    return {
+      userId: user.userId,
+      userDeviceStateHash: key.stateHash,
+      userKeyEpoch: key.keyEpoch,
+      memberKeyFingerprint: key.userEncryptionKeyFingerprint,
+      kemCipherText: bytesToBase64(wrap.kemCipherText),
+      wrappedKey: bytesToBase64(wrap.wrappedKey),
+    };
+  });
+}
+
+async function groupKeyFields(groupKem: GroupKem) {
+  return {
+    encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
+    keyFingerprint: await toFingerprint(groupKem.publicKey),
+  };
+}
+
+/** What each signed version of one group policy shares, signed by `signer`. */
+async function groupPolicyBase<Member extends { readonly userId: string }>(
+  groupKem: GroupKem,
+  signer: BareUser,
+  projection: readonly Member[],
+  payload: unknown,
+) {
+  return {
+    principalType: "group" as const,
+    principalId: crypto.randomUUID(),
+    keyEpoch: 1,
+    ...(await groupKeyFields(groupKem)),
+    members: projection.map(({ userId }) => ({ userId })),
+    projection: [...projection],
+    payloadCiphertext: JSON.stringify(payload),
+    signerUserId: signer.userId,
+    signerUserKeyFingerprint: signer.fingerprint,
+    signingPrivateKey: signer.signing.signingPrivateKey,
+  };
+}
+
 test("buildPrincipalMemberEnvelopeRows rejects a group envelope targeting an old userKeyEpoch with 409 state_conflict", async () => {
   const alice = await insertBareUser();
   const bob = await insertBareUser();
   const bobV2 = await rotateBareUserKeyEpoch(bob);
   expect(bobV2.keyEpoch).toBe(2);
 
-  const groupPrincipalId = crypto.randomUUID();
   const groupKem = generateKemSeedAndKeyPair();
   const projection = [
     { userId: alice.userId, role: "admin" as const },
     { userId: bob.userId, role: "member" as const },
   ];
-  const [aliceWrap, staleBobWrap] = await wrapDekForRecipients(
-    groupKem.secretKey,
-    [
-      alice.genesis.userEncryptionKem.publicKey,
-      bob.genesis.userEncryptionKem.publicKey,
-    ],
-  );
-  invariant(aliceWrap && staleBobWrap, "expected member wraps");
-
-  const staleEnvelopes = [
-    {
-      userId: alice.userId,
-      userDeviceStateHash: alice.genesis.stateHash,
-      userKeyEpoch: alice.genesis.keyEpoch,
-      memberKeyFingerprint: alice.genesis.userEncryptionKeyFingerprint,
-      kemCipherText: bytesToBase64(aliceWrap.kemCipherText),
-      wrappedKey: bytesToBase64(aliceWrap.wrappedKey),
-    },
-    {
-      userId: bob.userId,
-      userDeviceStateHash: bob.genesis.stateHash,
-      userKeyEpoch: bob.genesis.keyEpoch,
-      memberKeyFingerprint: bob.genesis.userEncryptionKeyFingerprint,
-      kemCipherText: bytesToBase64(staleBobWrap.kemCipherText),
-      wrappedKey: bytesToBase64(staleBobWrap.wrappedKey),
-    },
-  ];
+  const baseGroup = await groupPolicyBase(groupKem, alice, projection, {
+    members: projection,
+  });
+  const staleEnvelopes = await groupKeyEnvelopes(groupKem, [
+    [alice, alice.genesis],
+    [bob, bob.genesis],
+  ]);
   const staleState = await storePrincipalState(
     await signPrincipalStateBundle({
-      principalType: "group",
-      principalId: groupPrincipalId,
+      ...baseGroup,
       version: 1,
       prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
-      keyFingerprint: await toFingerprint(groupKem.publicKey),
-      members: projection.map(({ userId }) => ({ userId })),
       memberEnvelopes: staleEnvelopes,
-      projection,
-      payloadCiphertext: JSON.stringify({ members: projection }),
       signedAt: new Date("2026-04-08T00:05:00.000Z").toISOString(),
-      signerUserId: alice.userId,
-      signerUserKeyFingerprint: alice.fingerprint,
-      signingPrivateKey: alice.signing.signingPrivateKey,
     }),
     db,
   );
@@ -204,7 +233,7 @@ test("buildPrincipalMemberEnvelopeRows rejects a group envelope targeting an old
     await replacePrincipalMemberEnvelopesInTestTransaction(
       {
         principalType: "group",
-        principalId: groupPrincipalId,
+        principalId: baseGroup.principalId,
         stateHash: staleState.stateHash,
         envelopes: staleEnvelopes,
       },
@@ -222,47 +251,24 @@ test("buildPrincipalMemberEnvelopeRows rejects a group envelope targeting an old
   expect(toPrincipalPolicyError(caught)).toMatchObject({ status: 409 });
 
   // Wrapping to Bob's current v2 userKeyEpoch succeeds on the next state.
-  const [freshBobWrap] = await wrapDekForRecipients(groupKem.secretKey, [
-    bobV2.userEncryptionKem.publicKey,
-  ]);
-  invariant(freshBobWrap, "expected fresh Bob wrap");
-  const firstStaleEnvelope = staleEnvelopes[0];
-  invariant(firstStaleEnvelope, "expected Alice stale envelope");
   const currentEnvelopes = [
-    firstStaleEnvelope,
-    {
-      userId: bob.userId,
-      userDeviceStateHash: bobV2.stateHash,
-      userKeyEpoch: bobV2.keyEpoch,
-      memberKeyFingerprint: bobV2.userEncryptionKeyFingerprint,
-      kemCipherText: bytesToBase64(freshBobWrap.kemCipherText),
-      wrappedKey: bytesToBase64(freshBobWrap.wrappedKey),
-    },
+    ...staleEnvelopes.slice(0, 1),
+    ...(await groupKeyEnvelopes(groupKem, [[bob, bobV2]])),
   ];
   const currentState = await storePrincipalState(
     await signPrincipalStateBundle({
-      principalType: "group",
-      principalId: groupPrincipalId,
+      ...baseGroup,
       version: 2,
       prevStateHash: staleState.stateHash,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
-      keyFingerprint: await toFingerprint(groupKem.publicKey),
-      members: projection.map(({ userId }) => ({ userId })),
       memberEnvelopes: currentEnvelopes,
-      projection,
-      payloadCiphertext: JSON.stringify({ members: projection }),
       signedAt: new Date("2026-04-08T00:06:00.000Z").toISOString(),
-      signerUserId: alice.userId,
-      signerUserKeyFingerprint: alice.fingerprint,
-      signingPrivateKey: alice.signing.signingPrivateKey,
     }),
     db,
   );
   const stored = await replacePrincipalMemberEnvelopesInTestTransaction(
     {
       principalType: "group",
-      principalId: groupPrincipalId,
+      principalId: baseGroup.principalId,
       stateHash: currentState.stateHash,
       envelopes: currentEnvelopes,
     },
@@ -320,79 +326,52 @@ test("loadCurrentUserDeviceHeads and loadUserDeviceStatesByHash correlate epoch 
 test("unchanged-epoch principal policy grant update carries over stale member envelopes after device removal", async () => {
   const alice = await insertBareUser();
   const bob = await insertBareUser();
-  const groupPrincipalId = crypto.randomUUID();
   const groupKem = generateKemSeedAndKeyPair();
   const identityTrustDomain = "https://api.example.test";
+  const boundMember = async <Role extends string>(
+    user: BareUser,
+    role: Role,
+  ) => ({
+    userId: user.userId,
+    role,
+    identityBundleFingerprint: await computeUserIdentityBundleFingerprint({
+      identityTrustDomain,
+      userId: user.userId,
+      signingPublicKey: user.signing.signingPublicKey,
+      encapsulationPublicKey: user.kem.publicKey,
+    }),
+  });
+  const store = (
+    bundle: Awaited<ReturnType<typeof signPrincipalStateBundle>>,
+  ) =>
+    db.transaction((tx) =>
+      storeVerifiedPrincipalPolicyInTransaction(bundle, tx, {
+        identityTrustDomain,
+      }),
+    );
   const projection = [
-    {
-      userId: alice.userId,
-      role: "admin" as const,
-      identityBundleFingerprint: await computeUserIdentityBundleFingerprint({
-        identityTrustDomain,
-        userId: alice.userId,
-        signingPublicKey: alice.signing.signingPublicKey,
-        encapsulationPublicKey: alice.kem.publicKey,
-      }),
-    },
-    {
-      userId: bob.userId,
-      role: "member" as const,
-      identityBundleFingerprint: await computeUserIdentityBundleFingerprint({
-        identityTrustDomain,
-        userId: bob.userId,
-        signingPublicKey: bob.signing.signingPublicKey,
-        encapsulationPublicKey: bob.kem.publicKey,
-      }),
-    },
+    await boundMember(alice, "admin" as const),
+    await boundMember(bob, "member" as const),
   ];
-  const [aliceWrap, bobWrap] = await wrapDekForRecipients(groupKem.secretKey, [
-    alice.genesis.userEncryptionKem.publicKey,
-    bob.genesis.userEncryptionKem.publicKey,
+  const staleMembers = [
+    [alice, alice.genesis],
+    [bob, bob.genesis],
+  ] as const;
+  const initialEnvelopes = await groupKeyEnvelopes(groupKem, staleMembers);
+  expect(initialEnvelopes.map(({ userKeyEpoch }) => userKeyEpoch)).toEqual([
+    1, 1,
   ]);
-  invariant(aliceWrap && bobWrap, "expected member wraps");
-  const initialEnvelopes = [
-    {
-      userId: alice.userId,
-      userDeviceStateHash: alice.genesis.stateHash,
-      userKeyEpoch: 1,
-      memberKeyFingerprint: alice.genesis.userEncryptionKeyFingerprint,
-      kemCipherText: bytesToBase64(aliceWrap.kemCipherText),
-      wrappedKey: bytesToBase64(aliceWrap.wrappedKey),
-    },
-    {
-      userId: bob.userId,
-      userDeviceStateHash: bob.genesis.stateHash,
-      userKeyEpoch: 1,
-      memberKeyFingerprint: bob.genesis.userEncryptionKeyFingerprint,
-      kemCipherText: bytesToBase64(bobWrap.kemCipherText),
-      wrappedKey: bytesToBase64(bobWrap.wrappedKey),
-    },
-  ];
-  const baseGroup = {
-    principalType: "group" as const,
-    principalId: groupPrincipalId,
-    encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
-    keyFingerprint: await toFingerprint(groupKem.publicKey),
-    members: projection.map(({ userId }) => ({ userId })),
-    projection,
-    payloadCiphertext: JSON.stringify({ name: "Shared" }),
-    signerUserId: alice.userId,
-    signerUserKeyFingerprint: alice.fingerprint,
-    signingPrivateKey: alice.signing.signingPrivateKey,
-  };
+  const baseGroup = await groupPolicyBase(groupKem, alice, projection, {
+    name: "Shared",
+  });
   const v1Bundle = await signPrincipalStateBundle({
     ...baseGroup,
     version: 1,
     prevStateHash: null,
-    keyEpoch: 1,
     memberEnvelopes: initialEnvelopes,
     signedAt: new Date("2026-04-08T00:00:00.000Z").toISOString(),
   });
-  const v1State = await db.transaction((tx) =>
-    storeVerifiedPrincipalPolicyInTransaction(v1Bundle, tx, {
-      identityTrustDomain: "https://api.example.test",
-    }),
-  );
+  const v1State = await store(v1Bundle);
 
   // Bob removes a device, advancing his userKeyEpoch to 2.
   const bobV2 = await rotateBareUserKeyEpoch(bob);
@@ -404,96 +383,45 @@ test("unchanged-epoch principal policy grant update carries over stale member en
     ...baseGroup,
     version: 2,
     prevStateHash: v1State.stateHash,
-    keyEpoch: 1,
     memberEnvelopes: initialEnvelopes,
     grants: [{ containerId: crypto.randomUUID(), accessLevel: "write" }],
     signedAt: new Date("2026-04-08T00:05:00.000Z").toISOString(),
   });
-  const v2State = await db.transaction((tx) =>
-    storeVerifiedPrincipalPolicyInTransaction(v2GrantBundle, tx, {
-      identityTrustDomain: "https://api.example.test",
-    }),
-  );
+  const v2State = await store(v2GrantBundle);
   expect(v2State.version).toBe(2);
 
   // A same-key-epoch commit that replaces Bob's envelope with newly minted
   // bytes still targeting Bob's stale epoch-1 key must NOT qualify for
   // carry-over and must be rejected with 409.
-  const [freshStaleBobWrap] = await wrapDekForRecipients(groupKem.secretKey, [
-    bob.genesis.userEncryptionKem.publicKey,
-  ]);
-  invariant(freshStaleBobWrap, "expected fresh stale bob wrap");
   const modifiedSameEpochBundle = await signPrincipalStateBundle({
     ...baseGroup,
     version: 3,
     prevStateHash: v2State.stateHash,
-    keyEpoch: 1,
     memberEnvelopes: [
-      initialEnvelopes[0] as NonNullable<(typeof initialEnvelopes)[number]>,
-      {
-        userId: bob.userId,
-        userDeviceStateHash: bob.genesis.stateHash,
-        userKeyEpoch: 1,
-        memberKeyFingerprint: bob.genesis.userEncryptionKeyFingerprint,
-        kemCipherText: bytesToBase64(freshStaleBobWrap.kemCipherText),
-        wrappedKey: bytesToBase64(freshStaleBobWrap.wrappedKey),
-      },
+      ...initialEnvelopes.slice(0, 1),
+      ...(await groupKeyEnvelopes(groupKem, [[bob, bob.genesis]])),
     ],
     grants: v2GrantBundle.grants,
     signedAt: new Date("2026-04-08T00:08:00.000Z").toISOString(),
   });
-  await expect(
-    db.transaction((tx) =>
-      storeVerifiedPrincipalPolicyInTransaction(modifiedSameEpochBundle, tx, {
-        identityTrustDomain: "https://api.example.test",
-      }),
-    ),
-  ).rejects.toThrow("Principal member envelope user key epoch is stale");
+  await expect(store(modifiedSameEpochBundle)).rejects.toThrow(
+    "Principal member envelope user key epoch is stale",
+  );
 
   // Rotating the group key (keyEpoch=2) while still targeting Bob's stale
   // epoch-1 key must be rejected with 409.
   const rotatedKem = generateKemSeedAndKeyPair();
-  const [rotAliceWrap, staleRotBobWrap] = await wrapDekForRecipients(
-    rotatedKem.secretKey,
-    [
-      alice.genesis.userEncryptionKem.publicKey,
-      bob.genesis.userEncryptionKem.publicKey,
-    ],
-  );
-  invariant(rotAliceWrap && staleRotBobWrap, "expected rotated wraps");
   const staleRotationBundle = await signPrincipalStateBundle({
     ...baseGroup,
     version: 3,
     prevStateHash: v2State.stateHash,
     keyEpoch: 2,
-    encapsulationPublicKey: bytesToBase64(rotatedKem.publicKey),
-    keyFingerprint: await toFingerprint(rotatedKem.publicKey),
-    memberEnvelopes: [
-      {
-        userId: alice.userId,
-        userDeviceStateHash: alice.genesis.stateHash,
-        userKeyEpoch: 1,
-        memberKeyFingerprint: alice.genesis.userEncryptionKeyFingerprint,
-        kemCipherText: bytesToBase64(rotAliceWrap.kemCipherText),
-        wrappedKey: bytesToBase64(rotAliceWrap.wrappedKey),
-      },
-      {
-        userId: bob.userId,
-        userDeviceStateHash: bob.genesis.stateHash,
-        userKeyEpoch: 1,
-        memberKeyFingerprint: bob.genesis.userEncryptionKeyFingerprint,
-        kemCipherText: bytesToBase64(staleRotBobWrap.kemCipherText),
-        wrappedKey: bytesToBase64(staleRotBobWrap.wrappedKey),
-      },
-    ],
+    ...(await groupKeyFields(rotatedKem)),
+    memberEnvelopes: await groupKeyEnvelopes(rotatedKem, staleMembers),
     grants: v2GrantBundle.grants,
     signedAt: new Date("2026-04-08T00:10:00.000Z").toISOString(),
   });
-  await expect(
-    db.transaction((tx) =>
-      storeVerifiedPrincipalPolicyInTransaction(staleRotationBundle, tx, {
-        identityTrustDomain: "https://api.example.test",
-      }),
-    ),
-  ).rejects.toThrow("Principal member envelope user key epoch is stale");
+  await expect(store(staleRotationBundle)).rejects.toThrow(
+    "Principal member envelope user key epoch is stale",
+  );
 });

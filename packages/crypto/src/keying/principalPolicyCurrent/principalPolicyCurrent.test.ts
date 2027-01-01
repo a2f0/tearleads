@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import { verifyPrincipalPolicyCheckpoint } from "../principalPolicy/principalPolicy";
 import {
+  accepted,
   createPolicySigner,
   policyMember,
   signPolicyState,
@@ -15,11 +15,6 @@ import {
   historyHead,
 } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
 import { verifyPrincipalPolicyCurrent } from "./principalPolicyCurrent";
-
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
 
 async function fixture() {
   const signer = await createPolicySigner();

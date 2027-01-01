@@ -5,44 +5,30 @@ import {
 } from "../principalPolicy/principalPolicyTestFixtures";
 import { createPrincipalPolicyHistoryVerifier } from "./principalPolicyHistory";
 import {
+  expectPageAccepted,
+  expectPageRefused,
   historyFixture,
   historyHead,
 } from "./principalPolicyHistoryTestFixtures";
 import { PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT } from "./principalPolicyHistoryTypes";
 
 test("paged verification keeps requested entries, the checkpoint and exact head", async () => {
-  const { shared, signer, first, second, third } = await historyFixture();
+  const { scope, signer, first, second, third } = await historyFixture();
   const verifier = createPrincipalPolicyHistoryVerifier({
-    principalId: shared.principalId,
-    principalType: "group",
+    ...scope,
     retainedReferences: [historyHead(first.state)],
     localCheckpoint: {
-      principalId: shared.principalId,
-      principalType: "group",
+      ...scope,
       version: 2,
       stateHash: second.state.stateHash,
     },
   });
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry, second.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [first.entry, second.entry], [signer]);
   expectVerificationError(
     verifier.finish(historyHead(third.state)),
     "missing_dependency",
   );
-  expect(
-    (
-      await verifier.append({
-        entries: [third.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [third.entry], [signer]);
   const result = verifier.finish(historyHead(third.state));
   if (!result.ok) throw result.error;
   expect(
@@ -63,38 +49,23 @@ test("paged verification keeps requested entries, the checkpoint and exact head"
 test("a forged final signature cannot publish any part of its page", async () => {
   const { create, signer, first, second, third } = await historyFixture();
   const verifier = create();
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [first.entry], [signer]);
   const forged = {
     ...third.entry,
     state: { ...third.state, signature: first.state.signature },
   };
-  expectVerificationError(
-    await verifier.append({
-      entries: [second.entry, forged],
-      signerPublicKeys: [signer],
-    }),
+  await expectPageRefused(
+    verifier,
     "signature_mismatch",
+    [second.entry, forged],
+    [signer],
   );
   expect(verifier.finish(historyHead(first.state)).ok).toBe(true);
   expectVerificationError(
     verifier.finish(historyHead(second.state)),
     "missing_dependency",
   );
-  expect(
-    (
-      await verifier.append({
-        entries: [second.entry, third.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [second.entry, third.entry], [signer]);
   expect(verifier.finish(historyHead(third.state)).ok).toBe(true);
 });
 
@@ -102,46 +73,27 @@ test("page boundaries reject skipped, replayed, and forked predecessors", async 
   const { create, shared, signer, first, second, third } =
     await historyFixture();
   const verifier = create();
-  expectVerificationError(
-    await verifier.append({
-      entries: [second.entry],
-      signerPublicKeys: [signer],
-    }),
+  await expectPageRefused(
+    verifier,
     "stale_predecessor",
+    [second.entry],
+    [signer],
   );
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [first.entry], [signer]);
   for (const entry of [first.entry, third.entry])
-    expectVerificationError(
-      await verifier.append({ entries: [entry], signerPublicKeys: [signer] }),
-      "stale_predecessor",
-    );
+    await expectPageRefused(verifier, "stale_predecessor", [entry], [signer]);
   const forked = await signPolicyState({
     ...shared,
     version: 2,
     prevStateHash: "a".repeat(64),
   });
-  expectVerificationError(
-    await verifier.append({
-      entries: [forked.entry],
-      signerPublicKeys: [signer],
-    }),
+  await expectPageRefused(
+    verifier,
     "stale_predecessor",
+    [forked.entry],
+    [signer],
   );
-  expect(
-    (
-      await verifier.append({
-        entries: [second.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [second.entry], [signer]);
 });
 
 test("owned page bytes and returned snapshots cannot alter verified progress", async () => {
@@ -155,13 +107,7 @@ test("owned page bytes and returned snapshots cannot alter verified progress", a
   });
   entry.state.stateHash = "a".repeat(64);
   key.signingPublicKey.fill(0);
-  expectVerificationError(
-    await verifier.append({
-      entries: [first.entry],
-      signerPublicKeys: [signer],
-    }),
-    "invalid_shape",
-  );
+  await expectPageRefused(verifier, "invalid_shape", [first.entry], [signer]);
   expectVerificationError(
     verifier.finish(historyHead(first.state)),
     "invalid_shape",
@@ -176,14 +122,7 @@ test("owned page bytes and returned snapshots cannot alter verified progress", a
     identityBundleFingerprint: string;
   }[];
   projection.splice(0);
-  expect(
-    (
-      await verifier.append({
-        entries: [second.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [second.entry], [signer]);
 });
 
 test("per-page entry budgets reject overload without imposing a lifetime cutoff", async () => {
@@ -193,40 +132,21 @@ test("per-page entry budgets reject overload without imposing a lifetime cutoff"
     [],
     Array(PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT + 1).fill(first.entry),
   ])
-    expectVerificationError(
-      await verifier.append({ entries, signerPublicKeys: [signer] }),
-      "invalid_shape",
-    );
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+    await expectPageRefused(verifier, "invalid_shape", entries, [signer]);
+  await expectPageAccepted(verifier, [first.entry], [signer]);
 });
 
 test("paged verification preserves rollback checks against a newer checkpoint", async () => {
-  const { shared, signer, first, second } = await historyFixture();
+  const { scope, signer, first, second } = await historyFixture();
   const verifier = createPrincipalPolicyHistoryVerifier({
-    principalId: shared.principalId,
-    principalType: "group",
+    ...scope,
     localCheckpoint: {
-      principalId: shared.principalId,
-      principalType: "group",
+      ...scope,
       version: 3,
       stateHash: "a".repeat(64),
     },
   });
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry, second.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [first.entry, second.entry], [signer]);
   expectVerificationError(
     verifier.finish(historyHead(second.state)),
     "rollback",
@@ -234,7 +154,8 @@ test("paged verification preserves rollback checks against a newer checkpoint", 
 });
 
 test("a checkpoint conflict rejects the page immediately and permits the correct retry", async () => {
-  const { shared, signer, first, second, third } = await historyFixture();
+  const { scope, shared, signer, first, second, third } =
+    await historyFixture();
   const alternate = await signPolicyState({
     ...shared,
     version: 2,
@@ -242,99 +163,64 @@ test("a checkpoint conflict rejects the page immediately and permits the correct
     signedAt: "2026-01-02T00:00:00.000Z",
   });
   const verifier = createPrincipalPolicyHistoryVerifier({
-    principalId: shared.principalId,
-    principalType: "group",
+    ...scope,
     localCheckpoint: {
-      principalId: shared.principalId,
-      principalType: "group",
+      ...scope,
       version: 2,
       stateHash: alternate.state.stateHash,
     },
   });
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
-  expectVerificationError(
-    await verifier.append({
-      entries: [
-        {
-          ...second.entry,
-          state: { ...second.state, signature: first.state.signature },
-        },
-      ],
-      signerPublicKeys: [signer],
-    }),
+  await expectPageAccepted(verifier, [first.entry], [signer]);
+  await expectPageRefused(
+    verifier,
     "signature_mismatch",
+    [
+      {
+        ...second.entry,
+        state: { ...second.state, signature: first.state.signature },
+      },
+    ],
+    [signer],
   );
-  expectVerificationError(
-    await verifier.append({
-      entries: [second.entry, third.entry],
-      signerPublicKeys: [signer],
-    }),
+  await expectPageRefused(
+    verifier,
     "equivocation",
+    [second.entry, third.entry],
+    [signer],
   );
-  expect(
-    (
-      await verifier.append({
-        entries: [alternate.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [alternate.entry], [signer]);
   expect(verifier.finish(historyHead(alternate.state)).ok).toBe(true);
 });
 
 test("a local checkpoint cannot replace an omitted verified prefix", async () => {
-  const { shared, signer, first, second } = await historyFixture();
+  const { scope, signer, first, second } = await historyFixture();
   const verifier = createPrincipalPolicyHistoryVerifier({
-    principalId: shared.principalId,
-    principalType: "group",
+    ...scope,
     localCheckpoint: {
-      principalId: shared.principalId,
-      principalType: "group",
+      ...scope,
       version: 1,
       stateHash: first.state.stateHash,
     },
   });
-  expectVerificationError(
-    await verifier.append({
-      entries: [second.entry],
-      signerPublicKeys: [signer],
-    }),
+  await expectPageRefused(
+    verifier,
     "stale_predecessor",
+    [second.entry],
+    [signer],
   );
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry, second.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [first.entry, second.entry], [signer]);
   expect(verifier.finish(historyHead(second.state)).ok).toBe(true);
 });
 
 test("a requested historical reference must match all authenticated head fields", async () => {
-  const { shared, signer, first } = await historyFixture();
+  const { scope, signer, first } = await historyFixture();
   const verifier = createPrincipalPolicyHistoryVerifier({
-    principalId: shared.principalId,
-    principalType: "group",
+    ...scope,
     retainedReferences: [
       { ...historyHead(first.state), keyFingerprint: "a".repeat(64) },
     ],
   });
-  expectVerificationError(
-    await verifier.append({
-      entries: [first.entry],
-      signerPublicKeys: [signer],
-    }),
-    "hash_mismatch",
-  );
+  await expectPageRefused(verifier, "hash_mismatch", [first.entry], [signer]);
   expectVerificationError(
     verifier.finish(historyHead(first.state)),
     "missing_dependency",
