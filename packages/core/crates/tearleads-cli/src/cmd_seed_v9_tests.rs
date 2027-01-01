@@ -6,7 +6,6 @@
 //! - `todo_list` (`id`, `parentRef`, `assigneeContact`, `dueOffsetDays`)
 //! - `SeedV9Report` stdout summary + rerun idempotency + `tearleads verify-seed`
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use loro::LoroDoc;
@@ -24,8 +23,8 @@ use tearleads_host::targets::TargetName;
 
 use crate::args::GlobalOptions;
 use crate::cli_transfer_mock_server::TransferMockServer;
-use crate::cli_transfer_mock_state::{StoredContainer, StoredDoc};
-use crate::cli_transfer_tests::make_transfer_env;
+use crate::cli_transfer_mock_state::StoredContainer;
+use crate::cli_transfer_tests::TransferBench;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, open_account_store, resolve_credential};
 use crate::online_sync_mock_crypto::{CTR_ROOT, ORG_PERSONAL, USER_ID};
@@ -200,20 +199,7 @@ fn seed_server_doc(
             update_id,
         },
     )?;
-    let _ = st.docs.insert(
-        doc_id.to_owned(),
-        StoredDoc {
-            id: built.id,
-            org_id: built.org_id,
-            container_id: built.container_id,
-            manifest_hash: built.manifest_hash,
-            bundle: built.bundle,
-            history: Vec::new(),
-            kek_targets: built.kek_targets,
-            content_key_bundle: built.content_key_bundle,
-            updates: vec![built.sync_update],
-        },
-    );
+    let _ = st.docs.insert(doc_id.to_owned(), built.into());
     Ok(())
 }
 
@@ -229,14 +215,14 @@ pub(crate) struct V9Bench {
 
 impl V9Bench {
     pub(crate) fn start(fill: u8, name: &str) -> Result<Self, CliError> {
-        let server =
-            TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-        let tmp = TempDirGuard::new(name)?;
-        let data_dir = tmp.path().join("data");
+        let TransferBench {
+            mut env,
+            server,
+            tmp,
+            ..
+        } = TransferBench::start(fill, name)?;
         let dataset_dir = tmp.path().join("v9-genesis");
-        fs::create_dir_all(&data_dir)?;
         write_v9_cli_dataset(&dataset_dir)?;
-        let mut env = make_transfer_env(Some(data_dir), &server, fill)?;
         let (org_profile_id, self_doc_id) = preseed_bootstrap_docs(&server, &mut env, &tmp)?;
         Ok(Self {
             env,

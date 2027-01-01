@@ -160,15 +160,7 @@ where
     }
     .seal_bytes(crypto, rng, &update_id, seed.updates)?;
     let initial_sync = json!({ "outgoingUpdates": [sealed.wire.to_json()] });
-    let serialized_len = serde_json::to_string(&initial_sync).map_or(usize::MAX, |s| s.len());
-    if serialized_len <= MAX_DOCUMENT_SYNC_REQUEST_BYTES {
-        Ok(Some((update_id, initial_sync)))
-    } else {
-        Err(SeedError::InvalidSpec(format!(
-            "seeded document {} initialSync payload ({serialized_len} bytes) exceeds MAX_DOCUMENT_SYNC_REQUEST_BYTES ({MAX_DOCUMENT_SYNC_REQUEST_BYTES})",
-            seed.document_id
-        )))
-    }
+    Ok(Some((update_id, initial_sync)))
 }
 
 struct SignedCreateArtifacts {
@@ -321,21 +313,62 @@ fn sign_link_and_key_bundle<R: RngPort + ?Sized>(
     })
 }
 
-/// Builds a complete signed `POST /documents` create plan (DEK minting, ML-KEM
-/// container wrap, `document.link` access event, link-set manifest, signed
-/// `contentKeyBundle`, and encrypted `initialSync` seed update with signed
-/// `WriteHeader`) from a container `writer_projection` and [`BuiltSeedDocument`].
+/// Builds the create plan of a seeded document, like [`build_document_create_plan`].
 ///
 /// # Errors
-/// Returns [`SeedError::InvalidSpec`] on a malformed container projection or an
-/// update that is too large to send, and [`SeedError::Sync`] on a malformed update
-/// or cryptographic failure.
+/// As [`build_document_create_plan`], and [`SeedError::InvalidSpec`] on an update
+/// that is too large to send.
 pub fn build_seeded_document_create_plan<C, R>(
     crypto: &C,
     rng: &mut R,
     container_projection: &Value,
     document_id: &str,
     built: &BuiltSeedDocument,
+    author: &ContainerMutationAuthor,
+    signed_at: &str,
+) -> Result<SeededDocumentCreatePlan, SeedError>
+where
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let plan = build_document_create_plan(
+        crypto,
+        rng,
+        container_projection,
+        document_id,
+        &built.updates,
+        author,
+        signed_at,
+    )?;
+    let serialized_len = plan.request.get("initialSync").map_or(0, |initial_sync| {
+        serde_json::to_string(initial_sync).map_or(usize::MAX, |s| s.len())
+    });
+    if serialized_len <= MAX_DOCUMENT_SYNC_REQUEST_BYTES {
+        Ok(plan)
+    } else {
+        Err(SeedError::InvalidSpec(format!(
+            "seeded document {document_id} initialSync payload ({serialized_len} bytes) exceeds MAX_DOCUMENT_SYNC_REQUEST_BYTES ({MAX_DOCUMENT_SYNC_REQUEST_BYTES})"
+        )))
+    }
+}
+
+/// Builds a complete signed `POST /documents` create plan (DEK minting, ML-KEM
+/// container wrap, `document.link` access event, link-set manifest, signed
+/// `contentKeyBundle`, and, unless `updates` is empty, the encrypted `initialSync`
+/// update with signed `WriteHeader`) from a container `writer_projection`.
+///
+/// # Errors
+/// Returns [`SeedError::InvalidSpec`] or [`SeedError::Sync`] if the container
+/// projection is malformed. Returns the latter also if the folder's key has to be
+/// renewed first
+/// ([`ContainerKekRepairRequired`](crate::sync::SyncError::ContainerKekRepairRequired)),
+/// the update is malformed, or cryptography fails.
+pub fn build_document_create_plan<C, R>(
+    crypto: &C,
+    rng: &mut R,
+    container_projection: &Value,
+    document_id: &str,
+    updates: &[u8],
     author: &ContainerMutationAuthor,
     signed_at: &str,
 ) -> Result<SeededDocumentCreatePlan, SeedError>
@@ -353,7 +386,7 @@ where
         &signed,
         &InitialSyncSeed {
             document_id,
-            updates: &built.updates,
+            updates,
             author,
             signed_at,
         },

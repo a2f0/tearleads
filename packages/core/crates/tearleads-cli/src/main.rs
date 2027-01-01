@@ -138,6 +138,8 @@ mod keepass_map_tests;
 #[path = "keepass/keepass_tests.rs"]
 mod keepass_tests;
 #[cfg(test)]
+mod mock_http;
+#[cfg(test)]
 #[path = "sync/online_sync_doc_lanes_tests.rs"]
 mod online_sync_doc_lanes_tests;
 #[cfg(test)]
@@ -149,6 +151,9 @@ mod online_sync_keys_tests;
 #[cfg(test)]
 #[path = "sync/online_sync_lanes_tests.rs"]
 mod online_sync_lanes_tests;
+#[cfg(test)]
+#[path = "sync/online_sync_mock_answers.rs"]
+mod online_sync_mock_answers;
 #[cfg(test)]
 #[path = "sync/online_sync_mock_attachments.rs"]
 mod online_sync_mock_attachments;

@@ -1,11 +1,8 @@
 use std::collections::VecDeque;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError, RngPort};
@@ -13,9 +10,6 @@ use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::{derive_identity_key_pairs, seed_phrase_from_entropy};
-use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::pqc::ml_dsa87_verify;
-use tearleads_engine::sync::crypto::auth_challenge_signing_bytes;
 use tearleads_engine::sync::hex_lower;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
@@ -25,6 +19,10 @@ use zeroize::Zeroizing;
 
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
+use crate::mock_http::{
+    MockAccount, MockBody, MockHttpServer, MockListener, MockRequest, has_signed_challenge,
+    sign_in_answer, sign_in_fingerprint,
+};
 use crate::runner::run_cli;
 
 pub(crate) struct MockIo {
@@ -201,119 +199,71 @@ pub(crate) struct MockAuthServer {
     pub(crate) origin: String,
     pub(crate) logout_calls: Arc<AtomicUsize>,
     pub(crate) fail_logout: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-    handle: Option<thread::JoinHandle<()>>,
+    _http: MockHttpServer,
 }
 
 impl MockAuthServer {
+    /// Serves the sign-ins of `identities`: their fingerprints, users and keys.
     pub(crate) fn start(
         expected_sign_origin: String,
         identities: Vec<(String, String, Vec<u8>)>,
     ) -> Result<Self, CliError> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let addr = listener.local_addr()?;
-        listener.set_nonblocking(true)?;
-        let origin = format!("http://127.0.0.1:{}", addr.port());
+        let listener = MockListener::bind()?;
+        let sign_origin = listener.sign_origin(expected_sign_origin);
         let logout_calls = Arc::new(AtomicUsize::new(0));
         let fail_logout = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(AtomicBool::new(false));
         let logouts_bg = Arc::clone(&logout_calls);
         let fail_logout_bg = Arc::clone(&fail_logout);
-        let stop_bg = Arc::clone(&stop);
-        let challenge_hex = "a".repeat(64);
-        let sign_origin = if expected_sign_origin.is_empty() {
-            origin.clone()
-        } else {
-            expected_sign_origin
-        };
-
-        let handle = thread::spawn(move || {
-            while !stop_bg.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let _ = stream.set_nonblocking(false);
-                        handle_http_conn(
-                            &mut stream,
-                            &sign_origin,
-                            &challenge_hex,
-                            &identities,
-                            &logouts_bg,
-                            &fail_logout_bg,
-                        );
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(std::time::Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-
         Ok(Self {
-            origin,
+            origin: listener.origin.clone(),
             logout_calls,
             fail_logout,
-            stop,
-            handle: Some(handle),
+            _http: listener.serve(move |request| {
+                let (status, answer) = answer_auth_request(
+                    request,
+                    &sign_origin,
+                    &identities,
+                    &logouts_bg,
+                    &fail_logout_bg,
+                );
+                (status, MockBody::Json(answer))
+            }),
         })
     }
 }
 
-impl Drop for MockAuthServer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
-    }
-}
-
-fn handle_http_conn(
-    stream: &mut std::net::TcpStream,
+fn answer_auth_request(
+    request: &MockRequest,
     sign_origin: &str,
-    challenge_hex: &str,
     identities: &[(String, String, Vec<u8>)],
     logout_calls: &AtomicUsize,
     fail_logout: &AtomicBool,
-) {
-    let Ok(cloned) = stream.try_clone() else {
-        return;
-    };
-    let mut reader = BufReader::new(cloned);
-    let mut req_line = String::new();
-    if reader.read_line(&mut req_line).is_err() {
-        return;
-    }
-    let mut parts = req_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let path = parts.next().unwrap_or("");
-    let mut content_len = 0_usize;
-    let mut has_bearer = false;
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).is_err() || line == "\r\n" || line.is_empty() {
-            break;
-        }
-        let lower = line.to_ascii_lowercase();
-        if let Some(v) = lower.strip_prefix("content-length:") {
-            content_len = v.trim().parse::<usize>().unwrap_or(0);
-        }
-        if lower.starts_with("authorization: bearer tok-") {
-            has_bearer = true;
-        }
-    }
-    let mut body_bytes = vec![0_u8; content_len];
-    if content_len > 0 && reader.read_exact(&mut body_bytes).is_err() {
-        return;
-    }
-    let body_json: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
-
-    let (status, resp_json) = match (method, path) {
+) -> (u16, Value) {
+    let challenge_hex = "a".repeat(64);
+    let signed_in = request.token.starts_with("tok-");
+    match (request.method.as_str(), request.path.as_str()) {
         ("POST", "/auth/challenge") => (200, json!({ "challenge": challenge_hex })),
         ("POST", "/auth/verify") => {
-            verify_auth_req(&body_json, sign_origin, challenge_hex, identities)
+            let body = &request.body;
+            let user_id = identities
+                .iter()
+                .find(|(fingerprint, _, _)| fingerprint == sign_in_fingerprint(body))
+                .filter(|(_, _, key)| has_signed_challenge(body, sign_origin, &challenge_hex, key))
+                .map(|(_, user_id, _)| user_id);
+            let token = user_id.map(|user_id| format!("tok-{user_id}"));
+            sign_in_answer(
+                user_id
+                    .zip(token.as_deref())
+                    .map(|(user_id, token)| MockAccount {
+                        token,
+                        user_id,
+                        organization_id: "org-personal",
+                        root_container_id: "root-1",
+                    })
+                    .as_ref(),
+            )
         }
-        ("GET", "/organization-memberships") if has_bearer => (
+        ("GET", "/organization-memberships") if signed_in => (
             200,
             json!({
                 "memberships": [
@@ -334,7 +284,7 @@ fn handle_http_conn(
                 ]
             }),
         ),
-        ("POST", "/auth/logout") if has_bearer => {
+        ("POST", "/auth/logout") if signed_in => {
             if fail_logout.load(Ordering::Relaxed) {
                 (500, json!({ "error": "logout unavailable" }))
             } else {
@@ -343,51 +293,6 @@ fn handle_http_conn(
             }
         }
         _ => (404, json!({ "error": "not found" })),
-    };
-
-    let payload = resp_json.to_string();
-    let header = format!(
-        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
-    );
-    let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(payload.as_bytes());
-    let _ = stream.flush();
-}
-
-fn verify_auth_req(
-    body_json: &Value,
-    sign_origin: &str,
-    challenge_hex: &str,
-    identities: &[(String, String, Vec<u8>)],
-) -> (u16, Value) {
-    let fp = body_json
-        .get("fingerprint")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let sig_b64 = body_json
-        .get("signature")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let matched = identities.iter().find(|(f, _, _)| f == fp);
-    let verified = matched.and_then(|(_, uid, pk)| {
-        let sig = decode_canonical_base64(sig_b64)?;
-        let msg = auth_challenge_signing_bytes(sign_origin, challenge_hex, fp).ok()?;
-        ml_dsa87_verify(&sig, &msg, pk, &[]).then_some(uid.clone())
-    });
-    match verified {
-        Some(uid) => (
-            200,
-            json!({
-                "authenticated": true,
-                "token": format!("tok-{uid}"),
-                "userId": uid,
-                "organizationId": "org-personal",
-                "rootContainerId": "root-1",
-                "isRoot": false
-            }),
-        ),
-        None => (401, json!({ "error": "invalid signature" })),
     }
 }
 

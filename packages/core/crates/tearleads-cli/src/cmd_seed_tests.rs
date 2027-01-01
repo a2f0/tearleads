@@ -9,7 +9,7 @@ use tearleads_host::targets::TargetName;
 
 use crate::args::{Command, parse_cli_args};
 use crate::cli_transfer_mock_server::TransferMockServer;
-use crate::cli_transfer_tests::make_transfer_env;
+use crate::cli_transfer_tests::TransferBench;
 use crate::cmd_register_mock_server::assert_usage_err;
 use crate::error::CliError;
 use crate::runner::run_cli;
@@ -259,14 +259,12 @@ pub(crate) struct SeedMockFixture {
 }
 
 pub(crate) fn open_seed_mock_fixture(tag: &str, fill: u8) -> Result<SeedMockFixture, CliError> {
-    let server = TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new(tag)?;
-    let data_dir = tmp.path().join("data");
+    let TransferBench {
+        env, server, tmp, ..
+    } = TransferBench::start(fill, tag)?;
     let dataset_dir = tmp.path().join("mini-genesis");
-    fs::create_dir_all(&data_dir)?;
     write_mini_continuity_dataset(&dataset_dir)?;
     let dataset_arg = dataset_dir.to_string_lossy().into_owned();
-    let env = make_transfer_env(Some(data_dir), &server, fill)?;
     Ok(SeedMockFixture {
         server,
         tmp,
@@ -381,14 +379,14 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
 #[test]
 fn mock_http_seed_sync_refusals_skip_remote_writes_valid_v19_backup_and_enforces_key_stdin_guard()
 -> Result<(), CliError> {
-    let fill = 0x73;
-    let server = TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("seed-refusals-mock")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
+    let TransferBench {
+        mut env,
+        server: _server,
+        tmp,
+        ..
+    } = TransferBench::start(0x73, "seed-refusals-mock")?;
     let out_path = tmp.path().join("refusals.tbu");
     let out_arg = out_path.to_string_lossy().into_owned();
-    let mut env = make_transfer_env(Some(data_dir), &server, fill)?;
 
     // Non-TTY `--key-stdin` without `--no-password` must be refused cleanly.
     let mut guard_io = MockIo::with_secret("unused");
