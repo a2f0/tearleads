@@ -26,6 +26,33 @@ test("the routine toolbar leaves destroying the key pair out", () => {
   expect(view.queryByRole("button", { name: "Destroy Key Pair" })).toBeNull();
 });
 
+test.each([
+  ["generate", "Generating..."],
+  ["register", "Registering..."],
+  ["authenticate", "Logging in..."],
+] as const)("a running %s says so on its button", (identityBusy, label) => {
+  const view = render(
+    <IdentityActionToolbar
+      addDeviceLabel={null}
+      canAuthenticate
+      canGenerateKey
+      canRegisterCurrentIdentity
+      generateKey={() => undefined}
+      handleAuthenticate={async () => undefined}
+      handleDestroyKeyPair={() => undefined}
+      handleRegisterIdentity={async () => undefined}
+      hasSigningKeyPair={false}
+      identityBusy={identityBusy}
+    />,
+  );
+
+  const buttons = view.getAllByRole("button") as HTMLButtonElement[];
+  expect(buttons.every((button) => button.disabled)).toBe(true);
+  expect(
+    buttons.filter((button) => button.textContent?.endsWith("...")),
+  ).toEqual([view.getByRole("button", { name: label }) as HTMLButtonElement]);
+});
+
 test("destroy key pair stands apart in the danger style", () => {
   let destroyed = 0;
   const view = render(

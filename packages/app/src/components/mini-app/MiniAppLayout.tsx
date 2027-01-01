@@ -36,6 +36,7 @@ export {
   MiniAppTabPanel,
 } from "./layout/MiniAppTabs";
 export { MiniAppActions, MiniAppToolbar } from "./layout/MiniAppToolbar";
+export { MiniAppBusyDialog } from "./overlays/MiniAppBusyDialog";
 export { MiniAppImageViewer } from "./overlays/MiniAppImageViewer";
 export {
   MiniAppModalBackdrop,

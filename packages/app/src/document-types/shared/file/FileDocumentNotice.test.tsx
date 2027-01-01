@@ -83,7 +83,7 @@ test("an unavailable held file is reported with a retry", () => {
     }),
   ).toBe(FILE_DOCUMENT_ATTACHMENT_NOTICES.unavailable);
   let retries = 0;
-  const view = render(
+  const element = (retryingDownload: boolean) => (
     <WindowMenuProvider>
       <FileDocumentFields
         attachmentNotice={FILE_DOCUMENT_ATTACHMENT_NOTICES.unavailable}
@@ -100,11 +100,20 @@ test("an unavailable held file is reported with a retry", () => {
         }}
         onToggleEditing={() => undefined}
         readFields={[]}
+        retryingDownload={retryingDownload}
       />
-    </WindowMenuProvider>,
+    </WindowMenuProvider>
   );
-  fireEvent.click(view.getByRole("button", { name: "Retry Download" }));
+  const view = render(element(false));
+  const retry = view.getByRole("button", {
+    name: "Retry Download",
+  }) as HTMLButtonElement;
+  fireEvent.click(retry);
   expect(retries).toBe(1);
+
+  view.rerender(element(true));
+  expect(retry.getAttribute("aria-busy")).toBe("true");
+  expect(retry.disabled).toBe(true);
 });
 
 test("a document without a file says so, unless an import is about to add it", () => {

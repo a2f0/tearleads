@@ -98,7 +98,8 @@ type GenerateKeyInput = Parameters<typeof useGenerateKey>[0];
 export function renderGenerateKeyAction(
   overrides: Partial<GenerateKeyInput> & Pick<GenerateKeyInput, "tearleads">,
 ): {
-  readonly generateKey: ReturnType<typeof useGenerateKey>;
+  readonly generateKey: ReturnType<typeof useGenerateKey>["generateKey"];
+  readonly latest: () => ReturnType<typeof useGenerateKey>;
   readonly refs: ReturnType<typeof createIdentityTransitionRefs>;
   readonly unmount: () => void;
 } {
@@ -114,7 +115,8 @@ export function renderGenerateKeyAction(
     }),
   );
   return {
-    generateKey: (options) => view.result.current(options),
+    generateKey: (options) => view.result.current.generateKey(options),
+    latest: () => view.result.current,
     refs,
     unmount: view.unmount,
   };

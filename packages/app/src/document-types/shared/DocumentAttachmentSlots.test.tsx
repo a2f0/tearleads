@@ -53,6 +53,7 @@ function renderAttachmentSlots(params?: {
     <DocumentAttachmentSlots
       attachmentStorageKeyBySlotId={params?.attachmentStorageKeyBySlotId ?? {}}
       attachmentStatusBySlotId={{}}
+      syncing={false}
       attachments={params?.attachments ?? attachments}
       blobPicker={params?.blobPicker}
       canAttach={params?.canAttach ?? true}
@@ -253,7 +254,7 @@ test("stored single-image actions remain hidden in read mode", () => {
 
 test("an unavailable image says so and retries its download", () => {
   let retries = 0;
-  const view = render(
+  const element = (syncing: boolean) => (
     <DocumentAttachmentSlots
       attachmentStorageKeyBySlotId={{ back: "blob-back" }}
       attachmentStatusBySlotId={{ front: "unavailable" }}
@@ -267,8 +268,10 @@ test("an unavailable image says so and retries its download", () => {
       }}
       onSelectedAttachment={() => undefined}
       slots={slots}
-    />,
+      syncing={syncing}
+    />
   );
+  const view = render(element(false));
 
   expect(view.getByText("Image unavailable")).toBeTruthy();
   expect(
@@ -282,6 +285,13 @@ test("an unavailable image says so and retries its download", () => {
   expect(
     view.queryByRole("button", { name: "Retry download of Back Image" }),
   ).toBeNull();
+
+  view.rerender(element(true));
+  const retry = view.getByRole("button", {
+    name: "Retry download of Front Image",
+  }) as HTMLButtonElement;
+  expect(retry.getAttribute("aria-busy")).toBe("true");
+  expect(retry.disabled).toBe(true);
 });
 
 test("a file slot takes PDFs, names its actions for files, and opens a held PDF", () => {

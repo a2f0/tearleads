@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
-import { waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import { renderGenerateKeyAction } from "../../../test/helpers/providers/identityTestFixtures";
 
 function tearleadsStub(): Tearleads {
@@ -38,6 +38,32 @@ test("a new identity is stored only after its pre-persist work finished", async 
   pending.resolve();
   expect(await generated).toBe(true);
   expect(persistLocalIdentity).toHaveBeenCalledTimes(1);
+});
+
+test("a run reads as generating until it settles, and a refused call renders nothing", async () => {
+  const pending = Promise.withResolvers<void>();
+  const { generateKey, latest } = renderGenerateKeyAction({
+    persistLocalIdentity: () => pending.promise,
+    tearleads: tearleadsStub(),
+  });
+  expect(latest().generatingKey).toBe(false);
+
+  let generated: Promise<boolean> | undefined;
+  act(() => {
+    generated = generateKey();
+  });
+  const running = latest();
+  expect(running.generatingKey).toBe(true);
+
+  // An effect that calls again on every render must not cause one by it.
+  await act(async () => expect(await generateKey()).toBe(false));
+  expect(latest()).toBe(running);
+
+  await act(async () => {
+    pending.resolve();
+    expect(await generated).toBe(true);
+  });
+  expect(latest().generatingKey).toBe(false);
 });
 
 // #3360: an automatic generation that fails is not retried until reload, so a

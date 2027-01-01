@@ -77,6 +77,30 @@ function renderSessions(sessions: ReadonlyArray<UserSession> = [SESSION]) {
   );
 }
 
+test("logging out another session says so above the list", () => {
+  mockLayout("windowed", 640);
+  const other = { ...SESSION, id: "c".repeat(64), isCurrent: false };
+  const element = (mutatingSessionId: string | null) => (
+    <SessionsSection
+      handleEndSession={async () => undefined}
+      loadingSessions={false}
+      mutatingSessionId={mutatingSessionId}
+      onOpenSessionDetail={() => undefined}
+      sessionError={null}
+      sessions={[SESSION, other]}
+    />
+  );
+  const view = render(element(null));
+  expect(view.queryByRole("status")).toBeNull();
+
+  view.rerender(element(other.id));
+  expect(view.getByRole("status").textContent).toBe("Logging out session...");
+
+  // The current session's log out has a dialog of its own.
+  view.rerender(element(SESSION.id));
+  expect(view.queryByRole("status")).toBeNull();
+});
+
 test("active sessions rely on the window toolbar for refresh", () => {
   mockLayout("windowed", 640);
   const view = renderSessions();

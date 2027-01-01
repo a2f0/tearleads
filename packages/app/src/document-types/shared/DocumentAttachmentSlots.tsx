@@ -179,6 +179,7 @@ function DocumentAttachmentSlotCard(params: {
   onClearAttachment: (slotId: string) => void;
   onRetryDownload: (() => void) | undefined;
   onSelectedFile: (fileList: FileList | null) => void;
+  retryingDownload: boolean;
   slot: DocumentAttachmentSlot;
   status: DocumentAttachmentStatus | undefined;
   storedAttachment: DocumentAttachment | null;
@@ -191,6 +192,7 @@ function DocumentAttachmentSlotCard(params: {
     onClearAttachment,
     onRetryDownload,
     onSelectedFile,
+    retryingDownload,
     slot,
     status,
     storedAttachment,
@@ -250,6 +252,7 @@ function DocumentAttachmentSlotCard(params: {
           <AttachmentActionButton
             ariaLabel={`Retry download of ${slot.label}`}
             label="Retry Download"
+            loading={retryingDownload}
             onClick={onRetryDownload}
           />
         ) : null}
@@ -288,6 +291,8 @@ export function DocumentAttachmentSlots(params: {
   onRetryDownload?: (() => void) | undefined;
   onSelectedAttachment: (slotId: string, fileList: FileList | null) => void;
   previewNotice?: AttachmentPreviewNoticeSource | undefined;
+  /** The document is syncing, which is what a retry asks for. */
+  syncing: boolean;
   slots: ReadonlyArray<DocumentAttachmentSlot>;
 }) {
   const {
@@ -303,6 +308,7 @@ export function DocumentAttachmentSlots(params: {
     onSelectedAttachment,
     previewNotice,
     slots,
+    syncing,
   } = params;
   const cards = expandAttachmentSlots(slots, attachments, {
     canAttach,
@@ -326,6 +332,7 @@ export function DocumentAttachmentSlots(params: {
           onSelectedFile={(fileList) => {
             onSelectedAttachment(slot.slotId, fileList);
           }}
+          retryingDownload={syncing}
           slot={slot}
           status={attachmentStatusBySlotId[slot.slotId]}
           storedAttachment={getLatestDocumentAttachmentBySlotId(

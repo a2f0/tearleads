@@ -104,7 +104,9 @@ function getIdentitySectionActions(
     identityBusy:
       locked || identity.identityTransitionInFlight
         ? "transition"
-        : identityMutations.identityBusy,
+        : identity.generatingKey
+          ? "generate"
+          : identityMutations.identityBusy,
   };
 }
 
