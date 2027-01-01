@@ -1,28 +1,109 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::HttpResponse;
 use tearleads_client::repos::RepoError;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::device::progress::UserDeviceChain;
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode, read_artifact};
 use tearleads_core::pqc::ml_dsa87_keygen;
+use tearleads_sqlite::NativeSqliteConnection;
 
 use super::sync_device_chain_tests::{
-    build_device_chain_fixture, extend_chain_link, make_session, pin_fixture_root_identity,
+    DeviceChainFixture, build_device_chain_fixture, extend_chain_link, make_session,
+    pin_fixture_root_identity,
 };
 use super::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::device_chain::{
-    MAX_DEVICE_CHAIN_PAGES, SyncUserDeviceChainParams, USER_DEVICE_CHAIN_PAGE_LIMIT,
-    fetch_and_open_user_device_keys, sync_user_device_chain,
+    MAX_DEVICE_CHAIN_PAGES, SyncUserDeviceChainParams, SyncedUserDeviceChain,
+    USER_DEVICE_CHAIN_PAGE_LIMIT, fetch_and_open_user_device_keys, sync_user_device_chain,
 };
 use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, artifact_from_json};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
+struct DeviceChainTestEnv {
+    fx: DeviceChainFixture,
+    conn: NativeSqliteConnection,
+    clock: FixedClock,
+    // Keep last so `conn` drops before `TempTestDir` cleans up.
+    _dir: TempTestDir,
+}
+
+impl DeviceChainTestEnv {
+    fn new(dir_prefix: &str, db_name: &str, db_seed: u8, pin_root: bool) -> Self {
+        let fx = build_device_chain_fixture();
+        let dir = TempTestDir::new(dir_prefix);
+        let mut conn = open_chacha_db(&dir, db_name, db_seed);
+        if pin_root {
+            pin_fixture_root_identity(&mut conn, &fx);
+        }
+        Self {
+            fx,
+            conn,
+            clock: FixedClock(100_000),
+            _dir: dir,
+        }
+    }
+}
+
+fn chain_client<'a>(
+    http: &'a mut ScriptedHttp,
+    clock: &'a FixedClock,
+    user_id: &str,
+) -> SyncHttpClient<'a, ScriptedHttp, FixedClock> {
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
+    client.set_session(make_session(user_id)).unwrap();
+    client
+}
+
+fn head_links_resp(user_id: &str, version: u64, state_hash: &str, links: &[Value]) -> HttpResponse {
+    json_resp(
+        200,
+        &json!({
+            "head": { "userId": user_id, "version": version, "stateHash": state_hash },
+            "links": links,
+        }),
+    )
+}
+
+fn sync_chain_with_root(
+    conn: &mut NativeSqliteConnection,
+    client: &mut SyncHttpClient<'_, ScriptedHttp, FixedClock>,
+    fx: &DeviceChainFixture,
+    root_sign_pk: &[u8],
+    starting_chain: Option<UserDeviceChain>,
+    now_iso: &str,
+) -> Result<SyncedUserDeviceChain, SyncError> {
+    sync_user_device_chain(
+        conn,
+        client,
+        SyncUserDeviceChainParams {
+            user_id: fx.user_id,
+            root_signing_public_key: root_sign_pk,
+            root_recovery_public_key: &fx.root_rec_pk,
+            starting_chain,
+            now_iso,
+        },
+    )
+}
+
+fn sync_chain(
+    conn: &mut NativeSqliteConnection,
+    client: &mut SyncHttpClient<'_, ScriptedHttp, FixedClock>,
+    fx: &DeviceChainFixture,
+    starting_chain: Option<UserDeviceChain>,
+    now_iso: &str,
+) -> Result<SyncedUserDeviceChain, SyncError> {
+    sync_chain_with_root(conn, client, fx, &fx.root_sign_pk, starting_chain, now_iso)
+}
+
 #[test]
 fn device_chain_handles_incremental_sync_head_mismatch_and_forked_checkpoint_equivocation() {
-    let fx = build_device_chain_fixture();
+    let mut env = DeviceChainTestEnv::new("sync-dc-sec", "dc-sec.db", 0x1b, true);
+    let fx = &env.fx;
     let (alt_link3, alt_hash3) = extend_chain_link(
         &fx.alt_link2,
         &fx.alt_hash2,
@@ -30,83 +111,56 @@ fn device_chain_handles_incremental_sync_head_mismatch_and_forked_checkpoint_equ
         "2026-06-02T00:00:02.000Z",
         &fx.dev_sign_priv,
     );
-    let dir = TempTestDir::new("sync-dc-sec");
-    let mut conn = open_chacha_db(&dir, "dc-sec.db", 0x1b);
-    pin_fixture_root_identity(&mut conn, &fx);
     let mut http = ScriptedHttp::new(vec![
         // 1) Initial sync to v1
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 1, "stateHash": fx.hash1 },
-                "links": [fx.link1]
-            }),
-        ),
+        head_links_resp(fx.user_id, 1, &fx.hash1, std::slice::from_ref(&fx.link1)),
         // 2) Incremental advance from starting_chain (v1 -> v2) sends ?afterVersion=1
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
-                "links": [fx.link2]
-            }),
-        ),
+        head_links_resp(fx.user_id, 2, &fx.hash2, std::slice::from_ref(&fx.link2)),
         // 3) Server head version disagrees with verified chain version (claims 99 while links reach 2)
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 99, "stateHash": fx.hash2 },
-                "links": [fx.link1, fx.link2]
-            }),
+        head_links_resp(
+            fx.user_id,
+            99,
+            &fx.hash2,
+            &[fx.link1.clone(), fx.link2.clone()],
         ),
         // 4) Server head stateHash disagrees with verified chain hash
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": "0".repeat(64) },
-                "links": [fx.link1, fx.link2]
-            }),
+        head_links_resp(
+            fx.user_id,
+            2,
+            &"0".repeat(64),
+            &[fx.link1.clone(), fx.link2.clone()],
         ),
         // 5) Same-version equivocation: validly signed alternate v2 with different stateHash
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.alt_hash2 },
-                "links": [fx.link1, fx.alt_link2]
-            }),
+        head_links_resp(
+            fx.user_id,
+            2,
+            &fx.alt_hash2,
+            &[fx.link1.clone(), fx.alt_link2.clone()],
         ),
         // 6) Fork-and-outpace equivocation: validly signed v3 chain splitting off before stored v2 checkpoint!
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 3, "stateHash": alt_hash3 },
-                "links": [fx.link1, fx.alt_link2, alt_link3]
-            }),
+        head_links_resp(
+            fx.user_id,
+            3,
+            &alt_hash3,
+            &[fx.link1.clone(), fx.alt_link2.clone(), alt_link3],
         ),
     ]);
-    let clock = FixedClock(100_000);
-    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
-    client.set_session(make_session(fx.user_id)).unwrap();
+    let mut client = chain_client(&mut http, &env.clock, fx.user_id);
 
-    let sync_from = |conn: &mut _, client: &mut _, start, ts: &str| {
-        sync_user_device_chain(
-            conn,
-            client,
-            SyncUserDeviceChainParams {
-                user_id: fx.user_id,
-                root_signing_public_key: &fx.root_sign_pk,
-                root_recovery_public_key: &fx.root_rec_pk,
-                starting_chain: start,
-                now_iso: ts,
-            },
-        )
-    };
-
-    let s1 = sync_from(&mut conn, &mut client, None, "2026-06-01T00:00:00.000Z").unwrap();
+    let s1 = sync_chain(
+        &mut env.conn,
+        &mut client,
+        fx,
+        None,
+        "2026-06-01T00:00:00.000Z",
+    )
+    .unwrap();
     assert_eq!(s1.checkpoint.version, 1);
 
-    let s2 = sync_from(
-        &mut conn,
+    let s2 = sync_chain(
+        &mut env.conn,
         &mut client,
+        fx,
         Some(s1.chain),
         "2026-06-02T00:00:00.000Z",
     )
@@ -114,91 +168,59 @@ fn device_chain_handles_incremental_sync_head_mismatch_and_forked_checkpoint_equ
     assert_eq!(s2.checkpoint.version, 2);
     assert!(client.http().seen[1].url.contains("?afterVersion=1"));
 
-    // Server head.version mismatch must refuse.
-    let ver_err = sync_from(&mut conn, &mut client, None, "2026-06-03T00:00:00.000Z").unwrap_err();
-    assert!(matches!(ver_err, SyncError::Protocol(_)));
-
-    // Server head.stateHash mismatch must refuse.
-    let hash_err = sync_from(&mut conn, &mut client, None, "2026-06-03T00:00:00.000Z").unwrap_err();
-    assert!(matches!(hash_err, SyncError::Protocol(_)));
-
-    // Same-version equivocation (different valid signed v2) must refuse with EquivocationDetected.
-    let eq_err = sync_from(&mut conn, &mut client, None, "2026-06-03T00:00:00.000Z").unwrap_err();
+    let ts = "2026-06-03T00:00:00.000Z";
+    // Server head.version and head.stateHash mismatches must refuse with Protocol.
     assert!(matches!(
-        eq_err,
+        sync_chain(&mut env.conn, &mut client, fx, None, ts).unwrap_err(),
+        SyncError::Protocol(_)
+    ));
+    assert!(matches!(
+        sync_chain(&mut env.conn, &mut client, fx, None, ts).unwrap_err(),
+        SyncError::Protocol(_)
+    ));
+    // Same-version equivocation & fork-and-outpace equivocation MUST refuse with EquivocationDetected!
+    assert!(matches!(
+        sync_chain(&mut env.conn, &mut client, fx, None, ts).unwrap_err(),
         SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
-
-    // Fork-and-outpace equivocation (validly signed v3 that omits stored v2) MUST refuse!
-    let fork_err = sync_from(&mut conn, &mut client, None, "2026-06-03T00:00:00.000Z").unwrap_err();
     assert!(matches!(
-        fork_err,
+        sync_chain(&mut env.conn, &mut client, fx, None, ts).unwrap_err(),
         SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
 }
 
 #[test]
 fn device_chain_refuses_mismatched_or_ahead_starting_chain_against_stored_checkpoint() {
-    let fx = build_device_chain_fixture();
-    let dir = TempTestDir::new("sync-dc-start-cp");
-    let mut conn = open_chacha_db(&dir, "dc-scp.db", 0x1f);
-    pin_fixture_root_identity(&mut conn, &fx);
+    let mut env = DeviceChainTestEnv::new("sync-dc-start-cp", "dc-scp.db", 0x1f, true);
+    let fx = &env.fx;
     let mut http = ScriptedHttp::new(vec![
         // 1) Sync to v1 so durable checkpoint is at v1.
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 1, "stateHash": fx.hash1 },
-                "links": [fx.link1]
-            }),
-        ),
+        head_links_resp(fx.user_id, 1, &fx.hash1, std::slice::from_ref(&fx.link1)),
         // 2) Starting chain at v1 with tampered head_state_hash (empty delta) -> EquivocationDetected!
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 1, "stateHash": "f".repeat(64) },
-                "links": []
-            }),
-        ),
+        head_links_resp(fx.user_id, 1, &"f".repeat(64), &[]),
         // 3) Starting chain at v2 (ahead of stored v1 checkpoint) -> Protocol error!
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
-                "links": []
-            }),
-        ),
+        head_links_resp(fx.user_id, 2, &fx.hash2, &[]),
     ]);
-    let clock = FixedClock(100_000);
-    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
-    client.set_session(make_session(fx.user_id)).unwrap();
+    let mut client = chain_client(&mut http, &env.clock, fx.user_id);
 
-    let s1 = sync_user_device_chain(
-        &mut conn,
+    let s1 = sync_chain(
+        &mut env.conn,
         &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-01T00:00:00.000Z",
-        },
+        fx,
+        None,
+        "2026-06-01T00:00:00.000Z",
     )
     .unwrap();
 
     // Case B: starting_chain at cp.version (1) with mismatched head_state_hash.
     let mut mismatched_start = s1.chain.clone();
     mismatched_start.head_state_hash = Some("f".repeat(64));
-    let mismatch_err = sync_user_device_chain(
-        &mut conn,
+    let mismatch_err = sync_chain(
+        &mut env.conn,
         &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: Some(mismatched_start),
-            now_iso: "2026-06-02T00:00:00.000Z",
-        },
+        fx,
+        Some(mismatched_start),
+        "2026-06-02T00:00:00.000Z",
     )
     .unwrap_err();
     assert!(matches!(
@@ -210,16 +232,12 @@ fn device_chain_refuses_mismatched_or_ahead_starting_chain_against_stored_checkp
     let mut ahead_start = s1.chain;
     ahead_start.head_version = 2.0;
     ahead_start.head_state_hash = Some(fx.hash2.clone());
-    let ahead_err = sync_user_device_chain(
-        &mut conn,
+    let ahead_err = sync_chain(
+        &mut env.conn,
         &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: Some(ahead_start),
-            now_iso: "2026-06-02T00:00:00.000Z",
-        },
+        fx,
+        Some(ahead_start),
+        "2026-06-02T00:00:00.000Z",
     )
     .unwrap_err();
     assert!(matches!(ahead_err, SyncError::Protocol(_)));
@@ -227,7 +245,8 @@ fn device_chain_refuses_mismatched_or_ahead_starting_chain_against_stored_checkp
 
 #[test]
 fn device_chain_paginates_across_real_64_link_page_boundary_with_valid_signatures() {
-    let fx = build_device_chain_fixture();
+    let mut env = DeviceChainTestEnv::new("sync-dc-multipage", "dc-mp.db", 0x1e, true);
+    let fx = &env.fx;
     let mut all_links = vec![fx.link1.clone(), fx.link2.clone()];
     let mut prev_link = fx.link2.clone();
     let mut prev_hash = fx.hash2.clone();
@@ -242,42 +261,21 @@ fn device_chain_paginates_across_real_64_link_page_boundary_with_valid_signature
         prev_hash = next_hash;
     }
     assert_eq!(all_links.len(), USER_DEVICE_CHAIN_PAGE_LIMIT + 1);
-    let page1 = all_links[..USER_DEVICE_CHAIN_PAGE_LIMIT].to_vec();
-    let page2 = all_links[USER_DEVICE_CHAIN_PAGE_LIMIT..].to_vec();
+    let page1 = &all_links[..USER_DEVICE_CHAIN_PAGE_LIMIT];
+    let page2 = &all_links[USER_DEVICE_CHAIN_PAGE_LIMIT..];
 
-    let dir = TempTestDir::new("sync-dc-multipage");
-    let mut conn = open_chacha_db(&dir, "dc-mp.db", 0x1e);
-    pin_fixture_root_identity(&mut conn, &fx);
     let mut http = ScriptedHttp::new(vec![
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 65, "stateHash": prev_hash },
-                "links": page1
-            }),
-        ),
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 65, "stateHash": prev_hash },
-                "links": page2
-            }),
-        ),
+        head_links_resp(fx.user_id, 65, &prev_hash, page1),
+        head_links_resp(fx.user_id, 65, &prev_hash, page2),
     ]);
-    let clock = FixedClock(100_000);
-    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
-    client.set_session(make_session(fx.user_id)).unwrap();
+    let mut client = chain_client(&mut http, &env.clock, fx.user_id);
 
-    let synced = sync_user_device_chain(
-        &mut conn,
+    let synced = sync_chain(
+        &mut env.conn,
         &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-02T01:00:00.000Z",
-        },
+        fx,
+        None,
+        "2026-06-02T01:00:00.000Z",
     )
     .unwrap();
     assert_eq!(synced.checkpoint.version, 65);
@@ -288,9 +286,8 @@ fn device_chain_paginates_across_real_64_link_page_boundary_with_valid_signature
 
 #[test]
 fn device_chain_refuses_pagination_overflow_and_root_pin_conflict() {
-    let fx = build_device_chain_fixture();
-    let dir = TempTestDir::new("sync-dc-overflow");
-    let mut conn = open_chacha_db(&dir, "dc-ov.db", 0x1c);
+    let mut env = DeviceChainTestEnv::new("sync-dc-overflow", "dc-ov.db", 0x1c, false);
+    let fx = &env.fx;
 
     // 1) Pagination overflow: 256 full pages of 64 strictly-increasing stub links without reaching head.
     let mut overflow_pages = Vec::with_capacity(MAX_DEVICE_CHAIN_PAGES);
@@ -304,66 +301,31 @@ fn device_chain_refuses_pagination_overflow_and_root_pin_conflict() {
         overflow_pages.push(json_resp(200, &json!({ "links": links })));
     }
     let mut http = ScriptedHttp::new(overflow_pages);
-    let clock = FixedClock(100_000);
-    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
-    client.set_session(make_session(fx.user_id)).unwrap();
+    let mut client = chain_client(&mut http, &env.clock, fx.user_id);
+    let ts = "2026-06-03T00:00:00.000Z";
 
     // 0) Unpinned root identity MUST refuse BEFORE issuing any HTTP request!
-    let unpinned_err = sync_user_device_chain(
-        &mut conn,
-        &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-03T00:00:00.000Z",
-        },
-    )
-    .unwrap_err();
+    let unpinned_err = sync_chain(&mut env.conn, &mut client, fx, None, ts).unwrap_err();
     assert!(matches!(unpinned_err, SyncError::Protocol(_)));
     assert_eq!(client.http().seen.len(), 0);
 
-    pin_fixture_root_identity(&mut conn, &fx);
+    pin_fixture_root_identity(&mut env.conn, fx);
 
-    let ov_err = sync_user_device_chain(
-        &mut conn,
-        &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-03T00:00:00.000Z",
-        },
-    )
-    .unwrap_err();
+    let ov_err = sync_chain(&mut env.conn, &mut client, fx, None, ts).unwrap_err();
     assert!(matches!(ov_err, SyncError::Protocol(ref msg) if msg.contains("maximum")));
     assert_eq!(client.http().seen.len(), MAX_DEVICE_CHAIN_PAGES);
 
     // 2) Root identity pin conflict: attempt sync with a different root signing key.
     let (other_root_pub, _) = ml_dsa87_keygen(&[0x99_u8; 32]).unwrap();
-    let pin_err = sync_user_device_chain(
-        &mut conn,
-        &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &other_root_pub,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-03T00:00:00.000Z",
-        },
-    )
-    .unwrap_err();
+    let pin_err = sync_chain_with_root(&mut env.conn, &mut client, fx, &other_root_pub, None, ts)
+        .unwrap_err();
     assert!(matches!(
         pin_err,
         SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
 }
 
-fn build_tampered_keys_responses(
-    fx: &super::sync_device_chain_tests::DeviceChainFixture,
-) -> Vec<tearleads_client::ports::HttpResponse> {
+fn build_tampered_keys_responses(fx: &DeviceChainFixture) -> Vec<HttpResponse> {
     let mut wrong_kr = fx.sealed_kr_json.clone();
     wrong_kr["iv"] = Value::String(encode_canonical_base64(&[0xaa_u8; 12]));
     let mut wrong_envs = fx.envs2.clone();
@@ -379,12 +341,11 @@ fn build_tampered_keys_responses(
         )
     };
     vec![
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
-                "links": [fx.link1, fx.link2]
-            }),
+        head_links_resp(
+            fx.user_id,
+            2,
+            &fx.hash2,
+            &[fx.link1.clone(), fx.link2.clone()],
         ),
         mk(&fx.hash2, &fx.envs2, &Value::Null),
         mk(&fx.hash2, &fx.envs2, &wrong_kr),
@@ -395,25 +356,17 @@ fn build_tampered_keys_responses(
 
 #[test]
 fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state() {
-    let fx = build_device_chain_fixture();
-    let dir = TempTestDir::new("sync-dc-keys-tamper");
-    let mut conn = open_chacha_db(&dir, "dc-kt.db", 0x1d);
-    pin_fixture_root_identity(&mut conn, &fx);
-    let mut http = ScriptedHttp::new(build_tampered_keys_responses(&fx));
-    let clock = FixedClock(100_000);
-    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
-    client.set_session(make_session(fx.user_id)).unwrap();
+    let mut env = DeviceChainTestEnv::new("sync-dc-keys-tamper", "dc-kt.db", 0x1d, true);
+    let fx = &env.fx;
+    let mut http = ScriptedHttp::new(build_tampered_keys_responses(fx));
+    let mut client = chain_client(&mut http, &env.clock, fx.user_id);
 
-    let synced = sync_user_device_chain(
-        &mut conn,
+    let synced = sync_chain(
+        &mut env.conn,
         &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-02T00:00:00.000Z",
-        },
+        fx,
+        None,
+        "2026-06-02T00:00:00.000Z",
     )
     .unwrap();
     let head_state = synced.advance.head.as_ref().unwrap();
@@ -429,7 +382,7 @@ fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state
         .unwrap();
     let seen_before = client.http().seen.len();
     let alt_err = fetch_and_open_user_device_keys(
-        &mut conn,
+        &mut env.conn,
         &mut client,
         &PureRustBulkCrypto,
         &synced.chain,
@@ -453,22 +406,22 @@ fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state
     };
 
     assert!(matches!(
-        fetch(&mut conn, &mut client),
+        fetch(&mut env.conn, &mut client),
         SyncError::Keying(ref r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency)
     ));
     assert!(matches!(
-        fetch(&mut conn, &mut client),
+        fetch(&mut env.conn, &mut client),
         SyncError::Keying(ref r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
     ));
     assert!(matches!(
-        fetch(&mut conn, &mut client),
+        fetch(&mut env.conn, &mut client),
         SyncError::Keying(ref r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
     ));
     assert!(matches!(
-        fetch(&mut conn, &mut client),
+        fetch(&mut env.conn, &mut client),
         SyncError::Protocol(_)
     ));
 }

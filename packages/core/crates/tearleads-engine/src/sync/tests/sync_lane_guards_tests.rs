@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, get_container_tombstone, upsert_container,
 };
@@ -11,6 +11,9 @@ use tearleads_client::repos::intents::{
     list_local_intents_by_lane_status, upsert_local_intent,
 };
 
+use super::sync_document_voids_tests::{
+    query_doc_container_links, test_doc_lane_item, test_lane_page_resp, test_pull_frontier,
+};
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::SyncError;
 use crate::sync::containers::{
@@ -26,18 +29,8 @@ use crate::test_support::{
 #[test]
 fn container_lane_wire_refuses_ids_only_and_heads_only_shape_mismatches() {
     let clock = FixedClock(1_765_000_000_000);
-    let bad_ids_only = json!({
-        "results": [{
-            "laneId": "root",
-            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null },
-        }],
-    });
-    let bad_heads_only = json!({
-        "results": [{
-            "laneId": "docs:ctr-1",
-            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null },
-        }],
-    });
+    let bad_ids_only = test_lane_page_resp("root", &json!([]), &json!([]));
+    let bad_heads_only = test_lane_page_resp("docs:ctr-1", &json!([]), &json!([]));
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &bad_ids_only),
         json_resp(200, &bad_heads_only),
@@ -79,23 +72,14 @@ fn document_lane_refuses_unlinked_container_and_local_id_collision() {
     let mut db = open_chacha_db(&dir, "lane-g.db", 0x5c);
     let clock = FixedClock(1_765_000_000_000);
     let doc_item = |id: &str, links: &[&str]| {
-        json!({
-            "id": id, "currentAccessEpoch": 1, "currentAccessStateHash": "1".repeat(64),
-            "effectiveAccessLevel": "read", "linkedContainerIds": links, "updateCount": 1,
-            "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:00Z",
-        })
+        test_doc_lane_item(id, 1, "1", "read", links, "2026-04-01T00:00:00Z")
     };
-    let page = |items: serde_json::Value| {
-        json_resp(
-            200,
-            &json!({ "results": [{ "laneId": "docs:ctr-1", "page": {
-                "items": items, "tombstones": [], "hasMore": false, "nextWatermark": null,
-            } }] }),
-        )
+    let page = |items: &serde_json::Value| {
+        json_resp(200, &test_lane_page_resp("docs:ctr-1", items, &json!([])))
     };
     let mut http = ScriptedHttp::new(vec![
-        page(json!([doc_item("doc-unlinked", &["ctr-other"])])),
-        page(json!([
+        page(&json!([doc_item("doc-unlinked", &["ctr-other"])])),
+        page(&json!([
             doc_item("loc-clash", &["ctr-1"]),
             doc_item("doc-sibling-ok", &["ctr-1"]),
         ])),
@@ -110,7 +94,7 @@ fn document_lane_refuses_unlinked_container_and_local_id_collision() {
             "ctr-1",
             "notes",
             None,
-            "2026-04-01T00:00:00Z"
+            "2026-04-01T00:00:00Z",
         ),
         Err(SyncError::Protocol(_))
     ));
@@ -142,34 +126,30 @@ fn document_lane_preserves_container_links_on_stale_access_epoch() {
     let dir = TempTestDir::new("lane-stale-links");
     let mut db = open_chacha_db(&dir, "lane-sl.db", 0x5f);
     let clock = FixedClock(1_765_000_000_000);
-    let fresh_links_doc = json!({
-        "results": [{
-            "laneId": "docs:ctr-1",
-            "page": {
-                "items": [{
-                    "id": "doc-ep-links", "currentAccessEpoch": 5,
-                    "currentAccessStateHash": "5".repeat(64), "effectiveAccessLevel": "admin",
-                    "linkedContainerIds": ["ctr-1", "ctr-2"], "updateCount": 1,
-                    "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:01Z",
-                }],
-                "tombstones": [], "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
-    let stale_links_doc = json!({
-        "results": [{
-            "laneId": "docs:ctr-1",
-            "page": {
-                "items": [{
-                    "id": "doc-ep-links", "currentAccessEpoch": 2,
-                    "currentAccessStateHash": "2".repeat(64), "effectiveAccessLevel": "read",
-                    "linkedContainerIds": ["ctr-1"], "updateCount": 1,
-                    "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:02Z",
-                }],
-                "tombstones": [], "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
+    let fresh_links_doc = test_lane_page_resp(
+        "docs:ctr-1",
+        &json!([test_doc_lane_item(
+            "doc-ep-links",
+            5,
+            "5",
+            "admin",
+            &["ctr-1", "ctr-2"],
+            "2026-04-01T00:00:01Z",
+        )]),
+        &json!([]),
+    );
+    let stale_links_doc = test_lane_page_resp(
+        "docs:ctr-1",
+        &json!([test_doc_lane_item(
+            "doc-ep-links",
+            2,
+            "2",
+            "read",
+            &["ctr-1"],
+            "2026-04-01T00:00:02Z",
+        )]),
+        &json!([]),
+    );
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &fresh_links_doc),
         json_resp(200, &stale_links_doc),
@@ -198,23 +178,10 @@ fn document_lane_preserves_container_links_on_stale_access_epoch() {
         "2026-04-01T00:00:03Z",
     )
     .unwrap();
-    let res = db
-        .exec(&SqlQuery {
-            sql: r#"SELECT container_id FROM "document_container_projection"
-                    WHERE document_id = 'doc-ep-links' ORDER BY container_id ASC"#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    let links: Vec<String> = res
-        .rows
-        .iter()
-        .filter_map(|r| match r.columns.get("container_id") {
-            Some(SqlValue::Text(s)) => Some(s.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(links, vec!["ctr-1".to_owned(), "ctr-2".to_owned()]);
+    assert_eq!(
+        query_doc_container_links(&mut db, "doc-ep-links"),
+        vec!["ctr-1".to_owned(), "ctr-2".to_owned()]
+    );
 }
 
 #[test]
@@ -222,33 +189,26 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
     let dir = TempTestDir::new("cross-lane-tomb");
     let mut db = open_chacha_db(&dir, "clt.db", 0x5e);
     let clock = FixedClock(1_765_000_000_000);
-    let bad_parent_tomb = json!({
-        "results": [{
-            // Root-lane shared-subfolder & same-page parent guards live in `executor_tests.rs`.
-            "laneId": "parent:parent-a",
-            "page": {
-                "items": [],
-                "tombstones": [{
-                    "containerId": "ctr-child", "parentId": "ctr-other-parent",
-                    "reason": "deleted", "updatedAt": "2026-04-01T00:00:00Z",
-                }],
-                "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
-    let bad_doc_tomb = json!({
-        "results": [{
-            "laneId": "docs:ctr-1",
-            "page": {
-                "items": [],
-                "tombstones": [{
-                    "containerId": "ctr-victim", "documentId": "doc-x",
-                    "updatedAt": "2026-04-01T00:00:00Z",
-                }],
-                "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
+    // Root-lane shared-subfolder & same-page parent guards live in `executor_tests.rs`.
+    let bad_parent_tomb = test_lane_page_resp(
+        "parent:parent-a",
+        &json!([]),
+        &json!([{
+            "containerId": "ctr-child",
+            "parentId": "ctr-other-parent",
+            "reason": "deleted",
+            "updatedAt": "2026-04-01T00:00:00Z",
+        }]),
+    );
+    let bad_doc_tomb = test_lane_page_resp(
+        "docs:ctr-1",
+        &json!([]),
+        &json!([{
+            "containerId": "ctr-victim",
+            "documentId": "doc-x",
+            "updatedAt": "2026-04-01T00:00:00Z",
+        }]),
+    );
     let unrequested_deferred = json!({
         "results": [{ "documentId": "doc-unrequested", "deferred": true }],
     });
@@ -291,33 +251,22 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
         ),
         Err(SyncError::Protocol(_))
     ));
-    let frontier = DocumentPullFrontier {
-        document_id: "doc-asked".to_owned(),
-        content_key_epoch: 1,
-        expected_link_set_manifest_hash: "3".repeat(64),
-        expected_target_hash: "5".repeat(64),
-        local_version_vector: None,
-        max_page_updates: None,
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
-    };
+    let frontier = test_pull_frontier("doc-asked", 1, "3", "5");
     let frontier2 = DocumentPullFrontier {
         document_id: "doc-asked-2".to_owned(),
         ..frontier.clone()
     };
-    assert!(matches!(
-        query_document_pulls(&mut db, &mut client, std::slice::from_ref(&frontier)),
-        Err(SyncError::Protocol(_))
-    ));
-    assert!(matches!(
-        query_document_pulls(&mut db, &mut client, std::slice::from_ref(&frontier)),
-        Err(SyncError::Protocol(_))
-    ));
-    assert!(matches!(
-        query_document_pulls(&mut db, &mut client, &[frontier, frontier2]),
-        Err(SyncError::Protocol(_))
-    ));
+    for (label, batch) in [
+        ("unrequested_deferred", std::slice::from_ref(&frontier)),
+        ("unrequested_failure", std::slice::from_ref(&frontier)),
+        ("omitted_requested_doc", &[frontier.clone(), frontier2][..]),
+    ] {
+        let err = query_document_pulls(&mut db, &mut client, batch).unwrap_err();
+        assert!(
+            matches!(err, SyncError::Protocol(_)),
+            "{label}: expected SyncError::Protocol, got {err:?}"
+        );
+    }
 }
 
 fn seed_ctr(db: &mut impl StoragePort, id: &str, parent_id: Option<&str>) {
@@ -381,35 +330,33 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_marks_restor
     let r1 = "a".repeat(64);
     let r2 = "b".repeat(64);
     let revoke_page = |ts: &str| {
-        json!({
-            "results": [{
-                "laneId": "root",
-                "page": {
-                    "items": [],
-                    "tombstones": [{
-                        "containerId": "ctr-root", "parentId": null,
-                        "reason": "deleted", "updatedAt": ts,
-                    }],
-                    "hasMore": false, "nextWatermark": null,
-                },
-            }],
-        })
+        test_lane_page_resp(
+            "root",
+            &json!([]),
+            &json!([{
+                "containerId": "ctr-root",
+                "parentId": null,
+                "reason": "deleted",
+                "updatedAt": ts,
+            }]),
+        )
     };
     let restore_page = |rid: &str, ts: &str| {
-        json!({
-            "results": [{
-                "laneId": "root",
-                "page": {
-                    "items": [{
-                        "id": "ctr-root", "organizationId": "org-1", "parentId": null,
-                        "systemSlot": null, "metadataDocumentId": "meta-ctr-root",
-                        "effectiveAccessLevel": "admin", "restorationId": rid,
-                        "createdAt": "2026-04-01T00:00:00Z", "updatedAt": ts,
-                    }],
-                    "tombstones": [], "hasMore": false, "nextWatermark": null,
-                },
-            }],
-        })
+        test_lane_page_resp(
+            "root",
+            &json!([{
+                "id": "ctr-root",
+                "organizationId": "org-1",
+                "parentId": null,
+                "systemSlot": null,
+                "metadataDocumentId": "meta-ctr-root",
+                "effectiveAccessLevel": "admin",
+                "restorationId": rid,
+                "createdAt": "2026-04-01T00:00:00Z",
+                "updatedAt": ts,
+            }]),
+            &json!([]),
+        )
     };
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &revoke_page("2026-04-01T00:00:01Z")),
@@ -428,45 +375,37 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_marks_restor
         let fence = get_container_tombstone(&mut db, id).unwrap().unwrap();
         assert_eq!(fence.reason, TombstoneReason::AccessRevoked, "{id}");
     }
-    assert_eq!(
+    let pending_move_count = |db: &mut tearleads_sqlite::NativeSqliteConnection| {
         list_local_intents_by_lane_status(
-            &mut db,
+            db,
             LocalIntentLane::ContainerMove,
             LocalIntentSyncStatus::Pending,
         )
         .unwrap()
-        .len(),
+        .len()
+    };
+    assert_eq!(
+        pending_move_count(&mut db),
         1,
         "LocalWorkSurvives: unsigned quarantine MUST retain local_intents"
     );
 
-    // 2. A fresh restorationId r1 restores nothing.
-    let out_r1 =
-        crawl_container_parent_lane(&mut db, &mut client, None, "rev-2", "2026-04-01T00:00:02Z")
-            .unwrap();
-    assert_eq!(out_r1.fenced_container_ids, vec!["ctr-root"]);
-    assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
-
-    // 3. Second revocation + replayed r1 MUST STAY FENCED!
-    let _ =
-        crawl_container_parent_lane(&mut db, &mut client, None, "rev-3", "2026-04-01T00:00:03Z")
-            .unwrap();
-    let out_replay =
-        crawl_container_parent_lane(&mut db, &mut client, None, "rev-4", "2026-04-01T00:00:04Z")
-            .unwrap();
-    assert_eq!(out_replay.fenced_container_ids, vec!["ctr-root"]);
-    assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
-
-    // 4. Neither does a fresh restorationId r2, and the unsent move is still there.
-    let out_r2 =
-        crawl_container_parent_lane(&mut db, &mut client, None, "rev-5", "2026-04-01T00:00:05Z")
-            .unwrap();
-    assert_eq!(out_r2.fenced_container_ids, vec!["ctr-root"]);
-    assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
-    let (lane, pending) = (
-        LocalIntentLane::ContainerMove,
-        LocalIntentSyncStatus::Pending,
-    );
-    let unsent = list_local_intents_by_lane_status(&mut db, lane, pending).unwrap();
-    assert_eq!(unsent.len(), 1);
+    // 2–4. Fresh r1 (`rev-2`), second revocation (`rev-3`, tombstone only), replayed r1 (`rev-4`),
+    // and fresh r2 (`rev-5`) all keep `ctr-root` fenced; unsent move survives.
+    for (rev, ts, expect_fenced) in [
+        ("rev-2", "2026-04-01T00:00:02Z", true),
+        ("rev-3", "2026-04-01T00:00:03Z", false),
+        ("rev-4", "2026-04-01T00:00:04Z", true),
+        ("rev-5", "2026-04-01T00:00:05Z", true),
+    ] {
+        let out = crawl_container_parent_lane(&mut db, &mut client, None, rev, ts).unwrap();
+        if expect_fenced {
+            assert_eq!(out.fenced_container_ids, vec!["ctr-root"], "{rev}");
+            assert!(
+                get_container(&mut db, "ctr-root").unwrap().is_none(),
+                "{rev}"
+            );
+        }
+    }
+    assert_eq!(pending_move_count(&mut db), 1);
 }
