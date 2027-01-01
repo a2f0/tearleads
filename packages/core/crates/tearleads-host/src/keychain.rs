@@ -255,6 +255,8 @@ mod platform {
     ) -> Result<Option<Zeroizing<Vec<u8>>>, HostError> {
         let ss = SecretService::connect(EncryptionType::Dh).map_err(|e| map_error(&e))?;
         let coll = ss.get_default_collection().map_err(|e| map_error(&e))?;
+        // This only reads whether the keyring is locked. It fails at once instead of blocking the
+        // calling thread on a dialog that asks the user to unlock it.
         coll.ensure_unlocked().map_err(|e| map_error(&e))?;
         let items = coll
             .search_items(attrs(service, account))
@@ -275,6 +277,7 @@ mod platform {
         let created = coll
             .create_item(&label, attrs(service, account), secret, true, "text/plain")
             .map_err(|e| map_error(&e))?;
+        // Removes duplicates of the item. The save is complete, so an error here does not fail it.
         if let Ok(matching) = coll.search_items(attrs(service, account)) {
             for item in &matching {
                 if item.item_path != created.item_path {
