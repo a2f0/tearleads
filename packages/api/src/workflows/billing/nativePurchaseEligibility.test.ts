@@ -87,13 +87,17 @@ test("active Stripe attempts block until their stored expiry", () => {
   expect(blocks(null, null)).toBe(false);
 });
 
+const COMPLETE_NATIVE_BINDING = {
+  provider: "revenuecat" as const,
+  providerCustomerId: "user-1",
+  providerProductId: "sync_team_5_monthly:monthly",
+  providerSubscriptionId: "native-subscription-1",
+};
+
 test("allows a tier change for the buyer's complete native binding", () => {
   expect(
     eligibility({
-      provider: "revenuecat",
-      providerCustomerId: "user-1",
-      providerProductId: "sync_team_5_monthly:monthly",
-      providerSubscriptionId: "native-subscription-1",
+      ...COMPLETE_NATIVE_BINDING,
       persistedNativeStore: "TEST_STORE",
       status: "active",
     }),
@@ -103,9 +107,8 @@ test("allows a tier change for the buyer's complete native binding", () => {
 test("rejects a second native subscription on another store", () => {
   expect(
     eligibility({
+      ...COMPLETE_NATIVE_BINDING,
       persistedNativeStore: "APP_STORE",
-      provider: "revenuecat",
-      providerCustomerId: "user-1",
       providerProductId: "sync_solo_monthly",
       providerSubscriptionId: "apple-subscription",
       status: "active",
@@ -124,10 +127,8 @@ test("fails closed for incomplete, foreign, and unexplained active bindings", ()
   });
   expect(
     eligibility({
-      provider: "revenuecat",
+      ...COMPLETE_NATIVE_BINDING,
       providerCustomerId: "user-2",
-      providerProductId: "sync_team_5_monthly:monthly",
-      providerSubscriptionId: "native-subscription-1",
     }),
   ).toEqual({
     eligible: false,

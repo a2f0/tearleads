@@ -1,8 +1,8 @@
-import type { ApiDatabase } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  organizationBillingStripeSeats,
-} from "@tearleads/api-shared/schema";
+import type {
+  ApiDatabase,
+  DatabaseSession,
+} from "@tearleads/api-shared/postgres";
+import { organizationBilling } from "@tearleads/api-shared/schema";
 import {
   getSyncBillingTierForNativeProduct,
   type NativeSubscriptionStore,
@@ -17,15 +17,15 @@ import { allowsRevenueCatSandboxEvents } from "../../billing/revenueCatConfig";
 import { requireDirectOrganizationAccess } from "../organizations/access";
 import { OrganizationManagerError } from "../organizations/errors";
 import {
+  BILLING_PROVIDER_IDENTITY_COLUMNS,
+  resolveNativeStripeBindingState,
+} from "./billingQueries";
+import {
   resolvePersistedNativeSubscriptionStore,
   revenueCatStoreForNativeStore,
 } from "./nativeSubscriptionIdentity";
 import { isBuyerPersonalOrPurgedReplacementOrganization } from "./personalOrganizationTarget";
 import { isOrganizationPurgeDue } from "./purge/organizationPurgeCandidates";
-import {
-  hasAppliedStripeExpiration,
-  hasStripeBindingIdentity,
-} from "./stripe/stripeBindingPolicy";
 
 interface NativePurchasePolicyInput {
   readonly billing: {
@@ -137,6 +137,60 @@ function resolveExistingNativeBindingEligibility(
   return { eligible: true, reason: null };
 }
 
+/** Evaluates native purchase/claim policy against an already-loaded billing row. */
+export async function evaluateNativePurchaseEligibilityInTransaction(input: {
+  readonly billing: NativePurchasePolicyInput["billing"] & {
+    readonly checkoutAttemptExpiresAt: Date | null;
+    readonly checkoutAttemptId: string | null;
+  };
+  readonly executor: DatabaseSession;
+  readonly isOrgAdmin: boolean;
+  readonly isPersonalOrganization: boolean;
+  readonly isPurgeDue?: boolean;
+  readonly now: Date;
+  readonly organizationId: string;
+  readonly sessionUserId: string;
+  readonly targetNativeStore: NativeSubscriptionStore;
+}): Promise<{
+  readonly eligibility: OrganizationNativePurchaseEligibilityResponse;
+  readonly hasActiveStripeCheckoutAttempt: boolean;
+  readonly hasExpiredStripeBinding: boolean;
+}> {
+  const hasActiveStripeCheckoutAttempt =
+    blocksNativePurchaseForStripeCheckoutAttempt({
+      attemptExpiresAt: input.billing.checkoutAttemptExpiresAt,
+      attemptId: input.billing.checkoutAttemptId,
+      now: input.now,
+    });
+  const { hasExpiredStripeBinding, hasLiveStripeBinding } =
+    await resolveNativeStripeBindingState({
+      billingStatus: input.billing.status,
+      executor: input.executor,
+      organizationId: input.organizationId,
+    });
+  const eligibility = resolveNativePurchaseEligibility({
+    billing: input.billing,
+    hasActiveStripeCheckoutAttempt,
+    hasExpiredStripeBinding,
+    hasStripeBinding: hasLiveStripeBinding,
+    isOrgAdmin: input.isOrgAdmin,
+    isPersonalOrganization: input.isPersonalOrganization,
+    ...(input.isPurgeDue !== undefined ? { isPurgeDue: input.isPurgeDue } : {}),
+    persistedNativeStore: await resolvePersistedNativeSubscriptionStore({
+      billing: input.billing,
+      executor: input.executor,
+      organizationId: input.organizationId,
+    }),
+    sessionUserId: input.sessionUserId,
+    targetNativeStore: input.targetNativeStore,
+  });
+  return {
+    eligibility,
+    hasActiveStripeCheckoutAttempt,
+    hasExpiredStripeBinding,
+  };
+}
+
 /** Reads current server policy immediately before the client opens the store. */
 export async function runNativePurchaseEligibilityWorkflow(
   db: ApiDatabase,
@@ -169,15 +223,8 @@ export async function runNativePurchaseEligibilityWorkflow(
       );
     const [billing] = await tx
       .select({
-        checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
-        checkoutAttemptId: organizationBilling.checkoutAttemptId,
-        provider: organizationBilling.provider,
-        providerCustomerId: organizationBilling.providerCustomerId,
-        providerProductId: organizationBilling.providerProductId,
-        providerSubscriptionId: organizationBilling.providerSubscriptionId,
-        providerTransactionId: organizationBilling.providerTransactionId,
+        ...BILLING_PROVIDER_IDENTITY_COLUMNS,
         purgeAfter: organizationBilling.purgeAfter,
-        status: organizationBilling.status,
       })
       .from(organizationBilling)
       .where(eq(organizationBilling.organizationId, organizationId))
@@ -185,41 +232,18 @@ export async function runNativePurchaseEligibilityWorkflow(
     if (!billing) {
       throw new OrganizationManagerError("Organization billing not found", 404);
     }
-    const [stripeBinding] = await tx
-      .select({
-        subscriptionId: organizationBillingStripeSeats.subscriptionId,
-        subscriptionItemId: organizationBillingStripeSeats.subscriptionItemId,
-      })
-      .from(organizationBillingStripeSeats)
-      .where(eq(organizationBillingStripeSeats.organizationId, organizationId))
-      .limit(1);
-    const hasStripeBinding = hasStripeBindingIdentity(stripeBinding);
-    const stripeBindingExpired = await hasAppliedStripeExpiration({
-      billingStatus: billing.status,
-      binding: stripeBinding,
-      executor: tx,
-      organizationId,
-    });
-    return resolveNativePurchaseEligibility({
-      billing,
-      hasActiveStripeCheckoutAttempt:
-        blocksNativePurchaseForStripeCheckoutAttempt({
-          attemptExpiresAt: billing.checkoutAttemptExpiresAt,
-          attemptId: billing.checkoutAttemptId,
-          now,
-        }),
-      hasExpiredStripeBinding: stripeBindingExpired,
-      hasStripeBinding: hasStripeBinding && !stripeBindingExpired,
-      isOrgAdmin: access.isOrgAdmin,
-      isPersonalOrganization,
-      isPurgeDue: isOrganizationPurgeDue(billing, now),
-      persistedNativeStore: await resolvePersistedNativeSubscriptionStore({
+    const { eligibility } =
+      await evaluateNativePurchaseEligibilityInTransaction({
         billing,
         executor: tx,
+        isOrgAdmin: access.isOrgAdmin,
+        isPersonalOrganization,
+        isPurgeDue: isOrganizationPurgeDue(billing, now),
+        now,
         organizationId,
-      }),
-      sessionUserId,
-      targetNativeStore,
-    });
+        sessionUserId,
+        targetNativeStore,
+      });
+    return eligibility;
   });
 }

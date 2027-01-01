@@ -11,7 +11,10 @@ import {
 import { and, eq } from "drizzle-orm";
 import { updateOrganizationBillingRow } from "../../../test/helpers/billing/billingRouteFixtures";
 import { readOpenSeatAssignmentUserIds } from "../../../test/helpers/billing/billingWorkflowFixtures";
-import { registerPersonalOrganization } from "../../../test/helpers/billing/revenuecatTransferFixtures";
+import {
+  registerPersonalOrganization,
+  seedActiveNativeBillingRow,
+} from "../../../test/helpers/billing/revenuecatTransferFixtures";
 import {
   readOrganizationBillingColumns,
   seedNativeSubscriptionBinding,
@@ -22,6 +25,45 @@ import {
 } from "../../../test/helpers/billing/stripeWorkflowFixtures";
 import { runNativePurchaseEligibilityWorkflow } from "./nativePurchaseEligibility";
 import { runGetOrganizationBillingHistoryWorkflow } from "./organizationBillingHistoryAccess";
+
+type PersonalOrg = Awaited<ReturnType<typeof registerPersonalOrganization>>;
+
+function expectClaimRejected(
+  target: PersonalOrg,
+  message: string,
+  options: {
+    readonly now?: Date;
+    readonly productId?: string;
+    readonly subscription?: ReturnType<typeof buildNativeClaimSubscription>;
+  } = {},
+) {
+  const baseSub =
+    options.subscription ?? buildNativeClaimSubscription(crypto.randomUUID());
+  return expect(
+    claimNativeSubscription({
+      appUserId: target.user.userId,
+      ...(options.now ? { now: options.now } : {}),
+      organizationId: target.organizationId,
+      subscription: options.productId
+        ? { ...baseSub, productId: options.productId }
+        : baseSub,
+    }),
+  ).rejects.toThrow(message);
+}
+
+async function expectAppStoreEligibility(
+  target: PersonalOrg,
+  expected: Awaited<ReturnType<typeof runNativePurchaseEligibilityWorkflow>>,
+) {
+  expect(
+    await runNativePurchaseEligibilityWorkflow(
+      db,
+      target.organizationId,
+      target.user.userId,
+      "app_store",
+    ),
+  ).toEqual(expected);
+}
 
 test("atomically moves a native subscription between organizations", async () => {
   const previous = await registerPersonalOrganization();
@@ -34,13 +76,10 @@ test("atomically moves a native subscription between organizations", async () =>
     trialExpiryLastError: "transient trial expiry failure",
     trialExpiryNextAttemptAt: new Date("2030-01-01T00:00:00Z"),
   });
-  await updateOrganizationBillingRow(previous.organizationId, {
-    provider: "revenuecat",
-    providerCustomerId: previous.user.userId,
-    providerProductId: "sync_team_5_monthly:monthly",
-    providerSubscriptionId: nativeSubscription.subscriptionId,
-    seatCount: 5,
-    status: "active",
+  await seedActiveNativeBillingRow({
+    organizationId: previous.organizationId,
+    subscriptionId: nativeSubscription.subscriptionId,
+    userId: previous.user.userId,
   });
   await db
     .update(organizationBillingSeatAssignments)
@@ -171,14 +210,10 @@ test("moving a native subscription preserves a purged source generation", async 
     seatCount: 0,
     status: "purged",
   });
-  await expect(
-    claimNativeSubscription({
-      appUserId: previous.user.userId,
-      organizationId: previous.organizationId,
-      subscription: nativeSubscription,
-    }),
-  ).rejects.toThrow(
+  await expectClaimRejected(
+    previous,
     "Organization purge is terminal; provision a replacement organization",
+    { subscription: nativeSubscription },
   );
 });
 
@@ -212,30 +247,18 @@ test("allows a custom destination and rejects Stripe-bound destinations", async 
         destination.organizationId,
       ),
     );
-  await expect(
-    claimNativeSubscription({
-      appUserId: destination.user.userId,
-      organizationId: destination.organizationId,
-      subscription: buildNativeClaimSubscription(crypto.randomUUID()),
-    }),
-  ).rejects.toThrow(
+  await expectClaimRejected(
+    destination,
     "Cancel the organization's web subscription before moving a native subscription",
   );
 });
 
 test("rejects unknown products and a different destination subscription", async () => {
   const destination = await registerPersonalOrganization();
-  await expect(
-    claimNativeSubscription({
-      appUserId: destination.user.userId,
-      organizationId: destination.organizationId,
-      subscription: {
-        ...buildNativeClaimSubscription(crypto.randomUUID()),
-        productId: "unconfigured_native_product",
-      },
-    }),
-  ).rejects.toThrow(
+  await expectClaimRejected(
+    destination,
     "The native subscription product is not configured for sync billing",
+    { productId: "unconfigured_native_product" },
   );
   await seedNativeSubscriptionBinding({
     buyerId: destination.user.userId,
@@ -246,71 +269,49 @@ test("rejects unknown products and a different destination subscription", async 
     subscriptionId: "existing-native-subscription",
     transactionId: "existing-native-subscription",
   });
-  await expect(
-    claimNativeSubscription({
-      appUserId: destination.user.userId,
-      organizationId: destination.organizationId,
-      subscription: buildNativeClaimSubscription(crypto.randomUUID()),
-    }),
-  ).rejects.toThrow("The organization already has a different subscription");
+  await expectClaimRejected(
+    destination,
+    "The organization already has a different subscription",
+  );
 });
 
-test("revalidates terminal state after a successful purchase preflight", async () => {
+async function registerEligiblePersonalOrg(): Promise<PersonalOrg> {
   const destination = await registerPersonalOrganization();
-  expect(
-    await runNativePurchaseEligibilityWorkflow(
-      db,
-      destination.organizationId,
-      destination.user.userId,
-      "app_store",
-    ),
-  ).toEqual({ eligible: true, reason: null });
+  await expectAppStoreEligibility(destination, {
+    eligible: true,
+    reason: null,
+  });
+  return destination;
+}
+
+test("revalidates terminal state after a successful purchase preflight", async () => {
+  const destination = await registerEligiblePersonalOrg();
   for (const status of ["deleting", "purged"] as const) {
     await updateOrganizationBillingRow(destination.organizationId, { status });
-    await expect(
-      claimNativeSubscription({
-        appUserId: destination.user.userId,
-        organizationId: destination.organizationId,
-        subscription: buildNativeClaimSubscription(crypto.randomUUID()),
-      }),
-    ).rejects.toThrow(
+    await expectClaimRejected(
+      destination,
       "Organization purge is terminal; provision a replacement organization",
     );
   }
 });
 
 test("revalidates an active Stripe checkout after native preflight", async () => {
-  const destination = await registerPersonalOrganization();
-  expect(
-    await runNativePurchaseEligibilityWorkflow(
-      db,
-      destination.organizationId,
-      destination.user.userId,
-      "app_store",
-    ),
-  ).toEqual({ eligible: true, reason: null });
+  const destination = await registerEligiblePersonalOrg();
   const now = new Date();
   await updateOrganizationBillingRow(destination.organizationId, {
     checkoutAttemptExpiresAt: new Date(now.getTime() + 60_000),
     checkoutAttemptId: crypto.randomUUID(),
   });
 
-  expect(
-    await runNativePurchaseEligibilityWorkflow(
-      db,
-      destination.organizationId,
-      destination.user.userId,
-      "app_store",
-    ),
-  ).toEqual({ eligible: false, reason: "stripe_subscription_conflict" });
-  await expect(
-    claimNativeSubscription({
-      appUserId: destination.user.userId,
-      now,
-      organizationId: destination.organizationId,
-      subscription: buildNativeClaimSubscription(crypto.randomUUID()),
-    }),
-  ).rejects.toThrow("A web checkout is already in progress");
+  await expectAppStoreEligibility(destination, {
+    eligible: false,
+    reason: "stripe_subscription_conflict",
+  });
+  await expectClaimRejected(
+    destination,
+    "A web checkout is already in progress",
+    { now },
+  );
 });
 
 for (const conflict of [
@@ -329,13 +330,10 @@ for (const conflict of [
       destination.organizationId,
       conflict.values,
     );
-    await expect(
-      claimNativeSubscription({
-        appUserId: destination.user.userId,
-        organizationId: destination.organizationId,
-        subscription: buildNativeClaimSubscription(crypto.randomUUID()),
-      }),
-    ).rejects.toThrow("Native subscription claim is ineligible");
+    await expectClaimRejected(
+      destination,
+      "Native subscription claim is ineligible",
+    );
   });
 }
 

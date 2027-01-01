@@ -1,12 +1,7 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
-import { organizationBillingStripeSeats } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
-import { eq } from "drizzle-orm";
+import { resolveNativeStripeBindingState } from "../billingQueries";
 import { blocksNativePurchaseForStripeCheckoutAttempt } from "../nativePurchaseEligibility";
-import {
-  hasAppliedStripeExpiration,
-  hasStripeBindingIdentity,
-} from "../stripe/stripeBindingPolicy";
 import { isNativeRevenueCatStore } from "./revenuecatBuyerPolicy";
 import type { LockedBillingIdentity } from "./revenuecatStripeResolution";
 
@@ -64,31 +59,18 @@ export async function resolveNativeStripeConflictReason(input: {
   ) {
     return NATIVE_GRANT_CONFLICTS_WITH_STRIPE_CHECKOUT_REASON;
   }
-  const [binding] = await input.executor
-    .select({
-      subscriptionId: organizationBillingStripeSeats.subscriptionId,
-      subscriptionItemId: organizationBillingStripeSeats.subscriptionItemId,
-    })
-    .from(organizationBillingStripeSeats)
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, input.organizationId),
-    )
-    .limit(1);
-  const stripeBindingExpired = await hasAppliedStripeExpiration({
-    billingStatus: input.billing.status,
-    binding,
-    executor: input.executor,
-    organizationId: input.organizationId,
-  });
+  const { hasExpiredStripeBinding, hasLiveStripeBinding } =
+    await resolveNativeStripeBindingState({
+      billingStatus: input.billing.status,
+      executor: input.executor,
+      organizationId: input.organizationId,
+    });
   if (
-    !stripeBindingExpired &&
-    conflictsWithLockedBillingIdentity(input.billing)
+    hasLiveStripeBinding ||
+    (!hasExpiredStripeBinding &&
+      conflictsWithLockedBillingIdentity(input.billing))
   ) {
     return NATIVE_GRANT_CONFLICTS_WITH_STRIPE_REASON;
   }
-  return hasStripeBindingIdentity(binding)
-    ? stripeBindingExpired
-      ? null
-      : NATIVE_GRANT_CONFLICTS_WITH_STRIPE_REASON
-    : null;
+  return null;
 }
