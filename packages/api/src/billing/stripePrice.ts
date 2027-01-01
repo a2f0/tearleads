@@ -151,7 +151,9 @@ export async function getStripeSyncOption(
 
 /**
  * Resolves the billing tier, validated Stripe Price ID, and Stripe HTTP config
- * for a checkout seat quantity, or returns null when Stripe is unconfigured.
+ * for a checkout seat quantity. Returns null when Stripe is unconfigured or the
+ * configured Price or Product is inactive, malformed, or mismatched; throws
+ * RangeError when the seat count has no available tier.
  */
 export async function resolveConfiguredCheckoutTier(
   seatQuantity: number,

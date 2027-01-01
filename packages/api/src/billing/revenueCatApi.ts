@@ -150,18 +150,19 @@ interface PagedSubscriptionFetchResult {
   readonly notFoundOnFirstPage: boolean;
 }
 
-async function fetchBoundedSubscriptionPages(
-  initialPath: string,
-  secretKey: string,
-  fetchImpl: typeof fetch,
-  logLabel: string,
-): Promise<PagedSubscriptionFetchResult> {
+async function fetchBoundedSubscriptionPages(input: {
+  readonly fetchImpl: typeof fetch;
+  readonly initialPath: string;
+  readonly logLabel: string;
+  readonly secretKey: string;
+}): Promise<PagedSubscriptionFetchResult> {
   const headers = {
-    Authorization: `Bearer ${secretKey}`,
+    Authorization: `Bearer ${input.secretKey}`,
     Accept: "application/json",
   };
-  let path = initialPath;
+  let path = input.initialPath;
   const items: ResolvedSubscription[] = [];
+  const { fetchImpl } = input;
   for (let page = 0; page < MAX_SUBSCRIPTION_PAGES; page++) {
     const response = await fetchImpl(`${REVENUECAT_API_ORIGIN}${path}`, {
       headers,
@@ -169,7 +170,9 @@ async function fetchBoundedSubscriptionPages(
     });
     if (!response.ok) {
       if (response.status !== 404) {
-        console.error(`${logLabel} failed with status ${response.status}`);
+        console.error(
+          `${input.logLabel} failed with status ${response.status}`,
+        );
       }
       const notFoundOnFirstPage = response.status === 404 && page === 0;
       return { complete: notFoundOnFirstPage, items, notFoundOnFirstPage };
@@ -187,20 +190,23 @@ async function fetchBoundedSubscriptionPages(
   return { complete: false, items, notFoundOnFirstPage: false };
 }
 
-function searchSubscriptionsByStoreIdentifier(
-  projectId: string,
-  secretKey: string,
-  identifier: string,
-  fetchImpl: typeof fetch,
-): Promise<PagedSubscriptionFetchResult> {
-  return fetchBoundedSubscriptionPages(
-    `/v2/projects/${encodeURIComponent(projectId)}/subscriptions` +
-      `?store_subscription_identifier=${encodeURIComponent(identifier)}` +
+function searchSubscriptionsByStoreIdentifier(input: {
+  readonly credentials: {
+    readonly projectId: string;
+    readonly secretKey: string;
+  };
+  readonly fetchImpl: typeof fetch;
+  readonly identifier: string;
+}): Promise<PagedSubscriptionFetchResult> {
+  return fetchBoundedSubscriptionPages({
+    fetchImpl: input.fetchImpl,
+    initialPath:
+      `/v2/projects/${encodeURIComponent(input.credentials.projectId)}/subscriptions` +
+      `?store_subscription_identifier=${encodeURIComponent(input.identifier)}` +
       "&include_scheduled=true",
-    secretKey,
-    fetchImpl,
-    "RevenueCat subscription identifier lookup",
-  );
+    logLabel: "RevenueCat subscription identifier lookup",
+    secretKey: input.credentials.secretKey,
+  });
 }
 
 /** Confirms that two Play order identifiers belong to one RevenueCat subscription. */
@@ -219,18 +225,16 @@ export async function verifyRevenueCatPlaySubscriptionReplacement(
   const fetchImpl = deps.fetchImpl ?? fetch;
   try {
     const [predecessor, replacement] = await Promise.all([
-      searchSubscriptionsByStoreIdentifier(
-        credentials.projectId,
-        credentials.secretKey,
-        input.predecessorSubscriptionId,
+      searchSubscriptionsByStoreIdentifier({
+        credentials,
         fetchImpl,
-      ),
-      searchSubscriptionsByStoreIdentifier(
-        credentials.projectId,
-        credentials.secretKey,
-        input.replacementSubscriptionId,
+        identifier: input.predecessorSubscriptionId,
+      }),
+      searchSubscriptionsByStoreIdentifier({
+        credentials,
         fetchImpl,
-      ),
+        identifier: input.replacementSubscriptionId,
+      }),
     ]);
     if (!predecessor.complete || !replacement.complete) {
       return { kind: "unavailable" };
@@ -371,13 +375,14 @@ async function fetchCustomerSubscriptions(
   fetchImpl: typeof fetch,
 ): Promise<CustomerSubscriptionsResult> {
   const { complete, items, notFoundOnFirstPage } =
-    await fetchBoundedSubscriptionPages(
-      `/v2/projects/${encodeURIComponent(projectId)}` +
-        `/customers/${encodeURIComponent(appUserId)}/subscriptions`,
-      secretKey,
+    await fetchBoundedSubscriptionPages({
       fetchImpl,
-      "RevenueCat customer subscription lookup",
-    );
+      initialPath:
+        `/v2/projects/${encodeURIComponent(projectId)}` +
+        `/customers/${encodeURIComponent(appUserId)}/subscriptions`,
+      logLabel: "RevenueCat customer subscription lookup",
+      secretKey,
+    });
   return {
     subscriptions: items,
     complete,

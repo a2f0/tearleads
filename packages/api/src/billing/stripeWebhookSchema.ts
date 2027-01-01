@@ -8,12 +8,7 @@
  */
 
 import { z } from "zod";
-import {
-  providerFieldSchema,
-  recurringFieldsSchema,
-} from "./providerPayloadSchema";
-
-export { recurringFieldsSchema };
+import { providerFieldSchema } from "./providerPayloadSchema";
 
 export const paidEventSchema = z.looseObject({
   type: z.literal("invoice.paid"),

@@ -55,14 +55,13 @@ function runDirectCancel(
 function cancelRoute(
   subscriptionId: string,
   recorded: string[],
-): [string, RouteSpec] {
-  return [
-    `POST /v1/subscriptions/${subscriptionId}`,
-    () => {
+): Record<string, RouteSpec> {
+  return {
+    [`POST /v1/subscriptions/${subscriptionId}`]: () => {
       recorded.push(subscriptionId);
       return { body: { cancel_at: 1800000000, id: subscriptionId } };
     },
-  ];
+  };
 }
 
 test("voids incomplete inline subscription invoice and skips foreign org subscriptions", async () => {
@@ -92,7 +91,7 @@ test("voids incomplete inline subscription invoice and skips foreign org subscri
       voidedInvoices.push("in_unpaid_1");
       return { body: { id: "in_unpaid_1", status: "void" } };
     },
-    ...Object.fromEntries([cancelRoute("sub_foreign", cancelledSubs)]),
+    ...cancelRoute("sub_foreign", cancelledSubs),
   });
   expect(result).toEqual({ cancelledSubscription: false });
   expect(voidedInvoices).toEqual(["in_unpaid_1"]);
@@ -130,7 +129,7 @@ test("cancels at period end when payment wins the invoice-void race", async () =
       body: { error: { message: "invoice paid" } },
       status: 400,
     },
-    ...Object.fromEntries([cancelRoute("sub_raced_inline", cancelledSubs)]),
+    ...cancelRoute("sub_raced_inline", cancelledSubs),
   });
   expect(result).toEqual({ cancelledSubscription: true });
   expect(cancelledSubs).toEqual(["sub_raced_inline"]);
@@ -171,7 +170,7 @@ test("cancels at period end when payment wins the checkout-session-expire race",
       body: { error: { message: "already complete" } },
       status: 400,
     },
-    ...Object.fromEntries([cancelRoute("sub_from_raced_cs", cancelledSubs)]),
+    ...cancelRoute("sub_from_raced_cs", cancelledSubs),
   });
   expect(result).toEqual({ cancelledSubscription: true });
   expect(cancelledSubs).toEqual(["sub_from_raced_cs"]);
@@ -231,7 +230,7 @@ test("cancelDirectStoredSubscription handles live cancellation, already-canceled
       "sub_direct_live",
       "active",
     ),
-    ...Object.fromEntries([cancelRoute("sub_direct_live", cancelled)]),
+    ...cancelRoute("sub_direct_live", cancelled),
   });
   expect(live).toEqual({
     cancelled: true,
