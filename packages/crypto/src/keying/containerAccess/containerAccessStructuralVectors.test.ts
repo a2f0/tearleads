@@ -1,8 +1,12 @@
 import { test } from "bun:test";
-import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
+import {
+  fieldProbeCases,
+  namedCases,
+} from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
+  recordedFrom,
 } from "../core/keyingVectors.testFixtures";
 import { computeContainerAccessStructuralHash } from "./containerAccessState";
 import type {
@@ -62,11 +66,7 @@ const STATES: readonly (readonly [string, unknown])[] = [
 ];
 
 const cases: KeyingVectorCase[] = [
-  ...STATES.map(([name, value]) => ({
-    name: `${OP} of ${name}`,
-    op: OP,
-    args: { structural: value },
-  })),
+  ...namedCases(OP, STATES, (value) => ({ structural: value })),
   ...fieldProbeCases(OP, "structural", child),
 ];
 
@@ -75,8 +75,7 @@ test("the structural hash answers as its recorded vectors say", async () => {
     "container/access_structural.jsonl",
     [
       "computeContainerAccessStructuralHash.",
-      "Recorded from packages/crypto/src/keying/containerAccess at 384338cc1,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("containerAccess", "384338cc1"),
     ],
     cases,
     {

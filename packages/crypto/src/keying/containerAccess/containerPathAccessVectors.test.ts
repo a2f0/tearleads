@@ -1,4 +1,5 @@
 import { test } from "bun:test";
+import { namedCases } from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
@@ -278,15 +279,11 @@ const cases: KeyingVectorCase[] = [
   })),
   ...resolveCases(),
   ...requireCases(),
-  ...EDGES.map(([name, input]) => ({
-    name: `${EDGE} of ${name}`,
-    op: EDGE,
-    args: {
-      input,
-      crossing: containerParentEdgeEvidence(
-        input as VerifyContainerParentEdgeInput,
-      ),
-    },
+  ...namedCases(EDGE, EDGES, (input) => ({
+    input,
+    crossing: containerParentEdgeEvidence(
+      input as VerifyContainerParentEdgeInput,
+    ),
   })),
 ];
 

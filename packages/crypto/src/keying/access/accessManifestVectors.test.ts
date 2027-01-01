@@ -1,8 +1,12 @@
 import { test } from "bun:test";
-import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
+import {
+  fieldProbeCases,
+  namedCases,
+} from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
+  recordedFrom,
 } from "../core/keyingVectors.testFixtures";
 import { computeAccessManifestHash, verifyAccessManifest } from "./accessEvent";
 import { verifyAccessManifestSnapshot } from "./accessManifestSnapshot";
@@ -389,11 +393,7 @@ async function verifyInputs(): Promise<
 }
 
 const structuralCases: KeyingVectorCase[] = [
-  ...MANIFESTS.map(([name, value]) => ({
-    name: `${HASH} of ${name}`,
-    op: HASH,
-    args: { manifest: value },
-  })),
+  ...namedCases(HASH, MANIFESTS, (value) => ({ manifest: value })),
   ...fieldProbeCases(HASH, "manifest", manifest),
   ...fieldProbeCases(HASH, "head", principalHead("group-1")).map((probe) => {
     const { head } = probe.args;
@@ -427,11 +427,7 @@ async function snapshotCases(): Promise<KeyingVectorCase[]> {
     ],
     ["no manifest", { expectedManifestHash }],
   ];
-  return inputs.map(([name, input]) => ({
-    name: `${SNAPSHOT} of ${name}`,
-    op: SNAPSHOT,
-    args: { input },
-  }));
+  return namedCases(SNAPSHOT, inputs, (input) => ({ input }));
 }
 
 test("access manifests answer as their recorded vectors say", async () => {
@@ -445,8 +441,7 @@ test("access manifests answer as their recorded vectors say", async () => {
     [
       "computeAccessManifestHash, verifyAccessManifestSnapshot, and",
       "verifyAccessManifest.",
-      "Recorded from packages/crypto/src/keying/access at 30a318fc7,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("access", "30a318fc7"),
     ],
     [...structuralCases, ...(await snapshotCases()), ...verifyCases],
     {

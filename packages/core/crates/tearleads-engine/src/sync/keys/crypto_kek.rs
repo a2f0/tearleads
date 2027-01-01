@@ -4,15 +4,17 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::{CanonicalJson, KeyingHashDomain, StringSet, keying_domain_hash};
+use tearleads_core::canonical::{CanonicalJson, KeyingHashDomain, keying_domain_hash};
 use tearleads_core::envelope::dek::{DekRecipient, WrappedDekRef, unwrap_dek, wrap_dek};
 use tearleads_core::hash::{hkdf_sha256, sha256_bytes};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
 
-use crate::sync::keys::crypto::{
-    KemKeyPair, canonical_domain_bytes, canonical_obj, canonical_u64, parse_keyring_entries,
+use crate::sync::keys::crypto::{KemKeyPair, canonical_domain_bytes, canonical_obj, canonical_u64};
+use crate::sync::keys::sealing::{
+    Base64Field, DistinctKeys, are_consecutive_epochs, open_sealed, opened_key,
+    parse_keyring_entries,
 };
 use crate::sync::{SyncError, hex_lower};
 
@@ -141,11 +143,7 @@ pub fn unwrap_container_kek_parent_wrap(
         &parent_pair.secret_key,
     )
     .map_err(|err| SyncError::Crypto(format!("parent container KEK unwrap failed: {err}")))?;
-    let arr: [u8; 32] = raw
-        .as_slice()
-        .try_into()
-        .map_err(|_| SyncError::crypto("unwrapped container KEK is not 32 bytes"))?;
-    Ok(Zeroizing::new(arr))
+    opened_key(&raw, "unwrapped container KEK is not 32 bytes")
 }
 
 /// Wire representation of `ContainerKekKeyring` (`containerKekKeyring.ts`).
@@ -255,19 +253,23 @@ pub fn open_container_kek_keyring<C: BulkCryptoPort + ?Sized>(
             "successor KEK does not match keyring containerKeyEpochId",
         ));
     }
-    let iv = decode_canonical_base64(&keyring.iv)
-        .ok_or_else(|| SyncError::crypto("container KEK keyring IV invalid base64"))?;
-    let ciphertext = decode_canonical_base64(&keyring.sealed)
-        .ok_or_else(|| SyncError::crypto("container KEK keyring ciphertext invalid base64"))?;
     let aad = container_kek_keyring_aad(&keyring.container_id, &keyring.container_key_epoch_id)?;
-    let plaintext =
-        Zeroizing::new(crypto.aes_256_gcm_open(successor_kek, &iv, &aad, &ciphertext)?);
+    let plaintext = open_sealed(
+        crypto,
+        successor_kek,
+        &aad,
+        &Base64Field {
+            text: &keyring.iv,
+            refusal: "container KEK keyring IV invalid base64",
+        },
+        &Base64Field {
+            text: &keyring.sealed,
+            refusal: "container KEK keyring ciphertext invalid base64",
+        },
+    )?;
     let raw_entries = parse_keyring_entries(&plaintext, key_epoch - 1, "container KEK keyring")?;
     let mut entries = Vec::with_capacity(raw_entries.len());
-    let mut seen_key_hashes: Vec<[u8; 32]> = Vec::with_capacity(1 + raw_entries.len());
-    seen_key_hashes.push(sha256_bytes(successor_kek));
-    let mut seen_ids: StringSet = StringSet::new();
-    seen_ids.insert(keyring.container_key_epoch_id.clone());
+    let mut keys = DistinctKeys::sealed_by(successor_kek, &keyring.container_key_epoch_id);
     for (idx, raw) in raw_entries.into_iter().enumerate() {
         let material = Zeroizing::new(*raw.secret);
         let epoch_u32 = u32::try_from(idx + 1)
@@ -283,13 +285,11 @@ pub fn open_container_kek_keyring<C: BulkCryptoPort + ?Sized>(
                 "container KEK keyring entry {idx} does not match its committed epoch id"
             )));
         }
-        let mat_hash = sha256_bytes(&*material);
-        if seen_key_hashes.contains(&mat_hash) || !seen_ids.insert(committed_id.clone()) {
+        if !keys.add(&material, &committed_id) {
             return Err(SyncError::Crypto(format!(
                 "container KEK keyring entry {idx} reuses key material or epoch id"
             )));
         }
-        seen_key_hashes.push(mat_hash);
         entries.push(OpenedContainerKekEntry {
             key_epoch: epoch_u32,
             container_key_epoch_id: committed_id,
@@ -355,10 +355,11 @@ pub fn open_container_kek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
     input: &ContainerKekPredecessorBridgeInput<'_>,
     successor_kek: &[u8; 32],
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
-    if input.container_id.is_empty()
-        || input.predecessor_key_epoch < 1
-        || input.predecessor_key_epoch.checked_add(1) != Some(input.successor_key_epoch)
-        || input.predecessor_epoch_id == input.successor_epoch_id
+    if !are_consecutive_epochs(
+        input.container_id,
+        input.predecessor_key_epoch,
+        input.successor_key_epoch,
+    ) || input.predecessor_epoch_id == input.successor_epoch_id
     {
         return Err(SyncError::crypto(
             "container KEK predecessor bridge parameters are invalid",
@@ -379,16 +380,20 @@ pub fn open_container_kek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
         input.predecessor_epoch_id,
         input.successor_epoch_id,
     )?;
-    let iv = decode_canonical_base64(input.iv_b64)
-        .ok_or_else(|| SyncError::crypto("invalid base64 bridge IV"))?;
-    let wrapped = decode_canonical_base64(input.wrapped_key_b64)
-        .ok_or_else(|| SyncError::crypto("invalid base64 bridge wrappedKey"))?;
-    let plain = Zeroizing::new(crypto.aes_256_gcm_open(successor_kek, &iv, &aad, &wrapped)?);
-    let arr: [u8; 32] = plain
-        .as_slice()
-        .try_into()
-        .map_err(|_| SyncError::crypto("unwrapped predecessor KEK is not 32 bytes"))?;
-    let predecessor = Zeroizing::new(arr);
+    let plain = open_sealed(
+        crypto,
+        successor_kek,
+        &aad,
+        &Base64Field {
+            text: input.iv_b64,
+            refusal: "invalid base64 bridge IV",
+        },
+        &Base64Field {
+            text: input.wrapped_key_b64,
+            refusal: "invalid base64 bridge wrappedKey",
+        },
+    )?;
+    let predecessor = opened_key(&plain, "unwrapped predecessor KEK is not 32 bytes")?;
     if *predecessor == *successor_kek {
         return Err(SyncError::crypto(
             "container KEK predecessor bridge reuses successor key material",

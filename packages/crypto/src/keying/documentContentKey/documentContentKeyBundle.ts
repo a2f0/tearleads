@@ -2,7 +2,11 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { sign } from "../../signing/sign";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { computeKeyingDomainHash } from "../core/canonical";
-import { digestHex, settleKeyingOutcome } from "../core/coreKeying";
+import {
+  digestHex,
+  outcomeValue,
+  settleKeyingOutcome,
+} from "../core/coreKeying";
 import { keyingRefusalToError } from "../core/coreRefusal";
 import { documentKeyingClient } from "../core/documentKeyingClient";
 import { runVerifier } from "../core/shared";
@@ -19,13 +23,10 @@ import {
   asDouble,
   BRIDGE_BOUND,
   BUNDLE_BOUND,
-  type BundleSigningInputView,
   type BundleVerifiedView,
-  type BundleView,
   crossKeyring,
   keyringFromView,
   measuredSealedText,
-  outcomeValue,
   signedBundleFromView,
   unsignedBundleFromView,
 } from "./documentContentKeyWire";
@@ -42,7 +43,7 @@ function normalizeBundle(value: unknown, signed: boolean) {
     bundle: encodeArtifactJson(value, BUNDLE_BOUND),
     signed,
   });
-  return outcomeValue<BundleView>(outcome);
+  return outcomeValue(outcome);
 }
 
 export function normalizeUnsignedDocumentContentKeyBundle(
@@ -77,7 +78,7 @@ export function documentContentKeyBundleSigningInput(bundle: unknown): {
   const { outcome } = documentKeyingClient.documentContentKeyBundleSigningInput(
     { bundle: encodeArtifactJson(bundle, BUNDLE_BOUND) },
   );
-  const input = outcomeValue<BundleSigningInputView>(outcome);
+  const input = outcomeValue(outcome);
   return {
     bundle: unsignedBundleFromView(input.bundle),
     signingBytes: input.signingBytes,

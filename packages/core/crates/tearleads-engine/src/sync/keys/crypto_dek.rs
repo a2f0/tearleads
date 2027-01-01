@@ -3,17 +3,19 @@
 //! `@tearleads/crypto/src/keying/documentContentKey/*`.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, PortError};
-use tearleads_core::canonical::{CanonicalJson, StringSet};
+use tearleads_client::ports::BulkCryptoPort;
+use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::envelope::content_key::unwrap_content_key;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
-use crate::sync::keys::crypto::{
-    canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32, parse_keyring_entries,
-};
+use crate::sync::keys::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32};
 use crate::sync::keys::crypto_kek::derive_container_kek_wrapping_key_pair;
+use crate::sync::keys::sealing::{
+    Base64Field, DistinctKeys, are_consecutive_epochs, open_sealed, opened_key,
+    parse_keyring_entries,
+};
 use crate::sync::{SyncError, hex_lower};
 
 pub(in crate::sync) const DOCUMENT_CONTENT_RECORD_HKDF_SALT: &[u8] =
@@ -108,6 +110,30 @@ impl std::fmt::Debug for OpenedDocumentDekEntry {
     }
 }
 
+pub(super) fn document_dek_keyring_aad(
+    document_id: &str,
+    content_key_epoch: u32,
+    content_key_commitment: &str,
+) -> Result<Vec<u8>, SyncError> {
+    let payload = canonical_obj(vec![
+        ("version", canonical_u64(1)?),
+        (
+            "sealingSuite",
+            CanonicalJson::from(DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE),
+        ),
+        ("documentId", CanonicalJson::from(document_id)),
+        (
+            "contentKeyEpoch",
+            canonical_u64(u64::from(content_key_epoch))?,
+        ),
+        (
+            "contentKeyCommitment",
+            CanonicalJson::from(content_key_commitment),
+        ),
+    ])?;
+    canonical_domain_bytes("tearleads.document-content-key-keyring.aad", payload)
+}
+
 /// Opens a sealed document DEK keyring under `successor_dek` and proves every
 /// entry matches its committed `contentKeyCommitment`.
 ///
@@ -136,34 +162,23 @@ pub fn open_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
     }
     let seal_key =
         derive_document_dek_artifact_seal_key(document_id, content_key_epoch, successor_dek, true)?;
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(1)?),
-        (
-            "sealingSuite",
-            CanonicalJson::from(DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE),
-        ),
-        ("documentId", CanonicalJson::from(document_id)),
-        (
-            "contentKeyEpoch",
-            canonical_u64(u64::from(content_key_epoch))?,
-        ),
-        (
-            "contentKeyCommitment",
-            CanonicalJson::from(content_key_commitment),
-        ),
-    ])?;
-    let aad = canonical_domain_bytes("tearleads.document-content-key-keyring.aad", payload)?;
-    let iv = decode_canonical_base64(iv_b64)
-        .ok_or_else(|| SyncError::crypto("invalid base64 DEK keyring IV"))?;
-    let sealed = decode_canonical_base64(sealed_b64)
-        .ok_or_else(|| SyncError::crypto("invalid base64 DEK keyring ciphertext"))?;
-    let plain = Zeroizing::new(crypto.aes_256_gcm_open(&*seal_key, &iv, &aad, &sealed)?);
+    let aad = document_dek_keyring_aad(document_id, content_key_epoch, content_key_commitment)?;
+    let plain = open_sealed(
+        crypto,
+        &seal_key,
+        &aad,
+        &Base64Field {
+            text: iv_b64,
+            refusal: "invalid base64 DEK keyring IV",
+        },
+        &Base64Field {
+            text: sealed_b64,
+            refusal: "invalid base64 DEK keyring ciphertext",
+        },
+    )?;
     let raw_entries = parse_keyring_entries(&plain, content_key_epoch - 1, "document DEK keyring")?;
     let mut entries = Vec::with_capacity(raw_entries.len());
-    let mut seen_key_hashes: Vec<[u8; 32]> = Vec::with_capacity(1 + raw_entries.len());
-    seen_key_hashes.push(sha256_bytes(successor_dek));
-    let mut seen_commitments: StringSet = StringSet::new();
-    seen_commitments.insert(content_key_commitment.to_owned());
+    let mut keys = DistinctKeys::sealed_by(successor_dek, content_key_commitment);
     for (idx, raw) in raw_entries.into_iter().enumerate() {
         let dek = Zeroizing::new(*raw.secret);
         let epoch_u32 =
@@ -174,13 +189,11 @@ pub fn open_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
                 "document DEK keyring entry {idx} fails contentKeyCommitment"
             )));
         }
-        let dek_hash = sha256_bytes(&*dek);
-        if seen_key_hashes.contains(&dek_hash) || !seen_commitments.insert(comm_hex.clone()) {
+        if !keys.add(&dek, &comm_hex) {
             return Err(SyncError::Crypto(format!(
                 "document DEK keyring entry {idx} reuses key material or commitment"
             )));
         }
-        seen_key_hashes.push(dek_hash);
         entries.push(OpenedDocumentDekEntry {
             content_key_epoch: epoch_u32,
             content_key_commitment: comm_hex,
@@ -209,6 +222,39 @@ pub struct DocumentDekPredecessorBridgeInput<'a> {
     pub wrapped_key_b64: &'a str,
 }
 
+/// Each epoch comes with the `contentKeyCommitment` of its key.
+pub(super) fn document_dek_predecessor_bridge_aad(
+    document_id: &str,
+    (predecessor_epoch, predecessor_commitment): (u32, &str),
+    (successor_epoch, successor_commitment): (u32, &str),
+) -> Result<Vec<u8>, SyncError> {
+    let payload = canonical_obj(vec![
+        ("version", canonical_u64(1)?),
+        (
+            "wrappingSuite",
+            CanonicalJson::from(DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE),
+        ),
+        ("documentId", CanonicalJson::from(document_id)),
+        (
+            "predecessorEpoch",
+            canonical_u64(u64::from(predecessor_epoch))?,
+        ),
+        (
+            "predecessorCommitment",
+            CanonicalJson::from(predecessor_commitment),
+        ),
+        ("successorEpoch", canonical_u64(u64::from(successor_epoch))?),
+        (
+            "successorCommitment",
+            CanonicalJson::from(successor_commitment),
+        ),
+    ])?;
+    canonical_domain_bytes(
+        "tearleads.document-content-key-predecessor-bridge.aad",
+        payload,
+    )
+}
+
 /// Opens a document DEK predecessor bridge and verifies the unwrapped DEK against
 /// `predecessor_commitment` and against key-material reuse.
 ///
@@ -220,10 +266,11 @@ pub fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
     input: &DocumentDekPredecessorBridgeInput<'_>,
     successor_dek: &[u8; 32],
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
-    if input.document_id.is_empty()
-        || input.predecessor_epoch < 1
-        || input.predecessor_epoch.checked_add(1) != Some(input.successor_epoch)
-        || input.predecessor_commitment == input.successor_commitment
+    if !are_consecutive_epochs(
+        input.document_id,
+        input.predecessor_epoch,
+        input.successor_epoch,
+    ) || input.predecessor_commitment == input.successor_commitment
     {
         return Err(SyncError::crypto(
             "document DEK predecessor bridge epochs or commitments are invalid",
@@ -245,44 +292,25 @@ pub fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
         successor_dek,
         false,
     )?;
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(1)?),
-        (
-            "wrappingSuite",
-            CanonicalJson::from(DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE),
-        ),
-        ("documentId", CanonicalJson::from(input.document_id)),
-        (
-            "predecessorEpoch",
-            canonical_u64(u64::from(input.predecessor_epoch))?,
-        ),
-        (
-            "predecessorCommitment",
-            CanonicalJson::from(input.predecessor_commitment),
-        ),
-        (
-            "successorEpoch",
-            canonical_u64(u64::from(input.successor_epoch))?,
-        ),
-        (
-            "successorCommitment",
-            CanonicalJson::from(input.successor_commitment),
-        ),
-    ])?;
-    let aad = canonical_domain_bytes(
-        "tearleads.document-content-key-predecessor-bridge.aad",
-        payload,
+    let aad = document_dek_predecessor_bridge_aad(
+        input.document_id,
+        (input.predecessor_epoch, input.predecessor_commitment),
+        (input.successor_epoch, input.successor_commitment),
     )?;
-    let iv = decode_canonical_base64(input.iv_b64)
-        .ok_or_else(|| SyncError::crypto("invalid base64 DEK bridge IV"))?;
-    let wrapped = decode_canonical_base64(input.wrapped_key_b64)
-        .ok_or_else(|| SyncError::crypto("invalid base64 DEK bridge wrappedKey"))?;
-    let plain = Zeroizing::new(crypto.aes_256_gcm_open(&*seal_key, &iv, &aad, &wrapped)?);
-    let arr: [u8; 32] = plain
-        .as_slice()
-        .try_into()
-        .map_err(|_| SyncError::crypto("unwrapped predecessor DEK is not 32 bytes"))?;
-    let dek = Zeroizing::new(arr);
+    let plain = open_sealed(
+        crypto,
+        &seal_key,
+        &aad,
+        &Base64Field {
+            text: input.iv_b64,
+            refusal: "invalid base64 DEK bridge IV",
+        },
+        &Base64Field {
+            text: input.wrapped_key_b64,
+            refusal: "invalid base64 DEK bridge wrappedKey",
+        },
+    )?;
+    let dek = opened_key(&plain, "unwrapped predecessor DEK is not 32 bytes")?;
     if *dek == *successor_dek {
         return Err(SyncError::crypto(
             "document DEK predecessor bridge reuses successor key material",
@@ -400,74 +428,4 @@ pub fn unwrap_document_dek_from_targets(
         &parsed,
         container_keks_by_epoch_id,
     )
-}
-
-const AES_GCM_TAG_BYTES: usize = 16;
-
-/// Outcome of opening an AES-256-GCM record with bracketed canary verification.
-pub(in crate::sync) enum AeadRecordOpening {
-    /// AEAD tag verified and plaintext opened.
-    Opened(Zeroizing<Vec<u8>>),
-    /// Two AES-GCM refusals bracketed by record-sized canaries under the same
-    /// key and AAD (`ContentKeyCommitment.tla` / `aesGcmRecordOpening.ts`).
-    ConfirmedRefused(String),
-}
-
-fn canary_plaintext(len: usize) -> Vec<u8> {
-    (0..len)
-        .map(|i| u8::try_from((i.wrapping_mul(31).wrapping_add(7)) & 0xff).unwrap_or(0))
-        .collect()
-}
-
-fn round_trip_canary<C: BulkCryptoPort + ?Sized>(
-    crypto: &C,
-    rec_key: &[u8; 32],
-    aad: &[u8],
-    canary_iv: &[u8; 12],
-    expected: &[u8],
-) -> Result<(), SyncError> {
-    let sealed = crypto.aes_256_gcm_seal(rec_key, canary_iv, aad, expected)?;
-    let opened = crypto.aes_256_gcm_open(rec_key, canary_iv, aad, &sealed)?;
-    if opened.as_slice() != expected {
-        return Err(SyncError::Port(PortError::CryptoFailed(
-            "AES-GCM canary did not round-trip".to_owned(),
-        )));
-    }
-    Ok(())
-}
-
-/// Opens an AES-256-GCM record matching `aesGcmRecordOpening.ts`:
-/// on the first `PortError::CryptoFailed`, requires a record-sized canary
-/// round-trip before and after a second refusal before blaming the record
-/// (`ConfirmedRefused`). Any canary failure or non-auth port error propagates
-/// as a non-void runtime error (`decrypt_runtime`).
-pub(in crate::sync) fn open_aes_gcm_record_with_canary<C: BulkCryptoPort + ?Sized>(
-    crypto: &C,
-    rec_key: &[u8; 32],
-    iv: &[u8; 12],
-    aad: &[u8],
-    ct: &[u8],
-) -> Result<AeadRecordOpening, SyncError> {
-    let first_err = match crypto.aes_256_gcm_open(rec_key, iv, aad, ct) {
-        Ok(pt) => return Ok(AeadRecordOpening::Opened(Zeroizing::new(pt))),
-        Err(PortError::CryptoFailed(msg)) => msg,
-        Err(err) => return Err(SyncError::Port(err)),
-    };
-    let mut canary_iv_1 = *iv;
-    let mut canary_iv_2 = *iv;
-    for b in &mut canary_iv_1 {
-        *b ^= 0xa5;
-    }
-    for b in &mut canary_iv_2 {
-        *b ^= 0x5a;
-    }
-    let canary = canary_plaintext(ct.len().saturating_sub(AES_GCM_TAG_BYTES));
-    round_trip_canary(crypto, rec_key, aad, &canary_iv_1, &canary)?;
-    match crypto.aes_256_gcm_open(rec_key, iv, aad, ct) {
-        Ok(pt) => return Ok(AeadRecordOpening::Opened(Zeroizing::new(pt))),
-        Err(PortError::CryptoFailed(_)) => {}
-        Err(err) => return Err(SyncError::Port(err)),
-    }
-    round_trip_canary(crypto, rec_key, aad, &canary_iv_2, &canary)?;
-    Ok(AeadRecordOpening::ConfirmedRefused(first_err))
 }

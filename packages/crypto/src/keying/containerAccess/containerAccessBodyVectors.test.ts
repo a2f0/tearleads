@@ -1,9 +1,13 @@
 import { test } from "bun:test";
 import type { KeyingCanonicalJson } from "../core/canonicalJsonTypes";
-import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
+import {
+  fieldProbeCases,
+  namedCases,
+} from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
+  recordedFrom,
 } from "../core/keyingVectors.testFixtures";
 import { normalizeContainerAccessEventBody } from "./containerAccess";
 import {
@@ -48,11 +52,7 @@ const nested = (
   }));
 
 const cases: KeyingVectorCase[] = [
-  ...BODIES.map(([name, body]) => ({
-    name: `${OP} of ${name}`,
-    op: OP,
-    args: { body },
-  })),
+  ...namedCases(OP, BODIES, (body) => ({ body })),
   ...KEYS.flatMap(([name, fields]) =>
     [
       ["create", create],
@@ -104,8 +104,7 @@ test("container access event bodies answer as their recorded vectors say", async
     "container/container_access_body.jsonl",
     [
       "normalizeContainerAccessEventBody.",
-      "Recorded from packages/crypto/src/keying/containerAccess at f048d88be,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("containerAccess", "f048d88be"),
     ],
     cases,
     {

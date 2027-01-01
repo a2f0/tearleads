@@ -65,6 +65,23 @@ function scene(
   };
 }
 
+/** A scene of a document whose one container is shared with a group. */
+const groupedScene = (
+  bodyOf: (fields: Scene) => Scene,
+  policy: unknown,
+  rest: Scene = {},
+) =>
+  scene(
+    bodyOf({ documentManifestHash: hash("d4") }),
+    {
+      documentManifest: linkSet([GROUPED], "d4"),
+      authorizingContainerPaths: [[GROUPED]],
+      principalPolicies: [policy],
+      ...rest,
+    },
+    { dependencyManifestHashes: [hash("d4"), GROUPED.manifestHash].sort() },
+  );
+
 export const SCENES: readonly (readonly [string, string, AttachmentScene])[] = [
   [BIND, "a bind", scene(bindBody())],
   [DETACH, "a detach", scene(detachBody())],
@@ -123,45 +140,18 @@ export const SCENES: readonly (readonly [string, string, AttachmentScene])[] = [
       },
     ),
   ],
-  [
-    BIND,
-    "a bind through a group",
-    scene(
-      bindBody({ documentManifestHash: hash("d4") }),
-      {
-        documentManifest: linkSet([GROUPED], "d4"),
-        authorizingContainerPaths: [[GROUPED]],
-        principalPolicies: [MEMBER_POLICY],
-      },
-      { dependencyManifestHashes: [hash("d4"), GROUPED.manifestHash].sort() },
-    ),
-  ],
+  [BIND, "a bind through a group", groupedScene(bindBody, MEMBER_POLICY)],
   [
     BIND,
     "a bind through a group the signer left",
-    scene(
-      bindBody({ documentManifestHash: hash("d4") }),
-      {
-        documentManifest: linkSet([GROUPED], "d4"),
-        authorizingContainerPaths: [[GROUPED]],
-        principalPolicies: [FORMER_MEMBER_POLICY],
-      },
-      { dependencyManifestHashes: [hash("d4"), GROUPED.manifestHash].sort() },
-    ),
+    groupedScene(bindBody, FORMER_MEMBER_POLICY),
   ],
   [
     DETACH,
     "a detach through a group as it was cited",
-    scene(
-      detachBody({ documentManifestHash: hash("d4") }),
-      {
-        documentManifest: linkSet([GROUPED], "d4"),
-        authorizingContainerPaths: [[GROUPED]],
-        principalPolicies: [FORMER_MEMBER_POLICY],
-        authorizationMembership: "referenced",
-      },
-      { dependencyManifestHashes: [hash("d4"), GROUPED.manifestHash].sort() },
-    ),
+    groupedScene(detachBody, FORMER_MEMBER_POLICY, {
+      authorizationMembership: "referenced",
+    }),
   ],
   [BIND, "a body that is null", scene(null)],
   [

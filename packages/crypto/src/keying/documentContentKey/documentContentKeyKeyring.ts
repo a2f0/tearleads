@@ -3,7 +3,7 @@ import { sameBytes } from "../../primitives/sameBytes";
 import { AES_256_KEY_BYTES, encryptWithDek } from "../../primitives/symmetric";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { computeKeyingDomainHash, keyingDomainBytes } from "../core/canonical";
-import { digestHex } from "../core/coreKeying";
+import { digestHex, outcomeValue } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { createKeyReuseCheck } from "../core/distinctKeys";
 import { documentKeyingClient } from "../core/documentKeyingClient";
@@ -30,10 +30,8 @@ import {
   type CrossedKeyring,
   crossKeyring,
   KEYRING_RECORD_BOUND,
-  type KeyringView,
   keyringFromView,
   measuredSealedText,
-  outcomeValue,
   sealedTextOf,
 } from "./documentContentKeyWire";
 
@@ -89,10 +87,7 @@ function normalizeCrossedKeyring(
     keyring: crossed.keyring,
     ...measuredSealedText(crossed),
   });
-  return keyringFromView(
-    outcomeValue<KeyringView>(outcome),
-    sealedTextOf(crossed),
-  );
+  return keyringFromView(outcomeValue(outcome), sealedTextOf(crossed));
 }
 
 export function normalizeDocumentContentKeyKeyring(
