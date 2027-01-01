@@ -22,81 +22,39 @@ unless --inspect is used.
 EOF
 }
 
-# Resolve relative paths from the caller before changing to the repository root.
-absolute() {
-  case "$1" in
-    /*) printf '%s\n' "$1" ;;
-    *) printf '%s/%s\n' "$PWD" "$1" ;;
-  esac
-}
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+# shellcheck source=scripts/dev/seedLauncherLib.sh
+. "$SCRIPT_DIR/seedLauncherLib.sh"
 
-require_readable() {
-  if [ ! -f "$1" ] || [ ! -r "$1" ]; then
-    echo "Cannot read $1." >&2
-    exit 1
-  fi
-}
-
-if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ] || [ "${2:-}" = "-h" ] || [ "${2:-}" = "--help" ]; then
+if [ "${2:-}" = "-h" ] || [ "${2:-}" = "--help" ]; then
   usage
   exit 0
 fi
-if [ "$#" -lt 2 ]; then
-  usage >&2
-  exit 1
-fi
-
-case "$1" in
-  dev) target=development ;;
-  staging) target=staging ;;
-  prod) target=production ;;
-  *)
-    usage >&2
-    exit 1
-    ;;
-esac
-file=$(absolute "$2")
-require_readable "$file"
+seed_init_tier_args 2 "$@"
+file=$(seed_absolute_path "$2")
+seed_require_readable "$file"
 shift 2
 
-needs_value() {
-  if [ "$2" -eq 0 ]; then
-    echo "$1 needs a value." >&2
-    exit 1
-  fi
-}
-
-identity_arg=""
 inspect=0
 force=0
-
-set_identity() {
-  if [ -n "$identity_arg" ]; then
-    echo "Use --identity only once." >&2
-    exit 1
-  fi
-  if [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; then
-    echo "--identity needs a value." >&2
-    exit 1
-  fi
-  identity_arg="--identity=$1"
-}
 
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
   option=$1
   shift
   remaining=$((remaining - 1))
-  case "$option" in
-    --identity)
-      needs_value "$option" "$remaining"
-      set_identity "$1"
+  if [ "$option" = "--key-stdin" ] || [ "$option" = "--ephemeral" ]; then
+    echo "$option does not apply: restore writes to a saved identity's local store." >&2
+    exit 1
+  fi
+  if seed_consume_common_option "$option" "$remaining" "${1:-}"; then
+    if [ "$SEED_CONSUMED" -eq 1 ]; then
       shift
       remaining=$((remaining - 1))
-      ;;
-    --identity=*)
-      set_identity "${option#--identity=}"
-      ;;
+    fi
+    continue
+  fi
+  case "$option" in
     --inspect)
       inspect=1
       set -- "$@" "$option"
@@ -104,14 +62,6 @@ while [ "$remaining" -gt 0 ]; do
     --force)
       force=1
       set -- "$@" "$option"
-      ;;
-    --env | --env=* | --api-url | --api-url=*)
-      echo "$option does not apply: the tier picks the API." >&2
-      exit 1
-      ;;
-    --key-stdin | --ephemeral)
-      echo "$option does not apply: restore writes to a saved identity's local store." >&2
-      exit 1
       ;;
     *)
       echo "Unknown option $option; the script takes --identity, --inspect, and --force." >&2
@@ -125,17 +75,10 @@ if [ "$inspect" -eq 1 ]; then
     echo "--inspect cannot be combined with --force." >&2
     exit 1
   fi
-  if [ -n "$identity_arg" ]; then
+  if [ -n "$SEED_IDENTITY_ARG" ]; then
     echo "--inspect cannot be combined with --identity." >&2
     exit 1
   fi
 fi
 
-SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
-cd "$SCRIPT_DIR/../.." || exit 1
-
-if [ -n "$identity_arg" ]; then
-  bun run tearleads restore "$file" --env "$target" "$identity_arg" --trace "$@"
-else
-  bun run tearleads restore "$file" --env "$target" --trace "$@"
-fi
+seed_run_tearleads_target "$SCRIPT_DIR" restore "$file" optional "$@"

@@ -1,3 +1,4 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   chmodSync,
   mkdirSync,
@@ -62,6 +63,264 @@ export function createLauncherSandbox(
       };
     },
   };
+}
+
+export interface ManagedLauncherSandbox {
+  readonly caller: () => string;
+  readonly run: LauncherSandbox["run"];
+}
+
+export function useLauncherSandbox(
+  scriptName: string,
+  prefix: string,
+  setupFixture?: (caller: string) => void,
+): ManagedLauncherSandbox {
+  let sandbox: LauncherSandbox | undefined;
+  beforeAll(() => {
+    sandbox = createLauncherSandbox(join(import.meta.dir, scriptName), prefix);
+    setupFixture?.(sandbox.caller);
+  });
+  afterAll(() => {
+    sandbox?.close();
+  });
+  const requireSandbox = (): LauncherSandbox => {
+    if (!sandbox) throw new Error("Launcher sandbox is not initialized.");
+    return sandbox;
+  };
+  return {
+    caller: () => requireSandbox().caller,
+    run: (...args) => requireSandbox().run(...args),
+  };
+}
+
+export function formatTearleadsCommand(
+  subcommand: string,
+  ...args: readonly string[]
+): string {
+  return ["bun", "run", "tearleads", subcommand, ...args]
+    .map((token, index) => (index === 0 ? token : `[${token}]`))
+    .join(" ");
+}
+
+export function formatExportCommand(
+  subcommand: string,
+  target: string,
+  env: string,
+  auth = "--key-stdin",
+  ...options: readonly string[]
+): string {
+  return formatTearleadsCommand(
+    subcommand,
+    "--env",
+    env,
+    auth,
+    target,
+    ...options,
+    "--trace",
+  );
+}
+
+export function createTargetCommandFormatter(
+  subcommand: string,
+  defaultAuth?: string,
+) {
+  return (
+    target: string,
+    env: string,
+    auth: string | undefined = defaultAuth,
+    ...options: readonly string[]
+  ): string =>
+    formatTearleadsCommand(
+      subcommand,
+      target,
+      "--env",
+      env,
+      ...(auth ? [auth] : []),
+      "--trace",
+      ...options,
+    );
+}
+
+export function expectLauncherCommand(
+  run: LauncherSandbox["run"],
+  args: readonly string[],
+  expectedCommand: string,
+  setupLines?: readonly string[],
+): void {
+  const { code, stdout } = run(...args);
+  expect(code).toBe(0);
+  if (setupLines !== undefined) {
+    expect(stdout).toEqual([...setupLines, expectedCommand]);
+  } else {
+    expect(stdout.at(-1)).toBe(expectedCommand);
+  }
+}
+
+export interface ExportHappyPathSpec {
+  readonly subcommand: string;
+  readonly relativeTestTitle: string;
+  readonly relativeInput: string;
+  readonly relativeName: string;
+  readonly absoluteTestTitle: string;
+  readonly absoluteParts: readonly string[];
+  readonly devInput: string;
+  readonly identityInput: string;
+  readonly identityValue: string;
+}
+
+export function defineExportLauncherHappyPathTests(
+  sandbox: ManagedLauncherSandbox,
+  spec: ExportHappyPathSpec,
+): void {
+  const exported = (
+    target: string,
+    env: string,
+    auth = "--key-stdin",
+    ...options: readonly string[]
+  ) => formatExportCommand(spec.subcommand, target, env, auth, ...options);
+
+  test(spec.relativeTestTitle, () => {
+    expectLauncherCommand(
+      sandbox.run,
+      ["staging", spec.relativeInput, "--name", spec.relativeName],
+      exported(
+        `${sandbox.caller()}/${spec.relativeInput}`,
+        "staging",
+        "--key-stdin",
+        `--name=${spec.relativeName}`,
+      ),
+      launcherSetup,
+    );
+  });
+
+  test(spec.absoluteTestTitle, () => {
+    const absolute = join(sandbox.caller(), ...spec.absoluteParts);
+    expectLauncherCommand(
+      sandbox.run,
+      ["prod", absolute, "--name=-old"],
+      exported(absolute, "production", "--key-stdin", "--name=-old"),
+    );
+    expect(sandbox.run("dev", spec.devInput).stdout).toEqual([
+      ...launcherSetup,
+      exported(`${sandbox.caller()}/${spec.devInput}`, "development"),
+    ]);
+  });
+
+  test("uses a saved identity with --identity instead of --key-stdin", () => {
+    expectLauncherCommand(
+      sandbox.run,
+      ["staging", spec.identityInput, "--identity", spec.identityValue],
+      exported(
+        `${sandbox.caller()}/${spec.identityInput}`,
+        "staging",
+        `--identity=${spec.identityValue}`,
+      ),
+    );
+  });
+}
+
+export function defineInlineDashNameTest(
+  run: LauncherSandbox["run"],
+  target: string,
+): void {
+  test("passes a --name value inline, so one starting with - stays a name", () => {
+    const { code, stdout } = run("staging", target, "--name", "-old");
+    expect(code).toBe(0);
+    expect(stdout.at(-1)).toEndWith("[--trace] [--name=-old]");
+  });
+}
+
+export type LauncherRefusalCase = readonly [
+  args: readonly string[],
+  expectedStderr: string,
+];
+
+export function identityRefusalCases(
+  prefix: readonly string[],
+  options: {
+    readonly includeMissingAndBlank?: boolean;
+    readonly includeInlineEmpty?: boolean;
+  } = {},
+): readonly LauncherRefusalCase[] {
+  const { includeMissingAndBlank = true, includeInlineEmpty = true } = options;
+  const cases: LauncherRefusalCase[] = [];
+  if (includeMissingAndBlank) {
+    cases.push(
+      [[...prefix, "--identity"], "--identity needs a value."],
+      [[...prefix, "--identity", "   "], "--identity needs a value."],
+    );
+  }
+  if (includeInlineEmpty) {
+    cases.push([[...prefix, "--identity="], "--identity needs a value."]);
+  }
+  cases.push([
+    [...prefix, "--identity", "a", "--identity", "b"],
+    "Use --identity only once.",
+  ]);
+  return cases;
+}
+
+export function managedFlagRefusalCases(
+  prefix: readonly string[],
+  options: {
+    readonly separateEnvAndApiUrl?: boolean;
+    readonly inlineEnv?: boolean;
+    readonly keyStdinMessage?: string;
+  } = {},
+): readonly LauncherRefusalCase[] {
+  const {
+    separateEnvAndApiUrl = true,
+    inlineEnv = false,
+    keyStdinMessage = "--key-stdin does not apply: it is the default unless --identity is given.",
+  } = options;
+  const cases: LauncherRefusalCase[] = [];
+  if (separateEnvAndApiUrl) {
+    cases.push([[...prefix, "--env", "prod"], "--env does not apply"]);
+  }
+  if (inlineEnv) {
+    cases.push([[...prefix, "--env=prod"], "--env=prod does not apply"]);
+  }
+  if (separateEnvAndApiUrl) {
+    cases.push([
+      [...prefix, "--api-url", "http://127.0.0.1:1"],
+      "--api-url does not apply",
+    ]);
+  }
+  cases.push([[...prefix, "--key-stdin"], keyStdinMessage]);
+  return cases;
+}
+
+export function exportSharedRefusalCases(
+  prefix: readonly string[],
+): readonly LauncherRefusalCase[] {
+  return [
+    [[...prefix, "--name"], "--name needs a value."],
+    ...identityRefusalCases(prefix, { includeMissingAndBlank: false }),
+    ...managedFlagRefusalCases(prefix, {
+      separateEnvAndApiUrl: false,
+      inlineEnv: true,
+    }),
+  ];
+}
+
+export function defineLauncherRefusalAndHelpTests(
+  run: LauncherSandbox["run"],
+  scriptName: string,
+  cases: readonly LauncherRefusalCase[],
+  refusalTitle = "refuses %j before building or asking for the recovery key",
+): void {
+  test.each(cases)(refusalTitle, (args, message) => {
+    const { code, stderr, stdout } = run(...args);
+    expect(code).toBe(1);
+    expect(stderr).toContain(message);
+    expect(stdout).toEqual([""]);
+  });
+
+  test("--help prints the usage", () => {
+    const { code, stdout } = run("--help");
+    expect(code).toBe(0);
+    expect(stdout[0]).toStartWith(`Usage: scripts/dev/${scriptName}`);
+  });
 }
 
 /**
