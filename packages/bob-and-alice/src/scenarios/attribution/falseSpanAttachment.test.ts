@@ -1,23 +1,19 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readDocument } from "../../harness/documentReads";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
 import { until } from "../../harness/until";
 import {
-  encodeVersionVectorCounters,
-  mergeVersionVectors,
-} from "../../harness/versionVectors";
-import { World } from "../../harness/world";
+  openSharedDocumentForBob,
+  useScenarioWorld,
+} from "../scenarioSetup.testUtils";
+import { queueAndSendForgedDocumentEdit } from "./falseSpan.testUtils";
 
 keepPersistentDeviceBacking(
   "restarts an offline writer and forges queued update spans via SQL",
 );
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 // A writer signs an update whose declared span claims operations its payload
 // does not carry. No version can hold them, so before the processed cursor
@@ -25,35 +21,22 @@ afterEach(() => {
 // reader that voided the update attaches a file, the bind lands, and removing
 // it detaches the binding.
 test("a reader binds and detaches an attachment past a false-span update it voided", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const document = await world.createDocument(alice, folder, "seed\n");
-  await world.shareWithUser(alice, folder, bob);
-  const reader = bob.devices[0];
-  if (!reader) throw new Error("Expected Bob's device");
+  const world = await scenario.create();
+  const {
+    alice,
+    aliceDevice: offline,
+    bobDevice: reader,
+    document,
+  } = await openSharedDocumentForBob(world, "seed\n");
 
-  const offline = alice.devices[0];
-  if (!offline) throw new Error("Expected Alice's device");
-  const liarStore = await readDocument(offline, world.documentRef(document));
-  if (!liarStore) throw offline.failure("cannot open the document");
-  offline.setOnline(false);
-  await liarStore.setText("seed\nalice\n");
-  const liar = await world.restartDevice(alice, offline, false);
-  expect(
-    await liar.forgeQueuedUpdateSpans(({ end, start }) => ({
-      end: mergeVersionVectors([
-        end,
-        encodeVersionVectorCounters({ "4242": 7 }),
-      ]),
-      start,
-    })),
-  ).toBe(1);
-  liar.setOnline(true);
-  await readDocument(liar, world.documentRef(document));
-  await liar.idle();
+  await queueAndSendForgedDocumentEdit(
+    world,
+    alice,
+    offline,
+    document,
+    "seed\nalice\n",
+    { assertForgedCount: (count) => expect(count).toBe(1) },
+  );
 
   // Bob voids the update as he reads the document, then attaches a file.
   const store = await readDocument(reader, world.documentRef(document));

@@ -1,4 +1,4 @@
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import type { DocumentVerifiedAttributionSpan } from "@tearleads/client-sdk";
 import {
   buildVerifiedDocumentInfoRemoteDetails,
@@ -6,7 +6,7 @@ import {
   runEngineReadDocumentAccess,
 } from "@tearleads/client-sdk/engine-workflows";
 import type { Device } from "../../harness/device";
-import { readDocument, readText } from "../../harness/documentReads";
+import { readText } from "../../harness/documentReads";
 import {
   engineHostForNewDevices,
   keepWasmEngineHost,
@@ -21,8 +21,16 @@ import {
   primary,
   type SharedDocument,
   type User,
-  World,
+  type World,
 } from "../../harness/world";
+import {
+  openSharedDocumentForBob,
+  useScenarioWorld,
+} from "../scenarioSetup.testUtils";
+import {
+  queueAndSendForgedDocumentEdit,
+  sentUpdateIds,
+} from "./falseSpan.testUtils";
 
 // The scenario moves the clock two minutes on with `setSystemTime` and
 // checks what the engine then dates. The WASM host reads `Date.now()`;
@@ -30,12 +38,7 @@ import {
 // clock does not move, so on native the dated change would not move either.
 keepWasmEngineHost("setSystemTime must move the engine's clock");
 
-let world: World | null = null;
-afterEach(() => {
-  setSystemTime();
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld(() => setSystemTime());
 
 /** How far past its upload a change's time may be before History says so. */
 const CLOCK_AHEAD_NOTICE_MS = 60_000;
@@ -58,37 +61,39 @@ async function readLocalAttribution(device: Device, localId: string) {
   return res.result;
 }
 
-async function readSessionSliceAttribution(device: Device, localId: string) {
+async function readSliceSnapshot(
+  device: Device,
+  localId: string,
+  slice: "document-session" | "document-history",
+) {
   const res = await device.engine.dispatch({
     method: "getSliceSnapshot",
     params: { localId },
-    slice: "document-session",
+    slice,
   });
-  if (
-    res.kind !== "sliceSnapshot" ||
-    res.snapshot.slice !== "document-session"
-  ) {
+  if (res.kind !== "sliceSnapshot") {
+    throw new Error(`Expected ${slice} slice snapshot`);
+  }
+  return res.snapshot;
+}
+
+async function readSessionSliceAttribution(device: Device, localId: string) {
+  const snapshot = await readSliceSnapshot(device, localId, "document-session");
+  if (snapshot.slice !== "document-session") {
     throw new Error("Expected document-session slice snapshot");
   }
   return {
-    peerWriters: res.snapshot.state.peerWriters,
-    spans: res.snapshot.state.attributionSpans,
+    peerWriters: snapshot.state.peerWriters,
+    spans: snapshot.state.attributionSpans,
   };
 }
 
 async function readHistorySliceSpans(device: Device, localId: string) {
-  const res = await device.engine.dispatch({
-    method: "getSliceSnapshot",
-    params: { localId },
-    slice: "document-history",
-  });
-  if (
-    res.kind !== "sliceSnapshot" ||
-    res.snapshot.slice !== "document-history"
-  ) {
+  const snapshot = await readSliceSnapshot(device, localId, "document-history");
+  if (snapshot.slice !== "document-history") {
     throw new Error("Expected document-history slice snapshot");
   }
-  return res.snapshot.state.attributionSpans;
+  return snapshot.state.attributionSpans;
 }
 
 function covering<T extends CreditedRun>(
@@ -111,20 +116,6 @@ function creditedWith(
   counter: number,
 ): string[] {
   return covering(runs, peerId, counter).map((run) => run.writerUserId);
-}
-
-/** The ids of the updates a device sent after `from` exchanges, in order. */
-function sentUpdateIds(device: Device, from: number): string[] {
-  return device.transport.history
-    .slice(from)
-    .flatMap(({ body }) =>
-      typeof body === "object" &&
-      body !== null &&
-      "outgoingUpdates" in body &&
-      Array.isArray(body.outgoingUpdates)
-        ? body.outgoingUpdates.map((update: { id: string }) => update.id)
-        : [],
-    );
 }
 
 /** The status and code of each write of `documentId` after `from` exchanges. */
@@ -160,28 +151,26 @@ async function forgeSpanOnPeer(input: {
   readonly world: World;
 }) {
   const { document, forger, next, peerId, world } = input;
-  const ref = world.documentRef(document);
-  const store = await readDocument(forger, ref);
-  if (!store) throw forger.failure("cannot open the document");
-  forger.setOnline(false);
-  await store.setText(input.text);
-  const liar = await world.restartDevice(input.user, forger, false);
-  expect(
-    await liar.forgeQueuedUpdateSpans(({ end, start }) => ({
-      end: mergeVersionVectors([
-        end,
-        encodeVersionVectorCounters({ [peerId]: next + 64 }),
-      ]),
-      start: mergeVersionVectors([
-        start,
-        encodeVersionVectorCounters({ [peerId]: next }),
-      ]),
-    })),
-  ).toBe(1);
-  const sentBefore = liar.transport.history.length;
-  liar.setOnline(true);
-  await readDocument(liar, ref);
-  await liar.idle();
+  const { liar, sentBefore } = await queueAndSendForgedDocumentEdit(
+    world,
+    input.user,
+    forger,
+    document,
+    input.text,
+    {
+      assertForgedCount: (count) => expect(count).toBe(1),
+      forgeSpan: ({ end, start }) => ({
+        end: mergeVersionVectors([
+          end,
+          encodeVersionVectorCounters({ [peerId]: next + 64 }),
+        ]),
+        start: mergeVersionVectors([
+          start,
+          encodeVersionVectorCounters({ [peerId]: next }),
+        ]),
+      }),
+    },
+  );
   const [forgedId] = sentUpdateIds(liar, sentBefore);
   if (!forgedId) throw new Error("Expected the forged update to be sent");
   return {
@@ -200,15 +189,14 @@ async function forgeSpanOnPeer(input: {
 // attribution requests, both online and offline.
 test("local attribution ledger ignores void overclaims, credits Bob's later valid update, and makes zero HTTP attribution calls", async () => {
   expect(engineHostForNewDevices()).toBe("wasm");
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const document = await world.createDocument(alice, folder, "seed\n");
-  await world.shareWithUser(alice, folder, bob);
-  const reader = bob.devices[0];
-  if (!reader) throw new Error("Expected Bob's device");
+  const world = await scenario.create();
+  const {
+    alice,
+    aliceDevice: alicesDevice,
+    bob,
+    bobDevice: reader,
+    document,
+  } = await openSharedDocumentForBob(world, "seed\n");
   await world.editDocument(bob, document, "seed\nbob\n", reader);
 
   const localId = await reader.sdk.documents.findLocalIdByDocumentId(
@@ -226,8 +214,6 @@ test("local attribution ledger ignores void overclaims, credits Bob's later vali
 
   // Another user's claim on Bob's next operations is refused outright: Bob
   // owns his peer, so the API never stores it.
-  const alicesDevice = alice.devices[0];
-  if (!alicesDevice) throw new Error("Expected Alice's device");
   const refused = await forgeSpanOnPeer({
     document,
     forger: alicesDevice,
