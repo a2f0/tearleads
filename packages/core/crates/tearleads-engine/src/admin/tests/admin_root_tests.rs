@@ -7,6 +7,8 @@ use tearleads_client::ports::HttpMethod;
 
 use super::admin_root_fixtures::{Ask, Asked, ORG, USER, answer, asks};
 use super::{TEST_API_ORIGIN, test_admin_client};
+#[cfg(feature = "billing")]
+use crate::admin::root::RootBillingAdminOp;
 use crate::admin::root::{
     RootAdminOp, RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunsQuery,
     RootOrganizationsQuery, RootPendingBlobDeletionsQuery,
@@ -63,6 +65,13 @@ fn refusal_if(name: &str, pointer: &str, value: Value) -> Option<String> {
     let mut body = answer(name);
     *body.pointer_mut(pointer).unwrap() = value;
     refusal(name, &body)
+}
+
+fn assert_not_sent(ask: &Ask, expected: &str) {
+    let (result, sent) = run(ask, true, &json!({}));
+    let refused = result.unwrap_err().to_string();
+    assert!(refused.contains(expected), "{expected}: {refused}");
+    assert!(sent.is_empty(), "{expected}: {sent:?}");
 }
 
 #[test]
@@ -152,9 +161,8 @@ fn malformed_parameters_are_refused_before_the_request() {
             ..Default::default()
         })
     };
-    let organizations = |limit, search| RootOrganizationsQuery {
-        limit,
-        search,
+    let long_search = RootOrganizationsQuery {
+        search: Some("é".repeat(201)),
         ..Default::default()
     };
     let bad_id = || "not-a-uuid".to_owned();
@@ -185,20 +193,8 @@ fn malformed_parameters_are_refused_before_the_request() {
             "root organizationId must be a UUIDv4",
         ),
         (
-            RootAdminOp::ListOrganizations(organizations(Some(201), None)),
-            "root organizations limit 201 must be in 1..=200",
-        ),
-        (
-            RootAdminOp::ListDataUsageReport(organizations(None, Some("é".repeat(201)))),
+            RootAdminOp::ListDataUsageReport(long_search),
             "root organizations search exceeds 200 chars",
-        ),
-        (
-            RootAdminOp::ListOrganizationIdentities {
-                organization_id: ORG.to_owned(),
-                cursor: None,
-                limit: Some(0),
-            },
-            "root organization identities limit 0 must be in 1..=200",
         ),
         (
             RootAdminOp::ListPendingBlobDeletions(RootPendingBlobDeletionsQuery {
@@ -229,11 +225,52 @@ fn malformed_parameters_are_refused_before_the_request() {
             "runId",
         ),
     ] {
-        let (result, sent) = run(&Ask::Root(op), true, &json!({}));
-        let refused = result.unwrap_err().to_string();
-        assert!(refused.contains(expected), "{expected}: {refused}");
-        assert!(sent.is_empty(), "{expected}: {sent:?}");
+        assert_not_sent(&Ask::Root(op), expected);
     }
+}
+
+#[test]
+fn page_sizes_out_of_range_are_refused_before_the_request() {
+    for limit in [0, 201] {
+        let asked = Asked {
+            limit: Some(limit),
+            ..Asked::default()
+        };
+        let mut lists = 0;
+        for (ask, name) in asks(asked) {
+            let list = match name {
+                "data usage report" => "organizations",
+                "identities"
+                | "organizations"
+                | "organization identities"
+                | "job runs"
+                | "audit events"
+                | "pending blob deletions"
+                | "organization revenuecat events"
+                | "revenuecat report" => name,
+                _ => continue,
+            };
+            lists += 1;
+            let most = if list == "pending blob deletions" {
+                100
+            } else {
+                200
+            };
+            assert_not_sent(&ask, &format!("{list} limit {limit} must be in 1..={most}"));
+        }
+        assert_eq!(lists, if cfg!(feature = "billing") { 9 } else { 7 });
+    }
+}
+
+#[cfg(feature = "billing")]
+#[test]
+fn a_malformed_organization_is_refused_before_its_billing_request() {
+    let op = RootBillingAdminOp::ListOrganizationRevenuecatEvents {
+        organization_id: "not-a-uuid".to_owned(),
+        cursor: None,
+        limit: None,
+    };
+    assert_not_sent(&Ask::Billing(op), "root organizationId must be a UUIDv4");
 }
 
 /// The pointers of all values in `value`, apart from those that only hosted servers send.
