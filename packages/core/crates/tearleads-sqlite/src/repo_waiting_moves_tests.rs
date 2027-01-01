@@ -15,13 +15,14 @@ use tearleads_client::repos::waiting_moves::{
 };
 
 use crate::NativeSqliteConnection;
-use crate::repo_containers_tests::{open_migrated_db, sample_container, sample_pending_intent};
+use crate::repo_containers_tests::{sample_container, sample_pending_intent};
+use crate::test_support::open_db;
 
 const NOW: &str = "2026-01-02T00:00:00.000Z";
 
 /// `root` holds `project` and `other`; `project` holds `inner` with the note.
 fn device() -> NativeSqliteConnection {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     for (id, parent) in [
         ("root", None),
         ("project", Some("root")),

@@ -1,7 +1,5 @@
 //! The rights in a folder that a listing shows outside its signed place.
 
-use tearleads_client::persistence::migrations::LocalSchemaState;
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::container_access::confirm_container_signed_access;
 use tearleads_client::repos::intent_ops::new_container_move_intent;
 use tearleads_client::repos::intents::upsert_local_intent;
@@ -10,11 +8,12 @@ use tearleads_client::repos::listed_places::{
     find_signed_access, is_listed_access_known, record_signed_access_level,
 };
 use tearleads_client::repos::typed_places::save_signed_place;
-use tearleads_client::schema::{
-    LOCAL_SCHEMA_LATEST_VERSION, ensure_all_client_tables, migrate_local_schema,
-};
+use tearleads_client::schema::ensure_all_client_tables;
 
 use super::*;
+use crate::test_support::{
+    assert_schema_current, assert_upgrades_from, open_db, query, query_with,
+};
 
 /// `sub-g` is shown in `root-f` until its signed head is read, but the server has it in
 /// `orphan-shared` already.
@@ -31,6 +30,11 @@ fn assert_levels(db: &mut NativeSqliteConnection, sub_g: &str, root_f: &str) {
     assert_eq!(ctr_lvl(db, "grand-h"), sub_g);
     assert_eq!(doc_lvl(db, "container-metadata", "sub-g"), sub_g);
     assert_eq!(doc_lvl(db, "documents", "loc-n"), sub_g);
+}
+
+/// Confirms `signed` at `T2`, with no container left out.
+fn confirm_signed(db: &mut NativeSqliteConnection, signed: &[(&str, &str, SignedDirectAccess)]) {
+    let _ = confirm_container_signed_access(db, signed, &StringSet::new(), T2).unwrap();
 }
 
 #[test]
@@ -129,29 +133,20 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
     // Verified parent upgrade on root-f ("admin") raises signed child sub-g (and keeps
     // container_signed_places in sync), unverified grand-h, and linked doc loc-n; verified
     // parent downgrade to "read" restores sub-g's own verified direct "write" grant.
-    let _ = confirm_container_signed_access(
+    confirm_signed(
         &mut db,
         &[("root-f", "read", SignedDirectAccess::Direct("read"))],
-        &none,
-        T2,
-    )
-    .unwrap();
-    let _ = confirm_container_signed_access(
+    );
+    confirm_signed(
         &mut db,
         &[("root-f", "admin", SignedDirectAccess::Direct("admin"))],
-        &none,
-        T2,
-    )
-    .unwrap();
+    );
     assert_levels(&mut db, "admin", "admin");
     assert_eq!(find_signed_access(&mut db, "sub-g").unwrap(), Some("admin"));
-    let _ = confirm_container_signed_access(
+    confirm_signed(
         &mut db,
         &[("root-f", "read", SignedDirectAccess::Direct("read"))],
-        &none,
-        T2,
-    )
-    .unwrap();
+    );
     assert_levels(&mut db, "write", "read");
     assert_eq!(find_signed_access(&mut db, "sub-g").unwrap(), Some("write"));
 }
@@ -160,31 +155,24 @@ fn signed_access_pins_against_unsigned_sweeps_and_propagates_verified_upgrades()
 fn signed_access_propagates_inherited_descendants() {
     let mut db = open_db();
     seed_sample_hierarchy(&mut db);
-    let none = StringSet::new();
     save_signed_place(&mut db, "root-f", None, "[]").unwrap();
     save_signed_place(&mut db, "sub-g", Some("root-f"), "[]").unwrap();
     save_signed_place(&mut db, "grand-h", Some("sub-g"), "[]").unwrap();
 
     // Verified inherited children track verified parent upgrades and downgrades.
-    let _ = confirm_container_signed_access(
+    confirm_signed(
         &mut db,
         &[
             ("root-f", "admin", SignedDirectAccess::Direct("admin")),
             ("sub-g", "admin", SignedDirectAccess::Inherited),
             ("grand-h", "admin", SignedDirectAccess::Inherited),
         ],
-        &none,
-        T2,
-    )
-    .unwrap();
+    );
     assert_levels(&mut db, "admin", "admin");
-    let _ = confirm_container_signed_access(
+    confirm_signed(
         &mut db,
         &[("root-f", "read", SignedDirectAccess::Direct("read"))],
-        &none,
-        T2,
-    )
-    .unwrap();
+    );
     assert_levels(&mut db, "read", "read");
     assert_eq!(find_signed_access(&mut db, "sub-g").unwrap(), Some("read"));
     assert_eq!(
@@ -198,53 +186,27 @@ fn listed_access_claim_and_v35_migration_preserve_existing_signed_places() {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_all_client_tables(&mut db, 1_775_520_000_000).unwrap();
     // Simulate a pre-v35 table without effective_access_level / listed_access_level.
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"DROP TABLE "container_signed_places""#.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"CREATE TABLE "container_signed_places" (
+    let _ = query(&mut db, r#"DROP TABLE "container_signed_places""#);
+    let _ = query(
+        &mut db,
+        r#"CREATE TABLE "container_signed_places" (
                 "id" TEXT NOT NULL PRIMARY KEY,
                 "parent_id" TEXT,
                 "readers" TEXT NOT NULL
-            )"#
-            .to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"INSERT INTO "container_signed_places" (id, parent_id, readers)
-                    VALUES ('legacy-f', NULL, '["user:alice"]')"#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"DELETE FROM "local_schema_migrations" WHERE version >= 35"#.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+            )"#,
+    );
+    let _ = query(
+        &mut db,
+        r#"INSERT INTO "container_signed_places" (id, parent_id, readers)
+                    VALUES ('legacy-f', NULL, '["user:alice"]')"#,
+    );
+    let _ = query(
+        &mut db,
+        r#"DELETE FROM "local_schema_migrations" WHERE version >= 35"#,
+    );
 
-    let before = migrate_local_schema(&mut db, 1_775_520_000_100).unwrap();
-    assert_eq!(
-        before,
-        LocalSchemaState::Behind {
-            version: 34,
-            pending_versions: (35..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
-        }
-    );
-    let after = migrate_local_schema(&mut db, 1_775_520_000_200).unwrap();
-    assert_eq!(
-        after,
-        LocalSchemaState::Current {
-            version: LOCAL_SCHEMA_LATEST_VERSION,
-        }
-    );
+    assert_upgrades_from(&mut db, 34, 1_775_520_000_100);
+    assert_schema_current(&mut db, 1_775_520_000_200);
     assert_eq!(find_signed_access(&mut db, "legacy-f").unwrap(), None);
     assert_eq!(find_listed_access(&mut db, "legacy-f").unwrap(), None);
     assert!(is_listed_access_known(&mut db, "legacy-f", "read").unwrap());
@@ -291,13 +253,11 @@ fn direct_access_col(
     db: &mut NativeSqliteConnection,
     id: &str,
 ) -> Option<tearleads_client::ports::SqlValue> {
-    let out = db
-        .exec(&SqlQuery {
-            sql: r#"SELECT direct_access_level FROM "container_signed_places" WHERE id = ?1"#
-                .to_owned(),
-            bindings: vec![tearleads_client::ports::SqlValue::Text(id.to_owned())],
-        })
-        .unwrap();
+    let out = query_with(
+        db,
+        r#"SELECT direct_access_level FROM "container_signed_places" WHERE id = ?1"#,
+        vec![tearleads_client::ports::SqlValue::Text(id.to_owned())],
+    );
     out.rows[0].columns.get("direct_access_level").cloned()
 }
 
@@ -368,26 +328,20 @@ fn unknown_direct_access_resets_stale_direct_grant_before_ancestor_change() {
 
     // Restore resolves verified "read" with SignedDirectAccess::Unknown after group removal.
     record_signed_access_level(&mut db, "sub-g", "read", SignedDirectAccess::Unknown).unwrap();
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "containers" SET effective_access_level = 'read' WHERE id = 'sub-g'"#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    query(
+        &mut db,
+        r#"UPDATE "containers" SET effective_access_level = 'read' WHERE id = 'sub-g'"#,
+    );
     assert_eq!(
         direct_access_col(&mut db, "sub-g"),
         Some(tearleads_client::ports::SqlValue::Null)
     );
 
     // Subsequent ancestor upgrade to "write" must raise sub-g to "write", NEVER back to stale "admin".
-    let _ = confirm_container_signed_access(
+    confirm_signed(
         &mut db,
         &[("root-f", "write", SignedDirectAccess::Direct("write"))],
-        &none,
-        T2,
-    )
-    .unwrap();
+    );
     assert_eq!(ctr_lvl(&mut db, "sub-g"), "write");
     assert_eq!(find_signed_access(&mut db, "sub-g").unwrap(), Some("write"));
 }

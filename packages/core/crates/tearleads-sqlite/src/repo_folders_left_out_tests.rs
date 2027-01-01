@@ -13,7 +13,8 @@ use tearleads_client::repos::local_sync_notices::{
 use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
-use crate::repo_containers_tests::{open_migrated_db, sample_container};
+use crate::repo_containers_tests::sample_container;
+use crate::test_support::{open_db, query_with};
 
 const NOW: &str = "2026-12-19T12:00:00.000Z";
 
@@ -30,7 +31,7 @@ fn notice(conn: &mut NativeSqliteConnection) -> Option<LocalSyncNoticeRecord> {
 
 #[test]
 fn the_notice_names_the_folders_and_is_shown_until_it_is_dismissed() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     for id in ["Taxes", "Photos"] {
         upsert_container(&mut conn, &sample_container(id, None, "admin", false)).unwrap();
     }
@@ -84,29 +85,27 @@ fn names(names: &[&str]) -> Vec<SqlValue> {
 
 /// A group of this device has a grant to `folder`.
 fn grant(conn: &mut NativeSqliteConnection, group: &str, folder: &str) {
-    let _ = conn
-        .exec(&SqlQuery {
-            sql: r#"INSERT INTO "principal_policy_bundles"
+    let _ = query_with(
+        conn,
+        r#"INSERT INTO "principal_policy_bundles"
                       (principal_type, principal_id, state_hash, is_current, current_state_json,
                        current_payload_json, current_projection_json, current_grants_json,
                        current_member_envelopes_json, previous_states_json, updated_at)
-                    VALUES ('group', ?1, ?1, 1, '{}', '{}', '[]', ?2, '[]', '[]', ?3)"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(group.to_owned()),
-                SqlValue::Text(format!(
-                    r#"[{{"containerId":"{folder}","accessLevel":"read"}}]"#
-                )),
-                SqlValue::Text(NOW.to_owned()),
-            ],
-        })
-        .unwrap();
+                    VALUES ('group', ?1, ?1, 1, '{}', '{}', '[]', ?2, '[]', '[]', ?3)"#,
+        vec![
+            SqlValue::Text(group.to_owned()),
+            SqlValue::Text(format!(
+                r#"[{{"containerId":"{folder}","accessLevel":"read"}}]"#
+            )),
+            SqlValue::Text(NOW.to_owned()),
+        ],
+    );
 }
 
 /// The device hears that a folder is gone, and only later does a key change leave it out.
 #[test]
 fn a_folder_that_was_deleted_is_named_once_a_key_change_leaves_it_out() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     delete_on_the_server(&mut conn, "Taxes");
     delete_on_the_server(&mut conn, "Photos");
     grant(&mut conn, "group-2", "Photos");
@@ -131,7 +130,7 @@ fn a_folder_that_was_deleted_is_named_once_a_key_change_leaves_it_out() {
 /// group is left that could leave it out.
 #[test]
 fn a_kept_name_goes_with_a_key_change_once_no_group_has_the_folder() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     for id in ["not shared", "shared"] {
         delete_on_the_server(&mut conn, id);
     }
@@ -146,7 +145,7 @@ fn a_kept_name_goes_with_a_key_change_once_no_group_has_the_folder() {
 /// The server lists folders under an organization that nobody signed.
 #[test]
 fn the_notice_belongs_to_the_organization_that_changed_the_key() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let mut listed = sample_container("Taxes", None, "admin", false);
     listed.organization_id = "org-2".to_owned();
     upsert_container(&mut conn, &listed).unwrap();
@@ -159,7 +158,7 @@ fn the_notice_belongs_to_the_organization_that_changed_the_key() {
 
 #[test]
 fn logging_out_ends_the_kept_names_and_no_notice() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     record(&mut conn, &["left out"]);
     let before = notice(&mut conn).unwrap();
     delete_on_the_server(&mut conn, "Taxes");
@@ -170,7 +169,7 @@ fn logging_out_ends_the_kept_names_and_no_notice() {
 
 #[test]
 fn a_folder_that_was_deleted_here_is_not_reported() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     for (id, reason, reported) in [
         ("mine", TombstoneReason::Deleted, false),
         ("no-access", TombstoneReason::AccessRevoked, true),
@@ -183,7 +182,7 @@ fn a_folder_that_was_deleted_here_is_not_reported() {
 
 #[test]
 fn a_folder_with_a_new_key_is_reported_once_more_if_it_is_left_out_again() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     record(&mut conn, &["folder"]);
     let id = notice(&mut conn).unwrap().id;
     assert!(delete_local_sync_notice(&mut conn, &id).unwrap());
@@ -196,7 +195,7 @@ fn a_folder_with_a_new_key_is_reported_once_more_if_it_is_left_out_again() {
 
 #[test]
 fn a_long_list_of_folders_is_cut_short() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let names = ["A", "B", "C", "D", "E", "F", "G"].map(|name| name.repeat(80));
     for name in &names {
         upsert_container(&mut conn, &sample_container(name, None, "admin", false)).unwrap();

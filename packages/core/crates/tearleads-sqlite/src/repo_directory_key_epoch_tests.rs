@@ -8,8 +8,8 @@ use tearleads_client::repos::org_read_model::{
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
-use crate::NativeSqliteConnection;
 use crate::repo_org_read_model_tests::sample_read_model_snapshot;
+use crate::test_support::open_db_at;
 
 /// The directory of `org-1` as the server gives it, with a key epoch for Bob.
 fn naming_a_key(cursor: &str, user_key_epoch: Option<i64>) -> ApplyOrgReadModelInput {
@@ -21,8 +21,7 @@ fn naming_a_key(cursor: &str, user_key_epoch: Option<i64>) -> ApplyOrgReadModelI
 
 #[test]
 fn the_directory_keeps_the_key_epoch_that_the_server_named_last() {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1_000).unwrap();
+    let mut db = open_db_at(1_000);
     let everybody = ["alice", "bob", "nobody"];
     let mut before = None;
     // The server sends the whole directory first, and only what has changed after that.
@@ -56,8 +55,7 @@ fn the_directory_keeps_the_key_epoch_that_the_server_named_last() {
 /// stored stays, and the number comes with the next answer that has the directory.
 #[test]
 fn after_the_update_a_stored_directory_names_no_key_until_the_server_does() {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1_000).unwrap();
+    let mut db = open_db_at(1_000);
     apply_org_read_model_response(&mut db, &naming_a_key("cur-1", Some(2))).unwrap();
     let mut before = load_org_directory_users(&mut db, "org-1").unwrap();
     before[1].user_key_epoch = None;
