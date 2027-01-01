@@ -8,6 +8,7 @@ import {
   containerManifestRef,
   containerManifestRefs,
 } from "../../../test/helpers/containers/containerManifestRefs";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
@@ -34,7 +35,6 @@ import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { routeApp } from "../../routeApp";
 
 test("writer projections retain the old principal citation of an unchanged key wrap", async () => {
   const owner = createTestUser();
@@ -49,24 +49,16 @@ test("writer projections retain the old principal citation of an unchanged key w
     reader,
     root: initialRoot,
   });
-  const directShare = await routeApp.request(
-    `/containers/${granted.root.kekState.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(
-        await buildRootGrantRequest({
-          previous: granted.root.bundle,
-          previousKekState: granted.root.kekState,
-          signer: owner,
-          recipient: reader,
-        }),
-      ),
-    },
-  );
+  const directShare = await postJson({
+    path: `/containers/${granted.root.kekState.containerId}/share`,
+    request: await buildRootGrantRequest({
+      previous: granted.root.bundle,
+      previousKekState: granted.root.kekState,
+      signer: owner,
+      recipient: reader,
+    }),
+    token: owner.token,
+  });
   expect(directShare.status, await directShare.clone().text()).toBe(200);
   const shared: unknown = await directShare.json();
   if (!isContainerMutationResponse(shared))

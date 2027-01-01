@@ -45,6 +45,32 @@ const share = async (
     }),
   );
 
+async function shareChildFromParentResponse(input: {
+  readonly child: Awaited<ReturnType<typeof createChildContainer>>;
+  readonly childBundle: Awaited<
+    ReturnType<typeof accessManifestFromContainerResponse>
+  >;
+  readonly owner: TestUser;
+  readonly parentResponse: Parameters<typeof kekStateFromContainerResponse>[0];
+  readonly recipient: TestUser;
+}) {
+  const advancedParent = await accessManifestFromContainerResponse(
+    input.parentResponse,
+  );
+  return share(
+    input.owner,
+    input.child.containerId,
+    await buildContainerGrantRequest({
+      parentKekState: await kekStateFromContainerResponse(input.parentResponse),
+      previous: input.childBundle,
+      previousContainerPath: [advancedParent, input.childBundle],
+      previousKekState: await kekStateFromContainerResponse(input.child),
+      recipient: input.recipient,
+      signer: input.owner,
+    }),
+  );
+}
+
 // Share the folder, then share the subfolder: the parent head advances without
 // a KEK rotation, so the child's key epoch still cites the superseded parent
 // manifest. The signed-citation binding must still resolve that evidence.
@@ -57,23 +83,14 @@ test("a child share succeeds after its parent head advanced", async () => {
     root,
   } = await rootWithChild(1);
   if (!recipient) throw new Error("expected a recipient");
-  const childKek = await kekStateFromContainerResponse(child);
-
   const rootResponse = await shareRoot({ owner, recipient, root });
-  const advancedRoot = await accessManifestFromContainerResponse(rootResponse);
-
-  await share(
+  await shareChildFromParentResponse({
+    child,
+    childBundle,
     owner,
-    child.containerId,
-    await buildContainerGrantRequest({
-      parentKekState: await kekStateFromContainerResponse(rootResponse),
-      previous: childBundle,
-      previousContainerPath: [advancedRoot, childBundle],
-      previousKekState: childKek,
-      recipient,
-      signer: owner,
-    }),
-  );
+    parentResponse: rootResponse,
+    recipient,
+  });
 });
 
 // The same path with the child's creation manifest already in the process-wide
@@ -154,21 +171,13 @@ test("a child share succeeds after its parent head advanced twice", async () => 
   );
 
   // child still cites root_v1, which is now TWO levels below the head
-  await share(
+  await shareChildFromParentResponse({
+    child,
+    childBundle,
     owner,
-    child.containerId,
-    await buildContainerGrantRequest({
-      parentKekState: await kekStateFromContainerResponse(v3),
-      previous: childBundle,
-      previousContainerPath: [
-        await accessManifestFromContainerResponse(v3),
-        childBundle,
-      ],
-      previousKekState: await kekStateFromContainerResponse(child),
-      recipient: r3,
-      signer: owner,
-    }),
-  );
+    parentResponse: v3,
+    recipient: r3,
+  });
 });
 
 // Read-first ordering: a writer-projection query warms both the child's creation
@@ -193,19 +202,11 @@ test("a child share succeeds after a projection read warmed the cache", async ()
 
   const rootResponse = await shareRoot({ owner, recipient: first, root });
 
-  await share(
+  await shareChildFromParentResponse({
+    child,
+    childBundle,
     owner,
-    child.containerId,
-    await buildContainerGrantRequest({
-      parentKekState: await kekStateFromContainerResponse(rootResponse),
-      previous: childBundle,
-      previousContainerPath: [
-        await accessManifestFromContainerResponse(rootResponse),
-        childBundle,
-      ],
-      previousKekState: await kekStateFromContainerResponse(child),
-      recipient: second,
-      signer: owner,
-    }),
-  );
+    parentResponse: rootResponse,
+    recipient: second,
+  });
 });

@@ -12,11 +12,8 @@ import type { ApiServiceRuntime } from "../../services/runtime";
 import { headersValidator } from "../../validators/headers";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
-import { respondToStatusError } from "../errorResponse";
-import {
-  readKnownTransparencyCheckpoints,
-  respondToTransparencyProofError,
-} from "../transparency/checkpointHeader";
+import { readKnownTransparencyCheckpoints } from "../transparency/checkpointHeader";
+import { respondToContainerReadError } from "./routeHelpers";
 
 interface ContainerKekLogRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
@@ -54,9 +51,11 @@ export function createContainerKekLogRoute({
           }),
         );
       } catch (error) {
-        const proofResponse = respondToTransparencyProofError(c, error);
-        if (proofResponse) return proofResponse;
-        return respondToStatusError(c, error, ContainerWriterProjectionError);
+        return respondToContainerReadError(
+          c,
+          error,
+          ContainerWriterProjectionError,
+        );
       }
     },
   );

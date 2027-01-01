@@ -18,32 +18,31 @@ import type {
   ContainerRotationResponse,
   ContainerShareResponse,
 } from "@tearleads/validators/response";
-import type { Context, MiddlewareHandler } from "hono";
+import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import {
-  ContainerMutationError,
   createContainerWithMetadataDocument,
   mutateContainer,
 } from "../../services/containers/mutations";
 import { publishAppliedContainerRekeyEvents } from "../../services/containers/rekeyEvents";
 import { listGroupMemberUserIds } from "../../services/principals/listGroupMemberUserIds";
 import type { ApiServiceRuntime } from "../../services/runtime";
-import { resolveContainerManifestTransparencyProof } from "../../services/transparency/objectProofAttachment";
 import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { publishDocumentUpdateCreatedEvent } from "../documents/mutationEvents";
-import {
-  readKnownTransparencyCheckpoints,
-  respondToTransparencyProofError,
-} from "../transparency/checkpointHeader";
+import { readKnownTransparencyCheckpoints } from "../transparency/checkpointHeader";
 import {
   publishCarriedContainerRekeys,
   publishContainerMutationCreated,
 } from "./mutationEvents";
+import {
+  respondToContainerMutationError,
+  withContainerTransparencyProof,
+} from "./routeHelpers";
 
 interface ContainerMutationsRouteDeps {
   readonly publish: (event: PublishedRealtimeEvent) => Promise<void>;
@@ -62,18 +61,6 @@ interface AddContainerMutationRouteInput extends ContainerMutationsRouteDeps {
   readonly expectedEventType: AccessEventType;
   readonly operation: ContainerMutationOperation;
   readonly route: Hono<SessionEnv>;
-}
-
-function respondToContainerMutationError(
-  c: Context<SessionEnv>,
-  error: unknown,
-) {
-  const proofResponse = respondToTransparencyProofError(c, error);
-  if (proofResponse) return proofResponse;
-  if (error instanceof ContainerMutationError) {
-    return c.json(error.body ?? { error: error.message }, error.status);
-  }
-  throw error;
 }
 
 interface ContainerMutationRequestInput {
@@ -128,7 +115,7 @@ async function commitContainerMutation(
     origin: { sessionId: session.id, userId: session.userId },
     publish: deps.publish,
   });
-  const transparencyProof = await resolveContainerManifestTransparencyProof(
+  return withContainerTransparencyProof(
     deps.runtime,
     {
       manifestHashes: (response.containerRekeys ?? []).map(
@@ -136,13 +123,12 @@ async function commitContainerMutation(
       ),
       priorityManifestHashes: [response.manifestHead.manifestHash],
     },
-    { knownCheckpoints: input.knownCheckpoints, postCommit: true },
+    input.knownCheckpoints,
+    {
+      ...response,
+      ...(readModel ? { readModel } : {}),
+    },
   );
-  return {
-    ...response,
-    ...(readModel ? { readModel } : {}),
-    ...(transparencyProof === undefined ? {} : { transparencyProof }),
-  };
 }
 
 function addContainerMutationRoute({
@@ -273,7 +259,7 @@ async function createContainerWithMetadataDocumentResponse(input: {
     });
   }
 
-  const transparencyProof = await resolveContainerManifestTransparencyProof(
+  return withContainerTransparencyProof(
     input.runtime,
     {
       dekRefs: [
@@ -290,11 +276,9 @@ async function createContainerWithMetadataDocumentResponse(input: {
         response.metadataDocument.manifestHash,
       ],
     },
-    { knownCheckpoints: input.knownCheckpoints, postCommit: true },
+    input.knownCheckpoints,
+    response,
   );
-  return transparencyProof === undefined
-    ? response
-    : { ...response, transparencyProof };
 }
 
 export function createContainerMutationsRoute({
