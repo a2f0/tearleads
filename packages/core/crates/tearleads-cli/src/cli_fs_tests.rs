@@ -15,7 +15,7 @@ use crate::cli_backup_fs_tests::{make_saved_env, seed_rich_account_store};
 use crate::error::CliError;
 use crate::io_ctx::{format_cli_error, read_bounded_secret, read_bounded_utf8};
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, TempDirGuard, argv, make_identity};
+use crate::test_support::{MockIo, TempDirGuard, argv, local_folder, make_identity};
 
 #[test]
 fn fs_ls_stat_cat_tree_export_and_update_note_end_to_end() -> Result<(), CliError> {
@@ -245,19 +245,9 @@ fn ls_renders_cyclic_and_self_parented_containers_without_dropping() -> Result<(
         upsert_container(
             store.db_mut(),
             &ContainerRecord {
-                id: cid.to_owned(),
-                organization_id: "org-cyc".to_owned(),
                 parent_id: Some(parent.to_owned()),
-                metadata_document_id: None,
-                system_slot: None,
-                display_name: Some(name.to_owned()),
-                icon: None,
-                effective_access_level: "write".to_owned(),
                 root_lane_member: false,
-                local_created_at: now.to_owned(),
-                local_updated_at: now.to_owned(),
-                server_created_at: None,
-                server_updated_at: None,
+                ..local_folder(cid, "org-cyc", name, now)
             },
         )?;
     }

@@ -4,8 +4,8 @@ use std::path::Path;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::containers::upsert_container;
+use tearleads_client::repos::documents::upsert_document;
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
@@ -31,7 +31,9 @@ use crate::cli_backup_fs_tests::make_saved_env;
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
 use crate::runner::{NativeHttpFactory, run_cli};
-use crate::test_support::{MockIo, TempDirGuard, TestIdentity, argv, make_identity};
+use crate::test_support::{
+    MockIo, TempDirGuard, TestIdentity, argv, local_document, local_folder, make_identity,
+};
 
 const NOW: &str = "2026-04-01T12:00:00.000Z";
 
@@ -59,25 +61,7 @@ fn seed_media_doc(
     let vv = encode_version_vector(&doc);
     let _ = upsert_document(
         store.db_mut(),
-        &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: "doc-big".to_owned(),
-            document_id: Some("srv-big".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: vv,
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: NOW.to_owned(),
-        },
+        &local_document("doc-big", "srv-big", vv, NOW),
     )?;
     append_history_updates(
         store.db_mut(),
@@ -124,21 +108,7 @@ fn seed_large_attachment_store(
     )?;
     upsert_container(
         store.db_mut(),
-        &ContainerRecord {
-            id: "c-media".to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
-            system_slot: None,
-            display_name: Some("Media".to_owned()),
-            icon: None,
-            effective_access_level: "write".to_owned(),
-            root_lane_member: true,
-            local_created_at: NOW.to_owned(),
-            local_updated_at: NOW.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
+        &local_folder("c-media", "org-1", "Media", NOW),
     )?;
     seed_media_doc(
         &mut store,

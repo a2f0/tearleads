@@ -5,14 +5,11 @@ use std::rc::Rc;
 use tearleads_client::ports::{
     HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError,
 };
-use tearleads_host::clock_rng::{NativeClock, NativeRng};
-use tearleads_host::identity_store::RecoveryKeyStore;
-use tearleads_host::keychain::MemoryKeychain;
 
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
 use crate::runner::{NativeHttpFactory, run_cli};
-use crate::test_support::{MockAuthServer, MockIo, argv, make_identity};
+use crate::test_support::{MockAuthServer, MockIo, argv, empty_env, make_identity};
 use crate::trace::{Tracer, TracingHttpPort, format_duration_ms, format_endpoint_label};
 
 struct ScriptedMockHttp {
@@ -156,78 +153,64 @@ fn enabled_tracer_formats_durations_spans_failures_multiline_and_sanitization() 
 #[test]
 fn format_endpoint_label_normalizes_templates_and_redacts_signed_urls() {
     let origin = "https://api.tearleads.test";
-    assert_eq!(
-        format_endpoint_label(
+    for (method, url, origin, label) in [
+        (
             HttpMethod::Get,
             "https://api.tearleads.test/auth/device-states/user-99?afterVersion=2",
-            origin
+            origin,
+            "GET /auth/device-states/:userId",
         ),
-        "GET /auth/device-states/:userId"
-    );
-    assert_eq!(
-        format_endpoint_label(
+        (
             HttpMethod::Get,
             "https://api.tearleads.test/principals/organization/org-1/policy?ifVersion=1",
-            origin
+            origin,
+            "GET /principals/:type/:id/policy",
         ),
-        "GET /principals/:type/:id/policy"
-    );
-    assert_eq!(
-        format_endpoint_label(
+        (
             HttpMethod::Post,
             "https://api.tearleads.test/documents/doc-42/sync",
-            origin
+            origin,
+            "POST /documents/:id/sync",
         ),
-        "POST /documents/:id/sync"
-    );
-    assert_eq!(
-        format_endpoint_label(
+        (
             HttpMethod::Get,
             "https://api.tearleads.test/blobs/blob-7/bytes",
-            origin
+            origin,
+            "GET /blobs/:id/bytes",
         ),
-        "GET /blobs/:id/bytes"
-    );
-    assert_eq!(
-        format_endpoint_label(
+        (
             HttpMethod::Get,
             "https://r2.storage.example/bucket/secret-object?X-Amz-Signature=supersecret",
-            origin
+            origin,
+            "GET /blobs/signed-url",
         ),
-        "GET /blobs/signed-url"
-    );
-    assert_eq!(
-        format_endpoint_label(
+        (
             HttpMethod::Get,
             "https://api.tearleads.test/custom/550e8400-e29b-41d4-a716-446655440000/items/0123456789abcdef0123/status",
-            origin
+            origin,
+            "GET /custom/:id/items/:id/status",
         ),
-        "GET /custom/:id/items/:id/status"
-    );
-    assert_eq!(
-        format_endpoint_label(
+        (
             HttpMethod::Get,
             "https://api.tearleads.test/organizations/org-1/members",
-            origin
+            origin,
+            "GET /organizations/:id/members",
         ),
-        "GET /organizations/:id/members"
-    );
-    assert_eq!(
-        format_endpoint_label(
+        (
             HttpMethod::Get,
             "https://api.tearleads.test/widgets/user-99/status",
-            origin
+            origin,
+            "GET /widgets/:id/status",
         ),
-        "GET /widgets/:id/status"
-    );
-    assert_eq!(
-        format_endpoint_label(
+        (
             HttpMethod::Get,
             "http://127.0.0.1:41234/secret/path",
-            "http://127.0.0.1:4123"
+            "http://127.0.0.1:4123",
+            "GET /blobs/signed-url",
         ),
-        "GET /blobs/signed-url"
-    );
+    ] {
+        assert_eq!(format_endpoint_label(method, url, origin), label);
+    }
 }
 
 #[test]
@@ -324,14 +307,7 @@ fn cli_trace_flag_and_env_default_emit_spans_and_http_summary_only_when_enabled(
     )?;
 
     // 1. Default (no --trace, trace_by_default = false): zero trace lines on stderr.
-    let mut env_off = CliEnv {
-        key_store: RecoveryKeyStore::new(MemoryKeychain::default()),
-        http_factory: NativeHttpFactory,
-        data_dir: None,
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    let mut env_off = empty_env(NativeHttpFactory, None);
     let mut io_off = MockIo::with_secret(&alice.phrase);
     run_cli(
         &argv(&["whoami", "--key-stdin", "--api-url", &server.origin]),
@@ -380,12 +356,8 @@ fn cli_trace_flag_and_env_default_emit_spans_and_http_summary_only_when_enabled(
 
     // 3. TEARLEADS_TRACE=1 (trace_by_default = true) activates tracing without --trace.
     let mut env_default = CliEnv {
-        key_store: RecoveryKeyStore::new(MemoryKeychain::default()),
-        http_factory: NativeHttpFactory,
-        data_dir: None,
-        clock: NativeClock,
-        rng: NativeRng,
         trace_by_default: true,
+        ..empty_env(NativeHttpFactory, None)
     };
     let mut io_env = MockIo::with_secret(&alice.phrase);
     run_cli(

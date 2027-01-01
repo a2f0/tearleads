@@ -17,6 +17,7 @@ import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
+import { sameFields } from "../../utils/equality";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
 import { subscribeToDocumentSummaryDirectory } from "./documentSummarySubscriptions";
 import {
@@ -56,35 +57,22 @@ function orderDocumentSummaries(
     : nextDocumentSummaries;
 }
 
-type FieldComparators<T> = {
-  readonly [K in keyof T]-?: (left: T, right: T) => boolean;
-};
-
-const DOCUMENT_SUMMARY_COMPARATORS = Object.values({
-  accessStateHash: (left, right) =>
-    left.accessStateHash === right.accessStateHash,
+const areDocumentSummariesEqual = sameFields<DocumentSummary>({
+  accessStateHash: "identical",
   avatar: (left, right) =>
-    left.avatar?.storageKey === right.avatar?.storageKey &&
-    left.avatar?.mimeType === right.avatar?.mimeType &&
-    left.avatar?.byteLength === right.avatar?.byteLength,
-  containerId: (left, right) => left.containerId === right.containerId,
-  createdAt: (left, right) => left.createdAt === right.createdAt,
-  documentId: (left, right) => left.documentId === right.documentId,
-  documentKind: (left, right) => left.documentKind === right.documentKind,
-  effectiveAccessLevel: (left, right) =>
-    left.effectiveAccessLevel === right.effectiveAccessLevel,
-  icon: (left, right) => left.icon === right.icon,
-  id: (left, right) => left.id === right.id,
-  title: (left, right) => left.title === right.title,
-  updatedAt: (left, right) => left.updatedAt === right.updatedAt,
-} satisfies FieldComparators<DocumentSummary>);
-
-function areDocumentSummariesEqual(
-  left: DocumentSummary,
-  right: DocumentSummary,
-): boolean {
-  return DOCUMENT_SUMMARY_COMPARATORS.every((compare) => compare(left, right));
-}
+    left?.storageKey === right?.storageKey &&
+    left?.mimeType === right?.mimeType &&
+    left?.byteLength === right?.byteLength,
+  containerId: "identical",
+  createdAt: "identical",
+  documentId: "identical",
+  documentKind: "identical",
+  effectiveAccessLevel: "identical",
+  icon: "identical",
+  id: "identical",
+  title: "identical",
+  updatedAt: "identical",
+});
 
 export function mergeDocumentSummary(
   currentDocumentSummaries: ReadonlyArray<DocumentSummary>,

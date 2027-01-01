@@ -2,6 +2,7 @@ import type {
   BlobInfo,
   BlobInfoDocumentReference,
 } from "@tearleads/client-sdk";
+import { sameFields, sameItems } from "../../../../utils/equality";
 
 type BlobVerifiedAttributionEvent = NonNullable<
   BlobInfo["attributionEvents"]
@@ -61,121 +62,72 @@ export const INITIAL_BLOB_INFO_FETCH_STATE: BlobInfoFetchState = {
   status: "idle",
 };
 
-type FieldComparators<T> = {
-  readonly [K in keyof T]: (left: T, right: T) => boolean;
-};
-
-function areBlobAttributionEventsEqual(
-  left: ReadonlyArray<BlobVerifiedAttributionEvent> | undefined,
-  right: ReadonlyArray<BlobVerifiedAttributionEvent> | undefined,
+function isSameBlobAttributionEvent(
+  left: BlobVerifiedAttributionEvent,
+  right: BlobVerifiedAttributionEvent,
 ): boolean {
-  if (left === right) return true;
-  if (!left || !right || left.length !== right.length) return false;
-  return left.every((ev, index) => {
-    const other = right[index];
-    return (
-      other !== undefined &&
-      ev.eventHash === other.eventHash &&
-      ev.bindingId === other.bindingId &&
-      ev.eventType === other.eventType &&
-      ev.binderDeviceLabel === other.binderDeviceLabel &&
-      ev.uploaderUserId === other.uploaderUserId &&
-      ev.uploaderDeviceLabel === other.uploaderDeviceLabel &&
-      ev.writeHeaderHash === other.writeHeaderHash
-    );
-  });
+  return (
+    left.eventHash === right.eventHash &&
+    left.bindingId === right.bindingId &&
+    left.eventType === right.eventType &&
+    left.binderDeviceLabel === right.binderDeviceLabel &&
+    left.uploaderUserId === right.uploaderUserId &&
+    left.uploaderDeviceLabel === right.uploaderDeviceLabel &&
+    left.writeHeaderHash === right.writeHeaderHash
+  );
 }
 
-// Exhaustive comparator maps: adding a field to BlobInfo or
-// BlobInfoDocumentReference without updating these breaks typecheck instead of
-// silently reusing stale rows.
-const BLOB_INFO_REFERENCE_COMPARATORS = Object.values({
-  attachmentKind: (left, right) => left.attachmentKind === right.attachmentKind,
-  binderDeviceId: (left, right) => left.binderDeviceId === right.binderDeviceId,
-  binderDeviceLabel: (left, right) =>
-    left.binderDeviceLabel === right.binderDeviceLabel,
-  binderKeyFingerprint: (left, right) =>
-    left.binderKeyFingerprint === right.binderKeyFingerprint,
-  binderSignedAt: (left, right) => left.binderSignedAt === right.binderSignedAt,
-  binderUserId: (left, right) => left.binderUserId === right.binderUserId,
-  bindingId: (left, right) => left.bindingId === right.bindingId,
-  blobId: (left, right) => left.blobId === right.blobId,
-  byteLength: (left, right) => left.byteLength === right.byteLength,
-  containerId: (left, right) => left.containerId === right.containerId,
-  createdAt: (left, right) => left.createdAt === right.createdAt,
-  documentIcon: (left, right) => left.documentIcon === right.documentIcon,
-  documentId: (left, right) => left.documentId === right.documentId,
-  documentKind: (left, right) => left.documentKind === right.documentKind,
-  documentTitle: (left, right) => left.documentTitle === right.documentTitle,
-  localId: (left, right) => left.localId === right.localId,
-  mimeType: (left, right) => left.mimeType === right.mimeType,
-  name: (left, right) => left.name === right.name,
-  previousBindingId: (left, right) =>
-    left.previousBindingId === right.previousBindingId,
-  slotId: (left, right) => left.slotId === right.slotId,
-  storageKey: (left, right) => left.storageKey === right.storageKey,
-  updatedAt: (left, right) => left.updatedAt === right.updatedAt,
-  uploaderDeviceId: (left, right) =>
-    left.uploaderDeviceId === right.uploaderDeviceId,
-  uploaderDeviceLabel: (left, right) =>
-    left.uploaderDeviceLabel === right.uploaderDeviceLabel,
-  uploaderKeyFingerprint: (left, right) =>
-    left.uploaderKeyFingerprint === right.uploaderKeyFingerprint,
-  uploaderSignedAt: (left, right) =>
-    left.uploaderSignedAt === right.uploaderSignedAt,
-  uploaderUserId: (left, right) => left.uploaderUserId === right.uploaderUserId,
-} satisfies FieldComparators<BlobInfoDocumentReference>);
+const isSameBlobInfoReference = sameFields<BlobInfoDocumentReference>({
+  attachmentKind: "identical",
+  binderDeviceId: "identical",
+  binderDeviceLabel: "identical",
+  binderKeyFingerprint: "identical",
+  binderSignedAt: "identical",
+  binderUserId: "identical",
+  bindingId: "identical",
+  blobId: "identical",
+  byteLength: "identical",
+  containerId: "identical",
+  createdAt: "identical",
+  documentIcon: "identical",
+  documentId: "identical",
+  documentKind: "identical",
+  documentTitle: "identical",
+  localId: "identical",
+  mimeType: "identical",
+  name: "identical",
+  previousBindingId: "identical",
+  slotId: "identical",
+  storageKey: "identical",
+  updatedAt: "identical",
+  uploaderDeviceId: "identical",
+  uploaderDeviceLabel: "identical",
+  uploaderKeyFingerprint: "identical",
+  uploaderSignedAt: "identical",
+  uploaderUserId: "identical",
+});
 
-function areBlobInfoReferencesEqual(
-  left: ReadonlyArray<BlobInfoDocumentReference>,
-  right: ReadonlyArray<BlobInfoDocumentReference>,
-): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-
-  return left.every((ref, index) => {
-    const other = right[index];
-    return (
-      other !== undefined &&
-      BLOB_INFO_REFERENCE_COMPARATORS.every((compare) => compare(ref, other))
-    );
-  });
-}
-
-const BLOB_INFO_COMPARATORS = Object.values({
+const areBlobInfoEqual = sameFields<BlobInfo>({
   attributionEvents: (left, right) =>
-    areBlobAttributionEventsEqual(
-      left.attributionEvents,
-      right.attributionEvents,
-    ),
-  blobId: (left, right) => left.blobId === right.blobId,
-  byteLength: (left, right) => left.byteLength === right.byteLength,
-  createdAt: (left, right) => left.createdAt === right.createdAt,
-  documentCount: (left, right) => left.documentCount === right.documentCount,
-  key: (left, right) => left.key === right.key,
-  mimeType: (left, right) => left.mimeType === right.mimeType,
-  name: (left, right) => left.name === right.name,
-  organizationId: (left, right) => left.organizationId === right.organizationId,
-  referenceCount: (left, right) => left.referenceCount === right.referenceCount,
-  references: (left, right) =>
-    areBlobInfoReferencesEqual(left.references, right.references),
-  storageKey: (left, right) => left.storageKey === right.storageKey,
-  updatedAt: (left, right) => left.updatedAt === right.updatedAt,
-  uploaderDeviceId: (left, right) =>
-    left.uploaderDeviceId === right.uploaderDeviceId,
-  uploaderDeviceLabel: (left, right) =>
-    left.uploaderDeviceLabel === right.uploaderDeviceLabel,
-  uploaderKeyFingerprint: (left, right) =>
-    left.uploaderKeyFingerprint === right.uploaderKeyFingerprint,
-  uploaderSignedAt: (left, right) =>
-    left.uploaderSignedAt === right.uploaderSignedAt,
-  uploaderUserId: (left, right) => left.uploaderUserId === right.uploaderUserId,
-} satisfies FieldComparators<BlobInfo>);
-
-function areBlobInfoEqual(left: BlobInfo, right: BlobInfo): boolean {
-  return BLOB_INFO_COMPARATORS.every((compare) => compare(left, right));
-}
+    sameItems(left, right, isSameBlobAttributionEvent),
+  blobId: "identical",
+  byteLength: "identical",
+  createdAt: "identical",
+  documentCount: "identical",
+  key: "identical",
+  mimeType: "identical",
+  name: "identical",
+  organizationId: "identical",
+  referenceCount: "identical",
+  references: (left, right) => sameItems(left, right, isSameBlobInfoReference),
+  storageKey: "identical",
+  updatedAt: "identical",
+  uploaderDeviceId: "identical",
+  uploaderDeviceLabel: "identical",
+  uploaderKeyFingerprint: "identical",
+  uploaderSignedAt: "identical",
+  uploaderUserId: "identical",
+});
 
 // Keep previous row references (and skip state updates when the whole page is
 // unchanged) so background sync refreshes do not re-render or churn object

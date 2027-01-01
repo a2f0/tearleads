@@ -34,8 +34,8 @@ use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use zeroize::Zeroizing;
 
-use crate::cmd_seed::SeedSessionParams;
 use crate::cmd_seed_delegated_grants::collect_existing_custom_groups;
+use crate::cmd_seed_v9::SeedSessionParams;
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory};
 use crate::online_sync_keys::CliSyncSession;

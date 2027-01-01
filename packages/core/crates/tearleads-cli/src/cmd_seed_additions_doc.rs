@@ -12,6 +12,7 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
     list_queued_history_updates,
 };
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::document_shape::{
     DocumentRowAttribution, list_document_rows, read_raw_structured_fields,
@@ -162,27 +163,24 @@ pub(crate) fn apply_one_member_task<
     Ok(true)
 }
 
-fn queue_and_push_member_delta<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort + ?Sized>(
-    member: &mut MemberSyncSession<'_, '_, H, K, R>,
+/// Stores `delta_bytes` as a local update that is still to be sent.
+pub(crate) fn queue_local_delta<R: RngPort + ?Sized>(
+    store: &mut NativeAccountStore,
+    rng: &mut R,
     local_id: &str,
-    document_id: &str,
-    doc: &loro::LoroDoc,
-    before_vv: &str,
+    delta_bytes: &[u8],
     now_iso: &str,
 ) -> Result<(), CliError> {
-    let crypto = PureRustBulkCrypto;
-    let delta_bytes =
-        export_updates_since(doc, Some(before_vv)).map_err(|e| CliError::Runtime(e.to_string()))?;
     let meta =
-        get_import_blob_metadata(&delta_bytes).map_err(|e| CliError::Runtime(e.to_string()))?;
-    let update_id = random_uuid_v4(member.rng)?;
+        get_import_blob_metadata(delta_bytes).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let update_id = random_uuid_v4(rng)?;
     append_history_updates(
-        member.store.db_mut(),
+        store.db_mut(),
         &[DocumentHistoryUpdate {
             id: format!("local:{update_id}"),
             app_kind: DOCUMENTS_APP_KIND.to_owned(),
             local_id: local_id.to_owned(),
-            update_data: encode_base64(&delta_bytes),
+            update_data: encode_base64(delta_bytes),
             created_at: now_iso.to_owned(),
             state: HistoryUpdateState::QueuedLocal {
                 update_id,
@@ -194,6 +192,21 @@ fn queue_and_push_member_delta<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: R
             },
         }],
     )?;
+    Ok(())
+}
+
+fn queue_and_push_member_delta<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort + ?Sized>(
+    member: &mut MemberSyncSession<'_, '_, H, K, R>,
+    local_id: &str,
+    document_id: &str,
+    doc: &loro::LoroDoc,
+    before_vv: &str,
+    now_iso: &str,
+) -> Result<(), CliError> {
+    let crypto = PureRustBulkCrypto;
+    let delta_bytes =
+        export_updates_since(doc, Some(before_vv)).map_err(|e| CliError::Runtime(e.to_string()))?;
+    queue_local_delta(member.store, member.rng, local_id, &delta_bytes, now_iso)?;
     let _ = member.session.sync_single_document(
         &mut crate::online_sync_lanes::CliSyncPorts::new(
             member.store.db_mut(),
@@ -268,97 +281,34 @@ pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
         if file.additions.is_empty() {
             continue;
         }
-        let local_id = seed_local_id(
-            collector.owner_signing_sk,
-            collector.owner_root_id,
-            collector.dataset_sha256,
-            &file.document.key,
-        )?;
-        let doc_id = derive_stable_document_id(&local_id);
-        let Some(doc) = load_owner_doc_in_folder(
-            owner_db,
-            collector.own_peer_id,
-            &local_id,
-            &doc_id,
-            folder_id,
-            collector.moved_docs,
-        )?
+        let Some(seeded) =
+            load_seeded_document(owner_db, folder_id, &file.document.key, collector)?
         else {
             continue;
         };
-        let fields: tearleads_core::canonical::StringMap<String> = read_raw_structured_fields(&doc)
+        let fields: StringMap<String> = read_raw_structured_fields(&seeded.doc)
             .into_iter()
             .filter_map(|(k, v)| match v {
                 tearleads_client::projectors::RawFieldValue::String(s) => Some((k, s)),
                 _ => None,
             })
             .collect();
-        let doc_rows = list_document_rows(&doc);
-        let existing_row_ids: tearleads_core::canonical::StringSet =
-            doc_rows.iter().map(|r| r.id.clone()).collect();
-        let rows: Vec<tearleads_core::canonical::StringMap<String>> =
-            doc_rows.into_iter().map(|r| r.fields).collect();
         let mut resolved = Vec::with_capacity(file.additions.len());
         for add in &file.additions {
             resolved.push(resolve_file_addition_for_account(
                 &file.document.kind,
                 add,
-                &doc_id,
+                &seeded.document_id,
                 collector.reference_date,
                 collector.resolve_assignee,
             )?);
         }
-        let resolved_adds: Vec<SeedFileAddition> =
-            resolved.iter().map(|(a, _)| a.clone()).collect();
         let relative_row_keys: Vec<String> = if file.document.kind == "todo_list" {
             vec!["dueDate".to_owned()]
         } else {
             Vec::new()
         };
-        for (idx, (add, row_ids)) in resolved.iter().enumerate() {
-            let later = resolved_adds.get(idx + 1..).unwrap_or(&[]);
-            let expected_row_ids: Vec<String> = add
-                .rows
-                .as_deref()
-                .unwrap_or(&[])
-                .iter()
-                .enumerate()
-                .map(|(r_idx, _)| {
-                    deterministic_addition_row_id(
-                        &local_id,
-                        idx,
-                        r_idx,
-                        row_ids.get(r_idx).and_then(Option::as_deref),
-                        &relative_row_keys,
-                        collector.owner_signing_sk,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if pending_file_addition_with_row_ids(
-                &fields,
-                &rows,
-                &existing_row_ids,
-                &expected_row_ids,
-                add,
-                later,
-                &relative_row_keys,
-            )
-            .is_some()
-            {
-                collector.out.push(
-                    &add.author,
-                    PendingMemberTask::File {
-                        local_id: local_id.clone(),
-                        document_id: doc_id.clone(),
-                        addition: add.clone(),
-                        later: later.to_vec(),
-                        row_ids: row_ids.clone(),
-                        relative_row_keys: relative_row_keys.clone(),
-                        addition_idx: idx,
-                    },
-                );
-            }
-        }
+        collect_document_additions(&seeded, &fields, &resolved, &relative_row_keys, collector)?;
     }
     Ok(())
 }
@@ -373,84 +323,125 @@ pub(crate) fn collect_folder_calendar_additions<S: StoragePort + ?Sized>(
         if cal.additions.is_empty() {
             continue;
         }
-        let local_id = seed_local_id(
-            collector.owner_signing_sk,
-            collector.owner_root_id,
-            collector.dataset_sha256,
-            &cal.document.key,
-        )?;
-        let doc_id = derive_stable_document_id(&local_id);
-        let Some(doc) = load_owner_doc_in_folder(
-            owner_db,
-            collector.own_peer_id,
-            &local_id,
-            &doc_id,
-            folder_id,
-            collector.moved_docs,
-        )?
+        let Some(seeded) = load_seeded_document(owner_db, folder_id, &cal.document.key, collector)?
         else {
             continue;
         };
-        let fields = tearleads_core::canonical::StringMap::new();
-        let doc_rows = list_document_rows(&doc);
-        let existing_row_ids: tearleads_core::canonical::StringSet =
-            doc_rows.iter().map(|r| r.id.clone()).collect();
-        let rows: Vec<tearleads_core::canonical::StringMap<String>> =
-            doc_rows.into_iter().map(|r| r.fields).collect();
+        let fields = StringMap::new();
         let relative_row_keys = cal
             .document
             .relative_dates
             .as_ref()
             .map_or_else(Vec::new, |r| r.row_keys.clone());
-        for (idx, add) in cal.additions.iter().enumerate() {
-            let later = cal.additions.get(idx + 1..).unwrap_or(&[]);
-            let expected_row_ids: Vec<String> = add
-                .rows
-                .as_deref()
-                .unwrap_or(&[])
-                .iter()
-                .enumerate()
-                .map(|(r_idx, _)| {
-                    deterministic_addition_row_id(
-                        &local_id,
-                        idx,
-                        r_idx,
-                        None,
-                        &relative_row_keys,
-                        collector.owner_signing_sk,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if pending_file_addition_with_row_ids(
-                &fields,
-                &rows,
-                &existing_row_ids,
-                &expected_row_ids,
-                add,
-                later,
-                &relative_row_keys,
-            )
-            .is_some()
-            {
-                collector.out.push(
-                    &add.author,
-                    PendingMemberTask::File {
-                        local_id: local_id.clone(),
-                        document_id: doc_id.clone(),
-                        addition: add.clone(),
-                        later: later.to_vec(),
-                        row_ids: Vec::new(),
-                        relative_row_keys: relative_row_keys.clone(),
-                        addition_idx: idx,
-                    },
-                );
-            }
+        let additions: Vec<ResolvedAddition> = cal
+            .additions
+            .iter()
+            .map(|add| (add.clone(), Vec::new()))
+            .collect();
+        collect_document_additions(&seeded, &fields, &additions, &relative_row_keys, collector)?;
+    }
+    Ok(())
+}
+
+/// An addition with the explicit ids of its rows. A calendar addition has none.
+type ResolvedAddition = (SeedFileAddition, Vec<Option<String>>);
+
+/// Queues a task for every addition that `seeded` does not hold yet.
+fn collect_document_additions(
+    seeded: &SeededDocument,
+    fields: &StringMap<String>,
+    additions: &[ResolvedAddition],
+    relative_row_keys: &[String],
+    collector: &mut AdditionsCollector<'_>,
+) -> Result<(), CliError> {
+    let doc_rows = list_document_rows(&seeded.doc);
+    let existing_row_ids: StringSet = doc_rows.iter().map(|r| r.id.clone()).collect();
+    let rows: Vec<StringMap<String>> = doc_rows.into_iter().map(|r| r.fields).collect();
+    let resolved: Vec<SeedFileAddition> = additions.iter().map(|(add, _)| add.clone()).collect();
+    for (idx, (add, row_ids)) in additions.iter().enumerate() {
+        let later = resolved.get(idx + 1..).unwrap_or(&[]);
+        let expected_row_ids: Vec<String> = add
+            .rows
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+            .map(|(r_idx, _)| {
+                deterministic_addition_row_id(
+                    &seeded.local_id,
+                    idx,
+                    r_idx,
+                    row_ids.get(r_idx).and_then(Option::as_deref),
+                    relative_row_keys,
+                    collector.owner_signing_sk,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if pending_file_addition_with_row_ids(
+            fields,
+            &rows,
+            &existing_row_ids,
+            &expected_row_ids,
+            add,
+            later,
+            relative_row_keys,
+        )
+        .is_some()
+        {
+            collector.out.push(
+                &add.author,
+                PendingMemberTask::File {
+                    local_id: seeded.local_id.clone(),
+                    document_id: seeded.document_id.clone(),
+                    addition: add.clone(),
+                    later: later.to_vec(),
+                    row_ids: row_ids.clone(),
+                    relative_row_keys: relative_row_keys.to_vec(),
+                    addition_idx: idx,
+                },
+            );
         }
     }
     Ok(())
 }
 
-pub(crate) fn load_owner_doc_in_folder<S: StoragePort + ?Sized>(
+/// A seeded document that the owner still has in its folder.
+pub(crate) struct SeededDocument {
+    pub(crate) local_id: String,
+    pub(crate) document_id: String,
+    pub(crate) doc: loro::LoroDoc,
+}
+
+/// Loads the document seeded under `key`, or `None` if it is gone or was moved.
+pub(crate) fn load_seeded_document<S: StoragePort + ?Sized>(
+    owner_db: &mut S,
+    folder_id: &str,
+    key: &str,
+    collector: &mut AdditionsCollector<'_>,
+) -> Result<Option<SeededDocument>, CliError> {
+    let local_id = seed_local_id(
+        collector.owner_signing_sk,
+        collector.owner_root_id,
+        collector.dataset_sha256,
+        key,
+    )?;
+    let document_id = derive_stable_document_id(&local_id);
+    let doc = load_owner_doc_in_folder(
+        owner_db,
+        collector.own_peer_id,
+        &local_id,
+        &document_id,
+        folder_id,
+        collector.moved_docs,
+    )?;
+    Ok(doc.map(|doc| SeededDocument {
+        local_id,
+        document_id,
+        doc,
+    }))
+}
+
+fn load_owner_doc_in_folder<S: StoragePort + ?Sized>(
     owner_db: &mut S,
     own_peer_id: PeerID,
     local_id: &str,

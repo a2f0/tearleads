@@ -9,7 +9,7 @@ import {
 import {
   createTestBlobReference,
   createTestBlobRow,
-} from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
+} from "../../../../../test/helpers/explorer/blobBrowserFixtures";
 import {
   mockExplorerFrameWidth,
   mockExplorerLayout,

@@ -10,7 +10,6 @@ use tearleads_client::repos::history::{
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
-use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
 
@@ -21,7 +20,7 @@ use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_mock_crypto::{CTR_ROOT, DOC_NOTE, NOW, ORG_TEAM};
 use crate::online_sync_mock_server::OnlineSyncMockServer;
 use crate::runner::{NativeHttpFactory, run_cli};
-use crate::test_support::{MockIo, TempDirGuard, argv, make_identity};
+use crate::test_support::{MockIo, TempDirGuard, argv, empty_env, make_identity};
 
 fn run_backup_expect_err(
     tmp: &TempDirGuard,
@@ -60,14 +59,7 @@ fn online_sync_fails_closed_on_container_and_document_projection_failures() -> R
     let id = make_identity(fill)?;
     let server = OnlineSyncMockServer::start(fill, String::new())?;
     let tmp = TempDirGuard::new("sync-fail")?;
-    let mut env = CliEnv {
-        key_store: RecoveryKeyStore::new(MemoryKeychain::default()),
-        http_factory: NativeHttpFactory,
-        data_dir: None,
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    let mut env = empty_env(NativeHttpFactory, None);
 
     // 1. Document projection Failure (HTTP 403) MUST fail `backup` and write NO
     // partial `.tbu` archive, while still revoking the CLI session via logout.

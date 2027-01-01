@@ -3,6 +3,7 @@ import type {
   DocumentSummary,
   LocalProjectionSnapshot,
 } from "@tearleads/client-sdk";
+import { sameItems } from "../../utils/equality";
 
 function areDocumentSummariesEqualForExplorerMerge(
   left: DocumentSummary,
@@ -154,20 +155,8 @@ export function areLinkedContainerIdMapsEqual(
     return false;
   }
 
-  for (const [documentId, leftContainerIds] of left) {
-    const rightContainerIds = right.get(documentId);
-    if (
-      !rightContainerIds ||
-      leftContainerIds.length !== rightContainerIds.length
-    ) {
-      return false;
-    }
-
-    if (
-      leftContainerIds.some(
-        (containerId, index) => containerId !== rightContainerIds[index],
-      )
-    ) {
+  for (const [documentId, containerIds] of left) {
+    if (!sameItems(containerIds, right.get(documentId))) {
       return false;
     }
   }

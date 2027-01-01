@@ -4,9 +4,7 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use tearleads_engine::seed::spec::{SeedAssetSource, load_continuity_assets};
-use tearleads_engine::sync::hex_lower;
 use tearleads_host::targets::TargetName;
 
 use crate::args::{Command, parse_cli_args};
@@ -16,7 +14,7 @@ use crate::cmd_register_mock_server::assert_usage_err;
 use crate::error::CliError;
 use crate::runner::run_cli;
 use crate::seed_assets::FsSeedAssetSource;
-use crate::test_support::{MockIo, TempDirGuard, argv};
+use crate::test_support::{MockIo, TempDirGuard, argv, write_seed_dataset};
 
 #[test]
 fn parses_and_validates_seed_commands_and_inline_flag_values() -> Result<(), CliError> {
@@ -203,7 +201,6 @@ fn fs_seed_asset_source_discovers_pinned_workspace_continuity_package() -> Resul
 }
 
 pub(crate) fn write_mini_continuity_dataset(dir: &std::path::Path) -> Result<(), CliError> {
-    fs::create_dir_all(dir.join("tearleads"))?;
     let seed = json!({
         "schemaVersion": 10,
         "contacts": [
@@ -232,32 +229,7 @@ pub(crate) fn write_mini_continuity_dataset(dir: &std::path::Path) -> Result<(),
             }
         ]
     });
-    let seed_bytes =
-        serde_json::to_vec_pretty(&seed).map_err(|e| CliError::Runtime(e.to_string()))?;
-    let seed_sha = hex_lower(&Sha256::digest(&seed_bytes));
-    let expectations_bytes = b"{}\n";
-    let expectations_sha = hex_lower(&Sha256::digest(expectations_bytes));
-    fs::write(dir.join("tearleads/seed.json"), &seed_bytes)?;
-    fs::write(dir.join("tearleads/expectations.json"), expectations_bytes)?;
-    let manifest = json!({
-        "asOf": "2026-10-01",
-        "files": [
-            {
-                "bytes": expectations_bytes.len(),
-                "path": "tearleads/expectations.json",
-                "sha256": expectations_sha
-            },
-            {
-                "bytes": seed_bytes.len(),
-                "path": "tearleads/seed.json",
-                "sha256": seed_sha
-            }
-        ]
-    });
-    let manifest_bytes =
-        serde_json::to_vec_pretty(&manifest).map_err(|e| CliError::Runtime(e.to_string()))?;
-    fs::write(dir.join("manifest.json"), manifest_bytes)?;
-    Ok(())
+    write_seed_dataset(dir, &seed)
 }
 
 fn assert_seed_trace_lines(stderr: &[String]) {
