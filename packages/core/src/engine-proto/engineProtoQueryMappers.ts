@@ -34,9 +34,9 @@ import {
 } from "../generated/tearleads/engine/v1/queries_pb";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
 import {
-  copyOptStringFields,
   createEnumEncoder,
   createOptionalEnumEncoder,
+  optStrings,
 } from "./engineProtoCodec";
 import { mapDocumentSummary } from "./engineProtoDocumentShared";
 import { encodeStringListFilter } from "./engineProtoQueryListMappers";
@@ -94,31 +94,18 @@ const encodeSearchSortDirection = createEnumEncoder<
 export function buildListAllDocumentsRequest(
   options?: EngineListAllDocumentsOptions,
 ) {
-  const req: {
-    containerId?: string;
-    documentKind?: string;
-    limit?: number;
-    offset?: bigint;
-    organizationId?: string;
-    requireHydrated: boolean;
-    shards?: { values: string[] };
-    sort: ListAllDocumentsSort;
-  } = {
-    requireHydrated: options?.requireHydrated === true,
-    sort: encodeListAllSort(options?.sort),
-  };
-  copyOptStringFields(req, options, [
-    "containerId",
-    "documentKind",
-    "organizationId",
-  ]);
+  const sort = encodeListAllSort(options?.sort);
   const limit = toOptionalUint32(options?.limit, "limit");
-  if (limit !== undefined) req.limit = limit;
   const offset = toOptionalBigInt(options?.offset, "offset", true);
-  if (offset !== undefined) req.offset = offset;
-  if (options?.shards !== undefined)
-    req.shards = { values: [...options.shards] };
-  return req;
+  const shards = encodeStringListFilter(options?.shards);
+  return {
+    requireHydrated: options?.requireHydrated === true,
+    sort,
+    ...optStrings(options, ["containerId", "documentKind", "organizationId"]),
+    ...(limit !== undefined ? { limit } : {}),
+    ...(offset !== undefined ? { offset } : {}),
+    ...(shards !== undefined ? { shards } : {}),
+  };
 }
 
 export function mapListAllDocumentsResponse(
@@ -134,9 +121,7 @@ export function mapListAllDocumentsResponse(
 export function buildDigestDocumentsRequest(
   options?: EngineDigestDocumentsOptions,
 ) {
-  const req: { containerId?: string; documentKind?: string } = {};
-  copyOptStringFields(req, options, ["containerId", "documentKind"]);
-  return req;
+  return optStrings(options, ["containerId", "documentKind"]);
 }
 
 export function mapDigestDocumentsResponse(

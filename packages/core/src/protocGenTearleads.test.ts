@@ -25,6 +25,18 @@ import {
   makeTestMessage as makeMessage,
 } from "./protocGenTearleads.testUtils";
 
+function wellFormedField(
+  name: string,
+  number: number,
+  extra: Parameters<typeof makeField>[3] = {},
+) {
+  return makeField(name, number, FieldDescriptorProto_Type.STRING, {
+    ...extra,
+    wellFormed: true,
+  });
+}
+
+/** A file of the package `tearleads.test.v1` with one service of one method. */
 function buildTestFile(
   fileName: string,
   serviceName: string,
@@ -36,15 +48,15 @@ function buildTestFile(
   const fileProto = create(FileDescriptorProtoSchema, {
     dependency: [file_tearleads_core_v1_rpc.proto.name],
     messageType,
-    name: fileName,
+    name: `tearleads/test/v1/${fileName}.proto`,
     package: "tearleads.test.v1",
     service: [
       create(ServiceDescriptorProtoSchema, {
         method: [
           create(MethodDescriptorProtoSchema, {
-            inputType,
+            inputType: `.tearleads.test.v1.${inputType}`,
             name: methodName,
-            outputType,
+            outputType: `.tearleads.test.v1.${outputType}`,
           }),
         ],
         name: serviceName,
@@ -136,22 +148,17 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
 
   test("accepts direct, nested singular, and repeated nested string fields on unary RPC inputs", () => {
     const { ext, file } = buildTestFile(
-      "tearleads/test/v1/valid.proto",
+      "valid",
       "TestService",
       "Check",
-      ".tearleads.test.v1.ValidRequest",
-      ".tearleads.test.v1.ValidResponse",
+      "ValidRequest",
+      "ValidResponse",
       [
         makeMessage(
           "ValidRequest",
           [
-            makeField("user_id", 1, FieldDescriptorProto_Type.STRING, {
-              wellFormed: true,
-            }),
-            makeField("tags", 2, FieldDescriptorProto_Type.STRING, {
-              repeated: true,
-              wellFormed: true,
-            }),
+            wellFormedField("user_id", 1),
+            wellFormedField("tags", 2, { repeated: true }),
             makeField("inner", 3, FieldDescriptorProto_Type.MESSAGE, {
               typeName: ".tearleads.test.v1.ValidRequest.Inner",
             }),
@@ -161,13 +168,7 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
             }),
           ],
           {
-            nestedType: [
-              makeMessage("Inner", [
-                makeField("label", 1, FieldDescriptorProto_Type.STRING, {
-                  wellFormed: true,
-                }),
-              ]),
-            ],
+            nestedType: [makeMessage("Inner", [wellFormedField("label", 1)])],
           },
         ),
         makeMessage("ValidResponse"),
@@ -205,18 +206,14 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
 
   test("rejects [(require_well_formed) = true] on response/unused and non-string fields", () => {
     const resp = buildTestFile(
-      "tearleads/test/v1/response.proto",
+      "response",
       "ResponseService",
       "Read",
-      ".tearleads.test.v1.EmptyRequest",
-      ".tearleads.test.v1.AnnotatedResponse",
+      "EmptyRequest",
+      "AnnotatedResponse",
       [
         makeMessage("EmptyRequest"),
-        makeMessage("AnnotatedResponse", [
-          makeField("value", 1, FieldDescriptorProto_Type.STRING, {
-            wellFormed: true,
-          }),
-        ]),
+        makeMessage("AnnotatedResponse", [wellFormedField("value", 1)]),
       ],
     );
     expect(() => validateWellFormedAnnotations([resp.file], resp.ext)).toThrow(
@@ -224,11 +221,11 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
     );
 
     const bytes = buildTestFile(
-      "tearleads/test/v1/bytes.proto",
+      "bytes",
       "BytesService",
       "Send",
-      ".tearleads.test.v1.BytesRequest",
-      ".tearleads.test.v1.BytesResponse",
+      "BytesRequest",
+      "BytesResponse",
       [
         makeMessage("BytesRequest", [
           makeField("raw_bytes", 1, FieldDescriptorProto_Type.BYTES, {
@@ -245,26 +242,19 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
 
   test("rejects [(require_well_formed) = true] in oneof, map values, and recursive cycles", () => {
     const sharedChild = makeMessage("SharedChild", [
-      makeField("label", 1, FieldDescriptorProto_Type.STRING, {
-        wellFormed: true,
-      }),
+      wellFormedField("label", 1),
     ]);
 
     const directOneof = buildTestFile(
-      "tearleads/test/v1/oneof_direct.proto",
+      "oneof_direct",
       "ChoiceService",
       "Choose",
-      ".tearleads.test.v1.ChoiceRequest",
-      ".tearleads.test.v1.ChoiceResponse",
+      "ChoiceRequest",
+      "ChoiceResponse",
       [
         makeMessage(
           "ChoiceRequest",
-          [
-            makeField("token", 1, FieldDescriptorProto_Type.STRING, {
-              oneofIndex: 0,
-              wellFormed: true,
-            }),
-          ],
+          [wellFormedField("token", 1, { oneofIndex: 0 })],
           { oneofNames: ["choice"] },
         ),
         makeMessage("ChoiceResponse"),
@@ -275,11 +265,11 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
     ).toThrow(/not supported on oneof field/);
 
     const nestedOneof = buildTestFile(
-      "tearleads/test/v1/oneof_nested.proto",
+      "oneof_nested",
       "NestedOneofService",
       "Call",
-      ".tearleads.test.v1.NestedOneofRequest",
-      ".tearleads.test.v1.NestedOneofResponse",
+      "NestedOneofRequest",
+      "NestedOneofResponse",
       [
         sharedChild,
         makeMessage(
@@ -304,11 +294,11 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
     );
 
     const mapBuilt = buildTestFile(
-      "tearleads/test/v1/map.proto",
+      "map",
       "MapService",
       "Put",
-      ".tearleads.test.v1.MapRequest",
-      ".tearleads.test.v1.MapResponse",
+      "MapRequest",
+      "MapResponse",
       [
         sharedChild,
         makeMessage(
@@ -346,16 +336,14 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
     );
 
     const recursive = buildTestFile(
-      "tearleads/test/v1/tree.proto",
+      "tree",
       "TreeService",
       "Walk",
-      ".tearleads.test.v1.TreeNode",
-      ".tearleads.test.v1.TreeResponse",
+      "TreeNode",
+      "TreeResponse",
       [
         makeMessage("TreeNode", [
-          makeField("name", 1, FieldDescriptorProto_Type.STRING, {
-            wellFormed: true,
-          }),
+          wellFormedField("name", 1),
           makeField("child", 2, FieldDescriptorProto_Type.MESSAGE, {
             typeName: ".tearleads.test.v1.TreeNode",
           }),
@@ -370,15 +358,14 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
   });
 
   test("emits nested repeated guard loops (item / item1) through protocGenTearleads", () => {
-    const strField = FieldDescriptorProto_Type.STRING;
     const msgField = FieldDescriptorProto_Type.MESSAGE;
     const groupMsg = makeMessage("Group", [
-      makeField("labels", 1, strField, { repeated: true, wellFormed: true }),
+      wellFormedField("labels", 1, { repeated: true }),
     ]);
     const reqMsg = makeMessage(
       "BatchRequest",
       [
-        makeField("tags", 1, strField, { repeated: true, wellFormed: true }),
+        wellFormedField("tags", 1, { repeated: true }),
         makeField("groups", 2, msgField, {
           repeated: true,
           typeName: ".tearleads.test.v1.BatchRequest.Group",
@@ -387,11 +374,11 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
       { nestedType: [groupMsg] },
     );
     const { file } = buildTestFile(
-      "tearleads/test/v1/repeated_emit.proto",
+      "repeated_emit",
       "BatchService",
       "Apply",
-      ".tearleads.test.v1.BatchRequest",
-      ".tearleads.test.v1.BatchResponse",
+      "BatchRequest",
+      "BatchResponse",
       [reqMsg, makeMessage("BatchResponse")],
     );
     const content = runProtocGenTearleads(file.proto);

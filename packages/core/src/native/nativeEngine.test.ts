@@ -130,15 +130,13 @@ describe("@tearleads/core/native unified Rust engine", () => {
       }
     }
     const dir = mkdtempSync(join(tmpdir(), "tearleads-native-engine-guard-"));
-    const dbFile = join(dir, "vault.sqlite");
     const blobDir = join(dir, "blobs");
     const storeKey = new Uint8Array(32).fill(0x55);
     const blobKey = new Uint8Array(32).fill(0x66);
     let writable = true;
     let blockedGuardCalls = 0;
-    try {
-      mkdirSync(blobDir, { recursive: true });
-      const engine = openNativePersistentEngine(dbFile, storeKey, blobDir, {
+    const openGuarded = (fileName: string) =>
+      openNativePersistentEngine(join(dir, fileName), storeKey, blobDir, {
         assertWritable: () => {
           if (!writable) {
             blockedGuardCalls += 1;
@@ -148,6 +146,9 @@ describe("@tearleads/core/native unified Rust engine", () => {
         blobEncryption: { key: blobKey, namespace: "guard-test" },
         runtimePeerSeed: "guard-seed",
       });
+    try {
+      mkdirSync(blobDir, { recursive: true });
+      const engine = openGuarded("vault.sqlite");
       try {
         engine.migrateSchema();
         const proto = createEngineProtoClients(engine.protoTransport());
@@ -165,6 +166,9 @@ describe("@tearleads/core/native unified Rust engine", () => {
             storageKey: "blocked/proto-blob",
           }),
         ).toThrow(CustomLockLostError);
+        expect(() => openGuarded("blocked.sqlite")).toThrow(
+          CustomLockLostError,
+        );
         const beforeClear = blockedGuardCalls;
         expect(beforeClear).toBeGreaterThan(0);
         // ClearSession performs best-effort staging cleanup; after lock loss it

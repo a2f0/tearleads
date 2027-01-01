@@ -1,11 +1,18 @@
-import { FFIType, JSCallback, ptr } from "bun:ffi";
+import { ptr } from "bun:ffi";
 import {
   decodeNativeUtf8,
   loadNativeLibrary,
   type NativeLibrary,
   parseNativeErrorEnvelope,
-  takeNativeOutputBytes,
 } from "../nativeLibrary";
+import {
+  callNativeOutput,
+  createNativeOutputSlots,
+  createNativeWriteGuard,
+  type NativeWriteGuard,
+  openNativeHandle,
+  readNativeErrorKind,
+} from "./nativeCall";
 
 const UTF8_ENCODER = new TextEncoder();
 const SQLITE_KEY_BYTES = 32;
@@ -33,33 +40,18 @@ export interface NativePersistentDatabaseOptions {
   readonly assertWritable?: (() => void) | undefined;
 }
 
-export type NativeSqliteErrorKind =
-  | "notadb"
-  | "eloop"
-  | "temp_file"
-  | "lock_lost"
-  | "busy"
-  | "storage_full"
-  | "invalid"
-  | "sqlite"
-  | "panic";
-
-function normalizeErrorKind(kind: string): NativeSqliteErrorKind {
-  switch (kind) {
-    case "notadb":
-    case "eloop":
-    case "temp_file":
-    case "lock_lost":
-    case "busy":
-    case "storage_full":
-    case "invalid":
-    case "sqlite":
-    case "panic":
-      return kind;
-    default:
-      return "sqlite";
-  }
-}
+const NATIVE_SQLITE_ERROR_KINDS = [
+  "notadb",
+  "eloop",
+  "temp_file",
+  "lock_lost",
+  "busy",
+  "storage_full",
+  "invalid",
+  "sqlite",
+  "panic",
+] as const;
+export type NativeSqliteErrorKind = (typeof NATIVE_SQLITE_ERROR_KINDS)[number];
 
 function isSqlRowValue(value: unknown): value is NativeSqlRowValue {
   return (
@@ -154,66 +146,14 @@ export interface NativeSqliteDatabase {
   close(): void;
 }
 
-interface GuardHandle {
-  readonly addr: bigint;
-  clearError(): void;
-  close(): void;
-  takeError(): unknown;
-}
-
-function createGuardHandle(
-  assertWritable: (() => void) | undefined,
-): GuardHandle | undefined {
-  if (!assertWritable) return undefined;
-  let capturedError: unknown;
-  const callback = new JSCallback(
-    () => {
-      try {
-        assertWritable();
-        return 0;
-      } catch (error) {
-        capturedError ??= error;
-        return 1;
-      }
-    },
-    { args: [], returns: FFIType.i32 },
-  );
-  if (callback.ptr === null) {
-    callback.close();
-    throw new NativeSqliteError(
-      "invalid",
-      "Failed to allocate native SQLite write-guard callback.",
-    );
-  }
-  const addr = BigInt(callback.ptr);
-  return {
-    addr,
-    clearError() {
-      capturedError = undefined;
-    },
-    close() {
-      capturedError = undefined;
-      callback.close();
-    },
-    takeError() {
-      const error = capturedError;
-      capturedError = undefined;
-      return error;
-    },
-  };
-}
-
 function toNativeError(
-  library: NativeLibrary,
-  errPtr: bigint,
-  errLen: bigint,
+  envelopeBytes: Uint8Array,
   fallbackMessage: string,
-  guard: GuardHandle | undefined,
+  guard: NativeWriteGuard | undefined,
 ): Error {
-  const bytes = takeNativeOutputBytes(library, errPtr, errLen);
-  const envelope = parseNativeErrorEnvelope(bytes, fallbackMessage);
+  const envelope = parseNativeErrorEnvelope(envelopeBytes, fallbackMessage);
   const nativeError = new NativeSqliteError(
-    normalizeErrorKind(envelope.kind),
+    readNativeErrorKind(NATIVE_SQLITE_ERROR_KINDS, envelope.kind, "sqlite"),
     envelope.message,
     envelope.sqliteMessage,
   );
@@ -243,11 +183,10 @@ function assertFiniteBindValues(bind: NativeSqlBind | undefined): void {
 function wrapHandle(
   library: NativeLibrary,
   handle: bigint,
-  guard: GuardHandle | undefined,
+  guard: NativeWriteGuard | undefined,
 ): NativeSqliteDatabase {
   let closed = false;
-  const outPtr = new BigUint64Array(1);
-  const outLen = new BigUint64Array(1);
+  const slots = createNativeOutputSlots();
 
   return {
     exec(options) {
@@ -264,28 +203,25 @@ function wrapHandle(
           rowMode,
         }),
       );
-      outPtr[0] = 0n;
-      outLen[0] = 0n;
-      const rc = library.symbols.tearleads_native_sqlite_exec(
-        handle,
-        ptr(payload),
-        BigInt(payload.byteLength),
-        ptr(outPtr),
-        ptr(outLen),
-      );
-      const ptrAddr = outPtr[0] ?? 0n;
-      const byteLength = outLen[0] ?? 0n;
-      if (rc !== 0) {
-        throw toNativeError(
-          library,
-          ptrAddr,
-          byteLength,
-          "Native SQLite statement execution failed.",
-          guard,
-        );
-      }
+      const outputBytes = callNativeOutput({
+        invoke: (outPtr, outLen) =>
+          library.symbols.tearleads_native_sqlite_exec(
+            handle,
+            ptr(payload),
+            BigInt(payload.byteLength),
+            outPtr,
+            outLen,
+          ),
+        library,
+        slots,
+        toError: (bytes) =>
+          toNativeError(
+            bytes,
+            "Native SQLite statement execution failed.",
+            guard,
+          ),
+      });
       guard?.clearError();
-      const outputBytes = takeNativeOutputBytes(library, ptrAddr, byteLength);
       const parsed: unknown = JSON.parse(decodeNativeUtf8(outputBytes));
       return { rows: parseSqlRows(parsed, rowMode) };
     },
@@ -305,24 +241,17 @@ function wrapHandle(
 /** Opens an ephemeral in-memory native SQLite database. */
 export function openNativeMemoryDatabase(): NativeSqliteDatabase {
   const library = loadNativeLibrary();
-  const outHandle = new BigUint64Array(1);
-  const outErrPtr = new BigUint64Array(1);
-  const outErrLen = new BigUint64Array(1);
-  const rc = library.symbols.tearleads_native_sqlite_open_memory(
-    ptr(outHandle),
-    ptr(outErrPtr),
-    ptr(outErrLen),
-  );
-  if (rc !== 0) {
-    throw toNativeError(
-      library,
-      outErrPtr[0] ?? 0n,
-      outErrLen[0] ?? 0n,
-      "Failed to open native in-memory SQLite database.",
-      undefined,
-    );
-  }
-  return wrapHandle(library, outHandle[0] ?? 0n, undefined);
+  const handle = openNativeHandle({
+    invoke: library.symbols.tearleads_native_sqlite_open_memory,
+    library,
+    toError: (bytes) =>
+      toNativeError(
+        bytes,
+        "Failed to open native in-memory SQLite database.",
+        undefined,
+      ),
+  });
+  return wrapHandle(library, handle, undefined);
 }
 
 /**
@@ -347,37 +276,42 @@ export function openNativePersistentDatabase(
   if (pathBytes.byteLength === 0) {
     throw new NativeSqliteError("invalid", "Database path must not be empty.");
   }
-  const guard = createGuardHandle(options?.assertWritable);
+  const guard = createNativeWriteGuard(
+    options?.assertWritable,
+    () =>
+      new NativeSqliteError(
+        "invalid",
+        "Failed to allocate native SQLite write-guard callback.",
+      ),
+  );
   // Copy key into a dedicated tightly-sized buffer so subarray views and zeroing
   // never touch caller memory.
   const keyCopy = new Uint8Array(SQLITE_KEY_BYTES);
   keyCopy.set(key);
-  const outHandle = new BigUint64Array(1);
-  const outErrPtr = new BigUint64Array(1);
-  const outErrLen = new BigUint64Array(1);
   let opened = false;
   try {
-    const rc = library.symbols.tearleads_native_sqlite_open_persistent(
-      ptr(pathBytes),
-      BigInt(pathBytes.byteLength),
-      ptr(keyCopy),
-      BigInt(keyCopy.byteLength),
-      guard?.addr ?? 0n,
-      ptr(outHandle),
-      ptr(outErrPtr),
-      ptr(outErrLen),
-    );
-    if (rc !== 0) {
-      throw toNativeError(
-        library,
-        outErrPtr[0] ?? 0n,
-        outErrLen[0] ?? 0n,
-        `Failed to open native SQLite database at ${databaseFile}.`,
-        guard,
-      );
-    }
+    const handle = openNativeHandle({
+      invoke: (outHandle, outErrPtr, outErrLen) =>
+        library.symbols.tearleads_native_sqlite_open_persistent(
+          ptr(pathBytes),
+          BigInt(pathBytes.byteLength),
+          ptr(keyCopy),
+          BigInt(keyCopy.byteLength),
+          guard?.addr ?? 0n,
+          outHandle,
+          outErrPtr,
+          outErrLen,
+        ),
+      library,
+      toError: (bytes) =>
+        toNativeError(
+          bytes,
+          `Failed to open native SQLite database at ${databaseFile}.`,
+          guard,
+        ),
+    });
     opened = true;
-    return wrapHandle(library, outHandle[0] ?? 0n, guard);
+    return wrapHandle(library, handle, guard);
   } finally {
     keyCopy.fill(0);
     if (!opened) {

@@ -1,8 +1,12 @@
 import type { EngineWasmSyncStatus } from "../engine-wasm/engineWasmSyncTypes";
 import type { EngineWasmSaveDocumentResult } from "../engine-wasm/engineWasmTypes";
-import type { EngineProjectionContainerNode } from "./engineWorkflowTypes";
+import type {
+  EngineContainerWriteInput,
+  EngineProjectionContainerNode,
+} from "./engineWorkflowTypes";
 
-export interface EngineCreateChildContainerInput {
+export interface EngineCreateChildContainerInput
+  extends EngineContainerWriteInput {
   readonly parentId: string;
   readonly organizationId?: string;
   readonly name: string;
@@ -11,9 +15,6 @@ export interface EngineCreateChildContainerInput {
   readonly containerId?: string;
   readonly deferRemoteSync?: boolean;
   readonly awaitParentListing?: boolean;
-  /** Ignored by engine hosts; the host's configured `runtimePeerSeed` always wins. */
-  readonly runtimePeerSeed?: string;
-  readonly userId?: string;
 }
 
 export interface EngineCreateChildContainerResult {
@@ -21,7 +22,8 @@ export interface EngineCreateChildContainerResult {
   readonly intentEnqueued: boolean;
 }
 
-export interface EngineEnsureSystemContainerInput {
+export interface EngineEnsureSystemContainerInput
+  extends EngineContainerWriteInput {
   readonly parentId: string;
   readonly organizationId: string;
   readonly systemSlot: string;
@@ -35,9 +37,6 @@ export interface EngineEnsureSystemContainerInput {
   readonly deferRemoteSync?: boolean;
   readonly promoteLocalOnly?: boolean;
   readonly awaitParentListing?: boolean;
-  /** Ignored by engine hosts; the host's configured `runtimePeerSeed` always wins. */
-  readonly runtimePeerSeed?: string;
-  readonly userId?: string;
 }
 
 export interface EngineEnsureSystemContainerResult {
@@ -50,20 +49,14 @@ export interface EngineEnsureSystemContainerResult {
   readonly documentsMoved: boolean;
 }
 
-export interface EngineRenameContainerInput {
+export interface EngineRenameContainerInput extends EngineContainerWriteInput {
   readonly containerId: string;
   readonly name: string;
-  /** Ignored by engine hosts; the host's configured `runtimePeerSeed` always wins. */
-  readonly runtimePeerSeed?: string;
-  readonly userId?: string;
 }
 
-export interface EngineSetContainerIconInput {
+export interface EngineSetContainerIconInput extends EngineContainerWriteInput {
   readonly containerId: string;
   readonly icon?: string | null;
-  /** Ignored by engine hosts; the host's configured `runtimePeerSeed` always wins. */
-  readonly runtimePeerSeed?: string;
-  readonly userId?: string;
 }
 
 export interface EngineContainerNodeResult {
@@ -88,6 +81,12 @@ export interface EngineDiscardBlockedContainerCreateResult {
   readonly discarded: boolean;
 }
 
+/** A mutation that the server has to carry out, and how far it is. */
+export interface EngineRemoteMutationResult {
+  readonly mode: "remote";
+  readonly syncStatus: EngineWasmSyncStatus;
+}
+
 export type EngineDeleteContainerResult =
   | {
       readonly mode: "local";
@@ -95,10 +94,7 @@ export type EngineDeleteContainerResult =
       readonly deleted: boolean;
       readonly deletedAt: string | null;
     }
-  | {
-      readonly mode: "remote";
-      readonly syncStatus: EngineWasmSyncStatus;
-    };
+  | EngineRemoteMutationResult;
 
 export type EnginePurgeContainerResult =
   | {
@@ -108,10 +104,7 @@ export type EnginePurgeContainerResult =
       readonly unlinkedDocumentCount: number;
       readonly deletedContainerIds: ReadonlyArray<string>;
     }
-  | {
-      readonly mode: "remote";
-      readonly syncStatus: EngineWasmSyncStatus;
-    };
+  | EngineRemoteMutationResult;
 
 export interface EnginePurgeDocumentOptions {
   readonly expectedContainerId?: string;
@@ -126,10 +119,7 @@ export type EnginePurgeDocumentResult =
       readonly purgedAt: string;
       readonly reclaimedBlobStorageKeys: ReadonlyArray<string>;
     }
-  | {
-      readonly mode: "remote";
-      readonly syncStatus: EngineWasmSyncStatus;
-    };
+  | EngineRemoteMutationResult;
 
 export interface EngineCopyDocumentInput {
   readonly sourceLocalId: string;

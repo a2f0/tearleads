@@ -20,11 +20,19 @@ import {
 import { TouchSlicesResponseSchema } from "./generated/tearleads/viewmodels/v1/viewmodel_pb";
 import { callCoreRpc, TearleadsCoreError } from "./rpc";
 import {
+  encodePayloadResponse,
+  replayTransport,
+} from "./rpcTransport.testUtils";
+import {
   encodeRpcRequestWire,
   schemaMayContainBytes,
   tryUnwrapRpcPayload,
 } from "./rpcWire";
-import type { CoreWasmTransport } from "./transport";
+
+function expectOneWipedResponse(responses: readonly Uint8Array[]): void {
+  expect(responses).toHaveLength(1);
+  expect(responses[0]?.every((byte) => byte === 0)).toBe(true);
+}
 
 describe("@tearleads/core RPC wire fast paths", () => {
   test("encodeRpcRequestWire matches @bufbuild/protobuf toBinary byte-for-byte", () => {
@@ -77,12 +85,7 @@ describe("@tearleads/core RPC wire fast paths", () => {
   test("tryUnwrapRpcPayload extracts single-field payloads and rejects non-canonical envelopes", () => {
     for (const size of [0, 1, 32, 128, 16_384]) {
       const payload = new Uint8Array(size).map((_, idx) => (idx * 13) & 0xff);
-      const wire = toBinary(
-        RpcResponseSchema,
-        create(RpcResponseSchema, {
-          result: { case: "payload", value: payload },
-        }),
-      );
+      const wire = encodePayloadResponse(payload);
       const unwrapped = tryUnwrapRpcPayload(wire);
       expect(unwrapped).toEqual(payload);
     }
@@ -103,12 +106,7 @@ describe("@tearleads/core RPC wire fast paths", () => {
     expect(tryUnwrapRpcPayload(new Uint8Array(0))).toBeUndefined();
 
     // Multi-field envelope (payload followed by error -> Protobuf last-one-wins) falls back.
-    const payloadWire = toBinary(
-      RpcResponseSchema,
-      create(RpcResponseSchema, {
-        result: { case: "payload", value: new Uint8Array([1, 2]) },
-      }),
-    );
+    const payloadWire = encodePayloadResponse(new Uint8Array([1, 2]));
     const combined = new Uint8Array(
       payloadWire.byteLength + errorWire.byteLength,
     );
@@ -153,51 +151,26 @@ describe("@tearleads/core RPC wire fast paths", () => {
       0xca,
       0xfe, // unknown field 99, wireType 2, len 2
     ]);
-    const okWire = toBinary(
-      RpcResponseSchema,
-      create(RpcResponseSchema, {
-        result: { case: "payload", value: pingPayload },
-      }),
-    );
-    let capturedResp: Uint8Array | undefined;
-    const mockTransport: CoreWasmTransport = {
-      coreVersion: () => "0.0.0-test",
-      dispatch: () => {
-        capturedResp = okWire.slice();
-        return capturedResp;
-      },
-    };
+    const okWire = encodePayloadResponse(pingPayload);
+    const ok = replayTransport(okWire);
     const decoded = callCoreRpc(
-      mockTransport,
+      ok.transport,
       "tearleads.core.v1.CoreService/Ping",
       PingResponseSchema,
       PingResponseSchema,
       { message: "hi" },
     );
     expect(decoded.message).toBe("ok");
-    expect(capturedResp?.every((b) => b === 0)).toBe(true);
+    expectOneWipedResponse(ok.responses);
     expect(decoded.$unknown).toBeUndefined();
 
     // Nested message carrying unknown field #99 inside TouchSlicesResponse.dirtyRevisions[0] (field 2, tag 0x12).
     const nestedPayload = new Uint8Array([
       0x12, 0x09, 0x08, 0x01, 0x10, 0x07, 0x9a, 0x06, 0x02, 0xde, 0xad,
     ]);
-    const nestedWire = toBinary(
-      RpcResponseSchema,
-      create(RpcResponseSchema, {
-        result: { case: "payload", value: nestedPayload },
-      }),
-    );
-    let capturedNested: Uint8Array | undefined;
-    const nestedTransport: CoreWasmTransport = {
-      coreVersion: () => "0.0.0-test",
-      dispatch: () => {
-        capturedNested = nestedWire.slice();
-        return capturedNested;
-      },
-    };
+    const nested = replayTransport(encodePayloadResponse(nestedPayload));
     const nestedDecoded = callCoreRpc(
-      nestedTransport,
+      nested.transport,
       "tearleads.viewmodels.v1.ViewModelService/TouchSlices",
       PingResponseSchema,
       TouchSlicesResponseSchema,
@@ -207,7 +180,7 @@ describe("@tearleads/core RPC wire fast paths", () => {
     expect(nestedDecoded.dirtyRevisions[0]?.revision).toBe(7n);
     expect(nestedDecoded.$unknown).toBeUndefined();
     expect(nestedDecoded.dirtyRevisions[0]?.$unknown).toBeUndefined();
-    expect(capturedNested?.every((b) => b === 0)).toBe(true);
+    expectOneWipedResponse(nested.responses);
 
     // Multi-field envelope (payload + error) falls back to fromBinary and throws the error.
     const errWire = toBinary(
@@ -223,13 +196,9 @@ describe("@tearleads/core RPC wire fast paths", () => {
     multiWire.set(okWire, 0);
     multiWire.set(errWire, okWire.byteLength);
     expect(fromBinary(RpcResponseSchema, multiWire).result.case).toBe("error");
-    const errTransport: CoreWasmTransport = {
-      coreVersion: () => "0.0.0-test",
-      dispatch: () => multiWire.slice(),
-    };
     expect(() =>
       callCoreRpc(
-        errTransport,
+        replayTransport(multiWire).transport,
         "tearleads.core.v1.CoreService/Ping",
         PingResponseSchema,
         PingResponseSchema,

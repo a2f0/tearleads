@@ -14,13 +14,14 @@ import {
   SyncLifecycle,
   SyncStatusSchema,
 } from "../generated/tearleads/engine/v1/sync_types_pb";
-import { TearleadsCoreError } from "../rpc";
+import { captureCoreError } from "../rpcTransport.testUtils";
 import {
   copyOptStringFields,
-  copyOptWfStringFields,
   createEnumDecoder,
   createEnumEncoder,
   createOptionalEnumEncoder,
+  optStrings,
+  optWfStrings,
 } from "./engineProtoCodec";
 import {
   mapDeleteContainerResponse,
@@ -71,17 +72,11 @@ describe("engineProtoCodec", () => {
         [encode, "unsupported kind"],
         [encodeOpt, "unknown mode"],
       ] as const) {
-        let caught: unknown;
-        try {
-          Reflect.apply(fn, undefined, [bad]);
-        } catch (err) {
-          caught = err;
-        }
-        expect(caught).toBeInstanceOf(TearleadsCoreError);
-        if (caught instanceof TearleadsCoreError) {
-          expect(caught.code).toBe(ErrorCode.INVALID_ARGUMENT);
-          expect(caught.message).toBe(`${prefix} '${bad}'`);
-        }
+        const error = captureCoreError(() =>
+          Reflect.apply(fn, undefined, [bad]),
+        );
+        expect(error.code).toBe(ErrorCode.INVALID_ARGUMENT);
+        expect(error.message).toBe(`${prefix} '${bad}'`);
       }
     }
   });
@@ -102,19 +97,29 @@ describe("engineProtoCodec", () => {
     expect(empty).toEqual({});
   });
 
-  test("copyOptWfStringFields validates UTF-16 well-formedness in key order", () => {
-    const target: { first?: string; second?: string } = {};
-    copyOptWfStringFields(target, { first: "hello", second: undefined }, [
+  test("optStrings returns the strings that are there", () => {
+    const fields = optStrings({ a: "", b: null, c: undefined, d: "kept" }, [
+      "a",
+      "b",
+      "c",
+      "d",
+    ]);
+    expect(fields).toEqual({ a: "", d: "kept" });
+    expect(Object.keys(fields)).toEqual(["a", "d"]);
+    expect(optStrings(undefined, ["a"])).toEqual({});
+  });
+
+  test("optWfStrings validates UTF-16 well-formedness in key order", () => {
+    const fields = optWfStrings({ first: "hello", second: undefined }, [
       "first",
       "second",
     ]);
-    expect(target).toEqual({ first: "hello" });
+    expect(fields).toEqual({ first: "hello" });
+    expect(Object.keys(fields)).toEqual(["first"]);
+    expect(optWfStrings(undefined, ["first"])).toEqual({});
 
     expect(() =>
-      copyOptWfStringFields({}, { first: "\uD800", second: "\uD800" }, [
-        "first",
-        "second",
-      ]),
+      optWfStrings({ first: "\uD800", second: "\uD800" }, ["first", "second"]),
     ).toThrow("first");
   });
 

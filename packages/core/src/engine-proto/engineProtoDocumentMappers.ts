@@ -38,7 +38,7 @@ import {
 } from "../generated/tearleads/engine/v1/documents_pb";
 import { assertWellFormedString, TearleadsCoreError } from "../rpc";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
-import { copyOptStringFields } from "./engineProtoCodec";
+import { optStrings } from "./engineProtoCodec";
 import {
   encodeNullableStringMap,
   encodeWellFormedStringMap,
@@ -51,47 +51,14 @@ export function buildSaveDocumentRequest(
   params: EngineWasmSaveDocumentInput,
   runtimePeerSeed: string,
 ) {
-  const req: {
-    attachments: Array<{
-      blobId?: string;
-      byteLength: bigint;
-      contentSha256: string;
-      mimeType?: string;
-      name: string;
-      slotId: string;
-      storageKey?: string;
-    }>;
-    containerId?: string;
-    documentId?: string;
-    documentKind?: string;
-    effectiveAccessLevel?: string;
-    fields: Record<string, { readonly value?: string }>;
-    icon?: string;
-    localId: string;
-    organizationId?: string;
-    rows: Array<{ fields: Record<string, string>; id: string }>;
-    runtimePeerSeed: string;
-    text?: string;
-    userId?: string;
-  } = {
-    attachments: (params.attachments ?? []).map((att) => {
-      const out: {
-        blobId?: string;
-        byteLength: bigint;
-        contentSha256: string;
-        mimeType?: string;
-        name: string;
-        slotId: string;
-        storageKey?: string;
-      } = {
-        byteLength: toRequiredBigInt(att.byteLength, "byteLength", true),
-        contentSha256: att.contentSha256,
-        name: att.name,
-        slotId: att.slotId,
-      };
-      copyOptStringFields(out, att, ["blobId", "mimeType", "storageKey"]);
-      return out;
-    }),
+  return {
+    attachments: (params.attachments ?? []).map((att) => ({
+      byteLength: toRequiredBigInt(att.byteLength, "byteLength", true),
+      contentSha256: att.contentSha256,
+      name: att.name,
+      slotId: att.slotId,
+      ...optStrings(att, ["blobId", "mimeType", "storageKey"]),
+    })),
     fields: params.fields
       ? encodeNullableStringMap(params.fields, "fields")
       : {},
@@ -101,18 +68,17 @@ export function buildSaveDocumentRequest(
       id: row.id,
     })),
     runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+    ...optStrings(params, [
+      "containerId",
+      "documentId",
+      "documentKind",
+      "effectiveAccessLevel",
+      "icon",
+      "organizationId",
+      "text",
+      "userId",
+    ]),
   };
-  copyOptStringFields(req, params, [
-    "containerId",
-    "documentId",
-    "documentKind",
-    "effectiveAccessLevel",
-    "icon",
-    "organizationId",
-    "text",
-    "userId",
-  ]);
-  return req;
 }
 
 export function mapSaveDocumentResponse(
@@ -273,15 +239,11 @@ export function buildPurgeDocumentRequest(
   documentId?: string,
   options?: EnginePurgeDocumentOptions,
 ) {
-  const req: {
-    documentId?: string;
-    expectedContainerId?: string;
-    expectedTrashId?: string;
-    localId: string;
-  } = { localId };
-  if (documentId !== undefined) req.documentId = documentId;
-  copyOptStringFields(req, options, ["expectedContainerId", "expectedTrashId"]);
-  return req;
+  return {
+    localId,
+    ...(documentId !== undefined ? { documentId } : {}),
+    ...optStrings(options, ["expectedContainerId", "expectedTrashId"]),
+  };
 }
 
 export function mapPurgeDocumentResponse(
@@ -296,28 +258,17 @@ export function mapPurgeDocumentResponse(
 }
 
 export function buildRelinkDocumentRequest(params: EngineRelinkDocumentInput) {
-  const req: {
-    addContainerIds: string[];
-    documentId?: string;
-    localId?: string;
-    removeContainerIds: string[];
-    replaceLinkedContainers: boolean;
-    sourceContainerId?: string;
-    targetContainerId?: string;
-  } = {
-    addContainerIds: params.addContainerIds ? [...params.addContainerIds] : [],
-    removeContainerIds: params.removeContainerIds
-      ? [...params.removeContainerIds]
-      : [],
+  return {
+    addContainerIds: [...(params.addContainerIds ?? [])],
+    removeContainerIds: [...(params.removeContainerIds ?? [])],
     replaceLinkedContainers: params.replaceLinkedContainers === true,
+    ...optStrings(params, [
+      "documentId",
+      "localId",
+      "sourceContainerId",
+      "targetContainerId",
+    ]),
   };
-  copyOptStringFields(req, params, [
-    "documentId",
-    "localId",
-    "sourceContainerId",
-    "targetContainerId",
-  ]);
-  return req;
 }
 
 export function mapRelinkDocumentResponse(

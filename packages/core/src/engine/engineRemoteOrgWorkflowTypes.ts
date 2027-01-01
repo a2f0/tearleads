@@ -1,6 +1,7 @@
 import type {
   EngineRemoteAuthorInput,
   EngineRemoteDeviceActorInput,
+  EngineRemoteSystemContainerInput,
 } from "./engineRemoteWorkflowTypes";
 import type { EnginePolicyJournalScope } from "./engineWorkflowTypes";
 
@@ -51,22 +52,17 @@ interface EngineRemoteProvisionOrganizationBase {
   readonly userId: string;
   readonly organizationProfileName?: string;
   readonly rosterProfileNickname?: string;
-  readonly systemContainers?: ReadonlyArray<{
-    readonly slotNamespace: string;
-    readonly name: string;
-    readonly icon?: string;
-  }>;
-  readonly nowIso?: string;
+  readonly systemContainers?: ReadonlyArray<EngineRemoteSystemContainerInput>;
 }
 
 export type EngineRemoteOrgWorkflowInput = {
   readonly claimToken?: string;
+  readonly nowIso?: string;
 } & (
   | {
       readonly operation: "syncReadModel" | "syncDataUsage";
       readonly organizationId: string;
       readonly requesterUserId: string;
-      readonly nowIso?: string;
     }
   | {
       readonly operation:
@@ -75,14 +71,12 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly organizationId: string;
       readonly cursor?: string;
       readonly limit?: number;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "policyJournalRecover";
       readonly scope: EnginePolicyJournalScope;
       readonly signingPublicKeyBase64: string;
       readonly readModelCursor?: string;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "createOrganization";
@@ -91,7 +85,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly userId: string;
       readonly replacesOrganizationId: string;
       readonly replacementSignerPublicKeyBase64?: string;
-      readonly nowIso?: string;
     }
   | {
       /** Forgets the kept attempt of a store restore. Sends nothing. */
@@ -101,7 +94,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly replacesOrganizationId?: never;
       readonly userId: string;
       readonly organizationId: string;
-      readonly nowIso?: string;
     }
   | (EngineRemoteProvisionOrganizationBase & {
       readonly replacesOrganizationId?: string;
@@ -116,13 +108,11 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly operation: "leaveOrganization";
       readonly organizationId: string;
       readonly withdraw: true;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "leaveOrganization";
       readonly organizationId: string;
       readonly signer: EngineRemotePrincipalSignerInput;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "leaveOrganization";
@@ -130,38 +120,32 @@ export type EngineRemoteOrgWorkflowInput = {
       /** The engine signs with the key of the user's enrolled device. */
       readonly actor: { readonly kind: "enrolledDevice" };
       readonly userId: string;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "listUserOrganizations";
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "updateOrganizationMembership";
       readonly organizationId: string;
       readonly syncPaused: boolean;
-      readonly nowIso?: string;
     }
   | (EngineRemoteGroupCommitBaseInput & EngineRemoteGroupCommitChange)
   | {
       readonly operation: "updateOrgProfile";
       readonly organizationId: string;
       readonly profileDocumentId: string | null;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "updateRosterEntry";
       readonly organizationId: string;
       readonly userId: string;
       readonly profileDocumentId: string | null;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "setRosterTwoFactorRequired";
       readonly organizationId: string;
       readonly userId: string;
       readonly required: boolean;
-      readonly nowIso?: string;
     }
   | {
       /** One page of a verified history, described for display. */
@@ -173,7 +157,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly pinnedStateHash: string;
       /** The version after the newest one wanted; the newest page if omitted. */
       readonly beforeVersion?: number;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "importVerifiedUser";
@@ -189,7 +172,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly expectedBundleFingerprint?: string;
       readonly useCachedPin?: boolean;
       readonly pinOnly?: boolean;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "flushPersonalOrgRotation";
@@ -200,6 +182,5 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly actor?: EngineRemoteDeviceActorInput;
       readonly currentKeyEpoch?: number;
       readonly includeAllMembers?: boolean;
-      readonly nowIso?: string;
     }
 );

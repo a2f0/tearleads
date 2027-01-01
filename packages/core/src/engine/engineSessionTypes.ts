@@ -138,10 +138,8 @@ export type EngineApplyDocumentSessionEditInput =
       readonly blobNamespace?: string;
     };
 
-export interface EngineDocumentSessionSnapshot {
-  readonly localId: string;
-  readonly documentId: string | null;
-  readonly containerId: string | null;
+/** What a document holds, now or at a stop in its history. */
+export interface EngineDocumentHistoryView {
   readonly documentKind: string;
   readonly title: string;
   readonly icon: string | null;
@@ -151,6 +149,13 @@ export interface EngineDocumentSessionSnapshot {
   readonly rows: ReadonlyArray<EngineDocumentSessionRow>;
   readonly attachments: ReadonlyArray<EngineDocumentSessionAttachment>;
   readonly fieldValidationIssues: ReadonlyArray<EngineDocumentValidationIssue>;
+}
+
+export interface EngineDocumentSessionSnapshot
+  extends EngineDocumentHistoryView {
+  readonly localId: string;
+  readonly documentId: string | null;
+  readonly containerId: string | null;
   readonly effectiveAccessLevel: string;
   readonly writeAccess: EngineDocumentSessionWriteAccess;
   readonly canWrite: boolean;
@@ -182,7 +187,15 @@ export interface EngineCloseDocumentSessionResult {
 export type EngineDocumentAttributionAuthorityKind =
   "authored" | "relayed" | "direct" | "local_uncommitted";
 
-export interface EngineDocumentVerifiedAttributionSpan {
+/** Where the transparency log holds an event, all null if it does not. */
+export interface EngineTransparencyPosition {
+  readonly transparencyLogId: string | null;
+  readonly transparencyTreeSize: number | null;
+  readonly transparencyLeafIndex: number | null;
+}
+
+export interface EngineDocumentVerifiedAttributionSpan
+  extends EngineTransparencyPosition {
   readonly peerId: string;
   readonly startCounter: number;
   readonly endCounter: number;
@@ -199,9 +212,6 @@ export interface EngineDocumentVerifiedAttributionSpan {
   readonly authorityKind: EngineDocumentAttributionAuthorityKind;
   readonly signedAt: string;
   readonly serverCreatedAt: string;
-  readonly transparencyLogId: string | null;
-  readonly transparencyTreeSize: number | null;
-  readonly transparencyLeafIndex: number | null;
 }
 
 export interface EngineInspectDocumentHistoryInput {
@@ -227,18 +237,6 @@ export interface EngineDocumentHistoryStop {
   readonly lamport: number;
   readonly timestamp: number | null;
   readonly committedAtMs: number | null;
-}
-
-export interface EngineDocumentHistoryView {
-  readonly documentKind: string;
-  readonly title: string;
-  readonly icon: string | null;
-  readonly seedTag: string | null;
-  readonly text: string;
-  readonly structuredFields: Readonly<Record<string, string>>;
-  readonly rows: ReadonlyArray<EngineDocumentSessionRow>;
-  readonly attachments: ReadonlyArray<EngineDocumentSessionAttachment>;
-  readonly fieldValidationIssues: ReadonlyArray<EngineDocumentValidationIssue>;
 }
 
 export interface EngineDocumentHistoryChange {
