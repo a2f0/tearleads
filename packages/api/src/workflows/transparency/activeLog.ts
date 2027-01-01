@@ -4,8 +4,6 @@ import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import {
   accessManifestHeads,
   documentContentKeyEpochs,
-  transparencyLogObjectTips,
-  transparencyLogPendingLeaves,
 } from "@tearleads/api-shared/schema";
 import {
   serializeKeyingCanonicalJson,
@@ -15,7 +13,7 @@ import {
   type VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
 import type { VerifiedRootIdentityPop } from "@tearleads/crypto/transparency";
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { StoredDocumentContentKeyBundleWithTargets } from "../../access/write/documentContentKeyStore";
 import type { StoredPrincipalState } from "../../access/write/principalStateStore";
 import { readApiTransparencyLogId } from "../../apiTransparencyLogId";
@@ -23,7 +21,10 @@ import {
   type CanonicalTransparencyLeaf,
   TRANSPARENCY_LEAF_VERSION,
 } from "./leafTypes";
-import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
+import {
+  enqueuePendingTransparencyLeaves,
+  resolvePriorPendingOrTipHash,
+} from "./pendingQueue";
 
 const ATTACHMENT_SLOT_FRAME_PREFIX =
   '{"domain":"tearleads.keying.transparency-attachment-slot","payload":';
@@ -254,51 +255,6 @@ export async function enqueueDocumentContentKeyBundleTransparencyLeaf(
   });
 }
 
-async function resolvePriorAttachmentSlotEventHash(
-  tx: DatabaseTransaction,
-  logId: string,
-  objectKey: string,
-): Promise<string | null> {
-  const [latestPending] = await tx
-    .select({
-      canonicalLeafJson: transparencyLogPendingLeaves.canonicalLeafJson,
-    })
-    .from(transparencyLogPendingLeaves)
-    .where(
-      and(
-        eq(transparencyLogPendingLeaves.logId, logId),
-        eq(transparencyLogPendingLeaves.objectKey, objectKey),
-        eq(transparencyLogPendingLeaves.status, "pending"),
-      ),
-    )
-    .orderBy(desc(transparencyLogPendingLeaves.pendingSeq))
-    .limit(1);
-
-  if (latestPending) {
-    const parsed: unknown = JSON.parse(latestPending.canonicalLeafJson);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "eventHash" in parsed &&
-      typeof parsed.eventHash === "string"
-    ) {
-      return parsed.eventHash;
-    }
-  }
-
-  const [tip] = await tx
-    .select({ latestLineageHash: transparencyLogObjectTips.latestLineageHash })
-    .from(transparencyLogObjectTips)
-    .where(
-      and(
-        eq(transparencyLogObjectTips.logId, logId),
-        eq(transparencyLogObjectTips.objectKey, objectKey),
-      ),
-    )
-    .limit(1);
-  return tip?.latestLineageHash ?? null;
-}
-
 async function enqueueAttachmentBindingEventTransparencyLeaf(
   tx: DatabaseTransaction,
   input: {
@@ -326,7 +282,7 @@ async function enqueueAttachmentBindingEventTransparencyLeaf(
   const objectKey = `attachment-slot:${input.organizationId}:${input.documentId}:${slotIdHash}`;
   const prevHash =
     input.activeBindingEventHash ??
-    (await resolvePriorAttachmentSlotEventHash(tx, logId, objectKey));
+    (await resolvePriorPendingOrTipHash(tx, logId, objectKey, "eventHash"));
   const leaf: CanonicalTransparencyLeaf = {
     bindingId: input.bindingId,
     blobId: input.blobId,

@@ -11,14 +11,15 @@ import {
   sequenceAndSignTransparencyLog,
   signTransparencyLogFrontier,
 } from "./checkpointSigner";
-import type { TransparencyLogWitnessPolicyConfig } from "./config";
 import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
 import { runGetTransparencyCheckpointWorkflow } from "./readLog";
 import { sequenceTransparencyLogBatch } from "./sequencer";
 import {
   cosignWitnessResponse,
+  createTestWitnessPolicy,
   createTestWitnessTarget,
   loadSignedC2spNoteForTest,
+  provisionAndSequenceSingleManifestLog,
   provisionTestTransparencyLog,
   testDocManifestLeaf,
   wrapWorkersFetch,
@@ -32,35 +33,21 @@ import {
 
 describe("transparency witnessing CAS monotonicity, equivocation, and log lifecycle guards", () => {
   test("never regresses witnessedTreeSize under concurrent witnessing rounds", async () => {
-    const provisioned = await provisionTestTransparencyLog({
-      c2spFillByte: 0x65,
-      prefix: "wit-cas",
-    });
-    const orgId = crypto.randomUUID();
-    const docId = crypto.randomUUID();
-
-    await enqueuePendingTransparencyLeaves(db, {
-      leaves: [
-        testDocManifestLeaf({ docId, epoch: 1, hashLabel: "cas-m1", orgId }),
-      ],
-      logId: provisioned.logId,
-    });
-    await sequenceAndSignTransparencyLog(db, {
-      logId: provisioned.logId,
-      now: new Date("2026-12-29T12:00:00.000Z"),
-      signingKey: provisioned.signingKey,
-    });
+    const { docId, orgId, provisioned } =
+      await provisionAndSequenceSingleManifestLog({
+        c2spFillByte: 0x65,
+        hashLabel: "cas-m1",
+        now: new Date("2026-12-29T12:00:00.000Z"),
+        prefix: "wit-cas",
+      });
 
     const note1 = await loadSignedC2spNoteForTest(provisioned);
 
     const w1 = createTestWitnessTarget("w1.cas/v1", 0xa1);
-    const policy: TransparencyLogWitnessPolicyConfig = {
+    const policy = createTestWitnessPolicy({
       logId: provisioned.logId,
-      maxColludingFaults: 0,
-      requestTimeoutMs: 5_000,
-      requiredWitnesses: 1,
       witnesses: [w1.target],
-    };
+    });
     const t1 = new Date("2026-12-29T12:01:00.000Z");
     const ts1 = Math.floor(t1.getTime() / 1000);
 
@@ -151,22 +138,10 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
   });
 
   test("refuses equal-size equivocation when signedCheckpoint and witnessedCheckpoint disagree on logRoot", async () => {
-    const provisioned = await provisionTestTransparencyLog({
+    const { provisioned } = await provisionAndSequenceSingleManifestLog({
       c2spFillByte: 0x66,
+      hashLabel: "eq-m1",
       prefix: "wit-equiv",
-    });
-    const orgId = crypto.randomUUID();
-    const docId = crypto.randomUUID();
-
-    await enqueuePendingTransparencyLeaves(db, {
-      leaves: [
-        testDocManifestLeaf({ docId, epoch: 1, hashLabel: "eq-m1", orgId }),
-      ],
-      logId: provisioned.logId,
-    });
-    await sequenceAndSignTransparencyLog(db, {
-      logId: provisioned.logId,
-      signingKey: provisioned.signingKey,
     });
     const { signedCheckpoint } = await loadSignedC2spNoteForTest(provisioned);
 
@@ -189,13 +164,10 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
         fetchFn: async () =>
           new Response("should not be called", { status: 500 }),
         logId: provisioned.logId,
-        policy: {
+        policy: createTestWitnessPolicy({
           logId: provisioned.logId,
-          maxColludingFaults: 0,
-          requestTimeoutMs: 5_000,
-          requiredWitnesses: 1,
           witnesses: [w1.target],
-        },
+        }),
       }),
     ).rejects.toThrow("Equivocation detected");
   });

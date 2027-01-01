@@ -121,22 +121,34 @@ function validateScopedCounterLeaf(input: {
     : fail("hash_mismatch", `${input.kindLabel} digest field is invalid`);
 }
 
+function validateKeyedCounterLeaf(input: {
+  readonly counter: number;
+  readonly counterField: string;
+  readonly digests: readonly string[];
+  readonly keyEpoch: number;
+  readonly kindLabel: string;
+  readonly prevHash: string | null;
+  readonly segments: readonly string[];
+}): TransparencyLeafParseResult | null {
+  const baseErr = validateScopedCounterLeaf(input);
+  if (baseErr) return baseErr;
+  return isPositiveSafeInt(input.keyEpoch) && input.keyEpoch <= input.counter
+    ? null
+    : fail("invalid_shape", `${input.kindLabel}.keyEpoch is invalid`);
+}
+
 function validateUserDeviceStateHead(
   leaf: LeafOf<"user_device_state_head">,
 ): TransparencyLeafParseResult | null {
-  const baseErr = validateScopedCounterLeaf({
+  return validateKeyedCounterLeaf({
     counter: leaf.deviceStateVersion,
     counterField: "deviceStateVersion",
     digests: [leaf.stateHash, leaf.userEncryptionKeyFingerprint],
+    keyEpoch: leaf.keyEpoch,
     kindLabel: "user_device_state_head",
     prevHash: leaf.prevHash,
     segments: [leaf.userId],
   });
-  if (baseErr) return baseErr;
-  return isPositiveSafeInt(leaf.keyEpoch) &&
-    leaf.keyEpoch <= leaf.deviceStateVersion
-    ? null
-    : fail("invalid_shape", "user_device_state_head.keyEpoch is invalid");
 }
 
 function validatePrincipalPolicyHead(
@@ -157,18 +169,15 @@ function validatePrincipalPolicyHead(
       "principal_policy_head.organizationId must equal principalId for organization principals",
     );
   }
-  const baseErr = validateScopedCounterLeaf({
+  return validateKeyedCounterLeaf({
     counter: leaf.policyVersion,
     counterField: "policyVersion",
     digests: [leaf.stateHash, leaf.keyFingerprint],
+    keyEpoch: leaf.keyEpoch,
     kindLabel: "principal_policy_head",
     prevHash: leaf.prevHash,
     segments: [leaf.organizationId, leaf.principalId],
   });
-  if (baseErr) return baseErr;
-  return isPositiveSafeInt(leaf.keyEpoch) && leaf.keyEpoch <= leaf.policyVersion
-    ? null
-    : fail("invalid_shape", "principal_policy_head.keyEpoch is invalid");
 }
 
 function validateAccessManifestHead(

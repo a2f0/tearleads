@@ -371,6 +371,16 @@ export function hashAlignedRangeFromTiles(
   return acc.toString("hex");
 }
 
+function buildProofFromRanges(
+  ranges: readonly TransparencyLeafRange[],
+  tilesByKey: ReadonlyMap<string, StoredTransparencyTile>,
+): string[] {
+  const subtreeCache = new Map<string, Buffer>();
+  return ranges.map((range) =>
+    hashAlignedRangeFromTiles(range, tilesByKey, subtreeCache),
+  );
+}
+
 /** Minimal set of height-8 tiles needed to construct an inclusion proof. */
 export function requiredTilesForInclusionProof(
   leafIndex: number,
@@ -385,10 +395,9 @@ export function buildInclusionProofFromTiles(
   treeSize: number,
   tilesByKey: ReadonlyMap<string, StoredTransparencyTile>,
 ): string[] {
-  const ranges = inclusionProofSubranges(leafIndex, treeSize);
-  const subtreeCache = new Map<string, Buffer>();
-  return ranges.map((range) =>
-    hashAlignedRangeFromTiles(range, tilesByKey, subtreeCache),
+  return buildProofFromRanges(
+    inclusionProofSubranges(leafIndex, treeSize),
+    tilesByKey,
   );
 }
 
@@ -408,9 +417,8 @@ export function buildConsistencyProofFromTiles(
   secondTreeSize: number,
   tilesByKey: ReadonlyMap<string, StoredTransparencyTile>,
 ): string[] {
-  const ranges = consistencyProofSubranges(firstTreeSize, secondTreeSize);
-  const subtreeCache = new Map<string, Buffer>();
-  return ranges.map((range) =>
-    hashAlignedRangeFromTiles(range, tilesByKey, subtreeCache),
+  return buildProofFromRanges(
+    consistencyProofSubranges(firstTreeSize, secondTreeSize),
+    tilesByKey,
   );
 }

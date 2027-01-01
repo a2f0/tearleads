@@ -6,6 +6,7 @@ import { readTransparencySigningConfigFromEnv } from "./config";
 import { ensureActiveTransparencyLogFromEnv } from "./provisionActiveLog";
 import {
   cosignWitnessResponse,
+  createTestWitnessPolicy,
   makeTestTransparencyProvisionEnv,
   withFreshMigratedTransparencyDb,
   wrapWorkersFetch,
@@ -26,13 +27,10 @@ describe("bootstrapActiveTransparencyLogWitness", () => {
       await ensureActiveTransparencyLogFromEnv(isolatedDb, env);
       const signingKey = readTransparencySigningConfigFromEnv(env).get(logId);
       if (!signingKey) throw new Error("expected signingKey");
-      const witnessPolicy = {
+      const witnessPolicy = createTestWitnessPolicy({
         logId,
-        maxColludingFaults: 0,
-        requestTimeoutMs: 5_000,
-        requiredWitnesses: 1,
         witnesses: [witness.target],
-      };
+      });
 
       const outageDelays: number[] = [];
       let outageCalls = 0;

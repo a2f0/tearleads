@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { generateSigningKeyPair } from "@tearleads/crypto";
-import { C2SP_ED25519_SIG_TYPE, computeC2spKeyId } from "./c2spNote";
+import { C2SP_ED25519_SIG_TYPE } from "./c2spNote";
 import {
   parseTransparencySigningConfigJson,
   parseTransparencyWitnessConfigJson,
@@ -8,7 +8,10 @@ import {
   validateTransparencyEnvConfig,
   validateTransparencyWitnessPolicy,
 } from "./config";
-import { createTestWitnessTarget } from "./sequencerWitness.testFixtures";
+import {
+  createTestWitnessTarget,
+  formatTestC2spVkey,
+} from "./sequencerWitness.testFixtures";
 
 describe("transparency signing and witness policy config validation", () => {
   test("derives ML-DSA-87 keypairs from compact 32-byte seeds fitting inside Cloudflare's 5 KB secret limit", () => {
@@ -165,17 +168,11 @@ describe("transparency signing and witness policy config validation", () => {
     ).toThrow("https://");
 
     // A C2SP log Ed25519 vkey (0x01) is refused as a witness vkey (requires 0x04).
-    const logKeyIdHex = Buffer.from(
-      computeC2spKeyId(
-        "w1.cfg/v1",
-        C2SP_ED25519_SIG_TYPE,
-        w1.target.ed25519PublicKey,
-      ),
-    ).toString("hex");
-    const logSigTypeVkey = `w1.cfg/v1+${logKeyIdHex}+${Buffer.concat([
-      Buffer.from([C2SP_ED25519_SIG_TYPE]),
-      Buffer.from(w1.target.ed25519PublicKey),
-    ]).toString("base64")}`;
+    const logSigTypeVkey = formatTestC2spVkey(
+      "w1.cfg/v1",
+      C2SP_ED25519_SIG_TYPE,
+      w1.target.ed25519PublicKey,
+    );
     expect(() =>
       parseTransparencyWitnessConfigJson(
         JSON.stringify([

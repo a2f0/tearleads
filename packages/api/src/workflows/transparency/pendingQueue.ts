@@ -7,7 +7,7 @@ import {
   transparencyLogPendingLeaves,
   transparencyLogs,
 } from "@tearleads/api-shared/schema";
-import { and, eq, inArray, min, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, min, type SQL, sql } from "drizzle-orm";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { parseCanonicalTransparencyLeaf } from "./leafParser";
 import {
@@ -65,6 +65,54 @@ export function documentManifestKeyFromObjectKey(
     return documentManifestObjectKey(parts[1], parts[2]);
   }
   return null;
+}
+
+export async function resolvePriorPendingOrTipHash(
+  executor: DatabaseSession,
+  logId: string,
+  objectKey: string,
+  pendingHashField: "eventHash" | "writeHeaderHash",
+): Promise<string | null> {
+  const [latestPending] = await executor
+    .select({
+      canonicalLeafJson: transparencyLogPendingLeaves.canonicalLeafJson,
+    })
+    .from(transparencyLogPendingLeaves)
+    .where(
+      and(
+        eq(transparencyLogPendingLeaves.logId, logId),
+        eq(transparencyLogPendingLeaves.objectKey, objectKey),
+        eq(transparencyLogPendingLeaves.status, "pending"),
+      ),
+    )
+    .orderBy(desc(transparencyLogPendingLeaves.pendingSeq))
+    .limit(1);
+
+  if (latestPending) {
+    const parsed: unknown = JSON.parse(latestPending.canonicalLeafJson);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      Object.hasOwn(parsed, pendingHashField)
+    ) {
+      const value: unknown = Reflect.get(parsed, pendingHashField);
+      if (typeof value === "string") {
+        return value;
+      }
+    }
+  }
+
+  const [tip] = await executor
+    .select({ latestLineageHash: transparencyLogObjectTips.latestLineageHash })
+    .from(transparencyLogObjectTips)
+    .where(
+      and(
+        eq(transparencyLogObjectTips.logId, logId),
+        eq(transparencyLogObjectTips.objectKey, objectKey),
+      ),
+    )
+    .limit(1);
+  return tip?.latestLineageHash ?? null;
 }
 
 export async function findFirstPendingTransparencyLeafSeq(
@@ -180,6 +228,28 @@ export async function enqueuePendingTransparencyLeaves(
   }));
 }
 
+async function updatePendingLeafStatuses(
+  tx: DatabaseSession,
+  input: {
+    readonly logId: string;
+    readonly processedAt: Date;
+    readonly setClause: SQL;
+    readonly valueColumns: SQL;
+    readonly valuesSql: SQL;
+  },
+): Promise<void> {
+  const processedAtIso = input.processedAt.toISOString();
+  await tx.execute(sql`
+    UPDATE transparency_log_pending_leaves AS p
+    SET ${input.setClause},
+        processed_at = (${processedAtIso}::timestamptz AT TIME ZONE 'UTC')
+    FROM (VALUES ${input.valuesSql}) AS v(${input.valueColumns})
+    WHERE p.log_id = ${input.logId}
+      AND p.pending_seq = v.pending_seq
+      AND p.status = 'pending'
+  `);
+}
+
 export async function markPendingLeavesSequenced(
   tx: DatabaseSession,
   logId: string,
@@ -199,17 +269,13 @@ export async function markPendingLeavesSequenced(
     ),
     sql`, `,
   );
-  const processedAtIso = processedAt.toISOString();
-  await tx.execute(sql`
-    UPDATE transparency_log_pending_leaves AS p
-    SET status = 'sequenced',
-        sequenced_leaf_index = v.leaf_index,
-        processed_at = (${processedAtIso}::timestamptz AT TIME ZONE 'UTC')
-    FROM (VALUES ${valuesSql}) AS v(pending_seq, leaf_index)
-    WHERE p.log_id = ${logId}
-      AND p.pending_seq = v.pending_seq
-      AND p.status = 'pending'
-  `);
+  await updatePendingLeafStatuses(tx, {
+    logId,
+    processedAt,
+    setClause: sql`status = 'sequenced', sequenced_leaf_index = v.leaf_index`,
+    valueColumns: sql`pending_seq, leaf_index`,
+    valuesSql,
+  });
 }
 
 export async function markPendingLeavesQuarantined(
@@ -227,17 +293,13 @@ export async function markPendingLeavesQuarantined(
     ),
     sql`, `,
   );
-  const processedAtIso = processedAt.toISOString();
-  await tx.execute(sql`
-    UPDATE transparency_log_pending_leaves AS p
-    SET status = 'quarantined',
-        quarantine_reason = v.reason,
-        processed_at = (${processedAtIso}::timestamptz AT TIME ZONE 'UTC')
-    FROM (VALUES ${valuesSql}) AS v(pending_seq, reason)
-    WHERE p.log_id = ${logId}
-      AND p.pending_seq = v.pending_seq
-      AND p.status = 'pending'
-  `);
+  await updatePendingLeafStatuses(tx, {
+    logId,
+    processedAt,
+    setClause: sql`status = 'quarantined', quarantine_reason = v.reason`,
+    valueColumns: sql`pending_seq, reason`,
+    valuesSql,
+  });
 }
 
 export interface BatchLookupContext {
