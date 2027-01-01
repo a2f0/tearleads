@@ -375,6 +375,45 @@ pub fn refresh_container_projection_from_metadata<S: StoragePort + ?Sized>(
     Ok(true)
 }
 
+/// The folder `container_id`, if this device may edit it.
+pub(super) fn writable_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<ContainerRecord, EditingError> {
+    let container = existing_container(storage, container_id)?;
+    require_writable(&container)?;
+    Ok(container)
+}
+
+fn existing_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<ContainerRecord, EditingError> {
+    get_container(storage, container_id)?
+        .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))
+}
+
+fn require_writable(container: &ContainerRecord) -> Result<(), EditingError> {
+    if can_write_effective_access_level(&container.effective_access_level) {
+        Ok(())
+    } else {
+        Err(EditingError::ReadOnlyAccess(container.id.clone()))
+    }
+}
+
+/// Makes the edit as [`persist_container_metadata_edit`] does, and returns the folder as it
+/// is after that.
+pub(super) fn edit_container_metadata<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    rng: &mut dyn RngPort,
+    spec: &MetadataEditSpec<'_>,
+    mutate: &mut dyn FnMut(&LoroMap) -> Result<bool, EditingError>,
+) -> Result<ProjectionContainerNode, EditingError> {
+    let _ = persist_container_metadata_edit(storage, rng, spec, mutate)?;
+    let updated = existing_container(storage, &spec.container.id)?;
+    container_node_from_record(storage, &updated)
+}
+
 /// Renames a non-root container by editing its encrypted `container-metadata`
 /// CRDT document, updating `containers.display_name`, refreshing FTS5 search,
 /// and queuing a metadata outbox update.
@@ -396,16 +435,13 @@ pub(super) fn rename_container_inner<S: StoragePort + ?Sized>(
             "container name must be non-empty".to_owned(),
         ));
     }
-    let container = get_container(storage, container_id)?
-        .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))?;
+    let container = existing_container(storage, container_id)?;
     if container.parent_id.is_none() {
         return Err(EditingError::InvalidInput(format!(
             "cannot rename root container '{container_id}'"
         )));
     }
-    if !can_write_effective_access_level(&container.effective_access_level) {
-        return Err(EditingError::ReadOnlyAccess(container_id.to_owned()));
-    }
+    require_writable(&container)?;
     let current_display = container.display_name.clone();
     let mut mutate = |map: &LoroMap| -> Result<bool, EditingError> {
         let current = match map.get("name") {
@@ -419,7 +455,7 @@ pub(super) fn rename_container_inner<S: StoragePort + ?Sized>(
             .map_err(crate::crdt::EngineCrdtError::from)?;
         Ok(true)
     };
-    let _ = persist_container_metadata_edit(
+    edit_container_metadata(
         storage,
         rng,
         &MetadataEditSpec {
@@ -431,8 +467,5 @@ pub(super) fn rename_container_inner<S: StoragePort + ?Sized>(
             sync_projection_fields: true,
         },
         &mut mutate,
-    )?;
-    let updated = get_container(storage, container_id)?
-        .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))?;
-    container_node_from_record(storage, &updated)
+    )
 }

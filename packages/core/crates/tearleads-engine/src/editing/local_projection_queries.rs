@@ -294,6 +294,25 @@ fn decode_summary_row(row: &SqlRow) -> Option<ProjectionDocumentSummary> {
     })
 }
 
+/// What a document summary shows of a document `d` and of its `stored` row.
+const SUMMARY_SQL: &str = r#"SELECT
+      d.local_id, d.document_id, d.container_id, d.organization_id,
+      d.document_kind, d.icon, d.title, d.updated_at,
+      stored.access_state_hash, stored.effective_access_level,
+      COALESCE(stored.snapshot_end_version, '') AS snapshot_end_version
+    FROM "document_projection" d
+    LEFT JOIN "documents" stored
+      ON stored.app_kind = 'documents' AND stored.local_id = d.local_id"#;
+
+/// Leaves out documents that this device knows of but has not read yet, if `required`.
+const fn hydrated_filter(required: bool) -> &'static str {
+    if required {
+        "AND NOT (stored.document_id IS NOT NULL AND stored.snapshot_end_version = '')"
+    } else {
+        ""
+    }
+}
+
 /// Loads one document summary by `local_id`, optionally requiring hydrated
 /// content (`require_hydrated = true` excludes unhydrated remote shells).
 ///
@@ -304,24 +323,13 @@ pub fn load_document_summary<S: StoragePort + ?Sized>(
     local_id: &str,
     require_hydrated: bool,
 ) -> Result<Option<ProjectionDocumentSummary>, EditingError> {
-    let filter = if require_hydrated {
-        "AND NOT (stored.document_id IS NOT NULL AND stored.snapshot_end_version = '')"
-    } else {
-        ""
-    };
+    let filter = hydrated_filter(require_hydrated);
     let rows = query_rows(
         storage,
         &format!(
-            r#"SELECT
-                 d.local_id, d.document_id, d.container_id, d.organization_id,
-                 d.document_kind, d.icon, d.title, d.updated_at,
-                 stored.access_state_hash, stored.effective_access_level,
-                 COALESCE(stored.snapshot_end_version, '') AS snapshot_end_version
-               FROM "document_projection" d
-               LEFT JOIN "documents" stored
-                 ON stored.app_kind = 'documents' AND stored.local_id = d.local_id
+            "{SUMMARY_SQL}
                WHERE d.local_id = ?1 {filter}
-               LIMIT 1"#
+               LIMIT 1"
         ),
         vec![SqlValue::Text(local_id.to_owned())],
     )?;
@@ -340,23 +348,12 @@ pub fn query_container_document_summaries<S: StoragePort + ?Sized>(
     require_hydrated: bool,
     captured_revision: u64,
 ) -> Result<ContainerProjectionDelta, EditingError> {
-    let hydrated_sql = if require_hydrated {
-        "AND NOT (stored.document_id IS NOT NULL AND stored.snapshot_end_version = '')"
-    } else {
-        ""
-    };
+    let hydrated_sql = hydrated_filter(require_hydrated);
     let links = shown_links_sql();
     let rows = query_rows(
         storage,
         &format!(
-            r#"SELECT
-                 d.local_id, d.document_id, d.container_id, d.organization_id,
-                 d.document_kind, d.icon, d.title, d.updated_at,
-                 stored.access_state_hash, stored.effective_access_level,
-                 COALESCE(stored.snapshot_end_version, '') AS snapshot_end_version
-               FROM "document_projection" d
-               LEFT JOIN "documents" stored
-                 ON stored.app_kind = 'documents' AND stored.local_id = d.local_id
+            "{SUMMARY_SQL}
                WHERE d.document_kind <> ?2
                  AND (
                    d.container_id = ?1
@@ -369,7 +366,7 @@ pub fn query_container_document_summaries<S: StoragePort + ?Sized>(
                    )
                  )
                  {hydrated_sql}
-               ORDER BY d.updated_at DESC, d.local_id ASC"#
+               ORDER BY d.updated_at DESC, d.local_id ASC"
         ),
         vec![
             SqlValue::Text(container_id.to_owned()),

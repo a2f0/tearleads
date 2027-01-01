@@ -60,41 +60,32 @@ pub(super) fn build_history_row<R: RngPort + ?Sized>(
     let update_b64 = encode_base64(delta);
     delta.zeroize();
     let row_uuid = random_uuid_v4(rng)?;
-    if spec.defer_sync {
-        Ok((
-            Some(DocumentHistoryUpdate {
-                id: format!("local:{row_uuid}"),
-                app_kind: spec.app_kind.to_owned(),
-                local_id: spec.local_id.to_owned(),
-                update_data: update_b64,
-                created_at: spec.now_iso.to_owned(),
-                state: HistoryUpdateState::SettledTail {
-                    origin: SettledTailOrigin::Local,
-                    rekey_count: 0,
-                },
-            }),
-            None,
-        ))
+    let (state, queued_update_id) = if spec.defer_sync {
+        let settled = HistoryUpdateState::SettledTail {
+            origin: SettledTailOrigin::Local,
+            rekey_count: 0,
+        };
+        (settled, None)
     } else {
-        Ok((
-            Some(DocumentHistoryUpdate {
-                id: format!("local:{row_uuid}"),
-                app_kind: spec.app_kind.to_owned(),
-                local_id: spec.local_id.to_owned(),
-                update_data: update_b64,
-                created_at: spec.now_iso.to_owned(),
-                state: HistoryUpdateState::QueuedLocal {
-                    update_id: row_uuid.clone(),
-                    partial: Some(PartialVersionRange {
-                        start_version_vector: spec.start_vv.to_owned(),
-                        end_version_vector: spec.end_vv.to_owned(),
-                    }),
-                    rekey_count: 0,
-                },
+        let queued = HistoryUpdateState::QueuedLocal {
+            update_id: row_uuid.clone(),
+            partial: Some(PartialVersionRange {
+                start_version_vector: spec.start_vv.to_owned(),
+                end_version_vector: spec.end_vv.to_owned(),
             }),
-            Some(row_uuid),
-        ))
-    }
+            rekey_count: 0,
+        };
+        (queued, Some(row_uuid.clone()))
+    };
+    let row = DocumentHistoryUpdate {
+        id: format!("local:{row_uuid}"),
+        app_kind: spec.app_kind.to_owned(),
+        local_id: spec.local_id.to_owned(),
+        update_data: update_b64,
+        created_at: spec.now_iso.to_owned(),
+        state,
+    };
+    Ok((Some(row), queued_update_id))
 }
 
 fn build_initial_session_doc(
