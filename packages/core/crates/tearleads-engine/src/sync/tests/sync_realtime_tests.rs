@@ -119,9 +119,11 @@ pub(crate) fn declare(
     ws: &mut MockWs,
     nodes: &[InterestContainerNode],
 ) -> Value {
+    let sent_before = ws.sent_frames.len();
     ws.mark_open();
     rt.on_socket_open(ws, nodes, true).unwrap();
-    serde_json::from_str(ws.sent_frames.last().unwrap()).unwrap()
+    assert_eq!(ws.sent_frames.len(), sent_before + 1);
+    serde_json::from_str(&ws.sent_frames[sent_before]).unwrap()
 }
 
 /// The server confirms a declaration of `ctr-1`, and names the revision of the
@@ -323,7 +325,6 @@ fn reconnect_crawl_tags_ignore_stale_finishes_and_advance_backoff_on_retry() {
     let mut ws = MockWs::new();
     let mut rt = RealtimeController::new();
     let _ = rt.connect_if_due(&mut client, &mut ws, 10_000).unwrap();
-    ws.mark_open();
     let nodes = vec![root_node("ctr-1")];
     let decl = declare(&mut rt, &mut ws, &nodes);
     let _ = acknowledge(&mut rt, &mut ws, &nodes, &decl, None);

@@ -13,9 +13,8 @@ use crate::sync::SyncError;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
-use crate::sync::tests::sync_container_test_helpers::build_doc_link_set_manifest_bundle;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, authed_mock_client, status_resp,
+    DynamicMockHttp, authed_mock_client, build_doc_link_set_manifest_bundle, status_resp,
 };
 use crate::test_support::FixedClock;
 

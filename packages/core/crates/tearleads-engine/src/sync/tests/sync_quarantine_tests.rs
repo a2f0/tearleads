@@ -28,10 +28,7 @@ use crate::test_support::{
 };
 
 fn lane_page(lane_id: &str, items: &Value, tombstones: &Value) -> HttpResponse {
-    json_resp(
-        200,
-        &test_lane_page_resp(lane_id, &json!(items), &json!(tombstones)),
-    )
+    json_resp(200, &test_lane_page_resp(lane_id, items, tombstones))
 }
 
 fn items_page(lane_id: &str, items: &[Value]) -> HttpResponse {

@@ -6,8 +6,7 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_core::canonical::StringSet;
 
-use super::sync_coordinator_tests::RecordingExecutor;
-use super::sync_coordinator_tests::notes_engine;
+use super::sync_coordinator_tests::{RecordingExecutor, notes_engine};
 use super::sync_document_voids_tests::{
     lane_page, lane_results, test_doc_lane_item, test_lane_page_resp,
 };

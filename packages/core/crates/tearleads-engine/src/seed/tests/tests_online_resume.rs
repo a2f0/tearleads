@@ -12,9 +12,8 @@ use crate::sync::projections_wire::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
     to_served_access_manifest_bundle,
 };
-use crate::sync::tests::sync_container_test_helpers::build_doc_link_set_manifest_bundle;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, authed_mock_client, status_resp,
+    DynamicMockHttp, UserActor, authed_mock_client, build_doc_link_set_manifest_bundle, status_resp,
 };
 use crate::test_support::{FixedClock, TestRng, make_bind_ack_from_request};
 
