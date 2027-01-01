@@ -3,7 +3,8 @@ import { withDatabaseStatementCounter } from "@tearleads/api-shared/postgres";
 import { readKeyingCanonicalJson } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { authenticate } from "../authenticate";
-import { createChild, postJson } from "../containers/containerMutationRoutes";
+import { createChild } from "../containers/containerMutationRoutes";
+import { postJson } from "../containers/postJson";
 import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope";
 import { withDocumentMutationArtifacts } from "../documents/documentAcknowledgementFixture";
 import {

@@ -3,7 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import { documents } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
 import { postDocumentPurge } from "../../../test/helpers/documents/documentPurge";
 import {

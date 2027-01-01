@@ -16,7 +16,7 @@ import type { DocumentCreateResponse } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_SYNC_REQUEST_BYTES } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
 import { buildChildCreateRequest } from "../../../test/helpers/containers/containerMutationArtifactKit";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import {
   createPlannedMetadataDocumentSeed,
   createSeededDocumentRequest,

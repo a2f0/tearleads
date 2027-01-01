@@ -24,7 +24,7 @@ import {
   detachForTest,
 } from "../../../test/helpers/blobs/blobAttachmentKit";
 import { postDocumentSync } from "../../../test/helpers/blobs/staleBundleHealKit";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { committedDocumentVersionVector } from "../../../test/helpers/documents/committedDocumentVersion";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 

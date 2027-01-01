@@ -20,7 +20,7 @@ import invariant from "invariant";
 import { getCurrentPrincipalState } from "../../../src/access/read/principalStateStore";
 import { loadAuthoritativeOrganizationGroupHeads } from "../../../src/workflows/organizations/groups/organizationGroupDirectoryValidation";
 import { getPrincipalPolicyForStateWithExecutor } from "../../../src/workflows/principals/reads/getCurrentPrincipalPolicy";
-import { postJson } from "../containers/containerMutationRoutes";
+import { postJson } from "../containers/postJson";
 import {
   bootstrapRoot,
   buildRootGrantRequest,

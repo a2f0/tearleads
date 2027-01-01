@@ -28,8 +28,6 @@ import {
   withStoredContainerMutation,
 } from "./storedContainerMutation";
 
-export { postJson };
-
 export const TEST_CONTACTS_SYSTEM_SLOT =
   "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 

@@ -24,9 +24,9 @@ import {
   accessManifestFromResponse,
   expectMutationSuccess,
   kekStateFromResponse,
-  postJson,
   postMutation,
 } from "../../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../../test/helpers/containers/postJson";
 import {
   createPureApiChild,
   fetchContainerProjection,

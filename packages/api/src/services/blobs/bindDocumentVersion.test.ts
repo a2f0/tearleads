@@ -12,7 +12,7 @@ import {
   loadDocumentBindingsAndUpdates,
 } from "../../../test/helpers/blobs/bindTestFixtures";
 import { bindForTest } from "../../../test/helpers/blobs/blobAttachmentKit";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { committedDocumentVersionVector } from "../../../test/helpers/documents/committedDocumentVersion";
 import {
   createFirstUpdateSyncRequest,
