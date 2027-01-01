@@ -4,18 +4,23 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { fixture } from "./softReset.testUtils";
+import {
+  expectLastStep,
+  hasCalledScript,
+  runFaultFixture,
+  softResetLockPath,
+  withSoftResetFixture,
+  writeRootFile,
+} from "./softReset.testUtils";
 
 // Each end-to-end fixture starts hundreds of short real processes; 30 seconds
 // bounds the entire reset, rather than applying Bun's unit-test 5s default.
 test("first command failure retains failed-step/total timings and blocks a fresh run", () => {
-  const f = fixture();
-  try {
-    writeFileSync(join(f.root, "fail"), "drop-postgres-owned.sh");
+  withSoftResetFixture((f) => {
+    writeRootFile(f, "fail", "drop-postgres-owned.sh");
     const result = f.run();
     expect(result.exitCode).toBe(1);
     const { dir, record } = f.records();
@@ -31,11 +36,12 @@ test("first command failure retains failed-step/total timings and blocks a fresh
     expect(record.steps.at(-1).elapsedMs).toBeGreaterThan(0);
     expect(record.elapsedMs).toBeGreaterThan(0);
     expect(result.stdout.toString()).toContain("total\tfailed");
-    expect(result.stderr.toString()).toContain("No rollback");
-    expect(result.stderr.toString()).toContain("exit code 9");
-    expect(result.stderr.toString()).toContain("drop-postgres-owned.sh prod");
-    expect(result.stderr.toString()).toContain("/private/command-");
-    expect(result.stderr.toString()).not.toContain("SECRET_CANARY");
+    const stderr = result.stderr.toString();
+    expect(stderr).toContain("No rollback");
+    expect(stderr).toContain("exit code 9");
+    expect(stderr).toContain("drop-postgres-owned.sh prod");
+    expect(stderr).toContain("/private/command-");
+    expect(stderr).not.toContain("SECRET_CANARY");
     expect(existsSync(join(dir, "private/postgres-delete.tfplan"))).toBe(true);
     const calls = f.calls();
     expect(calls.some((call) => call[2] === "apply")).toBe(false);
@@ -43,34 +49,26 @@ test("first command failure retains failed-step/total timings and blocks a fresh
     expect(repeated.exitCode).toBe(1);
     expect(repeated.stderr.toString()).toContain("lock exists");
     expect(f.calls()).toEqual(calls);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
+  });
 }, 30_000);
 
 test("foreign override or cross-clone lock is not removed or reused", () => {
   for (const kind of ["override", "lock"]) {
-    const f = fixture();
-    try {
+    withSoftResetFixture((f) => {
       const target =
         kind === "override"
           ? join(
               f.repo,
               "terraform/stacks/prod/storage/greenfield_reset_override.tf",
             )
-          : join(
-              f.home,
-              ".local/state/tearleads-soft-reset/prod.lock/owner.json",
-            );
+          : join(softResetLockPath(f), "owner.json");
       mkdirSync(join(target, ".."), { recursive: true, mode: 0o700 });
       writeFileSync(target, "foreign owner");
       const result = f.run();
       expect(result.exitCode).toBe(1);
       expect(readFileSync(target, "utf8")).toBe("foreign owner");
       expect(existsSync(join(f.root, "calls.jsonl"))).toBe(false);
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+    });
   }
 }, 30_000);
 
@@ -81,9 +79,8 @@ test("unexpected resource identities and destroy-plan scope stop before maintena
     "bad-plan",
     "drift",
   ]) {
-    const f = fixture();
-    try {
-      writeFileSync(join(f.root, fault), "");
+    withSoftResetFixture((f) => {
+      writeRootFile(f, fault);
       const result = f.run();
       expect(result.exitCode).toBe(1);
       expect(
@@ -100,18 +97,12 @@ test("unexpected resource identities and destroy-plan scope stop before maintena
         ),
       ).toBe(false);
       expect(f.records().record.status).toBe("failed");
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+    });
   }
 }, 30_000);
 
 test("plan bytes cannot change while Terraform renders the inspected JSON", () => {
-  const f = fixture();
-  try {
-    writeFileSync(join(f.root, "change-plan-during-show"), "");
-    const result = f.run();
-    expect(result.exitCode).toBe(1);
+  runFaultFixture("change-plan-during-show", {}, (f) => {
     expect(
       f
         .calls()
@@ -120,9 +111,7 @@ test("plan bytes cannot change while Terraform renders the inspected JSON", () =
             call[0] === "deployApiMaintenance.sh" || call[2] === "apply",
         ),
     ).toBe(false);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
+  });
 }, 30_000);
 
 const EXPECTED_PREFLIGHT_DIAGNOSTICS: Readonly<Record<string, string>> = {
@@ -160,19 +149,15 @@ test.each([
 ])(
   "failed data verification %s stops at %s",
   (fault, label, forbidden) => {
-    const f = fixture();
-    try {
-      writeFileSync(join(f.root, fault), "");
+    withSoftResetFixture((f) => {
+      writeRootFile(f, fault);
       const result = f.run();
       expect(result.exitCode).toBe(1);
       const { dir, record } = f.records();
       const failedStep = record.steps.find(
         (step: { status: string }) => step.status === "failed",
       );
-      expect(failedStep).toMatchObject({
-        label,
-        status: "failed",
-      });
+      expect(failedStep).toMatchObject({ label, status: "failed" });
       const expectedDiagnostic = EXPECTED_PREFLIGHT_DIAGNOSTICS[fault];
       if (expectedDiagnostic !== undefined) {
         const privateDir = join(dir, "private");
@@ -183,168 +168,112 @@ test.each([
         expect(errLogs).toContain(expectedDiagnostic);
       }
       if (fault === "missing-transparency-signing") {
-        expect(record.steps.at(-1)).toMatchObject({
-          label: "release-lock",
-          status: "succeeded",
-        });
-        expect(
-          existsSync(
-            join(f.root, "home/.local/state/tearleads-soft-reset/prod.lock"),
-          ),
-        ).toBe(false);
+        expectLastStep(f, "release-lock", "succeeded");
+        expect(existsSync(softResetLockPath(f))).toBe(false);
       } else {
-        expect(record.steps.at(-1)).toMatchObject({
-          label,
-          status: "failed",
-        });
+        expectLastStep(f, label, "failed");
       }
-      expect(f.calls().some((call) => call[0] === forbidden)).toBe(false);
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+      expect(hasCalledScript(f, forbidden)).toBe(false);
+    });
   },
   30_000,
 );
 
 test("explicit *_RESET=1 flags pass through ResetRun to clear held Worker secret guards", () => {
-  const f = fixture();
-  const markers = [
-    "held-two-factor-key",
-    "held-transparency-signing-config",
-    "held-transparency-active-log",
-  ];
-  for (const marker of markers) writeFileSync(join(f.root, marker), "");
-  const resetEnv = {
-    ...f.env,
-    TRANSPARENCY_ACTIVE_LOG_ID_RESET: "1",
-    TRANSPARENCY_LOG_SIGNING_CONFIG_RESET: "1",
-    TWO_FACTOR_SECRET_KEY_RESET: "1",
-  };
-  const result = Bun.spawnSync(f.command, { cwd: f.repo, env: resetEnv });
-  const status = result.exitCode === 0 ? f.records().record.status : "failed";
-  rmSync(f.root, { recursive: true, force: true });
-  expect(result.exitCode, result.stderr.toString()).toBe(0);
-  expect(status).toBe("succeeded");
+  withSoftResetFixture((f) => {
+    for (const marker of [
+      "held-two-factor-key",
+      "held-transparency-signing-config",
+      "held-transparency-active-log",
+    ])
+      writeRootFile(f, marker);
+    const result = Bun.spawnSync(f.command, {
+      cwd: f.repo,
+      env: {
+        ...f.env,
+        TRANSPARENCY_ACTIVE_LOG_ID_RESET: "1",
+        TRANSPARENCY_LOG_SIGNING_CONFIG_RESET: "1",
+        TWO_FACTOR_SECRET_KEY_RESET: "1",
+      },
+    });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    expect(f.records().record.status).toBe("succeeded");
+  });
 }, 30_000);
 
 test("unusable direct database access fails before maintenance", () => {
-  const f = fixture();
-  try {
-    writeFileSync(join(f.root, "fail"), "psql");
-    const result = f.run();
-    expect(result.exitCode).toBe(1);
-    expect(
-      f.calls().some((call) => call[0] === "deployApiMaintenance.sh"),
-    ).toBe(false);
-    expect(f.records().record.steps.at(-1).label).toBe("data-access");
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
+  runFaultFixture(
+    "fail",
+    { content: "psql", failedLabel: "data-access" },
+    (f) => {
+      expect(hasCalledScript(f, "deployApiMaintenance.sh")).toBe(false);
+    },
+  );
 }, 30_000);
 
 test("changed inventory after maintenance stops before drop-owned", () => {
-  const f = fixture();
-  try {
-    writeFileSync(join(f.root, "changed-maintenance-inventory"), "");
-    const result = f.run();
-    expect(f.records().record.steps.at(-1)).toMatchObject({
-      label: "recheck-identities",
-      status: "failed",
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain(
-      "Live identities or credentials changed",
-    );
-    expect(existsSync(join(f.root, "maintenance-complete"))).toBe(true);
-    expect(f.calls().some((call) => call[0] === "drop-postgres-owned.sh")).toBe(
-      false,
-    );
-    expect(f.calls().some((call) => call[2] === "apply")).toBe(false);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
+  runFaultFixture(
+    "changed-maintenance-inventory",
+    {
+      failedLabel: "recheck-identities",
+      stderrContains: "Live identities or credentials changed",
+    },
+    (f) => {
+      expect(existsSync(join(f.root, "maintenance-complete"))).toBe(true);
+      expect(hasCalledScript(f, "drop-postgres-owned.sh")).toBe(false);
+      expect(f.calls().some((call) => call[2] === "apply")).toBe(false);
+    },
+  );
 }, 30_000);
 
 test("changed blob credentials immediately before empty-blobs block deletion", () => {
-  const f = fixture();
-  try {
-    writeFileSync(join(f.root, "changed-blob-credentials"), "");
-    const result = f.run();
-    expect(f.records().record.steps.at(-1)).toMatchObject({
-      label: "empty-blobs",
-      status: "failed",
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain(
-      "Blob credentials/identity changed",
-    );
-    expect(existsSync(join(f.root, "postgres-destroyed"))).toBe(true);
-    expect(f.calls().some((call) => call[0] === "empty-r2-bucket.sh")).toBe(
-      false,
-    );
-    expect(existsSync(join(f.root, "storage-destroyed"))).toBe(false);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
+  runFaultFixture(
+    "changed-blob-credentials",
+    {
+      failedLabel: "empty-blobs",
+      stderrContains: "Blob credentials/identity changed",
+    },
+    (f) => {
+      expect(existsSync(join(f.root, "postgres-destroyed"))).toBe(true);
+      expect(hasCalledScript(f, "empty-r2-bucket.sh")).toBe(false);
+      expect(existsSync(join(f.root, "storage-destroyed"))).toBe(false);
+    },
+  );
 }, 30_000);
 
 test("changed inventory at verify-public refuses success and retains recovery state", () => {
-  const f = fixture();
-  try {
-    writeFileSync(join(f.root, "changed-public-inventory"), "");
-    const result = f.run();
-    expect(f.records().record.steps.at(-1)).toMatchObject({
-      label: "verify-public",
-      status: "failed",
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain(
-      "Live identities or credentials changed",
-    );
-    expect(existsSync(join(f.root, "website-deployed"))).toBe(true);
-    expect(f.calls().filter((call) => call[0] === "curl")).toHaveLength(8);
-    expect(existsSync(join(f.records().dir, "private"))).toBe(true);
-    expect(existsSync(join(f.records().dir, "summary.json"))).toBe(false);
-    expect(
-      existsSync(join(f.home, ".local/state/tearleads-soft-reset/prod.lock")),
-    ).toBe(true);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
+  runFaultFixture(
+    "changed-public-inventory",
+    {
+      failedLabel: "verify-public",
+      stderrContains: "Live identities or credentials changed",
+    },
+    (f) => {
+      expect(existsSync(join(f.root, "website-deployed"))).toBe(true);
+      expect(f.calls().filter((call) => call[0] === "curl")).toHaveLength(8);
+      expect(existsSync(join(f.records().dir, "private"))).toBe(true);
+      expect(existsSync(join(f.records().dir, "summary.json"))).toBe(false);
+      expect(existsSync(softResetLockPath(f))).toBe(true);
+    },
+  );
 }, 30_000);
 
 test("migration output must bind to the inspected role before downtime", () => {
-  const f = fixture();
-  try {
-    writeFileSync(join(f.root, "unbound-migration"), "");
-    const result = f.run();
-    expect(f.records().record.steps.at(-1)).toMatchObject({
-      label: "drift-postgres",
-      status: "failed",
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain(
-      "not bound to the inspected role",
-    );
-    expect(
-      f.calls().some((call) => call[0] === "deployApiMaintenance.sh"),
-    ).toBe(false);
-    expect(f.calls().some((call) => call[2] === "apply")).toBe(false);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
+  runFaultFixture(
+    "unbound-migration",
+    {
+      failedLabel: "drift-postgres",
+      stderrContains: "not bound to the inspected role",
+    },
+    (f) => {
+      expect(hasCalledScript(f, "deployApiMaintenance.sh")).toBe(false);
+      expect(f.calls().some((call) => call[2] === "apply")).toBe(false);
+    },
+  );
 }, 30_000);
 
 test("Terraform unknown identity must not excuse a known wrong create target", () => {
-  const f = fixture();
-  try {
-    writeFileSync(join(f.root, "wrong-create"), "");
-    const result = f.run();
-    expect(result.exitCode).toBe(1);
-    expect(f.records().record.steps.at(-1)).toMatchObject({
-      label: "create-postgres",
-      status: "failed",
-    });
+  runFaultFixture("wrong-create", { failedLabel: "create-postgres" }, (f) => {
     expect(
       f
         .calls()
@@ -352,15 +281,12 @@ test("Terraform unknown identity must not excuse a known wrong create target", (
           (call) => call[0] === "run-postgres-stack.sh" && call[2] === "apply",
         ),
     ).toHaveLength(1);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
+  });
 }, 30_000);
 
 test("post-deploy cron ticks in job_runs do not fail verify-schema", () => {
-  const f = fixture();
-  try {
-    writeFileSync(join(f.root, "cron-job-run"), "");
+  withSoftResetFixture((f) => {
+    writeRootFile(f, "cron-job-run");
     const result = f.run();
     expect(result.exitCode, result.stderr.toString()).toBe(0);
     const { dir, record } = f.records();
@@ -371,9 +297,7 @@ test("post-deploy cron ticks in job_runs do not fail verify-schema", () => {
       applicationDataEmpty: true,
       cronTableRows: { job_runs: 2 },
     });
-    expect(f.calls().some((call) => call[0] === "deployAppWeb.sh")).toBe(true);
-    expect(f.calls().some((call) => call[0] === "deployWebsite.sh")).toBe(true);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
+    expect(hasCalledScript(f, "deployAppWeb.sh")).toBe(true);
+    expect(hasCalledScript(f, "deployWebsite.sh")).toBe(true);
+  });
 }, 30_000);

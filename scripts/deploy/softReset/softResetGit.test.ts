@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixture } from "./softReset.testUtils";
+import { fixture, writeGitWrapper } from "./softReset.testUtils";
 
 function gitFixture() {
   const f = fixture();
@@ -15,22 +15,12 @@ function gitFixture() {
   );
   // ResetRun strips GIT_*; use this synthetic HOME's global config instead.
   writeFileSync(join(f.home, ".gitconfig"), `[core]\n\tfsmonitor = ${hook}\n`);
-  writeFileSync(
-    join(f.root, "git.ts"),
-    `
-import { appendFileSync } from "node:fs";
+  writeGitWrapper(
+    f,
+    "git.ts",
+    `import { appendFileSync } from "node:fs";
 const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
-const result = Bun.spawnSync(["/usr/bin/git", ...args], { env: process.env });
-process.stdout.write(result.stdout);
-process.stderr.write(result.stderr);
-process.exit(result.exitCode);
-`,
-  );
-  writeFileSync(
-    join(f.root, "bin/git"),
-    `#!/bin/sh\nexec '${process.execPath}' '${f.root}/git.ts' "$@"\n`,
-    { mode: 0o755 },
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");`,
   );
   const baseline = Bun.spawnSync(["/usr/bin/git", "status", "--porcelain"], {
     cwd: f.repo,

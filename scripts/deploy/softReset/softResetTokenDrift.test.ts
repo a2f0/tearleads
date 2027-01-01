@@ -1,6 +1,10 @@
 import { beforeEach, expect, test } from "bun:test";
 import { validateResourceDrift } from "./softResetDrift";
-import { tokenModifiedOnDrift } from "./softResetDrift.testUtils";
+import {
+  expectStorageDriftGuards,
+  INVALID_AFTER_UNKNOWN_SHAPES,
+  tokenModifiedOnDrift,
+} from "./softResetDrift.testUtils";
 import { object } from "./softResetPlans";
 
 const message = "Terraform drift requires manual reconciliation.";
@@ -95,12 +99,7 @@ test("token requires known timestamps on both object snapshots", () => {
 
 test("token refuses unknown or malformed refreshed markers", () => {
   for (const value of [
-    undefined,
-    null,
-    true,
-    false,
-    [],
-    "{}",
+    ...INVALID_AFTER_UNKNOWN_SHAPES,
     { modified_on: true },
     { id: false },
   ]) {
@@ -110,39 +109,13 @@ test("token refuses unknown or malformed refreshed markers", () => {
   }
 });
 
-test("token exception is restricted to its application resource and stack", () => {
-  for (const address of [
+test("token exception requires its managed storage address, update action, and changed timestamp", () => {
+  expectStorageDriftGuards(tokenModifiedOnDrift, [
     "cloudflare_account_token.objects",
     "module.downloads.cloudflare_account_token.objects",
     "module.other.cloudflare_account_token.objects",
     "cloudflare_r2_bucket.blobs",
-  ]) {
-    const drift = tokenModifiedOnDrift();
-    drift.address = address;
-    expect(() => validateResourceDrift([drift], "storage")).toThrow(message);
-  }
-  expect(() =>
-    validateResourceDrift([tokenModifiedOnDrift()], "postgres"),
-  ).toThrow(message);
-  const drift = tokenModifiedOnDrift();
-  drift.mode = "data";
-  expect(() => validateResourceDrift([drift], "storage")).toThrow(message);
-});
-
-test("token exception requires only a managed update with a changed timestamp", () => {
-  for (const actions of [
-    ["create"],
-    ["delete"],
-    ["delete", "create"],
-    ["create", "delete"],
-    ["read"],
-    ["update", "no-op"],
-    [],
-  ]) {
-    const drift = tokenModifiedOnDrift();
-    drift.change.actions = actions;
-    expect(() => validateResourceDrift([drift], "storage")).toThrow(message);
-  }
+  ]);
   const drift = tokenModifiedOnDrift();
   drift.change.after.modified_on = drift.change.before.modified_on;
   expect(() => validateResourceDrift([drift], "storage")).toThrow(message);

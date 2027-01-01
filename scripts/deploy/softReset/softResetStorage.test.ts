@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { fixture } from "./softReset.testUtils";
+import {
+  expectDriftSurvivesReset,
+  expectLastStep,
+  expectRefusedDrift,
+  expectStepSucceeded,
+  hasCalledScript,
+  type SoftResetFixture,
+  withSoftResetFixture,
+  writePlanDrift,
+  writeRootFile,
+} from "./softReset.testUtils";
 import {
   bucketLocationDrift,
   tokenModifiedOnDrift,
@@ -9,18 +19,8 @@ import {
 
 const phases = ["storage-no-op", "storage-delete", "storage-create"];
 
-function benignDrift(f: ReturnType<typeof fixture>) {
-  writeFileSync(
-    join(f.root, "plan-drift.json"),
-    JSON.stringify(
-      Object.fromEntries(
-        phases.map((phase) => [
-          phase,
-          [bucketLocationDrift(), tokenModifiedOnDrift()],
-        ]),
-      ),
-    ),
-  );
+function benignDrift(f: SoftResetFixture) {
+  writePlanDrift(f, phases, [bucketLocationDrift(), tokenModifiedOnDrift()]);
 }
 
 test.each([
@@ -63,31 +63,21 @@ test.each([
 ])(
   "storage plan %s guard remains mandatory alongside benign drift",
   (_name, path, value, diagnostic) => {
-    const f = fixture();
-    try {
+    withSoftResetFixture((f) => {
       benignDrift(f);
-      writeFileSync(
-        join(f.root, "plan-mutation.json"),
+      writeRootFile(
+        f,
+        "plan-mutation.json",
         JSON.stringify({ file: "storage-delete.tfplan", path, value }),
       );
       const result = f.run();
       expect(result.exitCode, result.stderr.toString()).toBe(1);
       expect(result.stderr.toString()).toContain(String(diagnostic));
-      expect(f.records().record.steps).toContainEqual(
-        expect.objectContaining({
-          label: "plan-destroy-postgres",
-          status: "succeeded",
-        }),
-      );
-      expect(f.records().record.steps.at(-1)).toMatchObject({
-        label: "plan-destroy-storage",
-        status: "failed",
-      });
+      expectStepSucceeded(f.records().record.steps, "plan-destroy-postgres");
+      expectLastStep(f, "plan-destroy-storage", "failed");
       expect(existsSync(join(f.root, "maintenance-complete"))).toBe(false);
       expect(f.calls().some((call) => call[2] === "apply")).toBe(false);
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+    });
   },
   30_000,
 );
@@ -98,17 +88,13 @@ test.each([
 ])(
   "storage saved bytes remain bound %s inspection alongside benign drift",
   (when, label, diagnostic) => {
-    const f = fixture();
-    try {
+    withSoftResetFixture((f) => {
       benignDrift(f);
-      writeFileSync(join(f.root, `change-storage-plan-${when}-show`), "");
+      writeRootFile(f, `change-storage-plan-${when}-show`);
       const result = f.run();
       expect(result.exitCode, result.stderr.toString()).toBe(1);
       expect(result.stderr.toString()).toContain(String(diagnostic));
-      expect(f.records().record.steps.at(-1)).toMatchObject({
-        label,
-        status: "failed",
-      });
+      expectLastStep(f, label, "failed");
       expect(existsSync(join(f.root, "maintenance-complete"))).toBe(
         when === "after",
       );
@@ -116,10 +102,8 @@ test.each([
         when === "after",
       );
       expect(existsSync(join(f.root, "storage-destroyed"))).toBe(false);
-      expect(f.calls().some((call) => call[0] === "deployApi.sh")).toBe(false);
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+      expect(hasCalledScript(f, "deployApi.sh")).toBe(false);
+    });
   },
   30_000,
 );
@@ -152,24 +136,13 @@ test.each([
 ] as const)(
   "%s refuses bucket drift before the next effect",
   (phase, label, completed, key, value) => {
-    const f = fixture();
-    try {
+    withSoftResetFixture((f) => {
       const drift = bucketLocationDrift();
       drift.change.after[key] = value;
-      writeFileSync(
-        join(f.root, "plan-drift.json"),
-        JSON.stringify({ [phase]: [drift] }),
-      );
+      writePlanDrift(f, [phase], [drift]);
       const result = f.run();
-      expect(result.exitCode, result.stderr.toString()).toBe(1);
-      expect(result.stderr.toString()).toContain(
-        "Terraform drift requires manual reconciliation.",
-      );
-      const { dir, record } = f.records();
-      expect(record.steps).toContainEqual(
-        expect.objectContaining({ label: completed, status: "succeeded" }),
-      );
-      expect(record.steps.at(-1)).toMatchObject({ label, status: "failed" });
+      const { record } = expectRefusedDrift(f, result, label);
+      expectStepSucceeded(record.steps, completed);
       const recreated = phase === "postgres-no-op-recreated";
       const creating = phase === "storage-create";
       expect(existsSync(join(f.root, "maintenance-complete"))).toBe(
@@ -182,14 +155,7 @@ test.each([
         creating || recreated,
       );
       expect(existsSync(join(f.root, "storage-created"))).toBe(recreated);
-      expect(f.calls().some((call) => call[0] === "deployApi.sh")).toBe(false);
-      expect(existsSync(join(dir, "private"))).toBe(true);
-      expect(
-        existsSync(join(f.home, ".local/state/tearleads-soft-reset/prod.lock")),
-      ).toBe(true);
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+    });
   },
   30_000,
 );
@@ -197,35 +163,19 @@ test.each([
 test.each(["prod", "staging"] as const)(
   "%s bucket location casing survives all inspected storage plans",
   (tier) => {
-    const f = fixture(tier);
-    try {
+    withSoftResetFixture((f) => {
       const drift = [bucketLocationDrift(tier), tokenModifiedOnDrift(tier)];
-      writeFileSync(
-        join(f.root, "plan-drift.json"),
-        JSON.stringify(
-          Object.fromEntries(phases.map((phase) => [phase, drift])),
-        ),
-      );
-      const result = f.run();
-      expect(result.exitCode, result.stderr.toString()).toBe(0);
-      const { record } = f.records();
-      expect(record.status).toBe("succeeded");
-      for (const label of [
-        "drift-storage",
-        "plan-destroy-storage",
-        "create-storage",
-        "verify-fresh",
-      ])
-        expect(record.steps).toContainEqual(
-          expect.objectContaining({ label, status: "succeeded" }),
-        );
-      const plans = readFileSync(join(f.root, "drift-plans.jsonl"), "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line))
-        .filter((plan) => plan.phase.startsWith("storage-"));
-      expect(plans.map((plan) => plan.phase)).toEqual(phases);
-      for (const plan of plans) expect(plan.drift).toEqual(drift);
+      const plans = expectDriftSurvivesReset(f, {
+        phases,
+        drift,
+        phasePrefix: "storage-",
+        succeededSteps: [
+          "drift-storage",
+          "plan-destroy-storage",
+          "create-storage",
+          "verify-fresh",
+        ],
+      });
       expect(
         plans.map((plan) =>
           plan.actions.map((change: { actions: string[] }) => change.actions),
@@ -237,9 +187,7 @@ test.each(["prod", "staging"] as const)(
       );
       // verify-fresh currently inspects PostgreSQL, not another storage plan.
       // Successful completion does not establish a post-recreation R2 drift check.
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+    }, tier);
   },
   30_000,
 );

@@ -1,10 +1,13 @@
+import { expect } from "bun:test";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -267,4 +270,158 @@ if version != BACKUP_FORMAT_VERSION { return Err("unsupported"); }\n`,
       };
     },
   };
+}
+
+export type SoftResetFixture = ReturnType<typeof fixture>;
+
+export function withSoftResetFixture<T>(
+  run: (f: SoftResetFixture) => T,
+  tier: "prod" | "staging" = "prod",
+): T {
+  const f = fixture(tier);
+  try {
+    return run(f);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+}
+
+export function softResetLockPath(
+  f: SoftResetFixture,
+  tier: "prod" | "staging" = "prod",
+): string {
+  return join(f.home, `.local/state/tearleads-soft-reset/${tier}.lock`);
+}
+
+export function writeRootFile(
+  f: SoftResetFixture,
+  name: string,
+  content = "",
+): void {
+  writeFileSync(join(f.root, name), content);
+}
+
+export function writePlanDrift(
+  f: SoftResetFixture,
+  phases: readonly string[],
+  drift: readonly unknown[],
+): void {
+  writeRootFile(
+    f,
+    "plan-drift.json",
+    JSON.stringify(Object.fromEntries(phases.map((phase) => [phase, drift]))),
+  );
+}
+
+function readDriftPlans(f: SoftResetFixture, phasePrefix: string) {
+  return readFileSync(join(f.root, "drift-plans.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((plan) => plan.phase.startsWith(phasePrefix));
+}
+
+export function hasCalledScript(f: SoftResetFixture, script: string): boolean {
+  return f.calls().some((call) => call[0] === script);
+}
+
+export function expectStepSucceeded(
+  steps: readonly { label: string; status: string }[],
+  label: string,
+): void {
+  expect(steps).toContainEqual(
+    expect.objectContaining({ label, status: "succeeded" }),
+  );
+}
+
+export function expectLastStep(
+  f: SoftResetFixture,
+  label: string,
+  status: string,
+): void {
+  expect(f.records().record.steps.at(-1)).toMatchObject({ label, status });
+}
+
+export function expectRefusedDrift(
+  f: SoftResetFixture,
+  result: ReturnType<SoftResetFixture["run"]>,
+  label: string,
+) {
+  expect(result.exitCode, result.stderr.toString()).toBe(1);
+  expect(result.stderr.toString()).toContain(
+    "Terraform drift requires manual reconciliation.",
+  );
+  const { dir, record } = f.records();
+  expect(record.steps.at(-1)).toMatchObject({ label, status: "failed" });
+  expect(hasCalledScript(f, "deployApi.sh")).toBe(false);
+  expect(existsSync(join(dir, "private"))).toBe(true);
+  expect(existsSync(softResetLockPath(f))).toBe(true);
+  return { dir, record };
+}
+
+export function expectDriftSurvivesReset(
+  f: SoftResetFixture,
+  options: {
+    phases: readonly string[];
+    drift: readonly unknown[];
+    phasePrefix: string;
+    succeededSteps: readonly string[];
+  },
+) {
+  writePlanDrift(f, options.phases, options.drift);
+  const result = f.run();
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  const { record } = f.records();
+  expect(record.status).toBe("succeeded");
+  for (const label of options.succeededSteps)
+    expectStepSucceeded(record.steps, label);
+  const plans = readDriftPlans(f, options.phasePrefix);
+  expect(plans.map((plan) => plan.phase)).toEqual([...options.phases]);
+  for (const plan of plans) expect(plan.drift).toEqual([...options.drift]);
+  return plans;
+}
+
+export function runFaultFixture(
+  faultFile: string,
+  options: {
+    content?: string;
+    failedLabel?: string;
+    stderrContains?: string;
+  },
+  verify?: (
+    f: SoftResetFixture,
+    result: ReturnType<SoftResetFixture["run"]>,
+  ) => void,
+): void {
+  withSoftResetFixture((f) => {
+    writeRootFile(f, faultFile, options.content ?? "");
+    const result = f.run();
+    expect(result.exitCode).toBe(1);
+    if (options.failedLabel) expectLastStep(f, options.failedLabel, "failed");
+    if (options.stderrContains)
+      expect(result.stderr.toString()).toContain(options.stderrContains);
+    verify?.(f, result);
+  });
+}
+
+export function writeGitWrapper(
+  f: SoftResetFixture,
+  scriptName: string,
+  body: string,
+): void {
+  writeRootFile(
+    f,
+    scriptName,
+    `${body}
+const result = Bun.spawnSync(["/usr/bin/git", ...args], { env: process.env });
+process.stdout.write(result.stdout);
+process.stderr.write(result.stderr);
+process.exit(result.exitCode);
+`,
+  );
+  writeFileSync(
+    join(f.root, "bin/git"),
+    `#!/bin/sh\nexec '${process.execPath}' '${join(f.root, scriptName)}' "$@"\n`,
+    { mode: 0o755 },
+  );
 }
