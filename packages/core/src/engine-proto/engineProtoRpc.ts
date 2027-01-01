@@ -47,9 +47,6 @@ interface SecretBuiltRequest<TReq> {
   readonly secrets: Uint8Array[];
 }
 
-type SyncRpcFn<TReq, TRes> = (request: TReq) => TRes;
-type AsyncRpcFn<TReq, TRes> = (request: TReq) => Promise<TRes>;
-
 /**
  * Paired sync and async factories for one engine method requiring only the
  * `TServices` subset of `EngineProtoClients` / `AsyncEngineProtoClients`.
@@ -121,6 +118,56 @@ type ServiceMethodEntries<S extends EngineProtoServiceKey, TMethods> = {
     : never;
 };
 
+interface RuntimeMethodBinding {
+  readonly async: (clients: object) => (...args: never[]) => Promise<unknown>;
+  readonly sync: (clients: object) => (...args: never[]) => unknown;
+}
+
+type RuntimeMethodTuple = readonly [
+  (...args: readonly unknown[]) => unknown,
+  (res: unknown, args: readonly unknown[]) => unknown,
+];
+
+function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null;
+}
+
+function isRuntimeMethodTuple(entry: unknown): entry is RuntimeMethodTuple {
+  return (
+    Array.isArray(entry) &&
+    entry.length === 2 &&
+    typeof entry[0] === "function" &&
+    typeof entry[1] === "function"
+  );
+}
+
+function isRuntimeMethodBinding(entry: unknown): entry is RuntimeMethodBinding {
+  return (
+    isObject(entry) &&
+    typeof Reflect.get(entry, "sync") === "function" &&
+    typeof Reflect.get(entry, "async") === "function"
+  );
+}
+
+function invokeClientRpc(
+  clients: object,
+  service: string,
+  method: PropertyKey,
+  request: unknown,
+): unknown {
+  const client: unknown = Reflect.get(clients, service);
+  if (!isObject(client)) {
+    throw new TypeError(`Missing proto RPC service client: ${service}`);
+  }
+  const fn: unknown = Reflect.get(client, method);
+  if (typeof fn !== "function") {
+    throw new TypeError(
+      `Missing proto RPC method: ${service}.${String(method)}`,
+    );
+  }
+  return Reflect.apply(fn, client, [request]);
+}
+
 function callSyncRpc<
   S extends EngineProtoServiceKey,
   M extends RpcMethodKey<S>,
@@ -129,13 +176,14 @@ function callSyncRpc<
   service: S,
   method: M,
   request: RpcRequest<S, M>,
-): RpcResponse<S, M> {
-  const client = clients[service];
-  const fn = Reflect.get(client, method) as SyncRpcFn<
-    RpcRequest<S, M>,
-    RpcResponse<S, M>
-  >;
-  return fn.call(client, request);
+): RpcResponse<S, M>;
+function callSyncRpc(
+  clients: object,
+  service: string,
+  method: PropertyKey,
+  request: unknown,
+): unknown {
+  return invokeClientRpc(clients, service, method, request);
 }
 
 function callAsyncRpc<
@@ -146,13 +194,35 @@ function callAsyncRpc<
   service: S,
   method: M,
   request: RpcRequest<S, M>,
-): Promise<RpcResponse<S, M>> {
-  const client = clients[service];
-  const fn = Reflect.get(client, method) as AsyncRpcFn<
-    RpcRequest<S, M>,
-    RpcResponse<S, M>
-  >;
-  return fn.call(client, request);
+): Promise<RpcResponse<S, M>>;
+async function callAsyncRpc(
+  clients: object,
+  service: string,
+  method: PropertyKey,
+  request: unknown,
+): Promise<unknown> {
+  return await invokeClientRpc(clients, service, method, request);
+}
+
+function createRuntimeRpcBinding(
+  service: string,
+  method: PropertyKey,
+  build: (...args: readonly unknown[]) => unknown,
+  map: (res: unknown, args: readonly unknown[]) => unknown,
+): RuntimeMethodBinding {
+  return {
+    async(clients) {
+      return async (...args) =>
+        map(
+          await invokeClientRpc(clients, service, method, build(...args)),
+          args,
+        );
+    },
+    sync(clients) {
+      return (...args) =>
+        map(invokeClientRpc(clients, service, method, build(...args)), args);
+    },
+  };
 }
 
 function protoRpc<
@@ -219,6 +289,28 @@ function protoSecretRpc<
   };
 }
 
+function resolveServiceBindings<S extends EngineProtoServiceKey, TMethods>(
+  service: S,
+  entries: ServiceMethodEntries<S, TMethods>,
+): ProtoMethodBindings<TMethods, S>;
+function resolveServiceBindings(
+  service: string,
+  entries: object,
+): Record<string, RuntimeMethodBinding> {
+  const result: Record<string, RuntimeMethodBinding> = {};
+  for (const key of Object.keys(entries)) {
+    const entry: unknown = Reflect.get(entries, key);
+    if (isRuntimeMethodTuple(entry)) {
+      result[key] = createRuntimeRpcBinding(service, key, entry[0], entry[1]);
+    } else if (isRuntimeMethodBinding(entry)) {
+      result[key] = entry;
+    } else {
+      throw new TypeError(`Invalid proto method entry for ${service}.${key}`);
+    }
+  }
+  return result;
+}
+
 export function createServiceRpcBinder<S extends EngineProtoServiceKey>(
   service: S,
 ) {
@@ -226,26 +318,8 @@ export function createServiceRpcBinder<S extends EngineProtoServiceKey>(
     bind<TMethods>() {
       return <const TEntries extends ServiceMethodEntries<S, TMethods>>(
         entries: TEntries & CheckedServiceEntries<S, TEntries>,
-      ): ProtoMethodBindings<TMethods, S> => {
-        const result: Record<string, unknown> = {};
-        for (const key of Object.keys(entries)) {
-          const entry: unknown = Reflect.get(entries, key);
-          result[key] = Array.isArray(entry)
-            ? protoRpc(
-                service,
-                key as RpcMethodKey<S>,
-                entry[0] as (
-                  ...args: never[]
-                ) => RpcRequest<S, RpcMethodKey<S>>,
-                entry[1] as (
-                  res: RpcResponse<S, RpcMethodKey<S>>,
-                  args: never[],
-                ) => unknown,
-              )
-            : entry;
-        }
-        return result as ProtoMethodBindings<TMethods, S>;
-      };
+      ): ProtoMethodBindings<TMethods, S> =>
+        resolveServiceBindings<S, TMethods>(service, entries);
     },
     rpc<
       M extends RpcMethodKey<S>,
@@ -276,40 +350,46 @@ export function createServiceRpcBinder<S extends EngineProtoServiceKey>(
   };
 }
 
+function bindProtoMode(
+  clients: object,
+  bindings: object,
+  mode: "sync" | "async",
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const key of Object.keys(bindings)) {
+    const entry: unknown = Reflect.get(bindings, key);
+    if (!isRuntimeMethodBinding(entry)) {
+      throw new TypeError(`Invalid proto method binding for ${key}`);
+    }
+    result[key] = mode === "sync" ? entry.sync(clients) : entry.async(clients);
+  }
+  return result;
+}
+
 export function bindSyncProtoMethods<
-  TMethods,
+  TMethods extends object,
   TServices extends EngineProtoServiceKey,
 >(
   clients: Pick<EngineProtoClients, TServices>,
   bindings: ProtoMethodBindings<TMethods, TServices>,
-): TMethods {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(bindings)) {
-    const binding = Reflect.get(bindings, key) as ProtoMethodBinding<
-      never[],
-      unknown,
-      TServices
-    >;
-    result[key] = binding.sync(clients);
-  }
-  return result as TMethods;
+): TMethods;
+export function bindSyncProtoMethods(
+  clients: object,
+  bindings: object,
+): Record<string, unknown> {
+  return bindProtoMode(clients, bindings, "sync");
 }
 
 export function bindAsyncProtoMethods<
-  TMethods,
+  TMethods extends object,
   TServices extends EngineProtoServiceKey,
 >(
   clients: Pick<AsyncEngineProtoClients, TServices>,
   bindings: ProtoMethodBindings<TMethods, TServices>,
-): AsyncifyMethods<TMethods> {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(bindings)) {
-    const binding = Reflect.get(bindings, key) as ProtoMethodBinding<
-      never[],
-      unknown,
-      TServices
-    >;
-    result[key] = binding.async(clients);
-  }
-  return result as AsyncifyMethods<TMethods>;
+): AsyncifyMethods<TMethods>;
+export function bindAsyncProtoMethods(
+  clients: object,
+  bindings: object,
+): Record<string, unknown> {
+  return bindProtoMode(clients, bindings, "async");
 }
