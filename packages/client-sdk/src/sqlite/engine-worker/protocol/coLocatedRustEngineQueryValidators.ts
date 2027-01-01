@@ -3,13 +3,13 @@ import {
   each,
   isListOf,
   isNonEmptyString,
-  isNullableString,
+  isNullableNonEmptyString,
   isOneOf,
   isOptional,
   isOptionalBoolean,
-  isOptionalNullableString,
+  isOptionalNonEmptyString,
+  isOptionalNullableNonEmptyString,
   isOptionalPositiveInt,
-  isOptionalString,
   isPlainRecord,
   isRecord,
   isSafeIntFrom,
@@ -25,16 +25,16 @@ const MAX_QUERY_ID_LIST_ITEMS = 10_000;
 const MAX_UINT32 = 0xffff_ffff;
 
 const isOptionalCount = isOptional(isSafeIntFrom(0));
-const isOptionalStringList = isOptional(
+const isOptionalIdList = isOptional(
   isListOf(isNonEmptyString, MAX_QUERY_ID_LIST_ITEMS),
 );
 
 const isScope = isRecord(
   each(isOneOf("global", "folder"), "kind"),
-  each(isOptionalString, "containerId"),
+  each(isOptionalNonEmptyString, "containerId"),
   each(isOptionalBoolean, "includeSubfolders", "includeTrash"),
-  each(isOptionalStringList, "trashContainerIds"),
-  each(isOptionalNullableString, "organizationId"),
+  each(isOptionalIdList, "trashContainerIds"),
+  each(isOptionalNullableNonEmptyString, "organizationId"),
 );
 
 /** Where a search or a calendar looks, named or spelled out. */
@@ -46,20 +46,20 @@ const SCOPE_FIELDS = [
     "scope",
   ),
   each(
-    isOptionalString,
+    isOptionalNonEmptyString,
     "containerId",
     "organizationId",
     "currentOrganizationId",
   ),
   each(isOptionalBoolean, "includeSubfolders", "includeTrash"),
-  each(isOptionalStringList, "trashContainerIds", "visibleSystemSlots"),
+  each(isOptionalIdList, "trashContainerIds", "visibleSystemSlots"),
 ];
 
 const QUERY_PAYLOAD_CHECKS = payloadChecks<
   CoLocatedRustEngineQueryRequest["method"]
 >({
   bootstrapLocalRootContainer: [
-    each(isOptionalString, "containerId", "organizationId"),
+    each(isOptionalNonEmptyString, "containerId", "organizationId"),
   ],
   getBoundUserId: [
     each(isNonEmptyString, "identityTrustDomain", "signingKeyFingerprint"),
@@ -68,8 +68,8 @@ const QUERY_PAYLOAD_CHECKS = payloadChecks<
     within(
       "input",
       each(isNonEmptyString, "identityTrustDomain"),
-      each(isNullableString, "organizationId", "ownerUserId"),
-      each(isOptionalNullableString, "rootSigningPublicKey"),
+      each(isNullableNonEmptyString, "organizationId", "ownerUserId"),
+      each(isOptionalNullableNonEmptyString, "rootSigningPublicKey"),
     ),
   ],
   setIdentityAccountBinding: [
@@ -83,7 +83,7 @@ const QUERY_PAYLOAD_CHECKS = payloadChecks<
         "encapsulationPublicKeyBase64",
       ),
       each(isOptional(isOneOf("observed", "link", "self")), "provenance"),
-      each(isOptionalString, "firstSeenAt"),
+      each(isOptionalNonEmptyString, "firstSeenAt"),
     ),
   ],
   getDatabaseCharacteristics: [],
@@ -92,7 +92,7 @@ const QUERY_PAYLOAD_CHECKS = payloadChecks<
     withinOptional(
       "options",
       each(
-        isOptionalString,
+        isOptionalNonEmptyString,
         "containerId",
         "documentKind",
         "organizationId",
@@ -101,7 +101,7 @@ const QUERY_PAYLOAD_CHECKS = payloadChecks<
       each(isOptionalCount, "offset"),
       each(isOptionalPositiveInt, "limit"),
       each(isOptionalBoolean, "requireHydrated"),
-      each(isOptionalStringList, "shards"),
+      each(isOptionalIdList, "shards"),
     ),
   ],
   listItemWindow: [
@@ -112,24 +112,24 @@ const QUERY_PAYLOAD_CHECKS = payloadChecks<
         each(isOneOf("created", "modified", "name", "type"), "key"),
         each(isOneOf("asc", "desc"), "direction"),
       ),
-      each(isNullableString, "containerId"),
+      each(isNullableNonEmptyString, "containerId"),
       each(isSafeIntFrom(0, MAX_UINT32), "limit"),
       each(isSafeIntFrom(0), "offset"),
       each(
-        isOptionalStringList,
+        isOptionalIdList,
         "accessibleOrganizationIds",
         "visibleForeignNames",
         "visibleSystemSlots",
       ),
-      each(isOptionalNullableString, "currentOrganizationId"),
-      each(isOptionalString, "documentKind"),
+      each(isOptionalNullableNonEmptyString, "currentOrganizationId"),
+      each(isOptionalNonEmptyString, "documentKind"),
       each(isOptionalBoolean, "documentsOnly"),
     ),
   ],
   digestDocuments: [
     withinOptional(
       "options",
-      each(isOptionalString, "containerId", "documentKind"),
+      each(isOptionalNonEmptyString, "containerId", "documentKind"),
     ),
   ],
   digestDocumentFolders: [],
@@ -141,7 +141,7 @@ const QUERY_PAYLOAD_CHECKS = payloadChecks<
     each(isNonEmptyString, "documentId"),
     withinOptional(
       "options",
-      each(isOptionalString, "containerId"),
+      each(isOptionalNonEmptyString, "containerId"),
       each(isOptionalBoolean, "requireHydrated"),
     ),
   ],
@@ -154,7 +154,7 @@ const QUERY_PAYLOAD_CHECKS = payloadChecks<
       each(isOptionalPositiveInt, "limit"),
       each(isOptionalCount, "offset"),
       each(isOptionalBoolean, "allowEmptyQuery"),
-      each(isOptionalStringList, "documentKinds", "itemKinds"),
+      each(isOptionalIdList, "documentKinds", "itemKinds"),
       each(
         isOptional((sort) => isString(sort) || isPlainRecord(sort)),
         "sort",
@@ -167,7 +167,7 @@ const QUERY_PAYLOAD_CHECKS = payloadChecks<
       each(isNonEmptyString, "startDate", "endDate"),
       ...SCOPE_FIELDS,
       each(
-        isOptionalStringList,
+        isOptionalIdList,
         "documentKinds",
         "categories",
         "sourceLocalIds",
@@ -179,7 +179,7 @@ const QUERY_PAYLOAD_CHECKS = payloadChecks<
     withinOptional(
       "options",
       ...SCOPE_FIELDS,
-      each(isOptionalStringList, "documentKinds"),
+      each(isOptionalIdList, "documentKinds"),
     ),
   ],
   listPendingWrites: [
@@ -209,15 +209,15 @@ const QUERY_PAYLOAD_CHECKS = payloadChecks<
   deleteBlobThumbnail: [each(isNonEmptyString, "storageKey")],
   clearBlobThumbnails: [],
   listBlobsNeedingThumbnails: [
-    each(isOptionalNullableString, "after"),
+    each(isOptionalNullableNonEmptyString, "after"),
     each(isOptionalPositiveInt, "limit"),
     each(isOptionalCount, "rendererVersion"),
   ],
   listContactIdentityCandidates: [
     withinOptional(
       "options",
-      each(isOptionalString, "userId", "alias", "documentId"),
-      each(isOptionalStringList, "localIds"),
+      each(isOptionalNonEmptyString, "userId", "alias", "documentId"),
+      each(isOptionalIdList, "localIds"),
       each(isOptionalPositiveInt, "limit"),
     ),
   ],

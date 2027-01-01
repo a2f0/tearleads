@@ -11,8 +11,8 @@ import {
   isNullable,
   isOptional,
   isOptionalBoolean,
-  isOptionalNullableString,
-  isOptionalString,
+  isOptionalNonEmptyString,
+  isOptionalNullableNonEmptyString,
   isPlainRecord,
   isRecord,
   isSafeIntFrom,
@@ -52,7 +52,7 @@ const isRestoreRow = isRecord(
 const isRestoreAttachment = isRecord(
   each(isNonEmptyString, "slotId", "contentSha256", "name"),
   each(isSafeIntFrom(0), "byteLength"),
-  each(isOptionalNullableString, "mimeType"),
+  each(isOptionalNullableNonEmptyString, "mimeType"),
 );
 
 const isRestoreContent = isRecord(
@@ -73,16 +73,16 @@ const isRelinkedContainers = isOptional(
   isListOf(isNonEmptyString, MAX_RELINK_CONTAINER_IDS),
 );
 
-/** What both seed commands read from the seed itself. */
+/** What `seedLocalContinuity` and `seedVerifyLocal` read from the seed itself. */
 const SEED_SOURCE = [
   each(isNonEmptyString, "rootId", "writerUserId", "signingPrivateKeyBase64"),
   each(
-    isOptionalNullableString,
+    isOptionalNullableNonEmptyString,
     "epoch1UserEncryptionSecretKeyBase64",
     "identityTrustDomain",
   ),
   each(isValidSeedAssets, "assets"),
-  each(isOptionalString, "blobKeyBase64", "blobNamespace"),
+  each(isOptionalNonEmptyString, "blobKeyBase64", "blobNamespace"),
 ];
 
 const MUTATION_PAYLOAD_CHECKS = payloadChecks<
@@ -93,8 +93,8 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
       "params",
       hasNoPeerSeed,
       each(isNonEmptyString, "parentId", "name"),
-      each(isOptionalString, "organizationId", "containerId", "userId"),
-      each(isOptionalNullableString, "icon", "systemSlot"),
+      each(isOptionalNonEmptyString, "organizationId", "containerId", "userId"),
+      each(isOptionalNullableNonEmptyString, "icon", "systemSlot"),
       each(isOptionalBoolean, "deferRemoteSync", "awaitParentListing"),
     ),
   ],
@@ -104,8 +104,8 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
       hasNoPeerSeed,
       each(isNonEmptyString, "parentId", "systemSlot", "name"),
       each(isOptional(isString), "organizationId"),
-      each(isOptionalString, "localCopyId", "userId"),
-      each(isOptionalNullableString, "icon"),
+      each(isOptionalNonEmptyString, "localCopyId", "userId"),
+      each(isOptionalNullableNonEmptyString, "icon"),
       each(
         isOptionalBoolean,
         "deferRemoteSync",
@@ -119,7 +119,7 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
       "params",
       hasNoPeerSeed,
       each(isNonEmptyString, "containerId", "name"),
-      each(isOptionalString, "userId"),
+      each(isOptionalNonEmptyString, "userId"),
     ),
   ],
   setContainerIcon: [
@@ -127,8 +127,8 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
       "params",
       hasNoPeerSeed,
       each(isNonEmptyString, "containerId"),
-      each(isOptionalNullableString, "icon"),
-      each(isOptionalString, "userId"),
+      each(isOptionalNullableNonEmptyString, "icon"),
+      each(isOptionalNonEmptyString, "userId"),
     ),
   ],
   moveContainer: [each(isNonEmptyString, "containerId", "targetParentId")],
@@ -136,21 +136,21 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
   discardBlockedContainerCreate: [each(isNonEmptyString, "containerId")],
   deleteContainer: [
     each(isNonEmptyString, "containerId"),
-    each(isOptionalString, "requiredAncestorId"),
+    each(isOptionalNonEmptyString, "requiredAncestorId"),
   ],
   // A permanent deletion of a folder, or with a continuation its next run.
   purgeContainer: [
     each(isNonEmptyString, "containerId"),
-    each(isOptionalString, "continuation"),
+    each(isOptionalNonEmptyString, "continuation"),
   ],
   emptyTrash: [
     each(isNonEmptyString, "trashContainerId"),
-    each(isOptionalString, "continuation"),
+    each(isOptionalNonEmptyString, "continuation"),
   ],
   purgeDocument: [
     each(isNonEmptyString, "localId"),
     each(
-      isOptionalString,
+      isOptionalNonEmptyString,
       "documentId",
       "expectedContainerId",
       "expectedTrashId",
@@ -160,7 +160,7 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
     within(
       "params",
       each(isNonEmptyString, "sourceLocalId", "containerId"),
-      each(isOptionalString, "userId"),
+      each(isOptionalNonEmptyString, "userId"),
     ),
   ],
   relinkDocument: [
@@ -170,7 +170,7 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
         isNonEmptyString(prop(params, "localId")) ||
         isNonEmptyString(prop(params, "documentId")),
       each(
-        isOptionalString,
+        isOptionalNonEmptyString,
         "localId",
         "documentId",
         "targetContainerId",
@@ -191,7 +191,7 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
         (prop(params, "content") === undefined),
       each(isOptional(isSafeIntFrom(-1)), "stopIndex"),
       each(isOptional(isRestoreContent), "content"),
-      each(isOptionalString, "userId", "authorUserId"),
+      each(isOptionalNonEmptyString, "userId", "authorUserId"),
     ),
   ],
   syncRefreshRootLane: [
@@ -203,7 +203,7 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
         "confirmRootChildListing",
         "includeActiveRootChildLane",
       ),
-      each(isOptionalString, "organizationId"),
+      each(isOptionalNonEmptyString, "organizationId"),
     ),
   ],
   seedLocalContinuity: [
@@ -211,7 +211,7 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
       "params",
       ...SEED_SOURCE,
       each(isNonEmptyString, "organizationId"),
-      each(isOptionalString, "referenceDate"),
+      each(isOptionalNonEmptyString, "referenceDate"),
       each(isOptionalBoolean, "applyMemberAdditions"),
     ),
   ],
@@ -224,7 +224,7 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
         "rootId",
         "signingPrivateKeyBase64",
       ),
-      each(isOptionalString, "targetFolderId"),
+      each(isOptionalNonEmptyString, "targetFolderId"),
       each(isOptionalBoolean, "includeLocalSyncNotice"),
     ),
   ],
@@ -232,7 +232,7 @@ const MUTATION_PAYLOAD_CHECKS = payloadChecks<
     within(
       "params",
       ...SEED_SOURCE,
-      each(isOptionalString, "verifyFoldersReferenceDate"),
+      each(isOptionalNonEmptyString, "verifyFoldersReferenceDate"),
       each(isOptionalBoolean, "expectMemberAdditions"),
     ),
   ],

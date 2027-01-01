@@ -11,9 +11,9 @@ import {
   isOneOf,
   isOptional,
   isOptionalBoolean,
-  isOptionalNullableString,
+  isOptionalNonEmptyString,
+  isOptionalNullableNonEmptyString,
   isOptionalPositiveInt,
-  isOptionalString,
   isPlainRecord,
   isPositiveInt,
   isRecord,
@@ -111,7 +111,7 @@ function inspects(...checks: ReadonlyArray<FieldsCheck>): FieldsCheck[] {
     within(
       "params",
       each(isNonEmptyString, "localId"),
-      each(isOptionalString, "appKind"),
+      each(isOptionalNonEmptyString, "appKind"),
       each(isOptional(isSafeIntFrom(-1)), "stopIndex"),
       ...checks,
     ),
@@ -159,7 +159,7 @@ const WORKFLOW_PAYLOAD_CHECKS = payloadChecks<
   beginBackupRestore: [
     withinOptional(
       "options",
-      each(isOptionalString, "password", "trustDomain"),
+      each(isOptionalNonEmptyString, "password", "trustDomain"),
       each(isOptionalBoolean, "allowUnencrypted"),
       each(isOptionalPositiveInt, "totalBytes"),
     ),
@@ -176,12 +176,12 @@ const WORKFLOW_PAYLOAD_CHECKS = payloadChecks<
       "params",
       each(isAbsent, "runtimePeerSeed"),
       each(isNonEmptyString, "containerId"),
-      each(isOptionalNullableString, "documentId"),
-      each(isOptionalString, "userId"),
+      each(isOptionalNullableNonEmptyString, "documentId"),
+      each(isOptionalNonEmptyString, "userId"),
     ),
   ],
   listRecoveryFolders: [
-    each(isOptionalString, "currentOrganizationId"),
+    each(isOptionalNonEmptyString, "currentOrganizationId"),
     each(
       isOptional(isListOf(isNonEmptyString, MAX_ORG_IDS)),
       "accessibleOrganizationIds",
@@ -212,7 +212,7 @@ const WORKFLOW_PAYLOAD_CHECKS = payloadChecks<
         ["blobId", "documentId", "localId"].some((key) =>
           isNonEmptyString(prop(params, key)),
         ),
-      each(isOptionalString, "blobId", "documentId", "localId"),
+      each(isOptionalNonEmptyString, "blobId", "documentId", "localId"),
     ),
   ],
   listContainerAttribution: [
@@ -222,7 +222,7 @@ const WORKFLOW_PAYLOAD_CHECKS = payloadChecks<
     within(
       "params",
       each(isNonEmptyString, "localId"),
-      each(isOptionalString, "appKind"),
+      each(isOptionalNonEmptyString, "appKind"),
     ),
   ],
   inspectDocumentBlame: inspects(each(isOptionalPositiveInt, "maxCharacters")),
@@ -234,7 +234,7 @@ const WORKFLOW_PAYLOAD_CHECKS = payloadChecks<
     within(
       "params",
       each(isNonEmptyString, "bundleJson"),
-      each(isOptionalString, "trustManifestJson"),
+      each(isOptionalNonEmptyString, "trustManifestJson"),
       each(isOptionalCount, "nowUnixSeconds"),
       each(isOptionalBoolean, "allowExpiredFreshness"),
     ),
@@ -244,11 +244,11 @@ const WORKFLOW_PAYLOAD_CHECKS = payloadChecks<
     within(
       "params",
       each(isNonEmptyString, "organizationId"),
-      each(isOptionalString, "nowIso"),
+      each(isOptionalNonEmptyString, "nowIso"),
       withinOptional(
         "replacement",
         each(isNonEmptyString, "organizationId", "rootContainerId", "userId"),
-        each(isOptionalString, "identityTrustDomain"),
+        each(isOptionalNonEmptyString, "identityTrustDomain"),
       ),
     ),
   ],

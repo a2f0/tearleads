@@ -8,7 +8,7 @@ import {
   isListOf,
   isNonEmptyString,
   isOptionalBoolean,
-  isOptionalString,
+  isOptionalNonEmptyString,
   isPlainRecord,
   prop,
 } from "./payloadChecks";
@@ -31,7 +31,7 @@ function isValidOpenOptions(value: unknown): boolean {
     isNonEmptyString(prop(value, "dbName")) &&
     isNonEmptyString(prop(value, "scopeKey")) &&
     isNonEmptyString(prop(value, "key")) &&
-    isOptionalString(prop(value, "runtimePeerSeed")) &&
+    isOptionalNonEmptyString(prop(value, "runtimePeerSeed")) &&
     validCipher &&
     validPersistence
   );
@@ -70,7 +70,7 @@ function isValidSyncAuthor(author: unknown): boolean {
   if (useEnrolledDeviceSigner === true) {
     return (
       useOpenRootIdentity !== true &&
-      isOptionalString(prop(author, "signerDeviceId"))
+      isOptionalNonEmptyString(prop(author, "signerDeviceId"))
     );
   }
   if (useOpenRootIdentity === true) {
@@ -141,7 +141,7 @@ function isValidSyncLoroLifetimeConfig(value: unknown): boolean {
   if (policy === "countVisibleDeaths" && !isNonEmptyString(lifetimeId)) {
     return false;
   }
-  if (!isOptionalString(lifetimeId)) {
+  if (!isOptionalNonEmptyString(lifetimeId)) {
     return false;
   }
   const confirmed = prop(value, "confirmedVisibleLifetimes");
@@ -157,10 +157,10 @@ function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
   const configUserId = prop(config, "userId");
   if (
     !isNonEmptyString(prop(config, "apiOrigin")) ||
-    !isOptionalString(prop(config, "appKind")) ||
+    !isOptionalNonEmptyString(prop(config, "appKind")) ||
     !isNonEmptyString(configUserId) ||
     !isNonEmptyString(prop(config, "deviceId")) ||
-    !isOptionalString(prop(config, "transparencyTrustManifestJson")) ||
+    !isOptionalNonEmptyString(prop(config, "transparencyTrustManifestJson")) ||
     !isValidSyncLoroLifetimeConfig(prop(config, "loroLifetime")) ||
     !isOptionalBoolean(prop(obj, "initialCrawl")) ||
     !isOptionalBoolean(prop(obj, "online"))
@@ -208,9 +208,9 @@ export function validateLifecycleOrSyncPayload(
       const retryItemId = prop(obj, "retryItemId");
       return (
         !(parentId !== undefined && containerId !== undefined) &&
-        isOptionalString(parentId) &&
-        isOptionalString(containerId) &&
-        isOptionalString(retryItemId) &&
+        isOptionalNonEmptyString(parentId) &&
+        isOptionalNonEmptyString(containerId) &&
+        isOptionalNonEmptyString(retryItemId) &&
         (resetBackoff === undefined || typeof resetBackoff === "boolean")
       );
     }

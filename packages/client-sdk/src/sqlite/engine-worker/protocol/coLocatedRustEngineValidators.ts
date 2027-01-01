@@ -7,8 +7,8 @@ import { validateLifecycleOrSyncPayload } from "./coLocatedRustWorkerValidators"
 import {
   isNonEmptyString,
   isOptionalBoolean,
+  isOptionalNonEmptyString,
   isOptionalPositiveInt,
-  isOptionalString,
   isPlainRecord,
   prop,
 } from "./payloadChecks";
@@ -71,9 +71,9 @@ function isValidBackupExportOptions(value: unknown): boolean {
     validKdf &&
     isOptionalBoolean(prop(value, "allowUnencrypted")) &&
     isOptionalBoolean(prop(value, "includeBlobs")) &&
-    isOptionalString(prop(value, "databaseId")) &&
-    isOptionalString(prop(value, "signingFingerprint")) &&
-    isOptionalString(prop(value, "userAgent"))
+    isOptionalNonEmptyString(prop(value, "databaseId")) &&
+    isOptionalNonEmptyString(prop(value, "signingFingerprint")) &&
+    isOptionalNonEmptyString(prop(value, "userAgent"))
   );
 }
 
@@ -85,9 +85,9 @@ function isValidBackupRestoreOptions(value: unknown): boolean {
     return false;
   }
   return (
-    isOptionalString(prop(value, "password")) &&
+    isOptionalNonEmptyString(prop(value, "password")) &&
     isOptionalBoolean(prop(value, "allowUnencrypted")) &&
-    isOptionalString(prop(value, "trustDomain"))
+    isOptionalNonEmptyString(prop(value, "trustDomain"))
   );
 }
 
@@ -96,16 +96,16 @@ function isValidContainerParams(value: unknown): boolean {
     isPlainRecord(value) &&
     isNonEmptyString(prop(value, "id")) &&
     typeof prop(value, "organizationId") === "string" &&
-    isOptionalString(prop(value, "parentId")) &&
-    isOptionalString(prop(value, "metadataDocumentId")) &&
-    isOptionalString(prop(value, "systemSlot")) &&
-    isOptionalString(prop(value, "displayName")) &&
-    isOptionalString(prop(value, "icon")) &&
-    isOptionalString(prop(value, "effectiveAccessLevel")) &&
-    isOptionalString(prop(value, "localCreatedAt")) &&
-    isOptionalString(prop(value, "localUpdatedAt")) &&
-    isOptionalString(prop(value, "serverCreatedAt")) &&
-    isOptionalString(prop(value, "serverUpdatedAt")) &&
+    isOptionalNonEmptyString(prop(value, "parentId")) &&
+    isOptionalNonEmptyString(prop(value, "metadataDocumentId")) &&
+    isOptionalNonEmptyString(prop(value, "systemSlot")) &&
+    isOptionalNonEmptyString(prop(value, "displayName")) &&
+    isOptionalNonEmptyString(prop(value, "icon")) &&
+    isOptionalNonEmptyString(prop(value, "effectiveAccessLevel")) &&
+    isOptionalNonEmptyString(prop(value, "localCreatedAt")) &&
+    isOptionalNonEmptyString(prop(value, "localUpdatedAt")) &&
+    isOptionalNonEmptyString(prop(value, "serverCreatedAt")) &&
+    isOptionalNonEmptyString(prop(value, "serverUpdatedAt")) &&
     isOptionalBoolean(prop(value, "rootLaneMember"))
   );
 }
@@ -127,9 +127,9 @@ function isValidSaveDocAttachment(att: unknown): boolean {
     isNonEmptyString(prop(att, "slotId")) &&
     isNonEmptyString(prop(att, "name")) &&
     isNonEmptyString(prop(att, "contentSha256")) &&
-    isOptionalString(prop(att, "storageKey")) &&
-    isOptionalString(prop(att, "blobId")) &&
-    isOptionalString(prop(att, "mimeType")) &&
+    isOptionalNonEmptyString(prop(att, "storageKey")) &&
+    isOptionalNonEmptyString(prop(att, "blobId")) &&
+    isOptionalNonEmptyString(prop(att, "mimeType")) &&
     typeof byteLength === "number" &&
     Number.isInteger(byteLength) &&
     byteLength >= 0
@@ -138,13 +138,13 @@ function isValidSaveDocAttachment(att: unknown): boolean {
 
 function hasValidSaveDocOptionals(value: Record<string, unknown>): boolean {
   return (
-    isOptionalString(prop(value, "documentId")) &&
-    isOptionalString(prop(value, "containerId")) &&
-    isOptionalString(prop(value, "organizationId")) &&
-    isOptionalString(prop(value, "documentKind")) &&
-    isOptionalString(prop(value, "userId")) &&
-    isOptionalString(prop(value, "icon")) &&
-    isOptionalString(prop(value, "effectiveAccessLevel"))
+    isOptionalNonEmptyString(prop(value, "documentId")) &&
+    isOptionalNonEmptyString(prop(value, "containerId")) &&
+    isOptionalNonEmptyString(prop(value, "organizationId")) &&
+    isOptionalNonEmptyString(prop(value, "documentKind")) &&
+    isOptionalNonEmptyString(prop(value, "userId")) &&
+    isOptionalNonEmptyString(prop(value, "icon")) &&
+    isOptionalNonEmptyString(prop(value, "effectiveAccessLevel"))
   );
 }
 
@@ -225,7 +225,7 @@ export function hasValidMethodPayload(
     case "upsertContainer":
       return isValidContainerParams(prop(obj, "params"));
     case "listContainers":
-      return isOptionalString(prop(obj, "organizationId"));
+      return isOptionalNonEmptyString(prop(obj, "organizationId"));
     case "saveDocument":
       return isValidSaveDocParams(prop(obj, "params"));
     case "readDocument":
@@ -255,7 +255,7 @@ export function hasValidMethodPayload(
     case "inspectBackup":
       return (
         isBoundedBytes(prop(obj, "archiveBytes")) &&
-        isOptionalString(prop(obj, "password"))
+        isOptionalNonEmptyString(prop(obj, "password"))
       );
     case "restoreBackup":
       return (

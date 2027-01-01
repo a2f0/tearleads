@@ -58,9 +58,11 @@ export function isAbsent(value: unknown): boolean {
   return value === undefined;
 }
 
-export const isOptionalString = isOptional(isNonEmptyString);
-export const isNullableString = isNullable(isNonEmptyString);
-export const isOptionalNullableString = isOptional(isNullableString);
+export const isOptionalNonEmptyString = isOptional(isNonEmptyString);
+export const isNullableNonEmptyString = isNullable(isNonEmptyString);
+export const isOptionalNullableNonEmptyString = isOptional(
+  isNullableNonEmptyString,
+);
 export const isOptionalBoolean = isOptional(isBoolean);
 export const isOptionalPositiveInt = isOptional(isPositiveInt);
 

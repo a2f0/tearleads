@@ -30,9 +30,9 @@ import {
   isOneOf,
   isOptional,
   isOptionalBoolean,
-  isOptionalNullableString,
+  isOptionalNonEmptyString,
+  isOptionalNullableNonEmptyString,
   isOptionalPositiveInt,
-  isOptionalString,
   isPlainRecord,
   isRecord,
   isSafeIntFrom,
@@ -75,7 +75,7 @@ const isEditedSession = isRecord(
     "commitMode",
   ),
   each(
-    isOptionalString,
+    isOptionalNonEmptyString,
     "baseVersion",
     "userId",
     "blobKeyBase64",
@@ -117,7 +117,7 @@ const EXTRA_PAYLOAD_CHECKS = payloadChecks<
     each(isOptionalPositiveInt, "limit"),
   ],
   listContacts: [
-    each(isOptionalString, "containerId"),
+    each(isOptionalNonEmptyString, "containerId"),
     each(isOptionalPositiveInt, "limit"),
   ],
   openDocumentSession: [
@@ -126,14 +126,14 @@ const EXTRA_PAYLOAD_CHECKS = payloadChecks<
       each(isAbsent, "runtimePeerSeed"),
       each(isNonEmptyString, "localId"),
       each(
-        isOptionalString,
+        isOptionalNonEmptyString,
         "userId",
         "appKind",
         "documentKind",
         "effectiveAccessLevel",
       ),
       each(
-        isOptionalNullableString,
+        isOptionalNullableNonEmptyString,
         "documentId",
         "containerId",
         "organizationId",
@@ -161,7 +161,7 @@ const EXTRA_PAYLOAD_CHECKS = payloadChecks<
     within(
       "params",
       each(isNonEmptyString, "localId"),
-      each(isOptionalString, "appKind"),
+      each(isOptionalNonEmptyString, "appKind"),
       each(isOptional(isString), "snapshotBase64"),
       each(isOptional(isSafeIntFrom(-1)), "stopIndex"),
       each(
@@ -175,17 +175,17 @@ const EXTRA_PAYLOAD_CHECKS = payloadChecks<
   runIndexBackfillBatch: [
     each(isOptionalPositiveInt, "batchLimit"),
     each(isOptionalBoolean, "readOnly"),
-    each(isOptionalString, "afterDocumentLocalId"),
+    each(isOptionalNonEmptyString, "afterDocumentLocalId"),
   ],
   getOrgReadModel: [
     each(isNonEmptyString, "organizationId"),
-    each(isOptionalString, "requesterUserId"),
+    each(isOptionalNonEmptyString, "requesterUserId"),
   ],
   resolveDisplayIdentities: [
     within(
       "input",
       each(
-        isOptionalNullableString,
+        isOptionalNullableNonEmptyString,
         "organizationId",
         "identityTrustDomain",
         "requesterUserId",
@@ -210,7 +210,7 @@ const EXTRA_PAYLOAD_CHECKS = payloadChecks<
   setOrgSyncPause: [
     each(isNonEmptyString, "organizationId"),
     each(isBoolean, "paused"),
-    each(isOptionalString, "resumeNonce"),
+    each(isOptionalNonEmptyString, "resumeNonce"),
   ],
   listLocalIntents: [
     each(isOptionalPositiveInt, "limit"),
@@ -228,12 +228,12 @@ const EXTRA_PAYLOAD_CHECKS = payloadChecks<
       "input",
       each(isNonEmptyString, "code", "operation", "objectKind"),
       each(
-        isOptionalNullableString,
+        isOptionalNullableNonEmptyString,
         "objectId",
         "organizationId",
         "trustDomain",
       ),
-      each(isOptionalString, "detectedAt", "lastDetectedAt"),
+      each(isOptionalNonEmptyString, "detectedAt", "lastDetectedAt"),
       each(isOptionalPositiveInt, "occurrenceCount"),
       each(isOptional(isHashesByName), "evidenceHashes"),
     ),

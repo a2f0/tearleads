@@ -12,6 +12,18 @@ function restored(content: Record<string, unknown>) {
   return { params: { content: { text: "", ...content }, localId: "doc-1" } };
 }
 
+const SEED = {
+  blobKeyBase64: "key",
+  blobNamespace: "blobs",
+  epoch1UserEncryptionSecretKeyBase64: "secret",
+  identityTrustDomain: "domain",
+  organizationId: "org-1",
+  referenceDate: "2026-01-01",
+  rootId: "root-1",
+  signingPrivateKeyBase64: "private",
+  writerUserId: "user-1",
+};
+
 /** What a command takes the most of, and a message with that many. */
 const LIMITS: ReadonlyArray<
   [method: string, max: number, fields: (n: number) => Record<string, unknown>]
@@ -56,6 +68,16 @@ const LIMITS: ReadonlyArray<
           slotId,
         })),
       }),
+  ],
+  [
+    "seedVerifyLocal",
+    256,
+    (n) => ({
+      params: {
+        ...SEED,
+        assets: Object.fromEntries(ids(n).map((id) => [`${id}.json`, "e30="])),
+      },
+    }),
   ],
   [
     "appendBackupRestoreChunk",
