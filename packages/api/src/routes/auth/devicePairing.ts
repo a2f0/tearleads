@@ -5,8 +5,16 @@ import {
   devicePairingWireHeaderKeys,
   getDevicePairingOperation,
   getDevicePairingStatusOperation,
+  type HttpOperation,
   operationRoutePath,
 } from "@tearleads/validators/operation";
+import type {
+  CancelDevicePairingResponse,
+  CompleteDevicePairingResponse,
+  CreateDevicePairingResponse,
+  DevicePairingStatusResponse,
+  GetDevicePairingResponse,
+} from "@tearleads/validators/response";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import {
@@ -26,6 +34,7 @@ import type { ApiServiceRuntime } from "../../services/runtime";
 import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
+import type { SafeParseSchema } from "../../validators/schema";
 import { respondToStatusError } from "../errorResponse";
 
 interface DevicePairingRouteDeps {
@@ -37,13 +46,21 @@ type DevicePairingRouteEnv = SessionEnv & {
   Bindings: RouteRequestBindings;
 };
 
-async function answer(
+interface StatusTokenPairingOperation extends Pick<HttpOperation, "path"> {
+  readonly headers: SafeParseSchema<{
+    readonly [devicePairingWireHeaderKeys.statusToken]: string;
+  }>;
+  readonly method: "DELETE" | "GET";
+  readonly params: SafeParseSchema<{ readonly pairingId: string }>;
+}
+
+async function answer<T extends object>(
   c: Context<DevicePairingRouteEnv>,
-  work: () => Promise<object>,
+  work: () => Promise<T>,
 ): Promise<Response> {
   try {
     c.header("Cache-Control", "private, no-store");
-    return c.json(await work());
+    return c.json<T>(await work());
   } catch (error) {
     return respondToStatusError(c, error, DevicePairingError);
   }
@@ -55,6 +72,26 @@ function trustedRateLimitIp(c: Context<DevicePairingRouteEnv>): string | null {
   return (
     normalizeRequestIpAddress(c.req.header("cf-connecting-ip")) ??
     normalizeRequestIpAddress(c.env?.directClientIp)
+  );
+}
+
+function registerStatusTokenRoute<T extends object>(
+  route: Hono<DevicePairingRouteEnv>,
+  operation: StatusTokenPairingOperation,
+  handle: (pairingId: string, statusToken: string) => Promise<T>,
+): void {
+  route.on(
+    operation.method,
+    operationRoutePath(operation),
+    pathParamsValidator(operation.params),
+    headersValidator(operation.headers),
+    (c) =>
+      answer<T>(c, () =>
+        handle(
+          c.req.valid("param").pairingId,
+          c.req.valid("header")[devicePairingWireHeaderKeys.statusToken],
+        ),
+      ),
   );
 }
 
@@ -70,7 +107,7 @@ export function createDevicePairingRoute({
     operationRoutePath(createDevicePairingOperation),
     jsonRequestValidator(createDevicePairingOperation.body),
     (c) =>
-      answer(c, () =>
+      answer<CreateDevicePairingResponse>(c, () =>
         createDevicePairing(
           runtime,
           c.req.valid("json"),
@@ -85,7 +122,7 @@ export function createDevicePairingRoute({
     requireAuth,
     pathParamsValidator(getDevicePairingOperation.params),
     (c) =>
-      answer(c, () =>
+      answer<GetDevicePairingResponse>(c, () =>
         getDevicePairing(runtime, c.req.valid("param").pairingId),
       ),
   );
@@ -97,7 +134,7 @@ export function createDevicePairingRoute({
     pathParamsValidator(completeDevicePairingOperation.params),
     jsonRequestValidator(completeDevicePairingOperation.body),
     (c) =>
-      answer(c, () =>
+      answer<CompleteDevicePairingResponse>(c, () =>
         completeDevicePairing(
           runtime,
           c.get("session").userId,
@@ -107,34 +144,18 @@ export function createDevicePairingRoute({
       ),
   );
 
-  route.on(
-    getDevicePairingStatusOperation.method,
-    operationRoutePath(getDevicePairingStatusOperation),
-    pathParamsValidator(getDevicePairingStatusOperation.params),
-    headersValidator(getDevicePairingStatusOperation.headers),
-    (c) =>
-      answer(c, () =>
-        getDevicePairingStatus(
-          runtime,
-          c.req.valid("param").pairingId,
-          c.req.valid("header")[devicePairingWireHeaderKeys.statusToken],
-        ),
-      ),
+  registerStatusTokenRoute<DevicePairingStatusResponse>(
+    route,
+    getDevicePairingStatusOperation,
+    (pairingId, statusToken) =>
+      getDevicePairingStatus(runtime, pairingId, statusToken),
   );
 
-  route.on(
-    cancelDevicePairingOperation.method,
-    operationRoutePath(cancelDevicePairingOperation),
-    pathParamsValidator(cancelDevicePairingOperation.params),
-    headersValidator(cancelDevicePairingOperation.headers),
-    (c) =>
-      answer(c, () =>
-        cancelDevicePairing(
-          runtime,
-          c.req.valid("param").pairingId,
-          c.req.valid("header")[devicePairingWireHeaderKeys.statusToken],
-        ),
-      ),
+  registerStatusTokenRoute<CancelDevicePairingResponse>(
+    route,
+    cancelDevicePairingOperation,
+    (pairingId, statusToken) =>
+      cancelDevicePairing(runtime, pairingId, statusToken),
   );
 
   return route;

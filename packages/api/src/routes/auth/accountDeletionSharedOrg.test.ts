@@ -20,9 +20,11 @@ import {
   countOpenBillingSeats,
   createSharedOrganizationForAccountDeletion,
   fetchDeletionStatus,
+  readRosterEntryStatus,
   readUserDeletedAt,
   seedMultipartBlobStage,
   seedPendingStripeCheckoutAttempt,
+  setupSharedOrganizationWithMember,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
 import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
@@ -31,18 +33,8 @@ import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { reconcileOrganizationBillingSeats } from "../../workflows/billing/organizationSeats";
 
 test("non-blocking shared org member deletion disables roster, advances directory cursor, cleans up staged blobs, releases seat, and resists subsequent policy/seat reconciliation", async () => {
-  const admin = createTestUser();
-  await registerAndAuthenticateWithOrganization(admin);
-  const member = createTestUser();
-  await registerAndAuthenticateWithOrganization(member);
-  const sharedOrgId = await createSharedOrganizationForAccountDeletion(admin, {
-    activateBilling: true,
-  });
-  await addMemberGroupUser({
-    actor: admin,
-    memberUserId: member.userId,
-    organizationId: sharedOrgId,
-  });
+  const { admin, member, sharedOrgId } =
+    await setupSharedOrganizationWithMember();
 
   // Give the shared org an open seat assignment for the member.
   const now = new Date();
@@ -166,16 +158,9 @@ test("non-blocking shared org member deletion disables roster, advances director
     },
   });
 
-  const [rosterAfterPolicyWrite] = await db
-    .select({ status: organizationRosterEntries.status })
-    .from(organizationRosterEntries)
-    .where(
-      and(
-        eq(organizationRosterEntries.organizationId, sharedOrgId),
-        eq(organizationRosterEntries.userId, member.userId),
-      ),
-    );
-  expect(rosterAfterPolicyWrite?.status).toBe("disabled");
+  expect(await readRosterEntryStatus(sharedOrgId, member.userId)).toBe(
+    "disabled",
+  );
 
   expect(await countOpenBillingSeats(sharedOrgId, member.userId)).toBe(0);
   expect(await countOpenBillingSeats(sharedOrgId, secondMember.userId)).toBe(1);

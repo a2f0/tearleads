@@ -21,7 +21,6 @@
     "packages/api/src/diagnostics": 164,
     "packages/api/src/documents": 112,
     "packages/api/src/routes": 152,
-    "packages/api/src/routes/auth": 327,
     "packages/api/src/routes/blobs": 108,
     "packages/api/src/routes/containers/listing": 128,
     "packages/api/src/routes/containers/mutations": 200,

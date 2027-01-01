@@ -1,10 +1,14 @@
 import { expect } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import { organizations } from "@tearleads/api-shared/schema";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
 import type { RegistrationRequest } from "@tearleads/validators/request";
+import { eq } from "drizzle-orm";
+import invariant from "invariant";
 import { routeApp } from "../../../src/routeApp";
 import { createRegistrationRequestBody, submitRegistration } from "../api";
 
@@ -68,4 +72,13 @@ export async function expectRegistrationRejected(
   const response = await postRegistration(body);
   expect(response.status).toBe(status);
   expect(await response.json()).toEqual(expectedBody);
+}
+
+export async function loadRegisteredOrganization(organizationId: string) {
+  const [organization] = await db
+    .select()
+    .from(organizations)
+    .where(eq(organizations.id, organizationId));
+  invariant(organization, "expected organization row");
+  return organization;
 }
