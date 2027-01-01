@@ -134,25 +134,16 @@ mod policy_signer_identities;
 pub mod policy_snapshot;
 /// Principal policy wire types and v2 `OrganizationAuthorityDescriptor` codec.
 pub mod policy_types;
-/// Authenticated Root Admin API client covering all 18 `/root/*` endpoints with
-/// fail-closed [`root::RootAdminContext`] gating.
+/// The `/root` endpoints, behind the fail-closed check of [`root::RootAdminContext`].
 #[path = "root/root.rs"]
 pub mod root;
+#[path = "root/root_answers.rs"]
+mod root_answers;
+#[cfg(feature = "billing")]
+#[path = "root/root_billing_answers.rs"]
+mod root_billing_answers;
 #[path = "root/root_http.rs"]
 mod root_http;
-/// Root Admin endpoints for ops-health, scheduled jobs/runs, RevenueCat, and audit trail.
-#[path = "root/root_ops.rs"]
-pub(crate) mod root_ops;
-#[path = "root/root_ops_parse.rs"]
-mod root_ops_parse;
-/// Typed models for root admin ops-health reports and scheduled job/run inspection.
-#[path = "root/root_ops_types.rs"]
-pub mod root_ops_types;
-#[path = "root/root_parse.rs"]
-mod root_parse;
-/// Typed models for root admin identities, organizations, usage, RevenueCat, and audit trail.
-#[path = "root/root_types.rs"]
-pub mod root_types;
 #[path = "root/root_wire.rs"]
 mod root_wire;
 /// Transitive signed-roster vouching for unpinned share and group recipients.

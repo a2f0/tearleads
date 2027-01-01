@@ -15,6 +15,7 @@
 use tearleads_client::ports::StoragePort;
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy as Policy;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
+use tearleads_engine::admin::root::RootAdminOp;
 use tearleads_engine::admin::shared_org_rotation::ROTATION_OPERATION;
 use tearleads_engine::auth::device_management::DeviceFieldUpdate;
 use tearleads_engine::sync::SyncError;
@@ -25,10 +26,8 @@ use crate::containers::commands_container_delete_purge::ContainerDeletePurgeSpec
 use crate::containers::commands_remote_containers::{ContainerMutationOp, ContainerMutationSpec};
 use crate::org::commands_remote_org::OrgWorkflowSpec;
 #[cfg(feature = "billing")]
-use crate::org::commands_remote_org_billing::{
-    OrgBillingOp, RootBillingAdminOp, RootBillingAdminSpec,
-};
-use crate::org::commands_remote_root::{RootAdminOp, RootAdminSpec};
+use crate::org::commands_remote_org_billing::{OrgBillingOp, RootBillingAdminSpec};
+use crate::org::commands_remote_root::RootAdminSpec;
 use crate::org::groups::commands_remote_org_groups_parse::RequestedGroupChange;
 use crate::remote::remote_tape::RemoteTapeSpec;
 
@@ -346,7 +345,9 @@ impl RemoteTapeSpec {
 
 #[cfg(feature = "billing")]
 mod billing {
-    use super::{EXCLUSIVE, OrgBillingOp, Policy, READ, RootBillingAdminOp, RootBillingAdminSpec};
+    use tearleads_engine::admin::root::RootBillingAdminOp;
+
+    use super::{EXCLUSIVE, OrgBillingOp, Policy, READ, RootBillingAdminSpec};
 
     remote_operations! {
         BillingOperation("remoteBillingWorkflow") {
