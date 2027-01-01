@@ -4,6 +4,7 @@ import {
   getStoredDocumentTypeLabel,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
+import type { ReactNode } from "react";
 import {
   BlameProseView,
   humanizeBlameFieldKey,
@@ -36,6 +37,46 @@ interface ExplorerAttributionLabelParams {
   attributionUserLabelResolver?:
     | ExplorerAttributionUserLabelResolver
     | undefined;
+}
+
+/** What a row says about one writer, under that writer's name. */
+function AttributionWriterRow(params: {
+  children: ReactNode;
+  resolver: ExplorerAttributionUserLabelResolver | undefined;
+  writer: Parameters<typeof getExplorerAttributionWriterLabel>[0];
+}) {
+  return (
+    <MiniAppKeyValueRow
+      label={getExplorerAttributionWriterLabel(params.writer, params.resolver)}
+      title={getExplorerAttributionWriterTitle(params.writer, params.resolver)}
+    >
+      {params.children}
+    </MiniAppKeyValueRow>
+  );
+}
+
+/** Who last wrote one value, or that nobody is known to have. */
+function BlamedValueRow(params: {
+  label: string;
+  resolver: ExplorerAttributionUserLabelResolver | undefined;
+  writer: {
+    readonly writerKeyFingerprint: string | null;
+    readonly writerUserId: string | null;
+  } | null;
+}) {
+  const { resolver, writer } = params;
+  return (
+    <MiniAppKeyValueRow
+      label={params.label}
+      title={
+        writer ? getExplorerAttributionWriterTitle(writer, resolver) : undefined
+      }
+    >
+      {writer?.writerKeyFingerprint
+        ? getExplorerAttributionWriterLabel(writer, resolver)
+        : EXPLORER_LABELS.documentInfoCharacterBlameUnattributed}
+    </MiniAppKeyValueRow>
+  );
 }
 
 function getDocumentTypeLabel(documentKind: StoredDocumentKind | null): string {
@@ -153,19 +194,13 @@ export function ExplorerDocumentInfoContributorsSection(
       ) : (
         <MiniAppKeyValueList>
           {contributors.map((contributor) => (
-            <MiniAppKeyValueRow
+            <AttributionWriterRow
               key={`${contributor.writerUserId}:${contributor.writerKeyFingerprint}`}
-              label={getExplorerAttributionWriterLabel(
-                contributor,
-                params.attributionUserLabelResolver,
-              )}
-              title={getExplorerAttributionWriterTitle(
-                contributor,
-                params.attributionUserLabelResolver,
-              )}
+              resolver={params.attributionUserLabelResolver}
+              writer={contributor}
             >
               {formatContributorOps(contributor)}
-            </MiniAppKeyValueRow>
+            </AttributionWriterRow>
           ))}
         </MiniAppKeyValueList>
       )}
@@ -204,19 +239,13 @@ export function ExplorerDocumentInfoCharacterBlameSection(
     >
       <MiniAppKeyValueList>
         {blame.writers.map((writer) => (
-          <MiniAppKeyValueRow
+          <AttributionWriterRow
             key={`${writer.writerUserId}:${writer.writerKeyFingerprint}`}
-            label={getExplorerAttributionWriterLabel(
-              writer,
-              params.attributionUserLabelResolver,
-            )}
-            title={getExplorerAttributionWriterTitle(
-              writer,
-              params.attributionUserLabelResolver,
-            )}
+            resolver={params.attributionUserLabelResolver}
+            writer={writer}
           >
             {formatCharacterCount(writer.characterCount)}
-          </MiniAppKeyValueRow>
+          </AttributionWriterRow>
         ))}
         {blame.unattributedCharacterCount > 0 ? (
           <MiniAppKeyValueRow
@@ -278,38 +307,16 @@ export function ExplorerDocumentInfoFieldBlameSection(
     <MiniAppInfoSection heading={EXPLORER_LABELS.documentInfoFieldBlameHeading}>
       <MiniAppKeyValueList>
         {fieldBlame.map((field) => (
-          <MiniAppKeyValueRow
+          <BlamedValueRow
             key={field.fieldKey}
             label={humanizeBlameFieldKey(field.fieldKey)}
-            title={getExplorerAttributionWriterTitle(
-              field,
-              params.attributionUserLabelResolver,
-            )}
-          >
-            {field.writerKeyFingerprint
-              ? getExplorerAttributionWriterLabel(
-                  field,
-                  params.attributionUserLabelResolver,
-                )
-              : EXPLORER_LABELS.documentInfoCharacterBlameUnattributed}
-          </MiniAppKeyValueRow>
+            resolver={params.attributionUserLabelResolver}
+            writer={field}
+          />
         ))}
       </MiniAppKeyValueList>
     </MiniAppInfoSection>
   );
-}
-
-function formatRowBlameWriter(
-  writer: {
-    readonly writerKeyFingerprint: string | null;
-    readonly writerUserId: string | null;
-  } | null,
-  resolver: ExplorerAttributionUserLabelResolver | undefined,
-): string {
-  if (!writer?.writerKeyFingerprint) {
-    return EXPLORER_LABELS.documentInfoCharacterBlameUnattributed;
-  }
-  return getExplorerAttributionWriterLabel(writer, resolver);
 }
 
 export function ExplorerDocumentInfoRowBlameSection(
@@ -329,36 +336,25 @@ export function ExplorerDocumentInfoRowBlameSection(
         {rowBlame.map((row) => {
           const rowPrefix = compactId(row.rowId);
           return [
-            <MiniAppKeyValueRow
+            <BlamedValueRow
               key={`${row.rowId}:created`}
               label={`${rowPrefix} · ${EXPLORER_LABELS.documentInfoRowBlameCreated}`}
-              title={
-                row.createdBy
-                  ? getExplorerAttributionWriterTitle(row.createdBy, resolver)
-                  : undefined
-              }
-            >
-              {formatRowBlameWriter(row.createdBy, resolver)}
-            </MiniAppKeyValueRow>,
-            <MiniAppKeyValueRow
+              resolver={resolver}
+              writer={row.createdBy}
+            />,
+            <BlamedValueRow
               key={`${row.rowId}:updated`}
               label={`${rowPrefix} · ${EXPLORER_LABELS.documentInfoRowBlameUpdated}`}
-              title={
-                row.updatedBy
-                  ? getExplorerAttributionWriterTitle(row.updatedBy, resolver)
-                  : undefined
-              }
-            >
-              {formatRowBlameWriter(row.updatedBy, resolver)}
-            </MiniAppKeyValueRow>,
+              resolver={resolver}
+              writer={row.updatedBy}
+            />,
             ...row.fieldBlame.map((cell) => (
-              <MiniAppKeyValueRow
+              <BlamedValueRow
                 key={`${row.rowId}:cell:${cell.fieldKey}`}
                 label={`${rowPrefix} · ${humanizeBlameFieldKey(cell.fieldKey)}`}
-                title={getExplorerAttributionWriterTitle(cell, resolver)}
-              >
-                {formatRowBlameWriter(cell, resolver)}
-              </MiniAppKeyValueRow>
+                resolver={resolver}
+                writer={cell}
+              />
             )),
           ];
         })}

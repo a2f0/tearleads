@@ -119,17 +119,26 @@ function getDocumentInfoLinkedContainerIds(input: {
     : defaultContainerIds;
 }
 
-function ExplorerDocumentInfoTabPanel(params: {
-  activeTab: DocumentInfoTabId;
+/** What the open tab shows: the panel's own props and the state it derives. */
+interface DocumentInfoTabPanelProps
+  extends Pick<
+    Props,
+    | "activateLinkedContainer"
+    | "attributionUserLabelResolver"
+    | "canActivateLinkedContainer"
+    | "localId"
+    | "logError"
+    | "nodes"
+    | "openBlobBrowserRoute"
+    | "openWriteQueueEntryRoute"
+    | "requestAttributionProfileHydration"
+    | "setSelectedId"
+    | "showDocumentEditRanges"
+    | "showLinkedDocumentActivationControls"
+    | "unlinkDocument"
+  > {
   activeContainerId: string | null;
-  attributionUserLabelResolver?:
-    | ExplorerAttributionUserLabelResolver
-    | undefined;
-  activateLinkedContainer: (
-    documentId: string,
-    targetContainerId: string,
-  ) => Promise<DocumentSummary | null>;
-  canActivateLinkedContainer: boolean;
+  activeTab: DocumentInfoTabId;
   canManageIcon: boolean;
   canUnlinkLinkedContainer: boolean;
   containerName: string | null;
@@ -142,21 +151,10 @@ function ExplorerDocumentInfoTabPanel(params: {
   idPrefix: string;
   isLoadingDocumentSummary: boolean;
   linkedContainerIds: ReadonlyArray<string>;
-  localId: string;
-  logError: (message: string | Error, cause?: unknown) => void;
-  nodes: ReadonlyArray<ContainerNode>;
-  openBlobBrowserRoute: OpenBlobBrowserRoute;
-  openWriteQueueEntryRoute?: ((entryKey: string) => void) | undefined;
-  requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester;
   selectedIcon: string | null;
-  setSelectedId: (id: string | null) => void;
-  showDocumentEditRanges: boolean;
-  showLinkedDocumentActivationControls: boolean;
-  unlinkDocument: (
-    documentId: string,
-    removedContainerId: string,
-  ) => Promise<DocumentSummary | null>;
-}) {
+}
+
+function ExplorerDocumentInfoTabPanel(params: DocumentInfoTabPanelProps) {
   return (
     <MiniAppTabPanel
       activeTab={params.activeTab}

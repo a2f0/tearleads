@@ -64,6 +64,37 @@ test("attribution sections live on their own tab, not the general tab", async ()
   expect(view.queryByText("General Details")).toBeNull();
 });
 
+test("attribution tab names each writer and keeps the signing identity on the tooltip", async () => {
+  const alice = { writerKeyFingerprint: "fp-alice", writerUserId: "alice" };
+  const view = renderDocumentInfoPanel({
+    attributionUserLabelResolver: (userId) =>
+      userId === "alice" ? "Alice" : null,
+    fallbackDocumentSummary: documentSummary,
+    loadDocumentInfo: async () => ({
+      ...documentInfo,
+      attribution: {
+        ...documentInfo.attribution,
+        characterBlame: {
+          totalCharacterCount: 6,
+          unattributedCharacterCount: 0,
+          writers: [{ ...alice, characterCount: 6 }],
+        },
+        contributors: [{ ...alice, opCount: 4 }],
+        fieldBlame: [{ ...alice, fieldKey: "firstName" }],
+      },
+    }),
+  });
+  openAttributionTab(view);
+
+  for (const value of ["4 ops", "6 characters"]) {
+    const cell = await view.findByText(value);
+    expect(cell.title).toBe("Alice · alice · fp-alice");
+    expect(cell.previousElementSibling?.textContent).toBe("Alice");
+  }
+  const field = view.getByText("First Name").nextElementSibling;
+  expect(field?.textContent).toBe("Alice");
+});
+
 test("attribution tab shows local-first attribution even without remote info", async () => {
   const view = renderDocumentInfoPanel({
     fallbackDocumentSummary: documentSummary,
