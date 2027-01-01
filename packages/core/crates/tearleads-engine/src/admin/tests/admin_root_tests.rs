@@ -471,6 +471,57 @@ fn answers_with_unknown_words_or_malformed_values_are_refused() {
     assert_eq!(counts, "counts.checked must be a finite number");
 }
 
+/// The words are those of `packages/validators/src/response/root`.
+#[test]
+fn every_word_of_the_api_is_accepted() {
+    for (name, pointer, words) in [
+        (
+            "organization identities",
+            "/identities/0/roster/status",
+            "active disabled",
+        ),
+        (
+            "jobs",
+            "/jobs/0/health",
+            "healthy running failing late neverRun",
+        ),
+        (
+            "job runs",
+            "/runs/0/status",
+            "running succeeded failed abandoned",
+        ),
+        ("job run", "/steps/0/status", "succeeded failed"),
+        (
+            "job run",
+            "/output/lines/0/level",
+            "debug error info log warn",
+        ),
+        ("ops health", "/purges/rows/0/status", "disabled deleting"),
+        #[cfg(feature = "billing")]
+        (
+            "organizations",
+            "/organizations/0/billingStatus",
+            "local trialing active disabled deleting purged",
+        ),
+        #[cfg(feature = "billing")]
+        (
+            "ops health",
+            "/seatSync/rows/0/conditions/0",
+            "failing stalled leaseExpired",
+        ),
+        #[cfg(feature = "billing")]
+        (
+            "organization revenuecat events",
+            "/events/0/role",
+            "target source",
+        ),
+    ] {
+        for word in words.split(' ') {
+            assert_eq!(refusal_if(name, pointer, json!(word)), None, "{word}");
+        }
+    }
+}
+
 #[cfg(feature = "billing")]
 #[test]
 fn billing_answers_with_unknown_words_are_refused() {

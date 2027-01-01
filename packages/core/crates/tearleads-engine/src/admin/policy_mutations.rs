@@ -1,20 +1,16 @@
-//! Core principal policy signing, ML-KEM-1024 member key wrapping/unwrapping,
-//! and server commit receipt verification.
+//! Core principal policy signing and server commit receipt verification.
 
 use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use tearleads_core::canonical::{StringSet, compare_canonical_strings};
-use tearleads_core::envelope::dek::{DekRecipient, WrappedDekRef, unwrap_dek, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::principal::{
     PrincipalState, principal_container_grant_root, principal_member_envelopes_root,
     principal_membership_root, principal_projection_root, principal_state_payload_ciphertext_hash,
 };
-use tearleads_core::keying::read_artifact;
-use tearleads_core::pqc::{
-    ML_KEM1024_PUBLIC_KEY_BYTES, ML_KEM1024_SECRET_KEY_BYTES, ml_dsa87_sign, ml_dsa87_verify,
-};
+use tearleads_core::keying::{JsValue, KeyingResult, read_artifact};
+use tearleads_core::pqc::{ml_dsa87_sign, ml_dsa87_verify};
 use zeroize::Zeroizing;
 
 #[path = "org/policy_parse.rs"]
@@ -22,6 +18,9 @@ pub(crate) mod parse;
 
 pub use self::parse::{
     AuthoredPolicyRequestRef, PolicyMutationResponseWire, compute_authored_policy_head,
+};
+pub use super::policy_member_keys::{
+    unwrap_principal_secret_with_key, wrap_principal_secret_for_members,
 };
 pub use super::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput, InitialOrgPolicyInput,
@@ -38,139 +37,7 @@ pub use super::policy_types::{
     build_projection_member, encode_organization_authority_descriptor,
     parse_organization_authority_descriptor,
 };
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync::{SyncError, artifact_from_json, hex_lower, is_sha256_hex};
-
-const ML_KEM1024_PK_OFFSET_IN_SK: usize = 1536;
-
-/// Wraps a principal's ML-KEM-1024 secret key for all target members, sorted by `userId`.
-///
-/// `members` are the entries of the policy that carries the key. They may name more
-/// users than `targets`.
-///
-/// # Errors
-/// Returns [`SyncError::RecipientBehind`] for a target that `checkpoints` is past,
-/// [`SyncError::Protocol`] for one that this device has not verified,
-/// [`SyncError::Keying`] for one whose devices belong to another identity than its
-/// entry commits to, and [`SyncError::Crypto`] or [`SyncError::Port`] if wrapping
-/// or RNG fails.
-pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
-    rng: &mut R,
-    principal_secret_key: &[u8],
-    members: &[PrincipalProjectionEntry],
-    targets: &[MemberEncryptionTarget],
-    checkpoints: &RecipientCheckpoints,
-) -> Result<Vec<PrincipalMemberEnvelope>, SyncError> {
-    if principal_secret_key.len() != ML_KEM1024_SECRET_KEY_BYTES {
-        return Err(SyncError::Crypto(format!(
-            "principal secret key must be {ML_KEM1024_SECRET_KEY_BYTES} bytes"
-        )));
-    }
-    if targets.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut ordered: Vec<&MemberEncryptionTarget> = targets.iter().collect();
-    tearleads_core::canonical::sort_stable_by(&mut ordered, |a, b| {
-        compare_canonical_strings(&a.user_id, &b.user_id)
-    });
-    let mut seeds = Vec::with_capacity(ordered.len());
-    let mut seen_users = tearleads_core::canonical::StringSet::new();
-    for target in &ordered {
-        if !seen_users.insert_str(target.user_id.as_str()) {
-            return Err(SyncError::Protocol(format!(
-                "duplicate member encryption target '{}'",
-                target.user_id
-            )));
-        }
-        if target.user_key_epoch < 1 || !is_sha256_hex(&target.user_device_state_hash) {
-            return Err(SyncError::protocol(
-                "invalid member encryption target epoch or device state hash",
-            ));
-        }
-        let member = members
-            .iter()
-            .find(|member| member.user_id == target.user_id)
-            .ok_or_else(|| {
-                SyncError::protocol("a key can only be wrapped for a member of the policy")
-            })?;
-        checkpoints.check_member(member, &target.user_device_state_hash)?;
-        let mut seed = Zeroizing::new([0_u8; 32]);
-        rng.fill_bytes(&mut *seed)?;
-        seeds.push(seed);
-    }
-    let recipients: Vec<DekRecipient<'_>> = ordered
-        .iter()
-        .zip(&seeds)
-        .map(|(t, s)| DekRecipient {
-            public_key: &t.public_key,
-            encapsulation_seed: &**s,
-        })
-        .collect();
-    let wrapped = wrap_dek(principal_secret_key, &recipients)
-        .map_err(|e| SyncError::Crypto(format!("failed to wrap principal secret key: {e}")))?;
-    Ok(ordered
-        .into_iter()
-        .zip(wrapped)
-        .map(|(t, w)| PrincipalMemberEnvelope {
-            user_id: t.user_id.clone(),
-            user_device_state_hash: t.user_device_state_hash.clone(),
-            user_key_epoch: t.user_key_epoch,
-            member_key_fingerprint: w.key_fingerprint,
-            kem_cipher_text: encode_canonical_base64(&w.kem_ciphertext),
-            wrapped_key: encode_canonical_base64(&w.wrapped_key),
-        })
-        .collect())
-}
-
-/// Unwraps a principal's ML-KEM-1024 secret key from `envelopes` using
-/// `member_secret_key` and verifies its embedded public key matches
-/// `expected_public_key_b64`.
-///
-/// # Errors
-/// Returns [`SyncError::Crypto`] if decryption fails or keys mismatch.
-pub fn unwrap_principal_secret_with_key(
-    envelopes: &[PrincipalMemberEnvelope],
-    member_secret_key: &[u8],
-    expected_public_key_b64: &str,
-) -> Result<Zeroizing<Vec<u8>>, SyncError> {
-    let mut decoded = Vec::with_capacity(envelopes.len());
-    for env in envelopes {
-        let ct = decode_canonical_base64(&env.kem_cipher_text)
-            .ok_or_else(|| SyncError::crypto("invalid base64 in envelope kemCipherText"))?;
-        let wk = decode_canonical_base64(&env.wrapped_key)
-            .ok_or_else(|| SyncError::crypto("invalid base64 in envelope wrappedKey"))?;
-        decoded.push((env.member_key_fingerprint.as_str(), ct, wk));
-    }
-    let refs: Vec<WrappedDekRef<'_>> = decoded
-        .iter()
-        .map(|(fp, ct, wk)| WrappedDekRef {
-            key_fingerprint: fp,
-            kem_ciphertext: ct,
-            wrapped_key: wk,
-        })
-        .collect();
-    let secret = unwrap_dek(refs, member_secret_key)
-        .map_err(|e| SyncError::Crypto(format!("failed to unwrap principal secret key: {e}")))?;
-    if !principal_secret_matches_public_key(&secret, expected_public_key_b64) {
-        return Err(SyncError::Crypto(
-            "unwrapped principal secret key does not match signed encapsulationPublicKey"
-                .to_owned(),
-        ));
-    }
-    Ok(secret)
-}
-
-fn principal_secret_matches_public_key(secret_key: &[u8], expected_public_key_b64: &str) -> bool {
-    if secret_key.len() != ML_KEM1024_SECRET_KEY_BYTES {
-        return false;
-    }
-    let Some(expected_pk) = decode_canonical_base64(expected_public_key_b64) else {
-        return false;
-    };
-    secret_key
-        .get(ML_KEM1024_PK_OFFSET_IN_SK..ML_KEM1024_PK_OFFSET_IN_SK + ML_KEM1024_PUBLIC_KEY_BYTES)
-        .is_some_and(|pk| pk == expected_pk.as_slice())
-}
+use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
 /// Low-level input to [`sign_principal_policy_request`].
 #[derive(Debug, Clone)]
@@ -205,6 +72,58 @@ pub struct SignPrincipalPolicyInput<'a> {
     pub container_mutations: Option<&'a [Value]>,
 }
 
+impl<'a> SignPrincipalPolicyInput<'a> {
+    /// The first policy of a principal, without grants. It has no key yet.
+    pub(crate) const fn first(
+        principal_type: &'a str,
+        principal_id: &'a str,
+        payload_ciphertext: &'a str,
+        projection: &'a [PrincipalProjectionEntry],
+        signed_at: &'a str,
+    ) -> Self {
+        Self {
+            principal_type,
+            principal_id,
+            version: 1,
+            prev_state_hash: None,
+            key_epoch: 0,
+            encapsulation_public_key: "",
+            key_fingerprint: "",
+            payload_ciphertext,
+            external_authority: None,
+            signed_at,
+            projection,
+            grants: &[],
+            member_envelopes: &[],
+            container_mutations: None,
+        }
+    }
+
+    /// The policy after `current`, with the same key, payload, members and grants.
+    pub(super) fn after(
+        principal_type: &'a str,
+        current: &'a CurrentPrincipalPolicySnapshot,
+        signed_at: &'a str,
+    ) -> Self {
+        Self {
+            principal_type,
+            principal_id: &current.head.principal_id,
+            version: current.head.version + 1,
+            prev_state_hash: Some(&current.head.state_hash),
+            key_epoch: current.head.key_epoch,
+            encapsulation_public_key: &current.encapsulation_public_key,
+            key_fingerprint: &current.head.key_fingerprint,
+            payload_ciphertext: &current.payload_ciphertext,
+            external_authority: None,
+            signed_at,
+            projection: &current.projection,
+            grants: &current.grants,
+            member_envelopes: &current.member_envelopes,
+            container_mutations: None,
+        }
+    }
+}
+
 /// Computes all five cryptographic roots via `tearleads-core`, normalizes the
 /// unsigned `PrincipalState`, signs its canonical frame with ML-DSA-87, and
 /// returns the wire `PutPrincipalPolicyRequest` JSON plus its verified head.
@@ -226,8 +145,12 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
         input.version.saturating_sub(1),
         input.prev_state_hash.unwrap_or_default(),
     )?;
-    assert_envelopes_match_projection(input.projection, input.member_envelopes)?;
-    let (proj_json, grants_json, envs_json, roots) = compute_policy_collection_roots(
+    assert_users_match_projection(
+        input.projection,
+        input.member_envelopes.iter().map(|e| e.user_id.as_str()),
+        "member key envelopes",
+    )?;
+    let lists = compute_policy_collections(
         input.projection,
         input.grants,
         input.member_envelopes,
@@ -243,11 +166,11 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
         "encapsulationPublicKey": input.encapsulation_public_key,
         "keyFingerprint": input.key_fingerprint,
         "membershipMode": "projection",
-        "membershipRoot": roots.membership_root,
-        "memberEnvelopesRoot": roots.member_envelopes_root,
-        "projectionRoot": roots.projection_root,
-        "grantRoot": roots.grant_root,
-        "payloadCiphertextHash": roots.payload_ciphertext_hash,
+        "membershipRoot": lists.membership_root,
+        "memberEnvelopesRoot": lists.member_envelopes_root,
+        "projectionRoot": lists.projection_root,
+        "grantRoot": lists.grant_root,
+        "payloadCiphertextHash": lists.payload_ciphertext_hash,
         "memberCount": input.projection.len(),
         "grantCount": input.grants.len(),
         "externalAuthority": input.external_authority.map_or(Value::Null, PrincipalHeadRef::to_json),
@@ -278,9 +201,9 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
     let mut request_json = crate::json_obj! {
         "state": state_val,
         "encryptedPayload": crate::json_obj! { "ciphertext": input.payload_ciphertext },
-        "projection": proj_json,
-        "grants": grants_json,
-        "memberEnvelopes": envs_json,
+        "projection": lists.projection,
+        "grants": lists.grants,
+        "memberEnvelopes": lists.member_envelopes,
     };
     if let Some(mutations) = input.container_mutations
         && let Some(obj) = request_json.as_object_mut()
@@ -304,7 +227,11 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
     })
 }
 
-pub(super) struct PolicyCollectionRoots {
+/// The lists of a policy, each in canonical order, and what its signed state says of them.
+pub(super) struct PolicyCollections {
+    pub(super) projection: Value,
+    pub(super) grants: Value,
+    pub(super) member_envelopes: Value,
     pub(super) membership_root: String,
     pub(super) projection_root: String,
     pub(super) grant_root: String,
@@ -312,75 +239,69 @@ pub(super) struct PolicyCollectionRoots {
     pub(super) payload_ciphertext_hash: String,
 }
 
-pub(super) fn compute_policy_collection_roots(
-    projection_in: &[PrincipalProjectionEntry],
-    grants_in: &[PrincipalGrantEntry],
-    envelopes_in: &[PrincipalMemberEnvelope],
+pub(super) fn compute_policy_collections(
+    projection: &[PrincipalProjectionEntry],
+    grants: &[PrincipalGrantEntry],
+    envelopes: &[PrincipalMemberEnvelope],
     payload_ciphertext: &str,
-) -> Result<(Value, Value, Value, PolicyCollectionRoots), SyncError> {
-    let mut projection = projection_in.to_vec();
-    tearleads_core::canonical::sort_stable_by(&mut projection, |a, b| {
-        compare_canonical_strings(&a.user_id, &b.user_id)
-    });
-    let mut grants = grants_in.to_vec();
-    tearleads_core::canonical::sort_stable_by(&mut grants, |a, b| {
-        compare_canonical_strings(&a.container_id, &b.container_id)
-    });
-    let mut envelopes = envelopes_in.to_vec();
-    tearleads_core::canonical::sort_stable_by(&mut envelopes, |a, b| {
-        compare_canonical_strings(&a.user_id, &b.user_id)
-    });
-
-    let members_json = Value::Array(
-        projection
-            .iter()
-            .map(|m| crate::json_obj! { "userId": &m.user_id })
-            .collect(),
-    );
-    let proj_json = Value::Array(
-        projection
-            .iter()
-            .map(PrincipalProjectionEntry::to_json)
-            .collect(),
-    );
-    let grants_json = Value::Array(grants.iter().map(PrincipalGrantEntry::to_json).collect());
-    let envs_json = Value::Array(
-        envelopes
-            .iter()
-            .map(PrincipalMemberEnvelope::to_json)
-            .collect(),
-    );
-
-    let m_art = artifact_from_json(&members_json)?;
-    let p_art = artifact_from_json(&proj_json)?;
-    let g_art = artifact_from_json(&grants_json)?;
-    let e_art = artifact_from_json(&envs_json)?;
-    let roots = PolicyCollectionRoots {
-        membership_root: hex_lower(&read_artifact(
-            Some(&m_art),
-            "members",
-            principal_membership_root,
-        )??),
-        projection_root: hex_lower(&read_artifact(
-            Some(&p_art),
-            "projection",
-            principal_projection_root,
-        )??),
-        grant_root: hex_lower(&read_artifact(
-            Some(&g_art),
-            "grants",
-            principal_container_grant_root,
-        )??),
-        member_envelopes_root: hex_lower(&read_artifact(
-            Some(&e_art),
-            "memberEnvelopes",
-            principal_member_envelopes_root,
-        )??),
+) -> Result<PolicyCollections, SyncError> {
+    let (_, membership_root) = list_and_root(
+        projection,
+        |member| &member.user_id,
+        |member| crate::json_obj! { "userId": &member.user_id },
+        "members",
+        principal_membership_root,
+    )?;
+    let (projection, projection_root) = list_and_root(
+        projection,
+        |member| &member.user_id,
+        PrincipalProjectionEntry::to_json,
+        "projection",
+        principal_projection_root,
+    )?;
+    let (grants, grant_root) = list_and_root(
+        grants,
+        |grant| &grant.container_id,
+        PrincipalGrantEntry::to_json,
+        "grants",
+        principal_container_grant_root,
+    )?;
+    let (member_envelopes, member_envelopes_root) = list_and_root(
+        envelopes,
+        |envelope| &envelope.user_id,
+        PrincipalMemberEnvelope::to_json,
+        "memberEnvelopes",
+        principal_member_envelopes_root,
+    )?;
+    Ok(PolicyCollections {
+        projection,
+        grants,
+        member_envelopes,
+        membership_root,
+        projection_root,
+        grant_root,
+        member_envelopes_root,
         payload_ciphertext_hash: hex_lower(&principal_state_payload_ciphertext_hash(
             payload_ciphertext,
         )),
-    };
-    Ok((proj_json, grants_json, envs_json, roots))
+    })
+}
+
+/// `items` as a JSON list in the canonical order of their IDs, and the root of that list.
+fn list_and_root<T>(
+    items: &[T],
+    id: fn(&T) -> &str,
+    to_json: fn(&T) -> Value,
+    name: &'static str,
+    root: for<'t> fn(JsValue<'t>) -> KeyingResult<[u8; 32]>,
+) -> Result<(Value, String), SyncError> {
+    let mut ordered: Vec<&T> = items.iter().collect();
+    tearleads_core::canonical::sort_stable_by(&mut ordered, |a, b| {
+        compare_canonical_strings(id(a), id(b))
+    });
+    let list = Value::Array(ordered.into_iter().map(to_json).collect());
+    let root = read_artifact(Some(&artifact_from_json(&list)?), name, root)??;
+    Ok((list, hex_lower(&root)))
 }
 
 /// Verifies a server `PrincipalPolicyMutationResponse` against the exact
@@ -422,38 +343,27 @@ pub(super) fn assert_targets_match_projection(
     projection: &[PrincipalProjectionEntry],
     targets: &[MemberEncryptionTarget],
 ) -> Result<(), SyncError> {
-    let proj_ids = collect_unique_user_ids(
-        projection.iter().map(|m| m.user_id.as_str()),
-        "principal projection",
-    )?;
-    let target_ids = collect_unique_user_ids(
+    assert_users_match_projection(
+        projection,
         targets.iter().map(|t| t.user_id.as_str()),
         "member encryption targets",
-    )?;
-    if proj_ids != target_ids {
-        return Err(SyncError::protocol(
-            "member encryption targets must match principal projection users 1:1",
-        ));
-    }
-    Ok(())
+    )
 }
 
-fn assert_envelopes_match_projection(
+/// Checks that `user_ids`, which are called `label`, are those of `projection`, each once.
+fn assert_users_match_projection<'a>(
     projection: &[PrincipalProjectionEntry],
-    envelopes: &[PrincipalMemberEnvelope],
+    user_ids: impl Iterator<Item = &'a str>,
+    label: &str,
 ) -> Result<(), SyncError> {
-    let proj_ids = collect_unique_user_ids(
+    let members = collect_unique_user_ids(
         projection.iter().map(|m| m.user_id.as_str()),
         "principal projection",
     )?;
-    let env_ids = collect_unique_user_ids(
-        envelopes.iter().map(|e| e.user_id.as_str()),
-        "member key envelopes",
-    )?;
-    if proj_ids != env_ids {
-        return Err(SyncError::protocol(
-            "member key envelopes must match principal projection users 1:1",
-        ));
+    if collect_unique_user_ids(user_ids, label)? != members {
+        return Err(SyncError::Protocol(format!(
+            "{label} must match principal projection users 1:1"
+        )));
     }
     Ok(())
 }

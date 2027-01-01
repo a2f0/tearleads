@@ -27,7 +27,7 @@ use crate::admin::policy_history::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, principal_history_scope_id,
 };
 use crate::admin::policy_history_resume::parse_history_prefix_progress_v2;
-use crate::admin::policy_mutations_grants::{
+use crate::admin::policy_mutations_ops::{
     OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
     build_set_group_container_grant_policy,
 };

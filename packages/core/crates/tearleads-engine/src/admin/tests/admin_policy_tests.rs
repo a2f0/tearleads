@@ -12,15 +12,15 @@ use crate::admin::policy_mutations::{
     AuthoredPolicyRequestRef, PolicyMutationResponseWire, assert_principal_policy_mutation_receipt,
     compute_authored_policy_head, unwrap_principal_secret_with_key,
 };
-use crate::admin::policy_mutations_grants::{
-    OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
-    build_revoke_group_container_grant_policy, build_set_group_container_grant_policy,
-};
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput, InitialOrgPolicyInput,
     RemoveGroupMemberInput, build_add_group_member_policy, build_initial_group_policy,
     build_initial_organization_policy, build_remove_group_member_policy,
     build_rotate_group_key_policy,
+};
+use crate::admin::policy_mutations_ops::{
+    OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
+    build_revoke_group_container_grant_policy, build_set_group_container_grant_policy,
 };
 use crate::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, OrganizationAuthorityDescriptor,

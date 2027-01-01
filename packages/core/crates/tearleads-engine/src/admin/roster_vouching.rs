@@ -16,8 +16,8 @@ use super::policy_types::PrincipalHeadRef;
 pub use super::roster_vouching_cache::pin_bundle_fingerprint;
 use super::roster_vouching_history::{
     MembersHistoryTarget, RosterAdmissionEnv, VerifiedMemberEnvelopes, VerifiedMembersHistory,
-    VerifiedPolicyProjectionRef, VerifiedPolicyState, VerifiedProjectionMember,
-    load_verified_members_history,
+    VerifiedPolicyEntry, VerifiedPolicyProjectionRef, VerifiedPolicyState,
+    VerifiedProjectionMember, load_verified_members_history,
 };
 use super::roster_vouching_session::RosterVouching;
 use crate::sync::SyncError;
@@ -202,26 +202,10 @@ where
         return Ok(false);
     };
     let state = start.state()?;
-    let signer_user_id = state.signer_user_id()?;
-    if signer_user_id == target.user_id {
+    let Some(signer_pin) = admission_signer(env, start, target.user_id, target.pin)? else {
         return Ok(false);
-    }
+    };
     let projection = start.projection()?;
-    let Some(member) = projection.find_member(target.user_id) else {
-        return Ok(false);
-    };
-    assert_identity_commitment(env.cache.api_origin(), member, target.pin)?;
-
-    let Some(signer_pin) = env
-        .cache
-        .load_pin(env.storage, env.client, signer_user_id)?
-    else {
-        return Ok(false);
-    };
-    assert_admission_signer_matches(env, state, &signer_pin)?;
-    if let Some(signer_member) = projection.find_member(signer_user_id) {
-        assert_identity_commitment(env.cache.api_origin(), signer_member, &signer_pin)?;
-    }
 
     let Some(envelopes) = load_verified_state_envelopes(env, members, state, projection)? else {
         return Ok(false);
@@ -242,7 +226,7 @@ where
             env,
             members,
             &VouchTarget {
-                user_id: signer_user_id,
+                user_id: state.signer_user_id()?,
                 pin: &signer_pin,
                 at_version: start_version - 1,
                 current: false,
@@ -283,6 +267,55 @@ pub(super) fn assert_identity_commitment(
     pin: &TrustedUserIdentityPin,
 ) -> Result<(), SyncError> {
     assert_member_fingerprint_matches(api_origin, member.identity_bundle_fingerprint(), pin)
+}
+
+/// The pinned identity of whoever signed `start`, the state that made `user_id` a member.
+/// `None` if they signed it themselves, or there is no identity to pin. Both have to be the
+/// people whom the state names.
+pub(super) fn admission_signer<S, H, K>(
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
+    start: &VerifiedPolicyEntry,
+    user_id: &str,
+    pin: &TrustedUserIdentityPin,
+) -> Result<Option<TrustedUserIdentityPin>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let state = start.state()?;
+    if state.signer_user_id()? == user_id {
+        return Ok(None);
+    }
+    let projection = start.projection()?;
+    let Some(member) = projection.find_member(user_id) else {
+        return Ok(None);
+    };
+    assert_identity_commitment(env.cache.api_origin(), member, pin)?;
+    state_signer(env, state, projection)
+}
+
+/// The pinned identity of whoever signed `state`, or `None` if there is none to pin. Its key
+/// has to be the one that signed, and its identity the one in `projection`, if it is there.
+pub(super) fn state_signer<S, H, K>(
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
+    state: VerifiedPolicyState<'_>,
+    projection: VerifiedPolicyProjectionRef<'_>,
+) -> Result<Option<TrustedUserIdentityPin>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let user_id = state.signer_user_id()?;
+    let Some(pin) = env.cache.load_pin(env.storage, env.client, user_id)? else {
+        return Ok(None);
+    };
+    assert_admission_signer_matches(env, state, &pin)?;
+    if let Some(member) = projection.find_member(user_id) {
+        assert_identity_commitment(env.cache.api_origin(), member, &pin)?;
+    }
+    Ok(Some(pin))
 }
 
 pub(super) fn assert_admission_signer_matches<S, H, K>(

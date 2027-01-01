@@ -13,8 +13,8 @@ use super::policy_mutations::{
     unwrap_principal_secret_with_key, wrap_principal_secret_for_members,
 };
 pub use super::policy_mutations_grants::{
-    OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
-    build_revoke_group_container_grant_policy, build_set_group_container_grant_policy,
+    build_organization_directory_successor_policy, build_revoke_group_container_grant_policy,
+    build_set_group_container_grant_policy,
 };
 use super::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, OrganizationAuthorityDescriptor,
@@ -106,6 +106,29 @@ pub struct RemoveGroupMemberInput<'a> {
     pub remaining_member_targets: &'a [MemberEncryptionTarget],
 }
 
+/// Inputs for [`build_organization_directory_successor_policy`].
+#[derive(Clone)]
+pub struct OrgDirectorySuccessorInput<'a> {
+    /// Verified current organization policy snapshot.
+    pub current: &'a CurrentPrincipalPolicySnapshot,
+    /// Next v2 authority descriptor (updated `groupHeads`).
+    pub next_descriptor: &'a OrganizationAuthorityDescriptor,
+    /// Current Admins projection (organization policy must mirror Admins).
+    pub admin_projection: &'a [PrincipalProjectionEntry],
+    /// Admins' user encryption targets.
+    pub admin_targets: &'a [MemberEncryptionTarget],
+    /// The signer's ML-KEM-1024 secret key, to keep the organization key when
+    /// the only change is an added admin. Without it the key is rotated.
+    pub signer_encryption_secret_key: Option<&'a [u8]>,
+    /// Canonical ISO-8601 timestamp.
+    pub signed_at: &'a str,
+}
+
+tearleads_core::debug_fields! { |it| OrgDirectorySuccessorInput<'_> {
+    organization_id = it.next_descriptor.organization_id,
+    group_heads_len = it.next_descriptor.group_heads.len(), admin_count = it.admin_projection.len()
+} }
+
 /// Builds and signs a version-1 initial group policy with a fresh ML-KEM-1024 keypair.
 ///
 /// # Errors
@@ -115,37 +138,21 @@ pub fn build_initial_group_policy<R: RngPort + ?Sized>(
     signer: &PrincipalSigner<'_>,
     input: &InitialGroupPolicyInput<'_>,
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
-    assert_targets_match_projection(input.initial_projection, input.initial_member_targets)?;
-    let (pk, sk) = generate_principal_kem(rng)?;
-    let envelopes = wrap_principal_secret_for_members(
-        rng,
-        &sk,
-        input.initial_projection,
-        input.initial_member_targets,
-        &signer.checkpoints,
-    )?;
-    let pk_b64 = encode_canonical_base64(&pk);
-    let key_fp = hex_lower(&sha256_bytes(&pk));
-    sign_principal_policy_request(
+    sign_policy_with_new_key(
         rng,
         signer,
         &SignPrincipalPolicyInput {
-            principal_type: "group",
-            principal_id: input.group_id,
-            version: 1,
-            prev_state_hash: None,
-            key_epoch: 1,
-            encapsulation_public_key: &pk_b64,
-            key_fingerprint: &key_fp,
-            payload_ciphertext: input.payload_ciphertext,
             external_authority: input.external_authority,
-            signed_at: input.signed_at,
-            projection: input.initial_projection,
             grants: input.initial_grants,
-            member_envelopes: &envelopes,
-            container_mutations: None,
+            ..SignPrincipalPolicyInput::first(
+                "group",
+                input.group_id,
+                input.payload_ciphertext,
+                input.initial_projection,
+                input.signed_at,
+            )
         },
-        Some(sk),
+        input.initial_member_targets,
     )
 }
 
@@ -158,47 +165,23 @@ pub fn build_initial_organization_policy<R: RngPort + ?Sized>(
     signer: &PrincipalSigner<'_>,
     input: &InitialOrgPolicyInput<'_>,
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
-    assert_targets_match_projection(
-        std::slice::from_ref(input.founder_projection),
-        std::slice::from_ref(input.founder_target),
-    )?;
     let descriptor = OrganizationAuthorityDescriptor {
         organization_id: input.organization_id.to_owned(),
         admin_group_id: input.admin_group_id.to_owned(),
         member_group_id: input.member_group_id.to_owned(),
         group_heads: input.group_heads.to_vec(),
     };
-    let payload_ct = encode_organization_authority_descriptor(&descriptor)?;
-    let (pk, sk) = generate_principal_kem(rng)?;
-    let envelopes = wrap_principal_secret_for_members(
-        rng,
-        &sk,
-        std::slice::from_ref(input.founder_projection),
-        std::slice::from_ref(input.founder_target),
-        &signer.checkpoints,
-    )?;
-    let pk_b64 = encode_canonical_base64(&pk);
-    let key_fp = hex_lower(&sha256_bytes(&pk));
-    sign_principal_policy_request(
+    sign_policy_with_new_key(
         rng,
         signer,
-        &SignPrincipalPolicyInput {
-            principal_type: "organization",
-            principal_id: input.organization_id,
-            version: 1,
-            prev_state_hash: None,
-            key_epoch: 1,
-            encapsulation_public_key: &pk_b64,
-            key_fingerprint: &key_fp,
-            payload_ciphertext: &payload_ct,
-            external_authority: None,
-            signed_at: input.signed_at,
-            projection: std::slice::from_ref(input.founder_projection),
-            grants: &[],
-            member_envelopes: &envelopes,
-            container_mutations: None,
-        },
-        Some(sk),
+        &SignPrincipalPolicyInput::first(
+            "organization",
+            input.organization_id,
+            &encode_organization_authority_descriptor(&descriptor)?,
+            std::slice::from_ref(input.founder_projection),
+            input.signed_at,
+        ),
+        std::slice::from_ref(input.founder_target),
     )
 }
 
@@ -237,45 +220,23 @@ pub fn build_add_group_member_policy<R: RngPort + ?Sized>(
         members_with_an_older_key(cur, input.current_member_targets, &signer.checkpoints)?;
     if direct_admin
         && outdated.is_empty()
-        && let Some(signer_sk) = input.signer_encryption_secret_key
-        && let Ok(group_sk) = unwrap_principal_secret_with_key(
-            &cur.member_envelopes,
-            signer_sk,
-            &cur.encapsulation_public_key,
-        )
-    {
-        let mut added = wrap_principal_secret_for_members(
+        && let Some(envelopes) = wrap_current_key_for_added(
             rng,
-            &group_sk,
-            std::slice::from_ref(input.target_member),
+            signer,
+            cur,
+            input.signer_encryption_secret_key,
+            &next_projection,
             std::slice::from_ref(input.target_encryption),
-            &signer.checkpoints,
-        )?;
-        let mut envelopes: Vec<PrincipalMemberEnvelope> = cur
-            .member_envelopes
-            .iter()
-            .filter(|e| e.user_id != input.target_member.user_id)
-            .cloned()
-            .collect();
-        envelopes.append(&mut added);
+        )?
+    {
         return sign_principal_policy_request(
             rng,
             signer,
             &SignPrincipalPolicyInput {
-                principal_type: "group",
-                principal_id: &cur.head.principal_id,
-                version: cur.head.version + 1,
-                prev_state_hash: Some(&cur.head.state_hash),
-                key_epoch: cur.head.key_epoch,
-                encapsulation_public_key: &cur.encapsulation_public_key,
-                key_fingerprint: &cur.head.key_fingerprint,
-                payload_ciphertext: &cur.payload_ciphertext,
-                external_authority: None,
-                signed_at: input.context.signed_at,
                 projection: &next_projection,
-                grants: &cur.grants,
                 member_envelopes: &envelopes,
                 container_mutations: input.context.container_mutations,
+                ..SignPrincipalPolicyInput::after("group", cur, input.context.signed_at)
             },
             None,
         );
@@ -359,49 +320,105 @@ pub(super) fn build_rotated_group_policy<R: RngPort + ?Sized>(
     next_grants: &[PrincipalGrantEntry],
     member_targets: &[MemberEncryptionTarget],
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
-    assert_targets_match_projection(next_projection, member_targets)?;
     let cur = context.current;
-    let ext_auth = resolve_ext_auth(cur, signer.user_id, context.external_authority)?;
-    let (pk, sk) = generate_principal_kem(rng)?;
+    sign_policy_with_new_key(
+        rng,
+        signer,
+        &SignPrincipalPolicyInput {
+            external_authority: resolve_ext_auth(cur, signer.user_id, context.external_authority)?,
+            projection: next_projection,
+            grants: next_grants,
+            container_mutations: context.container_mutations,
+            ..SignPrincipalPolicyInput::after("group", cur, context.signed_at)
+        },
+        member_targets,
+    )
+}
+
+/// A new ML-KEM-1024 key pair of a principal.
+pub(crate) struct PrincipalKey {
+    /// Canonical base64 public key.
+    pub(crate) public_key: String,
+    /// SHA-256 hex fingerprint of the public key.
+    pub(crate) fingerprint: String,
+    pub(crate) secret_key: Zeroizing<Vec<u8>>,
+}
+
+impl PrincipalKey {
+    pub(crate) fn generate<R: RngPort + ?Sized>(rng: &mut R) -> Result<Self, SyncError> {
+        let mut seed = Zeroizing::new([0_u8; 64]);
+        rng.fill_bytes(&mut *seed)?;
+        let (public_key, secret_key) = ml_kem1024_keygen(&*seed)?;
+        Ok(Self {
+            public_key: encode_canonical_base64(&public_key),
+            fingerprint: hex_lower(&sha256_bytes(&public_key)),
+            secret_key: Zeroizing::new(secret_key),
+        })
+    }
+}
+
+/// Signs `policy` with a new key, which is wrapped for `targets` and has the epoch after
+/// the one in `policy`.
+pub(super) fn sign_policy_with_new_key<R: RngPort + ?Sized>(
+    rng: &mut R,
+    signer: &PrincipalSigner<'_>,
+    policy: &SignPrincipalPolicyInput<'_>,
+    targets: &[MemberEncryptionTarget],
+) -> Result<SignedPrincipalPolicyOutput, SyncError> {
+    assert_targets_match_projection(policy.projection, targets)?;
+    let key = PrincipalKey::generate(rng)?;
     let envelopes = wrap_principal_secret_for_members(
         rng,
-        &sk,
-        next_projection,
-        member_targets,
+        &key.secret_key,
+        policy.projection,
+        targets,
         &signer.checkpoints,
     )?;
-    let pk_b64 = encode_canonical_base64(&pk);
-    let key_fp = hex_lower(&sha256_bytes(&pk));
     sign_principal_policy_request(
         rng,
         signer,
         &SignPrincipalPolicyInput {
-            principal_type: "group",
-            principal_id: &cur.head.principal_id,
-            version: cur.head.version + 1,
-            prev_state_hash: Some(&cur.head.state_hash),
-            key_epoch: cur.head.key_epoch + 1,
-            encapsulation_public_key: &pk_b64,
-            key_fingerprint: &key_fp,
-            payload_ciphertext: &cur.payload_ciphertext,
-            external_authority: ext_auth,
-            signed_at: context.signed_at,
-            projection: next_projection,
-            grants: next_grants,
+            key_epoch: policy.key_epoch + 1,
+            encapsulation_public_key: &key.public_key,
+            key_fingerprint: &key.fingerprint,
             member_envelopes: &envelopes,
-            container_mutations: context.container_mutations,
+            ..policy.clone()
         },
-        Some(sk),
+        Some(key.secret_key),
     )
 }
 
-pub(super) fn generate_principal_kem<R: RngPort + ?Sized>(
+/// The envelopes of `current` with one for each of `added`, who are in the next
+/// projection `members`. `None` if the signer cannot open the key, so that it has to be
+/// rotated.
+pub(super) fn wrap_current_key_for_added<R: RngPort + ?Sized>(
     rng: &mut R,
-) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), SyncError> {
-    let mut seed = Zeroizing::new([0_u8; 64]);
-    rng.fill_bytes(&mut *seed)?;
-    let (pk, sk) = ml_kem1024_keygen(&*seed)?;
-    Ok((pk, Zeroizing::new(sk)))
+    signer: &PrincipalSigner<'_>,
+    current: &CurrentPrincipalPolicySnapshot,
+    signer_secret_key: Option<&[u8]>,
+    members: &[PrincipalProjectionEntry],
+    added: &[MemberEncryptionTarget],
+) -> Result<Option<Vec<PrincipalMemberEnvelope>>, SyncError> {
+    let Some(secret) = signer_secret_key.and_then(|secret_key| {
+        let public_key = &current.encapsulation_public_key;
+        unwrap_principal_secret_with_key(&current.member_envelopes, secret_key, public_key).ok()
+    }) else {
+        return Ok(None);
+    };
+    let mut envelopes: Vec<PrincipalMemberEnvelope> = current
+        .member_envelopes
+        .iter()
+        .filter(|e| added.iter().all(|t| t.user_id != e.user_id))
+        .cloned()
+        .collect();
+    envelopes.append(&mut wrap_principal_secret_for_members(
+        rng,
+        &secret,
+        members,
+        added,
+        &signer.checkpoints,
+    )?);
+    Ok(Some(envelopes))
 }
 
 fn is_direct_admin(projection: &[PrincipalProjectionEntry], user_id: &str) -> bool {

@@ -5,8 +5,8 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::principal_policy::{
-    claim_principal_mutation_journal, clear_principal_mutation_journal,
-    get_principal_mutation_journal,
+    PrincipalMutationJournalRow, claim_principal_mutation_journal,
+    clear_principal_mutation_journal, get_principal_mutation_journal,
 };
 use tearleads_core::canonical::canonicalize_json;
 use tearleads_core::hash::sha256_bytes;
@@ -72,36 +72,36 @@ pub enum AuthoredPrincipalMutation {
 }
 
 impl AuthoredPrincipalMutation {
+    /// What the change is called in the journal, its group and its signed request.
+    const fn parts(&self) -> (&'static str, &String, &Value) {
+        match self {
+            Self::Compound { group_id, request } => ("compound", group_id, request),
+            Self::GroupCreate { group_id, request } => ("group-create", group_id, request),
+            Self::GroupDelete { group_id, request } => ("group-delete", group_id, request),
+        }
+    }
+
     /// The signed request that this submits.
     #[must_use]
     pub const fn request(&self) -> &Value {
-        match self {
-            Self::Compound { request, .. }
-            | Self::GroupCreate { request, .. }
-            | Self::GroupDelete { request, .. } => request,
-        }
+        self.parts().2
     }
 
     /// Serializes to wire journal tuple `{ kind, groupId, request }`.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        match self {
-            Self::Compound { group_id, request } => crate::json_obj! {
-                "kind": "compound",
-                "groupId": group_id,
-                "request": request,
-            },
-            Self::GroupCreate { group_id, request } => crate::json_obj! {
-                "kind": "group-create",
-                "groupId": group_id,
-                "request": request,
-            },
-            Self::GroupDelete { group_id, request } => crate::json_obj! {
-                "kind": "group-delete",
-                "groupId": group_id,
-                "request": request,
-            },
-        }
+        let (kind, group_id, request) = self.parts();
+        crate::json_obj! { "kind": kind, "groupId": group_id, "request": request }
+    }
+
+    /// [`Self::to_json`] in canonical form. Errors call this the `name` mutation.
+    fn canonical_json(&self, name: &str) -> Result<String, SyncError> {
+        let raw = serde_json::to_string(&self.to_json()).map_err(|e| {
+            SyncError::Protocol(format!("failed to serialize {name} mutation: {e}"))
+        })?;
+        canonicalize_json(&raw).map_err(|e| {
+            SyncError::Protocol(format!("failed to canonicalize {name} mutation: {e}"))
+        })
     }
 }
 
@@ -215,28 +215,16 @@ where
     )?;
     claim_principal_mutation_journal(storage, &row)?;
     let opened = open_principal_mutation(scope, &row, signing_keys.public_key)?;
-    match dispatch_mutation_http(
-        storage,
-        client,
-        &scope.organization_id,
-        &opened,
-        read_model_cursor,
-    ) {
-        Ok(resp) => {
-            if let Err(err) = assert_authored_principal_operation_receipt(
-                &opened,
-                OperationReceiptResponseWire::from_wire(&resp),
-            ) {
-                return Ok(JournalSubmitOutcome::OutcomeUnknown { error: err });
-            }
+    match send_mutation(storage, client, scope, &opened, read_model_cursor) {
+        Ok(response) => {
             let _ = clear_principal_mutation_journal(storage, &row)?;
-            Ok(JournalSubmitOutcome::Committed { response: resp })
+            Ok(JournalSubmitOutcome::Committed { response })
         }
-        Err(err) if is_known_initial_refusal(&err) => {
+        Err(error) if is_known_initial_refusal(&error) => {
             let _ = clear_principal_mutation_journal(storage, &row)?;
-            Ok(JournalSubmitOutcome::InitialRefusal { error: err })
+            Ok(JournalSubmitOutcome::InitialRefusal { error })
         }
-        Err(err) => Ok(JournalSubmitOutcome::OutcomeUnknown { error: err }),
+        Err(error) => Ok(JournalSubmitOutcome::OutcomeUnknown { error }),
     }
 }
 
@@ -260,32 +248,16 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let scope_id = principal_mutation_journal_scope_id(scope)?;
-    let Some(row) = get_principal_mutation_journal(storage, &scope_id)? else {
+    let Some(row) = pending_row(storage, scope)? else {
         return Ok(JournalRecoveryOutcome::NothingPending);
     };
     let mutation = open_principal_mutation(scope, &row, signing_public_key)?;
-    match dispatch_mutation_http(
-        storage,
-        client,
-        &scope.organization_id,
-        &mutation,
-        read_model_cursor,
-    ) {
-        Ok(resp) => {
-            if let Err(err) = assert_authored_principal_operation_receipt(
-                &mutation,
-                OperationReceiptResponseWire::from_wire(&resp),
-            ) {
-                return Ok(JournalRecoveryOutcome::OutcomeUnknown { error: err });
-            }
+    match send_mutation(storage, client, scope, &mutation, read_model_cursor) {
+        Ok(response) => {
             let _ = clear_principal_mutation_journal(storage, &row)?;
-            Ok(JournalRecoveryOutcome::Recovered {
-                mutation,
-                response: resp,
-            })
+            Ok(JournalRecoveryOutcome::Recovered { mutation, response })
         }
-        Err(err) => Ok(JournalRecoveryOutcome::OutcomeUnknown { error: err }),
+        Err(error) => Ok(JournalRecoveryOutcome::OutcomeUnknown { error }),
     }
 }
 
@@ -303,8 +275,7 @@ pub fn read_journaled_principal_mutation<S: StoragePort + ?Sized>(
     signing_public_key: &[u8],
 ) -> Result<JournalReadResult, SyncError> {
     assert_key_matches_scope(scope, signing_public_key)?;
-    let scope_id = principal_mutation_journal_scope_id(scope)?;
-    let Some(row) = get_principal_mutation_journal(storage, &scope_id)? else {
+    let Some(row) = pending_row(storage, scope)? else {
         return Ok(JournalReadResult::Empty);
     };
     match open_principal_mutation(scope, &row, signing_public_key) {
@@ -341,21 +312,12 @@ pub fn abandon_journaled_principal_mutation<S: StoragePort + ?Sized>(
             "abandoning authored work requires acknowledging its unknown outcome",
         ));
     }
-    let expected_raw = serde_json::to_string(&expected_mutation.to_json())
-        .map_err(|e| SyncError::Protocol(format!("failed to serialize expected mutation: {e}")))?;
-    let expected_canon = canonicalize_json(&expected_raw).map_err(|e| {
-        SyncError::Protocol(format!("failed to canonicalize expected mutation: {e}"))
-    })?;
-    let scope_id = principal_mutation_journal_scope_id(scope)?;
-    let Some(row) = get_principal_mutation_journal(storage, &scope_id)? else {
+    let expected = expected_mutation.canonical_json("expected")?;
+    let Some(row) = pending_row(storage, scope)? else {
         return Ok(false);
     };
-    let opened = open_principal_mutation(scope, &row, signing_public_key)?;
-    let saved_raw = serde_json::to_string(&opened.to_json())
-        .map_err(|e| SyncError::Protocol(format!("failed to serialize saved mutation: {e}")))?;
-    let saved_canon = canonicalize_json(&saved_raw)
-        .map_err(|e| SyncError::Protocol(format!("failed to canonicalize saved mutation: {e}")))?;
-    if saved_canon != expected_canon {
+    let saved = open_principal_mutation(scope, &row, signing_public_key)?;
+    if saved.canonical_json("saved")? != expected {
         return Err(SyncError::protocol(
             "pending principal mutation changed after inspection",
         ));
@@ -389,8 +351,7 @@ pub fn discard_unreadable_journaled_principal_mutation<S: StoragePort + ?Sized>(
         ));
     }
     assert_key_matches_scope(scope, signing_public_key)?;
-    let scope_id = principal_mutation_journal_scope_id(scope)?;
-    let Some(row) = get_principal_mutation_journal(storage, &scope_id)? else {
+    let Some(row) = pending_row(storage, scope)? else {
         return Ok(false);
     };
     if principal_mutation_journal_record_id(&row)? != expected_record_id {
@@ -422,6 +383,38 @@ fn assert_key_matches_scope(
         )));
     }
     Ok(())
+}
+
+/// The saved change of `scope`, if one is pending.
+fn pending_row<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    scope: &PrincipalMutationJournalScope,
+) -> Result<Option<PrincipalMutationJournalRow>, SyncError> {
+    let scope_id = principal_mutation_journal_scope_id(scope)?;
+    Ok(get_principal_mutation_journal(storage, &scope_id)?)
+}
+
+/// Sends `mutation` and returns the server's answer, once its receipt is the one for
+/// `mutation`. A wrong receipt is a protocol or keying error, never a refusal.
+fn send_mutation<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    scope: &PrincipalMutationJournalScope,
+    mutation: &AuthoredPrincipalMutation,
+    read_model_cursor: Option<&str>,
+) -> Result<Value, SyncError> {
+    let response = dispatch_mutation_http(
+        storage,
+        client,
+        &scope.organization_id,
+        mutation,
+        read_model_cursor,
+    )?;
+    assert_authored_principal_operation_receipt(
+        mutation,
+        OperationReceiptResponseWire::from_wire(&response),
+    )?;
+    Ok(response)
 }
 
 fn dispatch_mutation_http<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(

@@ -27,6 +27,7 @@ use super::roster_vouching::{
 use super::roster_vouching_session::{
     RosterAdmissionEnv, VerifiedExternalAuthority, VerifiedPolicyEntry,
 };
+use super::wire::policy_signer;
 use crate::sync::SyncError;
 use crate::sync::auth::ExpectedUserIdentityFingerprints;
 use crate::sync::device_chain_history::{
@@ -282,16 +283,10 @@ where
         .map(|s| dedup_key(&s.user_id, &s.signing_key_fingerprint))
         .collect();
     for (idx, entry) in entries.iter().enumerate() {
-        let Some(state) = entry.get("state") else {
-            continue;
-        };
-        let (Some(uid), Some(dev_id), Some(fp)) = (
-            state.get("signerUserId").and_then(Value::as_str),
-            state.get("signerDeviceId").and_then(Value::as_str),
-            state
-                .get("signerUserKeyFingerprint")
-                .and_then(Value::as_str),
-        ) else {
+        let Some((state, (uid, dev_id, fp))) = entry
+            .get("state")
+            .and_then(|state| Some((state, policy_signer(state)?)))
+        else {
             continue;
         };
         let signer_key = dedup_key(uid, fp);

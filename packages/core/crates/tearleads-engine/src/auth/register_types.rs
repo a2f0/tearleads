@@ -249,14 +249,14 @@ pub(super) fn assemble_org_provisioning_body_fields(
     req.insert(
         "initialAdminGroup".to_owned(),
         crate::json_obj! {
-            "groupId": &bundle.admin_policy.principal_id,
+            "groupId": &bundle.admin_policy.head.principal_id,
             "initialGroupPolicy": &bundle.admin_policy.request_json,
         },
     );
     req.insert(
         "initialMemberGroup".to_owned(),
         crate::json_obj! {
-            "groupId": &bundle.member_policy.principal_id,
+            "groupId": &bundle.member_policy.head.principal_id,
             "initialGroupPolicy": &bundle.member_policy.request_json,
         },
     );

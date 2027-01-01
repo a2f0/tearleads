@@ -97,17 +97,17 @@ fn push_primed_group_policy(
     policy: &BuiltPrincipalPolicy,
 ) -> Result<(), SyncError> {
     let user_id = policy
-        .state_json
+        .part("state")
         .get("signerUserId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| SyncError::protocol("built principal policy missing signerUserId"))?;
     out.group_policies.push(GroupPrincipalPolicyRef {
-        principal_id: policy.principal_id.clone(),
-        version: 1,
-        key_epoch: 1,
-        state_hash: policy.state_hash.clone(),
-        key_fingerprint: policy.key_fingerprint.clone(),
+        principal_id: policy.head.principal_id.clone(),
+        version: policy.head.version,
+        key_epoch: policy.head.key_epoch,
+        state_hash: policy.head.state_hash.clone(),
+        key_fingerprint: policy.head.key_fingerprint.clone(),
         encapsulation_public_key_b64: policy.encapsulation_public_key_b64.clone(),
         member_user_ids: vec![user_id.to_owned()],
         // The only member is the own user, whom nobody has to name.
@@ -116,9 +116,9 @@ fn push_primed_group_policy(
     });
     let epoch_id = derive_principal_recipient_key_epoch_id(
         "group",
-        &policy.principal_id,
-        1,
-        &policy.state_hash,
+        &policy.head.principal_id,
+        policy.head.key_epoch,
+        &policy.head.state_hash,
     );
     out.group_secret_keys
         .push((epoch_id, policy.secret_key.clone()));

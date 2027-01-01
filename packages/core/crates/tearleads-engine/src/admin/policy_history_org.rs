@@ -255,25 +255,16 @@ pub(crate) fn diff_principal_projection_members(
     previous: &[PrincipalProjectionEntry],
     next: &[PrincipalProjectionEntry],
 ) -> PrincipalMemberDiff {
-    let prev_map = StringMap::from_pairs(previous.iter().map(|m| (m.user_id.clone(), m)));
-    let next_map = StringMap::from_pairs(next.iter().map(|m| (m.user_id.clone(), m)));
-    let mut diff = PrincipalMemberDiff::default();
-    for (uid, &nm) in &next_map {
-        match prev_map.get(uid) {
-            None => diff.added.push(nm.clone()),
-            Some(&pm) if pm.role != nm.role => {
-                diff.role_changed
-                    .push((uid.clone(), pm.role.clone(), nm.role.clone()));
-            }
-            Some(_) => {}
-        }
+    let (added, removed, kept) = match_by_id(previous, next, |member| &member.user_id);
+    PrincipalMemberDiff {
+        added,
+        removed,
+        role_changed: kept
+            .into_iter()
+            .filter(|(before, after)| before.role != after.role)
+            .map(|(before, after)| (before.user_id, before.role, after.role))
+            .collect(),
     }
-    for (uid, &pm) in &prev_map {
-        if !next_map.contains_key(uid) {
-            diff.removed.push(pm.clone());
-        }
-    }
-    diff
 }
 
 /// Computes added, removed, and updated group heads between two organization
@@ -283,20 +274,38 @@ pub(crate) fn diff_organization_group_heads(
     previous: &[PrincipalHeadRef],
     next: &[PrincipalHeadRef],
 ) -> OrganizationGroupHeadDiff {
-    let prev_map = StringMap::from_pairs(previous.iter().map(|h| (h.principal_id.clone(), h)));
-    let next_map = StringMap::from_pairs(next.iter().map(|h| (h.principal_id.clone(), h)));
-    let mut diff = OrganizationGroupHeadDiff::default();
-    for (gid, &nh) in &next_map {
-        match prev_map.get(gid) {
-            None => diff.added.push(nh.clone()),
-            Some(&ph) if ph != nh => diff.updated.push((ph.clone(), nh.clone())),
-            Some(_) => {}
+    let (added, removed, mut updated) = match_by_id(previous, next, |head| &head.principal_id);
+    updated.retain(|(before, after)| before != after);
+    OrganizationGroupHeadDiff {
+        added,
+        removed,
+        updated,
+    }
+}
+
+/// The items only in `next`, those only in `previous`, and the pairs in both, each in the
+/// order of their IDs.
+fn match_by_id<T: Clone>(
+    previous: &[T],
+    next: &[T],
+    id: fn(&T) -> &String,
+) -> (Vec<T>, Vec<T>, Vec<(T, T)>) {
+    let by_id = |items: &[T]| {
+        StringMap::from_pairs(items.iter().map(|item| (id(item).clone(), item.clone())))
+    };
+    let (before, after) = (by_id(previous), by_id(next));
+    let mut added = Vec::new();
+    let mut kept = Vec::new();
+    for (key, item) in &after {
+        match before.get(key) {
+            Some(old) => kept.push((old.clone(), item.clone())),
+            None => added.push(item.clone()),
         }
     }
-    for (gid, &ph) in &prev_map {
-        if !next_map.contains_key(gid) {
-            diff.removed.push(ph.clone());
-        }
-    }
-    diff
+    let removed = before
+        .iter()
+        .filter(|(key, _)| !after.contains_key(key))
+        .map(|(_, item)| item.clone())
+        .collect();
+    (added, removed, kept)
 }
