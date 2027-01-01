@@ -7,13 +7,9 @@ import type {
   EngineRecordBlobThumbnailInput,
 } from "../engine/engineQueryTypes";
 import type { ListBlobsNeedingThumbnailsResponse } from "../generated/tearleads/engine/v1/thumbnails_pb";
-import type { AsyncifyMethods } from "../transport";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
-import {
-  type AsyncEngineProtoClients,
-  BlobThumbnailStatus,
-  type EngineProtoClients,
-} from "./engineProtoClients";
+import { BlobThumbnailStatus } from "./engineProtoClients";
+import { createServiceRpcBinder } from "./engineProtoRpc";
 
 export type EngineProtoThumbnailMethodKey =
   | "getBlobThumbnail"
@@ -117,68 +113,30 @@ function mapBlobsNeedingThumbnails(
   };
 }
 
-export function createThumbnailProtoMethods(
-  clients: EngineProtoClients,
-): Pick<EngineDomainMethods, EngineProtoThumbnailMethodKey> {
-  return {
-    clearBlobThumbnails() {
-      const res = clients.thumbnails.clearBlobThumbnails({});
-      return { clearedCount: Number(res.clearedCount) };
-    },
-    deleteBlobThumbnail(storageKey) {
-      const res = clients.thumbnails.deleteBlobThumbnail({ storageKey });
-      return { deleted: res.deleted, storageKey: res.storageKey };
-    },
-    getBlobThumbnail(storageKey) {
-      const res = clients.thumbnails.getBlobThumbnail({ storageKey });
-      return res.thumbnail ? mapThumbnailRecord(res.thumbnail) : null;
-    },
-    listBlobsNeedingThumbnails(options) {
-      return mapBlobsNeedingThumbnails(
-        clients.thumbnails.listBlobsNeedingThumbnails(
-          buildListBlobsNeedingThumbnailsRequest(options),
-        ),
-      );
-    },
-    recordBlobThumbnail(input) {
-      return mapThumbnailRecord(
-        clients.thumbnails.recordBlobThumbnail(
-          buildRecordBlobThumbnailRequest(input),
-        ),
-      );
-    },
-  };
-}
+type EngineThumbnailProtoMethods = Pick<
+  EngineDomainMethods,
+  EngineProtoThumbnailMethodKey
+>;
 
-export function createAsyncThumbnailProtoMethods(
-  clients: AsyncEngineProtoClients,
-): AsyncifyMethods<Pick<EngineDomainMethods, EngineProtoThumbnailMethodKey>> {
-  return {
-    async clearBlobThumbnails() {
-      const res = await clients.thumbnails.clearBlobThumbnails({});
-      return { clearedCount: Number(res.clearedCount) };
-    },
-    async deleteBlobThumbnail(storageKey) {
-      const res = await clients.thumbnails.deleteBlobThumbnail({ storageKey });
-      return { deleted: res.deleted, storageKey: res.storageKey };
-    },
-    async getBlobThumbnail(storageKey) {
-      const res = await clients.thumbnails.getBlobThumbnail({ storageKey });
-      return res.thumbnail ? mapThumbnailRecord(res.thumbnail) : null;
-    },
-    async listBlobsNeedingThumbnails(options) {
-      return mapBlobsNeedingThumbnails(
-        await clients.thumbnails.listBlobsNeedingThumbnails(
-          buildListBlobsNeedingThumbnailsRequest(options),
-        ),
-      );
-    },
-    async recordBlobThumbnail(input) {
-      return mapThumbnailRecord(
-        await clients.thumbnails.recordBlobThumbnail(
-          buildRecordBlobThumbnailRequest(input),
-        ),
-      );
-    },
-  };
-}
+const thumbnails = createServiceRpcBinder("thumbnails");
+
+export const THUMBNAIL_PROTO_BINDINGS =
+  thumbnails.bind<EngineThumbnailProtoMethods>({
+    clearBlobThumbnails: [
+      () => ({}),
+      (res) => ({ clearedCount: Number(res.clearedCount) }),
+    ],
+    deleteBlobThumbnail: [
+      (storageKey) => ({ storageKey }),
+      (res) => ({ deleted: res.deleted, storageKey: res.storageKey }),
+    ],
+    getBlobThumbnail: [
+      (storageKey) => ({ storageKey }),
+      (res) => (res.thumbnail ? mapThumbnailRecord(res.thumbnail) : null),
+    ],
+    listBlobsNeedingThumbnails: [
+      buildListBlobsNeedingThumbnailsRequest,
+      mapBlobsNeedingThumbnails,
+    ],
+    recordBlobThumbnail: [buildRecordBlobThumbnailRequest, mapThumbnailRecord],
+  });

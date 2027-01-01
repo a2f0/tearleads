@@ -249,7 +249,7 @@
     "packages/core/crates/tearleads-viewmodels/src/slices": 196,
     "packages/core/src": 176,
     "packages/core/src/engine": 489,
-    "packages/core/src/engine-proto": 910,
+    "packages/core/src/engine-proto": 737,
     "packages/core/src/native": 298,
     "packages/crypto/src/keying/access": 284,
     "packages/crypto/src/keying/containerAccess": 300,
