@@ -64,28 +64,60 @@ async function countProjectionStatements(
   return counter.statements;
 }
 
-async function countProjectionSignatureChecks(
-  containerId: string,
-  token: string,
+async function countSignatureChecks(
+  action: () => Promise<void>,
 ): Promise<number> {
   const verify = spyOn(crypto, "verifySignedAccessEvent");
   try {
-    const response = await queryContainerWriterProjectionRequest(
-      containerId,
-      token,
-    );
-    expect(response.status, await response.clone().text()).toBe(200);
-    decodeServedContainerProjection(await response.json());
+    await action();
     return verify.mock.calls.length;
   } finally {
     verify.mockRestore();
   }
 }
 
-test("a long signed history is verified about once, not on every read", async () => {
+function countProjectionSignatureChecks(
+  containerId: string,
+  token: string,
+): Promise<number> {
+  return countSignatureChecks(async () => {
+    const response = await queryContainerWriterProjectionRequest(
+      containerId,
+      token,
+    );
+    expect(response.status, await response.clone().text()).toBe(200);
+    decodeServedContainerProjection(await response.json());
+  });
+}
+
+function readPreviousManifestHash(
+  head: ReciteScenario["child"]["accessManifest"],
+): string {
+  const previousHash = Reflect.get(head.manifest, "previousManifestHash");
+  if (typeof previousHash !== "string") throw new Error("Expected predecessor");
+  return previousHash;
+}
+
+async function arrangeRecitedChild(count: number) {
   const created = await scenario();
-  const { owner, child } = created;
-  const last = await recite(created, child.accessManifest, RECITATIONS);
+  const head = await recite(created, created.child.accessManifest, count);
+  return { ...created, head };
+}
+
+async function expectReverifiedThenCached(
+  containerId: string,
+  token: string,
+  minChecks: number,
+) {
+  expect(
+    await countProjectionSignatureChecks(containerId, token),
+  ).toBeGreaterThan(minChecks);
+  expect(await countProjectionSignatureChecks(containerId, token)).toBe(0);
+}
+
+test("a long signed history is verified about once, not on every read", async () => {
+  const created = await arrangeRecitedChild(RECITATIONS);
+  const { child, head: last, owner } = created;
 
   // Each mutation marked the head it stored, so no read re-verifies history.
   expect(
@@ -95,12 +127,7 @@ test("a long signed history is verified about once, not on every read", async ()
   // Without markers (a rotated secret) the next read verifies the history in
   // full and writes its markers back once committed; later reads do not.
   await clearAccessManifestVerificationMarkers();
-  expect(
-    await countProjectionSignatureChecks(child.containerId, owner.token),
-  ).toBeGreaterThan(RECITATIONS);
-  expect(
-    await countProjectionSignatureChecks(child.containerId, owner.token),
-  ).toBe(0);
+  await expectReverifiedThenCached(child.containerId, owner.token, RECITATIONS);
   // A mutation marks the unmarked history its new head depends on.
   await clearAccessManifestVerificationMarkers();
   await recite(created, last, 1);
@@ -110,9 +137,8 @@ test("a long signed history is verified about once, not on every read", async ()
 }, 120_000);
 
 test("reading a longer history issues no queries per retained manifest", async () => {
-  const created = await scenario();
-  const { owner, child } = created;
-  const shorter = await recite(created, child.accessManifest, 20);
+  const created = await arrangeRecitedChild(20);
+  const { child, head: shorter, owner } = created;
   await countProjectionStatements(child.containerId, owner.token);
   const before = await countProjectionStatements(
     child.containerId,
@@ -128,9 +154,7 @@ test("reading a longer history issues no queries per retained manifest", async (
 }, 120_000);
 
 test("markers arrive with the manifest rows a read loads", async () => {
-  const created = await scenario();
-  const { owner, child } = created;
-  await recite(created, child.accessManifest, 3);
+  const { child, owner } = await arrangeRecitedChild(3);
   const select = spyOn(manifestStore, "selectAccessManifestVerificationMac");
   try {
     expect(
@@ -143,11 +167,8 @@ test("markers arrive with the manifest rows a read loads", async () => {
 }, 120_000);
 
 test("a marker copied onto another manifest row is not honored", async () => {
-  const created = await scenario();
-  const { owner, child } = created;
-  const head = await recite(created, child.accessManifest, 3);
-  const previousHash = Reflect.get(head.manifest, "previousManifestHash");
-  if (typeof previousHash !== "string") throw new Error("Expected predecessor");
+  const { child, head, owner } = await arrangeRecitedChild(3);
+  const previousHash = readPreviousManifestHash(head);
   const [marked] = await db
     .select({ mac: accessManifests.verificationMac })
     .from(accessManifests)
@@ -160,25 +181,17 @@ test("a marker copied onto another manifest row is not honored", async () => {
   clearProcessVerificationMarkers();
   // The copied MAC binds another manifest, so the predecessor verifies in
   // full and its genuine marker is written back.
-  expect(
-    await countProjectionSignatureChecks(child.containerId, owner.token),
-  ).toBeGreaterThan(0);
-  expect(
-    await countProjectionSignatureChecks(child.containerId, owner.token),
-  ).toBe(0);
+  await expectReverifiedThenCached(child.containerId, owner.token, 0);
 }, 120_000);
 
 test("a marked head does not hide an edited predecessor row", async () => {
-  const created = await scenario();
-  const { owner, child } = created;
-  const head = await recite(created, child.accessManifest, 3);
+  const { child, head, owner } = await arrangeRecitedChild(3);
   expect(
     await countProjectionSignatureChecks(child.containerId, owner.token),
   ).toBe(0);
   // Edit a stored predecessor's signed event in place; its marker no longer
   // matches the bundle, so the read must verify it and refuse.
-  const previousHash = Reflect.get(head.manifest, "previousManifestHash");
-  if (typeof previousHash !== "string") throw new Error("Expected predecessor");
+  const previousHash = readPreviousManifestHash(head);
   const [predecessor] = await db
     .select({ eventHash: accessManifests.eventHash })
     .from(accessManifests)
@@ -231,21 +244,17 @@ test("a refused write-time mark rejects the mutation with a conflict", async () 
   await recite(created, child.accessManifest, 1);
 }, 120_000);
 
-async function countKekLogSignatureChecks(
+function countKekLogSignatureChecks(
   containerId: string,
   token: string,
 ): Promise<number> {
-  const verify = spyOn(crypto, "verifySignedAccessEvent");
-  try {
+  return countSignatureChecks(async () => {
     const response = await routeApp.request(
       `/containers/${containerId}/kek-log`,
       { headers: { Authorization: `Bearer ${token}` } },
     );
     expect(response.status, await response.clone().text()).toBe(200);
-    return verify.mock.calls.length;
-  } finally {
-    verify.mockRestore();
-  }
+  });
 }
 
 test("a read path that writes no markers still verifies a history once per process", async () => {

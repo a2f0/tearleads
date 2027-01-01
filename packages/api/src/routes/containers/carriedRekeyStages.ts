@@ -2,6 +2,7 @@ import {
   abandonCarriedRekeyStageOperation,
   createCarriedRekeyStageOperation,
   getCarriedRekeyStageOperation,
+  type HttpOperation,
   operationRoutePath,
   uploadCarriedRekeyStageChunkOperation,
 } from "@tearleads/validators/operation";
@@ -19,17 +20,25 @@ import {
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
+import type { SafeParseSchema } from "../../validators/schema";
 
 interface CarriedRekeyStagesRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
 }
 
-function respondToCarriedRekeyStageError(c: Context, error: unknown): Response {
-  if (error instanceof CarriedRekeyStageError) {
-    return c.json(error.body, error.status);
+async function runCarriedRekeyStage(
+  c: Context<SessionEnv>,
+  execute: (userId: string) => Promise<Response>,
+): Promise<Response> {
+  try {
+    return await execute(c.get("session").userId);
+  } catch (error) {
+    if (error instanceof CarriedRekeyStageError) {
+      return c.json(error.body, error.status);
+    }
+    throw error;
   }
-  throw error;
 }
 
 export function createCarriedRekeyStagesRoute({
@@ -38,46 +47,50 @@ export function createCarriedRekeyStagesRoute({
 }: CarriedRekeyStagesRouteDeps) {
   const route = new Hono<SessionEnv>();
 
+  const registerStageIdRoute = (
+    operation: Pick<HttpOperation, "method" | "path"> & {
+      readonly params: SafeParseSchema<{ readonly stageId: string }>;
+    },
+    execute: (
+      c: Context<SessionEnv>,
+      input: { readonly stageId: string; readonly userId: string },
+    ) => Promise<Response>,
+  ) => {
+    route.on(
+      operation.method,
+      operationRoutePath(operation),
+      requireAuth,
+      pathParamsValidator(operation.params),
+      (c) =>
+        runCarriedRekeyStage(c, (userId) =>
+          execute(c, { stageId: c.req.valid("param").stageId, userId }),
+        ),
+    );
+  };
+
   route.on(
     createCarriedRekeyStageOperation.method,
     operationRoutePath(createCarriedRekeyStageOperation),
     requireAuth,
     jsonRequestValidator(createCarriedRekeyStageOperation.body),
-    async (c) => {
-      const session = c.get("session");
-      try {
-        const status = await createCarriedRekeyStage(runtime, {
-          request: c.req.valid("json"),
-          userId: session.userId,
-        });
-        return c.json<CarriedRekeyStageStatusResponse>(status, 201);
-      } catch (error) {
-        return respondToCarriedRekeyStageError(c, error);
-      }
-    },
+    (c) =>
+      runCarriedRekeyStage(c, async (userId) =>
+        c.json<CarriedRekeyStageStatusResponse>(
+          await createCarriedRekeyStage(runtime, {
+            request: c.req.valid("json"),
+            userId,
+          }),
+          201,
+        ),
+      ),
   );
 
-  route.on(
-    getCarriedRekeyStageOperation.method,
-    operationRoutePath(getCarriedRekeyStageOperation),
-    requireAuth,
-    pathParamsValidator(getCarriedRekeyStageOperation.params),
-    async (c) => {
-      const session = c.get("session");
-      const { stageId } = c.req.valid("param");
-      try {
-        c.header("Cache-Control", "private, no-store");
-        return c.json<CarriedRekeyStageStatusResponse>(
-          await getCarriedRekeyStage(runtime, {
-            stageId,
-            userId: session.userId,
-          }),
-        );
-      } catch (error) {
-        return respondToCarriedRekeyStageError(c, error);
-      }
-    },
-  );
+  registerStageIdRoute(getCarriedRekeyStageOperation, async (c, input) => {
+    c.header("Cache-Control", "private, no-store");
+    return c.json<CarriedRekeyStageStatusResponse>(
+      await getCarriedRekeyStage(runtime, input),
+    );
+  });
 
   route.on(
     uploadCarriedRekeyStageChunkOperation.method,
@@ -85,42 +98,22 @@ export function createCarriedRekeyStagesRoute({
     requireAuth,
     pathParamsValidator(uploadCarriedRekeyStageChunkOperation.params),
     jsonRequestValidator(uploadCarriedRekeyStageChunkOperation.body),
-    async (c) => {
-      const session = c.get("session");
-      const { stageId } = c.req.valid("param");
-      try {
-        return c.json<CarriedRekeyStageStatusResponse>(
+    (c) =>
+      runCarriedRekeyStage(c, async (userId) =>
+        c.json<CarriedRekeyStageStatusResponse>(
           await uploadCarriedRekeyStageChunk(runtime, {
             request: c.req.valid("json"),
-            stageId,
-            userId: session.userId,
+            stageId: c.req.valid("param").stageId,
+            userId,
           }),
-        );
-      } catch (error) {
-        return respondToCarriedRekeyStageError(c, error);
-      }
-    },
+        ),
+      ),
   );
 
-  route.on(
-    abandonCarriedRekeyStageOperation.method,
-    operationRoutePath(abandonCarriedRekeyStageOperation),
-    requireAuth,
-    pathParamsValidator(abandonCarriedRekeyStageOperation.params),
-    async (c) => {
-      const session = c.get("session");
-      const { stageId } = c.req.valid("param");
-      try {
-        await abandonCarriedRekeyStage(runtime, {
-          stageId,
-          userId: session.userId,
-        });
-        return c.body(null, 204);
-      } catch (error) {
-        return respondToCarriedRekeyStageError(c, error);
-      }
-    },
-  );
+  registerStageIdRoute(abandonCarriedRekeyStageOperation, async (c, input) => {
+    await abandonCarriedRekeyStage(runtime, input);
+    return c.body(null, 204);
+  });
 
   return route;
 }

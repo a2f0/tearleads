@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
 import { isContainerMutationResponse } from "@tearleads/validators/response";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import { buildRootContainerRekeyMutation } from "../../../test/helpers/containers/containerRekey";
 import {
   accessManifestFromContainerResponse,
@@ -9,29 +8,21 @@ import {
   buildRootGrantRequest,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { routeApp } from "../../routeApp";
 
 test("a writer cannot relabel user KEK recipients and poison the shared head", async () => {
-  const owner = createTestUser();
-  const writer = createTestUser();
-  for (const user of [owner, writer]) {
-    await registerUser(user);
-    await authenticate(user);
-  }
+  const owner = await registeredUser();
+  const writer = await registeredUser();
   const root = await bootstrapRoot(owner);
-  const post = (token: string, action: string, body: unknown) =>
-    routeApp.request(`/containers/${root.kekState.containerId}/${action}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
+  const post = (token: string, action: string, request: unknown) =>
+    postJson({
+      path: `/containers/${root.kekState.containerId}/${action}`,
+      request,
+      token,
     });
   const sharedResponse = await post(
     owner.token,
