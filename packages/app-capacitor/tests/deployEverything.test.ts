@@ -11,6 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { seedMetricsFeedsPreflight } from "./metricsFeeds.testUtils";
+import {
+  environmentValue,
+  writeExecutable,
+} from "./support/shellScriptTestKit";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 const sourceScript = resolve(repoRoot, "scripts/deploy/deployEverything.sh");
@@ -34,16 +38,6 @@ interface HarnessRun {
   readonly stderr: string;
   readonly calls: readonly string[];
   readonly root: string;
-}
-
-function environmentValue(name: string): string | undefined {
-  return process.env[name];
-}
-
-async function writeExecutable(path: string, source: string) {
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, source);
-  await chmod(path, 0o755);
 }
 
 async function runOrchestratorHarness(options: {

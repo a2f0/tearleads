@@ -1,55 +1,42 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { REPO_ROOT, runSourcedScript } from "./support/shellScriptTestKit";
 
-const repositoryRoot = resolve(import.meta.dir, "../../..");
 const nativeReleaseScript = resolve(
-  repositoryRoot,
+  REPO_ROOT,
   "scripts/release/nativeRelease.sh",
 );
 
 async function nativeDefaultApi(tier: "production" | "staging") {
-  const child = Bun.spawn(
-    [
-      "sh",
-      "-c",
-      '. "$1"; native_release_default_api "$2"',
-      "sh",
-      nativeReleaseScript,
-      tier,
-    ],
-    { stdout: "pipe" },
+  const { exitCode, stderr, stdout } = await runSourcedScript(
+    nativeReleaseScript,
+    'native_release_default_api "$2"',
+    tier,
   );
-  const [exitCode, stdout] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-  ]);
-  expect(exitCode).toBe(0);
+  expect(exitCode, stderr).toBe(0);
   return stdout.trim();
 }
 
-async function runTierHostGuard(
+function runTierHostGuard(
   name: "VITE_API_BASE_URL" | "VITE_WS_URL",
   tier: "production" | "staging",
   url: string,
 ) {
-  const child = Bun.spawn(
-    [
-      "sh",
-      "-c",
-      '. "$1"; native_release_require_tier_host "$2" "$3" "$4"',
-      "sh",
-      nativeReleaseScript,
-      name,
-      tier,
-      url,
-    ],
-    { stderr: "pipe" },
+  return runSourcedScript(
+    nativeReleaseScript,
+    'native_release_require_tier_host "$2" "$3" "$4"',
+    name,
+    tier,
+    url,
   );
-  const [exitCode, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stderr).text(),
-  ]);
-  return { exitCode, stderr };
+}
+
+function runTierHostGuards(
+  name: Parameters<typeof runTierHostGuard>[0],
+  tier: Parameters<typeof runTierHostGuard>[1],
+  urls: ReadonlyArray<string>,
+) {
+  return Promise.all(urls.map((url) => runTierHostGuard(name, tier, url)));
 }
 
 describe("native release URL guards", () => {
@@ -63,13 +50,15 @@ describe("native release URL guards", () => {
   });
 
   test("rejects cross-tier and deceptive hosts", async () => {
-    const stagingWrong = await Promise.all(
+    const stagingWrong = await runTierHostGuards(
+      "VITE_API_BASE_URL",
+      "staging",
       [
         "https://api.tearleads.com/",
         "https://api.tearleads.com:443",
         "https://API.tearleads.com",
         "https://api.tearleads.com/v1",
-      ].map((url) => runTierHostGuard("VITE_API_BASE_URL", "staging", url)),
+      ],
     );
     const productionWrong = await runTierHostGuard(
       "VITE_API_BASE_URL",
@@ -81,12 +70,14 @@ describe("native release URL guards", () => {
       "staging",
       "wss://api.tearleads.com/v1/events",
     );
-    const deceptiveStagingSockets = await Promise.all(
+    const deceptiveStagingSockets = await runTierHostGuards(
+      "VITE_WS_URL",
+      "staging",
       [
         "wss://tearleads.com.example/socket",
         "wss://evil.example#@api-staging.tearleads.com",
         "wss://evil.example?next=@api-staging.tearleads.com",
-      ].map((url) => runTierHostGuard("VITE_WS_URL", "staging", url)),
+      ],
     );
     const stagingUnknown = await runTierHostGuard(
       "VITE_API_BASE_URL",

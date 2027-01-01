@@ -12,15 +12,16 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import {
+  environmentValue,
+  runCapturedProcess,
+  writeExecutables,
+} from "./support/shellScriptTestKit";
 
 const buildNumbersScript = resolve(
   import.meta.dir,
   "../../../scripts/release/getCurrentAppStoreBuildNumbers.sh",
 );
-
-function environmentValue(name: string) {
-  return process.env[name];
-}
 
 interface StubbedRun {
   readonly exitCode: number;
@@ -40,39 +41,32 @@ async function runWithStubbedBun(
   const temporaryDirectory = await mkdtemp(
     resolve(tmpdir(), "tearleads-app-store-build-numbers-"),
   );
-  const bunStub = resolve(temporaryDirectory, "bun");
   const logPath = resolve(temporaryDirectory, "bun-calls.log");
   const stubBody =
     options.stubBody ??
     "printf 'Apple App Store latest build number: 42 (version 1.0)\\n'";
-  await Bun.write(
-    bunStub,
-    [
+  await writeExecutables(temporaryDirectory, {
+    bun: [
       "#!/bin/sh",
       'printf \'%s\\n\' "$*" >> "$APP_STORE_BUILD_NUMBERS_TEST_LOG"',
       stubBody,
-    ].join("\n"),
-  );
-  await chmod(bunStub, 0o755);
+    ],
+  });
 
   try {
     const script = options.script ?? buildNumbersScript;
-    const child = Bun.spawn([script, ...scriptArguments], {
-      env: {
-        ...process.env,
-        APP_STORE_LIVE: "",
-        APP_STORE_BUILD_NUMBERS_TEST_LOG: logPath,
-        PATH: `${temporaryDirectory}:${environmentValue("PATH") ?? ""}`,
-        ...options.environment,
+    const { exitCode, stdout, stderr } = await runCapturedProcess(
+      [script, ...scriptArguments],
+      {
+        env: {
+          ...process.env,
+          APP_STORE_LIVE: "",
+          APP_STORE_BUILD_NUMBERS_TEST_LOG: logPath,
+          PATH: `${temporaryDirectory}:${environmentValue("PATH") ?? ""}`,
+          ...options.environment,
+        },
       },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
+    );
     const log = await readFile(logPath, "utf8").catch(() => "");
     const bunCalls = log.split("\n").filter((line) => line.length > 0);
     return { exitCode, stdout, stderr, bunCalls };

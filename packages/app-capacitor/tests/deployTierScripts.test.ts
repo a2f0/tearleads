@@ -7,7 +7,10 @@ import {
   reviewsFixtureSummary,
   seedMetricsFeedsPreflight,
 } from "./metricsFeeds.testUtils";
-import { writeExecutable } from "./support/shellScriptTestKit";
+import {
+  environmentValue,
+  writeExecutable,
+} from "./support/shellScriptTestKit";
 
 interface TierFixture {
   readonly name: "staging" | "production";
@@ -73,10 +76,6 @@ const fixtures: readonly TierFixture[] = [
   tierFixture("staging", "staging", "Staging"),
   tierFixture("production", "prod", "Production"),
 ];
-
-function environmentValue(name: string): string | undefined {
-  return process.env[name];
-}
 
 async function createDeployTierSandbox(fixture: TierFixture) {
   const matrix = await mkdtemp(resolve(tmpdir(), "tearleads-deploy-tier-"));

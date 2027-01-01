@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import {
   createRealTempDir,
+  environmentValue,
   removeDir,
-  writeExecutable,
+  runCapturedProcess,
+  writeExecutables,
   writeLoggingShims,
 } from "./support/shellScriptTestKit";
 
@@ -60,10 +62,6 @@ const dedicatedDevice = {
 
 let shimDirectory = "";
 
-function environmentValue(name: string) {
-  return process.env[name];
-}
-
 beforeAll(async () => {
   shimDirectory = await createRealTempDir(
     "tearleads-subscription-review-shims-",
@@ -73,9 +71,8 @@ beforeAll(async () => {
     ["bun", "bunx", "open", "sleep", "xcodebuild"],
     "SUBSCRIPTION_REVIEW_TEST_LOG",
   );
-  await writeExecutable(
-    resolve(shimDirectory, "maestro"),
-    [
+  await writeExecutables(shimDirectory, {
+    maestro: [
       "#!/bin/sh",
       'printf \'maestro:%s\\n\' "$*" >> "$SUBSCRIPTION_REVIEW_TEST_LOG"',
       "invocation=0",
@@ -83,11 +80,8 @@ beforeAll(async () => {
       "invocation=$((invocation + 1))",
       'printf \'%s\\n\' "$invocation" > "$SHIM_MAESTRO_COUNT_FILE"',
       '[ -z "$SHIM_MAESTRO_FAIL_CALL" ] || [ "$invocation" != "$SHIM_MAESTRO_FAIL_CALL" ] || exit 1',
-    ].join("\n"),
-  );
-  await writeExecutable(
-    resolve(shimDirectory, "xcrun"),
-    [
+    ],
+    xcrun: [
       "#!/bin/sh",
       'printf \'xcrun:%s\\n\' "$*" >> "$SUBSCRIPTION_REVIEW_TEST_LOG"',
       'if [ "$1 $2 $3 $4 $5" = "simctl list runtimes available -j" ]; then',
@@ -104,12 +98,9 @@ beforeAll(async () => {
       'elif [ "$1 $2 $4" = "simctl io screenshot" ]; then',
       '  printf image > "$7"',
       "fi",
-    ].join("\n"),
-  );
-  await writeExecutable(
-    resolve(shimDirectory, "sips"),
-    ["#!/bin/sh", "printf '%s\\n' \"$SHIM_SIPS_OUTPUT\""].join("\n"),
-  );
+    ],
+    sips: ["#!/bin/sh", "printf '%s\\n' \"$SHIM_SIPS_OUTPUT\""],
+  });
 });
 
 afterAll(async () => {
@@ -164,16 +155,10 @@ async function runScript(options: {
     Reflect.deleteProperty(env, "VITE_REVENUECAT_IOS_API_KEY");
   }
   try {
-    const child = Bun.spawn(["sh", screenshotScript], {
-      cwd: testDirectory,
-      env,
-      stderr: "pipe",
-      stdout: "ignore",
-    });
-    const [exitCode, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stderr).text(),
-    ]);
+    const { exitCode, stderr } = await runCapturedProcess(
+      ["sh", screenshotScript],
+      { cwd: testDirectory, env, ignoreStdout: true },
+    );
     const log = await Bun.file(logPath).text();
     const screenshots = await Promise.all(
       [
@@ -184,7 +169,7 @@ async function runScript(options: {
     );
     return { exitCode, log, outputDirectory, screenshots, stderr };
   } finally {
-    await rm(testDirectory, { force: true, recursive: true });
+    await removeDir(testDirectory);
   }
 }
 
@@ -317,25 +302,25 @@ test("rejects an unrelated simulator override", async () => {
   );
 });
 
-test("rejects a screenshot with the wrong dimensions", async () => {
-  await expectScreenshotRejection(
-    {
-      initialDevices: [dedicatedDevice],
-      sipsOutput: "pixelWidth: 1179\npixelHeight: 2400\nhasAlpha: no",
-    },
+for (const [defect, sipsOutput, expectedStderr] of [
+  [
+    "the wrong dimensions",
+    "pixelWidth: 1179\npixelHeight: 2400\nhasAlpha: no",
     "is 1179x2400; expected iPhone 16 portrait",
-  );
-});
-
-test("rejects a screenshot with an alpha channel", async () => {
-  await expectScreenshotRejection(
-    {
-      initialDevices: [dedicatedDevice],
-      sipsOutput: "pixelWidth: 1179\npixelHeight: 2556\nhasAlpha: yes",
-    },
+  ],
+  [
+    "an alpha channel",
+    "pixelWidth: 1179\npixelHeight: 2556\nhasAlpha: yes",
     "has an alpha channel; App Store review screenshots cannot",
-  );
-});
+  ],
+] as const) {
+  test(`rejects a screenshot with ${defect}`, async () => {
+    await expectScreenshotRejection(
+      { initialDevices: [dedicatedDevice], sipsOutput },
+      expectedStderr,
+    );
+  });
+}
 
 test("does not copy review assets when post-capture verification fails", async () => {
   const result = await runScript({

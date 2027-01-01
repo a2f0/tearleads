@@ -12,6 +12,10 @@ import { dirname, resolve } from "node:path";
 
 export const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 
+export function environmentValue(name: string): string | undefined {
+  return process.env[name];
+}
+
 export async function writeExecutable(
   path: string,
   source: string,
@@ -89,6 +93,22 @@ export async function runCapturedProcess(
       : new Response(child.stdout).text(),
   ]);
   return { exitCode, stderr, stdout };
+}
+
+/** Sources `script` as `$1`, then runs `command` with `args` from `$2`. */
+export function runSourcedScript(
+  script: string,
+  command: string,
+  ...args: ReadonlyArray<string>
+) {
+  return runCapturedProcess([
+    "sh",
+    "-c",
+    `. "$1"; ${command}`,
+    "sh",
+    script,
+    ...args,
+  ]);
 }
 
 export async function readCallLog(

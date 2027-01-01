@@ -1,24 +1,20 @@
 import { expect, test } from "bun:test";
-import {
-  chmod,
-  cp,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-} from "node:fs/promises";
+import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
+import {
+  copyRepoFiles,
+  readCallLog,
+  removeDir,
+  runCapturedProcess,
+  writeExecutables,
+} from "./support/shellScriptTestKit";
 
-const repoRoot = resolve(import.meta.dir, "../../..");
 const overrideName = "greenfield_reset_override.tf";
-
-async function writeExecutable(path: string, source: string) {
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, source);
-  await chmod(path, 0o755);
-}
+const destroyStackScripts = [
+  "terraform/scripts/destroy-stack.sh",
+  "terraform/scripts/teardownGuard.sh",
+];
 
 interface Scenario {
   readonly tier: "staging" | "prod";
@@ -41,33 +37,23 @@ async function destroyStack({
   const stackDir = resolve(root, "terraform/stacks", tier, stack);
   const log = resolve(root, "calls.log");
   try {
-    for (const path of [
-      "terraform/scripts/destroy-stack.sh",
-      "terraform/scripts/teardownGuard.sh",
-    ]) {
-      await mkdir(dirname(resolve(root, path)), { recursive: true });
-      await cp(resolve(repoRoot, path), resolve(root, path));
-    }
-    await cp(resolve(repoRoot, "terraform/stacks", tier, stack), stackDir, {
-      recursive: true,
-      filter: (source) => !source.includes("/.terraform"),
-    });
+    await copyRepoFiles(
+      root,
+      [...destroyStackScripts, `terraform/stacks/${tier}/${stack}`],
+      { excludeTerraformDir: true },
+    );
     if (existingOverride !== undefined)
       await Bun.write(resolve(stackDir, overrideName), existingOverride);
-    await writeExecutable(
-      resolve(root, "bin/git"),
-      '#!/bin/sh\nprintf "%s\\n" "$STACK_TEST_ROOT"\n',
-    );
-    await writeExecutable(
-      resolve(root, `terraform/scripts/run-${stack}-stack.sh`),
-      [
+    await writeExecutables(root, {
+      "bin/git": '#!/bin/sh\nprintf "%s\\n" "$STACK_TEST_ROOT"\n',
+      [`terraform/scripts/run-${stack}-stack.sh`]: [
         "#!/bin/sh",
         'printf "%s\\n" "$*" >> "$STACK_TEST_LOG"',
         `if [ "$2" = plan ]; then cp "$STACK_TEST_DIR/${overrideName}" "$STACK_TEST_ROOT/override-at-plan.tf" 2>/dev/null || :; fi`,
         '[ "$STACK_TEST_FAILURE" != "$2" ] || exit 9',
-      ].join("\n"),
-    );
-    const child = Bun.spawn(
+      ],
+    });
+    const { exitCode, stderr } = await runCapturedProcess(
       [
         "bash",
         resolve(root, "terraform/scripts/destroy-stack.sh"),
@@ -84,18 +70,9 @@ async function destroyStack({
           STACK_TEST_FAILURE: failure ?? "",
           TEARLEADS_TEARDOWN_TIER: authorization,
         },
-        stdout: "pipe",
-        stderr: "pipe",
       },
     );
-    const [exitCode, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stderr).text(),
-    ]);
-    const calls = (await readFile(log, "utf8").catch(() => ""))
-      .trim()
-      .split("\n")
-      .filter(Boolean);
+    const calls = await readCallLog(log);
     const overrideAtPlan = await readFile(
       resolve(root, "override-at-plan.tf"),
       "utf8",
@@ -121,7 +98,7 @@ async function destroyStack({
       planDirRemains,
     };
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeDir(root);
   }
 }
 
@@ -234,36 +211,23 @@ for (const args of [
     // A fixture root, so a regression here can never reach a real wrapper.
     const root = await mkdtemp(resolve(tmpdir(), "tearleads-destroy-args-"));
     try {
-      for (const path of [
-        "terraform/scripts/destroy-stack.sh",
-        "terraform/scripts/teardownGuard.sh",
-      ]) {
-        await mkdir(dirname(resolve(root, path)), { recursive: true });
-        await cp(resolve(repoRoot, path), resolve(root, path));
-      }
-      await writeExecutable(
-        resolve(root, "bin/git"),
-        `#!/bin/sh\nprintf "%s\\n" '${root}'\n`,
-      );
-      const child = Bun.spawn(
+      await copyRepoFiles(root, destroyStackScripts);
+      await writeExecutables(root, {
+        "bin/git": `#!/bin/sh\nprintf "%s\\n" '${root}'\n`,
+      });
+      const { exitCode, stderr } = await runCapturedProcess(
         ["bash", resolve(root, "terraform/scripts/destroy-stack.sh"), ...args],
         {
           env: {
             PATH: `${root}/bin:/usr/bin:/bin`,
             TEARLEADS_TEARDOWN_TIER: "prod",
           },
-          stdout: "pipe",
-          stderr: "pipe",
         },
       );
-      const [exitCode, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stderr).text(),
-      ]);
       expect(exitCode).toBe(1);
       expect(stderr).toMatch(/Usage:|Unknown teardown tier/);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeDir(root);
     }
   });
 }

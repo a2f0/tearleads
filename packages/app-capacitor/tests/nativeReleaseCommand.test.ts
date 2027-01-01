@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import {
-  chmod,
   cp,
   lstat,
   mkdir,
@@ -11,6 +10,12 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import {
+  environmentValue,
+  runCapturedProcess,
+  runSourcedScript,
+  writeExecutables,
+} from "./support/shellScriptTestKit";
 
 const nativeReleaseScript = resolve(
   import.meta.dir,
@@ -21,71 +26,37 @@ const stagingAndroidWrapper = resolve(
   "../../../scripts/release/buildAndroidStagingRelease.sh",
 );
 
-function environmentValue(name: string) {
-  return process.env[name];
+for (const [name, flag] of [
+  ["the shared native release runner rejects an invalid target", ""],
+  ["help still rejects an invalid native release target", " --help"],
+] as const) {
+  test(name, async () => {
+    const { exitCode, stderr } = await runSourcedScript(
+      nativeReleaseScript,
+      `native_release_main desktop build staging${flag}`,
+    );
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain(
+      "invalid native release target desktop:build:staging",
+    );
+  });
 }
-
-test("the shared native release runner rejects an invalid target", async () => {
-  const child = Bun.spawn(
-    [
-      "sh",
-      "-c",
-      '. "$1"; native_release_main desktop build staging',
-      "sh",
-      nativeReleaseScript,
-    ],
-    { stderr: "pipe" },
-  );
-  const [exitCode, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stderr).text(),
-  ]);
-
-  expect(exitCode).toBe(1);
-  expect(stderr).toContain(
-    "invalid native release target desktop:build:staging",
-  );
-});
-
-test("help still rejects an invalid native release target", async () => {
-  const child = Bun.spawn(
-    [
-      "sh",
-      "-c",
-      '. "$1"; native_release_main desktop build staging --help',
-      "sh",
-      nativeReleaseScript,
-    ],
-    { stderr: "pipe" },
-  );
-  const [exitCode, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stderr).text(),
-  ]);
-
-  expect(exitCode).toBe(1);
-  expect(stderr).toContain(
-    "invalid native release target desktop:build:staging",
-  );
-});
 
 test("the shared runner guards and exports its tier before building", async () => {
   const temporaryDirectory = await mkdtemp(
     resolve(tmpdir(), "tearleads-native-release-command-"),
   );
-  const bunStub = resolve(temporaryDirectory, "bun");
   const logPath = resolve(temporaryDirectory, "release.log");
-  await Bun.write(
-    bunStub,
-    [
+  await writeExecutables(temporaryDirectory, {
+    bun: [
       "#!/bin/sh",
       'printf \'bun:%s:%s\\n\' "$NATIVE_RELEASE_TIER" "$*" >> "$NATIVE_RELEASE_TEST_LOG"',
-    ].join("\n"),
-  );
-  await chmod(bunStub, 0o755);
+    ],
+  });
 
   try {
-    const child = Bun.spawn(
+    const { exitCode, stderr } = await runCapturedProcess(
       [
         "sh",
         "-c",
@@ -117,13 +88,8 @@ native_release_main android build staging build_number:42`,
           NATIVE_RELEASE_TEST_LOG: logPath,
           PATH: `${temporaryDirectory}:${environmentValue("PATH") ?? ""}`,
         },
-        stderr: "pipe",
       },
     );
-    const [exitCode, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stderr).text(),
-    ]);
     expect(exitCode, stderr).toBe(0);
     await expect(Bun.file(logPath).text()).resolves.toBe(
       [

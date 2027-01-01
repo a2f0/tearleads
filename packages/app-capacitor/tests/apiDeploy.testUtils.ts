@@ -7,7 +7,7 @@ import {
   readCallLog,
   removeDir,
   runCapturedProcess,
-  writeExecutable,
+  writeExecutables,
 } from "./support/shellScriptTestKit";
 
 const homeKey = "HOME";
@@ -49,9 +49,8 @@ export async function deployFixture(
   await mkdir(resolve(root, ".secrets", options.tier ?? "staging"), {
     recursive: true,
   });
-  await writeExecutable(
-    resolve(root, "terraform/scripts/common.sh"),
-    [
+  await writeExecutables(root, {
+    "terraform/scripts/common.sh": [
       // The real loader suspends tracing while it reads secret files.
       "load_secrets_env() {",
       '  local traced=0; if [[ "$-" == *x* ]]; then traced=1; set +x; fi',
@@ -82,36 +81,15 @@ export async function deployFixture(
       'tier_api_hostname() { echo "api-$1.example.test"; }',
       'tier_app_hostname() { echo "app-$1.example.test"; }',
       'tier_demo_hostname() { echo "demo-$1.example.test"; }',
-    ].join("\n"),
-  );
-  await writeExecutable(
-    resolve(root, "terraform/scripts/run-postgres-stack.sh"),
-    [
+    ],
+    "terraform/scripts/run-postgres-stack.sh": [
       "#!/bin/sh",
       `if [ "$4" = "hyperdrive_id" ]; then printf '%s\\n' '${options.hyperdriveId ?? "a".repeat(32)}'; exit 0; fi`,
       'printf \'{"postgres_host":"fixture.pg.psdb.cloud","postgres_port":"6432","postgres_migration_port":"5432","postgres_db":"fixture-db","postgres_user":"runtime.user","postgres_password":"runtime-password","postgres_migration_user":"migration.user","postgres_migration_password":"migration-password"}\\n\'',
-    ].join("\n"),
-  );
-  await Bun.write(
-    resolve(root, "storage-output.json"),
-    JSON.stringify({
-      blob_object_store: "s3",
-      blob_s3_bucket: `tearleads-blobs-${options.tier ?? "staging"}`,
-      blob_s3_region: "auto",
-      blob_s3_endpoint: `https://${"b".repeat(32)}.r2.cloudflarestorage.com`,
-      blob_s3_force_path_style: true,
-      blob_s3_access_key_id: "fixture-key",
-      blob_s3_secret_access_key: "fixture-secret",
-      ...options.storage,
-    }),
-  );
-  await writeExecutable(
-    resolve(root, "terraform/scripts/run-storage-stack.sh"),
-    '#!/bin/sh\ncat "$API_DEPLOY_TEST_ROOT/storage-output.json"\n',
-  );
-  await writeExecutable(
-    resolve(bin, "bun"),
-    [
+    ],
+    "terraform/scripts/run-storage-stack.sh":
+      '#!/bin/sh\ncat "$API_DEPLOY_TEST_ROOT/storage-output.json"\n',
+    "bin/bun": [
       "#!/bin/bash",
       "set -eu",
       'case "$*" in',
@@ -143,11 +121,8 @@ export async function deployFixture(
       "    ;;",
       "  *) exit 1 ;;",
       "esac",
-    ].join("\n"),
-  );
-  await writeExecutable(
-    resolve(bin, "bunx"),
-    [
+    ],
+    "bin/bunx": [
       "#!/bin/bash",
       "set -eu",
       "shift # --no-install",
@@ -189,7 +164,20 @@ export async function deployFixture(
       "    ;;",
       "  *) exit 1 ;;",
       "esac",
-    ].join("\n"),
+    ],
+  });
+  await Bun.write(
+    resolve(root, "storage-output.json"),
+    JSON.stringify({
+      blob_object_store: "s3",
+      blob_s3_bucket: `tearleads-blobs-${options.tier ?? "staging"}`,
+      blob_s3_region: "auto",
+      blob_s3_endpoint: `https://${"b".repeat(32)}.r2.cloudflarestorage.com`,
+      blob_s3_force_path_style: true,
+      blob_s3_access_key_id: "fixture-key",
+      blob_s3_secret_access_key: "fixture-secret",
+      ...options.storage,
+    }),
   );
   const { PATH } = process.env;
   const head = commitDeploymentFixture(
