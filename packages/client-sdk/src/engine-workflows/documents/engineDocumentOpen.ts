@@ -3,7 +3,7 @@ import type {
   EngineDocumentSessionSnapshot,
   EngineOpenDocumentSessionInput,
 } from "@tearleads/core/engine-wasm";
-import type { EngineClient } from "../../engine";
+import { type EngineClient, isEngineClosedError } from "../../engine";
 import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import { isDocumentGoneError } from "./engineDocumentEditRecovery";
 import type {
@@ -156,7 +156,7 @@ export async function runEngineOpenSessionEffect(input: {
   } catch (error) {
     const cause = openFailureOf(error, creation === "later");
     if (cause === "refused" && isCurrent()) taken.onRefused();
-    if (cause !== "unstored") {
+    if (cause !== "unstored" && !isEngineClosedError(error)) {
       state.runtime.util.logError?.(
         "Failed to open engine document session",
         error,

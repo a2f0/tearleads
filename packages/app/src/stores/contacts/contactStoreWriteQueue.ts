@@ -1,3 +1,4 @@
+import { isEngineClosedError } from "@tearleads/client-sdk/engine-workflows";
 import {
   hasContactsContainerRuntime,
   waitForContactsInitialization,
@@ -64,4 +65,24 @@ export function queueContactWrite<T>(
     });
   state.writeChain = result.then(() => undefined);
   return result;
+}
+
+/**
+ * Queues a write that nobody typed and that is made again with the next engine.
+ * If this engine is closed first, as when the identity changes, nothing is
+ * lost, so that is not logged.
+ */
+export function queueBackgroundContactWrite(
+  state: ContactsStoreState,
+  errorMessage: string,
+  work: () => Promise<boolean>,
+): Promise<boolean | undefined> {
+  return queueContactWrite(state, errorMessage, async () => {
+    try {
+      return await work();
+    } catch (error) {
+      if (isEngineClosedError(error)) return false;
+      throw error;
+    }
+  });
 }
