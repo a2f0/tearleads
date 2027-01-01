@@ -146,7 +146,7 @@
     "packages/chaos-monkey/src/scenarios": 196,
     "packages/client-sdk/src/client/billing": 333,
     "packages/client-sdk/src/data/blobs": 118,
-    "packages/client-sdk/src/engine": 178,
+    "packages/client-sdk/src/engine": 170,
     "packages/client-sdk/src/engine-workflows/auth": 114,
     "packages/client-sdk/src/engine-workflows/documents": 124,
     "packages/client-sdk/src/engine-workflows/org": 268,
@@ -262,7 +262,7 @@
     "packages/crypto/src/keying/transparency": 174,
     "packages/crypto/src/keying/userDeviceState": 144,
     "packages/crypto/src/principalState": 282,
-    "packages/diagnostics/src/client": 158,
+    "packages/diagnostics/src/client": 156,
     "packages/loro/src": 162,
     "packages/metrics/scripts": 127,
     "packages/metrics/src": 274,
@@ -284,14 +284,13 @@
     "packages/validators/src/response/documents": 115,
     "packages/validators/src/schemaDescriptions": 1931,
     "packages/validators/src/util": 129,
-    "packages/website/src": 131,
+    "packages/website/src": 129,
     "scripts/architecture": 1277,
     "scripts/checks": 351,
     "scripts/deploy/softReset": 344,
     "scripts/dev": 438,
     "scripts/localstack": 108,
     "scripts/protocol": 157,
-    "scripts/protocol/negative-controls": 774,
     "terraform/scripts": 258
   }
 }

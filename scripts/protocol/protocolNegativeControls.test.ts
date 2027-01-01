@@ -124,6 +124,7 @@ test("modelNegativeControls parses multi-overrides, prefixes, and rejects malfor
   const parsed = modelNegativeControls(
     "formal/x/Sample",
     `
+    # Comment lines document isolation choices and are ignored.
     multi-override | A=FALSE, B=TRUE | liveness:Progress | tests liveness
     action-check | C=FALSE | action:Monotone | tests action
     default-invariant | D=TRUE | Safety | tests invariant
@@ -133,6 +134,21 @@ test("modelNegativeControls parses multi-overrides, prefixes, and rejects malfor
     ["multi-override", "formal/x/Sample.tla", "formal/x/Sample.cfg"],
     ["action-check", "formal/x/Sample.tla", "formal/x/Sample.cfg"],
     ["default-invariant", "formal/x/Sample.tla", "formal/x/Sample.cfg"],
+  ]);
+  const customCfg = modelNegativeControls(
+    "formal/x/Sample",
+    "custom-cfg | A=FALSE | Safety | tests alternate cfg",
+    "formal/x/SampleAdversary.cfg",
+  );
+  expect(customCfg).toEqual([
+    {
+      id: "custom-cfg",
+      module: "formal/x/Sample.tla",
+      config: "formal/x/SampleAdversary.cfg",
+      constants: { A: "FALSE" },
+      expect: { kind: "invariant", name: "Safety" },
+      why: "tests alternate cfg",
+    },
   ]);
   expect(
     parsed.map(({ constants, expect: check, why }) => [constants, check, why]),
