@@ -12,7 +12,7 @@ import { primary } from "../harness/world";
 import {
   detachAttachmentAndWait,
   openSharedDocumentForBob,
-  openSharedFolderForBobAndCarol,
+  openSharedDocumentForBobAndCarol,
   useScenarioWorld,
 } from "./scenarioSetup.testUtils";
 
@@ -26,9 +26,8 @@ const scenario = useScenarioWorld();
 // the folder keyring. Removing an attachment detaches it for every reader.
 test("attachments decrypt across devices, stay confidential after revocation, and propagate removal", async () => {
   const world = await scenario.create();
-  const { alice, aliceDevice, bob, bobDevice, carolDevice, folder } =
-    await openSharedFolderForBobAndCarol(world);
-  const document = await world.createDocument(alice, folder, "v1");
+  const { alice, aliceDevice, bob, bobDevice, carolDevice, document, folder } =
+    await openSharedDocumentForBobAndCarol(world, "v1");
 
   const aliceStore = await readDocument(
     aliceDevice,

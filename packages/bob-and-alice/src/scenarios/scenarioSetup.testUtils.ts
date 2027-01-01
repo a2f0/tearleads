@@ -15,12 +15,11 @@ import {
   type SharedDocument,
   type User,
   World,
-  type WorldOptions,
 } from "../harness/world";
 
 /** Registers an `afterEach` cleanup hook and hands back a per-test `World` factory. */
 export function useScenarioWorld(onCleanup?: () => void): {
-  create(options?: WorldOptions): Promise<World>;
+  create(): Promise<World>;
 } {
   let current: World | null = null;
   afterEach(() => {
@@ -29,11 +28,8 @@ export function useScenarioWorld(onCleanup?: () => void): {
     current = null;
   });
   return {
-    async create(options?: WorldOptions): Promise<World> {
-      current =
-        options === undefined
-          ? await World.create()
-          : await World.create(options);
+    async create(): Promise<World> {
+      current = await World.create();
       return current;
     },
   };
@@ -80,6 +76,20 @@ export async function registerOrgMembers(
   return [owner, ...members];
 }
 
+async function createAndShareFolder(
+  world: World,
+  alice: User,
+  peers: readonly User[],
+  beforeShare?: (folder: Folder) => Promise<void>,
+): Promise<Folder> {
+  const folder = await world.createFolder(alice, world.root(alice), "Shared");
+  await beforeShare?.(folder);
+  for (const peer of peers) {
+    await world.shareWithUser(alice, folder, peer);
+  }
+  return folder;
+}
+
 /** Creates a folder `"Shared"` under Alice's root and shares it with Bob. */
 export async function openSharedFolderForBob(world: World): Promise<{
   readonly alice: User;
@@ -89,8 +99,7 @@ export async function openSharedFolderForBob(world: World): Promise<{
   readonly folder: Folder;
 }> {
   const [alice, bob] = await registerOrgMembers(world, "alice", ["bob"]);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  await world.shareWithUser(alice, folder, bob);
+  const folder = await createAndShareFolder(world, alice, [bob]);
   return {
     alice,
     aliceDevice: primary(alice),
@@ -113,9 +122,11 @@ export async function openSharedDocumentForBob(
   readonly document: SharedDocument;
 }> {
   const [alice, bob] = await registerOrgMembers(world, "alice", ["bob"]);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const document = await world.createDocument(alice, folder, initialText);
-  await world.shareWithUser(alice, folder, bob);
+  let document: SharedDocument | null = null;
+  const folder = await createAndShareFolder(world, alice, [bob], async (f) => {
+    document = await world.createDocument(alice, f, initialText);
+  });
+  if (!document) throw new Error("Expected initial shared document");
   return {
     alice,
     aliceDevice: primary(alice),
@@ -140,9 +151,7 @@ export async function openSharedFolderForBobAndCarol(world: World): Promise<{
     "bob",
     "carol",
   ]);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  await world.shareWithUser(alice, folder, bob);
-  await world.shareWithUser(alice, folder, carol);
+  const folder = await createAndShareFolder(world, alice, [bob, carol]);
   return {
     alice,
     aliceDevice: primary(alice),
@@ -150,6 +159,49 @@ export async function openSharedFolderForBobAndCarol(world: World): Promise<{
     bobDevice: primary(bob),
     carol,
     carolDevice: primary(carol),
+    folder,
+  };
+}
+
+/**
+ * Creates `"Shared"` and an initial document under Alice's root, then shares
+ * `"Shared"` with both Bob and Carol (preserving create-before-share order).
+ */
+export async function openSharedDocumentForBobAndCarol(
+  world: World,
+  initialText: string,
+): Promise<{
+  readonly alice: User;
+  readonly bob: User;
+  readonly carol: User;
+  readonly aliceDevice: Device;
+  readonly bobDevice: Device;
+  readonly carolDevice: Device;
+  readonly folder: Folder;
+  readonly document: SharedDocument;
+}> {
+  const [alice, bob, carol] = await registerOrgMembers(world, "alice", [
+    "bob",
+    "carol",
+  ]);
+  let document: SharedDocument | null = null;
+  const folder = await createAndShareFolder(
+    world,
+    alice,
+    [bob, carol],
+    async (f) => {
+      document = await world.createDocument(alice, f, initialText);
+    },
+  );
+  if (!document) throw new Error("Expected initial shared document");
+  return {
+    alice,
+    aliceDevice: primary(alice),
+    bob,
+    bobDevice: primary(bob),
+    carol,
+    carolDevice: primary(carol),
+    document,
     folder,
   };
 }

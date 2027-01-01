@@ -61,7 +61,7 @@ async function readLocalAttribution(device: Device, localId: string) {
   return res.result;
 }
 
-async function readSliceState(
+async function readSliceSnapshot(
   device: Device,
   localId: string,
   slice: "document-session" | "document-history",
@@ -71,14 +71,14 @@ async function readSliceState(
     params: { localId },
     slice,
   });
-  if (res.kind !== "sliceSnapshot" || res.snapshot.slice !== slice) {
+  if (res.kind !== "sliceSnapshot") {
     throw new Error(`Expected ${slice} slice snapshot`);
   }
   return res.snapshot;
 }
 
 async function readSessionSliceAttribution(device: Device, localId: string) {
-  const snapshot = await readSliceState(device, localId, "document-session");
+  const snapshot = await readSliceSnapshot(device, localId, "document-session");
   if (snapshot.slice !== "document-session") {
     throw new Error("Expected document-session slice snapshot");
   }
@@ -89,7 +89,7 @@ async function readSessionSliceAttribution(device: Device, localId: string) {
 }
 
 async function readHistorySliceSpans(device: Device, localId: string) {
-  const snapshot = await readSliceState(device, localId, "document-history");
+  const snapshot = await readSliceSnapshot(device, localId, "document-history");
   if (snapshot.slice !== "document-history") {
     throw new Error("Expected document-history slice snapshot");
   }

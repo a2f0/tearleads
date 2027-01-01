@@ -7,6 +7,7 @@ import {
 } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
+  openSharedDocumentForBobAndCarol,
   openSharedFolderForBobAndCarol,
   useScenarioWorld,
 } from "./scenarioSetup.testUtils";
@@ -68,9 +69,9 @@ test("a writer behind the committed frontier heals a stale bundle directly with 
     alice,
     bobDevice: device,
     carol,
+    document,
     folder,
-  } = await openSharedFolderForBobAndCarol(world);
-  const document = await world.createDocument(alice, folder, "v1");
+  } = await openSharedDocumentForBobAndCarol(world, "v1");
   const ref = world.documentRef(document);
 
   const store = await readDocument(device, ref);

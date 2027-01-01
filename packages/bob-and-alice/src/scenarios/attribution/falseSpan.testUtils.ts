@@ -59,8 +59,8 @@ export async function queueAndSendForgedDocumentEdit(
   offline: Device,
   document: SharedDocument,
   forgedText: string,
-  options?: {
-    readonly assertForgedCount?: (count: number) => void;
+  options: {
+    readonly assertForgedCount: (count: number) => void;
     readonly forgeSpan?: (span: {
       readonly end: string;
       readonly start: string;
@@ -68,7 +68,6 @@ export async function queueAndSendForgedDocumentEdit(
   },
 ): Promise<{
   readonly liar: Device;
-  readonly forgedCount: number;
   readonly sentBefore: number;
 }> {
   const liarStore = await readDocument(offline, world.documentRef(document));
@@ -77,14 +76,14 @@ export async function queueAndSendForgedDocumentEdit(
   await liarStore.setText(forgedText);
   const liar = await world.restartDevice(author, offline, false);
   const forgedCount = await liar.forgeQueuedUpdateSpans(
-    options?.forgeSpan ?? overclaimSpan,
+    options.forgeSpan ?? overclaimSpan,
   );
-  options?.assertForgedCount?.(forgedCount);
+  options.assertForgedCount(forgedCount);
   const sentBefore = liar.transport.history.length;
   liar.setOnline(true);
   await readDocument(liar, world.documentRef(document));
   await liar.idle();
-  return { forgedCount, liar, sentBefore };
+  return { liar, sentBefore };
 }
 
 /**
@@ -98,10 +97,9 @@ export async function queueAndSendForgedFolderRename(
   offline: Device,
   folderId: string,
   forgedName: string,
-  assertForgedCount?: (count: number) => void,
+  assertForgedCount: (count: number) => void,
 ): Promise<{
   readonly liar: Device;
-  readonly forgedCount: number;
   readonly sentBefore: number;
 }> {
   offline.setOnline(false);
@@ -113,12 +111,12 @@ export async function queueAndSendForgedFolderRename(
     overclaimSpan,
     "container-metadata",
   );
-  assertForgedCount?.(forgedCount);
+  assertForgedCount(forgedCount);
   const sentBefore = liar.transport.history.length;
   liar.setOnline(true);
   await (await liar.tree()).refresh();
   await liar.idle();
-  return { forgedCount, liar, sentBefore };
+  return { liar, sentBefore };
 }
 
 /**
@@ -133,9 +131,7 @@ export async function setupVoidedSpanUnlinkFixture(
     readonly assertForgedCount: (count: number) => void;
   },
 ): Promise<{
-  readonly alice: User;
   readonly bob: User;
-  readonly team: Folder;
   readonly handoff: Folder;
   readonly document: SharedDocument;
   readonly reader: Device;
@@ -148,7 +144,6 @@ export async function setupVoidedSpanUnlinkFixture(
     bobDevice: reader,
     document,
     handoff,
-    team,
   } = await openLinkedTeamAndHandoffDocument(world, options.initialText);
   expect(await readText(reader, world.documentRef(document))).toBe(
     options.initialText,
@@ -161,5 +156,5 @@ export async function setupVoidedSpanUnlinkFixture(
     options.forgedText,
     { assertForgedCount: options.assertForgedCount },
   );
-  return { alice, bob, document, handoff, liar, reader, team };
+  return { bob, document, handoff, liar, reader };
 }
