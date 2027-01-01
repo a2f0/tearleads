@@ -6,65 +6,55 @@ import type {
   ReferencedPrincipalHead,
   ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
+import { pickFields } from "./utils/pickFields";
 
 export function projectionReferencedPrincipalHeadRecord<
   PrincipalHead extends ReferencedPrincipalHead,
->(
-  principalHead: PrincipalHead,
-): Omit<ReferencedPrincipalHead, "principalType"> & {
-  principalType: PrincipalHead["principalType"];
-} {
-  return {
-    principalType: principalHead.principalType,
-    principalId: principalHead.principalId,
-    version: principalHead.version,
-    keyEpoch: principalHead.keyEpoch,
-    stateHash: principalHead.stateHash,
-    keyFingerprint: principalHead.keyFingerprint,
-  };
+>(principalHead: PrincipalHead) {
+  return pickFields(principalHead, [
+    "principalType",
+    "principalId",
+    "version",
+    "keyEpoch",
+    "stateHash",
+    "keyFingerprint",
+  ]);
 }
 
 export function projectionReferencedUserDeviceHeadRecord(
   userHead: ReferencedUserDeviceHead,
 ) {
-  return {
-    userId: userHead.userId,
-    userDeviceStateHash: userHead.userDeviceStateHash,
-    userKeyEpoch: userHead.userKeyEpoch,
-    keyFingerprint: userHead.keyFingerprint,
-  };
+  return pickFields(userHead, [
+    "userId",
+    "userDeviceStateHash",
+    "userKeyEpoch",
+    "keyFingerprint",
+  ]);
 }
 
 export function containerAccessManifestStateRecord(
   state: ContainerAccessManifestState,
 ) {
   return {
-    systemSlot: state.systemSlot,
-    version: state.version,
-    containerId: state.containerId,
-    organizationId: state.organizationId,
-    epoch: state.epoch,
-    previousManifestHash: state.previousManifestHash,
-    eventHash: state.eventHash,
-    parentContainerId: state.parentContainerId,
-    parentManifestHash: state.parentManifestHash,
-    metadataDocumentId: state.metadataDocumentId,
-    containerKeyEpochId: state.containerKeyEpochId,
-    containerKeyPublicKey: state.containerKeyPublicKey,
-    directGrants: state.directGrants.map((grant) => ({
-      accessLevel: grant.accessLevel,
-      subjectId: grant.subjectId,
-      subjectType: grant.subjectType,
-    })),
+    ...pickFields(state, [
+      "systemSlot",
+      "version",
+      "containerId",
+      "organizationId",
+      "epoch",
+      "previousManifestHash",
+      "eventHash",
+      "parentContainerId",
+      "parentManifestHash",
+      "metadataDocumentId",
+      "containerKeyEpochId",
+      "containerKeyPublicKey",
+    ]),
+    directGrants: state.directGrants.map((grant) =>
+      pickFields(grant, ["accessLevel", "subjectId", "subjectType"]),
+    ),
     referencedPrincipalHeads: state.referencedPrincipalHeads.map(
-      (principalHead) => ({
-        principalType: principalHead.principalType,
-        principalId: principalHead.principalId,
-        version: principalHead.version,
-        keyEpoch: principalHead.keyEpoch,
-        stateHash: principalHead.stateHash,
-        keyFingerprint: principalHead.keyFingerprint,
-      }),
+      projectionReferencedPrincipalHeadRecord,
     ),
     referencedUserDeviceHeads: state.referencedUserDeviceHeads.map(
       projectionReferencedUserDeviceHeadRecord,
@@ -76,12 +66,14 @@ export function documentLinkSetStateRecord(
   state: DocumentLinkSetManifestState,
 ) {
   return {
-    version: state.version,
-    documentId: state.documentId,
-    organizationId: state.organizationId,
-    epoch: state.epoch,
-    previousManifestHash: state.previousManifestHash,
-    eventHash: state.eventHash,
+    ...pickFields(state, [
+      "version",
+      "documentId",
+      "organizationId",
+      "epoch",
+      "previousManifestHash",
+      "eventHash",
+    ]),
     linkedContainerIds: [...state.linkedContainerIds],
   };
 }
@@ -91,10 +83,12 @@ export function accessManifestCheckpoint(input: {
   readonly manifestHash: string;
 }): AccessManifestCheckpoint {
   return {
-    objectKind: input.manifest.objectKind,
-    objectId: input.manifest.objectId,
-    organizationId: input.manifest.organizationId,
-    epoch: input.manifest.epoch,
+    ...pickFields(input.manifest, [
+      "objectKind",
+      "objectId",
+      "organizationId",
+      "epoch",
+    ]),
     manifestHash: input.manifestHash,
   };
 }

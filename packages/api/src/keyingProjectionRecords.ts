@@ -30,6 +30,7 @@ import {
   projectionStringArray,
   projectionVersion,
 } from "./keyingProjectionSchemas";
+import { pickFields } from "./utils/pickFields";
 
 export {
   accessManifestCheckpoint,
@@ -267,31 +268,34 @@ interface ContainerKeyTarget {
 export function projectionContainerKeyTarget(
   target: ContainerKeyTarget,
 ): ContainerKeyTarget {
-  return {
-    containerId: target.containerId,
-    containerManifestHash: target.containerManifestHash,
-    containerKeyEpochId: target.containerKeyEpochId,
-    containerKeyEpoch: target.containerKeyEpoch,
-    wrappedKey: target.wrappedKey,
-  };
+  return pickFields(target, [
+    "containerId",
+    "containerManifestHash",
+    "containerKeyEpochId",
+    "containerKeyEpoch",
+    "wrappedKey",
+  ]);
 }
 
 function accessEventRecord(event: AccessEvent): Record<string, unknown> {
   return {
-    version: event.version,
-    eventId: event.eventId,
-    eventType: event.eventType,
-    objectKind: event.objectKind,
-    objectId: event.objectId,
-    organizationId: event.organizationId,
-    previousManifestHash: event.previousManifestHash,
+    ...pickFields(event, [
+      "version",
+      "eventId",
+      "eventType",
+      "objectKind",
+      "objectId",
+      "organizationId",
+      "previousManifestHash",
+      "dependencyManifestHashes",
+      "bodyHash",
+      "signerUserId",
+      "signerDeviceId",
+      "signerKeyFingerprint",
+      "signedAt",
+      "signature",
+    ]),
     dependencyManifestHashes: [...event.dependencyManifestHashes],
-    bodyHash: event.bodyHash,
-    signerUserId: event.signerUserId,
-    signerDeviceId: event.signerDeviceId,
-    signerKeyFingerprint: event.signerKeyFingerprint,
-    signedAt: event.signedAt,
-    signature: event.signature,
   };
 }
 
@@ -309,21 +313,25 @@ export function projectionAccessManifestRecord(
   manifest: AccessManifest,
 ): Record<string, unknown> {
   return {
-    version: manifest.version,
-    objectKind: manifest.objectKind,
-    objectId: manifest.objectId,
-    organizationId: manifest.organizationId,
-    epoch: manifest.epoch,
-    previousManifestHash: manifest.previousManifestHash,
-    eventHash: manifest.eventHash,
-    structuralHash: manifest.structuralHash,
-    grantRoot: manifest.grantRoot,
+    ...pickFields(manifest, [
+      "version",
+      "objectKind",
+      "objectId",
+      "organizationId",
+      "epoch",
+      "previousManifestHash",
+      "eventHash",
+      "structuralHash",
+      "grantRoot",
+      "referencedPrincipalHeads",
+      "referencedUserDeviceHeads",
+      "keyTargetHash",
+    ]),
     referencedPrincipalHeads: manifest.referencedPrincipalHeads.map(
       projectionReferencedPrincipalHeadRecord,
     ),
     referencedUserDeviceHeads: manifest.referencedUserDeviceHeads.map(
       projectionReferencedUserDeviceHeadRecord,
     ),
-    keyTargetHash: manifest.keyTargetHash,
   };
 }

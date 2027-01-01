@@ -133,15 +133,17 @@ async function applyPolicyContainerRematerializations(input: {
   });
 }
 
+interface PreparePrincipalPolicyOptions {
+  readonly verifiedDirectAdmin?:
+    | { readonly organizationId: string; readonly userId: string }
+    | undefined;
+}
+
 export async function putPrincipalPolicyInTransaction(
   tx: DatabaseTransaction,
   input: PutPrincipalPolicyInput,
   identityTrustDomain: string,
-  options?: {
-    readonly verifiedDirectAdmin?:
-      | { readonly organizationId: string; readonly userId: string }
-      | undefined;
-  },
+  options?: PreparePrincipalPolicyOptions,
 ): Promise<PutPrincipalPolicyResult> {
   return (
     await preparePrincipalPolicyInTransaction(
@@ -158,11 +160,7 @@ export async function preparePrincipalPolicyInTransaction(
   tx: DatabaseTransaction,
   input: PutPrincipalPolicyInput,
   identityTrustDomain: string,
-  options?: {
-    readonly verifiedDirectAdmin?:
-      | { readonly organizationId: string; readonly userId: string }
-      | undefined;
-  },
+  options?: PreparePrincipalPolicyOptions,
 ): Promise<{
   readonly apply: () => Promise<PutPrincipalPolicyResult>;
   readonly verifiedDirectAdmin: boolean;

@@ -4,7 +4,8 @@ import {
   organizations,
 } from "@tearleads/api-shared/schema";
 import type { RootOrganizationSummaryResponse } from "@tearleads/validators/response";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { listedAfter, newestFirst } from "./newestFirst";
 
 const selection = {
   organizationId: organizations.id,
@@ -36,6 +37,8 @@ export async function getRootOrganization(
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+const order = { at: organizations.createdAt, id: organizations.id };
+
 export async function listRootOrganizations(
   executor: DatabaseSession,
   input: {
@@ -44,7 +47,6 @@ export async function listRootOrganizations(
     limit: number;
   },
 ) {
-  const afterCreatedAt = sql`(select ${organizations.createdAt} from ${organizations} where ${organizations.id} = ${input.afterId})`;
   const search = input.search?.trim().toLowerCase();
   if (search && !UUID_PATTERN.test(search)) {
     return { organizations: [], nextAfterId: null };
@@ -58,13 +60,11 @@ export async function listRootOrganizations(
     )
     .where(
       and(
-        input.afterId === undefined
-          ? undefined
-          : sql`(${organizations.createdAt} < ${afterCreatedAt} or (${organizations.createdAt} = ${afterCreatedAt} and ${organizations.id} < ${input.afterId}))`,
+        listedAfter(executor, order, input.afterId),
         search ? eq(organizations.id, search) : undefined,
       ),
     )
-    .orderBy(desc(organizations.createdAt), desc(organizations.id))
+    .orderBy(...newestFirst(order))
     .limit(input.limit + 1);
   const page = rows.slice(0, input.limit);
   return {

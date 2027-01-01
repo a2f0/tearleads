@@ -267,7 +267,9 @@ async function pullPathStillCurrent(
   );
 }
 
-async function canReusePrelockSyncAccess(params: {
+/** A sync's document once its frontier is locked and its targets are current. */
+interface LockedSyncDocument {
+  readonly createdDocument: ReturnType<typeof takeSyncCreateSeed>;
   readonly currentTargets: Awaited<
     ReturnType<typeof resolveCurrentDocumentKekTargets>
   >;
@@ -278,8 +280,24 @@ async function canReusePrelockSyncAccess(params: {
         ReturnType<typeof lockSyncDocumentFrontier>
       >["lockedContainerHeads"]
     | undefined;
-  readonly prelockAccess: VerifiedDocumentAccessResult;
-}): Promise<boolean> {
+  readonly prelockAccess: VerifiedDocumentAccessResult | undefined;
+}
+
+/** What this transaction created, while its targets are still the current ones. */
+function createdEvidence({
+  createdDocument,
+  currentTargets,
+}: LockedSyncDocument): LockedSyncDocument["createdDocument"] {
+  return createdDocument?.targets.targets === currentTargets
+    ? createdDocument
+    : undefined;
+}
+
+async function canReusePrelockSyncAccess(
+  params: LockedSyncDocument & {
+    readonly prelockAccess: VerifiedDocumentAccessResult;
+  },
+): Promise<boolean> {
   if ((params.input.request.containerRekeys?.length ?? 0) > 0) return false;
   if (params.input.request.outgoingUpdates.length === 0) {
     return (
@@ -305,21 +323,10 @@ async function canReusePrelockSyncAccess(params: {
   );
 }
 
-async function resolveLockedSyncDocumentAccess(params: {
-  readonly createdDocument: ReturnType<typeof takeSyncCreateSeed>;
-  readonly currentTargets: Awaited<
-    ReturnType<typeof resolveCurrentDocumentKekTargets>
-  >;
-  readonly frontier: DocumentLinkSetFrontier;
-  readonly input: SyncDocumentWriteInput;
-  readonly lockedContainerHeads:
-    | Awaited<
-        ReturnType<typeof lockSyncDocumentFrontier>
-      >["lockedContainerHeads"]
-    | undefined;
-  readonly prelockAccess: VerifiedDocumentAccessResult | undefined;
-}): Promise<VerifiedDocumentAccessResult> {
-  const { createdDocument, currentTargets, input, prelockAccess } = params;
+async function resolveLockedSyncDocumentAccess(
+  params: LockedSyncDocument,
+): Promise<VerifiedDocumentAccessResult> {
+  const { currentTargets, input, prelockAccess } = params;
   if (
     prelockAccess &&
     (await canReusePrelockSyncAccess({ ...params, prelockAccess }))
@@ -329,42 +336,19 @@ async function resolveLockedSyncDocumentAccess(params: {
     prelockAccess.context.liveContainerOrganizationById.clear();
     return prelockAccess;
   }
-  const reuseCreatedEvidence =
-    createdDocument !== undefined &&
-    createdDocument.targets.targets === currentTargets;
+  const created = createdEvidence(params);
   return ensureSyncDocumentAccess({
     containerIds: currentTargets.targets.map((target) => target.containerId),
-    context: reuseCreatedEvidence
-      ? createdDocument.verifiedContainerContext
-      : undefined,
+    context: created?.verifiedContainerContext,
     executor: input.tx,
     request: input.request,
     userId: input.userId,
-    verifiedPrincipalPolicies: reuseCreatedEvidence
-      ? createdDocument.verifiedPrincipalPolicies
-      : undefined,
+    verifiedPrincipalPolicies: created?.verifiedPrincipalPolicies,
   });
 }
 
-async function authorizeLockedSyncDocumentWrite(params: {
-  readonly createdDocument: ReturnType<typeof takeSyncCreateSeed>;
-  readonly currentTargets: Awaited<
-    ReturnType<typeof resolveCurrentDocumentKekTargets>
-  >;
-  readonly frontier: DocumentLinkSetFrontier;
-  readonly input: SyncDocumentWriteInput;
-  readonly lockedContainerHeads:
-    | Awaited<
-        ReturnType<typeof lockSyncDocumentFrontier>
-      >["lockedContainerHeads"]
-    | undefined;
-  readonly prelockAccess: VerifiedDocumentAccessResult | undefined;
-}) {
-  const { createdDocument, currentTargets, input, lockedContainerHeads } =
-    params;
-  const reuseCreatedEvidence =
-    createdDocument !== undefined &&
-    createdDocument.targets.targets === currentTargets;
+async function authorizeLockedSyncDocumentWrite(params: LockedSyncDocument) {
+  const { currentTargets, input, lockedContainerHeads } = params;
   const verifiedAccess = await resolveLockedSyncDocumentAccess(params);
   await assertSyncBillingAllowed(input, currentTargets.organizationId);
   // A lock excludes competing writers, not this transaction's own rekeys.
@@ -384,9 +368,7 @@ async function authorizeLockedSyncDocumentWrite(params: {
     ]),
     request: input.request,
     verifiedPrincipalPolicies: [
-      ...(reuseCreatedEvidence
-        ? (createdDocument.verifiedPrincipalPolicies ?? [])
-        : []),
+      ...(createdEvidence(params)?.verifiedPrincipalPolicies ?? []),
       ...verifiedAccess.access.principalPolicies,
     ],
   });

@@ -5,6 +5,7 @@ import type {
 import { jobRuns } from "@tearleads/api-shared/schema";
 import type { RootJobRunFilter } from "@tearleads/validators/response";
 import { and, desc, eq, gte, lt, or, type SQL } from "drizzle-orm";
+import { firstPage, listedAfter, newestFirst } from "./newestFirst";
 
 const summarySelection = {
   id: jobRuns.id,
@@ -122,22 +123,7 @@ export async function loadJobRunMarks(
   );
 }
 
-// Keyset pagination on (started_at desc, id desc). The cursor row's start is
-// read inside the query so the comparison keeps native precision.
-function afterRun(
-  executor: DatabaseSession,
-  afterId: string | undefined,
-): SQL | undefined {
-  if (afterId === undefined) return undefined;
-  const anchor = executor
-    .select({ startedAt: jobRuns.startedAt })
-    .from(jobRuns)
-    .where(eq(jobRuns.id, afterId));
-  return or(
-    lt(jobRuns.startedAt, anchor),
-    and(eq(jobRuns.startedAt, anchor), lt(jobRuns.id, afterId)),
-  );
-}
+const order = { at: jobRuns.startedAt, id: jobRuns.id };
 
 /**
  * A job's runs, newest first, optionally only those with one status. Null
@@ -161,10 +147,10 @@ export async function listJobRunsPage(
       and(
         eq(jobRuns.jobId, input.jobId),
         statusCondition(input.status, input.abandonedBefore),
-        afterRun(executor, input.afterId),
+        listedAfter(executor, order, input.afterId),
       ),
     )
-    .orderBy(desc(jobRuns.startedAt), desc(jobRuns.id))
+    .orderBy(...newestFirst(order))
     .limit(input.limit + 1);
   // Only an empty page can hide a missing anchor, so only it pays the lookup.
   if (
@@ -174,11 +160,8 @@ export async function listJobRunsPage(
   ) {
     return null;
   }
-  const runs = rows.slice(0, input.limit);
-  return {
-    runs,
-    nextAfterId: rows.length > input.limit ? (runs.at(-1)?.id ?? null) : null,
-  };
+  const { page, nextAfterId } = firstPage(rows, input.limit);
+  return { runs: page, nextAfterId };
 }
 
 /** One run of one job with its output, or null when the job has no such run. */
