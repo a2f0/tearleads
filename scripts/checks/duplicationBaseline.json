@@ -4,7 +4,7 @@
   "threshold": 100,
   "directories": {
     ".": 104,
-    "packages/api-cli/src": 156,
+    "packages/api-cli/src": 155,
     "packages/api-client/src": 221,
     "packages/api-shared/src/schema": 439,
     "packages/api/src": 339,
@@ -35,8 +35,7 @@
     "packages/api/src/workflows/documents": 155,
     "packages/api/src/workflows/documents/mutations": 162,
     "packages/api/src/workflows/documents/mutations/shared": 135,
-    "packages/api/src/workflows/organizations": 149,
-    "packages/api/src/workflows/organizations/profiles": 322,
+    "packages/api/src/workflows/organizations": 143,
     "packages/api/src/workflows/organizations/provision": 126,
     "packages/api/src/workflows/principals": 174,
     "packages/api/src/workflows/principals/reads": 166,
