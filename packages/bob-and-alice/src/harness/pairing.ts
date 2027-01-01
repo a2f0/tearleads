@@ -10,24 +10,29 @@ export async function pairNewDevice(
   label: string,
 ): Promise<Device> {
   const device = await world.openBlankDevice(label);
-  const started = await device.sdk.devices.startPairing();
-  if (started.status !== "started")
-    throw new Error(`${label} could not start pairing: ${started.status}`);
-  const { pairingId, token } = started.pairing;
-  const inspected = await approver.sdk.devices.inspectPairing(token);
-  if (inspected.status !== "ready")
-    throw new Error(`${label} could not be inspected: ${inspected.status}`);
-  const approval = await approver.sdk.devices.approvePairing(
-    inspected.candidate,
-    { label },
-  );
-  if (approval.status !== "approved")
-    throw new Error(`${label} was not approved: ${approval.status}`);
-  const polled = await device.sdk.devices.pollPairing(pairingId);
-  if (polled.status !== "approved")
-    throw new Error(`${label} did not hear the approval: ${polled.status}`);
-  const finished = await device.sdk.devices.finishPairing(pairingId);
-  if (finished.status !== "paired")
-    throw new Error(`${label} could not finish pairing: ${finished.status}`);
-  return world.attachDevice(user, device);
+  try {
+    const started = await device.sdk.devices.startPairing();
+    if (started.status !== "started")
+      throw new Error(`${label} could not start pairing: ${started.status}`);
+    const { pairingId, token } = started.pairing;
+    const inspected = await approver.sdk.devices.inspectPairing(token);
+    if (inspected.status !== "ready")
+      throw new Error(`${label} could not be inspected: ${inspected.status}`);
+    const approval = await approver.sdk.devices.approvePairing(
+      inspected.candidate,
+      { label },
+    );
+    if (approval.status !== "approved")
+      throw new Error(`${label} was not approved: ${approval.status}`);
+    const polled = await device.sdk.devices.pollPairing(pairingId);
+    if (polled.status !== "approved")
+      throw new Error(`${label} did not hear the approval: ${polled.status}`);
+    const finished = await device.sdk.devices.finishPairing(pairingId);
+    if (finished.status !== "paired")
+      throw new Error(`${label} could not finish pairing: ${finished.status}`);
+    return world.attachDevice(user, device);
+  } catch (error) {
+    device.dispose();
+    throw error;
+  }
 }

@@ -19,7 +19,7 @@ import {
 
 /** Registers an `afterEach` cleanup hook and hands back a per-test `World` factory. */
 export function useScenarioWorld(onCleanup?: () => void): {
-  create(): Promise<World>;
+  create(options?: Parameters<typeof World.create>[0]): Promise<World>;
 } {
   let current: World | null = null;
   afterEach(() => {
@@ -28,8 +28,8 @@ export function useScenarioWorld(onCleanup?: () => void): {
     current = null;
   });
   return {
-    async create(): Promise<World> {
-      current = await World.create();
+    async create(options?: Parameters<typeof World.create>[0]): Promise<World> {
+      current = await World.create(options);
       return current;
     },
   };

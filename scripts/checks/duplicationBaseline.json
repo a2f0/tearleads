@@ -136,8 +136,6 @@
     "packages/app/test/helpers": 105,
     "packages/app/test/helpers/dual-pane": 177,
     "packages/bob-and-alice/src/harness": 198,
-    "packages/bob-and-alice/src/scenarios/billing": 178,
-    "packages/bob-and-alice/src/scenarios/devices": 263,
     "packages/chaos-monkey/src/harness": 104,
     "packages/chaos-monkey/src/scenarios": 190,
     "packages/client-sdk/src/client/billing": 333,

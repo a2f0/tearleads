@@ -1,7 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
-import { unwrapDek } from "@tearleads/crypto";
+import { expect, test } from "bun:test";
+import { base64ToBytes } from "@tearleads/encoding";
 import type { Device } from "../../harness/device";
-import { readText } from "../../harness/documentReads";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import {
   expectAccess,
@@ -12,86 +11,32 @@ import {
   readMemberKeyEpoch,
 } from "../../harness/groupKeyEpochs";
 import { until } from "../../harness/until";
-import { World } from "../../harness/world";
+import {
+  createTeamGroup,
+  registerOrgMembers,
+  useScenarioWorld,
+} from "../scenarioSetup.testUtils";
+import {
+  enrollAdditionalDevice,
+  expectDeviceReadsText,
+  expectOnlySecretKeyUnwraps,
+  fetchLatestContainerKek,
+  fetchPrincipalPolicyBundle,
+} from "./deviceScenario.testUtils";
 
 keepPersistentDeviceBacking(
   "restarts enrolled devices and inspects heldSecrets via SQL",
 );
 
-function base64ToBytes(value: string): Uint8Array {
-  return new Uint8Array(Buffer.from(value, "base64"));
-}
-
-interface ContainerProjectionKek {
-  readonly keyEpoch: {
-    readonly id: string;
-    readonly keyEpoch: number;
-  };
-  readonly wraps: ReadonlyArray<{
-    readonly recipientKind: string;
-    readonly recipientId: string;
-    readonly recipientKeyEpochId: string;
-    readonly recipientKeyFingerprint: string;
-    readonly kemCipherText: string;
-    readonly wrappedKey: string;
-  }>;
-}
-
-async function fetchLatestContainerKek(
-  device: Device,
-  containerId: string,
-): Promise<ContainerProjectionKek> {
-  const res = await fetch(
-    `${device.apiOrigin}/containers/writer-projections/query`,
-    {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${device.sdk.session.authToken}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ containerIds: [containerId] }),
-    },
-  );
-  expect(res.status).toBe(200);
-  const body = (await res.json()) as {
-    results: Array<{
-      projection?: {
-        containerKeks: ContainerProjectionKek[];
-      };
-    }>;
-  };
-  const latest = body.results[0]?.projection?.containerKeks.at(-1);
-  if (!latest) throw new Error(`missing container KEK for ${containerId}`);
-  return latest;
-}
-
-async function currentSession(device: Device) {
-  const sessions = await device.sdk.session.listSessions();
-  const current = sessions.find((session) => session.isCurrent);
-  if (!current) throw new Error("the device has no current session");
-  return current;
-}
-
-function never(): never {
-  throw new Error("world was cleared mid-test");
-}
-
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 test("removed device loses access to newly rotated personal root, documents, and direct-user shares while existing shared writes keep working", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
+  const world = await scenario.create();
+  const [alice, bob] = await registerOrgMembers(world, "alice", ["bob"]);
   const aliceRoot = world.root(alice);
-  await world.addToOrganization(alice, bob);
 
   // Set up an existing shared group folder before any device is removed.
-  const sharedGroup = await world.createGroup(alice, "Team");
-  await world.addToGroup(alice, sharedGroup, bob);
+  const sharedGroup = await createTeamGroup(world, alice, [bob]);
   const preRemovalSharedFolder = await world.createFolder(
     alice,
     aliceRoot,
@@ -115,20 +60,12 @@ test("removed device loses access to newly rotated personal root, documents, and
   // epoch-1 encryption secret key as a compromised device that refuses to
   // erase its keys.
   const aliceLaptop = await world.restartDevice(alice);
-  const aliceTablet = await world.restartDevice(
-    alice,
-    await world.newDevice(alice),
-  );
-  const alicePhone = await world.restartDevice(
-    alice,
-    await world.newDevice(alice),
-  );
+  const { device: aliceTablet } = await enrollAdditionalDevice(world, alice);
+  const { device: alicePhone, deviceId: alicePhoneId } =
+    await enrollAdditionalDevice(world, alice);
   const bobLaptop = await world.restartDevice(bob);
-  const bobPhone = await world.restartDevice(bob, await world.newDevice(bob));
-
-  const alicePhoneId = (await currentSession(alicePhone)).deviceId;
-  const bobPhoneId = (await currentSession(bobPhone)).deviceId;
-  if (!alicePhoneId || !bobPhoneId) throw new Error("expected phone devices");
+  const { device: bobPhone, deviceId: bobPhoneId } =
+    await enrollAdditionalDevice(world, bob);
   const alicePhoneOldToken = alicePhone.sdk.session.authToken;
 
   const [aliceEpoch1SecretKey] =
@@ -162,12 +99,11 @@ test("removed device loses access to newly rotated personal root, documents, and
     bobLaptop,
   );
   aliceLaptop.setOnline(true);
-  await until(
-    async () =>
-      (await readText(
-        aliceLaptop,
-        world?.documentRef(preRemovalDoc) ?? never(),
-      )) === "bob write after phone removal",
+  await expectDeviceReadsText(
+    aliceLaptop,
+    world,
+    preRemovalDoc,
+    "bob write after phone removal",
     "alice reads bob's write after bob removed a device",
   );
   await world.editDocument(
@@ -176,12 +112,11 @@ test("removed device loses access to newly rotated personal root, documents, and
     "alice write after bob phone removal",
     aliceLaptop,
   );
-  await until(
-    async () =>
-      (await readText(
-        bobLaptop,
-        world?.documentRef(preRemovalDoc) ?? never(),
-      )) === "alice write after bob phone removal",
+  await expectDeviceReadsText(
+    bobLaptop,
+    world,
+    preRemovalDoc,
+    "alice write after bob phone removal",
     "bob reads alice's write after bob removed a device",
   );
 
@@ -204,12 +139,11 @@ test("removed device loses access to newly rotated personal root, documents, and
     "direct share at bob epoch 2",
   );
   await world.shareWithUser(alice, postRemovalDirectFolder, bob);
-  await until(
-    async () =>
-      (await readText(
-        bobLaptop,
-        world?.documentRef(postRemovalDirectDoc) ?? never(),
-      )) === "direct share at bob epoch 2",
+  await expectDeviceReadsText(
+    bobLaptop,
+    world,
+    postRemovalDirectDoc,
+    "direct share at bob epoch 2",
     "bob laptop reads direct share wrapped to epoch 2",
   );
 
@@ -229,17 +163,12 @@ test("removed device loses access to newly rotated personal root, documents, and
 
   const bobEpoch2SecretKey = bobLaptopKeys[0];
   if (!bobEpoch2SecretKey) throw new Error("expected bob epoch-2 key");
-  await expect(
-    unwrapDek(bobDirectEntries, bobEpoch2SecretKey),
-  ).resolves.toBeInstanceOf(Uint8Array);
-  await expect(
-    unwrapDek(bobDirectEntries, bobEpoch1SecretKey),
-  ).rejects.toThrow();
   const bobRootKem = bob.keys.encapsulationKeyPair;
   if (!bobRootKem) throw new Error("expected bob root encapsulation key pair");
-  await expect(
-    unwrapDek(bobDirectEntries, bobRootKem.secretKey),
-  ).rejects.toThrow();
+  await expectOnlySecretKeyUnwraps(bobDirectEntries, bobEpoch2SecretKey, [
+    bobEpoch1SecretKey,
+    bobRootKem.secretKey,
+  ]);
 
   aliceTablet.setOnline(true);
   alicePhone.setOnline(true);
@@ -270,24 +199,22 @@ test("removed device loses access to newly rotated personal root, documents, and
     postRemovalPersonalFolder,
     "personal secret after removal",
   );
-  await until(
-    async () =>
-      (await readText(
-        aliceLaptop,
-        world?.documentRef(postRemovalPersonalDoc) ?? never(),
-      )) === "personal secret after removal",
+  await expectDeviceReadsText(
+    aliceLaptop,
+    world,
+    postRemovalPersonalDoc,
+    "personal secret after removal",
     "alice laptop reads personal document created after phone removal",
   );
 
   // Alice's surviving 3rd device (tablet) never signs in again after the
   // removal; it automatically refreshes its own device chain on unwrap miss
   // and reads the post-removal personal document mid-session.
-  await until(
-    async () =>
-      (await readText(
-        aliceTablet,
-        world?.documentRef(postRemovalPersonalDoc) ?? never(),
-      )) === "personal secret after removal",
+  await expectDeviceReadsText(
+    aliceTablet,
+    world,
+    postRemovalPersonalDoc,
+    "personal secret after removal",
     "alice surviving tablet recovers epoch 2 mid-session and reads personal doc",
   );
 
@@ -323,27 +250,11 @@ test("removed device loses access to newly rotated personal root, documents, and
       group.isBuiltin && group.groupId !== aliceDirectory.memberGroupId,
   )?.groupId;
   if (!aliceAdminGroupId) throw new Error("expected alice admin group");
-  const adminPolicyRes = await fetch(
-    `${aliceLaptop.apiOrigin}/principals/group/${aliceAdminGroupId}/policy`,
-    {
-      headers: {
-        authorization: `Bearer ${aliceLaptop.sdk.session.authToken}`,
-      },
-    },
+  const adminPolicy = await fetchPrincipalPolicyBundle(
+    aliceLaptop,
+    "group",
+    aliceAdminGroupId,
   );
-  expect(adminPolicyRes.status).toBe(200);
-  const adminPolicy = (await adminPolicyRes.json()) as {
-    currentState: { keyEpoch: number };
-    currentMemberEnvelopes: {
-      envelopes: Array<{
-        userId: string;
-        userKeyEpoch: number;
-        memberKeyFingerprint: string;
-        kemCipherText: string;
-        wrappedKey: string;
-      }>;
-    };
-  };
   expect(adminPolicy.currentState.keyEpoch).toBeGreaterThanOrEqual(2);
   const aliceAdminEnvelopes =
     adminPolicy.currentMemberEnvelopes.envelopes.filter(
@@ -359,18 +270,13 @@ test("removed device loses access to newly rotated personal root, documents, and
 
   const aliceEpoch2SecretKey = aliceLaptopKeys[0];
   if (!aliceEpoch2SecretKey) throw new Error("expected alice epoch-2 key");
-  await expect(
-    unwrapDek(aliceAdminEntries, aliceEpoch2SecretKey),
-  ).resolves.toBeInstanceOf(Uint8Array);
-  await expect(
-    unwrapDek(aliceAdminEntries, aliceEpoch1SecretKey),
-  ).rejects.toThrow();
   const aliceRootKem = alice.keys.encapsulationKeyPair;
   if (!aliceRootKem)
     throw new Error("expected alice root encapsulation key pair");
-  await expect(
-    unwrapDek(aliceAdminEntries, aliceRootKem.secretKey),
-  ).rejects.toThrow();
+  await expectOnlySecretKeyUnwraps(aliceAdminEntries, aliceEpoch2SecretKey, [
+    aliceEpoch1SecretKey,
+    aliceRootKem.secretKey,
+  ]);
 
   // The removed phone's revoked session is rejected by the API, and restarting
   // fails sign-in without silently falling back to the root key (#3580).
@@ -396,19 +302,11 @@ test("removed device loses access to newly rotated personal root, documents, and
 }, 300_000);
 
 test("a surviving enrolled device with no local pending marker rotates stale personal-org groups when the removing device failed to rotate", async () => {
-  world = await World.create();
+  const world = await scenario.create();
   const alice = await world.register("alice");
   const aliceLaptop = await world.restartDevice(alice);
-  const aliceTablet = await world.restartDevice(
-    alice,
-    await world.newDevice(alice),
-  );
-  const alicePhone = await world.restartDevice(
-    alice,
-    await world.newDevice(alice),
-  );
-  const alicePhoneId = (await currentSession(alicePhone)).deviceId;
-  if (!alicePhoneId) throw new Error("expected alice phone device");
+  const { device: aliceTablet } = await enrollAdditionalDevice(world, alice);
+  const { deviceId: alicePhoneId } = await enrollAdditionalDevice(world, alice);
 
   const groupIds = await loadBuiltinGroupIds(aliceLaptop);
 
