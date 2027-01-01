@@ -33,11 +33,6 @@ export async function createPrincipalStateInput(
     keyFingerprint: await toFingerprint(publicKey),
     members,
     memberEnvelopes: [],
-    projection: derivePrincipalProjectionMembers(
-      await Promise.all(
-        members.map(({ userId }) => createPolicySigner(userId)),
-      ),
-    ),
     grants: [],
     payloadCiphertext: "ciphertext",
     externalAuthority: null,
@@ -46,6 +41,13 @@ export async function createPrincipalStateInput(
     signerUserId: crypto.randomUUID(),
     signerUserKeyFingerprint: await toFingerprint(signingPublicKey),
     ...fields,
+    projection:
+      fields.projection ??
+      derivePrincipalProjectionMembers(
+        await Promise.all(
+          members.map(({ userId }) => createPolicySigner(userId)),
+        ),
+      ),
   });
   return { publicKey, signingPrivateKey, signingPublicKey, signingInput };
 }

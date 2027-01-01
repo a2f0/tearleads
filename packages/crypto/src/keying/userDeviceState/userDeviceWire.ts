@@ -241,10 +241,13 @@ export function verifiedHeadArtifact(
   value: unknown,
   bound: KeyingArtifactBound,
 ): UserDeviceHeadArtifactsValue {
-  const { outcome } = userDeviceStateClient.verifyUserDeviceHeadArtifacts({
-    head: trustedUserDeviceState(state),
-    [field]: encodeArtifactJson(value, bound),
-  });
+  const head = trustedUserDeviceState(state);
+  const artifact = encodeArtifactJson(value, bound);
+  const { outcome } = userDeviceStateClient.verifyUserDeviceHeadArtifacts(
+    field === "keyEnvelopes"
+      ? { head, keyEnvelopes: artifact }
+      : { head, sealedUserKeyring: artifact },
+  );
   return outcomeValue(outcome);
 }
 
