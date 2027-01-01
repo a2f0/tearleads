@@ -66,10 +66,12 @@ test("a contact link waits for sign-in and permits only one concurrent verificat
   await act(() => result.current.importContact());
   expect(input.verifyLink).toHaveBeenCalledTimes(1);
   expect(input.importVerifiedUser).not.toHaveBeenCalled();
+  expect(result.current.importing).toBe(true);
   await act(async () => {
     gate.resolve(identity);
     await pending;
   });
+  expect(result.current.importing).toBe(false);
   expect(input.importVerifiedUser).toHaveBeenCalledTimes(1);
 });
 

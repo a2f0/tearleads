@@ -9,7 +9,10 @@ export interface IdentitySwitcherState {
   readonly error: string | null;
   readonly identities: IdentityContextValue["localIdentities"];
   readonly selectIdentity: (signingFingerprint: string) => Promise<void>;
-  /** Another identity is being opened or created on this device. */
+  /**
+   * The device's identity is changing: one is being opened, created, paired,
+   * recovered or destroyed. It outlives a remount, which a switch causes.
+   */
   readonly switching: boolean;
 }
 

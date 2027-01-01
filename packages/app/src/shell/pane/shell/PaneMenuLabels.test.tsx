@@ -132,6 +132,41 @@ test(
 );
 
 test(
+  "a pane menu reopened while keys are generated says so, and stays open",
+  async () => {
+    const view = renderPane({});
+    const open = (at: number) =>
+      fireEvent.contextMenu(view.getByRole("application"), {
+        clientX: at,
+        clientY: at,
+      });
+    open(40);
+    fireEvent.click(view.getByRole("button", { name: "Generate Key Pair" }));
+    fireEvent.mouseDown(document.body);
+    expect(view.queryByRole("button", { name: "Settings" })).toBeNull();
+
+    open(60);
+    expect(
+      (view.getByRole("button", { name: "Generating..." }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    await waitFor(
+      () =>
+        expect(
+          view.queryByRole("button", { name: "Generating..." }),
+        ).toBeNull(),
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    );
+    // The keys are there, and the menu that was opened since is still open.
+    expect(view.getByRole("button", { name: "Settings" })).toBeTruthy();
+    expect(
+      view.queryByRole("button", { name: "Generate Key Pair" }),
+    ).toBeNull();
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
   "account deletion lock disables Generate Key Pair and hides Lock in the pane menu",
   async () => {
     const originalIndexedDB = globalThis.indexedDB;

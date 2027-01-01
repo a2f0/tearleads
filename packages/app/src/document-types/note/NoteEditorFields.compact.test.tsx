@@ -109,6 +109,22 @@ test("compact note with existing attachments starts collapsed and toggles open o
   expect(view.queryByRole("list", { name: "Attachments" })).toBeNull();
 });
 
+test("a collapsed compact drawer reads as syncing while a lost copy is fetched", () => {
+  const note = (syncing: boolean) =>
+    buildCompactNote({
+      attachments: [pdfAttachment],
+      attachmentStatusBySlotId: { "slot-2": "unavailable" },
+      syncing,
+    });
+  const view = render(note(false));
+  const toggle = view.getByRole("button", { name: /Attachments · 1/u });
+  expect(within(toggle).getByText("Unavailable")).toBeTruthy();
+
+  view.rerender(note(true));
+  expect(within(toggle).getByText("Syncing")).toBeTruthy();
+  expect(within(toggle).queryByText("Unavailable")).toBeNull();
+});
+
 test("compact drawer auto-expands on attach and resets when cleared or switching notes", () => {
   const first = {} as DocumentStore;
   const second = {} as DocumentStore;
