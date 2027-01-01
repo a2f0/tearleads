@@ -8,6 +8,7 @@ import {
   RemoteAuthWorkflowOperation,
   type RemoteAuthWorkflowRequestSchema,
 } from "../generated/tearleads/engine/v1/remote_pb";
+import { copyOptStringFields } from "./engineProtoCodec";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
 import {
   encodeRemoteDeviceActor,
@@ -18,7 +19,6 @@ import {
 } from "./engineProtoRemoteAuthShared";
 import {
   assertNeverOperation,
-  copyOptStringFields,
   encodeRequiredEnum,
   type ProtoInit,
   runRemoteWorkflowBuilder,

@@ -67,16 +67,21 @@ describe("engineProtoCodec", () => {
     expect(encodeOpt("beta")).toBe(2);
 
     for (const bad of ["gamma", "constructor", "toString", "__proto__"]) {
-      let caught: unknown;
-      try {
-        Reflect.apply(encode, undefined, [bad]);
-      } catch (err) {
-        caught = err;
-      }
-      expect(caught).toBeInstanceOf(TearleadsCoreError);
-      if (caught instanceof TearleadsCoreError) {
-        expect(caught.code).toBe(ErrorCode.INVALID_ARGUMENT);
-        expect(caught.message).toBe(`unsupported kind '${bad}'`);
+      for (const [fn, prefix] of [
+        [encode, "unsupported kind"],
+        [encodeOpt, "unknown mode"],
+      ] as const) {
+        let caught: unknown;
+        try {
+          Reflect.apply(fn, undefined, [bad]);
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(TearleadsCoreError);
+        if (caught instanceof TearleadsCoreError) {
+          expect(caught.code).toBe(ErrorCode.INVALID_ARGUMENT);
+          expect(caught.message).toBe(`${prefix} '${bad}'`);
+        }
       }
     }
   });

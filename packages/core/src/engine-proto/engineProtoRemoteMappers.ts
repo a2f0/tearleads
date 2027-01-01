@@ -20,7 +20,6 @@ import {
 } from "../generated/tearleads/engine/v1/remote_pb";
 import { assertWellFormedString, TearleadsCoreError } from "../rpc";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
-import { copyOptStringFields } from "./engineProtoCodec";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
 import { zeroizeBuffers } from "./engineProtoRpc";
 import { mapRemoteWorkflowKind, parseJsonRecord } from "./engineProtoSyncTypes";
@@ -269,8 +268,6 @@ export function mapTakeRemoteWorkflowResultResponse(
     workflowId,
   };
 }
-
-export { copyOptStringFields };
 
 export function encodeRequiredEnum<T>(
   value: string,

@@ -168,7 +168,7 @@ type SliceStateCase = Exclude<
   undefined
 >;
 
-const SLICE_TO_CASE: { readonly [K in EngineSliceId]: SliceStateCase } = {
+const SLICE_TO_CASE = {
   calendar: "calendar",
   contacts: "contacts",
   "document-history": "documentHistory",
@@ -179,7 +179,20 @@ const SLICE_TO_CASE: { readonly [K in EngineSliceId]: SliceStateCase } = {
   runtime: "runtime",
   "sync-queues": "syncQueues",
   "system-monitor": "systemMonitor",
-};
+} as const satisfies Readonly<Record<EngineSliceId, SliceStateCase>>;
+
+function sliceSnapshot<K extends EngineSliceId>(
+  revision: number,
+  _expectedCase: (typeof SLICE_TO_CASE)[K],
+  slice: K,
+  state: EngineSliceSnapshot<K>["state"],
+): {
+  readonly revision: number;
+  readonly slice: K;
+  readonly state: EngineSliceSnapshot<K>["state"];
+} {
+  return { revision, slice, state };
+}
 
 type SliceStateByCase<C extends SliceStateCase> = Extract<
   GetSliceSnapshotResponse["state"],
@@ -271,86 +284,73 @@ function mapValidatedSliceState(
 ): EngineSliceSnapshot {
   switch (state.case) {
     case "calendar":
-      return {
-        revision,
-        slice: "calendar",
-        state: {
-          endDate: state.value.endDate,
-          items: state.value.items.map(mapCalendarItem),
-          startDate: state.value.startDate,
-        },
-      };
+      return sliceSnapshot(revision, state.case, "calendar", {
+        endDate: state.value.endDate,
+        items: state.value.items.map(mapCalendarItem),
+        startDate: state.value.startDate,
+      });
     case "contacts":
-      return {
-        revision,
-        slice: "contacts",
-        state: { contacts: state.value.contacts.map(mapContactSummary) },
-      };
+      return sliceSnapshot(revision, state.case, "contacts", {
+        contacts: state.value.contacts.map(mapContactSummary),
+      });
     case "documentHistory":
-      return {
-        revision,
-        slice: "document-history",
-        state: {
-          attributionSpans: state.value.attributionSpans.map(
-            mapVerifiedAttributionSpan,
-          ),
-          localId: state.value.localId ?? null,
-          updates: state.value.updates.map(mapDocumentHistoryItem),
-        },
-      };
+      return sliceSnapshot(revision, state.case, "document-history", {
+        attributionSpans: state.value.attributionSpans.map(
+          mapVerifiedAttributionSpan,
+        ),
+        localId: state.value.localId ?? null,
+        updates: state.value.updates.map(mapDocumentHistoryItem),
+      });
     case "documentSession":
-      return {
+      return sliceSnapshot(
         revision,
-        slice: "document-session",
-        state: mapDocumentSessionSlice(state.value),
-      };
+        state.case,
+        "document-session",
+        mapDocumentSessionSlice(state.value),
+      );
     case "explorer":
-      return {
+      return sliceSnapshot(
         revision,
-        slice: "explorer",
-        state: mapExplorerSlice(state.value),
-      };
+        state.case,
+        "explorer",
+        mapExplorerSlice(state.value),
+      );
     case "favorites":
-      return {
-        revision,
-        slice: "favorites",
-        state: {
-          containers: state.value.containers.map(mapContainerSummary),
-          documents: state.value.documents.map(mapDocumentSummary),
-        },
-      };
+      return sliceSnapshot(revision, state.case, "favorites", {
+        containers: state.value.containers.map(mapContainerSummary),
+        documents: state.value.documents.map(mapDocumentSummary),
+      });
     case "orgManager":
-      return {
-        revision,
-        slice: "org-manager",
-        state: {
-          pausedOrganizationIds: [...state.value.pausedOrganizationIds],
-          readModel: state.value.readModel
-            ? mapOrgReadModel(state.value.readModel)
-            : null,
-          resumeResets: Object.fromEntries(
-            Object.entries(state.value.resumeResets),
-          ),
-        },
-      };
+      return sliceSnapshot(revision, state.case, "org-manager", {
+        pausedOrganizationIds: [...state.value.pausedOrganizationIds],
+        readModel: state.value.readModel
+          ? mapOrgReadModel(state.value.readModel)
+          : null,
+        resumeResets: Object.fromEntries(
+          Object.entries(state.value.resumeResets),
+        ),
+      });
     case "runtime":
-      return {
+      return sliceSnapshot(
         revision,
-        slice: "runtime",
-        state: mapRuntimeSlice(state.value),
-      };
+        state.case,
+        "runtime",
+        mapRuntimeSlice(state.value),
+      );
     case "syncQueues":
-      return {
+      return sliceSnapshot(
         revision,
-        slice: "sync-queues",
-        state: mapSyncQueuesSlice(state.value),
-      };
+        state.case,
+        "sync-queues",
+        mapSyncQueuesSlice(state.value),
+      );
     case "systemMonitor":
-      return {
+      return sliceSnapshot(
         revision,
-        slice: "system-monitor",
-        state: mapSystemMonitorSlice(state.value),
-      };
+        state.case,
+        "system-monitor",
+        mapSystemMonitorSlice(state.value),
+      );
   }
 }
 
