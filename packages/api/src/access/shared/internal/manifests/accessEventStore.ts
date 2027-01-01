@@ -8,7 +8,10 @@ import { eq } from "drizzle-orm";
 import { canonicalJsonEquals } from "../../../../utils/canonicalJson";
 import { assertCanonicalStoredUuid } from "../canonicalStoredUuid";
 import { selectOneOrThrow } from "../selectOneOrThrow";
-import { accessEventDependencyHashes } from "./accessManifestJson";
+import {
+  accessEventDependencyHashes,
+  accessRecordIdentityMatches,
+} from "./accessManifestJson";
 
 /** The stored event row, and whether this statement inserted it. */
 export async function insertAccessEvent(
@@ -23,25 +26,40 @@ export async function insertAccessEvent(
     assertCanonicalStoredUuid(event[field], `Access event ${field}`);
   }
 
+  const {
+    version,
+    eventId,
+    eventType,
+    objectKind,
+    objectId,
+    organizationId,
+    previousManifestHash,
+    bodyHash,
+    signerUserId,
+    signerDeviceId,
+    signerKeyFingerprint,
+    signature,
+    signedAt,
+  } = event;
   const [inserted] = await executor
     .insert(accessEvents)
     .values({
-      version: event.version,
-      eventId: event.eventId,
-      eventType: event.eventType,
-      objectKind: event.objectKind,
-      objectId: event.objectId,
-      organizationId: event.organizationId,
-      previousManifestHash: event.previousManifestHash,
+      version,
+      eventId,
+      eventType,
+      objectKind,
+      objectId,
+      organizationId,
+      previousManifestHash,
       dependencyManifestHashes: accessEventDependencyHashes(verifiedEvent),
-      bodyHash: event.bodyHash,
+      bodyHash,
       body: verifiedEvent.body,
       eventHash: verifiedEvent.eventHash,
-      signerUserId: event.signerUserId,
-      signerDeviceId: event.signerDeviceId,
-      signerKeyFingerprint: event.signerKeyFingerprint,
-      signature: event.signature,
-      signedAt: new Date(event.signedAt),
+      signerUserId,
+      signerDeviceId,
+      signerKeyFingerprint,
+      signature,
+      signedAt: new Date(signedAt),
     })
     .onConflictDoNothing({ target: accessEvents.eventHash })
     .returning();
@@ -78,13 +96,9 @@ async function ensureStoredAccessEventMatches(
 
   const event = verifiedEvent.event;
   if (
-    storedEvent.version !== event.version ||
+    !accessRecordIdentityMatches(storedEvent, event) ||
     storedEvent.eventId !== event.eventId ||
     storedEvent.eventType !== event.eventType ||
-    storedEvent.objectKind !== event.objectKind ||
-    storedEvent.objectId !== event.objectId ||
-    storedEvent.organizationId !== event.organizationId ||
-    storedEvent.previousManifestHash !== event.previousManifestHash ||
     !canonicalJsonEquals(
       storedEvent.dependencyManifestHashes,
       accessEventDependencyHashes(verifiedEvent),

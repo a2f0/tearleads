@@ -20,6 +20,40 @@ import {
   readJsonArray,
 } from "./accessManifestJson";
 
+type ManifestProjectionTable =
+  | typeof accessManifestPrincipalHeadProjection
+  | typeof accessManifestContainerGrantProjection
+  | typeof accessManifestDocumentLinkProjection;
+
+async function deleteProjectionForManifestHash(
+  table: ManifestProjectionTable,
+  manifestHash: string,
+  executor: DatabaseSession,
+): Promise<void> {
+  await executor.delete(table).where(eq(table.manifestHash, manifestHash));
+}
+
+async function insertContainerGrantProjectionRows(
+  manifestHash: string,
+  containerId: string,
+  directGrants: readonly ContainerAccessManifestState["directGrants"][number][],
+  executor: DatabaseSession,
+): Promise<void> {
+  if (directGrants.length === 0) {
+    return;
+  }
+
+  await executor.insert(accessManifestContainerGrantProjection).values(
+    directGrants.map(({ accessLevel, subjectType, subjectId }) => ({
+      manifestHash,
+      containerId,
+      accessLevel,
+      subjectType,
+      subjectId,
+    })),
+  );
+}
+
 /**
  * Derived projection rows for an access manifest. They are cache only: every
  * reader verifies the signed manifest before trusting a projected row.
@@ -29,14 +63,11 @@ export async function regenerateAccessManifestPrincipalProjection(
   manifest: typeof accessManifests.$inferSelect,
   executor: DatabaseSession,
 ): Promise<void> {
-  await executor
-    .delete(accessManifestPrincipalHeadProjection)
-    .where(
-      eq(
-        accessManifestPrincipalHeadProjection.manifestHash,
-        manifest.manifestHash,
-      ),
-    );
+  await deleteProjectionForManifestHash(
+    accessManifestPrincipalHeadProjection,
+    manifest.manifestHash,
+    executor,
+  );
   await insertAccessManifestPrincipalProjection(manifest, executor);
 }
 
@@ -61,18 +92,28 @@ export async function insertAccessManifestPrincipalProjection(
     );
   }
 
+  const { manifestHash, objectKind, objectId } = manifest;
   await executor.insert(accessManifestPrincipalHeadProjection).values(
-    referencedPrincipalHeads.map((principalHead) => ({
-      manifestHash: manifest.manifestHash,
-      objectKind: manifest.objectKind,
-      objectId: manifest.objectId,
-      principalType: principalHead.principalType,
-      principalId: principalHead.principalId,
-      version: principalHead.version,
-      keyEpoch: principalHead.keyEpoch,
-      stateHash: principalHead.stateHash,
-      keyFingerprint: principalHead.keyFingerprint,
-    })),
+    referencedPrincipalHeads.map(
+      ({
+        principalType,
+        principalId,
+        version,
+        keyEpoch,
+        stateHash,
+        keyFingerprint,
+      }) => ({
+        manifestHash,
+        objectKind,
+        objectId,
+        principalType,
+        principalId,
+        version,
+        keyEpoch,
+        stateHash,
+        keyFingerprint,
+      }),
+    ),
   );
 }
 
@@ -83,14 +124,11 @@ export async function regenerateAccessManifestContainerGrantProjection(
   manifest: typeof accessManifests.$inferSelect,
   executor: DatabaseSession,
 ): Promise<void> {
-  await executor
-    .delete(accessManifestContainerGrantProjection)
-    .where(
-      eq(
-        accessManifestContainerGrantProjection.manifestHash,
-        manifest.manifestHash,
-      ),
-    );
+  await deleteProjectionForManifestHash(
+    accessManifestContainerGrantProjection,
+    manifest.manifestHash,
+    executor,
+  );
 
   if (manifest.objectKind !== "container") {
     return;
@@ -109,18 +147,11 @@ export async function regenerateAccessManifestContainerGrantProjection(
     isContainerDirectGrant,
   );
 
-  if (directGrants.length === 0) {
-    return;
-  }
-
-  await executor.insert(accessManifestContainerGrantProjection).values(
-    directGrants.map((grant) => ({
-      manifestHash: manifest.manifestHash,
-      containerId: manifest.objectId,
-      accessLevel: grant.accessLevel,
-      subjectType: grant.subjectType,
-      subjectId: grant.subjectId,
-    })),
+  await insertContainerGrantProjectionRows(
+    manifest.manifestHash,
+    manifest.objectId,
+    directGrants,
+    executor,
   );
 }
 
@@ -135,14 +166,11 @@ export async function replaceAccessManifestDocumentLinkProjection(
   }
 
   if (!freshManifest) {
-    await executor
-      .delete(accessManifestDocumentLinkProjection)
-      .where(
-        eq(
-          accessManifestDocumentLinkProjection.manifestHash,
-          verifiedManifest.manifestHash,
-        ),
-      );
+    await deleteProjectionForManifestHash(
+      accessManifestDocumentLinkProjection,
+      verifiedManifest.manifestHash,
+      executor,
+    );
   }
 
   if (state.linkedContainerIds.length === 0) {
@@ -169,27 +197,17 @@ export async function replaceAccessManifestContainerGrantProjection(
   }
 
   if (!freshManifest) {
-    await executor
-      .delete(accessManifestContainerGrantProjection)
-      .where(
-        eq(
-          accessManifestContainerGrantProjection.manifestHash,
-          verifiedManifest.manifestHash,
-        ),
-      );
+    await deleteProjectionForManifestHash(
+      accessManifestContainerGrantProjection,
+      verifiedManifest.manifestHash,
+      executor,
+    );
   }
 
-  if (state.directGrants.length === 0) {
-    return;
-  }
-
-  await executor.insert(accessManifestContainerGrantProjection).values(
-    state.directGrants.map((grant) => ({
-      manifestHash: verifiedManifest.manifestHash,
-      containerId: state.containerId,
-      accessLevel: grant.accessLevel,
-      subjectType: grant.subjectType,
-      subjectId: grant.subjectId,
-    })),
+  await insertContainerGrantProjectionRows(
+    verifiedManifest.manifestHash,
+    state.containerId,
+    state.directGrants,
+    executor,
   );
 }

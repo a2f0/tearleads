@@ -9,7 +9,7 @@ import {
   type AccessObjectKind,
   compareCanonicalStrings,
 } from "@tearleads/crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, type SQL } from "drizzle-orm";
 import { uniqueSortedStrings as unique } from "../../../../utils/array";
 import {
   type StoredAccessManifestHead,
@@ -21,6 +21,68 @@ import type { StoredAccessManifestDocumentLinkProjection } from "./accessManifes
 export interface DocumentHeadWithLinks {
   readonly head: StoredAccessManifestHead;
   readonly links: StoredAccessManifestDocumentLinkProjection[];
+}
+
+const documentLinkProjectionColumns = (() => {
+  const { manifestHash, documentId, containerId } =
+    accessManifestDocumentLinkProjection;
+  return { manifestHash, documentId, containerId };
+})();
+
+function sortDocumentLinks(
+  links: readonly StoredAccessManifestDocumentLinkProjection[],
+): StoredAccessManifestDocumentLinkProjection[] {
+  return [...links].sort((left, right) =>
+    compareCanonicalStrings(left.containerId, right.containerId),
+  );
+}
+
+function selectDocumentHeadWithLinkRows(
+  executor: DatabaseSession,
+  whereClause: SQL | undefined,
+) {
+  return executor
+    .select({
+      head: accessManifestHeads,
+      link: documentLinkProjectionColumns,
+    })
+    .from(accessManifestHeads)
+    .leftJoin(
+      accessManifestDocumentLinkProjection,
+      eq(
+        accessManifestDocumentLinkProjection.manifestHash,
+        accessManifestHeads.manifestHash,
+      ),
+    )
+    .where(whereClause);
+}
+
+function selectDocumentExistenceWithHeadAndLinkRows(
+  executor: DatabaseSession,
+  whereClause: SQL | undefined,
+) {
+  return executor
+    .select({
+      documentId: documents.id,
+      head: accessManifestHeads,
+      link: documentLinkProjectionColumns,
+    })
+    .from(documents)
+    .leftJoin(
+      accessManifestHeads,
+      and(
+        eq(accessManifestHeads.objectKind, "document"),
+        eq(accessManifestHeads.objectId, documents.id),
+      ),
+    )
+    .leftJoin(
+      accessManifestDocumentLinkProjection,
+      eq(
+        accessManifestDocumentLinkProjection.manifestHash,
+        accessManifestHeads.manifestHash,
+      ),
+    )
+    .where(whereClause);
 }
 
 export async function loadCurrentAccessManifestHead(
@@ -95,11 +157,7 @@ export async function getCurrentDocumentHeadsWithObservations(
   const rows = await executor
     .select({
       head: accessManifestHeads,
-      link: {
-        manifestHash: accessManifestDocumentLinkProjection.manifestHash,
-        documentId: accessManifestDocumentLinkProjection.documentId,
-        containerId: accessManifestDocumentLinkProjection.containerId,
-      },
+      link: documentLinkProjectionColumns,
       observationId: documentManifestObservations.id,
     })
     .from(accessManifestHeads)
@@ -148,39 +206,19 @@ export async function getCurrentDocumentHeadWithLinks(
   documentId: string,
   executor: DatabaseSession,
 ): Promise<DocumentHeadWithLinks | null> {
-  const rows = await executor
-    .select({
-      head: accessManifestHeads,
-      link: {
-        manifestHash: accessManifestDocumentLinkProjection.manifestHash,
-        documentId: accessManifestDocumentLinkProjection.documentId,
-        containerId: accessManifestDocumentLinkProjection.containerId,
-      },
-    })
-    .from(accessManifestHeads)
-    .leftJoin(
-      accessManifestDocumentLinkProjection,
-      eq(
-        accessManifestDocumentLinkProjection.manifestHash,
-        accessManifestHeads.manifestHash,
-      ),
-    )
-    .where(
-      and(
-        eq(accessManifestHeads.objectKind, "document"),
-        eq(accessManifestHeads.objectId, documentId),
-      ),
-    );
+  const rows = await selectDocumentHeadWithLinkRows(
+    executor,
+    and(
+      eq(accessManifestHeads.objectKind, "document"),
+      eq(accessManifestHeads.objectId, documentId),
+    ),
+  );
   const [first] = rows;
   if (!first) return null;
   return {
     head: toStoredAccessManifestHead(first.head),
     // Sort the tiny per-document link set in JS to avoid a Postgres Sort node (#3396).
-    links: rows
-      .flatMap(({ link }) => (link ? [link] : []))
-      .sort((left, right) =>
-        compareCanonicalStrings(left.containerId, right.containerId),
-      ),
+    links: sortDocumentLinks(rows.flatMap(({ link }) => (link ? [link] : []))),
   };
 }
 
@@ -189,43 +227,19 @@ export async function getDocumentWithCurrentHeadAndLinks(
   documentId: string,
   executor: DatabaseSession,
 ) {
-  const rows = await executor
-    .select({
-      documentId: documents.id,
-      head: accessManifestHeads,
-      link: {
-        manifestHash: accessManifestDocumentLinkProjection.manifestHash,
-        documentId: accessManifestDocumentLinkProjection.documentId,
-        containerId: accessManifestDocumentLinkProjection.containerId,
-      },
-    })
-    .from(documents)
-    .leftJoin(
-      accessManifestHeads,
-      and(
-        eq(accessManifestHeads.objectKind, "document"),
-        eq(accessManifestHeads.objectId, documents.id),
-      ),
-    )
-    .leftJoin(
-      accessManifestDocumentLinkProjection,
-      eq(
-        accessManifestDocumentLinkProjection.manifestHash,
-        accessManifestHeads.manifestHash,
-      ),
-    )
-    .where(eq(documents.id, documentId));
+  const rows = await selectDocumentExistenceWithHeadAndLinkRows(
+    executor,
+    eq(documents.id, documentId),
+  );
   const first = rows[0];
   return {
     exists: first !== undefined,
     current: first?.head
       ? {
           head: toStoredAccessManifestHead(first.head),
-          links: rows
-            .flatMap(({ link }) => (link ? [link] : []))
-            .sort((left, right) =>
-              compareCanonicalStrings(left.containerId, right.containerId),
-            ),
+          links: sortDocumentLinks(
+            rows.flatMap(({ link }) => (link ? [link] : [])),
+          ),
         }
       : null,
   };
@@ -253,9 +267,7 @@ function groupDocumentHeadRows(
     if (row.link) entry.links.push(row.link);
   }
   for (const entry of byDocId.values()) {
-    entry.links.sort((left, right) =>
-      compareCanonicalStrings(left.containerId, right.containerId),
-    );
+    entry.links = sortDocumentLinks(entry.links);
   }
   return byDocId;
 }
@@ -267,29 +279,13 @@ export async function getCurrentDocumentHeadsWithLinks(
 ): Promise<Map<string, DocumentHeadWithLinks>> {
   const uniqueIds = unique(documentIds);
   if (uniqueIds.length === 0) return new Map();
-  const rows = await executor
-    .select({
-      head: accessManifestHeads,
-      link: {
-        manifestHash: accessManifestDocumentLinkProjection.manifestHash,
-        documentId: accessManifestDocumentLinkProjection.documentId,
-        containerId: accessManifestDocumentLinkProjection.containerId,
-      },
-    })
-    .from(accessManifestHeads)
-    .leftJoin(
-      accessManifestDocumentLinkProjection,
-      eq(
-        accessManifestDocumentLinkProjection.manifestHash,
-        accessManifestHeads.manifestHash,
-      ),
-    )
-    .where(
-      and(
-        eq(accessManifestHeads.objectKind, "document"),
-        inArray(accessManifestHeads.objectId, uniqueIds),
-      ),
-    );
+  const rows = await selectDocumentHeadWithLinkRows(
+    executor,
+    and(
+      eq(accessManifestHeads.objectKind, "document"),
+      inArray(accessManifestHeads.objectId, uniqueIds),
+    ),
+  );
   return groupDocumentHeadRows(rows);
 }
 
@@ -305,32 +301,10 @@ export async function getDocumentsWithCurrentHeadsAndLinks(
 > {
   const uniqueIds = unique(documentIds);
   if (uniqueIds.length === 0) return new Map();
-  const rows = await executor
-    .select({
-      documentId: documents.id,
-      head: accessManifestHeads,
-      link: {
-        manifestHash: accessManifestDocumentLinkProjection.manifestHash,
-        documentId: accessManifestDocumentLinkProjection.documentId,
-        containerId: accessManifestDocumentLinkProjection.containerId,
-      },
-    })
-    .from(documents)
-    .leftJoin(
-      accessManifestHeads,
-      and(
-        eq(accessManifestHeads.objectKind, "document"),
-        eq(accessManifestHeads.objectId, documents.id),
-      ),
-    )
-    .leftJoin(
-      accessManifestDocumentLinkProjection,
-      eq(
-        accessManifestDocumentLinkProjection.manifestHash,
-        accessManifestHeads.manifestHash,
-      ),
-    )
-    .where(inArray(documents.id, uniqueIds));
+  const rows = await selectDocumentExistenceWithHeadAndLinkRows(
+    executor,
+    inArray(documents.id, uniqueIds),
+  );
   const existingIds = new Set(rows.map((row) => row.documentId));
   const headsByDocId = groupDocumentHeadRows(
     rows.flatMap((row) =>

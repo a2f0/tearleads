@@ -5,11 +5,13 @@ import {
   principalStates,
 } from "@tearleads/api-shared/schema";
 import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { uniqueSortedStrings } from "../../../../utils/array";
 import { listProjectionMembersForState } from "./principalProjectionStore";
 import {
   principalProjectionMemberSelect,
+  principalStateBatchWhere,
+  principalStateKeyWhere,
   principalStatePayloadSelect,
   principalStateProjectionKey,
   principalStateSelect,
@@ -59,10 +61,11 @@ export async function getPrincipalStatePayloadForState(
     .select(principalStatePayloadSelect)
     .from(principalStatePayloads)
     .where(
-      and(
-        eq(principalStatePayloads.principalType, principalType),
-        eq(principalStatePayloads.principalId, principalId),
-        eq(principalStatePayloads.stateHash, stateHash),
+      principalStateKeyWhere(
+        principalStatePayloads,
+        principalType,
+        principalId,
+        stateHash,
       ),
     )
     .limit(1);
@@ -99,10 +102,11 @@ export async function listPrincipalProjectionMembersForStates(
     .select(principalProjectionMemberSelect)
     .from(principalMembershipProjection)
     .where(
-      and(
-        eq(principalMembershipProjection.principalType, principalType),
-        inArray(principalMembershipProjection.principalId, uniquePrincipalIds),
-        inArray(principalMembershipProjection.stateHash, uniqueStateHashes),
+      principalStateBatchWhere(
+        principalMembershipProjection,
+        principalType,
+        uniquePrincipalIds,
+        uniqueStateHashes,
       ),
     )
     .orderBy(
@@ -156,25 +160,35 @@ export async function getCurrentPrincipalState(
   return state;
 }
 
-export async function listCurrentPrincipalProjectionMembers(
+export async function listForCurrentPrincipalState<T>(
   principalType: ManagedRecipientPrincipalType,
   principalId: string,
   executor: DatabaseSession,
-): Promise<StoredPrincipalProjectionMember[]> {
+  loadForStateHash: (stateHash: string) => Promise<T[]>,
+): Promise<T[]> {
   const currentState = await getCurrentPrincipalState(
     principalType,
     principalId,
     executor,
   );
+  return currentState ? loadForStateHash(currentState.stateHash) : [];
+}
 
-  if (!currentState) {
-    return [];
-  }
-
-  return listProjectionMembersForState(
+export function listCurrentPrincipalProjectionMembers(
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  executor: DatabaseSession,
+): Promise<StoredPrincipalProjectionMember[]> {
+  return listForCurrentPrincipalState(
     principalType,
     principalId,
-    currentState.stateHash,
     executor,
+    (stateHash) =>
+      listProjectionMembersForState(
+        principalType,
+        principalId,
+        stateHash,
+        executor,
+      ),
   );
 }

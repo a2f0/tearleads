@@ -1,9 +1,9 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { principalMembershipProjection } from "@tearleads/api-shared/schema";
 import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
-import { and, eq } from "drizzle-orm";
 import {
   principalProjectionMemberSelect,
+  principalStateKeyWhere,
   type StoredPrincipalProjectionMember,
   toStoredProjectionMember,
 } from "./principalStateRecords";
@@ -18,10 +18,11 @@ export async function listProjectionMembersForState(
     .select(principalProjectionMemberSelect)
     .from(principalMembershipProjection)
     .where(
-      and(
-        eq(principalMembershipProjection.principalType, principalType),
-        eq(principalMembershipProjection.principalId, principalId),
-        eq(principalMembershipProjection.stateHash, stateHash),
+      principalStateKeyWhere(
+        principalMembershipProjection,
+        principalType,
+        principalId,
+        stateHash,
       ),
     )
     .orderBy(principalMembershipProjection.userId);
