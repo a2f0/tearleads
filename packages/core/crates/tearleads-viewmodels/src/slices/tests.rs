@@ -1,5 +1,4 @@
-use tearleads_proto::Message as _;
-use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::v1::ErrorCode;
 use tearleads_proto::viewmodels::v1::{
     ContactAddressEventKind, ContactAddressStatus, DocHistoryCopyEventKind, DocHistoryCopyStatus,
     DocHistoryEventKind, DocHistoryRestoreEventKind, DocHistoryRestoreStatus, DocHistorySource,
@@ -25,36 +24,7 @@ use tearleads_proto::viewmodels::v1::{
     TransitionSelfContactIdentityResponse,
 };
 
-use crate::dispatch_bytes;
-
-fn call_rpc<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
-    method: &str,
-    request: &Req,
-) -> Resp {
-    let envelope = RpcRequest {
-        method: method.to_owned(),
-        payload: request.encode_to_vec(),
-    };
-    let raw = dispatch_bytes(&envelope.encode_to_vec());
-    let response = RpcResponse::decode(raw.as_slice()).unwrap();
-    match &response.result {
-        Some(rpc_response::Result::Payload(bytes)) => Resp::decode(bytes.as_slice()).unwrap(),
-        other => panic!("expected payload response for {method}, got {other:?}"),
-    }
-}
-
-fn call_rpc_err<Req: tearleads_proto::Message>(method: &str, request: &Req) -> i32 {
-    let envelope = RpcRequest {
-        method: method.to_owned(),
-        payload: request.encode_to_vec(),
-    };
-    let raw = dispatch_bytes(&envelope.encode_to_vec());
-    let response = RpcResponse::decode(raw.as_slice()).unwrap();
-    match &response.result {
-        Some(rpc_response::Result::Error(err)) => err.code,
-        other => panic!("expected error response for {method}, got {other:?}"),
-    }
-}
+use crate::test_rpc::{call_rpc, call_rpc_err};
 
 #[test]
 fn document_history_slice_machines_round_trip() {
@@ -329,7 +299,7 @@ fn documents_contacts_and_org_slice_machines_round_trip_and_validate() {
             event_kind: DocSummaryDirEventKind::Disposed.into(),
         },
     );
-    assert_eq!(err, i32::from(ErrorCode::InvalidArgument));
+    assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
 }
 
 #[test]

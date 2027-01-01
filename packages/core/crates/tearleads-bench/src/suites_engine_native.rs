@@ -5,16 +5,16 @@
 
 use std::rc::Rc;
 
-use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::{ErrorCode, RpcResponse, rpc_response};
+use tearleads_proto::{Message as _, encode_rpc_request};
 
 use crate::bench_case::{BenchCase, BenchCaseMeta, PhasedOp, meta};
 use crate::engine_fixture::{
     ENGINE_SUITE, SteadyCall, method, note_text, open_workspace, save_note, upsert_folder,
 };
 use crate::native_engine::NativeEngine;
-use crate::rpc_envelope::{decode_payload, encode_envelope, expect_payload};
+use crate::rpc_envelope::{decode_payload, expect_payload};
 
 const FOLDER_ID: &str = "ctr-bench-native";
 const NOTE_ID: &str = "note-bench-native";
@@ -97,7 +97,7 @@ pub(crate) fn push_schema_cases(cases: &mut Vec<BenchCase>) -> Result<(), String
         ENGINE_SUITE,
         10,
         ColdMigration {
-            envelope: encode_envelope(method::MIGRATE_SCHEMA, &migrate),
+            envelope: encode_rpc_request(method::MIGRATE_SCHEMA, &migrate),
             schema_version,
             engine: None,
             response: Vec::new(),
@@ -157,7 +157,7 @@ pub(crate) fn push_native_cases(cases: &mut Vec<BenchCase>) -> Result<(), String
 
     // The shortest path through the dispatcher: decode, route, and answer
     // `UNIMPLEMENTED` without touching SQLite.
-    let unknown = encode_envelope(
+    let unknown = encode_rpc_request(
         "tearleads.engine.v1.EngineSystemService/NoSuchRpc",
         &pb::GetVersionRequest {},
     );

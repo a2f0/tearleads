@@ -2,39 +2,24 @@
 
 use tearleads_proto::Message;
 use tearleads_proto::client::v1::DocumentSearchStringField;
-use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::v1::ErrorCode;
 use tearleads_proto::viewmodels::v1::{
     DocumentProjectionMode, DocumentValueKind, ProjectDocumentRequest, ProjectDocumentResponse,
     ProjectorAttachmentMessage, ProjectorRawFieldEntry, ProjectorRawFieldKind, ProjectorRowMessage,
     ValidateDocumentValueRequest, ValidateDocumentValueResponse,
 };
 
-use crate::dispatch_bytes;
+use crate::test_rpc::{call_rpc, call_rpc_err};
+
+const SERVICE: &str = "tearleads.viewmodels.v1.DocumentProjectorService";
 
 fn call<Req: Message, Resp: Message + Default>(method: &str, req: &Req) -> Resp {
-    let envelope = RpcRequest {
-        method: format!("tearleads.viewmodels.v1.DocumentProjectorService/{method}"),
-        payload: req.encode_to_vec(),
-    };
-    let bytes = dispatch_bytes(&envelope.encode_to_vec());
-    let response = RpcResponse::decode(bytes.as_slice()).unwrap();
-    match &response.result {
-        Some(rpc_response::Result::Payload(payload)) => Resp::decode(payload.as_slice()).unwrap(),
-        other => panic!("expected payload response, got {other:?}"),
-    }
+    call_rpc(&format!("{SERVICE}/{method}"), req)
 }
 
 fn call_error<Req: Message>(method: &str, req: &Req) -> ErrorCode {
-    let envelope = RpcRequest {
-        method: format!("tearleads.viewmodels.v1.DocumentProjectorService/{method}"),
-        payload: req.encode_to_vec(),
-    };
-    let bytes = dispatch_bytes(&envelope.encode_to_vec());
-    let response = RpcResponse::decode(bytes.as_slice()).unwrap();
-    match &response.result {
-        Some(rpc_response::Result::Error(err)) => ErrorCode::try_from(err.code).unwrap(),
-        other => panic!("expected error response, got {other:?}"),
-    }
+    let err = call_rpc_err(&format!("{SERVICE}/{method}"), req);
+    ErrorCode::try_from(err.code).unwrap()
 }
 
 fn str_field(key: &str, value: &str) -> DocumentSearchStringField {

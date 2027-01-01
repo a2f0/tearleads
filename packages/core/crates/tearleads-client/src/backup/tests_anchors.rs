@@ -1,11 +1,10 @@
 use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_proto::Message as _;
 use tearleads_proto::client::v1::{
     BackupSqlFieldMessage, BackupSqlRowMessage, BackupSqlValueMessage,
     ValidateSecurityIncidentIdentityRequest, backup_sql_value_message,
 };
-use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::v1::ErrorCode;
 
 use super::anchors::{merge_access_manifest_checkpoints, merge_principal_policy_checkpoints};
 use super::anchors_pins::{
@@ -18,8 +17,8 @@ use super::header::{
 };
 use super::schema::{BackupCreateKind, validate_create_statement};
 use super::table::{BackupRow, BackupSqlValue, BackupTable, parse_iso_timestamp_ms};
-use crate::dispatch_bytes;
 use crate::repos::restored_checkpoints::RestoredCheckpoint;
+use crate::test_rpc::call_rpc_err;
 
 pub(super) fn str_val(s: &str) -> BackupSqlValue {
     BackupSqlValue::String(s.to_owned())
@@ -478,18 +477,10 @@ fn security_incidents_reject_future_clock_forged_ids_and_duplicate_columns() {
             ],
         }),
     };
-    let envelope = RpcRequest {
-        method: "tearleads.client.v1.ClientBackupService/ValidateSecurityIncidentIdentity"
-            .to_owned(),
-        payload: dup_req.encode_to_vec(),
-    };
-    let raw = dispatch_bytes(&envelope.encode_to_vec());
-    let resp = RpcResponse::decode(raw.as_slice()).unwrap();
-    match &resp.result {
-        Some(rpc_response::Result::Error(err)) => {
-            assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
-            assert!(err.message.contains("duplicate column"));
-        }
-        other => panic!("expected InvalidArgument for duplicate column, got {other:?}"),
-    }
+    let err = call_rpc_err(
+        "tearleads.client.v1.ClientBackupService/ValidateSecurityIncidentIdentity",
+        &dup_req,
+    );
+    assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
+    assert!(err.message.contains("duplicate column"));
 }

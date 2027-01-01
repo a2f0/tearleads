@@ -42,7 +42,6 @@ pub mod subsystems;
 /// purge-replacement ID derivation.
 pub mod sync;
 
-use tearleads_proto::Message;
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse};
 use thiserror::Error;
 
@@ -101,16 +100,11 @@ pub fn dispatch_page_request(request: &RpcRequest) -> RpcResponse {
 /// Decodes and dispatches an encoded `tearleads.client.v1.*` [`RpcRequest`].
 #[must_use]
 pub fn dispatch_bytes(request_bytes: &[u8]) -> Vec<u8> {
-    let response = match RpcRequest::decode(request_bytes) {
-        Ok(request) => dispatch_request(&request),
-        Err(err) => tearleads_proto::encode_rpc_result(
-            Err(ClientError::Decode(err.to_string())),
-            ClientError::code,
-        ),
-    };
-    response.encode_to_vec()
+    tearleads_proto::dispatch_encoded_rpc(request_bytes, dispatch_request)
 }
 
+#[cfg(test)]
+mod test_rpc;
 #[cfg(test)]
 mod tests {
     use tearleads_proto::client::v1::{
@@ -119,7 +113,7 @@ mod tests {
         HostCapabilityMatrix, KeyMaterialStorage as ProtoKeyMaterialStorage,
         StorageBackend as ProtoStorageBackend, TargetPlatform as ProtoTargetPlatform,
     };
-    use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+    use tearleads_proto::v1::ErrorCode;
 
     use super::*;
     use crate::execution::{EngineStep, HostEffect};
@@ -128,21 +122,7 @@ mod tests {
         SaveFileRequest, SqlQuery, SqlQueryResult, SqlValue, StoragePort, WebSocketFrame,
         WebSocketPort, WebSocketState,
     };
-
-    fn call_rpc<Req: Message, Resp: Message + Default>(method: &str, request: &Req) -> Resp {
-        let envelope = RpcRequest {
-            method: method.to_owned(),
-            payload: request.encode_to_vec(),
-        };
-        let bytes = dispatch_bytes(&envelope.encode_to_vec());
-        let response = RpcResponse::decode(bytes.as_slice()).unwrap();
-        match &response.result {
-            Some(rpc_response::Result::Payload(payload)) => {
-                Resp::decode(payload.as_slice()).unwrap()
-            }
-            other => panic!("expected payload response, got {other:?}"),
-        }
-    }
+    use crate::test_rpc::{call_rpc, call_rpc_err};
 
     struct MemoryStorage {
         executed: Vec<SqlQuery>,
@@ -428,17 +408,7 @@ mod tests {
 
     #[test]
     fn unknown_method_returns_structured_unimplemented_error() {
-        let envelope = RpcRequest {
-            method: "tearleads.client.v1.Missing/Nope".to_owned(),
-            payload: Vec::new(),
-        };
-        let bytes = dispatch_bytes(&envelope.encode_to_vec());
-        let response = RpcResponse::decode(bytes.as_slice()).unwrap();
-        match &response.result {
-            Some(rpc_response::Result::Error(err)) => {
-                assert_eq!(err.code, i32::from(ErrorCode::Unimplemented));
-            }
-            other => panic!("expected unimplemented error, got {other:?}"),
-        }
+        let err = call_rpc_err("tearleads.client.v1.Missing/Nope", &());
+        assert_eq!(err.code, i32::from(ErrorCode::Unimplemented));
     }
 }

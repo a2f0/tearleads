@@ -17,7 +17,6 @@ pub mod slices;
 /// Scoped ViewModel sessions and bounded session registry.
 pub mod store;
 
-use tearleads_proto::Message;
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse};
 use thiserror::Error;
 
@@ -85,19 +84,14 @@ pub fn dispatch_page_request(request: &RpcRequest) -> RpcResponse {
 /// Decodes and dispatches an encoded `tearleads.viewmodels.v1.*` [`RpcRequest`].
 #[must_use]
 pub fn dispatch_bytes(request_bytes: &[u8]) -> Vec<u8> {
-    let response = match RpcRequest::decode(request_bytes) {
-        Ok(request) => dispatch_request(&request),
-        Err(err) => tearleads_proto::encode_rpc_result(
-            Err(ViewModelError::Decode(err.to_string())),
-            ViewModelError::code,
-        ),
-    };
-    response.encode_to_vec()
+    tearleads_proto::dispatch_encoded_rpc(request_bytes, dispatch_request)
 }
 
 #[cfg(test)]
+mod test_rpc;
+#[cfg(test)]
 mod tests {
-    use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+    use tearleads_proto::v1::ErrorCode;
     use tearleads_proto::viewmodels::v1::{
         CreateViewModelSessionRequest, CreateViewModelSessionResponse, DisposeScopeSessionsRequest,
         DisposeScopeSessionsResponse, DisposeViewModelSessionRequest,
@@ -108,21 +102,7 @@ mod tests {
     use super::*;
     use crate::slice::{SliceId, SliceObserver, SliceRevision};
     use crate::store::{MAX_VIEWMODEL_SESSIONS, SessionRegistry, ViewModelSession};
-
-    fn call_rpc<Req: Message, Resp: Message + Default>(method: &str, request: &Req) -> Resp {
-        let envelope = RpcRequest {
-            method: method.to_owned(),
-            payload: request.encode_to_vec(),
-        };
-        let bytes = dispatch_bytes(&envelope.encode_to_vec());
-        let response = RpcResponse::decode(bytes.as_slice()).unwrap();
-        match &response.result {
-            Some(rpc_response::Result::Payload(payload)) => {
-                Resp::decode(payload.as_slice()).unwrap()
-            }
-            other => panic!("expected payload response, got {other:?}"),
-        }
-    }
+    use crate::test_rpc::{call_rpc, call_rpc_err};
 
     struct RecordingObserver(Vec<(SliceId, SliceRevision)>);
 
@@ -198,23 +178,15 @@ mod tests {
         assert!(created.revisions.iter().all(|r| r.revision == 0));
 
         // Cross-scope access must fail with NOT_FOUND and never mutate state.
-        let foreign_touch = RpcRequest {
-            method: "tearleads.viewmodels.v1.ViewModelService/TouchSlices".to_owned(),
-            payload: TouchSlicesRequest {
+        let foreign_touch = call_rpc_err(
+            "tearleads.viewmodels.v1.ViewModelService/TouchSlices",
+            &TouchSlicesRequest {
                 session_id: created.session_id,
                 scope_key: other_scope.to_owned(),
                 slices: vec![ProtoSliceId::Favorites.into()],
-            }
-            .encode_to_vec(),
-        };
-        let foreign_resp =
-            RpcResponse::decode(dispatch_bytes(&foreign_touch.encode_to_vec()).as_slice()).unwrap();
-        match &foreign_resp.result {
-            Some(rpc_response::Result::Error(err)) => {
-                assert_eq!(err.code, i32::from(ErrorCode::NotFound));
-            }
-            other => panic!("expected NOT_FOUND for cross-scope touch, got {other:?}"),
-        }
+            },
+        );
+        assert_eq!(foreign_touch.code, i32::from(ErrorCode::NotFound));
 
         // Cross-scope dispose must return false and leave the session alive.
         let foreign_dispose: DisposeViewModelSessionResponse = call_rpc(
@@ -301,22 +273,14 @@ mod tests {
         );
         assert_eq!(bulk_disposed.disposed_count, 2);
 
-        let envelope = RpcRequest {
-            method: "tearleads.viewmodels.v1.ViewModelService/ListSliceRevisions".to_owned(),
-            payload: ListSliceRevisionsRequest {
+        let err = call_rpc_err(
+            "tearleads.viewmodels.v1.ViewModelService/ListSliceRevisions",
+            &ListSliceRevisionsRequest {
                 session_id: created.session_id,
                 scope_key: scope.to_owned(),
-            }
-            .encode_to_vec(),
-        };
-        let bytes = dispatch_bytes(&envelope.encode_to_vec());
-        let response = RpcResponse::decode(bytes.as_slice()).unwrap();
-        match &response.result {
-            Some(rpc_response::Result::Error(err)) => {
-                assert_eq!(err.code, i32::from(ErrorCode::NotFound));
-                assert!(err.message.contains("session not found"));
-            }
-            other => panic!("expected session not found error, got {other:?}"),
-        }
+            },
+        );
+        assert_eq!(err.code, i32::from(ErrorCode::NotFound));
+        assert!(err.message.contains("session not found"));
     }
 }
