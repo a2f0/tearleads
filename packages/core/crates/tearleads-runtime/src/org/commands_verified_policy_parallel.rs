@@ -23,11 +23,11 @@ use tearleads_engine::sync::http::DEFAULT_MAX_PREPARATION_ATTEMPTS;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::org::commands_verified_read::ReadNames;
-use crate::remote::commands_remote::RemoteTapeRawOutput;
 use crate::remote::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, push_invalidation_effect,
 };
 use crate::remote::remote_tape_transparency::run_in_transparency_commit_savepoint;
+use crate::sync::proto_sync_helpers::SyncStepOutput;
 use crate::sync::sync_effects::PendingHttpOp;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 
@@ -72,7 +72,7 @@ impl WasmSyncRuntime {
         names: ReadNames,
         now_iso: &str,
         mut step: PolicyHistoryPageReadStep,
-    ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    ) -> Result<SyncStepOutput, (&'static str, String)> {
         let now_ms = host.now_ms();
         let api_origin = self.engine.config().api_origin.clone();
         let finish_now = |result| {

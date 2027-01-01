@@ -23,6 +23,7 @@ use crate::proto_dispatch::{
 };
 use crate::session_state::WasmEngineState;
 use crate::slice_dirty::dirty_slices_for_document_write;
+use tearleads_proto::message_from;
 
 struct LazyEncryptedBlobStore<'a, H: EngineHostCallbacks> {
     host: &'a H,
@@ -57,7 +58,7 @@ impl<H: EngineHostCallbacks> BlobStorePort for LazyEncryptedBlobStore<'_, H> {
 
 fn map_vfs_err(err: &VfsError) -> EngineProtoError {
     if err.is_storage_full() {
-        return EngineProtoError::from_cmd_err(("storage_full", err.to_string()));
+        return EngineProtoError::from(("storage_full", err.to_string()));
     }
     let code = match err {
         VfsError::NotFound(_) => ErrorCode::NotFound,
@@ -85,15 +86,11 @@ fn encode_vfs_attr(attr: EngineVfsAttr) -> VfsAttr {
         EngineVfsEntryKind::Directory => VfsEntryKind::Directory,
         EngineVfsEntryKind::File => VfsEntryKind::File,
     };
-    VfsAttr {
-        inode: attr.inode,
+    message_from!(attr => VfsAttr {
+        inode,
         kind: kind.into(),
-        size: attr.size,
-        mode: attr.mode,
-        writable: attr.writable,
-        updated_at: attr.updated_at,
-        entity_id: attr.entity_id,
-    }
+        size, mode, writable, updated_at, entity_id,
+    })
 }
 
 enum PeerIdSource<'a> {
@@ -308,13 +305,9 @@ impl<H: EngineHostCallbacks> EngineVfsServiceHandler for EngineDispatchCtx<'_, H
             self.state.bump_slices(&dirty);
         }
 
-        Ok(VfsUpdateNoteResponse {
-            local_id: outcome.local_id,
-            document_id: outcome.document_id,
-            file_name: outcome.file_name,
-            title: outcome.title,
-            queued_update_id: outcome.queued_update_id,
+        Ok(message_from!(outcome => VfsUpdateNoteResponse {
+            local_id, document_id, file_name, title, queued_update_id,
             byte_length: u64::try_from(outcome.byte_length).unwrap_or(u64::MAX),
-        })
+        }))
     }
 }

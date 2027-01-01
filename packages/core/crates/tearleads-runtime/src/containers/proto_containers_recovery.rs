@@ -7,24 +7,15 @@ use tearleads_engine::editing::{
 use tearleads_proto::engine::v1::{
     DiscardRecoveryFolderRequest, DiscardRecoveryFolderResponse, ListRecoveryFoldersRequest,
     ListRecoveryFoldersResponse, ProjectionContainerNode, RecoveryFolderSummary,
-    SetContainerPrimaryDocumentRequest, SetContainerPrimaryDocumentResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::containers::commands_container_mutations::ContainerMetadataEdit;
-use crate::containers::proto_containers_mutations::handle_container_metadata_edit_proto;
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u64, validate_opt_non_empty,
 };
-
-const PRIMARY_DOC_SLICES: &[SliceId] = &[
-    SliceId::Explorer,
-    SliceId::Favorites,
-    SliceId::SyncQueues,
-    SliceId::SystemMonitor,
-];
+use tearleads_proto::message_from;
 
 const DISCARD_RECOVERY_SLICES: &[SliceId] = &[
     SliceId::Explorer,
@@ -35,24 +26,12 @@ const DISCARD_RECOVERY_SLICES: &[SliceId] = &[
     SliceId::SystemMonitor,
 ];
 
-pub(crate) fn usize_to_u64(value: usize) -> u64 {
-    u64::try_from(value).unwrap_or(u64::MAX)
-}
-
 pub(crate) fn encode_projection_node(node: EngineProjectionNode) -> ProjectionContainerNode {
-    ProjectionContainerNode {
-        id: node.id,
-        organization_id: node.organization_id,
-        parent_id: node.parent_id,
-        metadata_document_id: node.metadata_document_id,
-        system_slot: node.system_slot,
+    message_from!(node => ProjectionContainerNode {
+        id, organization_id, parent_id, metadata_document_id, system_slot,
         name: Some(node.name),
-        icon: node.icon,
-        primary_document_id: node.primary_document_id,
-        effective_access_level: node.effective_access_level,
-        root_lane_member: node.root_lane_member,
-        metadata_ready: node.metadata_ready,
-    }
+        icon, primary_document_id, effective_access_level, root_lane_member, metadata_ready,
+    })
 }
 
 pub(crate) fn reconcile_editing_sessions_refresh<H: EngineHostCallbacks>(
@@ -65,24 +44,6 @@ pub(crate) fn reconcile_editing_sessions_refresh<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(ctx.host);
     let failures = ctx.state.editing_sessions.sync_refresh_all(&mut storage);
     !failures.is_empty() || ctx.state.editing_sessions.len() != before_count
-}
-
-pub(crate) fn handle_set_container_primary_document<H: EngineHostCallbacks>(
-    ctx: &mut EngineDispatchCtx<'_, H>,
-    request: &SetContainerPrimaryDocumentRequest,
-) -> Result<SetContainerPrimaryDocumentResponse, EngineProtoError> {
-    let document_id = validate_opt_non_empty(request.document_id.as_deref(), "documentId")?;
-    let container = handle_container_metadata_edit_proto(
-        ctx,
-        &request.container_id,
-        &request.runtime_peer_seed,
-        request.user_id.as_deref(),
-        PRIMARY_DOC_SLICES,
-        ContainerMetadataEdit::SetPrimaryDocument(document_id),
-    )?;
-    Ok(SetContainerPrimaryDocumentResponse {
-        container: Some(container),
-    })
 }
 
 pub(crate) fn handle_list_recovery_folders<H: EngineHostCallbacks>(
@@ -108,18 +69,17 @@ pub(crate) fn handle_list_recovery_folders<H: EngineHostCallbacks>(
     };
     let mut storage = HostStoragePort::new(ctx.host);
     let folders = list_recovery_folders(&mut storage, current_org, accessible.as_deref())
-        .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
+        .map_err(|err| EngineProtoError::from(map_editing_error(&err)))?;
     let recovery_folders = folders
         .into_iter()
-        .map(|folder| RecoveryFolderSummary {
-            container_id: folder.container_id,
-            organization_id: folder.organization_id,
-            name: Some(folder.name),
-            icon: folder.icon,
-            primary_document_id: folder.primary_document_id,
-            pending_update_count: usize_to_u64(folder.pending_update_count),
-            has_structural_intent: folder.has_structural_intent,
-            revision: folder.revision,
+        .map(|folder| {
+            message_from!(folder => RecoveryFolderSummary {
+                container_id, organization_id,
+                name: Some(folder.name),
+                icon, primary_document_id,
+                pending_update_count: usize_to_u64(folder.pending_update_count),
+                has_structural_intent, revision,
+            })
         })
         .collect();
     Ok(ListRecoveryFoldersResponse { recovery_folders })
@@ -141,7 +101,7 @@ pub(crate) fn handle_discard_recovery_folder<H: EngineHostCallbacks>(
         expected_revision,
         &now_iso,
     )
-    .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
+    .map_err(|err| EngineProtoError::from(map_editing_error(&err)))?;
     let sessions_invalidated = reconcile_editing_sessions_refresh(ctx);
     if discarded {
         ctx.state.bump_slices(DISCARD_RECOVERY_SLICES);

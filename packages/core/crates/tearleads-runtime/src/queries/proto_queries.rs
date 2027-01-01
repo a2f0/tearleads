@@ -31,8 +31,8 @@ use crate::documents::commands_item_window::list_item_window_proto;
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_limit,
-    validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, forward_engine_rpcs, require_non_empty,
+    validate_opt_limit, validate_opt_non_empty,
 };
 use crate::queries::commands_calendar_queries::{
     QueryCalendarCoreInput, QueryCalendarCoreResult, list_calendar_sources_core,
@@ -67,8 +67,7 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
     ) -> Result<Option<DocumentSummary>, EngineProtoError> {
         let rows = Vec::from_iter(row);
         let mut storage = HostStoragePort::new(self.host);
-        Ok(encode_rich_document_summaries_proto(&mut storage, &rows)
-            .map_err(EngineProtoError::from_cmd_err)?
+        Ok(encode_rich_document_summaries_proto(&mut storage, &rows)?
             .into_iter()
             .next())
     }
@@ -78,8 +77,7 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
         query: impl FnOnce(&mut HostStoragePort<'_, H>) -> Result<T, RepoError>,
     ) -> Result<T, EngineProtoError> {
         let mut storage = HostStoragePort::new(self.host);
-        query(&mut storage)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))
+        query(&mut storage).map_err(|err| EngineProtoError::from(crate::cmd_errors::repo_err(err)))
     }
 }
 
@@ -97,11 +95,9 @@ fn decode_document_filter<'a>(
 impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_, H> {
     type Error = EngineProtoError;
 
-    fn list_item_window(
-        &mut self,
-        req: ListItemWindowRequest,
-    ) -> Result<ListItemWindowResponse, Self::Error> {
-        list_item_window_proto(self.host, self.state, &req)
+    forward_engine_rpcs! { ctx, request;
+        list_item_window(ListItemWindowRequest) -> ListItemWindowResponse
+            = list_item_window_proto(ctx.host, ctx.state, &request);
     }
 
     fn list_all_documents(
@@ -122,15 +118,11 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         input.limit = validate_opt_limit(request.limit, "limit", 200, 2000)?;
         // The fingerprints have to be those of the rows that go with them.
         let _read = ReadTransaction::begin(self.host);
-        let (projs, total_count) =
-            list_all_documents_core(self.host, &input).map_err(EngineProtoError::from_cmd_err)?;
+        let (projs, total_count) = list_all_documents_core(self.host, &input)?;
         let mut storage = HostStoragePort::new(self.host);
-        let documents = encode_rich_document_summaries_proto(&mut storage, &projs)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let documents = encode_rich_document_summaries_proto(&mut storage, &projs)?;
         let shards = match input.shards {
-            Some(_) => {
-                digest_documents(&mut storage, &input).map_err(EngineProtoError::from_cmd_err)?
-            }
+            Some(_) => digest_documents(&mut storage, &input)?,
             None => Vec::new(),
         };
         Ok(ListAllDocumentsResponse {
@@ -149,8 +141,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             request.document_kind.as_deref(),
         )?;
         let mut storage = HostStoragePort::new(self.host);
-        let shards =
-            digest_documents(&mut storage, &input).map_err(EngineProtoError::from_cmd_err)?;
+        let shards = digest_documents(&mut storage, &input)?;
         Ok(DigestDocumentsResponse { shards })
     }
 
@@ -159,8 +150,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         _request: DigestDocumentFoldersRequest,
     ) -> Result<DigestDocumentFoldersResponse, Self::Error> {
         let mut storage = HostStoragePort::new(self.host);
-        let folders =
-            digest_document_folders(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
+        let folders = digest_document_folders(&mut storage)?;
         Ok(DigestDocumentFoldersResponse { folders })
     }
 
@@ -169,11 +159,10 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         request: LoadDocumentSummaryRequest,
     ) -> Result<LoadDocumentSummaryResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?;
-        let row = load_document_summary_core(self.host, local_id, request.require_hydrated)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let row = load_document_summary_core(self.host, local_id, request.require_hydrated)?;
         let document = self.encode_summary(row)?;
         with_security(&mut HostStoragePort::new(self.host), document)
-            .map_err(EngineProtoError::from_cmd_err)
+            .map_err(EngineProtoError::from)
     }
 
     fn find_document_summary(
@@ -187,8 +176,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             document_id,
             container_id,
             request.require_hydrated,
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         Ok(FindDocumentSummaryResponse {
             document: self.encode_summary(row)?,
         })
@@ -246,13 +234,11 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
                 sort_dir,
                 scope,
             },
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
 
         let doc_projs = extract_search_document_projections(&res.items);
         let mut storage = HostStoragePort::new(self.host);
-        let rich_docs = encode_rich_document_summaries_proto(&mut storage, &doc_projs)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let rich_docs = encode_rich_document_summaries_proto(&mut storage, &doc_projs)?;
         Ok(encode_search_documents_response(
             res.items,
             rich_docs,
@@ -292,8 +278,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
                 excluded_source_ids: excluded_source_ids.as_deref(),
                 scope,
             },
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         Ok(QueryCalendarResponse {
             items: items.into_iter().map(encode_calendar_item_proto).collect(),
             sources: sources
@@ -312,8 +297,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             decode_opt_string_list(request.document_kinds.as_ref(), "documentKinds")?;
         let scope = decode_scope_filter_proto(request.scope.as_ref())?;
         let (sources, unhydrated) =
-            list_calendar_sources_core(self.host, &scope, document_kinds.as_deref())
-                .map_err(EngineProtoError::from_cmd_err)?;
+            list_calendar_sources_core(self.host, &scope, document_kinds.as_deref())?;
         Ok(ListCalendarSourcesResponse {
             sources: sources
                 .into_iter()
@@ -332,9 +316,8 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         let _read = ReadTransaction::begin(self.host);
         let mut storage = HostStoragePort::new(self.host);
         let contacts = list_contact_projections(&mut storage, container_id, limit)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
-        let mut documents = load_contact_documents(&mut storage, container_id)
-            .map_err(EngineProtoError::from_cmd_err)?;
+            .map_err(crate::cmd_errors::repo_err)?;
+        let mut documents = load_contact_documents(&mut storage, container_id)?;
         Ok(ListContactsResponse {
             contacts: contacts
                 .into_iter()
@@ -360,8 +343,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
                 local_ids: local_ids.as_deref(),
                 limit: validate_opt_limit(request.limit, "limit", 100, 500)?,
             },
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         Ok(ListContactIdentityCandidatesResponse {
             candidates: rows
                 .into_iter()
@@ -370,18 +352,11 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         })
     }
 
-    fn list_pending_writes(
-        &mut self,
-        request: ListPendingWritesRequest,
-    ) -> Result<ListPendingWritesResponse, Self::Error> {
-        list_pending_writes_proto(self.host, self.state, request)
-    }
-
-    fn load_document_sync_state(
-        &mut self,
-        request: LoadDocumentSyncStateRequest,
-    ) -> Result<LoadDocumentSyncStateResponse, Self::Error> {
-        load_document_sync_state_proto(self.host, &request)
+    forward_engine_rpcs! { ctx, request;
+        list_pending_writes(ListPendingWritesRequest) -> ListPendingWritesResponse
+            = list_pending_writes_proto(ctx.host, ctx.state, request);
+        load_document_sync_state(LoadDocumentSyncStateRequest) -> LoadDocumentSyncStateResponse
+            = load_document_sync_state_proto(ctx.host, &request);
     }
 
     fn list_pending_downloads(
@@ -389,7 +364,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         _: ListPendingDownloadsRequest,
     ) -> Result<ListPendingDownloadsResponse, Self::Error> {
         let items = list_pending_downloads(&mut HostStoragePort::new(self.host))
-            .map_err(|e| EngineProtoError::from_cmd_err(map_editing_error(&e)))?;
+            .map_err(|e| EngineProtoError::from(map_editing_error(&e)))?;
         Ok(ListPendingDownloadsResponse {
             items: items
                 .into_iter()
@@ -442,10 +417,8 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         })
     }
 
-    fn confirm_held_place(
-        &mut self,
-        req: ConfirmHeldPlaceRequest,
-    ) -> Result<ConfirmHeldPlaceResponse, Self::Error> {
-        confirm_held_place_proto(self.host, self.state, &req)
+    forward_engine_rpcs! { ctx, request;
+        confirm_held_place(ConfirmHeldPlaceRequest) -> ConfirmHeldPlaceResponse
+            = confirm_held_place_proto(ctx.host, ctx.state, &request);
     }
 }

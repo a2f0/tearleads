@@ -17,16 +17,16 @@ use crate::containers::proto_remote_containers::decode_remote_container_mutation
 use crate::host_bridge::EngineHostCallbacks;
 use crate::org::proto_remote_org::decode_remote_org_workflow_request;
 use crate::org::proto_remote_root::decode_remote_root_admin_request;
-use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError};
+use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError, forward_engine_rpcs};
 use crate::remote::commands_remote::{
-    RemoteTapeRawOutput, start_auth_spec_raw, start_container_mutation_decoded_raw,
+    RemoteCall, remote_call, start_auth_spec_raw, start_container_mutation_decoded_raw,
     start_org_workflow_decoded_raw, start_tape_spec_raw,
 };
 use crate::remote::remote_secrets::take_remote_workflow_result_core;
 use crate::remote::remote_tape::RemoteTapeSpec;
 use crate::remote::seed::proto_remote_seed;
-use crate::sync::proto_sync::finalize_sync_workflow_slices;
-use crate::sync::proto_sync_status::encode_sync_status_proto;
+use crate::sync::proto_sync::finish_sync_workflow;
+use crate::sync::proto_sync_helpers::SyncStepOutput;
 
 fn encode_remote_kind_proto(kind: &str) -> Result<i32, EngineProtoError> {
     match kind {
@@ -35,7 +35,7 @@ fn encode_remote_kind_proto(kind: &str) -> Result<i32, EngineProtoError> {
         "remoteOrgWorkflow" => Ok(RemoteWorkflowKind::RemoteOrgWorkflow.into()),
         "remoteRootAdmin" => Ok(RemoteWorkflowKind::RemoteRootAdmin.into()),
         "containerDeletePurge" => Ok(RemoteWorkflowKind::ContainerDeletePurge.into()),
-        _ => Err(EngineProtoError::from_cmd_err((
+        _ => Err(EngineProtoError::from((
             "encode_error",
             format!("unsupported remote workflow kind '{kind}'"),
         ))),
@@ -45,25 +45,17 @@ fn encode_remote_kind_proto(kind: &str) -> Result<i32, EngineProtoError> {
 pub(crate) fn start_and_finish_remote_tape<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     spec: RemoteTapeSpec,
-    now_iso: Option<&str>,
-    claim_token: Option<&str>,
+    call: RemoteCall<'_>,
 ) -> Result<Option<SyncStatus>, EngineProtoError> {
-    let raw = start_tape_spec_raw(ctx.host, ctx.state, spec, now_iso, claim_token)
-        .map_err(EngineProtoError::from_cmd_err)?;
+    let raw = start_tape_spec_raw(ctx.host, ctx.state, spec, call)?;
     finish_remote_workflow_proto(ctx, raw)
 }
 
 fn finish_remote_workflow_proto<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
-    (effects, workflow): RemoteTapeRawOutput,
+    (effects, workflow): SyncStepOutput,
 ) -> Result<Option<SyncStatus>, EngineProtoError> {
-    let rt = ctx
-        .state
-        .require_sync_ref()
-        .map_err(EngineProtoError::from_cmd_err)?;
-    let status = Some(encode_sync_status_proto(rt, &effects, workflow.as_ref()));
-    finalize_sync_workflow_slices(ctx, &effects, false);
-    Ok(status)
+    finish_sync_workflow(ctx, &effects, workflow.as_ref(), false)
 }
 
 impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispatchCtx<'_, H> {
@@ -79,10 +71,8 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
             self.host,
             self.state,
             decoded,
-            request.now_iso.as_deref(),
-            request.claim_token.as_deref(),
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+            remote_call!(request),
+        )?;
         let status = finish_remote_workflow_proto(self, raw)?;
         Ok(RemoteContainerMutationResponse { status })
     }
@@ -93,14 +83,7 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
     ) -> Result<RemoteAuthWorkflowResponse, Self::Error> {
         let parsed =
             decode_remote_auth_workflow_request(&request, self.state.open_root_identity())?;
-        let raw = start_auth_spec_raw(
-            self.host,
-            self.state,
-            parsed,
-            request.now_iso.as_deref(),
-            request.claim_token.as_deref(),
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        let raw = start_auth_spec_raw(self.host, self.state, parsed, remote_call!(request))?;
         let status = finish_remote_workflow_proto(self, raw)?;
         Ok(RemoteAuthWorkflowResponse { status })
     }
@@ -111,14 +94,8 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
     ) -> Result<RemoteOrgWorkflowResponse, Self::Error> {
         let decoded =
             decode_remote_org_workflow_request(&request, self.state.open_root_identity())?;
-        let raw = start_org_workflow_decoded_raw(
-            self.host,
-            self.state,
-            decoded,
-            request.now_iso.as_deref(),
-            request.claim_token.as_deref(),
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        let raw =
+            start_org_workflow_decoded_raw(self.host, self.state, decoded, remote_call!(request))?;
         let status = finish_remote_workflow_proto(self, raw)?;
         Ok(RemoteOrgWorkflowResponse { status })
     }
@@ -128,12 +105,7 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         request: RemoteRootAdminRequest,
     ) -> Result<RemoteRootAdminResponse, Self::Error> {
         let spec = RemoteTapeSpec::RootAdmin(Box::new(decode_remote_root_admin_request(&request)?));
-        let status = start_and_finish_remote_tape(
-            self,
-            spec,
-            request.now_iso.as_deref(),
-            request.claim_token.as_deref(),
-        )?;
+        let status = start_and_finish_remote_tape(self, spec, remote_call!(request))?;
         Ok(RemoteRootAdminResponse { status })
     }
 
@@ -141,9 +113,11 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         request: TakeRemoteWorkflowResultRequest,
     ) -> Result<TakeRemoteWorkflowResultResponse, Self::Error> {
-        let Some(stored) =
-            take_remote_workflow_result_core(self.state, request.workflow_id, &request.claim_token)
-                .map_err(EngineProtoError::from_cmd_err)?
+        let Some(stored) = take_remote_workflow_result_core(
+            self.state,
+            request.workflow_id,
+            &request.claim_token,
+        )?
         else {
             return Ok(TakeRemoteWorkflowResultResponse {
                 found: false,
@@ -157,7 +131,7 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         let data_json = std::str::from_utf8(&stored.payload_json)
             .map(str::to_owned)
             .map_err(|err| {
-                EngineProtoError::from_cmd_err((
+                EngineProtoError::from((
                     "decode_error",
                     format!("corrupted workflow payload: {err}"),
                 ))
@@ -171,24 +145,12 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         })
     }
 
-    fn seed_local_continuity(
-        &mut self,
-        request: SeedLocalContinuityRequest,
-    ) -> Result<SeedLocalContinuityResponse, Self::Error> {
-        proto_remote_seed::seed_local_continuity(self, request)
-    }
-
-    fn seed_local_sync_refusals(
-        &mut self,
-        request: SeedLocalSyncRefusalsRequest,
-    ) -> Result<SeedLocalSyncRefusalsResponse, Self::Error> {
-        proto_remote_seed::seed_local_sync_refusals(self, &request)
-    }
-
-    fn seed_verify_local(
-        &mut self,
-        request: SeedVerifyLocalRequest,
-    ) -> Result<SeedVerifyLocalResponse, Self::Error> {
-        proto_remote_seed::seed_verify_local(self, request)
+    forward_engine_rpcs! { ctx, request;
+        seed_local_continuity(SeedLocalContinuityRequest) -> SeedLocalContinuityResponse
+            = proto_remote_seed::seed_local_continuity(ctx, request);
+        seed_local_sync_refusals(SeedLocalSyncRefusalsRequest) -> SeedLocalSyncRefusalsResponse
+            = proto_remote_seed::seed_local_sync_refusals(ctx, &request);
+        seed_verify_local(SeedVerifyLocalRequest) -> SeedVerifyLocalResponse
+            = proto_remote_seed::seed_verify_local(ctx, request);
     }
 }

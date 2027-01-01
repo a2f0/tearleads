@@ -26,6 +26,7 @@ use tearleads_proto::engine::v1::{
 
 use crate::org::commands_org_read_model::OrgReadModelCore;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty};
+use tearleads_proto::message_from;
 
 pub(crate) fn decode_pin_provenance(raw: i32) -> Result<IdentityPinProvenance, EngineProtoError> {
     match ProtoPinProvenance::try_from(raw) {
@@ -43,16 +44,13 @@ pub(crate) fn encode_identity_account_binding(
     pin: TrustedUserIdentityPin,
 ) -> Result<SetIdentityAccountBindingResponse, EngineProtoError> {
     let bundle_fingerprint = pin_bundle_fingerprint(&pin.identity_trust_domain, &pin)
-        .map_err(|err| EngineProtoError::from_cmd_err(("crypto_error", err.to_string())))?;
-    Ok(SetIdentityAccountBindingResponse {
-        identity_trust_domain: pin.identity_trust_domain,
-        user_id: pin.user_id,
-        signing_key_fingerprint: pin.signing_key_fingerprint,
-        encapsulation_key_fingerprint: pin.encapsulation_key_fingerprint,
+        .map_err(|err| EngineProtoError::from(("crypto_error", err.to_string())))?;
+    Ok(message_from!(pin => SetIdentityAccountBindingResponse {
+        identity_trust_domain, user_id, signing_key_fingerprint, encapsulation_key_fingerprint,
         provenance: encode_pin_provenance(pin.provenance),
-        first_seen_at: pin.first_seen_at,
-        bundle_fingerprint,
-    })
+        first_seen_at,
+        bundle_fingerprint: bundle_fingerprint,
+    }))
 }
 
 fn encode_pin_provenance(prov: IdentityPinProvenance) -> i32 {
@@ -83,35 +81,21 @@ pub(crate) fn encode_local_intent_proto(r: LocalIntentRecord) -> LocalIntentSumm
         LocalIntentHold::None => (None, None),
         LocalIntentHold::Held { kind, since } => (Some(kind), Some(since)),
     };
-    LocalIntentSummary {
-        id: r.id,
+    message_from!(r => LocalIntentSummary {
+        id,
         lane: r.lane.as_str().to_owned(),
-        intent_type: r.intent_type,
-        subject_id: r.subject_id,
-        local_id: r.local_id,
-        target_container_id: r.target_container_id,
-        source_container_id: r.source_container_id,
+        intent_type, subject_id, local_id, target_container_id, source_container_id,
         sync_status: r.sync_status.as_str().to_owned(),
-        hold_kind,
-        hold_since,
-        failure_code: r.failure_code,
-        last_error: r.last_error,
-        created_at: r.created_at,
-        updated_at: r.updated_at,
-        last_attempted_at: r.last_attempted_at,
-    }
+        hold_kind: hold_kind,
+        hold_since: hold_since,
+        failure_code, last_error, created_at, updated_at, last_attempted_at,
+    })
 }
 
 pub(crate) fn encode_local_sync_notice_proto(n: LocalSyncNoticeRecord) -> LocalSyncNoticeSummary {
-    LocalSyncNoticeSummary {
-        id: n.id,
-        kind: n.kind,
-        organization_id: n.organization_id,
-        object_id: n.object_id,
-        refusal_code: n.refusal_code,
-        message: n.message,
-        created_at: n.created_at,
-    }
+    message_from!(n => LocalSyncNoticeSummary {
+        id, kind, organization_id, object_id, refusal_code, message, created_at,
+    })
 }
 
 fn parse_evidence_hashes_map(raw_json: &str) -> HashMap<String, String> {
@@ -184,22 +168,17 @@ fn encode_org_directory_user_proto(
     u: tearleads_client::repos::org_read_model::OrgDirectoryUserRow,
     display_name: Option<String>,
 ) -> OrgDirectoryUserSummary {
-    OrgDirectoryUserSummary {
-        user_id: u.user_id,
-        created_at: u.created_at,
+    message_from!(u => OrgDirectoryUserSummary {
+        user_id, created_at,
         signing_key_fingerprint: Some(u.signing_key_fingerprint),
         encapsulation_key_fingerprint: Some(u.encapsulation_key_fingerprint),
-        is_personal_organization_owner: u.is_personal_organization_owner,
+        is_personal_organization_owner,
         status: u.status.as_str().to_owned(),
-        profile_document_id: u.profile_document_id,
+        profile_document_id,
         joined_at: Some(u.joined_at),
-        updated_at: u.updated_at,
-        disabled_at: u.disabled_at,
-        disabled_by_user_id: u.disabled_by_user_id,
-        leave_request: u.leave_request,
-        two_factor_required: u.two_factor_required,
-        display_name,
-    }
+        updated_at, disabled_at, disabled_by_user_id, leave_request, two_factor_required,
+        display_name: display_name,
+    })
 }
 
 fn encode_org_grant_proto(
@@ -214,23 +193,16 @@ fn encode_org_grant_proto(
         } => (signing_key_fingerprint.clone(), None),
         OrgContainerGrantSubject::Group { id } => (None, group_names.get(id).cloned()),
     };
-    OrgContainerGrantSummary {
+    message_from!(g => OrgContainerGrantSummary {
         container_name: folder_names.get(&g.container_id).cloned(),
-        group_name,
-        container_id: g.container_id,
-        created_at: g.created_at,
-        metadata_access_epoch: g.metadata_access_epoch,
-        metadata_access_state_hash: g.metadata_access_state_hash,
-        metadata_document_id: g.metadata_document_id,
+        group_name: group_name,
+        container_id, created_at, metadata_access_epoch, metadata_access_state_hash,
+        metadata_document_id,
         subject_type: g.subject.subject_type().to_owned(),
         subject_id: g.subject.subject_id().to_owned(),
-        signing_key_fingerprint,
-        access_level: g.access_level,
-        depth: g.depth,
-        is_builtin: g.is_builtin,
-        parent_id: g.parent_id,
-        updated_at: g.updated_at,
-    }
+        signing_key_fingerprint: signing_key_fingerprint,
+        access_level, depth, is_builtin, parent_id, updated_at,
+    })
 }
 
 pub(crate) fn encode_org_read_model_proto(mut rm: OrgReadModelCore) -> OrgReadModel {
@@ -265,19 +237,18 @@ pub(crate) fn encode_org_read_model_proto(mut rm: OrgReadModelCore) -> OrgReadMo
         .map(|g| {
             let (name, name_unreadable) = rm.shown_name(&g);
             let _ = group_names.insert(g.group_id.clone(), name.clone());
-            OrgGroupSummary {
-                group_id: g.group_id,
-                name,
-                name_unreadable,
-                is_builtin: g.is_builtin,
+            message_from!(g => OrgGroupSummary {
+                group_id,
+                name: name,
+                name_unreadable: name_unreadable,
+                is_builtin,
                 state_hash: g.verified_state.as_ref().map(|v| v.state_hash.clone()),
                 state_version: g.verified_state.as_ref().map(|v| v.state_version),
                 key_epoch: g.verified_state.as_ref().map(|v| v.key_epoch),
                 key_fingerprint: g.verified_state.as_ref().map(|v| v.key_fingerprint.clone()),
                 member_count: g.verified_state.as_ref().map(|v| v.member_count),
-                members_state_hash: g.members_state_hash,
-                created_at: g.created_at,
-            }
+                members_state_hash, created_at,
+            })
         })
         .collect();
     let group_members = rm
@@ -294,29 +265,24 @@ pub(crate) fn encode_org_read_model_proto(mut rm: OrgReadModelCore) -> OrgReadMo
     let grants = grants
         .map(|grant| encode_org_grant_proto(grant, &rm.folder_names, &group_names))
         .collect();
-    let data_usage = rm.data_usage.map(|u| OrgDataUsageSummary {
-        projection_version: u.projection_version,
-        blob_count: u.blob_count,
-        blob_byte_length: u.blob_byte_length,
-        document_byte_length: u.document_byte_length,
-        document_count: u.document_count,
-        document_update_count: u.document_update_count,
-        total_byte_length: u.total_byte_length,
-        category_breakdown: parse_category_breakdown_list(&u.category_breakdown_json),
-        refreshed_at: u.refreshed_at,
+    let data_usage = rm.data_usage.map(|u| {
+        message_from!(u => OrgDataUsageSummary {
+            projection_version, blob_count, blob_byte_length, document_byte_length, document_count,
+            document_update_count, total_byte_length,
+            category_breakdown: parse_category_breakdown_list(&u.category_breakdown_json),
+            refreshed_at,
+        })
     });
-    OrgReadModel {
-        organization_id: rm.organization_id,
-        paused: rm.paused,
-        applied_cursor: rm.applied_cursor,
-        state,
-        directory_users,
-        groups,
-        group_members,
-        grants,
-        data_usage,
-        requester_is_admin: rm.requester_is_admin,
-    }
+    message_from!(rm => OrgReadModel {
+        organization_id, paused, applied_cursor,
+        state: state,
+        directory_users: directory_users,
+        groups: groups,
+        group_members: group_members,
+        grants: grants,
+        data_usage: data_usage,
+        requester_is_admin,
+    })
 }
 
 pub(crate) fn decode_journal_scope_proto(
@@ -388,7 +354,7 @@ pub(crate) fn encode_authored_mutation_proto(
         }
     };
     let request_json = serde_json::to_string(request)
-        .map_err(|err| EngineProtoError::from_cmd_err(("encode_error", err.to_string())))?;
+        .map_err(|err| EngineProtoError::from(("encode_error", err.to_string())))?;
     Ok(ProtoAuthoredPrincipalMutation {
         kind: kind.into(),
         group_id: group_id.clone(),
@@ -408,7 +374,7 @@ pub(crate) fn encode_unreadable_reason_proto(reason: UnreadableJournalReason) ->
 pub(crate) fn map_policy_journal_err(err: &tearleads_engine::sync::SyncError) -> EngineProtoError {
     use tearleads_engine::sync::SyncError;
     if err.is_storage_full() {
-        return EngineProtoError::from_cmd_err(("storage_full", err.to_string()));
+        return EngineProtoError::from(("storage_full", err.to_string()));
     }
     let tag = match err {
         SyncError::Repo(_) | SyncError::Port(_) | SyncError::Blob(_) | SyncError::Crdt(_) => {
@@ -416,5 +382,5 @@ pub(crate) fn map_policy_journal_err(err: &tearleads_engine::sync::SyncError) ->
         }
         _ => "policy_journal_error",
     };
-    EngineProtoError::from_cmd_err((tag, err.to_string()))
+    EngineProtoError::from((tag, err.to_string()))
 }

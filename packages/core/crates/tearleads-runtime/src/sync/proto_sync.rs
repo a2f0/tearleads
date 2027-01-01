@@ -24,16 +24,16 @@ use tearleads_proto::engine::v1::{
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, forward_engine_rpcs, require_non_empty,
+    validate_opt_non_empty,
 };
 use crate::sync::proto_sync_creds::{
     SYNC_CREDENTIALS_SLICES, handle_install_credentials, status_after_credential_change,
 };
 pub(crate) use crate::sync::proto_sync_helpers::{
-    SYNC_LIFECYCLE_SLICES, decode_http_response_proto, encode_current_status,
-    finalize_sync_delta_slices, finalize_sync_workflow_slices, handle_clear_remote_sync_state,
-    init_sync_runtime_core, request_crawl_core, require_sync, set_sync_session_core, split_sync,
-    status_after_change,
+    decode_http_response_proto, encode_current_status, finish_sync_workflow,
+    handle_clear_remote_sync_state, init_sync_runtime_core, request_crawl_core, run_sync_step,
+    set_sync_session_core, status_after_change,
 };
 use crate::sync::proto_sync_status::encode_sync_status_proto;
 use crate::sync::recovery::sync_loro_lifetime::{
@@ -55,8 +55,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         let loro_lifetime = parse_loro_lifetime_config(request.loro_lifetime.as_ref())?;
         let manifest = crate::transparency::sync_transparency::parse_opt_transparency_manifest(
             request.transparency_trust_manifest_json.as_deref(),
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         let retained_loro_visible_lifetimes = match loro_lifetime.as_ref() {
             Some(cfg) => reconcile_loro_lifetimes_in_storage(self.host, cfg)?,
             None => Vec::new(),
@@ -103,17 +102,14 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 issued_at_ms: request.issued_at_ms,
                 login_ws_ticket,
             },
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         let status = status_after_credential_change(self.state)?;
         Ok(SyncSetSessionResponse { status })
     }
 
-    fn sync_install_credentials(
-        &mut self,
-        request: SyncInstallCredentialsRequest,
-    ) -> Result<SyncInstallCredentialsResponse, Self::Error> {
-        handle_install_credentials(self, &request)
+    forward_engine_rpcs! { ctx, request;
+        sync_install_credentials(SyncInstallCredentialsRequest) -> SyncInstallCredentialsResponse
+            = handle_install_credentials(ctx, &request);
     }
 
     fn sync_request_crawl(
@@ -133,8 +129,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             container_id,
             request.reset_backoff,
             retry_item_id,
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         let status = status_after_change(self.state)?;
         Ok(SyncRequestCrawlResponse { status })
     }
@@ -145,19 +140,16 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
     ) -> Result<SyncRefreshRootLaneResponse, Self::Error> {
         let org_id = validate_opt_non_empty(request.organization_id.as_deref(), "organizationId")?
             .map(str::to_owned);
-        let (rt, mut sync_deps) = split_sync(self.state)?;
-        let effects = rt
-            .refresh_root_lane(
-                self.host,
-                &mut sync_deps,
-                request.confirm_root_child_listing,
-                request.include_active_root_child_lane,
-                org_id.as_deref(),
-                request.clear_principal_policy_caches,
-            )
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let status = encode_current_status(self.state, &effects, None)?;
-        finalize_sync_workflow_slices(self, &effects, true);
+        let (rt, mut sync_deps) = self.state.split_sync_mut()?;
+        let effects = rt.refresh_root_lane(
+            self.host,
+            &mut sync_deps,
+            request.confirm_root_child_listing,
+            request.include_active_root_child_lane,
+            org_id.as_deref(),
+            request.clear_principal_policy_caches,
+        )?;
+        let status = finish_sync_workflow(self, &effects, None, true)?;
         Ok(SyncRefreshRootLaneResponse { status })
     }
 
@@ -167,7 +159,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
     ) -> Result<SyncRequestDocumentSyncResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?.to_owned();
         let document_id = require_non_empty(&request.document_id, "documentId")?.to_owned();
-        let rt = require_sync(self.state)?;
+        let rt = self.state.require_sync_mut()?;
         if request.if_needed {
             let mut storage = HostStoragePort::new(self.host);
             rt.request_document_sync_if_needed(&mut storage, local_id, document_id);
@@ -184,26 +176,25 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
     ) -> Result<SyncRequestAttachmentSyncResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?.to_owned();
         let document_id = require_non_empty(&request.document_id, "documentId")?.to_owned();
-        require_sync(self.state)?.retry_attachment_sync(local_id, document_id);
+        self.state
+            .require_sync_mut()?
+            .retry_attachment_sync(local_id, document_id);
         let status = status_after_change(self.state)?;
         Ok(SyncRequestAttachmentSyncResponse { status })
     }
 
-    fn sync_want_group_names(
-        &mut self,
-        request: SyncWantGroupNamesRequest,
-    ) -> Result<SyncWantGroupNamesResponse, Self::Error> {
-        handle_want_group_names(self, &request)
+    forward_engine_rpcs! { ctx, request;
+        sync_want_group_names(SyncWantGroupNamesRequest) -> SyncWantGroupNamesResponse
+            = handle_want_group_names(ctx, &request);
     }
 
     fn sync_set_online(
         &mut self,
         request: SyncSetOnlineRequest,
     ) -> Result<SyncSetOnlineResponse, Self::Error> {
-        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let (rt, mut sync_deps) = self.state.split_sync_mut()?;
         let (effects, workflow) = rt.set_online(self.host, &mut sync_deps, request.online);
-        let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
-        finalize_sync_workflow_slices(self, &effects, true);
+        let status = finish_sync_workflow(self, &effects, workflow.as_ref(), true)?;
         Ok(SyncSetOnlineResponse { status })
     }
 
@@ -211,18 +202,14 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         _request: GetSyncStatusRequest,
     ) -> Result<GetSyncStatusResponse, Self::Error> {
-        let rt = require_sync(self.state)?;
+        let rt = self.state.require_sync_mut()?;
         Ok(GetSyncStatusResponse {
             status: Some(encode_sync_status_proto(rt, &[], None)),
         })
     }
 
     fn sync_step(&mut self, _request: SyncStepRequest) -> Result<SyncStepResponse, Self::Error> {
-        let prev_fp = self.state.sync_status_proto_fingerprint();
-        let (rt, mut sync_deps) = split_sync(self.state)?;
-        let effects = rt.step(self.host, &mut sync_deps);
-        let status = encode_current_status(self.state, &effects, None)?;
-        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        let status = run_sync_step(self, true, |rt, host, deps| Ok((rt.step(host, deps), None)))?;
         Ok(SyncStepResponse { status })
     }
 
@@ -230,29 +217,22 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         request: SyncDeliverHttpResponseRequest,
     ) -> Result<SyncDeliverHttpResponseResponse, Self::Error> {
-        let prev_fp = self.state.sync_status_proto_fingerprint();
         let request_id = request.request_id;
-        let (rt, mut sync_deps) = split_sync(self.state)?;
-        let max_body = if rt.driver.is_attachment_sync_request(request_id) {
-            MAX_SYNC_HTTP_BLOB_BODY_BYTES
-        } else {
-            MAX_SYNC_HTTP_BODY_BYTES
-        };
-        let (effects, workflow) = match decode_http_response_proto(request, max_body) {
-            Ok(resp) => rt.deliver_http(self.host, &mut sync_deps, request_id, Ok(resp)),
-            Err(msg) => rt.deliver_http(
-                self.host,
-                &mut sync_deps,
-                request_id,
-                Err(PortError::Io(msg)),
-            ),
-        };
-        let dirty_cache = rt.take_primary_doc_cache_dirty();
-        let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
+        let mut dirty_cache = false;
+        let status = run_sync_step(self, true, |rt, host, deps| {
+            let max_body = if rt.driver.is_attachment_sync_request(request_id) {
+                MAX_SYNC_HTTP_BLOB_BODY_BYTES
+            } else {
+                MAX_SYNC_HTTP_BODY_BYTES
+            };
+            let response = decode_http_response_proto(request, max_body).map_err(PortError::Io);
+            let output = rt.deliver_http(host, deps, request_id, response);
+            dirty_cache = rt.take_primary_doc_cache_dirty();
+            Ok(output)
+        })?;
         if dirty_cache {
             self.state.primary_doc_cache.clear();
         }
-        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
         Ok(SyncDeliverHttpResponseResponse { status })
     }
 
@@ -260,14 +240,11 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         request: SyncDeliverHttpErrorRequest,
     ) -> Result<SyncDeliverHttpErrorResponse, Self::Error> {
-        let prev_fp = self.state.sync_status_proto_fingerprint();
         let message = require_non_empty(&request.message, "message")?.to_owned();
-        let (rt, mut sync_deps) = split_sync(self.state)?;
         let err = crate::cmd_errors::host_http_error(message, request.response_rejected);
-        let (effects, workflow) =
-            rt.deliver_http(self.host, &mut sync_deps, request.request_id, Err(err));
-        let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
-        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        let status = run_sync_step(self, true, |rt, host, deps| {
+            Ok(rt.deliver_http(host, deps, request.request_id, Err(err)))
+        })?;
         Ok(SyncDeliverHttpErrorResponse { status })
     }
 
@@ -275,13 +252,9 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         _request: SyncOnWsOpenRequest,
     ) -> Result<SyncOnWsOpenResponse, Self::Error> {
-        let prev_fp = self.state.sync_status_proto_fingerprint();
-        let (rt, mut sync_deps) = split_sync(self.state)?;
-        let effects = rt
-            .on_ws_open(self.host, &mut sync_deps)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let status = encode_current_status(self.state, &effects, None)?;
-        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        let status = run_sync_step(self, true, |rt, host, deps| {
+            Ok((rt.on_ws_open(host, deps)?, None))
+        })?;
         Ok(SyncOnWsOpenResponse { status })
     }
 
@@ -289,13 +262,9 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         request: SyncOnWsFrameRequest,
     ) -> Result<SyncOnWsFrameResponse, Self::Error> {
-        let prev_fp = self.state.sync_status_proto_fingerprint();
-        let (rt, mut sync_deps) = split_sync(self.state)?;
-        let effects = rt
-            .on_ws_frame(self.host, &mut sync_deps, &request.text)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let status = encode_current_status(self.state, &effects, None)?;
-        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        let status = run_sync_step(self, true, |rt, host, deps| {
+            Ok((rt.on_ws_frame(host, deps, &request.text)?, None))
+        })?;
         Ok(SyncOnWsFrameResponse { status })
     }
 
@@ -308,11 +277,9 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 "'code' must be a 16-bit integer",
             ));
         }
-        let prev_fp = self.state.sync_status_proto_fingerprint();
-        let (rt, sync_deps) = split_sync(self.state)?;
-        let effects = rt.on_ws_close(self.host, sync_deps.editing_sessions);
-        let status = encode_current_status(self.state, &effects, None)?;
-        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, false);
+        let status = run_sync_step(self, false, |rt, host, deps| {
+            Ok((rt.on_ws_close(host, deps.editing_sessions), None))
+        })?;
         Ok(SyncOnWsCloseResponse { status })
     }
 
@@ -320,11 +287,9 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         request: SyncOnTimerRequest,
     ) -> Result<SyncOnTimerResponse, Self::Error> {
-        let prev_fp = self.state.sync_status_proto_fingerprint();
-        let (rt, mut sync_deps) = split_sync(self.state)?;
-        let (effects, workflow) = rt.on_timer(self.host, &mut sync_deps, request.timer_id);
-        let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
-        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
+        let status = run_sync_step(self, true, |rt, host, deps| {
+            Ok(rt.on_timer(host, deps, request.timer_id))
+        })?;
         Ok(SyncOnTimerResponse { status })
     }
 
@@ -333,16 +298,17 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         request: SyncLogoutRequest,
     ) -> Result<SyncLogoutResponse, Self::Error> {
         let revoke = request.revoke_session.unwrap_or(true);
-        let (effects, workflow) = require_sync(self.state)?.logout_with_options(self.host, revoke);
+        let (effects, workflow) = self
+            .state
+            .require_sync_mut()?
+            .logout_with_options(self.host, revoke);
         let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
         self.state.bump_slices(SYNC_CREDENTIALS_SLICES);
         Ok(SyncLogoutResponse { status })
     }
 
-    fn clear_remote_sync_state(
-        &mut self,
-        request: ClearRemoteSyncStateRequest,
-    ) -> Result<ClearRemoteSyncStateResponse, Self::Error> {
-        handle_clear_remote_sync_state(self, &request)
+    forward_engine_rpcs! { ctx, request;
+        clear_remote_sync_state(ClearRemoteSyncStateRequest) -> ClearRemoteSyncStateResponse
+            = handle_clear_remote_sync_state(ctx, &request);
     }
 }

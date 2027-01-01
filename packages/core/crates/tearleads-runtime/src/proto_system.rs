@@ -52,7 +52,7 @@ impl<H: EngineHostCallbacks> EngineSystemServiceHandler for EngineDispatchCtx<'_
         &mut self,
         _request: MigrateSchemaRequest,
     ) -> Result<MigrateSchemaResponse, Self::Error> {
-        migrate_schema_core(self.host, self.state).map_err(EngineProtoError::from_cmd_err)?;
+        migrate_schema_core(self.host, self.state)?;
         self.state.bump_slices(&SliceId::ALL);
         Ok(MigrateSchemaResponse {
             schema_version: LOCAL_SCHEMA_LATEST_VERSION,
@@ -65,11 +65,9 @@ impl<H: EngineHostCallbacks> EngineSystemServiceHandler for EngineDispatchCtx<'_
         request: InstallBlobKeyRequest,
     ) -> Result<InstallBlobKeyResponse, Self::Error> {
         let (key, namespace) =
-            decode_raw_blob_key(&request.blob_key, &request.blob_namespace, "blobKey")
-                .map_err(EngineProtoError::from_cmd_err)?;
+            decode_raw_blob_key(&request.blob_key, &request.blob_namespace, "blobKey")?;
         self.state
-            .latch_local_seeding_policy(request.allow_local_seeding)
-            .map_err(EngineProtoError::from_cmd_err)?;
+            .latch_local_seeding_policy(request.allow_local_seeding)?;
         self.state.install_blob_encryption(key, namespace);
         Ok(InstallBlobKeyResponse { installed: true })
     }
@@ -92,8 +90,7 @@ impl<H: EngineHostCallbacks> EngineSystemServiceHandler for EngineDispatchCtx<'_
         &mut self,
         _request: GetDatabaseCharacteristicsRequest,
     ) -> Result<GetDatabaseCharacteristicsResponse, Self::Error> {
-        let stats =
-            collect_database_characteristics(self.host).map_err(EngineProtoError::from_cmd_err)?;
+        let stats = collect_database_characteristics(self.host)?;
         let tables: Vec<DatabaseTableCharacteristic> = stats
             .tables
             .into_iter()

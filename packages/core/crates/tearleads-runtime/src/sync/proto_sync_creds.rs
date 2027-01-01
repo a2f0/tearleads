@@ -61,8 +61,7 @@ pub(crate) fn handle_install_credentials<H: EngineHostCallbacks>(
         return Ok(SyncInstallCredentialsResponse { status });
     }
     let input = decode_install_credentials_request(request, ctx.state.open_root_identity())?;
-    let effects = install_credentials_core(ctx.host, ctx.state, input)
-        .map_err(EngineProtoError::from_cmd_err)?;
+    let effects = install_credentials_core(ctx.host, ctx.state, input)?;
     let status = encode_current_status(ctx.state, &effects, None)?;
     ctx.state.bump_slices(SYNC_CREDENTIALS_SLICES);
     Ok(SyncInstallCredentialsResponse { status })

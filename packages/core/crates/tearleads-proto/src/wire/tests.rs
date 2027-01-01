@@ -15,7 +15,7 @@ enum Crypto {
 }
 
 wire_enums! {
-    Storage = client::StorageBackend { OpfsWorker, InMemory };
+    Storage = client::StorageBackend { OpfsWorker, InMemory; NativeSqlite };
     Crypto = client::BulkCryptoBackend { WebCrypto, NativeRust } else "name a crypto backend";
 }
 
@@ -40,7 +40,8 @@ fn read_preview(reply: viewmodels::TransitionPdfPreviewResponse) -> Result<Previ
     let preview = read_variant!(reply.status, viewmodels::PdfPreviewStatus => Preview {
         Idle,
         Loading { run: reply.run, storage_key: reply.storage_key },
-        Failed { run: reply.run, message: reply.message },
+        Failed { run: reply.run, message: reply.message };
+        Loaded,
     });
     Ok(preview)
 }
@@ -78,8 +79,8 @@ fn an_enum_maps_to_the_wire_value_of_the_same_name() {
 }
 
 #[test]
-fn an_unlisted_wire_value_is_refused_by_name() {
-    // Unspecified, a value the table leaves out, and two that the schema does not know.
+fn an_unknown_wire_value_is_refused_by_name() {
+    // Unspecified, one the table refuses, and two that the schema does not know.
     for raw in [0, client::StorageBackend::NativeSqlite.into(), 99, -1] {
         assert_eq!(
             Storage::from_wire(raw),

@@ -25,8 +25,10 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, require_opt_non_empty,
     validate_opt_non_empty,
 };
+use crate::remote::commands_remote::remote_call;
 use crate::remote::proto_remote::start_and_finish_remote_tape;
 use crate::remote::remote_tape::RemoteTapeSpec;
+use tearleads_proto::message_from;
 
 fn map_proto_status(raw: i32) -> Result<EngineStatus, EngineProtoError> {
     match ProtoStatus::try_from(raw).ok() {
@@ -180,24 +182,16 @@ impl<H: EngineHostCallbacks> EngineBillingServiceHandler for EngineDispatchCtx<'
             .now_ms
             .unwrap_or_else(|| i64::try_from(self.host.now_ms()).unwrap_or(i64::MAX));
 
-        let billing = OrganizationBilling {
+        let billing = message_from!(snapshot => OrganizationBilling {
             organization_id: organization_id.to_owned(),
-            active_member_count: snapshot.active_member_count,
-            assigned_seat_count: snapshot.assigned_seat_count,
-            assigned_user_ids: snapshot.assigned_user_ids,
-            current_user_has_sync_seat: snapshot.current_user_has_sync_seat,
-            status,
-            trial_ends_at: snapshot.trial_ends_at,
-            provider: snapshot.provider,
-            can_cancel_directly: snapshot.can_cancel_directly,
-            subscription_source,
-            current_period_starts_at: snapshot.current_period_starts_at,
-            current_period_ends_at: snapshot.current_period_ends_at,
-            seat_count: snapshot.seat_count,
-            pending_seat_count: snapshot.pending_seat_count,
-            disabled_at: snapshot.disabled_at,
-            purge_after: snapshot.purge_after,
-        };
+            active_member_count, assigned_seat_count, assigned_user_ids,
+            current_user_has_sync_seat,
+            status: status,
+            trial_ends_at, provider, can_cancel_directly,
+            subscription_source: subscription_source,
+            current_period_starts_at, current_period_ends_at, seat_count, pending_seat_count,
+            disabled_at, purge_after,
+        });
         let view = resolve_organization_billing_view(&billing, now_ms);
         let phase = match view.phase {
             OrganizationBillingPhase::Local => OrganizationBillingPhaseKind::Local,
@@ -206,26 +200,21 @@ impl<H: EngineHostCallbacks> EngineBillingServiceHandler for EngineDispatchCtx<'
             OrganizationBillingPhase::Inactive { .. } => OrganizationBillingPhaseKind::Inactive,
         };
 
-        Ok(ResolveBillingViewResponse {
+        Ok(message_from!(view => ResolveBillingViewResponse {
             status: map_engine_status(view.status).into(),
             phase: phase.into(),
             is_local: view.is_local(),
             is_trialing: view.is_trialing(),
             is_active: view.is_active(),
-            can_sync: view.can_sync,
+            can_sync,
             sync_seat_unavailable: view.sync_seat_unavailable(),
             needs_attention: view.needs_attention(),
             trial_days_remaining: view.trial_days_remaining(),
-            trial_ends_at_ms: view.trial_ends_at_ms,
-            current_period_starts_at_ms: view.current_period_starts_at_ms,
-            current_period_ends_at_ms: view.current_period_ends_at_ms,
-            seat_count: view.seat_count,
-            assigned_seat_count: view.assigned_seat_count,
-            current_user_has_sync_seat: view.current_user_has_sync_seat,
-            pending_seat_count: view.pending_seat_count,
-            can_cancel_directly: view.can_cancel_directly,
+            trial_ends_at_ms, current_period_starts_at_ms, current_period_ends_at_ms, seat_count,
+            assigned_seat_count, current_user_has_sync_seat, pending_seat_count,
+            can_cancel_directly,
             subscription_source: map_engine_source(view.subscription_source).into(),
-        })
+        }))
     }
 
     fn remote_billing_workflow(
@@ -239,12 +228,7 @@ impl<H: EngineHostCallbacks> EngineBillingServiceHandler for EngineDispatchCtx<'
             organization_id,
             action,
         }));
-        let status = start_and_finish_remote_tape(
-            self,
-            spec,
-            request.now_iso.as_deref(),
-            request.claim_token.as_deref(),
-        )?;
+        let status = start_and_finish_remote_tape(self, spec, remote_call!(request))?;
         Ok(RemoteBillingWorkflowResponse { status })
     }
 
@@ -289,12 +273,7 @@ impl<H: EngineHostCallbacks> EngineBillingServiceHandler for EngineDispatchCtx<'
             is_root: request.is_root,
             op,
         }));
-        let status = start_and_finish_remote_tape(
-            self,
-            spec,
-            request.now_iso.as_deref(),
-            request.claim_token.as_deref(),
-        )?;
+        let status = start_and_finish_remote_tape(self, spec, remote_call!(request))?;
         Ok(RemoteRootBillingAdminResponse { status })
     }
 }

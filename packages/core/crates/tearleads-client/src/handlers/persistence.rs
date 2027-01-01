@@ -23,7 +23,7 @@ use crate::persistence::snippets::{
 
 wire_enums! {
     DatabaseFailureKind = proto::DatabaseFailureKind { Busy, Unavailable, Failed };
-    SearchMatchField = proto::SearchMatchField { Structured, Attachment, Body };
+    SearchMatchField = proto::SearchMatchField { Structured, Attachment, Body; Title };
 }
 
 pub(crate) struct ClientPersistenceHandler;

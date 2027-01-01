@@ -22,7 +22,7 @@ wire_enums! {
     OwedListingReadStatus = proto::OwedListingReadStatus { None, Owed, Retried, Withheld };
     RemovedSlotSightingWrite = proto::RemovedSlotSightingWrite { Keep, Record, Forget };
     LoroWindowKind = proto::LoroWindowKind { Read, History };
-    HeldCopyUnavailableReason = proto::HeldCopyFinishResult { Missing, Damaged };
+    HeldCopyUnavailableReason = proto::HeldCopyFinishResult { Missing, Damaged; Present };
 }
 
 pub(crate) struct ClientSubsystemsHandler;

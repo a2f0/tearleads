@@ -164,7 +164,7 @@ pub(crate) fn load_document_sync_state_proto<H: EngineHostCallbacks>(
 ) -> Result<LoadDocumentSyncStateResponse, EngineProtoError> {
     let local_id = require_non_empty(&request.local_id, "localId")?;
     let _read = ReadTransaction::begin(host);
-    load_document_sync_state(host, local_id).map_err(EngineProtoError::from_cmd_err)
+    load_document_sync_state(host, local_id).map_err(EngineProtoError::from)
 }
 
 fn blocked_empty_queue_sync_state(

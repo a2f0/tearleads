@@ -20,6 +20,7 @@ use crate::auth::proto_remote_auth_shared::{
     verify_root_matches_public_keys, verify_root_matches_signing_public_key,
 };
 use crate::proto_dispatch::{EngineProtoError, require_opt_non_empty, validate_opt_non_empty};
+use tearleads_proto::message_from;
 
 fn decode_root_device_identity(
     req: &RemoteAuthWorkflowRequest,
@@ -216,10 +217,7 @@ fn decode_finish_device_pairing(
                     "invalid 'pairingSessionHandoffJson': {err}"
                 ))
             })?;
-            Some(Box::new(
-                parse_pairing_handoff_value(&parsed, &pairing_id)
-                    .map_err(EngineProtoError::from_cmd_err)?,
-            ))
+            Some(Box::new(parse_pairing_handoff_value(&parsed, &pairing_id)?))
         }
     };
     let (two_factor, two_factor_device_token, install_session) = decode_two_factor_tail(req)?;
@@ -242,18 +240,15 @@ fn decode_device_field_update(
 ) -> Result<AuthWorkflowSpec, EngineProtoError> {
     let target = decode_device_actor_target(req, open_root_identity)?;
     Ok(AuthWorkflowSpec::UpdateDeviceField(Box::new(
-        UpdateDeviceFieldSpec {
-            user_id: target.user_id,
-            root_signing_public_key: target.root_signing_public_key,
-            root_recovery_public_key: target.root_recovery_public_key,
-            actor: target.actor,
+        message_from!(target => UpdateDeviceFieldSpec {
+            user_id, root_signing_public_key, root_recovery_public_key, actor,
             target_device_id: require_opt_non_empty(
                 req.target_device_id.as_deref(),
                 "targetDeviceId",
             )?
             .to_owned(),
-            update,
-        },
+            update: update,
+        }),
     )))
 }
 
@@ -339,14 +334,11 @@ fn decode_approve_device_pairing(
 ) -> Result<AuthWorkflowSpec, EngineProtoError> {
     let target = decode_device_actor_target(req, open_root_identity)?;
     Ok(AuthWorkflowSpec::ApproveDevicePairing(Box::new(
-        ApproveDevicePairingSpec {
+        message_from!(target => ApproveDevicePairingSpec {
             pairing_id: require_opt_non_empty(req.pairing_id.as_deref(), "pairingId")?.to_owned(),
-            user_id: target.user_id,
-            root_signing_public_key: target.root_signing_public_key,
-            root_recovery_public_key: target.root_recovery_public_key,
-            actor: target.actor,
+            user_id, root_signing_public_key, root_recovery_public_key, actor,
             label: opt_string(req.label.as_deref(), "label")?,
-        },
+        }),
     )))
 }
 
@@ -356,15 +348,14 @@ fn decode_remove_device(
     open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<AuthWorkflowSpec, EngineProtoError> {
     let target = decode_device_actor_target(req, open_root_identity)?;
-    Ok(AuthWorkflowSpec::RemoveDevice(Box::new(RemoveDeviceSpec {
-        user_id: target.user_id,
-        root_signing_public_key: target.root_signing_public_key,
-        root_recovery_public_key: target.root_recovery_public_key,
-        actor: target.actor,
-        target_device_id: require_opt_non_empty(req.target_device_id.as_deref(), "targetDeviceId")?
-            .to_owned(),
-        organization_id: opt_string(req.organization_id.as_deref(), "organizationId")?,
-    })))
+    Ok(AuthWorkflowSpec::RemoveDevice(Box::new(
+        message_from!(target => RemoveDeviceSpec {
+            user_id, root_signing_public_key, root_recovery_public_key, actor,
+            target_device_id: require_opt_non_empty(req.target_device_id.as_deref(), "targetDeviceId")?
+                .to_owned(),
+            organization_id: opt_string(req.organization_id.as_deref(), "organizationId")?,
+        }),
+    )))
 }
 
 /// Decodes a typed `RemoteAuthWorkflowRequest` into an [`AuthWorkflowSpec`].

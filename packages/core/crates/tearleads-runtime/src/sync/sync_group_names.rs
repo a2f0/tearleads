@@ -21,8 +21,7 @@ use crate::org::commands_organization_check::{
 use crate::org::commands_remote_org_identity::trusted_signers;
 use crate::org::groups::commands_remote_org_group_keys::open_container_keys;
 use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError, require_non_empty};
-use crate::sync::proto_sync::{SYNC_LIFECYCLE_SLICES, require_sync};
-use crate::sync::proto_sync_status::encode_sync_status_proto;
+use crate::sync::proto_sync::status_after_change;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 
 /// How long a pass rests that ended without any result.
@@ -272,10 +271,9 @@ pub(crate) fn handle_want_group_names<H: EngineHostCallbacks>(
     request: &SyncWantGroupNamesRequest,
 ) -> Result<SyncWantGroupNamesResponse, EngineProtoError> {
     let organization_id = require_non_empty(&request.organization_id, "organizationId")?;
-    let sync = require_sync(ctx.state)?;
+    let sync = ctx.state.require_sync_mut()?;
     sync.checks.group_names.want(organization_id);
-    let status = Some(encode_sync_status_proto(sync, &[], None));
-    ctx.state.bump_slices(SYNC_LIFECYCLE_SLICES);
+    let status = status_after_change(ctx.state)?;
     Ok(SyncWantGroupNamesResponse { status })
 }
 

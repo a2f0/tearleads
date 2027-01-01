@@ -9,6 +9,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_proto::engine::v1::{BlobVerifiedAttributionEvent, VerifiedAccessEventAttribution};
 
 use crate::documents::proto_documents_attribution::resolve_device_label;
+use tearleads_proto::message_from;
 
 /// Encodes one [`BlobVerifiedAttributionRecord`] into its Protobuf wire form,
 /// resolving own-device labels for both binder and uploader when applicable.
@@ -99,24 +100,14 @@ pub(crate) fn encode_access_event_attribution_proto(
         own_user_id,
         device_labels,
     );
-    VerifiedAccessEventAttribution {
+    message_from!(rec => VerifiedAccessEventAttribution {
         object_kind: rec.object_kind.as_str().to_owned(),
-        object_id: rec.object_id,
-        event_hash: rec.event_hash,
-        organization_id: rec.organization_id,
-        epoch: rec.epoch,
-        manifest_hash: rec.manifest_hash,
-        previous_manifest_hash: rec.previous_manifest_hash,
-        event_id: rec.event_id,
-        event_type: rec.event_type,
-        signer_user_id: rec.signer_user_id,
-        signer_device_id: rec.signer_device_id,
-        signer_device_label,
-        signer_key_fingerprint: rec.signer_key_fingerprint,
-        signed_at: rec.signed_at,
-        detail_json: rec.detail_json,
+        object_id, event_hash, organization_id, epoch, manifest_hash, previous_manifest_hash,
+        event_id, event_type, signer_user_id, signer_device_id,
+        signer_device_label: signer_device_label,
+        signer_key_fingerprint, signed_at, detail_json,
         transparency_log_id: rec.transparency.log_id,
         transparency_tree_size: rec.transparency.tree_size,
         transparency_leaf_index: rec.transparency.leaf_index,
-    }
+    })
 }

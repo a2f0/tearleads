@@ -193,7 +193,7 @@ pub(crate) fn enroll_root(
 }
 
 /// Starts the internal `EnrollDevice` auth workflow directly via `start_auth_spec_raw`
-/// (mirroring RPC lifecycle hooks `begin_command` and `finalize_sync_workflow_slices`,
+/// (mirroring RPC lifecycle hooks `begin_command` and `finish_sync_workflow`,
 /// since `EnrollDevice` is intentionally omitted from the public Protobuf enum).
 pub(crate) fn start_enroll_device_proto<H: crate::host_bridge::EngineHostCallbacks>(
     host: &H,
@@ -211,15 +211,17 @@ pub(crate) fn start_enroll_device_proto<H: crate::host_bridge::EngineHostCallbac
             from_retry: false,
         },
     ));
-    let (effects, wf) =
-        crate::remote::commands_remote::start_auth_spec_raw(host, state, spec, None, None).unwrap();
-    let mut ctx = crate::proto_dispatch::EngineDispatchCtx { host, state };
-    crate::sync::proto_sync_helpers::finalize_sync_workflow_slices(&mut ctx, &effects, false);
-    crate::sync::proto_sync_status::encode_sync_status_proto(
-        state.sync.as_ref().unwrap(),
-        &effects,
-        wf.as_ref(),
+    let (effects, wf) = crate::remote::commands_remote::start_auth_spec_raw(
+        host,
+        state,
+        spec,
+        crate::remote::commands_remote::RemoteCall::default(),
     )
+    .unwrap();
+    let mut ctx = crate::proto_dispatch::EngineDispatchCtx { host, state };
+    crate::sync::proto_sync_helpers::finish_sync_workflow(&mut ctx, &effects, wf.as_ref(), false)
+        .unwrap()
+        .unwrap()
 }
 
 /// Enrolls the install with the root keys, as its first device or a new one.

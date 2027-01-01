@@ -37,7 +37,7 @@ pub(super) fn handle_copy_document<H: EngineHostCallbacks>(
     let runtime_seed = require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?;
     let user_id = validate_opt_non_empty(request.user_id.as_deref(), "userId")?;
     copy_document(ctx, source_local_id, container_id, runtime_seed, user_id)
-        .map_err(EngineProtoError::from_cmd_err)
+        .map_err(EngineProtoError::from)
 }
 
 fn copy_document<H: EngineHostCallbacks>(

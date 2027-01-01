@@ -229,13 +229,11 @@ impl proto::ClientSyncServiceHandler for ClientSyncHandler {
                 Joined, Withdrew, Started, Settled,
             } else "invalid shared refresh event kind"
         );
-        let mut reply = proto::TransitionSharedRefreshResponse {
-            ..proto::TransitionSharedRefreshResponse::default()
-        };
+        let next = transition_shared_refresh(current, event);
+        let mut reply = proto::TransitionSharedRefreshResponse::default();
         write_variant!(
             reply,
-            transition_shared_refresh(current,
-            event),
+            next,
             SharedRefreshState => proto::SharedRefreshStatus {
                 Queued { waiters },
                 Running { waiters },
