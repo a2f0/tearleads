@@ -1,4 +1,12 @@
 import type { EngineClient } from "@tearleads/client-sdk";
+import type { AppHostConfig } from "../../../src/host/AppHostConfig";
+import { openExplorer } from "../dual-pane/dualPaneExplorerKit";
+import { waitForCondition } from "../waitForCondition";
+import {
+  renderLifecyclePane,
+  waitForLifecycleConnection,
+  waitForLifecycleQuiet,
+} from "./paneLifecycleTestUtils";
 
 /** The API route a folder create is posted to. */
 export const CREATE_WITH_METADATA_PATH = "/containers/with-metadata-document";
@@ -33,4 +41,28 @@ export async function contactsNodes(client: EngineClient | null) {
     return [];
   }
   return res.containers.filter(isContactsNode);
+}
+
+/** Reopens a device, and waits until its only Contacts is the account's. */
+export async function reopenOnAccountContacts(input: {
+  readonly accountContactsId: string;
+  readonly errorMessage: string;
+  readonly hostConfig: AppHostConfig;
+  readonly timeoutMs: number;
+}) {
+  const reloaded = renderLifecyclePane(input.hostConfig);
+  await waitForLifecycleConnection(reloaded.sdk(), 1, reloaded.engineClient);
+  await openExplorer(reloaded.pane);
+  await waitForCondition(
+    async () => {
+      const contacts = await contactsNodes(reloaded.engineClient());
+      return (
+        contacts.length === 1 && contacts[0]?.id === input.accountContactsId
+      );
+    },
+    input.errorMessage,
+    input.timeoutMs,
+  );
+  await waitForLifecycleQuiet();
+  return reloaded;
 }

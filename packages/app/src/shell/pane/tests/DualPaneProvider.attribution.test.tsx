@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
+import { clickContextAction } from "../../../../test/helpers/dual-pane/dualPaneContextMenu";
 import {
   DUAL_PANE_TEST_TIMEOUT_MS,
   getPaneRoot,
@@ -49,18 +50,10 @@ afterEach(async () => {
 
 async function openNoteInfo(pane: HTMLElement, title: string) {
   const table = await selectContainerAndWaitForItemTable(pane, "Attribution");
-  await within(table).findByRole("button", { name: title });
-  await interact(() => {
-    fireEvent.contextMenu(within(table).getByRole("button", { name: title }), {
-      clientX: 200,
-      clientY: 200,
-    });
-  });
-  const menu = document.querySelector<HTMLElement>(".menu");
-  invariant(menu, "Expected note context menu.");
-  await interact(() => {
-    fireEvent.click(within(menu).getByRole("button", { name: "Get Info" }));
-  });
+  await clickContextAction(
+    await within(table).findByRole("button", { name: title }),
+    "Get Info",
+  );
   await within(pane).findByText("Document Info");
   await interact(() => {
     fireEvent.click(within(pane).getByRole("tab", { name: "Attribution" }));

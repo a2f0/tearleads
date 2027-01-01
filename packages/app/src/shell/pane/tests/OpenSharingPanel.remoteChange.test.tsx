@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { revokeEngineOrganizationGrant } from "@tearleads/client-sdk/engine-workflows";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { clickContextAction } from "../../../../test/helpers/dual-pane/dualPaneContextMenu";
 import {
   getExplorerSidebarItem,
   interact,
@@ -59,14 +60,7 @@ async function openSharing(install: Install, name = FOLDER): Promise<void> {
     () => getExplorerSidebarItem(install.pane, name),
     TIMEOUT,
   );
-  await interact(() => {
-    fireEvent.contextMenu(item, { clientX: 200, clientY: 200 });
-  });
-  const menu = document.querySelector<HTMLElement>(".menu");
-  if (!menu) throw new Error("Expected the folder's menu.");
-  await interact(() => {
-    fireEvent.click(within(menu).getByRole("button", { name: "Get Info" }));
-  });
+  await clickContextAction(item, "Get Info");
   await openContainerInfoSharingTab(install.pane);
 }
 

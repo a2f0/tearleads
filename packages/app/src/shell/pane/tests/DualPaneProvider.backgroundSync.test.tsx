@@ -26,8 +26,8 @@ import {
   chooseRowAction,
   memberOrganizationRow,
   openSharedWithMe,
-  rowShowsStatus,
   sharedWithMeShowsFolder,
+  waitForMemberOrganizationStatus,
 } from "../../../../test/helpers/dual-pane/dualPaneSharedWithMeKit";
 import {
   openOrgManager,
@@ -154,12 +154,9 @@ test(
       memberOrganizationRow(peerPane),
       SHARED_WITH_ME_LABELS.pauseSync,
     );
-    await waitForCondition(
-      () =>
-        rowShowsStatus(
-          memberOrganizationRow(peerPane),
-          SHARED_WITH_ME_LABELS.syncPausedStatus,
-        ),
+    await waitForMemberOrganizationStatus(
+      peerPane,
+      SHARED_WITH_ME_LABELS.syncPausedStatus,
       "The shared folder's organization did not show as paused.",
       SYNC_TIMEOUT_MS,
     );

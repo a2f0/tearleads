@@ -3,10 +3,7 @@ import { waitFor, within } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   DUAL_PANE_TEST_TIMEOUT_MS,
-  getPaneRoot,
-  renderSinglePane,
   selectContainerAndWaitForItemTable,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   createChildContainer,
@@ -14,6 +11,7 @@ import {
   moveContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { provisionSinglePane } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   capturePostShareSyncBaseline,
   isDocumentWriterProjectionStaleContentBundleFailure,
@@ -22,7 +20,6 @@ import {
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { summarizeProxiedApiRequests } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
@@ -32,9 +29,7 @@ const MOVED_NOTE_TITLE = "Moved folder note";
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 async function setupMoveFoldersPane(): Promise<HTMLElement> {
-  useTestApiAppHandlers();
-  const leftPane = getPaneRoot(renderSinglePane(), "left");
-  await waitForSinglePaneProvisioning(leftPane);
+  const leftPane = await provisionSinglePane();
   await openExplorer(leftPane);
   await createChildContainer(leftPane, "Target");
   await createChildContainer(leftPane, "Moved");

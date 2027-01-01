@@ -61,6 +61,20 @@ export function memberOrganizationRow(pane: HTMLElement): HTMLElement | null {
   );
 }
 
+/** Waits until the founder's organization shows `status` to a peer. */
+export function waitForMemberOrganizationStatus(
+  pane: HTMLElement,
+  status: string,
+  errorMessage: string,
+  timeoutMs: number,
+) {
+  return waitForCondition(
+    () => rowShowsStatus(memberOrganizationRow(pane), status),
+    errorMessage,
+    timeoutMs,
+  );
+}
+
 export function sharedWithMeShowsFolder(
   pane: HTMLElement,
   folderName: string,

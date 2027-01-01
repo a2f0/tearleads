@@ -66,6 +66,23 @@ async function start(config: AppHostConfig): Promise<Install> {
   return install;
 }
 
+/** The test API, over a network the test can cut. */
+function useCuttableNetwork() {
+  let isCut = false;
+  useTestApiAppHandlers({
+    holdRequest: () =>
+      isCut ? Promise.reject(new Error("no network")) : undefined,
+  });
+  return {
+    cut: () => {
+      isCut = true;
+    },
+    restore: () => {
+      isCut = false;
+    },
+  };
+}
+
 /** The same identity on a device that has never signed in. */
 async function newDevice(hostConfig: AppHostConfig) {
   for (const key of Object.keys(window.localStorage)) {
@@ -158,18 +175,38 @@ async function signInAddingDevice(install: Install): Promise<void> {
   await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
 }
 
+/**
+ * Signs a restored device in, and expects its one Contacts folder under the
+ * account's root, with no security incident. Returns the folder.
+ */
+async function signInOntoAccountFolders(
+  restored: Install,
+  storage: Storage,
+  rootId: string,
+) {
+  await signInAddingDevice(restored);
+  await expectOneOfEach(restored);
+  await waitForLifecycleQuiet();
+  const [contacts] = foldersIn(storage, "Contacts");
+  invariant(contacts, "Expected one Contacts folder.");
+  expect(contacts.parentId).toBe(rootId);
+  expect(restored.sdk().session.documentContainerId).toBe(rootId);
+  expect(contactsInUse(storage)).toEqual([contacts]);
+  expect(
+    storage.execEngineSql('SELECT "code" FROM "security_incidents"'),
+  ).toEqual([]);
+  await unmountLifecyclePane(restored);
+  return contacts;
+}
+
 // An honest backup carries the user's ML-DSA-87-signed root creation statement,
 // so a new device with the user's recovery phrase verifies its personal root
 // offline and opens Explorer directly on the restored folders before first sign-in.
 test("a new device opens directly on restored folders before sign-in using the signed root proof", async () => {
-  let isOffline = false;
-  useTestApiAppHandlers({
-    holdRequest: () =>
-      isOffline ? Promise.reject(new Error("no network")) : undefined,
-  });
+  const network = useCuttableNetwork();
   const { bytes, hostConfig, rootId } = await backUpAnAccount();
 
-  isOffline = true;
+  network.cut();
   const { config, install, storage } = await newDevice(hostConfig);
   await restoreOnThePage(install, bytes);
   expect(within(install.pane).queryByText(ON_A_NEW_FOLDER)).toBeNull();
@@ -183,16 +220,10 @@ test("a new device opens directly on restored folders before sign-in using the s
   invariant(known, "Expected the restored Contacts folder.");
   expect(known.parentId).toBe(rootId);
 
-  isOffline = false;
-  await signInAddingDevice(restored);
-  await expectOneOfEach(restored);
-  await waitForLifecycleQuiet();
-  expect(restored.sdk().session.documentContainerId).toBe(rootId);
-  expect(contactsInUse(storage)).toEqual([known]);
-  expect(
-    storage.execEngineSql('SELECT "code" FROM "security_incidents"'),
-  ).toEqual([]);
-  await unmountLifecyclePane(restored);
+  network.restore();
+  expect(await signInOntoAccountFolders(restored, storage, rootId)).toEqual(
+    known,
+  );
 
   // What the server has, on a device that knows nothing else: it refuses to
   // add itself silently until the user clicks "Add This Device".
@@ -210,16 +241,12 @@ test("a new device opens directly on restored folders before sign-in using the s
 // fresh local folder offline, then folds everything into the verified root once
 // the user signs in.
 test("an older backup without a root proof opens on a new folder and folds on sign-in", async () => {
-  let isOffline = false;
-  useTestApiAppHandlers({
-    holdRequest: () =>
-      isOffline ? Promise.reject(new Error("no network")) : undefined,
-  });
+  const network = useCuttableNetwork();
   const { bytes, hostConfig, rootId } = await backUpAnAccount({
     dropRootProof: true,
   });
 
-  isOffline = true;
+  network.cut();
   const { config, install, storage } = await newDevice(hostConfig);
   await restoreOnThePage(install, bytes);
   expect(within(install.pane).getByText(ON_A_NEW_FOLDER)).toBeTruthy();
@@ -231,17 +258,6 @@ test("an older backup without a root proof opens on a new folder and folds on si
     expect(foldersIn(storage, "Contacts")).toHaveLength(2);
   }, TIMEOUT);
 
-  isOffline = false;
-  await signInAddingDevice(restored);
-  await expectOneOfEach(restored);
-  await waitForLifecycleQuiet();
-  const [known] = foldersIn(storage, "Contacts");
-  invariant(known, "Expected one folded Contacts folder.");
-  expect(known.parentId).toBe(rootId);
-  expect(restored.sdk().session.documentContainerId).toBe(rootId);
-  expect(contactsInUse(storage)).toEqual([known]);
-  expect(
-    storage.execEngineSql('SELECT "code" FROM "security_incidents"'),
-  ).toEqual([]);
-  await unmountLifecyclePane(restored);
+  network.restore();
+  await signInOntoAccountFolders(restored, storage, rootId);
 }, 180_000);

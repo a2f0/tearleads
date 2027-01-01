@@ -2,17 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
-import {
-  getPaneRoot,
-  interact,
-  renderSinglePane,
-  waitForSinglePaneProvisioning,
-} from "../../../../test/helpers/dual-pane/dualPaneCore";
+import { interact } from "../../../../test/helpers/dual-pane/dualPaneCore";
+import { provisionSinglePane } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
   requestPath,
@@ -104,11 +99,7 @@ function listPaneErrorLines(pane: HTMLElement): string[] {
 test(
   "registered pane org manager usage baselines bootstrap documents and updates",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderSinglePane();
-    const pane = getPaneRoot(view, "left");
-
-    await waitForSinglePaneProvisioning(pane);
+    const pane = await provisionSinglePane();
     await openOrgManagerUsage(pane);
     await act(async () => {
       await waitForAppTestRuntimeToSettle({

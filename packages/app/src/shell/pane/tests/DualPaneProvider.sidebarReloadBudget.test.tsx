@@ -1,24 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, within } from "@testing-library/react";
+import { within } from "@testing-library/react";
 import invariant from "invariant";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   getExplorerSidebarItemsByName,
-  getPaneRoot,
-  renderSinglePane,
   selectContainerAndWaitForItemTable,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   openExplorer,
   refreshUntil,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { provisionSinglePane } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
-  useTestApiAppHandlers,
-} from "../../../../test/helpers/msw/server";
-import { waitForPaneRuntimeToSettle } from "../../../../test/helpers/pane/paneTestUtils";
+  cleanupPaneTestEnvironment,
+  waitForPaneRuntimeToSettle,
+} from "../../../../test/helpers/pane/paneTestUtils";
 
 // Count membership changes through the full cold-bootstrap stack. Content-only
 // sync deltas must not invalidate document projections.
@@ -40,11 +37,7 @@ const ROW_DISCOVERY_TIMEOUT_MS = 20_000;
 // rather than raising the bound.
 const MAX_LINK_PROJECTION_CHANGES = 6;
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 function readProjectionVersion(pane: HTMLElement): number {
   const explorer = pane.querySelector<HTMLElement>(EXPLORER_SELECTOR);
@@ -69,11 +62,7 @@ function readProjectionVersion(pane: HTMLElement): number {
 test(
   "cold bootstrap keeps link projection changes within budget",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderSinglePane();
-    const pane = getPaneRoot(view, "left");
-
-    await waitForSinglePaneProvisioning(pane);
+    const pane = await provisionSinglePane();
     await openExplorer(pane);
 
     // Pre-sample guard 1: wait until the flicker-prone system rows have actually

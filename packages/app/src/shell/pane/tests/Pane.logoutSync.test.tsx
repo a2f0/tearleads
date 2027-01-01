@@ -1,28 +1,23 @@
 import { afterEach, expect, test } from "bun:test";
 import { DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME } from "@tearleads/client-sdk";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   DUAL_PANE_TEST_TIMEOUT_MS,
-  getPaneRoot,
   getPaneUserId,
   openIdentityManagerForPane,
-  renderDualPane,
   selectContainerAndWaitForItemTable,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import { openExplorer } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import { readPaneExplorerDocumentIdentity } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import {
+  expectAppRuntimeSettled,
   openOrgManagerAndExpectOrganizationName,
+  provisionPrimaryPane,
   recoverSecondaryPaneFromPrimary,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
-import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
-} from "../../../../test/helpers/msw/server";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
   flattenPaneStatusText,
@@ -30,16 +25,6 @@ import {
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-async function expectAppRuntimeSettled(): Promise<void> {
-  let settled = false;
-  await act(async () => {
-    settled = await waitForAppTestRuntimeToSettle({
-      timeoutMs: DUAL_PANE_TEST_TIMEOUT_MS,
-    });
-  });
-  expect(settled).toBe(true);
-}
 
 // The Sync Status tray holds its "syncing" ring for a moment after sync work
 // stops (see `useHeldSyncActivity`), so a settled pane reads as fully synced
@@ -101,12 +86,11 @@ async function expectSyncedSelfContact(
 test(
   "logging out leaves a recovered, fully synced personal contact unchanged",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane({ autoProvisionRight: false });
-    const primaryPane = getPaneRoot(view, "left");
-    const recoveredPane = getPaneRoot(view, "right");
-
-    await waitForSinglePaneProvisioning(primaryPane);
+    const {
+      primaryPane,
+      secondaryPane: recoveredPane,
+      view,
+    } = await provisionPrimaryPane();
     const primaryUserId = getPaneUserId(primaryPane);
     await openExplorer(primaryPane);
     // The row above is local. Its remote identity comes with the bootstrap.

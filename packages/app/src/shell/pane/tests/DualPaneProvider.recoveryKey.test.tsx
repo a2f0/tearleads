@@ -1,15 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME } from "@tearleads/client-sdk";
 import { act, fireEvent, within } from "@testing-library/react";
-import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-  DUAL_PANE_TEST_TIMEOUT_MS,
-  getPaneRoot,
   getPaneUserId,
-  renderDualPane,
   selectContainerAndWaitForItemTable,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   createChildContainer,
@@ -23,14 +18,15 @@ import {
   readPaneExplorerDocumentIdentity,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import {
+  expectAppRuntimeSettled,
   openOrgManagerAndExpectOrganizationName,
+  provisionPrimaryPane,
   recoverSecondaryPaneFromPrimary,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
   requestPath,
@@ -67,25 +63,10 @@ async function selectContainerAndExpectNote(
   await selectExplorerNoteByName(pane, noteTitle);
 }
 
-async function expectAppRuntimeSettled() {
-  let settled = false;
-  await act(async () => {
-    settled = await waitForAppTestRuntimeToSettle({
-      timeoutMs: DUAL_PANE_TEST_TIMEOUT_MS,
-    });
-  });
-  expect(settled).toBe(true);
-}
-
 test(
   "a fresh pane rematerializes its personal org, custom data, and built-in self contact from a recovery key",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane({ autoProvisionRight: false });
-    const primaryPane = getPaneRoot(view, "left");
-    const secondaryPane = getPaneRoot(view, "right");
-
-    await waitForSinglePaneProvisioning(primaryPane);
+    const { primaryPane, secondaryPane } = await provisionPrimaryPane();
     const primaryUserId = getPaneUserId(primaryPane);
     await openExplorer(primaryPane);
     const primaryContactsItemsTable = await selectContainerAndWaitForItemTable(

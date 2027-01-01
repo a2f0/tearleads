@@ -1,15 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, within } from "@testing-library/react";
+import { act, within } from "@testing-library/react";
 import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   generatePaneKeyPairFromMenu,
   getExplorerWindowRoot,
-  getPaneRoot,
   getPaneUserId,
-  renderDualPane,
   selectContainerAndWaitForItemTable,
-  waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
   clickExplorerRefresh,
@@ -30,6 +27,7 @@ import {
   downloadPaneRecoveryKey,
   restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
+import { provisionPrimaryPane } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   capturePostShareSyncBaseline,
   waitForNoPostShareSyncFailures,
@@ -38,17 +36,12 @@ import { dropMswServerEventsWhere } from "../../../../test/helpers/msw/eventDrop
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 const TITLE = "Recovered editing";
 const ATTACHMENT = "recovered-note.png";
@@ -62,13 +55,10 @@ const BACKSPACES = 3;
 test(
   "a recovered device and the first one edit the same note in Notes and Explorer",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane({ autoProvisionRight: false });
-    const primary = getPaneRoot(view, "left");
-    const secondary = getPaneRoot(view, "right");
+    const { primaryPane: primary, secondaryPane: secondary } =
+      await provisionPrimaryPane();
     const initialText = `${TITLE}\n${"a".repeat(8)}`;
 
-    await waitForSinglePaneProvisioning(primary);
     const primaryNotes = await createAttachedMiniAppNote(
       primary,
       TITLE,
