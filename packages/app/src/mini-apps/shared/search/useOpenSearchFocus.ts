@@ -38,8 +38,8 @@ function isTouchFirst(doc: Document): boolean {
 // element that held focus as the app opened (a nav link or a desktop icon),
 // unless that element sits in another window: focus anywhere else was moved
 // there since. It then waits for its window to take focus, which the window
-// system gives only the front window once shown. A dialog or popup menu keeps
-// focus.
+// system gives only the front window once shown. A dialog, a popup menu or the
+// open launcher sheet keeps focus.
 function decideOpenSearchFocus(
   input: HTMLInputElement,
   host: Element | null,
@@ -112,11 +112,12 @@ function isArrowingAcrossTabs(doc: Document): boolean {
 
 /**
  * Focuses the search box of a view opened inside a running mini-app, as the
- * view mounts, unless focus sits in another window or a dialog or popup menu,
- * or is moving along a tab strip. A layout effect, so a closing menu that
- * opened the view finds focus already moved and does not take it back to its
- * trigger. A window opening on the view is still hidden, so the box waits a
- * short while for the focus the window is given once it shows.
+ * view mounts, unless focus sits in another window, a dialog, a popup menu or
+ * the open launcher sheet, or is moving along a tab strip. A layout effect, so
+ * a closing menu that opened the view finds focus already moved and does not
+ * take it back to its trigger. A window opening on the view is still hidden,
+ * so the box waits a short while for the focus the window is given once it
+ * shows.
  */
 export function useViewSearchFocus(
   inputRef: RefObject<HTMLInputElement | null>,

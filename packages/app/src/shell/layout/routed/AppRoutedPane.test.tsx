@@ -97,6 +97,7 @@ test("focus on a launcher tile counts as in a popup while the launcher is open",
 
     fireEvent.click(view.getByRole("button", { name: "Close menu" }));
     act(() => tile?.focus());
+    expect(document.activeElement).toBe(tile);
     expect(isFocusInPopup(document)).toBe(false);
   } finally {
     view?.unmount();
