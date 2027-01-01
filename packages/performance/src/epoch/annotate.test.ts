@@ -104,18 +104,36 @@ test("annotate refuses a snapshot that was never recorded, and a call that chang
   ).rejects.toThrow("has no snapshot '009-missing'");
   expect(await read("manifest.json")).toBe(manifest);
 
-  expect(() => parseEpochOptions(["annotate", "--id", "001-step"])).toThrow(
-    "annotate needs --pr, --issues, --notes, --agent, or --effort.",
-  );
-  expect(() =>
-    parseEpochOptions(["annotate", "--id", "001-step", "--notes", "  "]),
-  ).toThrow("--notes must not be empty.");
-  expect(() =>
-    parseEpochOptions(["annotate", "--id", "001-step", "--agent", "  "]),
-  ).toThrow("--agent must not be empty.");
-  expect(() =>
-    parseEpochOptions(["annotate", "--id", "001-step", "--effort", "  "]),
-  ).toThrow("--effort must not be empty.");
+  const invalidCases: readonly (readonly [readonly string[], string])[] = [
+    [
+      ["annotate", "--id", "001-step"],
+      "annotate needs --pr, --issues, --notes, --agent, or --effort.",
+    ],
+    [
+      ["annotate", "--id", "001-step", "--notes", "  "],
+      "--notes must not be empty.",
+    ],
+    [
+      ["annotate", "--id", "001-step", "--agent", "  "],
+      "--agent must not be empty.",
+    ],
+    [
+      ["annotate", "--id", "001-step", "--effort", "  "],
+      "--effort must not be empty.",
+    ],
+    [["annotate", "--pr", "42"], "--id is required."],
+    [
+      ["annotate", "--id", "001-step", "--pr", "0"],
+      "--pr must be a positive integer.",
+    ],
+    [
+      ["annotate", "--id", "001-step", "--label", "x"],
+      "Unknown option: --label",
+    ],
+  ];
+  for (const [args, message] of invalidCases) {
+    expect(() => parseEpochOptions(args)).toThrow(message);
+  }
   // Repeated, --issues adds to the list, as it does for record.
   expect(
     parseEpochOptions([
@@ -128,15 +146,6 @@ test("annotate refuses a snapshot that was never recorded, and a call that chang
       "#3,9",
     ]),
   ).toEqual({ mode: "annotate", id: "a", issues: [3, 9] });
-  expect(() => parseEpochOptions(["annotate", "--pr", "42"])).toThrow(
-    "--id is required.",
-  );
-  expect(() =>
-    parseEpochOptions(["annotate", "--id", "001-step", "--pr", "0"]),
-  ).toThrow("--pr must be a positive integer.");
-  expect(() =>
-    parseEpochOptions(["annotate", "--id", "001-step", "--label", "x"]),
-  ).toThrow("Unknown option: --label");
   expect(
     parseEpochOptions(["annotate", "--epoch", "3", "--id", "a", "--pr", "5"]),
   ).toEqual({ mode: "annotate", epoch: 3, id: "a", pr: 5 });

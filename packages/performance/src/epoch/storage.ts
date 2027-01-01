@@ -138,19 +138,23 @@ function requireOptionalNonEmptyString(
   return trimmed;
 }
 
-function parseManifestEntry(
-  raw: unknown,
+function assertEpochHeader(
+  obj: Record<string, unknown>,
   path: string,
-  idx: number,
-): EpochManifestEntry {
-  const entry = requireObject(raw, `${path} entries[${idx}]`);
+  expectedEpoch: number,
+  noun: "manifest" | "snapshot",
+): void {
+  if (
+    Reflect.get(obj, "schemaVersion") !== EPOCH_SCHEMA_VERSION ||
+    Reflect.get(obj, "epoch") !== expectedEpoch
+  ) {
+    throw new Error(`${path} is not a valid Epoch ${expectedEpoch} ${noun}.`);
+  }
+}
+
+function parseEntryCore(entry: Record<string, unknown>, path: string) {
   const pr = requireOptionalPositiveInt(entry, "pr", path);
-  const notes = requireOptionalString(entry, "notes", path);
-  const agent = requireOptionalNonEmptyString(entry, "agent", path);
-  const effort = requireOptionalNonEmptyString(entry, "effort", path);
   return {
-    id: requireString(entry, "id", path),
-    seq: requireFiniteNumber(entry, "seq", path),
     label: requireString(entry, "label", path),
     kind: requireKind(entry, path),
     recordedAt: requireString(entry, "recordedAt", path),
@@ -158,10 +162,32 @@ function parseManifestEntry(
     dirty: requireBoolean(entry, "dirty", path),
     ...(pr !== undefined ? { pr } : {}),
     issues: requireNumberArray(entry, "issues", path),
-    snapshotFile: requireString(entry, "snapshotFile", path),
+  };
+}
+
+function parseEntryAnnotations(entry: Record<string, unknown>, path: string) {
+  const notes = requireOptionalString(entry, "notes", path);
+  const agent = requireOptionalNonEmptyString(entry, "agent", path);
+  const effort = requireOptionalNonEmptyString(entry, "effort", path);
+  return {
     ...(notes !== undefined ? { notes } : {}),
     ...(agent !== undefined ? { agent } : {}),
     ...(effort !== undefined ? { effort } : {}),
+  };
+}
+
+function parseManifestEntry(
+  raw: unknown,
+  path: string,
+  idx: number,
+): EpochManifestEntry {
+  const entry = requireObject(raw, `${path} entries[${idx}]`);
+  return {
+    id: requireString(entry, "id", path),
+    seq: requireFiniteNumber(entry, "seq", path),
+    ...parseEntryCore(entry, path),
+    snapshotFile: requireString(entry, "snapshotFile", path),
+    ...parseEntryAnnotations(entry, path),
   };
 }
 
@@ -171,12 +197,7 @@ function parseEpochManifest(
   expectedEpoch: number,
 ): EpochManifest {
   const obj = requireObject(raw, path);
-  if (
-    Reflect.get(obj, "schemaVersion") !== EPOCH_SCHEMA_VERSION ||
-    Reflect.get(obj, "epoch") !== expectedEpoch
-  ) {
-    throw new Error(`${path} is not a valid Epoch ${expectedEpoch} manifest.`);
-  }
+  assertEpochHeader(obj, path, expectedEpoch, "manifest");
   const entries = requireArray(obj, "entries", path).map((entry, idx) =>
     parseManifestEntry(entry, path, idx),
   );
@@ -226,10 +247,7 @@ function parseRuntime(raw: unknown, path: string): EpochRuntimeInfo {
   };
 }
 
-function parseOptionalSections(
-  obj: Record<string, unknown>,
-  path: string,
-): Pick<
+type OptionalSnapshotSections = Pick<
   EpochSnapshot,
   | "inventory"
   | "canaries"
@@ -240,43 +258,73 @@ function parseOptionalSections(
   | "rotations"
   | "baselines"
   | "hydration"
-> {
-  const inventory = Reflect.get(obj, "inventory");
-  const canaries = Reflect.get(obj, "canaries");
-  const scenarios = Reflect.get(obj, "scenarios");
-  const plans = Reflect.get(obj, "plans");
-  const reload = Reflect.get(obj, "reload");
-  const realtime = Reflect.get(obj, "realtime");
-  const rotations = Reflect.get(obj, "rotations");
-  const baselines = Reflect.get(obj, "baselines");
-  const hydration = Reflect.get(obj, "hydration");
-  return {
-    ...(inventory !== undefined
-      ? { inventory: parseInventorySection(inventory, path) }
-      : {}),
-    ...(canaries !== undefined
-      ? { canaries: parseCanariesSection(canaries, path) }
-      : {}),
-    ...(scenarios !== undefined
-      ? { scenarios: parseScenariosSection(scenarios, path) }
-      : {}),
-    ...(plans !== undefined ? { plans: parsePlansSection(plans, path) } : {}),
-    ...(reload !== undefined
-      ? { reload: parseReloadSection(reload, path) }
-      : {}),
-    ...(realtime !== undefined
-      ? { realtime: parseRealtimeSection(realtime, path) }
-      : {}),
-    ...(rotations !== undefined
-      ? { rotations: parseRotationsSection(rotations, path) }
-      : {}),
-    ...(baselines !== undefined
-      ? { baselines: parseBaselinesSection(baselines, path) }
-      : {}),
-    ...(hydration !== undefined
-      ? { hydration: parseHydrationSection(hydration, path) }
-      : {}),
-  };
+>;
+
+type MutableOptionalSections = {
+  -readonly [K in keyof OptionalSnapshotSections]?: OptionalSnapshotSections[K];
+};
+
+function assignOptionalSection<K extends keyof OptionalSnapshotSections>(
+  target: MutableOptionalSections,
+  obj: Record<string, unknown>,
+  key: K,
+  path: string,
+  parse: (
+    raw: unknown,
+    path: string,
+  ) => NonNullable<OptionalSnapshotSections[K]>,
+): void {
+  const value = Reflect.get(obj, key);
+  if (value !== undefined) {
+    target[key] = parse(value, path);
+  }
+}
+
+function parseOptionalSections(
+  obj: Record<string, unknown>,
+  path: string,
+): OptionalSnapshotSections {
+  const sections: MutableOptionalSections = {};
+  assignOptionalSection(
+    sections,
+    obj,
+    "inventory",
+    path,
+    parseInventorySection,
+  );
+  assignOptionalSection(sections, obj, "canaries", path, parseCanariesSection);
+  assignOptionalSection(
+    sections,
+    obj,
+    "scenarios",
+    path,
+    parseScenariosSection,
+  );
+  assignOptionalSection(sections, obj, "plans", path, parsePlansSection);
+  assignOptionalSection(sections, obj, "reload", path, parseReloadSection);
+  assignOptionalSection(sections, obj, "realtime", path, parseRealtimeSection);
+  assignOptionalSection(
+    sections,
+    obj,
+    "rotations",
+    path,
+    parseRotationsSection,
+  );
+  assignOptionalSection(
+    sections,
+    obj,
+    "baselines",
+    path,
+    parseBaselinesSection,
+  );
+  assignOptionalSection(
+    sections,
+    obj,
+    "hydration",
+    path,
+    parseHydrationSection,
+  );
+  return sections;
 }
 
 function parseEpochSnapshot(
@@ -285,31 +333,14 @@ function parseEpochSnapshot(
   expectedEpoch: number,
 ): EpochSnapshot {
   const obj = requireObject(raw, path);
-  if (
-    Reflect.get(obj, "schemaVersion") !== EPOCH_SCHEMA_VERSION ||
-    Reflect.get(obj, "epoch") !== expectedEpoch
-  ) {
-    throw new Error(`${path} is not a valid Epoch ${expectedEpoch} snapshot.`);
-  }
-  const pr = requireOptionalPositiveInt(obj, "pr", path);
-  const notes = requireOptionalString(obj, "notes", path);
-  const agent = requireOptionalNonEmptyString(obj, "agent", path);
-  const effort = requireOptionalNonEmptyString(obj, "effort", path);
+  assertEpochHeader(obj, path, expectedEpoch, "snapshot");
   return {
     schemaVersion: EPOCH_SCHEMA_VERSION,
     epoch: expectedEpoch,
     id: requireString(obj, "id", path),
-    label: requireString(obj, "label", path),
-    kind: requireKind(obj, path),
-    recordedAt: requireString(obj, "recordedAt", path),
-    revision: requireString(obj, "revision", path),
-    dirty: requireBoolean(obj, "dirty", path),
-    ...(pr !== undefined ? { pr } : {}),
-    issues: requireNumberArray(obj, "issues", path),
+    ...parseEntryCore(obj, path),
     runtime: parseRuntime(Reflect.get(obj, "runtime"), path),
-    ...(notes !== undefined ? { notes } : {}),
-    ...(agent !== undefined ? { agent } : {}),
-    ...(effort !== undefined ? { effort } : {}),
+    ...parseEntryAnnotations(obj, path),
     ...parseOptionalSections(obj, path),
   };
 }

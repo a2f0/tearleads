@@ -8,6 +8,7 @@ import {
   buildMetricDescriptor,
   type MetricDescriptor,
   type MetricDescriptorMeta,
+  type MetricDimension,
 } from "./metricDescriptor";
 import { probeMetricDescriptors } from "./probeDescriptors";
 import type {
@@ -71,6 +72,14 @@ function scenarioSumMetric(
   );
 }
 
+function snapshotMetric(
+  dimension: MetricDimension,
+  meta: Omit<MetricDescriptorMeta, "dimension">,
+  pick: MetricDescriptor["pick"],
+): MetricDescriptor {
+  return buildMetricDescriptor({ ...meta, dimension }, pick);
+}
+
 /**
  * Canonical cross-dimension scorecard tracked across every epoch snapshot.
  *
@@ -79,10 +88,10 @@ function scenarioSumMetric(
  * source to verify lockstep parity without cross-package TypeScript imports.
  */
 export const epochMetricDescriptors: readonly MetricDescriptor[] = [
-  buildMetricDescriptor(
+  snapshotMetric(
+    "Schema",
     {
       key: "inventory.postgres.tables",
-      dimension: "Schema",
       label: "API Postgres tables",
       unit: "tables",
       direction: "neutral",
@@ -90,10 +99,10 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     },
     (s) => s.inventory?.postgres.tables,
   ),
-  buildMetricDescriptor(
+  snapshotMetric(
+    "Schema",
     {
       key: "inventory.postgres.indexes",
-      dimension: "Schema",
       label: "API Postgres indexes",
       unit: "indexes",
       direction: "neutral",
@@ -101,10 +110,10 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     },
     (s) => s.inventory?.postgres.indexes,
   ),
-  buildMetricDescriptor(
+  snapshotMetric(
+    "Schema",
     {
       key: "inventory.postgres.duplicateIndexes",
-      dimension: "Schema",
       label: "API duplicate indexes",
       unit: "indexes",
       direction: "lower-is-better",
@@ -112,10 +121,10 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     },
     (s) => s.inventory?.postgres.duplicateIndexes,
   ),
-  buildMetricDescriptor(
+  snapshotMetric(
+    "Schema",
     {
       key: "inventory.sqlite.totalTables",
-      dimension: "Schema",
       label: "Client SQLite tables",
       unit: "tables",
       direction: "neutral",
@@ -123,10 +132,10 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     },
     (s) => s.inventory?.sqlite.totalTables,
   ),
-  buildMetricDescriptor(
+  snapshotMetric(
+    "Schema",
     {
       key: "inventory.openapi.unreadLeads",
-      dimension: "Schema",
       label: "Unread 2xx OpenAPI fields",
       unit: "fields",
       direction: "lower-is-better",
@@ -134,10 +143,10 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     },
     (s) => s.inventory?.openapi.unreadResponseFieldLeads,
   ),
-  buildMetricDescriptor(
+  snapshotMetric(
+    "Schema",
     {
       key: "inventory.canaries.driftedPhases",
-      dimension: "Schema",
       label: "Drifted canary ceilings",
       unit: "phases",
       direction: "lower-is-better",

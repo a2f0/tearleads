@@ -2,87 +2,48 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runEpochCommand } from "./command";
-import { useEpochTempDir, writeSamplePlansReport } from "./epochTestFixtures";
+import {
+  createEpochPlansWorkspace,
+  recordPlansSnapshot,
+  useEpochTempDir,
+} from "./epochTestFixtures";
 import type { EpochManifest } from "./schema";
 
 const makeTempDir = useEpochTempDir("tearleads-multi-epoch-");
 
-function writePlans(sortQueries: number, path: string): Promise<void> {
-  return writeSamplePlansReport(path, { sortQueries });
-}
-
 describe("multi-epoch ledger behavior", () => {
   test("rolls over epochs, sorts numerically, preserves latest README, and analyzes across epochs", async () => {
-    const dir = await makeTempDir();
-    const resultsDir = join(dir, "results");
-    const plans0 = join(dir, "plans-0.json");
-    const plans1 = join(dir, "plans-1.json");
-    const plans2 = join(dir, "plans-2.json");
-    await Promise.all([
-      writePlans(3, plans0),
-      writePlans(1, plans1),
-      writePlans(0, plans2),
-    ]);
-
-    const host = { repoRoot: dir, resultsDir, print: () => undefined };
-    await runEpochCommand(
-      [
-        "record",
-        "--id",
-        "000-baseline",
-        "--label",
-        "Epoch 2 base",
-        "--kind",
-        "baseline",
-        "--plans",
-        plans0,
-      ],
+    const {
+      resultsDir,
+      planPaths: [plans0 = "", plans1 = "", plans2 = ""],
       host,
-    );
-    await runEpochCommand(
-      [
-        "record",
-        "--id",
-        "001-final",
-        "--label",
-        "Epoch 2 final",
-        "--kind",
-        "final",
-        "--plans",
-        plans1,
-      ],
-      host,
-    );
+    } = await createEpochPlansWorkspace(makeTempDir, [3, 1, 0]);
+    await recordPlansSnapshot(host, {
+      id: "000-baseline",
+      label: "Epoch 2 base",
+      kind: "baseline",
+      plansPath: plans0,
+    });
+    await recordPlansSnapshot(host, {
+      id: "001-final",
+      label: "Epoch 2 final",
+      kind: "final",
+      plansPath: plans1,
+    });
 
     // Start Epoch 3 explicitly; omitted --epoch now resolves to Epoch 3.
-    await runEpochCommand(
-      [
-        "record",
-        "--epoch",
-        "3",
-        "--id",
-        "000-baseline",
-        "--label",
-        "Epoch 3 base",
-        "--kind",
-        "baseline",
-        "--plans",
-        plans1,
-      ],
-      host,
-    );
-    await runEpochCommand(
-      [
-        "record",
-        "--id",
-        "001-next",
-        "--label",
-        "Epoch 3 next",
-        "--plans",
-        plans2,
-      ],
-      host,
-    );
+    await recordPlansSnapshot(host, {
+      epoch: 3,
+      id: "000-baseline",
+      label: "Epoch 3 base",
+      kind: "baseline",
+      plansPath: plans1,
+    });
+    await recordPlansSnapshot(host, {
+      id: "001-next",
+      label: "Epoch 3 next",
+      plansPath: plans2,
+    });
 
     // Noise directories (epoch-1, epoch-02, manifestless epoch-99) are ignored.
     await mkdir(join(resultsDir, "epoch-1"), { recursive: true });
@@ -98,20 +59,12 @@ describe("multi-epoch ledger behavior", () => {
     await mkdir(join(resultsDir, "epoch-99"), { recursive: true });
 
     // Recording into Epoch 2 keeps README.md anchored to Epoch 3 and lists both.
-    await runEpochCommand(
-      [
-        "record",
-        "--epoch",
-        "2",
-        "--id",
-        "002-post",
-        "--label",
-        "Epoch 2 addendum",
-        "--plans",
-        plans1,
-      ],
-      host,
-    );
+    await recordPlansSnapshot(host, {
+      epoch: 2,
+      id: "002-post",
+      label: "Epoch 2 addendum",
+      plansPath: plans1,
+    });
     const readme3 = await readFile(join(resultsDir, "README.md"), "utf8");
     expect(readme3).toContain("**Epoch 3**");
     expect(readme3).toContain("## Epochs");
@@ -149,34 +102,18 @@ describe("multi-epoch ledger behavior", () => {
     expect(readmeWithEmpty4).not.toContain("[Epoch 4]");
 
     // Epoch 10 sorts numerically above Epoch 3 (not lexicographically before 2).
-    await runEpochCommand(
-      [
-        "record",
-        "--epoch",
-        "10",
-        "--id",
-        "000-baseline",
-        "--label",
-        "Epoch 10 base",
-        "--kind",
-        "baseline",
-        "--plans",
-        plans2,
-      ],
-      host,
-    );
-    await runEpochCommand(
-      [
-        "record",
-        "--id",
-        "001-check",
-        "--label",
-        "Epoch 10 check",
-        "--plans",
-        plans2,
-      ],
-      host,
-    );
+    await recordPlansSnapshot(host, {
+      epoch: 10,
+      id: "000-baseline",
+      label: "Epoch 10 base",
+      kind: "baseline",
+      plansPath: plans2,
+    });
+    await recordPlansSnapshot(host, {
+      id: "001-check",
+      label: "Epoch 10 check",
+      plansPath: plans2,
+    });
     const epoch10Manifest = JSON.parse(
       await readFile(join(resultsDir, "epoch-10/manifest.json"), "utf8"),
     ) as EpochManifest;
@@ -211,42 +148,25 @@ describe("multi-epoch ledger behavior", () => {
   });
 
   test("rejects cross-epoch manifest/snapshot mismatches and aborts before writing on corrupt siblings", async () => {
-    const dir = await makeTempDir();
-    const resultsDir = join(dir, "results");
-    const plans0 = join(dir, "plans-0.json");
-    await writePlans(2, plans0);
-    const host = { repoRoot: dir, resultsDir, print: () => undefined };
+    const {
+      resultsDir,
+      planPaths: [plans0 = ""],
+      host,
+    } = await createEpochPlansWorkspace(makeTempDir, [2]);
 
-    await runEpochCommand(
-      [
-        "record",
-        "--id",
-        "000-baseline",
-        "--label",
-        "Epoch 2 base",
-        "--kind",
-        "baseline",
-        "--plans",
-        plans0,
-      ],
-      host,
-    );
-    await runEpochCommand(
-      [
-        "record",
-        "--epoch",
-        "3",
-        "--id",
-        "000-baseline",
-        "--label",
-        "Epoch 3 base",
-        "--kind",
-        "baseline",
-        "--plans",
-        plans0,
-      ],
-      host,
-    );
+    await recordPlansSnapshot(host, {
+      id: "000-baseline",
+      label: "Epoch 2 base",
+      kind: "baseline",
+      plansPath: plans0,
+    });
+    await recordPlansSnapshot(host, {
+      epoch: 3,
+      id: "000-baseline",
+      label: "Epoch 3 base",
+      kind: "baseline",
+      plansPath: plans0,
+    });
 
     // Snapshot claiming epoch 2 inside epoch-3 is rejected.
     const snap3Path = join(resultsDir, "epoch-3/snapshots/000-baseline.json");
@@ -265,20 +185,12 @@ describe("multi-epoch ledger behavior", () => {
       "utf8",
     );
     await expect(
-      runEpochCommand(
-        [
-          "record",
-          "--epoch",
-          "2",
-          "--id",
-          "001-aborted",
-          "--label",
-          "Should not write",
-          "--plans",
-          plans0,
-        ],
-        host,
-      ),
+      recordPlansSnapshot(host, {
+        epoch: 2,
+        id: "001-aborted",
+        label: "Should not write",
+        plansPath: plans0,
+      }),
     ).rejects.toThrow(/not a valid Epoch 3 snapshot/u);
     expect(
       await readFile(join(resultsDir, "epoch-2/manifest.json"), "utf8"),

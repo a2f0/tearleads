@@ -1,23 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { epochMetricDescriptors } from "./descriptors";
-import {
-  CURRENT_EPOCH,
-  EPOCH_SCHEMA_VERSION,
-  type EpochSnapshot,
-} from "./schema";
+import { createEpochSnapshotBase } from "./epochTestFixtures";
+import type { EpochSnapshot } from "./schema";
 
 function baseSnapshot(overrides: Partial<EpochSnapshot> = {}): EpochSnapshot {
-  return {
-    schemaVersion: EPOCH_SCHEMA_VERSION,
-    epoch: CURRENT_EPOCH,
-    id: "000-base",
-    label: "Base",
-    kind: "baseline",
-    recordedAt: "2026-12-01T00:00:00.000Z",
-    revision: "a".repeat(40),
-    dirty: false,
-    issues: [],
-    runtime: { bun: "1.5.0", platform: "darwin", arch: "arm64", cpu: null },
+  return createEpochSnapshotBase({
     inventory: {
       postgres: {
         tables: 50,
@@ -245,7 +232,7 @@ function baseSnapshot(overrides: Partial<EpochSnapshot> = {}): EpochSnapshot {
       },
     ],
     ...overrides,
-  };
+  });
 }
 
 describe("epochMetricDescriptors characterization", () => {

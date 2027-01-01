@@ -60,37 +60,40 @@ function parseSectionRows<T>(
   });
 }
 
-function parseInventoryPostgres(raw: unknown, path: string) {
-  const { num } = rowReaders(
-    requireObject(raw, `${path} inventory.postgres`),
-    path,
+function parseObjectList<T>(
+  record: Record<string, unknown>,
+  field: string,
+  path: string,
+  label: string,
+  parseItem: (fields: RowReaders) => T,
+): readonly T[] {
+  return requireArray(record, field, path).map((entry, idx) =>
+    parseItem(
+      rowReaders(requireObject(entry, `${path} ${label}[${idx}]`), path),
+    ),
   );
+}
+
+function parseDbInventoryCounts({ num }: RowReaders) {
   return {
-    tables: num("tables"),
     columns: num("columns"),
     indexes: num("indexes"),
-    migrations: num("migrations"),
     duplicateIndexes: num("duplicateIndexes"),
     unreadTables: num("unreadTables"),
     unreadColumns: num("unreadColumns"),
   };
 }
 
-function parseInventorySqlite(raw: unknown, path: string) {
-  const { num } = rowReaders(
-    requireObject(raw, `${path} inventory.sqlite`),
+function nestedReaders(
+  parent: Record<string, unknown>,
+  key: string,
+  section: string,
+  path: string,
+): RowReaders {
+  return rowReaders(
+    requireObject(Reflect.get(parent, key), `${path} ${section}.${key}`),
     path,
   );
-  return {
-    totalTables: num("totalTables"),
-    sdkTables: num("sdkTables"),
-    appProjectionTables: num("appProjectionTables"),
-    columns: num("columns"),
-    indexes: num("indexes"),
-    duplicateIndexes: num("duplicateIndexes"),
-    unreadTables: num("unreadTables"),
-    unreadColumns: num("unreadColumns"),
-  };
 }
 
 export function parseInventorySection(
@@ -98,17 +101,22 @@ export function parseInventorySection(
   path: string,
 ): EpochInventoryMetrics {
   const inv = requireObject(raw, `${path} inventory`);
-  const oa = rowReaders(
-    requireObject(Reflect.get(inv, "openapi"), `${path} inventory.openapi`),
-    path,
-  );
-  const ca = rowReaders(
-    requireObject(Reflect.get(inv, "canaries"), `${path} inventory.canaries`),
-    path,
-  );
+  const pg = nestedReaders(inv, "postgres", "inventory", path);
+  const sq = nestedReaders(inv, "sqlite", "inventory", path);
+  const oa = nestedReaders(inv, "openapi", "inventory", path);
+  const ca = nestedReaders(inv, "canaries", "inventory", path);
   return {
-    postgres: parseInventoryPostgres(Reflect.get(inv, "postgres"), path),
-    sqlite: parseInventorySqlite(Reflect.get(inv, "sqlite"), path),
+    postgres: {
+      tables: pg.num("tables"),
+      migrations: pg.num("migrations"),
+      ...parseDbInventoryCounts(pg),
+    },
+    sqlite: {
+      totalTables: sq.num("totalTables"),
+      sdkTables: sq.num("sdkTables"),
+      appProjectionTables: sq.num("appProjectionTables"),
+      ...parseDbInventoryCounts(sq),
+    },
     openapi: {
       paths: oa.num("paths"),
       operations: oa.num("operations"),
@@ -125,17 +133,8 @@ export function parseInventorySection(
   };
 }
 
-function parseCanaryEntry(
-  raw: unknown,
-  path: string,
-  idx: number,
-): EpochCanaryEntry {
-  const { num, opt, str } = rowReaders(
-    requireObject(raw, `${path} canaries.byCanary[${idx}]`),
-    path,
-  );
+function parseCanarySharedFields({ num, opt }: RowReaders) {
   return {
-    canary: str("canary"),
     wallMs: num("wallMs"),
     requests: opt("requests"),
     requestBytes: opt("requestBytes"),
@@ -150,72 +149,62 @@ function parseCanaryEntry(
   };
 }
 
-function parseTopApiRoutes(c: Record<string, unknown>, path: string) {
-  return requireArray(c, "topApiRoutes", path).map((r, i) => {
-    const { num, opt, str } = rowReaders(
-      requireObject(r, `${path} topApiRoutes[${i}]`),
-      path,
-    );
-    return {
-      route: str("route"),
-      requests: num("requests"),
-      statements: num("statements"),
-      txStatements: num("txStatements"),
-      lockHoldStatements: num("lockHoldStatements"),
-      pureReadRepeats: opt("pureReadRepeats"),
-    };
-  });
-}
-
-function parseTopClientQueries(c: Record<string, unknown>, path: string) {
-  return requireArray(c, "topClientQueries", path).map((r, i) => {
-    const { num, str } = rowReaders(
-      requireObject(r, `${path} topClientQueries[${i}]`),
-      path,
-    );
-    return {
-      sql: str("sql"),
-      count: num("count"),
-      durationMs: num("durationMs"),
-    };
-  });
-}
-
 export function parseCanariesSection(
   raw: unknown,
   path: string,
 ): EpochCanariesMetrics {
   const c = requireObject(raw, `${path} canaries`);
-  const { num, opt } = rowReaders(c, path);
+  const fields = rowReaders(c, path);
+  const { num, opt } = fields;
   return {
     canaryCount: num("canaryCount"),
-    wallMs: num("wallMs"),
-    requests: opt("requests"),
-    requestBytes: opt("requestBytes"),
-    responseBytes: opt("responseBytes"),
-    redundantBytes: opt("redundantBytes"),
+    ...parseCanarySharedFields(fields),
     echoBytes: opt("echoBytes"),
     redeliveredBytes: opt("redeliveredBytes"),
     reDownloadedUploadBytes: opt("reDownloadedUploadBytes"),
-    exactHeadRereads: opt("exactHeadRereads"),
     manifestCitations: opt("manifestCitations"),
     wsHints: num("wsHints"),
-    apiStatements: opt("apiStatements"),
-    apiTxStatements: opt("apiTxStatements"),
     apiLockHoldStatements: opt("apiLockHoldStatements"),
     apiSameKeyRepeats: opt("apiSameKeyRepeats"),
-    apiPureReadRepeats: opt("apiPureReadRepeats"),
-    clientSqlStatements: opt("clientSqlStatements"),
     clientSqlInLock: opt("clientSqlInLock"),
     clientSqlDurationMs: opt("clientSqlDurationMs"),
     clientSqlMutations: opt("clientSqlMutations"),
     clientSqlTxControls: opt("clientSqlTxControls"),
-    clientSqlMaxHoldMs: opt("clientSqlMaxHoldMs"),
     clientSqlMaxWaitMs: opt("clientSqlMaxWaitMs"),
-    topApiRoutes: parseTopApiRoutes(c, path),
-    topClientQueries: parseTopClientQueries(c, path),
-    byCanary: requireArray(c, "byCanary", path).map((r, i) =>
-      parseCanaryEntry(r, path, i),
+    topApiRoutes: parseObjectList(
+      c,
+      "topApiRoutes",
+      path,
+      "topApiRoutes",
+      (r) => ({
+        route: r.str("route"),
+        requests: r.num("requests"),
+        statements: r.num("statements"),
+        txStatements: r.num("txStatements"),
+        lockHoldStatements: r.num("lockHoldStatements"),
+        pureReadRepeats: r.opt("pureReadRepeats"),
+      }),
+    ),
+    topClientQueries: parseObjectList(
+      c,
+      "topClientQueries",
+      path,
+      "topClientQueries",
+      (r) => ({
+        sql: r.str("sql"),
+        count: r.num("count"),
+        durationMs: r.num("durationMs"),
+      }),
+    ),
+    byCanary: parseObjectList<EpochCanaryEntry>(
+      c,
+      "byCanary",
+      path,
+      "canaries.byCanary",
+      (r) => ({
+        canary: r.str("canary"),
+        ...parseCanarySharedFields(r),
+      }),
     ),
   };
 }
@@ -233,21 +222,6 @@ function parseScenarioMetricFields({ num, opt }: RowReaders) {
   };
 }
 
-function parseScenarioEntry(
-  raw: unknown,
-  path: string,
-  idx: number,
-): EpochScenarioEntry {
-  const fields = rowReaders(
-    requireObject(raw, `${path} scenarios.byScenario[${idx}]`),
-    path,
-  );
-  return {
-    scenario: fields.str("scenario"),
-    ...parseScenarioMetricFields(fields),
-  };
-}
-
 export function parseScenariosSection(
   raw: unknown,
   path: string,
@@ -257,8 +231,15 @@ export function parseScenariosSection(
   return {
     scenarioCount: fields.num("scenarioCount"),
     ...parseScenarioMetricFields(fields),
-    byScenario: requireArray(s, "byScenario", path).map((r, i) =>
-      parseScenarioEntry(r, path, i),
+    byScenario: parseObjectList<EpochScenarioEntry>(
+      s,
+      "byScenario",
+      path,
+      "scenarios.byScenario",
+      (r) => ({
+        scenario: r.str("scenario"),
+        ...parseScenarioMetricFields(r),
+      }),
     ),
   };
 }
@@ -276,17 +257,22 @@ export function parsePlansSection(
     seqScanQueries: num("seqScanQueries"),
     sortQueries: num("sortQueries"),
     materializeQueries: num("materializeQueries"),
-    flagged: requireArray(p, "flagged", path).map((r, i) => {
-      const row = rowReaders(
-        requireObject(r, `${path} plans.flagged[${i}]`),
-        path,
-      );
-      return {
-        count: row.num("count"),
-        warnings: row.strArr("warnings"),
-        sqlPrefix: row.str("sqlPrefix"),
-      };
-    }),
+    flagged: parseObjectList(p, "flagged", path, "plans.flagged", (row) => ({
+      count: row.num("count"),
+      warnings: row.strArr("warnings"),
+      sqlPrefix: row.str("sqlPrefix"),
+    })),
+  };
+}
+
+function parseProbeTimingFields({ num, str }: RowReaders) {
+  return {
+    phase: str("phase"),
+    medianWallMs: num("medianWallMs"),
+    medianRequests: num("medianRequests"),
+    maxConflicts: num("maxConflicts"),
+    medianPgStatements: num("medianPgStatements"),
+    medianLocalSqlCalls: num("medianLocalSqlCalls"),
   };
 }
 
@@ -326,15 +312,10 @@ export function parseRotationsSection(
   raw: unknown,
   path: string,
 ): readonly EpochRotationRow[] {
-  return parseSectionRows(raw, path, "rotations", (row, { num, str }) => ({
-    phase: str("phase"),
-    rotations: num("rotations"),
-    depth: num("depth"),
-    medianWallMs: num("medianWallMs"),
-    medianRequests: num("medianRequests"),
-    maxConflicts: num("maxConflicts"),
-    medianPgStatements: num("medianPgStatements"),
-    medianLocalSqlCalls: num("medianLocalSqlCalls"),
+  return parseSectionRows(raw, path, "rotations", (row, fields) => ({
+    ...parseProbeTimingFields(fields),
+    rotations: fields.num("rotations"),
+    depth: fields.num("depth"),
     ...optionalPgBytesReturned(row, path),
   }));
 }
@@ -343,23 +324,13 @@ export function parseBaselinesSection(
   raw: unknown,
   path: string,
 ): readonly EpochBaselineRow[] {
-  return parseSectionRows(
-    raw,
-    path,
-    "baselines",
-    (_row, { bool, nullableStr, num, str }) => ({
-      phase: str("phase"),
-      sizeMiB: num("sizeMiB"),
-      race: bool("race"),
-      baselineMode: nullableStr("baselineMode"),
-      medianWallMs: num("medianWallMs"),
-      medianRequests: num("medianRequests"),
-      maxConflicts: num("maxConflicts"),
-      medianPgStatements: num("medianPgStatements"),
-      medianLocalSqlCalls: num("medianLocalSqlCalls"),
-      peakRssDeltaMiB: num("peakRssDeltaMiB"),
-    }),
-  );
+  return parseSectionRows(raw, path, "baselines", (_row, fields) => ({
+    ...parseProbeTimingFields(fields),
+    sizeMiB: fields.num("sizeMiB"),
+    race: fields.bool("race"),
+    baselineMode: fields.nullableStr("baselineMode"),
+    peakRssDeltaMiB: fields.num("peakRssDeltaMiB"),
+  }));
 }
 
 export function parseHydrationSection(

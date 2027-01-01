@@ -18,6 +18,7 @@ import {
 import type {
   EpochApiRouteMetrics,
   EpochCanariesMetrics,
+  EpochCanaryAggregateFields,
   EpochCanaryEntry,
   EpochClientQueryMetrics,
   EpochInventoryMetrics,
@@ -41,6 +42,16 @@ function isTxControlSql(sql: string): boolean {
   return txControlPattern.test(sql.trim());
 }
 
+function extractDbInventoryCounts(db: Record<string, unknown>, path: string) {
+  return {
+    columns: requireFiniteNumber(db, "columnCount", path),
+    indexes: requireFiniteNumber(db, "indexCount", path),
+    duplicateIndexes: requireArray(db, "duplicateIndexes", path).length,
+    unreadTables: requireArray(db, "unreadTables", path).length,
+    unreadColumns: requireArray(db, "unreadColumns", path).length,
+  };
+}
+
 /** Extracts compact schema, OpenAPI, and canary-drift metrics from `perf:inventory`. */
 export async function extractInventoryMetrics(
   path: string,
@@ -52,10 +63,14 @@ export async function extractInventoryMetrics(
   ) {
     throw new Error(`${path} is not a valid perf:inventory report.`);
   }
-  const pg = requireObject(Reflect.get(parsed, "postgres"), `${path} postgres`);
-  const sq = requireObject(Reflect.get(parsed, "sqlite"), `${path} sqlite`);
-  const oa = requireObject(Reflect.get(parsed, "openapi"), `${path} openapi`);
-  const ca = requireObject(Reflect.get(parsed, "canaries"), `${path} canaries`);
+  const section = (key: string) =>
+    requireObject(Reflect.get(parsed, key), `${path} ${key}`);
+  const num = (rec: Record<string, unknown>, key: string) =>
+    requireFiniteNumber(rec, key, path);
+  const pg = section("postgres");
+  const sq = section("sqlite");
+  const oa = section("openapi");
+  const ca = section("canaries");
   const unreadFields = requireArray(oa, "unreadResponseFields", path).map(
     (entry, idx) =>
       requireString(
@@ -65,49 +80,29 @@ export async function extractInventoryMetrics(
       ),
   );
   const headrooms = requireArray(ca, "ceilingDrift", path).map((entry, idx) =>
-    requireFiniteNumber(
-      requireObject(entry, `${path} ceilingDrift[${idx}]`),
-      "headroom",
-      path,
-    ),
+    num(requireObject(entry, `${path} ceilingDrift[${idx}]`), "headroom"),
   );
   return {
     postgres: {
-      tables: requireFiniteNumber(pg, "tableCount", path),
-      columns: requireFiniteNumber(pg, "columnCount", path),
-      indexes: requireFiniteNumber(pg, "indexCount", path),
-      migrations: requireFiniteNumber(pg, "migrationCount", path),
-      duplicateIndexes: requireArray(pg, "duplicateIndexes", path).length,
-      unreadTables: requireArray(pg, "unreadTables", path).length,
-      unreadColumns: requireArray(pg, "unreadColumns", path).length,
+      tables: num(pg, "tableCount"),
+      migrations: num(pg, "migrationCount"),
+      ...extractDbInventoryCounts(pg, path),
     },
     sqlite: {
-      totalTables: requireFiniteNumber(sq, "totalTableCount", path),
-      sdkTables: requireFiniteNumber(sq, "sdkTableCount", path),
-      appProjectionTables: requireFiniteNumber(
-        sq,
-        "appProjectionTableCount",
-        path,
-      ),
-      columns: requireFiniteNumber(sq, "columnCount", path),
-      indexes: requireFiniteNumber(sq, "indexCount", path),
-      duplicateIndexes: requireArray(sq, "duplicateIndexes", path).length,
-      unreadTables: requireArray(sq, "unreadTables", path).length,
-      unreadColumns: requireArray(sq, "unreadColumns", path).length,
+      totalTables: num(sq, "totalTableCount"),
+      sdkTables: num(sq, "sdkTableCount"),
+      appProjectionTables: num(sq, "appProjectionTableCount"),
+      ...extractDbInventoryCounts(sq, path),
     },
     openapi: {
-      paths: requireFiniteNumber(oa, "pathCount", path),
-      operations: requireFiniteNumber(oa, "operationCount", path),
-      distinctResponseFields: requireFiniteNumber(
-        oa,
-        "distinctResponseFields",
-        path,
-      ),
+      paths: num(oa, "pathCount"),
+      operations: num(oa, "operationCount"),
+      distinctResponseFields: num(oa, "distinctResponseFields"),
       unreadResponseFieldLeads: unreadFields.length,
       unreadFields,
     },
     canaries: {
-      budgetAssertions: requireFiniteNumber(ca, "budgetAssertionCount", path),
+      budgetAssertions: num(ca, "budgetAssertionCount"),
       driftedPhases: headrooms.length,
       maxHeadroom: headrooms.length > 0 ? Math.max(...headrooms) : 0,
       totalHeadroom: headrooms.reduce((sum, value) => sum + value, 0),
@@ -224,20 +219,8 @@ function selectFirstPassedSamplePerCanary(
   );
 }
 
-interface RunExtraction {
+interface RunExtraction extends EpochCanaryAggregateFields {
   readonly entry: EpochCanaryEntry;
-  readonly wsHints: number;
-  readonly echoBytes: number | null;
-  readonly redeliveredBytes: number | null;
-  readonly reDownloadedUploadBytes: number | null;
-  readonly manifestCitations: number | null;
-  readonly apiLockHoldStatements: number | null;
-  readonly apiSameKeyRepeats: number | null;
-  readonly clientSqlInLock: number | null;
-  readonly clientSqlDurationMs: number | null;
-  readonly clientSqlMutations: number | null;
-  readonly clientSqlTxControls: number | null;
-  readonly clientSqlMaxWaitMs: number | null;
 }
 
 function sumAllOrNull(values: readonly (number | null)[]): number | null {
@@ -367,7 +350,9 @@ function aggregateExtractedRuns(
   topApiRoutes: readonly EpochApiRouteMetrics[],
   topClientQueries: readonly EpochClientQueryMetrics[],
 ): EpochCanariesMetrics {
-  const rawDuration = sumAllOrNull(extracted.map((r) => r.clientSqlDurationMs));
+  const sumNullable = (pick: (r: RunExtraction) => number | null) =>
+    sumAllOrNull(extracted.map(pick));
+  const rawDuration = sumNullable((r) => r.clientSqlDurationMs);
   const rawMaxHold = maxAllOrNull(
     extracted.map((r) => r.entry.clientSqlMaxHoldMs),
   );
@@ -375,42 +360,26 @@ function aggregateExtractedRuns(
   return {
     canaryCount: extracted.length,
     wallMs: extracted.reduce((sum, r) => sum + r.entry.wallMs, 0),
-    requests: sumAllOrNull(extracted.map((r) => r.entry.requests)),
-    requestBytes: sumAllOrNull(extracted.map((r) => r.entry.requestBytes)),
-    responseBytes: sumAllOrNull(extracted.map((r) => r.entry.responseBytes)),
-    redundantBytes: sumAllOrNull(extracted.map((r) => r.entry.redundantBytes)),
-    echoBytes: sumAllOrNull(extracted.map((r) => r.echoBytes)),
-    redeliveredBytes: sumAllOrNull(extracted.map((r) => r.redeliveredBytes)),
-    reDownloadedUploadBytes: sumAllOrNull(
-      extracted.map((r) => r.reDownloadedUploadBytes),
-    ),
-    exactHeadRereads: sumAllOrNull(
-      extracted.map((r) => r.entry.exactHeadRereads),
-    ),
-    manifestCitations: sumAllOrNull(extracted.map((r) => r.manifestCitations)),
+    requests: sumNullable((r) => r.entry.requests),
+    requestBytes: sumNullable((r) => r.entry.requestBytes),
+    responseBytes: sumNullable((r) => r.entry.responseBytes),
+    redundantBytes: sumNullable((r) => r.entry.redundantBytes),
+    echoBytes: sumNullable((r) => r.echoBytes),
+    redeliveredBytes: sumNullable((r) => r.redeliveredBytes),
+    reDownloadedUploadBytes: sumNullable((r) => r.reDownloadedUploadBytes),
+    exactHeadRereads: sumNullable((r) => r.entry.exactHeadRereads),
+    manifestCitations: sumNullable((r) => r.manifestCitations),
     wsHints: extracted.reduce((sum, r) => sum + r.wsHints, 0),
-    apiStatements: sumAllOrNull(extracted.map((r) => r.entry.apiStatements)),
-    apiTxStatements: sumAllOrNull(
-      extracted.map((r) => r.entry.apiTxStatements),
-    ),
-    apiLockHoldStatements: sumAllOrNull(
-      extracted.map((r) => r.apiLockHoldStatements),
-    ),
-    apiSameKeyRepeats: sumAllOrNull(extracted.map((r) => r.apiSameKeyRepeats)),
-    apiPureReadRepeats: sumAllOrNull(
-      extracted.map((r) => r.entry.apiPureReadRepeats),
-    ),
-    clientSqlStatements: sumAllOrNull(
-      extracted.map((r) => r.entry.clientSqlStatements),
-    ),
-    clientSqlInLock: sumAllOrNull(extracted.map((r) => r.clientSqlInLock)),
+    apiStatements: sumNullable((r) => r.entry.apiStatements),
+    apiTxStatements: sumNullable((r) => r.entry.apiTxStatements),
+    apiLockHoldStatements: sumNullable((r) => r.apiLockHoldStatements),
+    apiSameKeyRepeats: sumNullable((r) => r.apiSameKeyRepeats),
+    apiPureReadRepeats: sumNullable((r) => r.entry.apiPureReadRepeats),
+    clientSqlStatements: sumNullable((r) => r.entry.clientSqlStatements),
+    clientSqlInLock: sumNullable((r) => r.clientSqlInLock),
     clientSqlDurationMs: rawDuration === null ? null : round1(rawDuration),
-    clientSqlMutations: sumAllOrNull(
-      extracted.map((r) => r.clientSqlMutations),
-    ),
-    clientSqlTxControls: sumAllOrNull(
-      extracted.map((r) => r.clientSqlTxControls),
-    ),
+    clientSqlMutations: sumNullable((r) => r.clientSqlMutations),
+    clientSqlTxControls: sumNullable((r) => r.clientSqlTxControls),
     clientSqlMaxHoldMs: rawMaxHold === null ? null : round1(rawMaxHold),
     clientSqlMaxWaitMs: rawMaxWait === null ? null : round1(rawMaxWait),
     topApiRoutes,

@@ -1,3 +1,36 @@
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function readField<T>(
+  record: Record<string, unknown>,
+  field: string,
+  path: string,
+  predicate: (value: unknown) => value is T,
+  failure: string,
+): T {
+  const value = Reflect.get(record, field);
+  if (!predicate(value)) {
+    throw new Error(`${path} ${failure} '${field}'.`);
+  }
+  return value;
+}
+
+function readTypedArray<T>(
+  record: Record<string, unknown>,
+  field: string,
+  path: string,
+  predicate: (item: unknown) => item is T,
+  expectedType: string,
+): readonly T[] {
+  return requireArray(record, field, path).map((item, idx) => {
+    if (!predicate(item)) {
+      throw new Error(`${path} ${field}[${idx}] must be a ${expectedType}.`);
+    }
+    return item;
+  });
+}
+
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -15,11 +48,13 @@ export function requireArray(
   field: string,
   path: string,
 ): readonly unknown[] {
-  const value = Reflect.get(record, field);
-  if (!Array.isArray(value)) {
-    throw new Error(`${path} is missing array field '${field}'.`);
-  }
-  return value;
+  return readField(
+    record,
+    field,
+    path,
+    Array.isArray,
+    "is missing array field",
+  );
 }
 
 export function requireFiniteNumber(
@@ -27,11 +62,13 @@ export function requireFiniteNumber(
   field: string,
   path: string,
 ): number {
-  const value = Reflect.get(record, field);
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error(`${path} is missing finite numeric field '${field}'.`);
-  }
-  return value;
+  return readField(
+    record,
+    field,
+    path,
+    isFiniteNumber,
+    "is missing finite numeric field",
+  );
 }
 
 export function requireNullableFiniteNumber(
@@ -39,12 +76,13 @@ export function requireNullableFiniteNumber(
   field: string,
   path: string,
 ): number | null {
-  const value = Reflect.get(record, field);
-  if (value === null) return null;
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error(`${path} has invalid nullable numeric field '${field}'.`);
-  }
-  return value;
+  return readField(
+    record,
+    field,
+    path,
+    (value): value is number | null => value === null || isFiniteNumber(value),
+    "has invalid nullable numeric field",
+  );
 }
 
 export function requireOptionalPositiveInt(
@@ -52,12 +90,15 @@ export function requireOptionalPositiveInt(
   field: string,
   path: string,
 ): number | undefined {
-  const value = Reflect.get(record, field);
-  if (value === undefined) return undefined;
-  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
-    throw new Error(`${path} has invalid positive integer field '${field}'.`);
-  }
-  return value;
+  return readField(
+    record,
+    field,
+    path,
+    (value): value is number | undefined =>
+      value === undefined ||
+      (typeof value === "number" && Number.isInteger(value) && value > 0),
+    "has invalid positive integer field",
+  );
 }
 
 export function requireString(
@@ -65,11 +106,13 @@ export function requireString(
   field: string,
   path: string,
 ): string {
-  const value = Reflect.get(record, field);
-  if (typeof value !== "string") {
-    throw new Error(`${path} is missing string field '${field}'.`);
-  }
-  return value;
+  return readField(
+    record,
+    field,
+    path,
+    (value): value is string => typeof value === "string",
+    "is missing string field",
+  );
 }
 
 export function requireOptionalString(
@@ -77,12 +120,14 @@ export function requireOptionalString(
   field: string,
   path: string,
 ): string | undefined {
-  const value = Reflect.get(record, field);
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") {
-    throw new Error(`${path} has invalid optional string field '${field}'.`);
-  }
-  return value;
+  return readField(
+    record,
+    field,
+    path,
+    (value): value is string | undefined =>
+      value === undefined || typeof value === "string",
+    "has invalid optional string field",
+  );
 }
 
 export function requireNullableString(
@@ -90,11 +135,14 @@ export function requireNullableString(
   field: string,
   path: string,
 ): string | null {
-  const value = Reflect.get(record, field);
-  if (value !== null && typeof value !== "string") {
-    throw new Error(`${path} has invalid nullable string field '${field}'.`);
-  }
-  return value;
+  return readField(
+    record,
+    field,
+    path,
+    (value): value is string | null =>
+      value === null || typeof value === "string",
+    "has invalid nullable string field",
+  );
 }
 
 export function requireBoolean(
@@ -102,11 +150,13 @@ export function requireBoolean(
   field: string,
   path: string,
 ): boolean {
-  const value = Reflect.get(record, field);
-  if (typeof value !== "boolean") {
-    throw new Error(`${path} is missing boolean field '${field}'.`);
-  }
-  return value;
+  return readField(
+    record,
+    field,
+    path,
+    (value): value is boolean => typeof value === "boolean",
+    "is missing boolean field",
+  );
 }
 
 export function requireStringArray(
@@ -114,13 +164,13 @@ export function requireStringArray(
   field: string,
   path: string,
 ): readonly string[] {
-  const arr = requireArray(record, field, path);
-  return arr.map((item, idx) => {
-    if (typeof item !== "string") {
-      throw new Error(`${path} ${field}[${idx}] must be a string.`);
-    }
-    return item;
-  });
+  return readTypedArray(
+    record,
+    field,
+    path,
+    (item): item is string => typeof item === "string",
+    "string",
+  );
 }
 
 export function requireNumberArray(
@@ -128,13 +178,7 @@ export function requireNumberArray(
   field: string,
   path: string,
 ): readonly number[] {
-  const arr = requireArray(record, field, path);
-  return arr.map((item, idx) => {
-    if (typeof item !== "number" || !Number.isFinite(item)) {
-      throw new Error(`${path} ${field}[${idx}] must be a finite number.`);
-    }
-    return item;
-  });
+  return readTypedArray(record, field, path, isFiniteNumber, "finite number");
 }
 
 export function requireRealtimePass(
@@ -154,12 +198,14 @@ function optionalFiniteNumber(
   field: string,
   path: string,
 ): number | undefined {
-  const value = Reflect.get(record, field);
-  if (value === undefined) return undefined;
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error(`${path} has invalid numeric field '${field}'.`);
-  }
-  return value;
+  return readField(
+    record,
+    field,
+    path,
+    (value): value is number | undefined =>
+      value === undefined || isFiniteNumber(value),
+    "has invalid numeric field",
+  );
 }
 
 /**
