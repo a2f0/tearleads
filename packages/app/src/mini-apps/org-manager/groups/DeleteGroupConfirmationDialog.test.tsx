@@ -28,6 +28,10 @@ test("disabled deletion blocks form submission but still allows cancellation", (
       }}
     />,
   );
+  const message = document.getElementById(
+    view.getByRole("dialog").getAttribute("aria-describedby") ?? "",
+  );
+  expect(message?.textContent).toContain("Operators");
   const submit = view.getByRole("button", {
     name: ORG_MANAGER_LABELS.deleteGroupAction,
   }) as HTMLButtonElement;
