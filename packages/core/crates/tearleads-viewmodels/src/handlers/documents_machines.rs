@@ -14,6 +14,7 @@ use tearleads_proto::viewmodels::v1::{
     TransitionTodoListViewRequest, TransitionTodoListViewResponse,
 };
 
+use super::wire::{WireEnum, invalid, wire_enums};
 use crate::ViewModelError;
 use crate::documents::editor_machines::{
     CalendarDocumentViewEvent, CalendarDocumentViewState, PdfPreviewEvent, PdfPreviewState,
@@ -25,22 +26,14 @@ use crate::documents::machines::{
     transition_structured_editing, transition_todo_list_view,
 };
 
-fn invalid(msg: &str) -> ViewModelError {
-    ViewModelError::InvalidArgument(msg.to_owned())
+wire_enums! {
+    StructuredEditingStatus = ProtoEditStatus { Editing, Locked, Viewing, WaitingForWriteAccess }
 }
 
 pub(crate) fn handle_structured_editing(
     req: &TransitionStructuredDocumentEditingRequest,
 ) -> Result<TransitionStructuredDocumentEditingResponse, ViewModelError> {
-    let status = match ProtoEditStatus::try_from(req.status) {
-        Ok(ProtoEditStatus::Editing) => StructuredEditingStatus::Editing,
-        Ok(ProtoEditStatus::Locked) => StructuredEditingStatus::Locked,
-        Ok(ProtoEditStatus::Viewing) => StructuredEditingStatus::Viewing,
-        Ok(ProtoEditStatus::WaitingForWriteAccess) => {
-            StructuredEditingStatus::WaitingForWriteAccess
-        }
-        _ => return Err(invalid("invalid StructuredEditingStatus")),
-    };
+    let status = StructuredEditingStatus::from_wire(req.status)?;
     let event = match ProtoEditEvent::try_from(req.event_kind) {
         Ok(ProtoEditEvent::EditEntered) => StructuredEditingEvent::EditEntered,
         Ok(ProtoEditEvent::InitialEditRequested) => StructuredEditingEvent::InitialEditRequested,
@@ -51,14 +44,9 @@ pub(crate) fn handle_structured_editing(
         _ => return Err(invalid("invalid StructuredEditingEventKind")),
     };
     let (next, changed) = transition_structured_editing(status, event);
-    let out = match next {
-        StructuredEditingStatus::Editing => ProtoEditStatus::Editing,
-        StructuredEditingStatus::Locked => ProtoEditStatus::Locked,
-        StructuredEditingStatus::Viewing => ProtoEditStatus::Viewing,
-        StructuredEditingStatus::WaitingForWriteAccess => ProtoEditStatus::WaitingForWriteAccess,
-    };
+    let out = next.to_wire();
     Ok(TransitionStructuredDocumentEditingResponse {
-        status: out.into(),
+        status: out,
         changed,
     })
 }
@@ -180,32 +168,36 @@ pub(crate) fn handle_calendar_document_view(
         _ => return Err(invalid("invalid CalendarDocumentViewEventKind")),
     };
     let (next, changed) = transition_calendar_document_view(current, event);
-    let (status, event_id, request_id, return_request_id) = match next {
-        CalendarDocumentViewState::Browsing => (ProtoCalStatus::Browsing, String::new(), 0.0, None),
+    let reply = |status: ProtoCalStatus| TransitionCalendarDocumentViewResponse {
+        status: status.into(),
+        changed,
+        ..TransitionCalendarDocumentViewResponse::default()
+    };
+    Ok(match next {
+        CalendarDocumentViewState::Browsing => reply(ProtoCalStatus::Browsing),
         CalendarDocumentViewState::ConfirmingDelete {
             event_id,
             return_request_id,
-        } => (
-            ProtoCalStatus::ConfirmingDelete,
+        } => TransitionCalendarDocumentViewResponse {
             event_id,
-            0.0,
             return_request_id,
-        ),
+            ..reply(ProtoCalStatus::ConfirmingDelete)
+        },
         CalendarDocumentViewState::Creating { request_id } => {
-            (ProtoCalStatus::Creating, String::new(), request_id, None)
+            TransitionCalendarDocumentViewResponse {
+                request_id,
+                ..reply(ProtoCalStatus::Creating)
+            }
         }
         CalendarDocumentViewState::Editing {
             event_id,
             request_id,
-        } => (ProtoCalStatus::Editing, event_id, request_id, None),
-        CalendarDocumentViewState::Locked => (ProtoCalStatus::Locked, String::new(), 0.0, None),
-    };
-    Ok(TransitionCalendarDocumentViewResponse {
-        status: status.into(),
-        event_id,
-        request_id,
-        return_request_id,
-        changed,
+        } => TransitionCalendarDocumentViewResponse {
+            event_id,
+            request_id,
+            ..reply(ProtoCalStatus::Editing)
+        },
+        CalendarDocumentViewState::Locked => reply(ProtoCalStatus::Locked),
     })
 }
 
@@ -249,46 +241,39 @@ pub(crate) fn handle_pdf_preview(
         _ => return Err(invalid("invalid PdfPreviewEventKind")),
     };
     let (next, use_event_bytes, changed) = transition_pdf_preview(current, event);
-    let (status, run, storage_key, open_error, message) = match next {
-        PdfPreviewState::Idle => (
-            ProtoPdfStatus::Idle,
-            0.0,
-            String::new(),
-            None,
-            String::new(),
-        ),
-        PdfPreviewState::Loading { run, storage_key } => (
-            ProtoPdfStatus::Loading,
+    let reply = |status: ProtoPdfStatus| TransitionPdfPreviewResponse {
+        status: status.into(),
+        use_event_bytes,
+        changed,
+        ..TransitionPdfPreviewResponse::default()
+    };
+    Ok(match next {
+        PdfPreviewState::Idle => reply(ProtoPdfStatus::Idle),
+        PdfPreviewState::Loading { run, storage_key } => TransitionPdfPreviewResponse {
             run,
             storage_key,
-            None,
-            String::new(),
-        ),
+            ..reply(ProtoPdfStatus::Loading)
+        },
         PdfPreviewState::Loaded {
             run,
             storage_key,
             open_error,
-        } => (
-            ProtoPdfStatus::Loaded,
+        } => TransitionPdfPreviewResponse {
             run,
             storage_key,
             open_error,
-            String::new(),
-        ),
+            ..reply(ProtoPdfStatus::Loaded)
+        },
         PdfPreviewState::Failed {
             run,
             storage_key,
             message,
-        } => (ProtoPdfStatus::Failed, run, storage_key, None, message),
-    };
-    Ok(TransitionPdfPreviewResponse {
-        status: status.into(),
-        run,
-        storage_key,
-        open_error,
-        message,
-        use_event_bytes,
-        changed,
+        } => TransitionPdfPreviewResponse {
+            run,
+            storage_key,
+            message,
+            ..reply(ProtoPdfStatus::Failed)
+        },
     })
 }
 

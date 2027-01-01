@@ -15,6 +15,7 @@ use tearleads_proto::viewmodels::v1::{
     TransitionQueueReadResponse,
 };
 
+use super::wire::{WireEnum, invalid, wire_enums};
 use crate::ViewModelError;
 use crate::slices::explorer::{
     DocSummaryDirEvent, DocSummaryDirStatus, DocSummaryLoadEvent, DocSummaryLoadState,
@@ -27,8 +28,11 @@ use crate::slices::queues::{
     QueueReadState, transition_queue_read, transition_queue_read_loop,
 };
 
-fn invalid(msg: &str) -> ViewModelError {
-    ViewModelError::InvalidArgument(msg.to_owned())
+wire_enums! {
+    QueueReadLoopRerun = ProtoLoopRerun { None, Soon, Now }
+    ExplorerUploadStatus = ProtoUploadStatus { Queued, Importing, Imported, Uploaded, Removed, Failed, Cancelled }
+    DocSummaryDirStatus = ProtoDirStatus { Idle, Loading, LoadingWithReload, Disposed }
+    QueueItemsSource = ProtoQueueItemsSource { None, KeepState, UseEvent }
 }
 
 pub(crate) fn handle_queue_read(
@@ -66,16 +70,12 @@ pub(crate) fn handle_queue_read(
         QueueReadState::Ready { read } => (ProtoQueueStatus::Ready, read, String::new()),
         QueueReadState::Failed { read, message } => (ProtoQueueStatus::Failed, read, message),
     };
-    let items_source = match src {
-        QueueItemsSource::None => ProtoQueueItemsSource::None,
-        QueueItemsSource::KeepState => ProtoQueueItemsSource::KeepState,
-        QueueItemsSource::UseEvent => ProtoQueueItemsSource::UseEvent,
-    };
+    let items_source = src.to_wire();
     Ok(TransitionQueueReadResponse {
         status: status.into(),
         read,
         message,
-        items_source: items_source.into(),
+        items_source,
         changed,
     })
 }
@@ -91,12 +91,7 @@ pub(crate) fn handle_queue_read_loop(
             reads: req.current_reads,
         },
         Ok(ProtoLoopStatus::Reading) => {
-            let rerun = match ProtoLoopRerun::try_from(req.current_rerun) {
-                Ok(ProtoLoopRerun::None) => QueueReadLoopRerun::None,
-                Ok(ProtoLoopRerun::Soon) => QueueReadLoopRerun::Soon,
-                Ok(ProtoLoopRerun::Now) => QueueReadLoopRerun::Now,
-                _ => return Err(invalid("invalid QueueReadLoopRerun")),
-            };
+            let rerun = QueueReadLoopRerun::from_wire(req.current_rerun)?;
             QueueReadLoopState::Reading {
                 reads: req.current_reads,
                 rerun,
@@ -117,24 +112,18 @@ pub(crate) fn handle_queue_read_loop(
     };
     let (next, changed) = transition_queue_read_loop(current, event);
     let (status, reads, rerun) = match next {
-        QueueReadLoopState::Idle { reads } => (ProtoLoopStatus::Idle, reads, ProtoLoopRerun::None),
-        QueueReadLoopState::Waiting { reads } => {
-            (ProtoLoopStatus::Waiting, reads, ProtoLoopRerun::None)
+        QueueReadLoopState::Idle { reads } => {
+            (ProtoLoopStatus::Idle, reads, QueueReadLoopRerun::None)
         }
-        QueueReadLoopState::Reading { reads, rerun } => (
-            ProtoLoopStatus::Reading,
-            reads,
-            match rerun {
-                QueueReadLoopRerun::None => ProtoLoopRerun::None,
-                QueueReadLoopRerun::Soon => ProtoLoopRerun::Soon,
-                QueueReadLoopRerun::Now => ProtoLoopRerun::Now,
-            },
-        ),
+        QueueReadLoopState::Waiting { reads } => {
+            (ProtoLoopStatus::Waiting, reads, QueueReadLoopRerun::None)
+        }
+        QueueReadLoopState::Reading { reads, rerun } => (ProtoLoopStatus::Reading, reads, rerun),
     };
     Ok(TransitionQueueReadLoopResponse {
         status: status.into(),
         reads,
-        rerun: rerun.into(),
+        rerun: rerun.to_wire(),
         changed,
     })
 }
@@ -142,16 +131,7 @@ pub(crate) fn handle_queue_read_loop(
 pub(crate) fn handle_explorer_upload_item(
     req: TransitionExplorerUploadItemRequest,
 ) -> Result<TransitionExplorerUploadItemResponse, ViewModelError> {
-    let status = match ProtoUploadStatus::try_from(req.status) {
-        Ok(ProtoUploadStatus::Queued) => ExplorerUploadStatus::Queued,
-        Ok(ProtoUploadStatus::Importing) => ExplorerUploadStatus::Importing,
-        Ok(ProtoUploadStatus::Imported) => ExplorerUploadStatus::Imported,
-        Ok(ProtoUploadStatus::Uploaded) => ExplorerUploadStatus::Uploaded,
-        Ok(ProtoUploadStatus::Removed) => ExplorerUploadStatus::Removed,
-        Ok(ProtoUploadStatus::Failed) => ExplorerUploadStatus::Failed,
-        Ok(ProtoUploadStatus::Cancelled) => ExplorerUploadStatus::Cancelled,
-        _ => return Err(invalid("invalid ExplorerUploadStatus")),
-    };
+    let status = ExplorerUploadStatus::from_wire(req.status)?;
     let current = ExplorerUploadItemState {
         status,
         error: req.current_error,
@@ -176,17 +156,9 @@ pub(crate) fn handle_explorer_upload_item(
         _ => return Err(invalid("invalid ExplorerUploadEventKind")),
     };
     let (next, changed) = transition_explorer_upload_item(current, event);
-    let out_status = match next.status {
-        ExplorerUploadStatus::Queued => ProtoUploadStatus::Queued,
-        ExplorerUploadStatus::Importing => ProtoUploadStatus::Importing,
-        ExplorerUploadStatus::Imported => ProtoUploadStatus::Imported,
-        ExplorerUploadStatus::Uploaded => ProtoUploadStatus::Uploaded,
-        ExplorerUploadStatus::Removed => ProtoUploadStatus::Removed,
-        ExplorerUploadStatus::Failed => ProtoUploadStatus::Failed,
-        ExplorerUploadStatus::Cancelled => ProtoUploadStatus::Cancelled,
-    };
+    let out_status = next.status.to_wire();
     Ok(TransitionExplorerUploadItemResponse {
-        status: out_status.into(),
+        status: out_status,
         error: next.error,
         local_id: next.local_id,
         storage_keys: next.storage_keys,
@@ -253,13 +225,7 @@ pub(crate) fn handle_document_summary_load(
 pub(crate) fn handle_document_summary_directory(
     req: TransitionDocumentSummaryDirectoryRequest,
 ) -> Result<TransitionDocumentSummaryDirectoryResponse, ViewModelError> {
-    let current = match ProtoDirStatus::try_from(req.status) {
-        Ok(ProtoDirStatus::Idle) => DocSummaryDirStatus::Idle,
-        Ok(ProtoDirStatus::Loading) => DocSummaryDirStatus::Loading,
-        Ok(ProtoDirStatus::LoadingWithReload) => DocSummaryDirStatus::LoadingWithReload,
-        Ok(ProtoDirStatus::Disposed) => DocSummaryDirStatus::Disposed,
-        _ => return Err(invalid("invalid DocSummaryDirStatus")),
-    };
+    let current = DocSummaryDirStatus::from_wire(req.status)?;
     let event = match ProtoDirEvent::try_from(req.event_kind) {
         Ok(ProtoDirEvent::LoadRequested) => DocSummaryDirEvent::LoadRequested,
         Ok(ProtoDirEvent::Persisted) => DocSummaryDirEvent::Persisted,
@@ -269,14 +235,6 @@ pub(crate) fn handle_document_summary_directory(
         _ => return Err(invalid("invalid DocSummaryDirEventKind")),
     };
     let (next, changed) = transition_document_summary_directory(current, event);
-    let status = match next {
-        DocSummaryDirStatus::Idle => ProtoDirStatus::Idle,
-        DocSummaryDirStatus::Loading => ProtoDirStatus::Loading,
-        DocSummaryDirStatus::LoadingWithReload => ProtoDirStatus::LoadingWithReload,
-        DocSummaryDirStatus::Disposed => ProtoDirStatus::Disposed,
-    };
-    Ok(TransitionDocumentSummaryDirectoryResponse {
-        status: status.into(),
-        changed,
-    })
+    let status = next.to_wire();
+    Ok(TransitionDocumentSummaryDirectoryResponse { status, changed })
 }

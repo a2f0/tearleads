@@ -21,6 +21,7 @@ use tearleads_proto::viewmodels::v1::{
     TransitionSelfContactIdentityResponse,
 };
 
+use super::wire::{WireEnum, invalid, wire_enums};
 use super::{slices_history, slices_queues};
 use crate::ViewModelError;
 use crate::slices::documents::{
@@ -33,11 +34,12 @@ use crate::slices::org_contacts::{
     transition_self_contact_identity,
 };
 
-pub(crate) struct SliceViewModelHandler;
-
-fn invalid(msg: &str) -> ViewModelError {
-    ViewModelError::InvalidArgument(msg.to_owned())
+wire_enums! {
+    SelfContactStatus = ProtoSelfStatus { Pending, Failed, Absent, Ready, Refreshing }
+    RosterBindingsSource = ProtoBindingsSource { None, KeepState, UseEvent }
 }
+
+pub(crate) struct SliceViewModelHandler;
 
 fn from_field_entries(entries: Vec<StringFieldEntry>) -> FieldEntries {
     entries.into_iter().map(|e| (e.key, e.value)).collect()
@@ -155,35 +157,36 @@ impl SliceViewModelServiceHandler for SliceViewModelHandler {
             _ => return Err(invalid("invalid ContactAddressEventKind")),
         };
         let (next, changed) = transition_contact_address_creation(current, event);
-        let (status, id, fields, patch) = match next {
-            ContactAddressState::Creating => (
-                ProtoAddrStatus::Creating,
-                String::new(),
-                Vec::new(),
-                Vec::new(),
-            ),
-            ContactAddressState::Refused => (
-                ProtoAddrStatus::Refused,
-                String::new(),
-                Vec::new(),
-                Vec::new(),
-            ),
+        let reply = |status: ProtoAddrStatus| TransitionContactAddressCreationResponse {
+            status: status.into(),
+            changed,
+            ..TransitionContactAddressCreationResponse::default()
+        };
+        Ok(match next {
+            ContactAddressState::Creating => reply(ProtoAddrStatus::Creating),
+            ContactAddressState::Refused => reply(ProtoAddrStatus::Refused),
             ContactAddressState::Unconfirmed { id, fields } => {
-                (ProtoAddrStatus::Unconfirmed, id, fields, Vec::new())
+                TransitionContactAddressCreationResponse {
+                    id,
+                    fields: to_field_entries(fields),
+                    ..reply(ProtoAddrStatus::Unconfirmed)
+                }
             }
             ContactAddressState::Identified { id, fields } => {
-                (ProtoAddrStatus::Identified, id, fields, Vec::new())
+                TransitionContactAddressCreationResponse {
+                    id,
+                    fields: to_field_entries(fields),
+                    ..reply(ProtoAddrStatus::Identified)
+                }
             }
             ContactAddressState::Updating { id, fields, patch } => {
-                (ProtoAddrStatus::Updating, id, fields, patch)
+                TransitionContactAddressCreationResponse {
+                    id,
+                    fields: to_field_entries(fields),
+                    patch: to_field_entries(patch),
+                    ..reply(ProtoAddrStatus::Updating)
+                }
             }
-        };
-        Ok(TransitionContactAddressCreationResponse {
-            status: status.into(),
-            id,
-            fields: to_field_entries(fields),
-            patch: to_field_entries(patch),
-            changed,
         })
     }
 
@@ -191,14 +194,7 @@ impl SliceViewModelServiceHandler for SliceViewModelHandler {
         &self,
         req: TransitionSelfContactIdentityRequest,
     ) -> Result<TransitionSelfContactIdentityResponse, Self::Error> {
-        let current = match ProtoSelfStatus::try_from(req.status) {
-            Ok(ProtoSelfStatus::Pending) => SelfContactStatus::Pending,
-            Ok(ProtoSelfStatus::Failed) => SelfContactStatus::Failed,
-            Ok(ProtoSelfStatus::Absent) => SelfContactStatus::Absent,
-            Ok(ProtoSelfStatus::Ready) => SelfContactStatus::Ready,
-            Ok(ProtoSelfStatus::Refreshing) => SelfContactStatus::Refreshing,
-            _ => return Err(invalid("invalid SelfContactStatus")),
-        };
+        let current = SelfContactStatus::from_wire(req.status)?;
         let event = match ProtoSelfEvent::try_from(req.event_kind) {
             Ok(ProtoSelfEvent::Started) => SelfContactEvent::Started {
                 same_source: req.same_source,
@@ -215,15 +211,9 @@ impl SliceViewModelServiceHandler for SliceViewModelHandler {
         };
         let (next, preserve_state_authority, changed) =
             transition_self_contact_identity(current, event);
-        let status = match next {
-            SelfContactStatus::Pending => ProtoSelfStatus::Pending,
-            SelfContactStatus::Failed => ProtoSelfStatus::Failed,
-            SelfContactStatus::Absent => ProtoSelfStatus::Absent,
-            SelfContactStatus::Ready => ProtoSelfStatus::Ready,
-            SelfContactStatus::Refreshing => ProtoSelfStatus::Refreshing,
-        };
+        let status = next.to_wire();
         Ok(TransitionSelfContactIdentityResponse {
-            status: status.into(),
+            status,
             preserve_state_authority,
             changed,
         })
@@ -324,16 +314,12 @@ impl SliceViewModelServiceHandler for SliceViewModelHandler {
             }
             RosterHydrationState::Done => (ProtoHydrStatus::Done, 0.0, false),
         };
-        let bindings_source = match src {
-            RosterBindingsSource::None => ProtoBindingsSource::None,
-            RosterBindingsSource::KeepState => ProtoBindingsSource::KeepState,
-            RosterBindingsSource::UseEvent => ProtoBindingsSource::UseEvent,
-        };
+        let bindings_source = src.to_wire();
         Ok(TransitionRosterProfileHydrationResponse {
             status: status.into(),
             attempt,
             containers_changed,
-            bindings_source: bindings_source.into(),
+            bindings_source,
             changed,
         })
     }
