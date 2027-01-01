@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::envelope::{ExpectedLogPinAnchor, TransparencyProofFailureKind};
+use super::envelope::{ExpectedLogPinAnchor, TransparencyProofError, TransparencyProofFailureKind};
 use super::envelope_parse::{
     LogProofBundle, MAX_ENVELOPE_INCLUSIONS, MAX_ENVELOPE_LOGS, parse_transparency_proof_envelope,
 };
@@ -13,7 +13,7 @@ use super::envelope_tests::{
 use super::leaf::TransparencyLeaf;
 use super::manifest::TransparencyTrustManifest;
 use crate::encode_lower_hex;
-use crate::keying::KeyingVerificationCode;
+use crate::keying::{KeyingRefusal, KeyingVerificationCode};
 
 const UNKNOWN_LOG: &str = "transparency.tearleads.com/v1/staging/shards/unpinned";
 
@@ -325,4 +325,37 @@ fn envelope_parser_enforces_log_inclusion_and_json_value_caps() {
     // 3. Over MAX_ENVELOPE_JSON_VALUES (65,536 values) -> refused before walking.
     let over_values = format!(r#"{{"logs":[{}]}}"#, vec!["0"; 65_537].join(","));
     assert!(parse_transparency_proof_envelope(&over_values).is_err());
+}
+
+#[test]
+fn a_consistency_failure_is_of_signed_checkpoints_and_named_by_its_refusal() {
+    use TransparencyProofFailureKind::{ConsistencyFailed, Equivocation, Other, Rollback};
+    for (code, direct, consistency) in [
+        (
+            KeyingVerificationCode::Equivocation,
+            Equivocation,
+            Equivocation,
+        ),
+        (KeyingVerificationCode::Rollback, Rollback, Rollback),
+        (
+            KeyingVerificationCode::HashMismatch,
+            Other,
+            ConsistencyFailed,
+        ),
+        (KeyingVerificationCode::InvalidShape, Other, Other),
+    ] {
+        let refusal = || KeyingRefusal::verification(code, "refused");
+        let signed = |error: &TransparencyProofError| {
+            (error.current_authenticated, error.witnessed_authenticated)
+        };
+        let failure = TransparencyProofError::from_refusal(None, refusal());
+        assert_eq!((failure.kind, signed(&failure)), (direct, (false, false)));
+        let failure = TransparencyProofError::from_consistency_refusal("log".into(), refusal());
+        assert_eq!(
+            (failure.kind, signed(&failure)),
+            (consistency, (true, true))
+        );
+        assert_eq!(failure.log_id.as_deref(), Some("log"));
+        assert_eq!(failure.refusal, refusal());
+    }
 }

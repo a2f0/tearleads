@@ -9,40 +9,68 @@ use crate::sync::SyncError;
 use crate::sync::documents::document_sync_wire::DocumentOutgoingUpdateWire;
 use crate::sync::documents::document_write::{WriteHeaderSignInput, sign_write_header};
 use crate::sync::keys::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
+use crate::sync::mutations::ContainerMutationAuthor;
+
+/// Who writes an update, and the key pair that signs for it.
+pub(crate) struct UpdateWriter<'a> {
+    pub(crate) user_id: &'a str,
+    pub(crate) device_id: &'a str,
+    pub(crate) public_key: &'a [u8],
+    pub(crate) secret_key: &'a [u8],
+}
+
+impl<'a> From<&'a ContainerMutationAuthor> for UpdateWriter<'a> {
+    fn from(author: &'a ContainerMutationAuthor) -> Self {
+        Self {
+            user_id: &author.signer_user_id,
+            device_id: &author.signer_device_id,
+            public_key: &author.signer_public_key,
+            secret_key: &author.signer_secret_key,
+        }
+    }
+}
 
 /// The document that updates are sealed for, and who writes them.
-pub(in crate::sync) struct UpdateSeal<'a> {
-    pub(in crate::sync) organization_id: &'a str,
-    pub(in crate::sync) document_id: &'a str,
-    pub(in crate::sync) content_key_epoch: u32,
-    pub(in crate::sync) dek: &'a [u8; 32],
-    pub(in crate::sync) link_set_manifest_hash: &'a str,
-    pub(in crate::sync) target_hash: &'a str,
-    pub(in crate::sync) dependency_manifest_hashes: &'a [String],
-    pub(in crate::sync) writer_user_id: &'a str,
-    pub(in crate::sync) writer_device_id: &'a str,
-    pub(in crate::sync) writer_public_key: &'a [u8],
-    pub(in crate::sync) writer_secret_key: &'a [u8],
-    pub(in crate::sync) signed_at: &'a str,
+pub(crate) struct UpdateSeal<'a> {
+    pub(crate) organization_id: &'a str,
+    pub(crate) document_id: &'a str,
+    pub(crate) content_key_epoch: u32,
+    pub(crate) dek: &'a [u8; 32],
+    pub(crate) link_set_manifest_hash: &'a str,
+    pub(crate) target_hash: &'a str,
+    pub(crate) dependency_manifest_hashes: &'a [String],
+    pub(crate) writer: UpdateWriter<'a>,
+    pub(crate) signed_at: &'a str,
 }
 
 /// An update that is ready to send, and the key that signed its header.
-pub(in crate::sync) struct SealedUpdate {
-    pub(in crate::sync) wire: DocumentOutgoingUpdateWire,
-    pub(in crate::sync) writer_key_fingerprint: String,
+pub(crate) struct SealedUpdate {
+    pub(crate) wire: DocumentOutgoingUpdateWire,
+    pub(crate) writer_key_fingerprint: String,
 }
 
 impl UpdateSeal<'_> {
-    /// Encrypts the base64 `update_data` as `update_id`, and signs its write header.
-    pub(in crate::sync) fn seal<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+    /// Like [`Self::seal_bytes`], for an update that is stored in base64.
+    pub(crate) fn seal<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
         &self,
         crypto: &C,
         rng: &mut R,
         update_id: &str,
         update_data: &str,
     ) -> Result<SealedUpdate, SyncError> {
-        let raw_bytes = Zeroizing::new(decode_base64(update_data)?);
-        let versions = get_import_blob_metadata(&raw_bytes)?;
+        let update = Zeroizing::new(decode_base64(update_data)?);
+        self.seal_bytes(crypto, rng, update_id, &update)
+    }
+
+    /// Encrypts `update` as `update_id`, and signs its write header.
+    pub(crate) fn seal_bytes<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+        &self,
+        crypto: &C,
+        rng: &mut R,
+        update_id: &str,
+        update: &[u8],
+    ) -> Result<SealedUpdate, SyncError> {
+        let versions = get_import_blob_metadata(update)?;
         let enc = encrypt_document_loro_update(
             crypto,
             rng,
@@ -56,7 +84,7 @@ impl UpdateSeal<'_> {
                 partial_end_vv: &versions.partial_end_version_vector,
                 dependency_vv: &versions.dependency_version_vector,
             },
-            &raw_bytes,
+            update,
         )?;
         let header = sign_write_header(
             rng,
@@ -72,12 +100,12 @@ impl UpdateSeal<'_> {
                 metadata_hash: &enc.metadata_hash,
                 ciphertext_hash: &enc.ciphertext_hash,
                 dependency_manifest_hashes: self.dependency_manifest_hashes,
-                writer_user_id: self.writer_user_id,
-                writer_device_id: self.writer_device_id,
-                writer_public_key: self.writer_public_key,
+                writer_user_id: self.writer.user_id,
+                writer_device_id: self.writer.device_id,
+                writer_public_key: self.writer.public_key,
                 signed_at: self.signed_at,
             },
-            self.writer_secret_key,
+            self.writer.secret_key,
         )?
         .header_json;
         let writer_key_fingerprint = header

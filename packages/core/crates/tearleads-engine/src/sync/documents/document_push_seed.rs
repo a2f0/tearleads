@@ -216,10 +216,7 @@ where
         link_set_manifest_hash: input.link_set_manifest_hash,
         target_hash: input.target_hash,
         dependency_manifest_hashes: input.dependency_manifest_hashes,
-        writer_user_id: &input.author.signer_user_id,
-        writer_device_id: &input.author.signer_device_id,
-        writer_public_key: &input.author.signer_public_key,
-        writer_secret_key: &input.author.signer_secret_key,
+        writer: input.author.into(),
         signed_at: input.now_iso,
     };
     let SealedUpdate {

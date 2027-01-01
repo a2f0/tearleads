@@ -6,7 +6,7 @@ import type {
   RootRevenuecatEventResponse,
 } from "@tearleads/validators/response";
 import { and, eq, isNull, or, type SQL } from "drizzle-orm";
-import { firstPage, listedAfter, newestFirst } from "./newestFirst";
+import { firstPage, listedAfter, newestFirst } from "../../utils/newestFirst";
 
 const selection = {
   id: events.id,

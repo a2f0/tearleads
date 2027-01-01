@@ -265,22 +265,24 @@ function parseLogConfigEntryHeader(
   return { logId, record: entry };
 }
 
-function parseIndexedLogConfigMap<T extends { readonly logId: string }>(
-  rawJson: string | undefined,
+/** Parses the JSON array of per-log entries in `envKey`, keyed by `logId`. */
+function logConfigParser<T extends { readonly logId: string }>(
   envKey: string,
   description: string,
   parseEntry: (entry: unknown, label: string) => T,
-): ReadonlyMap<string, T> {
-  const entries = parseJsonArrayEnv(rawJson, envKey, description);
-  const result = new Map<string, T>();
-  for (let index = 0; index < entries.length; index += 1) {
-    const item = parseEntry(entries[index], `${envKey}[${index}]`);
-    if (result.has(item.logId)) {
-      throw new Error(`${envKey} has duplicate logId '${item.logId}'`);
+): (rawJson: string | undefined) => ReadonlyMap<string, T> {
+  return (rawJson) => {
+    const entries = parseJsonArrayEnv(rawJson, envKey, description);
+    const result = new Map<string, T>();
+    for (let index = 0; index < entries.length; index += 1) {
+      const item = parseEntry(entries[index], `${envKey}[${index}]`);
+      if (result.has(item.logId)) {
+        throw new Error(`${envKey} has duplicate logId '${item.logId}'`);
+      }
+      result.set(item.logId, item);
     }
-    result.set(item.logId, item);
-  }
-  return result;
+    return result;
+  };
 }
 
 function parseSigningSeedEntry(
@@ -307,16 +309,11 @@ function parseSigningSeedEntry(
  * seeds without loading `@tearleads/crypto` or WASM, so deploy and reset
  * preflights validate config cleanly without native/WASM core builds.
  */
-export function parseTransparencySigningSeedsJson(
-  rawJson: string | undefined,
-): ReadonlyMap<string, TransparencyLogSigningSeedConfig> {
-  return parseIndexedLogConfigMap(
-    rawJson,
-    TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY,
-    "per-log signing entries",
-    parseSigningSeedEntry,
-  );
-}
+export const parseTransparencySigningSeedsJson = logConfigParser(
+  TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY,
+  "per-log signing entries",
+  parseSigningSeedEntry,
+);
 
 function parseWitnessTarget(
   raw: unknown,
@@ -399,16 +396,11 @@ function parseWitnessPolicyEntry(
  * Parses `TRANSPARENCY_WITNESS_CONFIG_JSON` into a `Map<logId, policy>` and
  * validates quorum intersection (`2M - N > f`) and key uniqueness up front.
  */
-export function parseTransparencyWitnessConfigJson(
-  rawJson: string | undefined,
-): ReadonlyMap<string, TransparencyLogWitnessPolicyConfig> {
-  return parseIndexedLogConfigMap(
-    rawJson,
-    TRANSPARENCY_WITNESS_CONFIG_ENV_KEY,
-    "per-log witness policies",
-    parseWitnessPolicyEntry,
-  );
-}
+export const parseTransparencyWitnessConfigJson = logConfigParser(
+  TRANSPARENCY_WITNESS_CONFIG_ENV_KEY,
+  "per-log witness policies",
+  parseWitnessPolicyEntry,
+);
 
 export function readTransparencyWitnessConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,

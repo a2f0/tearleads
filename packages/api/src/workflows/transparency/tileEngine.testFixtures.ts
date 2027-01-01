@@ -7,7 +7,6 @@ import {
   requiredTilesForInclusionProof,
   type StoredTransparencyTile,
   TRANSPARENCY_MAX_TILE_LEVEL,
-  TRANSPARENCY_TILE_HEIGHT,
   TRANSPARENCY_TILE_WIDTH,
   type TransparencyTileCoordinate,
   tileCoordinateKey,
@@ -204,27 +203,6 @@ export function verifyRfc6962ConsistencyProof(input: {
   );
 }
 
-function foldFullTileRoot(hashes: readonly string[]): string {
-  let current = hashes;
-  for (let step = 0; step < TRANSPARENCY_TILE_HEIGHT; step += 1) {
-    const next: string[] = [];
-    for (let pair = 0; pair < current.length; pair += 2) {
-      const left = current[pair];
-      const right = current[pair + 1];
-      if (left === undefined || right === undefined) {
-        throw new Error("Expected complete power-of-two tile width");
-      }
-      next.push(independentRfc6962NodeHashHex(left, right));
-    }
-    current = next;
-  }
-  const root = current[0];
-  if (root === undefined) {
-    throw new Error("Expected non-empty tile root");
-  }
-  return root;
-}
-
 function recordTileLevel(
   tiles: Map<string, StoredTransparencyTile>,
   tileLevel: number,
@@ -245,7 +223,7 @@ function recordTileLevel(
     };
     tiles.set(tileCoordinateKey(tile), tile);
     if (slice.length === TRANSPARENCY_TILE_WIDTH) {
-      nextLevelHashes.push(foldFullTileRoot(slice));
+      nextLevelHashes.push(referenceRfc6962Root(slice));
     }
   }
   return nextLevelHashes;
@@ -270,10 +248,14 @@ export function buildAllHeight8Tiles(
   return tiles;
 }
 
+interface TileLimit {
+  readonly maxRequiredTiles?: number | undefined;
+}
+
 function selectCheckedProofTiles(
   allTiles: ReadonlyMap<string, StoredTransparencyTile>,
   required: readonly TransparencyTileCoordinate[],
-  maxRequiredTiles?: number,
+  { maxRequiredTiles }: TileLimit,
 ): Map<string, StoredTransparencyTile> {
   if (maxRequiredTiles !== undefined) {
     expect(required.length).toBeLessThanOrEqual(maxRequiredTiles);
@@ -283,62 +265,24 @@ function selectCheckedProofTiles(
 
 export function expectValidTileInclusionProof(
   allTiles: ReadonlyMap<string, StoredTransparencyTile>,
-  input: {
-    readonly expectedRoot: string;
-    readonly leafHash: string;
-    readonly leafIndex: number;
-    readonly maxRequiredTiles?: number | undefined;
-    readonly treeSize: number;
-  },
+  input: TileLimit &
+    Omit<Parameters<typeof verifyRfc6962InclusionProof>[0], "auditPath">,
 ): void {
-  const tiles = selectCheckedProofTiles(
-    allTiles,
-    requiredTilesForInclusionProof(input.leafIndex, input.treeSize),
-    input.maxRequiredTiles,
-  );
-  const auditPath = buildInclusionProofFromTiles(
-    input.leafIndex,
-    input.treeSize,
-    tiles,
-  );
-  expect(
-    verifyRfc6962InclusionProof({
-      auditPath,
-      expectedRoot: input.expectedRoot,
-      leafHash: input.leafHash,
-      leafIndex: input.leafIndex,
-      treeSize: input.treeSize,
-    }),
-  ).toBe(true);
+  const { leafIndex, treeSize } = input;
+  const required = requiredTilesForInclusionProof(leafIndex, treeSize);
+  const tiles = selectCheckedProofTiles(allTiles, required, input);
+  const auditPath = buildInclusionProofFromTiles(leafIndex, treeSize, tiles);
+  expect(verifyRfc6962InclusionProof({ ...input, auditPath })).toBe(true);
 }
 
 export function expectValidTileConsistencyProof(
   allTiles: ReadonlyMap<string, StoredTransparencyTile>,
-  input: {
-    readonly firstRoot: string;
-    readonly firstTreeSize: number;
-    readonly maxRequiredTiles?: number | undefined;
-    readonly secondRoot: string;
-    readonly secondTreeSize: number;
-  },
+  input: TileLimit &
+    Omit<Parameters<typeof verifyRfc6962ConsistencyProof>[0], "nodeHashes">,
 ): void {
-  const tiles = selectCheckedProofTiles(
-    allTiles,
-    requiredTilesForConsistencyProof(input.firstTreeSize, input.secondTreeSize),
-    input.maxRequiredTiles,
-  );
-  const nodeHashes = buildConsistencyProofFromTiles(
-    input.firstTreeSize,
-    input.secondTreeSize,
-    tiles,
-  );
-  expect(
-    verifyRfc6962ConsistencyProof({
-      firstRoot: input.firstRoot,
-      firstTreeSize: input.firstTreeSize,
-      nodeHashes,
-      secondRoot: input.secondRoot,
-      secondTreeSize: input.secondTreeSize,
-    }),
-  ).toBe(true);
+  const sizes = [input.firstTreeSize, input.secondTreeSize] as const;
+  const required = requiredTilesForConsistencyProof(...sizes);
+  const tiles = selectCheckedProofTiles(allTiles, required, input);
+  const nodeHashes = buildConsistencyProofFromTiles(...sizes, tiles);
+  expect(verifyRfc6962ConsistencyProof({ ...input, nodeHashes })).toBe(true);
 }

@@ -5,21 +5,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use tearleads_client::repos::documents::get_document_projection;
-use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
-use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::keying::device::progress::{
-    AddedDevice, ChainAdvance, ChainDevice, HeldSigningKey, UserDeviceChain,
-};
+use tearleads_core::keying::device::progress::ChainAdvance;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
-use crate::crdt::{create_document_with_peer_id, export_updates_since, get_import_blob_metadata};
+use crate::crdt::{export_updates_since, get_import_blob_metadata};
 use crate::materializer::DocumentMaterializationInput;
 use crate::test_support::TestRng;
 
@@ -35,22 +29,12 @@ use crate::sync::documents::document_sync_wire::{
 use crate::sync::documents::document_write::{WriteHeaderSignInput, sign_write_header};
 use crate::sync::hex_lower;
 use crate::sync::keys::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
-use crate::sync::mutations::author::ContainerMutationAuthor;
-use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
-use crate::sync::runner::executor::DefaultSyncLaneExecutor;
+use crate::sync::runner::fixtures::{
+    added_device, chain_device, migrated_storage, note_executor, signing_key, synced_chain,
+    typed_note,
+};
 use crate::sync::trust::device_chain::{EpochSecretMap, SyncedUserDeviceChain};
-
-fn make_author(seed_byte: u8) -> ContainerMutationAuthor {
-    let (pk, sk) = ml_dsa87_keygen(&[seed_byte; 32]).unwrap();
-    ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "user-1".to_owned(),
-        signer_device_id: "dev-1".to_owned(),
-        signer_public_key: pk,
-        signer_secret_key: Zeroizing::new(sk),
-    }
-}
 
 fn build_signed_note_wire_update(
     rng: &mut TestRng,
@@ -62,9 +46,7 @@ fn build_signed_note_wire_update(
     writer_secret: &[u8],
 ) -> DocumentSyncUpdateWire {
     let (doc_id, org_id, writer_user_id) = ("doc-chain", "org-1", "alice");
-    let doc = create_document_with_peer_id(777).unwrap();
-    initialize_document_kind(&doc, "note").unwrap();
-    set_document_text(&doc, text).unwrap();
+    let doc = typed_note(777, text);
     let plaintext = export_updates_since(&doc, None).unwrap();
     let meta_vv = get_import_blob_metadata(&plaintext).unwrap();
     let env = encrypt_document_loro_update(
@@ -141,69 +123,10 @@ pub(in crate::sync) struct ChainFixture {
     pub(in crate::sync) synced_v2_to_v3: SyncedUserDeviceChain,
 }
 
-fn make_chain_dev(device_id: &str, fp: &str, pub_k: &[u8], active: bool) -> ChainDevice {
-    ChainDevice {
-        device_id: device_id.to_owned(),
-        signing_key_fingerprint: fp.to_owned(),
-        encapsulation_key_fingerprint: "c".repeat(64),
-        added_at: "2026-04-07T00:00:00.000Z".to_owned(),
-        active,
-        signing_public_key: HeldSigningKey::Bytes(pub_k.to_vec()),
-    }
-}
-
-fn make_added_dev(device_id: &str, fp: &str, pub_k: &[u8], added_version: f64) -> AddedDevice {
-    AddedDevice {
-        device_id: device_id.to_owned(),
-        signing_public_key: encode_canonical_base64(pub_k),
-        signing_key_fingerprint: fp.to_owned(),
-        encapsulation_public_key: String::new(),
-        encapsulation_key_fingerprint: "c".repeat(64),
-        added_at: "2026-04-07T00:00:00.000Z".to_owned(),
-        added_version,
-        removed_version: None,
-    }
-}
-
-fn make_synced(
-    root_fp: &str,
-    head_ver: i64,
-    head_hash: &str,
-    devices: Vec<ChainDevice>,
-    advance: ChainAdvance,
-) -> SyncedUserDeviceChain {
-    #[allow(clippy::cast_precision_loss)]
-    let head_version = head_ver as f64;
-    SyncedUserDeviceChain {
-        chain: UserDeviceChain {
-            user_id: "alice".to_owned(),
-            root_signing_key_fingerprint: root_fp.to_owned(),
-            root_recovery_key_fingerprint: "a".repeat(64),
-            head_version,
-            head_key_epoch: 1.0,
-            head_user_encryption_key_fingerprint: "b".repeat(64),
-            head_state_hash: Some(head_hash.to_owned()),
-            devices,
-            key_epoch_fingerprints: vec!["b".repeat(64)],
-        },
-        advance,
-        checkpoint: UserDeviceChainCheckpoint {
-            identity_trust_domain: "http://127.0.0.1".to_owned(),
-            user_id: "alice".to_owned(),
-            root_signing_key_fingerprint: root_fp.to_owned(),
-            root_recovery_key_fingerprint: "a".repeat(64),
-            version: head_ver,
-            state_hash: head_hash.to_owned(),
-            updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
-        },
-    }
-}
-
 pub(in crate::sync) fn build_chain_fixture() -> ChainFixture {
-    let (root_pub, _) = ml_dsa87_keygen(&[20; 32]).unwrap();
+    let (root_pub, root_fp) = signing_key(20);
     let (first_pub, first_secret) = ml_dsa87_keygen(&[21; 32]).unwrap();
     let (second_pub, second_secret) = ml_dsa87_keygen(&[22; 32]).unwrap();
-    let root_fp = hex_lower(&sha256_bytes(&root_pub));
     let d1_fp = hex_lower(&sha256_bytes(&first_pub));
     let d2_fp = hex_lower(&sha256_bytes(&second_pub));
     let d1_id = "11111111-1111-4111-8111-111111111111";
@@ -214,32 +137,32 @@ pub(in crate::sync) fn build_chain_fixture() -> ChainFixture {
         hex_lower(&h2_bytes),
         hex_lower(&h3_bytes),
     );
-    let synced_v1 = make_synced(
+    let synced_v1 = synced_chain(
         &root_fp,
         1,
         &h1,
-        vec![make_chain_dev(d1_id, &d1_fp, &first_pub, true)],
+        vec![chain_device(d1_id, &first_pub, "c", true)],
         ChainAdvance {
             head: None,
             state_hashes: vec![h1_bytes],
             removals: Vec::new(),
-            added_devices: vec![make_added_dev(d1_id, &d1_fp, &first_pub, 1.0)],
+            added_devices: vec![added_device(d1_id, &first_pub, "c", 1.0)],
             opened_key_epochs: Vec::new(),
         },
     );
-    let synced_v2_to_v3 = make_synced(
+    let synced_v2_to_v3 = synced_chain(
         &root_fp,
         3,
         &h3,
         vec![
-            make_chain_dev(d1_id, &d1_fp, &first_pub, false),
-            make_chain_dev(d2_id, &d2_fp, &second_pub, true),
+            chain_device(d1_id, &first_pub, "c", false),
+            chain_device(d2_id, &second_pub, "c", true),
         ],
         ChainAdvance {
             head: None,
             state_hashes: vec![h2_bytes, h3_bytes],
             removals: vec![(0, 3.0)],
-            added_devices: vec![make_added_dev(d2_id, &d2_fp, &second_pub, 2.0)],
+            added_devices: vec![added_device(d2_id, &second_pub, "c", 2.0)],
             opened_key_epochs: Vec::new(),
         },
     );
@@ -344,8 +267,7 @@ fn run_single_update_pull(
 #[test]
 fn document_pull_verifies_earlier_chain_head_after_advance_and_refuses_revoked_or_pre_enroll() {
     let f = build_chain_fixture();
-    let mut exec =
-        DefaultSyncLaneExecutor::new(make_author(1), CallerUnwrapKeys::default(), "note", 99);
+    let mut exec = note_executor(1, 99);
     exec.register_synced_user_chain(&f.root_pub, &f.synced_v1)
         .unwrap();
     exec.register_synced_user_chain(&f.root_pub, &f.synced_v2_to_v3)
@@ -370,8 +292,7 @@ fn document_pull_verifies_earlier_chain_head_after_advance_and_refuses_revoked_o
         );
     }
 
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    let mut storage = migrated_storage();
     let dek = [0x42_u8; 32];
     let auths = make_doc_auths();
     let mut rng = TestRng(55);

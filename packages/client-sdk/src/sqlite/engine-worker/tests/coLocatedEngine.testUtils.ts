@@ -72,18 +72,27 @@ export class TestLockManager implements CoLocatedLockManager {
   }
 }
 
-export async function waitUntil(
-  predicate: () => boolean,
+/** What `read` gives, as soon as it gives something. */
+export async function waitFor<T>(
+  read: () => T | undefined,
   timeoutMs = 5_000,
-): Promise<void> {
+): Promise<T> {
   const startedAt = performance.now();
   while (performance.now() - startedAt < timeoutMs) {
-    if (predicate()) {
-      return;
+    const value = read();
+    if (value !== undefined) {
+      return value;
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error("Timed out waiting for condition.");
+}
+
+export async function waitUntil(
+  predicate: () => boolean,
+  timeoutMs?: number,
+): Promise<void> {
+  await waitFor(() => predicate() || undefined, timeoutMs);
 }
 
 /** In-memory BroadcastChannel hub for deterministic multi-tab coordinator tests. */

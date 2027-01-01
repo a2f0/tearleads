@@ -7,9 +7,9 @@ import {
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncDispatch";
-import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import { createEngineClient } from "./engineClient";
+import { expectRequestChecks } from "./engineClient.testUtils";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 import { createRemoteEngineTransport } from "./remoteEngineTransport";
 
@@ -171,9 +171,6 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
         },
       },
     ];
-    for (const msg of valid) {
-      expect(isCoLocatedRustEngineRequest(msg)).toBe(true);
-    }
 
     const invalid: unknown[] = [
       // Reject forged runtimePeerSeed across worker boundary!
@@ -227,9 +224,7 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
         params: { targetContainerId: "c-2" },
       },
     ];
-    for (const msg of invalid) {
-      expect(isCoLocatedRustEngineRequest(msg)).toBe(false);
-    }
+    expectRequestChecks({ invalid, valid });
   });
 
   test("computes dirty slice hints for restoreDocumentContent and discardBlockedContainerCreate", () => {

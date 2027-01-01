@@ -1,53 +1,41 @@
 use std::fs;
 
-use tearleads_host::targets::TargetName;
-
-use crate::cli_transfer_mock_server::TransferMockServer;
-use crate::cli_transfer_tests::make_transfer_env;
+use crate::cli_transfer_tests::TransferBench;
 use crate::error::CliError;
-use crate::runner::run_cli;
-use crate::test_support::{MockIo, TempDirGuard, argv};
+use crate::test_support::MockIo;
+
+/// Writes a folder with a secret file and a subfolder to restore, and returns its path.
+fn write_nested_secrets(bench: &TransferBench) -> Result<String, CliError> {
+    let src = bench.tmp.path().join("src");
+    fs::create_dir_all(src.join("nested"))?;
+    fs::write(src.join("app.env"), "FOO=bar\n")?;
+    fs::write(src.join("nested/note.txt"), "hello")?;
+    Ok(src.to_string_lossy().into_owned())
+}
 
 #[test]
 fn online_ls_verifies_recovery_key_authored_folders_and_export_refuses_unsynced_names()
 -> Result<(), CliError> {
-    let fill = 0x67;
-    let server = TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("transfer-edge")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
-    let mut env = make_transfer_env(Some(data_dir), &server, fill)?;
-
-    let src = tmp.path().join("src");
-    fs::create_dir_all(src.join("nested"))?;
-    fs::write(src.join("app.env"), "FOO=bar\n")?;
-    fs::write(src.join("nested/note.txt"), "hello")?;
-    let src_s = src.to_string_lossy().into_owned();
+    let mut bench = TransferBench::start(0x67, "transfer-edge")?;
+    let src_s = write_nested_secrets(&bench)?;
 
     // Create recovery-key-authored (`signing-key:<root_fp>`) containers & docs.
     let mut restore_io = MockIo::new();
-    run_cli(
-        &argv(&[
+    bench.run(
+        &mut restore_io,
+        &[
             "restore-matrix-secrets",
             &src_s,
             "--name",
             "Recovery Authored",
             "--ephemeral",
-            "--env",
-            "development",
-        ]),
-        &mut env,
-        &mut restore_io,
+        ],
     )?;
 
     // `tearleads ls --ephemeral` uses shared `online_sync` / `CliSyncSession::bootstrap`
     // (not `sync_transfer`) and must verify those `signing-key:<root_fp>` containers!
     let mut ls_io = MockIo::new();
-    run_cli(
-        &argv(&["ls", "--ephemeral", "--env", "development"]),
-        &mut env,
-        &mut ls_io,
-    )?;
+    bench.run(&mut ls_io, &["ls", "--ephemeral"])?;
     let ls_out = ls_io.stdout_str();
     assert!(ls_out.contains("Recovery Authored"), "ls stdout: {ls_out}");
     assert!(ls_out.contains("nested"), "ls stdout: {ls_out}");
@@ -55,10 +43,7 @@ fn online_ls_verifies_recovery_key_authored_folders_and_export_refuses_unsynced_
     // Drop the child container's metadata doc on the mock server to simulate a
     // folder whose name has not reached this device yet (`metadataDocument: null`).
     {
-        let mut st = server
-            .state
-            .lock()
-            .map_err(|_| CliError::Runtime("mock server lock poisoned".to_owned()))?;
+        let mut st = bench.server.lock()?;
         let top_meta_id = st
             .containers
             .values()
@@ -69,20 +54,17 @@ fn online_ls_verifies_recovery_key_authored_folders_and_export_refuses_unsynced_
     }
 
     // Both `export-matrix-secrets` and `export-keepass` must refuse with NAMES_PENDING!
-    let dest_dir = tmp.path().join("out-unsynced");
+    let dest_dir = bench.tmp.path().join("out-unsynced");
     let dest_dir_s = dest_dir.to_string_lossy().into_owned();
     let mut ems_io = MockIo::new();
-    let ems_err = run_cli(
-        &argv(&[
+    let ems_err = bench.run(
+        &mut ems_io,
+        &[
             "export-matrix-secrets",
             &dest_dir_s,
             "--name",
             "Recovery Authored",
-            "--env",
-            "development",
-        ]),
-        &mut env,
-        &mut ems_io,
+        ],
     );
     assert!(
         ems_err
@@ -93,20 +75,17 @@ fn online_ls_verifies_recovery_key_authored_folders_and_export_refuses_unsynced_
     );
     assert!(!dest_dir.exists());
 
-    let dest_kdbx = tmp.path().join("out-unsynced.kdbx");
+    let dest_kdbx = bench.tmp.path().join("out-unsynced.kdbx");
     let dest_kdbx_s = dest_kdbx.to_string_lossy().into_owned();
     let mut ekp_io = MockIo::with_secret("export-pw");
-    let ekp_err = run_cli(
-        &argv(&[
+    let ekp_err = bench.run(
+        &mut ekp_io,
+        &[
             "export-keepass",
             &dest_kdbx_s,
             "--name",
             "Recovery Authored",
-            "--env",
-            "development",
-        ]),
-        &mut env,
-        &mut ekp_io,
+        ],
     );
     assert!(
         ekp_err
@@ -123,32 +102,20 @@ fn online_ls_verifies_recovery_key_authored_folders_and_export_refuses_unsynced_
 /// the listing named another document than the folder's signed head does.
 #[test]
 fn an_export_reads_the_name_document_that_the_signed_head_names() -> Result<(), CliError> {
-    let fill = 0x68;
-    let server = TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("transfer-misnamed")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
-    let mut env = make_transfer_env(Some(data_dir), &server, fill)?;
-    let src = tmp.path().join("src");
-    fs::create_dir_all(src.join("nested"))?;
-    fs::write(src.join("app.env"), "FOO=bar\n")?;
-    fs::write(src.join("nested/note.txt"), "hello")?;
-    let src_s = src.to_string_lossy().into_owned();
-    let mut run = |args: &[&str]| run_cli(&argv(args), &mut env, &mut MockIo::new());
-    run(&[
-        "restore-matrix-secrets",
-        &src_s,
-        "--name",
-        "Restored",
-        "--ephemeral",
-        "--env",
-        "development",
-    ])?;
+    let mut bench = TransferBench::start(0x68, "transfer-misnamed")?;
+    let src_s = write_nested_secrets(&bench)?;
+    bench.run(
+        &mut MockIo::new(),
+        &[
+            "restore-matrix-secrets",
+            &src_s,
+            "--name",
+            "Restored",
+            "--ephemeral",
+        ],
+    )?;
     {
-        let mut st = server
-            .state
-            .lock()
-            .map_err(|_| CliError::Runtime("mock server lock poisoned".to_owned()))?;
+        let mut st = bench.server.lock()?;
         let top = st
             .containers
             .values()
@@ -164,16 +131,12 @@ fn an_export_reads_the_name_document_that_the_signed_head_names() -> Result<(), 
         st.misnamed = [(top.0, nested.1), (nested.0, top.1)].into();
     }
 
-    let dest = tmp.path().join("out");
+    let dest = bench.tmp.path().join("out");
     let dest_s = dest.to_string_lossy().into_owned();
-    run(&[
-        "export-matrix-secrets",
-        &dest_s,
-        "--name",
-        "Restored",
-        "--env",
-        "development",
-    ])?;
+    bench.run(
+        &mut MockIo::new(),
+        &["export-matrix-secrets", &dest_s, "--name", "Restored"],
+    )?;
     assert_eq!(fs::read_to_string(dest.join("app.env"))?, "FOO=bar\n");
     assert_eq!(fs::read_to_string(dest.join("nested/note.txt"))?, "hello");
     Ok(())

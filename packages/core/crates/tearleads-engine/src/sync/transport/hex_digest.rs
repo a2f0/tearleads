@@ -6,17 +6,7 @@ use crate::sync::SyncError;
 #[inline(never)]
 #[must_use]
 pub fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
-    for &byte in bytes {
-        let hi = usize::from(byte >> 4);
-        let lo = usize::from(byte & 0x0f);
-        if let (Some(&h), Some(&l)) = (HEX.get(hi), HEX.get(lo)) {
-            out.push(char::from(h));
-            out.push(char::from(l));
-        }
-    }
-    out
+    tearleads_core::encode_lower_hex(bytes)
 }
 
 /// Returns `true` iff `value` is a 64-character lowercase SHA-256 hex digest.

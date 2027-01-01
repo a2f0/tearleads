@@ -15,6 +15,7 @@ import {
   type OrganizationGroupContainerResponse,
 } from "@tearleads/validators/response";
 import { and, asc, eq, or, sql } from "drizzle-orm";
+import { atCurrentContainerHead } from "../../access/read/currentHeadJoins";
 import { booleanExpression, jsonTextProperty } from "../../utils/postgresSql";
 
 export interface OrganizationContainerGrantRow {
@@ -108,20 +109,7 @@ export async function listOrganizationContainerGrantRows(input: {
       updatedAt: accessManifestHeads.updatedAt,
     })
     .from(accessManifestContainerGrantProjection)
-    .innerJoin(
-      accessManifestHeads,
-      and(
-        eq(accessManifestHeads.objectKind, "container"),
-        eq(
-          accessManifestHeads.objectId,
-          accessManifestContainerGrantProjection.containerId,
-        ),
-        eq(
-          accessManifestHeads.manifestHash,
-          accessManifestContainerGrantProjection.manifestHash,
-        ),
-      ),
-    )
+    .innerJoin(accessManifestHeads, atCurrentContainerHead())
     .innerJoin(
       accessManifests,
       eq(accessManifests.manifestHash, accessManifestHeads.manifestHash),

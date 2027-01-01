@@ -11,6 +11,19 @@ export type TransparencyAttachmentEventType =
   "attachment.bind" | "attachment.detach";
 export type TransparencyManagedPrincipalType = "organization" | "group";
 
+/** The container or document whose manifest chain a leaf belongs to. */
+type ManifestObject = {
+  readonly objectKind: TransparencyManifestObjectKind;
+  readonly objectId: string;
+  readonly organizationId: string;
+};
+
+/** Places a leaf in an organization, after the object's previous leaf. */
+type OrganizationChain = {
+  readonly organizationId: string;
+  readonly prevHash: string | null;
+};
+
 export type CanonicalTransparencyLeaf =
   | {
       readonly leafKind: "root_identity_pop";
@@ -29,67 +42,53 @@ export type CanonicalTransparencyLeaf =
       readonly keyEpoch: number;
       readonly userEncryptionKeyFingerprint: string;
     }
-  | {
+  | (OrganizationChain & {
       readonly leafKind: "principal_policy_head";
-      readonly organizationId: string;
       readonly principalType: TransparencyManagedPrincipalType;
       readonly principalId: string;
       readonly policyVersion: number;
-      readonly prevHash: string | null;
       readonly keyEpoch: number;
       readonly stateHash: string;
       readonly keyFingerprint: string;
-    }
-  | {
+    })
+  | (ManifestObject & {
       readonly leafKind: "access_manifest_head";
-      readonly objectKind: TransparencyManifestObjectKind;
-      readonly objectId: string;
-      readonly organizationId: string;
       readonly epoch: number;
       readonly prevHash: string | null;
       readonly manifestHash: string;
-    }
-  | {
+    })
+  | (OrganizationChain & {
       readonly leafKind: "document_content_key_bundle";
       readonly documentId: string;
-      readonly organizationId: string;
       readonly contentKeyEpoch: number;
-      readonly prevHash: string | null;
       readonly bundleHash: string;
       readonly linkSetManifestHash: string;
       readonly contentKeyCommitment: string;
-    }
-  | {
+    })
+  | (OrganizationChain & {
       readonly leafKind: "attachment_binding_event";
-      readonly organizationId: string;
       readonly documentId: string;
       readonly slotIdHash: string;
       readonly blobId: string;
       readonly bindingId: string;
       readonly previousBindingId: string | null;
       readonly eventType: TransparencyAttachmentEventType;
-      readonly prevHash: string | null;
       readonly eventHash: string;
       readonly documentManifestHash: string;
-    }
-  | {
+    })
+  | (ManifestObject & {
       readonly leafKind: "purge_proof";
-      readonly objectKind: TransparencyManifestObjectKind;
-      readonly objectId: string;
-      readonly organizationId: string;
       readonly prevHash: string;
       readonly eventHash: string;
       readonly sourceContainerId: string | null;
-    }
-  | {
+    })
+  | (OrganizationChain & {
       readonly leafKind: "document_content_head";
       readonly documentId: string;
-      readonly organizationId: string;
       readonly sequence: number;
-      readonly prevHash: string | null;
       readonly writeHeaderHash: string;
       readonly committedVersionVectorHash: string;
-    };
+    });
 
 export interface PreparedTransparencyLeaf {
   readonly canonicalLeafJson: string;

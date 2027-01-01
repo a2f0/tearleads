@@ -7,43 +7,19 @@
 
 use serde_json::json;
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
-use tearleads_client::repos::documents::{DocumentRecord, upsert_document};
-use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
-use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_client::repos::documents::upsert_document;
 use tearleads_client::subsystems::documents::RemovedSlotSightingWrite;
-use tearleads_core::canonical::{StringMap, device_signer_name};
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::keying::device::progress::{
-    AddedDevice, ChainAdvance, ChainDevice, HeldSigningKey, UserDeviceChain,
-};
-use tearleads_core::pqc::ml_dsa87_keygen;
-use tearleads_sqlite::NativeSqliteConnection;
-use zeroize::Zeroizing;
+use tearleads_core::canonical::device_signer_name;
+use tearleads_core::keying::device::progress::{AddedDevice, ChainAdvance, ChainDevice};
 
-use crate::sync::documents::document_pull::document_authorization_key;
-use crate::sync::documents::document_sync_types::DocumentSyncUpdateWire;
 use crate::sync::hex_lower;
-use crate::sync::keys::crypto_dek_wrap::compute_document_content_key_target_hash;
-use crate::sync::mutations::author::ContainerMutationAuthor;
-use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_attach_detach::persist_detach_sighting_writes;
-use crate::sync::runner::executor_authz::build_document_write_authorizations_for_updates;
 use crate::sync::runner::executor_principal_signers::resolve_policy_signers_for_bundle;
-use crate::sync::trust::device_chain::SyncedUserDeviceChain;
-use crate::test_support::synced_document;
-
-fn make_author(seed: u8) -> ContainerMutationAuthor {
-    let (pub_k, sec_k) = ml_dsa87_keygen(&[seed; 32]).unwrap();
-    ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "user-1".to_owned(),
-        signer_device_id: "dev-1".to_owned(),
-        signer_public_key: pub_k,
-        signer_secret_key: Zeroizing::new(sec_k),
-    }
-}
+use crate::sync::runner::fixtures::{
+    HistoricalDocument, added_device, chain_device, migrated_storage, note_executor, note_record,
+    signing_key, synced_chain,
+};
 
 struct PolicyChainFixture {
     exec: DefaultSyncLaneExecutor,
@@ -57,86 +33,45 @@ struct PolicyChainFixture {
 }
 
 fn make_policy_chain_fixture() -> PolicyChainFixture {
-    let (root_pub, _) = ml_dsa87_keygen(&[30; 32]).unwrap();
-    let (first_pub, _) = ml_dsa87_keygen(&[31; 32]).unwrap();
-    let (second_pub, _) = ml_dsa87_keygen(&[32; 32]).unwrap();
-    let root_fp = hex_lower(&sha256_bytes(&root_pub));
-    let d1_fp = hex_lower(&sha256_bytes(&first_pub));
-    let d2_fp = hex_lower(&sha256_bytes(&second_pub));
+    let (root_pub, root_fp) = signing_key(30);
+    let (first_pub, d1_fp) = signing_key(31);
+    let (second_pub, d2_fp) = signing_key(32);
     let d1_id = "11111111-1111-4111-8111-111111111111";
     let d2_id = "22222222-2222-4222-8222-222222222222";
     let (h1_b, h2_b, h3_b) = ([0x11_u8; 32], [0x22_u8; 32], [0x33_u8; 32]);
     let (h1, h2, h3) = (hex_lower(&h1_b), hex_lower(&h2_b), hex_lower(&h3_b));
 
-    let synced = SyncedUserDeviceChain {
-        chain: UserDeviceChain {
-            user_id: "alice".to_owned(),
-            root_signing_key_fingerprint: root_fp.clone(),
-            root_recovery_key_fingerprint: "a".repeat(64),
-            head_version: 3.0,
-            head_key_epoch: 2.0,
-            head_user_encryption_key_fingerprint: "b".repeat(64),
-            head_state_hash: Some(h3.clone()),
-            devices: vec![
-                ChainDevice {
-                    device_id: d1_id.to_owned(),
-                    signing_key_fingerprint: d1_fp.clone(),
-                    encapsulation_key_fingerprint: "c".repeat(64),
-                    added_at: "2026-04-07T00:00:00.000Z".to_owned(),
-                    active: false,
-                    signing_public_key: HeldSigningKey::Bytes(first_pub.clone()),
-                },
-                ChainDevice {
-                    device_id: d2_id.to_owned(),
-                    signing_key_fingerprint: d2_fp.clone(),
-                    encapsulation_key_fingerprint: "d".repeat(64),
-                    added_at: "2026-04-07T00:01:00.000Z".to_owned(),
-                    active: true,
-                    signing_public_key: HeldSigningKey::Bytes(second_pub.clone()),
-                },
-            ],
-            key_epoch_fingerprints: vec!["b".repeat(64)],
-        },
-        advance: ChainAdvance {
+    let second_at = "2026-04-07T00:01:00.000Z".to_owned();
+    let mut synced = synced_chain(
+        &root_fp,
+        3,
+        &h3,
+        vec![
+            chain_device(d1_id, &first_pub, "c", false),
+            ChainDevice {
+                added_at: second_at.clone(),
+                ..chain_device(d2_id, &second_pub, "d", true)
+            },
+        ],
+        ChainAdvance {
             head: None,
             state_hashes: vec![h1_b, h2_b, h3_b],
             removals: Vec::new(),
             added_devices: vec![
                 AddedDevice {
-                    device_id: d1_id.to_owned(),
-                    signing_public_key: encode_canonical_base64(&first_pub),
-                    signing_key_fingerprint: d1_fp.clone(),
-                    encapsulation_public_key: String::new(),
-                    encapsulation_key_fingerprint: "c".repeat(64),
-                    added_at: "2026-04-07T00:00:00.000Z".to_owned(),
-                    added_version: 1.0,
                     removed_version: Some(3.0),
+                    ..added_device(d1_id, &first_pub, "c", 1.0)
                 },
                 AddedDevice {
-                    device_id: d2_id.to_owned(),
-                    signing_public_key: encode_canonical_base64(&second_pub),
-                    signing_key_fingerprint: d2_fp.clone(),
-                    encapsulation_public_key: String::new(),
-                    encapsulation_key_fingerprint: "d".repeat(64),
-                    added_at: "2026-04-07T00:01:00.000Z".to_owned(),
-                    added_version: 2.0,
-                    removed_version: None,
+                    added_at: second_at,
+                    ..added_device(d2_id, &second_pub, "d", 2.0)
                 },
             ],
             opened_key_epochs: Vec::new(),
         },
-        checkpoint: UserDeviceChainCheckpoint {
-            identity_trust_domain: "http://127.0.0.1".to_owned(),
-            user_id: "alice".to_owned(),
-            root_signing_key_fingerprint: root_fp,
-            root_recovery_key_fingerprint: "a".repeat(64),
-            version: 3,
-            state_hash: h3.clone(),
-            updated_at: "2026-04-07T00:02:00.000Z".to_owned(),
-        },
-    };
-    let mut exec =
-        DefaultSyncLaneExecutor::new(make_author(1), CallerUnwrapKeys::default(), "note", 99);
+    );
+    synced.chain.head_key_epoch = 2.0;
+    let mut exec = note_executor(1, 99);
     exec.register_synced_user_chain(&root_pub, &synced).unwrap();
     PolicyChainFixture {
         exec,
@@ -180,187 +115,99 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
     let resolved = resolve(&valid_bundle).unwrap();
     assert_eq!(resolved.len(), 2);
 
-    // Refused: removed d1 signing under post-removal head h3.
-    let removed_at_h3 = json!({
-        "previousStates": [],
-        "currentState": state_json(1, &f.d1_at_h3, &f.d1_fp),
-    });
-    assert!(
-        resolve(&removed_at_h3)
+    for (case, earlier, current, reason) in [
+        (
+            "removed d1 signs under post-removal head h3",
+            None,
+            state_json(1, &f.d1_at_h3, &f.d1_fp),
+            "not active at cited chain state",
+        ),
+        // v1 already proved chain v3 (where d1 was removed), so v2 cannot be signed by
+        // removed d1 citing pre-removal h1.
+        (
+            "removed d1 signs after a state that proves its removal",
+            Some(state_json(1, &f.d2_at_h3, &f.d2_fp)),
+            state_json(2, &f.d1_at_h1, &f.d1_fp),
+            "already removed in an earlier policy state",
+        ),
+        (
+            "d2 cites h1, from before its enrollment",
+            None,
+            state_json(1, &f.d2_at_h1, &f.d2_fp),
+            "not active at cited chain state",
+        ),
+        (
+            "a device key signs under the root's name",
+            None,
+            state_json(1, "root", &f.d2_fp),
+            "disagrees with root key",
+        ),
+    ] {
+        let previous: Vec<_> = earlier
+            .into_iter()
+            .map(|state| json!({ "state": state }))
+            .collect();
+        let refusal = resolve(&json!({ "previousStates": previous, "currentState": current }))
             .unwrap_err()
-            .to_string()
-            .contains("not active at cited chain state")
-    );
-
-    // Refused: monotonicity — v1 already proved chain v3 (where d1 was removed),
-    // so v2 cannot be signed by removed d1 citing pre-removal h1.
-    let backdated = json!({
-        "previousStates": [{ "state": state_json(1, &f.d2_at_h3, &f.d2_fp) }],
-        "currentState": state_json(2, &f.d1_at_h1, &f.d1_fp),
-    });
-    assert!(
-        resolve(&backdated)
-            .unwrap_err()
-            .to_string()
-            .contains("already removed in an earlier policy state")
-    );
-
-    // Refused: pre-enrollment citation d2@h1.
-    let pre_enroll = json!({
-        "previousStates": [],
-        "currentState": state_json(1, &f.d2_at_h1, &f.d2_fp),
-    });
-    assert!(
-        resolve(&pre_enroll)
-            .unwrap_err()
-            .to_string()
-            .contains("not active at cited chain state")
-    );
-
-    // Refused: device key posing under root signer name.
-    let root_spoof = json!({
-        "previousStates": [],
-        "currentState": state_json(1, "root", &f.d2_fp),
-    });
-    assert!(
-        resolve(&root_spoof)
-            .unwrap_err()
-            .to_string()
-            .contains("disagrees with root key")
-    );
+            .to_string();
+        assert!(refusal.contains(reason), "{case}: {refusal}");
+    }
 }
 
 #[test]
 fn historical_authorization_builder_refills_targets_from_content_key_bundles() {
-    let ctr_mh = "3".repeat(64);
-    let hist_doc_mh = "2".repeat(64);
-    let cur_doc_mh = "1".repeat(64);
-    let target_obj = json!({
-        "containerId": "ctr-1",
-        "containerManifestHash": ctr_mh,
-        "containerKeyEpochId": "ep-1",
-        "containerKeyEpoch": 1,
-    });
-    let expected_target_hash =
-        compute_document_content_key_target_hash(&json!([target_obj])).unwrap();
-    let ctr_bundle = json!({
-        "manifestHash": ctr_mh,
-        "state": {
-            "containerId": "ctr-1",
-            "organizationId": "org-1",
-            "parentContainerId": null,
-            "parentManifestHash": null,
-            "referencedPrincipalHeads": [],
-        },
-    });
-    let doc_proj = json!({
-        "documentId": "doc-1",
-        "documentManifest": {
-            "manifestHash": cur_doc_mh,
-            "state": { "organizationId": "org-1", "linkedContainerIds": ["ctr-1"] },
-        },
-        "documentManifestHistory": [{
-            "manifestHash": hist_doc_mh,
-            "state": { "organizationId": "org-1", "linkedContainerIds": ["ctr-1"] },
-        }],
-        "documentKekTargets": {
-            "documentId": "doc-1",
-            "linkSetManifestHash": cur_doc_mh,
-            "documentKeyTargetHash": expected_target_hash,
-            "linkedContainerManifestHashes": [ctr_mh],
-            "linkedContainerKeyEpochIds": ["ep-1"],
-            "targets": [target_obj],
-        },
-        "contentKeyBundle": { "contentKeyEpoch": 2 },
-        "authorizingContainerPaths": [{
-            "path": [ctr_bundle],
-            "containerKeks": [],
-        }],
-    });
-    let hist_bundle = json!({
+    let document = HistoricalDocument::new();
+    let bundle = json!({
         "contentKeyEpoch": 1,
-        "linkSetManifestHash": hist_doc_mh,
-        "targetHash": expected_target_hash,
-        "targets": [target_obj],
+        "linkSetManifestHash": document.first_manifest_hash,
+        "targetHash": document.target_hash,
+        "targets": [document.target],
     });
-    let update = DocumentSyncUpdateWire {
-        id: "u-hist-fallback".to_owned(),
-        document_id: "doc-1".to_owned(),
-        access_epoch: 1,
-        author_fingerprint: "a".repeat(64),
-        created_at: "2026-04-07T00:00:00.000Z".to_owned(),
-        dependency_version_vector: String::new(),
-        partial_start_version_vector: String::new(),
-        partial_end_version_vector: String::new(),
-        plaintext_hash: "b".repeat(64),
-        encrypted_data: "{}".to_owned(),
-        write_header: json!({
-            "version": 1,
-            "accessManifestHash": hist_doc_mh,
-            "targetHash": expected_target_hash,
-            "dependencyManifestHashes": [ctr_mh],
-        }),
-        authorization_targets: None,
-    };
-
-    let map = build_document_write_authorizations_for_updates(
-        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&doc_proj),
-        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(&[hist_bundle]),
-        &[update],
-        &StringMap::new(),
-    )
-    .unwrap();
-    let hist_key = document_authorization_key(&hist_doc_mh, &expected_target_hash);
-    assert!(map.contains_key(&hist_key));
-    assert!(map.get(&hist_key).unwrap().historical);
+    let allowed = document.authorize(&document.target_hash, None, &[bundle]);
+    document.assert_allows_history(&allowed.unwrap());
 }
 
 #[test]
 fn detach_sighting_writes_persist_and_restore_across_restart() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
-    let _ = upsert_document(
-        &mut storage,
-        &DocumentRecord {
-            access_state_hash: Some("a".repeat(64)),
-            updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
-            ..synced_document("note", "loc-att", "doc-att")
-        },
-    )
-    .unwrap();
+    let mut storage = migrated_storage();
+    let _ = upsert_document(&mut storage, &note_record("loc-att", "doc-att", None)).unwrap();
+    let mut slots_after = |writes: &[(&str, RemovedSlotSightingWrite)], now_iso: &str| {
+        let writes: Vec<_> = writes
+            .iter()
+            .map(|(slot, write)| ((*slot).to_owned(), *write))
+            .collect();
+        persist_detach_sighting_writes(
+            &mut storage,
+            "note",
+            "loc-att",
+            "doc-att",
+            &writes,
+            now_iso,
+        )
+        .unwrap();
+        restore_attachment_slots(&mut storage, "note", "loc-att", "doc-att").unwrap()
+    };
 
-    persist_detach_sighting_writes(
-        &mut storage,
-        "note",
-        "loc-att",
-        "doc-att",
-        &[
-            ("slot-a".to_owned(), RemovedSlotSightingWrite::Record),
-            ("slot-b".to_owned(), RemovedSlotSightingWrite::Record),
-            ("slot-c".to_owned(), RemovedSlotSightingWrite::Keep),
-        ],
-        "2026-04-07T00:01:00.000Z",
-    )
-    .unwrap();
     assert_eq!(
-        restore_attachment_slots(&mut storage, "note", "loc-att", "doc-att").unwrap(),
-        vec!["slot-a".to_owned(), "slot-b".to_owned()]
+        slots_after(
+            &[
+                ("slot-a", RemovedSlotSightingWrite::Record),
+                ("slot-b", RemovedSlotSightingWrite::Record),
+                ("slot-c", RemovedSlotSightingWrite::Keep),
+            ],
+            "2026-04-07T00:01:00.000Z",
+        ),
+        ["slot-a", "slot-b"]
     );
 
-    persist_detach_sighting_writes(
-        &mut storage,
-        "note",
-        "loc-att",
-        "doc-att",
-        &[
-            ("slot-a".to_owned(), RemovedSlotSightingWrite::Forget),
-            ("slot-b".to_owned(), RemovedSlotSightingWrite::Keep),
-        ],
-        "2026-04-07T00:02:00.000Z",
-    )
-    .unwrap();
     assert_eq!(
-        restore_attachment_slots(&mut storage, "note", "loc-att", "doc-att").unwrap(),
-        vec!["slot-b".to_owned()]
+        slots_after(
+            &[
+                ("slot-a", RemovedSlotSightingWrite::Forget),
+                ("slot-b", RemovedSlotSightingWrite::Keep),
+            ],
+            "2026-04-07T00:02:00.000Z",
+        ),
+        ["slot-b"]
     );
 }

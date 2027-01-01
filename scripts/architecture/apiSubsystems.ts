@@ -221,6 +221,7 @@ export const apiSubsystems: readonly Subsystem[] = definePackageSubsystems(
         "utils/canonicalJson.ts",
         "utils/cursor.ts",
         "utils/databaseErrors.ts",
+        "utils/newestFirst.ts",
         "utils/pickFields.ts",
         "utils/postgresSql.ts",
         "utils/publishBestEffort.ts",

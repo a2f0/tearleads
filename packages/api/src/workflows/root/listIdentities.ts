@@ -1,12 +1,12 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { users } from "@tearleads/api-shared/schema";
 import { and, eq, gte, lt, type SQL } from "drizzle-orm";
+import { listedAfter, newestFirst } from "../../utils/newestFirst";
 import {
   type RootIdentitySummary,
   rootIdentitySelection,
   toRootIdentitySummary,
 } from "./identitySummary";
-import { listedAfter, newestFirst } from "./newestFirst";
 import { holdsRootSql } from "./operatorOrganization";
 
 interface ListRootIdentitiesInput {

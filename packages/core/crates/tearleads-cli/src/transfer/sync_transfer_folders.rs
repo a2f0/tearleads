@@ -5,44 +5,24 @@
 use cipher::KeyInit as _;
 use hmac::{Hmac, Mac};
 use serde_json::Value;
-use sha1::{Digest as _, Sha1};
 use sha2::Sha256;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::{get_container, upsert_container};
-use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
-};
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::crdt::{
-    create_document_with_peer_id, encode_base64, export_all_updates, get_import_blob_metadata,
-};
-use tearleads_engine::sync::document_push::{
-    DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
-};
-use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
-use tearleads_engine::sync::document_write::random_uuid_v4;
+use tearleads_engine::seed::deterministic::derive_stable_document_id;
+use tearleads_engine::seed::{ContainerDisplayTarget, push_created_container_display};
+use tearleads_engine::sync::document_push::DocumentPushOutcome;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::mutations::{
-    ContainerMutationAuthor, CreatedContainerResult, create_container,
-};
+use tearleads_engine::sync::mutations::create_container;
 use tearleads_host::account_store::NativeAccountStore;
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
-use crate::io_ctx::random_peer_id;
-use crate::sync_transfer::{PersonalAccountContext, extract_path_refs_and_hashes};
+use crate::sync_transfer::PersonalAccountContext;
 use crate::trace::Tracer;
 
-const CONTAINER_METADATA_APP_KIND: &str = "container-metadata";
-
 type HmacSha256 = Hmac<Sha256>;
-
-/// Matches `STABLE_DOCUMENT_ID_NAMESPACE_BYTES` in
-/// `packages/client-sdk/src/data/documents/shared/stableDocumentId.ts`.
-const STABLE_DOCUMENT_ID_NAMESPACE: [u8; 16] = [
-    0x7A, 0x1C, 0x94, 0xE0, 0x5B, 0x63, 0x4E, 0x11, 0x9F, 0x2D, 0xA8, 0x74, 0x36, 0xC1, 0x0E, 0x52,
-];
 
 /// Derives the deterministic v4-shaped UUID compatible with
 /// `deriveStableDocumentId` in `@tearleads/client-sdk`.
@@ -59,31 +39,6 @@ pub(crate) fn derive_restore_document_id(
     mac.update(input.as_bytes());
     let local_id = hex_lower(&mac.finalize().into_bytes());
     Ok(derive_stable_document_id(&local_id))
-}
-
-/// Derives a stable v4-shaped UUID from `local_id` via SHA-1 with
-/// [`STABLE_DOCUMENT_ID_NAMESPACE`], matching `deriveStableDocumentId`.
-#[must_use]
-pub(crate) fn derive_stable_document_id(local_id: &str) -> String {
-    let mut hasher = Sha1::new();
-    hasher.update(STABLE_DOCUMENT_ID_NAMESPACE);
-    hasher.update(local_id.as_bytes());
-    let digest = hasher.finalize();
-    let mut bytes = [0_u8; 16];
-    if let Some(prefix) = digest.get(..16) {
-        bytes.copy_from_slice(prefix);
-    }
-    bytes[6] = (bytes[6] & 0x0F) | 0x40;
-    bytes[8] = (bytes[8] & 0x3F) | 0x80;
-    let hex = hex_lower(&bytes);
-    format!(
-        "{}-{}-{}-{}-{}",
-        hex.get(0..8).unwrap_or_default(),
-        hex.get(8..12).unwrap_or_default(),
-        hex.get(12..16).unwrap_or_default(),
-        hex.get(16..20).unwrap_or_default(),
-        hex.get(20..32).unwrap_or_default(),
-    )
 }
 
 /// Created folder mapped back to its source tree node.
@@ -180,7 +135,7 @@ where
     R: RngPort + ?Sized,
 {
     let crypto = PureRustBulkCrypto;
-    let created = {
+    let (created, named) = {
         let trust_scope = env
             .account
             .sync
@@ -198,22 +153,30 @@ where
             env.rng,
             &mut env.account.sync.held_citations,
         );
-        create_container(
+        let created = create_container(
             &mut lane,
             parent_projection,
             &tearleads_engine::sync::mutations::CreateContainerSpec::default(),
             &mutation_ctx,
             env.known_keks,
-        )?
+        )?;
+        let named = push_created_container_display(
+            &mut lane,
+            &created,
+            ContainerDisplayTarget {
+                display_name: folder_name,
+                icon: None,
+            },
+            &env.account.author,
+            env.now_iso,
+        )?;
+        (created, named)
     };
-
-    push_container_display_name(
+    save_committed_name(
         env.store.db_mut(),
-        env.client,
-        env.rng,
-        &env.account.author,
-        &created,
+        &created.ack.container.container_id,
         folder_name,
+        &named,
         env.now_iso,
     )?;
 
@@ -246,90 +209,16 @@ where
     Ok(())
 }
 
-fn push_container_display_name<S, H, K, R>(
+/// Shows `folder_name` on the local folder once the server has taken it.
+fn save_committed_name<S: StoragePort + ?Sized>(
     storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    author: &ContainerMutationAuthor,
-    created: &CreatedContainerResult,
+    container_id: &str,
     folder_name: &str,
+    outcome: &DocumentPushOutcome,
     now_iso: &str,
-) -> Result<(), CliError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let crypto = PureRustBulkCrypto;
-    let peer_id = random_peer_id(rng)?;
-    let doc =
-        create_document_with_peer_id(peer_id).map_err(|e| CliError::Runtime(e.to_string()))?;
-    doc.get_map("container")
-        .insert("name", folder_name)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-    doc.commit();
-    let update_bytes = export_all_updates(&doc).map_err(|e| CliError::Runtime(e.to_string()))?;
-    let meta =
-        get_import_blob_metadata(&update_bytes).map_err(|e| CliError::Runtime(e.to_string()))?;
-    let update_id = random_uuid_v4(rng)?;
-
-    let container_id = &created.ack.container.container_id;
-    let history_row = DocumentHistoryUpdate {
-        id: format!("local:{update_id}"),
-        app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-        local_id: container_id.clone(),
-        update_data: encode_base64(&update_bytes),
-        created_at: now_iso.to_owned(),
-        state: HistoryUpdateState::QueuedLocal {
-            update_id,
-            partial: Some(PartialVersionRange {
-                start_version_vector: meta.partial_start_version_vector,
-                end_version_vector: meta.partial_end_version_vector.clone(),
-            }),
-            rekey_count: 0,
-        },
-    };
-    append_history_updates(storage, &[history_row])?;
-
-    let (path_refs, dep_hashes) = extract_path_refs_and_hashes(&created.writer_projection)?;
-    let frontier = DocumentPullFrontier {
-        document_id: created.ack.metadata_document.id.clone(),
-        content_key_epoch: created.ack.metadata_document.content_key_epoch,
-        expected_link_set_manifest_hash: created.ack.metadata_document.manifest_hash.clone(),
-        expected_target_hash: created.ack.metadata_document.target_hash.clone(),
-        local_version_vector: Some(meta.partial_end_version_vector),
-        max_page_updates: None,
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
-    };
-    let auth_path_refs = Value::Array(vec![Value::Array(path_refs)]);
-    let outcome = push_queued_document_updates(
-        storage,
-        client,
-        &crypto,
-        rng,
-        &DocumentPushRequest {
-            app_kind: CONTAINER_METADATA_APP_KIND,
-            local_id: container_id,
-            organization_id: &author.organization_id,
-            frontier: &frontier,
-            current_dek: created.metadata_document_dek.clone(),
-            authorizing_container_path_refs: &auth_path_refs,
-            dependency_manifest_hashes: &dep_hashes,
-            writer_user_id: &author.signer_user_id,
-            writer_device_id: &author.signer_device_id,
-            writer_public_key: &author.signer_public_key,
-            writer_secret_key: author.signer_secret_key.clone(),
-            content_key_bundle: None,
-            peer_signer_keys: None,
-            rekey_only_pass_count: 0,
-            now_iso,
-        },
-    )?;
+) -> Result<(), CliError> {
     match outcome {
-        DocumentPushOutcome::Synced { settled_count, .. } if settled_count >= 1 => {
+        DocumentPushOutcome::Synced { settled_count, .. } if *settled_count >= 1 => {
             if let Some(mut ctr) = get_container(storage, container_id)? {
                 ctr.display_name = Some(folder_name.to_owned());
                 now_iso.clone_into(&mut ctr.local_updated_at);

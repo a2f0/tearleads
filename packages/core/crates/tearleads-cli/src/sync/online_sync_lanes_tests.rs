@@ -39,7 +39,7 @@ use zeroize::Zeroizing;
 use crate::error::CliError;
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_lanes::DocumentBatchSyncOptions;
-use crate::online_sync_mock_attachments::empty_policy_evidence;
+use crate::online_sync_mock_answers::empty_policy_evidence;
 use crate::online_sync_mock_crypto::{
     CTR_ROOT, CryptoFixture, NOW, ORG_PERSONAL, USER_ID, build_container,
 };

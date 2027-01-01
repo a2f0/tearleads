@@ -20,7 +20,7 @@ pub(crate) use crate::sync::documents::document_push_seed::{
 pub(in crate::sync) use crate::sync::documents::document_push_settle::{
     rekey_sent_updates_after_conflict, settle_push_refusal, settle_push_success,
 };
-use crate::sync::documents::document_seal::{SealedUpdate, UpdateSeal};
+use crate::sync::documents::document_seal::{SealedUpdate, UpdateSeal, UpdateWriter};
 use crate::sync::documents::document_sync_wire::{
     DocumentOutgoingUpdateWire, DocumentPeerFrontier, DocumentPullFrontier,
     DocumentSyncConflictKind, DocumentSyncResponseWire, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
@@ -216,10 +216,12 @@ pub(in crate::sync) fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: Rng
         link_set_manifest_hash: &req.frontier.expected_link_set_manifest_hash,
         target_hash: &req.frontier.expected_target_hash,
         dependency_manifest_hashes: req.dependency_manifest_hashes,
-        writer_user_id: req.writer_user_id,
-        writer_device_id: req.writer_device_id,
-        writer_public_key: req.writer_public_key,
-        writer_secret_key: &req.writer_secret_key,
+        writer: UpdateWriter {
+            user_id: req.writer_user_id,
+            device_id: req.writer_device_id,
+            public_key: req.writer_public_key,
+            secret_key: &req.writer_secret_key,
+        },
         signed_at: req.now_iso,
     };
     let recovery_republish = queued

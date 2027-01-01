@@ -2,7 +2,7 @@
 //! `(s_b, t_a)` coalescing) and dual-timer freshness evaluation (`15m` normal,
 //! `24h` fail-closed ceiling).
 
-use super::json_read::{expect_exact_object, read_non_negative_u64};
+use super::json_read::Fields;
 use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
 use super::leaf_validate::safe_u64_to_f64;
 use crate::canonical::parse_canonical_json_within;
@@ -114,10 +114,9 @@ impl UnwitnessedCheckpointQueue {
         }
         let mut entries = Vec::with_capacity(items.len());
         for item in items {
-            let obj = expect_exact_object(item, &ENTRY_KEYS, ENTRY_LABEL)?;
-            let first_seen_unix_seconds =
-                read_non_negative_u64(obj, "firstSeenUnixSeconds", ENTRY_LABEL)?;
-            let tree_size = read_non_negative_u64(obj, "treeSize", ENTRY_LABEL)?;
+            let entry = Fields::exact(item, &ENTRY_KEYS, ENTRY_LABEL)?;
+            let first_seen_unix_seconds = entry.count("firstSeenUnixSeconds")?;
+            let tree_size = entry.count("treeSize")?;
             entries.push(UnwitnessedCheckpointEntry {
                 tree_size,
                 first_seen_unix_seconds,

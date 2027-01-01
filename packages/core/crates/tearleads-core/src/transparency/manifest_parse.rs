@@ -3,21 +3,22 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fmt::Display;
 
 use super::c2sp::ED25519_PUBLIC_KEY_BYTES;
 use super::checkpoint::WitnessCosignatureAlgorithm;
 use super::envelope_parse::MAX_ENVELOPE_LOGS;
-use super::json_read;
+use super::json_read::{Fields, invalid_shape};
 use super::leaf_validate::safe_u64_to_f64;
 use super::manifest::{
     GenesisSnapshotAnchor, SourceCheckpointAnchor, TRANSPARENCY_TRUST_MANIFEST_VERSION,
     TransparencyDeploymentTier, TransparencyTrustManifest, TrustedTransparencyLog,
 };
 use super::witness::{MAX_WITNESS_COSIGNATURES, PinnedWitnessKey};
-use crate::canonical::{CanonicalJson, CanonicalObject, parse_canonical_json_within};
+use crate::canonical::{CanonicalJson, parse_canonical_json_within};
 use crate::keying::base64::{decode_canonical_base64_of_length, encode_canonical_base64};
 use crate::keying::limits::MAX_KEYING_ARTIFACT_VALUES;
-use crate::keying::{Draft, KeyingResult, KeyingVerificationCode, canonical_text, refuse};
+use crate::keying::{Draft, KeyingResult, KeyingVerificationCode, canonical_text};
 use crate::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
 
 const MANIFEST_LABEL: &str = "transparency trust manifest";
@@ -40,48 +41,34 @@ const GENESIS_KEYS: [&str; 3] = ["logRoot", "sourceCheckpoint", "treeSize"];
 const SOURCE_KEYS: [&str; 4] = ["breakGlassDr", "logId", "logRoot", "treeSize"];
 const WITNESS_KEYS: [&str; 3] = ["algorithm", "publicKey", "witnessId"];
 
-fn parse_tier(text: &str) -> KeyingResult<TransparencyDeploymentTier> {
-    match text {
-        "local" => Ok(TransparencyDeploymentTier::Local),
-        "staging" => Ok(TransparencyDeploymentTier::Staging),
-        "prod" => Ok(TransparencyDeploymentTier::Production),
-        _ => refuse(
+/// A number of witnesses.
+fn read_witness_count(log: &Fields<'_>, key: &str) -> KeyingResult<usize> {
+    let count = usize::try_from(log.count(key)?).unwrap_or(usize::MAX);
+    if count > MAX_WITNESS_COSIGNATURES {
+        return Err(log.refusal(
             KeyingVerificationCode::InvalidShape,
-            "transparency trust manifest.tier must be 'local', 'staging', or 'prod'",
-        ),
+            key,
+            format_args!("exceeds maximum bound of {MAX_WITNESS_COSIGNATURES}"),
+        ));
     }
+    Ok(count)
 }
 
-fn read_bool(record: &CanonicalObject<'_>, key: &str, label: &str) -> KeyingResult<bool> {
-    match record.get(key) {
-        Some(CanonicalJson::Bool(val)) => Ok(*val),
-        _ => refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("{label}.{key} must be a boolean"),
-        ),
-    }
-}
-
-fn read_usize_bounded(
-    record: &CanonicalObject<'_>,
+/// The key that `text` of `key` spells, which has the length `expected` says.
+fn decode_public_key(
+    fields: &Fields<'_>,
     key: &str,
-    max_value: usize,
-    label: &str,
-) -> KeyingResult<usize> {
-    let raw = json_read::read_non_negative_u64(record, key, label)?;
-    let parsed = usize::try_from(raw).map_err(|_| {
-        crate::keying::KeyingRefusal::verification(
+    text: &str,
+    length: usize,
+    expected: impl Display,
+) -> KeyingResult<Vec<u8>> {
+    decode_canonical_base64_of_length(text, length).ok_or_else(|| {
+        fields.refusal(
             KeyingVerificationCode::InvalidShape,
-            format!("{label}.{key} exceeds platform usize bound"),
+            key,
+            format_args!("must be canonical base64 of {expected}"),
         )
-    })?;
-    if parsed > max_value {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("{label}.{key} exceeds maximum bound of {max_value}"),
-        );
-    }
-    Ok(parsed)
+    })
 }
 
 fn parse_source_checkpoint(
@@ -90,46 +77,48 @@ fn parse_source_checkpoint(
     if matches!(value, CanonicalJson::Null) {
         return Ok(None);
     }
-    let rec = json_read::expect_exact_object(value, &SOURCE_KEYS, SOURCE_LABEL)?;
+    let source = Fields::exact(value, &SOURCE_KEYS, SOURCE_LABEL)?;
     Ok(Some(SourceCheckpointAnchor {
-        log_id: json_read::read_string(rec, "logId", SOURCE_LABEL)?,
-        tree_size: json_read::read_positive_u64(rec, "treeSize", SOURCE_LABEL)?,
-        log_root: json_read::read_hash(rec, "logRoot", SOURCE_LABEL)?,
-        break_glass_dr: read_bool(rec, "breakGlassDr", SOURCE_LABEL)?,
+        log_id: source.text("logId")?,
+        tree_size: source.positive("treeSize")?,
+        log_root: source.hash("logRoot")?,
+        break_glass_dr: source.flag("breakGlassDr")?,
     }))
 }
 
 fn parse_genesis_anchor(value: &CanonicalJson<'_>) -> KeyingResult<GenesisSnapshotAnchor> {
-    let rec = json_read::expect_exact_object(value, &GENESIS_KEYS, GENESIS_LABEL)?;
-    let source_val = json_read::read_required_field(rec, "sourceCheckpoint", GENESIS_LABEL)?;
+    let anchor = Fields::exact(value, &GENESIS_KEYS, GENESIS_LABEL)?;
+    let source_val = anchor.required("sourceCheckpoint")?;
     Ok(GenesisSnapshotAnchor {
-        tree_size: json_read::read_non_negative_u64(rec, "treeSize", GENESIS_LABEL)?,
-        log_root: json_read::read_hash(rec, "logRoot", GENESIS_LABEL)?,
+        tree_size: anchor.count("treeSize")?,
+        log_root: anchor.hash("logRoot")?,
         source_checkpoint: parse_source_checkpoint(source_val)?,
     })
 }
 
 fn parse_pinned_witness(value: &CanonicalJson<'_>) -> KeyingResult<PinnedWitnessKey> {
-    let rec = json_read::expect_exact_object(value, &WITNESS_KEYS, WITNESS_LABEL)?;
-    let witness_id = json_read::read_string(rec, "witnessId", WITNESS_LABEL)?;
-    let alg_text = json_read::read_string(rec, "algorithm", WITNESS_LABEL)?;
+    let witness = Fields::exact(value, &WITNESS_KEYS, WITNESS_LABEL)?;
+    let witness_id = witness.text("witnessId")?;
+    let alg_text = witness.text("algorithm")?;
     let algorithm = WitnessCosignatureAlgorithm::parse(&alg_text).ok_or_else(|| {
-        crate::keying::KeyingRefusal::verification(
+        witness.refusal(
             KeyingVerificationCode::InvalidShape,
-            "pinned transparency witness.algorithm is unsupported",
+            "algorithm",
+            "is unsupported",
         )
     })?;
     let expected_len = match algorithm {
         WitnessCosignatureAlgorithm::Ed25519CosignatureV1 => ED25519_PUBLIC_KEY_BYTES,
         WitnessCosignatureAlgorithm::TearleadsMlDsa87 => ML_DSA87_PUBLIC_KEY_BYTES,
     };
-    let raw_pk = json_read::read_string(rec, "publicKey", WITNESS_LABEL)?;
-    let public_key = decode_canonical_base64_of_length(&raw_pk, expected_len).ok_or_else(|| {
-        crate::keying::KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            "pinned transparency witness.publicKey must be canonical base64 of valid key length",
-        )
-    })?;
+    let raw_pk = witness.text("publicKey")?;
+    let public_key = decode_public_key(
+        &witness,
+        "publicKey",
+        &raw_pk,
+        expected_len,
+        "valid key length",
+    )?;
     Ok(PinnedWitnessKey {
         witness_id,
         algorithm,
@@ -138,68 +127,40 @@ fn parse_pinned_witness(value: &CanonicalJson<'_>) -> KeyingResult<PinnedWitness
 }
 
 fn parse_trusted_log(value: &CanonicalJson<'_>) -> KeyingResult<TrustedTransparencyLog> {
-    let rec = json_read::expect_exact_object(value, &LOG_KEYS, LOG_LABEL)?;
-    let log_id = json_read::read_string(rec, "logId", LOG_LABEL)?;
-    let raw_ml_dsa = json_read::read_string(rec, "logMlDsa87PublicKey", LOG_LABEL)?;
-    let log_ml_dsa87_public_key = decode_canonical_base64_of_length(
+    let log = Fields::exact(value, &LOG_KEYS, LOG_LABEL)?;
+    let log_id = log.text("logId")?;
+    let raw_ml_dsa = log.text("logMlDsa87PublicKey")?;
+    let log_ml_dsa87_public_key = decode_public_key(
+        &log,
+        "logMlDsa87PublicKey",
         &raw_ml_dsa,
         ML_DSA87_PUBLIC_KEY_BYTES,
-    )
-    .ok_or_else(|| {
-        crate::keying::KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            "trusted transparency log.logMlDsa87PublicKey must be canonical base64 of 2592 bytes",
-        )
-    })?;
-    let c2sp_ed25519_public_key = match json_read::read_nullable_string(
-        rec,
-        "c2spEd25519PublicKey",
-        LOG_LABEL,
-    )? {
+        format_args!("{ML_DSA87_PUBLIC_KEY_BYTES} bytes"),
+    )?;
+    let c2sp_ed25519_public_key = match log.nullable_text("c2spEd25519PublicKey")? {
         None => None,
         Some(raw) => {
-            let bytes = decode_canonical_base64_of_length(&raw, ED25519_PUBLIC_KEY_BYTES)
-                .ok_or_else(|| {
-                    crate::keying::KeyingRefusal::verification(
-                        KeyingVerificationCode::InvalidShape,
-                        "trusted transparency log.c2spEd25519PublicKey must be canonical base64 of 32 bytes",
-                    )
-                })?;
-            let mut arr = [0_u8; ED25519_PUBLIC_KEY_BYTES];
-            arr.copy_from_slice(&bytes);
-            Some(arr)
+            let bytes = decode_public_key(
+                &log,
+                "c2spEd25519PublicKey",
+                &raw,
+                ED25519_PUBLIC_KEY_BYTES,
+                format_args!("{ED25519_PUBLIC_KEY_BYTES} bytes"),
+            )?;
+            let mut key = [0_u8; ED25519_PUBLIC_KEY_BYTES];
+            key.copy_from_slice(&bytes);
+            Some(key)
         }
     };
-    let genesis_anchor = parse_genesis_anchor(json_read::read_required_field(
-        rec,
-        "genesisAnchor",
-        LOG_LABEL,
-    )?)?;
-    let raw_witnesses = json_read::read_bounded_array(
-        rec,
-        "witnesses",
-        MAX_WITNESS_COSIGNATURES,
-        LOG_LABEL,
-        json_read::ArrayCapError::Static(
-            "trusted transparency log.witnesses exceeds maximum cap of 64",
-        ),
-    )?;
-    let witnesses = raw_witnesses
+    let genesis_anchor = parse_genesis_anchor(log.required("genesisAnchor")?)?;
+    let limit = format_args!("cap of {MAX_WITNESS_COSIGNATURES}");
+    let witnesses = log
+        .items("witnesses", MAX_WITNESS_COSIGNATURES, limit)?
         .iter()
         .map(parse_pinned_witness)
         .collect::<KeyingResult<Vec<_>>>()?;
-    let required_witnesses = read_usize_bounded(
-        rec,
-        "requiredWitnesses",
-        MAX_WITNESS_COSIGNATURES,
-        LOG_LABEL,
-    )?;
-    let max_colluding_faults = read_usize_bounded(
-        rec,
-        "maxColludingFaults",
-        MAX_WITNESS_COSIGNATURES,
-        LOG_LABEL,
-    )?;
+    let required_witnesses = read_witness_count(&log, "requiredWitnesses")?;
+    let max_colluding_faults = read_witness_count(&log, "maxColludingFaults")?;
     Ok(TrustedTransparencyLog {
         log_id,
         log_ml_dsa87_public_key,
@@ -225,25 +186,21 @@ pub fn parse_transparency_trust_manifest(json: &str) -> KeyingResult<Transparenc
 pub(crate) fn parse_transparency_trust_manifest_value(
     value: &CanonicalJson<'_>,
 ) -> KeyingResult<TransparencyTrustManifest> {
-    let rec = json_read::expect_exact_object(value, &MANIFEST_KEYS, MANIFEST_LABEL)?;
-    json_read::check_version(rec, TRANSPARENCY_TRUST_MANIFEST_VERSION, MANIFEST_LABEL)?;
-    let tier = parse_tier(&json_read::read_string(rec, "tier", MANIFEST_LABEL)?)?;
-    let global_log = parse_trusted_log(json_read::read_required_field(
-        rec,
-        "globalLog",
-        MANIFEST_LABEL,
-    )?)?;
-    let Some(CanonicalJson::Object(raw_shards)) = rec.get("orgShards") else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
+    let fields = Fields::exact(value, &MANIFEST_KEYS, MANIFEST_LABEL)?
+        .at_version(TRANSPARENCY_TRUST_MANIFEST_VERSION)?;
+    let tier = TransparencyDeploymentTier::parse(&fields.text("tier")?).ok_or_else(|| {
+        invalid_shape("transparency trust manifest.tier must be 'local', 'staging', or 'prod'")
+    })?;
+    let global_log = parse_trusted_log(fields.required("globalLog")?)?;
+    let Some(CanonicalJson::Object(raw_shards)) = fields.get("orgShards") else {
+        return Err(invalid_shape(
             "transparency trust manifest.orgShards must be an object",
-        );
+        ));
     };
     if raw_shards.entries().len() >= MAX_ENVELOPE_LOGS {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
+        return Err(invalid_shape(
             "transparency trust manifest.orgShards exceeds maximum cap of 63",
-        );
+        ));
     }
     let mut org_shards = BTreeMap::new();
     for (org_id, shard_val) in raw_shards.entries() {

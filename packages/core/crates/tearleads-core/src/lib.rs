@@ -4,6 +4,9 @@
 //! network dependencies. All callers communicate via explicit data types or
 //! generated Protobuf RPC service dispatchers over `RpcRequest`/`RpcResponse`.
 
+#[macro_use]
+mod names;
+
 /// Canonical JSON, domain-separated framing, and signer names.
 pub mod canonical;
 /// AES-256-GCM and ML-KEM-1024 key wraps.
@@ -65,6 +68,21 @@ pub fn encode_lower_hex(bytes: &[u8]) -> String {
             out.push(char::from(hi_ch));
             out.push(char::from(lo_ch));
         }
+    }
+    out
+}
+
+/// The lowercase RFC 4122 UUID of `bytes`, with the version 4 and variant bits set.
+#[must_use]
+pub fn uuid_v4_from_bytes(mut bytes: [u8; 16]) -> String {
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let mut out = String::with_capacity(36);
+    for (at, byte) in bytes.iter().enumerate() {
+        if matches!(at, 4 | 6 | 8 | 10) {
+            out.push('-');
+        }
+        out.push_str(&encode_lower_hex(&[*byte]));
     }
     out
 }

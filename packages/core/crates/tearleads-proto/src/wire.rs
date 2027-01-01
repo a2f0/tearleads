@@ -63,7 +63,7 @@ macro_rules! wire_enums {
 /// Reads the variant that a wire value names, with its fields. Returns from the calling
 /// function if the value is unknown, as `invalid <wire name>` or with the text after `else`.
 /// As in [`wire_enums!`](crate::wire_enums), every wire variant has to be named, and those
-/// after a `;` are refused.
+/// after a `;` are refused. `Unspecified` is refused too, unless the list gives it a value.
 ///
 /// ```ignore
 /// let state = read_variant!(req.status, proto::PdfPreviewStatus => PdfPreviewState {
@@ -98,6 +98,7 @@ macro_rules! read_variant {
     } $(else $refusal:literal)?) => {
         match $ns::$wire::try_from($raw) {
             $(Ok($ns::$wire::$variant) => $value,)+
+            #[allow(unreachable_patterns, reason = "the list may give `Unspecified` a value")]
             Ok($ns::$wire::Unspecified $($(| $ns::$wire::$refused)+)?) | Err(_) => {
                 return Err($crate::UnknownVariant(
                     $crate::read_variant!(@refusal $wire $($refusal)?),

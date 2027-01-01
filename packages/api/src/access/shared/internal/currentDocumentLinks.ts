@@ -4,25 +4,7 @@ import {
   accessManifestHeads,
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
-
-/**
- * Current document links are the link projection of each document's current
- * manifest head: the same signed `linkedContainerIds` authorization reads,
- * with no separately materialized copy to keep in step.
- */
-function currentDocumentHead(): SQL | undefined {
-  return and(
-    eq(
-      accessManifestHeads.manifestHash,
-      accessManifestDocumentLinkProjection.manifestHash,
-    ),
-    eq(accessManifestHeads.objectKind, "document"),
-    eq(
-      accessManifestHeads.objectId,
-      accessManifestDocumentLinkProjection.documentId,
-    ),
-  );
-}
+import { atCurrentDocumentHead } from "./manifests/currentHeadJoins";
 
 /** Containers the document's current manifest head links, sorted. */
 export async function listCurrentDocumentContainerIds(
@@ -32,7 +14,7 @@ export async function listCurrentDocumentContainerIds(
   const rows = await executor
     .select({ containerId: accessManifestDocumentLinkProjection.containerId })
     .from(accessManifestDocumentLinkProjection)
-    .innerJoin(accessManifestHeads, currentDocumentHead())
+    .innerJoin(accessManifestHeads, atCurrentDocumentHead())
     .where(eq(accessManifestDocumentLinkProjection.documentId, documentId))
     .orderBy(accessManifestDocumentLinkProjection.containerId);
   return rows.map((row) => row.containerId);
@@ -47,7 +29,7 @@ export async function listDocumentsCurrentlyLinkedToContainers(
   const rows = await executor
     .select({ documentId: accessManifestDocumentLinkProjection.documentId })
     .from(accessManifestDocumentLinkProjection)
-    .innerJoin(accessManifestHeads, currentDocumentHead())
+    .innerJoin(accessManifestHeads, atCurrentDocumentHead())
     .where(
       inArray(accessManifestDocumentLinkProjection.containerId, [
         ...containerIds,
@@ -67,7 +49,7 @@ export function containerHasCurrentDocumentLink(input: {
   return sql`exists (
     select 1
     from ${accessManifestDocumentLinkProjection}
-    inner join ${accessManifestHeads} on ${currentDocumentHead()}
+    inner join ${accessManifestHeads} on ${atCurrentDocumentHead()}
     where ${accessManifestDocumentLinkProjection.containerId} = ${input.containerId}
       and ${accessManifestDocumentLinkProjection.documentId} <> ${input.exceptDocumentId}
   )`;
@@ -82,7 +64,7 @@ export async function hasCurrentDocumentLink(input: {
   const [row] = await input.executor
     .select({ documentId: accessManifestDocumentLinkProjection.documentId })
     .from(accessManifestDocumentLinkProjection)
-    .innerJoin(accessManifestHeads, currentDocumentHead())
+    .innerJoin(accessManifestHeads, atCurrentDocumentHead())
     .where(
       and(
         eq(accessManifestDocumentLinkProjection.containerId, input.containerId),

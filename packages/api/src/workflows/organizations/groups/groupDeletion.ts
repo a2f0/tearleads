@@ -12,6 +12,7 @@ import {
   principalStatePayloads,
 } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
+import { atCurrentContainerHead } from "../../../access/read/currentHeadJoins";
 import { OrganizationManagerError } from "../errors";
 import { wasOrganizationGroupDeleted } from "./groupTombstone";
 
@@ -32,20 +33,7 @@ async function hasCurrentContainerGrant(input: {
       containers,
       eq(containers.id, accessManifestContainerGrantProjection.containerId),
     )
-    .innerJoin(
-      accessManifestHeads,
-      and(
-        eq(accessManifestHeads.objectKind, "container"),
-        eq(
-          accessManifestHeads.objectId,
-          accessManifestContainerGrantProjection.containerId,
-        ),
-        eq(
-          accessManifestHeads.manifestHash,
-          accessManifestContainerGrantProjection.manifestHash,
-        ),
-      ),
-    )
+    .innerJoin(accessManifestHeads, atCurrentContainerHead())
     .where(
       and(
         eq(accessManifestContainerGrantProjection.subjectType, "group"),

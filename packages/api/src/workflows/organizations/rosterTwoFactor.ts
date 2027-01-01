@@ -4,7 +4,7 @@ import type { UpdateOrganizationRosterTwoFactorRequest } from "@tearleads/valida
 import type { OrganizationDirectoryUserResponse } from "@tearleads/validators/response";
 import { and, eq, ne } from "drizzle-orm";
 import { OrganizationManagerError } from "./errors";
-import { requireSerializedOrganizationMutationAccess } from "./mutationAccess";
+import { withSerializedOrganizationMutation } from "./mutationAccess";
 import { appendOrganizationReadModelChangeInTransaction } from "./readModel/readModelChanges";
 import {
   loadOrganizationRosterEntry,
@@ -30,14 +30,8 @@ export async function runUpdateOrganizationRosterTwoFactorWorkflow(
   sessionUserId: string,
   input: UpdateOrganizationRosterTwoFactorRequest,
 ): Promise<RosterTwoFactorUpdate> {
-  return db.transaction(async (tx) => {
-    await requireSerializedOrganizationMutationAccess({
-      organizationId,
-      requireAdmin: true,
-      tx,
-      userId: sessionUserId,
-    });
-
+  const access = { organizationId, requireAdmin: true, userId: sessionUserId };
+  return withSerializedOrganizationMutation(db, access, async (tx) => {
     const [updatedRosterEntry] = await tx
       .update(organizationRosterEntries)
       .set({ twoFactorRequired: input.required, updatedAt: new Date() })

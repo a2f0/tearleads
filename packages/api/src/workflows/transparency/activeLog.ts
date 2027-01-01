@@ -158,54 +158,25 @@ export async function enqueuePrincipalPolicyTransparencyLeaf(
   ]);
 }
 
-async function enqueueAccessManifestTransparencyLeaf(
+export async function enqueueAccessManifestTransparencyLeaf(
   tx: DatabaseTransaction,
-  objectKind: "container" | "document",
-  objectId: string,
-  manifest: {
-    readonly manifestHash: string;
-    readonly state: {
-      readonly epoch: number;
-      readonly organizationId: string;
-      readonly previousManifestHash: string | null;
-    };
-  },
+  {
+    manifestHash,
+    state,
+  }: VerifiedContainerAccessManifest | VerifiedDocumentLinkSetManifest,
 ): Promise<void> {
   await enqueueActiveTransparencyLeaves(tx, [
     {
-      epoch: manifest.state.epoch,
+      epoch: state.epoch,
       leafKind: "access_manifest_head",
-      manifestHash: manifest.manifestHash,
-      objectId,
-      objectKind,
-      organizationId: manifest.state.organizationId,
-      prevHash: manifest.state.previousManifestHash,
+      manifestHash,
+      ...("documentId" in state
+        ? { objectId: state.documentId, objectKind: "document" }
+        : { objectId: state.containerId, objectKind: "container" }),
+      organizationId: state.organizationId,
+      prevHash: state.previousManifestHash,
     },
   ]);
-}
-
-export async function enqueueContainerManifestTransparencyLeaf(
-  tx: DatabaseTransaction,
-  manifest: VerifiedContainerAccessManifest,
-): Promise<void> {
-  await enqueueAccessManifestTransparencyLeaf(
-    tx,
-    "container",
-    manifest.state.containerId,
-    manifest,
-  );
-}
-
-export async function enqueueDocumentManifestTransparencyLeaf(
-  tx: DatabaseTransaction,
-  manifest: VerifiedDocumentLinkSetManifest,
-): Promise<void> {
-  await enqueueAccessManifestTransparencyLeaf(
-    tx,
-    "document",
-    manifest.state.documentId,
-    manifest,
-  );
 }
 
 export async function enqueueDocumentContentKeyBundleTransparencyLeaf(

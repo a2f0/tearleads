@@ -4,28 +4,17 @@ import {
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
 import type { CoLocatedSyncNetworkOptions } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { waitFor } from "../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
 import {
   createDirectEngineTransport,
   createEngineClient,
   createRemoteEngineTransport,
   type EngineWasmSyncStatus,
 } from ".";
+import { jsonResponse } from "./engineClient.testUtils";
 
 const hasNative = isNativeLibraryAvailable();
 const CLAIM_TOKEN = "claim-nonce-sdk-auth-org-0123456789abc";
-
-async function waitFor<T>(
-  predicate: () => T | undefined,
-  timeoutMs = 3_000,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const val = predicate();
-    if (val !== undefined) return val;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`Timed out after ${timeoutMs}ms`);
-}
 
 describe.if(hasNative)(
   "EngineClient auth, org, sync, and query direct & remote transport parity",
@@ -46,31 +35,22 @@ describe.if(hasNative)(
         const url = typeof input === "string" ? input : String(input);
         seenUrls.push(url);
         if (url.endsWith("/organization-memberships")) {
-          return new Response(
-            JSON.stringify({
-              memberships: [
-                {
-                  isPersonalOrganizationOwner: true,
-                  leaveRequestedAt: null,
-                  organizationId: "org-w6b",
-                  syncPaused: false,
-                },
-              ],
-              revision: "rev-w6b",
-            }),
-            { headers: { "content-type": "application/json" }, status: 200 },
-          );
-        }
-        if (url.endsWith("/auth/sessions")) {
-          return new Response(JSON.stringify({ sessions: [] }), {
-            headers: { "content-type": "application/json" },
-            status: 200,
+          return jsonResponse({
+            memberships: [
+              {
+                isPersonalOrganizationOwner: true,
+                leaveRequestedAt: null,
+                organizationId: "org-w6b",
+                syncPaused: false,
+              },
+            ],
+            revision: "rev-w6b",
           });
         }
-        return new Response(JSON.stringify({}), {
-          headers: { "content-type": "application/json" },
-          status: 200,
-        });
+        if (url.endsWith("/auth/sessions")) {
+          return jsonResponse({ sessions: [] });
+        }
+        return jsonResponse({});
       };
 
       const client = createEngineClient(
