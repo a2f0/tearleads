@@ -42,10 +42,8 @@ function isTxControlSql(sql: string): boolean {
   return txControlPattern.test(sql.trim());
 }
 
-function extractDbInventoryCounts(db: Record<string, unknown>, path: string) {
+function extractDbAuditCounts(db: Record<string, unknown>, path: string) {
   return {
-    columns: requireFiniteNumber(db, "columnCount", path),
-    indexes: requireFiniteNumber(db, "indexCount", path),
     duplicateIndexes: requireArray(db, "duplicateIndexes", path).length,
     unreadTables: requireArray(db, "unreadTables", path).length,
     unreadColumns: requireArray(db, "unreadColumns", path).length,
@@ -85,14 +83,18 @@ export async function extractInventoryMetrics(
   return {
     postgres: {
       tables: num(pg, "tableCount"),
+      columns: num(pg, "columnCount"),
+      indexes: num(pg, "indexCount"),
       migrations: num(pg, "migrationCount"),
-      ...extractDbInventoryCounts(pg, path),
+      ...extractDbAuditCounts(pg, path),
     },
     sqlite: {
       totalTables: num(sq, "totalTableCount"),
       sdkTables: num(sq, "sdkTableCount"),
       appProjectionTables: num(sq, "appProjectionTableCount"),
-      ...extractDbInventoryCounts(sq, path),
+      columns: num(sq, "columnCount"),
+      indexes: num(sq, "indexCount"),
+      ...extractDbAuditCounts(sq, path),
     },
     openapi: {
       paths: num(oa, "pathCount"),

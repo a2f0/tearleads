@@ -74,10 +74,8 @@ function parseObjectList<T>(
   );
 }
 
-function parseDbInventoryCounts({ num }: RowReaders) {
+function parseDbAuditCounts({ num }: RowReaders) {
   return {
-    columns: num("columns"),
-    indexes: num("indexes"),
     duplicateIndexes: num("duplicateIndexes"),
     unreadTables: num("unreadTables"),
     unreadColumns: num("unreadColumns"),
@@ -108,14 +106,18 @@ export function parseInventorySection(
   return {
     postgres: {
       tables: pg.num("tables"),
+      columns: pg.num("columns"),
+      indexes: pg.num("indexes"),
       migrations: pg.num("migrations"),
-      ...parseDbInventoryCounts(pg),
+      ...parseDbAuditCounts(pg),
     },
     sqlite: {
       totalTables: sq.num("totalTables"),
       sdkTables: sq.num("sdkTables"),
       appProjectionTables: sq.num("appProjectionTables"),
-      ...parseDbInventoryCounts(sq),
+      columns: sq.num("columns"),
+      indexes: sq.num("indexes"),
+      ...parseDbAuditCounts(sq),
     },
     openapi: {
       paths: oa.num("paths"),
@@ -133,19 +135,13 @@ export function parseInventorySection(
   };
 }
 
-function parseCanarySharedFields({ num, opt }: RowReaders) {
+function parseCanaryWirePrefix({ num, opt }: RowReaders) {
   return {
     wallMs: num("wallMs"),
     requests: opt("requests"),
     requestBytes: opt("requestBytes"),
     responseBytes: opt("responseBytes"),
     redundantBytes: opt("redundantBytes"),
-    exactHeadRereads: opt("exactHeadRereads"),
-    apiStatements: opt("apiStatements"),
-    apiTxStatements: opt("apiTxStatements"),
-    apiPureReadRepeats: opt("apiPureReadRepeats"),
-    clientSqlStatements: opt("clientSqlStatements"),
-    clientSqlMaxHoldMs: opt("clientSqlMaxHoldMs"),
   };
 }
 
@@ -158,18 +154,24 @@ export function parseCanariesSection(
   const { num, opt } = fields;
   return {
     canaryCount: num("canaryCount"),
-    ...parseCanarySharedFields(fields),
+    ...parseCanaryWirePrefix(fields),
     echoBytes: opt("echoBytes"),
     redeliveredBytes: opt("redeliveredBytes"),
     reDownloadedUploadBytes: opt("reDownloadedUploadBytes"),
+    exactHeadRereads: opt("exactHeadRereads"),
     manifestCitations: opt("manifestCitations"),
     wsHints: num("wsHints"),
+    apiStatements: opt("apiStatements"),
+    apiTxStatements: opt("apiTxStatements"),
     apiLockHoldStatements: opt("apiLockHoldStatements"),
     apiSameKeyRepeats: opt("apiSameKeyRepeats"),
+    apiPureReadRepeats: opt("apiPureReadRepeats"),
+    clientSqlStatements: opt("clientSqlStatements"),
     clientSqlInLock: opt("clientSqlInLock"),
     clientSqlDurationMs: opt("clientSqlDurationMs"),
     clientSqlMutations: opt("clientSqlMutations"),
     clientSqlTxControls: opt("clientSqlTxControls"),
+    clientSqlMaxHoldMs: opt("clientSqlMaxHoldMs"),
     clientSqlMaxWaitMs: opt("clientSqlMaxWaitMs"),
     topApiRoutes: parseObjectList(
       c,
@@ -203,7 +205,13 @@ export function parseCanariesSection(
       "canaries.byCanary",
       (r) => ({
         canary: r.str("canary"),
-        ...parseCanarySharedFields(r),
+        ...parseCanaryWirePrefix(r),
+        exactHeadRereads: r.opt("exactHeadRereads"),
+        apiStatements: r.opt("apiStatements"),
+        apiTxStatements: r.opt("apiTxStatements"),
+        apiPureReadRepeats: r.opt("apiPureReadRepeats"),
+        clientSqlStatements: r.opt("clientSqlStatements"),
+        clientSqlMaxHoldMs: r.opt("clientSqlMaxHoldMs"),
       }),
     ),
   };
@@ -265,9 +273,8 @@ export function parsePlansSection(
   };
 }
 
-function parseProbeTimingFields({ num, str }: RowReaders) {
+function parseProbeTimingFields({ num }: RowReaders) {
   return {
-    phase: str("phase"),
     medianWallMs: num("medianWallMs"),
     medianRequests: num("medianRequests"),
     maxConflicts: num("maxConflicts"),
@@ -313,9 +320,10 @@ export function parseRotationsSection(
   path: string,
 ): readonly EpochRotationRow[] {
   return parseSectionRows(raw, path, "rotations", (row, fields) => ({
-    ...parseProbeTimingFields(fields),
+    phase: fields.str("phase"),
     rotations: fields.num("rotations"),
     depth: fields.num("depth"),
+    ...parseProbeTimingFields(fields),
     ...optionalPgBytesReturned(row, path),
   }));
 }
@@ -325,10 +333,11 @@ export function parseBaselinesSection(
   path: string,
 ): readonly EpochBaselineRow[] {
   return parseSectionRows(raw, path, "baselines", (_row, fields) => ({
-    ...parseProbeTimingFields(fields),
+    phase: fields.str("phase"),
     sizeMiB: fields.num("sizeMiB"),
     race: fields.bool("race"),
     baselineMode: fields.nullableStr("baselineMode"),
+    ...parseProbeTimingFields(fields),
     peakRssDeltaMiB: fields.num("peakRssDeltaMiB"),
   }));
 }

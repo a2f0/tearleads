@@ -252,7 +252,7 @@
     "packages/loro/src": 162,
     "packages/metrics/scripts": 127,
     "packages/metrics/src": 274,
-    "packages/performance/src/epoch": 144,
+    "packages/performance/src/epoch": 118,
     "packages/performance/src/rustCore": 158,
     "packages/performance/src/rustCore/suites": 374,
     "packages/performance/src/statements": 120,

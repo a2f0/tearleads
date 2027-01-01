@@ -71,13 +71,12 @@ export async function createEpochPlansWorkspace(
       return writeSamplePlansReport(path, { ...options, sortQueries });
     }),
   );
-  const out: string[] = [];
   const host: EpochCommandHost = {
     repoRoot: dir,
     resultsDir,
-    print: (line) => out.push(line),
+    print: () => undefined,
   };
-  return { dir, resultsDir, planPaths, out, host };
+  return { dir, resultsDir, planPaths, host };
 }
 
 export function createEpochSnapshotBase(
