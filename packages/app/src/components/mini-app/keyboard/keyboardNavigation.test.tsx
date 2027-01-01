@@ -1,18 +1,18 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import {
+  type DemoKeyboardItem,
+  KeyboardItemButtons,
+  makeDemoKeyboardItems,
+  VirtualGridTestHarness,
+  VirtualListTestHarness,
+} from "./keyboardNavigation.testUtils";
 import { useKeyboardGridNavigation } from "./useKeyboardGridNavigation";
 import { useKeyboardListNavigation } from "./useKeyboardListNavigation";
 
 afterEach(cleanup);
 
-interface DemoItem {
-  disabled?: boolean;
-  id: string;
-  label: string;
-}
-
-const DEMO_ITEMS: ReadonlyArray<DemoItem> = [
+const DEMO_ITEMS: ReadonlyArray<DemoKeyboardItem> = [
   { id: "a", label: "Alpha" },
   { disabled: true, id: "b", label: "Beta (disabled)" },
   { id: "c", label: "Gamma" },
@@ -27,7 +27,7 @@ function ListHarness({
   resetKey,
 }: {
   defaultActiveKey?: string | null;
-  items?: ReadonlyArray<DemoItem>;
+  items?: ReadonlyArray<DemoKeyboardItem>;
   onActivate: (id: string) => void;
   onContextMenu?: (id: string) => void;
   resetKey?: string;
@@ -43,26 +43,12 @@ function ListHarness({
 
   return (
     <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
-      {items.map((item, index) => (
-        <button
-          {...(item.disabled
-            ? undefined
-            : keyboard.getItemProps({
-                index,
-                key: item.id,
-                onActivate: () => onActivate(item.id),
-              }))}
-          disabled={item.disabled}
-          key={item.id}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            onContextMenu?.(item.id);
-          }}
-          type="button"
-        >
-          {item.label}
-        </button>
-      ))}
+      <KeyboardItemButtons
+        getItemProps={keyboard.getItemProps}
+        items={items}
+        onActivate={onActivate}
+        onContextMenu={onContextMenu}
+      />
     </div>
   );
 }
@@ -120,50 +106,17 @@ test("useKeyboardListNavigation supports roving tabindex, skipping disabled item
 });
 
 test("useKeyboardListNavigation resolves pending focus when a virtualized window shifts", async () => {
-  const allItems = Array.from({ length: 40 }, (_, index) => ({
-    id: `row-${index}`,
-    label: `Row ${index}`,
-  }));
-
-  function VirtualHarness() {
-    const [offset, setOffset] = useState(0);
-    const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-    const windowRows = allItems.slice(offset, offset + 10);
-    const keyboard = useKeyboardListNavigation({
-      frame,
-      getItemKey: (item) => item.id,
-      items: windowRows,
-      offset,
-      rowHeight: 36,
-      totalCount: allItems.length,
-    });
-
-    return (
-      <div>
-        <button onClick={() => setOffset(30)} type="button">
-          Load tail
-        </button>
-        <div ref={setFrame} style={{ height: "180px", overflow: "auto" }}>
-          <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
-            {windowRows.map((item, localIndex) => (
-              <button
-                {...keyboard.getItemProps({
-                  index: offset + localIndex,
-                  key: item.id,
-                })}
-                key={item.id}
-                type="button"
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const view = render(<VirtualHarness />);
+  const allItems = makeDemoKeyboardItems(40, "row", "Row");
+  const view = render(
+    <VirtualListTestHarness
+      allItems={allItems}
+      frameHeight="180px"
+      loadTailLabel="Load tail"
+      pageSize={10}
+      rowHeight={36}
+      tailOffset={30}
+    />,
+  );
   const row0 = view.getByRole("button", { name: "Row 0" });
   row0.focus();
 
@@ -179,7 +132,7 @@ test("useKeyboardListNavigation resolves pending focus when a virtualized window
 });
 
 test("useKeyboardGridNavigation moves in 2D across columns, skips disabled tiles, and activates on Enter", () => {
-  const items: ReadonlyArray<DemoItem> = [
+  const items: ReadonlyArray<DemoKeyboardItem> = [
     { id: "0", label: "Tile 0" },
     { id: "1", label: "Tile 1" },
     { id: "2", label: "Tile 2" },
@@ -199,22 +152,11 @@ test("useKeyboardGridNavigation moves in 2D across columns, skips disabled tiles
     });
     return (
       <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
-        {items.map((item, index) => (
-          <button
-            {...(item.disabled
-              ? undefined
-              : keyboard.getItemProps({
-                  index,
-                  key: item.id,
-                  onActivate: () => onActivate(item.id),
-                }))}
-            disabled={item.disabled}
-            key={item.id}
-            type="button"
-          >
-            {item.label}
-          </button>
-        ))}
+        <KeyboardItemButtons
+          getItemProps={keyboard.getItemProps}
+          items={items}
+          onActivate={onActivate}
+        />
       </div>
     );
   }
@@ -252,62 +194,20 @@ test("useKeyboardGridNavigation moves in 2D across columns, skips disabled tiles
 });
 
 test("useKeyboardListNavigation skips disabled virtualized targets once mounted and cancels pending focus on external focus", async () => {
-  const allItems: ReadonlyArray<DemoItem> = Array.from(
-    { length: 40 },
-    (_, index) => ({
-      disabled: index === 39,
-      id: `row-${index}`,
-      label: `Row ${index}`,
-    }),
+  const allItems = makeDemoKeyboardItems(40, "row", "Row", 39);
+  const view = render(
+    <VirtualListTestHarness
+      allItems={allItems}
+      checkDisabled
+      frameHeight="180px"
+      loadHeadLabel="Load head"
+      loadTailLabel="Load tail"
+      outsideLabel="External Button"
+      pageSize={10}
+      rowHeight={36}
+      tailOffset={30}
+    />,
   );
-
-  function VirtualFallbackHarness() {
-    const [offset, setOffset] = useState(0);
-    const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-    const windowRows = allItems.slice(offset, offset + 10);
-    const keyboard = useKeyboardListNavigation({
-      canFocusItem: (item) => !item.disabled,
-      frame,
-      getItemKey: (item) => item.id,
-      items: windowRows,
-      offset,
-      rowHeight: 36,
-      totalCount: allItems.length,
-    });
-
-    return (
-      <div>
-        <button type="button">External Button</button>
-        <button onClick={() => setOffset(30)} type="button">
-          Load tail
-        </button>
-        <button onClick={() => setOffset(0)} type="button">
-          Load head
-        </button>
-        <div ref={setFrame} style={{ height: "180px", overflow: "auto" }}>
-          <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
-            {windowRows.map((item, localIndex) => (
-              <button
-                {...(item.disabled
-                  ? undefined
-                  : keyboard.getItemProps({
-                      index: offset + localIndex,
-                      key: item.id,
-                    }))}
-                disabled={item.disabled}
-                key={item.id}
-                type="button"
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const view = render(<VirtualFallbackHarness />);
   const row0 = view.getByRole("button", { name: "Row 0" });
   const externalButton = view.getByRole("button", { name: "External Button" });
   row0.focus();
@@ -332,63 +232,21 @@ test("useKeyboardListNavigation skips disabled virtualized targets once mounted 
 });
 
 test("useKeyboardGridNavigation skips disabled virtualized targets once mounted and cancels on external focus", async () => {
-  const allItems: ReadonlyArray<DemoItem> = Array.from(
-    { length: 24 },
-    (_, index) => ({
-      disabled: index === 23,
-      id: `tile-${index}`,
-      label: `Tile ${index}`,
-    }),
+  const allItems = makeDemoKeyboardItems(24, "tile", "Tile", 23);
+  const view = render(
+    <VirtualGridTestHarness
+      allItems={allItems}
+      checkDisabled
+      columns={4}
+      frameHeight="200px"
+      loadHeadLabel="Load head tiles"
+      loadTailLabel="Load tail tiles"
+      outsideLabel="Outside Grid"
+      pageSize={8}
+      rowHeight={100}
+      tailOffset={16}
+    />,
   );
-
-  function VirtualGridHarness() {
-    const [offset, setOffset] = useState(0);
-    const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-    const windowTiles = allItems.slice(offset, offset + 8);
-    const keyboard = useKeyboardGridNavigation({
-      canFocusItem: (item) => !item.disabled,
-      columns: 4,
-      frame,
-      getItemKey: (item) => item.id,
-      items: windowTiles,
-      offset,
-      rowHeight: 100,
-      totalCount: allItems.length,
-    });
-
-    return (
-      <div>
-        <button type="button">Outside Grid</button>
-        <button onClick={() => setOffset(16)} type="button">
-          Load tail tiles
-        </button>
-        <button onClick={() => setOffset(0)} type="button">
-          Load head tiles
-        </button>
-        <div ref={setFrame} style={{ height: "200px", overflow: "auto" }}>
-          <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
-            {windowTiles.map((item, localIndex) => (
-              <button
-                {...(item.disabled
-                  ? undefined
-                  : keyboard.getItemProps({
-                      index: offset + localIndex,
-                      key: item.id,
-                    }))}
-                disabled={item.disabled}
-                key={item.id}
-                type="button"
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const view = render(<VirtualGridHarness />);
   const tile0 = view.getByRole("button", { name: "Tile 0" });
   const outside = view.getByRole("button", { name: "Outside Grid" });
   tile0.focus();

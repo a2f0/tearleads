@@ -1,11 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { useState } from "react";
 import {
   createIdleCompositeFocusState,
   transitionKeyboardCompositeFocus,
 } from "./keyboardCompositeMachine";
 import { resolvePendingFocusFallback } from "./keyboardNavigation";
+import {
+  KeyboardItemButtons,
+  makeDemoKeyboardItems,
+  VirtualListTestHarness,
+} from "./keyboardNavigation.testUtils";
 import { useKeyboardListNavigation } from "./useKeyboardListNavigation";
 
 afterEach(cleanup);
@@ -63,15 +67,10 @@ test("non-virtualized lists focus without preventScroll and focusing table heade
     });
     return (
       <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
-        {plainItems.map((item, index) => (
-          <button
-            {...keyboard.getItemProps({ index, key: item.id })}
-            key={item.id}
-            type="button"
-          >
-            {item.label}
-          </button>
-        ))}
+        <KeyboardItemButtons
+          getItemProps={keyboard.getItemProps}
+          items={plainItems}
+        />
       </div>
     );
   }
@@ -90,61 +89,51 @@ test("non-virtualized lists focus without preventScroll and focusing table heade
   expect(focusCalls).toEqual([undefined]);
   plainView.unmount();
 
-  const allItems = Array.from({ length: 20 }, (_, index) => ({
-    id: `item-${index}`,
-    label: `Item ${index}`,
-  }));
-
-  function TableWithHeaderHarness() {
-    const [offset, setOffset] = useState(0);
-    const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-    const windowRows = allItems.slice(offset, offset + 5);
-    const keyboard = useKeyboardListNavigation({
-      frame,
-      getItemKey: (item) => item.id,
-      items: windowRows,
-      offset,
-      rowHeight: 36,
-      totalCount: allItems.length,
-    });
-    return (
-      <div>
-        <button onClick={() => setOffset(15)} type="button">
-          Load end
-        </button>
-        <div ref={setFrame} style={{ height: "120px", overflow: "auto" }}>
-          <table {...keyboard.containerProps} ref={keyboard.setContainerNode}>
-            <thead>
-              <tr>
-                <th>
-                  <button type="button">Sort Header</button>
-                </th>
+  const allItems = makeDemoKeyboardItems(20, "item", "Item");
+  const tableView = render(
+    <VirtualListTestHarness
+      allItems={allItems}
+      frameHeight="120px"
+      loadTailLabel="Load end"
+      pageSize={5}
+      renderBody={({
+        containerProps,
+        getItemProps,
+        offset,
+        setContainerNode,
+        windowItems,
+      }) => (
+        <table {...containerProps} ref={setContainerNode}>
+          <thead>
+            <tr>
+              <th>
+                <button type="button">Sort Header</button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {windowItems.map((item, localIndex) => (
+              <tr key={item.id}>
+                <td>
+                  <button
+                    {...getItemProps({
+                      index: offset + localIndex,
+                      key: item.id,
+                    })}
+                    type="button"
+                  >
+                    {item.label}
+                  </button>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {windowRows.map((item, localIndex) => (
-                <tr key={item.id}>
-                  <td>
-                    <button
-                      {...keyboard.getItemProps({
-                        index: offset + localIndex,
-                        key: item.id,
-                      })}
-                      type="button"
-                    >
-                      {item.label}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    );
-  }
-
-  const tableView = render(<TableWithHeaderHarness />);
+            ))}
+          </tbody>
+        </table>
+      )}
+      rowHeight={36}
+      tailOffset={15}
+    />,
+  );
   const item0 = tableView.getByRole("button", { name: "Item 0" });
   const sortHeader = tableView.getByRole("button", { name: "Sort Header" });
   item0.focus();
