@@ -1,22 +1,21 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoBackend, BulkCryptoPort, PortError};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, list_document_projections_in_container, upsert_document,
-};
+use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::verdicts::{
     list_final_void_update_ids, record_committed_seed_progress,
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
+use tearleads_sqlite::NativeSqliteConnection;
 
 use super::sync_document_voids_tests::{
     WireUpdateTarget, build_encrypted_wire_update, build_partial_taint_loro_blob, make_apply_input,
     make_doc_auths, make_single_dek, make_valid_note_update_bytes, make_writer_keys,
-    seed_own_peer_tail,
+    seed_own_peer_tail, single_page_resp,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
@@ -28,10 +27,12 @@ use crate::sync::document_pull::{
     ApplyPulledPageInput, DOCUMENT_VERDICT_JUDGE, judge_and_apply_pulled_document_page,
 };
 use crate::sync::document_sync_wire::{
-    DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire,
+    DocumentSyncResponseWire, DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
+    WriterKeyMap,
 };
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::sync::projections_logs::RecoveredDocumentDeks;
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_document_stub};
 
 struct TransientIoCryptoPort;
 
@@ -65,25 +66,82 @@ impl BulkCryptoPort for TransientIoCryptoPort {
     }
 }
 
-fn single_page_resp(
-    doc_id: &str,
-    lsn: &str,
-    updates: Vec<DocumentSyncUpdateWire>,
-) -> DocumentSyncResponseWire {
-    DocumentSyncResponseWire {
-        document_id: doc_id.to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        accepted_outgoing_update_created_at: None,
-        commit_lsn: Some(lsn.to_owned()),
-        commit_lsn_tracked: true,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            through_update_count: i64::try_from(updates.len()).unwrap(),
-            through_update_id: updates.last().map(|u| u.id.clone()),
-            ..DocumentSyncPullPageWire::default()
-        },
-        updates,
+struct DocGuardFixture {
+    db: NativeSqliteConnection,
+    pub_k: Vec<u8>,
+    deks: RecoveredDocumentDeks,
+    update: DocumentSyncUpdateWire,
+    resp: DocumentSyncResponseWire,
+    // Keep last so `db` drops before `TempTestDir` cleans up.
+    _dir: TempTestDir,
+}
+
+impl DocGuardFixture {
+    fn new(dir_prefix: &str, db_name: &str, (db_seed, rng_seed, key_seed): (u8, u8, u8)) -> Self {
+        let dir = TempTestDir::new(dir_prefix);
+        let db = open_chacha_db(&dir, db_name, db_seed);
+        let mut rng = TestRng(rng_seed);
+        let (pub_k, priv_k) = ml_dsa87_keygen(&[key_seed; 32]).unwrap();
+        let real_dek = [0x8b_u8; 32];
+        let deks = make_single_dek(real_dek);
+        let valid_bytes = make_valid_note_update_bytes();
+        let update = build_encrypted_wire_update(
+            &mut rng,
+            WireUpdateTarget::new(
+                "doc-sec",
+                "org-1",
+                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                1,
+            ),
+            &real_dek,
+            &valid_bytes,
+            (&pub_k, &priv_k),
+            false,
+        );
+        let resp = single_page_resp("doc-sec", "0/1", vec![update.clone()]);
+        Self {
+            db,
+            pub_k,
+            deks,
+            update,
+            resp,
+            _dir: dir,
+        }
     }
+}
+
+fn apply_doc_page_err<C: BulkCryptoPort + ?Sized>(
+    db: &mut NativeSqliteConnection,
+    crypto: &C,
+    resp: &DocumentSyncResponseWire,
+    deks: &RecoveredDocumentDeks,
+    writer_keys: &WriterKeyMap,
+    doc_auths: &StringMap<DocumentWriteAuthorizationEvidence>,
+    now_iso: &str,
+) -> SyncError {
+    judge_and_apply_pulled_document_page(
+        db,
+        crypto,
+        resp,
+        &make_apply_input("loc-sec", deks, writer_keys, doc_auths, None, now_iso),
+    )
+    .unwrap_err()
+}
+
+fn create_ack_json(id: &str, digest_ch: &str, epoch: i64, initial_sync: Option<Value>) -> Value {
+    let mut ack = json!({
+        "id": id,
+        "bundleDigest": digest_ch.repeat(64),
+        "contentKeyEpoch": epoch,
+        "eventHash": "b".repeat(64),
+        "manifestHash": "c".repeat(64),
+        "targetHash": "d".repeat(64),
+        "createdAt": "2026-04-01T00:00:00Z",
+    });
+    if let Some(init) = initial_sync {
+        ack["initialSync"] = init;
+    }
+    ack
 }
 
 #[test]
@@ -174,158 +232,92 @@ fn last_voided_loro_update_rebuilds_clean_scratch_before_materializing_projectio
 
 #[test]
 fn write_auth_impersonation_readonly_and_missing_auth_refuse() {
-    let dir = TempTestDir::new("voids-auth-guards");
-    let mut db = open_chacha_db(&dir, "auth-g.db", 0x59);
+    let mut fx = DocGuardFixture::new("voids-auth-guards", "auth-g.db", (0x59, 33, 0x67));
     let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(33);
-    let (pub_k, priv_k) = ml_dsa87_keygen(&[0x67_u8; 32]).unwrap();
-    let real_dek = [0x8b_u8; 32];
-    let real_deks = make_single_dek(real_dek);
-    let valid_bytes = make_valid_note_update_bytes();
-
-    let u_good = build_encrypted_wire_update(
-        &mut rng,
-        WireUpdateTarget::new(
-            "doc-sec",
-            "org-1",
-            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-            1,
-        ),
-        &real_dek,
-        &valid_bytes,
-        (&pub_k, &priv_k),
-        false,
-    );
-    let impersonation_keys = make_writer_keys("bob-readonly", "dev-1", pub_k.clone());
-    let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k);
+    let impersonation_keys = make_writer_keys("bob-readonly", "dev-1", fx.pub_k.clone());
+    let writer_keys = make_writer_keys("writer-1", "dev-1", fx.pub_k);
     let write_auths = make_doc_auths("doc-sec", "org-1", "writer-1", "write");
     let readonly_auths = make_doc_auths("doc-sec", "org-1", "writer-1", "read");
     let empty_auths = StringMap::new();
-    let good_resp = single_page_resp("doc-sec", "0/1", vec![u_good]);
+    let ts = "2026-04-01T00:00:00Z";
 
     // Writer impersonation: key belongs to bob-readonly while writeHeader names writer-1!
-    let imp_err = judge_and_apply_pulled_document_page(
-        &mut db,
+    let imp_err = apply_doc_page_err(
+        &mut fx.db,
         &crypto,
-        &good_resp,
-        &make_apply_input(
-            "loc-sec",
-            &real_deks,
-            &impersonation_keys,
-            &write_auths,
-            None,
-            "2026-04-01T00:00:00Z",
-        ),
-    )
-    .unwrap_err();
+        &fx.resp,
+        &fx.deks,
+        &impersonation_keys,
+        &write_auths,
+        ts,
+    );
     assert!(matches!(imp_err, SyncError::Crypto(_)));
 
     // Read-only member's validly signed update MUST be refused by assert_document_authorization!
-    let ro_err = judge_and_apply_pulled_document_page(
-        &mut db,
+    let ro_err = apply_doc_page_err(
+        &mut fx.db,
         &crypto,
-        &good_resp,
-        &make_apply_input(
-            "loc-sec",
-            &real_deks,
-            &writer_keys,
-            &readonly_auths,
-            None,
-            "2026-04-01T00:00:00Z",
-        ),
-    )
-    .unwrap_err();
+        &fx.resp,
+        &fx.deks,
+        &writer_keys,
+        &readonly_auths,
+        ts,
+    );
     assert!(matches!(ro_err, SyncError::Keying(_)));
 
     // Missing documentAuthorization for (accessManifestHash, targetHash) MUST be refused!
-    let missing_err = judge_and_apply_pulled_document_page(
-        &mut db,
+    let missing_err = apply_doc_page_err(
+        &mut fx.db,
         &crypto,
-        &good_resp,
-        &make_apply_input(
-            "loc-sec",
-            &real_deks,
-            &writer_keys,
-            &empty_auths,
-            None,
-            "2026-04-01T00:00:00Z",
-        ),
-    )
-    .unwrap_err();
+        &fx.resp,
+        &fx.deks,
+        &writer_keys,
+        &empty_auths,
+        ts,
+    );
     assert!(matches!(missing_err, SyncError::Crypto(_)));
 }
 
 #[test]
 fn bad_author_fingerprint_and_transient_crypto_errors_never_void() {
-    let dir = TempTestDir::new("voids-fp-io-guards");
-    let mut db = open_chacha_db(&dir, "fp-io.db", 0x5d);
+    let mut fx = DocGuardFixture::new("voids-fp-io-guards", "fp-io.db", (0x5d, 34, 0x68));
     let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(34);
-    let (pub_k, priv_k) = ml_dsa87_keygen(&[0x68_u8; 32]).unwrap();
-    let real_dek = [0x8b_u8; 32];
-    let real_deks = make_single_dek(real_dek);
-    let valid_bytes = make_valid_note_update_bytes();
-
-    let mut u_good = build_encrypted_wire_update(
-        &mut rng,
-        WireUpdateTarget::new(
-            "doc-sec",
-            "org-1",
-            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-            1,
-        ),
-        &real_dek,
-        &valid_bytes,
-        (&pub_k, &priv_k),
-        false,
-    );
-    let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k);
+    let writer_keys = make_writer_keys("writer-1", "dev-1", fx.pub_k);
     let write_auths = make_doc_auths("doc-sec", "org-1", "writer-1", "write");
-    let good_resp = single_page_resp("doc-sec", "0/1", vec![u_good.clone()]);
 
     // Transient BulkCryptoPort IO error MUST propagate without recording a void!
-    let io_err = judge_and_apply_pulled_document_page(
-        &mut db,
+    let io_err = apply_doc_page_err(
+        &mut fx.db,
         &TransientIoCryptoPort,
-        &good_resp,
-        &make_apply_input(
-            "loc-sec",
-            &real_deks,
-            &writer_keys,
-            &write_auths,
-            None,
-            "2026-04-01T00:00:00Z",
-        ),
-    )
-    .unwrap_err();
+        &fx.resp,
+        &fx.deks,
+        &writer_keys,
+        &write_auths,
+        "2026-04-01T00:00:00Z",
+    );
     assert!(matches!(io_err, SyncError::Port(PortError::Io(_))));
     assert_eq!(
-        list_final_void_update_ids(&mut db, "doc-sec", DOCUMENT_VERDICT_JUDGE)
+        list_final_void_update_ids(&mut fx.db, "doc-sec", DOCUMENT_VERDICT_JUDGE)
             .unwrap()
             .len(),
         0
     );
 
     // Server authorFingerprint mismatch MUST fail before decrypt!
-    u_good.author_fingerprint = "0".repeat(64);
+    fx.update.author_fingerprint = "0".repeat(64);
     let bad_fp_resp = DocumentSyncResponseWire {
-        updates: vec![u_good],
-        ..good_resp
+        updates: vec![fx.update],
+        ..fx.resp
     };
-    let fp_err = judge_and_apply_pulled_document_page(
-        &mut db,
+    let fp_err = apply_doc_page_err(
+        &mut fx.db,
         &crypto,
         &bad_fp_resp,
-        &make_apply_input(
-            "loc-sec",
-            &real_deks,
-            &writer_keys,
-            &write_auths,
-            None,
-            "2026-04-01T00:00:01Z",
-        ),
-    )
-    .unwrap_err();
+        &fx.deks,
+        &writer_keys,
+        &write_auths,
+        "2026-04-01T00:00:01Z",
+    );
     assert!(matches!(fp_err, SyncError::Crypto(_)));
 }
 
@@ -334,46 +326,32 @@ fn document_create_ack_refuses_mismatched_id_seed_and_invalid_lsn() {
     let dir = TempTestDir::new("doc-create-guards");
     let mut db = open_chacha_db(&dir, "create-g.db", 0x5b);
     let clock = FixedClock(1_765_000_000_000);
-    let wrong_id = json!({
-        "id": "doc-other", "bundleDigest": "a".repeat(64), "contentKeyEpoch": 1,
-        "eventHash": "b".repeat(64), "manifestHash": "c".repeat(64),
-        "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
-    });
-    let wrong_seed = json!({
-        "id": "doc-1", "bundleDigest": "a".repeat(64), "contentKeyEpoch": 1,
-        "eventHash": "b".repeat(64), "manifestHash": "c".repeat(64),
-        "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
-        "initialSync": { "acceptedOutgoingUpdateIds": ["other-uid"], "commitLsn": "0/10" },
-    });
-    let bad_lsn = json!({
-        "id": "doc-1", "bundleDigest": "a".repeat(64), "contentKeyEpoch": 1,
-        "eventHash": "b".repeat(64), "manifestHash": "c".repeat(64),
-        "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
-        "initialSync": { "acceptedOutgoingUpdateIds": ["seed-1"], "commitLsn": "not-an-lsn" },
-    });
-    let bad_epoch = json!({
-        "id": "doc-1", "bundleDigest": "a".repeat(64), "contentKeyEpoch": 2,
-        "eventHash": "b".repeat(64), "manifestHash": "c".repeat(64),
-        "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
-    });
-    let bad_digest = json!({
-        "id": "doc-1", "bundleDigest": "f".repeat(64), "contentKeyEpoch": 1,
-        "eventHash": "b".repeat(64), "manifestHash": "c".repeat(64),
-        "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
-    });
-    let missing_initial_sync = json!({
-        "id": "doc-1", "bundleDigest": "a".repeat(64), "contentKeyEpoch": 1,
-        "eventHash": "b".repeat(64), "manifestHash": "c".repeat(64),
-        "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
-    });
-    let mut http = ScriptedHttp::new(vec![
-        json_resp(200, &wrong_id),
-        json_resp(200, &wrong_seed),
-        json_resp(200, &bad_lsn),
-        json_resp(200, &bad_epoch),
-        json_resp(200, &bad_digest),
-        json_resp(200, &missing_initial_sync),
-    ]);
+    let cases = [
+        (create_ack_json("doc-other", "a", 1, None), true),
+        (
+            create_ack_json(
+                "doc-1",
+                "a",
+                1,
+                Some(json!({ "acceptedOutgoingUpdateIds": ["other-uid"], "commitLsn": "0/10" })),
+            ),
+            false,
+        ),
+        (
+            create_ack_json(
+                "doc-1",
+                "a",
+                1,
+                Some(json!({ "acceptedOutgoingUpdateIds": ["seed-1"], "commitLsn": "not-an-lsn" })),
+            ),
+            false,
+        ),
+        (create_ack_json("doc-1", "a", 2, None), true),
+        (create_ack_json("doc-1", "f", 1, None), true),
+        (create_ack_json("doc-1", "a", 1, None), false),
+    ];
+    let responses = cases.iter().map(|(body, _)| json_resp(200, body)).collect();
+    let mut http = ScriptedHttp::new(responses);
     let mut client = authed_client(&mut http, &clock);
     let exp = DocumentCreatePlanExpectation {
         expected_document_id: "doc-1",
@@ -384,61 +362,22 @@ fn document_create_ack_refuses_mismatched_id_seed_and_invalid_lsn() {
         expected_target_hash: &"d".repeat(64),
         expected_seed_update_id: Some("seed-1"),
     };
-    assert!(matches!(
-        create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
-        Err(SyncError::Crypto(_))
-    ));
-    assert!(matches!(
-        create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
-        Err(SyncError::Protocol(_))
-    ));
-    assert!(matches!(
-        create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
-        Err(SyncError::Protocol(_))
-    ));
-    assert!(matches!(
-        create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
-        Err(SyncError::Crypto(_))
-    ));
-    assert!(matches!(
-        create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
-        Err(SyncError::Crypto(_))
-    ));
-    assert!(matches!(
-        create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
-        Err(SyncError::Protocol(_))
-    ));
+    for (_, expect_crypto) in &cases {
+        let err =
+            create_document_on_server(&mut db, &mut client, &json!({}), &exp, None).unwrap_err();
+        if *expect_crypto {
+            assert!(matches!(err, SyncError::Crypto(_)));
+        } else {
+            assert!(matches!(err, SyncError::Protocol(_)));
+        }
+    }
 
     // Seed progress MUST refuse overwriting a local scope bound to a different document_id!
     assert_seed_progress_refuses_cross_document_scope(&mut db);
 }
 
-fn assert_seed_progress_refuses_cross_document_scope(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-) {
-    let _ = upsert_document(
-        db,
-        &DocumentRecord {
-            app_kind: "notes".to_owned(),
-            local_id: "loc-bound".to_owned(),
-            document_id: Some("doc-original".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
-    )
-    .unwrap();
+fn assert_seed_progress_refuses_cross_document_scope(db: &mut NativeSqliteConnection) {
+    seed_document_stub(db, "notes", "loc-bound", "doc-original");
     assert!(matches!(
         record_committed_seed_progress(
             db,
