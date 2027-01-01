@@ -33,6 +33,7 @@ test("isRustNonWireValueCheckedFile scopes non-wire sync/admin engine modules", 
     ...[
       "admin/wire.rs",
       "admin/root/root_http.rs",
+      "sync/transport/http.rs",
       "admin/root_parse.rs",
       "sync/attachments/wire_parse.rs",
       "sync/attachments/wire_http.rs",
