@@ -24,7 +24,7 @@ import {
   submitOrganizationGroupPolicyCommit,
 } from "./principalPolicy";
 import { deriveVerifiedSuccessorPolicy } from "./principalPolicyFixture";
-import { postContainerMutationAs } from "./principalRouteFixtures";
+import { postJsonAs } from "./principalRouteFixtures";
 
 export async function prepareRotation(
   input: {
@@ -153,7 +153,6 @@ export async function prepareTwoLevelCarriedRekeyTree() {
   await authenticate(grantee);
 
   let tree: {
-    lower: string;
     upper: string;
     upperBundle: Awaited<
       ReturnType<typeof accessManifestFromContainerResponse>
@@ -171,7 +170,7 @@ export async function prepareTwoLevelCarriedRekeyTree() {
         signer: owner,
       });
       const lowerBundle = await accessManifestFromContainerResponse(lower);
-      const granted = await postContainerMutationAs(
+      const granted = await postJsonAs(
         owner,
         `/containers/${lower.containerId}/share`,
         await buildContainerGrantRequest({
@@ -187,16 +186,19 @@ export async function prepareTwoLevelCarriedRekeyTree() {
         200,
       );
       tree = {
-        lower: lower.containerId,
         upper: upper.containerId,
         upperBundle,
         upperKek,
       };
+      // Creating children never moves the root's head or epoch.
       return root;
     },
   });
   invariant(tree, "expected carried-rekey tree");
-  const { lower, upper, upperBundle, upperKek } = tree;
+  const { upper, upperBundle, upperKek } = tree;
+  // Signed against the root epoch the same batch mints; the path cites the
+  // policy this very batch rotates, so like the root rekey it must cite the
+  // successor.
   const carriedUpper = await buildRekeyRequest({
     parentKekState: prepared.rootRekey.kekState,
     previous: upperBundle,
@@ -207,12 +209,8 @@ export async function prepareTwoLevelCarriedRekeyTree() {
   });
   return {
     carriedUpper,
-    grantee,
-    lower,
     prepared,
     upper,
-    upperBundle,
-    upperKek,
   };
 }
 

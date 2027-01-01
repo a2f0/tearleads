@@ -13,7 +13,7 @@ import {
   stripOrganizationMembership,
 } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
-  postContainerMutationAs,
+  postJsonAs,
   setupOwnerAndReaderWithRecoveredRoot,
   shareRootWithPeer,
 } from "../../../test/helpers/principals/principalRouteFixtures";
@@ -98,7 +98,7 @@ test("a grant revoked from the container's current head no longer authorizes", a
   expect((await getPolicy(peer, "group", adminGroupId)).status).toBe(200);
 
   // The old head still grants the peer; the current one does not.
-  const revokeResponse = await postContainerMutationAs(
+  const revokeResponse = await postJsonAs(
     owner,
     `/containers/${root.kekState.containerId}/revoke`,
     await buildRootRevokeRequest({

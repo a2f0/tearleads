@@ -18,9 +18,9 @@ import {
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { getCurrentPrincipalState } from "../../../src/access/read/principalStateStore";
-import { routeApp } from "../../../src/routeApp";
 import { loadAuthoritativeOrganizationGroupHeads } from "../../../src/workflows/organizations/groups/organizationGroupDirectoryValidation";
 import { getPrincipalPolicyForStateWithExecutor } from "../../../src/workflows/principals/reads/getCurrentPrincipalPolicy";
+import { postJson } from "../containers/containerMutationRoutes";
 import {
   bootstrapRoot,
   buildRootGrantRequest,
@@ -59,19 +59,12 @@ export async function expectJsonErrorResponse(
   expect(await response.json()).toEqual({ error });
 }
 
-export async function postContainerMutationAs(
+export function postJsonAs(
   actor: TestUser,
   path: string,
-  body: unknown,
+  request: unknown,
 ): Promise<Response> {
-  return routeApp.request(path, {
-    body: JSON.stringify(body),
-    headers: {
-      Authorization: `Bearer ${actor.token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
-  });
+  return postJson({ path, request, token: actor.token });
 }
 
 export async function setupOwnerAndReaderWithRecoveredRoot() {
@@ -146,7 +139,7 @@ export async function shareRootWithPeer(
   readonly shareResponse: Response;
 }> {
   const root = await bootstrapRoot(owner);
-  const shareResponse = await postContainerMutationAs(
+  const shareResponse = await postJsonAs(
     owner,
     `/containers/${root.kekState.containerId}/share`,
     await buildRootGrantRequest({

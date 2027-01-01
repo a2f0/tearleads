@@ -31,7 +31,7 @@ import {
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principals/principalPolicy";
 import { deriveVerifiedSuccessorPolicy } from "../../../test/helpers/principals/principalPolicyFixture";
-import { postContainerMutationAs } from "../../../test/helpers/principals/principalRouteFixtures";
+import { postJsonAs } from "../../../test/helpers/principals/principalRouteFixtures";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
 
 async function unwrapContainerState(
@@ -80,7 +80,7 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
   );
 
   // Direct user grant on `leaf` makes `intermediate` an owed carried level.
-  const leafShare = await postContainerMutationAs(
+  const leafShare = await postJsonAs(
     owner,
     `/containers/${leaf.containerId}/share`,
     await buildContainerGrantRequest({

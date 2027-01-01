@@ -47,8 +47,7 @@ test("a policy rotation carries the levels above a granted container", async () 
     )?.stateHash,
   ).toBe(prepared.currentPolicy.stateHash);
 
-  // Signed against the root epoch the same batch mints, and placed where the
-  // client puts it: parent-first, between the rematerializations.
+  // Placed where the client puts it: parent-first, between the rematerializations.
   const [rootRekey, ...metadataMutations] = prepared.containerMutations;
   invariant(rootRekey, "expected the root rekey");
   const committed = await putPolicy(prepared, [

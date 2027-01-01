@@ -15,7 +15,7 @@ import {
 import { getPolicy } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
   expectContainerProjectionDenied,
-  postContainerMutationAs,
+  postJsonAs,
   setupOwnerAndReaderWithRecoveredRoot,
 } from "../../../test/helpers/principals/principalRouteFixtures";
 import { expectPublicProjectionPolicyEvidence } from "../../../test/helpers/principals/projectionPolicyEvidenceAssertions";
@@ -96,7 +96,7 @@ test("an organization member verifies a document's inaccessible sibling-containe
     reader,
     created.documentId,
   );
-  const pullRes = await postContainerMutationAs(
+  const pullRes = await postJsonAs(
     reader,
     `/documents/${created.documentId}/sync`,
     {
