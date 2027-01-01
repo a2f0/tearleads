@@ -26,6 +26,10 @@ import {
   type OrganizationsRouterDeps,
   toOrganizationManagerErrorResponse,
 } from "../organizations/shared";
+import {
+  type OrgBillingRouteOperation,
+  registerOrgBillingRoute,
+} from "./registerOrgBillingRoute";
 
 /**
  * Runs an organization-scoped billing handler with its boundary-validated
@@ -56,56 +60,45 @@ interface OrganizationBillingRouteDeps extends OrganizationsRouterDeps {
   readonly revenueCat?: RevenueCatApiDeps;
 }
 
-function registerOrganizationBillingReadRoutes(
+function registerOrgIdBillingRoute<T extends object>(
   route: Hono<SessionEnv>,
   { requireAuth, runtime }: OrganizationBillingRouteDeps,
+  operation: OrgBillingRouteOperation,
+  handle: (
+    runtime: OrganizationBillingRouteDeps["runtime"],
+    organizationId: string,
+    sessionUserId: string,
+  ) => Promise<T>,
 ) {
-  route.on(
-    getOrganizationBillingOperation.method,
-    operationRoutePath(getOrganizationBillingOperation),
-    requireAuth,
-    pathParamsValidator(
-      getOrganizationBillingOperation.params,
-      "Invalid organizationId",
+  registerOrgBillingRoute(route, requireAuth, operation, (c, organizationId) =>
+    respondForOrganization(c, organizationId, (id, sessionUserId) =>
+      handle(runtime, id, sessionUserId),
     ),
-    (c) => {
-      const { organizationId } = c.req.valid("param");
-      return respondForOrganization(c, organizationId, (id, sessionUserId) =>
-        getOrganizationBilling(runtime, id, sessionUserId),
-      );
-    },
   );
+}
 
-  route.on(
-    getOrganizationBillingHistoryOperation.method,
-    operationRoutePath(getOrganizationBillingHistoryOperation),
-    requireAuth,
-    pathParamsValidator(
-      getOrganizationBillingHistoryOperation.params,
-      "Invalid organizationId",
-    ),
-    (c) => {
-      const { organizationId } = c.req.valid("param");
-      return respondForOrganization(c, organizationId, (id, sessionUserId) =>
-        getOrganizationBillingHistory(runtime, id, sessionUserId),
-      );
-    },
+function registerOrganizationBillingReadRoutes(
+  route: Hono<SessionEnv>,
+  deps: OrganizationBillingRouteDeps,
+) {
+  const { requireAuth, runtime } = deps;
+  registerOrgIdBillingRoute(
+    route,
+    deps,
+    getOrganizationBillingOperation,
+    getOrganizationBilling,
   );
-
-  route.on(
-    getOrganizationBillingManagementUrlOperation.method,
-    operationRoutePath(getOrganizationBillingManagementUrlOperation),
-    requireAuth,
-    pathParamsValidator(
-      getOrganizationBillingManagementUrlOperation.params,
-      "Invalid organizationId",
-    ),
-    (c) => {
-      const { organizationId } = c.req.valid("param");
-      return respondForOrganization(c, organizationId, (id, sessionUserId) =>
-        getOrganizationBillingManagementUrl(runtime, id, sessionUserId),
-      );
-    },
+  registerOrgIdBillingRoute(
+    route,
+    deps,
+    getOrganizationBillingHistoryOperation,
+    getOrganizationBillingHistory,
+  );
+  registerOrgIdBillingRoute(
+    route,
+    deps,
+    getOrganizationBillingManagementUrlOperation,
+    getOrganizationBillingManagementUrl,
   );
 
   route.on(
@@ -142,22 +135,13 @@ function registerOrganizationBillingReadRoutes(
 
 function registerOrganizationTrialRoute(
   route: Hono<SessionEnv>,
-  { requireAuth, runtime }: OrganizationBillingRouteDeps,
+  deps: OrganizationBillingRouteDeps,
 ) {
-  route.on(
-    startOrganizationTrialOperation.method,
-    operationRoutePath(startOrganizationTrialOperation),
-    requireAuth,
-    pathParamsValidator(
-      startOrganizationTrialOperation.params,
-      "Invalid organizationId",
-    ),
-    (c) => {
-      const { organizationId } = c.req.valid("param");
-      return respondForOrganization(c, organizationId, (id, sessionUserId) =>
-        startOrganizationTrial(runtime, id, sessionUserId),
-      );
-    },
+  registerOrgIdBillingRoute(
+    route,
+    deps,
+    startOrganizationTrialOperation,
+    startOrganizationTrial,
   );
 }
 

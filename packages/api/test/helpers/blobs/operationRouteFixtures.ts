@@ -6,6 +6,10 @@ import {
 import type { MiddlewareHandler } from "hono";
 import type { SessionEnv } from "../../../src/middleware/session";
 import type { ApiServiceRuntime } from "../../../src/services/runtime";
+import {
+  expectRouteBoundaryErrors as expectRouteBoundaryCaseErrors,
+  type RouteBoundaryRequestCase,
+} from "../routes/operationRouteFixtures";
 
 export type BlobOperationRoute = {
   readonly request: (
@@ -62,23 +66,14 @@ export async function expectRouteBoundaryErrors<
 >(
   factory: BlobOperationRouteFactory<TRoute>,
   mode: "allow" | "unauthorized",
-  cases: readonly BoundaryRequestCase[],
+  cases: readonly RouteBoundaryRequestCase[],
   expected: { readonly error: string; readonly status: number },
 ): Promise<void> {
-  const route = buildBlobOperationRoute(factory, mode);
-  for (const entry of cases) {
-    const response = await route.request(entry.path, {
-      ...(entry.body === undefined
-        ? {}
-        : {
-            body: entry.body,
-            headers: { "Content-Type": "application/json" },
-          }),
-      method: entry.method,
-    });
-    expect(response.status).toBe(expected.status);
-    expect(await response.json()).toEqual({ error: expected.error });
-  }
+  await expectRouteBoundaryCaseErrors(
+    buildBlobOperationRoute(factory, mode),
+    cases,
+    expected,
+  );
 }
 
 export function registerOperationBoundarySuite<
