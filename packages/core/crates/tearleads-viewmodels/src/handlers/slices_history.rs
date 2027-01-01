@@ -103,8 +103,7 @@ pub(crate) fn handle_document_history(
 ) -> Result<TransitionDocumentHistoryResponse, ViewModelError> {
     let (current, event) = decode_hist_request(req)?;
     let tr = transition_document_history(current, event);
-    let reply = |status: ProtoHistStatus| TransitionDocumentHistoryResponse {
-        status: status.into(),
+    let mut reply = TransitionDocumentHistoryResponse {
         clear_shown: tr.shown_action == DocHistoryShownAction::Clear,
         use_event_shown: tr.shown_action == DocHistoryShownAction::UseEvent,
         use_event_history: matches!(
@@ -116,20 +115,20 @@ pub(crate) fn handle_document_history(
         changed: tr.changed,
         ..TransitionDocumentHistoryResponse::default()
     };
-    Ok(match tr.state {
-        DocHistoryState::Loading { run } => TransitionDocumentHistoryResponse {
-            run,
-            ..reply(ProtoHistStatus::Loading)
-        },
-        DocHistoryState::Unavailable { run } => TransitionDocumentHistoryResponse {
-            run,
-            ..reply(ProtoHistStatus::Unavailable)
-        },
-        DocHistoryState::Failed { run, message } => TransitionDocumentHistoryResponse {
-            run,
-            message,
-            ..reply(ProtoHistStatus::Failed)
-        },
+    reply.status = match tr.state {
+        DocHistoryState::Loading { run } => {
+            reply.run = run;
+            ProtoHistStatus::Loading
+        }
+        DocHistoryState::Unavailable { run } => {
+            reply.run = run;
+            ProtoHistStatus::Unavailable
+        }
+        DocHistoryState::Failed { run, message } => {
+            reply.run = run;
+            reply.message = message;
+            ProtoHistStatus::Failed
+        }
         DocHistoryState::Ready {
             run,
             source,
@@ -137,15 +136,17 @@ pub(crate) fn handle_document_history(
             playing,
             selected_index,
             ..
-        } => TransitionDocumentHistoryResponse {
-            run,
-            source: source.to_wire(),
-            newer_available,
-            playing,
-            selected_index,
-            ..reply(ProtoHistStatus::Ready)
-        },
-    })
+        } => {
+            reply.run = run;
+            reply.source = source.to_wire();
+            reply.newer_available = newer_available;
+            reply.playing = playing;
+            reply.selected_index = selected_index;
+            ProtoHistStatus::Ready
+        }
+    }
+    .into();
+    Ok(reply)
 }
 
 pub(crate) fn handle_document_history_copy(
@@ -192,36 +193,37 @@ pub(crate) fn handle_document_history_copy(
         _ => return Err(invalid("invalid DocHistoryCopyEventKind")),
     };
     let (next, use_event_copy, changed) = transition_document_history_copy(current, event);
-    let reply = |status: ProtoCopyStatus| TransitionDocumentHistoryCopyResponse {
-        status: status.into(),
+    let mut reply = TransitionDocumentHistoryCopyResponse {
         use_event_copy,
         changed,
         ..TransitionDocumentHistoryCopyResponse::default()
     };
-    Ok(match next {
-        DocHistoryCopyState::Idle => reply(ProtoCopyStatus::Idle),
+    reply.status = match next {
+        DocHistoryCopyState::Idle => ProtoCopyStatus::Idle,
         DocHistoryCopyState::Confirming {
             index,
             version_time,
-        } => TransitionDocumentHistoryCopyResponse {
-            index: Some(index),
-            version_time,
-            ..reply(ProtoCopyStatus::Confirming)
-        },
-        DocHistoryCopyState::Saving { index, run } => TransitionDocumentHistoryCopyResponse {
-            index,
-            run,
-            ..reply(ProtoCopyStatus::Saving)
-        },
-        DocHistoryCopyState::Saved { index } => TransitionDocumentHistoryCopyResponse {
-            index,
-            ..reply(ProtoCopyStatus::Saved)
-        },
-        DocHistoryCopyState::Refused { index } => TransitionDocumentHistoryCopyResponse {
-            index,
-            ..reply(ProtoCopyStatus::Refused)
-        },
-    })
+        } => {
+            reply.index = Some(index);
+            reply.version_time = version_time;
+            ProtoCopyStatus::Confirming
+        }
+        DocHistoryCopyState::Saving { index, run } => {
+            reply.index = index;
+            reply.run = run;
+            ProtoCopyStatus::Saving
+        }
+        DocHistoryCopyState::Saved { index } => {
+            reply.index = index;
+            ProtoCopyStatus::Saved
+        }
+        DocHistoryCopyState::Refused { index } => {
+            reply.index = index;
+            ProtoCopyStatus::Refused
+        }
+    }
+    .into();
+    Ok(reply)
 }
 
 pub(crate) fn handle_document_history_restore(
@@ -261,36 +263,33 @@ pub(crate) fn handle_document_history_restore(
         _ => return Err(invalid("invalid DocHistoryRestoreEventKind")),
     };
     let (next, changed) = transition_document_history_restore(current, event);
-    let reply = |status: ProtoRestoreStatus| TransitionDocumentHistoryRestoreResponse {
-        status: status.into(),
+    let mut reply = TransitionDocumentHistoryRestoreResponse {
         changed,
         ..TransitionDocumentHistoryRestoreResponse::default()
     };
-    Ok(match next {
-        DocHistoryRestoreState::Idle => reply(ProtoRestoreStatus::Idle),
+    reply.status = match next {
+        DocHistoryRestoreState::Idle => ProtoRestoreStatus::Idle,
         DocHistoryRestoreState::Confirming {
             index,
             version_time,
-        } => TransitionDocumentHistoryRestoreResponse {
-            index,
-            version_time,
-            ..reply(ProtoRestoreStatus::Confirming)
-        },
+        } => {
+            reply.index = index;
+            reply.version_time = version_time;
+            ProtoRestoreStatus::Confirming
+        }
         DocHistoryRestoreState::Restoring { index, run } => {
-            TransitionDocumentHistoryRestoreResponse {
-                index,
-                run,
-                ..reply(ProtoRestoreStatus::Restoring)
-            }
+            reply.index = index;
+            reply.run = run;
+            ProtoRestoreStatus::Restoring
         }
-        DocHistoryRestoreState::Refused => reply(ProtoRestoreStatus::Refused),
+        DocHistoryRestoreState::Refused => ProtoRestoreStatus::Refused,
         DocHistoryRestoreState::AttachmentsPartial { failed_count } => {
-            TransitionDocumentHistoryRestoreResponse {
-                failed_count,
-                ..reply(ProtoRestoreStatus::AttachmentsPartial)
-            }
+            reply.failed_count = failed_count;
+            ProtoRestoreStatus::AttachmentsPartial
         }
-    })
+    }
+    .into();
+    Ok(reply)
 }
 
 fn convert_version(entries: Vec<ProtoVerEntry>) -> Vec<DocHistoryVersionEntry> {
@@ -380,50 +379,43 @@ pub(crate) fn handle_document_history_verification(
     let (current, event) = decode_ver_request(req)?;
     let step = transition_document_history_verification(current, event);
     let effects = step.effects.into_iter().map(WireEnum::to_wire).collect();
-    let reply = |status: ProtoVerStatus| TransitionDocumentHistoryVerificationResponse {
-        status: status.into(),
+    let mut reply = TransitionDocumentHistoryVerificationResponse {
         effects,
         use_event_progress: step.use_event_progress,
         use_event_result: step.use_event_result,
         changed: step.changed,
         ..TransitionDocumentHistoryVerificationResponse::default()
     };
-    Ok(match step.state {
-        DocHistoryVerificationState::Idle => reply(ProtoVerStatus::Idle),
+    reply.status = match step.state {
+        DocHistoryVerificationState::Idle => ProtoVerStatus::Idle,
         DocHistoryVerificationState::Checking { run, .. } => {
-            TransitionDocumentHistoryVerificationResponse {
-                run,
-                ..reply(ProtoVerStatus::Checking)
-            }
+            reply.run = run;
+            ProtoVerStatus::Checking
         }
         DocHistoryVerificationState::Verified { run } => {
-            TransitionDocumentHistoryVerificationResponse {
-                run,
-                ..reply(ProtoVerStatus::Verified)
-            }
+            reply.run = run;
+            ProtoVerStatus::Verified
         }
         DocHistoryVerificationState::Mismatch { run } => {
-            TransitionDocumentHistoryVerificationResponse {
-                run,
-                ..reply(ProtoVerStatus::Mismatch)
-            }
+            reply.run = run;
+            ProtoVerStatus::Mismatch
         }
         DocHistoryVerificationState::Unavailable {
             run,
             reason,
             content_key_epoch,
-        } => TransitionDocumentHistoryVerificationResponse {
-            run,
-            reason,
-            content_key_epoch,
-            ..reply(ProtoVerStatus::Unavailable)
-        },
-        DocHistoryVerificationState::Failed { run, message } => {
-            TransitionDocumentHistoryVerificationResponse {
-                run,
-                message,
-                ..reply(ProtoVerStatus::Failed)
-            }
+        } => {
+            reply.run = run;
+            reply.reason = reason;
+            reply.content_key_epoch = content_key_epoch;
+            ProtoVerStatus::Unavailable
         }
-    })
+        DocHistoryVerificationState::Failed { run, message } => {
+            reply.run = run;
+            reply.message = message;
+            ProtoVerStatus::Failed
+        }
+    }
+    .into();
+    Ok(reply)
 }

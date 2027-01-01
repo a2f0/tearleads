@@ -168,37 +168,36 @@ pub(crate) fn handle_calendar_document_view(
         _ => return Err(invalid("invalid CalendarDocumentViewEventKind")),
     };
     let (next, changed) = transition_calendar_document_view(current, event);
-    let reply = |status: ProtoCalStatus| TransitionCalendarDocumentViewResponse {
-        status: status.into(),
+    let mut reply = TransitionCalendarDocumentViewResponse {
         changed,
         ..TransitionCalendarDocumentViewResponse::default()
     };
-    Ok(match next {
-        CalendarDocumentViewState::Browsing => reply(ProtoCalStatus::Browsing),
+    reply.status = match next {
+        CalendarDocumentViewState::Browsing => ProtoCalStatus::Browsing,
         CalendarDocumentViewState::ConfirmingDelete {
             event_id,
             return_request_id,
-        } => TransitionCalendarDocumentViewResponse {
-            event_id,
-            return_request_id,
-            ..reply(ProtoCalStatus::ConfirmingDelete)
-        },
+        } => {
+            reply.event_id = event_id;
+            reply.return_request_id = return_request_id;
+            ProtoCalStatus::ConfirmingDelete
+        }
         CalendarDocumentViewState::Creating { request_id } => {
-            TransitionCalendarDocumentViewResponse {
-                request_id,
-                ..reply(ProtoCalStatus::Creating)
-            }
+            reply.request_id = request_id;
+            ProtoCalStatus::Creating
         }
         CalendarDocumentViewState::Editing {
             event_id,
             request_id,
-        } => TransitionCalendarDocumentViewResponse {
-            event_id,
-            request_id,
-            ..reply(ProtoCalStatus::Editing)
-        },
-        CalendarDocumentViewState::Locked => reply(ProtoCalStatus::Locked),
-    })
+        } => {
+            reply.event_id = event_id;
+            reply.request_id = request_id;
+            ProtoCalStatus::Editing
+        }
+        CalendarDocumentViewState::Locked => ProtoCalStatus::Locked,
+    }
+    .into();
+    Ok(reply)
 }
 
 pub(crate) fn handle_pdf_preview(
@@ -241,40 +240,41 @@ pub(crate) fn handle_pdf_preview(
         _ => return Err(invalid("invalid PdfPreviewEventKind")),
     };
     let (next, use_event_bytes, changed) = transition_pdf_preview(current, event);
-    let reply = |status: ProtoPdfStatus| TransitionPdfPreviewResponse {
-        status: status.into(),
+    let mut reply = TransitionPdfPreviewResponse {
         use_event_bytes,
         changed,
         ..TransitionPdfPreviewResponse::default()
     };
-    Ok(match next {
-        PdfPreviewState::Idle => reply(ProtoPdfStatus::Idle),
-        PdfPreviewState::Loading { run, storage_key } => TransitionPdfPreviewResponse {
-            run,
-            storage_key,
-            ..reply(ProtoPdfStatus::Loading)
-        },
+    reply.status = match next {
+        PdfPreviewState::Idle => ProtoPdfStatus::Idle,
+        PdfPreviewState::Loading { run, storage_key } => {
+            reply.run = run;
+            reply.storage_key = storage_key;
+            ProtoPdfStatus::Loading
+        }
         PdfPreviewState::Loaded {
             run,
             storage_key,
             open_error,
-        } => TransitionPdfPreviewResponse {
-            run,
-            storage_key,
-            open_error,
-            ..reply(ProtoPdfStatus::Loaded)
-        },
+        } => {
+            reply.run = run;
+            reply.storage_key = storage_key;
+            reply.open_error = open_error;
+            ProtoPdfStatus::Loaded
+        }
         PdfPreviewState::Failed {
             run,
             storage_key,
             message,
-        } => TransitionPdfPreviewResponse {
-            run,
-            storage_key,
-            message,
-            ..reply(ProtoPdfStatus::Failed)
-        },
-    })
+        } => {
+            reply.run = run;
+            reply.storage_key = storage_key;
+            reply.message = message;
+            ProtoPdfStatus::Failed
+        }
+    }
+    .into();
+    Ok(reply)
 }
 
 pub(crate) fn handle_primary_document_save(

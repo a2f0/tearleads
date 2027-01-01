@@ -157,37 +157,32 @@ impl SliceViewModelServiceHandler for SliceViewModelHandler {
             _ => return Err(invalid("invalid ContactAddressEventKind")),
         };
         let (next, changed) = transition_contact_address_creation(current, event);
-        let reply = |status: ProtoAddrStatus| TransitionContactAddressCreationResponse {
-            status: status.into(),
+        let mut reply = TransitionContactAddressCreationResponse {
             changed,
             ..TransitionContactAddressCreationResponse::default()
         };
-        Ok(match next {
-            ContactAddressState::Creating => reply(ProtoAddrStatus::Creating),
-            ContactAddressState::Refused => reply(ProtoAddrStatus::Refused),
+        reply.status = match next {
+            ContactAddressState::Creating => ProtoAddrStatus::Creating,
+            ContactAddressState::Refused => ProtoAddrStatus::Refused,
             ContactAddressState::Unconfirmed { id, fields } => {
-                TransitionContactAddressCreationResponse {
-                    id,
-                    fields: to_field_entries(fields),
-                    ..reply(ProtoAddrStatus::Unconfirmed)
-                }
+                reply.id = id;
+                reply.fields = to_field_entries(fields);
+                ProtoAddrStatus::Unconfirmed
             }
             ContactAddressState::Identified { id, fields } => {
-                TransitionContactAddressCreationResponse {
-                    id,
-                    fields: to_field_entries(fields),
-                    ..reply(ProtoAddrStatus::Identified)
-                }
+                reply.id = id;
+                reply.fields = to_field_entries(fields);
+                ProtoAddrStatus::Identified
             }
             ContactAddressState::Updating { id, fields, patch } => {
-                TransitionContactAddressCreationResponse {
-                    id,
-                    fields: to_field_entries(fields),
-                    patch: to_field_entries(patch),
-                    ..reply(ProtoAddrStatus::Updating)
-                }
+                reply.id = id;
+                reply.fields = to_field_entries(fields);
+                reply.patch = to_field_entries(patch);
+                ProtoAddrStatus::Updating
             }
-        })
+        }
+        .into();
+        Ok(reply)
     }
 
     fn transition_self_contact_identity(

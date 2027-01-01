@@ -182,7 +182,7 @@
     "packages/core/crates/tearleads-sim/src/attribution": 137,
     "packages/core/crates/tearleads-sqlite/src": 718,
     "packages/core/crates/tearleads-viewmodels/src/documents": 237,
-    "packages/core/crates/tearleads-viewmodels/src/handlers": 556,
+    "packages/core/crates/tearleads-viewmodels/src/handlers": 545,
     "packages/core/crates/tearleads-viewmodels/src/runtime": 342,
     "packages/core/crates/tearleads-viewmodels/src/slices": 196,
     "packages/core/src": 176,
