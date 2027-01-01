@@ -7,30 +7,10 @@ use tearleads_proto::v1::ErrorCode;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, assert_proto_cmd_err_tag, call_proto, save_doc_proto_req, save_note_proto,
-    setup_migrated_host, slice_rev, upsert_container_proto,
+    NativeCallbackHost, assert_proto_cmd_err_tag, call_proto, explorer_slice, save_doc_proto_req,
+    save_note_proto, set_container_primary_doc_proto, setup_migrated_host, slice_rev,
+    sync_queues_slice, upsert_container_proto,
 };
-
-fn set_primary_doc(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    container_id: &str,
-    document_id: Option<&str>,
-) -> pb::ProjectionContainerNode {
-    let resp: pb::SetContainerPrimaryDocumentResponse = call_proto(
-        host,
-        state,
-        "tearleads.engine.v1.EngineContainerService/SetContainerPrimaryDocument",
-        &pb::SetContainerPrimaryDocumentRequest {
-            container_id: container_id.to_owned(),
-            document_id: document_id.map(str::to_owned),
-            runtime_peer_seed: "seed-proj-1".to_owned(),
-            user_id: None,
-        },
-    )
-    .unwrap();
-    resp.container.unwrap()
-}
 
 #[test]
 fn set_container_primary_document_and_inspect_blame_work_and_bump_expected_slices() {
@@ -60,7 +40,13 @@ fn set_container_primary_document_and_inspect_blame_work_and_bump_expected_slice
 
     let explorer_before = slice_rev(&host, &mut state, "explorer");
     let contacts_before = slice_rev(&host, &mut state, "contacts");
-    let updated_ctr = set_primary_doc(&host, &mut state, "ctr-proj", Some("srv-doc-primary"));
+    let updated_ctr = set_container_primary_doc_proto(
+        &host,
+        &mut state,
+        "ctr-proj",
+        Some("srv-doc-primary"),
+        "seed-proj-1",
+    );
     assert_eq!(updated_ctr.id, "ctr-proj");
     assert_eq!(
         updated_ctr.primary_document_id.as_deref(),
@@ -73,7 +59,8 @@ fn set_container_primary_document_and_inspect_blame_work_and_bump_expected_slice
     assert_eq!(slice_rev(&host, &mut state, "contacts"), contacts_before);
 
     // Clearing primaryDocumentId sets it back to null.
-    let cleared = set_primary_doc(&host, &mut state, "ctr-proj", None);
+    let cleared =
+        set_container_primary_doc_proto(&host, &mut state, "ctr-proj", None, "seed-proj-1");
     assert!(cleared.primary_document_id.is_none());
 
     // Focused document blame at default latest stop and explicit stopIndex 0.
@@ -185,20 +172,7 @@ fn explorer_counts(
 ) -> (u64, u64) {
     let mut explorer_params = pb::ExplorerSliceParams::default();
     explorer_params.organization_id = Some(org_id.to_owned());
-    let snap: pb::GetSliceSnapshotResponse = call_proto(
-        host,
-        state,
-        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
-        &pb::GetSliceSnapshotRequest {
-            params: Some(pb::get_slice_snapshot_request::Params::Explorer(
-                explorer_params,
-            )),
-        },
-    )
-    .unwrap();
-    let Some(pb::get_slice_snapshot_response::State::Explorer(explorer)) = snap.state else {
-        panic!("expected explorer slice state");
-    };
+    let explorer = explorer_slice(host, state, explorer_params);
     (
         explorer.pending_download_count,
         explorer.recovery_folder_count,
@@ -233,20 +207,7 @@ fn recovery_folders_and_pending_downloads_surface_in_commands_and_slice_snapshot
     assert_eq!(explorer_counts(&host, &mut state, "org-rec"), (2, 1));
     assert_eq!(explorer_counts(&host, &mut state, "org-other"), (0, 0));
 
-    let queues_snap: pb::GetSliceSnapshotResponse = call_proto(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
-        &pb::GetSliceSnapshotRequest {
-            params: Some(pb::get_slice_snapshot_request::Params::SyncQueues(
-                pb::SyncQueuesSliceParams::default(),
-            )),
-        },
-    )
-    .unwrap();
-    let Some(pb::get_slice_snapshot_response::State::SyncQueues(queues)) = queues_snap.state else {
-        panic!("expected sync-queues slice state");
-    };
+    let queues = sync_queues_slice(&host, &mut state);
     assert_eq!(queues.pending_download_count, 2);
     assert_eq!(queues.recovery_folder_count, 1);
 

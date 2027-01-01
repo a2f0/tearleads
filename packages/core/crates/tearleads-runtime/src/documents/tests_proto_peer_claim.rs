@@ -17,7 +17,7 @@ use tearleads_proto::engine::v1::{
 
 use crate::containers::tests_proto_containers::TestRes;
 use crate::host_bridge::HostStoragePort;
-use crate::test_host::save_doc_proto_req;
+use crate::test_host::{NativeCallbackHost, save_doc_proto_req};
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_slices::upsert_slice_folder;
 
@@ -74,6 +74,23 @@ fn init_alice_sync(h: &mut ProtoHarness) -> TestRes<()> {
     Ok(())
 }
 
+/// Stores what Alice's devices are called: each one's id, label and sealed description.
+fn label_alices_devices(
+    storage: &mut HostStoragePort<'_, NativeCallbackHost>,
+    devices: [(&str, Option<&str>, Option<&str>); 2],
+) -> TestRes<()> {
+    let records = devices.map(|(device_id, label, descriptor_json)| OwnDeviceLabelRecord {
+        identity_trust_domain: "https://api.example".to_owned(),
+        user_id: "user-alice".to_owned(),
+        device_id: device_id.to_owned(),
+        label: label.map(str::to_owned),
+        descriptor_json: descriptor_json.map(str::to_owned),
+        updated_at: "2026-04-12T10:00:00Z".to_owned(),
+    });
+    replace_own_device_labels(storage, "https://api.example", "user-alice", &records)?;
+    Ok(())
+}
+
 fn setup_relayed_note_fixture() -> TestRes<(ProtoHarness, String)> {
     let mut h = ProtoHarness::open_migrated()?;
     upsert_slice_folder(&mut h)?;
@@ -93,27 +110,19 @@ fn setup_relayed_note_fixture() -> TestRes<(ProtoHarness, String)> {
         &hist_req,
     )?;
     let mut storage = HostStoragePort::new(&h.host);
-    replace_own_device_labels(
+    label_alices_devices(
         &mut storage,
-        "https://api.example",
-        "user-alice",
-        &[
-            OwnDeviceLabelRecord {
-                identity_trust_domain: "https://api.example".to_owned(),
-                user_id: "user-alice".to_owned(),
-                device_id: "11111111-1111-4111-8111-111111111111".to_owned(),
-                label: Some("MacBook Pro".to_owned()),
-                descriptor_json: None,
-                updated_at: "2026-04-12T10:00:00Z".to_owned(),
-            },
-            OwnDeviceLabelRecord {
-                identity_trust_domain: "https://api.example".to_owned(),
-                user_id: "user-alice".to_owned(),
-                device_id: "22222222-2222-4222-8222-222222222222".to_owned(),
-                label: None,
-                descriptor_json: Some("{\"os\":\"iOS 19\",\"platform\":\"ios\"}".to_owned()),
-                updated_at: "2026-04-12T10:00:00Z".to_owned(),
-            },
+        [
+            (
+                "11111111-1111-4111-8111-111111111111",
+                Some("MacBook Pro"),
+                None,
+            ),
+            (
+                "22222222-2222-4222-8222-222222222222",
+                None,
+                Some(r#"{"os":"iOS 19","platform":"ios"}"#),
+            ),
         ],
     )?;
     Ok((h, history.stops[0].peer_id.clone()))
@@ -198,27 +207,15 @@ fn relayed_attribution_credits_uploader_and_surfaces_claim_author() -> TestRes<(
 fn cache_device_list_labels_preserves_unreadable_and_clears_unset() -> TestRes<()> {
     let h = ProtoHarness::open_migrated()?;
     let mut storage = HostStoragePort::new(&h.host);
-    replace_own_device_labels(
+    label_alices_devices(
         &mut storage,
-        "https://api.example",
-        "user-alice",
-        &[
-            OwnDeviceLabelRecord {
-                identity_trust_domain: "https://api.example".to_owned(),
-                user_id: "user-alice".to_owned(),
-                device_id: "dev-unreadable".to_owned(),
-                label: Some("Cached Mac".to_owned()),
-                descriptor_json: Some("{\"platform\":\"desktop\"}".to_owned()),
-                updated_at: "2026-04-12T10:00:00Z".to_owned(),
-            },
-            OwnDeviceLabelRecord {
-                identity_trust_domain: "https://api.example".to_owned(),
-                user_id: "user-alice".to_owned(),
-                device_id: "dev-cleared".to_owned(),
-                label: Some("Old Phone".to_owned()),
-                descriptor_json: None,
-                updated_at: "2026-04-12T10:00:00Z".to_owned(),
-            },
+        [
+            (
+                "dev-unreadable",
+                Some("Cached Mac"),
+                Some(r#"{"platform":"desktop"}"#),
+            ),
+            ("dev-cleared", Some("Old Phone"), None),
         ],
     )?;
 

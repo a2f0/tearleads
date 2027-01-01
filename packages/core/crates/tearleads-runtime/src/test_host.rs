@@ -289,31 +289,56 @@ pub(crate) fn slice_rev(
         .expect("slice revision u64")
 }
 
+fn slice_state(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    params: pb::get_slice_snapshot_request::Params,
+) -> pb::get_slice_snapshot_response::State {
+    let snapshot: pb::GetSliceSnapshotResponse = call_proto(
+        host,
+        state,
+        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
+        &pb::GetSliceSnapshotRequest {
+            params: Some(params),
+        },
+    )
+    .expect("getSliceSnapshot proto RPC");
+    snapshot.state.expect("slice state")
+}
+
+pub(crate) fn explorer_slice(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    params: pb::ExplorerSliceParams,
+) -> pb::ExplorerSliceState {
+    let params = pb::get_slice_snapshot_request::Params::Explorer(params);
+    match slice_state(host, state, params) {
+        pb::get_slice_snapshot_response::State::Explorer(explorer) => explorer,
+        other => panic!("expected explorer slice state, got {other:?}"),
+    }
+}
+
+pub(crate) fn sync_queues_slice(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+) -> pb::SyncQueuesSliceState {
+    let params =
+        pb::get_slice_snapshot_request::Params::SyncQueues(pb::SyncQueuesSliceParams::default());
+    match slice_state(host, state, params) {
+        pb::get_slice_snapshot_response::State::SyncQueues(queues) => queues,
+        other => panic!("expected sync-queues slice state, got {other:?}"),
+    }
+}
+
 /// The folders that the explorer finds for `query`, asked for as the app does.
 pub(crate) fn explorer_folder_hits(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     query: &str,
 ) -> Value {
-    let snapshot: pb::GetSliceSnapshotResponse = call_proto(
-        host,
-        state,
-        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
-        &pb::GetSliceSnapshotRequest {
-            params: Some(pb::get_slice_snapshot_request::Params::Explorer(
-                pb::ExplorerSliceParams {
-                    organization_id: None,
-                    container_id: None,
-                    search_query: Some(query.to_owned()),
-                    limit: None,
-                },
-            )),
-        },
-    )
-    .expect("getSliceSnapshot explorer proto RPC");
-    let Some(pb::get_slice_snapshot_response::State::Explorer(explorer)) = snapshot.state else {
-        panic!("expected explorer slice state");
-    };
+    let mut params = pb::ExplorerSliceParams::default();
+    params.search_query = Some(query.to_owned());
+    let explorer = explorer_slice(host, state, params);
     Value::Array(
         explorer
             .search_container_ids

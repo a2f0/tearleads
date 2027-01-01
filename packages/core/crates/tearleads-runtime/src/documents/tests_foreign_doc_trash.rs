@@ -7,6 +7,7 @@ use tearleads_client::repos::documents::{
     get_document_projection, replace_document_container_links,
 };
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
+use tearleads_proto::engine::v1::SyncStatus;
 
 use super::bound::{LOCAL_ID, TEXT, bind_note, incidents, stage_attachment, stranger};
 use super::listing::{Server, already_exists};
@@ -77,6 +78,25 @@ fn move_to_trash(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     assert!(moved.changed, "{moved:?}");
 }
 
+/// The step that follows once `server` has answered the request of `step`, if it has one.
+fn answered(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut Server,
+    step: &SyncStatus,
+) -> Option<SyncStatus> {
+    let req = crate::test_host::find_send_http_effect(step)?.clone();
+    let body = crate::test_host::decode_send_http_body(&req);
+    let (status, answer) = server.answer(&req.url, &body);
+    Some(crate::test_host::deliver_http_json_proto(
+        host,
+        state,
+        req.request_id,
+        status.into(),
+        &answer,
+    ))
+}
+
 /// Empties the Trash. Returns how many documents were deleted and kept, after checking
 /// that no request was about the stranger's document.
 fn empty_trash(
@@ -91,36 +111,17 @@ fn empty_trash(
         &crate::test_host::PurgeRpc::empty_trash(TRASH),
     );
     while step.last_workflow_result.is_none() {
-        let req = crate::test_host::find_send_http_effect(&step)
-            .expect("a request or the result")
-            .clone();
-        let body = crate::test_host::decode_send_http_body(&req);
-        let (status, answer) = server.answer(&req.url, &body);
-        step = crate::test_host::deliver_http_json_proto(
-            host,
-            state,
-            req.request_id,
-            status.into(),
-            &answer,
-        );
+        step = answered(host, state, server, &step).expect("a request or the result");
     }
     let result = crate::test_host::last_remote_workflow_result(&step).clone();
     assert!(result.ok, "{result:?}");
     let mut settled = false;
     for _ in 0..40 {
-        let Some(req) = crate::test_host::find_send_http_effect(&step).cloned() else {
+        let Some(next) = answered(host, state, server, &step) else {
             settled = true;
             break;
         };
-        let body = crate::test_host::decode_send_http_body(&req);
-        let (status, answer) = server.answer(&req.url, &body);
-        step = crate::test_host::deliver_http_json_proto(
-            host,
-            state,
-            req.request_id,
-            status.into(),
-            &answer,
-        );
+        step = next;
     }
     assert!(
         settled,

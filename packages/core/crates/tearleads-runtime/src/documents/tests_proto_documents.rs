@@ -254,6 +254,21 @@ fn a_copy_is_deleted_only_if_it_is_still_what_the_user_was_shown() -> TestRes {
     Ok(())
 }
 
+/// Restores `doc-rr` from `source`, and returns whether that changed it.
+fn restore_doc_rr(
+    h: &mut ProtoHarness,
+    source: restore_document_content_request::Source,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let mut request = RestoreDocumentContentRequest::default();
+    request.local_id = "doc-rr".to_owned();
+    request.source = Some(source);
+    request.runtime_peer_seed = "seed-doc".to_owned();
+    request.user_id = Some("user-1".to_owned());
+    let restored: RestoreDocumentContentResponse =
+        h.call(&doc_rpc("RestoreDocumentContent"), &request)?;
+    Ok(restored.changed)
+}
+
 #[test]
 fn proto_documents_relink_restore_backfill_and_blame() -> TestRes {
     let mut h = ProtoHarness::open_migrated()?;
@@ -275,14 +290,10 @@ fn proto_documents_relink_restore_backfill_and_blame() -> TestRes {
     assert_eq!(relinked.primary_container_id, "ctr-2");
     assert!(relinked.changed);
 
-    let mut stop_req = RestoreDocumentContentRequest::default();
-    stop_req.local_id = "doc-rr".to_owned();
-    stop_req.source = Some(restore_document_content_request::Source::StopIndex(0));
-    stop_req.runtime_peer_seed = "seed-doc".to_owned();
-    stop_req.user_id = Some("user-1".to_owned());
-    let stop_outcome: RestoreDocumentContentResponse =
-        h.call(&doc_rpc("RestoreDocumentContent"), &stop_req)?;
-    assert!(stop_outcome.changed);
+    assert!(restore_doc_rr(
+        &mut h,
+        restore_document_content_request::Source::StopIndex(0)
+    )?);
     let read_after_stop: ReadDocumentResponse = h.call(
         &doc_rpc("ReadDocument"),
         &ReadDocumentRequest {
@@ -293,24 +304,19 @@ fn proto_documents_relink_restore_backfill_and_blame() -> TestRes {
 
     let mut sf = HashMap::new();
     sf.insert("title".to_owned(), "Explicit Title".to_owned());
-    let mut explicit_req = RestoreDocumentContentRequest::default();
-    explicit_req.local_id = "doc-rr".to_owned();
-    explicit_req.source = Some(restore_document_content_request::Source::Content(
-        RestoreDocumentPayload {
-            text: "explicit body".to_owned(),
-            structured_fields: sf,
-            rows: Vec::new(),
-            icon_update: Some(RestoreIconUpdate {
-                icon: Some("lucide:star".to_owned()),
-            }),
-            attachments_list: None,
-        },
-    ));
-    explicit_req.runtime_peer_seed = "seed-doc".to_owned();
-    explicit_req.user_id = Some("user-1".to_owned());
-    let explicit_outcome: RestoreDocumentContentResponse =
-        h.call(&doc_rpc("RestoreDocumentContent"), &explicit_req)?;
-    assert!(explicit_outcome.changed);
+    let explicit = RestoreDocumentPayload {
+        text: "explicit body".to_owned(),
+        structured_fields: sf,
+        rows: Vec::new(),
+        icon_update: Some(RestoreIconUpdate {
+            icon: Some("lucide:star".to_owned()),
+        }),
+        attachments_list: None,
+    };
+    assert!(restore_doc_rr(
+        &mut h,
+        restore_document_content_request::Source::Content(explicit)
+    )?);
 
     let blame: InspectDocumentBlameResponse = h.call(
         &doc_rpc("InspectDocumentBlame"),
