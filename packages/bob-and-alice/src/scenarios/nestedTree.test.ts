@@ -1,42 +1,36 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { trace } from "../harness/trace";
-import { World } from "../harness/world";
+import {
+  createNestedFolders3,
+  createTeamGroup,
+  epochsOf,
+  registerOrgMembers,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 // root -> a -> b -> c -> d, with a group and a user on `a` and a direct grant
 // on `c`. A revoke on `a` must carry `b`'s rekey and leave `c`'s grantee able
 // to write below it, and a later move of `c` out from under `a` must take the
 // group's access with it. `groupShrinkCarry` shrinks a group on this shape.
 test("grants at two levels of a deep tree survive a shrink and a subtree move", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const carol = await world.register("carol");
-  const dave = await world.register("dave");
-  const erin = await world.register("erin");
-  for (const member of [bob, carol, dave, erin]) {
-    await world.addToOrganization(alice, member);
-  }
-
-  const a = await world.createFolder(alice, world.root(alice), "a");
-  const b = await world.createFolder(alice, a, "b");
-  const c = await world.createFolder(alice, b, "c");
+  const world = await scenario.create();
+  const [alice, bob, carol, dave, erin] = await registerOrgMembers(
+    world,
+    "alice",
+    ["bob", "carol", "dave", "erin"],
+  );
+  const [a, b, c] = await createNestedFolders3(world, alice);
   const d = await world.createFolder(alice, c, "d");
   const elsewhere = await world.createFolder(alice, world.root(alice), "e");
   const upper = await world.createDocument(alice, b, "upper v1");
   const lower = await world.createDocument(alice, d, "lower v1");
-  const team = await world.createGroup(alice, "Team");
-  await world.addToGroup(alice, team, bob);
-  await world.addToGroup(alice, team, carol);
+  const team = await createTeamGroup(world, alice, [bob, carol]);
   // The direct shares land while the group share's re-citation of the held
   // levels below `a` is still running (#2647).
   await world.shareWithGroup(alice, a, team, "write");
@@ -46,11 +40,9 @@ test("grants at two levels of a deep tree survive a shrink and a subtree move", 
   await expectAccess(world, lower);
 
   const path = [a, b, c, d];
-  const epochs = async () =>
-    Promise.all(path.map((folder) => world?.keyEpoch(alice, folder) ?? 0));
-  const before = await epochs();
+  const before = await epochsOf(world, alice, path);
   await world.revoke(alice, a, erin);
-  const afterRevoke = await epochs();
+  const afterRevoke = await epochsOf(world, alice, path);
   trace(`a b c d epochs ${before} -> ${afterRevoke}`);
   // Exactly `a` and the level above the directly granted `c` rotate; `c`
   // and `d` are left for their grantee to repair.
@@ -62,7 +54,7 @@ test("grants at two levels of a deep tree survive a shrink and a subtree move", 
   // device that read `lower` before the revoke and still holds that path; the
   // API's stale refusal sends it to refetch and repair inline (#2648).
   await world.editDocument(dave, lower, "lower v2 dave after the revoke");
-  const afterRepair = await epochs();
+  const afterRepair = await epochsOf(world, alice, path);
   trace(`a b c d epochs after the grantee's write ${afterRepair}`);
   expect(afterRepair).toEqual(
     afterRevoke.map((epoch, level) => (level < 2 ? epoch : epoch + 1)),

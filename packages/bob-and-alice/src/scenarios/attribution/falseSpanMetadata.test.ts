@@ -1,29 +1,24 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Device } from "../../harness/device";
 import { readFolderName } from "../../harness/documentReads";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
 import {
-  encodeVersionVectorCounters,
-  mergeVersionVectors,
-} from "../../harness/versionVectors";
-import { World } from "../../harness/world";
+  openSharedFolderForBob,
+  useScenarioWorld,
+} from "../scenarioSetup.testUtils";
+import {
+  queueAndSendForgedFolderRename,
+  requestUpdateIds,
+  sentUpdateIds,
+  voidReports,
+} from "./falseSpan.testUtils";
 
 keepPersistentDeviceBacking(
   "restarts an offline writer, forges queued metadata spans, and inspects voided errors via SQL",
 );
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
-
-const VOIDED = "Documents: sync update voided";
-
-function voidReports(device: Device) {
-  return device.errors.filter(({ message }) => message === VOIDED).length;
-}
+const scenario = useScenarioWorld();
 
 /** Each update id a device's sync responses serve it, once per serving. */
 function observeServedUpdates(device: Device): string[] {
@@ -42,21 +37,6 @@ function observeServedUpdates(device: Device): string[] {
     },
   );
   return served;
-}
-
-/** The ids of the updates one request sent, in order. */
-function requestUpdateIds({ body }: { readonly body: unknown }): string[] {
-  return typeof body === "object" &&
-    body !== null &&
-    "outgoingUpdates" in body &&
-    Array.isArray(body.outgoingUpdates)
-    ? body.outgoingUpdates.map((update: { id: string }) => update.id)
-    : [];
-}
-
-/** The ids of the updates a device sent after `from` exchanges, in order. */
-function sentUpdateIds(device: Device, from: number): string[] {
-  return device.transport.history.slice(from).flatMap(requestUpdateIds);
 }
 
 /** Each metadata update count a device's listings report for `folderId`. */
@@ -87,45 +67,25 @@ function observeListedUpdateCounts(device: Device, folderId: string) {
  * client that overclaims the rename's span. Bob's device voids the rename.
  */
 async function voidedForgedRename() {
-  const created = await World.create();
-  world = created;
-  const alice = await created.register("alice");
-  const bob = await created.register("bob");
-  await created.addToOrganization(alice, bob);
-  const folder = await created.createFolder(
+  const created = await scenario.create();
+  const {
     alice,
-    created.root(alice),
-    "Shared",
-  );
-  await created.shareWithUser(alice, folder, bob);
-  const reader = bob.devices[0];
-  if (!reader) throw new Error("Expected Bob's device");
+    aliceDevice: offline,
+    bobDevice: reader,
+    folder,
+  } = await openSharedFolderForBob(created);
   const served = observeServedUpdates(reader);
   await reader.holdFolder(folder.id);
   expect(await readFolderName(reader, folder.id)).toBe("Shared");
 
-  const offline = alice.devices[0];
-  if (!offline) throw new Error("Expected Alice's device");
-  offline.setOnline(false);
-  expect(
-    await (await offline.tree()).renameContainer(folder.id, "Forged"),
-  ).not.toBeNull();
-  const liar = await created.restartDevice(alice, offline, false);
-  const forged = await liar.forgeQueuedUpdateSpans(
-    ({ end, start }) => ({
-      end: mergeVersionVectors([
-        end,
-        encodeVersionVectorCounters({ "4242": 7 }),
-      ]),
-      start,
-    }),
-    "container-metadata",
+  const { liar, sentBefore } = await queueAndSendForgedFolderRename(
+    created,
+    alice,
+    offline,
+    folder.id,
+    "Forged",
+    (count) => expect(count).toBe(1),
   );
-  expect(forged).toBe(1);
-  const sentBefore = liar.transport.history.length;
-  liar.setOnline(true);
-  await (await liar.tree()).refresh();
-  await liar.idle();
   const [forgedId] = sentUpdateIds(liar, sentBefore);
   if (!forgedId) throw new Error("Expected the forged rename to be sent");
   const metadataSyncPath = liar.transport.history

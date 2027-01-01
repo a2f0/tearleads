@@ -1,37 +1,31 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { trace } from "../harness/trace";
-import { World } from "../harness/world";
+import {
+  createTeamGroup,
+  registerOrgMembers,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 // Each kind of subtractive change rotates the folder's key: a group shrink,
 // a direct revoke, and a move. Fresh installs afterwards must still read the
 // document, and nobody removed may see what was written after they left.
 test("fresh devices read a document across mixed key rotations", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const carol = await world.register("carol");
-  const dave = await world.register("dave");
-  const erin = await world.register("erin");
-  for (const member of [bob, carol, dave, erin]) {
-    await world.addToOrganization(alice, member);
-  }
-
+  const world = await scenario.create();
+  const [alice, bob, carol, dave, erin] = await registerOrgMembers(
+    world,
+    "alice",
+    ["bob", "carol", "dave", "erin"],
+  );
   const folder = await world.createFolder(alice, world.root(alice), "Project");
   const archive = await world.createFolder(alice, world.root(alice), "Archive");
   const document = await world.createDocument(alice, folder, "v1 alice");
-  const team = await world.createGroup(alice, "Team");
-  await world.addToGroup(alice, team, bob);
-  await world.addToGroup(alice, team, carol);
+  const team = await createTeamGroup(world, alice, [bob, carol]);
   await world.shareWithGroup(alice, folder, team, "write");
   await world.shareWithUser(alice, folder, dave);
   await world.editDocument(bob, document, "v2 bob through the group");

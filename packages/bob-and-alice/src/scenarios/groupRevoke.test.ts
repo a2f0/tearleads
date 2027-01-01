@@ -1,20 +1,18 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { trace } from "../harness/trace";
-import { type Folder, type User, World } from "../harness/world";
+import {
+  createNestedFolders3,
+  createTeamGroup,
+  epochsOf,
+  registerOrgMembers,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
-
-function epochsOf(current: World, actor: User, path: readonly Folder[]) {
-  return Promise.all(path.map((folder) => current.keyEpoch(actor, folder)));
-}
+const scenario = useScenarioWorld();
 
 // Unsharing a folder from a group rotates it under the group's next policy,
 // with a deeper direct grant two levels down, so the commit must carry the
@@ -22,21 +20,15 @@ function epochsOf(current: World, actor: User, path: readonly Folder[]) {
 // keeps its own and repairs it with its next write, from the device that held
 // the path before the revoke.
 test("a group revoke above a deeper direct grant carries the level between", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const dave = await world.register("dave");
-  for (const member of [bob, dave]) {
-    await world.addToOrganization(alice, member);
-  }
-
-  const a = await world.createFolder(alice, world.root(alice), "a");
-  const b = await world.createFolder(alice, a, "b");
-  const c = await world.createFolder(alice, b, "c");
+  const world = await scenario.create();
+  const [alice, bob, dave] = await registerOrgMembers(world, "alice", [
+    "bob",
+    "dave",
+  ]);
+  const [a, b, c] = await createNestedFolders3(world, alice);
   const upper = await world.createDocument(alice, b, "upper v1");
   const lower = await world.createDocument(alice, c, "lower v1");
-  const team = await world.createGroup(alice, "Team");
-  await world.addToGroup(alice, team, bob);
+  const team = await createTeamGroup(world, alice, [bob]);
   await world.shareWithUser(alice, c, dave);
   await world.shareWithGroup(alice, a, team, "write");
   await world.editDocument(bob, upper, "upper v2 bob");
@@ -70,18 +62,12 @@ test.each([
 ])(
   "revoking %s of a group granted at two levels",
   async (_, revoked) => {
-    world = await World.create();
-    const alice = await world.register("alice");
-    const bob = await world.register("bob");
-    await world.addToOrganization(alice, bob);
-
-    const a = await world.createFolder(alice, world.root(alice), "a");
-    const b = await world.createFolder(alice, a, "b");
-    const c = await world.createFolder(alice, b, "c");
+    const world = await scenario.create();
+    const [alice, bob] = await registerOrgMembers(world, "alice", ["bob"]);
+    const [a, b, c] = await createNestedFolders3(world, alice);
     const upper = await world.createDocument(alice, b, "upper v1");
     const lower = await world.createDocument(alice, c, "lower v1");
-    const team = await world.createGroup(alice, "Team");
-    await world.addToGroup(alice, team, bob);
+    const team = await createTeamGroup(world, alice, [bob]);
     await world.shareWithGroup(alice, a, team, "write");
     await world.shareWithGroup(alice, c, team, "read");
     await expectAccess(world, upper);
