@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import { containerMetadataDocuments } from "@tearleads/api-shared/schema";
 import { grantUserAccess } from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   linkDocumentToChild,
@@ -93,6 +95,30 @@ test("POST document purge rejects callers without container admin access (outsid
       documentId: created.id,
     }),
   ).toBe(0);
+});
+
+test("POST document purge refuses a document that describes a container", async () => {
+  const owner = await registeredUser();
+  const root = await bootstrapRoot(owner);
+  const created = await createDocument({ owner, root });
+  await db.insert(containerMetadataDocuments).values({
+    containerId: crypto.randomUUID(),
+    documentId: created.id,
+  });
+  const before = await countDocumentRows(created.id);
+
+  const response = await postDocumentPurge({
+    documentId: created.id,
+    documentManifestHash: created.manifestHash,
+    owner,
+    root,
+  });
+
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({
+    error: "Container metadata documents cannot be purged",
+  });
+  expect(await countDocumentRows(created.id)).toEqual(before);
 });
 
 test("POST document purge returns 404 for an unknown document id", async () => {

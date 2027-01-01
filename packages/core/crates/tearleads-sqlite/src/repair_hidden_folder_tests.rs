@@ -3,29 +3,21 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::schema::{ensure_full_database_schema, run_local_repairs};
+use tearleads_client::schema::run_local_repairs;
 
 use crate::NativeSqliteConnection;
-
-fn exec(conn: &mut NativeSqliteConnection, sql: &str) {
-    let query = SqlQuery {
-        sql: sql.to_owned(),
-        bindings: Vec::new(),
-    };
-    let _ = conn.exec(&query).unwrap();
-}
+use crate::test_support::{open_db_at, query};
 
 /// A database whose lanes have read every listing of `folders` and of the root.
 fn crawled(folders: &[&str]) -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_000).unwrap();
+    let mut conn = open_db_at(1_000);
     let mut lanes = vec![("container_parent", "root".to_owned())];
     for folder in folders {
         lanes.push(("container_parent", format!("parent:{folder}")));
         lanes.push(("container_documents", (*folder).to_owned()));
     }
     for (kind, id) in lanes {
-        exec(
+        query(
             &mut conn,
             &format!(
                 r#"INSERT INTO "container_sync_watermarks" (lane_kind, lane_id,
@@ -40,7 +32,7 @@ fn crawled(folders: &[&str]) -> NativeSqliteConnection {
 /// Records a removal of `folder`, which lay in `hidden_with` if it was hidden
 /// along with that one.
 fn hide(conn: &mut NativeSqliteConnection, folder: &str, hidden_with: Option<&str>) {
-    exec(
+    query(
         conn,
         &format!(
             r#"INSERT INTO "container_hydration_tombstones"
@@ -49,7 +41,7 @@ fn hide(conn: &mut NativeSqliteConnection, folder: &str, hidden_with: Option<&st
         ),
     );
     if let Some(parent) = hidden_with {
-        exec(
+        query(
             conn,
             &format!(
                 r#"INSERT INTO "container_sync_watermarks" (lane_kind, lane_id,
@@ -92,11 +84,11 @@ fn a_device_without_a_hidden_folder_reads_no_listing_again() {
     let mut conn = crawled(&FOLDERS);
     // One came back, and a deleted one stays away.
     hide(&mut conn, "back", None);
-    exec(
+    query(
         &mut conn,
         r#"UPDATE "container_hydration_tombstones" SET cleared = 1"#,
     );
-    exec(
+    query(
         &mut conn,
         r#"INSERT INTO "container_hydration_tombstones" (container_id, reason, updated_at)
            VALUES ('gone', 'deleted', 'then')"#,
@@ -131,7 +123,7 @@ fn the_repair_is_made_once() {
     let mut conn = crawled(&FOLDERS);
     hide(&mut conn, "shared", None);
     let _ = kept_after_repair(&mut conn);
-    exec(
+    query(
         &mut conn,
         r#"INSERT INTO "container_sync_watermarks" (lane_kind, lane_id,
              watermark_updated_at, watermark_id, cursor_format, updated_at)
@@ -145,12 +137,12 @@ fn the_repair_is_made_once() {
 fn a_repair_that_is_cut_short_changes_nothing_and_is_made_the_next_time() {
     let mut conn = crawled(&FOLDERS);
     hide(&mut conn, "shared", None);
-    exec(
+    query(
         &mut conn,
         r#"CREATE TABLE IF NOT EXISTS "local_repairs" (
              name TEXT PRIMARY KEY NOT NULL, repaired_at INTEGER, last_error TEXT)"#,
     );
-    exec(
+    query(
         &mut conn,
         r#"CREATE TRIGGER "full" BEFORE INSERT ON "local_repairs"
            WHEN NEW.name = 'hidden_folders_1' AND NEW.repaired_at IS NOT NULL
@@ -163,6 +155,6 @@ fn a_repair_that_is_cut_short_changes_nothing_and_is_made_the_next_time() {
     );
     assert!(failed[0].contains("disk full"), "{failed:?}");
 
-    exec(&mut conn, r#"DROP TRIGGER "full""#);
+    query(&mut conn, r#"DROP TRIGGER "full""#);
     assert_eq!(kept_after_repair(&mut conn), Vec::<String>::new());
 }

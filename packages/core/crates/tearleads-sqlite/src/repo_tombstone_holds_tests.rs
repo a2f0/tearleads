@@ -22,8 +22,9 @@ use tearleads_client::repos::tombstone_holds::{
 };
 
 use crate::NativeSqliteConnection;
-use crate::repo_containers_tests::{open_migrated_db, sample_container};
+use crate::repo_containers_tests::sample_container;
 use crate::repo_docs_tests::sample_document;
+use crate::test_support::open_db;
 
 const NOW: &str = "2026-01-02";
 const DOC: &str = "doc-1";
@@ -62,7 +63,7 @@ fn show(conn: &mut NativeSqliteConnection, local_id: &str, folder: &str) {
 /// Links the document to `folders`, and stores that a listing says that it is not in
 /// [`HIDDEN`], or that it is there if there is no `tombstone`.
 fn hidden_in_one(folders: &[&str], tombstone: &str) -> NativeSqliteConnection {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     replace_document_container_links(&mut conn, DOC, folders, NOW).unwrap();
     let hold = ContainerDocumentTombstoneHold {
         document_id: DOC.to_owned(),

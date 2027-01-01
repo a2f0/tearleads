@@ -2,6 +2,7 @@ import type {
   DomainScope,
   OrganizationMembership,
 } from "@tearleads/client-sdk";
+import { sameItems } from "../../utils/equality";
 
 interface ScopeMembershipStore {
   readonly listeners: Set<() => void>;
@@ -24,15 +25,6 @@ function getOrCreateScopeMembershipStore(
   return store;
 }
 
-function areStringArraysEqual(
-  left: ReadonlyArray<string> | null,
-  right: ReadonlyArray<string> | null,
-): boolean {
-  if (left === right) return true;
-  if (!left || !right || left.length !== right.length) return false;
-  return left.every((value, index) => value === right[index]);
-}
-
 /**
  * Records the server-authoritative membership organization ids for a domain
  * scope so Explorer, Sync Status tray, and System Monitor classify detached
@@ -50,7 +42,7 @@ export function recordScopeOrganizationMemberships(
         .filter((id) => id.length > 0),
     ),
   ).sort();
-  if (areStringArraysEqual(store.organizationIds, nextIds)) return;
+  if (sameItems(store.organizationIds, nextIds)) return;
   store.organizationIds = nextIds;
   for (const listener of [...store.listeners]) listener();
 }

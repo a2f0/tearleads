@@ -1,10 +1,3 @@
-import type {
-  DocumentSearchDocumentRow,
-  DocumentSearchResultRow,
-  DocumentSearchSort,
-  DocumentSearchSortKey,
-} from "@tearleads/client-sdk";
-import type { MouseEvent, Ref } from "react";
 import {
   MiniAppItemGrid,
   MiniAppItemGridHeader,
@@ -14,7 +7,6 @@ import { useKeyboardGridNavigation } from "../../../components/mini-app/keyboard
 import { MiniAppTableFrame } from "../../../components/mini-app/MiniAppTable";
 import { getMiniAppVirtualFrameStyle } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
-import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { renderSharedItemVisual } from "../explorer-items/itemVisual";
 import { SearchCompactSortHeader } from "./SearchCompactSortHeader";
 import {
@@ -23,29 +15,10 @@ import {
   toSearchResultVisualItem,
 } from "./searchQueryMachine";
 import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
+import type { SearchResultViewProps } from "./searchResultViewProps";
 
-export interface SearchResultGridProps {
-  readonly avatarUrlByLocalId: AvatarUrlById;
+export interface SearchResultGridProps extends SearchResultViewProps {
   readonly columns: number;
-  readonly contextRowKey: string | null;
-  readonly frame?: HTMLDivElement | null | undefined;
-  readonly frameRef: Ref<HTMLDivElement>;
-  readonly isSearching: boolean;
-  readonly matchCount?: number | undefined;
-  readonly onFocusSearch?: (() => boolean) | undefined;
-  readonly onOpenContainer: (containerId: string) => void;
-  readonly onOpenDocument: (row: DocumentSearchDocumentRow) => void;
-  readonly onRowContextMenu: (
-    event: MouseEvent<HTMLElement>,
-    row: DocumentSearchResultRow,
-  ) => void;
-  readonly onSort: (key: DocumentSearchSortKey) => void;
-  readonly resetKey?: string | undefined;
-  readonly rowHeight: number;
-  readonly rowOffset: number;
-  readonly rows: ReadonlyArray<DocumentSearchResultRow>;
-  readonly sort: DocumentSearchSort;
-  readonly totalCount: number;
 }
 
 export function SearchResultGrid(props: SearchResultGridProps) {

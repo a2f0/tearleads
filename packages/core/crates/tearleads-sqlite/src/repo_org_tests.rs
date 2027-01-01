@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use tearleads_client::ports::StringSet;
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, clear_pending_personal_org_rotation,
@@ -20,15 +19,8 @@ use tearleads_client::repos::org_ops::{
 use tearleads_client::repos::org_read_model::{
     OrgPresentationProjection, has_org_presentation_denial, record_org_presentation_denials,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
-use crate::NativeSqliteConnection;
-
-pub(super) fn open_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
+use crate::test_support::{open_db, query};
 
 pub(super) fn sample_enrollment(
     device_id: &str,
@@ -447,26 +439,20 @@ fn org_data_usage_snapshots_clear_denials_and_self_heal() {
         load_org_data_usage_snapshot(&mut db, "org-a", "user-1").unwrap(),
         Some(snap.clone())
     );
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "organization_data_usage_snapshots" SET projection_version = 999"#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    let _ = query(
+        &mut db,
+        r#"UPDATE "organization_data_usage_snapshots" SET projection_version = 999"#,
+    );
     assert_eq!(
         load_org_data_usage_snapshot(&mut db, "org-a", "user-1").unwrap(),
         None
     );
     // Malformed column type (TEXT in integer column) also self-heals cleanly.
     save_org_data_usage_snapshot(&mut db, &snap).unwrap();
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "organization_data_usage_snapshots" SET blob_count = 'corrupt'"#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    let _ = query(
+        &mut db,
+        r#"UPDATE "organization_data_usage_snapshots" SET blob_count = 'corrupt'"#,
+    );
     assert_eq!(
         load_org_data_usage_snapshot(&mut db, "org-a", "user-1").unwrap(),
         None

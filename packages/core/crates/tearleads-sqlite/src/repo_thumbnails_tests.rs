@@ -1,28 +1,24 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::blob_thumbnails::{
     BlobThumbnailStatus, MAX_THUMBNAIL_RETRY_ATTEMPTS, THUMBNAIL_RETRY_DELAYS_MS,
     clear_blob_thumbnails, count_blobs_needing_thumbnails, get_blob_thumbnail,
     list_blobs_needing_thumbnails, mark_blob_thumbnail_non_ready, record_blob_thumbnail_outcome,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
+use crate::test_support::{open_db, query};
 
 fn open_db_with_pdf_and_svg() -> NativeSqliteConnection {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1_765_000_000_000).unwrap();
-    db.exec(&SqlQuery {
-        sql: r#"INSERT INTO "document_pending_attachments"
+    let mut db = open_db();
+    query(
+        &mut db,
+        r#"INSERT INTO "document_pending_attachments"
                   (local_id, slot_id, storage_key, name, mime_type, byte_length, content_sha256, created_at, requeued)
                 VALUES
                   ('doc-1', 's1', 'k-pdf', 'doc.pdf', 'application/pdf', 4096, 'aa', '2026-04-01T00:00:00.000Z', 0),
-                  ('doc-1', 's2', 'k-svg', 'icon.svg', 'image/svg+xml; charset=utf-8', 120, 'bb', '2026-04-01T00:00:00.000Z', 0)"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
+                  ('doc-1', 's2', 'k-svg', 'icon.svg', 'image/svg+xml; charset=utf-8', 120, 'bb', '2026-04-01T00:00:00.000Z', 0)"#,
+    );
     db
 }
 

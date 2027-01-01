@@ -1,3 +1,5 @@
+import { expect } from "bun:test";
+import type { DocumentSummary } from "@tearleads/client-sdk";
 import {
   useWindowBackActionValue,
   useWindowTitleBarActions,
@@ -12,9 +14,21 @@ import { FIRST_EXPLORER_INFO_PLACE } from "../../../src/mini-apps/explorer/model
 
 type ExplorerModel = ReturnType<typeof useExplorerModel>;
 
-export function createExplorerModel(
-  overrides: Partial<ExplorerModel> = {},
-): ExplorerModel {
+/** Replaces what it names, and only that within the two nested states. */
+type ExplorerModelOverrides = Omit<
+  Partial<ExplorerModel>,
+  "routeState" | "selection"
+> & {
+  routeState?: Partial<ExplorerModel["routeState"]>;
+  selection?: Partial<ExplorerModel["selection"]>;
+};
+
+/** Explorer showing the Contacts folder, with every action allowed. */
+function createExplorerModel({
+  routeState,
+  selection,
+  ...overrides
+}: ExplorerModelOverrides): ExplorerModel {
   return {
     activeContainerHasRules: false,
     canCreateChildInActiveContainer: true,
@@ -46,14 +60,34 @@ export function createExplorerModel(
       selectExplorerDocument: () => undefined,
       selectExplorerItem: () => undefined,
       showSelectionRoute: () => undefined,
+      ...routeState,
     },
     selectDocumentProjection: () => undefined,
     selection: {
       activeContainerId: "contacts-container",
       selectedDocument: undefined,
+      ...selection,
     },
     ...overrides,
   } as unknown as ExplorerModel;
+}
+
+/** The selection while a document, a note by default, is open in a folder. */
+export function selectDocumentIn(
+  containerId: string,
+  overrides: Partial<DocumentSummary> = {},
+): Partial<ExplorerModel["selection"]> {
+  return {
+    activeContainerId: containerId,
+    selectedDocument: {
+      containerId,
+      documentId: "document-1",
+      id: "note-1",
+      title: "Note",
+      updatedAt: "2026-07-07T00:00:00.000Z",
+      ...overrides,
+    },
+  };
 }
 
 function ToolbarProbe() {
@@ -91,19 +125,14 @@ function BackProbe() {
   );
 }
 
-const noopOpenStructuredDocumentGrid = () => undefined;
-const noopTriggerUpload = () => undefined;
+const noop = () => undefined;
 
-export function ExplorerRoutedChromeHarness({
-  historyCanGoBack = false,
+function ExplorerRoutedChromeHarness({
+  historyCanGoBack,
   model,
-  openStructuredDocumentGrid = noopOpenStructuredDocumentGrid,
-  triggerUpload = noopTriggerUpload,
 }: {
-  historyCanGoBack?: boolean;
+  historyCanGoBack: boolean;
   model: ExplorerModel;
-  openStructuredDocumentGrid?: () => void;
-  triggerUpload?: (containerId: string) => void;
 }) {
   // The real view state, so a test can cycle the switch and read its label.
   const itemView = useExplorerItemViewState();
@@ -111,8 +140,8 @@ export function ExplorerRoutedChromeHarness({
     historyCanGoBack,
     itemView,
     model,
-    openStructuredDocumentGrid,
-    triggerUpload,
+    openStructuredDocumentGrid: noop,
+    triggerUpload: noop,
   });
 
   return (
@@ -125,17 +154,40 @@ export function ExplorerRoutedChromeHarness({
 }
 
 /**
- * Renders the chrome for `model` inside a window menu, as Explorer is, with
- * any `siblings` (such as a document type's own toolbar actions) beside it.
+ * Renders the chrome inside a window menu, as Explorer is, with any `siblings`
+ * (such as a document type's own toolbar actions) beside it.
  */
 export function renderExplorerRoutedChrome(
-  model: ExplorerModel = createExplorerModel(),
-  siblings?: ReactNode,
+  overrides: ExplorerModelOverrides = {},
+  {
+    historyCanGoBack = false,
+    siblings,
+  }: { historyCanGoBack?: boolean; siblings?: ReactNode } = {},
 ): RenderResult {
   return render(
     <WindowMenuProvider>
-      <ExplorerRoutedChromeHarness model={model} />
+      <ExplorerRoutedChromeHarness
+        historyCanGoBack={historyCanGoBack}
+        model={createExplorerModel(overrides)}
+      />
       {siblings}
     </WindowMenuProvider>,
   );
+}
+
+/** The button a screen reader calls `name`, once it is on screen. */
+export async function findButton(
+  view: RenderResult,
+  name: string,
+): Promise<HTMLButtonElement> {
+  return (await view.findByRole("button", { name })) as HTMLButtonElement;
+}
+
+export function expectNoButtons(
+  view: RenderResult,
+  ...names: ReadonlyArray<string>
+): void {
+  for (const name of names) {
+    expect(view.queryByRole("button", { name })).toBeNull();
+  }
 }

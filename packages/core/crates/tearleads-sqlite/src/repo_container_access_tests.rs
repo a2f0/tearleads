@@ -17,8 +17,9 @@ use tearleads_client::repos::documents::{
 mod listed;
 
 use crate::NativeSqliteConnection;
-use crate::repo_containers_tests::{open_migrated_db as open_db, sample_container};
+use crate::repo_containers_tests::sample_container;
 use crate::repo_docs_tests::sample_document;
+use crate::test_support::open_db;
 
 const T0: &str = "2026-04-01T00:00:00.000Z";
 const T1: &str = "2026-04-01T00:01:00.000Z";

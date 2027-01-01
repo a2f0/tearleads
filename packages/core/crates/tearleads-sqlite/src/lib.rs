@@ -94,6 +94,8 @@ mod storage_full_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage_port;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_support;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod wasm_compat_tests;

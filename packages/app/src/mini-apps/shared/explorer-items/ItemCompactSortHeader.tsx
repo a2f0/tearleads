@@ -2,7 +2,10 @@ import type {
   ContainerItemSort,
   ContainerItemSortKey,
 } from "@tearleads/client-sdk";
-import { MiniAppCompactSortMenu } from "../../../components/mini-app/MiniAppTable";
+import {
+  MiniAppCompactSortMenu,
+  orderSortKeys,
+} from "../../../components/mini-app/MiniAppTable";
 import { SHARED_ITEM_LABELS } from "./itemLabels";
 
 const COMPACT_SORT_LABELS: Readonly<Record<ContainerItemSortKey, string>> = {
@@ -12,15 +15,7 @@ const COMPACT_SORT_LABELS: Readonly<Record<ContainerItemSortKey, string>> = {
   type: SHARED_ITEM_LABELS.itemTypeColumn,
 };
 
-function defineAllSortKeys<const Keys extends readonly ContainerItemSortKey[]>(
-  ...keys: Keys &
-    ([ContainerItemSortKey] extends [Keys[number]] ? unknown : never)
-): Keys {
-  return keys;
-}
-
-// The helper makes additions to ContainerItemSortKey fail here until ordered.
-const COMPACT_SORT_KEYS = defineAllSortKeys(
+const COMPACT_SORT_KEYS = orderSortKeys<ContainerItemSortKey>()(
   "name",
   "type",
   "created",

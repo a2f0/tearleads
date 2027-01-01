@@ -3,8 +3,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::persistence::migrations::LocalSchemaState;
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::blob_attribution::{
     BlobAttributionEventType, BlobVerifiedAttributionRecord, VerifiedBlobUploader,
     list_blob_verified_attribution_by_blob_ids, list_blob_verified_attribution_for_document,
@@ -15,65 +13,37 @@ use tearleads_client::repos::container_attribution::{
     list_container_verified_attribution, record_container_verified_attribution,
 };
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
-use tearleads_client::schema::{
-    LOCAL_SCHEMA_LATEST_VERSION, ensure_full_database_schema, migrate_local_schema,
-};
 
-use crate::NativeSqliteConnection;
-
-fn open_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_000).unwrap();
-    conn
-}
+use crate::test_support::{assert_schema_current, assert_upgrades_from, open_db_at, query};
 
 #[test]
 fn migration_v39_to_v40_creates_blob_and_container_verified_attribution_tables() {
-    let mut conn = open_db();
+    let mut conn = open_db_at(1_000);
     for sql in [
         r#"DROP TABLE "blob_verified_attribution""#,
         r#"DROP TABLE "container_verified_attribution""#,
         r#"DELETE FROM "local_schema_migrations" WHERE version >= 40"#,
     ] {
-        let _ = conn
-            .exec(&SqlQuery {
-                sql: sql.to_owned(),
-                bindings: Vec::new(),
-            })
-            .unwrap();
+        let _ = query(&mut conn, sql);
     }
 
-    assert_eq!(
-        migrate_local_schema(&mut conn, 2000).unwrap(),
-        LocalSchemaState::Behind {
-            version: 39,
-            pending_versions: (40..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
-        }
-    );
-    assert_eq!(
-        migrate_local_schema(&mut conn, 3000).unwrap(),
-        LocalSchemaState::Current {
-            version: LOCAL_SCHEMA_LATEST_VERSION,
-        }
-    );
+    assert_upgrades_from(&mut conn, 39, 2000);
+    assert_schema_current(&mut conn, 3000);
 
-    let idx_res = conn
-        .exec(&SqlQuery {
-            sql: r"SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (
+    let idx_res = query(
+        &mut conn,
+        r"SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (
                       'blob_verified_attribution_document_slot_idx',
                       'blob_verified_attribution_local_slot_idx',
                       'container_verified_attribution_object_epoch_idx'
-                    ) ORDER BY name ASC"
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+                    ) ORDER BY name ASC",
+    );
     assert_eq!(idx_res.rows.len(), 3);
 }
 
 #[test]
 fn blob_verified_attribution_roundtrips_backfills_nullable_fields_and_keeps_signer_immutable() {
-    let mut db = open_db();
+    let mut db = open_db_at(1_000);
     let bind = BlobVerifiedAttributionRecord {
         blob_id: "blob-1".to_owned(),
         event_hash: "e1".repeat(32),
@@ -110,21 +80,15 @@ fn blob_verified_attribution_roundtrips_backfills_nullable_fields_and_keeps_sign
         leaf_index: Some(7),
     };
     let detach = BlobVerifiedAttributionRecord {
-        blob_id: "blob-1".to_owned(),
         event_hash: "e2".repeat(32),
-        document_id: "doc-1".to_owned(),
         local_id: Some("local-doc-1".to_owned()),
-        slot_id: "slot-a".to_owned(),
-        binding_id: "bind-1".to_owned(),
-        previous_binding_id: None,
         event_type: BlobAttributionEventType::Detach,
         binder_user_id: "carol".to_owned(),
         binder_device_id: "root".to_owned(),
         binder_key_fingerprint: "fp-carol".to_owned(),
         binder_signed_at: "2026-04-10T11:00:00.000Z".to_owned(),
         uploader: None,
-        document_manifest_hash: "dm1".to_owned(),
-        transparency: TransparencyProofCoords::default(),
+        ..bind
     };
     record_blob_verified_attribution(&mut db, &[backfill, detach]).unwrap();
 
@@ -147,77 +111,57 @@ fn blob_verified_attribution_roundtrips_backfills_nullable_fields_and_keeps_sign
     assert_eq!(by_doc, by_blob);
 }
 
+/// Event `n` on container `ctr-1`, signed by Alice's device, without manifests.
+fn access_event(n: u8, epoch: i64, event_type: &str) -> VerifiedAccessEventAttributionRecord {
+    VerifiedAccessEventAttributionRecord {
+        object_kind: VerifiedAccessObjectKind::Container,
+        object_id: "ctr-1".to_owned(),
+        event_hash: format!("c{n}").repeat(32),
+        organization_id: "org-1".to_owned(),
+        epoch,
+        manifest_hash: None,
+        previous_manifest_hash: None,
+        event_id: format!("ev-{n}"),
+        event_type: event_type.to_owned(),
+        signer_user_id: "alice".to_owned(),
+        signer_device_id: "dev-alice".to_owned(),
+        signer_key_fingerprint: "fp-alice".to_owned(),
+        signed_at: "2026-04-10T10:00:00.000Z".to_owned(),
+        detail_json: "{}".to_owned(),
+        transparency: TransparencyProofCoords::default(),
+    }
+}
+
 #[test]
 fn container_verified_attribution_orders_epochs_then_terminal_events_and_rejects_mismatched_kinds()
 {
-    let mut db = open_db();
+    let mut db = open_db_at(1_000);
     let delete_ev = VerifiedAccessEventAttributionRecord {
-        object_kind: VerifiedAccessObjectKind::Container,
-        object_id: "ctr-1".to_owned(),
-        event_hash: "c3".repeat(32),
-        organization_id: "org-1".to_owned(),
-        epoch: 0,
-        manifest_hash: None,
         previous_manifest_hash: Some("m2".to_owned()),
-        event_id: "ev-3".to_owned(),
-        event_type: "container.delete".to_owned(),
-        signer_user_id: "alice".to_owned(),
-        signer_device_id: "dev-alice".to_owned(),
-        signer_key_fingerprint: "fp-alice".to_owned(),
         signed_at: "2026-04-10T12:00:00.000Z".to_owned(),
-        detail_json: "{}".to_owned(),
-        transparency: TransparencyProofCoords::default(),
+        ..access_event(3, 0, "container.delete")
     };
     let grant_ev = VerifiedAccessEventAttributionRecord {
-        object_kind: VerifiedAccessObjectKind::Container,
-        object_id: "ctr-1".to_owned(),
-        event_hash: "c2".repeat(32),
-        organization_id: "org-1".to_owned(),
-        epoch: 2,
         manifest_hash: Some("m2".to_owned()),
         previous_manifest_hash: Some("m1".to_owned()),
-        event_id: "ev-2".to_owned(),
-        event_type: "container.grant".to_owned(),
-        signer_user_id: "alice".to_owned(),
-        signer_device_id: "dev-alice".to_owned(),
-        signer_key_fingerprint: "fp-alice".to_owned(),
         signed_at: "2026-04-10T10:30:00.000Z".to_owned(),
         detail_json: r#"{"accessLevel":"write","subjectId":"bob","subjectType":"user"}"#.to_owned(),
-        transparency: TransparencyProofCoords::default(),
+        ..access_event(2, 2, "container.grant")
     };
     let create_ev = VerifiedAccessEventAttributionRecord {
-        object_kind: VerifiedAccessObjectKind::Container,
-        object_id: "ctr-1".to_owned(),
-        event_hash: "c1".repeat(32),
-        organization_id: "org-1".to_owned(),
-        epoch: 1,
         manifest_hash: Some("m1".to_owned()),
-        previous_manifest_hash: None,
-        event_id: "ev-1".to_owned(),
-        event_type: "container.create".to_owned(),
-        signer_user_id: "alice".to_owned(),
         signer_device_id: "root".to_owned(),
         signer_key_fingerprint: "fp-root".to_owned(),
-        signed_at: "2026-04-10T10:00:00.000Z".to_owned(),
         detail_json: r#"{"parentContainerId":"root-1"}"#.to_owned(),
-        transparency: TransparencyProofCoords::default(),
+        ..access_event(1, 1, "container.create")
     };
     let bogus_cross_kind = VerifiedAccessEventAttributionRecord {
-        object_kind: VerifiedAccessObjectKind::Container,
-        object_id: "ctr-1".to_owned(),
-        event_hash: "c9".repeat(32),
-        organization_id: "org-1".to_owned(),
-        epoch: 3,
         manifest_hash: Some("m3".to_owned()),
-        previous_manifest_hash: None,
-        event_id: "ev-9".to_owned(),
-        event_type: "document.link".to_owned(),
         signer_user_id: "mallory".to_owned(),
         signer_device_id: "root".to_owned(),
         signer_key_fingerprint: "fp-m".to_owned(),
         signed_at: "2026-04-10T13:00:00.000Z".to_owned(),
-        detail_json: "{}".to_owned(),
-        transparency: TransparencyProofCoords::default(),
+        ..access_event(9, 3, "document.link")
     };
     record_container_verified_attribution(
         &mut db,

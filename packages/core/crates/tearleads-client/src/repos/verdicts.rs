@@ -22,7 +22,7 @@ pub use super::verdicts_types::{
 };
 use super::{
     RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, query_all, query_first,
-    req_text, run_in_savepoint, run_sql, text_binds,
+    req_text, row_exists, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Reads the stored `document_sync_progress` row for `(app_kind, local_id)`.
@@ -259,7 +259,7 @@ fn upsert_void_rows<S: StoragePort + ?Sized>(
 ) -> Result<Vec<String>, RepoError> {
     let mut newly_voided = Vec::new();
     for voided in input.voids {
-        let existed = exec_sql(
+        let existed = row_exists(
             tx,
             r#"SELECT 1 FROM "document_void_updates"
                WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3 AND judge = ?4"#,
@@ -270,7 +270,7 @@ fn upsert_void_rows<S: StoragePort + ?Sized>(
                 input.judge,
             ]),
         )?;
-        if existed.rows.is_empty() {
+        if !existed {
             newly_voided.push(voided.update_id.clone());
         }
         run_sql(

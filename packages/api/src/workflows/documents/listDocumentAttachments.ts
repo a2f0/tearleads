@@ -76,6 +76,13 @@ export class ListDocumentAttachmentsError extends Error {
   }
 }
 
+/** A refused document access as this listing's error; any other as it is. */
+export function toListAccessError(error: unknown): unknown {
+  return error instanceof KeyingReadAccessError
+    ? new ListDocumentAttachmentsError(error.message, error.status)
+    : error;
+}
+
 async function loadAvailableBlobContentKeyBundleEntry(
   blobId: string,
   writeHeader: BlobContentKeyBundleEntry["writeHeader"] | undefined,
@@ -146,10 +153,7 @@ export async function runListDocumentAttachmentsWorkflow(
       userId: input.userId,
     });
   } catch (error) {
-    if (error instanceof KeyingReadAccessError) {
-      throw new ListDocumentAttachmentsError(error.message, error.status);
-    }
-    throw error;
+    throw toListAccessError(error);
   }
 
   const rows = await loadActiveAttachmentRows(input.documentId, executor);

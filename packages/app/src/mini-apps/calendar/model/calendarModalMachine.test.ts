@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import {
+  makeCalendarItem,
+  makeCalendarSource,
+} from "../../../../test/helpers/calendar/calendarRows";
+import {
   canEditCalendarItem,
   findReadOnlyEditedEvent,
   INITIAL_CALENDAR_MODAL_STATE,
@@ -8,20 +12,7 @@ import {
   transitionCalendarModal,
 } from "./calendarModalMachine";
 
-const WRITABLE_SOURCE: CalendarSourceRow = {
-  canWrite: true,
-  color: "blue",
-  containerId: "root-1",
-  containerName: "/",
-  description: null,
-  documentId: null,
-  linkedContainerCount: 1,
-  localId: "cal-1",
-  organizationId: "org-1",
-  timeZone: null,
-  title: "Personal",
-  updatedAt: "2026-06-01T00:00:00.000Z",
-};
+const WRITABLE_SOURCE = makeCalendarSource();
 
 const READONLY_SOURCE: CalendarSourceRow = {
   ...WRITABLE_SOURCE,
@@ -30,32 +21,11 @@ const READONLY_SOURCE: CalendarSourceRow = {
   title: "Team Shared",
 };
 
-const EVENT_ITEM: CalendarItemRow = {
-  allDay: true,
-  calendarColor: "blue",
-  canWrite: true,
-  category: "event",
-  containerId: "root-1",
-  documentId: null,
-  documentKind: "calendar",
-  documentTitle: "Personal",
-  endDate: "2026-06-10",
-  endTime: null,
-  exdates: [],
+const EVENT_ITEM = makeCalendarItem({
   itemKey: "event:r1",
-  localId: "cal-1",
-  location: "",
-  notes: "",
-  repeat: "",
-  repeatInterval: 1,
-  repeatUntil: null,
   rowId: "r1",
-  startDate: "2026-06-10",
-  startTime: null,
-  timeZone: null,
   title: "Standup",
-  updatedAt: "2026-06-01T00:00:00.000Z",
-};
+});
 
 describe("calendarModalMachine", () => {
   test("reconciles editing-event on source permission loss or removal", () => {

@@ -11,6 +11,7 @@ use tearleads_client::repos::tombstone_holds::{
 use tearleads_client::repos::typed_places::choose_shown_folders;
 
 use super::*;
+use crate::test_support::{query, query_with};
 
 /// The note `note-h` with the server's id `doc-h`, linked under the id `linked_by` to the
 /// folder `private` and to `shared`, where a listing hides it if `hidden`.
@@ -18,12 +19,7 @@ fn note_in_shared(linked_by: &str, hidden: bool) -> NativeSqliteConnection {
     let mut conn = open_with_folders(&[("private", None), ("shared", None)]);
     insert_doc_in(&mut conn, "note-h", &[]);
     let of_server = "UPDATE documents SET document_id='doc-h' WHERE local_id='note-h'";
-    let _ = conn
-        .exec(&SqlQuery {
-            sql: of_server.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    let _ = query(&mut conn, of_server);
     replace_document_container_links(&mut conn, linked_by, &["private", "shared"], NOW).unwrap();
     let hold = ContainerDocumentTombstoneHold {
         document_id: "doc-h".to_owned(),
@@ -198,13 +194,12 @@ fn non_documents_app_kind_tracks_typed_places_and_still_holds_spoofed_paths() {
     use tearleads_client::repos::typed_places::keep_typed_places_for_attachment;
 
     let mut conn = open_with_folders(&[("root", None), ("plans", Some("root"))]);
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "documents" (app_kind, local_id, document_id, access_epoch, effective_access_level, snapshot_end_version, restored_from_backup, updated_at)
-                VALUES ('note', 'note-custom', 'note-custom', 1, 'admin', '', 0, ?1)"#
-            .to_owned(),
-        bindings: vec![SqlValue::Text(NOW.to_owned())],
-    })
-    .unwrap();
+    query_with(
+        &mut conn,
+        r#"INSERT INTO "documents" (app_kind, local_id, document_id, access_epoch, effective_access_level, snapshot_end_version, restored_from_backup, updated_at)
+                VALUES ('note', 'note-custom', 'note-custom', 1, 'admin', '', 0, ?1)"#,
+        vec![SqlValue::Text(NOW.to_owned())],
+    );
     replace_document_container_links(&mut conn, "note-custom", &["plans"], NOW).unwrap();
 
     // Both history edits (`keep_typed_places`) and attachments (`keep_typed_places_for_attachment`)

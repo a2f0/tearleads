@@ -29,15 +29,8 @@ use tearleads_client::repos::tombstone_holds::{
     list_shown_document_container_links, list_tombstone_holds_below,
     list_tombstone_holds_of_document, prune_unlinked_tombstone_holds, save_tombstone_hold,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
-use crate::NativeSqliteConnection;
-
-fn open_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
+use crate::test_support::open_db;
 
 #[test]
 fn a_tombstone_hold_hides_one_link_and_goes_with_it() {

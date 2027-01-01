@@ -1,154 +1,51 @@
 import { afterEach, expect, test } from "bun:test";
+import { cleanup, fireEvent } from "@testing-library/react";
 import {
-  useWindowBackActionValue,
-  WindowMenuProvider,
-} from "@tearleads/windowing";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { useExplorerRoutedChromeActions } from "./ExplorerRoutedChrome";
-import type { useExplorerModel } from "./hooks/useExplorerModel";
+  expectNoButtons,
+  findButton,
+  renderExplorerRoutedChrome,
+} from "../../../test/helpers/explorer/explorerRoutedChromeTestUtils";
 import { EXPLORER_LABELS } from "./labels";
-import { FIRST_EXPLORER_INFO_PLACE } from "./model/explorerInfoPlace";
-import type { ExplorerRoute } from "./routes";
-
-type ExplorerModel = ReturnType<typeof useExplorerModel>;
 
 afterEach(cleanup);
 
-function createBlobRouteModel(
-  route: ExplorerRoute,
-  navigateBackFromBlobBrowser: () => void = () => undefined,
-): ExplorerModel {
-  return {
-    canCreateChildInActiveContainer: false,
-    canCreateContactInActiveContainer: false,
-    canCreateStructuredDocumentInActiveContainer: false,
-    canLinkSelectedDocument: false,
-    canMoveSelectedDocument: false,
-    canUploadToActiveContainer: false,
-    explorer: { ready: true },
-    isActiveContactsContainer: false,
-    modalState: {
-      openCreateChildModal: () => undefined,
-      openLinkDocumentModal: () => undefined,
-      openMoveDocumentModal: () => undefined,
-    },
-    openInlineDocument: () => undefined,
-    routeState: {
-      infoNavigation: { place: FIRST_EXPLORER_INFO_PLACE },
-      navigateBackFromBlobBrowser,
-      openBlobBrowserRoute: () => undefined,
-      openContainerInfoRoute: () => undefined,
-      openDocumentInfoRoute: () => undefined,
-      openSyncLanesRoute: () => undefined,
-      openOutgoingRoute: () => undefined,
-      route,
-      showSelectionRoute: () => undefined,
-    },
-    selectDocumentProjection: () => undefined,
-    selection: {
-      activeContainerId: null,
-      selectedDocument: undefined,
-    },
-  } as unknown as ExplorerModel;
-}
-
-function BackProbe() {
-  const action = useWindowBackActionValue();
-  return action ? (
-    <button type="button" aria-label={action.label} onClick={action.onClick} />
-  ) : null;
-}
-
-function BlobBackHarness({
-  children,
-  historyCanGoBack = false,
-  model,
-}: {
-  children?: ReactNode;
-  historyCanGoBack?: boolean;
-  model: ExplorerModel;
-}) {
-  useExplorerRoutedChromeActions({
-    historyCanGoBack,
-    itemView: { cycleView: () => undefined, nextView: "large-rows" },
-    model,
-    openStructuredDocumentGrid: () => undefined,
-    triggerUpload: () => undefined,
-  });
-  return (
-    <>
-      {children}
-      <BackProbe />
-    </>
-  );
-}
-
-test("blob browser Back returns to its navigation origin with no history", async () => {
-  const navigatedBack: number[] = [];
-  const model = createBlobRouteModel(
-    {
-      blobId: null,
-      storageKey: "front-storage-key",
-      view: "blob-browser",
-    },
-    () => navigatedBack.push(1),
-  );
-  const view = render(
-    <WindowMenuProvider>
-      <BlobBackHarness model={model} />
-    </WindowMenuProvider>,
-  );
-
-  fireEvent.click(
-    await view.findByRole("button", {
-      name: EXPLORER_LABELS.blobBrowserBackAction,
-    }),
-  );
-  expect(navigatedBack).toEqual([1]);
-});
-
-test("blob browser leaves Back to host history when there is history", async () => {
-  const model = createBlobRouteModel({
+for (const { blobId, name, storageKey } of [
+  {
+    blobId: null,
+    name: "blob browser Back returns to its navigation origin with no history",
+    storageKey: "front-storage-key",
+  },
+  {
     blobId: "front-blob",
+    name: "direct blob link with no history gets a Back fallback",
     storageKey: null,
-    view: "blob-browser",
-  });
-  const view = render(
-    <WindowMenuProvider>
-      <BlobBackHarness historyCanGoBack model={model} />
-    </WindowMenuProvider>,
-  );
+  },
+]) {
+  test(name, async () => {
+    const navigatedBack: number[] = [];
+    const view = renderExplorerRoutedChrome({
+      routeState: {
+        navigateBackFromBlobBrowser: () => navigatedBack.push(1),
+        route: { blobId, storageKey, view: "blob-browser" },
+      },
+    });
 
-  await waitFor(() => {
-    expect(
-      view.queryByRole("button", {
-        name: EXPLORER_LABELS.blobBrowserBackAction,
-      }),
-    ).toBeNull();
+    fireEvent.click(
+      await findButton(view, EXPLORER_LABELS.blobBrowserBackAction),
+    );
+    expect(navigatedBack).toEqual([1]);
   });
-});
+}
 
-test("direct blob link with no history gets a Back fallback", async () => {
-  const navigatedBack: number[] = [];
-  const model = createBlobRouteModel(
+test("blob browser leaves Back to host history when there is history", () => {
+  const view = renderExplorerRoutedChrome(
     {
-      blobId: "front-blob",
-      storageKey: null,
-      view: "blob-browser",
+      routeState: {
+        route: { blobId: "front-blob", storageKey: null, view: "blob-browser" },
+      },
     },
-    () => navigatedBack.push(1),
-  );
-  const view = render(
-    <WindowMenuProvider>
-      <BlobBackHarness model={model} />
-    </WindowMenuProvider>,
+    { historyCanGoBack: true },
   );
 
-  fireEvent.click(
-    await view.findByRole("button", {
-      name: EXPLORER_LABELS.blobBrowserBackAction,
-    }),
-  );
-  expect(navigatedBack).toEqual([1]);
+  expectNoButtons(view, EXPLORER_LABELS.blobBrowserBackAction);
 });

@@ -22,7 +22,7 @@ import {
 } from "../../../components/mini-app/MiniAppTable";
 import {
   getMiniAppVirtualFrameStyle,
-  MiniAppVirtualTableSpacerRow,
+  MiniAppVirtualTableRows,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import {
@@ -397,42 +397,40 @@ export function GrantTable({
         columns={columns}
         ref={keyboard.setContainerNode}
       >
-        <MiniAppVirtualTableSpacerRow
+        <MiniAppVirtualTableRows
+          bottomPadding={virtualGrants.bottomPadding}
           colSpan={columns.length}
-          height={virtualGrants.topPadding}
-        />
-        {virtualGrants.rows.map((grant, localIndex) => {
-          const key = getGrantRowKey(grant);
-          return (
-            <GrantTableRow
-              canRevokeGrants={canRevokeGrants}
-              compact={compact}
-              grant={grant}
-              hidePrincipalColumn={hidePrincipalColumn}
-              key={key}
-              keyboardProps={keyboard.getItemProps({
-                index: virtualGrants.offset + localIndex,
-                key,
-                onActivate: () =>
-                  openGrantRoute({
-                    containerId: grant.containerId,
-                    subjectId: grant.subjectId,
-                    subjectType: grant.subjectType,
-                  }),
-              })}
-              mutating={mutating}
-              openGrantContextMenu={openGrantContextMenu}
-              openGrantRoute={openGrantRoute}
-              revokeGrant={revokeGrant}
-              showActions={showActions}
-              visibleColumnIds={visibleColumnIds}
-            />
-          );
-        })}
-        <MiniAppVirtualTableSpacerRow
-          colSpan={columns.length}
-          height={virtualGrants.bottomPadding}
-        />
+          topPadding={virtualGrants.topPadding}
+        >
+          {virtualGrants.rows.map((grant, localIndex) => {
+            const key = getGrantRowKey(grant);
+            return (
+              <GrantTableRow
+                canRevokeGrants={canRevokeGrants}
+                compact={compact}
+                grant={grant}
+                hidePrincipalColumn={hidePrincipalColumn}
+                key={key}
+                keyboardProps={keyboard.getItemProps({
+                  index: virtualGrants.offset + localIndex,
+                  key,
+                  onActivate: () =>
+                    openGrantRoute({
+                      containerId: grant.containerId,
+                      subjectId: grant.subjectId,
+                      subjectType: grant.subjectType,
+                    }),
+                })}
+                mutating={mutating}
+                openGrantContextMenu={openGrantContextMenu}
+                openGrantRoute={openGrantRoute}
+                revokeGrant={revokeGrant}
+                showActions={showActions}
+                visibleColumnIds={visibleColumnIds}
+              />
+            );
+          })}
+        </MiniAppVirtualTableRows>
       </MiniAppTable>
     </MiniAppTableFrame>
   );

@@ -193,33 +193,31 @@ type ContainerProtection = Extract<
   `protect${string}`
 >;
 
-// The shared shape of every per-operation container gate: the container must be
-// writable and its resolved rules (if any) must not raise the given protection.
-function allowedByContainerRule(
+type ContainerGate = (
   context: ExplorerContainerRulesContext,
   container: ContainerRulesNode | undefined,
-  flag: ContainerProtection,
-): boolean {
-  return (
+) => boolean;
+
+// The shared shape of every per-operation container gate: the container must be
+// writable and its resolved rules (if any) must not raise the given protection.
+function containerGate(flag: ContainerProtection): ContainerGate {
+  return (context, container) =>
     canWriteContainerNode(container) &&
-    resolveContainerRules(context, container)?.[flag] !== true
-  );
+    resolveContainerRules(context, container)?.[flag] !== true;
 }
 
 // Inbound writes (uploads, child containers, structured documents) fail closed
 // on a system-slotted folder whose rules have not resolved yet.
-function allowedByInboundSystemRule(
-  context: ExplorerContainerRulesContext,
-  container: ContainerRulesNode | undefined,
-  flag: ContainerProtection,
-): boolean {
-  if (!canWriteContainerNode(container)) {
-    return false;
-  }
-  const rules = resolveContainerRules(context, container);
-  return (
-    !isUnresolvedSystemContainer(container, rules) && rules?.[flag] !== true
-  );
+function inboundContainerGate(flag: ContainerProtection): ContainerGate {
+  return (context, container) => {
+    if (!canWriteContainerNode(container)) {
+      return false;
+    }
+    const rules = resolveContainerRules(context, container);
+    return (
+      !isUnresolvedSystemContainer(container, rules) && rules?.[flag] !== true
+    );
+  };
 }
 
 export function canMoveContainerByRules(
@@ -232,12 +230,7 @@ export function canMoveContainerByRules(
   );
 }
 
-export function canRenameContainerByRules(
-  context: ExplorerContainerRulesContext,
-  container: ContainerRulesNode | undefined,
-): boolean {
-  return allowedByContainerRule(context, container, "protectFromRename");
-}
+export const canRenameContainerByRules = containerGate("protectFromRename");
 
 // "Delete Forever" is offered for a user folder that has been moved into
 // trash (the root or a subfolder of it). The trash folder itself is a system
@@ -278,40 +271,21 @@ export function canEmptyTrashContainerByRules(
 
 // Files may be uploaded into a container unless it is a protected system folder
 // (e.g. the Trash, which is only ever populated by deleting documents).
-export function canUploadToContainerByRules(
-  context: ExplorerContainerRulesContext,
-  container: ContainerRulesNode | undefined,
-): boolean {
-  return allowedByInboundSystemRule(context, container, "protectFromUpload");
-}
+export const canUploadToContainerByRules =
+  inboundContainerGate("protectFromUpload");
 
 // Child containers are a structural mutation of the parent container. System
 // folders that are app-managed endpoints (Contacts, Trash) opt out so their
 // subtree stays reserved for app-owned content.
-export function canCreateChildContainerByRules(
-  context: ExplorerContainerRulesContext,
-  container: ContainerRulesNode | undefined,
-): boolean {
-  return allowedByInboundSystemRule(
-    context,
-    container,
-    "protectFromChildContainerCreation",
-  );
-}
+export const canCreateChildContainerByRules = inboundContainerGate(
+  "protectFromChildContainerCreation",
+);
 
 // Structured-document creation is separate from uploads and moves: it creates a
 // new local document directly in the target container, so system folders need
 // their own gate instead of relying on accepted inbound document kinds.
-export function canCreateStructuredDocumentInContainerByRules(
-  context: ExplorerContainerRulesContext,
-  container: ContainerRulesNode | undefined,
-): boolean {
-  return allowedByInboundSystemRule(
-    context,
-    container,
-    "protectFromStructuredDocumentCreation",
-  );
-}
+export const canCreateStructuredDocumentInContainerByRules =
+  inboundContainerGate("protectFromStructuredDocumentCreation");
 
 // Resolve a container by id from the explorer's node list and report whether it
 // accepts uploads. Used to gate every import path (context menu and
@@ -354,16 +328,9 @@ export function canMutateDocumentByIdentity(
 
 // A document may move out of its current container unless that container pins
 // its contents (e.g. contacts must stay in the Contacts container).
-export function canMoveDocumentOutByRules(
-  context: ExplorerContainerRulesContext,
-  currentContainer: ContainerRulesNode | undefined,
-): boolean {
-  return allowedByContainerRule(
-    context,
-    currentContainer,
-    "protectContentsFromLeaving",
-  );
-}
+export const canMoveDocumentOutByRules = containerGate(
+  "protectContentsFromLeaving",
+);
 
 function isTrashContainerByRules(
   context: ExplorerContainerRulesContext,
@@ -408,16 +375,9 @@ export function canMoveDocumentToContainerByRules(
   );
 }
 
-export function canLinkDocumentOutByRules(
-  context: ExplorerContainerRulesContext,
-  currentContainer: ContainerRulesNode | undefined,
-): boolean {
-  return allowedByContainerRule(
-    context,
-    currentContainer,
-    "protectContentsFromLinking",
-  );
-}
+export const canLinkDocumentOutByRules = containerGate(
+  "protectContentsFromLinking",
+);
 
 // A document may move or link into a destination container unless that
 // container restricts inbound documents by kind (e.g. Contacts accepts contacts

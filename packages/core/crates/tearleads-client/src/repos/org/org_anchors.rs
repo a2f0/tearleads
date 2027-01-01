@@ -1,9 +1,9 @@
 //! Immutable organization founder pins (`organization_founders`) and terminal
 //! principal grant retirements (`principal_grant_retirements`).
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
-use super::{RepoError, exec_sql, req_text, run_in_savepoint};
+use super::{RepoError, query_first, req_text, row_exists, run_in_savepoint, run_sql, text_binds};
 
 /// Immutable organization founder pin in `organization_founders`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,21 +26,24 @@ pub fn get_organization_founder<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Option<OrganizationFounderPin>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT organization_id, user_id, signing_key_fingerprint, genesis_state_hash
            FROM "organization_founders" WHERE organization_id = ?1"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(OrganizationFounderPin {
-        organization_id: req_text(row, "organization_founders", "organization_id")?,
-        user_id: req_text(row, "organization_founders", "user_id")?,
-        signing_key_fingerprint: req_text(row, "organization_founders", "signing_key_fingerprint")?,
-        genesis_state_hash: req_text(row, "organization_founders", "genesis_state_hash")?,
-    }))
+        text_binds(&[organization_id]),
+        |row| {
+            Ok(OrganizationFounderPin {
+                organization_id: req_text(row, "organization_founders", "organization_id")?,
+                user_id: req_text(row, "organization_founders", "user_id")?,
+                signing_key_fingerprint: req_text(
+                    row,
+                    "organization_founders",
+                    "signing_key_fingerprint",
+                )?,
+                genesis_state_hash: req_text(row, "organization_founders", "genesis_state_hash")?,
+            })
+        },
+    )
 }
 
 /// Pins an immutable organization founder row; repeats must match verbatim.
@@ -61,17 +64,17 @@ pub fn pin_organization_founder<S: StoragePort + ?Sized>(
             }
             return Ok(existing);
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "organization_founders"
                  (organization_id, user_id, signing_key_fingerprint, genesis_state_hash)
                VALUES (?1, ?2, ?3, ?4)"#,
-            vec![
-                SqlValue::Text(pin.organization_id.clone()),
-                SqlValue::Text(pin.user_id.clone()),
-                SqlValue::Text(pin.signing_key_fingerprint.clone()),
-                SqlValue::Text(pin.genesis_state_hash.clone()),
-            ],
+            text_binds(&[
+                &pin.organization_id,
+                &pin.user_id,
+                &pin.signing_key_fingerprint,
+                &pin.genesis_state_hash,
+            ]),
         )?;
         Ok(pin.clone())
     })
@@ -88,19 +91,18 @@ pub fn record_principal_grant_retirement<S: StoragePort + ?Sized>(
     principal_id: &str,
     policy_state_hash: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT OR IGNORE INTO "principal_grant_retirements"
              (organization_id, container_id, principal_id, policy_state_hash)
            VALUES (?1, ?2, ?3, ?4)"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(principal_id.to_owned()),
-            SqlValue::Text(policy_state_hash.to_owned()),
-        ],
-    )?;
-    Ok(())
+        text_binds(&[
+            organization_id,
+            container_id,
+            principal_id,
+            policy_state_hash,
+        ]),
+    )
 }
 
 /// Checks whether a `(organization_id, container_id, principal_id, policy_state_hash)`
@@ -115,17 +117,16 @@ pub fn is_principal_grant_retired<S: StoragePort + ?Sized>(
     principal_id: &str,
     policy_state_hash: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    row_exists(
         storage,
         r#"SELECT 1 FROM "principal_grant_retirements"
            WHERE organization_id = ?1 AND container_id = ?2
              AND principal_id = ?3 AND policy_state_hash = ?4"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(principal_id.to_owned()),
-            SqlValue::Text(policy_state_hash.to_owned()),
-        ],
-    )?;
-    Ok(!res.rows.is_empty())
+        text_binds(&[
+            organization_id,
+            container_id,
+            principal_id,
+            policy_state_hash,
+        ]),
+    )
 }

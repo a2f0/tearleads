@@ -1,4 +1,5 @@
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
+import { sameFields, sameItems } from "../../../utils/equality";
 import type { CalendarVisibleRange } from "./calendarRange";
 
 interface CalendarQueryStateBase {
@@ -49,75 +50,58 @@ export const INITIAL_CALENDAR_QUERY_STATE: CalendarQueryState = {
   unhydratedDocumentCount: 0,
 };
 
-type FieldComparators<T> = {
-  readonly [K in keyof T]-?: (left: T, right: T) => boolean;
-};
+const isSameCalendarSource = sameFields<CalendarSourceRow>({
+  canWrite: "identical",
+  color: "identical",
+  containerId: "identical",
+  containerName: "identical",
+  description: "identical",
+  documentId: "identical",
+  linkedContainerCount: "identical",
+  localId: "identical",
+  organizationId: "identical",
+  timeZone: "identical",
+  title: "identical",
+  updatedAt: "identical",
+});
 
-function areStringArraysEqual(
-  left: ReadonlyArray<string>,
-  right: ReadonlyArray<string>,
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((value, index) => value === right[index])
-  );
-}
-
-const CALENDAR_SOURCE_COMPARATORS = Object.values({
-  canWrite: (left, right) => left.canWrite === right.canWrite,
-  color: (left, right) => left.color === right.color,
-  containerId: (left, right) => left.containerId === right.containerId,
-  containerName: (left, right) => left.containerName === right.containerName,
-  description: (left, right) => left.description === right.description,
-  documentId: (left, right) => left.documentId === right.documentId,
-  linkedContainerCount: (left, right) =>
-    left.linkedContainerCount === right.linkedContainerCount,
-  localId: (left, right) => left.localId === right.localId,
-  organizationId: (left, right) => left.organizationId === right.organizationId,
-  timeZone: (left, right) => left.timeZone === right.timeZone,
-  title: (left, right) => left.title === right.title,
-  updatedAt: (left, right) => left.updatedAt === right.updatedAt,
-} satisfies FieldComparators<CalendarSourceRow>);
-
-const CALENDAR_ITEM_COMPARATORS = Object.values({
-  allDay: (left, right) => left.allDay === right.allDay,
-  calendarColor: (left, right) => left.calendarColor === right.calendarColor,
-  canWrite: (left, right) => left.canWrite === right.canWrite,
-  category: (left, right) => left.category === right.category,
-  containerId: (left, right) => left.containerId === right.containerId,
-  documentId: (left, right) => left.documentId === right.documentId,
-  documentKind: (left, right) => left.documentKind === right.documentKind,
-  documentTitle: (left, right) => left.documentTitle === right.documentTitle,
-  endDate: (left, right) => left.endDate === right.endDate,
-  endTime: (left, right) => left.endTime === right.endTime,
-  exdates: (left, right) => areStringArraysEqual(left.exdates, right.exdates),
-  itemKey: (left, right) => left.itemKey === right.itemKey,
-  localId: (left, right) => left.localId === right.localId,
-  location: (left, right) => left.location === right.location,
-  notes: (left, right) => left.notes === right.notes,
-  repeat: (left, right) => left.repeat === right.repeat,
-  repeatInterval: (left, right) => left.repeatInterval === right.repeatInterval,
-  repeatUntil: (left, right) => left.repeatUntil === right.repeatUntil,
-  rowId: (left, right) => left.rowId === right.rowId,
-  startDate: (left, right) => left.startDate === right.startDate,
-  startTime: (left, right) => left.startTime === right.startTime,
-  timeZone: (left, right) => left.timeZone === right.timeZone,
-  title: (left, right) => left.title === right.title,
-  updatedAt: (left, right) => left.updatedAt === right.updatedAt,
-} satisfies FieldComparators<CalendarItemRow>);
+const isSameCalendarItem = sameFields<CalendarItemRow>({
+  allDay: "identical",
+  calendarColor: "identical",
+  canWrite: "identical",
+  category: "identical",
+  containerId: "identical",
+  documentId: "identical",
+  documentKind: "identical",
+  documentTitle: "identical",
+  endDate: "identical",
+  endTime: "identical",
+  exdates: (left, right) => sameItems(left, right),
+  itemKey: "identical",
+  localId: "identical",
+  location: "identical",
+  notes: "identical",
+  repeat: "identical",
+  repeatInterval: "identical",
+  repeatUntil: "identical",
+  rowId: "identical",
+  startDate: "identical",
+  startTime: "identical",
+  timeZone: "identical",
+  title: "identical",
+  updatedAt: "identical",
+});
 
 function reconcileRows<T>(
   previous: ReadonlyArray<T>,
   next: ReadonlyArray<T>,
   getKey: (row: T) => string,
-  comparators: ReadonlyArray<(left: T, right: T) => boolean>,
+  isSame: (left: T, right: T) => boolean,
 ): ReadonlyArray<T> {
   const previousByKey = new Map(previous.map((row) => [getKey(row), row]));
   const reconciled = next.map((row) => {
     const existing = previousByKey.get(getKey(row));
-    return existing && comparators.every((compare) => compare(existing, row))
-      ? existing
-      : row;
+    return existing && isSame(existing, row) ? existing : row;
   });
   const unchanged =
     reconciled.length === previous.length &&
@@ -167,13 +151,13 @@ export function transitionCalendarQueryState(
         state.items,
         event.items,
         (row) => row.itemKey,
-        CALENDAR_ITEM_COMPARATORS,
+        isSameCalendarItem,
       );
       const sources = reconcileRows(
         state.sources,
         event.sources,
         (row) => row.localId,
-        CALENDAR_SOURCE_COMPARATORS,
+        isSameCalendarSource,
       );
       const loadedRange = reconcileRange(state.loadedRange, event.range);
       return {

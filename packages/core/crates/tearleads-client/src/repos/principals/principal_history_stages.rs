@@ -9,7 +9,10 @@ use super::principal_history_retention::{
 use super::principal_history_types::{
     PrincipalHistoryPrefix, PrincipalHistoryRootDelta, PrincipalHistoryStage,
 };
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, opt_text, opt_text_bind, query_first, req_i64, req_text, run_in_savepoint, run_sql,
+    text_binds,
+};
 
 fn parse_prefix_row(row: &SqlRow) -> Result<PrincipalHistoryPrefix, RepoError> {
     let table = "principal_history_prefixes";
@@ -33,15 +36,15 @@ pub fn get_principal_history_prefix<S: StoragePort + ?Sized>(
     storage: &mut S,
     scope_id: &str,
 ) -> Result<Option<PrincipalHistoryPrefix>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT scope_id, organization_id, version, identity_bundle_format,
                   head_json, current_json, progress, root_hash
            FROM "principal_history_prefixes"
            WHERE scope_id = ?1"#,
-        vec![SqlValue::Text(scope_id.to_owned())],
-    )?;
-    res.rows.first().map(parse_prefix_row).transpose()
+        text_binds(&[scope_id]),
+        parse_prefix_row,
+    )
 }
 
 /// Monotonically saves a `principal_history_prefixes` row inside a `SAVEPOINT`,
@@ -78,7 +81,7 @@ pub fn save_principal_history_prefix<S: StoragePort + ?Sized>(
             }
             _ => prefix.progress.clone(),
         };
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "principal_history_prefixes"
                  (scope_id, organization_id, version, identity_bundle_format,
@@ -166,15 +169,15 @@ pub fn get_principal_history_stage<S: StoragePort + ?Sized>(
     storage: &mut S,
     id: &str,
 ) -> Result<Option<PrincipalHistoryStage>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT id, organization_id, scope_id, identity_bundle_format,
                   current_json, after_version, complete, touched_at, progress, root_hash
            FROM "principal_history_stages"
            WHERE id = ?1"#,
-        vec![SqlValue::Text(id.to_owned())],
-    )?;
-    res.rows.first().map(parse_stage_row).transpose()
+        text_binds(&[id]),
+        parse_stage_row,
+    )
 }
 
 /// Saves a `principal_history_stages` row with strict CAS on `expected_previous_progress`,
@@ -197,7 +200,7 @@ pub fn save_principal_history_stage<S: StoragePort + ?Sized>(
                 stage.id
             )));
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "principal_history_stages"
                  (id, organization_id, scope_id, identity_bundle_format,

@@ -11,7 +11,8 @@ use tearleads_client::repos::device_enrollments::{
     save_user_device_enrollment,
 };
 
-use super::repo_org_tests::{open_db, sample_enrollment};
+use super::repo_org_tests::sample_enrollment;
+use crate::test_support::open_db;
 
 const DOMAIN: &str = "https://api.tearleads.com";
 

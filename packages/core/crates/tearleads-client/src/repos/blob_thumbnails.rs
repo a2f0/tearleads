@@ -7,7 +7,7 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 use super::row_reader::RowReader;
 use super::{
     RepoError, exec_changed, exec_sql, opt_i64_bind, opt_text_bind, query_all, query_first,
-    req_i64, req_text, text_binds,
+    req_i64, req_text, row_exists, text_binds,
 };
 
 const TABLE: &str = "blob_thumbnails";
@@ -303,12 +303,12 @@ pub fn delete_blob_thumbnail<S: StoragePort + ?Sized>(
 pub fn list_blob_thumbnail_keys<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<String>, RepoError> {
-    let table = exec_sql(
+    let table_exists = row_exists(
         storage,
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'blob_thumbnails' LIMIT 1",
         Vec::new(),
     )?;
-    if table.rows.is_empty() {
+    if !table_exists {
         return Ok(Vec::new());
     }
     query_all(

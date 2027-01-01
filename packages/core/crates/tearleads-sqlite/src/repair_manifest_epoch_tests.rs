@@ -2,33 +2,22 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use tearleads_client::persistence::migrations::LocalSchemaState;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::document_discovery::list_owed_document_listing_revalidations;
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::watermarks::{
     get_document_lane_revalidation, is_full_rescan_revalidation, list_owed_document_lane_containers,
 };
-use tearleads_client::schema::{
-    ensure_full_database_schema, migrate_local_schema, run_local_repairs,
-};
+use tearleads_client::schema::run_local_repairs;
 
 use crate::NativeSqliteConnection;
-
-fn exec(conn: &mut NativeSqliteConnection, sql: &str) {
-    let query = SqlQuery {
-        sql: sql.to_owned(),
-        bindings: Vec::new(),
-    };
-    let _ = conn.exec(&query).unwrap();
-}
+use crate::test_support::{assert_schema_current, open_db_at, query};
 
 /// A database with three folders of `org` and no note, which has had no repair.
 fn unrepaired() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_000).unwrap();
+    let mut conn = open_db_at(1_000);
     for folder in ["folder-a", "folder-b", "folder-c"] {
-        exec(
+        query(
             &mut conn,
             &format!(
                 r#"INSERT INTO "containers" (id, organization_id, metadata_document_id,
@@ -48,7 +37,7 @@ fn store(
     folder: Option<&str>,
     (pin_org, pin_epoch, pin_hash): (&str, i64, &str),
 ) {
-    exec(
+    query(
         conn,
         &format!(
             r#"INSERT INTO "documents"
@@ -56,7 +45,7 @@ fn store(
                VALUES ('{kind}', '{id}', 'd-{id}', {epoch}, '{hash}', 'then')"#
         ),
     );
-    exec(
+    query(
         conn,
         &format!(
             r#"INSERT INTO "access_manifest_checkpoints"
@@ -65,7 +54,7 @@ fn store(
         ),
     );
     if let Some(folder) = folder {
-        exec(
+        query(
             conn,
             &format!(
                 r#"INSERT INTO "document_container_projection" (document_id, container_id, updated_at)
@@ -125,7 +114,7 @@ fn the_repair_compares_with_the_higher_epoch_of_device_and_file() {
         let mut conn = unrepaired();
         let pin = ("org", 3, "h3");
         store(&mut conn, (NOTES, "note"), (9, "h9"), Some("folder-a"), pin);
-        exec(
+        query(
             &mut conn,
             &format!(
                 r#"INSERT INTO "restored_checkpoints"
@@ -178,7 +167,7 @@ fn the_repair_lists_each_folder_of_the_server_once() {
         r#"INSERT INTO "container_hydration_tombstones" (container_id, reason, updated_at)
            VALUES ('gone', 'deleted', 'then')"#,
     ] {
-        exec(&mut conn, insert);
+        query(&mut conn, insert);
     }
     store_renewed(&mut conn, "nowhere", None);
     assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
@@ -187,7 +176,7 @@ fn the_repair_lists_each_folder_of_the_server_once() {
         []
     );
 
-    exec(&mut conn, r#"DELETE FROM "document_lane_revalidations""#);
+    query(&mut conn, r#"DELETE FROM "document_lane_revalidations""#);
     assert_eq!(relisted_after_repair(&mut conn), Vec::<String>::new());
 }
 
@@ -196,7 +185,7 @@ fn the_repair_lists_each_folder_of_the_server_once() {
 fn the_repair_lists_every_folder_also_if_a_move_is_still_to_be_sent() {
     let mut conn = unrepaired();
     store_renewed(&mut conn, "moving", None);
-    exec(
+    query(
         &mut conn,
         r#"INSERT INTO "local_intents" (id, lane, intent_type, subject_id, target_container_id,
              sync_status, created_at, updated_at)
@@ -252,7 +241,7 @@ fn the_repair_does_not_claim_a_state_that_the_note_has_not_read() {
 fn the_repair_lists_nothing_for_a_note_that_was_purged() {
     let mut conn = unrepaired();
     store_renewed(&mut conn, "purged", None);
-    exec(
+    query(
         &mut conn,
         r#"UPDATE "documents" SET sync_failure_code = 'remotely_purged'"#,
     );
@@ -269,7 +258,7 @@ fn the_repair_keeps_the_read_owed_for_a_newer_manifest_that_a_listing_named() {
         Some("folder-a"),
         ("org", 1, "h1"),
     );
-    exec(
+    query(
         &mut conn,
         r#"INSERT INTO "document_listing_revalidations" (local_id, document_id,
              advertised_update_count, advertised_access_epoch, revision, requested_at)
@@ -306,7 +295,7 @@ fn the_repair_takes_no_epoch_from_another_organization() {
 fn the_repair_relists_from_the_beginning_a_folder_that_was_already_asked_for() {
     let mut conn = unrepaired();
     store_renewed(&mut conn, "renewed", Some("folder-a"));
-    exec(
+    query(
         &mut conn,
         r#"INSERT INTO "document_lane_revalidations" (container_id, revision, requested_at)
            VALUES ('folder-a', 'hint', 'then')"#,
@@ -327,7 +316,7 @@ fn the_repair_gets_along_with_incomplete_rows() {
         Some("folder-b"),
         ("org", 2, "h2"),
     );
-    exec(
+    query(
         &mut conn,
         r#"INSERT INTO "access_manifest_checkpoints"
              (object_kind, organization_id, object_id, epoch, manifest_hash, updated_at)
@@ -343,7 +332,7 @@ fn the_repair_asks_the_listings_about_a_note_that_it_cannot_place() {
     for (organization, corrected) in [("", (3, "h1")), ("org", (1, "h1"))] {
         let mut conn = unrepaired();
         store_renewed(&mut conn, "lost", Some("gone"));
-        exec(
+        query(
             &mut conn,
             &format!(
                 r#"INSERT INTO "document_projection"
@@ -365,7 +354,7 @@ fn refused(how: &str) -> NativeSqliteConnection {
         r#"CREATE TRIGGER "refuse" BEFORE UPDATE ON "documents"
            BEGIN SELECT RAISE({how}, 'refused'); END"#
     );
-    exec(&mut conn, &trigger);
+    query(&mut conn, &trigger);
     assert_eq!(relisted_after_repair(&mut conn), Vec::<String>::new());
     assert_eq!(head(&mut conn, NOTES, "renewed"), (3, "h1".to_owned()));
     let (repaired_at, last_error) = noted(&mut conn).unwrap();
@@ -377,7 +366,7 @@ fn refused(how: &str) -> NativeSqliteConnection {
 #[test]
 fn a_failing_repair_changes_nothing_and_is_made_at_the_next_start() {
     let mut conn = refused("ABORT");
-    exec(&mut conn, r#"DROP TRIGGER "refuse""#);
+    query(&mut conn, r#"DROP TRIGGER "refuse""#);
     assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     assert_eq!(head(&mut conn, NOTES, "renewed"), (1, "h1".to_owned()));
     let made = (SqlValue::Integer(2_000), SqlValue::Null);
@@ -396,12 +385,7 @@ fn a_repaired_database_still_opens_in_a_build_that_knows_latest_schema() {
     store_renewed(&mut conn, "renewed", Some("folder-a"));
     assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     // A build refuses what its ledger does not know, and looks at nothing else.
-    assert_eq!(
-        migrate_local_schema(&mut conn, 3_000).unwrap(),
-        LocalSchemaState::Current {
-            version: tearleads_client::schema::LOCAL_SCHEMA_LATEST_VERSION
-        }
-    );
+    assert_schema_current(&mut conn, 3_000);
 }
 
 #[test]
@@ -419,7 +403,7 @@ fn the_repair_corrects_five_thousand_notes() {
         r#"INSERT INTO "document_container_projection" (document_id, container_id, updated_at)
            SELECT 'd' || i, 'folder-a', 'then' FROM n"#,
     ] {
-        exec(&mut conn, &format!("{COUNT} {insert}"));
+        query(&mut conn, &format!("{COUNT} {insert}"));
     }
     assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     for id in ["l0", "l4999"] {

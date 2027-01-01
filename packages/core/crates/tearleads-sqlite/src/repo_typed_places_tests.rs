@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intent_ops::{
@@ -22,22 +22,22 @@ mod consent;
 mod edges;
 
 use crate::NativeSqliteConnection;
-use crate::repo_containers_tests::{open_migrated_db, sample_container};
+use crate::repo_containers_tests::sample_container;
+use crate::test_support::{open_db, query, query_with};
 
 const NOW: &str = "2026-04-08T00:00:00.000Z";
 const DOCS: &str = "documents";
 
 fn insert_doc_in(conn: &mut NativeSqliteConnection, local_id: &str, folders: &[&str]) {
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "documents" (app_kind, local_id, document_id, access_epoch, effective_access_level, snapshot_end_version, restored_from_backup, updated_at)
-                VALUES ('documents', ?1, ?1, 1, 'admin', '', 0, ?2)"#
-            .to_owned(),
-        bindings: vec![
+    query_with(
+        conn,
+        r#"INSERT INTO "documents" (app_kind, local_id, document_id, access_epoch, effective_access_level, snapshot_end_version, restored_from_backup, updated_at)
+                VALUES ('documents', ?1, ?1, 1, 'admin', '', 0, ?2)"#,
+        vec![
             SqlValue::Text(local_id.to_owned()),
             SqlValue::Text(NOW.to_owned()),
         ],
-    })
-    .unwrap();
+    );
     replace_document_container_links(conn, local_id, folders, NOW).unwrap();
 }
 
@@ -59,7 +59,7 @@ fn add_folders(conn: &mut NativeSqliteConnection, entries: &[(&str, Option<&str>
 
 #[test]
 fn empty_kept_fails_closed_for_other_readers_and_passes_for_author_only() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let shared = signed_entry("plans", "plans/shared//", &["user:alice", "user:bob"]);
     assert!(waits_for_place(&mut conn, DOCS, "note-1", &shared, "alice").unwrap());
     assert!(has_held_place(&mut conn, DOCS, "note-1").unwrap());
@@ -71,12 +71,10 @@ fn empty_kept_fails_closed_for_other_readers_and_passes_for_author_only() {
 
     clear_held_place(&mut conn, DOCS, "note-1").unwrap();
     assert!(!has_held_place(&mut conn, DOCS, "note-1").unwrap());
-    let leftover = conn
-        .exec(&SqlQuery {
-            sql: "SELECT 1 FROM document_typed_places WHERE local_id='note-1'".to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    let leftover = query(
+        &mut conn,
+        "SELECT 1 FROM document_typed_places WHERE local_id='note-1'",
+    );
     assert!(
         leftover.rows.is_empty(),
         "synthetic path='' row must be deleted"
@@ -87,7 +85,7 @@ fn empty_kept_fails_closed_for_other_readers_and_passes_for_author_only() {
 
 #[test]
 fn parent_cycle_and_depth_limit_fail_closed() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     add_folders(
         &mut conn,
         &[("cyc-a", Some("cyc-b")), ("cyc-b", Some("cyc-a"))],
@@ -128,7 +126,7 @@ fn parent_cycle_and_depth_limit_fail_closed() {
 
 #[test]
 fn special_characters_in_stored_ids_never_break_waits_for_place() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let weird = r#"bad"id\with\quote"#;
     add_folders(&mut conn, &[(weird, None), ("leaf", Some(weird))]);
     save_signed_place(&mut conn, weird, None, r#"["user:alice","user:bob"]"#).unwrap();
@@ -146,7 +144,7 @@ fn special_characters_in_stored_ids_never_break_waits_for_place() {
 
 #[test]
 fn unlisted_ancestor_and_missing_folder_behave_safely() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     // Folder `missing` not in `containers` at all must fail closed (`a.i == a.o` is rejected).
     insert_doc_in(&mut conn, "note-missing", &["missing"]);
     keep_typed_places(&mut conn, DOCS, "note-missing").unwrap();
@@ -204,7 +202,7 @@ fn unlisted_ancestor_and_missing_folder_behave_safely() {
 
 #[test]
 fn known_reader_subset_passes_and_new_reader_holds() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     add_folders(&mut conn, &[("root", None), ("plans", Some("root"))]);
     add_signed_places(
         &mut conn,
@@ -229,7 +227,7 @@ fn known_reader_subset_passes_and_new_reader_holds() {
 
 #[test]
 fn choose_folders_choose_folder_place_and_partial_confirm_behave_accurately() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     add_folders(
         &mut conn,
         &[
@@ -290,7 +288,7 @@ fn choose_folders_choose_folder_place_and_partial_confirm_behave_accurately() {
 #[test]
 fn abandon_container_move_advances_typed_places_only_when_user_chose_place() {
     for user_chose_place in [false, true] {
-        let mut conn = open_migrated_db();
+        let mut conn = open_db();
         add_folders(
             &mut conn,
             &[("root", None), ("shared", None), ("plans", Some("root"))],
@@ -334,7 +332,7 @@ fn abandon_container_move_advances_typed_places_only_when_user_chose_place() {
 }
 
 fn open_with_folders(entries: &[(&str, Option<&str>)]) -> NativeSqliteConnection {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     add_folders(&mut conn, entries);
     conn
 }

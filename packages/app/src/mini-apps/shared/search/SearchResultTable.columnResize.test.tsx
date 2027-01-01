@@ -1,11 +1,17 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import {
-  type ContainerNode,
-  type DocumentSearchResultRow,
-  syncedContainerDocumentObjectSyncState,
-} from "@tearleads/client-sdk";
+import { afterEach, describe, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { createRef } from "react";
+import {
+  colWidths,
+  doubleClickHandle,
+  mockHeadingWidths,
+  pressHandle,
+  readStoredJson,
+} from "../../../../test/helpers/columnResize";
+import { createContainerNode } from "../../../../test/helpers/explorer-store/containerNodeFixtures";
+import {
+  makeSearchDocumentRow,
+  makeSearchResultTableProps,
+} from "../../../../test/helpers/search/searchResultFixtures";
 import { MINI_APP_TABLE_DATE_COLUMN_WIDTH } from "../../../components/mini-app/MiniAppTable";
 import {
   SEARCH_COLUMN_WIDTHS_STORAGE_KEY,
@@ -15,38 +21,13 @@ import {
 import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "./searchResultColumns";
 import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
 
-const ROOT_NODE: ContainerNode = {
-  createdAt: "2026-01-01T00:00:00.000Z",
-  effectiveAccessLevel: "admin",
-  icon: null,
-  id: "root-folder",
-  kind: "container",
-  metadataDocumentId: null,
+const HOME = createContainerNode("root-folder", {
   name: "Home",
-  organizationId: "org-1",
   parentId: null,
-  syncState: syncedContainerDocumentObjectSyncState,
-  systemSlot: null,
-  updatedAt: "2026-01-01T00:00:00.000Z",
-};
+});
+const NODES_BY_ID = new Map([[HOME.id, HOME]]);
 
-const SAMPLE_RESULT: DocumentSearchResultRow = {
-  containerId: "root-folder",
-  documentId: "remote-1",
-  documentKind: "note",
-  itemKind: "document",
-  linkedContainerCount: 1,
-  localId: "doc-budget",
-  matchSource: "word",
-  snippet: {
-    field: "body",
-    segments: [{ highlighted: true, text: "budget" }],
-  },
-  syncState: syncedContainerDocumentObjectSyncState,
-  title: "Q4 Budget Plan",
-  titleSegments: [{ highlighted: false, text: "Q4 Budget Plan" }],
-  updatedAt: "2026-02-01T12:00:00.000Z",
-};
+const SAMPLE_RESULT = makeSearchDocumentRow({ containerId: HOME.id });
 
 // Header widths with Folder shown and Sync hidden, so the kebab follows
 // Modified.
@@ -64,65 +45,17 @@ function showFolderColumn() {
 function renderSearchTable(overrides: Partial<SearchResultTableProps> = {}) {
   return render(
     <SearchResultTable
-      avatarUrlByLocalId={{}}
-      compact={false}
-      contextRowKey={null}
-      frameRef={createRef<HTMLDivElement>()}
-      isSearching={false}
-      nodesById={new Map([[ROOT_NODE.id, ROOT_NODE]])}
-      onOpenContainer={() => undefined}
-      onOpenDocument={() => undefined}
-      onRowContextMenu={() => undefined}
-      onSort={() => undefined}
-      online
-      rowHeight={56}
-      rowOffset={0}
-      rows={[SAMPLE_RESULT]}
-      sort={{ direction: "asc", key: "relevance" }}
-      totalCount={1}
-      view="rows"
-      {...overrides}
+      {...makeSearchResultTableProps({
+        nodesById: NODES_BY_ID,
+        rows: [SAMPLE_RESULT],
+        ...overrides,
+      })}
     />,
   );
 }
 
-function colWidths(container: HTMLElement) {
-  return [...container.querySelectorAll("col")].map((col) => col.style.width);
-}
-
 function mockHeaderWidths() {
-  return spyOn(
-    HTMLElement.prototype,
-    "getBoundingClientRect",
-  ).mockImplementation(function (this: HTMLElement) {
-    const table = this.closest("table");
-    const index = this instanceof HTMLTableCellElement ? this.cellIndex : -1;
-    const col = table?.querySelectorAll("col")[index];
-    const chosen = col?.style.width.endsWith("px")
-      ? Number.parseFloat(col.style.width)
-      : Number.NaN;
-    const width = Number.isNaN(chosen)
-      ? (DEFAULT_HEADER_WIDTHS[index] ?? 0)
-      : chosen;
-    return new DOMRect(0, 0, width, 24);
-  });
-}
-
-function press(handle: HTMLElement, clientX: number, pointerId = 1) {
-  fireEvent.pointerDown(handle, {
-    button: 0,
-    clientX,
-    isPrimary: true,
-    pointerId,
-  });
-}
-
-function doubleClick(handle: HTMLElement) {
-  for (const pointerId of [1, 2]) {
-    press(handle, 500, pointerId);
-    fireEvent.pointerUp(handle, { pointerId });
-  }
-  fireEvent.doubleClick(handle);
+  return mockHeadingWidths((_heading, index) => DEFAULT_HEADER_WIDTHS[index]);
 }
 
 let rectSpy: ReturnType<typeof mockHeaderWidths> | null = null;
@@ -176,7 +109,7 @@ describe("SearchResultTable column resizing", () => {
       name: `Resize ${SEARCH_RESULT_LABELS.folderColumn} and ${SEARCH_RESULT_LABELS.typeColumn} columns`,
     });
 
-    press(folderTypeHandle, 550);
+    pressHandle(folderTypeHandle, 550);
     fireEvent.pointerMove(folderTypeHandle, { clientX: 590, pointerId: 1 });
     fireEvent.pointerUp(folderTypeHandle, { pointerId: 1 });
 
@@ -187,12 +120,10 @@ describe("SearchResultTable column resizing", () => {
       MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       "var(--mini-app-row-actions-column-width, 2.25rem)",
     ]);
-    expect(
-      JSON.parse(
-        globalThis.localStorage.getItem(SEARCH_COLUMN_WIDTHS_STORAGE_KEY) ??
-          "null",
-      ),
-    ).toEqual({ folder: 232, type: 88 });
+    expect(readStoredJson(SEARCH_COLUMN_WIDTHS_STORAGE_KEY)).toEqual({
+      folder: 232,
+      type: 88,
+    });
 
     // Remounting reads the persisted widths back.
     view.unmount();
@@ -203,7 +134,7 @@ describe("SearchResultTable column resizing", () => {
       "88px",
     ]);
 
-    doubleClick(
+    doubleClickHandle(
       remounted.getByRole("separator", {
         name: `Resize ${SEARCH_RESULT_LABELS.folderColumn} and ${SEARCH_RESULT_LABELS.typeColumn} columns`,
       }),
@@ -252,12 +183,9 @@ describe("SearchResultTable column resizing", () => {
     });
 
     fireEvent.keyDown(nameFolderHandle, { key: "ArrowLeft" });
-    expect(
-      JSON.parse(
-        globalThis.localStorage.getItem(SEARCH_COLUMN_WIDTHS_STORAGE_KEY) ??
-          "null",
-      ),
-    ).toEqual({ folder: 202 });
+    expect(readStoredJson(SEARCH_COLUMN_WIDTHS_STORAGE_KEY)).toEqual({
+      folder: 202,
+    });
     expect(colWidths(view.container)[1]).toBe("202px");
   });
 
@@ -321,12 +249,9 @@ describe("SearchResultTable column menu", () => {
       view.getByRole("columnheader", { name: SEARCH_RESULT_LABELS.syncColumn }),
     ).toBeTruthy();
     expect(colWidths(view.container).at(-2)).toBe("2.5rem");
-    expect(
-      JSON.parse(
-        globalThis.localStorage.getItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY) ??
-          "null",
-      ),
-    ).toEqual(["folder"]);
+    expect(readStoredJson(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY)).toEqual([
+      "folder",
+    ]);
 
     view.unmount();
     const remounted = renderSearchTable();
@@ -358,12 +283,7 @@ describe("SearchResultTable column menu", () => {
       MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       "var(--mini-app-row-actions-column-width, 2.25rem)",
     ]);
-    expect(
-      JSON.parse(
-        globalThis.localStorage.getItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY) ??
-          "null",
-      ),
-    ).toEqual(["sync"]);
+    expect(readStoredJson(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY)).toEqual(["sync"]);
 
     view.unmount();
     const remounted = renderSearchTable();
@@ -392,12 +312,11 @@ describe("SearchResultTable column menu", () => {
       MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       "var(--mini-app-row-actions-column-width, 2.25rem)",
     ]);
-    expect(
-      JSON.parse(
-        globalThis.localStorage.getItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY) ??
-          "null",
-      ),
-    ).toEqual(["folder", "sync", "type"]);
+    expect(readStoredJson(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY)).toEqual([
+      "folder",
+      "sync",
+      "type",
+    ]);
   });
 
   test("folded search table has no column menu", () => {

@@ -7,11 +7,11 @@ import {
 } from "../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
-  clickPaneAppMenuItem,
   createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
   generateIdentityAndWaitForDb,
   getPaneStatusText,
+  openExplorerWindow,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
   waitForPersistedPaneLocalIdentity,
@@ -24,27 +24,34 @@ afterEach(async () => {
   await cleanupPaneTestEnvironment();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-async function openExplorerWindow(
+/** A healthy online session that leaves its local identity in storage. */
+async function persistIdentityOnline(
+  createLocalKeyring: ReturnType<typeof createSharedMemoryLocalKeyringFactory>,
+): Promise<void> {
+  const online = renderPane({
+    hostConfig: createTestHostConfig({
+      createLocalKeyring,
+      localIdentityNamespace: OFFLINE_NAMESPACE,
+    }),
+  });
+  await generateIdentityAndWaitForDb(online);
+  await waitForPersistedPaneLocalIdentity(OFFLINE_NAMESPACE);
+  online.unmount();
+}
+
+/** Waits for the stored identity and for the SQLite worker to settle. */
+async function waitForRestoredIdentity(
   view: ReturnType<typeof renderPane>,
-): Promise<HTMLElement> {
-  fireEvent.contextMenu(view.getByRole("application"), {
-    clientX: 120,
-    clientY: 120,
-  });
-  clickPaneAppMenuItem(view, "Explorer");
-
-  let explorerWindow: HTMLElement | null = null;
-  await waitFor(() => {
-    const windows = view.container.querySelectorAll<HTMLElement>(".window");
-    explorerWindow = windows[windows.length - 1] ?? null;
-    expect(explorerWindow).toBeTruthy();
-  });
-
-  if (!explorerWindow) {
-    throw new Error("explorer window not found");
-  }
-
-  return explorerWindow;
+  workerStatus: RegExp,
+): Promise<void> {
+  await waitFor(
+    () => {
+      const status = getPaneStatusText(view);
+      expect(status).toMatch(/publicKey:\s*[0-9a-f]/);
+      expect(status).toMatch(workerStatus);
+    },
+    { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+  );
 }
 
 // The boot failure must leave the device as a real Error: `LogProvider` hands
@@ -89,15 +96,7 @@ test(
     const createLocalKeyring = createSharedMemoryLocalKeyringFactory();
 
     // Phase 1 — a healthy online session that persists a local identity.
-    const online = renderPane({
-      hostConfig: createTestHostConfig({
-        createLocalKeyring,
-        localIdentityNamespace: OFFLINE_NAMESPACE,
-      }),
-    });
-    await generateIdentityAndWaitForDb(online);
-    await waitForPersistedPaneLocalIdentity(OFFLINE_NAMESPACE);
-    online.unmount();
+    await persistIdentityOnline(createLocalKeyring);
 
     // Phase 2 — simulate an offline reload: same identity storage + keyring, but
     // the SQLite worker cannot boot.
@@ -114,14 +113,7 @@ test(
     });
 
     // The identity restores from storage with no network, but the DB boot fails.
-    await waitFor(
-      () => {
-        const status = getPaneStatusText(offline);
-        expect(status).toMatch(/publicKey:\s*[0-9a-f]/);
-        expect(status).toMatch(/sqlite worker:\s*error/);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await waitForRestoredIdentity(offline, /sqlite worker:\s*error/);
 
     const explorerWindow = await openExplorerWindow(offline);
     await showExplorerSidebar(explorerWindow);
@@ -175,15 +167,7 @@ test(
     useTestApiAppHandlers();
     const createLocalKeyring = createSharedMemoryLocalKeyringFactory();
 
-    const online = renderPane({
-      hostConfig: createTestHostConfig({
-        createLocalKeyring,
-        localIdentityNamespace: OFFLINE_NAMESPACE,
-      }),
-    });
-    await generateIdentityAndWaitForDb(online);
-    await waitForPersistedPaneLocalIdentity(OFFLINE_NAMESPACE);
-    online.unmount();
+    await persistIdentityOnline(createLocalKeyring);
 
     // Same restore path, but the worker boots (no network is required to reach a
     // ready local database).
@@ -193,14 +177,7 @@ test(
         localIdentityNamespace: OFFLINE_NAMESPACE,
       }),
     });
-    await waitFor(
-      () => {
-        const status = getPaneStatusText(offline);
-        expect(status).toMatch(/publicKey:\s*[0-9a-f]/);
-        expect(status).toMatch(/sqlite worker:\s*ready/);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await waitForRestoredIdentity(offline, /sqlite worker:\s*ready/);
 
     const explorerWindow = await openExplorerWindow(offline);
     expect(

@@ -12,8 +12,8 @@ use super::org_read_model_types::{
     OrgReadModelStateRow, ReplacedGroupMembership,
 };
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text_bind, req_bool, req_i64,
-    req_text, run_in_savepoint,
+    RepoError, exec_sql, in_batches, opt_text_bind, req_bool, req_i64, req_text, row_exists,
+    run_in_savepoint, run_sql, text_binds,
 };
 
 fn validate_memberships(
@@ -68,7 +68,7 @@ fn upsert_requester_and_clear_denial<S: StoragePort + ?Sized>(
     cursor: &str,
     updated_at: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"INSERT INTO "organization_read_model_requesters"
              (organization_id, user_id, is_org_admin, applied_cursor, updated_at)
@@ -85,16 +85,12 @@ fn upsert_requester_and_clear_denial<S: StoragePort + ?Sized>(
             SqlValue::Text(updated_at.to_owned()),
         ],
     )?;
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"DELETE FROM "organization_presentation_denials"
            WHERE organization_id = ?1 AND requester_user_id = ?2 AND projection = 'readModel'"#,
-        vec![
-            SqlValue::Text(org_id.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-        ],
-    )?;
-    Ok(())
+        text_binds(&[org_id, user_id]),
+    )
 }
 
 fn apply_memberships_lane<S: StoragePort + ?Sized>(
@@ -107,29 +103,23 @@ fn apply_memberships_lane<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     validate_memberships(mode, replaced, deleted_group_ids)?;
     if mode == OrgReadModelMode::Snapshot {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "organization_read_model_group_members" WHERE organization_id = ?1"#,
-            vec![SqlValue::Text(org_id.to_owned())],
+            text_binds(&[org_id]),
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"UPDATE "organization_read_model_groups"
                SET members_state_hash = NULL
                WHERE organization_id = ?1"#,
-            vec![SqlValue::Text(org_id.to_owned())],
+            text_binds(&[org_id]),
         )?;
     } else {
         let mut to_clear: Vec<&str> = replaced.iter().map(|r| r.group_id.as_str()).collect();
         to_clear.extend(deleted_group_ids.iter().map(String::as_str));
-        for chunk in to_clear.chunks(SQLITE_IN_BATCH_SIZE) {
-            let ph = in_placeholders(2, chunk.len());
-            let mut bindings = Vec::with_capacity(1 + chunk.len());
-            bindings.push(SqlValue::Text(org_id.to_owned()));
-            for gid in chunk {
-                bindings.push(SqlValue::Text((*gid).to_owned()));
-            }
-            let _ = exec_sql(
+        for (ph, bindings) in in_batches(&[org_id], &to_clear) {
+            run_sql(
                 tx,
                 &format!(
                     r#"DELETE FROM "organization_read_model_group_members"
@@ -146,11 +136,7 @@ fn apply_memberships_lane<S: StoragePort + ?Sized>(
             r#"UPDATE "organization_read_model_groups"
                SET members_state_hash = ?3
                WHERE organization_id = ?1 AND group_id = ?2"#,
-            vec![
-                SqlValue::Text(org_id.to_owned()),
-                SqlValue::Text(entry.group_id.clone()),
-                SqlValue::Text(entry.state_hash.clone()),
-            ],
+            text_binds(&[org_id, &entry.group_id, &entry.state_hash]),
         )?;
         if entry.group_id != member_group_id && upd.rows_affected == 0 {
             return Err(RepoError::InvalidInput(format!(
@@ -160,7 +146,7 @@ fn apply_memberships_lane<S: StoragePort + ?Sized>(
         }
         for (idx, m) in entry.members.iter().enumerate() {
             let sort_order = i64::try_from(idx).unwrap_or(m.sort_order);
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "organization_read_model_group_members"
                      (organization_id, group_id, user_id, sort_order, state_hash, role)
@@ -190,7 +176,7 @@ fn assert_group_membership_bindings<S: StoragePort + ?Sized>(
            FROM "organization_read_model_group_members"
            WHERE organization_id = ?1
            GROUP BY group_id, state_hash"#,
-        vec![SqlValue::Text(state.organization_id.clone())],
+        text_binds(&[&state.organization_id]),
     )?;
     let table = "organization_read_model_group_members";
     let mut member_counts: tearleads_core::canonical::StringMap<Vec<(String, i64)>> =
@@ -284,28 +270,24 @@ fn is_requester_active_or_unpopulated<S: StoragePort + ?Sized>(
     organization_id: &str,
     requester_user_id: &str,
 ) -> Result<bool, RepoError> {
-    let dir_populated = exec_sql(
+    let dir_populated = row_exists(
         tx,
         r#"SELECT 1 FROM "organization_read_model_directory_users"
            WHERE organization_id = ?1 LIMIT 1"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
+        text_binds(&[organization_id]),
     )?;
-    if dir_populated.rows.is_empty() {
+    if !dir_populated {
         return Ok(true);
     }
-    let active = exec_sql(
+    row_exists(
         tx,
         r#"SELECT 1 FROM "organization_read_model_directory_users"
            WHERE organization_id = ?1
              AND user_id = ?2
              AND status = 'active'
            LIMIT 1"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(requester_user_id.to_owned()),
-        ],
-    )?;
-    Ok(!active.rows.is_empty())
+        text_binds(&[organization_id, requester_user_id]),
+    )
 }
 
 fn upsert_org_read_model_state_row<S: StoragePort + ?Sized>(
@@ -313,7 +295,7 @@ fn upsert_org_read_model_state_row<S: StoragePort + ?Sized>(
     organization_id: &str,
     state: &OrgReadModelStateRow,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"INSERT INTO "organization_read_model_state"
              (organization_id, cursor, profile_document_id, member_group_id,
@@ -345,8 +327,7 @@ fn upsert_org_read_model_state_row<S: StoragePort + ?Sized>(
             SqlValue::Integer(state.organization_member_count),
             SqlValue::Text(state.updated_at.clone()),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Applies an organization read-model snapshot or delta response transactionally
@@ -464,13 +445,12 @@ pub fn load_org_read_model_requester<S: StoragePort + ?Sized>(
     requester_user_id: &str,
 ) -> Result<Option<OrgReadModelRequesterRow>, RepoError> {
     let table = "organization_read_model_requesters";
-    let params = [organization_id, requester_user_id].map(|v| SqlValue::Text(v.to_owned()));
     let res = exec_sql(
         storage,
         r#"SELECT is_org_admin, applied_cursor, updated_at
            FROM "organization_read_model_requesters"
            WHERE organization_id = ?1 AND user_id = ?2"#,
-        params.into(),
+        text_binds(&[organization_id, requester_user_id]),
     )?;
     res.rows
         .first()

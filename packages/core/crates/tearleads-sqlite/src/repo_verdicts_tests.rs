@@ -7,15 +7,9 @@ use tearleads_client::repos::verdicts::{
     PullPagePosition, get_document_sync_progress, list_final_void_update_ids,
     list_recorded_import_voids, record_committed_seed_progress, record_document_sync_verdicts,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
-
-fn open_migrated_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
+use crate::test_support::open_db;
 
 fn seed_doc(db: &mut NativeSqliteConnection, app_kind: &str, local_id: &str, doc_id: &str) {
     let _ = upsert_document(
@@ -72,7 +66,7 @@ fn record_single_void(
 
 #[test]
 fn verdicts_advance_cursor_on_last_page_and_enforce_runtime_attempt_cap() {
-    let mut db = open_migrated_db();
+    let mut db = open_db();
     seed_doc(&mut db, "notes", "loc-1", "doc-1");
     let judge = "void-rules-8:loro-rs-1.20.0";
 
@@ -181,7 +175,7 @@ fn verdicts_advance_cursor_on_last_page_and_enforce_runtime_attempt_cap() {
 
 #[test]
 fn judge_upgrade_clears_old_voids_and_held_page_abandons_in_progress_pull() {
-    let mut db = open_migrated_db();
+    let mut db = open_db();
     seed_doc(&mut db, "notes", "loc-2", "doc-2");
     let judge_v1 = "void-rules-8:loro-rs-1.20.0";
     let judge_v2 = "void-rules-9:loro-rs-2.0.0";
@@ -293,7 +287,7 @@ fn page_pos(
 
 #[test]
 fn multi_page_cursor_premise_advances_and_abandons_on_mismatch() {
-    let mut db = open_migrated_db();
+    let mut db = open_db();
     seed_doc(&mut db, "notes", "loc-mp", "doc-mp");
     let judge_a = "void-rules-8:a";
 
@@ -374,7 +368,7 @@ fn multi_page_cursor_premise_advances_and_abandons_on_mismatch() {
 
 #[test]
 fn judge_upgrade_resets_attempts_reports_newly_voided_and_rebind_clears_pulling_and_advanced() {
-    let mut db = open_migrated_db();
+    let mut db = open_db();
     seed_doc(&mut db, "notes", "loc-jr", "doc-jr");
     let judge_a = "void-rules-8:a";
     let judge_b = "void-rules-9:b";

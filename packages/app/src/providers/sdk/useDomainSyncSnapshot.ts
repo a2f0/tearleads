@@ -7,6 +7,7 @@ import {
 } from "@tearleads/client-sdk";
 import { isEngineSyncRetrying } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useState } from "react";
+import { sameItems } from "../../utils/equality";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import {
   isEngineStructuralSyncActive,
@@ -54,17 +55,6 @@ interface EngineSyncSnapshotStore {
 }
 
 const NO_STORAGE_FULL_LANES: ReadonlyArray<string> = [];
-
-function stringArraysEqual(
-  left: ReadonlyArray<string>,
-  right: ReadonlyArray<string>,
-): boolean {
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
-}
 
 /**
  * Returns the sorted lane keys currently failing with a local storage-full
@@ -116,7 +106,7 @@ function getOrCreateEngineSyncSnapshotStore(
     retrying = status !== null && isEngineSyncRetrying(status);
     snapshot = projectEngineSyncSnapshot(status, snapshot);
     const nextStorageFullLaneKeys = selectStorageFullLaneKeys(status);
-    if (!stringArraysEqual(storageFullLaneKeys, nextStorageFullLaneKeys)) {
+    if (!sameItems(storageFullLaneKeys, nextStorageFullLaneKeys)) {
       storageFullLaneKeys = nextStorageFullLaneKeys;
     }
     for (const listener of [...listeners]) {

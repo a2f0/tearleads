@@ -2,6 +2,7 @@ import {
   type CSSProperties,
   forwardRef,
   type HTMLAttributes,
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,10 +12,7 @@ import {
 } from "react";
 import { useTouchRowHeight } from "../../../navigation/useTouchRowHeight";
 import { classNames } from "../../shared/classNames";
-import {
-  MiniAppTableEmptyRow,
-  type MiniAppTableEmptyRowProps,
-} from "../tables/MiniAppTable";
+import { MiniAppTableEmptyRow } from "../tables/MiniAppTable";
 import "./MiniAppVirtual.css";
 
 const MINI_APP_VIRTUAL_DEFAULT_OVERSCAN_ROWS = 8;
@@ -66,6 +64,21 @@ export function getMiniAppVirtualWindowRange(params: {
   const limit = Math.max(minWindowRows, visibleRows + overscanRows * 2);
 
   return { limit, offset };
+}
+
+/** How tall the rows left out above and below a window of `rows` are. */
+export function getMiniAppVirtualPadding(params: {
+  rowHeight: number;
+  rowOffset: number;
+  rows: ReadonlyArray<unknown>;
+  totalCount: number;
+}): { bottomPadding: number; topPadding: number } {
+  const { rowHeight, rowOffset, rows, totalCount } = params;
+  return {
+    bottomPadding:
+      Math.max(0, totalCount - rowOffset - rows.length) * rowHeight,
+    topPadding: rowOffset * rowHeight,
+  };
 }
 
 /**
@@ -306,15 +319,18 @@ export function useMiniAppVirtualRows<TItem>(params: {
   );
 
   return {
-    bottomPadding:
-      Math.max(0, rows.length - offset - visibleRows.length) * rowHeight,
+    ...getMiniAppVirtualPadding({
+      rowHeight,
+      rowOffset: offset,
+      rows: visibleRows,
+      totalCount: rows.length,
+    }),
     frame: virtualWindow.frame,
     frameRef: virtualWindow.frameRef,
     frameWidth: virtualWindow.frameWidth,
     limit: virtualWindow.limit,
     offset,
     rows: visibleRows,
-    topPadding: offset * rowHeight,
     totalCount: rows.length,
   };
 }
@@ -390,11 +406,11 @@ export function MiniAppVirtualBlockSpacer({ height }: { height: number }) {
   );
 }
 
-export function MiniAppVirtualTableSpacerRow({
-  className,
+function MiniAppVirtualTableSpacerRow({
+  colSpan,
   height,
-  ...props
-}: Omit<MiniAppTableEmptyRowProps, "children"> & {
+}: {
+  colSpan: number;
   height: number;
 }) {
   if (height <= 0) {
@@ -403,12 +419,37 @@ export function MiniAppVirtualTableSpacerRow({
 
   return (
     <MiniAppTableEmptyRow
-      {...props}
       aria-hidden="true"
-      className={classNames("mini-app-virtual-table-spacer-row", className)}
-      style={{ ...props.style, height }}
+      className="mini-app-virtual-table-spacer-row"
+      colSpan={colSpan}
+      style={{ height }}
     >
       {""}
     </MiniAppTableEmptyRow>
+  );
+}
+
+/**
+ * The table counterpart of {@link MiniAppVirtualList}: the rows on screen,
+ * between spacers as tall as the rows left out above and below them.
+ */
+export function MiniAppVirtualTableRows(params: {
+  bottomPadding: number;
+  children: ReactNode;
+  colSpan: number;
+  topPadding: number;
+}) {
+  return (
+    <>
+      <MiniAppVirtualTableSpacerRow
+        colSpan={params.colSpan}
+        height={params.topPadding}
+      />
+      {params.children}
+      <MiniAppVirtualTableSpacerRow
+        colSpan={params.colSpan}
+        height={params.bottomPadding}
+      />
+    </>
   );
 }

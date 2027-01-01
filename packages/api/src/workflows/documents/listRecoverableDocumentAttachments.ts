@@ -30,11 +30,11 @@ import {
   toContentKeyBundleResponse,
 } from "../blobs/mutations/records";
 import { recoverableAttachmentBindingHasMaterialSql } from "../blobs/recoverableAttachmentAccess";
+import { resolveWritableDocumentAccess } from "../keyingReadAccess";
 import {
-  KeyingReadAccessError,
-  resolveWritableDocumentAccess,
-} from "../keyingReadAccess";
-import { ListDocumentAttachmentsError } from "./listDocumentAttachments";
+  ListDocumentAttachmentsError,
+  toListAccessError,
+} from "./listDocumentAttachments";
 
 interface ListRecoverableDocumentAttachmentsWorkflowInput {
   readonly afterBindingId?: string | undefined;
@@ -84,44 +84,36 @@ async function resolveRecoverableBlobKekTargets(input: {
     containerManifestHash: target.containerManifestHash,
     documentId: target.documentId,
   }));
-  const activeBindingIds = uniqueSortedStrings(
-    targets.map((target) => target.bindingId),
-  );
   // Self-consistently hash this binding's document manifest together with the
   // original write-time manifest hashes (avoiding leaking unrelated documents'
   // current manifest heads on multi-document deduplicated blobs); the client
   // verifies `writeAuthorization` against `writeHeader.accessManifestHash`
   // separately and re-hashes `blobKekTargets.documentManifestHashes` here.
-  const documentManifestHashes = uniqueSortedStrings([
-    ...(row.documentManifestHash ? [row.documentManifestHash] : []),
-    ...writeAuth.documentManifestHashes,
-  ]);
-  const linkedContainerManifestHashes = uniqueSortedStrings(
-    targets.map((target) => target.containerManifestHash),
-  );
-  const linkedContainerKeyEpochIds = uniqueSortedStrings(
-    targets.map((target) => target.containerKeyEpochId),
-  );
-  const blobAccessManifestHash = await computeBlobAccessManifestHash({
-    activeBindingIds,
+  const authorization = {
+    activeBindingIds: uniqueSortedStrings(
+      targets.map((target) => target.bindingId),
+    ),
     blobId: row.blobId,
     blobKeyTargetHash: contentKeyBundle.targetHash,
-    documentManifestHashes,
-    linkedContainerKeyEpochIds,
-    linkedContainerManifestHashes,
+    documentManifestHashes: uniqueSortedStrings([
+      ...(row.documentManifestHash ? [row.documentManifestHash] : []),
+      ...writeAuth.documentManifestHashes,
+    ]),
+    linkedContainerKeyEpochIds: uniqueSortedStrings(
+      targets.map((target) => target.containerKeyEpochId),
+    ),
+    linkedContainerManifestHashes: uniqueSortedStrings(
+      targets.map((target) => target.containerManifestHash),
+    ),
     organizationId: writeAuth.organizationId,
-    version: 1,
-  });
+  };
 
   return {
-    activeBindingIds,
-    blobAccessManifestHash,
-    blobId: row.blobId,
-    blobKeyTargetHash: contentKeyBundle.targetHash,
-    documentManifestHashes,
-    linkedContainerKeyEpochIds,
-    linkedContainerManifestHashes,
-    organizationId: writeAuth.organizationId,
+    ...authorization,
+    blobAccessManifestHash: await computeBlobAccessManifestHash({
+      ...authorization,
+      version: 1,
+    }),
     targets,
   };
 }
@@ -305,10 +297,7 @@ export async function runListRecoverableDocumentAttachmentsPage(
       userId: input.userId,
     });
   } catch (error) {
-    if (error instanceof KeyingReadAccessError) {
-      throw new ListDocumentAttachmentsError(error.message, error.status);
-    }
-    throw error;
+    throw toListAccessError(error);
   }
 
   const pageLimit = resolveRecoverablePageLimit(input.limit);

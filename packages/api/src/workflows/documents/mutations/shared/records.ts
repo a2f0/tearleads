@@ -17,6 +17,7 @@ import type {
 } from "@tearleads/validators/request";
 import type {
   DocumentContentKeyBundleResponse,
+  DocumentDekLogResponse,
   DocumentKekTargetsResponse,
   DocumentLinkSetMutationResponse,
 } from "@tearleads/validators/response";
@@ -27,7 +28,10 @@ import {
   type DocumentContentKeyTargetEnvelope as StoredDocumentContentKeyTargetEnvelope,
 } from "../../../../access/read/documentContentKeyStore";
 import type { resolveCurrentDocumentKekTargets } from "../../../../access/read/documentKekTargets";
-import { readProjectionWriteHeader } from "../../../../keyingProjectionRecords";
+import {
+  projectionContainerKeyTarget,
+  readProjectionWriteHeader,
+} from "../../../../keyingProjectionRecords";
 import {
   copyProjectionRecord,
   parseProjection,
@@ -58,17 +62,25 @@ export async function documentMutationAcknowledgement(
   };
 }
 
-export function verifiedDocumentKekTargetsFromResolved(
-  targets: Awaited<ReturnType<typeof resolveCurrentDocumentKekTargets>>,
-): VerifiedDocumentKekTargets {
-  return makeVerifiedDocumentKekTargets({
+type ResolvedDocumentKekTargets = Awaited<
+  ReturnType<typeof resolveCurrentDocumentKekTargets>
+>;
+
+function documentKekTargetsProjection(targets: ResolvedDocumentKekTargets) {
+  return {
     documentId: targets.documentId,
     linkSetManifestHash: targets.linkSetManifestHash,
     linkedContainerManifestHashes: [...targets.linkedContainerManifestHashes],
     linkedContainerKeyEpochIds: [...targets.linkedContainerKeyEpochIds],
     targets: targets.targets.map((target) => ({ ...target })),
     documentKeyTargetHash: targets.documentKeyTargetHash,
-  });
+  };
+}
+
+export function verifiedDocumentKekTargetsFromResolved(
+  targets: ResolvedDocumentKekTargets,
+): VerifiedDocumentKekTargets {
+  return makeVerifiedDocumentKekTargets(documentKekTargetsProjection(targets));
 }
 
 export function readWriteHeader(value: unknown, label: string): WriteHeader {
@@ -104,11 +116,7 @@ function toStoredTargetEnvelope(
   target: DocumentContentKeyTargetEnvelope,
 ): StoredDocumentContentKeyTargetEnvelope {
   return {
-    containerId: target.containerId,
-    containerManifestHash: target.containerManifestHash,
-    containerKeyEpochId: target.containerKeyEpochId,
-    containerKeyEpoch: target.containerKeyEpoch,
-    wrappedKey: target.wrappedKey,
+    ...projectionContainerKeyTarget(target),
     wrappingMetadata: parseProjection(
       projectionCanonicalJson,
       target.wrappingMetadata,
@@ -227,40 +235,34 @@ export function assertSyncContentKeyBundleMatchesRequest(
   }
 }
 
-export function toContentKeyBundleResponse(
-  bundle: StoredDocumentContentKeyBundle,
-  recordErrorFactory: (message: string) => Error = documentShapeError,
-  options?: { readonly includeSealedKeyring?: boolean | undefined },
-): DocumentContentKeyBundleResponse {
-  const includeKeyring = options?.includeSealedKeyring ?? true;
+/** A served content-key epoch with the given wraps, and no keyring. */
+export function toContentKeyEpochResponse(
+  epoch: Omit<
+    StoredDocumentContentKeyBundle,
+    "bundleHash" | "documentId" | "sealedKeyring" | "targets"
+  >,
+  targets: readonly StoredDocumentContentKeyTargetEnvelope[],
+  recordErrorFactory: (message: string) => Error,
+): Omit<DocumentDekLogResponse["epochs"][number], "sealedKeyring"> {
   return {
-    documentId: bundle.documentId,
-    contentKeyCommitment: bundle.contentKeyCommitment,
-    contentKeyEpoch: bundle.contentKeyEpoch,
-    linkSetManifestHash: bundle.linkSetManifestHash,
-    predecessorBridge: bundle.predecessorBridge
-      ? { ...bundle.predecessorBridge }
+    contentKeyCommitment: epoch.contentKeyCommitment,
+    contentKeyEpoch: epoch.contentKeyEpoch,
+    linkSetManifestHash: epoch.linkSetManifestHash,
+    predecessorBridge: epoch.predecessorBridge
+      ? { ...epoch.predecessorBridge }
       : null,
-    sealedKeyring:
-      includeKeyring && bundle.sealedKeyring
-        ? { ...bundle.sealedKeyring }
-        : null,
     signedBundle: {
-      ...bundle.signedBundle,
+      ...epoch.signedBundle,
       authorizingManifestHashes: [
-        ...bundle.signedBundle.authorizingManifestHashes,
+        ...epoch.signedBundle.authorizingManifestHashes,
       ],
       openingContainerManifestHashes: [
-        ...bundle.signedBundle.openingContainerManifestHashes,
+        ...epoch.signedBundle.openingContainerManifestHashes,
       ],
     },
-    targetHash: bundle.targetHash,
-    targets: bundle.targets.map((target) => ({
-      containerId: target.containerId,
-      containerManifestHash: target.containerManifestHash,
-      containerKeyEpochId: target.containerKeyEpochId,
-      containerKeyEpoch: target.containerKeyEpoch,
-      wrappedKey: target.wrappedKey,
+    targetHash: epoch.targetHash,
+    targets: targets.map((target) => ({
+      ...projectionContainerKeyTarget(target),
       wrappingMetadata: copyProjectionRecord(
         target.wrappingMetadata,
         "Document content-key target wrapping metadata",
@@ -270,15 +272,24 @@ export function toContentKeyBundleResponse(
   };
 }
 
-export function toDocumentKekTargetsResponse(
-  targets: Awaited<ReturnType<typeof resolveCurrentDocumentKekTargets>>,
-): DocumentKekTargetsResponse {
+export function toContentKeyBundleResponse(
+  bundle: StoredDocumentContentKeyBundle,
+  recordErrorFactory: (message: string) => Error = documentShapeError,
+  options?: { readonly includeSealedKeyring?: boolean | undefined },
+): DocumentContentKeyBundleResponse {
+  const includeKeyring = options?.includeSealedKeyring ?? true;
   return {
-    documentId: targets.documentId,
-    linkSetManifestHash: targets.linkSetManifestHash,
-    linkedContainerManifestHashes: [...targets.linkedContainerManifestHashes],
-    linkedContainerKeyEpochIds: [...targets.linkedContainerKeyEpochIds],
-    targets: targets.targets.map((target) => ({ ...target })),
-    documentKeyTargetHash: targets.documentKeyTargetHash,
+    documentId: bundle.documentId,
+    ...toContentKeyEpochResponse(bundle, bundle.targets, recordErrorFactory),
+    sealedKeyring:
+      includeKeyring && bundle.sealedKeyring
+        ? { ...bundle.sealedKeyring }
+        : null,
   };
+}
+
+export function toDocumentKekTargetsResponse(
+  targets: ResolvedDocumentKekTargets,
+): DocumentKekTargetsResponse {
+  return documentKekTargetsProjection(targets);
 }

@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
-import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { createCanonicalSelfContactIdentity } from "./canonicalSelfContact.testUtils";
 import {
@@ -16,14 +15,18 @@ import {
   canRenameContainerByRules,
   canUploadToContainerByRules,
   canUploadToContainerIdByRules,
-  createExplorerContainerRulesContext,
   isPinnedSelfContact,
   isSelfContactDocument,
 } from "./containerRules";
+import {
+  CONTACTS_CONTAINER_ID,
+  containerNode,
+  documentSummary as createDocumentSummary,
+  createTestContainers,
+  createTestRulesContext,
+  TRASH_SLOT,
+} from "./containerRules.testUtils";
 
-const CONTACTS_SLOT = "contacts-slot";
-const TRASH_SLOT = "trash-slot";
-const CONTACTS_CONTAINER_ID = "contacts-container";
 // The viewer's self-contact id is derived from this fingerprint, so the id
 // "self_contact_v1_abc" is the viewer's own "You" contact.
 const SELF_SIGNING_FINGERPRINT = "abc";
@@ -33,13 +36,7 @@ const selfContactIdentity = await createCanonicalSelfContactIdentity(
   [RECOVERED_SELF_CONTACT_ID],
 );
 
-const rulesContext = createExplorerContainerRulesContext({
-  contactsContainerId: CONTACTS_CONTAINER_ID,
-  contactsSystemSlot: CONTACTS_SLOT,
-  currentOrganizationId: "org-1",
-  selfContactIdentity,
-  trashSystemSlot: TRASH_SLOT,
-});
+const rulesContext = createTestRulesContext({ selfContactIdentity });
 
 // A viewer who is a member of another organization sees that org's system
 // folders carrying the OWNER's opaque HMAC slot, which never matches the
@@ -47,50 +44,23 @@ const rulesContext = createExplorerContainerRulesContext({
 // name-based fallback (see resolveContainerRules) can be exercised.
 const VIEWER_ORG_ID = "viewer-org";
 const FOREIGN_ORG_ID = "owner-org";
-const sharedRulesContext = createExplorerContainerRulesContext({
-  contactsContainerId: CONTACTS_CONTAINER_ID,
-  contactsSystemSlot: CONTACTS_SLOT,
+const sharedRulesContext = createTestRulesContext({
   currentOrganizationId: VIEWER_ORG_ID,
   selfContactIdentity: await createCanonicalSelfContactIdentity(
     SELF_SIGNING_FINGERPRINT,
   ),
-  trashSystemSlot: TRASH_SLOT,
 });
 
-function containerNode(
-  overrides: Partial<ContainerNode> & Pick<ContainerNode, "id">,
-): ContainerNode {
-  return {
-    effectiveAccessLevel: "admin",
-    kind: "container",
-    name: overrides.name ?? overrides.id,
-    organizationId: "org-1",
-    parentId: "root-container",
-    syncState: syncedContainerDocumentObjectSyncState,
-    ...overrides,
-  };
-}
-
-const contactsContainer = containerNode({
-  id: CONTACTS_CONTAINER_ID,
-  systemSlot: CONTACTS_SLOT,
-});
-const trashContainer = containerNode({
-  id: "trash-container",
-  systemSlot: TRASH_SLOT,
-});
-const userContainer = containerNode({ id: "user-container" });
+const { contactsContainer, trashContainer, userContainer } =
+  createTestContainers();
 
 function documentSummary(
   overrides: Partial<DocumentSummary> & Pick<DocumentSummary, "id">,
 ): DocumentSummary {
-  return {
+  return createDocumentSummary({
     containerId: CONTACTS_CONTAINER_ID,
-    documentId: "document-1",
-    title: "Document",
-    updatedAt: "2026-06-01T00:00:00.000Z",
     ...overrides,
-  };
+  });
 }
 
 test("canAdminContainerNode is true only for the admin access level", () => {
