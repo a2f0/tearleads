@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { AUTOMATIC_BLOB_PREVIEW_MAX_BYTES } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type {
   BlobBytes,
@@ -230,6 +237,13 @@ function open(screen: Screen, file: OpenedFile) {
   if (tile) fireEvent.click(tile);
   return view;
 }
+
+// Warm the lazy PdfInlineViewer + pdfjs-dist chunk outside waitFor's 1000ms
+// budget so cold dynamic-import evaluation under CI load cannot time out the
+// first PDF preview test.
+beforeAll(async () => {
+  await import("../../../../document-types/shared/file/PdfInlineViewer");
+});
 
 beforeEach(() => {
   reads = 0;
