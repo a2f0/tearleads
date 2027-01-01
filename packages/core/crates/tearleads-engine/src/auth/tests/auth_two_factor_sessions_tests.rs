@@ -260,6 +260,62 @@ fn two_factor_setup_stops_after_second_403_and_surfaces_org_required_error() {
 }
 
 #[test]
+fn second_factor_changes_need_a_code_and_a_complete_status() {
+    let status = |enabled: bool, verified: bool| {
+        json!({
+            "enabled": enabled,
+            "recoveryCodesRemaining": 4,
+            "sessionVerified": verified,
+            "requiredByOrganizationIds": [],
+        })
+    };
+    let mut incomplete = status(true, true);
+    incomplete
+        .as_object_mut()
+        .unwrap()
+        .remove("sessionVerified");
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &status(true, false)),
+        json_resp(200, &status(false, true)),
+        json_resp(200, &incomplete),
+    ]);
+    let clock = FixedClock(1_765_000_000_000);
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
+    client.set_session(make_session("user-1")).unwrap();
+
+    for no_code in ["", " \t"] {
+        let disabled = disable_two_factor(&mut client, no_code, TwoFactorMethod::Totp);
+        assert_eq!(
+            disabled.unwrap_err().to_string(),
+            SyncError::protocol("two-factor disable requires a non-empty verification code")
+                .to_string()
+        );
+        let codes =
+            regenerate_two_factor_recovery_codes(&mut client, no_code, TwoFactorMethod::Totp);
+        assert_eq!(
+            codes.unwrap_err().to_string(),
+            SyncError::protocol(
+                "recovery-code regeneration requires a non-empty verification code"
+            )
+            .to_string()
+        );
+    }
+    assert_eq!(client.http().seen, []);
+
+    for (enabled, verified) in [(true, false), (false, true)] {
+        let read = get_two_factor_status(&mut client).unwrap();
+        assert_eq!((read.enabled, read.session_verified), (enabled, verified));
+    }
+    let refusal = get_two_factor_status(&mut client).unwrap_err();
+    assert!(
+        refusal
+            .to_string()
+            .contains("GET /auth/two-factor missing sessionVerified bool"),
+        "{refusal}"
+    );
+}
+
+#[test]
 fn active_sessions_list_revoke_and_validation() {
     let sid_current = "a1".repeat(32);
     let sid_other = "b2".repeat(32);

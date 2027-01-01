@@ -223,44 +223,60 @@ impl std::fmt::Debug for FinishedDevicePairing {
     }
 }
 
-/// Persists the verified root identity pin, device-chain checkpoint, and
-/// `Enrolled` device row atomically inside one SQLite `SAVEPOINT`.
-pub(super) fn persist_paired_enrollment_atomically<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    approved: &ApprovedPairingPayload,
-    checkpoint: &UserDeviceChainCheckpoint,
-    row: &UserDeviceEnrollment,
-    now_iso: &str,
-) -> Result<UserDeviceEnrollment, SyncError> {
-    let mut inner_err: Option<SyncError> = None;
-    let saved = run_in_savepoint(storage, "finish_device_pairing", |tx| {
-        if let Err(err) = self_pin_root_identity(
-            tx,
-            api_origin,
-            &approved.user_id,
-            &approved.root_signing_public_key,
-            &approved.root_recovery_public_key,
-            now_iso,
-        ) {
-            inner_err = Some(err);
-            return Err(RepoError::Conflict(
-                "finish_device_pairing pin failed".to_owned(),
-            ));
+/// A device that has just joined an account, as this install stores it.
+pub(super) struct JoinedDevice<'a> {
+    pub(super) root_signing_public_key: &'a [u8],
+    pub(super) root_recovery_public_key: &'a [u8],
+    pub(super) checkpoint: &'a UserDeviceChainCheckpoint,
+    pub(super) row: &'a UserDeviceEnrollment,
+}
+
+impl JoinedDevice<'_> {
+    /// Pins the root, moves the device chain checkpoint and saves the row, all in
+    /// the savepoint `name`. `before_row` runs just before the row is saved.
+    pub(super) fn persist<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        name: &str,
+        before_row: impl FnOnce(&mut S) -> Result<(), RepoError>,
+    ) -> Result<UserDeviceEnrollment, SyncError> {
+        let mut pin_refusal: Option<SyncError> = None;
+        let saved = run_in_savepoint(storage, name, |tx| {
+            if let Err(err) = self_pin_root_identity(
+                tx,
+                &self.row.identity_trust_domain,
+                &self.row.user_id,
+                self.root_signing_public_key,
+                self.root_recovery_public_key,
+                &self.row.updated_at,
+            ) {
+                pin_refusal = Some(err);
+                return Err(RepoError::Conflict(format!("{name} pin failed")));
+            }
+            let _ = advance_user_device_chain_checkpoint(tx, self.checkpoint)?;
+            before_row(tx)?;
+            save_user_device_enrollment(tx, self.row, true)
+        });
+        match pin_refusal {
+            Some(err) => Err(err),
+            None => Ok(saved?),
         }
-        let _ = advance_user_device_chain_checkpoint(tx, checkpoint)?;
-        // The caller has made sure that another device stored here is not listed any more.
-        if let Some(mut prev) = get_user_device_enrollment(tx, api_origin, &approved.user_id)?
-            && prev.device_id != row.device_id
+    }
+
+    /// Marks another device that this install stored for the account as removed.
+    /// The caller has made sure that it is not listed any more.
+    pub(super) fn retire_previous<S: StoragePort + ?Sized>(
+        &self,
+        tx: &mut S,
+    ) -> Result<(), RepoError> {
+        if let Some(mut prev) =
+            get_user_device_enrollment(tx, &self.row.identity_trust_domain, &self.row.user_id)?
+            && prev.device_id != self.row.device_id
             && prev.status != DeviceEnrollmentStatus::Removed
         {
-            prev.mark_removed(now_iso);
+            prev.mark_removed(&self.row.updated_at);
             let _ = save_user_device_enrollment(tx, &prev, false)?;
         }
-        save_user_device_enrollment(tx, row, true)
-    });
-    if let Some(err) = inner_err {
-        return Err(err);
+        Ok(())
     }
-    Ok(saved?)
 }

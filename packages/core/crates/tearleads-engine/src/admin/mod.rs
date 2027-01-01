@@ -138,6 +138,8 @@ pub mod policy_types;
 /// fail-closed [`root::RootAdminContext`] gating.
 #[path = "root/root.rs"]
 pub mod root;
+#[path = "root/root_http.rs"]
+mod root_http;
 /// Root Admin endpoints for ops-health, scheduled jobs/runs, RevenueCat, and audit trail.
 #[path = "root/root_ops.rs"]
 pub(crate) mod root_ops;
@@ -151,6 +153,8 @@ mod root_parse;
 /// Typed models for root admin identities, organizations, usage, RevenueCat, and audit trail.
 #[path = "root/root_types.rs"]
 pub mod root_types;
+#[path = "root/root_wire.rs"]
+mod root_wire;
 /// Transitive signed-roster vouching for unpinned share and group recipients.
 pub mod roster_vouching;
 mod roster_vouching_cache;

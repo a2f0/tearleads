@@ -32,7 +32,7 @@ pub use super::device_pairing_approver::{
 };
 pub use super::device_pairing_replace::{is_unknown_sign_in_key, require_stored_device_unknown};
 use super::device_pairing_replace::{lists_stored_device, withdraw_paired_device};
-use super::device_pairing_types::persist_paired_enrollment_atomically;
+use super::device_pairing_types::JoinedDevice;
 pub use super::device_pairing_types::{
     ApprovedPairingPayload, DevicePairingPollOutcome, FinishedDevicePairing, InitiatorPairingEvent,
     InitiatorPairingSession, InitiatorPairingState, PAIRING_STATUS_TOKEN_HEADER,
@@ -438,14 +438,15 @@ where
         now_iso,
     ))?;
 
-    let enrollment = persist_paired_enrollment_atomically(
-        storage,
-        &api_origin,
-        approved,
-        &snap.checkpoint,
-        &row,
-        now_iso,
-    )?;
+    let joined = JoinedDevice {
+        root_signing_public_key: &approved.root_signing_public_key,
+        root_recovery_public_key: &approved.root_recovery_public_key,
+        checkpoint: &snap.checkpoint,
+        row: &row,
+    };
+    let enrollment = joined.persist(storage, "finish_device_pairing", |tx| {
+        joined.retire_previous(tx)
+    })?;
     Ok(FinishedDevicePairing {
         authenticated,
         enrollment,
