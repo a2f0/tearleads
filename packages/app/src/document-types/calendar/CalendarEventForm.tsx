@@ -12,10 +12,15 @@ import {
   MiniAppActions,
   MiniAppButton,
   MiniAppCheckbox,
-  MiniAppInput,
   MiniAppTextarea,
 } from "../../components/mini-app/MiniAppLayout";
 import { CalendarEventRepeatFields } from "./CalendarEventRepeatFields";
+import {
+  type CalendarEventFieldsProps,
+  CalendarFormError,
+  CalendarFormField,
+  CalendarFormInput,
+} from "./CalendarFormParts";
 
 function shiftEndDateForStartChange(
   draft: CalendarEventDraft,
@@ -35,52 +40,32 @@ function shiftEndDateForStartChange(
     : draft.endDate;
 }
 
-function CalendarEventTimeRangeFields(params: {
-  disabled: boolean;
-  draft: CalendarEventDraft;
-  idPrefix: string;
-  onPatch: (patch: Partial<CalendarEventDraft>) => void;
-}) {
+function CalendarEventTimeRangeFields(params: CalendarEventFieldsProps) {
   const { disabled, draft, idPrefix, onPatch } = params;
   return (
     <div className="calendar-event-form-row">
-      <label
-        className="calendar-event-form-field"
-        htmlFor={`${idPrefix}-start-time`}
-      >
-        <span>Start Time</span>
-        <MiniAppInput
-          id={`${idPrefix}-start-time`}
-          disabled={disabled}
-          onChange={(event) => onPatch({ startTime: event.target.value })}
-          required
-          type="time"
-          value={draft.startTime}
-        />
-      </label>
-      <label
-        className="calendar-event-form-field"
-        htmlFor={`${idPrefix}-end-time`}
-      >
-        <span>End Time</span>
-        <MiniAppInput
-          id={`${idPrefix}-end-time`}
-          disabled={disabled}
-          onChange={(event) => onPatch({ endTime: event.target.value })}
-          type="time"
-          value={draft.endTime}
-        />
-      </label>
+      <CalendarFormInput
+        id={`${idPrefix}-start-time`}
+        disabled={disabled}
+        label="Start Time"
+        onValue={(startTime) => onPatch({ startTime })}
+        required
+        type="time"
+        value={draft.startTime}
+      />
+      <CalendarFormInput
+        id={`${idPrefix}-end-time`}
+        disabled={disabled}
+        label="End Time"
+        onValue={(endTime) => onPatch({ endTime })}
+        type="time"
+        value={draft.endTime}
+      />
     </div>
   );
 }
 
-function CalendarEventTimingFields(params: {
-  disabled: boolean;
-  draft: CalendarEventDraft;
-  idPrefix: string;
-  onPatch: (patch: Partial<CalendarEventDraft>) => void;
-}) {
+function CalendarEventTimingFields(params: CalendarEventFieldsProps) {
   const { disabled, draft, idPrefix, onPatch } = params;
   return (
     <>
@@ -101,41 +86,30 @@ function CalendarEventTimingFields(params: {
         <label htmlFor={`${idPrefix}-all-day`}>All-day event</label>
       </div>
       <div className="calendar-event-form-row">
-        <label
-          className="calendar-event-form-field"
-          htmlFor={`${idPrefix}-start-date`}
-        >
-          <span>Start Date</span>
-          <MiniAppInput
-            id={`${idPrefix}-start-date`}
-            disabled={disabled}
-            onChange={(event) => {
-              const startDate = event.target.value;
-              onPatch({
-                endDate: shiftEndDateForStartChange(draft, startDate),
-                startDate,
-              });
-            }}
-            required
-            type="date"
-            value={draft.startDate}
-          />
-        </label>
-        <label
-          className="calendar-event-form-field"
-          htmlFor={`${idPrefix}-end-date`}
-        >
-          <span>End Date</span>
-          <MiniAppInput
-            id={`${idPrefix}-end-date`}
-            disabled={disabled}
-            min={draft.startDate || undefined}
-            onChange={(event) => onPatch({ endDate: event.target.value })}
-            required
-            type="date"
-            value={draft.endDate}
-          />
-        </label>
+        <CalendarFormInput
+          id={`${idPrefix}-start-date`}
+          disabled={disabled}
+          label="Start Date"
+          onValue={(startDate) =>
+            onPatch({
+              endDate: shiftEndDateForStartChange(draft, startDate),
+              startDate,
+            })
+          }
+          required
+          type="date"
+          value={draft.startDate}
+        />
+        <CalendarFormInput
+          id={`${idPrefix}-end-date`}
+          disabled={disabled}
+          label="End Date"
+          min={draft.startDate || undefined}
+          onValue={(endDate) => onPatch({ endDate })}
+          required
+          type="date"
+          value={draft.endDate}
+        />
       </div>
       {!draft.allDay ? (
         <CalendarEventTimeRangeFields
@@ -149,34 +123,20 @@ function CalendarEventTimingFields(params: {
   );
 }
 
-function CalendarEventDetailsFields(params: {
-  disabled: boolean;
-  draft: CalendarEventDraft;
-  idPrefix: string;
-  onPatch: (patch: Partial<CalendarEventDraft>) => void;
-}) {
+function CalendarEventDetailsFields(params: CalendarEventFieldsProps) {
   const { disabled, draft, idPrefix, onPatch } = params;
   return (
     <>
-      <label
-        className="calendar-event-form-field"
-        htmlFor={`${idPrefix}-location`}
-      >
-        <span>Location</span>
-        <MiniAppInput
-          id={`${idPrefix}-location`}
-          autoComplete="off"
-          disabled={disabled}
-          onChange={(event) => onPatch({ location: event.target.value })}
-          placeholder="123 Main St"
-          value={draft.location}
-        />
-      </label>
-      <label
-        className="calendar-event-form-field"
-        htmlFor={`${idPrefix}-notes`}
-      >
-        <span>Notes</span>
+      <CalendarFormInput
+        id={`${idPrefix}-location`}
+        autoComplete="off"
+        disabled={disabled}
+        label="Location"
+        onValue={(location) => onPatch({ location })}
+        placeholder="123 Main St"
+        value={draft.location}
+      />
+      <CalendarFormField id={`${idPrefix}-notes`} label="Notes">
         <MiniAppTextarea
           id={`${idPrefix}-notes`}
           disabled={disabled}
@@ -184,7 +144,7 @@ function CalendarEventDetailsFields(params: {
           rows={3}
           value={draft.notes}
         />
-      </label>
+      </CalendarFormField>
     </>
   );
 }
@@ -231,29 +191,6 @@ function resolveSubmittedDraft(
   return { ...draft, repeatInterval: parsed };
 }
 
-function CalendarEventTitleField(params: {
-  disabled: boolean;
-  idPrefix: string;
-  onChange: (title: string) => void;
-  title: string;
-}) {
-  const { disabled, idPrefix, onChange, title } = params;
-  return (
-    <label className="calendar-event-form-field" htmlFor={`${idPrefix}-title`}>
-      <span>Event Title</span>
-      <MiniAppInput
-        id={`${idPrefix}-title`}
-        autoComplete="off"
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder="Dentist appointment"
-        required
-        value={title}
-      />
-    </label>
-  );
-}
-
 function CalendarEventFormBody(params: {
   disabled: boolean;
   draft: CalendarEventDraft;
@@ -277,11 +214,15 @@ function CalendarEventFormBody(params: {
   return (
     <>
       {headerSlot ?? null}
-      <CalendarEventTitleField
+      <CalendarFormInput
+        id={`${idPrefix}-title`}
+        autoComplete="off"
         disabled={disabled}
-        idPrefix={idPrefix}
-        onChange={(title) => onPatch({ title })}
-        title={draft.title}
+        label="Event Title"
+        onValue={(title) => onPatch({ title })}
+        placeholder="Dentist appointment"
+        required
+        value={draft.title}
       />
       <CalendarEventTimingFields
         disabled={disabled}
@@ -395,11 +336,7 @@ export function CalendarEventForm(params: {
         }}
         repeatIntervalText={repeatIntervalText}
       />
-      {error ? (
-        <p className="calendar-event-form-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <CalendarFormError message={error} />
       <CalendarEventFormActions
         disabled={controlsDisabled}
         onCancel={onCancel}

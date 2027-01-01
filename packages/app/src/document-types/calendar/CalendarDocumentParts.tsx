@@ -6,27 +6,21 @@ import {
   CALENDAR_FIELDS,
   type CalendarDocumentFields,
 } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { useId, useRef } from "react";
 import {
   CalendarIcon,
   DownloadSimpleIcon,
   PlusIcon,
   UploadSimpleIcon,
 } from "../../components/icons/themedIcons";
-import {
-  MiniAppActions,
-  MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalForm,
-  MiniAppModalPanel,
-  useModalEscapeAndFocusRestore,
-} from "../../components/mini-app/MiniAppLayout";
+import { MiniAppButton } from "../../components/mini-app/MiniAppLayout";
 import {
   StructuredDocumentField,
   StructuredDocumentFields,
   StructuredDocumentReadFields,
 } from "../shared/structured/StructuredDocument";
 import { CalendarColorPicker } from "./CalendarColorPicker";
+import { CalendarDeletePrompt } from "./CalendarDeletePrompt";
 
 export function CalendarHeaderFields(params: {
   disabled: boolean;
@@ -209,76 +203,13 @@ export function CalendarDeleteDialog(params: {
   onCancel: () => void;
   onConfirm: () => Promise<boolean>;
 }) {
-  const { eventTitle, onCancel, onConfirm } = params;
-  const titleId = useId();
-  const messageId = useId();
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  const deletingRef = useRef(false);
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleCancel = () => {
-    if (!deletingRef.current) {
-      onCancel();
-    }
-  };
-
-  useModalEscapeAndFocusRestore(handleCancel, cancelButtonRef);
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (deletingRef.current) return;
-    deletingRef.current = true;
-    setDeleting(true);
-    setError(null);
-    try {
-      const removed = await onConfirm();
-      if (!removed) {
-        setError("Could not delete event. Please try again.");
-      }
-    } finally {
-      deletingRef.current = false;
-      setDeleting(false);
-    }
-  };
-
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        aria-describedby={messageId}
-        aria-labelledby={titleId}
-        aria-modal="true"
-        role="dialog"
-      >
-        <MiniAppModalForm
-          onSubmit={(event) => {
-            void handleSubmit(event);
-          }}
-        >
-          <h2 id={titleId}>Delete event?</h2>
-          <p id={messageId}>
-            This removes “{eventTitle || "Untitled event"}” from the calendar.
-          </p>
-          {error ? (
-            <p className="calendar-event-form-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <MiniAppActions>
-            <MiniAppButton
-              disabled={deleting}
-              onClick={handleCancel}
-              ref={cancelButtonRef}
-              type="button"
-            >
-              Cancel
-            </MiniAppButton>
-            <MiniAppButton loading={deleting} type="submit" variant="danger">
-              Delete
-            </MiniAppButton>
-          </MiniAppActions>
-        </MiniAppModalForm>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+    <CalendarDeletePrompt
+      confirmLabel="Delete"
+      heading="Delete event?"
+      message={`This removes “${params.eventTitle || "Untitled event"}” from the calendar.`}
+      onCancel={params.onCancel}
+      onConfirm={params.onConfirm}
+    />
   );
 }

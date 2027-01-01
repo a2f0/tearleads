@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useState } from "react";
-import { MiniAppSelect } from "../../../components/mini-app/MiniAppLayout";
+import { useCallback, useEffect, useState } from "react";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
+import { CalendarPlaceSelect } from "./CalendarDialogParts";
 
 function defaultFolderSelectionId(
   defaultFolderId: string | null,
@@ -97,39 +97,20 @@ export function CalendarCreateFolderSelect(params: {
   readonly onChange: (folderId: string) => void;
   readonly value: string;
 }) {
-  const { disabled, folderOptions, missingSelectedFolder, onChange, value } =
-    params;
-  const folderSelectId = useId();
   return (
-    <div className="calendar-event-form-field">
-      <label className="calendar-event-form-field" htmlFor={folderSelectId}>
-        <span>Folder</span>
-        <MiniAppSelect
-          disabled={disabled}
-          id={folderSelectId}
-          onChange={(event) => onChange(event.target.value)}
-          value={value}
-        >
-          {missingSelectedFolder ? (
-            <option disabled value="">
-              Choose a folder…
-            </option>
-          ) : null}
-          {folderOptions.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.secondaryLabel
-                ? `${option.label} (${option.secondaryLabel})`
-                : option.label}
-            </option>
-          ))}
-        </MiniAppSelect>
-      </label>
-      {missingSelectedFolder ? (
-        <p className="calendar-event-form-error" role="alert">
-          The selected folder is no longer writable. Choose another folder to
-          continue.
-        </p>
-      ) : null}
-    </div>
+    <CalendarPlaceSelect
+      disabled={params.disabled}
+      label="Folder"
+      missing={params.missingSelectedFolder}
+      noun="folder"
+      onChange={params.onChange}
+      options={params.folderOptions.map((option) => ({
+        id: option.id,
+        label: option.secondaryLabel
+          ? `${option.label} (${option.secondaryLabel})`
+          : option.label,
+      }))}
+      value={params.value}
+    />
   );
 }

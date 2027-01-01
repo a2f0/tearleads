@@ -1,7 +1,11 @@
 import type { ParsedIcsCalendar } from "@tearleads/app-domain/document-types/calendar/calendarIcs";
 import type { CalendarSourceRow } from "@tearleads/client-sdk";
-import { MiniAppInput } from "../../../components/mini-app/MiniAppLayout";
+import {
+  CalendarFormError,
+  CalendarFormInput,
+} from "../../../document-types/calendar/CalendarFormParts";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
+import { CalendarSegmentedControl } from "../CalendarSegmentedControl";
 import { CalendarCreateFolderSelect } from "./CalendarCreateFolderSelect";
 import { CalendarTargetSelect } from "./CalendarEventTargetSelect";
 
@@ -52,17 +56,15 @@ export function IcsPreviewSummary(params: {
     return <p className="calendar-import-summary">Reading {state.fileName}…</p>;
   }
   if (state.status === "error") {
-    return (
-      <p className="calendar-event-form-error" role="alert">
-        {state.message}
-      </p>
-    );
+    return <CalendarFormError message={state.message} />;
   }
   if (!parsed || parsed.events.length === 0) {
     return (
-      <p className="calendar-event-form-error" role="alert">
-        {parsed?.warnings[0] ?? "No importable events found in this file."}
-      </p>
+      <CalendarFormError
+        message={
+          parsed?.warnings[0] ?? "No importable events found in this file."
+        }
+      />
     );
   }
   const countLabel =
@@ -128,27 +130,13 @@ export function CalendarImportDestinationFields(params: {
   return (
     <>
       {canUseExisting && canCreateNew ? (
-        <fieldset
-          aria-label="Import destination"
-          className="calendar-segmented"
-        >
-          {DESTINATION_MODES.map((option) => (
-            <button
-              aria-pressed={effectiveMode === option.value}
-              className={
-                effectiveMode === option.value
-                  ? "calendar-segmented-btn calendar-segmented-btn--active"
-                  : "calendar-segmented-btn"
-              }
-              disabled={saving}
-              key={option.value}
-              onClick={() => onChangeMode(option.value)}
-              type="button"
-            >
-              {option.label}
-            </button>
-          ))}
-        </fieldset>
+        <CalendarSegmentedControl
+          disabled={saving}
+          label="Import destination"
+          onChange={onChangeMode}
+          options={DESTINATION_MODES}
+          value={effectiveMode}
+        />
       ) : null}
 
       {effectiveMode === "existing" && canUseExisting ? (
@@ -161,17 +149,15 @@ export function CalendarImportDestinationFields(params: {
         />
       ) : (
         <>
-          <label className="calendar-event-form-field" htmlFor={newNameId}>
-            <span>Calendar Name</span>
-            <MiniAppInput
-              autoComplete="off"
-              disabled={saving}
-              id={newNameId}
-              onChange={(event) => onChangeNewCalendarName(event.target.value)}
-              placeholder="Imported Calendar"
-              value={newCalendarName}
-            />
-          </label>
+          <CalendarFormInput
+            autoComplete="off"
+            disabled={saving}
+            id={newNameId}
+            label="Calendar Name"
+            onValue={onChangeNewCalendarName}
+            placeholder="Imported Calendar"
+            value={newCalendarName}
+          />
           <CalendarCreateFolderSelect
             disabled={saving || folderOptions.length === 0}
             folderOptions={folderOptions}

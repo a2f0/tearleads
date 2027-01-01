@@ -1,7 +1,7 @@
 import type { CalendarEventDraft } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
 import type { CalendarSourceRow } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useId, useState } from "react";
-import { MiniAppSelect } from "../../../components/mini-app/MiniAppLayout";
+import { useCallback, useEffect, useState } from "react";
+import { CalendarPlaceSelect } from "./CalendarDialogParts";
 
 export interface CalendarEventWriter {
   readonly addEvent: (draft: CalendarEventDraft) => Promise<boolean>;
@@ -16,43 +16,19 @@ export function CalendarTargetSelect(params: {
   readonly value: string;
   readonly writableCalendars: ReadonlyArray<CalendarSourceRow>;
 }) {
-  const {
-    disabled,
-    missingSelectedTarget,
-    onChange,
-    value,
-    writableCalendars,
-  } = params;
-  const selectId = useId();
   return (
-    <div className="calendar-event-form-field">
-      <label className="calendar-event-form-field" htmlFor={selectId}>
-        <span>Calendar</span>
-        <MiniAppSelect
-          disabled={disabled}
-          id={selectId}
-          onChange={(event) => onChange(event.target.value)}
-          value={value}
-        >
-          {missingSelectedTarget ? (
-            <option disabled value="">
-              Choose a calendar…
-            </option>
-          ) : null}
-          {writableCalendars.map((calendar) => (
-            <option key={calendar.localId} value={calendar.localId}>
-              {calendar.title}
-            </option>
-          ))}
-        </MiniAppSelect>
-      </label>
-      {missingSelectedTarget ? (
-        <p className="calendar-event-form-error" role="alert">
-          The selected calendar is no longer writable. Choose another calendar
-          to continue.
-        </p>
-      ) : null}
-    </div>
+    <CalendarPlaceSelect
+      disabled={params.disabled}
+      label="Calendar"
+      missing={params.missingSelectedTarget}
+      noun="calendar"
+      onChange={params.onChange}
+      options={params.writableCalendars.map((calendar) => ({
+        id: calendar.localId,
+        label: calendar.title,
+      }))}
+      value={params.value}
+    />
   );
 }
 
