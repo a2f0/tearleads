@@ -210,6 +210,45 @@ test.each([
   },
 );
 
+interface DocumentTriggerRow {
+  readonly attribution_revision: number;
+  readonly discovery_order: string;
+  readonly update_count: number;
+  readonly updated_at: Date;
+}
+
+async function readDocumentTriggerRow(
+  client: PGlite,
+  documentId: string,
+): Promise<DocumentTriggerRow> {
+  const { rows } = await client.query<DocumentTriggerRow>(
+    `SELECT attribution_revision, discovery_order::text, update_count, updated_at
+     FROM public.documents WHERE id = $1`,
+    [documentId],
+  );
+  const row = rows[0];
+  if (!row) throw new Error("Expected document row");
+  return row;
+}
+
+async function insertDocumentUpdate(
+  client: PGlite,
+  updateId: string,
+  documentId: string,
+  conflictClause = "",
+): Promise<void> {
+  await client.query(
+    `INSERT INTO public.document_updates (
+       id, document_id, access_epoch, author_fingerprint, encrypted_data,
+       byte_length, partial_start_version_vector, partial_end_version_vector,
+       dependency_version_vector, plaintext_hash
+     ) VALUES (
+       $1, $2, 1, 'trigger-check', 'data', 4, 'start', 'end', '', 'hash-1'
+     )${conflictClause}`,
+    [updateId, documentId],
+  );
+}
+
 test("count_document_updates increments counts, advances attribution revision, and publishes discovery order", async () => {
   const folder = await copyMigrations();
   const { client, migrate: run } = await openDatabase();
@@ -223,43 +262,12 @@ test("count_document_updates increments counts, advances attribution revision, a
      VALUES ($1, 'trigger-check', $2::timestamp)`,
     [documentId, initialUpdatedAt],
   );
-  const before = await client.query<{
-    attribution_revision: number;
-    discovery_order: string;
-    update_count: number;
-    updated_at: Date;
-  }>(
-    `SELECT attribution_revision, discovery_order::text, update_count, updated_at
-     FROM public.documents WHERE id = $1`,
-    [documentId],
-  );
-  const beforeRow = before.rows[0];
-  if (!beforeRow) throw new Error("Expected inserted document row");
+  const beforeRow = await readDocumentTriggerRow(client, documentId);
   expect(beforeRow.update_count).toBe(0);
   expect(beforeRow.attribution_revision).toBe(0);
 
-  await client.query(
-    `INSERT INTO public.document_updates (
-       id, document_id, access_epoch, author_fingerprint, encrypted_data,
-       byte_length, partial_start_version_vector, partial_end_version_vector,
-       dependency_version_vector, plaintext_hash
-     ) VALUES (
-       $1, $2, 1, 'trigger-check', 'data', 4, 'start', 'end', '', 'hash-1'
-     )`,
-    [updateId, documentId],
-  );
-  const after = await client.query<{
-    attribution_revision: number;
-    discovery_order: string;
-    update_count: number;
-    updated_at: Date;
-  }>(
-    `SELECT attribution_revision, discovery_order::text, update_count, updated_at
-     FROM public.documents WHERE id = $1`,
-    [documentId],
-  );
-  const afterRow = after.rows[0];
-  if (!afterRow) throw new Error("Expected updated document row");
+  await insertDocumentUpdate(client, updateId, documentId);
+  const afterRow = await readDocumentTriggerRow(client, documentId);
   expect(afterRow.update_count).toBe(1);
   expect(afterRow.attribution_revision).toBe(1);
   expect(afterRow.updated_at.getTime()).toBeGreaterThan(
@@ -271,25 +279,11 @@ test("count_document_updates increments counts, advances attribution revision, a
 
   // An idempotent retry inserting 0 rows leaves counts, attribution, and
   // discovery order completely untouched.
-  await client.query(
-    `INSERT INTO public.document_updates (
-       id, document_id, access_epoch, author_fingerprint, encrypted_data,
-       byte_length, partial_start_version_vector, partial_end_version_vector,
-       dependency_version_vector, plaintext_hash
-     ) VALUES (
-       $1, $2, 1, 'trigger-check', 'data', 4, 'start', 'end', '', 'hash-1'
-     ) ON CONFLICT (id) DO NOTHING`,
-    [updateId, documentId],
+  await insertDocumentUpdate(
+    client,
+    updateId,
+    documentId,
+    " ON CONFLICT (id) DO NOTHING",
   );
-  const afterConflict = await client.query<{
-    attribution_revision: number;
-    discovery_order: string;
-    update_count: number;
-    updated_at: Date;
-  }>(
-    `SELECT attribution_revision, discovery_order::text, update_count, updated_at
-     FROM public.documents WHERE id = $1`,
-    [documentId],
-  );
-  expect(afterConflict.rows[0]).toEqual(afterRow);
+  expect(await readDocumentTriggerRow(client, documentId)).toEqual(afterRow);
 });

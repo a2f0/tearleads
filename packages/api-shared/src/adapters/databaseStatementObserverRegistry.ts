@@ -34,8 +34,29 @@ export type DatabaseRequestScopeObserver = (
   request: ObservedDatabaseRequestScope,
 ) => void;
 
-const observers = new Set<DatabaseStatementObserver>();
-const requestScopeObservers = new Set<DatabaseRequestScopeObserver>();
+function createObserverRegistry<TEvent>() {
+  const registered = new Set<(event: TEvent) => void>();
+  return {
+    observe(observer: (event: TEvent) => void): () => void {
+      registered.add(observer);
+      return () => {
+        registered.delete(observer);
+      };
+    },
+    hasObservers(): boolean {
+      return registered.size > 0;
+    },
+    notify(buildEvent: () => TEvent): void {
+      if (registered.size === 0) return;
+      const event = buildEvent();
+      for (const observer of registered) observer(event);
+    },
+  };
+}
+
+const statementRegistry = createObserverRegistry<ObservedDatabaseStatement>();
+const requestScopeRegistry =
+  createObserverRegistry<ObservedDatabaseRequestScope>();
 
 /**
  * Calls `observer` with every statement any API database sends through the
@@ -47,10 +68,7 @@ const requestScopeObservers = new Set<DatabaseRequestScopeObserver>();
 export function observeDatabaseStatements(
   observer: DatabaseStatementObserver,
 ): () => void {
-  observers.add(observer);
-  return () => {
-    observers.delete(observer);
-  };
+  return statementRegistry.observe(observer);
 }
 
 /**
@@ -61,14 +79,11 @@ export function observeDatabaseStatements(
 export function observeDatabaseRequestScopes(
   observer: DatabaseRequestScopeObserver,
 ): () => void {
-  requestScopeObservers.add(observer);
-  return () => {
-    requestScopeObservers.delete(observer);
-  };
+  return requestScopeRegistry.observe(observer);
 }
 
 export function hasDatabaseRequestScopeObservers(): boolean {
-  return requestScopeObservers.size > 0;
+  return requestScopeRegistry.hasObservers();
 }
 
 /**
@@ -82,9 +97,7 @@ export function notifyDatabaseStatement(
   scope: object | undefined,
   transaction: object | undefined,
 ): void {
-  if (observers.size === 0) return;
-  const statement = { sql, parameters, scope, transaction };
-  for (const observer of observers) observer(statement);
+  statementRegistry.notify(() => ({ sql, parameters, scope, transaction }));
 }
 
 /** Hands one completed HTTP request's route metadata to every scope observer. */
@@ -96,12 +109,10 @@ export function notifyDatabaseRequestScope(
     readonly status: number;
   },
 ): void {
-  if (requestScopeObservers.size === 0) return;
-  const event: ObservedDatabaseRequestScope = {
+  requestScopeRegistry.notify(() => ({
     scope,
     method: meta.method,
     route: meta.route,
     status: meta.status,
-  };
-  for (const observer of requestScopeObservers) observer(event);
+  }));
 }

@@ -56,70 +56,60 @@ test("carried_rekey_stages migration enforces target checks, seq uniqueness, bou
   const { client, db } = await openMigratedPglite();
   try {
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    const makeStage = (
+      overrides: Partial<typeof carriedRekeyStages.$inferInsert>,
+    ): typeof carriedRekeyStages.$inferInsert => ({
+      expectedContainerIds: [CHILD_A],
+      expiresAt,
+      organizationId: ORG_ID,
+      ownerUserId: OWNER_ID,
+      targetKind: "container_rotation",
+      ...overrides,
+    });
     const [rotationStage] = await db
       .insert(carriedRekeyStages)
-      .values({
-        expectedContainerIds: [CHILD_A, CHILD_B],
-        expiresAt,
-        organizationId: ORG_ID,
-        ownerUserId: OWNER_ID,
-        targetContainerId: ROOT_ID,
-        targetKind: "container_rotation",
-      })
+      .values(
+        makeStage({
+          expectedContainerIds: [CHILD_A, CHILD_B],
+          targetContainerId: ROOT_ID,
+        }),
+      )
       .returning();
     expect(rotationStage).toBeDefined();
     const stageId = rotationStage?.id ?? "";
 
     const [policyStage] = await db
       .insert(carriedRekeyStages)
-      .values({
-        expectedContainerIds: [CHILD_A],
-        expiresAt,
-        organizationId: ORG_ID,
-        ownerUserId: OWNER_ID,
-        targetKind: "principal_policy",
-        targetPrincipalId: PRINCIPAL_ID,
-      })
+      .values(
+        makeStage({
+          targetKind: "principal_policy",
+          targetPrincipalId: PRINCIPAL_ID,
+        }),
+      )
       .returning();
     expect(policyStage?.targetPrincipalId).toBe(PRINCIPAL_ID);
 
-    // Mismatched targetKind / target columns fail the DB check constraint.
-    await expectConstraintFailure(
-      db.insert(carriedRekeyStages).values({
-        expectedContainerIds: [CHILD_A],
-        expiresAt,
-        organizationId: ORG_ID,
-        ownerUserId: OWNER_ID,
-        targetKind: "container_rotation",
-      }),
-      "carried_rekey_stages_target_kind_check",
-    );
-
-    await expectConstraintFailure(
-      db.insert(carriedRekeyStages).values({
-        expectedContainerIds: [CHILD_A],
-        expiresAt,
-        organizationId: ORG_ID,
-        ownerUserId: OWNER_ID,
-        targetContainerId: ROOT_ID,
-        targetKind: "container_rotation",
-        targetPrincipalId: PRINCIPAL_ID,
-      }),
-      "carried_rekey_stages_target_kind_check",
-    );
-
-    // Empty expectedContainerIds fails the DB check constraint.
-    await expectConstraintFailure(
-      db.insert(carriedRekeyStages).values({
-        expectedContainerIds: [],
-        expiresAt,
-        organizationId: ORG_ID,
-        ownerUserId: OWNER_ID,
-        targetContainerId: ROOT_ID,
-        targetKind: "container_rotation",
-      }),
-      "carried_rekey_stages_expected_ids_check",
-    );
+    // Mismatched targetKind / target columns and empty expectedContainerIds fail DB checks.
+    const invalidStages: readonly [
+      Partial<typeof carriedRekeyStages.$inferInsert>,
+      string,
+    ][] = [
+      [{}, "carried_rekey_stages_target_kind_check"],
+      [
+        { targetContainerId: ROOT_ID, targetPrincipalId: PRINCIPAL_ID },
+        "carried_rekey_stages_target_kind_check",
+      ],
+      [
+        { expectedContainerIds: [], targetContainerId: ROOT_ID },
+        "carried_rekey_stages_expected_ids_check",
+      ],
+    ];
+    for (const [overrides, constraint] of invalidStages) {
+      await expectConstraintFailure(
+        db.insert(carriedRekeyStages).values(makeStage(overrides)),
+        constraint,
+      );
+    }
 
     // Valid staged entries insert and support parent-first ordering with
     // speculative parent manifest and key-epoch citations.
@@ -152,33 +142,24 @@ test("carried_rekey_stages migration enforces target checks, seq uniqueness, bou
       }),
     ]);
 
-    // Duplicate seqIndex within a stage is rejected.
-    await expectConstraintFailure(
-      db.insert(carriedRekeyStageEntries).values(
-        makeStageEntry({
-          containerId: ROOT_ID,
-          expectedManifestHash: "3".repeat(64),
-          expectedPreviousManifestHash: "c".repeat(64),
-          seqIndex: 0,
-          stageId,
-        }),
-      ),
-      "carried_rekey_stage_entries_stage_seq_idx",
-    );
-
-    // Out-of-range seqIndex is rejected.
-    await expectConstraintFailure(
-      db.insert(carriedRekeyStageEntries).values(
-        makeStageEntry({
-          containerId: ROOT_ID,
-          expectedManifestHash: "3".repeat(64),
-          expectedPreviousManifestHash: "c".repeat(64),
-          seqIndex: 1024,
-          stageId,
-        }),
-      ),
-      "carried_rekey_stage_entries_seq_index_range",
-    );
+    // Duplicate and out-of-range seqIndex values within a stage are rejected.
+    for (const [seqIndex, constraint] of [
+      [0, "carried_rekey_stage_entries_stage_seq_idx"],
+      [1024, "carried_rekey_stage_entries_seq_index_range"],
+    ] as const) {
+      await expectConstraintFailure(
+        db.insert(carriedRekeyStageEntries).values(
+          makeStageEntry({
+            containerId: ROOT_ID,
+            expectedManifestHash: "3".repeat(64),
+            expectedPreviousManifestHash: "c".repeat(64),
+            seqIndex,
+            stageId,
+          }),
+        ),
+        constraint,
+      );
+    }
 
     // Deleting the parent stage row cascades to all entries atomically.
     await db

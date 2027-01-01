@@ -10,32 +10,46 @@ afterAll(async () => {
   await closeApiDatabase();
 });
 
+const DEV_DATABASE_URL = "postgres://dev-user@localhost:5432/tearleads_dev";
+const DEFAULT_POOL_LIMITS = {
+  max: 15,
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 5_000,
+};
+
 function expectedDevHost(): string {
   return process.platform === "linux" ? "/var/run/postgresql" : "localhost";
 }
 
+const RELEASE_POSTGRES_ENV: Record<string, string | undefined> = {
+  NODE_ENV: "production",
+  POSTGRES_DATABASE: "tearleads",
+  POSTGRES_HOST: "postgres.example.com",
+  POSTGRES_PASSWORD: "secret",
+  POSTGRES_PORT: "5432",
+  POSTGRES_USER: "api",
+};
+
 test("Postgres pool config uses DATABASE_URL when provided", () => {
   expect(
     createPostgresPoolConfig({
-      DATABASE_URL: "postgres://dev-user@localhost:5432/tearleads_dev",
+      DATABASE_URL: DEV_DATABASE_URL,
       NODE_ENV: "development",
     }),
   ).toEqual({
-    connectionString: "postgres://dev-user@localhost:5432/tearleads_dev",
-    max: 15,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
+    connectionString: DEV_DATABASE_URL,
+    ...DEFAULT_POOL_LIMITS,
   });
 });
 
 test("Postgres pool config applies SSL settings to DATABASE_URL", () => {
   expect(
     createPostgresPoolConfig({
-      DATABASE_URL: "postgres://dev-user@localhost:5432/tearleads_dev",
+      DATABASE_URL: DEV_DATABASE_URL,
       POSTGRES_SSL: "true",
     }),
   ).toMatchObject({
-    connectionString: "postgres://dev-user@localhost:5432/tearleads_dev",
+    connectionString: DEV_DATABASE_URL,
     ssl: { rejectUnauthorized: true },
   });
 });
@@ -51,9 +65,7 @@ test("Postgres pool config uses local development defaults", () => {
     port: 5432,
     user: "tearleads_dev",
     database: "tearleads_development",
-    max: 15,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
+    ...DEFAULT_POOL_LIMITS,
   });
 });
 
@@ -73,9 +85,7 @@ test("Postgres pool config reads PG env overrides in development", () => {
     user: "pg_user",
     password: "pg_secret",
     database: "pg_database",
-    max: 15,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
+    ...DEFAULT_POOL_LIMITS,
   });
 });
 
@@ -91,51 +101,22 @@ test("Postgres pool config requires release env vars outside development", () =>
 });
 
 test("Postgres pool config validates release port", () => {
-  expect(() =>
-    createPostgresPoolConfig({
-      NODE_ENV: "production",
-      POSTGRES_DATABASE: "tearleads",
-      POSTGRES_HOST: "postgres.example.com",
-      POSTGRES_PASSWORD: "secret",
-      POSTGRES_PORT: "not-a-number",
-      POSTGRES_USER: "api",
-    }),
-  ).toThrow("POSTGRES_PORT must be a valid number");
-
-  expect(() =>
-    createPostgresPoolConfig({
-      NODE_ENV: "production",
-      POSTGRES_DATABASE: "tearleads",
-      POSTGRES_HOST: "postgres.example.com",
-      POSTGRES_PASSWORD: "secret",
-      POSTGRES_PORT: "5432.5",
-      POSTGRES_USER: "api",
-    }),
-  ).toThrow("POSTGRES_PORT must be a valid number");
-
-  expect(() =>
-    createPostgresPoolConfig({
-      NODE_ENV: "production",
-      POSTGRES_DATABASE: "tearleads",
-      POSTGRES_HOST: "postgres.example.com",
-      POSTGRES_PASSWORD: "secret",
-      POSTGRES_PORT: "65536",
-      POSTGRES_USER: "api",
-    }),
-  ).toThrow("POSTGRES_PORT must be a valid number");
+  for (const port of ["not-a-number", "5432.5", "65536"]) {
+    expect(() =>
+      createPostgresPoolConfig({
+        ...RELEASE_POSTGRES_ENV,
+        POSTGRES_PORT: port,
+      }),
+    ).toThrow("POSTGRES_PORT must be a valid number");
+  }
 });
 
 test("Postgres pool config supports SSL settings", () => {
   expect(
     createPostgresPoolConfig({
-      NODE_ENV: "production",
-      POSTGRES_DATABASE: "tearleads",
-      POSTGRES_HOST: "postgres.example.com",
-      POSTGRES_PASSWORD: "secret",
-      POSTGRES_PORT: "5432",
+      ...RELEASE_POSTGRES_ENV,
       POSTGRES_SSL: "1",
       POSTGRES_SSL_REJECT_UNAUTHORIZED: "false",
-      POSTGRES_USER: "api",
     }),
   ).toMatchObject({
     ssl: { rejectUnauthorized: false },
