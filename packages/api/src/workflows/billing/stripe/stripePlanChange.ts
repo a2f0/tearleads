@@ -90,7 +90,7 @@ export function stripePlanChangeUnavailable(
 }
 
 /** Locks the billing row, as every Stripe seat-row writer does first. */
-export async function lockActiveBilling(
+export async function lockStripeSeatBilling(
   executor: DatabaseSession,
   organizationId: string,
 ) {
@@ -105,6 +105,15 @@ export async function lockActiveBilling(
     .where(eq(organizationBilling.organizationId, organizationId))
     .limit(1)
     .for("update");
+  return billing;
+}
+
+/** Locks the billing row of an organization that must have an active plan. */
+export async function lockActiveBilling(
+  executor: DatabaseSession,
+  organizationId: string,
+) {
+  const billing = await lockStripeSeatBilling(executor, organizationId);
   if (billing?.status !== "active") {
     throw stripePlanChangeUnavailable(
       "The organization has no active subscription to change",

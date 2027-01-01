@@ -14,7 +14,11 @@ import { redactApiSecrets } from "../../../diagnostics/secretRedaction";
 import { reconcileOrganizationBillingSeats } from "../organizationSeats";
 import { hasActiveStripeBinding } from "./stripeBindingPolicy";
 import { isSameBillingPeriod } from "./stripePeriodMatch";
-import { PLAN_LEASE_PREFIX, PLAN_SETTLE_MS } from "./stripePlanChange";
+import {
+  lockStripeSeatBilling,
+  PLAN_LEASE_PREFIX,
+  PLAN_SETTLE_MS,
+} from "./stripePlanChange";
 
 const LEASE_MS = 5 * 60 * 1000;
 const DRIFT_AUDIT_MS = 24 * 60 * 60 * 1000;
@@ -253,13 +257,6 @@ interface CompleteStripeSeatSyncInput {
   readonly subscriptionItemId: string;
 }
 
-interface LockedSeatSyncBilling {
-  readonly currentPeriodStartsAt: Date | null;
-  readonly providerProductId: string | null;
-  readonly seatCount: number;
-  readonly status: string;
-}
-
 /**
  * Records the claim's result and returns the paid capacity recorded; null
  * when the claim lost its lease.
@@ -351,7 +348,7 @@ async function completeOrganizationStripeSeatSync(
  */
 async function grantPaidStripeCapacity(
   executor: DatabaseSession,
-  billing: LockedSeatSyncBilling | undefined,
+  billing: Awaited<ReturnType<typeof lockStripeSeatBilling>>,
   input: CompleteStripeSeatSyncInput,
 ): Promise<void> {
   const [seats] = await executor
@@ -411,17 +408,7 @@ export async function runCompleteOrganizationStripeSeatSyncWorkflow(
   input: CompleteStripeSeatSyncInput,
 ): Promise<void> {
   await db.transaction(async (tx) => {
-    const [billing] = await tx
-      .select({
-        currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
-        providerProductId: organizationBilling.providerProductId,
-        seatCount: organizationBilling.seatCount,
-        status: organizationBilling.status,
-      })
-      .from(organizationBilling)
-      .where(eq(organizationBilling.organizationId, input.claim.organizationId))
-      .limit(1)
-      .for("update");
+    const billing = await lockStripeSeatBilling(tx, input.claim.organizationId);
     const appliedPaidCapacity = await completeOrganizationStripeSeatSync(
       tx,
       input,

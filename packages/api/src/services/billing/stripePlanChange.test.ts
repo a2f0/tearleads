@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { organizationBillingSeatEvents } from "@tearleads/api-shared/schema";
+import {
+  organizationBilling,
+  organizationBillingSeatEvents,
+} from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { addEffectiveOrganizationMember } from "../../../test/helpers/billing/revenuecatWebhook";
@@ -231,6 +234,24 @@ test("a Stripe subscription quarantined under native ownership cannot change", a
   expect(fake.writes).toEqual([]);
   expect(await readState(organizationId)).toMatchObject({
     billing: { seatCount: 1 },
+  });
+});
+
+test("a lapsed subscription's plan cannot change", async () => {
+  const { change, organizationId, stripe } = await subscribedOrganization({
+    seatCount: 1,
+  });
+  await db
+    .update(organizationBilling)
+    .set({ disabledAt: new Date(), status: "disabled" })
+    .where(eq(organizationBilling.organizationId, organizationId));
+
+  await expectPlanChangesUnavailable({
+    change,
+    expectedSeatCount: 1,
+    fake: stripe(),
+    organizationId,
+    priceIds: ["price_team_5"],
   });
 });
 

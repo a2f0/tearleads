@@ -74,16 +74,30 @@ function readySubscriptionResponse(id: string, clientSecret: string) {
   };
 }
 
+/** The attempt created a fresh subscription, in the request at `createIndex`. */
+function expectCreated(
+  { outcome, requests }: Awaited<ReturnType<typeof runSyncCheckout>>,
+  intent: { readonly subscriptionId: string; readonly clientSecret: string },
+  createIndex: number,
+) {
+  expect(outcome).toEqual({ kind: "ready", intent });
+  expect(requests[createIndex]?.headers.get("Idempotency-Key")).toBe(
+    "sync-sub:org-1:attempt-1",
+  );
+}
+
 test("subscription create binds org metadata and returns the client secret", async () => {
-  const { outcome, requests } = await runSyncCheckout([
+  const checkout = await runSyncCheckout([
     { body: { data: [] } },
     readySubscriptionResponse("sub_1", "pi_secret"),
   ]);
+  const { requests } = checkout;
 
-  expect(outcome).toEqual({
-    kind: "ready",
-    intent: { subscriptionId: "sub_1", clientSecret: "pi_secret" },
-  });
+  expectCreated(
+    checkout,
+    { subscriptionId: "sub_1", clientSecret: "pi_secret" },
+    2,
+  );
   expect(requests[1]?.url).toContain("/v1/subscriptions/search");
   const body = requests[2]?.body ?? "";
   expect(body).toContain(`${encodeURIComponent("metadata[orgId]")}=org-1`);
@@ -91,9 +105,6 @@ test("subscription create binds org metadata and returns the client secret", asy
   expect(body).toContain("payment_behavior=default_incomplete");
   expect(body).toContain(
     `${encodeURIComponent("payment_settings[payment_method_types][]")}=card`,
-  );
-  expect(requests[2]?.headers.get("Idempotency-Key")).toBe(
-    "sync-sub:org-1:attempt-1",
   );
 });
 
@@ -265,7 +276,7 @@ test("a candidate that expired since the search is recreated, not resumed", asyn
   // The search index still reported `incomplete`, but the authoritative GET
   // shows the attempt expired — its old client secret is unusable, so a
   // fresh subscription is created under a rotated key.
-  const { outcome, requests } = await runSyncCheckout([
+  const checkout = await runSyncCheckout([
     { body: { data: [{ id: "sub_gone", status: "incomplete" }] } },
     {
       body: {
@@ -277,12 +288,10 @@ test("a candidate that expired since the search is recreated, not resumed", asyn
     readySubscriptionResponse("sub_next", "pi_next"),
   ]);
 
-  expect(outcome).toEqual({
-    kind: "ready",
-    intent: { subscriptionId: "sub_next", clientSecret: "pi_next" },
-  });
-  expect(requests[3]?.headers.get("Idempotency-Key")).toBe(
-    "sync-sub:org-1:attempt-1",
+  expectCreated(
+    checkout,
+    { subscriptionId: "sub_next", clientSecret: "pi_next" },
+    3,
   );
 });
 
@@ -295,7 +304,7 @@ test("a candidate that became active since the search is a conflict", async () =
 });
 
 test("a durable checkout attempt supplies the rotated idempotency key", async () => {
-  const { outcome, requests } = await runSyncCheckout([
+  const checkout = await runSyncCheckout([
     // Expired attempts from older durable tokens do not affect the new token.
     {
       body: {
@@ -311,13 +320,7 @@ test("a durable checkout attempt supplies the rotated idempotency key", async ()
     readySubscriptionResponse("sub_2", "pi_2"),
   ]);
 
-  expect(outcome).toEqual({
-    kind: "ready",
-    intent: { subscriptionId: "sub_2", clientSecret: "pi_2" },
-  });
-  expect(requests[2]?.headers.get("Idempotency-Key")).toBe(
-    "sync-sub:org-1:attempt-1",
-  );
+  expectCreated(checkout, { subscriptionId: "sub_2", clientSecret: "pi_2" }, 2);
 });
 
 test("a failed Stripe request surfaces as StripeApiError with its status", async () => {

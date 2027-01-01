@@ -17,6 +17,14 @@ function binding(
   };
 }
 
+/** Orders a candidate against "sub_a" on days 5 to 10, unknown to RevenueCat. */
+const orderAfterSubA = (candidate: ReturnType<typeof binding>) =>
+  resolveStripeSeatBindingOrder({
+    billingProviderSubscriptionId: null,
+    candidate,
+    current: binding("sub_a", 5, 10),
+  });
+
 test("a candidate without a durable current subscription is accepted", () => {
   for (const current of [undefined, binding(null, 1, 10)]) {
     expect(
@@ -30,31 +38,19 @@ test("a candidate without a durable current subscription is accepted", () => {
 });
 
 test("the same subscription advances on equal, later, or extended periods", () => {
-  const order = (candidate: ReturnType<typeof binding>) =>
-    resolveStripeSeatBindingOrder({
-      billingProviderSubscriptionId: null,
-      candidate,
-      current: binding("sub_a", 5, 10),
-    });
-  expect(order(binding("sub_a", 5, 10))).toBe("accepted");
-  expect(order(binding("sub_a", 10, 20))).toBe("accepted");
-  expect(order(binding("sub_a", 5, 15))).toBe("accepted");
-  expect(order(binding("sub_a", 6, 12))).toBe("retry");
-  expect(order(binding("sub_a", 1, 5))).toBe("retry");
-  expect(order(binding("sub_a", null, 12))).toBe("accepted");
+  expect(orderAfterSubA(binding("sub_a", 5, 10))).toBe("accepted");
+  expect(orderAfterSubA(binding("sub_a", 10, 20))).toBe("accepted");
+  expect(orderAfterSubA(binding("sub_a", 5, 15))).toBe("accepted");
+  expect(orderAfterSubA(binding("sub_a", 6, 12))).toBe("retry");
+  expect(orderAfterSubA(binding("sub_a", 1, 5))).toBe("retry");
+  expect(orderAfterSubA(binding("sub_a", null, 12))).toBe("accepted");
 });
 
 test("a different subscription orders by non-overlapping periods first", () => {
-  const order = (candidate: ReturnType<typeof binding>) =>
-    resolveStripeSeatBindingOrder({
-      billingProviderSubscriptionId: null,
-      candidate,
-      current: binding("sub_a", 5, 10),
-    });
-  expect(order(binding("sub_b", 10, 20))).toBe("accepted");
-  expect(order(binding("sub_b", 1, 5))).toBe("stale");
-  expect(order(binding("sub_b", 6, 12))).toBe("retry");
-  expect(order(binding("sub_b", null, 12))).toBe("retry");
+  expect(orderAfterSubA(binding("sub_b", 10, 20))).toBe("accepted");
+  expect(orderAfterSubA(binding("sub_b", 1, 5))).toBe("stale");
+  expect(orderAfterSubA(binding("sub_b", 6, 12))).toBe("retry");
+  expect(orderAfterSubA(binding("sub_b", null, 12))).toBe("retry");
 });
 
 test("overlapping or unknown periods defer to the RevenueCat identity", () => {
