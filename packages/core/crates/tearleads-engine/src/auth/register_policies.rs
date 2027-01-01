@@ -82,8 +82,10 @@ tearleads_core::debug_fields! { BuiltPrincipalPolicy { head, .. } }
 
 impl BuiltPrincipalPolicy {
     /// A part of the request, such as `state`.
-    pub(super) fn part(&self, name: &str) -> &Value {
-        self.request_json.get(name).unwrap_or(&Value::Null)
+    pub(super) fn part(&self, name: &str) -> Result<&Value, SyncError> {
+        self.request_json
+            .get(name)
+            .ok_or_else(|| SyncError::Protocol(format!("a built principal policy has no {name}")))
     }
 
     /// Encodes a compact v1 policy reference JSON object (`principalType`, `principalId`, `version`, `stateHash`).
@@ -151,16 +153,15 @@ pub(super) fn build_initial_principal_policy<R: RngPort + ?Sized>(
         },
         None,
     )?;
-    if let Some(state) = policy
+    let _ = policy
         .request_json
         .get_mut("state")
         .and_then(Value::as_object_mut)
-    {
-        let _ = state.insert(
+        .ok_or_else(|| SyncError::protocol("a signed principal policy has no state"))?
+        .insert(
             "stateHash".to_owned(),
             Value::String(policy.head.state_hash.clone()),
         );
-    }
     Ok(BuiltPrincipalPolicy {
         head: policy.head,
         encapsulation_public_key_b64: key.public_key,
@@ -296,14 +297,11 @@ pub fn persist_founding_principal_policies<S: StoragePort + ?Sized>(
             state_hash,
             now_iso,
         )?;
-        let [state, payload, projection, grants, member_envelopes] = [
-            "state",
-            "encryptedPayload",
-            "projection",
-            "grants",
-            "memberEnvelopes",
-        ]
-        .map(|name| p.part(name));
+        let state = p.part("state")?;
+        let payload = p.part("encryptedPayload")?;
+        let projection = p.part("projection")?;
+        let grants = p.part("grants")?;
+        let member_envelopes = p.part("memberEnvelopes")?;
         let bundle = PrincipalPolicyBundle {
             principal_type: principal_type.clone(),
             principal_id: principal_id.clone(),

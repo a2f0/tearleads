@@ -9,18 +9,18 @@ use super::admin_policy_history_tests::{
     ALICE, BOB, GROUP_ID as ADMIN_GRP, MEMBER_GRP, ORG_ID, SIGNED_AT,
 };
 use crate::admin::policy_mutations::{
-    AuthoredPolicyRequestRef, PolicyMutationResponseWire, assert_principal_policy_mutation_receipt,
-    compute_authored_policy_head, unwrap_principal_secret_with_key,
+    AuthoredPolicyRequestRef, PolicyMutationResponseWire, SignPrincipalPolicyInput,
+    assert_principal_policy_mutation_receipt, compute_authored_policy_head,
+    sign_principal_policy_request, unwrap_principal_secret_with_key,
+    wrap_principal_secret_for_members,
 };
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput, InitialOrgPolicyInput,
-    RemoveGroupMemberInput, build_add_group_member_policy, build_initial_group_policy,
-    build_initial_organization_policy, build_remove_group_member_policy,
-    build_rotate_group_key_policy,
-};
-use crate::admin::policy_mutations_ops::{
-    OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
-    build_revoke_group_container_grant_policy, build_set_group_container_grant_policy,
+    OrgDirectorySuccessorInput, RemoveGroupMemberInput, build_add_group_member_policy,
+    build_initial_group_policy, build_initial_organization_policy,
+    build_organization_directory_successor_policy, build_remove_group_member_policy,
+    build_revoke_group_container_grant_policy, build_rotate_group_key_policy,
+    build_set_group_container_grant_policy,
 };
 use crate::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, OrganizationAuthorityDescriptor,
@@ -505,4 +505,39 @@ fn policy_mutations_fail_closed_when_targets_mismatch_projection() {
         ),
         Err(SyncError::Protocol(_))
     ));
+}
+
+#[test]
+fn a_first_policy_cannot_be_signed_before_it_has_a_key() {
+    let mut rng = TestRng(0xB3);
+    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
+    let members = [alice.projection("admin")];
+    let envelopes = wrap_principal_secret_for_members(
+        &mut rng,
+        &alice.kem_sk,
+        &members,
+        &[alice.target(1)],
+        &RecipientCheckpoints::none(),
+    )
+    .unwrap();
+    let keyless = SignPrincipalPolicyInput {
+        member_envelopes: &envelopes,
+        ..SignPrincipalPolicyInput::first("group", ADMIN_GRP, "ct-1", &members, SIGNED_AT)
+    };
+    let without_a_public_key = SignPrincipalPolicyInput {
+        key_epoch: 1,
+        ..keyless.clone()
+    };
+    for (policy, expected) in [
+        (keyless, "key epoch must be a positive safe integer"),
+        (
+            without_a_public_key,
+            "encapsulationPublicKey cannot be empty",
+        ),
+    ] {
+        let refused = sign_principal_policy_request(&mut rng, &alice.signer(), &policy, None)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains(expected), "{refused}");
+    }
 }

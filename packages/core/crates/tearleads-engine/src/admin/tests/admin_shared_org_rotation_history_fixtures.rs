@@ -13,10 +13,8 @@ use super::admin_roster_vouching_fixtures::{
 use super::admin_shared_org_rotation_fixtures::SharedOrg;
 use crate::admin::policy_mutations_ops::{
     GroupPolicyUpdateContext, InitialGroupPolicyInput, InitialOrgPolicyInput,
-    build_initial_group_policy, build_initial_organization_policy, build_rotate_group_key_policy,
-};
-use crate::admin::policy_mutations_ops::{
-    OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
+    OrgDirectorySuccessorInput, build_initial_group_policy, build_initial_organization_policy,
+    build_organization_directory_successor_policy, build_rotate_group_key_policy,
 };
 use crate::admin::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, PrincipalSigner, SignedPrincipalPolicyOutput,

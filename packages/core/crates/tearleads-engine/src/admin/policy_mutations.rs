@@ -73,7 +73,8 @@ pub struct SignPrincipalPolicyInput<'a> {
 }
 
 impl<'a> SignPrincipalPolicyInput<'a> {
-    /// The first policy of a principal, without grants. It has no key yet.
+    /// The first policy of a principal, without grants. It has no key yet, and signing
+    /// refuses it until it has one.
     pub(crate) const fn first(
         principal_type: &'a str,
         principal_id: &'a str,

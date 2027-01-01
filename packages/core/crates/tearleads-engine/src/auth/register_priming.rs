@@ -97,7 +97,7 @@ fn push_primed_group_policy(
     policy: &BuiltPrincipalPolicy,
 ) -> Result<(), SyncError> {
     let user_id = policy
-        .part("state")
+        .part("state")?
         .get("signerUserId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())

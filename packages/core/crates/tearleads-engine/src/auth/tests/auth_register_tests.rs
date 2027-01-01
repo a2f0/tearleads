@@ -26,11 +26,13 @@ use tearleads_core::keying::principal::verify_signed_principal_state;
 use tearleads_core::keying::{Obligations, read_artifact};
 
 use super::auth_device_enrollment_tests::gen_root_keys;
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::register::{
     LEGAL_TERMS_OUTDATED_ERROR_CODE, LEGAL_TERMS_VERSION, ProvisionedSystemContainerSpec,
     RegisterUserInput, RegisterUserOutcome, register_user,
 };
+use crate::auth::register_policies::{BuiltPrincipalPolicy, persist_founding_principal_policies};
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{read_document_kind, read_raw_structured_fields};
 use crate::crdt::{create_document, import_updates};
@@ -525,4 +527,46 @@ fn register_user_handles_legal_terms_outdated_duplicate_key_and_invalid_lsn_with
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn a_founding_policy_without_one_of_its_parts_is_not_stored() {
+    let dir = TempTestDir::new("founding-policy-parts");
+    let mut db = open_chacha_db(&dir, "parts.db", 0x63);
+    let parts = [
+        "state",
+        "encryptedPayload",
+        "projection",
+        "grants",
+        "memberEnvelopes",
+    ];
+    for missing in parts {
+        let request: serde_json::Map<String, Value> = parts
+            .into_iter()
+            .filter(|part| *part != missing)
+            .map(|part| (part.to_owned(), json!({})))
+            .collect();
+        let policy = BuiltPrincipalPolicy {
+            head: PrincipalHeadRef {
+                principal_type: "group".to_owned(),
+                principal_id: "11111111-2222-4333-8444-555555555555".to_owned(),
+                version: 1,
+                key_epoch: 1,
+                state_hash: "a".repeat(64),
+                key_fingerprint: "b".repeat(64),
+            },
+            encapsulation_public_key_b64: "AAAA".to_owned(),
+            secret_key: zeroize::Zeroizing::new(Vec::new()),
+            request_json: Value::Object(request),
+        };
+        let refused = persist_founding_principal_policies(
+            &mut db,
+            "99999999-8888-4777-8666-555555555555",
+            &[&policy],
+            "2026-04-01T00:00:00.000Z",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains(&format!("has no {missing}")), "{refused}");
+    }
 }
