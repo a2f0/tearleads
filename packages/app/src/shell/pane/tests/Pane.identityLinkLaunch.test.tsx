@@ -1,7 +1,10 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { mockIdentityLink } from "../../../../test/helpers/identity/mockIdentityLink";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+import {
+  installHappyDomUrlReset,
+  setHappyDomUrl,
+} from "../../../../test/helpers/pane/happyDomUrlGuard";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
@@ -12,19 +15,7 @@ import { DualPaneProvider, PaneSideProvider } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";
 import { Pane } from "../shell/Pane";
 
-const browser = window as typeof window & {
-  happyDOM: { setURL: (url: string) => void };
-};
-let previousUrl = window.location.href;
-beforeEach(() => {
-  previousUrl = window.location.href;
-});
-
-afterEach(async () => {
-  await cleanupPaneTestEnvironment();
-  browser.happyDOM.setURL(previousUrl);
-  window.history.replaceState(null, "", previousUrl);
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+installHappyDomUrlReset(cleanupPaneTestEnvironment);
 
 for (const [mode, native] of [
   ["routed", false],
@@ -34,9 +25,7 @@ for (const [mode, native] of [
   test(`identity permalink survives first-use provisioning in ${mode} mode (native: ${native})`, async () => {
     const peerId = "11111111-1111-4111-8111-111111111111";
     const link = await mockIdentityLink(peerId);
-    browser.happyDOM.setURL(
-      native ? `views://main${new URL(link).pathname}` : link,
-    );
+    setHappyDomUrl(native ? `views://main${new URL(link).pathname}` : link);
     window.history.replaceState(null, "", new URL(link).pathname);
     expect(window.location.pathname).toBe(new URL(link).pathname);
     const view = render(

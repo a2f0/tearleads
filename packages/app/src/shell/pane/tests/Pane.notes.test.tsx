@@ -4,24 +4,63 @@ import invariant from "invariant";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
-  generateIdentityAndWaitForDb,
   getExplorerContainerItem,
   listExplorerNoteItems,
   openExplorer,
   openExplorerNewStructuredDocumentRoute,
   openNotes,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-  renderPane,
+  renderBootedPane,
 } from "../../../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
+async function createNoteFromExplorer(explorer: HTMLElement, text: string) {
+  await openExplorerNewStructuredDocumentRoute(explorer);
+  fireEvent.click(within(explorer).getByRole("button", { name: "Note" }));
+
+  const editor = await within(explorer).findByRole("textbox", {
+    name: /Notes editor/,
+  });
+  invariant(editor instanceof HTMLTextAreaElement, "note editor not found");
+
+  fireEvent.change(editor, { target: { value: text } });
+  await waitFor(() => {
+    expect(editor.value).toBe(text);
+  });
+
+  fireEvent.click(getExplorerContainerItem(explorer, "/"));
+  await waitFor(() => {
+    expect(
+      listExplorerNoteItems(explorer).some(
+        (button) => button.textContent?.trim() === text,
+      ),
+    ).toBe(true);
+  });
+}
+
+async function writeAndVerifyNoteInWindow(
+  notesWindow: HTMLElement,
+  text: string,
+) {
+  const editor = await within(notesWindow).findByRole("textbox", {
+    name: /Notes editor/,
+  });
+  invariant(editor instanceof HTMLTextAreaElement, "notes editor not found");
+
+  fireEvent.change(editor, { target: { value: text } });
+  await waitFor(() => {
+    expect(editor.value).toBe(text);
+    expect(
+      within(notesWindow).getByRole("button", { name: text }),
+    ).toBeTruthy();
+  });
+}
+
 test(
   "notes windows in the same pane share live note state",
   async () => {
-    const view = renderPane();
-
-    await generateIdentityAndWaitForDb(view);
+    const view = await renderBootedPane();
 
     await openNotes(view);
     await openNotes(view);
@@ -64,9 +103,7 @@ test(
 test(
   "explorer windows in the same pane share newly created notes without refresh",
   async () => {
-    const view = renderPane();
-
-    await generateIdentityAndWaitForDb(view);
+    const view = await renderBootedPane();
 
     const firstExplorer = await openExplorer(view);
     const secondExplorer = await openExplorer(view);
@@ -79,31 +116,7 @@ test(
       ).toBe(false);
     });
 
-    await openExplorerNewStructuredDocumentRoute(firstExplorer);
-    fireEvent.click(
-      within(firstExplorer).getByRole("button", { name: "Note" }),
-    );
-
-    const editor = await within(firstExplorer).findByRole("textbox", {
-      name: /Notes editor/,
-    });
-    invariant(editor instanceof HTMLTextAreaElement, "note editor not found");
-
-    fireEvent.change(editor, {
-      target: { value: "fresh explorer note" },
-    });
-
-    await waitFor(() => {
-      expect(editor.value).toBe("fresh explorer note");
-    });
-    fireEvent.click(getExplorerContainerItem(firstExplorer, "/"));
-    await waitFor(() => {
-      expect(
-        listExplorerNoteItems(firstExplorer).some(
-          (button) => button.textContent?.trim() === "fresh explorer note",
-        ),
-      ).toBe(true);
-    });
+    await createNoteFromExplorer(firstExplorer, "fresh explorer note");
 
     await waitFor(() => {
       expect(
@@ -121,32 +134,10 @@ test(
 test(
   "notes app lists notes created from explorer",
   async () => {
-    const view = renderPane();
-
-    await generateIdentityAndWaitForDb(view);
+    const view = await renderBootedPane();
 
     const explorer = await openExplorer(view);
-
-    await openExplorerNewStructuredDocumentRoute(explorer);
-    fireEvent.click(within(explorer).getByRole("button", { name: "Note" }));
-
-    const editor = await within(explorer).findByRole("textbox", {
-      name: /Notes editor/,
-    });
-    invariant(editor instanceof HTMLTextAreaElement, "note editor not found");
-
-    fireEvent.change(editor, {
-      target: { value: "visible from notes app" },
-    });
-
-    fireEvent.click(getExplorerContainerItem(explorer, "/"));
-    await waitFor(() => {
-      expect(
-        listExplorerNoteItems(explorer).some(
-          (button) => button.textContent?.trim() === "visible from notes app",
-        ),
-      ).toBe(true);
-    });
+    await createNoteFromExplorer(explorer, "visible from notes app");
 
     const notesWindow = await openNotes(view);
 
@@ -171,76 +162,36 @@ test(
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );
 
-test(
-  "notes app exposes note creation from the file menu",
-  async () => {
-    const view = renderPane();
-
-    await generateIdentityAndWaitForDb(view);
-
+test.each([
+  [
+    "the file menu",
+    async (notesWindow: HTMLElement) => {
+      fireEvent.click(within(notesWindow).getByText("File"));
+      const newNoteItem = await within(notesWindow).findByRole("menuitem", {
+        name: "New Note",
+      });
+      fireEvent.click(newNoteItem);
+    },
+    "file menu note",
+  ],
+  [
+    "the window toolbar",
+    async (notesWindow: HTMLElement) => {
+      const newNoteButton = await within(notesWindow).findByRole("button", {
+        name: "New Note",
+      });
+      fireEvent.click(newNoteButton);
+    },
+    "toolbar note",
+  ],
+] as const)(
+  "notes app exposes note creation from %s",
+  async (_surface, triggerNewNote, text) => {
+    const view = await renderBootedPane();
     const notesWindow = await openNotes(view);
 
-    fireEvent.click(within(notesWindow).getByText("File"));
-    const newNoteItem = await within(notesWindow).findByRole("menuitem", {
-      name: "New Note",
-    });
-    fireEvent.click(newNoteItem);
-
-    const editor = await within(notesWindow).findByRole("textbox", {
-      name: /Notes editor/,
-    });
-    invariant(editor instanceof HTMLTextAreaElement, "notes editor not found");
-
-    fireEvent.change(editor, {
-      target: { value: "file menu note" },
-    });
-
-    await waitFor(() => {
-      expect(editor.value).toBe("file menu note");
-      expect(
-        within(notesWindow).getByRole("button", {
-          name: "file menu note",
-        }),
-      ).toBeTruthy();
-    });
-
-    view.unmount();
-  },
-  PANE_ASYNC_TEST_TIMEOUT_MS,
-);
-
-test(
-  "notes app exposes note creation from the window toolbar",
-  async () => {
-    const view = renderPane();
-
-    await generateIdentityAndWaitForDb(view);
-
-    const notesWindow = await openNotes(view);
-
-    const newNoteButton = await within(notesWindow).findByRole("button", {
-      name: "New Note",
-    });
-    fireEvent.click(newNoteButton);
-
-    const editor = await within(notesWindow).findByRole("textbox", {
-      name: /Notes editor/,
-    });
-    invariant(editor instanceof HTMLTextAreaElement, "notes editor not found");
-
-    fireEvent.change(editor, {
-      target: { value: "toolbar note" },
-    });
-
-    await waitFor(() => {
-      expect(editor.value).toBe("toolbar note");
-      expect(
-        within(notesWindow).getByRole("button", {
-          name: "toolbar note",
-        }),
-      ).toBeTruthy();
-    });
-
+    await triggerNewNote(notesWindow);
+    await writeAndVerifyNoteInWindow(notesWindow, text);
     view.unmount();
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,

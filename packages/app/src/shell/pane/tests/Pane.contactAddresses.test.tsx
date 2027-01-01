@@ -1,86 +1,31 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { registerAndWaitForUserId } from "../../../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
+  addContactAddress,
+  createContactByFirstName,
+  openExplorerContactsTable,
+  renderRegisteredPinnedDesktopPane,
+} from "../../../../test/helpers/pane/paneContactsTestKit";
+import {
   cleanupPaneTestEnvironment,
-  createTestHostConfig,
-  generateIdentityAndWaitForDb,
-  getExplorerContainerItem,
   openContacts,
-  openExplorer,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/pane/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../../../test/helpers/pane/paneWindowingTestProvider";
-import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
-import {
-  saveSystemMonitorMode,
-  systemMonitorModeStorageKey,
-} from "../../../mini-apps/system-monitor/systemMonitorMode";
-import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
-import { DualPaneProvider, PaneSideProvider } from "../dual-pane";
-import { PaneProvider } from "../runtime/PaneProvider";
-import { Pane } from "../shell/Pane";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-async function addAddress(window: HTMLElement, label: string, street: string) {
-  const scope = within(window);
-  fireEvent.click(await scope.findByRole("button", { name: "Add address" }));
-  const form = within(
-    await scope.findByRole("form", { name: "Address editor" }),
-  );
-  fireEvent.change(form.getByLabelText("Label"), { target: { value: label } });
-  fireEvent.change(form.getByLabelText("Street address"), {
-    target: { value: street },
-  });
-  fireEvent.change(form.getByLabelText("Postal code"), {
-    target: { value: "00123" },
-  });
-  fireEvent.click(form.getByRole("button", { name: "Save address" }));
-  await waitFor(() => {
-    expect(scope.queryByRole("form", { name: "Address editor" })).toBeNull();
-    expect(scope.getByText(street)).toBeTruthy();
-  });
-}
 
 test(
   "contact address edits persist and appear in Contacts and Explorer",
   async () => {
     useTestApiAppHandlers();
-    saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
-    const view = renderEmptyDesktop(
-      <PaneWindowingTestProvider>
-        <DeveloperModeProvider>
-          <DualPaneProvider>
-            <PaneSideProvider side="left">
-              <PaneProvider
-                autoProvisionEnabled
-                hostConfig={createTestHostConfig()}
-              >
-                <Pane className="pane" />
-              </PaneProvider>
-            </PaneSideProvider>
-          </DualPaneProvider>
-        </DeveloperModeProvider>
-      </PaneWindowingTestProvider>,
-    );
-    await generateIdentityAndWaitForDb(view);
-    await registerAndWaitForUserId(view);
+    const view = await renderRegisteredPinnedDesktopPane();
     const contactsWindow = await openContacts(view);
     const contacts = within(contactsWindow);
-    fireEvent.click(await contacts.findByRole("menuitem", { name: "File" }));
-    fireEvent.click(
-      await contacts.findByRole("menuitem", { name: "New Contact" }),
-    );
-    fireEvent.change(await contacts.findByLabelText("First name"), {
-      target: { value: "Address owner" },
-    });
-    fireEvent.click(contacts.getByRole("button", { name: "Create" }));
-    await contacts.findByRole("heading", { name: "Address owner" });
+    await createContactByFirstName(contactsWindow, "Address owner");
     fireEvent.click(await contacts.findByRole("button", { name: "You" }));
     fireEvent.click(
       await contacts.findByRole("button", {
@@ -90,21 +35,22 @@ test(
     const contactMenu = view.baseElement.querySelector<HTMLElement>(".menu");
     if (!contactMenu) throw new Error("Expected the Contacts row menu.");
     fireEvent.click(within(contactMenu).getByRole("button", { name: "Edit" }));
-    await addAddress(contactsWindow, "Home", "12 King Street");
-    await addAddress(contactsWindow, "Work", "99 Queen Street");
+    await addContactAddress(contactsWindow, {
+      label: "Home",
+      postalCode: "00123",
+      street: "12 King Street",
+    });
+    await addContactAddress(contactsWindow, {
+      label: "Work",
+      postalCode: "00123",
+      street: "99 Queen Street",
+    });
     fireEvent.click(contacts.getByRole("button", { name: "Done" }));
 
-    const explorerWindow = await openExplorer(view);
-    const explorer = within(explorerWindow);
-    await waitFor(() =>
-      expect(getExplorerContainerItem(explorerWindow, "Contacts")).toBeTruthy(),
-    );
-    fireEvent.click(getExplorerContainerItem(explorerWindow, "Contacts"));
-    const table = within(
-      await explorer.findByRole("table", { name: "Items in Contacts" }),
-    );
+    const { explorer, explorerWindow, getTable } =
+      await openExplorerContactsTable(view);
     fireEvent.contextMenu(
-      await table.findByRole("button", { name: "Address owner" }),
+      await getTable().findByRole("button", { name: "Address owner" }),
     );
     const menu = view.baseElement.querySelector<HTMLElement>(".menu");
     if (!menu) throw new Error("Expected the Explorer row menu.");
