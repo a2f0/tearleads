@@ -1,11 +1,46 @@
+import { expect } from "bun:test";
 import { createHash } from "node:crypto";
 import {
+  buildConsistencyProofFromTiles,
+  buildInclusionProofFromTiles,
+  requiredTilesForConsistencyProof,
+  requiredTilesForInclusionProof,
   type StoredTransparencyTile,
   TRANSPARENCY_MAX_TILE_LEVEL,
   TRANSPARENCY_TILE_HEIGHT,
   TRANSPARENCY_TILE_WIDTH,
+  type TransparencyTileCoordinate,
   tileCoordinateKey,
 } from "./tileEngine";
+
+export const RUST_RFC6962_KAT_ROOTS: readonly (readonly [number, string])[] = [
+  [0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+  [1, "6e7a1aa40f71e32783a0ca009c00878a3954c1a353e19fb4c70ac02a595b99eb"],
+  [2, "9a97499308af2973302fc60e1e2eec20d61c1082d3265762785d857c86aeb822"],
+  [3, "b21e50b981f2768cb83416a7d52b441eac332f72e60f559c911e0395bb462e7d"],
+  [4, "0ef537b52b13b3e2c4cdc9937a0635f56961449f050a21440d1967b8d1ded267"],
+  [5, "871a9b25f5d0b41abae48a93071c2bd139a20fba806b29965ed7ea8e3ca6cbf0"],
+  [6, "e7d313c04e94558ef217d1b3f459b0402093b4fb74b2a389e35676fa26746c58"],
+  [7, "caffd55513d1b1ab1745b2ab7de5dad099f4f45c33da8ad07487fbaaf146c057"],
+  [8, "2e5a0b05b721d9cc102eebf510808cc0440e687225fb281debf07bc0cab5bcef"],
+  [9, "8e117f8315970400813832e7da66f21dce2e7c31ab64aa5799d4f8c57cf190de"],
+];
+
+export function selectTileSubset(
+  allTiles: ReadonlyMap<string, StoredTransparencyTile>,
+  coords: readonly TransparencyTileCoordinate[],
+): Map<string, StoredTransparencyTile> {
+  const subset = new Map<string, StoredTransparencyTile>();
+  for (const coord of coords) {
+    const key = tileCoordinateKey(coord);
+    const tile = allTiles.get(key);
+    expect(tile).toBeDefined();
+    if (tile !== undefined) {
+      subset.set(key, tile);
+    }
+  }
+  return subset;
+}
 
 const INDEPENDENT_RFC6962_EMPTY_TREE_HASH = createHash("sha256").digest("hex");
 
@@ -233,4 +268,77 @@ export function buildAllHeight8Tiles(
     currentLevelHashes = recordTileLevel(tiles, tileLevel, currentLevelHashes);
   }
   return tiles;
+}
+
+function selectCheckedProofTiles(
+  allTiles: ReadonlyMap<string, StoredTransparencyTile>,
+  required: readonly TransparencyTileCoordinate[],
+  maxRequiredTiles?: number,
+): Map<string, StoredTransparencyTile> {
+  if (maxRequiredTiles !== undefined) {
+    expect(required.length).toBeLessThanOrEqual(maxRequiredTiles);
+  }
+  return selectTileSubset(allTiles, required);
+}
+
+export function expectValidTileInclusionProof(
+  allTiles: ReadonlyMap<string, StoredTransparencyTile>,
+  input: {
+    readonly expectedRoot: string;
+    readonly leafHash: string;
+    readonly leafIndex: number;
+    readonly maxRequiredTiles?: number | undefined;
+    readonly treeSize: number;
+  },
+): void {
+  const tiles = selectCheckedProofTiles(
+    allTiles,
+    requiredTilesForInclusionProof(input.leafIndex, input.treeSize),
+    input.maxRequiredTiles,
+  );
+  const auditPath = buildInclusionProofFromTiles(
+    input.leafIndex,
+    input.treeSize,
+    tiles,
+  );
+  expect(
+    verifyRfc6962InclusionProof({
+      auditPath,
+      expectedRoot: input.expectedRoot,
+      leafHash: input.leafHash,
+      leafIndex: input.leafIndex,
+      treeSize: input.treeSize,
+    }),
+  ).toBe(true);
+}
+
+export function expectValidTileConsistencyProof(
+  allTiles: ReadonlyMap<string, StoredTransparencyTile>,
+  input: {
+    readonly firstRoot: string;
+    readonly firstTreeSize: number;
+    readonly maxRequiredTiles?: number | undefined;
+    readonly secondRoot: string;
+    readonly secondTreeSize: number;
+  },
+): void {
+  const tiles = selectCheckedProofTiles(
+    allTiles,
+    requiredTilesForConsistencyProof(input.firstTreeSize, input.secondTreeSize),
+    input.maxRequiredTiles,
+  );
+  const nodeHashes = buildConsistencyProofFromTiles(
+    input.firstTreeSize,
+    input.secondTreeSize,
+    tiles,
+  );
+  expect(
+    verifyRfc6962ConsistencyProof({
+      firstRoot: input.firstRoot,
+      firstTreeSize: input.firstTreeSize,
+      nodeHashes,
+      secondRoot: input.secondRoot,
+      secondTreeSize: input.secondTreeSize,
+    }),
+  ).toBe(true);
 }

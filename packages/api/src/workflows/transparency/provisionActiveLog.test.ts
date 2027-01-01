@@ -41,6 +41,19 @@ function makeSigningEnv(input: {
   return makeTestTransparencyProvisionEnv(input).env;
 }
 
+async function provisionActiveLogInDb(
+  isolatedDb: Parameters<typeof ensureActiveTransparencyLogFromEnv>[0],
+  input: {
+    readonly c2spSeedByte: number;
+    readonly logId: string;
+    readonly mlDsaSeedByte: number;
+  },
+): Promise<NodeJS.ProcessEnv> {
+  const env = makeSigningEnv(input);
+  await ensureActiveTransparencyLogFromEnv(isolatedDb, env);
+  return env;
+}
+
 describe("ensureActiveTransparencyLog", () => {
   test("creates a greenfield active log on an empty DB matching Rust C2SP signing and verifies idempotently", async () => {
     await withFreshMigratedDb(async (isolatedDb) => {
@@ -89,12 +102,11 @@ describe("ensureActiveTransparencyLog", () => {
   test("refuses non-active status, key mismatches, and auto-creating a second logId without a genesis snapshot", async () => {
     await withFreshMigratedDb(async (isolatedDb) => {
       const logId = "transparency.tearleads.com/v1/test/refuse-1";
-      const env = makeSigningEnv({
+      const env = await provisionActiveLogInDb(isolatedDb, {
         c2spSeedByte: 0x72,
         logId,
         mlDsaSeedByte: 0x71,
       });
-      await ensureActiveTransparencyLogFromEnv(isolatedDb, env);
 
       await expect(
         ensureActiveTransparencyLogFromEnv(
@@ -135,12 +147,11 @@ describe("ensureActiveTransparencyLog", () => {
   test("freezeActiveTransparencyLogs loops multi-batch drains before freezing, refuses freezing pending leaves without a key, skips witness alerts on frozen opt-out, and alerts on stranded pending rows", async () => {
     await withFreshMigratedDb(async (isolatedDb) => {
       const logId = "transparency.tearleads.com/v1/test/opt-out";
-      const env = makeSigningEnv({
+      const env = await provisionActiveLogInDb(isolatedDb, {
         c2spSeedByte: 0x77,
         logId,
         mlDsaSeedByte: 0x76,
       });
-      await ensureActiveTransparencyLogFromEnv(isolatedDb, env);
       const orgId = crypto.randomUUID();
       const docId = crypto.randomUUID();
 
