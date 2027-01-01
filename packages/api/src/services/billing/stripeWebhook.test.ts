@@ -155,15 +155,19 @@ test("a new subscription without a recovery email is fulfilled and alerted", asy
   }
 });
 
-test("a permanent recovery email rejection cannot block entitlement", async () => {
-  await createWebhookBillingOrganization();
-  const subscription = {
+function recoveryEmailSubscription() {
+  return {
     ...stripeSubscriptionBody(),
     customer: { id: "cus_1", email: "" },
     default_payment_method: {
       billing_details: { email: "buyer@example.com" },
     },
   };
+}
+
+test("a permanent recovery email rejection cannot block entitlement", async () => {
+  await createWebhookBillingOrganization();
+  const subscription = recoveryEmailSubscription();
   const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
   try {
     const outcome = await processRecoveryEmailWebhook(
@@ -188,13 +192,7 @@ test("a permanent recovery email rejection cannot block entitlement", async () =
 
 test("a retryable email failure succeeds on webhook redelivery", async () => {
   await createWebhookBillingOrganization();
-  const subscription = {
-    ...stripeSubscriptionBody(),
-    customer: { id: "cus_1", email: "" },
-    default_payment_method: {
-      billing_details: { email: "buyer@example.com" },
-    },
-  };
+  const subscription = recoveryEmailSubscription();
   const delivery = paidInvoiceEvent({
     invoiceId: "in_retry_email",
     subscription,

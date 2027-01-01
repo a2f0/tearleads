@@ -159,21 +159,32 @@ test("a failed capacity update retries with the sticky idempotency key", async (
   });
 });
 
-test("a sticky target never lets newer capacity bypass proration", async () => {
-  const state = await insertStripeSeatSyncState({
-    appliedPaidCapacity: 1,
-    desiredPaidCapacity: 10,
-    desiredRenewalQuantity: 10,
-  });
+async function seedSeatSyncStateWithPatch(
+  seed: Parameters<typeof insertStripeSeatSyncState>[0],
+  patch: Partial<typeof organizationBillingStripeSeats.$inferInsert>,
+) {
+  const state = await insertStripeSeatSyncState(seed);
   await db
     .update(organizationBillingStripeSeats)
-    .set({
-      inFlightOperationId: "seat-operation-5",
-      inFlightTargetCapacity: 5,
-    })
+    .set(patch)
     .where(
       eq(organizationBillingStripeSeats.organizationId, state.organizationId),
     );
+  return state;
+}
+
+test("a sticky target never lets newer capacity bypass proration", async () => {
+  const state = await seedSeatSyncStateWithPatch(
+    {
+      appliedPaidCapacity: 1,
+      desiredPaidCapacity: 10,
+      desiredRenewalQuantity: 10,
+    },
+    {
+      inFlightOperationId: "seat-operation-5",
+      inFlightTargetCapacity: 5,
+    },
+  );
 
   const firstRequests: StripeSeatSyncRequest[] = [];
   await runOne({ ...state, providerQuantity: 1, requests: firstRequests });
@@ -250,20 +261,17 @@ test("paid capacity above ten fails without changing provider or paid state", as
 });
 
 test("a provider period rollover rebinds before any Stripe update", async () => {
-  const state = await insertStripeSeatSyncState({
-    appliedPaidCapacity: 1,
-    desiredPaidCapacity: 5,
-    desiredRenewalQuantity: 5,
-  });
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({
+  const state = await seedSeatSyncStateWithPatch(
+    {
+      appliedPaidCapacity: 1,
+      desiredPaidCapacity: 5,
+      desiredRenewalQuantity: 5,
+    },
+    {
       billingPeriodEndsAt: new Date("2026-07-01T00:00:00.000Z"),
       billingPeriodStartsAt: new Date("2026-06-01T00:00:00.000Z"),
-    })
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-    );
+    },
+  );
   const requests: StripeSeatSyncRequest[] = [];
 
   expect(await runOne({ ...state, providerQuantity: 1, requests })).toEqual({

@@ -181,6 +181,21 @@ interface PaidSubscriptionInvoiceInput {
   readonly runtime: ApiServiceRuntime;
 }
 
+function mapSeatMutationOutcomeFailure(outcome: {
+  readonly status: string;
+}): StripeAuthenticatedWebhookOutcome | null {
+  if (outcome.status === "retry") {
+    return {
+      status: "retry",
+      reason: "Stripe subscription ordering is ambiguous",
+    };
+  }
+  if (outcome.status === "stale") {
+    return { status: "ignored", reason: "Stale Stripe subscription invoice" };
+  }
+  return null;
+}
+
 async function fulfillSeatPeriodInvoice(
   input: PaidSubscriptionInvoiceInput,
   renewalInvoiceId: string | null,
@@ -208,14 +223,9 @@ async function fulfillSeatPeriodInvoice(
       ...seatBinding,
       invoiceId: renewalInvoiceId,
     });
-    if (outcome.status === "retry") {
-      return {
-        status: "retry",
-        reason: "Stripe subscription ordering is ambiguous",
-      };
-    }
-    if (outcome.status === "stale") {
-      return { status: "ignored", reason: "Stale Stripe subscription invoice" };
+    const failure = mapSeatMutationOutcomeFailure(outcome);
+    if (failure) {
+      return failure;
     }
     return {
       status: "reconciled",
@@ -233,14 +243,9 @@ async function fulfillSeatPeriodInvoice(
     input.runtime.db,
     seatBinding,
   );
-  if (outcome.status === "retry") {
-    return {
-      status: "retry",
-      reason: "Stripe subscription ordering is ambiguous",
-    };
-  }
-  if (outcome.status === "stale") {
-    return { status: "ignored", reason: "Stale Stripe subscription invoice" };
+  const failure = mapSeatMutationOutcomeFailure(outcome);
+  if (failure) {
+    return failure;
   }
   await associateStripeSubscription(
     {

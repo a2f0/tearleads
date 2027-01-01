@@ -118,6 +118,16 @@ test("a transfer without its optional store resolves the sole native subscriptio
   });
 });
 
+function deliverTransferWebhook(
+  event: ReturnType<typeof createTransferEvent>,
+  fetchImpl: typeof fetch,
+) {
+  return processRevenueCatWebhook(getDefaultApiServiceRuntime(), event, {
+    env: REVENUECAT_TRANSFER_ENV,
+    fetchImpl,
+  });
+}
+
 test("a transfer follows an existing native binding outside the personal organization", async () => {
   const destination = await registerPersonalOrganization();
   const replacementDefault = await registerPersonalOrganization();
@@ -143,10 +153,7 @@ test("a transfer follows an existing native binding outside the personal organiz
   });
 
   expect(
-    await processRevenueCatWebhook(getDefaultApiServiceRuntime(), event, {
-      env: REVENUECAT_TRANSFER_ENV,
-      fetchImpl: playStoreTransferFetch(subscriptionId),
-    }),
+    await deliverTransferWebhook(event, playStoreTransferFetch(subscriptionId)),
   ).toEqual({
     billingStatus: "active",
     organizationId: destination.organizationId,
@@ -272,11 +279,11 @@ test("a missing RevenueCat customer retries while transfer data propagates", asy
     transferredTo: [destination.user.userId],
   });
   expect(
-    await processRevenueCatWebhook(getDefaultApiServiceRuntime(), event, {
-      env: REVENUECAT_TRANSFER_ENV,
-      fetchImpl: (async (_input: RequestInfo | URL) =>
+    await deliverTransferWebhook(
+      event,
+      (async (_input: RequestInfo | URL) =>
         new Response(null, { status: 404 })) as typeof fetch,
-    }),
+    ),
   ).toEqual({
     reason: "Transferred subscription has not propagated to RevenueCat",
     status: "retry",
@@ -292,10 +299,10 @@ test("an unconfirmed transfer expires into an audited permanent outcome", async 
     transferredTo: [destination.user.userId],
   });
   expect(
-    await processRevenueCatWebhook(getDefaultApiServiceRuntime(), event, {
-      env: REVENUECAT_TRANSFER_ENV,
-      fetchImpl: playStoreTransferFetch(`GPA.expired-${event.id}`),
-    }),
+    await deliverTransferWebhook(
+      event,
+      playStoreTransferFetch(`GPA.expired-${event.id}`),
+    ),
   ).toEqual({
     reason: "Transfer was not confirmed by an authenticated native claim",
     status: "ignored",

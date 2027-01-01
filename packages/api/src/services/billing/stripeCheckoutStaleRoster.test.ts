@@ -291,36 +291,45 @@ async function replacedWhileHeldAt(method: string, path: string) {
   return { replacement, stale, stripe };
 }
 
-test("a create that lands after its attempt was replaced voids itself", async () => {
+async function expectReplacedWhileHeldAt(input: {
+  readonly expectedStatuses: ReadonlyArray<readonly [string, string]>;
+  readonly expectedVoids: readonly string[];
+  readonly method: string;
+  readonly path: string;
+}) {
   const { replacement, stale, stripe } = await replacedWhileHeldAt(
-    "POST",
-    "/v1/subscriptions",
+    input.method,
+    input.path,
   );
-
-  // The replacement found nothing to void: the stale create was in flight.
   expect(replacement).toEqual({
     subscriptionId: "sub_1",
     clientSecret: "pi_1",
   });
   await expect(stale).rejects.toMatchObject({ status: 409 });
-  expect(stripe.voids).toEqual(["in_2"]);
-  expect(statuses(stripe)).toEqual([
-    ["sub_1", "incomplete"],
-    ["sub_2", "incomplete_expired"],
-  ]);
+  expect(stripe.voids).toEqual([...input.expectedVoids]);
+  expect(statuses(stripe)).toEqual(
+    input.expectedStatuses.map(([id, status]) => [id, status]),
+  );
+}
+
+test("a create that lands after its attempt was replaced voids itself", async () => {
+  // The replacement found nothing to void: the stale create was in flight.
+  await expectReplacedWhileHeldAt({
+    expectedStatuses: [
+      ["sub_1", "incomplete"],
+      ["sub_2", "incomplete_expired"],
+    ],
+    expectedVoids: ["in_2"],
+    method: "POST",
+    path: "/v1/subscriptions",
+  });
 });
 
 test("a request for a replaced attempt never voids its replacement", async () => {
-  const { replacement, stale, stripe } = await replacedWhileHeldAt(
-    "GET",
-    "/v1/customers/search",
-  );
-
-  expect(replacement).toEqual({
-    subscriptionId: "sub_1",
-    clientSecret: "pi_1",
+  await expectReplacedWhileHeldAt({
+    expectedStatuses: [["sub_1", "incomplete"]],
+    expectedVoids: [],
+    method: "GET",
+    path: "/v1/customers/search",
   });
-  await expect(stale).rejects.toMatchObject({ status: 409 });
-  expect(stripe.voids).toEqual([]);
-  expect(statuses(stripe)).toEqual([["sub_1", "incomplete"]]);
 });

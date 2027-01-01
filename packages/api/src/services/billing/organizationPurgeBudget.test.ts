@@ -84,37 +84,40 @@ async function countOrganizationBlobReclaim(blobCount: number) {
   return counter.statements;
 }
 
-test("organization purge statements do not grow with its documents", async () => {
-  const one = await countOrganizationPurge({
-    extraBlobs: 0,
-    extraDocuments: 1,
-  });
-  const three = await countOrganizationPurge({
-    extraBlobs: 0,
-    extraDocuments: 3,
-  });
+async function expectConstantPurgeStatementBudget(input: {
+  readonly dimension: "extraBlobs" | "extraDocuments";
+  readonly maxStatements: number;
+}): Promise<void> {
+  const countsFor = (count: number) =>
+    countOrganizationPurge({
+      extraBlobs: input.dimension === "extraBlobs" ? count : 0,
+      extraDocuments: input.dimension === "extraDocuments" ? count : 0,
+    });
+  const one = await countsFor(1);
+  const three = await countsFor(3);
   expect(three).toBe(one);
+  expect(one).toBeLessThanOrEqual(input.maxStatements);
+}
+
+test("organization purge statements do not grow with its documents", async () => {
   // Budget: the highest count across PGlite and PostgreSQL, which counts the
   // transaction's BEGIN and COMMIT. Adding `blob_deletion_document_provenance`
   // cleanup in document purge and after org-purge blob locks brings it to
   // 71 / 73 (from 69 / 71, and 67 / 69 before carried rekey stages).
-  expect(one).toBeLessThanOrEqual(73);
+  await expectConstantPurgeStatementBudget({
+    dimension: "extraDocuments",
+    maxStatements: 73,
+  });
 });
 
 test("organization purge statements do not grow with its blobs", async () => {
-  const one = await countOrganizationPurge({
-    extraBlobs: 1,
-    extraDocuments: 0,
-  });
-  const three = await countOrganizationPurge({
-    extraBlobs: 3,
-    extraDocuments: 0,
-  });
-  expect(three).toBe(one);
   // Budget: PGlite / PostgreSQL. Adding `blob_deletion_document_provenance`
   // cleanup in document purge and after org-purge blob locks brings it to
   // 73 / 75 (from 71 / 73, and 69 / 71 before carried rekey stages).
-  expect(one).toBeLessThanOrEqual(75);
+  await expectConstantPurgeStatementBudget({
+    dimension: "extraBlobs",
+    maxStatements: 75,
+  });
 });
 
 test("organization blob reclaim statements do not grow with its blobs", async () => {

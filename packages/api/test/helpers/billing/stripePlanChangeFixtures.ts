@@ -1,3 +1,4 @@
+import { expect } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
@@ -316,4 +317,48 @@ export function recordedStripeWrites(fake: {
     form.get("price") ?? form.get("items[0][price]"),
     form.get("proration_behavior"),
   ]);
+}
+
+type SubscribedOrg = Awaited<ReturnType<typeof subscribedOrganization>>;
+
+export async function expectPlanChangesUnavailable(input: {
+  readonly change: SubscribedOrg["change"];
+  readonly currentSeatCount?: number;
+  readonly expectedSeatCount: number;
+  readonly fake: ReturnType<SubscribedOrg["stripe"]>;
+  readonly organizationId: string;
+  readonly priceIds: readonly string[];
+}): Promise<void> {
+  for (const priceId of input.priceIds) {
+    await expect(
+      input.change(priceId, input.fake, input.currentSeatCount),
+    ).rejects.toMatchObject({
+      code: "billing_plan_change_unavailable",
+      status: 409,
+    });
+  }
+  expect(input.fake.writes).toEqual([]);
+  expect(await readPlanState(input.organizationId)).toMatchObject({
+    billing: { seatCount: input.expectedSeatCount },
+    seats: {
+      desiredRenewalQuantity: input.expectedSeatCount,
+      leaseId: null,
+    },
+  });
+}
+
+export async function expectSoloRenewalBlocksTeam10(input: {
+  readonly change: SubscribedOrg["change"];
+  readonly organizationId: string;
+  readonly stripe: SubscribedOrg["stripe"];
+}): Promise<void> {
+  await updateStripeSeatsRow(input.organizationId, {
+    appliedPaidCapacity: 1,
+    desiredRenewalQuantity: 1,
+  });
+  const fake = input.stripe();
+  await expect(input.change("price_team_10", fake)).rejects.toMatchObject({
+    code: "billing_plan_change_unavailable",
+  });
+  expect(fake.writes).toEqual([]);
 }

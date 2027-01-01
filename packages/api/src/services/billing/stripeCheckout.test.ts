@@ -17,41 +17,55 @@ import { createStripeCheckoutSession } from "./stripeHostedCheckout";
 
 const STRIPE_SOLO_PRICE = activeStripePrice("price_sync", 500);
 
+function startHostedCheckout(input: {
+  readonly organizationId: string;
+  readonly responses: Array<{
+    readonly body: unknown;
+    readonly status?: number;
+  }>;
+  readonly urls?: string[];
+  readonly userId: string;
+}) {
+  return createStripeCheckoutSession(
+    getDefaultApiServiceRuntime(),
+    input.organizationId,
+    input.userId,
+    { priceId: "price_sync", returnUrl: "https://app.example/billing" },
+    {
+      stripe: {
+        env: STRIPE_ENV,
+        fetchImpl: respondingFetch(input.responses, input.urls ?? []),
+      },
+      revenueCat: { env: REVENUECAT_ENV },
+    },
+  );
+}
+
 test("the hosted checkout session returns the Stripe page URL", async () => {
   const admin = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(admin);
   const urls: string[] = [];
 
-  const url = await createStripeCheckoutSession(
-    getDefaultApiServiceRuntime(),
+  const url = await startHostedCheckout({
     organizationId,
-    admin.userId,
-    { priceId: "price_sync", returnUrl: "https://app.example/billing" },
-    {
-      stripe: {
-        env: STRIPE_ENV,
-        fetchImpl: respondingFetch(
-          [
-            { body: STRIPE_SOLO_PRICE }, // the plan is still offered
-            { body: { data: [] } }, // no existing customer
-            { body: { id: "cus_new" } }, // customer create
-            { body: { data: [], has_more: false } }, // no stale checkout
-            { body: { data: [], has_more: false } }, // no stale page
-            { body: { data: [], has_more: false } }, // no Stripe duplicate
-            { body: STRIPE_SOLO_PRICE },
-            {
-              body: {
-                id: "cs_1",
-                url: "https://checkout.stripe.com/pay/cs_1",
-              },
-            },
-          ],
-          urls,
-        ),
+    responses: [
+      { body: STRIPE_SOLO_PRICE }, // the plan is still offered
+      { body: { data: [] } }, // no existing customer
+      { body: { id: "cus_new" } }, // customer create
+      { body: { data: [], has_more: false } }, // no stale checkout
+      { body: { data: [], has_more: false } }, // no stale page
+      { body: { data: [], has_more: false } }, // no Stripe duplicate
+      { body: STRIPE_SOLO_PRICE },
+      {
+        body: {
+          id: "cs_1",
+          url: "https://checkout.stripe.com/pay/cs_1",
+        },
       },
-      revenueCat: { env: REVENUECAT_ENV },
-    },
-  );
+    ],
+    urls,
+    userId: admin.userId,
+  });
 
   expect(url).toBe("https://checkout.stripe.com/pay/cs_1");
   expect(urls.at(-1)).toBe("POST https://api.stripe.com/v1/checkout/sessions");
@@ -65,41 +79,31 @@ test("the hosted checkout 409s when Stripe already holds a live subscription", a
   // create must never fire.
   const urls: string[] = [];
   await expect(
-    createStripeCheckoutSession(
-      getDefaultApiServiceRuntime(),
+    startHostedCheckout({
       organizationId,
-      admin.userId,
-      { priceId: "price_sync", returnUrl: "https://app.example/billing" },
-      {
-        stripe: {
-          env: STRIPE_ENV,
-          fetchImpl: respondingFetch(
-            [
-              { body: STRIPE_SOLO_PRICE }, // the plan is still offered
-              { body: { data: [{ id: "cus_1" }] } },
-              // Nothing of the buyer's from another attempt to retire.
-              { body: { data: [], has_more: false } },
-              { body: { data: [], has_more: false } },
+      responses: [
+        { body: STRIPE_SOLO_PRICE }, // the plan is still offered
+        { body: { data: [{ id: "cus_1" }] } },
+        // Nothing of the buyer's from another attempt to retire.
+        { body: { data: [], has_more: false } },
+        { body: { data: [], has_more: false } },
+        {
+          body: {
+            data: [
               {
-                body: {
-                  data: [
-                    {
-                      id: "sub_live",
-                      status: "active",
-                      customer: "cus_live",
-                      metadata: { orgId: organizationId, userId: admin.userId },
-                    },
-                  ],
-                  has_more: false,
-                },
+                id: "sub_live",
+                status: "active",
+                customer: "cus_live",
+                metadata: { orgId: organizationId, userId: admin.userId },
               },
             ],
-            urls,
-          ),
+            has_more: false,
+          },
         },
-        revenueCat: { env: REVENUECAT_ENV },
-      },
-    ),
+      ],
+      urls,
+      userId: admin.userId,
+    }),
   ).rejects.toMatchObject({
     message: "The organization already has an active subscription",
     status: 409,
@@ -119,31 +123,20 @@ test("the hosted checkout refuses an already-active organization", async () => {
     .where(eq(organizationBilling.organizationId, organizationId));
 
   await expect(
-    createStripeCheckoutSession(
-      getDefaultApiServiceRuntime(),
+    startHostedCheckout({
       organizationId,
-      admin.userId,
-      { priceId: "price_sync", returnUrl: "https://app.example/billing" },
-      {
-        stripe: { env: STRIPE_ENV, fetchImpl: respondingFetch([], []) },
-        revenueCat: { env: REVENUECAT_ENV },
-      },
-    ),
+      responses: [],
+      userId: admin.userId,
+    }),
   ).rejects.toMatchObject({ status: 409 });
 });
 
 test("a Stripe-side live subscription makes checkout a 409", async () => {
   const admin = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(admin);
-
   const fullEnv = {
-    STRIPE_SECRET_KEY: "sk_test",
-    STRIPE_SYNC_SOLO_PRICE_ID: "price_sync",
-    STRIPE_SYNC_TEAM_5_PRICE_ID: "price_team_5",
-    STRIPE_SYNC_TEAM_10_PRICE_ID: "price_team_10",
-    STRIPE_WEBHOOK_SECRET: "whsec",
-    REVENUECAT_V2_SECRET_KEY: "sk_rc",
-    REVENUECAT_PROJECT_ID: "proj_1",
+    ...STRIPE_ENV,
+    ...REVENUECAT_ENV,
     REVENUECAT_STRIPE_PUBLIC_API_KEY: "strp",
   };
   const responses = [
