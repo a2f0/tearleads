@@ -14,16 +14,18 @@ use tearleads_core::transparency::{
 };
 
 use super::export_bundle::{collect_peer_claim_authors_from_updates, encode_log_id_segment};
-use super::export_tests::make_empty_export_work;
+use super::export_test_fixture::make_empty_export_work;
 use super::report::verify_provenance_report_to_json;
 use super::test_fixture::{
-    DOC_ID, DocManifestChainMode, FixtureOptions, LOG_ID, ORG_ID, RevokeDevBMode, TestFixture,
-    U1_ID, build_valid_fixture, build_valid_fixture_with_options, hash_canonical_domain,
-    sign_canonical_domain, sign_witnessed_checkpoint,
+    DOC_ID, DocManifestChainMode, FixtureOptions, ORG_ID, RevokeDevBMode, TestFixture, U1_ID,
+    build_valid_fixture, build_valid_fixture_with_options, hash_canonical_domain,
+    sign_canonical_domain,
 };
 use super::test_fixture_updates::access_manifest_head_leaf;
+use super::transparency_test_fixture::{
+    LOG_ID, build_inclusion_entries, sign_witnessed_checkpoint,
+};
 use super::verify::verify_provenance_bundle_offline;
-use super::witness_bound_tests::build_inclusion_entries;
 
 fn assert_offline_err(
     bundle_json: &str,
@@ -35,7 +37,7 @@ fn assert_offline_err(
         .expect_err(ctx);
     let msg = err.to_string();
     assert!(
-        expected_substrings.is_empty() || expected_substrings.iter().any(|s| msg.contains(s)),
+        expected_substrings.iter().any(|s| msg.contains(s)),
         "{ctx}: unexpected error: {msg}"
     );
 }
@@ -137,7 +139,7 @@ fn tlproof_rejects_altered_loro_bytes_and_altered_write_header() {
             pt[0] ^= 0x01;
             b.updates[0].plaintext_base64 = encode_canonical_base64(&pt);
         },
-        &[],
+        &["plaintextHash does not match keyed HMAC"],
         "altered Loro bytes must be refused",
     );
 
@@ -151,7 +153,7 @@ fn tlproof_rejects_altered_loro_bytes_and_altered_write_header() {
             b.updates[0].write_header_json =
                 crate::sync::artifact_from_json(&wh).expect("wh canon").json;
         },
-        &[],
+        &["write header ML-DSA-87 signature verification failed"],
         "altered WriteHeader must be refused",
     );
 }
@@ -163,7 +165,7 @@ fn tlproof_rejects_forged_peer_claim_and_revoked_device() {
     assert_offline_err(
         &forged.bundle_json,
         &forged.manifest_json,
-        &[],
+        &["peer claim ML-DSA-87 signature verification failed"],
         "forged PeerClaim must be refused",
     );
 
@@ -172,7 +174,7 @@ fn tlproof_rejects_forged_peer_claim_and_revoked_device() {
     assert_offline_err(
         &revoked.bundle_json,
         &revoked.manifest_json,
-        &[],
+        &["signer device was not active"],
         "revoked device citing post-revocation stateHash must be refused",
     );
 }
@@ -209,7 +211,7 @@ fn tlproof_rejects_unwitnessed_leaf_tampered_witness_and_stripped_inclusion() {
             b.transparency_proof.logs[0].witnessed_checkpoint = cp_prev;
             b.transparency_proof.logs[0].witness_consistency_proof = cons;
         },
-        &[],
+        &["inclusion proof has extra audit path nodes"],
         "unwitnessed leaf outside witnessedCheckpoint must be refused by strict_witnessed",
     );
 
@@ -224,7 +226,7 @@ fn tlproof_rejects_unwitnessed_leaf_tampered_witness_and_stripped_inclusion() {
             sig[0] ^= 0x80;
             cosig.signature = encode_canonical_base64(&sig);
         },
-        &[],
+        &["lacks required distinct valid witness cosignatures"],
         "tampered witness cosignature must be refused",
     );
 
@@ -234,7 +236,7 @@ fn tlproof_rejects_unwitnessed_leaf_tampered_witness_and_stripped_inclusion() {
         |b| {
             b.transparency_proof.logs[0].inclusions.pop();
         },
-        &[],
+        &["missing an inclusion proof for a required leaf"],
         "stripped inclusion proof must be refused",
     );
 }
@@ -251,7 +253,7 @@ fn tlproof_rejects_tampered_committed_version_vector_hash_and_url_encodes_log_id
         |b| {
             b.updates[0].content_head.committed_version_vector_hash = encode_lower_hex(&[0xab; 32]);
         },
-        &[],
+        &["missing an inclusion proof for a required leaf"],
         "tampered committedVersionVectorHash must be refused",
     );
 }

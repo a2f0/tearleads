@@ -16,19 +16,18 @@ use tearleads_core::provenance::{
     ProvenanceUserIdentity, serialize_provenance_bundle,
 };
 use tearleads_core::transparency::{
-    DocumentContentKeyBundleLeaf, LogProofBundle, SignedTransparencyCheckpoint, TransparencyLeaf,
-    TransparencyProofEnvelope, TransparencyTrustManifest, UnsignedRootIdentityPop,
-    UserDeviceStateHeadLeaf, ed25519_public_key_from_seed, rfc6962_create_consistency_proof,
-    sign_root_identity_pop,
+    LogProofBundle, TransparencyLeaf, TransparencyProofEnvelope, TransparencyTrustManifest,
+    UnsignedRootIdentityPop, UserDeviceStateHeadLeaf, ed25519_public_key_from_seed,
+    rfc6962_create_consistency_proof, sign_root_identity_pop,
 };
 
 use super::test_fixture_updates::{
     DocManifestEpochInput, PolicyStateFixtureInput, SecondUpdateInput,
     build_container_access_manifest_part, build_doc_access_manifest_epoch, build_first_update,
-    build_second_update, build_signed_policy_state,
+    build_second_update, build_signed_policy_state, content_key_bundle_leaf,
 };
-use super::witness_bound_tests::{
-    build_inclusion_entries, build_local_trust_manifest, sign_multi_witness_checkpoint,
+use super::transparency_test_fixture::{
+    LOG_ID, build_inclusion_entries, build_local_trust_manifest, sign_witnessed_checkpoint,
 };
 use crate::sync::crypto_records::derive_document_content_key_commitment;
 
@@ -40,8 +39,6 @@ pub(super) const DEV_A_ID: &str = "44444444-4444-4444-8444-444444444444";
 pub(super) const DEV_B_ID: &str = "55555555-5555-4555-8555-555555555555";
 pub(super) const U1_ID: &str = "66666666-6666-4666-8666-666666666666";
 pub(super) const U2_ID: &str = "77777777-7777-4777-8777-777777777777";
-pub(super) const LOG_ID: &str = "transparency.tearleads.com/v1/local";
-pub(super) const WITNESS_ID: &str = "witness.tearleads.test";
 
 pub(super) struct TestFixture {
     pub(super) bundle: ProvenanceBundle,
@@ -169,25 +166,6 @@ pub(super) fn make_device_link(input: &DeviceLinkInput<'_>) -> (String, String, 
         user_encryption_key_fingerprint: enc_fp,
     });
     (link_json, state_hash, leaf)
-}
-
-pub(super) fn sign_witnessed_checkpoint(
-    leaves: &[TransparencyLeaf],
-    tree_size: usize,
-    log_pub: &[u8],
-    log_sec: &[u8],
-    witness_seed: &[u8; 32],
-    ts: u64,
-    issued_at: &str,
-) -> SignedTransparencyCheckpoint {
-    sign_multi_witness_checkpoint(
-        LOG_ID,
-        leaves,
-        tree_size,
-        (log_pub, log_sec),
-        &[(WITNESS_ID, witness_seed, ts)],
-        issued_at,
-    )
 }
 
 pub(super) struct FixtureKeys {
@@ -426,15 +404,13 @@ fn build_ckb_part(input: &CkbPartInput<'_>) -> (String, String, TransparencyLeaf
     let ckb_json = crate::sync::artifact_from_json(&ckb_signed)
         .expect("ckb")
         .json;
-    let leaf = TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
-        document_id: DOC_ID.to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        content_key_epoch: input.epoch,
-        prev_hash: input.prev_ckb_hash.map(ToOwned::to_owned),
-        bundle_hash: ckb_hash.clone(),
-        link_set_manifest_hash: input.manifest_hash.to_owned(),
-        content_key_commitment: commitment,
-    });
+    let leaf = content_key_bundle_leaf(
+        input.epoch,
+        input.prev_ckb_hash,
+        &ckb_hash,
+        input.manifest_hash,
+        &commitment,
+    );
     (ckb_json, ckb_hash, leaf)
 }
 

@@ -11,7 +11,7 @@
     clippy::similar_names
 )]
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpResponse};
@@ -28,8 +28,7 @@ use zeroize::Zeroizing;
 
 use super::export::{ExportProvenanceBundleParams, ExportProvenanceBundleStepMachine};
 use super::export_bundle::{
-    CollectedProjectionArtifacts, ExportWork, PendingUserIdentity, encode_log_id_segment,
-    ingest_dek_log_page,
+    ExportWork, PendingUserIdentity, encode_log_id_segment, ingest_dek_log_page,
 };
 use super::export_http::ingest_device_states_page;
 use super::export_policy::{
@@ -38,8 +37,10 @@ use super::export_policy::{
 };
 use super::export_test_fixture::{
     BOB_ID, ExportTestWorld, NOW_ISO, NOW_MS, UserWorld, WIT_TS, build_export_test_world,
+    make_empty_export_work,
 };
-use super::test_fixture::{ALICE_ID, API_ORIGIN, DOC_ID, LOG_ID, ORG_ID};
+use super::test_fixture::{ALICE_ID, API_ORIGIN, DOC_ID, ORG_ID};
+use super::transparency_test_fixture::LOG_ID;
 use super::verify::verify_provenance_bundle_offline;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -50,42 +51,6 @@ use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 use crate::test_support::TestRng;
-
-pub(super) fn make_empty_export_work(
-    active_checkpoint_log: Option<String>,
-    active_user: Option<PendingUserIdentity>,
-) -> ExportWork {
-    ExportWork {
-        doc_projection: Value::Null,
-        proj: CollectedProjectionArtifacts {
-            organization_id: ORG_ID.to_owned(),
-            container_manifests: Vec::new(),
-            document_manifests: Vec::new(),
-            content_key_bundles_by_epoch: BTreeMap::new(),
-            principal_policies: Vec::new(),
-            cited_user_ids: BTreeSet::new(),
-        },
-        expected_ls: String::new(),
-        expected_th: String::new(),
-        current_epoch: 1,
-        current_commitment: String::new(),
-        deks: BTreeMap::new(),
-        raw_updates: Vec::new(),
-        seen_cursors: BTreeSet::new(),
-        pending_policy_sources: VecDeque::new(),
-        active_policy: None,
-        pending_users: VecDeque::new(),
-        active_user,
-        identities: Vec::new(),
-        updates: Vec::new(),
-        pending_checkpoint_logs: VecDeque::new(),
-        active_checkpoint_log,
-        witnessed_by_log: BTreeMap::new(),
-        pending_inclusions: VecDeque::new(),
-        active_inclusion: None,
-        inclusions_by_log: BTreeMap::new(),
-    }
-}
 
 fn user_identity_wire(user_id: &str, user: &UserWorld) -> Value {
     json!({

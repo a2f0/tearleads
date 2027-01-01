@@ -16,8 +16,9 @@ use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::ml_dsa87_sign;
 use tearleads_core::provenance::{ProvenanceContentHead, ProvenanceUpdateEntry};
 use tearleads_core::transparency::{
-    AccessManifestHeadLeaf, DocumentContentHeadLeaf, PrincipalPolicyHeadLeaf, TransparencyLeaf,
-    TransparencyManifestObjectKind, compute_committed_version_vector_hash,
+    AccessManifestHeadLeaf, DocumentContentHeadLeaf, DocumentContentKeyBundleLeaf,
+    PrincipalPolicyHeadLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
+    compute_committed_version_vector_hash,
 };
 
 use super::test_fixture::{
@@ -49,6 +50,24 @@ pub(super) fn access_manifest_head_leaf(
         epoch,
         prev_hash: prev_hash.map(ToOwned::to_owned),
         manifest_hash,
+    })
+}
+
+pub(super) fn content_key_bundle_leaf(
+    content_key_epoch: u64,
+    prev_hash: Option<&str>,
+    bundle_hash: &str,
+    link_set_manifest_hash: &str,
+    content_key_commitment: &str,
+) -> TransparencyLeaf {
+    TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
+        document_id: DOC_ID.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        content_key_epoch,
+        prev_hash: prev_hash.map(ToOwned::to_owned),
+        bundle_hash: bundle_hash.to_owned(),
+        link_set_manifest_hash: link_set_manifest_hash.to_owned(),
+        content_key_commitment: content_key_commitment.to_owned(),
     })
 }
 
@@ -537,10 +556,7 @@ fn build_signed_access_manifest_part(
 ) -> (String, String, TransparencyLeaf) {
     let alpha_fp = encode_lower_hex(&sha256_bytes(&keys.alpha_sig_pub));
     let zero_h = encode_lower_hex(&[0x33; 32]);
-    let kind_str = match spec.object_kind {
-        TransparencyManifestObjectKind::Container => "container",
-        TransparencyManifestObjectKind::Document => "document",
-    };
+    let kind_str = spec.object_kind.as_str();
     let body_hash = hash_canonical_domain(KeyingHashDomain::AccessEventBody, &spec.body);
     let ev_unsigned = json!({
         "bodyHash": body_hash,

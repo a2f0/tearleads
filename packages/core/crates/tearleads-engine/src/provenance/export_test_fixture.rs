@@ -7,7 +7,7 @@
     clippy::similar_names
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use loro::LoroDoc;
 use serde_json::{Value, json};
@@ -19,22 +19,21 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_core::transparency::{
-    DocumentContentKeyBundleLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
-    TransparencyTrustManifest, ed25519_public_key_from_seed,
+    TransparencyLeaf, TransparencyManifestObjectKind, TransparencyTrustManifest,
 };
 use zeroize::Zeroizing;
 
+use super::export_bundle::{CollectedProjectionArtifacts, ExportWork, PendingUserIdentity};
 use super::test_fixture::{
     ALICE_ID, API_ORIGIN, DEV_A_ID, DEV_B_ID, DOC_ID, DeviceLinkInput, ORG_ID, U1_ID, U2_ID,
     build_root_pop_part_for_user, hash_canonical_domain, make_device_link,
-    sign_witnessed_checkpoint,
 };
 use super::test_fixture_updates::{
     EncryptedUpdateWireInput, PeerClaimInsertInput, PolicyStateFixtureInput,
     SignedPolicyStateFixture, access_manifest_head_leaf, build_encrypted_update_wire,
-    build_signed_policy_state, sign_and_insert_peer_claim,
+    build_signed_policy_state, content_key_bundle_leaf, sign_and_insert_peer_claim,
 };
-use super::witness_bound_tests::build_local_trust_manifest;
+use super::transparency_test_fixture::build_export_transparency_state;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto_dek_seal::{
     DocumentDekKeyringEntryInput, SealDocumentDekBridgeInput, seal_document_dek_keyring,
@@ -105,6 +104,42 @@ pub(super) struct ExportTestWorld {
     pub(super) ckb2_signed_bundle: Value,
     pub(super) u1_wire: Value,
     pub(super) u2_wire: Value,
+}
+
+pub(super) fn make_empty_export_work(
+    active_checkpoint_log: Option<String>,
+    active_user: Option<PendingUserIdentity>,
+) -> ExportWork {
+    ExportWork {
+        doc_projection: Value::Null,
+        proj: CollectedProjectionArtifacts {
+            organization_id: ORG_ID.to_owned(),
+            container_manifests: Vec::new(),
+            document_manifests: Vec::new(),
+            content_key_bundles_by_epoch: BTreeMap::new(),
+            principal_policies: Vec::new(),
+            cited_user_ids: BTreeSet::new(),
+        },
+        expected_ls: String::new(),
+        expected_th: String::new(),
+        current_epoch: 1,
+        current_commitment: String::new(),
+        deks: BTreeMap::new(),
+        raw_updates: Vec::new(),
+        seen_cursors: BTreeSet::new(),
+        pending_policy_sources: VecDeque::new(),
+        active_policy: None,
+        pending_users: VecDeque::new(),
+        active_user,
+        identities: Vec::new(),
+        updates: Vec::new(),
+        pending_checkpoint_logs: VecDeque::new(),
+        active_checkpoint_log,
+        witnessed_by_log: BTreeMap::new(),
+        pending_inclusions: VecDeque::new(),
+        active_inclusion: None,
+        inclusions_by_log: BTreeMap::new(),
+    }
 }
 
 fn build_user_world(
@@ -567,38 +602,6 @@ fn build_export_proj_batch(
     })
 }
 
-fn build_export_transparency_state(
-    leaves: &[TransparencyLeaf],
-) -> (
-    TransparencyTrustManifest,
-    String,
-    Value,
-    Vec<[u8; 32]>,
-    BTreeMap<String, usize>,
-) {
-    let (log_pub, log_sec) = ml_dsa87_keygen(&[0x01; 32]).unwrap();
-    let wit_seed = [0x02_u8; 32];
-    let wit_pub = ed25519_public_key_from_seed(&wit_seed);
-    let witnessed_cp = sign_witnessed_checkpoint(
-        leaves,
-        leaves.len(),
-        &log_pub,
-        &log_sec,
-        &wit_seed,
-        WIT_TS,
-        "2026-06-01T00:03:00.000Z",
-    );
-    let leaf_hashes: Vec<[u8; 32]> = leaves.iter().map(|l| l.leaf_hash().unwrap()).collect();
-    let hash_to_idx: BTreeMap<String, usize> = leaf_hashes
-        .iter()
-        .enumerate()
-        .map(|(i, h)| (encode_lower_hex(h), i))
-        .collect();
-    let (manifest, manifest_json) = build_local_trust_manifest(log_pub, &wit_pub);
-    let cp_wire: Value = serde_json::from_str(&witnessed_cp.to_canonical_json().unwrap()).unwrap();
-    (manifest, manifest_json, cp_wire, leaf_hashes, hash_to_idx)
-}
-
 pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
     let alice = build_user_world(0x21, ALICE_ID, DEV_A_ID, Some(DEV_B_ID));
     let bob = build_user_world(0x31, BOB_ID, BOB_DEV_ID, None);
@@ -656,30 +659,26 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
             None,
             access.doc_manifest_hash.clone(),
         ),
-        TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
-            document_id: DOC_ID.to_owned(),
-            organization_id: ORG_ID.to_owned(),
-            content_key_epoch: 1,
-            prev_hash: None,
-            bundle_hash: ckbs.ckb1.bundle_hash.clone(),
-            link_set_manifest_hash: access.doc_manifest_hash.clone(),
-            content_key_commitment: ckbs.comm1,
-        }),
-        TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
-            document_id: DOC_ID.to_owned(),
-            organization_id: ORG_ID.to_owned(),
-            content_key_epoch: 2,
-            prev_hash: Some(ckbs.ckb1.bundle_hash),
-            bundle_hash: ckbs.ckb2.bundle_hash,
-            link_set_manifest_hash: access.doc_manifest_hash,
-            content_key_commitment: ckbs.comm2,
-        }),
+        content_key_bundle_leaf(
+            1,
+            None,
+            &ckbs.ckb1.bundle_hash,
+            &access.doc_manifest_hash,
+            &ckbs.comm1,
+        ),
+        content_key_bundle_leaf(
+            2,
+            Some(&ckbs.ckb1.bundle_hash),
+            &ckbs.ckb2.bundle_hash,
+            &access.doc_manifest_hash,
+            &ckbs.comm2,
+        ),
         u1_leaf,
         u2_leaf,
     ]);
 
     let (manifest, manifest_json, cp_wire, leaf_hashes, hash_to_idx) =
-        build_export_transparency_state(&leaves);
+        build_export_transparency_state(&leaves, WIT_TS);
 
     ExportTestWorld {
         alice,
