@@ -13,6 +13,8 @@ import { chromeOwnsRouteBackedDetailBack } from "../../navigation/routeBackedDet
 import { BillingPanel } from "./billing/BillingPanel";
 import { OrgManagerContextMenuLayer } from "./context-menu/OrgManagerContextMenu";
 import { DirectoryView } from "./directory/DirectoryView";
+import { DisableRosterUserProgressDialog } from "./directory/DisableRosterUserProgressDialog";
+import { useRosterUserDisabling } from "./directory/useRosterUserDisabling";
 import { GrantsView } from "./grants/GrantsView";
 import { RevokeGrantConfirmationDialog } from "./grants/RevokeGrantConfirmationDialog";
 import { useRevokeGrantConfirmation } from "./grants/useRevokeGrantConfirmation";
@@ -321,6 +323,7 @@ function OrgManagerLoadingOrganizations() {
 export function OrgManager() {
   const model = useNamedOrgManagerModel();
   const revokeGrantDialog = useRevokeGrantConfirmation(model);
+  const rosterUserDisabling = useRosterUserDisabling(model);
   const organizationId = model.organizationId;
   const contextMenuTarget =
     model.view === "groups" && !model.selectedGroup ? "groups" : null;
@@ -375,7 +378,7 @@ export function OrgManager() {
         canImportRosterUser={model.canImportRosterUser}
         closeContextMenu={model.contextMenuState.closeContextMenu}
         contextMenu={model.contextMenuState.contextMenu}
-        disableRosterUser={model.disableRosterUser}
+        disableRosterUser={rosterUserDisabling.disableRosterUser}
         importRosterUserIntoContacts={model.importRosterUserIntoContacts}
         loading={model.loading}
         mutating={model.mutating}
@@ -400,6 +403,9 @@ export function OrgManager() {
         grant={revokeGrantDialog.grantPendingRevoke}
         onCancel={revokeGrantDialog.closeRevokeGrantDialog}
         onConfirm={revokeGrantDialog.confirmRevokeGrant}
+      />
+      <DisableRosterUserProgressDialog
+        disabling={rosterUserDisabling.disabling}
       />
     </MiniAppRoot>
   );
