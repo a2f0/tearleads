@@ -10,80 +10,12 @@ import {
 import { registerAndAuthenticate } from "../../../../test/helpers/registerUser";
 import { routeApp } from "../../../routeApp";
 
-async function expectRejection(input: {
-  readonly error: string;
-  readonly path: string;
-  readonly request: unknown;
-  readonly status?: number;
-  readonly token: string;
-}): Promise<void> {
-  const response = await routeApp.request(input.path, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${input.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(input.request),
-  });
-  expect(response.status).toBe(input.status ?? 409);
-  await expect(response.json()).resolves.toEqual({ error: input.error });
-}
-
-test("a mutation rejects a parent-path citation of an unstored manifest", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const request = await buildChildCreateRequest({ root, signer: owner });
-  const payload = await withMetadataDocumentForCreate({
-    container: request,
-    parent: root.bundle,
-    signer: owner,
-  });
-  const [parent] = request.parentContainerPathRefs ?? [];
-  if (!parent) throw new Error("expected a parent manifest reference");
-  request.parentContainerPathRefs = [
-    { ...parent, manifestHash: "f".repeat(64) },
-  ];
-
-  await expectRejection({
-    error:
-      "parentContainerPathRefs[0] is not a verified stored manifest: Container manifest bundle missing",
-    path: "/containers/with-metadata-document",
-    request: payload,
-    token: owner.token,
-  });
-});
-
-test("a mutation rejects a citation naming another container", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const request = await buildChildCreateRequest({ root, signer: owner });
-  const payload = await withMetadataDocumentForCreate({
-    container: request,
-    parent: root.bundle,
-    signer: owner,
-  });
-  const [parent] = request.parentContainerPathRefs ?? [];
-  if (!parent) throw new Error("expected a parent manifest reference");
-  request.parentContainerPathRefs = [
-    { ...parent, containerId: crypto.randomUUID() },
-  ];
-
-  await expectRejection({
-    error:
-      "parentContainerPathRefs[0] container id does not match the referenced manifest",
-    path: "/containers/with-metadata-document",
-    request: payload,
-    token: owner.token,
-  });
-});
-
-async function postChildCreate(
+async function postMutation(
+  path: string,
   token: string,
   request: unknown,
 ): Promise<Response> {
-  return await routeApp.request("/containers/with-metadata-document", {
+  return routeApp.request(path, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -93,7 +25,19 @@ async function postChildCreate(
   });
 }
 
-test("a mutation refuses a principal policy ref that is not the current head", async () => {
+async function expectRejection(input: {
+  readonly error: string;
+  readonly path: string;
+  readonly request: unknown;
+  readonly status?: number;
+  readonly token: string;
+}): Promise<void> {
+  const response = await postMutation(input.path, input.token, input.request);
+  expect(response.status).toBe(input.status ?? 409);
+  await expect(response.json()).resolves.toEqual({ error: input.error });
+}
+
+async function buildChildCreatePayload() {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -103,11 +47,59 @@ test("a mutation refuses a principal policy ref that is not the current head", a
     parent: root.bundle,
     signer: owner,
   });
+  return { owner, payload, request };
+}
+
+type ParentPathRef = NonNullable<
+  ContainerMutationRequest["parentContainerPathRefs"]
+>[number];
+
+async function expectChildParentPathRejected(
+  mutateParent: (
+    parent: ParentPathRef,
+  ) => ContainerMutationRequest["parentContainerPathRefs"],
+  error: string,
+  status?: number,
+): Promise<void> {
+  const { owner, payload, request } = await buildChildCreatePayload();
+  const [parent] = request.parentContainerPathRefs ?? [];
+  if (!parent) throw new Error("expected a parent manifest reference");
+  request.parentContainerPathRefs = mutateParent(parent);
+
+  await expectRejection({
+    error,
+    path: "/containers/with-metadata-document",
+    request: payload,
+    ...(status === undefined ? {} : { status }),
+    token: owner.token,
+  });
+}
+
+test("a mutation rejects a parent-path citation of an unstored manifest", async () => {
+  await expectChildParentPathRejected(
+    (parent) => [{ ...parent, manifestHash: "f".repeat(64) }],
+    "parentContainerPathRefs[0] is not a verified stored manifest: Container manifest bundle missing",
+  );
+});
+
+test("a mutation rejects a citation naming another container", async () => {
+  await expectChildParentPathRejected(
+    (parent) => [{ ...parent, containerId: crypto.randomUUID() }],
+    "parentContainerPathRefs[0] container id does not match the referenced manifest",
+  );
+});
+
+test("a mutation refuses a principal policy ref that is not the current head", async () => {
+  const { owner, payload, request } = await buildChildCreatePayload();
   const [ref] = request.principalPolicyRefs;
   if (!ref) throw new Error("expected a principal policy ref");
   request.principalPolicyRefs = [{ ...ref, stateHash: "0".repeat(64) }];
 
-  const response = await postChildCreate(owner.token, payload);
+  const response = await postMutation(
+    "/containers/with-metadata-document",
+    owner.token,
+    payload,
+  );
   expect(response.status).toBe(409);
   const body = (await response.json()) as {
     readonly code?: unknown;
@@ -124,57 +116,28 @@ test("a mutation refuses a principal policy ref that is not the current head", a
 });
 
 test("a mutation refuses more principal policy refs than the bound", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const request = await buildChildCreateRequest({ root, signer: owner });
-  const payload = await withMetadataDocumentForCreate({
-    container: request,
-    parent: root.bundle,
-    signer: owner,
-  });
+  const { owner, payload, request } = await buildChildCreatePayload();
   const [ref] = request.principalPolicyRefs;
   if (!ref) throw new Error("expected a principal policy ref");
   request.principalPolicyRefs = Array.from({ length: 4097 }, () => ref);
 
-  const response = await postChildCreate(owner.token, payload);
+  const response = await postMutation(
+    "/containers/with-metadata-document",
+    owner.token,
+    payload,
+  );
   expect(response.status).toBe(400);
 });
 
-test("a mutation rejects manifest history citing an unstored manifest", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-  const root = await bootstrapRoot(owner);
-  const request = await buildRootGrantRequest({
-    previous: root.bundle,
-    previousKekState: root.kekState,
-    recipient,
-    signer: owner,
-  });
-  const [historical] = request.containerManifestHistoryRefs ?? [];
-  if (!historical) throw new Error("expected manifest history");
-  request.containerManifestHistoryRefs = [
-    { ...historical, manifestHash: "e".repeat(64) },
-  ];
-
-  await expectRejection({
-    error:
-      "containerManifestHistoryRefs[0] is not a verified stored manifest: Container manifest bundle missing",
-    path: `/containers/${root.kekState.containerId}/share`,
-    request,
-    token: owner.token,
-  });
-});
-
-async function shareRequestCitingHistory(
+async function expectShareHistoryRejected(
   history: (
     historical: NonNullable<
       ContainerMutationRequest["containerManifestHistoryRefs"]
     >[number],
   ) => ContainerMutationRequest["containerManifestHistoryRefs"],
-) {
+  error: string,
+  status?: number,
+): Promise<void> {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const recipient = createTestUser();
@@ -189,66 +152,55 @@ async function shareRequestCitingHistory(
   const [historical] = request.containerManifestHistoryRefs ?? [];
   if (!historical) throw new Error("expected manifest history");
   request.containerManifestHistoryRefs = history(historical);
-  return { owner, request, root };
+
+  await expectRejection({
+    error,
+    path: `/containers/${root.kekState.containerId}/share`,
+    request,
+    ...(status === undefined ? {} : { status }),
+    token: owner.token,
+  });
 }
+
+test("a mutation rejects manifest history citing an unstored manifest", async () => {
+  await expectShareHistoryRejected(
+    (historical) => [{ ...historical, manifestHash: "e".repeat(64) }],
+    "containerManifestHistoryRefs[0] is not a verified stored manifest: Container manifest bundle missing",
+  );
+});
 
 // Malformed history is refused before any citation is read: the cited hash
 // is unstored, so a resolving server would report it missing instead.
 test("a mutation refuses repeated history citations before reading them", async () => {
-  const { owner, request, root } = await shareRequestCitingHistory(
+  await expectShareHistoryRejected(
     (historical) => {
       const unstored = { ...historical, manifestHash: "e".repeat(64) };
       return [unstored, unstored];
     },
+    "containerManifestHistoryRefs[1] repeats a cited manifest",
+    400,
   );
-
-  await expectRejection({
-    error: "containerManifestHistoryRefs[1] repeats a cited manifest",
-    path: `/containers/${root.kekState.containerId}/share`,
-    request,
-    status: 400,
-    token: owner.token,
-  });
 });
 
 test("a mutation refuses history citing another container before reading it", async () => {
-  const { owner, request, root } = await shareRequestCitingHistory(
+  await expectShareHistoryRejected(
     (historical) => [
       { containerId: "another-container", manifestHash: "e".repeat(64) },
       historical,
     ],
+    "containerManifestHistoryRefs[0] cites another container",
+    400,
   );
-
-  await expectRejection({
-    error: "containerManifestHistoryRefs[0] cites another container",
-    path: `/containers/${root.kekState.containerId}/share`,
-    request,
-    status: 400,
-    token: owner.token,
-  });
 });
 
 test("a mutation refuses a path citing one manifest twice before reading it", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const request = await buildChildCreateRequest({ root, signer: owner });
-  const payload = await withMetadataDocumentForCreate({
-    container: request,
-    parent: root.bundle,
-    signer: owner,
-  });
-  const [parent] = request.parentContainerPathRefs ?? [];
-  if (!parent) throw new Error("expected a parent manifest reference");
-  // Unstored, so a resolving server would report it missing instead.
-  const unstored = { ...parent, manifestHash: "f".repeat(64) };
-  request.parentContainerPathRefs = [unstored, unstored];
-
-  await expectRejection({
-    error: "parentContainerPathRefs[1] repeats a cited manifest",
-    path: "/containers/with-metadata-document",
-    request: payload,
-    status: 400,
-    token: owner.token,
-  });
+  await expectChildParentPathRejected(
+    (parent) => {
+      // Unstored, so a resolving server would report it missing instead.
+      const unstored = { ...parent, manifestHash: "f".repeat(64) };
+      return [unstored, unstored];
+    },
+    "parentContainerPathRefs[1] repeats a cited manifest",
+    400,
+  );
 });

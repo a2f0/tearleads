@@ -13,49 +13,70 @@ import {
 import {
   type MetricDescriptor,
   type MetricDescriptorMeta,
+  type MetricDimension,
   pairedRowDescriptor,
 } from "./metricDescriptor";
-import type {
-  EpochHydrationRow,
-  EpochRealtimeRow,
-  EpochReloadRow,
-} from "./schema";
+import type { EpochSnapshot } from "./schema";
 
-function reloadMetric(
-  meta: Omit<MetricDescriptorMeta, "dimension">,
-  pickField: (row: EpochReloadRow) => number | undefined,
-): MetricDescriptor {
-  return pairedRowDescriptor(
-    { ...meta, dimension: "Reload" },
-    settledReloadRow,
-    sharedSettledReload,
-    pickField,
-  );
+type NumericKey<TRow> = {
+  [K in keyof TRow]-?: NonNullable<TRow[K]> extends number ? K : never;
+}[keyof TRow];
+
+function probeMetric<TRow>(
+  dimension: MetricDimension,
+  pickRow: (snapshot: EpochSnapshot) => TRow | undefined,
+  pickShared: (
+    before: EpochSnapshot,
+    after: EpochSnapshot,
+  ) => readonly [TRow, TRow] | undefined,
+) {
+  return (
+    meta: Omit<MetricDescriptorMeta, "dimension">,
+    field: NumericKey<TRow>,
+    skipPair?: (beforeRow: TRow, afterRow: TRow) => boolean,
+  ): MetricDescriptor =>
+    pairedRowDescriptor(
+      { ...meta, dimension },
+      pickRow,
+      pickShared,
+      (row) => {
+        const value = row[field];
+        return typeof value === "number" ? value : undefined;
+      },
+      skipPair,
+    );
 }
 
-function realtimeMetric(
-  meta: Omit<MetricDescriptorMeta, "dimension">,
-  pickField: (row: EpochRealtimeRow) => number | undefined,
-): MetricDescriptor {
-  return pairedRowDescriptor(
-    { ...meta, dimension: "Realtime" },
-    largestRealtimeDeclaration,
-    sharedRealtimeDeclaration,
-    pickField,
-  );
-}
-
-function hydrationMetric(
-  meta: Omit<MetricDescriptorMeta, "dimension">,
-  pickField: (row: EpochHydrationRow) => number | undefined,
-): MetricDescriptor {
-  return pairedRowDescriptor(
-    { ...meta, dimension: "Hydration" },
-    largestHydrationRow,
-    sharedHydrationRow,
-    pickField,
-  );
-}
+const reloadMetric = probeMetric(
+  "Reload",
+  settledReloadRow,
+  sharedSettledReload,
+);
+const realtimeMetric = probeMetric(
+  "Realtime",
+  largestRealtimeDeclaration,
+  sharedRealtimeDeclaration,
+);
+const groupShrinkMetric = probeMetric(
+  "Rotations",
+  (s) => largestRotationPhase(s, "group-shrink"),
+  (b, a) => sharedRotationPhase(b, a, "group-shrink"),
+);
+const freshReaderMetric = probeMetric(
+  "Rotations",
+  (s) => largestRotationPhase(s, "fresh-reader-hydration"),
+  (b, a) => sharedRotationPhase(b, a, "fresh-reader-hydration"),
+);
+const firstUnlinkMetric = probeMetric(
+  "Baselines",
+  (s) => largestBaselinePhase(s, "first-unlink-rotate"),
+  (b, a) => sharedBaselinePhase(b, a, "first-unlink-rotate"),
+);
+const hydrationMetric = probeMetric(
+  "Hydration",
+  largestHydrationRow,
+  sharedHydrationRow,
+);
 
 /**
  * The scaled probes' rows of the scorecard: one actor, so exact counts. The
@@ -76,7 +97,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 0,
     },
-    (r) => r.medianRequests,
+    "medianRequests",
   ),
   reloadMetric(
     {
@@ -86,7 +107,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 0.5,
     },
-    (r) => r.medianResponseBytes,
+    "medianResponseBytes",
   ),
   reloadMetric(
     {
@@ -97,7 +118,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       // A repeat of one revision moved this by two bytes in 587,356.
       noiseThresholdPct: 0.1,
     },
-    (r) => r.medianPgBytesReturned,
+    "medianPgBytesReturned",
   ),
   reloadMetric(
     {
@@ -107,7 +128,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 0,
     },
-    (r) => r.medianApiStatements,
+    "medianApiStatements",
   ),
   reloadMetric(
     {
@@ -117,7 +138,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 0,
     },
-    (r) => r.medianClientStatements,
+    "medianClientStatements",
   ),
   realtimeMetric(
     {
@@ -127,7 +148,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 0,
     },
-    (r) => r.statements,
+    "statements",
   ),
   realtimeMetric(
     {
@@ -137,25 +158,21 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 0.5,
     },
-    (r) => r.bytesReturned,
+    "bytesReturned",
   ),
-  pairedRowDescriptor(
+  groupShrinkMetric(
     {
       key: "rotations.groupShrink.pgStatements",
-      dimension: "Rotations",
       label: "Rotation group-shrink PG statements",
       unit: "stmts",
       direction: "lower-is-better",
       noiseThresholdPct: 0.5,
     },
-    (s) => largestRotationPhase(s, "group-shrink"),
-    (b, a) => sharedRotationPhase(b, a, "group-shrink"),
-    (r) => r.medianPgStatements,
+    "medianPgStatements",
   ),
-  pairedRowDescriptor(
+  freshReaderMetric(
     {
       key: "rotations.freshReader.requests",
-      dimension: "Rotations",
       label: "Rotation fresh-reader requests",
       unit: "reqs",
       direction: "lower-is-better",
@@ -166,14 +183,11 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       // 1.8% and two are 3.5%.
       noiseThresholdPct: 2,
     },
-    (s) => largestRotationPhase(s, "fresh-reader-hydration"),
-    (b, a) => sharedRotationPhase(b, a, "fresh-reader-hydration"),
-    (r) => r.medianRequests,
+    "medianRequests",
   ),
-  pairedRowDescriptor(
+  freshReaderMetric(
     {
       key: "rotations.freshReader.pgBytesReturned",
-      dimension: "Rotations",
       label: "Rotation fresh-reader PG bytes returned",
       unit: "B",
       direction: "lower-is-better",
@@ -184,24 +198,19 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       // requests is a change, and its bytes are compared.
       noiseThresholdPct: 0.1,
     },
-    (s) => largestRotationPhase(s, "fresh-reader-hydration"),
-    (b, a) => sharedRotationPhase(b, a, "fresh-reader-hydration"),
-    (r) => r.medianPgBytesReturned,
+    "medianPgBytesReturned",
     (beforeRow, afterRow) =>
       Math.abs(beforeRow.medianRequests - afterRow.medianRequests) === 1,
   ),
-  pairedRowDescriptor(
+  firstUnlinkMetric(
     {
       key: "baselines.firstUnlink.pgStatements",
-      dimension: "Baselines",
       label: "Baseline first-unlink PG statements",
       unit: "stmts",
       direction: "lower-is-better",
       noiseThresholdPct: 1.5,
     },
-    (s) => largestBaselinePhase(s, "first-unlink-rotate"),
-    (b, a) => sharedBaselinePhase(b, a, "first-unlink-rotate"),
-    (r) => r.medianPgStatements,
+    "medianPgStatements",
   ),
   hydrationMetric(
     {
@@ -211,7 +220,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 1,
     },
-    (r) => r.medianRequests,
+    "medianRequests",
   ),
   hydrationMetric(
     {
@@ -221,7 +230,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 2,
     },
-    (r) => r.medianSerialRequests,
+    "medianSerialRequests",
   ),
   hydrationMetric(
     {
@@ -231,7 +240,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 10,
     },
-    (r) => r.medianTotalMs,
+    "medianTotalMs",
   ),
   hydrationMetric(
     {
@@ -241,7 +250,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 0.5,
     },
-    (r) => r.medianResponseBytes,
+    "medianResponseBytes",
   ),
   hydrationMetric(
     {
@@ -251,7 +260,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 0.5,
     },
-    (r) => r.medianPgStatements,
+    "medianPgStatements",
   ),
   hydrationMetric(
     {
@@ -261,7 +270,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 0.5,
     },
-    (r) => r.medianPgBytesReturned,
+    "medianPgBytesReturned",
   ),
   hydrationMetric(
     {
@@ -271,6 +280,6 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       direction: "lower-is-better",
       noiseThresholdPct: 0.5,
     },
-    (r) => r.medianLocalStatements,
+    "medianLocalStatements",
   ),
 ];

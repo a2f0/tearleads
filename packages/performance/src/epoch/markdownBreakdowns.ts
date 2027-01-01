@@ -34,80 +34,85 @@ export function formatMarkdownTable(
   ];
 }
 
+function renderBreakdownTable(
+  heading: string,
+  header: readonly string[],
+  rows: readonly (readonly string[])[],
+  numeric: readonly boolean[],
+): string[] {
+  return ["", heading, "", ...formatMarkdownTable(header, rows, numeric)];
+}
+
 function renderCanaryBreakdown(latest: EpochSnapshot): string[] {
   if (!latest.canaries) return [];
-  return [
-    "",
+  return renderBreakdownTable(
     "## Latest Per-Canary Breakdown",
-    "",
-    ...formatMarkdownTable(
-      [
-        "Canary",
-        "Reqs",
-        "Req B",
-        "Res B",
-        "Redundant B",
-        "Head Re-reads",
-        "API Stmts",
-        "Pure Repeats",
-        "Client SQL",
-      ],
-      latest.canaries.byCanary.map((item) => [
-        `\`${item.canary}\``,
-        fmtMaybeNum(item.requests),
-        fmtMaybeNum(item.requestBytes),
-        fmtMaybeNum(item.responseBytes),
-        fmtMaybeNum(item.redundantBytes),
-        fmtMaybeNum(item.exactHeadRereads),
-        fmtMaybeNum(item.apiStatements),
-        fmtMaybeNum(item.apiPureReadRepeats),
-        fmtMaybeNum(item.clientSqlStatements),
-      ]),
-      [false, true, true, true, true, true, true, true, true],
-    ),
-  ];
+    [
+      "Canary",
+      "Reqs",
+      "Req B",
+      "Res B",
+      "Redundant B",
+      "Head Re-reads",
+      "API Stmts",
+      "Pure Repeats",
+      "Client SQL",
+    ],
+    latest.canaries.byCanary.map((item) => [
+      `\`${item.canary}\``,
+      ...[
+        item.requests,
+        item.requestBytes,
+        item.responseBytes,
+        item.redundantBytes,
+        item.exactHeadRereads,
+        item.apiStatements,
+        item.apiPureReadRepeats,
+        item.clientSqlStatements,
+      ].map(fmtMaybeNum),
+    ]),
+    [false, true, true, true, true, true, true, true, true],
+  );
 }
 
 function renderScenarioBreakdown(latest: EpochSnapshot): string[] {
   if (!latest.scenarios) return [];
-  return [
-    "",
+  return renderBreakdownTable(
     "## Latest Multi-Party Scenarios (`bob-and-alice`)",
-    "",
-    ...formatMarkdownTable(
-      [
-        "Scenario",
-        "Reqs",
-        "409s",
-        "Req B",
-        "Res B",
-        "API Stmts",
-        "Pure Repeats",
-        "Client SQL",
-      ],
-      latest.scenarios.byScenario.map((item) => [
-        `\`${item.scenario}\``,
-        fmtNum(item.requests),
-        fmtNum(item.conflicts),
-        fmtNum(item.requestBytes),
-        fmtNum(item.responseBytes),
-        fmtMaybeNum(item.apiStatements),
-        fmtMaybeNum(item.pureReadRepeats),
-        fmtMaybeNum(item.clientSqlStatements),
-      ]),
-      [false, true, true, true, true, true, true, true],
-    ),
-  ];
+    [
+      "Scenario",
+      "Reqs",
+      "409s",
+      "Req B",
+      "Res B",
+      "API Stmts",
+      "Pure Repeats",
+      "Client SQL",
+    ],
+    latest.scenarios.byScenario.map((item) => [
+      `\`${item.scenario}\``,
+      ...[
+        item.requests,
+        item.conflicts,
+        item.requestBytes,
+        item.responseBytes,
+      ].map(fmtNum),
+      ...[
+        item.apiStatements,
+        item.pureReadRepeats,
+        item.clientSqlStatements,
+      ].map(fmtMaybeNum),
+    ]),
+    [false, true, true, true, true, true, true, true],
+  );
 }
 
 function renderProbeBreakdowns(latest: EpochSnapshot): string[] {
   const lines: string[] = [];
   if (latest.reload && latest.reload.length > 0) {
     lines.push(
-      "",
-      "## Latest Reload Scaling",
-      "",
-      ...formatMarkdownTable(
+      ...renderBreakdownTable(
+        "## Latest Reload Scaling",
         [
           "Docs",
           "Folders",
@@ -123,10 +128,12 @@ function renderProbeBreakdowns(latest: EpochSnapshot): string[] {
           fmtNum(row.documents),
           fmtNum(row.folders),
           row.reload,
-          fmtNum(row.medianRequests),
-          fmtNum(row.medianSettledMs),
-          fmtNum(row.medianApiStatements),
-          fmtNum(row.medianClientStatements),
+          ...[
+            row.medianRequests,
+            row.medianSettledMs,
+            row.medianApiStatements,
+            row.medianClientStatements,
+          ].map(fmtNum),
           fmtOptional(row.medianResponseBytes),
           fmtOptional(row.medianPgBytesReturned),
         ]),
@@ -136,10 +143,8 @@ function renderProbeBreakdowns(latest: EpochSnapshot): string[] {
   }
   if (latest.realtime && latest.realtime.length > 0) {
     lines.push(
-      "",
-      "## Latest Realtime Hub Scaling",
-      "",
-      ...formatMarkdownTable(
+      ...renderBreakdownTable(
+        "## Latest Realtime Hub Scaling",
         [
           "Folders",
           "Pass",
@@ -152,11 +157,13 @@ function renderProbeBreakdowns(latest: EpochSnapshot): string[] {
         latest.realtime.map((row) => [
           fmtNum(row.size),
           row.pass,
-          fmtNum(row.medianDurationMs),
-          fmtNum(row.medianCpuMs),
-          fmtNum(row.statements),
-          fmtNum(row.rows),
-          fmtNum(row.bytesReturned),
+          ...[
+            row.medianDurationMs,
+            row.medianCpuMs,
+            row.statements,
+            row.rows,
+            row.bytesReturned,
+          ].map(fmtNum),
         ]),
         [true, false, true, true, true, true, true],
       ),
@@ -169,10 +176,8 @@ function renderScalingProbeTables(latest: EpochSnapshot): string[] {
   const lines: string[] = [];
   if (latest.rotations && latest.rotations.length > 0) {
     lines.push(
-      "",
-      "## Latest Rotation & Revocation Scaling",
-      "",
-      ...formatMarkdownTable(
+      ...renderBreakdownTable(
+        "## Latest Rotation & Revocation Scaling",
         [
           "Phase",
           "Rotations",
@@ -186,11 +191,13 @@ function renderScalingProbeTables(latest: EpochSnapshot): string[] {
         ],
         latest.rotations.map((row) => [
           `\`${row.phase}\``,
-          fmtNum(row.rotations),
-          fmtNum(row.depth),
-          fmtNum(row.medianRequests),
-          fmtNum(row.maxConflicts),
-          fmtNum(row.medianPgStatements),
+          ...[
+            row.rotations,
+            row.depth,
+            row.medianRequests,
+            row.maxConflicts,
+            row.medianPgStatements,
+          ].map(fmtNum),
           fmtOptional(row.medianPgBytesReturned),
           fmtNum(row.medianLocalSqlCalls),
           fmtNum(row.medianWallMs),
@@ -201,10 +208,8 @@ function renderScalingProbeTables(latest: EpochSnapshot): string[] {
   }
   if (latest.baselines && latest.baselines.length > 0) {
     lines.push(
-      "",
-      "## Latest Rotation Baseline Scaling",
-      "",
-      ...formatMarkdownTable(
+      ...renderBreakdownTable(
+        "## Latest Rotation Baseline Scaling",
         [
           "Phase",
           "MiB",
@@ -220,10 +225,12 @@ function renderScalingProbeTables(latest: EpochSnapshot): string[] {
           fmtNum(row.sizeMiB),
           row.race ? "yes" : "no",
           row.baselineMode ?? "—",
-          fmtNum(row.medianRequests),
-          fmtNum(row.medianPgStatements),
-          fmtNum(row.medianLocalSqlCalls),
-          fmtNum(row.peakRssDeltaMiB),
+          ...[
+            row.medianRequests,
+            row.medianPgStatements,
+            row.medianLocalSqlCalls,
+            row.peakRssDeltaMiB,
+          ].map(fmtNum),
         ]),
         [false, true, false, false, true, true, true, true],
       ),
@@ -234,42 +241,40 @@ function renderScalingProbeTables(latest: EpochSnapshot): string[] {
 
 function renderHydrationBreakdown(latest: EpochSnapshot): string[] {
   if (!latest.hydration || latest.hydration.length === 0) return [];
-  return [
-    "",
+  return renderBreakdownTable(
     "## Latest Cold Hydration Scaling",
-    "",
-    ...formatMarkdownTable(
+    [
+      "Folders",
+      "Docs",
+      "Latency ms",
+      "Reqs",
+      "Serial",
+      "Total ms",
+      "List ms",
+      "Metadata ms",
+      "Resp B",
+      "PG Stmts",
+      "PG B",
+      "Local SQL",
+    ],
+    latest.hydration.map((row) =>
       [
-        "Folders",
-        "Docs",
-        "Latency ms",
-        "Reqs",
-        "Serial",
-        "Total ms",
-        "List ms",
-        "Metadata ms",
-        "Resp B",
-        "PG Stmts",
-        "PG B",
-        "Local SQL",
-      ],
-      latest.hydration.map((row) => [
-        fmtNum(row.folders),
-        fmtNum(row.documents),
-        fmtNum(row.latencyMs),
-        fmtNum(row.medianRequests),
-        fmtNum(row.medianSerialRequests),
-        fmtNum(row.medianTotalMs),
-        fmtNum(row.medianListMs),
-        fmtNum(row.medianMetadataMs),
-        fmtNum(row.medianResponseBytes),
-        fmtNum(row.medianPgStatements),
-        fmtNum(row.medianPgBytesReturned),
-        fmtNum(row.medianLocalStatements),
-      ]),
-      [true, true, true, true, true, true, true, true, true, true, true, true],
+        row.folders,
+        row.documents,
+        row.latencyMs,
+        row.medianRequests,
+        row.medianSerialRequests,
+        row.medianTotalMs,
+        row.medianListMs,
+        row.medianMetadataMs,
+        row.medianResponseBytes,
+        row.medianPgStatements,
+        row.medianPgBytesReturned,
+        row.medianLocalStatements,
+      ].map(fmtNum),
     ),
-  ];
+    Array<boolean>(12).fill(true),
+  );
 }
 
 /** Renders the latest snapshot's per-canary, scenario, and probe tables. */

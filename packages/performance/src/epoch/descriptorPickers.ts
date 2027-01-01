@@ -187,100 +187,77 @@ export function sharedScenarioSumPair(
   );
 }
 
-export function settledReloadRow(snapshot: EpochSnapshot) {
-  return largestRow(
-    snapshot.reload?.filter((row) => row.reload === "settled"),
-    (a, b) => b.documents - a.documents || b.folders - a.folders,
-  );
-}
-
-export function sharedSettledReload(
-  before: EpochSnapshot,
-  after: EpochSnapshot,
+function createRowPickers<TRow, TArgs extends readonly unknown[]>(
+  selectRows: (
+    snapshot: EpochSnapshot,
+    ...args: TArgs
+  ) => readonly TRow[] | undefined,
+  compare: (a: TRow, b: TRow) => number,
+  keyOf: (row: TRow) => string,
+  rankOf: (row: TRow) => number,
 ) {
-  return largestSharedRow(
-    before.reload?.filter((row) => row.reload === "settled"),
-    after.reload?.filter((row) => row.reload === "settled"),
-    (r) => `${r.documents}:${r.folders}`,
-    (r) => r.documents * 1_000_000 + r.folders,
-  );
+  return {
+    largest: (snapshot: EpochSnapshot, ...args: TArgs) =>
+      largestRow(selectRows(snapshot, ...args), compare),
+    shared: (before: EpochSnapshot, after: EpochSnapshot, ...args: TArgs) =>
+      largestSharedRow(
+        selectRows(before, ...args),
+        selectRows(after, ...args),
+        keyOf,
+        rankOf,
+      ),
+  };
 }
 
-export function largestRealtimeDeclaration(snapshot: EpochSnapshot) {
-  return largestRow(
-    snapshot.realtime?.filter((row) => row.pass === "declaration"),
-    (a, b) => b.size - a.size,
-  );
-}
+const reloadPickers = createRowPickers(
+  (snapshot) => snapshot.reload?.filter((row) => row.reload === "settled"),
+  (a, b) => b.documents - a.documents || b.folders - a.folders,
+  (r) => `${r.documents}:${r.folders}`,
+  (r) => r.documents * 1_000_000 + r.folders,
+);
 
-export function sharedRealtimeDeclaration(
-  before: EpochSnapshot,
-  after: EpochSnapshot,
-) {
-  return largestSharedRow(
-    before.realtime?.filter((row) => row.pass === "declaration"),
-    after.realtime?.filter((row) => row.pass === "declaration"),
-    (r) => `${r.size}`,
-    (r) => r.size,
-  );
-}
+export const settledReloadRow = reloadPickers.largest;
+export const sharedSettledReload = reloadPickers.shared;
 
-export function largestRotationPhase(snapshot: EpochSnapshot, phase: string) {
-  return largestRow(
+const realtimePickers = createRowPickers(
+  (snapshot) => snapshot.realtime?.filter((row) => row.pass === "declaration"),
+  (a, b) => b.size - a.size,
+  (r) => `${r.size}`,
+  (r) => r.size,
+);
+
+export const largestRealtimeDeclaration = realtimePickers.largest;
+export const sharedRealtimeDeclaration = realtimePickers.shared;
+
+const rotationPickers = createRowPickers(
+  (snapshot, phase: string) =>
     snapshot.rotations?.filter((row) => row.phase === phase),
-    (a, b) => b.rotations - a.rotations || b.depth - a.depth,
-  );
-}
+  (a, b) => b.rotations - a.rotations || b.depth - a.depth,
+  (r) => `${r.rotations}:${r.depth}`,
+  (r) => r.rotations * 1000 + r.depth,
+);
 
-export function sharedRotationPhase(
-  before: EpochSnapshot,
-  after: EpochSnapshot,
-  phase: string,
-) {
-  return largestSharedRow(
-    before.rotations?.filter((row) => row.phase === phase),
-    after.rotations?.filter((row) => row.phase === phase),
-    (r) => `${r.rotations}:${r.depth}`,
-    (r) => r.rotations * 1000 + r.depth,
-  );
-}
+export const largestRotationPhase = rotationPickers.largest;
+export const sharedRotationPhase = rotationPickers.shared;
 
-export function largestBaselinePhase(snapshot: EpochSnapshot, phase: string) {
-  return largestRow(
+const baselinePickers = createRowPickers(
+  (snapshot, phase: string) =>
     snapshot.baselines?.filter((row) => row.phase === phase),
-    (a, b) => b.sizeMiB - a.sizeMiB || Number(b.race) - Number(a.race),
-  );
-}
+  (a, b) => b.sizeMiB - a.sizeMiB || Number(b.race) - Number(a.race),
+  (r) => `${r.sizeMiB}:${r.race}`,
+  (r) => r.sizeMiB * 10 + (r.race ? 1 : 0),
+);
 
-export function sharedBaselinePhase(
-  before: EpochSnapshot,
-  after: EpochSnapshot,
-  phase: string,
-) {
-  return largestSharedRow(
-    before.baselines?.filter((row) => row.phase === phase),
-    after.baselines?.filter((row) => row.phase === phase),
-    (r) => `${r.sizeMiB}:${r.race}`,
-    (r) => r.sizeMiB * 10 + (r.race ? 1 : 0),
-  );
-}
+export const largestBaselinePhase = baselinePickers.largest;
+export const sharedBaselinePhase = baselinePickers.shared;
 
-export function largestHydrationRow(snapshot: EpochSnapshot) {
-  return largestRow(
-    snapshot.hydration?.filter((row) => row.documents === 0),
-    (a, b) =>
-      b.folders - a.folders || b.fanout - a.fanout || b.latencyMs - a.latencyMs,
-  );
-}
+const hydrationPickers = createRowPickers(
+  (snapshot) => snapshot.hydration?.filter((row) => row.documents === 0),
+  (a, b) =>
+    b.folders - a.folders || b.fanout - a.fanout || b.latencyMs - a.latencyMs,
+  (r) => `${r.folders}:${r.fanout}:${r.latencyMs}`,
+  (r) => r.folders * 100_000_000 + r.fanout * 100_000 + r.latencyMs,
+);
 
-export function sharedHydrationRow(
-  before: EpochSnapshot,
-  after: EpochSnapshot,
-) {
-  return largestSharedRow(
-    before.hydration?.filter((row) => row.documents === 0),
-    after.hydration?.filter((row) => row.documents === 0),
-    (r) => `${r.folders}:${r.fanout}:${r.latencyMs}`,
-    (r) => r.folders * 100_000_000 + r.fanout * 100_000 + r.latencyMs,
-  );
-}
+export const largestHydrationRow = hydrationPickers.largest;
+export const sharedHydrationRow = hydrationPickers.shared;

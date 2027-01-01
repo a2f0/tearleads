@@ -104,18 +104,36 @@ test("annotate refuses a snapshot that was never recorded, and a call that chang
   ).rejects.toThrow("has no snapshot '009-missing'");
   expect(await read("manifest.json")).toBe(manifest);
 
-  expect(() => parseEpochOptions(["annotate", "--id", "001-step"])).toThrow(
-    "annotate needs --pr, --issues, --notes, --agent, or --effort.",
-  );
-  expect(() =>
-    parseEpochOptions(["annotate", "--id", "001-step", "--notes", "  "]),
-  ).toThrow("--notes must not be empty.");
-  expect(() =>
-    parseEpochOptions(["annotate", "--id", "001-step", "--agent", "  "]),
-  ).toThrow("--agent must not be empty.");
-  expect(() =>
-    parseEpochOptions(["annotate", "--id", "001-step", "--effort", "  "]),
-  ).toThrow("--effort must not be empty.");
+  const invalidCases: readonly (readonly [readonly string[], string])[] = [
+    [
+      ["annotate", "--id", "001-step"],
+      "annotate needs --pr, --issues, --notes, --agent, or --effort.",
+    ],
+    [
+      ["annotate", "--id", "001-step", "--notes", "  "],
+      "--notes must not be empty.",
+    ],
+    [
+      ["annotate", "--id", "001-step", "--agent", "  "],
+      "--agent must not be empty.",
+    ],
+    [
+      ["annotate", "--id", "001-step", "--effort", "  "],
+      "--effort must not be empty.",
+    ],
+    [["annotate", "--pr", "42"], "--id is required."],
+    [
+      ["annotate", "--id", "001-step", "--pr", "0"],
+      "--pr must be a positive integer.",
+    ],
+    [
+      ["annotate", "--id", "001-step", "--label", "x"],
+      "Unknown option: --label",
+    ],
+  ];
+  for (const [args, message] of invalidCases) {
+    expect(() => parseEpochOptions(args)).toThrow(message);
+  }
   // Repeated, --issues adds to the list, as it does for record.
   expect(
     parseEpochOptions([
@@ -128,15 +146,6 @@ test("annotate refuses a snapshot that was never recorded, and a call that chang
       "#3,9",
     ]),
   ).toEqual({ mode: "annotate", id: "a", issues: [3, 9] });
-  expect(() => parseEpochOptions(["annotate", "--pr", "42"])).toThrow(
-    "--id is required.",
-  );
-  expect(() =>
-    parseEpochOptions(["annotate", "--id", "001-step", "--pr", "0"]),
-  ).toThrow("--pr must be a positive integer.");
-  expect(() =>
-    parseEpochOptions(["annotate", "--id", "001-step", "--label", "x"]),
-  ).toThrow("Unknown option: --label");
   expect(
     parseEpochOptions(["annotate", "--epoch", "3", "--id", "a", "--pr", "5"]),
   ).toEqual({ mode: "annotate", epoch: 3, id: "a", pr: 5 });
@@ -252,4 +261,133 @@ test("record and annotate persist agent and effort in snapshots, manifests, and 
   await expect(
     runEpochCommand(["annotate", "--id", "001-step", "--pr", "56"], host),
   ).rejects.toThrow("field 'agent' must not be empty");
+});
+
+test("annotate --pr preserves recorded JSON key order across nested snapshot sections", async () => {
+  const { host, read } = await recordedLedger();
+  const snapPath = join(host.resultsDir, "epoch-2/snapshots/001-step.json");
+  const { plans, ...baseWithoutPlans } = JSON.parse(
+    await read("snapshots/001-step.json"),
+  ) as Record<string, unknown>;
+  const fullSnapshot = {
+    ...baseWithoutPlans,
+    inventory: {
+      postgres: {
+        tables: 50,
+        columns: 400,
+        indexes: 120,
+        migrations: 12,
+        duplicateIndexes: 1,
+        unreadTables: 0,
+        unreadColumns: 0,
+      },
+      sqlite: {
+        totalTables: 40,
+        sdkTables: 35,
+        appProjectionTables: 5,
+        columns: 300,
+        indexes: 60,
+        duplicateIndexes: 0,
+        unreadTables: 0,
+        unreadColumns: 0,
+      },
+      openapi: {
+        paths: 80,
+        operations: 90,
+        distinctResponseFields: 300,
+        unreadResponseFieldLeads: 0,
+        unreadFields: [],
+      },
+      canaries: {
+        budgetAssertions: 15,
+        driftedPhases: 0,
+        maxHeadroom: 0,
+        totalHeadroom: 0,
+      },
+    },
+    canaries: {
+      canaryCount: 1,
+      wallMs: 2000,
+      requests: 10,
+      requestBytes: 400,
+      responseBytes: 800,
+      redundantBytes: 40,
+      echoBytes: 20,
+      redeliveredBytes: 10,
+      reDownloadedUploadBytes: 10,
+      exactHeadRereads: 1,
+      manifestCitations: 50,
+      wsHints: 2,
+      apiStatements: 100,
+      apiTxStatements: 60,
+      apiLockHoldStatements: 40,
+      apiSameKeyRepeats: 5,
+      apiPureReadRepeats: 2,
+      clientSqlStatements: 200,
+      clientSqlInLock: 100,
+      clientSqlDurationMs: 50,
+      clientSqlMutations: 20,
+      clientSqlTxControls: 30,
+      clientSqlMaxHoldMs: 10,
+      clientSqlMaxWaitMs: 5,
+      topApiRoutes: [],
+      topClientQueries: [],
+      byCanary: [
+        {
+          canary: "Alpha",
+          wallMs: 2000,
+          requests: 10,
+          requestBytes: 400,
+          responseBytes: 800,
+          redundantBytes: 40,
+          exactHeadRereads: 1,
+          apiStatements: 100,
+          apiTxStatements: 60,
+          apiPureReadRepeats: 2,
+          clientSqlStatements: 200,
+          clientSqlMaxHoldMs: 10,
+        },
+      ],
+    },
+    plans,
+    rotations: [
+      {
+        phase: "group-shrink",
+        rotations: 10,
+        depth: 3,
+        medianWallMs: 50,
+        medianRequests: 4,
+        maxConflicts: 0,
+        medianPgStatements: 80,
+        medianLocalSqlCalls: 120,
+      },
+    ],
+    baselines: [
+      {
+        phase: "first-unlink-rotate",
+        sizeMiB: 10,
+        race: false,
+        baselineMode: "full",
+        medianWallMs: 200,
+        medianRequests: 12,
+        maxConflicts: 0,
+        medianPgStatements: 140,
+        medianLocalSqlCalls: 220,
+        peakRssDeltaMiB: 30,
+      },
+    ],
+  };
+  const beforeText = `${JSON.stringify(fullSnapshot, null, 2)}\n`;
+  await writeFile(snapPath, beforeText);
+
+  expect(
+    await runEpochCommand(["annotate", "--id", "001-step", "--pr", "77"], host),
+  ).toBe(0);
+
+  const afterText = await read("snapshots/001-step.json");
+  const expectedText = beforeText.replace(
+    '  "dirty": false,\n',
+    '  "dirty": false,\n  "pr": 77,\n',
+  );
+  expect(afterText).toBe(expectedText);
 });

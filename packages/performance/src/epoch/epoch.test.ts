@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { compareSnapshots } from "./analyze";
+import { createEpochSnapshotBase } from "./epochTestFixtures";
 import {
   formatComparisonMarkdown,
   formatEpochTrendsMarkdown,
@@ -13,15 +14,11 @@ import {
 } from "./schema";
 
 function sampleSnapshot(overrides: Partial<EpochSnapshot> = {}): EpochSnapshot {
-  return {
-    schemaVersion: EPOCH_SCHEMA_VERSION,
-    epoch: CURRENT_EPOCH,
+  return createEpochSnapshotBase({
     id: "000-baseline",
     label: "Initial baseline",
-    kind: "baseline",
     recordedAt: "2026-11-27T22:00:00.000Z",
     revision: "53819b364768ac87e42c4fe48c5d41e7b8ad1ec9",
-    dirty: false,
     issues: [3396],
     runtime: { bun: "1.4.3", platform: "darwin", arch: "arm64", cpu: "M2 Pro" },
     inventory: {
@@ -97,7 +94,7 @@ function sampleSnapshot(overrides: Partial<EpochSnapshot> = {}): EpochSnapshot {
       flagged: [],
     },
     ...overrides,
-  };
+  });
 }
 
 describe("compareSnapshots", () => {
