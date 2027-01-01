@@ -21,11 +21,6 @@ import type {
 } from "@tearleads/validators/response";
 import type { ApiNetworkError } from "../networkFailure";
 import { bindPrototypeMethods } from "../requestInternals";
-import {
-  destroySession as authDestroySession,
-  listSessions as authListSessions,
-  logout as authLogout,
-} from "../routes/auth/session";
 import type { SessionBoundary } from "../sessionRenewal";
 import type { HttpMethod, RequestResult } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
@@ -167,28 +162,20 @@ export class SessionArea {
   }
 
   listSessions() {
-    return this.context.send(
-      authListSessions,
-      authListSessions.path,
-      listSessionsOperation,
-    );
+    return this.context.send(listSessionsOperation, { params: {} });
   }
 
   destroySession(sessionId: string) {
-    return this.context.send(
-      authDestroySession,
-      authDestroySession.path(sessionId),
-      destroySessionOperation,
-    );
+    return this.context.send(destroySessionOperation, {
+      params: { sessionId },
+    });
   }
 
   /** Revokes the current session, or the one `authToken` names. */
   logout(authToken?: string) {
     return this.context.send(
-      authLogout,
-      authLogout.path,
       logoutOperation,
-      undefined,
+      { params: {} },
       {
         retryOnSessionExpired: false,
         ...(authToken

@@ -1,19 +1,11 @@
 import type { z } from "zod";
 import {
-  isStripeCheckoutRequest,
-  isStripeCheckoutSessionRequest,
-  isStripePlanChangeRequest,
   StripeCheckoutRequestSchema,
   StripeCheckoutSessionRequestSchema,
   StripePlanChangeRequestSchema,
 } from "../request";
 import {
   BillingErrorResponseSchema,
-  isStripeCancelResponse,
-  isStripeCheckoutIntentResponse,
-  isStripeCheckoutOptionsResponse,
-  isStripeCheckoutSessionResponse,
-  isStripePlanChangeResponse,
   StripeCancelResponseSchema,
   StripeCheckoutErrorResponseSchema,
   StripeCheckoutIntentResponseSchema,
@@ -108,17 +100,3 @@ export const changeStripePlanOperation = defineJsonOperation({
   path: "/organizations/{organizationId}/billing/stripe/plan",
   responses: { 200: StripePlanChangeResponseSchema },
 });
-
-export const isGetStripeCheckoutOptionsOperationResponse =
-  isStripeCheckoutOptionsResponse;
-export const isCreateStripeCheckoutOperationRequest = isStripeCheckoutRequest;
-export const isCreateStripeCheckoutOperationResponse =
-  isStripeCheckoutIntentResponse;
-export const isCreateStripeCheckoutSessionOperationRequest =
-  isStripeCheckoutSessionRequest;
-export const isCreateStripeCheckoutSessionOperationResponse =
-  isStripeCheckoutSessionResponse;
-export const isCancelStripeSubscriptionOperationResponse =
-  isStripeCancelResponse;
-export const isChangeStripePlanOperationRequest = isStripePlanChangeRequest;
-export const isChangeStripePlanOperationResponse = isStripePlanChangeResponse;

@@ -6,9 +6,6 @@ import {
   DocumentCreateRequestSchema,
   DocumentLinkSetMutationRequestSchema,
   DocumentPurgeRequestSchema,
-  isDocumentCreateRequest,
-  isDocumentLinkSetMutationRequest,
-  isDocumentPurgeRequest,
   OptionalKnownTransparencyCheckpointsHeadersSchema,
 } from "../request";
 import {
@@ -17,10 +14,6 @@ import {
   DocumentMutationFailureResponseSchema,
   DocumentPurgeProofResponseSchema,
   DocumentPurgeResponseSchema,
-  isDocumentCreateResponse,
-  isDocumentLinkSetMutationResponse,
-  isDocumentPurgeProofResponse,
-  isDocumentPurgeResponse,
 } from "../response";
 import {
   PrincipalHistoryPreparationFailureResponseSchema,
@@ -181,14 +174,3 @@ export const getDocumentPurgeProofOperation = defineJsonOperation({
     ...transparencyProofOperationRefinements,
   ],
 });
-
-export const isCreateDocumentOperationRequest = isDocumentCreateRequest;
-export const isCreateDocumentOperationResponse = isDocumentCreateResponse;
-export const isDocumentLinkSetMutationOperationRequest =
-  isDocumentLinkSetMutationRequest;
-export const isDocumentLinkSetMutationOperationResponse =
-  isDocumentLinkSetMutationResponse;
-export const isPurgeDocumentOperationRequest = isDocumentPurgeRequest;
-export const isPurgeDocumentOperationResponse = isDocumentPurgeResponse;
-export const isGetDocumentPurgeProofOperationResponse =
-  isDocumentPurgeProofResponse;

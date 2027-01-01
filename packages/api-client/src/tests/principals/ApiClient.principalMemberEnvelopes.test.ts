@@ -72,13 +72,14 @@ testApiClient("an unknown state is an HTTP 404 failure", async () => {
 // A 200 naming another state is served material that fails verification, so
 // it must stay distinguishable from an availability failure.
 testApiClient(
-  "envelopes of another state are shape failures, unlike HTTP errors",
+  "envelopes of another state, or without their keys, are shape failures, unlike HTTP errors",
   async () => {
     for (const [status, body, kind] of [
       [403, { error: "Principal policy access denied" }, "http"],
       [500, { error: "Internal server error" }, "http"],
       [200, { ...envelopes, stateHash: "d".repeat(64) }, "shape"],
       [200, { ...envelopes, principalId: crypto.randomUUID() }, "shape"],
+      [200, { ...envelopes, envelopes: [{ userId: principalId }] }, "shape"],
     ] as const) {
       serve(status, body);
       const result = await read();

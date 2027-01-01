@@ -7,14 +7,8 @@ import {
 } from "../documentSyncRefinements";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import { OptionalKnownTransparencyCheckpointsHeadersSchema } from "../request";
-import {
-  DocumentSyncRequestSchema,
-  isDocumentSyncRequest,
-} from "../request/document";
-import {
-  isQueryDocumentPullsRequest,
-  QueryDocumentPullsRequestSchema,
-} from "../request/documentPullQuery";
+import { DocumentSyncRequestSchema } from "../request/document";
+import { QueryDocumentPullsRequestSchema } from "../request/documentPullQuery";
 import {
   DocumentNotFoundErrorResponseSchema,
   DocumentSyncBadRequestErrorResponseSchema,
@@ -23,13 +17,8 @@ import {
 import {
   DocumentDekLogResponseSchema,
   DocumentSyncResponseSchema,
-  isDocumentDekLogResponse,
-  isDocumentSyncResponse,
 } from "../response/documents/documentMutation";
-import {
-  isQueryDocumentPullsResponse,
-  QueryDocumentPullsResponseSchema,
-} from "../response/documents/documentPullQuery";
+import { QueryDocumentPullsResponseSchema } from "../response/documents/documentPullQuery";
 import { loosePlainObject } from "../schema";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "../util/documentContentKeyWire";
@@ -146,14 +135,3 @@ export const getDocumentDekLogOperation = defineJsonOperation({
     ...transparencyProofOperationRefinements,
   ],
 });
-
-export const isDocumentSyncOperationRequest = isDocumentSyncRequest;
-
-export const isDocumentSyncOperationResponse = isDocumentSyncResponse;
-
-export const isGetDocumentDekLogOperationResponse = isDocumentDekLogResponse;
-
-export const isQueryDocumentPullsOperationRequest = isQueryDocumentPullsRequest;
-
-export const isQueryDocumentPullsOperationResponse =
-  isQueryDocumentPullsResponse;

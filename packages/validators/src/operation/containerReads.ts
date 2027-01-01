@@ -6,22 +6,15 @@ import {
 } from "../containerReadRefinements";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
-  isListContainerDocumentLanesRequest,
-  isListContainerParentLanesRequest,
   ListContainerDocumentLanesRequestSchema,
   ListContainerParentLanesRequestSchema,
   OptionalKnownTransparencyCheckpointsHeadersSchema,
 } from "../request";
 import {
   ContainerKekLogResponseSchema,
-  isContainerKekLogResponse,
-  isListContainerParentLanesResponse,
   ListContainerParentLanesResponseSchema,
 } from "../response";
-import {
-  isListContainerDocumentLanesResponse,
-  ListContainerDocumentLanesResponseSchema,
-} from "../response/containers/containerDocumentLanes";
+import { ListContainerDocumentLanesResponseSchema } from "../response/containers/containerDocumentLanes";
 import { loosePlainObject } from "../schema";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { MAX_CONTAINER_KEY_EPOCH } from "../util";
@@ -111,13 +104,3 @@ export const listContainerParentLanesOperation = defineJsonOperation({
   responses: { 200: ListContainerParentLanesResponseSchema },
   runtimeRefinements: containerParentLaneRuntimeRefinements,
 });
-
-export const isGetContainerKekLogOperationResponse = isContainerKekLogResponse;
-export const isListContainerDocumentLanesOperationRequest =
-  isListContainerDocumentLanesRequest;
-export const isListContainerDocumentLanesOperationResponse =
-  isListContainerDocumentLanesResponse;
-export const isListContainerParentLanesOperationRequest =
-  isListContainerParentLanesRequest;
-export const isListContainerParentLanesOperationResponse =
-  isListContainerParentLanesResponse;

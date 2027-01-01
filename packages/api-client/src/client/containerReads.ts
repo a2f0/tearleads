@@ -19,14 +19,17 @@ import {
   listContainerParentLanesRequestKey,
 } from "../requestInternals";
 import {
-  type ContainerKekLogOptions,
   containerDocumentLanes,
-  containerKekLog,
   containerParentLanes,
 } from "../routes/containers/reads";
 import type { HttpMethod, RequestResult, RequestResultOptions } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
 import { laneListingRequest } from "./laneListingRequest";
+
+export interface ContainerKekLogOptions {
+  readonly afterKeyEpoch?: number;
+  readonly keyringForEpoch?: number;
+}
 
 interface LaneRouteAdapter<TRequest, TResponse> {
   readonly isResponseForRequest: (
@@ -111,11 +114,13 @@ export class ContainerReadArea {
     containerId: string,
     options: ContainerKekLogOptions = {},
   ) {
-    return this.context.send(
-      containerKekLog,
-      containerKekLog.path(containerId, options),
-      getContainerKekLogOperation,
-    );
+    return this.context.send(getContainerKekLogOperation, {
+      params: { containerId },
+      query: {
+        keyringForEpoch: options.keyringForEpoch,
+        afterKeyEpoch: options.afterKeyEpoch,
+      },
+    });
   }
 
   /** Batched parent-lane listing; see `containerParentLanes.settle`. */

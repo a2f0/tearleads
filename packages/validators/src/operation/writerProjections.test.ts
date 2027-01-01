@@ -10,6 +10,10 @@ import {
   encodeContainerWriterProjectionBatch,
   encodeDocumentWriterProjectionBatch,
 } from "../response";
+import {
+  isQueryContainerWriterProjectionsWireResponse,
+  isQueryDocumentWriterProjectionsWireResponse,
+} from "../response/writerProjectionQuery";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import {
   containerWriterProjectionQueryRuntimeRefinements,
@@ -22,8 +26,6 @@ import {
   jsonRoundTrip,
 } from "./openapi/openApiTestFixtures";
 import {
-  isQueryContainerWriterProjectionsOperationResponse,
-  isQueryDocumentWriterProjectionsOperationResponse,
   queryContainerWriterProjectionsOperation,
   queryDocumentWriterProjectionsOperation,
 } from "./writerProjections";
@@ -76,9 +78,9 @@ test("writer projection query guards validate the hash-cited batch wire", () => 
       { containerId: containerPath.containerId, projection: containerPath },
     ],
   });
-  expect(
-    isQueryContainerWriterProjectionsOperationResponse(containerBatch),
-  ).toBe(true);
+  expect(isQueryContainerWriterProjectionsWireResponse(containerBatch)).toBe(
+    true,
+  );
   const { policyEvidence: documentEvidence, ...documentProjection } =
     createDocumentWriterProjectionResponse();
   const organizationId =
@@ -93,11 +95,11 @@ test("writer projection query guards validate the hash-cited batch wire", () => 
       },
     ],
   });
-  expect(isQueryDocumentWriterProjectionsOperationResponse(documentBatch)).toBe(
+  expect(isQueryDocumentWriterProjectionsWireResponse(documentBatch)).toBe(
     true,
   );
   expect(
-    isQueryContainerWriterProjectionsOperationResponse({
+    isQueryContainerWriterProjectionsWireResponse({
       ...containerBatch,
       bundles: {},
     }),

@@ -8,9 +8,6 @@ import {
   ContainerMutationRequestSchema,
   ContainerReciteRequestSchema,
   ContainerRotationRequestSchema,
-  isContainerCreateWithMetadataDocumentRequest,
-  isContainerMutationRequest,
-  isContainerRotationRequest,
   OptionalKnownTransparencyCheckpointsHeadersSchema,
   OrganizationReadModelHeldCursorQuerySchema,
 } from "../request";
@@ -23,9 +20,6 @@ import {
   ContainerRotationFailureResponseSchema,
   ContainerRotationResponseSchema,
   ContainerShareResponseSchema,
-  isContainerCreateWithMetadataDocumentResponse,
-  isContainerRotationResponse,
-  isContainerShareResponse,
 } from "../response";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { defineJsonOperation, operationFailures } from "./definition";
@@ -189,12 +183,3 @@ export const deleteContainerOperation = defineJsonOperation({
   responses: { 200: ContainerDeleteResponseSchema },
   runtimeRefinements: [...transparencyProofOperationRefinements],
 });
-
-export const isContainerMutationOperationRequest = isContainerMutationRequest;
-export const isShareContainerOperationResponse = isContainerShareResponse;
-export const isContainerRotationOperationRequest = isContainerRotationRequest;
-export const isContainerRotationOperationResponse = isContainerRotationResponse;
-export const isCreateContainerWithMetadataDocumentOperationRequest =
-  isContainerCreateWithMetadataDocumentRequest;
-export const isCreateContainerWithMetadataDocumentOperationResponse =
-  isContainerCreateWithMetadataDocumentResponse;

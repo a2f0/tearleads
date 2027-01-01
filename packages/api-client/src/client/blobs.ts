@@ -22,24 +22,13 @@ import { blobAttachmentSummaryFromStagedBind } from "@tearleads/validators/respo
 import { boundedMetadata } from "../boundedMetadataResponse";
 import { bindPrototypeMethods, cachedRequest } from "../requestInternals";
 import {
-  bindBlobAttachment as blobAttachmentBind,
-  detachBlobAttachment as blobAttachmentDetach,
-} from "../routes/blobs/attachments";
-import {
   type BlobDownloadOptions,
   getBlobBytes,
   getRecoverableDocumentAttachmentBytes,
   type UploadMultipartBlobPartBytesRequest,
 } from "../routes/blobs/get";
-import {
-  getMultipartBlobStage as multipartGet,
-  initiateMultipartBlobStage as multipartInitiate,
-} from "../routes/blobs/multipart";
 import { uploadMultipartBlobPartBytes } from "../routes/blobs/multipartUpload";
-import {
-  listDocumentAttachments as documentAttachmentsList,
-  listRecoverableDocumentAttachments as recoverableDocumentAttachmentsList,
-} from "../routes/documents/attachments";
+import { recoverableAttachmentsPath } from "../routes/documents/attachments";
 import { verificationRequestOptions } from "../sessionRequestInit";
 import type { RequestResultOptions } from "../types";
 import { privateRead } from "../types";
@@ -179,20 +168,16 @@ export class BlobArea {
     options?: RequestResultOptions,
   ) {
     return this.context.send(
-      multipartInitiate,
-      multipartInitiate.path,
       initiateMultipartBlobStageOperation,
-      input,
+      { body: input, params: {} },
       options,
     );
   }
 
   getMultipartBlobStage(stageId: string, options?: RequestResultOptions) {
     return this.context.send(
-      multipartGet,
-      multipartGet.path(stageId),
       getMultipartBlobStageOperation,
-      undefined,
+      { params: { stageId } },
       options,
     );
   }
@@ -281,10 +266,8 @@ export class BlobArea {
   ) {
     return this.attachmentWrite(
       this.context.send(
-        blobAttachmentBind,
-        blobAttachmentBind.path(blobId),
         bindBlobAttachmentOperation,
-        input,
+        { body: input, params: { blobId } },
         options,
       ),
       (response) => this.cacheBlobAttachmentBindResponse(input, response),
@@ -301,10 +284,8 @@ export class BlobArea {
   ) {
     return this.attachmentWrite(
       this.context.send(
-        blobAttachmentDetach,
-        blobAttachmentDetach.path(blobId, bindingId),
         detachBlobAttachmentOperation,
-        input,
+        { body: input, params: { bindingId, blobId } },
         options,
       ),
       this.cacheBlobAttachmentDetachResponse,
@@ -329,10 +310,8 @@ export class BlobArea {
       if (options.boundedListing && !this.context.streamingDownloads)
         return Promise.resolve(null);
       return this.context.send(
-        documentAttachmentsList,
-        documentAttachmentsList.path(documentId),
         listDocumentAttachmentsOperation,
-        undefined,
+        { params: { documentId } },
         {
           [privateRead]: Boolean(options.signal),
           [boundedMetadata]: options.boundedListing
@@ -344,11 +323,9 @@ export class BlobArea {
       );
     }
     return cachedRequest(this.attachmentLists, documentId, () =>
-      this.context.send(
-        documentAttachmentsList,
-        documentAttachmentsList.path(documentId),
-        listDocumentAttachmentsOperation,
-      ),
+      this.context.send(listDocumentAttachmentsOperation, {
+        params: { documentId },
+      }),
     );
   }
 
@@ -365,11 +342,9 @@ export class BlobArea {
       ...(limit !== undefined ? { limit } : {}),
       ...(slotId !== undefined ? { slotId } : {}),
     };
-    return this.context.send(
-      recoverableDocumentAttachmentsList,
-      recoverableDocumentAttachmentsList.path(documentId, query),
+    return this.context.sendTo(
       listRecoverableDocumentAttachmentsOperation,
-      undefined,
+      recoverableAttachmentsPath(documentId, query),
       {
         ...requestOpts,
         [boundedMetadata]: this.context.streamingDownloads

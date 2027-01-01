@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../../jsonSchema";
 import {
-  isRootIdentitiesResponse,
-  isRootIdentityDetailResponse,
-  isRootIdentityOrganizationsResponse,
   RootIdentitiesResponseSchema,
   RootIdentityDetailResponseSchema,
   RootIdentityOrganizationsResponseSchema,
@@ -134,8 +131,3 @@ export const listRootIdentityOrganizationsOperation = defineJsonOperation({
     200: RootIdentityOrganizationsResponseSchema,
   },
 });
-
-export const isListRootIdentitiesOperationResponse = isRootIdentitiesResponse;
-export const isGetRootIdentityOperationResponse = isRootIdentityDetailResponse;
-export const isListRootIdentityOrganizationsOperationResponse =
-  isRootIdentityOrganizationsResponse;

@@ -6,10 +6,6 @@ import {
 import {
   ChallengeRequestSchema,
   DeleteAccountRequestSchema,
-  isChallengeRequest,
-  isDeleteAccountRequest,
-  isRegistrationRequest,
-  isVerifyRequest,
   KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME,
   OptionalKnownTransparencyCheckpointsHeadersSchema,
   RegistrationRequestSchema,
@@ -23,15 +19,6 @@ import {
   DeleteAccountResponseSchema,
   DeleteAccountUnauthorizedResponseSchema,
   DestroySessionResponseSchema,
-  isAccountDeletionStatusResponse,
-  isChallengeResponse,
-  isDeleteAccountResponse,
-  isDestroySessionResponse,
-  isListSessionsResponse,
-  isRegistrationResponse,
-  isUserIdentityResponse,
-  isVerifyResponse,
-  isWebSocketTicketResponse,
   ListSessionsResponseSchema,
   RegistrationConflictResponseSchema,
   RegistrationResponseSchema,
@@ -237,19 +224,3 @@ export const deleteAccountOperation = defineJsonOperation({
     200: DeleteAccountResponseSchema,
   },
 });
-
-export const isChallengeOperationRequest = isChallengeRequest;
-export const isChallengeOperationResponse = isChallengeResponse;
-export const isDeleteAccountOperationRequest = isDeleteAccountRequest;
-export const isDeleteAccountOperationResponse = isDeleteAccountResponse;
-export const isGetAccountDeletionStatusOperationResponse =
-  isAccountDeletionStatusResponse;
-export const isRegistrationOperationRequest = isRegistrationRequest;
-export const isRegistrationOperationResponse = isRegistrationResponse;
-export const isVerifyOperationRequest = isVerifyRequest;
-export const isVerifyOperationResponse = isVerifyResponse;
-export const isLogoutOperationResponse = isDestroySessionResponse;
-export const isWebSocketTicketOperationResponse = isWebSocketTicketResponse;
-export const isListSessionsOperationResponse = isListSessionsResponse;
-export const isDestroySessionOperationResponse = isDestroySessionResponse;
-export const isUserIdentityOperationResponse = isUserIdentityResponse;

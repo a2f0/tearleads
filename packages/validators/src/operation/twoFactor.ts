@@ -1,17 +1,10 @@
 import { z } from "zod";
 import {
-  isTwoFactorConfirmationRequest,
-  isTwoFactorEnableRequest,
-  isTwoFactorSetupRequest,
   TwoFactorConfirmationRequestSchema,
   TwoFactorEnableRequestSchema,
   TwoFactorSetupRequestSchema,
 } from "../request";
 import {
-  isTwoFactorEnableResponse,
-  isTwoFactorRecoveryCodesResponse,
-  isTwoFactorSetupResponse,
-  isTwoFactorStatusResponse,
   TwoFactorEnableResponseSchema,
   TwoFactorErrorResponseSchema,
   TwoFactorRecoveryCodesResponseSchema,
@@ -114,13 +107,3 @@ export const regenerateTwoFactorRecoveryCodesOperation = defineJsonOperation({
     200: TwoFactorRecoveryCodesResponseSchema,
   },
 });
-
-export const isBeginTwoFactorSetupOperationRequest = isTwoFactorSetupRequest;
-export const isEnableTwoFactorOperationRequest = isTwoFactorEnableRequest;
-export const isTwoFactorConfirmationOperationRequest =
-  isTwoFactorConfirmationRequest;
-export const isGetTwoFactorStatusOperationResponse = isTwoFactorStatusResponse;
-export const isBeginTwoFactorSetupOperationResponse = isTwoFactorSetupResponse;
-export const isEnableTwoFactorOperationResponse = isTwoFactorEnableResponse;
-export const isTwoFactorRecoveryCodesOperationResponse =
-  isTwoFactorRecoveryCodesResponse;

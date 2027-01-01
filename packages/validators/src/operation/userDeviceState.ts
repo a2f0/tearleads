@@ -2,14 +2,10 @@ import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
   CommitUserDeviceStateRequestSchema,
-  isCommitUserDeviceStateRequest,
   OptionalKnownTransparencyCheckpointsHeadersSchema,
 } from "../request";
 import {
   CommitUserDeviceStateResponseSchema,
-  isCommitUserDeviceStateResponse,
-  isUserDeviceChainResponse,
-  isUserDeviceKeysResponse,
   UserDeviceChainResponseSchema,
   UserDeviceKeysResponseSchema,
   UserDeviceStateErrorResponseSchema,
@@ -105,10 +101,3 @@ export const getUserDeviceKeysOperation = defineJsonOperation({
   },
   runtimeRefinements: [...transparencyProofOperationRefinements],
 });
-
-export const isCommitUserDeviceStateOperationRequest =
-  isCommitUserDeviceStateRequest;
-export const isCommitUserDeviceStateOperationResponse =
-  isCommitUserDeviceStateResponse;
-export const isGetUserDeviceChainOperationResponse = isUserDeviceChainResponse;
-export const isGetUserDeviceKeysOperationResponse = isUserDeviceKeysResponse;

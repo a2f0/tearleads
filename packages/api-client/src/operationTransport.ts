@@ -25,6 +25,12 @@ export interface RuntimeOperationRequestInput {
   readonly query?: unknown;
 }
 
+/** The JSON body an operation takes, as an argument; no argument if it takes none. */
+export type OperationBodyArguments<Operation> =
+  Operation extends Record<"body", infer Schema>
+    ? [body: OperationSchemaInput<Extract<Schema, HttpOperation["params"]>>]
+    : [];
+
 type SchemaInputProperty<Operation, Key extends "body" | "headers" | "query"> =
   Operation extends Record<Key, infer Schema>
     ? Key extends "headers"
@@ -56,6 +62,13 @@ export type OperationRequestInput<Operation extends HttpOperation> = {
 
 export type JsonOperationRequestInput<Operation extends JsonOperation> =
   OperationRequestInput<Operation>;
+
+/**
+ * An operation's input for a caller that sends no headers, so that one the
+ * operation declares cannot be given and then left out.
+ */
+export type HeaderlessOperationInput<Operation extends JsonOperation> =
+  JsonOperationRequestInput<Operation> & { readonly headers?: never };
 
 export type { JsonOperationResponseEnvelope } from "./operationResponse";
 

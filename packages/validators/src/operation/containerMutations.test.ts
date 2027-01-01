@@ -9,6 +9,8 @@ import {
   ContainerMutationRequestSchema,
   OrganizationReadModelHeldCursorQuerySchema,
 } from "../request";
+import { isContainerMutationRequest } from "../request/container";
+import { isContainerCreateWithMetadataDocumentRequest } from "../request/containerMetadata";
 import {
   CONTAINER_NOT_FOUND_ERROR_CODE,
   ContainerCreateWithMetadataDocumentResponseSchema,
@@ -16,16 +18,14 @@ import {
   ContainerMutationResponseSchema,
   ContainerShareResponseSchema,
 } from "../response";
+import { isContainerRotationResponse } from "../response/containers/container";
+import { isContainerCreateWithMetadataDocumentResponse } from "../response/containers/containerMetadata";
 import { expectSchemaPreservesIdentity } from "../response/response.testFixtures";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import {
   ContainerMutationPathParamsSchema,
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
-  isContainerMutationOperationRequest,
-  isContainerRotationOperationResponse,
-  isCreateContainerWithMetadataDocumentOperationRequest,
-  isCreateContainerWithMetadataDocumentOperationResponse,
   moveContainerOperation,
   rekeyContainerOperation,
   revokeContainerOperation,
@@ -110,27 +110,27 @@ test("container mutation operation guards derive from canonical schemas", () => 
   expectSchemaPreservesIdentity(
     ContainerMutationRequestSchema,
     createContainerMutation(),
-    isContainerMutationOperationRequest,
+    isContainerMutationRequest,
   );
-  expect(
-    isContainerRotationOperationResponse(createContainerMutationResponse()),
-  ).toBe(true);
+  expect(isContainerRotationResponse(createContainerMutationResponse())).toBe(
+    true,
+  );
   // An acknowledgement names its commit by hash; one without the event hash
   // acknowledges nothing the client can compare.
   const { eventHash: _eventHash, ...withoutEventHash } =
     createContainerMutationResponse();
-  expect(isContainerRotationOperationResponse(withoutEventHash)).toBe(false);
+  expect(isContainerRotationResponse(withoutEventHash)).toBe(false);
 
   const metadataRequest = createContainerWithMetadataDocumentRequest();
   expect(
     ContainerCreateWithMetadataDocumentRequestSchema.safeParse(metadataRequest)
       .success,
   ).toBe(true);
+  expect(isContainerCreateWithMetadataDocumentRequest(metadataRequest)).toBe(
+    true,
+  );
   expect(
-    isCreateContainerWithMetadataDocumentOperationRequest(metadataRequest),
-  ).toBe(true);
-  expect(
-    isCreateContainerWithMetadataDocumentOperationResponse(
+    isContainerCreateWithMetadataDocumentResponse(
       createContainerWithMetadataDocumentResponse(),
     ),
   ).toBe(true);
