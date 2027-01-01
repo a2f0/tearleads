@@ -247,9 +247,9 @@ impl EngineLogFixture {
     }
 }
 
-/// The newest size that is pinned for the deployment-wide log.
-pub(crate) fn pinned_size(db: &mut NativeSqliteConnection) -> u64 {
-    let pin = get_transparency_log_pin(db, GLOBAL_LOG).unwrap().unwrap();
+/// The newest size that is pinned for the log `log_id`.
+pub(crate) fn pinned_size(db: &mut NativeSqliteConnection, log_id: &str) -> u64 {
+    let pin = get_transparency_log_pin(db, log_id).unwrap().unwrap();
     pin.latest_seen_checkpoint.unsigned.tree_size
 }
 

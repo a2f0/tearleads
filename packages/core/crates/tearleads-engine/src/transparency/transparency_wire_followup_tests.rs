@@ -105,7 +105,10 @@ fn overflow_inclusion_followup_passes_honest_and_refuses_tampered() {
             .url
             .contains(&format!("/transparency/logs/{enc_log}/proofs/inclusion"))
     );
-    assert_eq!(pinned_size(&mut db), u64::try_from(total).unwrap());
+    assert_eq!(
+        pinned_size(&mut db, GLOBAL_LOG),
+        u64::try_from(total).unwrap()
+    );
 
     let mut db2 = open_db();
     let mut bad_inc = inc_last;
@@ -191,7 +194,7 @@ fn concurrent_pin_advance_bridge_case_a_and_case_b() {
         |db| seed_pin(db, &fx, &manifest, 2, 1, &l2, idx1),
     );
     assert!(calls_a >= 1);
-    assert_eq!(pinned_size(&mut db_a), 3);
+    assert_eq!(pinned_size(&mut db_a, GLOBAL_LOG), 3);
 
     // Case B: captured=1, concurrent pin -> 3, response -> 2 (accepts consistent prefix, keeps pin at 3).
     u2_body["transparencyProof"] =
@@ -207,7 +210,7 @@ fn concurrent_pin_advance_bridge_case_a_and_case_b() {
         |db| seed_pin(db, &fx, &manifest, 3, 1, &l3, idx2),
     );
     assert!(calls_b >= 1);
-    assert_eq!(pinned_size(&mut db_b), 3);
+    assert_eq!(pinned_size(&mut db_b, GLOBAL_LOG), 3);
 }
 
 #[test]
@@ -256,7 +259,7 @@ fn concurrent_pin_advance_tampered_bridge_records_security_incident() {
             .iter()
             .any(|i| i.code == "equivocation" || i.code == "hash_mismatch")
     );
-    assert_eq!(pinned_size(&mut db), 2);
+    assert_eq!(pinned_size(&mut db, GLOBAL_LOG), 2);
 }
 
 #[test]
@@ -375,15 +378,6 @@ fn mk_genesis_dev_leaf(user_id: &str, state_hash: String) -> TransparencyLeaf {
         key_epoch: 1,
         user_encryption_key_fingerprint: h("uek-1"),
     })
-}
-
-fn pin_seen_tree_size(db: &mut NativeSqliteConnection, log_id: &str) -> u64 {
-    get_transparency_log_pin(db, log_id)
-        .unwrap()
-        .unwrap()
-        .latest_seen_checkpoint
-        .unsigned
-        .tree_size
 }
 
 fn append_shard_genesis_policies(
@@ -507,8 +501,8 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
     assert_eq!(list_security_incidents(&mut db, 50).unwrap().len(), 0);
     assert_eq!(
         (
-            pin_seen_tree_size(&mut db, GLOBAL_LOG),
-            pin_seen_tree_size(&mut db, SHARD_LOG)
+            pinned_size(&mut db, GLOBAL_LOG),
+            pinned_size(&mut db, SHARD_LOG)
         ),
         (4, 6)
     );

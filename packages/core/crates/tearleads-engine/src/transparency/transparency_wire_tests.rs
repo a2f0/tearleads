@@ -551,7 +551,7 @@ fn threat_matrix_omitted_unknown_and_tampered_inclusion_refuse() {
     id3["transparencyProof"] = bundle_proof(bundle);
     let err = get_verified(&mut db, &manifest, "/auth/user-identity/carol", &id3).unwrap_err();
     assert!(matches!(err, SyncError::TransparencyProofRefused(_)));
-    assert_eq!(pinned_size(&mut db), 2);
+    assert_eq!(pinned_size(&mut db, GLOBAL_LOG), 2);
 }
 
 /// Expects a security violation, and its incident `code` in the database.
@@ -625,7 +625,7 @@ fn threat_matrix_rollback_equivocation_and_stale_witness() {
         err,
         SyncError::TransparencyWitnessFreshnessExpired { .. }
     ));
-    assert_eq!(pinned_size(&mut db), 3);
+    assert_eq!(pinned_size(&mut db, GLOBAL_LOG), 3);
     assert_eq!(list_security_incidents(&mut db, 50).unwrap().len(), before);
 }
 
