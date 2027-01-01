@@ -57,15 +57,7 @@ fn format_uuid_v4(raw: &[u8]) -> Result<String, ClientError> {
         ClientError::InvalidArgument("HKDF output shorter than 16 bytes".to_owned())
     })?;
     bytes.copy_from_slice(slice);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex = tearleads_core::encode_lower_hex(&bytes);
-    let p1 = hex.get(0..8).unwrap_or_default();
-    let p2 = hex.get(8..12).unwrap_or_default();
-    let p3 = hex.get(12..16).unwrap_or_default();
-    let p4 = hex.get(16..20).unwrap_or_default();
-    let p5 = hex.get(20..32).unwrap_or_default();
-    Ok(format!("{p1}-{p2}-{p3}-{p4}-{p5}"))
+    Ok(tearleads_core::uuid_v4_from_bytes(bytes))
 }
 
 fn derive_with_prk(

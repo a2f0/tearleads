@@ -10,6 +10,7 @@ import {
   type PrincipalContainerGrant,
 } from "@tearleads/crypto";
 import { and, eq, inArray } from "drizzle-orm";
+import { atCurrentContainerHead } from "../../access/read/currentHeadJoins";
 import { PrincipalPolicyError } from "./shared";
 
 function requirePrincipalGrantAccessLevel(
@@ -48,20 +49,7 @@ export async function listCurrentPrincipalContainerGrants(input: {
       containers,
       eq(containers.id, accessManifestContainerGrantProjection.containerId),
     )
-    .innerJoin(
-      accessManifestHeads,
-      and(
-        eq(accessManifestHeads.objectKind, "container"),
-        eq(
-          accessManifestHeads.objectId,
-          accessManifestContainerGrantProjection.containerId,
-        ),
-        eq(
-          accessManifestHeads.manifestHash,
-          accessManifestContainerGrantProjection.manifestHash,
-        ),
-      ),
-    )
+    .innerJoin(accessManifestHeads, atCurrentContainerHead())
     .leftJoin(
       accessManifestPrincipalHeadProjection,
       and(

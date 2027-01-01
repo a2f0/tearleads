@@ -5,7 +5,7 @@ import type {
 import { jobRuns } from "@tearleads/api-shared/schema";
 import type { RootJobRunFilter } from "@tearleads/validators/response";
 import { and, desc, eq, gte, lt, or, type SQL } from "drizzle-orm";
-import { firstPage, listedAfter, newestFirst } from "./newestFirst";
+import { firstPage, listedAfter, newestFirst } from "../../utils/newestFirst";
 
 const summarySelection = {
   id: jobRuns.id,

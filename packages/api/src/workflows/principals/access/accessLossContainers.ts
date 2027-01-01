@@ -6,6 +6,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { and, eq, inArray } from "drizzle-orm";
+import { atCurrentContainerHead } from "../../../access/read/currentHeadJoins";
 import { uniqueSortedStrings } from "../../../utils/array";
 import type { PrincipalReference } from "./accessLossPrincipals";
 
@@ -70,20 +71,7 @@ export async function loadCandidateContainersForPrincipals(input: {
         containerId: accessManifestContainerGrantProjection.containerId,
       })
       .from(accessManifestContainerGrantProjection)
-      .innerJoin(
-        accessManifestHeads,
-        and(
-          eq(accessManifestHeads.objectKind, "container"),
-          eq(
-            accessManifestHeads.objectId,
-            accessManifestContainerGrantProjection.containerId,
-          ),
-          eq(
-            accessManifestHeads.manifestHash,
-            accessManifestContainerGrantProjection.manifestHash,
-          ),
-        ),
-      )
+      .innerJoin(accessManifestHeads, atCurrentContainerHead())
       .where(
         and(
           eq(accessManifestContainerGrantProjection.subjectType, subjectType),
@@ -182,25 +170,8 @@ export async function loadCurrentGrantsByContainerId(input: {
       subjectId: accessManifestContainerGrantProjection.subjectId,
     })
     .from(accessManifestHeads)
-    .innerJoin(
-      accessManifestContainerGrantProjection,
-      and(
-        eq(
-          accessManifestContainerGrantProjection.manifestHash,
-          accessManifestHeads.manifestHash,
-        ),
-        eq(
-          accessManifestContainerGrantProjection.containerId,
-          accessManifestHeads.objectId,
-        ),
-      ),
-    )
-    .where(
-      and(
-        eq(accessManifestHeads.objectKind, "container"),
-        inArray(accessManifestHeads.objectId, containerIds),
-      ),
-    );
+    .innerJoin(accessManifestContainerGrantProjection, atCurrentContainerHead())
+    .where(inArray(accessManifestHeads.objectId, containerIds));
 
   const grantsByContainerId = new Map<string, ContainerGrantRow[]>();
   for (const row of rows) {

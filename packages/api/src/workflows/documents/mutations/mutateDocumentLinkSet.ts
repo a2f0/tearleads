@@ -18,8 +18,8 @@ import {
 import { assertOrganizationProfileBindingPreserved } from "../../organizations/profiles/organizationProfileBindingInvariant";
 import { assertRosterProfileBindingPreserved } from "../../organizations/profiles/rosterProfileBindingInvariant";
 import {
+  enqueueAccessManifestTransparencyLeaf,
   enqueueDocumentContentKeyBundleTransparencyLeaf,
-  enqueueDocumentManifestTransparencyLeaf,
 } from "../../transparency/activeLog";
 import { markStoredDocumentManifest } from "../markStoredDocumentManifest";
 import { DocumentMutationError, toMutationError } from "./errors";
@@ -114,7 +114,7 @@ async function advanceDocumentLinkSet(input: {
     { verifiedManifest: input.manifest },
     input.executor,
   );
-  await enqueueDocumentManifestTransparencyLeaf(input.executor, input.manifest);
+  await enqueueAccessManifestTransparencyLeaf(input.executor, input.manifest);
   // Linking a document so it spans >= 2 containers brings each linked
   // container (at depth >= 1) and its proper ancestors into the carried-rekey
   // closure. Enforce the org-wide structural cap under the organization lock

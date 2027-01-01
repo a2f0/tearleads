@@ -3,7 +3,9 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
+import { waitFor } from "../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
 import { createEngineClient, createRemoteEngineTransport } from ".";
+import { jsonResponse } from "./engineClient.testUtils";
 import {
   decodeRpcMethod,
   pbBytes,
@@ -14,21 +16,6 @@ import {
 } from "./engineProtoWire.testUtils";
 
 const hasNative = isNativeLibraryAvailable();
-
-async function waitFor<T>(
-  check: () => T | undefined,
-  timeoutMs = 3000,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const value = check();
-    if (value !== undefined) {
-      return value;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error("Timed out waiting for remote EngineClient condition.");
-}
 
 describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
   test("drops sync effects from an in-flight async callback when close() runs mid-await", async () => {
@@ -319,17 +306,11 @@ describe.if(hasNative)(
             }),
             fetchImpl: async () => {
               fetchCount += 1;
-              return new Response(
-                JSON.stringify({
-                  containers: [],
-                  nextWatermark: null,
-                  tombstones: [],
-                }),
-                {
-                  headers: { "content-type": "application/json" },
-                  status: 200,
-                },
-              );
+              return jsonResponse({
+                containers: [],
+                nextWatermark: null,
+                tombstones: [],
+              });
             },
           },
         },

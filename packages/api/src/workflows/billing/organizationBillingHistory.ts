@@ -6,9 +6,10 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
-import { and, desc, eq, inArray, or, type SQL } from "drizzle-orm";
+import { and, eq, inArray, or, type SQL } from "drizzle-orm";
 import type { OrganizationBillingHistoryEvent } from "../../billing/organizationBilling";
 import { isRevenueCatGrantEventType } from "../../billing/revenuecatWebhook";
+import { newestFirst } from "../../utils/newestFirst";
 import { isRecognizedNativeRevenueCatStore } from "./revenuecat/revenuecatBuyerPolicy";
 
 /** Newest merged events returned to a client; older audit rows stay durable. */
@@ -30,10 +31,15 @@ const REVENUECAT_CHARGE_EVENT_TYPES = new Set([
 const LIFECYCLE_SEAT_CORRELATION_LIMIT =
   BILLING_HISTORY_EVENT_LIMIT * LICENSED_SEAT_EVENT_TYPES.length;
 
-async function loadLifecycleHistory(
-  executor: DatabaseSession,
-  organizationId: string,
-) {
+interface HistorySource {
+  readonly executor: DatabaseSession;
+  readonly organizationId: string;
+}
+
+async function loadLifecycleHistory({
+  executor,
+  organizationId,
+}: HistorySource) {
   return executor
     .select({
       id: revenuecatWebhookEvents.id,
@@ -61,8 +67,10 @@ async function loadLifecycleHistory(
       ),
     )
     .orderBy(
-      desc(revenuecatWebhookEvents.eventTimestamp),
-      desc(revenuecatWebhookEvents.id),
+      ...newestFirst({
+        at: revenuecatWebhookEvents.eventTimestamp,
+        id: revenuecatWebhookEvents.id,
+      }),
     )
     .limit(BILLING_HISTORY_EVENT_LIMIT);
 }
@@ -92,10 +100,9 @@ const SEAT_EVENT_HISTORY_COLUMNS = {
 };
 
 function queryOrganizationSeatHistory(
-  executor: DatabaseSession,
-  organizationId: string,
-  extraFilters: readonly SQL[],
-  limit: number,
+  { executor, organizationId }: HistorySource,
+  extraFilters: readonly SQL[] = [],
+  limit = BILLING_HISTORY_EVENT_LIMIT,
 ) {
   return executor
     .select(SEAT_EVENT_HISTORY_COLUMNS)
@@ -111,28 +118,18 @@ function queryOrganizationSeatHistory(
       ),
     )
     .orderBy(
-      desc(organizationBillingSeatEvents.createdAt),
-      desc(organizationBillingSeatEvents.id),
+      ...newestFirst({
+        at: organizationBillingSeatEvents.createdAt,
+        id: organizationBillingSeatEvents.id,
+      }),
     )
     .limit(limit);
 }
 
-async function loadSeatHistory(
-  executor: DatabaseSession,
-  organizationId: string,
-) {
-  return queryOrganizationSeatHistory(
-    executor,
-    organizationId,
-    [],
-    BILLING_HISTORY_EVENT_LIMIT,
-  );
-}
-
-async function loadInternalLifecycleHistory(
-  executor: DatabaseSession,
-  organizationId: string,
-) {
+async function loadInternalLifecycleHistory({
+  executor,
+  organizationId,
+}: HistorySource) {
   return executor
     .select({
       activeSeatCount: organizationBillingLifecycleEvents.activeSeatCount,
@@ -150,23 +147,23 @@ async function loadInternalLifecycleHistory(
       eq(organizationBillingLifecycleEvents.organizationId, organizationId),
     )
     .orderBy(
-      desc(organizationBillingLifecycleEvents.occurredAt),
-      desc(organizationBillingLifecycleEvents.id),
+      ...newestFirst({
+        at: organizationBillingLifecycleEvents.occurredAt,
+        id: organizationBillingLifecycleEvents.id,
+      }),
     )
     .limit(BILLING_HISTORY_EVENT_LIMIT);
 }
 
 async function loadLifecycleSeatHistory(
-  executor: DatabaseSession,
-  organizationId: string,
+  source: HistorySource,
   providerEventIds: readonly string[],
 ): Promise<SeatHistoryRow[]> {
   if (providerEventIds.length === 0) {
     return [];
   }
   return queryOrganizationSeatHistory(
-    executor,
-    organizationId,
+    source,
     [
       eq(organizationBillingSeatEvents.sourceType, "provider_event"),
       inArray(organizationBillingSeatEvents.sourceId, providerEventIds),
@@ -175,10 +172,7 @@ async function loadLifecycleSeatHistory(
   );
 }
 
-async function loadInvoiceHistory(
-  executor: DatabaseSession,
-  organizationId: string,
-) {
+async function loadInvoiceHistory({ executor, organizationId }: HistorySource) {
   return executor
     .select({
       id: organizationBillingInvoiceEvents.id,
@@ -199,8 +193,10 @@ async function loadInvoiceHistory(
     .from(organizationBillingInvoiceEvents)
     .where(eq(organizationBillingInvoiceEvents.organizationId, organizationId))
     .orderBy(
-      desc(organizationBillingInvoiceEvents.occurredAt),
-      desc(organizationBillingInvoiceEvents.id),
+      ...newestFirst({
+        at: organizationBillingInvoiceEvents.occurredAt,
+        id: organizationBillingInvoiceEvents.id,
+      }),
     )
     .limit(BILLING_HISTORY_EVENT_LIMIT);
 }
@@ -430,20 +426,18 @@ export async function loadOrganizationBillingHistory(
   tx: DatabaseSession,
   organizationId: string,
 ): Promise<OrganizationBillingHistoryEvent[]> {
-  const lifecycleRows = await loadLifecycleHistory(tx, organizationId);
-  const internalLifecycleRows = await loadInternalLifecycleHistory(
-    tx,
-    organizationId,
-  );
-  const seatRows = await loadSeatHistory(tx, organizationId);
-  const invoiceRows = await loadInvoiceHistory(tx, organizationId);
+  const source = { executor: tx, organizationId };
+  const lifecycleRows = await loadLifecycleHistory(source);
+  const internalLifecycleRows = await loadInternalLifecycleHistory(source);
+  const seatRows = await queryOrganizationSeatHistory(source);
+  const invoiceRows = await loadInvoiceHistory(source);
   const lifecycleProviderEventIds = new Set(
     lifecycleRows.map((row) => row.providerEventId),
   );
   const internalLifecycleSourceIds = new Set(
     internalLifecycleRows.map((row) => row.sourceId),
   );
-  const lifecycleSeatRows = await loadLifecycleSeatHistory(tx, organizationId, [
+  const lifecycleSeatRows = await loadLifecycleSeatHistory(source, [
     ...lifecycleProviderEventIds,
   ]);
   const seatsByProviderEventId = correlatedSeatRows(lifecycleSeatRows);
