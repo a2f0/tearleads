@@ -329,8 +329,7 @@ fn proto_blob_container_and_document_provenance_rpcs_roundtrip()
 -> Result<(), Box<dyn std::error::Error>> {
     use tearleads_proto::engine::v1::{
         ListBlobAttributionRequest, ListBlobAttributionResponse, ListContainerAttributionRequest,
-        ListContainerAttributionResponse, ListDocumentAttributionRequest,
-        ListDocumentAttributionResponse,
+        ListContainerAttributionResponse,
     };
 
     let mut h = ProtoHarness::open_migrated()?;
@@ -400,13 +399,7 @@ fn proto_blob_container_and_document_provenance_rpcs_roundtrip()
     assert_eq!(ctr_attr.metadata_spans.len(), 1);
     assert_eq!(ctr_attr.metadata_contributors.len(), 1);
 
-    let doc_attr: ListDocumentAttributionResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/ListDocumentAttribution",
-        &ListDocumentAttributionRequest {
-            local_id: "doc-local-1".to_owned(),
-            app_kind: None,
-        },
-    )?;
+    let doc_attr = h.list_attribution("doc-local-1")?;
     assert_eq!(doc_attr.link_events.len(), 1);
     assert_eq!(doc_attr.link_events[0].event_type, "document.link");
     assert_eq!(doc_attr.attachment_events.len(), 1);

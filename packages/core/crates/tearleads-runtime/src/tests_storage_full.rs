@@ -14,7 +14,7 @@ use tearleads_engine::sync::SyncError;
 use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, DeleteContainerRequest, InstallBlobKeyRequest,
     InstallBlobKeyResponse, MigrateSchemaRequest, PurgeContainerRequest, SaveDocumentRequest,
-    UpsertContainerRequest, UpsertContainerResponse, WriteBlobRequest,
+    UpsertContainerRequest, WriteBlobRequest,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -90,20 +90,16 @@ fn proto_rpcs_surface_resource_exhausted_with_storage_full_tag() {
         ("ctr-root", None, "Root", true),
         ("ctr-local", Some("ctr-root"), "Local", false),
     ] {
-        let _: UpsertContainerResponse = h
-            .call(
-                "tearleads.engine.v1.EngineContainerService/UpsertContainer",
-                &UpsertContainerRequest {
-                    id: id.to_owned(),
-                    organization_id: "org-1".to_owned(),
-                    parent_id: parent_id.map(str::to_owned),
-                    display_name: Some(display_name.to_owned()),
-                    effective_access_level: Some("admin".to_owned()),
-                    root_lane_member: Some(root_lane_member),
-                    ..UpsertContainerRequest::default()
-                },
-            )
-            .unwrap();
+        h.upsert_container(&UpsertContainerRequest {
+            id: id.to_owned(),
+            organization_id: "org-1".to_owned(),
+            parent_id: parent_id.map(str::to_owned),
+            display_name: Some(display_name.to_owned()),
+            effective_access_level: Some("admin".to_owned()),
+            root_lane_member: Some(root_lane_member),
+            ..UpsertContainerRequest::default()
+        })
+        .unwrap();
     }
 
     // Fail only SQL writes so DeleteContainer/PurgeContainer pass initial reads

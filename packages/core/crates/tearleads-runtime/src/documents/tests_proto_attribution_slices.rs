@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
 use tearleads_proto::engine::v1::{
-    NullableStringValue, SaveDocumentRequest, SaveDocumentResponse, SyncAuthorCredentials,
-    SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
-    SyncInstallCredentialsResponse, SyncLogoutRequest, SyncLogoutResponse, SyncSetSessionRequest,
-    SyncSetSessionResponse,
+    NullableStringValue, SyncAuthorCredentials, SyncInitRequest, SyncInitResponse,
+    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLogoutRequest,
+    SyncLogoutResponse, SyncSetSessionRequest, SyncSetSessionResponse,
 };
 
 use crate::containers::tests_proto_containers::TestRes;
+use crate::test_host::save_doc_proto_req;
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_slices::{
     assert_bumped_only, fetch_document_session_slice, slice_rev_map, upsert_slice_folder,
@@ -21,17 +21,16 @@ fn save_mixed_contact_doc(h: &mut ProtoHarness, local_id: &str, text: &str) -> T
             value: Some("Ada".to_owned()),
         },
     );
-    let mut req = SaveDocumentRequest::default();
-    req.local_id = local_id.to_owned();
-    req.container_id = Some("ctr-slice-1".to_owned());
-    req.document_kind = Some("contact".to_owned());
-    req.runtime_peer_seed = "mixed-seed-1".to_owned();
-    req.text = Some(text.to_owned());
+    let mut req = save_doc_proto_req(
+        local_id,
+        "mixed-seed-1",
+        Some("ctr-slice-1"),
+        None,
+        Some("contact"),
+        Some(text),
+    );
     req.fields = fields;
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &req,
-    )?;
+    h.save_document(&req)?;
     Ok(())
 }
 

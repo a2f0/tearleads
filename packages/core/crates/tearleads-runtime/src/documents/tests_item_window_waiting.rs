@@ -2,7 +2,18 @@
 
 use tearleads_proto::engine::v1::ItemSyncState;
 
-use super::{TestRes, id_of, in_folder, list, with_rows};
+use super::{TestRes, WindowItem, id_of, in_folder, list, with_rows};
+
+/// Whether an item is blocked, by what refusal, and how it is shown.
+fn waiting_of(item: &WindowItem) -> Option<(bool, Option<&str>, Option<&str>)> {
+    item.sync_state.as_ref().map(|state| {
+        (
+            state.blocked,
+            state.refusal_code.as_deref(),
+            state.category.as_deref(),
+        )
+    })
+}
 
 /// Six hundred notes that waited before these, more than are listed as waiting at once.
 const WAITING: &[&str] = &[
@@ -148,14 +159,7 @@ fn a_note_waits_behind_the_refused_move_of_a_folder_that_is_not_listed() -> Test
         ("below", "folder_move_refused", "waiting"),
     ] {
         let window = list(&mut h, &in_folder(folder))?;
-        let state = window.items.first().and_then(|it| it.sync_state.as_ref());
-        let shown = state.map(|it| {
-            (
-                it.blocked,
-                it.refusal_code.as_deref(),
-                it.category.as_deref(),
-            )
-        });
+        let shown = window.items.first().and_then(waiting_of);
         assert_eq!(shown, Some((true, Some(code), Some(category))), "{folder}");
     }
     Ok(())
@@ -178,13 +182,8 @@ fn a_note_waiting_on_a_changed_folder_place_is_marked() -> TestRes {
                 ('documents', 'other', 'elsewhere', 'root/c', 'root/d')",
     ])?;
     let window = list(&mut h, &in_folder("folder"))?;
-    let state = window.items.first().and_then(|it| it.sync_state.as_ref());
     assert_eq!(
-        state.map(|it| (
-            it.blocked,
-            it.refusal_code.as_deref(),
-            it.category.as_deref()
-        )),
+        window.items.first().and_then(waiting_of),
         Some((true, Some("folder_place_changed"), Some("sync-problem"))),
     );
     Ok(())
@@ -214,13 +213,8 @@ fn a_note_with_missing_blob_bytes_surfaces_fallback_and_yields_to_intent_refusal
         .items
         .iter()
         .map(|it| {
-            let s = it.sync_state.as_ref().unwrap();
-            (
-                id_of(it),
-                s.blocked,
-                s.refusal_code.as_deref(),
-                s.category.as_deref(),
-            )
+            let (blocked, code, category) = waiting_of(it).unwrap();
+            (id_of(it), blocked, code, category)
         })
         .collect();
     assert_eq!(

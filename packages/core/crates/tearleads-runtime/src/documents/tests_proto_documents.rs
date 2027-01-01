@@ -32,6 +32,7 @@ use crate::documents::proto_documents_encode::encode_row_data;
 use crate::host_bridge::HostStoragePort;
 use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::test_host::init_sync_session;
+use crate::test_host::save_doc_proto_req;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(crate) fn doc_rpc(op: &str) -> String {
@@ -45,15 +46,16 @@ fn save_basic_note(
     seed: &str,
     text: &str,
 ) -> TestRes<SaveDocumentResponse> {
-    let mut req = SaveDocumentRequest::default();
-    req.local_id = local_id.to_owned();
-    req.container_id = Some(container_id.to_owned());
-    req.organization_id = Some("org-doc".to_owned());
-    req.document_kind = Some("note".to_owned());
-    req.text = Some(text.to_owned());
-    req.runtime_peer_seed = seed.to_owned();
+    let mut req = save_doc_proto_req(
+        local_id,
+        seed,
+        Some(container_id),
+        Some("org-doc"),
+        Some("note"),
+        Some(text),
+    );
     req.user_id = Some("user-1".to_owned());
-    h.call(&doc_rpc("SaveDocument"), &req)
+    h.save_document(&req)
 }
 
 fn save_doc_with_attachment(h: &mut ProtoHarness) -> TestRes<SaveDocumentResponse> {
@@ -107,7 +109,7 @@ fn save_doc_with_attachment(h: &mut ProtoHarness) -> TestRes<SaveDocumentRespons
     }];
     req.runtime_peer_seed = "seed-doc".to_owned();
     req.user_id = Some("user-1".to_owned());
-    h.call(&doc_rpc("SaveDocument"), &req)
+    h.save_document(&req)
 }
 
 #[test]
@@ -362,7 +364,7 @@ fn proto_documents_local_and_remote_purge() -> TestRes {
     save_remote.text = Some("synced".to_owned());
     save_remote.runtime_peer_seed = "seed-doc".to_owned();
     save_remote.user_id = Some("user-1".to_owned());
-    let _: SaveDocumentResponse = h.call(&doc_rpc("SaveDocument"), &save_remote)?;
+    h.save_document(&save_remote)?;
 
     let actor = LiveActor::new(0x33, "org-doc", "u-1", "dev-1");
     init_sync_session(&h.host, &mut h.state, "u-1", "dev-1", Some("tok-1"));
