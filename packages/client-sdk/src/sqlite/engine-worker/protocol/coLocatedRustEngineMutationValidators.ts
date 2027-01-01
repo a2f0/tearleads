@@ -1,80 +1,30 @@
 import type { CoLocatedRustEngineMutationCommand } from "./coLocatedRustEngineMutationProtocol";
+import {
+  each,
+  isAbsent,
+  isListOf,
+  isMapOf,
+  isNonEmptyString,
+  isNullable,
+  isOptional,
+  isOptionalBoolean,
+  isOptionalNullableString,
+  isOptionalString,
+  isPlainRecord,
+  isRecord,
+  isSafeIntFrom,
+  isString,
+  passesPayloadChecks,
+  payloadChecks,
+  prop,
+  within,
+  withinOptional,
+} from "./payloadChecks";
 
 const MAX_RELINK_CONTAINER_IDS = 1_000;
 const MAX_RESTORE_ROWS = 10_000;
 const MAX_RESTORE_ATTACHMENTS = 512;
 const MAX_SEED_ASSETS = 256;
-
-export const DEVICE_FIRST_ENGINE_METHODS = new Set<string>([
-  "createChildContainer",
-  "ensureSystemContainer",
-  "renameContainer",
-  "setContainerIcon",
-  "moveContainer",
-  "cancelContainerMove",
-  "discardBlockedContainerCreate",
-  "deleteContainer",
-  "purgeContainer",
-  "emptyTrash",
-  "purgeDocument",
-  "copyDocument",
-  "relinkDocument",
-  "restoreDocumentContent",
-  "syncRefreshRootLane",
-  "seedLocalContinuity",
-  "seedLocalSyncRefusals",
-  "seedVerifyLocal",
-]);
-
-export function isMutationEngineCommand<T extends { readonly method: string }>(
-  command: T,
-): command is Extract<T, CoLocatedRustEngineMutationCommand> {
-  return DEVICE_FIRST_ENGINE_METHODS.has(command.method);
-}
-
-function prop(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-function isOptStr(value: unknown): boolean {
-  return value === undefined || isNonEmptyString(value);
-}
-
-/** A permanent deletion of the folder in `idField`, or its next run. */
-const isPurgeOf = (idField: string) => (obj: Record<string, unknown>) =>
-  isNonEmptyString(prop(obj, idField)) && isOptStr(prop(obj, "continuation"));
-
-function isOptNullableStr(value: unknown): boolean {
-  return value === undefined || value === null || isNonEmptyString(value);
-}
-
-function isOptBool(value: unknown): boolean {
-  return value === undefined || typeof value === "boolean";
-}
-
-function isOptStringList(value: unknown, maxLen: number): boolean {
-  return (
-    value === undefined ||
-    (Array.isArray(value) &&
-      value.length <= maxLen &&
-      value.every(isNonEmptyString))
-  );
-}
-
-function isStringMap(value: unknown): boolean {
-  return (
-    isPlainRecord(value) &&
-    Object.values(value).every((v) => typeof v === "string")
-  );
-}
 
 function isValidSeedAssets(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
@@ -89,289 +39,213 @@ function isValidSeedAssets(value: unknown): boolean {
   );
 }
 
-function isValidRestoreRows(rows: unknown): boolean {
-  if (rows === undefined) return true;
-  if (!Array.isArray(rows) || rows.length > MAX_RESTORE_ROWS) return false;
-  return rows.every(
-    (r) =>
-      isPlainRecord(r) &&
-      isNonEmptyString(prop(r, "id")) &&
-      isStringMap(prop(r, "fields")),
-  );
-}
+const isStringMap = isMapOf(isString);
 
-function isValidRestoreAttachments(attachments: unknown): boolean {
-  if (attachments === undefined) return true;
-  if (
-    !Array.isArray(attachments) ||
-    attachments.length > MAX_RESTORE_ATTACHMENTS
-  ) {
-    return false;
-  }
-  return attachments.every((a) => {
-    if (!isPlainRecord(a)) return false;
-    const byteLength = prop(a, "byteLength");
-    return (
-      isNonEmptyString(prop(a, "slotId")) &&
-      isNonEmptyString(prop(a, "contentSha256")) &&
-      isNonEmptyString(prop(a, "name")) &&
-      typeof byteLength === "number" &&
-      Number.isSafeInteger(byteLength) &&
-      byteLength >= 0 &&
-      isOptNullableStr(prop(a, "mimeType"))
-    );
-  });
-}
+const isRestoreRow = isRecord(
+  each(isNonEmptyString, "id"),
+  each(isStringMap, "fields"),
+);
 
-function isValidRestoreContent(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false;
-  if (typeof prop(value, "text") !== "string") return false;
-  const fields = prop(value, "structuredFields");
-  const icon = prop(value, "icon");
-  return (
-    (fields === undefined || isStringMap(fields)) &&
-    isValidRestoreRows(prop(value, "rows")) &&
-    isValidRestoreAttachments(prop(value, "attachments")) &&
-    (icon === undefined || icon === null || typeof icon === "string")
-  );
-}
+const isRestoreAttachment = isRecord(
+  each(isNonEmptyString, "slotId", "contentSha256", "name"),
+  each(isSafeIntFrom(0), "byteLength"),
+  each(isOptionalNullableString, "mimeType"),
+);
 
-function isValidCreateChildParams(params: unknown): boolean {
-  if (!isPlainRecord(params)) return false;
-  if (prop(params, "runtimePeerSeed") !== undefined) return false;
-  return (
-    isNonEmptyString(prop(params, "parentId")) &&
-    isOptStr(prop(params, "organizationId")) &&
-    isNonEmptyString(prop(params, "name")) &&
-    isOptNullableStr(prop(params, "icon")) &&
-    isOptNullableStr(prop(params, "systemSlot")) &&
-    isOptStr(prop(params, "containerId")) &&
-    isOptBool(prop(params, "deferRemoteSync")) &&
-    isOptBool(prop(params, "awaitParentListing")) &&
-    isOptStr(prop(params, "userId"))
-  );
-}
+const isRestoreContent = isRecord(
+  each(isString, "text"),
+  each(isOptional(isStringMap), "structuredFields"),
+  each(isOptional(isListOf(isRestoreRow, MAX_RESTORE_ROWS)), "rows"),
+  each(
+    isOptional(isListOf(isRestoreAttachment, MAX_RESTORE_ATTACHMENTS)),
+    "attachments",
+  ),
+  each(isOptional(isNullable(isString)), "icon"),
+);
 
-function isValidEnsureSystemParams(params: unknown): boolean {
-  if (!isPlainRecord(params)) return false;
-  if (prop(params, "runtimePeerSeed") !== undefined) return false;
-  const organizationId = prop(params, "organizationId");
-  return (
-    isNonEmptyString(prop(params, "parentId")) &&
-    (organizationId === undefined || typeof organizationId === "string") &&
-    isNonEmptyString(prop(params, "systemSlot")) &&
-    isOptStr(prop(params, "localCopyId")) &&
-    isNonEmptyString(prop(params, "name")) &&
-    isOptNullableStr(prop(params, "icon")) &&
-    isOptBool(prop(params, "deferRemoteSync")) &&
-    isOptBool(prop(params, "promoteLocalOnly")) &&
-    isOptBool(prop(params, "awaitParentListing")) &&
-    isOptStr(prop(params, "userId"))
-  );
-}
+// The worker gives the engine its own seed, so no caller may send one.
+const hasNoPeerSeed = each(isAbsent, "runtimePeerSeed");
 
-function isValidRelinkParams(params: unknown): boolean {
-  if (!isPlainRecord(params)) return false;
-  const localId = prop(params, "localId");
-  const documentId = prop(params, "documentId");
-  if (!isNonEmptyString(localId) && !isNonEmptyString(documentId)) return false;
-  return (
-    isOptStr(localId) &&
-    isOptStr(documentId) &&
-    isOptStr(prop(params, "targetContainerId")) &&
-    isOptStr(prop(params, "sourceContainerId")) &&
-    isOptStringList(
-      prop(params, "addContainerIds"),
-      MAX_RELINK_CONTAINER_IDS,
-    ) &&
-    isOptStringList(
-      prop(params, "removeContainerIds"),
-      MAX_RELINK_CONTAINER_IDS,
-    ) &&
-    isOptBool(prop(params, "replaceLinkedContainers"))
-  );
-}
+const isRelinkedContainers = isOptional(
+  isListOf(isNonEmptyString, MAX_RELINK_CONTAINER_IDS),
+);
 
-function isValidRestoreParams(params: unknown): boolean {
-  if (!isPlainRecord(params)) return false;
-  if (prop(params, "runtimePeerSeed") !== undefined) return false;
-  if (!isNonEmptyString(prop(params, "localId"))) return false;
-  const stopIndex = prop(params, "stopIndex");
-  const content = prop(params, "content");
-  const hasStop = stopIndex !== undefined;
-  const hasContent = content !== undefined;
-  if (hasStop === hasContent) return false;
-  if (
-    hasStop &&
-    (typeof stopIndex !== "number" ||
-      !Number.isSafeInteger(stopIndex) ||
-      stopIndex < -1)
-  ) {
-    return false;
-  }
-  if (hasContent && !isValidRestoreContent(content)) return false;
-  return (
-    isOptStr(prop(params, "userId")) && isOptStr(prop(params, "authorUserId"))
-  );
-}
+/** What both seed commands read from the seed itself. */
+const SEED_SOURCE = [
+  each(isNonEmptyString, "rootId", "writerUserId", "signingPrivateKeyBase64"),
+  each(
+    isOptionalNullableString,
+    "epoch1UserEncryptionSecretKeyBase64",
+    "identityTrustDomain",
+  ),
+  each(isValidSeedAssets, "assets"),
+  each(isOptionalString, "blobKeyBase64", "blobNamespace"),
+];
 
-const MUTATION_METHOD_VALIDATORS: ReadonlyMap<
-  string,
-  (obj: Record<string, unknown>) => boolean
-> = new Map<string, (obj: Record<string, unknown>) => boolean>([
-  [
-    "createChildContainer",
-    (obj) => isValidCreateChildParams(prop(obj, "params")),
+const MUTATION_PAYLOAD_CHECKS = payloadChecks({
+  createChildContainer: [
+    within(
+      "params",
+      hasNoPeerSeed,
+      each(isNonEmptyString, "parentId", "name"),
+      each(isOptionalString, "organizationId", "containerId", "userId"),
+      each(isOptionalNullableString, "icon", "systemSlot"),
+      each(isOptionalBoolean, "deferRemoteSync", "awaitParentListing"),
+    ),
   ],
-  [
-    "ensureSystemContainer",
-    (obj) => isValidEnsureSystemParams(prop(obj, "params")),
+  ensureSystemContainer: [
+    within(
+      "params",
+      hasNoPeerSeed,
+      each(isNonEmptyString, "parentId", "systemSlot", "name"),
+      each(isOptional(isString), "organizationId"),
+      each(isOptionalString, "localCopyId", "userId"),
+      each(isOptionalNullableString, "icon"),
+      each(
+        isOptionalBoolean,
+        "deferRemoteSync",
+        "promoteLocalOnly",
+        "awaitParentListing",
+      ),
+    ),
   ],
-  [
-    "renameContainer",
-    (obj) => {
-      const p = prop(obj, "params");
-      return (
-        isPlainRecord(p) &&
-        prop(p, "runtimePeerSeed") === undefined &&
-        isNonEmptyString(prop(p, "containerId")) &&
-        isNonEmptyString(prop(p, "name")) &&
-        isOptStr(prop(p, "userId"))
-      );
-    },
+  renameContainer: [
+    within(
+      "params",
+      hasNoPeerSeed,
+      each(isNonEmptyString, "containerId", "name"),
+      each(isOptionalString, "userId"),
+    ),
   ],
-  [
-    "setContainerIcon",
-    (obj) => {
-      const p = prop(obj, "params");
-      return (
-        isPlainRecord(p) &&
-        prop(p, "runtimePeerSeed") === undefined &&
-        isNonEmptyString(prop(p, "containerId")) &&
-        isOptNullableStr(prop(p, "icon")) &&
-        isOptStr(prop(p, "userId"))
-      );
-    },
+  setContainerIcon: [
+    within(
+      "params",
+      hasNoPeerSeed,
+      each(isNonEmptyString, "containerId"),
+      each(isOptionalNullableString, "icon"),
+      each(isOptionalString, "userId"),
+    ),
   ],
-  [
-    "moveContainer",
-    (obj) =>
-      isNonEmptyString(prop(obj, "containerId")) &&
-      isNonEmptyString(prop(obj, "targetParentId")),
+  moveContainer: [each(isNonEmptyString, "containerId", "targetParentId")],
+  cancelContainerMove: [each(isNonEmptyString, "containerId")],
+  discardBlockedContainerCreate: [each(isNonEmptyString, "containerId")],
+  deleteContainer: [
+    each(isNonEmptyString, "containerId"),
+    each(isOptionalString, "requiredAncestorId"),
   ],
-  ["cancelContainerMove", (obj) => isNonEmptyString(prop(obj, "containerId"))],
-  [
-    "discardBlockedContainerCreate",
-    (obj) => isNonEmptyString(prop(obj, "containerId")),
+  // A permanent deletion of a folder, or with a continuation its next run.
+  purgeContainer: [
+    each(isNonEmptyString, "containerId"),
+    each(isOptionalString, "continuation"),
   ],
-  [
-    "deleteContainer",
-    (obj) =>
-      isNonEmptyString(prop(obj, "containerId")) &&
-      isOptStr(prop(obj, "requiredAncestorId")),
+  emptyTrash: [
+    each(isNonEmptyString, "trashContainerId"),
+    each(isOptionalString, "continuation"),
   ],
-  ["purgeContainer", isPurgeOf("containerId")],
-  ["emptyTrash", isPurgeOf("trashContainerId")],
-  [
-    "purgeDocument",
-    (obj) =>
-      isNonEmptyString(prop(obj, "localId")) &&
-      isOptStr(prop(obj, "documentId")) &&
-      isOptStr(prop(obj, "expectedContainerId")) &&
-      isOptStr(prop(obj, "expectedTrashId")),
+  purgeDocument: [
+    each(isNonEmptyString, "localId"),
+    each(
+      isOptionalString,
+      "documentId",
+      "expectedContainerId",
+      "expectedTrashId",
+    ),
   ],
-  [
-    "copyDocument",
-    (obj) => {
-      const p = prop(obj, "params");
-      return (
-        isPlainRecord(p) &&
-        isNonEmptyString(prop(p, "sourceLocalId")) &&
-        isNonEmptyString(prop(p, "containerId")) &&
-        isOptStr(prop(p, "userId"))
-      );
-    },
+  copyDocument: [
+    within(
+      "params",
+      each(isNonEmptyString, "sourceLocalId", "containerId"),
+      each(isOptionalString, "userId"),
+    ),
   ],
-  ["relinkDocument", (obj) => isValidRelinkParams(prop(obj, "params"))],
-  [
-    "restoreDocumentContent",
-    (obj) => isValidRestoreParams(prop(obj, "params")),
+  relinkDocument: [
+    within(
+      "params",
+      (params) =>
+        isNonEmptyString(prop(params, "localId")) ||
+        isNonEmptyString(prop(params, "documentId")),
+      each(
+        isOptionalString,
+        "localId",
+        "documentId",
+        "targetContainerId",
+        "sourceContainerId",
+      ),
+      each(isRelinkedContainers, "addContainerIds", "removeContainerIds"),
+      each(isOptionalBoolean, "replaceLinkedContainers"),
+    ),
   ],
-  [
-    "syncRefreshRootLane",
-    (obj) => {
-      const opts = prop(obj, "options");
-      if (opts === undefined) return true;
-      return (
-        isPlainRecord(opts) &&
-        [
-          "clearPrincipalPolicyCaches",
-          "confirmRootChildListing",
-          "includeActiveRootChildLane",
-        ].every((field) => isOptBool(prop(opts, field))) &&
-        isOptStr(prop(opts, "organizationId"))
-      );
-    },
+  restoreDocumentContent: [
+    within(
+      "params",
+      hasNoPeerSeed,
+      each(isNonEmptyString, "localId"),
+      // Either a place in the history or the content itself.
+      (params) =>
+        (prop(params, "stopIndex") === undefined) !==
+        (prop(params, "content") === undefined),
+      each(isOptional(isSafeIntFrom(-1)), "stopIndex"),
+      each(isOptional(isRestoreContent), "content"),
+      each(isOptionalString, "userId", "authorUserId"),
+    ),
   ],
-  [
-    "seedLocalContinuity",
-    (obj) => {
-      const p = prop(obj, "params");
-      return (
-        isPlainRecord(p) &&
-        isNonEmptyString(prop(p, "organizationId")) &&
-        isNonEmptyString(prop(p, "rootId")) &&
-        isNonEmptyString(prop(p, "writerUserId")) &&
-        isNonEmptyString(prop(p, "signingPrivateKeyBase64")) &&
-        isOptNullableStr(prop(p, "epoch1UserEncryptionSecretKeyBase64")) &&
-        isOptNullableStr(prop(p, "identityTrustDomain")) &&
-        isOptStr(prop(p, "referenceDate")) &&
-        isOptBool(prop(p, "applyMemberAdditions")) &&
-        isValidSeedAssets(prop(p, "assets")) &&
-        isOptStr(prop(p, "blobKeyBase64")) &&
-        isOptStr(prop(p, "blobNamespace"))
-      );
-    },
+  syncRefreshRootLane: [
+    withinOptional(
+      "options",
+      each(
+        isOptionalBoolean,
+        "clearPrincipalPolicyCaches",
+        "confirmRootChildListing",
+        "includeActiveRootChildLane",
+      ),
+      each(isOptionalString, "organizationId"),
+    ),
   ],
-  [
-    "seedLocalSyncRefusals",
-    (obj) => {
-      const p = prop(obj, "params");
-      return (
-        isPlainRecord(p) &&
-        isNonEmptyString(prop(p, "organizationId")) &&
-        isNonEmptyString(prop(p, "rootId")) &&
-        isOptStr(prop(p, "targetFolderId")) &&
-        isNonEmptyString(prop(p, "signingPrivateKeyBase64")) &&
-        isOptBool(prop(p, "includeLocalSyncNotice"))
-      );
-    },
+  seedLocalContinuity: [
+    within(
+      "params",
+      ...SEED_SOURCE,
+      each(isNonEmptyString, "organizationId"),
+      each(isOptionalString, "referenceDate"),
+      each(isOptionalBoolean, "applyMemberAdditions"),
+    ),
   ],
-  [
-    "seedVerifyLocal",
-    (obj) => {
-      const p = prop(obj, "params");
-      return (
-        isPlainRecord(p) &&
-        isNonEmptyString(prop(p, "rootId")) &&
-        isNonEmptyString(prop(p, "writerUserId")) &&
-        isNonEmptyString(prop(p, "signingPrivateKeyBase64")) &&
-        isOptNullableStr(prop(p, "epoch1UserEncryptionSecretKeyBase64")) &&
-        isOptNullableStr(prop(p, "identityTrustDomain")) &&
-        isOptStr(prop(p, "verifyFoldersReferenceDate")) &&
-        isOptBool(prop(p, "expectMemberAdditions")) &&
-        isValidSeedAssets(prop(p, "assets")) &&
-        isOptStr(prop(p, "blobKeyBase64")) &&
-        isOptStr(prop(p, "blobNamespace"))
-      );
-    },
+  seedLocalSyncRefusals: [
+    within(
+      "params",
+      each(
+        isNonEmptyString,
+        "organizationId",
+        "rootId",
+        "signingPrivateKeyBase64",
+      ),
+      each(isOptionalString, "targetFolderId"),
+      each(isOptionalBoolean, "includeLocalSyncNotice"),
+    ),
   ],
-]);
+  seedVerifyLocal: [
+    within(
+      "params",
+      ...SEED_SOURCE,
+      each(isOptionalString, "verifyFoldersReferenceDate"),
+      each(isOptionalBoolean, "expectMemberAdditions"),
+    ),
+  ],
+});
+
+export const DEVICE_FIRST_ENGINE_METHODS: ReadonlySet<string> = new Set(
+  MUTATION_PAYLOAD_CHECKS.keys(),
+);
+
+export function isMutationEngineCommand<T extends { readonly method: string }>(
+  command: T,
+): command is Extract<T, CoLocatedRustEngineMutationCommand> {
+  return DEVICE_FIRST_ENGINE_METHODS.has(command.method);
+}
 
 export function hasValidMutationMethodPayload(
   obj: Record<string, unknown>,
   method: string,
 ): boolean {
-  const validator = MUTATION_METHOD_VALIDATORS.get(method);
-  return validator ? validator(obj) === true : false;
+  return passesPayloadChecks(MUTATION_PAYLOAD_CHECKS, obj, method);
 }

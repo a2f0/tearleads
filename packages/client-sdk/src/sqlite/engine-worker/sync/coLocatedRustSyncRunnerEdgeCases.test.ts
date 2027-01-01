@@ -5,12 +5,17 @@ import { createCoLocatedRustEngineWorkerHost } from "../coLocatedRustEngineWorke
 import type { CoLocatedSyncWebSocketLike } from "../coLocatedRustSyncRunner";
 import type { CoLocatedEngineOpenOptions } from "../protocol";
 import { realSqliteWasmBackend } from "../tests/coLocatedEngine.testUtils";
-import { dispatchEngineRequest } from "../tests/coLocatedRustEngine.testUtils";
+import {
+  dispatchEngineRequest,
+  engineAccepts,
+} from "../tests/coLocatedRustEngine.testUtils";
 
 const ENGINE_WASM_PATH = resolve(
   import.meta.dir,
   "../../../../../core/pkg/engine/tearleads_engine_wasm.wasm",
 );
+
+const NOW_MS = 1_750_000_000_000;
 
 const TEST_OPEN_OPTIONS: CoLocatedEngineOpenOptions = {
   cipher: "chacha20",
@@ -29,6 +34,70 @@ class SilentWebSocket implements CoLocatedSyncWebSocketLike {
   }
 }
 
+type WorkerHost = ReturnType<typeof createCoLocatedRustEngineWorkerHost>;
+type WorkerRequest = Parameters<typeof dispatchEngineRequest>[1];
+type SyncNetwork = NonNullable<
+  Parameters<typeof createCoLocatedRustEngineWorkerHost>[0]["syncNetwork"]
+>;
+
+async function expectOk(
+  host: WorkerHost,
+  request: WorkerRequest,
+): Promise<void> {
+  expect(await engineAccepts(host, request)).toBe(true);
+}
+
+/** Runs `use` with a host whose database is open, and disposes the host. */
+async function withOpenHost(
+  syncNetwork: Omit<SyncNetwork, "createWebSocket">,
+  use: (host: WorkerHost) => Promise<void>,
+): Promise<void> {
+  const host = createCoLocatedRustEngineWorkerHost({
+    backend: realSqliteWasmBackend,
+    nowMs: () => NOW_MS,
+    syncNetwork: {
+      createWebSocket: () => new SilentWebSocket(),
+      ...syncNetwork,
+    },
+    wasmModule: readEngineWasm(ENGINE_WASM_PATH),
+  });
+  try {
+    await expectOk(host, { id: 1, method: "open", options: TEST_OPEN_OPTIONS });
+    await expectOk(host, { id: 2, method: "migrateSchema" });
+    await use(host);
+  } finally {
+    host.dispose();
+  }
+}
+
+function startRequest(name: string, n: number) {
+  return {
+    config: {
+      apiOrigin: "https://api.example.test",
+      deviceId: `dev-${name}`,
+      userId: `user-${name}`,
+    },
+    method: "syncStart" as const,
+    session: {
+      issuedAtMs: NOW_MS,
+      loginWsTicket: { issuedAtMs: NOW_MS, ticket: `t-${n}` },
+      token: `tok-${n}`,
+      userId: `user-${name}`,
+    },
+  };
+}
+
+async function syncStatusOf(host: WorkerHost, id: number) {
+  const response = await dispatchEngineRequest(host, {
+    id,
+    method: "syncStatus",
+  });
+  if (!response.ok || response.payload.kind !== "syncStatus") {
+    throw new Error("expected syncStatus");
+  }
+  return response.payload.status;
+}
+
 async function flushAsyncTicks(count = 10): Promise<void> {
   for (let i = 0; i < count; i += 1) {
     await Promise.resolve();
@@ -37,15 +106,11 @@ async function flushAsyncTicks(count = 10): Promise<void> {
 
 describe("coLocatedRustSyncRunner generation safety, callback isolation, and fetch timeout", () => {
   test("consecutive syncStart calls: stale fetch rejection never deletes new generation AbortController", async () => {
-    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const signals: AbortSignal[] = [];
     let rejectFirstFetch!: (err: Error) => void;
     let callCount = 0;
-    const host = createCoLocatedRustEngineWorkerHost({
-      backend: realSqliteWasmBackend,
-      nowMs: () => 1_750_000_000_000,
-      syncNetwork: {
-        createWebSocket: () => new SilentWebSocket(),
+    await withOpenHost(
+      {
         fetchImpl(_url, init) {
           callCount += 1;
           if (init?.signal) {
@@ -60,90 +125,43 @@ describe("coLocatedRustSyncRunner generation safety, callback isolation, and fet
           return new Promise<Response>(() => {});
         },
       },
-      wasmModule: wasmBytes,
-    });
-    try {
-      expect(
-        (
-          await dispatchEngineRequest(host, {
-            id: 1,
-            method: "open",
-            options: TEST_OPEN_OPTIONS,
-          })
-        ).ok,
-      ).toBe(true);
-      expect(
-        (await dispatchEngineRequest(host, { id: 2, method: "migrateSchema" }))
-          .ok,
-      ).toBe(true);
+      async (host) => {
+        const syncStartReq = startRequest("gen", 1);
+        await expectOk(host, { ...syncStartReq, id: 3 });
+        expect(signals).toHaveLength(1);
+        expect(signals[0]?.aborted).toBe(false);
 
-      const syncStartReq = {
-        config: {
-          apiOrigin: "https://api.example.test",
-          deviceId: "dev-gen",
-          userId: "user-gen",
-        },
-        method: "syncStart" as const,
-        session: {
-          issuedAtMs: 1_750_000_000_000,
-          loginWsTicket: { issuedAtMs: 1_750_000_000_000, ticket: "t-1" },
-          token: "tok-1",
-          userId: "user-gen",
-        },
-      };
-      expect(
-        (await dispatchEngineRequest(host, { ...syncStartReq, id: 3 })).ok,
-      ).toBe(true);
-      expect(signals).toHaveLength(1);
-      expect(signals[0]?.aborted).toBe(false);
+        // Same-config syncStart reuses the active runtime without aborting fetch #1.
+        await expectOk(host, { ...syncStartReq, id: 4 });
+        expect(signals).toHaveLength(1);
+        expect(signals[0]?.aborted).toBe(false);
 
-      // Same-config syncStart reuses the active runtime without aborting fetch #1.
-      expect(
-        (await dispatchEngineRequest(host, { ...syncStartReq, id: 4 })).ok,
-      ).toBe(true);
-      expect(signals).toHaveLength(1);
-      expect(signals[0]?.aborted).toBe(false);
+        // Re-starting sync with a different config aborts fetch #1 and starts a
+        // new generation's requestId=1 fetch #2.
+        await expectOk(host, {
+          ...syncStartReq,
+          config: { ...syncStartReq.config, deviceId: "dev-gen-2" },
+          id: 5,
+        });
+        expect(signals).toHaveLength(2);
+        expect(signals[0]?.aborted).toBe(true);
+        expect(signals[1]?.aborted).toBe(false);
 
-      // Re-starting sync with a different config aborts fetch #1 and starts a
-      // new generation's requestId=1 fetch #2.
-      expect(
-        (
-          await dispatchEngineRequest(host, {
-            ...syncStartReq,
-            config: {
-              ...syncStartReq.config,
-              deviceId: "dev-gen-2",
-            },
-            id: 5,
-          })
-        ).ok,
-      ).toBe(true);
-      expect(signals).toHaveLength(2);
-      expect(signals[0]?.aborted).toBe(true);
-      expect(signals[1]?.aborted).toBe(false);
+        // Now fetch #1 finally rejects asynchronously -> MUST NOT delete fetch #2's controller!
+        rejectFirstFetch(new Error("stale abort"));
+        await flushAsyncTicks();
 
-      // Now fetch #1 finally rejects asynchronously -> MUST NOT delete fetch #2's controller!
-      rejectFirstFetch(new Error("stale abort"));
-      await flushAsyncTicks();
-
-      // Closing the worker MUST still abort fetch #2!
-      expect(
-        (await dispatchEngineRequest(host, { id: 6, method: "close" })).ok,
-      ).toBe(true);
-      expect(signals[1]?.aborted).toBe(true);
-    } finally {
-      host.dispose();
-    }
+        // Closing the worker MUST still abort fetch #2!
+        await expectOk(host, { id: 6, method: "close" });
+        expect(signals[1]?.aborted).toBe(true);
+      },
+    );
   });
 
   test("throwing onSyncStatus, onInvalidateSlices, and onSyncError never stalls effects or poisons worker queue", async () => {
-    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     let fetchCount = 0;
-    const host = createCoLocatedRustEngineWorkerHost({
-      backend: realSqliteWasmBackend,
-      nowMs: () => 1_750_000_000_000,
-      syncNetwork: {
-        createWebSocket: () => new SilentWebSocket(),
+    await withOpenHost(
+      {
         fetchImpl: async () => {
           fetchCount += 1;
           return new Response(
@@ -173,73 +191,24 @@ describe("coLocatedRustSyncRunner generation safety, callback isolation, and fet
           throw new Error("boom in onSyncStatus");
         },
       },
-      wasmModule: wasmBytes,
-    });
-    try {
-      expect(
-        (
-          await dispatchEngineRequest(host, {
-            id: 1,
-            method: "open",
-            options: TEST_OPEN_OPTIONS,
-          })
-        ).ok,
-      ).toBe(true);
-      expect(
-        (await dispatchEngineRequest(host, { id: 2, method: "migrateSchema" }))
-          .ok,
-      ).toBe(true);
-      // syncStart succeeds AND executes sendHttp even though onSyncStatus and onSyncError throw!
-      expect(
-        (
-          await dispatchEngineRequest(host, {
-            config: {
-              apiOrigin: "https://api.example.test",
-              deviceId: "dev-throw",
-              userId: "user-throw",
-            },
-            id: 3,
-            method: "syncStart",
-            session: {
-              issuedAtMs: 1_750_000_000_000,
-              loginWsTicket: { issuedAtMs: 1_750_000_000_000, ticket: "t-2" },
-              token: "tok-2",
-              userId: "user-throw",
-            },
-          })
-        ).ok,
-      ).toBe(true);
-      await flushAsyncTicks(20);
-      expect(fetchCount).toBe(1);
+      async (host) => {
+        // syncStart succeeds AND executes sendHttp even though onSyncStatus and onSyncError throw!
+        await expectOk(host, { ...startRequest("throw", 2), id: 3 });
+        await flushAsyncTicks(20);
+        expect(fetchCount).toBe(1);
 
-      // Subsequent worker commands MUST still resolve (queue was NOT poisoned).
-      const status = await dispatchEngineRequest(host, {
-        id: 4,
-        method: "syncStatus",
-      });
-      expect(status.ok).toBe(true);
-      if (!status.ok || status.payload.kind !== "syncStatus") {
-        throw new Error("expected syncStatus");
-      }
-      expect(status.payload.status.treeReady).toBe(true);
-      expect(
-        (await dispatchEngineRequest(host, { id: 5, method: "version" })).ok,
-      ).toBe(true);
-      expect(
-        (await dispatchEngineRequest(host, { id: 6, method: "close" })).ok,
-      ).toBe(true);
-    } finally {
-      host.dispose();
-    }
+        // Subsequent worker commands MUST still resolve (queue was NOT poisoned).
+        const status = await syncStatusOf(host, 4);
+        expect(status.treeReady).toBe(true);
+        await expectOk(host, { id: 5, method: "version" });
+        await expectOk(host, { id: 6, method: "close" });
+      },
+    );
   });
 
   test("hung sync fetch times out via httpTimeoutMs and frees the HTTP slot", async () => {
-    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
-    const host = createCoLocatedRustEngineWorkerHost({
-      backend: realSqliteWasmBackend,
-      nowMs: () => 1_750_000_000_000,
-      syncNetwork: {
-        createWebSocket: () => new SilentWebSocket(),
+    await withOpenHost(
+      {
         fetchImpl(_url, init) {
           return new Promise<Response>((_resolve, reject) => {
             init?.signal?.addEventListener("abort", () => {
@@ -249,58 +218,17 @@ describe("coLocatedRustSyncRunner generation safety, callback isolation, and fet
         },
         httpTimeoutMs: 15,
       },
-      wasmModule: wasmBytes,
-    });
-    try {
-      expect(
-        (
-          await dispatchEngineRequest(host, {
-            id: 1,
-            method: "open",
-            options: TEST_OPEN_OPTIONS,
-          })
-        ).ok,
-      ).toBe(true);
-      expect(
-        (await dispatchEngineRequest(host, { id: 2, method: "migrateSchema" }))
-          .ok,
-      ).toBe(true);
-      expect(
-        (
-          await dispatchEngineRequest(host, {
-            config: {
-              apiOrigin: "https://api.example.test",
-              deviceId: "dev-timeout",
-              userId: "user-timeout",
-            },
-            id: 3,
-            method: "syncStart",
-            session: {
-              issuedAtMs: 1_750_000_000_000,
-              loginWsTicket: { issuedAtMs: 1_750_000_000_000, ticket: "t-3" },
-              token: "tok-3",
-              userId: "user-timeout",
-            },
-          })
-        ).ok,
-      ).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      const status = await dispatchEngineRequest(host, {
-        id: 4,
-        method: "syncStatus",
-      });
-      expect(status.ok).toBe(true);
-      if (!status.ok || status.payload.kind !== "syncStatus") {
-        throw new Error("expected syncStatus");
-      }
-      expect(status.payload.status.pendingHttpRequestId).toBeNull();
-      // Nothing refused the request, so sync retries without raising an error.
-      expect(status.payload.status.primaryAttention).toBeNull();
-      expect(
-        Object.values(status.payload.status.lastLaneErrors ?? {}).join(),
-      ).toContain("timed out");
-    } finally {
-      host.dispose();
-    }
+      async (host) => {
+        await expectOk(host, { ...startRequest("timeout", 3), id: 3 });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const status = await syncStatusOf(host, 4);
+        expect(status.pendingHttpRequestId).toBeNull();
+        // Nothing refused the request, so sync retries without raising an error.
+        expect(status.primaryAttention).toBeNull();
+        expect(Object.values(status.lastLaneErrors ?? {}).join()).toContain(
+          "timed out",
+        );
+      },
+    );
   });
 });

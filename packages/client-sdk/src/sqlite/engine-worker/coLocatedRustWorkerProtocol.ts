@@ -7,11 +7,8 @@ import type {
   CoLocatedRustEnginePushEvent,
   CoLocatedRustEngineRequest,
 } from "./protocol/coLocatedRustEngineProtocol";
-import {
-  isPlainRecord,
-  prop,
-  validateLifecycleOrSyncPayload,
-} from "./protocol/coLocatedRustWorkerValidators";
+import { validateLifecycleOrSyncPayload } from "./protocol/coLocatedRustWorkerValidators";
+import { isPlainRecord, prop } from "./protocol/payloadChecks";
 
 /**
  * The messages the worker reads as structured values: opening, closing, and

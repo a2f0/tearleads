@@ -4,27 +4,14 @@
  * command stay out of the worker bundle, in `coLocatedRustEngineValidators`.
  */
 
-export function isPlainRecord(
-  value: unknown,
-): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function prop(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
-}
-
-export function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-export function isOptionalNonEmptyString(value: unknown): boolean {
-  return value === undefined || isNonEmptyString(value);
-}
-
-export function isOptionalBoolean(value: unknown): boolean {
-  return value === undefined || typeof value === "boolean";
-}
+import {
+  isListOf,
+  isNonEmptyString,
+  isOptionalBoolean,
+  isOptionalString,
+  isPlainRecord,
+  prop,
+} from "./payloadChecks";
 
 function isValidOpenOptions(value: unknown): boolean {
   if (!isPlainRecord(value)) {
@@ -44,7 +31,7 @@ function isValidOpenOptions(value: unknown): boolean {
     isNonEmptyString(prop(value, "dbName")) &&
     isNonEmptyString(prop(value, "scopeKey")) &&
     isNonEmptyString(prop(value, "key")) &&
-    isOptionalNonEmptyString(prop(value, "runtimePeerSeed")) &&
+    isOptionalString(prop(value, "runtimePeerSeed")) &&
     validCipher &&
     validPersistence
   );
@@ -83,7 +70,7 @@ function isValidSyncAuthor(author: unknown): boolean {
   if (useEnrolledDeviceSigner === true) {
     return (
       useOpenRootIdentity !== true &&
-      isOptionalNonEmptyString(prop(author, "signerDeviceId"))
+      isOptionalString(prop(author, "signerDeviceId"))
     );
   }
   if (useOpenRootIdentity === true) {
@@ -133,11 +120,7 @@ function isValidSyncCredentials(credentials: unknown): boolean {
   );
 }
 
-function isNonEmptyStringArray(value: unknown): boolean {
-  return (
-    Array.isArray(value) && value.every((entry) => isNonEmptyString(entry))
-  );
-}
+const isNonEmptyStringArray = isListOf(isNonEmptyString);
 
 function isValidSyncLoroLifetimeConfig(value: unknown): boolean {
   if (value === undefined) {
@@ -158,7 +141,7 @@ function isValidSyncLoroLifetimeConfig(value: unknown): boolean {
   if (policy === "countVisibleDeaths" && !isNonEmptyString(lifetimeId)) {
     return false;
   }
-  if (!isOptionalNonEmptyString(lifetimeId)) {
+  if (!isOptionalString(lifetimeId)) {
     return false;
   }
   const confirmed = prop(value, "confirmedVisibleLifetimes");
@@ -174,10 +157,10 @@ function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
   const configUserId = prop(config, "userId");
   if (
     !isNonEmptyString(prop(config, "apiOrigin")) ||
-    !isOptionalNonEmptyString(prop(config, "appKind")) ||
+    !isOptionalString(prop(config, "appKind")) ||
     !isNonEmptyString(configUserId) ||
     !isNonEmptyString(prop(config, "deviceId")) ||
-    !isOptionalNonEmptyString(prop(config, "transparencyTrustManifestJson")) ||
+    !isOptionalString(prop(config, "transparencyTrustManifestJson")) ||
     !isValidSyncLoroLifetimeConfig(prop(config, "loroLifetime")) ||
     !isOptionalBoolean(prop(obj, "initialCrawl")) ||
     !isOptionalBoolean(prop(obj, "online"))
@@ -225,9 +208,9 @@ export function validateLifecycleOrSyncPayload(
       const retryItemId = prop(obj, "retryItemId");
       return (
         !(parentId !== undefined && containerId !== undefined) &&
-        isOptionalNonEmptyString(parentId) &&
-        isOptionalNonEmptyString(containerId) &&
-        isOptionalNonEmptyString(retryItemId) &&
+        isOptionalString(parentId) &&
+        isOptionalString(containerId) &&
+        isOptionalString(retryItemId) &&
         (resetBackoff === undefined || typeof resetBackoff === "boolean")
       );
     }

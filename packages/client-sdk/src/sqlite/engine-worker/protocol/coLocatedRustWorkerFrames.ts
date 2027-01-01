@@ -14,7 +14,7 @@ import {
   zeroFrame,
 } from "../coLocatedRustWorkerProtocol";
 import { dropSignedOutWork } from "../dispatch/coLocatedRustAsyncSyncDispatch";
-import { isPlainRecord, prop } from "./coLocatedRustWorkerValidators";
+import { isPlainRecord, prop } from "./payloadChecks";
 
 /** `seedLocalContinuity` for `.../EngineRemoteWorkflowService/SeedLocalContinuity`. */
 function commandNameOfRpcMethod(method: string): string {
