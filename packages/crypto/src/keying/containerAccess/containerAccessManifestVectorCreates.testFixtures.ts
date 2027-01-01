@@ -2,14 +2,15 @@ import { deriveOrganizationMetadataContainerSystemSlot } from "../../organizatio
 import {
   ALICE_POLICY,
   CHILD,
-  EVENT_HASH,
+  created,
   eventOf,
   expecting,
   GROUP,
-  key1,
   type NamedScene,
   ROOT,
+  rootBody,
   type Scene,
+  stateOf,
 } from "./containerAccessManifestVectorScenes.testFixtures";
 import {
   grant,
@@ -23,18 +24,6 @@ import {
   verified,
 } from "./containerAccessVectors.testFixtures";
 
-const rootBody = {
-  eventType: "container.create",
-  parentContainerId: null,
-  parentManifestHash: null,
-  metadataDocumentId: "document-new",
-  systemSlot: null,
-  ...key1,
-  directGrants: [grant("user", "alice")],
-  referencedPrincipalHeads: [],
-  referencedUserDeviceHeads: [userHead("alice")],
-};
-
 const childBody = {
   ...rootBody,
   parentContainerId: rootState.containerId,
@@ -46,28 +35,6 @@ const groupBody = {
   directGrants: [grant("group", "group-1")],
   referencedPrincipalHeads: [GROUP],
   referencedUserDeviceHeads: [],
-};
-
-const created = (body: Scene, fields: Scene = {}): Scene => ({
-  event: eventOf(body, {
-    objectId: "container-new",
-    previousManifestHash: null,
-    ...fields,
-  }),
-  expectedManifestHash: hash("00"),
-});
-
-const stateOf = (body: Scene): Scene => {
-  const { eventType: _, ...fields } = body;
-  return {
-    version: 1,
-    containerId: "container-new",
-    organizationId: ORGANIZATION,
-    epoch: 1,
-    previousManifestHash: null,
-    eventHash: EVENT_HASH,
-    ...fields,
-  };
 };
 
 const under = (body: Scene, path: readonly unknown[] | undefined): Scene => ({

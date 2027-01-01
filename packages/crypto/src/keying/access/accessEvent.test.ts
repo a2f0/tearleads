@@ -17,14 +17,26 @@ import {
   createVerifiedEvent,
 } from "./accessEvent.testFixtures";
 
+/** Verifies a signed fixture, with what a test changes of it. */
+const verifySigned = (
+  {
+    body,
+    event,
+    signingPublicKey,
+  }: Awaited<ReturnType<typeof createSignedContainerEvent>>,
+  changes: Partial<Parameters<typeof verifySignedAccessEvent>[0]> = {},
+) =>
+  verifySignedAccessEvent({
+    body,
+    event,
+    signerPublicKey: signingPublicKey,
+    ...changes,
+  });
+
 test("verifySignedAccessEvent accepts a valid signed event and normalizes dependency order", async () => {
   const fixture = await createSignedContainerEvent({});
   const dependencyManifestHashes = fixture.event.dependencyManifestHashes;
-  const result = await verifySignedAccessEvent({
-    body: fixture.body,
-    event: fixture.event,
-    signerPublicKey: fixture.signingPublicKey,
-  });
+  const result = await verifySigned(fixture);
 
   expect(result.ok).toBe(true);
   if (result.ok) {
@@ -37,29 +49,23 @@ test("verifySignedAccessEvent accepts a valid signed event and normalizes depend
 
 test("verifySignedAccessEvent rejects unexpected and missing fields", async () => {
   const fixture = await createSignedContainerEvent({});
-  const extraFieldResult = await verifySignedAccessEvent({
-    body: fixture.body,
+  const extraFieldResult = await verifySigned(fixture, {
     event: { ...fixture.event, extra: "not allowed" } as AccessEvent,
-    signerPublicKey: fixture.signingPublicKey,
   });
   expectVerificationError(extraFieldResult, "invalid_shape");
 
   const missingObjectId = { ...fixture.event } as Partial<AccessEvent>;
   delete missingObjectId.objectId;
-  const missingFieldResult = await verifySignedAccessEvent({
-    body: fixture.body,
+  const missingFieldResult = await verifySigned(fixture, {
     event: missingObjectId as AccessEvent,
-    signerPublicKey: fixture.signingPublicKey,
   });
   expectVerificationError(missingFieldResult, "invalid_shape");
 });
 
 test("verifySignedAccessEvent rejects added prototype-named body fields", async () => {
   const fixture = await createSignedContainerEvent({});
-  const result = await verifySignedAccessEvent({
+  const result = await verifySigned(fixture, {
     body: { ...fixture.body, ["__proto__"]: "unsigned field" },
-    event: fixture.event,
-    signerPublicKey: fixture.signingPublicKey,
   });
 
   expectVerificationError(result, "hash_mismatch");
@@ -67,10 +73,8 @@ test("verifySignedAccessEvent rejects added prototype-named body fields", async 
 
 test("verifySignedAccessEvent rejects tampered bodies and wrong domain hashes", async () => {
   const fixture = await createSignedContainerEvent({});
-  const tamperedBodyResult = await verifySignedAccessEvent({
+  const tamperedBodyResult = await verifySigned(fixture, {
     body: { action: "revoke" },
-    event: fixture.event,
-    signerPublicKey: fixture.signingPublicKey,
   });
   expectVerificationError(tamperedBodyResult, "hash_mismatch");
 
@@ -83,23 +87,17 @@ test("verifySignedAccessEvent rejects tampered bodies and wrong domain hashes", 
       bodyHash: wrongDomainBodyHash,
     },
   });
-  const wrongDomainResult = await verifySignedAccessEvent({
-    body: wrongDomainFixture.body,
-    event: wrongDomainFixture.event,
-    signerPublicKey: wrongDomainFixture.signingPublicKey,
-  });
+  const wrongDomainResult = await verifySigned(wrongDomainFixture);
   expectVerificationError(wrongDomainResult, "hash_mismatch");
 });
 
 test("verifySignedAccessEvent rejects bad signatures and wrong signer fingerprints", async () => {
   const fixture = await createSignedContainerEvent({});
-  const badSignatureResult = await verifySignedAccessEvent({
-    body: fixture.body,
+  const badSignatureResult = await verifySigned(fixture, {
     event: {
       ...fixture.event,
       eventId: "tampered-event-id",
     },
-    signerPublicKey: fixture.signingPublicKey,
   });
   expectVerificationError(badSignatureResult, "signature_mismatch");
 
@@ -109,24 +107,18 @@ test("verifySignedAccessEvent rejects bad signatures and wrong signer fingerprin
       signerKeyFingerprint: await toFingerprint(otherSigning.signingPublicKey),
     },
   });
-  const wrongFingerprintResult = await verifySignedAccessEvent({
-    body: wrongFingerprintFixture.body,
-    event: wrongFingerprintFixture.event,
-    signerPublicKey: wrongFingerprintFixture.signingPublicKey,
-  });
+  const wrongFingerprintResult = await verifySigned(wrongFingerprintFixture);
   expectVerificationError(wrongFingerprintResult, "signer_mismatch");
 });
 
 test("verifySignedAccessEvent rejects event/object kind domain mismatches", async () => {
   const fixture = await createSignedContainerEvent({});
 
-  const result = await verifySignedAccessEvent({
-    body: fixture.body,
+  const result = await verifySigned(fixture, {
     event: {
       ...fixture.event,
       objectKind: "document",
     },
-    signerPublicKey: fixture.signingPublicKey,
   });
 
   expectVerificationError(result, "object_mismatch");

@@ -1,16 +1,10 @@
-import { verifyAccessManifest } from "../access/accessEvent";
 import {
-  checkpointPathLinks,
-  localCheckpointIfItCrosses,
-  MAX_CHECKPOINT_PATH_PART,
-} from "../access/accessManifestCheckpointPath";
-import type { AccessManifest } from "../access/accessManifestTypes";
+  holdToWhatCrossedApart,
+  planManifestCrossing,
+} from "../access/accessManifestCrossing";
 import type { VerifyDocumentLinkSetManifestInput } from "../access/accessManifestVerificationTypes";
-import { citedText, encodeIfItFits, required } from "../access/accessWire";
-import {
-  accessManifestCheckpointFromManifest,
-  verifyAccessManifestLocalCheckpoint,
-} from "../access/checkpoints";
+import { citedText, required } from "../access/accessWire";
+import { accessManifestCheckpointFromManifest } from "../access/checkpoints";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { documentKeyingClient } from "../core/documentKeyingClient";
@@ -55,7 +49,6 @@ function derivedOf(
 
 /** What of a verification crosses in its one call. */
 function planCrossing(input: Input) {
-  const { checkpointPredecessors, localCheckpoint, manifest } = input;
   const body = encodeArtifactJson(input.event.body, BODY_BOUND);
   // The verified values, and apart from them the paths to the containers
   // the document is in: a document in many deep containers has thousands.
@@ -83,25 +76,11 @@ function planCrossing(input: Input) {
     [body],
   );
   const evidence = required(verified);
-  const carried = [body, evidence, paths, pathHashes];
-  const encoded = manifest == null ? undefined : encodeIfItFits(manifest);
-  // The manifest as received, if it crosses with the rest.
-  const received =
-    encoded && fitInOneVerification([...carried, encoded])
-      ? encoded
-      : undefined;
-  // Whether a manifest was received that is read after the call.
-  const receivedApart = manifest != null && received === undefined;
-  const predecessors = checkpointPathLinks(checkpointPredecessors);
-  const local = localCheckpointIfItCrosses(localCheckpoint);
-  // The checkpoint crosses only if it too fits beside everything else.
-  const checkpoint =
-    !receivedApart &&
-    local !== null &&
-    predecessors.length <= MAX_CHECKPOINT_PATH_PART &&
-    fitInOneVerification([...carried, received, local])
-      ? { localCheckpoint: local, predecessors }
-      : undefined;
+  const { received, receivedApart, checkpoint } = planManifestCrossing(
+    input,
+    [body, evidence, paths, pathHashes],
+    fitInOneVerification,
+  );
   return {
     body,
     evidence,
@@ -111,47 +90,6 @@ function planCrossing(input: Input) {
     receivedApart,
     checkpoint,
   };
-}
-
-/**
- * Holds a verified manifest to what did not cross with it, where the
- * TypeScript checked it: last.
- */
-async function holdToWhatCrossedApart(
-  input: Input,
-  crossing: ReturnType<typeof planCrossing>,
-  verified: {
-    readonly manifest: AccessManifest;
-    readonly manifestHash: string;
-  },
-): Promise<void> {
-  const { checkpointPredecessors, localCheckpoint, manifest } = input;
-  if (crossing.receivedApart && manifest != null) {
-    // The manifest as received, read in parts and held to the same event,
-    // object, predecessor, and checkpoint.
-    const result = await verifyAccessManifest({
-      manifest,
-      expectedManifestHash: input.expectedManifestHash,
-      event: input.event,
-      expectedObject: {
-        objectKind: "document",
-        objectId: verified.manifest.objectId,
-      },
-      expectedPreviousManifestHash: verified.manifest.previousManifestHash,
-      localCheckpoint,
-      checkpointPredecessors,
-    });
-    if (!result.ok) throw result.error;
-  } else if (!crossing.checkpoint) {
-    verifyAccessManifestLocalCheckpoint({
-      current: {
-        ...accessManifestCheckpointFromManifest(verified),
-        previousManifestHash: verified.manifest.previousManifestHash,
-      },
-      localCheckpoint,
-      checkpointPredecessors,
-    });
-  }
 }
 
 /**

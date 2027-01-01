@@ -4,8 +4,6 @@ import {
   createContainerKeyEpochFixture,
   createContainerKeyWrap,
   createVerifiedContainerKekStateFixture,
-  deriveRequiredBlobKekTargets,
-  deriveRequiredDocumentKekTargets,
 } from "../containerKek/containerKek.testFixtures";
 import { fixtureContainerKekMaterialId } from "../containerKek/containerKekMaterial.testFixtures";
 import {
@@ -14,12 +12,11 @@ import {
   verifyContainerKekState,
   verifyWriteHeader,
 } from "../index";
-import { createWriteHeaderFixture } from "../writeHeader/writeHeader.testFixtures";
+import { createSignedAttachmentEvent } from "./attachmentAccessEvent.testFixtures";
 import {
-  createSignedAttachmentEvent,
-  createVerifiedAttachmentBinding,
-} from "./attachmentAccessEvent.testFixtures";
-import { citationScopeFixture } from "./documentCitationScope.testFixtures";
+  citationScopeFixture,
+  citedWriteFixture,
+} from "./documentCitationScope.testFixtures";
 
 async function prefixFixture() {
   const fixture = await citationScopeFixture();
@@ -66,77 +63,32 @@ async function prefixFixture() {
     ],
   });
   if (!verifiedKek.ok) throw verifiedKek.error;
-  const kek = verifiedKek.value;
-  const documentKekTargets = await deriveRequiredDocumentKekTargets({
-    documentManifest: document,
-    linkedContainerManifests: [child],
-    containerKekStates: [kek],
-  });
-  const binding = await createVerifiedAttachmentBinding({
-    bindingId: "binding",
-    blobId: "blob",
-    documentManifest: document,
+  const write = await citedWriteFixture({
+    container: child,
+    document,
+    kek: verifiedKek.value,
+    organizationId,
     signer,
     signerUserId,
-    slotId: "slot",
     writePath: [first, child],
   });
-  const blobKekTargets = await deriveRequiredBlobKekTargets({
-    activeBindings: [binding],
-    blobId: "blob",
-    containerKekStates: [kek],
-    documentManifests: [document],
-    linkedContainerManifests: [child],
-  });
-  return {
-    ...fixture,
-    child,
-    paths,
-    document,
-    documentKekTargets,
-    blobKekTargets,
-  };
+  return { ...fixture, child, paths, document, write };
 }
 
 test.each(["document", "blob"] as const)(
   "historical %s content accepts reconstructed ancestor prefixes",
   async (objectKind) => {
     const f = await prefixFixture();
-    const header = await createWriteHeaderFixture({
-      dependencyManifestHashes: [f.first.manifestHash, f.child.manifestHash],
-      accessManifestHash:
-        objectKind === "document"
-          ? f.document.manifestHash
-          : f.blobKekTargets.blobAccessManifestHash,
-      objectId: objectKind,
-      objectKind,
-      organizationId: f.organizationId,
-      signing: f.signer,
-      writerUserId: f.signerUserId,
-      targetHash:
-        objectKind === "document"
-          ? f.documentKekTargets.documentKeyTargetHash
-          : f.blobKekTargets.blobKeyTargetHash,
-    });
+    const header = await f.write.headerCiting(objectKind, [
+      f.first.manifestHash,
+      f.child.manifestHash,
+    ]);
     for (const authorizationMembership of ["current", "referenced"] as const) {
       const result = await verifyWriteHeader({
         authorizationMembership,
         header,
         writerPublicKey: f.signer.signingPublicKey,
-        ...(objectKind === "document"
-          ? {
-              documentAuthorization: {
-                documentManifest: f.document,
-                documentKekTargets: f.documentKekTargets,
-                authorizingContainerPaths: f.paths,
-              },
-            }
-          : {
-              blobAuthorization: {
-                blobKekTargets: f.blobKekTargets,
-                authorizingContainerPaths: f.paths,
-              },
-            }),
+        ...f.write.authorizedThrough(objectKind, f.paths),
       });
       expect(result.ok, JSON.stringify(result)).toBe(true);
     }

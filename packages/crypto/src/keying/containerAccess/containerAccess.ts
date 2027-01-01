@@ -1,21 +1,16 @@
-import { verifyAccessManifest } from "../access/accessEvent";
 import {
-  checkpointPathLinks,
-  localCheckpointIfItCrosses,
-  MAX_CHECKPOINT_PATH_PART,
-} from "../access/accessManifestCheckpointPath";
+  holdToWhatCrossedApart,
+  planManifestCrossing,
+} from "../access/accessManifestCrossing";
 import type { VerifyContainerAccessManifestInput } from "../access/accessManifestVerificationTypes";
 import {
   citedText,
-  crossingLength,
   encodeIfItFits,
+  fitWithin,
   listArtifactBound,
   required,
 } from "../access/accessWire";
-import {
-  accessManifestCheckpointFromManifest,
-  verifyAccessManifestLocalCheckpoint,
-} from "../access/checkpoints";
+import { accessManifestCheckpointFromManifest } from "../access/checkpoints";
 import {
   type ArtifactJson,
   encodeArtifactJson,
@@ -34,10 +29,7 @@ import {
   resolveBodyMemberPrincipalsInCore,
 } from "./containerAccessEvidence";
 import { STATE_BOUND } from "./containerAccessState";
-import type {
-  ContainerAccessManifest,
-  VerifiedContainerAccessManifest,
-} from "./containerAccessTypes";
+import type { VerifiedContainerAccessManifest } from "./containerAccessTypes";
 import { makeVerifiedContainerAccessManifest } from "./containerAccessTypes";
 import { manifestFromDerived, stateFromValue } from "./containerAccessWire";
 import { answerContainerPathGrants, PATH_BOUND } from "./containerPathCrossing";
@@ -90,11 +82,7 @@ interface EncodedEvidence {
 function fitInOneVerification(
   artifacts: readonly (ArtifactJson | undefined)[],
 ): boolean {
-  let length = 0;
-  for (const artifact of artifacts) {
-    if (artifact) length += crossingLength(artifact);
-  }
-  return length <= MAX_VERIFICATION_JSON_LENGTH;
+  return fitWithin(MAX_VERIFICATION_JSON_LENGTH, artifacts);
 }
 
 function refuseTooLong(): never {
@@ -212,100 +200,6 @@ function encodeEvidence(
   };
 }
 
-/** What of a verification crosses in its one call, and what is left. */
-interface Crossing {
-  readonly artifacts: EvidenceArtifacts;
-  readonly bodyMemberPrincipals: {
-    readonly principalType: string;
-    readonly principalId: string;
-  }[];
-  /** The manifest as received, if it crosses with the rest. */
-  readonly received: ArtifactJson | undefined;
-  /** Whether a manifest was received that is read after the call. */
-  readonly receivedApart: boolean;
-  /** The checkpoint path, if it crosses with the rest. */
-  readonly checkpoint:
-    | {
-        readonly localCheckpoint: ArtifactJson;
-        readonly predecessors: ReturnType<typeof checkpointPathLinks>;
-      }
-    | undefined;
-}
-
-function planCrossing(
-  input: Input,
-  evidence: ContainerAccessManifestEvidence,
-): Crossing {
-  const { checkpointPredecessors, localCheckpoint, manifest } = input;
-  const { artifacts, bodyMemberPrincipals } = encodeEvidence(input, evidence);
-  const crossing = Object.values(artifacts);
-  const encoded = manifest == null ? undefined : encodeIfItFits(manifest);
-  const received =
-    encoded && fitInOneVerification([...crossing, encoded])
-      ? encoded
-      : undefined;
-  const receivedApart = manifest != null && received === undefined;
-  const predecessors = checkpointPathLinks(checkpointPredecessors);
-  const local = localCheckpointIfItCrosses(localCheckpoint);
-  // The checkpoint crosses only if it too fits beside everything else.
-  const checkpointCrosses =
-    !receivedApart &&
-    local !== null &&
-    predecessors.length <= MAX_CHECKPOINT_PATH_PART &&
-    fitInOneVerification([...crossing, received, local]);
-  return {
-    artifacts,
-    bodyMemberPrincipals,
-    received,
-    receivedApart,
-    checkpoint: checkpointCrosses
-      ? { localCheckpoint: local, predecessors }
-      : undefined,
-  };
-}
-
-/**
- * Holds a verified manifest to what did not cross with it, where the
- * TypeScript checked it: last.
- */
-async function holdToWhatCrossedApart(
-  input: Input,
-  crossing: Crossing,
-  verified: {
-    readonly manifest: ContainerAccessManifest;
-    readonly manifestHash: string;
-  },
-): Promise<void> {
-  const { checkpointPredecessors, localCheckpoint, manifest } = input;
-  // Any manifest that was received and did not cross, whatever value it is.
-  if (crossing.receivedApart && manifest != null) {
-    // The manifest as received, read in parts and held to the same event,
-    // object, predecessor, and checkpoint.
-    const result = await verifyAccessManifest({
-      manifest,
-      expectedManifestHash: input.expectedManifestHash,
-      event: input.event,
-      expectedObject: {
-        objectKind: "container",
-        objectId: verified.manifest.objectId,
-      },
-      expectedPreviousManifestHash: verified.manifest.previousManifestHash,
-      localCheckpoint,
-      checkpointPredecessors,
-    });
-    if (!result.ok) throw result.error;
-  } else if (!crossing.checkpoint) {
-    verifyAccessManifestLocalCheckpoint({
-      current: {
-        ...accessManifestCheckpointFromManifest(verified),
-        previousManifestHash: verified.manifest.previousManifestHash,
-      },
-      localCheckpoint,
-      checkpointPredecessors,
-    });
-  }
-}
-
 /**
  * Verifies the manifest a container access event leaves behind, as
  * `@tearleads/core` decides it in one call: the event's body, the state it
@@ -321,11 +215,18 @@ export async function verifyContainerAccessManifest(
   input: Input,
 ): Promise<KeyingVerificationResult<VerifiedContainerAccessManifest>> {
   return runVerifier(async () => {
-    const evidence = containerAccessManifestEvidence(input);
-    const crossing = planCrossing(input, evidence);
+    const { artifacts, bodyMemberPrincipals } = encodeEvidence(
+      input,
+      containerAccessManifestEvidence(input),
+    );
+    const crossing = planManifestCrossing(
+      input,
+      Object.values(artifacts),
+      fitInOneVerification,
+    );
     const { outcome } = containerKeyingClient.verifyContainerAccessManifest({
-      ...crossing.artifacts,
-      bodyMemberPrincipals: crossing.bodyMemberPrincipals,
+      ...artifacts,
+      bodyMemberPrincipals,
       expectedManifestHash: citedText(input.expectedManifestHash),
       manifest: crossing.received,
       checkpoint: crossing.checkpoint,

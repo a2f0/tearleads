@@ -101,6 +101,43 @@ export async function manifestOf(state: Scene): Promise<AccessManifest> {
   );
 }
 
+/** The create of a root that `alice` administers. */
+export const rootBody = {
+  eventType: "container.create",
+  parentContainerId: null,
+  parentManifestHash: null,
+  metadataDocumentId: "document-new",
+  systemSlot: null,
+  ...key1,
+  directGrants: [grant("user", "alice")],
+  referencedPrincipalHeads: [],
+  referencedUserDeviceHeads: [userHead("alice")],
+};
+
+/** The create of a container, by its event alone. */
+export const created = (body: Scene, fields: Scene = {}): Scene => ({
+  event: eventOf(body, {
+    objectId: "container-new",
+    previousManifestHash: null,
+    ...fields,
+  }),
+  expectedManifestHash: hash("00"),
+});
+
+/** The state that create leaves. */
+export const stateOf = (body: Scene): Scene => {
+  const { eventType: _, ...fields } = body;
+  return {
+    version: 1,
+    containerId: "container-new",
+    organizationId: ORGANIZATION,
+    epoch: 1,
+    previousManifestHash: null,
+    eventHash: EVENT_HASH,
+    ...fields,
+  };
+};
+
 /** A change to the root: its event, the root before it, and the root's path. */
 export const onRoot = (body: Scene, fields: Scene = {}): Scene => ({
   event: eventOf(body, fields),

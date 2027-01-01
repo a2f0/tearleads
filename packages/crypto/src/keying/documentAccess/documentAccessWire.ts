@@ -1,8 +1,8 @@
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import type { AccessManifest } from "../access/accessManifestTypes";
 import {
-  crossingLength,
   encodeIfItFits,
+  fitWithin,
   listArtifactBound,
 } from "../access/accessWire";
 import {
@@ -78,11 +78,7 @@ const MAX_VERIFICATION_JSON_LENGTH = 3 * MAX_KEYING_ARTIFACT_JSON_LENGTH;
 export function fitInOneVerification(
   artifacts: readonly (ArtifactJson | undefined)[],
 ): boolean {
-  let length = 0;
-  for (const artifact of artifacts) {
-    if (artifact) length += crossingLength(artifact);
-  }
-  return length <= MAX_VERIFICATION_JSON_LENGTH;
+  return fitWithin(MAX_VERIFICATION_JSON_LENGTH, artifacts);
 }
 
 type Path = NonNullable<Parameters<PathWriter["path"]>[0]>;

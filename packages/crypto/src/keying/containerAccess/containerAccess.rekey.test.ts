@@ -20,11 +20,19 @@ async function createWriterRekeyContainer(containerId: string) {
   return { previous, writerSigning, writerUserId };
 }
 
-test("verifyContainerAccessManifest accepts writer rekeys without grant changes", async () => {
-  const { previous, writerSigning, writerUserId } =
-    await createWriterRekeyContainer("container-rekey");
-  const body = createRekeyBody(previous);
-  const { result } = await verifyContainerNextTransition({
+/** Verifies the writer's rekey, which leaves the container on the body's key. */
+function verifyRekey(
+  {
+    previous,
+    writerSigning,
+    writerUserId,
+  }: Awaited<ReturnType<typeof createWriterRekeyContainer>>,
+  body: ReturnType<typeof createRekeyBody>,
+  state: Parameters<
+    typeof verifyContainerNextTransition
+  >[0]["stateOverrides"] = {},
+) {
+  return verifyContainerNextTransition({
     previous,
     body,
     signer: writerSigning,
@@ -32,8 +40,16 @@ test("verifyContainerAccessManifest accepts writer rekeys without grant changes"
     stateOverrides: {
       containerKeyEpochId: body.containerKeyEpochId,
       containerKeyPublicKey: body.containerKeyPublicKey,
+      ...state,
     },
   });
+}
+
+test("verifyContainerAccessManifest accepts writer rekeys without grant changes", async () => {
+  const container = await createWriterRekeyContainer("container-rekey");
+  const { previous } = container;
+  const body = createRekeyBody(previous);
+  const { result } = await verifyRekey(container, body);
 
   expect(result.ok).toBe(true);
   if (result.ok) {
@@ -48,26 +64,18 @@ test("verifyContainerAccessManifest accepts writer rekeys without grant changes"
 
 test("verifyContainerAccessManifest rejects rekeys that change grants", async () => {
   const aliceUserId = "alice-user";
-  const { previous, writerSigning, writerUserId } =
-    await createWriterRekeyContainer("container-forged-rekey");
+  const container = await createWriterRekeyContainer("container-forged-rekey");
+  const { previous } = container;
   const body = createRekeyBody(previous);
-  const { result } = await verifyContainerNextTransition({
-    previous,
-    body,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-    stateOverrides: {
-      containerKeyEpochId: body.containerKeyEpochId,
-      containerKeyPublicKey: body.containerKeyPublicKey,
-      directGrants: [
-        ...previous.state.directGrants,
-        userGrant(aliceUserId, "read"),
-      ],
-      referencedUserDeviceHeads: [
-        ...previous.state.referencedUserDeviceHeads,
-        await createReferencedUserDeviceHead(aliceUserId),
-      ],
-    },
+  const { result } = await verifyRekey(container, body, {
+    directGrants: [
+      ...previous.state.directGrants,
+      userGrant(aliceUserId, "read"),
+    ],
+    referencedUserDeviceHeads: [
+      ...previous.state.referencedUserDeviceHeads,
+      await createReferencedUserDeviceHead(aliceUserId),
+    ],
   });
 
   expectVerificationError(result, "hash_mismatch");
@@ -90,8 +98,10 @@ test("verifyContainerAccessManifest rejects rekeys that reuse the current KEK ep
 });
 
 test("verifyContainerAccessManifest rejects rekeys that reuse the wrapping key", async () => {
-  const { previous, writerSigning, writerUserId } =
-    await createWriterRekeyContainer("container-reused-wrapping-key");
+  const container = await createWriterRekeyContainer(
+    "container-reused-wrapping-key",
+  );
+  const { previous } = container;
   // A fresh epoch id, but the wrapping key of the epoch being retired.
   // Descendants wrap to the published key without holding this container's
   // material, so accepting this would let the retired KEK's holder open every
@@ -101,16 +111,7 @@ test("verifyContainerAccessManifest rejects rekeys that reuse the wrapping key",
   const body = createRekeyBody(previous, {
     containerKeyPublicKey: retiredPublicKey,
   });
-  const { result } = await verifyContainerNextTransition({
-    previous,
-    body,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-    stateOverrides: {
-      containerKeyEpochId: body.containerKeyEpochId,
-      containerKeyPublicKey: body.containerKeyPublicKey,
-    },
-  });
+  const { result } = await verifyRekey(container, body);
 
   expectVerificationError(result, "key_epoch_reuse");
 });

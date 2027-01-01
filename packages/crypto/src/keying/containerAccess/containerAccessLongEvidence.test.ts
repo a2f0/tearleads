@@ -3,6 +3,7 @@ import type { VerifyContainerAccessManifestInput } from "../access/accessManifes
 import { containerKeyingClient } from "../core/containerKeyingClient";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { verifyContainerAccessManifest } from "./containerAccess";
+import { rekey } from "./containerAccessManifestVectorChangeBodies.testFixtures";
 import {
   CHILD,
   childState,
@@ -11,13 +12,11 @@ import {
   expecting,
   key2,
   ROOT,
-  rotation,
   type Scene,
 } from "./containerAccessManifestVectorScenes.testFixtures";
 import {
   grant,
   rootState,
-  userHead,
   verified,
 } from "./containerAccessVectors.testFixtures";
 import { verifyContainerParentEdge } from "./containerParentEdge";
@@ -35,15 +34,6 @@ const verify = (scene: Scene) =>
   verifyContainerAccessManifest(
     scene as unknown as VerifyContainerAccessManifestInput,
   );
-
-const rekey = {
-  eventType: "container.rekey",
-  parentManifestHash: null,
-  ...key2,
-  ...rotation,
-  referencedPrincipalHeads: [],
-  referencedUserDeviceHeads: [userHead("alice")],
-};
 
 test("a path that alone is too long crosses in parts, and its answers still authorize", async () => {
   const many = Array.from({ length: 4500 }, (_, index) =>

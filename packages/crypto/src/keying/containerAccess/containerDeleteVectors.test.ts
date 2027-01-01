@@ -324,7 +324,7 @@ test("only an admin's signed path deletes a folder", async () => {
 });
 
 test("container delete events answer as their recorded vectors say", async () => {
-  await expectVerifierVectorFile<VerifyContainerDeleteEventInput>(
+  await expectVerifierVectorFile(
     "container/container_delete.jsonl",
     [
       "verifyContainerDeleteEvent, which answers true for an event it accepts.",

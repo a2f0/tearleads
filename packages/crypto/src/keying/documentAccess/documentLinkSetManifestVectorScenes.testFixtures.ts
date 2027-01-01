@@ -54,41 +54,31 @@ const BOTH = linkSet([FIRST, SECOND], "d2", {
   previousManifestHash: LINKED.manifestHash,
 });
 
-/** A second link, into the second root, authorized through the first. */
-export const linking = (
-  fields: Scene = {},
-  eventFields: Scene = {},
-  body: Scene = linkBody(SECOND),
-): Scene => ({
-  event: eventOf(body, {
-    previousManifestHash: LINKED.manifestHash,
-    dependencyManifestHashes: hashesOf(FIRST, SECOND),
-    ...eventFields,
-  }),
-  previousManifest: LINKED,
-  authorizingContainerPaths: [[FIRST]],
-  targetContainerPath: [SECOND],
-  expectedManifestHash: hash("00"),
-  ...fields,
-});
+/** A change to the second root's link, authorized through the first. */
+const changing =
+  (previous: typeof LINKED, secondRootBody: Scene) =>
+  (
+    fields: Scene = {},
+    eventFields: Scene = {},
+    body: Scene = secondRootBody,
+  ): Scene => ({
+    event: eventOf(body, {
+      previousManifestHash: previous.manifestHash,
+      dependencyManifestHashes: hashesOf(FIRST, SECOND),
+      ...eventFields,
+    }),
+    previousManifest: previous,
+    authorizingContainerPaths: [[FIRST]],
+    targetContainerPath: [SECOND],
+    expectedManifestHash: hash("00"),
+    ...fields,
+  });
 
-/** The second root unlinked again, authorized through the first. */
-export const unlinking = (
-  fields: Scene = {},
-  eventFields: Scene = {},
-  body: Scene = unlinkBody(SECOND),
-): Scene => ({
-  event: eventOf(body, {
-    previousManifestHash: BOTH.manifestHash,
-    dependencyManifestHashes: hashesOf(FIRST, SECOND),
-    ...eventFields,
-  }),
-  previousManifest: BOTH,
-  authorizingContainerPaths: [[FIRST]],
-  targetContainerPath: [SECOND],
-  expectedManifestHash: hash("00"),
-  ...fields,
-});
+/** A second link, into the second root. */
+export const linking = changing(LINKED, linkBody(SECOND));
+
+/** The second root unlinked again. */
+export const unlinking = changing(BOTH, unlinkBody(SECOND));
 
 export const rewrap = (containers: readonly unknown[], fields: Scene = {}) => ({
   blobId: "blob-1",
