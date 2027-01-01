@@ -408,27 +408,15 @@ function projectSeatHistory(
 function projectInvoiceHistory(
   rows: readonly InvoiceHistoryRow[],
 ): OrganizationBillingHistoryEvent[] {
-  return rows.map((row) =>
+  return rows.map(({ occurredAt, ...invoice }) =>
     buildBillingHistoryEvent({
-      id: row.id,
+      ...invoice,
       category: "invoice",
       provider: "stripe",
       eventType: "INVOICE_PAID",
       outcome: "applied",
-      eventTimestamp: row.occurredAt,
-      invoiceId: row.invoiceId,
-      subscriptionId: row.subscriptionId,
-      billingReason: row.billingReason,
-      seatCount: row.seatCount,
-      priceId: row.priceId,
-      unitAmount: row.unitAmount,
-      currency: row.currency,
-      interval: row.interval,
-      intervalCount: row.intervalCount,
-      totalAmount: row.totalAmount,
-      totalCurrency: row.currency,
-      periodStartsAt: row.periodStartsAt,
-      periodEndsAt: row.periodEndsAt,
+      eventTimestamp: occurredAt,
+      totalCurrency: invoice.currency,
     }),
   );
 }

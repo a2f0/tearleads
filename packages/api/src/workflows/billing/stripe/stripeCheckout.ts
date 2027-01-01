@@ -17,6 +17,7 @@ import { eq } from "drizzle-orm";
 import { OrganizationManagerError } from "../../organizations/errors";
 import { withOrganizationAdminTransaction } from "../../organizations/mutationAccess";
 import { listUsersReachableFromCurrentGroup } from "../../organizations/principalReachability";
+import { readOrganizationMemberGroupId } from "../billingQueries";
 import { isOrganizationPurgeDue } from "../purge/organizationPurgeCandidates";
 
 type StripeCheckoutMode = "hosted" | "inline";
@@ -120,17 +121,9 @@ async function requireStripeCheckoutSeatQuantity(
   executor: DatabaseSession,
   organizationId: string,
 ): Promise<number> {
-  const [organization] = await executor
-    .select({ memberGroupId: organizations.memberGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
-  if (!organization) {
-    throw new OrganizationManagerError("Organization not found", 404);
-  }
   const activeUserIds = await listUsersReachableFromCurrentGroup({
     executor,
-    groupId: organization.memberGroupId,
+    groupId: await readOrganizationMemberGroupId(executor, organizationId),
   });
   if (activeUserIds.length === 0) {
     throw new OrganizationManagerError(

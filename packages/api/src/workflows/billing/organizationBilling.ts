@@ -8,7 +8,6 @@ import {
   organizationBilling,
   organizationBillingStripeSeats,
   organizationRosterEntries,
-  organizations,
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
@@ -24,6 +23,7 @@ import { requireDirectOrganizationAccess } from "../organizations/access";
 import { OrganizationManagerError } from "../organizations/errors";
 import { withOrganizationAdminTransaction } from "../organizations/mutationAccess";
 import { listUsersReachableFromCurrentGroup } from "../organizations/principalReachability";
+import { readOrganizationMemberGroupId } from "./billingQueries";
 import {
   applyBillingLapse,
   loadOrganizationBilling,
@@ -263,6 +263,12 @@ const PENDING_CHANGE_WITHOUT_PERIOD_START_RESOLUTION_EVENT_TYPES = [
   "RENEWAL",
 ] as const;
 
+const NEWEST_WEBHOOK_EVENT_FIRST = [
+  desc(revenuecatWebhookEvents.eventTimestamp),
+  desc(revenuecatWebhookEvents.createdAt),
+  desc(revenuecatWebhookEvents.id),
+];
+
 /**
  * Latest accepted PRODUCT_CHANGE that its destination's effective event has
  * not consumed; every stored PRODUCT_CHANGE row uses its destination product id.
@@ -299,11 +305,7 @@ async function resolvePendingNativeSeatCount(
           : undefined,
       ),
     )
-    .orderBy(
-      desc(revenuecatWebhookEvents.eventTimestamp),
-      desc(revenuecatWebhookEvents.createdAt),
-      desc(revenuecatWebhookEvents.id),
-    )
+    .orderBy(...NEWEST_WEBHOOK_EVENT_FIRST)
     .limit(1);
   const pendingTier = getSyncBillingTierForNativeProduct(change?.productId);
   if (!change || !pendingTier || pendingTier.id === currentTier.id) return null;
@@ -325,11 +327,7 @@ async function resolvePendingNativeSeatCount(
         ),
       ),
     )
-    .orderBy(
-      desc(revenuecatWebhookEvents.eventTimestamp),
-      desc(revenuecatWebhookEvents.createdAt),
-      desc(revenuecatWebhookEvents.id),
-    )
+    .orderBy(...NEWEST_WEBHOOK_EVENT_FIRST)
     .limit(1);
   return resolution ? null : pendingTier.seatLimit;
 }
@@ -352,21 +350,6 @@ async function countActiveOrganizationMembers(
       groupId: memberGroupId,
     })
   ).length;
-}
-
-async function readOrganizationMemberGroupId(
-  executor: DatabaseSession,
-  organizationId: string,
-): Promise<string> {
-  const [organization] = await executor
-    .select({ memberGroupId: organizations.memberGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
-  if (!organization) {
-    throw new OrganizationManagerError("Organization not found", 404);
-  }
-  return organization.memberGroupId;
 }
 
 /**
