@@ -23,6 +23,7 @@ import {
   plainRecordSchema,
   positiveIntegerSchema,
   sha256HexStringSchema,
+  whenWellFormed,
 } from "../../schema";
 import {
   DOCUMENT_DEK_LOG_PAGE_LIMIT,
@@ -128,7 +129,7 @@ export const DocumentDekLogResponseSchema =
           path: ["epochs"],
         });
       }
-    }),
+    }, whenWellFormed),
     [documentDekLogSingleKeyringRefinement],
   );
 

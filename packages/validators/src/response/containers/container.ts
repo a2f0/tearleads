@@ -12,6 +12,7 @@ import {
   plainObjectSchema,
   positiveIntegerSchema,
   sha256HexStringSchema,
+  whenWellFormed,
 } from "../../schema";
 import {
   AccessManifestBundleWireResponseSchema,
@@ -167,7 +168,7 @@ export const ContainerKekLogResponseSchema =
           path: ["epochs"],
         });
       }
-    }),
+    }, whenWellFormed),
     [containerKekLogSingleKeyringRefinement],
   );
 

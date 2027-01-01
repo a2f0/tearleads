@@ -14,6 +14,7 @@ import {
   safeNonNegativeIntegerSchema,
   sha256HexStringSchema,
   uuidStringSchema,
+  whenWellFormed,
 } from "../schema";
 import {
   transparencyCheckpointInvariantsRefinement,
@@ -256,6 +257,7 @@ export const TransparencyLogCheckpointResponseSchema =
             "witnessedTreeSize",
           );
         },
+        whenWellFormed,
       ),
       TransparencyLogCheckpointResponseViewSchema,
     ),
@@ -291,7 +293,7 @@ export const TransparencyTileResponseSchema =
             path: ["hashesHex"],
           });
         }
-      }),
+      }, whenWellFormed),
       TransparencyTileResponseViewSchema,
     ),
     [transparencyTileWidthHashesRefinement],
@@ -468,6 +470,7 @@ export const TransparencyMonitorEntriesResponseSchema =
             });
           }
         },
+        whenWellFormed,
       ),
       TransparencyMonitorEntriesResponseViewSchema,
     ),
