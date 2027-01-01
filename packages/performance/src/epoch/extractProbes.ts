@@ -69,6 +69,22 @@ async function readProbeMeasurements(
   return Array.isArray(measurements) ? measurements.filter(isObject) : [];
 }
 
+function medianMeasuredPgBytes(
+  measurements: readonly Record<string, unknown>[],
+  matches: (measurement: Record<string, unknown>) => boolean,
+): number | undefined {
+  const bytes = measurements
+    .filter(matches)
+    .map((measurement) => {
+      const database = Reflect.get(measurement, "database");
+      return isObject(database)
+        ? Reflect.get(database, "bytesReturned")
+        : undefined;
+    })
+    .filter((value): value is number => typeof value === "number");
+  return bytes.length > 0 ? median(bytes) : undefined;
+}
+
 /**
  * The median bytes PostgreSQL returned across a reload row's samples, read
  * from the report's measurements: its summary carries statement counts only.
@@ -77,20 +93,12 @@ function measuredPgBytes(
   measurements: readonly Record<string, unknown>[],
   row: Record<string, unknown>,
 ): { readonly medianPgBytesReturned?: number } {
-  const bytes = measurements
-    .filter((measurement) =>
-      ["documents", "folders", "reload"].every(
-        (field) => Reflect.get(measurement, field) === Reflect.get(row, field),
-      ),
-    )
-    .map((measurement) => {
-      const database = Reflect.get(measurement, "database");
-      return isObject(database)
-        ? Reflect.get(database, "bytesReturned")
-        : undefined;
-    })
-    .filter((value): value is number => typeof value === "number");
-  return bytes.length > 0 ? { medianPgBytesReturned: median(bytes) } : {};
+  const bytes = medianMeasuredPgBytes(measurements, (measurement) =>
+    ["documents", "folders", "reload"].every(
+      (field) => Reflect.get(measurement, field) === Reflect.get(row, field),
+    ),
+  );
+  return bytes !== undefined ? { medianPgBytesReturned: bytes } : {};
 }
 
 /** Extracts multi-party bob-and-alice scenario totals from `perf:scenarios`. */
@@ -285,22 +293,13 @@ function measuredHydrationPgBytes(
   folders: number,
   documents: number,
 ): number | undefined {
-  const bytes = measurements
-    .filter((measurement) => {
-      const mDocs = Reflect.get(measurement, "documents");
-      return (
-        Reflect.get(measurement, "folders") === folders &&
-        (typeof mDocs === "number" ? mDocs : 0) === documents
-      );
-    })
-    .map((measurement) => {
-      const database = Reflect.get(measurement, "database");
-      return isObject(database)
-        ? Reflect.get(database, "bytesReturned")
-        : undefined;
-    })
-    .filter((value): value is number => typeof value === "number");
-  return bytes.length > 0 ? median(bytes) : undefined;
+  return medianMeasuredPgBytes(measurements, (measurement) => {
+    const mDocs = Reflect.get(measurement, "documents");
+    return (
+      Reflect.get(measurement, "folders") === folders &&
+      (typeof mDocs === "number" ? mDocs : 0) === documents
+    );
+  });
 }
 
 /** Extracts cold folder/document hydration summary rows from `perf:hydration`. */

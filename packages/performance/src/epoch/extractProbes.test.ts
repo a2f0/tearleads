@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { useEpochTempDir } from "./epochTestFixtures";
 import { extractInventoryMetrics } from "./extract";
 import {
   extractBaselineMetrics,
@@ -13,20 +13,7 @@ import {
   extractScenariosMetrics,
 } from "./extractProbes";
 
-const tempDirs: string[] = [];
-
-async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "tearleads-epoch-probes-"));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(async () => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) await rm(dir, { recursive: true, force: true });
-  }
-});
+const makeTempDir = useEpochTempDir("tearleads-epoch-probes-");
 
 describe("extractInventoryMetrics and probe extractors", () => {
   test("extracts inventory, scenarios, reload, realtime, rotations, and baselines", async () => {

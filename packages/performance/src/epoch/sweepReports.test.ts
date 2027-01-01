@@ -1,22 +1,17 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { sweepSuiteNames } from "../sweep/suites";
 import { runEpochCommand } from "./command";
+import { useEpochTempDir } from "./epochTestFixtures";
 import { reportPathsWithSweep } from "./sweepReports";
 
-const tempDirs: string[] = [];
-afterEach(async () => {
-  for (const dir of tempDirs.splice(0))
-    await rm(dir, { recursive: true, force: true });
-});
+const makeTempDir = useEpochTempDir("tearleads-epoch-sweep-");
 
 async function writeManifest(
   manifest: Record<string, unknown>,
 ): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "tearleads-epoch-sweep-"));
-  tempDirs.push(dir);
+  const dir = await makeTempDir();
   const path = join(dir, "sweep.json");
   await writeFile(path, JSON.stringify(manifest));
   return path;
@@ -96,12 +91,13 @@ test("record refuses a sweep of one suite instead of dropping four dimensions", 
     suites: [{ suite: "realtime", status: "passed" }],
     reports: { realtime: "/reports/realtime.json" },
   });
-  const resultsDir = join(tempDirs[0] ?? "", "results");
+  const dir = dirname(sweep);
+  const resultsDir = join(dir, "results");
 
   await expect(
     runEpochCommand(
       ["record", "--id", "001-partial", "--label", "Partial", "--sweep", sweep],
-      { repoRoot: tempDirs[0] ?? "", resultsDir, print: () => {} },
+      { repoRoot: dir, resultsDir, print: () => {} },
     ),
   ).rejects.toThrow(/no report for canaries, inventory, plans, scenarios/);
 });

@@ -5,6 +5,13 @@ import type {
   EpochSnapshot,
 } from "./schema";
 
+function largestRow<T>(
+  rows: readonly T[] | undefined,
+  compare: (a: T, b: T) => number,
+): T | undefined {
+  return rows && rows.length > 0 ? [...rows].sort(compare)[0] : undefined;
+}
+
 function largestSharedRow<T>(
   beforeRows: readonly T[] | undefined,
   afterRows: readonly T[] | undefined,
@@ -34,15 +41,17 @@ function sameSortedNames(a: readonly string[], b: readonly string[]): boolean {
   return sa.every((name, idx) => name === sb[idx]);
 }
 
-function sumSharedEntries<T>(
+function aggregateSharedEntries<T>(
   beforeEntries: readonly T[],
   afterEntries: readonly T[],
   nameOf: (entry: T) => string,
   pickValue: (entry: T) => number | null,
+  initial: number,
+  combine: (acc: number, value: number) => number,
 ): readonly [number, number] | undefined {
   const afterByName = new Map(afterEntries.map((e) => [nameOf(e), e]));
-  let beforeSum = 0;
-  let afterSum = 0;
+  let beforeAcc = initial;
+  let afterAcc = initial;
   let shared = 0;
   for (const b of beforeEntries) {
     const a = afterByName.get(nameOf(b));
@@ -50,34 +59,66 @@ function sumSharedEntries<T>(
     const bv = pickValue(b);
     const av = pickValue(a);
     if (bv === null || av === null) return undefined;
-    beforeSum += bv;
-    afterSum += av;
+    beforeAcc = combine(beforeAcc, bv);
+    afterAcc = combine(afterAcc, av);
     shared += 1;
   }
-  return shared > 0 ? [beforeSum, afterSum] : undefined;
+  return shared > 0 ? [beforeAcc, afterAcc] : undefined;
 }
 
-function maxSharedEntries<T>(
-  beforeEntries: readonly T[],
-  afterEntries: readonly T[],
-  nameOf: (entry: T) => string,
-  pickValue: (entry: T) => number | null,
+function sharedBucketPair<TBucket, TEntry>(
+  beforeBucket: TBucket | undefined,
+  afterBucket: TBucket | undefined,
+  entriesOf: (bucket: TBucket) => readonly TEntry[],
+  countOf: (bucket: TBucket) => number,
+  nameOf: (entry: TEntry) => string,
+  pickTotal: (bucket: TBucket) => number | null,
+  pickEntry: (entry: TEntry) => number | null,
+  initial: number,
+  combine: (acc: number, value: number) => number,
 ): readonly [number, number] | undefined {
-  const afterByName = new Map(afterEntries.map((e) => [nameOf(e), e]));
-  let beforeMax = -Infinity;
-  let afterMax = -Infinity;
-  let shared = 0;
-  for (const b of beforeEntries) {
-    const a = afterByName.get(nameOf(b));
-    if (!a) continue;
-    const bv = pickValue(b);
-    const av = pickValue(a);
-    if (bv === null || av === null) return undefined;
-    if (bv > beforeMax) beforeMax = bv;
-    if (av > afterMax) afterMax = av;
-    shared += 1;
+  if (!beforeBucket || !afterBucket) return undefined;
+  const beforeEntries = entriesOf(beforeBucket);
+  const afterEntries = entriesOf(afterBucket);
+  if (beforeEntries.length > 0 && afterEntries.length > 0) {
+    return aggregateSharedEntries(
+      beforeEntries,
+      afterEntries,
+      nameOf,
+      pickEntry,
+      initial,
+      combine,
+    );
   }
-  return shared > 0 ? [beforeMax, afterMax] : undefined;
+  if (beforeEntries.length > 0 || afterEntries.length > 0) return undefined;
+  if (countOf(beforeBucket) !== countOf(afterBucket)) return undefined;
+  const bv = pickTotal(beforeBucket);
+  const av = pickTotal(afterBucket);
+  return bv !== null && av !== null ? [bv, av] : undefined;
+}
+
+const sumReducer = (acc: number, value: number) => acc + value;
+const maxReducer = (acc: number, value: number) => Math.max(acc, value);
+
+function sharedCanaryPair(
+  before: EpochSnapshot,
+  after: EpochSnapshot,
+  pickTotal: (c: EpochCanariesMetrics) => number | null,
+  pickEntry: (e: EpochCanaryEntry) => number | null,
+  initial: number,
+  combine: (acc: number, value: number) => number,
+): readonly [number, number] | undefined {
+  return sharedBucketPair(
+    before.canaries,
+    after.canaries,
+    (c) => c.byCanary,
+    (c) => c.canaryCount,
+    (e) => e.canary,
+    pickTotal,
+    pickEntry,
+    initial,
+    combine,
+  );
 }
 
 export function sharedCanarySumPair(
@@ -86,22 +127,7 @@ export function sharedCanarySumPair(
   pickTotal: (c: EpochCanariesMetrics) => number | null,
   pickEntry: (e: EpochCanaryEntry) => number | null,
 ): readonly [number, number] | undefined {
-  const bc = before.canaries;
-  const ac = after.canaries;
-  if (!bc || !ac) return undefined;
-  if (bc.byCanary.length > 0 && ac.byCanary.length > 0) {
-    return sumSharedEntries(
-      bc.byCanary,
-      ac.byCanary,
-      (e) => e.canary,
-      pickEntry,
-    );
-  }
-  if (bc.byCanary.length > 0 || ac.byCanary.length > 0) return undefined;
-  if (bc.canaryCount !== ac.canaryCount) return undefined;
-  const bv = pickTotal(bc);
-  const av = pickTotal(ac);
-  return bv !== null && av !== null ? [bv, av] : undefined;
+  return sharedCanaryPair(before, after, pickTotal, pickEntry, 0, sumReducer);
 }
 
 export function sharedCanaryMaxPair(
@@ -110,22 +136,14 @@ export function sharedCanaryMaxPair(
   pickTotal: (c: EpochCanariesMetrics) => number | null,
   pickEntry: (e: EpochCanaryEntry) => number | null,
 ): readonly [number, number] | undefined {
-  const bc = before.canaries;
-  const ac = after.canaries;
-  if (!bc || !ac) return undefined;
-  if (bc.byCanary.length > 0 && ac.byCanary.length > 0) {
-    return maxSharedEntries(
-      bc.byCanary,
-      ac.byCanary,
-      (e) => e.canary,
-      pickEntry,
-    );
-  }
-  if (bc.byCanary.length > 0 || ac.byCanary.length > 0) return undefined;
-  if (bc.canaryCount !== ac.canaryCount) return undefined;
-  const bv = pickTotal(bc);
-  const av = pickTotal(ac);
-  return bv !== null && av !== null ? [bv, av] : undefined;
+  return sharedCanaryPair(
+    before,
+    after,
+    pickTotal,
+    pickEntry,
+    -Infinity,
+    maxReducer,
+  );
 }
 
 export function matchingCanaryAggregatePair(
@@ -156,31 +174,24 @@ export function sharedScenarioSumPair(
   pickTotal: (s: NonNullable<EpochSnapshot["scenarios"]>) => number | null,
   pickEntry: (e: EpochScenarioEntry) => number | null,
 ): readonly [number, number] | undefined {
-  const bs = before.scenarios;
-  const as = after.scenarios;
-  if (!bs || !as) return undefined;
-  if (bs.byScenario.length > 0 && as.byScenario.length > 0) {
-    return sumSharedEntries(
-      bs.byScenario,
-      as.byScenario,
-      (e) => e.scenario,
-      pickEntry,
-    );
-  }
-  if (bs.byScenario.length > 0 || as.byScenario.length > 0) return undefined;
-  if (bs.scenarioCount !== as.scenarioCount) return undefined;
-  const bv = pickTotal(bs);
-  const av = pickTotal(as);
-  return bv !== null && av !== null ? [bv, av] : undefined;
+  return sharedBucketPair(
+    before.scenarios,
+    after.scenarios,
+    (s) => s.byScenario,
+    (s) => s.scenarioCount,
+    (e) => e.scenario,
+    pickTotal,
+    pickEntry,
+    0,
+    sumReducer,
+  );
 }
 
 export function settledReloadRow(snapshot: EpochSnapshot) {
-  const settled = snapshot.reload?.filter((row) => row.reload === "settled");
-  return settled && settled.length > 0
-    ? [...settled].sort(
-        (a, b) => b.documents - a.documents || b.folders - a.folders,
-      )[0]
-    : undefined;
+  return largestRow(
+    snapshot.reload?.filter((row) => row.reload === "settled"),
+    (a, b) => b.documents - a.documents || b.folders - a.folders,
+  );
 }
 
 export function sharedSettledReload(
@@ -196,10 +207,10 @@ export function sharedSettledReload(
 }
 
 export function largestRealtimeDeclaration(snapshot: EpochSnapshot) {
-  const decls = snapshot.realtime?.filter((row) => row.pass === "declaration");
-  return decls && decls.length > 0
-    ? [...decls].sort((a, b) => b.size - a.size)[0]
-    : undefined;
+  return largestRow(
+    snapshot.realtime?.filter((row) => row.pass === "declaration"),
+    (a, b) => b.size - a.size,
+  );
 }
 
 export function sharedRealtimeDeclaration(
@@ -215,12 +226,10 @@ export function sharedRealtimeDeclaration(
 }
 
 export function largestRotationPhase(snapshot: EpochSnapshot, phase: string) {
-  const rows = snapshot.rotations?.filter((row) => row.phase === phase);
-  return rows && rows.length > 0
-    ? [...rows].sort(
-        (a, b) => b.rotations - a.rotations || b.depth - a.depth,
-      )[0]
-    : undefined;
+  return largestRow(
+    snapshot.rotations?.filter((row) => row.phase === phase),
+    (a, b) => b.rotations - a.rotations || b.depth - a.depth,
+  );
 }
 
 export function sharedRotationPhase(
@@ -237,12 +246,10 @@ export function sharedRotationPhase(
 }
 
 export function largestBaselinePhase(snapshot: EpochSnapshot, phase: string) {
-  const rows = snapshot.baselines?.filter((row) => row.phase === phase);
-  return rows && rows.length > 0
-    ? [...rows].sort(
-        (a, b) => b.sizeMiB - a.sizeMiB || Number(b.race) - Number(a.race),
-      )[0]
-    : undefined;
+  return largestRow(
+    snapshot.baselines?.filter((row) => row.phase === phase),
+    (a, b) => b.sizeMiB - a.sizeMiB || Number(b.race) - Number(a.race),
+  );
 }
 
 export function sharedBaselinePhase(
@@ -259,15 +266,11 @@ export function sharedBaselinePhase(
 }
 
 export function largestHydrationRow(snapshot: EpochSnapshot) {
-  const rows = snapshot.hydration?.filter((row) => row.documents === 0);
-  return rows && rows.length > 0
-    ? [...rows].sort(
-        (a, b) =>
-          b.folders - a.folders ||
-          b.fanout - a.fanout ||
-          b.latencyMs - a.latencyMs,
-      )[0]
-    : undefined;
+  return largestRow(
+    snapshot.hydration?.filter((row) => row.documents === 0),
+    (a, b) =>
+      b.folders - a.folders || b.fanout - a.fanout || b.latencyMs - a.latencyMs,
+  );
 }
 
 export function sharedHydrationRow(
