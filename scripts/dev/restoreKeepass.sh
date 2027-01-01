@@ -30,74 +30,33 @@ with no desktop session.
 EOF
 }
 
-# Resolve relative paths from the caller before changing to the repository root.
-absolute() {
-  case "$1" in
-    /*) printf '%s\n' "$1" ;;
-    *) printf '%s/%s\n' "$PWD" "$1" ;;
-  esac
-}
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+# shellcheck source=scripts/dev/seedLauncherLib.sh
+. "$SCRIPT_DIR/seedLauncherLib.sh"
 
-require_readable() {
-  if [ ! -f "$1" ] || [ ! -r "$1" ]; then
-    echo "Cannot read $1." >&2
-    exit 1
-  fi
-}
-
-if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  usage
-  exit 0
-fi
-if [ "$#" -lt 2 ]; then
-  usage >&2
-  exit 1
-fi
-
-case "$1" in
-  dev) target=development ;;
-  staging) target=staging ;;
-  prod) target=production ;;
-  *)
-    usage >&2
-    exit 1
-    ;;
-esac
-file=$(absolute "$2")
-require_readable "$file"
+seed_init_tier_args 2 "$@"
+file=$(seed_absolute_path "$2")
+seed_require_readable "$file"
 shift 2
 
 # Rebuild the options in place, taking each value with its flag and making a
 # key file path absolute. Anything else is refused here, before the build and
 # the recovery key prompt, so a typo costs nothing.
-needs_value() {
-  if [ "$2" -eq 0 ]; then
-    echo "$1 needs a value." >&2
-    exit 1
-  fi
-}
-
-identity_arg=""
-set_identity() {
-  if [ -n "$identity_arg" ]; then
-    echo "Use --identity only once." >&2
-    exit 1
-  fi
-  if [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; then
-    echo "--identity needs a value." >&2
-    exit 1
-  fi
-  identity_arg="--identity=$1"
-}
-
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
   option=$1
   shift
   remaining=$((remaining - 1))
+  if seed_consume_common_option "$option" "$remaining" "${1:-}"; then
+    if [ "$SEED_CONSUMED" -eq 1 ]; then
+      shift
+      remaining=$((remaining - 1))
+    fi
+    continue
+  fi
   case "$option" in
     --name)
-      needs_value "$option" "$remaining"
+      seed_needs_value "$option" "$remaining"
       # Inline, as the CLI refuses a separate value that starts with "-".
       set -- "$@" "--name=$1"
       shift
@@ -105,34 +64,17 @@ while [ "$remaining" -gt 0 ]; do
       ;;
     --name=*) set -- "$@" "$option" ;;
     --key-file)
-      needs_value "$option" "$remaining"
-      key_file=$(absolute "$1")
+      seed_needs_value "$option" "$remaining"
+      key_file=$(seed_absolute_path "$1")
       shift
       remaining=$((remaining - 1))
-      require_readable "$key_file"
+      seed_require_readable "$key_file"
       set -- "$@" --key-file "$key_file"
       ;;
     --key-file=*)
-      key_file=$(absolute "${option#--key-file=}")
-      require_readable "$key_file"
+      key_file=$(seed_absolute_path "${option#--key-file=}")
+      seed_require_readable "$key_file"
       set -- "$@" "--key-file=$key_file"
-      ;;
-    --identity)
-      needs_value "$option" "$remaining"
-      set_identity "$1"
-      shift
-      remaining=$((remaining - 1))
-      ;;
-    --identity=*)
-      set_identity "${option#--identity=}"
-      ;;
-    --env | --env=* | --api-url | --api-url=*)
-      echo "$option does not apply: the tier picks the API." >&2
-      exit 1
-      ;;
-    --key-stdin)
-      echo "--key-stdin does not apply: it is the default unless --identity is given." >&2
-      exit 1
       ;;
     *)
       echo "Unknown option $option; the script takes --name, --key-file, and --identity." >&2
@@ -141,11 +83,4 @@ while [ "$remaining" -gt 0 ]; do
   esac
 done
 
-SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
-cd "$SCRIPT_DIR/../.." || exit 1
-
-if [ -n "$identity_arg" ]; then
-  bun run tearleads restore-keepass "$file" --env "$target" "$identity_arg" --trace "$@"
-else
-  bun run tearleads restore-keepass "$file" --env "$target" --key-stdin --trace "$@"
-fi
+seed_run_tearleads_target "$SCRIPT_DIR" restore-keepass "$file" key-stdin "$@"

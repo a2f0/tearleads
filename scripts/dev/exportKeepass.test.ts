@@ -1,89 +1,38 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { describe } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  createLauncherSandbox,
-  type LauncherSandbox,
-  launcherSetup as setup,
+  defineExportLauncherHappyPathTests,
+  defineLauncherRefusalAndHelpTests,
+  exportSharedRefusalCases,
+  useLauncherSandbox,
 } from "./launcher.testUtils";
 
-let sandbox: LauncherSandbox;
-let caller = "";
-
-beforeAll(() => {
-  sandbox = createLauncherSandbox(
-    join(import.meta.dir, "exportKeepass.sh"),
-    "export-keepass-script-",
-  );
-  caller = sandbox.caller;
-  mkdirSync(join(caller, "out"));
-  writeFileSync(join(caller, "taken.kdbx"), "");
-  symlinkSync(join(caller, "nowhere"), join(caller, "dangling.kdbx"));
-});
-
-afterAll(() => sandbox.close());
-
-const run = (...args: string[]) => sandbox.run(...args);
-const exported = (
-  file: string,
-  env: string,
-  auth = "--key-stdin",
-  ...options: string[]
-) =>
-  [
-    "bun [run] [tearleads] [export-keepass]",
-    `[--env] [${env}] [${auth}] [${file}]`,
-    ...options.map((option) => `[${option}]`),
-    "[--trace]",
-  ].join(" ");
+const sandbox = useLauncherSandbox(
+  "exportKeepass.sh",
+  "export-keepass-script-",
+  (dir) => {
+    mkdirSync(join(dir, "out"));
+    writeFileSync(join(dir, "taken.kdbx"), "");
+    symlinkSync(join(dir, "nowhere"), join(dir, "dangling.kdbx"));
+  },
+);
 
 describe("exportKeepass.sh", () => {
-  test("exports with a one-time key, traced, to a new file from the caller's directory", () => {
-    const { code, stdout } = run(
-      "staging",
-      "Family Vault.kdbx",
-      "--name",
-      "Family Vault (2)",
-    );
-    expect(code).toBe(0);
-    expect(stdout).toEqual([
-      ...setup,
-      exported(
-        `${caller}/Family Vault.kdbx`,
-        "staging",
-        "--key-stdin",
-        "--name=Family Vault (2)",
-      ),
-    ]);
+  defineExportLauncherHappyPathTests(sandbox, {
+    subcommand: "export-keepass",
+    relativeTestTitle:
+      "exports with a one-time key, traced, to a new file from the caller's directory",
+    relativeInput: "Family Vault.kdbx",
+    relativeName: "Family Vault (2)",
+    absoluteTestTitle: "keeps absolute paths and maps each tier",
+    absoluteParts: ["out", "vault.kdbx"],
+    devInput: "out/vault.kdbx",
+    identityInput: "vault.kdbx",
+    identityValue: "Work Vault",
   });
 
-  test("keeps absolute paths and maps each tier", () => {
-    const absolute = join(caller, "out", "vault.kdbx");
-    const { code, stdout } = run("prod", absolute, "--name=-old");
-    expect(code).toBe(0);
-    expect(stdout.at(-1)).toBe(
-      exported(absolute, "production", "--key-stdin", "--name=-old"),
-    );
-    expect(run("dev", "out/vault.kdbx").stdout).toEqual([
-      ...setup,
-      exported(`${caller}/out/vault.kdbx`, "development"),
-    ]);
-  });
-
-  test("uses a saved identity with --identity instead of --key-stdin", () => {
-    const { code, stdout } = run(
-      "staging",
-      "vault.kdbx",
-      "--identity",
-      "Work Vault",
-    );
-    expect(code).toBe(0);
-    expect(stdout.at(-1)).toBe(
-      exported(`${caller}/vault.kdbx`, "staging", "--identity=Work Vault"),
-    );
-  });
-
-  test.each([
+  defineLauncherRefusalAndHelpTests(sandbox.run, "exportKeepass.sh", [
     [["qa", "vault.kdbx"], "Usage: scripts/dev/exportKeepass.sh"],
     [["staging"], "Usage: scripts/dev/exportKeepass.sh"],
     // An unset shell variable must not export into the caller's directory.
@@ -94,32 +43,8 @@ describe("exportKeepass.sh", () => {
     [["staging", "taken.kdbx"], "taken.kdbx already exists; export to a new"],
     [["staging", "dangling.kdbx"], "dangling.kdbx already exists"],
     [["staging", "missing/vault.kdbx"], "missing to write vault.kdbx into."],
-    [["staging", "vault.kdbx", "--name"], "--name needs a value."],
-    [["staging", "vault.kdbx", "--identity="], "--identity needs a value."],
-    [
-      ["staging", "vault.kdbx", "--identity", "a", "--identity", "b"],
-      "Use --identity only once.",
-    ],
-    [["staging", "vault.kdbx", "--env=prod"], "--env=prod does not apply"],
-    [
-      ["staging", "vault.kdbx", "--key-stdin"],
-      "--key-stdin does not apply: it is the default unless --identity is given.",
-    ],
+    ...exportSharedRefusalCases(["staging", "vault.kdbx"]),
     [["staging", "vault.kdbx", "--key-file", "k"], "Unknown option --key-file"],
     [["staging", "vault.kdbx", "extra"], "Unknown option extra"],
-  ])(
-    "refuses %j before building or asking for the recovery key",
-    (args, message) => {
-      const { code, stderr, stdout } = run(...args);
-      expect(code).toBe(1);
-      expect(stderr).toContain(message);
-      expect(stdout).toEqual([""]);
-    },
-  );
-
-  test("--help prints the usage", () => {
-    const { code, stdout } = run("--help");
-    expect(code).toBe(0);
-    expect(stdout[0]).toStartWith("Usage: scripts/dev/exportKeepass.sh");
-  });
+  ]);
 });

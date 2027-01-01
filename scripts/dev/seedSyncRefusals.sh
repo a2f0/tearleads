@@ -46,14 +46,7 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 # shellcheck source=scripts/dev/seedLauncherLib.sh
 . "$SCRIPT_DIR/seedLauncherLib.sh"
 
-if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  usage
-  exit 0
-fi
-if [ "$#" -lt 1 ] || ! seed_resolve_tier "$1"; then
-  usage >&2
-  exit 1
-fi
+seed_init_tier_args 1 "$@"
 shift
 
 output_file=""
@@ -74,16 +67,14 @@ while [ "$remaining" -gt 0 ]; do
   option=$1
   shift
   remaining=$((remaining - 1))
-  case "$option" in
-    --identity)
-      seed_needs_value "$option" "$remaining"
-      seed_set_identity "$1"
+  if seed_consume_common_option "$option" "$remaining" "${1:-}"; then
+    if [ "$SEED_CONSUMED" -eq 1 ]; then
       shift
       remaining=$((remaining - 1))
-      ;;
-    --identity=*)
-      seed_set_identity "${option#--identity=}"
-      ;;
+    fi
+    continue
+  fi
+  case "$option" in
     --no-password)
       no_password=1
       set -- "$@" "$option"
@@ -94,9 +85,6 @@ while [ "$remaining" -gt 0 ]; do
     --skip-remote)
       skip_remote=1
       set -- "$@" "$option"
-      ;;
-    --env | --env=* | --api-url | --api-url=* | --key-stdin)
-      seed_reject_managed_flag "$option"
       ;;
     *)
       echo "Unknown option $option; the script takes --identity, --no-password, --force, and --skip-remote." >&2
