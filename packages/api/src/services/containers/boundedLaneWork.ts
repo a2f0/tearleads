@@ -3,6 +3,7 @@ import type { ContainerWriterProjectionContext } from "../../workflows/container
 import type { ApiServiceRuntime } from "../runtime";
 import { createContainerWriterProjectionContext } from "./writerProjection";
 
+/** Formats a lane-local access error, attaching the absence code when requested. */
 export function toLaneAccessFailure<Status extends number>(
   error: { readonly message: string; readonly status: Status },
   includeNotFoundCode: boolean,
@@ -18,6 +19,7 @@ export function toLaneAccessFailure<Status extends number>(
   };
 }
 
+/** Creates a request-scoped writer-projection context with a principal policy cache. */
 export function createLaneWriterProjectionContext(
   db: ApiServiceRuntime["db"],
 ): ContainerWriterProjectionContext {
@@ -27,6 +29,10 @@ export function createLaneWriterProjectionContext(
   };
 }
 
+/**
+ * Executes one lane and converts lane-local errors via `mapError`.
+ * A `null` mapping rethrows so fatal or malformed-request errors fail the batch.
+ */
 export async function runContainerLaneWithFailureMapping<TLaneResult, TFailure>(
   laneId: string,
   run: () => Promise<TLaneResult>,
@@ -41,6 +47,7 @@ export async function runContainerLaneWithFailureMapping<TLaneResult, TFailure>(
   }
 }
 
+/** Runs `run` against a read-only repeatable-read snapshot pinned onto `runtime`. */
 export function runInReadOnlyRepeatableSnapshot<T>(
   runtime: ApiServiceRuntime,
   run: (pinned: ApiServiceRuntime) => Promise<T>,
