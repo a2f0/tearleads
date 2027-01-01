@@ -1,10 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
-import { authenticate } from "../../test/helpers/authenticate";
 import { startHibernatingWorker } from "../../test/helpers/hibernatingWorker";
 import {
-  bootstrapRoot,
   buildRootGrantRequest,
+  registeredRoot,
 } from "../../test/helpers/keyingWriterProjectionKit";
 import {
   attachWorkerLogs,
@@ -20,10 +19,10 @@ import {
 } from "../../test/helpers/localWorker";
 import { registerUser } from "../../test/helpers/registerUser";
 
-async function barrier(
-  socket: Awaited<ReturnType<typeof openRealtimeSocket>>,
-  declarationId: string,
-) {
+type HibernatingWorker = Awaited<ReturnType<typeof startHibernatingWorker>>;
+type RealtimeSocket = Awaited<ReturnType<typeof openRealtimeSocket>>;
+
+async function barrier(socket: RealtimeSocket, declarationId: string) {
   socket.socket.send(
     JSON.stringify({
       type: "known_containers.add",
@@ -36,6 +35,46 @@ async function barrier(
     (frame) => field(frame, "declarationId") === declarationId,
     "publication barrier",
   );
+}
+
+async function declareSingleContainerInterest(
+  socket: RealtimeSocket,
+  declarationId: string,
+  containerId: string,
+  label: string,
+) {
+  socket.socket.send(
+    JSON.stringify({
+      type: "known_containers",
+      declarationId,
+      containerIds: [containerId],
+    }),
+  );
+  return waitForFrame(
+    socket.frames,
+    (frame) => field(frame, "declarationId") === declarationId,
+    label,
+  );
+}
+
+async function publishAndExpectResync(input: {
+  readonly containerId: string;
+  readonly label: string;
+  readonly message: Record<string, unknown>;
+  readonly socket: RealtimeSocket;
+  readonly worker: HibernatingWorker;
+}) {
+  await input.worker.command({
+    kind: "publish",
+    message: JSON.stringify(input.message),
+  });
+  expect(
+    await waitForFrame(
+      input.socket.frames,
+      (frame) => field(frame, "type") === "resync_required",
+      input.label,
+    ),
+  ).toEqual({ type: "resync_required", containerIds: [input.containerId] });
 }
 
 describe.skipIf(databaseKind !== "postgres")(
@@ -51,15 +90,9 @@ describe.skipIf(databaseKind !== "postgres")(
     });
 
     test("a publish wakes sockets with distinct interest and logout still closes them", async () => {
-      const user = createTestUser();
-      await registerUser(user);
-      await authenticate(user);
-      const firstRoot = await bootstrapRoot(user);
+      const { owner: user, root: firstRoot } = await registeredRoot();
       const firstId = firstRoot.kekState.containerId;
-      const owner = createTestUser();
-      await registerUser(owner);
-      await authenticate(owner);
-      const secondRoot = await bootstrapRoot(owner);
+      const { owner, root: secondRoot } = await registeredRoot();
       const secondId = secondRoot.kekState.containerId;
       expect(secondId).not.toBe(firstId);
       await expectJson(
@@ -84,16 +117,10 @@ describe.skipIf(databaseKind !== "postgres")(
         [a, firstId],
         [b, secondId],
       ] as const) {
-        socket.socket.send(
-          JSON.stringify({
-            type: "known_containers",
-            declarationId: id,
-            containerIds: [id],
-          }),
-        );
-        const ack = await waitForFrame(
-          socket.frames,
-          (frame) => field(frame, "declarationId") === id,
+        const ack = await declareSingleContainerInterest(
+          socket,
+          id,
+          id,
           "declaration acknowledgement",
         );
         expect(field(ack, "containerIds")).toEqual([id]);
@@ -103,20 +130,13 @@ describe.skipIf(databaseKind !== "postgres")(
       expect(b.socket.readyState).toBe(WebSocket.OPEN);
       // The server event is the first event after eviction. No client message
       // reconstructs routing; the session cache contains only b's distinct interest.
-      await worker.command({
-        kind: "publish",
-        message: JSON.stringify({
-          type: "access_changed",
-          containerId: firstId,
-        }),
+      await publishAndExpectResync({
+        containerId: firstId,
+        label: "restored interest invalidation",
+        message: { type: "access_changed", containerId: firstId },
+        socket: a,
+        worker,
       });
-      expect(
-        await waitForFrame(
-          a.frames,
-          (frame) => field(frame, "type") === "resync_required",
-          "restored interest invalidation",
-        ),
-      ).toEqual({ type: "resync_required", containerIds: [firstId] });
       // An acknowledgement is an ordering barrier for the negative assertion.
       await barrier(b, "after-first");
       expect(
@@ -125,20 +145,13 @@ describe.skipIf(databaseKind !== "postgres")(
           .some((frame) => JSON.stringify(frame).includes("resync_required")),
       ).toBe(false);
       await worker.command({ kind: "hibernate" });
-      await worker.command({
-        kind: "publish",
-        message: JSON.stringify({
-          type: "access_changed",
-          containerId: secondId,
-        }),
+      await publishAndExpectResync({
+        containerId: secondId,
+        label: "second socket invalidation",
+        message: { type: "access_changed", containerId: secondId },
+        socket: b,
+        worker,
       });
-      expect(
-        await waitForFrame(
-          b.frames,
-          (frame) => field(frame, "type") === "resync_required",
-          "second socket invalidation",
-        ),
-      ).toEqual({ type: "resync_required", containerIds: [secondId] });
       await worker.command({ kind: "hibernate" });
       const logout = await postJson(
         `${worker.origin}/auth/logout`,
@@ -189,44 +202,31 @@ describe.skipIf(databaseKind !== "postgres")(
     }, 60_000);
 
     test("expired proofs are evicted before routing the event that wakes the hub", async () => {
-      const user = createTestUser();
-      await registerUser(user);
-      await authenticate(user);
-      const root = await bootstrapRoot(user);
+      const { owner: user, root } = await registeredRoot();
       const id = root.kekState.containerId;
       const socket = await openRealtimeSocket(
         worker.origin,
         await loginThroughWorker(worker.origin, user),
       );
-      socket.socket.send(
-        JSON.stringify({
-          type: "known_containers",
-          declarationId: "proof",
-          containerIds: [id],
-        }),
-      );
-      await waitForFrame(
-        socket.frames,
-        (frame) => field(frame, "declarationId") === "proof",
+      await declareSingleContainerInterest(
+        socket,
+        "proof",
+        id,
         "proof acknowledgement",
       );
       await worker.command({ kind: "expire-proofs" });
       await worker.command({ kind: "hibernate" });
-      await worker.command({
-        kind: "publish",
-        message: JSON.stringify({
+      await publishAndExpectResync({
+        containerId: id,
+        label: "expired proof invalidation",
+        message: {
           type: "document_update_created",
           documentId: "must-not-leak",
           containerIds: [id],
-        }),
+        },
+        socket,
+        worker,
       });
-      expect(
-        await waitForFrame(
-          socket.frames,
-          (frame) => field(frame, "type") === "resync_required",
-          "expired proof invalidation",
-        ),
-      ).toEqual({ type: "resync_required", containerIds: [id] });
       await barrier(socket, "after-expired-proof");
       expect(
         socket

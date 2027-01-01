@@ -1,12 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
 import { isContainerMutationResponse } from "@tearleads/validators/response";
-import { authenticate } from "../../test/helpers/authenticate";
 import {
   accessManifestFromContainerResponse,
-  bootstrapRoot,
   buildRootGrantRequest,
   kekStateFromContainerResponse,
+  registeredRoot,
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "../../test/helpers/keyingWriterProjectionRevoke";
 import {
@@ -24,7 +22,36 @@ import {
   waitForFrame,
 } from "../../test/helpers/localWorker";
 import { getDefaultOrganizationId } from "../../test/helpers/organizations/organizationMembership";
-import { registerUser } from "../../test/helpers/registerUser";
+import { registeredUser } from "../../test/helpers/registerUser";
+
+type RealtimeSocket = Awaited<ReturnType<typeof openRealtimeSocket>>;
+
+async function expectContainerInterestAck(input: {
+  readonly containerIds: readonly string[];
+  readonly declarationId: string;
+  readonly expectedContainerIds: readonly string[];
+  readonly label: string;
+  readonly socket: RealtimeSocket;
+}) {
+  input.socket.socket.send(
+    JSON.stringify({
+      type: "known_containers",
+      declarationId: input.declarationId,
+      containerIds: input.containerIds,
+    }),
+  );
+  expect(
+    await waitForFrame(
+      input.socket.frames,
+      (frame) => field(frame, "declarationId") === input.declarationId,
+      input.label,
+    ),
+  ).toEqual({
+    type: "known_containers_ack",
+    declarationId: input.declarationId,
+    containerIds: [...input.expectedContainerIds],
+  });
+}
 
 /**
  * Container interest through the realtime hub in workerd: a declaration is
@@ -47,15 +74,10 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime interest", () => {
 
   test("authorizes, delivers, and revokes container interest", async () => {
     const base = worker.origin;
-    const owner = createTestUser();
-    const recipient = createTestUser();
     // In-process sessions let the signed-mutation fixtures read what they
     // need; the Worker issues its own sessions below.
-    await registerUser(owner);
-    await authenticate(owner);
-    await registerUser(recipient);
-    await authenticate(recipient);
-    const root = await bootstrapRoot(owner);
+    const { owner, root } = await registeredRoot();
+    const recipient = await registeredUser();
     const rootId = root.kekState.containerId;
 
     // The owner watches from one session and writes from another, so the
@@ -69,43 +91,21 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime interest", () => {
       base,
       await loginThroughWorker(base, recipient),
     );
-    const declare = (
-      socket: { readonly socket: WebSocket },
-      declarationId: string,
-      containerIds: readonly string[],
-    ) =>
-      socket.socket.send(
-        JSON.stringify({
-          type: "known_containers",
-          declarationId,
-          containerIds,
-        }),
-      );
 
     // Authorization: the owner's root is accepted, a foreign id is not.
-    declare(ownerSocket, "owner-1", [rootId, crypto.randomUUID()]);
-    expect(
-      await waitForFrame(
-        ownerSocket.frames,
-        (frame) => field(frame, "declarationId") === "owner-1",
-        "owner acknowledgement",
-      ),
-    ).toEqual({
-      type: "known_containers_ack",
+    await expectContainerInterestAck({
+      containerIds: [rootId, crypto.randomUUID()],
       declarationId: "owner-1",
-      containerIds: [rootId],
+      expectedContainerIds: [rootId],
+      label: "owner acknowledgement",
+      socket: ownerSocket,
     });
-    declare(recipientSocket, "recipient-1", [rootId]);
-    expect(
-      await waitForFrame(
-        recipientSocket.frames,
-        (frame) => field(frame, "declarationId") === "recipient-1",
-        "recipient acknowledgement before the grant",
-      ),
-    ).toEqual({
-      type: "known_containers_ack",
+    await expectContainerInterestAck({
+      containerIds: [rootId],
       declarationId: "recipient-1",
-      containerIds: [],
+      expectedContainerIds: [],
+      label: "recipient acknowledgement before the grant",
+      socket: recipientSocket,
     });
 
     // Delivery: the owner's other session grants the recipient; the watching
@@ -136,17 +136,12 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime interest", () => {
     expect(field(hint, "eventType")).toBe("container.grant");
 
     // Now the recipient's declaration is authorized.
-    declare(recipientSocket, "recipient-2", [rootId]);
-    expect(
-      await waitForFrame(
-        recipientSocket.frames,
-        (frame) => field(frame, "declarationId") === "recipient-2",
-        "recipient acknowledgement after the grant",
-      ),
-    ).toEqual({
-      type: "known_containers_ack",
-      declarationId: "recipient-2",
+    await expectContainerInterestAck({
       containerIds: [rootId],
+      declarationId: "recipient-2",
+      expectedContainerIds: [rootId],
+      label: "recipient acknowledgement after the grant",
+      socket: recipientSocket,
     });
 
     // Revocation: the owner revokes the grant; the hub drops the recipient's
@@ -171,17 +166,12 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime interest", () => {
         "resync after revocation",
       ),
     ).toEqual({ type: "resync_required", containerIds: [rootId] });
-    declare(recipientSocket, "recipient-3", [rootId]);
-    expect(
-      await waitForFrame(
-        recipientSocket.frames,
-        (frame) => field(frame, "declarationId") === "recipient-3",
-        "recipient acknowledgement after revocation",
-      ),
-    ).toEqual({
-      type: "known_containers_ack",
+    await expectContainerInterestAck({
+      containerIds: [rootId],
       declarationId: "recipient-3",
-      containerIds: [],
+      expectedContainerIds: [],
+      label: "recipient acknowledgement after revocation",
+      socket: recipientSocket,
     });
 
     ownerSocket.close(1000, "done");
@@ -190,9 +180,7 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime interest", () => {
 
   test("answers a declared memberships revision with the list route's own", async () => {
     const base = worker.origin;
-    const user = createTestUser();
-    await registerUser(user);
-    await authenticate(user);
+    const user = await registeredUser();
     const organizationId = await getDefaultOrganizationId(user.userId);
     const watcherToken = await loginThroughWorker(base, user);
     const otherDevice = {

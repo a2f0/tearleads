@@ -198,50 +198,69 @@ test("default local S3 blob store opens no socket until first use", () => {
   }
 });
 
-test("default local S3 blob store advertises configured or emulator-reachable public endpoints", async () => {
-  const explicitStore = createTrackedStore({
-    BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT: "http://192.168.1.42:4567",
-  });
-  const explicitUpload = await explicitStore.createUploadPartUrl?.({
+async function signedUploadUrlForEnv(
+  env: Record<string, string | undefined>,
+  key: string,
+  uploadId: string,
+): Promise<URL> {
+  const store = createTrackedStore(env);
+  const signed = await store.createUploadPartUrl?.({
     byteLength: 4,
     contentMd5: "AAAAAAAAAAAAAAAAAAAAAA==",
     expiresIn: 60,
-    key: "org/blob-1",
+    key,
     partNumber: 1,
-    uploadId: "upload-1",
+    uploadId,
   });
-  expect(new URL(explicitUpload?.url ?? "").origin).toBe(
-    "http://192.168.1.42:4567",
-  );
+  return new URL(signed?.url ?? "");
+}
 
-  const emulatorStore = createTrackedStore({
-    API_IDENTITY_TRUST_DOMAIN: "http://10.0.2.2:3001",
-  });
-  const emulatorUpload = await emulatorStore.createUploadPartUrl?.({
-    byteLength: 4,
-    contentMd5: "AAAAAAAAAAAAAAAAAAAAAA==",
+async function createTrackedDownloadUrl(
+  env: Record<string, string | undefined>,
+): Promise<string> {
+  const store = createTrackedStore(env);
+  const download = await store.createDownloadUrl?.({
     expiresIn: 60,
-    key: "org/blob-2",
-    partNumber: 1,
-    uploadId: "upload-2",
+    key: "org/blob",
   });
-  const emulatorUrl = new URL(emulatorUpload?.url ?? "");
+  if (!download) throw new Error("Expected download URL");
+  return download.url;
+}
+
+async function preflightAllowOrigin(
+  url: string,
+  origin: string,
+): Promise<string | null> {
+  const response = await fetch(url, {
+    method: "OPTIONS",
+    headers: { Origin: origin },
+  });
+  return response.headers.get("access-control-allow-origin");
+}
+
+test("default local S3 blob store advertises configured or emulator-reachable public endpoints", async () => {
+  const explicitUrl = await signedUploadUrlForEnv(
+    { BLOB_OBJECT_STORE_LOCAL_PUBLIC_ENDPOINT: "http://192.168.1.42:4567" },
+    "org/blob-1",
+    "upload-1",
+  );
+  expect(explicitUrl.origin).toBe("http://192.168.1.42:4567");
+
+  const emulatorUrl = await signedUploadUrlForEnv(
+    { API_IDENTITY_TRUST_DOMAIN: "http://10.0.2.2:3001" },
+    "org/blob-2",
+    "upload-2",
+  );
   expect(emulatorUrl.hostname).toBe("10.0.2.2");
   expect(Number(emulatorUrl.port)).toBeGreaterThan(0);
 
   // Non-emulator non-loopback trust domains do not rewrite loopback endpoints.
-  const otherDomainStore = createTrackedStore({
-    API_IDENTITY_TRUST_DOMAIN: "https://api.example.test",
-  });
-  const otherUpload = await otherDomainStore.createUploadPartUrl?.({
-    byteLength: 4,
-    contentMd5: "AAAAAAAAAAAAAAAAAAAAAA==",
-    expiresIn: 60,
-    key: "org/blob-3",
-    partNumber: 1,
-    uploadId: "upload-3",
-  });
-  expect(new URL(otherUpload?.url ?? "").hostname).toBe("127.0.0.1");
+  const otherUrl = await signedUploadUrlForEnv(
+    { API_IDENTITY_TRUST_DOMAIN: "https://api.example.test" },
+    "org/blob-3",
+    "upload-3",
+  );
+  expect(otherUrl.hostname).toBe("127.0.0.1");
 
   expect(() =>
     createDefaultBlobObjectStore({ BLOB_OBJECT_STORE_LOCAL_PORT: "99999" }),
@@ -256,36 +275,20 @@ test("default local S3 blob store advertises configured or emulator-reachable pu
 });
 
 test("default local S3 blob store enforces API_CORS_ORIGINS allowlist and wildcard", async () => {
-  const allowlistedStore = createTrackedStore({
+  const allowlistedUrl = await createTrackedDownloadUrl({
     API_CORS_ORIGINS: "https://app.example.test, https://admin.example.test",
   });
-  const allowlistedUrl = await allowlistedStore.createDownloadUrl?.({
-    expiresIn: 60,
-    key: "org/blob",
-  });
-  if (!allowlistedUrl) throw new Error("Expected download URL");
-  const allowedOrigin = await fetch(allowlistedUrl.url, {
-    method: "OPTIONS",
-    headers: { Origin: "https://app.example.test" },
-  });
-  expect(allowedOrigin.headers.get("access-control-allow-origin")).toBe(
-    "https://app.example.test",
-  );
-  const blockedOrigin = await fetch(allowlistedUrl.url, {
-    method: "OPTIONS",
-    headers: { Origin: "http://127.0.0.1:3100" },
-  });
-  expect(blockedOrigin.headers.get("access-control-allow-origin")).toBeNull();
+  expect(
+    await preflightAllowOrigin(allowlistedUrl, "https://app.example.test"),
+  ).toBe("https://app.example.test");
+  expect(
+    await preflightAllowOrigin(allowlistedUrl, "http://127.0.0.1:3100"),
+  ).toBeNull();
 
-  const wildcardStore = createTrackedStore({ API_CORS_ORIGINS: "*" });
-  const wildcardUrl = await wildcardStore.createDownloadUrl?.({
-    expiresIn: 60,
-    key: "org/blob",
+  const wildcardUrl = await createTrackedDownloadUrl({
+    API_CORS_ORIGINS: "*",
   });
-  if (!wildcardUrl) throw new Error("Expected download URL");
-  const wildcardResponse = await fetch(wildcardUrl.url, {
-    method: "OPTIONS",
-    headers: { Origin: "https://anywhere.example" },
-  });
-  expect(wildcardResponse.headers.get("access-control-allow-origin")).toBe("*");
+  expect(
+    await preflightAllowOrigin(wildcardUrl, "https://anywhere.example"),
+  ).toBe("*");
 });

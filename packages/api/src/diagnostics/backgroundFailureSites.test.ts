@@ -100,64 +100,79 @@ test("a failed revocation fan-out is reported and still completes the logout", a
   }
 });
 
-test("a post-handshake container authorization failure is reported and closes the socket", async () => {
+async function runGatewayDeclarationFailure(input: {
+  readonly gatewayOptions: Omit<
+    Parameters<typeof createRealtimeGateway>[0],
+    "subscribe"
+  >;
+  readonly message: Record<string, unknown>;
+  readonly sessionId: string;
+  readonly verify: (context: {
+    readonly sent: readonly string[];
+    readonly watch: ReturnType<typeof watchReports>;
+  }) => void;
+}) {
   const watch = watchReports();
-  const failure = new Error("SYNTHETIC_PRIVATE_INTEREST_VALUE");
   const gateway = createRealtimeGateway({
-    authorizeContainerAccess: async () => {
-      throw failure;
-    },
+    ...input.gatewayOptions,
     subscribe: () => () => undefined,
   });
-  const { sent, ws } = socket("session-a");
+  const { sent, ws } = socket(input.sessionId);
   try {
     gateway.websocket.open(ws);
-    await gateway.websocket.message(
-      ws,
-      JSON.stringify({
-        type: "known_containers",
-        containerIds: [CONTAINER_ID],
-        declarationId: "container-interest-a",
-      }),
-    );
-    expect(sent).toEqual([]);
-    expect(watch.report).toHaveBeenCalledTimes(1);
-    expect(watch.report).toHaveBeenCalledWith(failure, "websocket.operation");
+    await gateway.websocket.message(ws, JSON.stringify(input.message));
+    input.verify({ sent, watch });
   } finally {
     watch.restore();
     gateway.stop();
   }
+}
+
+test("a post-handshake container authorization failure is reported and closes the socket", async () => {
+  const failure = new Error("SYNTHETIC_PRIVATE_INTEREST_VALUE");
+  await runGatewayDeclarationFailure({
+    gatewayOptions: {
+      authorizeContainerAccess: async () => {
+        throw failure;
+      },
+    },
+    message: {
+      type: "known_containers",
+      containerIds: [CONTAINER_ID],
+      declarationId: "container-interest-a",
+    },
+    sessionId: "session-a",
+    verify: ({ sent, watch }) => {
+      expect(sent).toEqual([]);
+      expect(watch.report).toHaveBeenCalledTimes(1);
+      expect(watch.report).toHaveBeenCalledWith(failure, "websocket.operation");
+    },
+  });
 });
 
 test("an organization authorization failure is reported and denies the declaration", async () => {
-  const watch = watchReports();
   const failure = new Error("SYNTHETIC_PRIVATE_ACCESS_VALUE");
-  const gateway = createRealtimeGateway({
-    authorizeOrganizationAccess: async () => {
-      throw failure;
+  await runGatewayDeclarationFailure({
+    gatewayOptions: {
+      authorizeOrganizationAccess: async () => {
+        throw failure;
+      },
     },
-    subscribe: () => () => undefined,
-  });
-  const { sent, ws } = socket("session-b");
-  try {
-    gateway.websocket.open(ws);
-    await gateway.websocket.message(
-      ws,
-      JSON.stringify({
-        type: "known_organizations",
-        declarationId: "organization-interest-a",
-        organizationIds: [CONTAINER_ID],
-      }),
-    );
-    expect(JSON.parse(sent[0] ?? "{}")).toEqual({
-      type: "known_organizations_ack",
+    message: {
+      type: "known_organizations",
       declarationId: "organization-interest-a",
-      organizationId: CONTAINER_ID,
-      authorized: false,
-    });
-    expect(watch.log).toHaveBeenCalledTimes(1);
-    expect(watch.report).toHaveBeenCalledWith(failure, "websocket.authorize");
-  } finally {
-    watch.restore();
-  }
+      organizationIds: [CONTAINER_ID],
+    },
+    sessionId: "session-b",
+    verify: ({ sent, watch }) => {
+      expect(JSON.parse(sent[0] ?? "{}")).toEqual({
+        type: "known_organizations_ack",
+        declarationId: "organization-interest-a",
+        organizationId: CONTAINER_ID,
+        authorized: false,
+      });
+      expect(watch.log).toHaveBeenCalledTimes(1);
+      expect(watch.report).toHaveBeenCalledWith(failure, "websocket.authorize");
+    },
+  });
 });
