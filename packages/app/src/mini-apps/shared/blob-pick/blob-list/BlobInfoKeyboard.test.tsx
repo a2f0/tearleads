@@ -1,27 +1,27 @@
 import { afterEach, expect, test } from "bun:test";
 import type { BlobInfo } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import { EMPTY_BLOB_STORE } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
+import {
+  cleanup,
+  fireEvent,
+  type RenderResult,
+  render,
+} from "@testing-library/react";
+import { createTestBlobRow } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
+import {
+  makeBlobInfoGridProps,
+  makeBlobInfoTableProps,
+} from "../../../../../test/helpers/explorer/blobListFixtures";
 import { BlobInfoGrid } from "./BlobInfoGrid";
 import { BlobInfoTable } from "./BlobInfoTable";
 
 afterEach(cleanup);
 
 function makeBlob(id: string, name: string): BlobInfo {
-  return {
+  return createTestBlobRow({
     blobId: id,
-    byteLength: 64,
-    createdAt: null,
-    documentCount: 1,
-    key: `blob:${id}`,
-    mimeType: "text/plain",
     name,
-    organizationId: null,
-    referenceCount: 1,
-    references: [],
     storageKey: `storage-${id}`,
-    updatedAt: "2026-05-17T00:00:00.000Z",
-  };
+  });
 }
 
 const BLOBS: ReadonlyArray<BlobInfo> = [
@@ -30,51 +30,72 @@ const BLOBS: ReadonlyArray<BlobInfo> = [
   makeBlob("3", "gamma.txt"),
 ];
 
-test("BlobInfoTable skips unselectable rows with arrows and activates selectable rows on Enter", () => {
+const isNotBlocked = (blob: BlobInfo) => blob.blobId !== "2";
+
+/** One photo before its upload, known by storage key alone, and after it. */
+const SYNCED_PHOTO = makeBlob("1", "photo.png");
+const PENDING_PHOTO: BlobInfo = {
+  ...SYNCED_PHOTO,
+  blobId: null,
+  key: "storage:storage-1",
+};
+
+/** The three blobs in a table, and the keys of those it has opened. */
+function renderPickTable() {
   const selected: string[] = [];
   const view = render(
     <BlobInfoTable
-      activeBlob={null}
-      blobStore={EMPTY_BLOB_STORE}
-      compact={false}
-      error={null}
-      frameRef={() => undefined}
-      isLoading={false}
-      isRowSelectable={(blob) => blob.blobId !== "2"}
-      largeRows={false}
-      online
-      onSelectBlob={(blob) => selected.push(blob.key)}
-      onSort={() => undefined}
-      renderSyncCell={() => <span>Synced</span>}
-      rowHeight={36}
-      rowOffset={0}
-      rows={BLOBS}
-      sort={{ direction: "desc", key: "updated" }}
-      totalCount={BLOBS.length}
+      {...makeBlobInfoTableProps({
+        isRowSelectable: isNotBlocked,
+        onSelectBlob: (blob) => selected.push(blob.key),
+        rows: BLOBS,
+      })}
     />,
   );
+  return { selected, view };
+}
 
-  const alpha = view.container.querySelector<HTMLElement>(
-    '[data-keyboard-item-key="storage:storage-1"]',
+function rowControl(view: RenderResult, id: string): HTMLElement | null {
+  return view.container.querySelector<HTMLElement>(
+    `[data-keyboard-item-key="storage:storage-${id}"]`,
   );
-  const blocked = view.container.querySelector<HTMLElement>(
-    '[data-keyboard-item-key="storage:storage-2"]',
-  );
-  const gamma = view.container.querySelector<HTMLElement>(
-    '[data-keyboard-item-key="storage:storage-3"]',
-  );
-  if (!alpha || !gamma) {
-    throw new Error("Expected selectable blob row controls.");
-  }
-  expect(blocked).toBeNull();
+}
+
+/** Steps with `key` from the first selectable blob to the next, and opens it. */
+function stepToNextAndOpen(
+  alpha: HTMLElement,
+  gamma: HTMLElement,
+  key: string,
+) {
   expect(alpha.tabIndex).toBe(0);
   expect(gamma.tabIndex).toBe(-1);
 
   alpha.focus();
-  fireEvent.keyDown(alpha, { key: "ArrowDown" });
+  fireEvent.keyDown(alpha, { key });
   expect(document.activeElement).toBe(gamma);
 
   fireEvent.keyDown(gamma, { key: "Enter" });
+}
+
+test("BlobInfoTable skips unselectable rows with arrows and activates selectable rows on Enter", () => {
+  const { selected, view } = renderPickTable();
+
+  const alpha = rowControl(view, "1");
+  const gamma = rowControl(view, "3");
+  if (!alpha || !gamma) {
+    throw new Error("Expected selectable blob row controls.");
+  }
+  expect(rowControl(view, "2")).toBeNull();
+  stepToNextAndOpen(alpha, gamma, "ArrowDown");
+  expect(selected).toEqual(["blob:3"]);
+});
+
+test("clicking a BlobInfoTable row opens its blob unless it cannot be picked", () => {
+  const { selected, view } = renderPickTable();
+
+  fireEvent.click(view.getByText("blocked.txt"));
+  expect(selected).toEqual([]);
+  fireEvent.click(view.getByText("gamma.txt"));
   expect(selected).toEqual(["blob:3"]);
 });
 
@@ -82,114 +103,51 @@ test("BlobInfoGrid skips unselectable tiles in 2D navigation and activates selec
   const selected: string[] = [];
   const view = render(
     <BlobInfoGrid
-      blobStore={EMPTY_BLOB_STORE}
-      columns={2}
-      error={null}
-      frameRef={() => undefined}
-      isLoading={false}
-      isRowSelectable={(blob) => blob.blobId !== "2"}
-      onSelectBlob={(blob) => selected.push(blob.key)}
-      onSort={() => undefined}
-      rowHeight={136}
-      rowOffset={0}
-      rows={BLOBS}
-      sort={{ direction: "desc", key: "updated" }}
-      totalCount={BLOBS.length}
+      {...makeBlobInfoGridProps({
+        isRowSelectable: isNotBlocked,
+        onSelectBlob: (blob) => selected.push(blob.key),
+        rows: BLOBS,
+      })}
     />,
   );
 
-  const alpha = view.getByRole("button", { name: "alpha.txt" });
-  const gamma = view.getByRole("button", { name: "gamma.txt" });
-  expect(alpha.tabIndex).toBe(0);
-  expect(gamma.tabIndex).toBe(-1);
-
-  alpha.focus();
-  fireEvent.keyDown(alpha, { key: "ArrowRight" });
-  expect(document.activeElement).toBe(gamma);
-
-  fireEvent.keyDown(gamma, { key: "Enter" });
+  stepToNextAndOpen(
+    view.getByRole("button", { name: "alpha.txt" }),
+    view.getByRole("button", { name: "gamma.txt" }),
+    "ArrowRight",
+  );
   expect(selected).toEqual(["blob:3"]);
 });
 
 test("BlobInfoTable keeps row node and focus mounted when a pending blob transitions to synced", () => {
-  const pending: BlobInfo = {
-    ...makeBlob("1", "photo.png"),
-    blobId: null,
-    key: "storage:storage-1",
-  };
-  const synced: BlobInfo = makeBlob("1", "photo.png");
-
-  const renderTable = (rows: ReadonlyArray<BlobInfo>) => (
-    <BlobInfoTable
-      activeBlob={null}
-      blobStore={EMPTY_BLOB_STORE}
-      compact={false}
-      error={null}
-      frameRef={() => undefined}
-      isLoading={false}
-      largeRows={false}
-      online
-      onSelectBlob={() => undefined}
-      onSort={() => undefined}
-      renderSyncCell={() => <span>Synced</span>}
-      rowHeight={36}
-      rowOffset={0}
-      rows={rows}
-      sort={{ direction: "desc", key: "updated" }}
-      totalCount={rows.length}
-    />
+  const renderTable = (blob: BlobInfo) => (
+    <BlobInfoTable {...makeBlobInfoTableProps({ rows: [blob] })} />
   );
 
-  const view = render(renderTable([pending]));
-  const button = view.container.querySelector<HTMLElement>(
-    '[data-keyboard-item-key="storage:storage-1"]',
-  );
+  const view = render(renderTable(PENDING_PHOTO));
+  const button = rowControl(view, "1");
   if (!button) {
     throw new Error("Expected pending blob row control.");
   }
   button.focus();
   expect(document.activeElement).toBe(button);
 
-  view.rerender(renderTable([synced]));
-  expect(
-    view.container.querySelector<HTMLElement>(
-      '[data-keyboard-item-key="storage:storage-1"]',
-    ),
-  ).toBe(button);
+  view.rerender(renderTable(SYNCED_PHOTO));
+  expect(rowControl(view, "1")).toBe(button);
   expect(document.activeElement).toBe(button);
 });
 
 test("BlobInfoGrid keeps tile node and focus mounted when a pending blob transitions to synced", () => {
-  const pending: BlobInfo = {
-    ...makeBlob("1", "photo.png"),
-    blobId: null,
-    key: "storage:storage-1",
-  };
-  const synced: BlobInfo = makeBlob("1", "photo.png");
-
-  const renderGrid = (rows: ReadonlyArray<BlobInfo>) => (
-    <BlobInfoGrid
-      blobStore={EMPTY_BLOB_STORE}
-      columns={2}
-      error={null}
-      frameRef={() => undefined}
-      isLoading={false}
-      onSelectBlob={() => undefined}
-      onSort={() => undefined}
-      rowHeight={136}
-      rowOffset={0}
-      rows={rows}
-      sort={{ direction: "desc", key: "updated" }}
-      totalCount={rows.length}
-    />
+  const renderGrid = (blob: BlobInfo) => (
+    <BlobInfoGrid {...makeBlobInfoGridProps({ rows: [blob] })} />
   );
 
-  const view = render(renderGrid([pending]));
+  const view = render(renderGrid(PENDING_PHOTO));
   const tile = view.getByRole("button", { name: "photo.png" });
   tile.focus();
   expect(document.activeElement).toBe(tile);
 
-  view.rerender(renderGrid([synced]));
+  view.rerender(renderGrid(SYNCED_PHOTO));
   expect(view.getByRole("button", { name: "photo.png" })).toBe(tile);
   expect(document.activeElement).toBe(tile);
 });

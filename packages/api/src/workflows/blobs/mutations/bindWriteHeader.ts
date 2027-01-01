@@ -1,6 +1,6 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { blobContentMetadataHash, verifyWriteHeader } from "@tearleads/crypto";
-import { listBlobContentWriteHeaders } from "../../../access/read/blobContentKeyStore";
+import { getBlobContentWriteHeader } from "../../../access/read/blobContentKeyStore";
 import { storeBlobContentWriteHeader } from "../../../access/write/blobContentKeyStore";
 import type { AttachmentAuthorizationProof } from "./authorization";
 import {
@@ -115,9 +115,7 @@ export async function requireBlobWriteHeader(
   blobId: string,
   executor: DatabaseTransaction,
 ) {
-  const stored = (await listBlobContentWriteHeaders([blobId], executor)).get(
-    blobId,
-  );
+  const stored = await getBlobContentWriteHeader(blobId, executor);
   if (!stored) {
     throw new BlobMutationError("Blob write header is missing", 409);
   }

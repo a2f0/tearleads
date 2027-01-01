@@ -197,7 +197,7 @@ pub use self::error::{
 };
 pub(crate) use self::row_reader::RowReader;
 pub(crate) use self::sql::{
-    exec_changed, exec_sql, query_all, query_first, row_exists, run_sql, text_binds,
+    exec_changed, exec_sql, in_batches, query_all, query_first, row_exists, run_sql, text_binds,
 };
 use crate::ports::{PortError, SqlQuery, SqlRow, SqlValue, StoragePort, StorageRef};
 

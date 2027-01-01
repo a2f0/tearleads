@@ -1,5 +1,8 @@
 import type { BlobInfoSort, BlobInfoSortKey } from "@tearleads/client-sdk";
-import { MiniAppCompactSortMenu } from "../../../../components/mini-app/MiniAppTable";
+import {
+  MiniAppCompactSortMenu,
+  orderSortKeys,
+} from "../../../../components/mini-app/MiniAppTable";
 import { BLOB_LIST_LABELS } from "./blobListLabels";
 
 // The folded list has one column, so the per-column sort buttons have nowhere
@@ -10,14 +13,7 @@ const COMPACT_SORT_LABELS: Readonly<Record<BlobInfoSortKey, string>> = {
   updated: BLOB_LIST_LABELS.updatedColumn,
 };
 
-function defineAllSortKeys<const Keys extends readonly BlobInfoSortKey[]>(
-  ...keys: Keys & ([BlobInfoSortKey] extends [Keys[number]] ? unknown : never)
-): Keys {
-  return keys;
-}
-
-// The helper makes additions to BlobInfoSortKey fail here until ordered.
-const COMPACT_SORT_KEYS = defineAllSortKeys(
+const COMPACT_SORT_KEYS = orderSortKeys<BlobInfoSortKey>()(
   "mimeType",
   "byteLength",
   "updated",

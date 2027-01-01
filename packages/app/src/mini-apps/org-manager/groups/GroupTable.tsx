@@ -20,7 +20,7 @@ import {
 } from "../../../components/mini-app/MiniAppTable";
 import {
   getMiniAppVirtualFrameStyle,
-  MiniAppVirtualTableSpacerRow,
+  MiniAppVirtualTableRows,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import {
@@ -29,7 +29,6 @@ import {
   ORG_MANAGER_LABELS,
 } from "../labels";
 import { useOrgManagerTableColumns } from "../orgManagerTableColumns";
-import { GROUP_LABELS } from "./groupLabels";
 
 type GroupTableColumnId = "group" | "members" | "status" | "created";
 
@@ -184,7 +183,7 @@ const GROUP_TABLE_COLUMNS_CONFIG = {
 
 function GroupListEmpty({ pending }: { pending: boolean }) {
   return pending ? (
-    <MiniAppStatePanel busy title={GROUP_LABELS.loadingGroups} />
+    <MiniAppStatePanel busy title={ORG_MANAGER_LABELS.loadingGroups} />
   ) : (
     <MiniAppStatus className="org-manager-hint">
       {ORG_MANAGER_LABELS.noGroups}
@@ -250,58 +249,58 @@ function GroupTable({
         columns={columns}
         ref={keyboard.setContainerNode}
       >
-        <MiniAppVirtualTableSpacerRow
+        <MiniAppVirtualTableRows
+          bottomPadding={virtualGroups.bottomPadding}
           colSpan={columns.length}
-          height={virtualGroups.topPadding}
-        />
-        {virtualGroups.rows.map((group, localIndex) => {
-          const isSelected = selectedGroupId === group.groupId;
-          const openGroupDetail = () => setSelectedGroupId(group.groupId);
+          topPadding={virtualGroups.topPadding}
+        >
+          {virtualGroups.rows.map((group, localIndex) => {
+            const isSelected = selectedGroupId === group.groupId;
+            const openGroupDetail = () => setSelectedGroupId(group.groupId);
 
-          return (
-            <MiniAppTableRow
-              {...keyboard.getItemProps({
-                index: virtualGroups.offset + localIndex,
-                key: group.groupId,
-                onActivate: openGroupDetail,
-              })}
-              aria-selected={isSelected}
-              interactive
-              key={group.groupId}
-              onClick={openGroupDetail}
-              onContextMenu={(event) =>
-                openGroupContextMenu(event, group.groupId)
-              }
-              selected={isSelected}
-            >
-              {compact ? (
-                <MiniAppCompactTableCell
-                  primary={GROUP_COMPACT_PRIMARY_COLUMN_IDS.filter((id) =>
-                    visibleColumnIds.includes(id),
-                  ).map((id) => getGroupCompactField(id, group))}
-                  secondary={GROUP_COMPACT_SECONDARY_COLUMN_IDS.filter((id) =>
-                    visibleColumnIds.includes(id),
-                  ).map((id) => getGroupCompactField(id, group))}
-                />
-              ) : (
-                visibleColumnIds.map((columnId) =>
-                  renderGroupCell(columnId, group),
-                )
-              )}
-              {showActions ? (
-                <MiniAppRowActionsCell
-                  key="actions"
-                  label={`${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${groupDisplayName(group)}`}
-                  onOpen={(event) => openGroupContextMenu(event, group.groupId)}
-                />
-              ) : null}
-            </MiniAppTableRow>
-          );
-        })}
-        <MiniAppVirtualTableSpacerRow
-          colSpan={columns.length}
-          height={virtualGroups.bottomPadding}
-        />
+            return (
+              <MiniAppTableRow
+                {...keyboard.getItemProps({
+                  index: virtualGroups.offset + localIndex,
+                  key: group.groupId,
+                  onActivate: openGroupDetail,
+                })}
+                aria-selected={isSelected}
+                interactive
+                key={group.groupId}
+                onClick={openGroupDetail}
+                onContextMenu={(event) =>
+                  openGroupContextMenu(event, group.groupId)
+                }
+                selected={isSelected}
+              >
+                {compact ? (
+                  <MiniAppCompactTableCell
+                    primary={GROUP_COMPACT_PRIMARY_COLUMN_IDS.filter((id) =>
+                      visibleColumnIds.includes(id),
+                    ).map((id) => getGroupCompactField(id, group))}
+                    secondary={GROUP_COMPACT_SECONDARY_COLUMN_IDS.filter((id) =>
+                      visibleColumnIds.includes(id),
+                    ).map((id) => getGroupCompactField(id, group))}
+                  />
+                ) : (
+                  visibleColumnIds.map((columnId) =>
+                    renderGroupCell(columnId, group),
+                  )
+                )}
+                {showActions ? (
+                  <MiniAppRowActionsCell
+                    key="actions"
+                    label={`${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${groupDisplayName(group)}`}
+                    onOpen={(event) =>
+                      openGroupContextMenu(event, group.groupId)
+                    }
+                  />
+                ) : null}
+              </MiniAppTableRow>
+            );
+          })}
+        </MiniAppVirtualTableRows>
       </MiniAppTable>
     </MiniAppTableFrame>
   );

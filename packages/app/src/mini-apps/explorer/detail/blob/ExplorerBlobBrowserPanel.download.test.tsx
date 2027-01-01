@@ -8,10 +8,10 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { createTestBlobRow } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
 import {
   createBlobBrowserElement,
   createSequentialBlobRows,
-  createTestBlobRow,
   createTestBlobStore,
   DEFAULT_BLOB_PICK_TARGET,
   renderBlobBrowserPanel,

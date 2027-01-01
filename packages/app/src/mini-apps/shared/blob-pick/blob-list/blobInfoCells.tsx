@@ -111,18 +111,23 @@ export function BlobThumbnail(params: {
   );
 }
 
+/** What a blob's row, wide or folded, hands to the cells it draws. */
+export interface BlobRowCellProps {
+  blob: BlobInfo;
+  blobStore: BlobStore;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
+  largeRows: boolean;
+  online: boolean;
+  onSelectBlob: (blob: BlobInfo) => void;
+  organizationNamesById: ReadonlyMap<string, string>;
+  renderSyncCell: RenderBlobSyncCell | undefined;
+  selectable: boolean;
+}
+
 // The identity control hides the blob id and shows a thumbnail instead. The id
 // stays reachable via the button's accessible name and the tooltip. A folded row
 // promotes it to the summary's spanning visual, hence the larger compact size.
-function BlobIdentityButton(params: {
-  blob: BlobInfo;
-  blobStore: BlobStore;
-  compact: boolean;
-  keyboardProps?: KeyboardRovingItemProps | undefined;
-  largeRows: boolean;
-  onSelectBlob: (blob: BlobInfo) => void;
-  selectable: boolean;
-}) {
+function BlobIdentityButton(params: BlobRowCellProps & { compact: boolean }) {
   const {
     blob,
     blobStore,
@@ -165,31 +170,6 @@ function BlobIdentityButton(params: {
   );
 }
 
-function BlobIdentityCell(params: {
-  blob: BlobInfo;
-  blobStore: BlobStore;
-  keyboardProps?: KeyboardRovingItemProps | undefined;
-  largeRows: boolean;
-  onSelectBlob: (blob: BlobInfo) => void;
-  selectable: boolean;
-}) {
-  return (
-    <MiniAppTableCell
-      title={getBlobIdentityTitle(params.blob, params.selectable)}
-    >
-      <BlobIdentityButton
-        blob={params.blob}
-        blobStore={params.blobStore}
-        compact={false}
-        keyboardProps={params.keyboardProps}
-        largeRows={params.largeRows}
-        onSelectBlob={params.onSelectBlob}
-        selectable={params.selectable}
-      />
-    </MiniAppTableCell>
-  );
-}
-
 function getBlobOrganizationLabel(
   blob: BlobInfo,
   organizationNamesById: ReadonlyMap<string, string>,
@@ -202,43 +182,21 @@ function getBlobOrganizationLabel(
   return organizationNamesById.get(organizationId) ?? organizationId;
 }
 
-export function renderBlobInfoCell(params: {
-  blob: BlobInfo;
-  blobStore: BlobStore;
-  columnId: BlobInfoColumnId;
-  keyboardProps?: KeyboardRovingItemProps | undefined;
-  largeRows: boolean;
-  online: boolean;
-  onSelectBlob: (blob: BlobInfo) => void;
-  organizationNamesById: ReadonlyMap<string, string>;
-  renderSyncCell: RenderBlobSyncCell | undefined;
-  selectable: boolean;
-}) {
-  const {
-    blob,
-    blobStore,
-    columnId,
-    keyboardProps,
-    largeRows,
-    online,
-    onSelectBlob,
-    organizationNamesById,
-    renderSyncCell,
-    selectable,
-  } = params;
+export function renderBlobInfoCell(
+  columnId: BlobInfoColumnId,
+  params: BlobRowCellProps,
+) {
+  const { blob, online, organizationNamesById, renderSyncCell } = params;
 
   switch (columnId) {
     case "blob":
       return (
-        <BlobIdentityCell
-          blob={blob}
-          blobStore={blobStore}
+        <MiniAppTableCell
           key="blob"
-          keyboardProps={keyboardProps}
-          largeRows={largeRows}
-          onSelectBlob={onSelectBlob}
-          selectable={selectable}
-        />
+          title={getBlobIdentityTitle(blob, params.selectable)}
+        >
+          <BlobIdentityButton {...params} compact={false} />
+        </MiniAppTableCell>
       );
     case "filename": {
       const name = getBlobDisplayName(blob);
@@ -303,12 +261,7 @@ export function renderBlobInfoCell(params: {
 // muted second line.
 function getBlobInfoCompactField(
   columnId: BlobInfoCompactFieldColumnId,
-  params: {
-    blob: BlobInfo;
-    online: boolean;
-    organizationNamesById: ReadonlyMap<string, string>;
-    renderSyncCell: RenderBlobSyncCell | undefined;
-  },
+  params: BlobRowCellProps,
 ): MiniAppCompactTableField {
   const { blob, online, organizationNamesById, renderSyncCell } = params;
   const label = getBlobInfoColumnLabel(columnId);
@@ -356,25 +309,14 @@ function getBlobInfoCompactField(
 
 // The folded row: the thumbnail spans both lines, the first visible data column
 // leads, and the rest share the muted second line.
-export function BlobSummaryCell(params: {
-  blob: BlobInfo;
-  blobStore: BlobStore;
+export function BlobSummaryCell({
+  columnIds,
+  ...params
+}: BlobRowCellProps & {
   columnIds: ReadonlyArray<BlobInfoCompactFieldColumnId>;
-  keyboardProps?: KeyboardRovingItemProps | undefined;
-  largeRows: boolean;
-  online: boolean;
-  onSelectBlob: (blob: BlobInfo) => void;
-  organizationNamesById: ReadonlyMap<string, string>;
-  renderSyncCell: RenderBlobSyncCell | undefined;
-  selectable: boolean;
 }) {
-  const fields = params.columnIds.map((columnId) =>
-    getBlobInfoCompactField(columnId, {
-      blob: params.blob,
-      online: params.online,
-      organizationNamesById: params.organizationNamesById,
-      renderSyncCell: params.renderSyncCell,
-    }),
+  const fields = columnIds.map((columnId) =>
+    getBlobInfoCompactField(columnId, params),
   );
 
   return (
@@ -383,15 +325,7 @@ export function BlobSummaryCell(params: {
       secondary={fields.slice(1)}
       visual={
         <span title={getBlobIdentityTitle(params.blob, params.selectable)}>
-          <BlobIdentityButton
-            blob={params.blob}
-            blobStore={params.blobStore}
-            compact
-            keyboardProps={params.keyboardProps}
-            largeRows={params.largeRows}
-            onSelectBlob={params.onSelectBlob}
-            selectable={params.selectable}
-          />
+          <BlobIdentityButton {...params} compact />
         </span>
       }
     />

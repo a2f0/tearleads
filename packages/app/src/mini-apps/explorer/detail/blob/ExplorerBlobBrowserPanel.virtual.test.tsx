@@ -8,9 +8,9 @@ import {
   type RenderResult,
   waitFor,
 } from "@testing-library/react";
+import { createTestBlobReference } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
 import {
   createSequentialBlobRows,
-  createTestBlobReference,
   renderBlobBrowserPanel,
 } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 

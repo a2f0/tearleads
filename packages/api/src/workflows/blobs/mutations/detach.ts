@@ -13,17 +13,14 @@ import {
   resolveMissingContainerAncestorPaths,
 } from "../../containers/containerAncestorPaths";
 import type { AppliedContainerRekey } from "../../containers/mutations";
-import {
-  loadRequestSignerPublicKey,
-  requestEventSigner,
-} from "../../signerPublicKey";
+import { requestEventSigner } from "../../signerPublicKey";
 import { enqueueAttachmentDetachTransparencyLeaf } from "../../transparency/activeLog";
+import { readDetachRequestSession } from "./attachmentRequestSession";
 import {
+  type AttachmentAuthorizationProof,
   applyAttachmentContainerRekeys,
-  assertAttachmentOrganizationCanSync,
   lockAttachmentAuthorizationForShare,
-  readDetachRequestSession,
-  verifyAttachmentAuthorizationProof,
+  verifyAttachmentAuthorization,
 } from "./authorization";
 import { registerAttachmentBlobs } from "./blobAuditRegistry";
 import { lockBlobMutationRows } from "./blobMutationLocks";
@@ -48,9 +45,7 @@ async function commitVerifiedAttachmentDetach(input: {
   };
   readonly containerRekeys: readonly AppliedContainerRekey[];
   readonly executor: DatabaseTransaction;
-  readonly proof: Awaited<
-    ReturnType<typeof verifyAttachmentAuthorizationProof>
-  >;
+  readonly proof: AttachmentAuthorizationProof;
   readonly verifiedDetach: Extract<
     Awaited<ReturnType<typeof verifyAttachmentDetachEvent>>,
     { readonly ok: true }
@@ -131,18 +126,12 @@ async function detachBlobAttachmentTransaction(
     request: input.request,
     userId: input.userId,
   });
-  const signingPublicKey = await loadRequestSignerPublicKey(tx, {
+  const { proof, signingPublicKey } = await verifyAttachmentAuthorization(tx, {
+    claims: detachBody,
+    request: input.request,
     signers: [requestEventSigner(event)],
     userId: input.userId,
-    error: (message, status) => new BlobMutationError(message, status),
   });
-  const proof = await verifyAttachmentAuthorizationProof({
-    bodyDocumentId: detachBody.documentId,
-    bodyDocumentManifestHash: detachBody.documentManifestHash,
-    executor: tx,
-    request: input.request,
-  });
-  await assertAttachmentOrganizationCanSync(tx, proof, input.userId);
   await lockAttachmentAuthorizationForShare({
     documentId: detachBody.documentId,
     executor: tx,

@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::blob_thumbnails::{
     BlobThumbnailRecord, BlobThumbnailStatus, delete_blob_thumbnail, get_blob_thumbnail,
     list_blob_thumbnail_keys, record_blob_thumbnail,
@@ -18,15 +17,9 @@ use tearleads_client::repos::documents::{
     DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, upsert_document,
     upsert_document_projection,
 };
-use tearleads_client::schema::{all_tables, ensure_full_database_schema};
+use tearleads_client::schema::all_tables;
 
-use crate::NativeSqliteConnection;
-
-fn open_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
+use crate::test_support::{open_db, query};
 
 #[test]
 fn document_loro_windows_intent_targets_and_attachment_slots() {
@@ -49,12 +42,10 @@ fn document_loro_windows_intent_targets_and_attachment_slots() {
     hist_win.kind = LoroWindowKind::History;
     assert!(!write_loro_window(&mut db, &hist_win).unwrap());
 
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "document_loro_windows" SET kind = 'alien'"#.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    let _ = query(
+        &mut db,
+        r#"UPDATE "document_loro_windows" SET kind = 'alien'"#,
+    );
     let foreign = list_foreign_loro_windows(&mut db, "documents", "loc-1", "life-b").unwrap();
     assert_eq!(foreign.len(), 1);
     assert!(!foreign[0].counts);

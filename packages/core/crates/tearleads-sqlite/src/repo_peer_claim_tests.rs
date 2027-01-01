@@ -4,8 +4,6 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use tearleads_client::persistence::migrations::LocalSchemaState;
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     TransparencyProofCoords, VerifiedPeerAuthor, list_document_verified_attribution,
@@ -14,19 +12,16 @@ use tearleads_client::repos::document_attribution::{
 use tearleads_client::repos::own_device_labels::{
     OwnDeviceLabelRecord, list_own_device_labels, replace_own_device_labels,
 };
-use tearleads_client::schema::{
-    CANONICAL_LOCAL_SCHEMA_MIGRATIONS, LOCAL_SCHEMA_LATEST_VERSION, ensure_full_database_schema,
-    migrate_local_schema, migrate_local_schema_subset,
-};
 
 use crate::NativeSqliteConnection;
+use crate::test_support::{
+    assert_schema_current, assert_upgrades_from, migrate_through, open_db_at, query,
+};
 
 #[test]
 fn migration_v37_to_v38_adds_author_columns_and_own_device_labels_table() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    let up_to_v37 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..36];
-    assert_eq!(up_to_v37.last().unwrap().version, 37);
-    let _ = migrate_local_schema_subset(&mut conn, up_to_v37, 1000, |_| Ok(())).unwrap();
+    migrate_through(&mut conn, 37);
 
     // Seed the v37 `document_verified_attribution` table and a pre-v38 Direct row
     // to ensure ALTER TABLE preserves existing rows with ''.
@@ -56,27 +51,11 @@ fn migration_v37_to_v38_adds_author_columns_and_own_device_labels_table() {
              signed_at, server_created_at)
             VALUES ('documents', 'loc-pre', '10', 0, 5, 'u-pre', 1, 'alice', 'dev-a', 'fp-a', 'direct', 't1', 't2')"#,
     ] {
-        let _ = conn
-            .exec(&SqlQuery {
-                sql: stmt.to_owned(),
-                bindings: Vec::new(),
-            })
-            .unwrap();
+        let _ = query(&mut conn, stmt);
     }
 
-    assert_eq!(
-        migrate_local_schema(&mut conn, 2000).unwrap(),
-        LocalSchemaState::Behind {
-            version: 37,
-            pending_versions: (38..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
-        }
-    );
-    assert_eq!(
-        migrate_local_schema(&mut conn, 3000).unwrap(),
-        LocalSchemaState::Current {
-            version: LOCAL_SCHEMA_LATEST_VERSION,
-        }
-    );
+    assert_upgrades_from(&mut conn, 37, 2000);
+    assert_schema_current(&mut conn, 3000);
 
     let spans = list_document_verified_attribution(&mut conn, "documents", "loc-pre").unwrap();
     assert_eq!(spans.len(), 1);
@@ -109,8 +88,7 @@ fn migration_v37_to_v38_adds_author_columns_and_own_device_labels_table() {
 
 #[test]
 fn attribution_repo_roundtrips_authored_and_relayed_spans_and_updates_own_device_labels() {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1000).unwrap();
+    let mut db = open_db_at(1000);
 
     let update = IncomingAttributionUpdate {
         update_id: "u-mix".to_owned(),

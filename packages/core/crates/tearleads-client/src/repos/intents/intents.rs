@@ -6,7 +6,10 @@ pub use super::local_sync_notices::{
     LocalSyncNoticeRecord, MAX_LOCAL_SYNC_NOTICES, delete_local_sync_notice,
     list_local_sync_notices, record_local_sync_notice,
 };
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_i64, req_text};
+use super::{
+    RepoError, exec_changed, exec_sql, opt_text, opt_text_bind, query_all, req_i64, req_text,
+    run_sql, text_binds,
+};
 
 /// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
 pub const PLACEMENT_RECONCILED_HOLD_KIND: &str = "placement_reconciled";
@@ -225,7 +228,7 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
         LocalIntentHold::None => (None, None),
         LocalIntentHold::Held { kind, since } => (Some(kind.as_str()), Some(since.as_str())),
     };
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "local_intents" (
              id, lane, intent_type, subject_id, local_id, target_container_id,
@@ -272,8 +275,7 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
             SqlValue::Text(intent.created_at.clone()),
             SqlValue::Text(intent.updated_at.clone()),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 fn query_intent_rows<S: StoragePort + ?Sized>(
@@ -327,12 +329,12 @@ pub fn list_unsynced_local_intents<S: StoragePort + ?Sized>(
          AND (?2 IS NULL OR local_id IN only_these OR subject_id IN only_these)
          ORDER BY created_at ASC, id ASC LIMIT ?1"
     );
-    let found = exec_sql(
+    query_all(
         storage,
         &sql,
         vec![SqlValue::Integer(limit), opt_text_bind(only)],
-    )?;
-    found.rows.iter().map(decode_local_intent).collect()
+        decode_local_intent,
+    )
 }
 
 /// Lists intents for `(lane, sync_status)` in FIFO `created_at` order.
@@ -356,7 +358,7 @@ pub fn list_local_intents_by_lane_status_bounded<S: StoragePort + ?Sized>(
     sync_status: LocalIntentSyncStatus,
     limit: usize,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         &format!(
             r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents"
@@ -368,8 +370,8 @@ pub fn list_local_intents_by_lane_status_bounded<S: StoragePort + ?Sized>(
             SqlValue::Text(sync_status.as_str().to_owned()),
             SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
         ],
-    )?;
-    res.rows.iter().map(decode_local_intent).collect()
+        decode_local_intent,
+    )
 }
 
 /// Settles (deletes) an intent only when both its revision `id` and `updated_at`
@@ -383,15 +385,11 @@ pub fn settle_local_intent_cas<S: StoragePort + ?Sized>(
     expected_id: &str,
     expected_updated_at: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "local_intents" WHERE id = ?1 AND updated_at = ?2"#,
-        vec![
-            SqlValue::Text(expected_id.to_owned()),
-            SqlValue::Text(expected_updated_at.to_owned()),
-        ],
-    )?;
-    Ok(res.rows_affected > 0)
+        text_binds(&[expected_id, expected_updated_at]),
+    )
 }
 
 /// Counts replayable (`sync_status = 'pending'`) `local_intents` rows
@@ -410,10 +408,7 @@ pub fn count_document_local_intents<S: StoragePort + ?Sized>(
             r#"SELECT COUNT(*) AS cnt FROM "local_intents"
                WHERE sync_status = 'pending'
                  AND (local_id = ?1 OR subject_id = ?1 OR subject_id = ?2)"#,
-            vec![
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(sid.to_owned()),
-            ],
+            text_binds(&[local_id, sid]),
         )?
     } else {
         exec_sql(
@@ -421,7 +416,7 @@ pub fn count_document_local_intents<S: StoragePort + ?Sized>(
             r#"SELECT COUNT(*) AS cnt FROM "local_intents"
                WHERE sync_status = 'pending'
                  AND (local_id = ?1 OR subject_id = ?1)"#,
-            vec![SqlValue::Text(local_id.to_owned())],
+            text_binds(&[local_id]),
         )?
     };
     let count = res

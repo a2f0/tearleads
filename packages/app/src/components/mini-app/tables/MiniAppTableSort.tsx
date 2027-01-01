@@ -58,6 +58,13 @@ export function MiniAppTableSortButton(params: {
   );
 }
 
+/** Puts every sort key of `TKey` in order; leaving one out fails to compile. */
+export function orderSortKeys<TKey extends string>() {
+  return <const Keys extends readonly TKey[]>(
+    ...keys: Keys & ([TKey] extends [Keys[number]] ? unknown : never)
+  ): Keys => keys;
+}
+
 interface MiniAppCompactSortLabels {
   /** Announced with the active key, e.g. "sorted ascending". */
   ascending: string;

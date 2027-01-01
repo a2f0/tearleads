@@ -9,6 +9,7 @@ import {
 import { organizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import {
+  assertDocumentCanRelink,
   touchContainers,
   touchDocumentAndLinkedContainers,
 } from "./documentRows";
@@ -23,6 +24,36 @@ async function readAttributionRevision(documentId: string): Promise<number> {
   }
   return document.attributionRevision;
 }
+
+test("only an existing document that describes no container is relinked", async () => {
+  const [unknownId, ordinaryId, metadataId] = [
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+  ];
+  await db.insert(documents).values([
+    { createdByFingerprint: "relink-ordinary", id: ordinaryId },
+    { createdByFingerprint: "relink-metadata", id: metadataId },
+  ]);
+  await db.insert(containerMetadataDocuments).values({
+    containerId: crypto.randomUUID(),
+    documentId: metadataId,
+  });
+  const relink = (documentId: string) =>
+    db.transaction((executor) =>
+      assertDocumentCanRelink({ documentId, executor }),
+    );
+
+  await relink(ordinaryId);
+  await expect(relink(unknownId)).rejects.toMatchObject({
+    message: "Document not found",
+    status: 404,
+  });
+  await expect(relink(metadataId)).rejects.toMatchObject({
+    message: "Container metadata documents cannot be structurally relinked",
+    status: 409,
+  });
+});
 
 test("touching an accepted sync atomically advances attribution revision", async () => {
   const [document] = await db

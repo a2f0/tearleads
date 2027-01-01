@@ -1,10 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::fs;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::calendar::{
     DocumentCalendarIndexEntry, DocumentCalendarItem, delete_document_calendar,
     query_calendar_items_overlapping, replace_document_calendar,
@@ -14,22 +11,21 @@ use tearleads_client::repos::search::{
     search_containers_hybrid, search_documents_hybrid, upsert_container_search_entry,
     upsert_document_search_entry,
 };
-use tearleads_client::schema::{
-    CANONICAL_LOCAL_SCHEMA_MIGRATIONS, ensure_full_database_schema, migrate_local_schema_subset,
-};
+use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
+use crate::test_support::{migrate_through, query, query_with, temp_dir};
 
-fn temp_dir(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "tearleads-sqlite-repo-search-{prefix}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+/// Checks which documents a search for `text` finds, best match first.
+#[track_caller]
+fn assert_finds_documents(conn: &mut NativeSqliteConnection, text: &str, expected: &[&str]) {
+    assert_eq!(search_documents_hybrid(conn, text, 10).unwrap(), expected);
+}
+
+/// Checks which containers a search for `text` finds, best match first.
+#[track_caller]
+fn assert_finds_containers(conn: &mut NativeSqliteConnection, text: &str, expected: &[&str]) {
+    assert_eq!(search_containers_hybrid(conn, text, 10).unwrap(), expected);
 }
 
 fn exercise_document_search(conn: &mut NativeSqliteConnection) {
@@ -56,24 +52,12 @@ fn exercise_document_search(conn: &mut NativeSqliteConnection) {
     let r1 = upsert_document_search_entry(conn, &doc1).unwrap();
     let _ = upsert_document_search_entry(conn, &doc2).unwrap();
 
-    assert_eq!(
-        search_documents_hybrid(conn, "resume", 10).unwrap(),
-        vec!["doc-1"]
-    );
-    assert_eq!(
-        search_documents_hybrid(conn, "graph", 10).unwrap(),
-        vec!["doc-1"]
-    );
-    assert_eq!(
-        search_documents_hybrid(conn, "todo", 10).unwrap(),
-        vec!["doc-2"]
-    );
-    assert_eq!(
-        search_documents_hybrid(conn, "todo espresso", 10).unwrap(),
-        vec!["doc-2"]
-    );
+    assert_finds_documents(conn, "resume", &["doc-1"]);
+    assert_finds_documents(conn, "graph", &["doc-1"]);
+    assert_finds_documents(conn, "todo", &["doc-2"]);
+    assert_finds_documents(conn, "todo espresso", &["doc-2"]);
     // Trigram substring inside `type_text` ("odo" in "todo") must not match.
-    assert_eq!(search_documents_hybrid(conn, "odo", 10).unwrap().len(), 0);
+    assert_finds_documents(conn, "odo", &[]);
 
     let r1_updated = upsert_document_search_entry(
         conn,
@@ -85,14 +69,8 @@ fn exercise_document_search(conn: &mut NativeSqliteConnection) {
     )
     .unwrap();
     assert_eq!(r1_updated, r1);
-    assert_eq!(
-        search_documents_hybrid(conn, "resume", 10).unwrap().len(),
-        0
-    );
-    assert_eq!(
-        search_documents_hybrid(conn, "bluepr", 10).unwrap(),
-        vec!["doc-1"]
-    );
+    assert_finds_documents(conn, "resume", &[]);
+    assert_finds_documents(conn, "bluepr", &["doc-1"]);
     // Insert a second matching document to exercise word+trigram dedupe and `limit` truncation.
     let doc3 = DocumentSearchEntry {
         local_id: "doc-3".to_owned(),
@@ -118,40 +96,22 @@ fn exercise_document_search(conn: &mut NativeSqliteConnection) {
     assert!(delete_document_search_entry(conn, "doc-3").unwrap());
 
     assert!(delete_document_search_entry(conn, "doc-2").unwrap());
-    assert_eq!(
-        search_documents_hybrid(conn, "espresso", 10).unwrap().len(),
-        0
-    );
+    assert_finds_documents(conn, "espresso", &[]);
 }
 
 fn exercise_container_search(conn: &mut NativeSqliteConnection) {
     upsert_container_search_entry(conn, "ctr-1", "Taxes 2026", "Taxes 2026").unwrap();
     upsert_container_search_entry(conn, "ctr-2", "Temporary", "Temporary").unwrap();
-    assert_eq!(
-        search_containers_hybrid(conn, "axes", 10).unwrap(),
-        vec!["ctr-1"]
-    );
+    assert_finds_containers(conn, "axes", &["ctr-1"]);
     upsert_container_search_entry(conn, "ctr-1", "Receipts", "Receipts").unwrap();
-    assert_eq!(
-        search_containers_hybrid(conn, "taxes", 10).unwrap().len(),
-        0
-    );
-    assert_eq!(
-        search_containers_hybrid(conn, "ceipt", 10).unwrap(),
-        vec!["ctr-1"]
-    );
-    assert_eq!(
-        search_containers_hybrid(conn, "folder", 10).unwrap(),
-        vec!["ctr-1", "ctr-2"]
-    );
-    assert_eq!(
-        search_containers_hybrid(conn, "folder receipts", 10).unwrap(),
-        vec!["ctr-1"]
-    );
+    assert_finds_containers(conn, "taxes", &[]);
+    assert_finds_containers(conn, "ceipt", &["ctr-1"]);
+    assert_finds_containers(conn, "folder", &["ctr-1", "ctr-2"]);
+    assert_finds_containers(conn, "folder receipts", &["ctr-1"]);
     // Trigram substring inside `type_text` ("old" in "folder") must not match.
-    assert_eq!(search_containers_hybrid(conn, "old", 10).unwrap().len(), 0);
+    assert_finds_containers(conn, "old", &[]);
     assert!(delete_container_search_entry(conn, "ctr-2").unwrap());
-    assert_eq!(search_containers_hybrid(conn, "temp", 10).unwrap().len(), 0);
+    assert_finds_containers(conn, "temp", &[]);
 }
 
 fn exercise_calendar_and_vacuum_integrity(conn: &mut NativeSqliteConnection) {
@@ -236,19 +196,15 @@ fn exercise_calendar_and_vacuum_integrity(conn: &mut NativeSqliteConnection) {
     assert_eq!(hits_after.len(), 1);
     assert_eq!(hits_after[0].title, "Ship Milestone");
 
-    let old_fts = conn
-        .exec(&SqlQuery {
-            sql: r#"SELECT rowid FROM "document_calendar_items_fts_word" WHERE "document_calendar_items_fts_word" MATCH 'Launch'"#.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    let old_fts = query(
+        conn,
+        r#"SELECT rowid FROM "document_calendar_items_fts_word" WHERE "document_calendar_items_fts_word" MATCH 'Launch'"#,
+    );
     assert_eq!(old_fts.rows.len(), 0);
-    let new_fts = conn
-        .exec(&SqlQuery {
-            sql: r#"SELECT rowid FROM "document_calendar_items_fts_trigram" WHERE "document_calendar_items_fts_trigram" MATCH '"ilest"'"#.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    let new_fts = query(
+        conn,
+        r#"SELECT rowid FROM "document_calendar_items_fts_trigram" WHERE "document_calendar_items_fts_trigram" MATCH '"ilest"'"#,
+    );
     assert_eq!(new_fts.rows.len(), 1);
     verify_fts5_integrity_after_vacuum(conn);
 }
@@ -261,23 +217,20 @@ fn assert_calendar_deleted(conn: &mut NativeSqliteConnection, local_id: &str) {
             .len(),
         0
     );
-    let idx_after = conn
-        .exec(&SqlQuery {
-            sql: r#"SELECT 1 FROM "document_calendar_index" WHERE local_id = ?1"#.to_owned(),
-            bindings: vec![tearleads_client::ports::SqlValue::Text(local_id.to_owned())],
-        })
-        .unwrap();
+    let idx_after = query_with(
+        conn,
+        r#"SELECT 1 FROM "document_calendar_index" WHERE local_id = ?1"#,
+        vec![tearleads_client::ports::SqlValue::Text(local_id.to_owned())],
+    );
     assert_eq!(idx_after.rows.len(), 0);
     for fts in [
         "document_calendar_items_fts_word",
         "document_calendar_items_fts_trigram",
     ] {
-        let fts_after = conn
-            .exec(&SqlQuery {
-                sql: format!(r#"SELECT rowid FROM "{fts}" WHERE "{fts}" MATCH 'Milestone'"#),
-                bindings: Vec::new(),
-            })
-            .unwrap();
+        let fts_after = query(
+            conn,
+            &format!(r#"SELECT rowid FROM "{fts}" WHERE "{fts}" MATCH 'Milestone'"#),
+        );
         assert_eq!(
             fts_after.rows.len(),
             0,
@@ -287,11 +240,7 @@ fn assert_calendar_deleted(conn: &mut NativeSqliteConnection, local_id: &str) {
 }
 
 fn verify_fts5_integrity_after_vacuum(conn: &mut NativeSqliteConnection) {
-    conn.exec(&SqlQuery {
-        sql: "VACUUM".to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
+    query(conn, "VACUUM");
     for fts in [
         "document_search_fts_word",
         "document_search_fts_trigram",
@@ -300,11 +249,10 @@ fn verify_fts5_integrity_after_vacuum(conn: &mut NativeSqliteConnection) {
         "document_calendar_items_fts_word",
         "document_calendar_items_fts_trigram",
     ] {
-        conn.exec(&SqlQuery {
-            sql: format!(r#"INSERT INTO "{fts}" ("{fts}") VALUES ('integrity-check')"#),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+        query(
+            conn,
+            &format!(r#"INSERT INTO "{fts}" ("{fts}") VALUES ('integrity-check')"#),
+        );
     }
 }
 
@@ -347,8 +295,7 @@ fn fts5_search_and_calendar_repositories_stay_synced_across_updates_deletes_vacu
 }
 
 fn seed_v25_search_database(conn: &mut NativeSqliteConnection, include_word_fts: bool) {
-    let prefix_v25 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..24];
-    migrate_local_schema_subset(conn, prefix_v25, 1_000, |_| Ok(())).unwrap();
+    migrate_through(conn, 25);
     for sql in [
         r#"CREATE TABLE "document_search_content" (
             "search_rowid" INTEGER PRIMARY KEY,
@@ -371,11 +318,7 @@ fn seed_v25_search_database(conn: &mut NativeSqliteConnection, include_word_fts:
         r#"INSERT INTO "container_search_content" (container_id, source_name, name)
            VALUES ('ctr-v25', 'Receipts', 'Receipts')"#,
     ] {
-        conn.exec(&SqlQuery {
-            sql: sql.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+        query(conn, sql);
     }
     if include_word_fts {
         for sql in [
@@ -392,11 +335,7 @@ fn seed_v25_search_database(conn: &mut NativeSqliteConnection, include_word_fts:
             )"#,
             r#"INSERT INTO "container_search_fts_word"("container_search_fts_word") VALUES('rebuild')"#,
         ] {
-            conn.exec(&SqlQuery {
-                sql: sql.to_owned(),
-                bindings: Vec::new(),
-            })
-            .unwrap();
+            query(conn, sql);
         }
     }
 }
@@ -409,14 +348,8 @@ fn rust_ensure_full_schema_rebuilds_search_fts_after_v25_upgrade_and_backup_rest
         ensure_full_database_schema(&mut conn, 2_000).unwrap();
 
         // Existing rows must already be searchable in word FTS5 before any rewrite.
-        assert_eq!(
-            search_documents_hybrid(&mut conn, "weekend", 10).unwrap(),
-            vec!["doc-v25"]
-        );
-        assert_eq!(
-            search_containers_hybrid(&mut conn, "receipts", 10).unwrap(),
-            vec!["ctr-v25"]
-        );
+        assert_finds_documents(&mut conn, "weekend", &["doc-v25"]);
+        assert_finds_containers(&mut conn, "receipts", &["ctr-v25"]);
 
         // Upserting v2 document and reconciling container must delete old FTS entries
         // cleanly without corrupting external-content FTS5 tables.
@@ -437,14 +370,8 @@ fn rust_ensure_full_schema_rebuilds_search_fts_after_v25_upgrade_and_backup_rest
         let _ =
             upsert_container_search_entry(&mut conn, "ctr-v25", "Receipts", "Receipts").unwrap();
 
-        assert_eq!(
-            search_documents_hybrid(&mut conn, "todo", 10).unwrap(),
-            vec!["doc-v25"]
-        );
-        assert_eq!(
-            search_containers_hybrid(&mut conn, "folder", 10).unwrap(),
-            vec!["ctr-v25"]
-        );
+        assert_finds_documents(&mut conn, "todo", &["doc-v25"]);
+        assert_finds_containers(&mut conn, "folder", &["ctr-v25"]);
         verify_fts5_integrity_after_vacuum(&mut conn);
     }
 }

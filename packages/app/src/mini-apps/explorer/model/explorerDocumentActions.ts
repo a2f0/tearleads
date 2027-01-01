@@ -13,12 +13,9 @@ import {
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import { EXPLORER_LABELS } from "../labels";
 import {
-  type ExplorerActionBindings,
   type ExplorerActionDefinition,
   type ExplorerActionLayoutEntry,
-  type ExplorerActionSurface,
-  type ResolvedExplorerAction,
-  resolveExplorerActions,
+  explorerActionsFor,
 } from "./explorerActions";
 
 /** What a document lets its viewer do. */
@@ -173,15 +170,6 @@ export const EXPLORER_DOCUMENT_ACTION_LAYOUTS = {
   >
 >;
 
-export type ExplorerDocumentActionBindings<
-  Surface extends ExplorerActionSurface,
-> = ExplorerActionBindings<
-  DocumentActions,
-  typeof EXPLORER_DOCUMENT_ACTION_LAYOUTS,
-  Surface,
-  ExplorerDocumentActionTarget
->;
-
 /** The kind of document a menu or toolbar reached through `containerId`. */
 export function getExplorerDocumentKind(
   containerId: string | null,
@@ -192,17 +180,7 @@ export function getExplorerDocumentKind(
 }
 
 /** A document kind's actions on one surface, bound to its runners. */
-export function getExplorerDocumentActions<
-  Surface extends ExplorerActionSurface,
->(
-  kind: ExplorerDocumentKind,
-  surface: Surface,
-  bindings: ExplorerDocumentActionBindings<Surface>,
-): ResolvedExplorerAction<ExplorerDocumentActionTarget>[] {
-  return resolveExplorerActions({
-    bindings,
-    definitions: EXPLORER_DOCUMENT_ACTIONS,
-    layout: EXPLORER_DOCUMENT_ACTION_LAYOUTS[kind],
-    surface,
-  });
-}
+export const getExplorerDocumentActions = explorerActionsFor<
+  ExplorerDocumentKind,
+  ExplorerDocumentActionTarget
+>()(EXPLORER_DOCUMENT_ACTIONS, EXPLORER_DOCUMENT_ACTION_LAYOUTS);

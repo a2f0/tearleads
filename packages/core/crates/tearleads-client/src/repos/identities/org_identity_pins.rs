@@ -12,7 +12,7 @@ use super::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, decode_identity_pin_row,
     get_bound_user_id_for_signing_key_dyn, get_trusted_user_identity_pin_dyn, req_provenance,
 };
-use super::{RepoError, exec_sql, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, query_first, req_text, run_in_savepoint, run_sql, text_binds};
 
 const TABLE: &str = "organization_observed_identity_pins";
 const INSERT_ORG_PIN_SQL: &str = concat!(
@@ -52,13 +52,6 @@ pub(super) fn pin_keys_match(
         && left.encapsulation_key_fingerprint == right.encapsulation_key_fingerprint
 }
 
-pub(super) fn text_bindings(values: &[&str]) -> Vec<SqlValue> {
-    values
-        .iter()
-        .map(|v| SqlValue::Text((*v).to_owned()))
-        .collect()
-}
-
 /// Reads an organization-scoped observed pin by
 /// `(identity_trust_domain, organization_id, user_id)`.
 ///
@@ -95,7 +88,7 @@ fn get_org_observed_identity_pin_dyn(
     let res = exec_sql(
         storage,
         SQL,
-        text_bindings(&[identity_trust_domain, organization_id, user_id]),
+        text_binds(&[identity_trust_domain, organization_id, user_id]),
     )?;
     let Some(row) = res.rows.first() else {
         return Ok(None);
@@ -168,12 +161,10 @@ fn get_bound_user_id_for_org_signing_key_dyn(
     org_id: &str,
     key_fp: &str,
 ) -> Result<Option<String>, RepoError> {
-    let bindings = text_bindings(&[domain, org_id, key_fp]);
-    let res = exec_sql(storage, SELECT_ORG_BOUND_USER_SQL, bindings)?;
-    res.rows
-        .first()
-        .map(|row| req_text(row, TABLE, "user_id"))
-        .transpose()
+    let bindings = text_binds(&[domain, org_id, key_fp]);
+    query_first(storage, SELECT_ORG_BOUND_USER_SQL, bindings, |row| {
+        req_text(row, TABLE, "user_id")
+    })
 }
 
 struct OrgPinLookup {
@@ -233,7 +224,7 @@ fn apply_org_observed_pin_decision(
             lookup.org_bound.unwrap_or_default()
         ))),
         OrgObservedPinUpsertDecision::Insert => {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 INSERT_ORG_PIN_SQL,
                 pin_insert_params(pin, organization_id),
@@ -353,14 +344,13 @@ pub(super) fn clear_org_observed_pins_superseded_by(
     user_id: &str,
     signing_key_fingerprint: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"DELETE FROM "organization_observed_identity_pins"
            WHERE identity_trust_domain = ?1
              AND (user_id = ?2 OR signing_key_fingerprint = ?3)"#,
-        text_bindings(&[identity_trust_domain, user_id, signing_key_fingerprint]),
-    )?;
-    Ok(())
+        text_binds(&[identity_trust_domain, user_id, signing_key_fingerprint]),
+    )
 }
 
 /// A pinned identity, and the newest state of the device chain that it signed.

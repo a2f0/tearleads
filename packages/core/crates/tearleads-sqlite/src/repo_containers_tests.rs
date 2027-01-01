@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_restorations::{
     ContainerRestoration, list_owed_container_restorations, owe_container_restoration,
@@ -23,15 +22,9 @@ use tearleads_client::repos::watermarks::{
     request_document_lane_revalidations, save_container_sync_watermark,
     settle_document_lane_revalidation,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
-
-pub(crate) fn open_migrated_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
+use crate::test_support::{open_db, query};
 
 pub(crate) fn sample_container(
     id: &str,
@@ -69,7 +62,7 @@ fn seed_root_and_child_containers(conn: &mut NativeSqliteConnection) {
 
 #[test]
 fn containers_tombstones_roots_and_superseded_bindings_enforce_guards() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     seed_root_and_child_containers(&mut conn);
     // Cross-organization container reassignment must be refused.
     let wrong_org = ContainerRecord {
@@ -138,7 +131,7 @@ fn containers_tombstones_roots_and_superseded_bindings_enforce_guards() {
 
 #[test]
 fn watermarks_and_lane_revalidations_work() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     seed_root_and_child_containers(&mut conn);
 
     let lane = ContainerSyncLane::Documents("child-1".to_owned());
@@ -238,7 +231,7 @@ pub(crate) fn sample_pending_intent(
 
 #[test]
 fn delete_containers_cascade_clears_container_tables_and_intents() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     seed_root_and_child_containers(&mut conn);
 
     let docs_lane = ContainerSyncLane::Documents("child-1".to_owned());
@@ -332,19 +325,16 @@ fn delete_containers_cascade_clears_container_tables_and_intents() {
     .unwrap();
     assert_eq!(kept_moves.len(), 1);
     assert_eq!(kept_moves[0].subject_id, "root-1");
-    let remaining_links = conn
-        .exec(&SqlQuery {
-            sql: r#"SELECT 1 FROM "document_container_projection" WHERE container_id = 'child-1'"#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    let remaining_links = query(
+        &mut conn,
+        r#"SELECT 1 FROM "document_container_projection" WHERE container_id = 'child-1'"#,
+    );
     assert_eq!(remaining_links.rows.len(), 0);
 }
 
 #[test]
 fn a_folder_that_is_removed_is_no_longer_asked_for() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     seed_root_and_child_containers(&mut conn);
     let asked = ContainerRestoration {
         container_id: "child-1".to_owned(),
@@ -364,7 +354,7 @@ fn a_folder_that_is_removed_is_no_longer_asked_for() {
 
 #[test]
 fn local_intents_coalesce_with_cas_and_notices_prune_overflow() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
 
     let intent = LocalIntentRecord {
         id: "rev-1".to_owned(),

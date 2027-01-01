@@ -3,13 +3,14 @@
 use tearleads_client::ports::SqlValue;
 
 use crate::NativeSqliteConnection;
-use crate::stmt_cache_tests::{ok, run, text};
+use crate::stmt_cache_tests::{run, text};
+use crate::test_support::query;
 
 #[test]
 fn rows_share_their_column_names_within_and_across_executions() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ok(&mut conn, "CREATE TABLE t (b TEXT, a INTEGER)");
-    ok(
+    query(&mut conn, "CREATE TABLE t (b TEXT, a INTEGER)");
+    query(
         &mut conn,
         "INSERT INTO t VALUES ('x', 1), ('y', 2), ('z', 3)",
     );
@@ -39,7 +40,7 @@ fn rows_share_their_column_names_within_and_across_executions() {
 
     // A statement that is not cached still shares names within one result.
     let uncached = "SELECT b, a FROM t ORDER BY a; -- not cached";
-    let third = ok(&mut conn, uncached);
+    let third = query(&mut conn, uncached);
     assert!(!conn.stmt_cache.contains(uncached));
     assert!(
         third.rows[0]
@@ -57,18 +58,18 @@ fn rows_share_their_column_names_within_and_across_executions() {
 #[test]
 fn kept_names_are_read_again_when_sqlite_compiles_the_statement_again() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ok(&mut conn, "CREATE TABLE t (a INTEGER, b TEXT)");
-    ok(&mut conn, "INSERT INTO t VALUES (1, 'one')");
+    query(&mut conn, "CREATE TABLE t (a INTEGER, b TEXT)");
+    query(&mut conn, "INSERT INTO t VALUES (1, 'one')");
     let select = "SELECT * FROM t";
-    let before = ok(&mut conn, select);
+    let before = query(&mut conn, select);
     assert_eq!(
         before.rows[0].columns.keys().collect::<Vec<_>>(),
         ["a", "b"]
     );
 
     // A rename changes the names and nothing else about the result.
-    ok(&mut conn, "ALTER TABLE t RENAME COLUMN b TO label");
-    let renamed = ok(&mut conn, select);
+    query(&mut conn, "ALTER TABLE t RENAME COLUMN b TO label");
+    let renamed = query(&mut conn, select);
     assert_eq!(
         renamed.rows[0].columns.keys().collect::<Vec<_>>(),
         ["a", "label"]
@@ -82,7 +83,7 @@ fn kept_names_are_read_again_when_sqlite_compiles_the_statement_again() {
     );
 
     // With no schema change in between, the new names are kept in turn.
-    let again = ok(&mut conn, select);
+    let again = query(&mut conn, select);
     assert!(
         again.rows[0]
             .columns
@@ -98,7 +99,7 @@ fn kept_names_are_read_again_when_sqlite_compiles_the_statement_again() {
         seen.rows[0].columns.keys().collect::<Vec<_>>(),
         ["a", "label"]
     );
-    ok(&mut conn, "ALTER TABLE t RENAME COLUMN label TO title");
+    query(&mut conn, "ALTER TABLE t RENAME COLUMN label TO title");
     let none = run(&mut conn, filtered, vec![SqlValue::Integer(2)]).unwrap();
     assert_eq!(none.rows.len(), 0);
     let found = run(&mut conn, filtered, vec![SqlValue::Integer(1)]).unwrap();
@@ -112,7 +113,7 @@ fn kept_names_are_read_again_when_sqlite_compiles_the_statement_again() {
 #[test]
 fn equally_named_columns_keep_the_last_value() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    let result = ok(&mut conn, "SELECT 1 AS v, 'kept' AS v, 3 AS a, NULL AS v2");
+    let result = query(&mut conn, "SELECT 1 AS v, 'kept' AS v, 3 AS a, NULL AS v2");
     let columns = &result.rows[0].columns;
     assert_eq!(columns.len(), 3);
     assert_eq!(columns.keys().collect::<Vec<_>>(), ["a", "v", "v2"]);

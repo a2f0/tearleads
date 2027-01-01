@@ -2,14 +2,14 @@
 //! `pending_personal_org_rotations` used by tape-replayed device enrollment and
 //! seed-phrase recovery workflows.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::{
-    DeviceEnrollmentStatus, PendingPersonalOrgRotation, UserDeviceEnrollment,
-    get_user_device_enrollment, mark_pending_personal_org_rotation, scrubbed_removed_row,
-    write_enrollment_row,
+    DeviceEnrollmentStatus, PendingPersonalOrgRotation, UserDeviceEnrollment, exec_changed,
+    get_user_device_enrollment, mark_pending_personal_org_rotation, run_sql, scrubbed_removed_row,
+    text_binds, write_enrollment_row,
 };
-use crate::repos::{RepoError, exec_sql, run_in_savepoint};
+use crate::repos::{RepoError, run_in_savepoint};
 
 /// Restores `user_device_enrollments` from a pre-committed `Pending` row for
 /// `expected_pending_device_id` back to `prior` (or deletes the row when
@@ -65,22 +65,15 @@ pub fn restore_precommitted_user_device_enrollment<S: StoragePort + ?Sized>(
             return Ok(false);
         }
         match prior {
-            None => {
-                let res = exec_sql(
-                    tx,
-                    r#"DELETE FROM "user_device_enrollments"
+            None => exec_changed(
+                tx,
+                r#"DELETE FROM "user_device_enrollments"
                        WHERE identity_trust_domain = ?1
                          AND user_id = ?2
                          AND status = 'pending'
                          AND device_id = ?3"#,
-                    vec![
-                        SqlValue::Text(identity_trust_domain.to_owned()),
-                        SqlValue::Text(user_id.to_owned()),
-                        SqlValue::Text(expected_pending_device_id.to_owned()),
-                    ],
-                )?;
-                Ok(res.rows_affected > 0)
-            }
+                text_binds(&[identity_trust_domain, user_id, expected_pending_device_id]),
+            ),
             Some(prev) => {
                 let restored = if prev.status == DeviceEnrollmentStatus::Removed {
                     scrubbed_removed_row(prev, prev.chain_version, prev.chain_state_hash.clone())
@@ -111,14 +104,11 @@ pub fn restore_pending_personal_org_rotation<S: StoragePort + ?Sized>(
         ));
     }
     run_in_savepoint(storage, "restore_pending_personal_org_rotation", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "pending_personal_org_rotations"
                WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
-            vec![
-                SqlValue::Text(identity_trust_domain.to_owned()),
-                SqlValue::Text(user_id.to_owned()),
-            ],
+            text_binds(&[identity_trust_domain, user_id]),
         )?;
         if let Some(prev) = prior {
             mark_pending_personal_org_rotation(

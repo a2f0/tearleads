@@ -8,7 +8,10 @@ use super::checkpoint_decisions::{
     decide_principal_policy_checkpoint_transition,
 };
 use super::restored_checkpoints::{ShownAt, VerifiedState, compare_with_restored_checkpoints};
-use super::{RepoError, exec_sql, opt_i64, opt_text, req_text, run_in_savepoint};
+use super::{
+    RepoError, opt_i64, opt_text, query_all, query_first, req_text, run_in_savepoint, run_sql,
+    text_binds,
+};
 
 /// Pin state for a managed principal in `principal_policy_checkpoints`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,17 +72,14 @@ pub fn get_principal_policy_checkpoint<S: StoragePort + ?Sized>(
     principal_type: &str,
     principal_id: &str,
 ) -> Result<Option<PrincipalPolicyCheckpoint>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT principal_type, principal_id, organization_id, version, state_hash, updated_at
            FROM "principal_policy_checkpoints"
            WHERE principal_type = ?1 AND principal_id = ?2"#,
-        vec![
-            SqlValue::Text(principal_type.to_owned()),
-            SqlValue::Text(principal_id.to_owned()),
-        ],
-    )?;
-    res.rows.first().map(checkpoint_from_row).transpose()
+        text_binds(&[principal_type, principal_id]),
+        checkpoint_from_row,
+    )
 }
 
 /// Reads every `principal_policy_checkpoints` row.
@@ -89,13 +89,13 @@ pub fn get_principal_policy_checkpoint<S: StoragePort + ?Sized>(
 pub fn list_principal_policy_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<PrincipalPolicyCheckpoint>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT principal_type, principal_id, organization_id, version, state_hash, updated_at
            FROM "principal_policy_checkpoints""#,
         Vec::new(),
-    )?;
-    res.rows.iter().map(checkpoint_from_row).collect()
+        checkpoint_from_row,
+    )
 }
 
 fn checkpoint_from_row(row: &SqlRow) -> Result<PrincipalPolicyCheckpoint, RepoError> {
@@ -177,16 +177,12 @@ pub fn pin_principal_policy_owner<S: StoragePort + ?Sized>(
                 ));
             }
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "principal_policy_checkpoints"
                  (principal_type, principal_id, organization_id, version, state_hash, updated_at)
                VALUES (?1, ?2, ?3, NULL, NULL, NULL)"#,
-            vec![
-                SqlValue::Text(principal_type.to_owned()),
-                SqlValue::Text(principal_id.to_owned()),
-                SqlValue::Text(organization_id.to_owned()),
-            ],
+            text_binds(&[principal_type, principal_id, organization_id]),
         )?;
         Ok(PrincipalPolicyCheckpoint {
             principal_type: principal_type.to_owned(),
@@ -317,7 +313,7 @@ fn write_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     verified: &VerifiedState<'_>,
 ) -> Result<PrincipalPolicyCheckpoint, RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "principal_policy_checkpoints"
              (principal_type, principal_id, organization_id, version, state_hash, updated_at)

@@ -14,7 +14,7 @@ use tearleads_client::repos::restored_checkpoints::{
 };
 
 use crate::NativeSqliteConnection;
-use crate::repo_containers_tests::open_migrated_db;
+use crate::test_support::open_db;
 
 const NOW: &str = "2026-12-25T12:00:00.000Z";
 
@@ -45,7 +45,7 @@ fn folder(organization: &str, epoch: i64, of: &str) -> AccessManifestCheckpoint 
 }
 
 fn after_a_restore(file: &[RestoredCheckpoint]) -> NativeSqliteConnection {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     replace_restored_checkpoints(&mut conn, file).unwrap();
     conn
 }
@@ -162,7 +162,7 @@ fn a_later_state_is_compared_along_its_history() {
 
 #[test]
 fn the_devices_own_checkpoint_still_refuses_an_older_state() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let own = folder("org", 5, "e");
     let _ = advance_access_manifest_checkpoint(&mut conn, &own).unwrap();
     replace_restored_checkpoints(&mut conn, &[restored("container", 9, "a")]).unwrap();

@@ -16,7 +16,8 @@ pub use super::history_types::{
 };
 use super::typed_places::{keep_typed_places, preserve_typed_places};
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text_bind, run_in_savepoint,
+    RepoError, exec_changed, exec_sql, in_batches, opt_text_bind, run_in_savepoint, run_sql,
+    text_binds,
 };
 
 /// Atomically inserts or CAS-replaces a `document_history_checkpoints` row.
@@ -33,44 +34,38 @@ pub fn save_history_checkpoint_cas<S: StoragePort + ?Sized>(
     expected_revision: Option<&str>,
 ) -> Result<bool, RepoError> {
     match expected_revision {
-        None => {
-            let res = exec_sql(
-                storage,
-                r#"INSERT OR IGNORE INTO "document_history_checkpoints"
+        None => exec_changed(
+            storage,
+            r#"INSERT OR IGNORE INTO "document_history_checkpoints"
                      (app_kind, local_id, snapshot, end_version_vector, revision, updated_at)
                    VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
-                vec![
-                    SqlValue::Text(checkpoint.app_kind.clone()),
-                    SqlValue::Text(checkpoint.local_id.clone()),
-                    SqlValue::Text(checkpoint.snapshot.clone()),
-                    SqlValue::Text(checkpoint.end_version_vector.clone()),
-                    SqlValue::Text(checkpoint.revision.clone()),
-                    SqlValue::Text(checkpoint.updated_at.clone()),
-                ],
-            )?;
-            Ok(res.rows_affected > 0)
-        }
-        Some(expected) => {
-            let res = exec_sql(
-                storage,
-                r#"UPDATE "document_history_checkpoints"
+            text_binds(&[
+                &checkpoint.app_kind,
+                &checkpoint.local_id,
+                &checkpoint.snapshot,
+                &checkpoint.end_version_vector,
+                &checkpoint.revision,
+                &checkpoint.updated_at,
+            ]),
+        ),
+        Some(expected) => exec_changed(
+            storage,
+            r#"UPDATE "document_history_checkpoints"
                    SET snapshot = ?3,
                        end_version_vector = ?4,
                        revision = ?5,
                        updated_at = ?6
                    WHERE app_kind = ?1 AND local_id = ?2 AND revision = ?7"#,
-                vec![
-                    SqlValue::Text(checkpoint.app_kind.clone()),
-                    SqlValue::Text(checkpoint.local_id.clone()),
-                    SqlValue::Text(checkpoint.snapshot.clone()),
-                    SqlValue::Text(checkpoint.end_version_vector.clone()),
-                    SqlValue::Text(checkpoint.revision.clone()),
-                    SqlValue::Text(checkpoint.updated_at.clone()),
-                    SqlValue::Text(expected.to_owned()),
-                ],
-            )?;
-            Ok(res.rows_affected > 0)
-        }
+            text_binds(&[
+                &checkpoint.app_kind,
+                &checkpoint.local_id,
+                &checkpoint.snapshot,
+                &checkpoint.end_version_vector,
+                &checkpoint.revision,
+                &checkpoint.updated_at,
+                expected,
+            ]),
+        ),
     }
 }
 
@@ -213,16 +208,12 @@ pub fn settle_queued_history_update<S: StoragePort + ?Sized>(
             tx,
             r#"DELETE FROM "document_history_updates"
                WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3 AND origin = 'outbox'"#,
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(update_id.to_owned()),
-            ],
+            text_binds(&[app_kind, local_id, update_id]),
         )?;
         if deleted.rows_affected > 0 {
             return Ok(true);
         }
-        let updated = exec_sql(
+        exec_changed(
             tx,
             r#"UPDATE "document_history_updates"
                SET update_id = NULL,
@@ -230,13 +221,8 @@ pub fn settle_queued_history_update<S: StoragePort + ?Sized>(
                    partial_end_version_vector = NULL,
                    push_attempted = 0
                WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3 AND origin = 'local'"#,
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(update_id.to_owned()),
-            ],
-        )?;
-        Ok(updated.rows_affected > 0)
+            text_binds(&[app_kind, local_id, update_id]),
+        )
     })
 }
 
@@ -253,13 +239,7 @@ fn exec_scoped_id_batch<S: StoragePort + ?Sized>(
     }
     let batch: Vec<Vec<SqlValue>> = ids
         .iter()
-        .map(|id| {
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(id.clone()),
-            ]
-        })
+        .map(|id| text_binds(&[app_kind, local_id, id]))
         .collect();
     run_in_savepoint(storage, savepoint, |tx| {
         let _ = tx.exec_many(sql, &batch)?;
@@ -307,20 +287,14 @@ pub fn rekey_queued_history_update<S: StoragePort + ?Sized>(
     if new_update_id.is_empty() {
         return Err(RepoError::invalid_input("new_update_id must not be empty"));
     }
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"UPDATE "document_history_updates"
            SET update_id = ?4, rekey_count = rekey_count + 1, push_attempted = 0
            WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3
              AND origin IN ('local', 'outbox')"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(old_update_id.to_owned()),
-            SqlValue::Text(new_update_id.to_owned()),
-        ],
-    )?;
-    Ok(res.rows_affected > 0)
+        text_binds(&[app_kind, local_id, old_update_id, new_update_id]),
+    )
 }
 
 /// Atomically replaces a consecutive run of `'local'` queued history updates
@@ -352,14 +326,7 @@ pub fn replace_queued_history_updates<S: StoragePort + ?Sized>(
     };
     run_in_savepoint(storage, "replace_queued_updates", |tx| {
         let mut present = 0usize;
-        for chunk in member_update_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-            let ph = in_placeholders(3, chunk.len());
-            let mut bindings = Vec::with_capacity(2 + chunk.len());
-            bindings.push(SqlValue::Text(app_kind.to_owned()));
-            bindings.push(SqlValue::Text(local_id.to_owned()));
-            for uid in chunk {
-                bindings.push(SqlValue::Text(uid.clone()));
-            }
+        for (ph, bindings) in in_batches(&[app_kind, local_id], member_update_ids) {
             let res = exec_sql(
                 tx,
                 &format!(
@@ -403,15 +370,8 @@ pub fn replace_queued_history_updates<S: StoragePort + ?Sized>(
         if updated.rows_affected != 1 {
             return Ok(false);
         }
-        for chunk in rest_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-            let ph = in_placeholders(3, chunk.len());
-            let mut bindings = Vec::with_capacity(2 + chunk.len());
-            bindings.push(SqlValue::Text(app_kind.to_owned()));
-            bindings.push(SqlValue::Text(local_id.to_owned()));
-            for uid in chunk {
-                bindings.push(SqlValue::Text(uid.clone()));
-            }
-            let _ = exec_sql(
+        for (ph, bindings) in in_batches(&[app_kind, local_id], rest_ids) {
+            run_sql(
                 tx,
                 &format!(
                     r#"DELETE FROM "document_history_updates"
@@ -446,13 +406,7 @@ pub fn compact_document_history_cas<S: StoragePort + ?Sized>(
         if !settled_row_ids.is_empty() {
             let batch: Vec<Vec<SqlValue>> = settled_row_ids
                 .iter()
-                .map(|id| {
-                    vec![
-                        SqlValue::Text((*id).to_owned()),
-                        SqlValue::Text(checkpoint.app_kind.clone()),
-                        SqlValue::Text(checkpoint.local_id.clone()),
-                    ]
-                })
+                .map(|id| text_binds(&[id, &checkpoint.app_kind, &checkpoint.local_id]))
                 .collect();
             let _ = tx.exec_many(
                 r#"DELETE FROM "document_history_updates"

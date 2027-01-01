@@ -10,7 +10,7 @@ import { OrganizationTwoFactorRequiredError } from "../../utils/requestTwoFactor
 import { DocumentWriterProjectionError } from "../documents/writerProjectionError";
 import {
   type LoadedProjectionManifestBundle,
-  loadProjectionManifestBundleByHash,
+  loadProjectionManifestBundleOfKind,
 } from "../documents/writerProjectionManifestDependencies";
 import { loadDocumentPurgeAuthorizationMaterial } from "../documents/writerProjectionPurgeProof";
 import {
@@ -75,21 +75,17 @@ async function proofForAdmin(input: {
   const leafManifestHash = authorizingContainerManifestHashes.at(-1);
   if (!leafManifestHash) return null;
   const manifestCache = new Map<string, LoadedProjectionManifestBundle>();
-  const leaf = await loadProjectionManifestBundleByHash(
+  const leaf = await loadProjectionManifestBundleOfKind({
     executor,
-    leafManifestHash,
     manifestCache,
-  );
-  if (leaf.objectKind !== "container") {
-    throw new DocumentWriterProjectionError(
+    manifestHash: leafManifestHash,
+    objectKind: "container",
+    wrongKind:
       "Container deletion authorization path has the wrong object kind",
-      409,
-    );
-  }
-  const namesGroup = projectionPolicyReferences(
-    [leaf.bundle],
-    organizationId,
-  ).some(({ principalType }) => principalType === "group");
+  });
+  const namesGroup = projectionPolicyReferences([leaf], organizationId).some(
+    ({ principalType }) => principalType === "group",
+  );
   if (!namesGroup) return null;
   const { authorizingContainerManifestHistory, authorizingContainerPath } =
     await loadDocumentPurgeAuthorizationMaterial({

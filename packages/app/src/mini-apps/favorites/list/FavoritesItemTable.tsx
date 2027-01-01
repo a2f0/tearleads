@@ -17,7 +17,8 @@ import {
 } from "../../../components/mini-app/MiniAppTable";
 import {
   getMiniAppVirtualFrameStyle,
-  MiniAppVirtualTableSpacerRow,
+  getMiniAppVirtualPadding,
+  MiniAppVirtualTableRows,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
@@ -117,19 +118,12 @@ function FavoritesItemTableBody(
   },
 ) {
   const status = getFavoritesListStatus(params);
-  const topPadding = params.rowOffset * params.rowHeight;
-  const bottomPadding =
-    Math.max(0, params.totalCount - params.rowOffset - params.rows.length) *
-    params.rowHeight;
 
   return (
-    <>
-      {topPadding > 0 ? (
-        <MiniAppVirtualTableSpacerRow
-          colSpan={params.columnCount}
-          height={topPadding}
-        />
-      ) : null}
+    <MiniAppVirtualTableRows
+      {...getMiniAppVirtualPadding(params)}
+      colSpan={params.columnCount}
+    >
       {params.rows.length > 0 ? (
         params.rows.map((row, localIndex) => {
           const key = getFavoriteItemRowKey(row);
@@ -169,13 +163,7 @@ function FavoritesItemTableBody(
           {status}
         </MiniAppTableEmptyRow>
       ) : null}
-      {bottomPadding > 0 ? (
-        <MiniAppVirtualTableSpacerRow
-          colSpan={params.columnCount}
-          height={bottomPadding}
-        />
-      ) : null}
-    </>
+    </MiniAppVirtualTableRows>
   );
 }
 

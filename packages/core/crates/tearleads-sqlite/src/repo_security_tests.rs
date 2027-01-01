@@ -2,7 +2,7 @@
 
 use tearleads_client::backup::anchors_terminal::validate_security_incident_identity;
 use tearleads_client::backup::table::{BackupRow, BackupSqlValue};
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, DocumentPurgeCheckpoint, PrincipalPolicyPin,
@@ -21,19 +21,12 @@ use tearleads_client::repos::org_anchors::{
     OrganizationFounderPin, is_principal_grant_retired, pin_organization_founder,
     record_principal_grant_retirement,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
-use crate::NativeSqliteConnection;
-
-fn open_migrated_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
+use crate::test_support::{open_db, query, query_with};
 
 #[test]
 fn checkpoint_repositories_enforce_monotonicity_equivocation_and_org_ownership() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
 
     let cp1 = AccessManifestCheckpoint {
         object_kind: "container".to_owned(),
@@ -114,7 +107,7 @@ fn checkpoint_repositories_enforce_monotonicity_equivocation_and_org_ownership()
 
 #[test]
 fn principal_policy_checkpoints_enforce_org_ownership_and_monotonic_version() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let pinned = advance_principal_policy_checkpoint(
         &mut conn,
         "group",
@@ -173,7 +166,7 @@ fn principal_policy_checkpoints_enforce_org_ownership_and_monotonic_version() {
 
 #[test]
 fn principal_policy_owner_only_promotion_and_corrupt_row_guard() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let owner_only = pin_principal_policy_owner(&mut conn, "group", "g-own", "org-1").unwrap();
     assert_eq!(owner_only.pin, PrincipalPolicyPin::OwnerOnly);
     assert!(matches!(
@@ -210,15 +203,13 @@ fn principal_policy_owner_only_promotion_and_corrupt_row_guard() {
 
     // A partially populated pin row (version set, state_hash/updated_at NULL)
     // must surface `CorruptRow` instead of silently downgrading to OwnerOnly.
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "principal_policy_checkpoints"
+    query(
+        &mut conn,
+        r#"INSERT INTO "principal_policy_checkpoints"
                 (principal_type, principal_id, organization_id, version,
                  state_hash, updated_at)
-                VALUES ('group', 'g-corrupt', 'org-1', 7, NULL, NULL)"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
+                VALUES ('group', 'g-corrupt', 'org-1', 7, NULL, NULL)"#,
+    );
     assert!(matches!(
         get_principal_policy_checkpoint(&mut conn, "group", "g-corrupt"),
         Err(RepoError::CorruptRow(row)) if row.table == "principal_policy_checkpoints"
@@ -227,7 +218,7 @@ fn principal_policy_owner_only_promotion_and_corrupt_row_guard() {
 
 #[test]
 fn identity_pins_device_chains_founders_retirements_and_incidents_enforce_anchors() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
 
     let pin = TrustedUserIdentityPin {
         identity_trust_domain: "https://api.tearleads.test".to_owned(),
@@ -327,7 +318,7 @@ fn identity_pins_device_chains_founders_retirements_and_incidents_enforce_anchor
 
 #[test]
 fn security_incident_repository_aggregates_and_matches_backup_identity_validator() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let mut ev = tearleads_client::ports::StringMap::new();
     ev.insert("b".to_owned(), "2".to_owned());
     ev.insert("a".to_owned(), "1".to_owned());
@@ -401,7 +392,7 @@ fn security_incident_repository_aggregates_and_matches_backup_identity_validator
 
 #[test]
 fn security_incident_retention_cap_prunes_overflow_and_returns_none_when_new_row_pruned() {
-    let mut conn = open_migrated_db();
+    let mut conn = open_db();
     let domain = "https://cap.tearleads.test";
 
     // Seed exactly MAX_SECURITY_INCIDENTS_PER_DOMAIN rows via exec_many for speed.
@@ -472,13 +463,11 @@ fn security_incident_retention_cap_prunes_overflow_and_returns_none_when_new_row
             .is_none()
     );
 
-    let count = conn
-        .exec(&SqlQuery {
-            sql: r#"SELECT count(*) AS n FROM "security_incidents" WHERE trust_domain = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(domain.to_owned())],
-        })
-        .unwrap();
+    let count = query_with(
+        &mut conn,
+        r#"SELECT count(*) AS n FROM "security_incidents" WHERE trust_domain = ?1"#,
+        vec![SqlValue::Text(domain.to_owned())],
+    );
     assert_eq!(
         count.rows[0].columns.get("n"),
         Some(&SqlValue::Integer(

@@ -1,27 +1,9 @@
 import { expect, test } from "bun:test";
-import type { BlobInfo } from "@tearleads/client-sdk";
+import { createTestBlobRow } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
 import {
   INITIAL_BLOB_INFO_FETCH_STATE,
   transitionBlobInfoFetch,
 } from "./blobListFetchMachine";
-
-function createBlob(overrides: Partial<BlobInfo> = {}): BlobInfo {
-  return {
-    blobId: "blob-1",
-    byteLength: 64,
-    createdAt: null,
-    documentCount: 1,
-    key: "blob:blob-1",
-    mimeType: "image/png",
-    name: "photo.png",
-    organizationId: null,
-    referenceCount: 1,
-    references: [],
-    storageKey: "storage-1",
-    updatedAt: "2026-05-17T00:00:00.000Z",
-    ...overrides,
-  };
-}
 
 test("blobListFetchMachine starts loading from idle, stays quiet on same-key empty refresh, and loads on new empty query", () => {
   const loading = transitionBlobInfoFetch(INITIAL_BLOB_INFO_FETCH_STATE, {
@@ -68,7 +50,7 @@ test("blobListFetchMachine starts loading from idle, stays quiet on same-key emp
 });
 
 test("blobListFetchMachine retains non-empty rows across start, updates changed same-key settles, and retries after failure", () => {
-  const firstRow = createBlob();
+  const firstRow = createTestBlobRow();
   const populated = transitionBlobInfoFetch(INITIAL_BLOB_INFO_FETCH_STATE, {
     offset: 0,
     requestKey: "q1",
@@ -84,7 +66,7 @@ test("blobListFetchMachine retains non-empty rows across start, updates changed 
   const updated = transitionBlobInfoFetch(populated, {
     offset: 0,
     requestKey: "q1",
-    rows: [createBlob({ referenceCount: 2 })],
+    rows: [createTestBlobRow({ referenceCount: 2 })],
     totalCount: 1,
     type: "settled",
   });

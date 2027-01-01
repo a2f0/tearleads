@@ -1,5 +1,4 @@
 import { afterEach, expect, jest, test } from "bun:test";
-import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import {
   act,
   cleanup,
@@ -8,6 +7,10 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import {
+  makeCalendarItem,
+  makeCalendarSource,
+} from "../../../../test/helpers/calendar/calendarRows";
 import { CALENDAR_LABELS } from "../labels";
 import type { CalendarRenderedOccurrence } from "../model/calendarViewModel";
 import { CalendarMiniMonth } from "../sidebar/CalendarMiniMonth";
@@ -28,20 +31,9 @@ afterEach(() => {
 // LONG_PRESS_DELAY_MS in @tearleads/windowing's useLongPress is 450ms.
 const PAST_LONG_PRESS_MS = 550;
 
-const SAMPLE_SOURCE: CalendarSourceRow = {
-  canWrite: true,
-  color: "blue",
-  containerId: "root-1",
-  containerName: "/",
-  description: null,
-  documentId: null,
-  linkedContainerCount: 1,
-  localId: "cal-1",
-  organizationId: "org-1",
-  timeZone: null,
-  title: "Personal",
+const SAMPLE_SOURCE = makeCalendarSource({
   updatedAt: "2026-12-01T00:00:00.000Z",
-};
+});
 
 function makeOccurrence(
   id: string,
@@ -51,32 +43,17 @@ function makeOccurrence(
 ): CalendarRenderedOccurrence {
   const allDay = startTime === null;
   const endTime = startTime ? "11:00" : null;
-  const item: CalendarItemRow = {
+  const item = makeCalendarItem({
     allDay,
-    calendarColor: "blue",
-    canWrite: true,
-    category: "event",
-    containerId: "root-1",
-    documentId: null,
-    documentKind: "calendar",
-    documentTitle: "Personal",
     endDate: dateIso,
     endTime,
-    exdates: [],
     itemKey: `event:${id}`,
-    localId: "cal-1",
-    location: "",
-    notes: "",
-    repeat: "",
-    repeatInterval: 1,
-    repeatUntil: null,
     rowId: id,
     startDate: dateIso,
     startTime,
-    timeZone: null,
     title,
     updatedAt: "2026-12-01T00:00:00.000Z",
-  };
+  });
   return {
     colorCssVar: "var(--calendar-blue)",
     occurrence: {

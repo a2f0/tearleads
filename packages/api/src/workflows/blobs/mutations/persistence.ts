@@ -15,6 +15,15 @@ import {
   type PrevalidatedMultipartBlobStage,
 } from "./types";
 
+const attachmentBindingColumns = {
+  attachmentEventHash: attachmentBindings.attachmentEventHash,
+  blobId: attachmentBindings.blobId,
+  documentId: attachmentBindings.documentId,
+  id: attachmentBindings.id,
+  previousBindingId: attachmentBindings.previousBindingId,
+  slotId: attachmentBindings.slotId,
+};
+
 type ActiveAttachmentBindingRow = Awaited<
   ReturnType<typeof loadActiveAttachmentBindingsForSlot>
 >[number];
@@ -25,14 +34,7 @@ async function loadActiveAttachmentBindingsForSlot(input: {
   readonly slotId: string;
 }) {
   return input.executor
-    .select({
-      attachmentEventHash: attachmentBindings.attachmentEventHash,
-      blobId: attachmentBindings.blobId,
-      documentId: attachmentBindings.documentId,
-      id: attachmentBindings.id,
-      previousBindingId: attachmentBindings.previousBindingId,
-      slotId: attachmentBindings.slotId,
-    })
+    .select(attachmentBindingColumns)
     .from(attachmentBindings)
     .where(
       and(
@@ -65,13 +67,8 @@ export async function loadActiveAttachmentBindingById(input: {
 }) {
   const [binding] = await input.executor
     .select({
-      attachmentEventHash: attachmentBindings.attachmentEventHash,
+      ...attachmentBindingColumns,
       bindDocumentVersion: attachmentBindings.bindDocumentVersion,
-      blobId: attachmentBindings.blobId,
-      documentId: attachmentBindings.documentId,
-      id: attachmentBindings.id,
-      previousBindingId: attachmentBindings.previousBindingId,
-      slotId: attachmentBindings.slotId,
     })
     .from(attachmentBindings)
     .where(

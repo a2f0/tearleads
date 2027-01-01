@@ -1,38 +1,31 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
-import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { FormEvent } from "react";
 import { createCanonicalSelfContactIdentity } from "../model/canonicalSelfContact.testUtils";
-import { createExplorerContainerRulesContext } from "../model/containerRules";
+import {
+  CONTACTS_CONTAINER_ID,
+  CONTACTS_SLOT,
+  containerNode as createContainerNode,
+  documentSummary as createDocumentSummary,
+  createTestRulesContext,
+  TRASH_CONTAINER_ID,
+  TRASH_SLOT,
+} from "../model/containerRules.testUtils";
 import { useExplorerModalController } from "./controller";
 
 afterEach(() => cleanup());
 
-const CONTACTS_SLOT = "contacts-slot";
-const TRASH_SLOT = "trash-slot";
-const CONTACTS_CONTAINER_ID = "contacts-container";
-const TRASH_CONTAINER_ID = "trash-container";
-
-const rulesContext = createExplorerContainerRulesContext({
-  contactsContainerId: CONTACTS_CONTAINER_ID,
-  contactsSystemSlot: CONTACTS_SLOT,
+const rulesContext = createTestRulesContext({
   currentOrganizationId: null,
   selfContactIdentity: await createCanonicalSelfContactIdentity("fingerprint"),
-  trashSystemSlot: TRASH_SLOT,
 });
 
+// No access level has loaded for these folders, which counts as writable.
 function containerNode(
   overrides: Partial<ContainerNode> & Pick<ContainerNode, "id">,
 ): ContainerNode {
-  return {
-    kind: "container",
-    name: overrides.name ?? overrides.id,
-    organizationId: "org-1",
-    parentId: "root-container",
-    syncState: syncedContainerDocumentObjectSyncState,
-    ...overrides,
-  };
+  return createContainerNode({ effectiveAccessLevel: undefined, ...overrides });
 }
 
 const nodes: ReadonlyArray<ContainerNode> = [
@@ -45,14 +38,11 @@ const nodes: ReadonlyArray<ContainerNode> = [
 function documentSummary(
   overrides: Partial<DocumentSummary> & Pick<DocumentSummary, "id">,
 ): DocumentSummary {
-  return {
+  return createDocumentSummary({
     containerId: TRASH_CONTAINER_ID,
-    documentId: "document-1",
     documentKind: "note",
-    title: "Document",
-    updatedAt: "2026-06-01T00:00:00.000Z",
     ...overrides,
-  };
+  });
 }
 
 function renderController(

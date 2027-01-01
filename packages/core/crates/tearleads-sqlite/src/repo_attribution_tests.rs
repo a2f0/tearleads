@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::persistence::migrations::LocalSchemaState;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::container_roles::{
     SignedContainerIdentity, confirm_container_identity,
 };
@@ -17,18 +16,12 @@ use tearleads_client::repos::verdicts::{
     DocumentSyncVerdictInput, PullPageKind, PullPagePosition, get_document_sync_progress,
     record_committed_seed_progress, record_document_sync_verdicts,
 };
-use tearleads_client::schema::{
-    CANONICAL_LOCAL_SCHEMA_MIGRATIONS, LOCAL_SCHEMA_LATEST_VERSION, ensure_full_database_schema,
-    migrate_local_schema, migrate_local_schema_subset,
-};
 
 use crate::NativeSqliteConnection;
-
-fn open_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
+use crate::test_support::{
+    assert_schema_current, assert_upgrades_from, migrate_through, open_db, query, query_with,
+    table_columns,
+};
 
 fn direct(
     update_id: &str,
@@ -59,35 +52,18 @@ fn seed_doc_kind(
     local_id: &str,
     document_id: &str,
 ) {
-    let _ = conn
-        .exec(&SqlQuery {
-            sql: r#"INSERT OR REPLACE INTO "documents" (app_kind, local_id, document_id, effective_access_level, snapshot_end_version, updated_at) VALUES (?1, ?2, ?3, 'write', 'vv', '2026-04-10T00:00:00.000Z')"#.to_owned(),
-            bindings: [app_kind, local_id, document_id]
-                .into_iter()
-                .map(|s| SqlValue::Text(s.to_owned()))
-                .collect(),
-        })
-        .unwrap();
+    let _ = query_with(
+        conn,
+        r#"INSERT OR REPLACE INTO "documents" (app_kind, local_id, document_id, effective_access_level, snapshot_end_version, updated_at) VALUES (?1, ?2, ?3, 'write', 'vv', '2026-04-10T00:00:00.000Z')"#,
+        [app_kind, local_id, document_id]
+            .into_iter()
+            .map(|s| SqlValue::Text(s.to_owned()))
+            .collect(),
+    );
 }
 
 fn seed_doc(conn: &mut NativeSqliteConnection, local_id: &str, document_id: &str) {
     seed_doc_kind(conn, "documents", local_id, document_id);
-}
-
-fn table_column_names(conn: &mut NativeSqliteConnection, table: &str) -> Vec<String> {
-    let cols = conn
-        .exec(&SqlQuery {
-            sql: format!("SELECT name FROM pragma_table_info('{table}')"),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    cols.rows
-        .into_iter()
-        .filter_map(|r| match r.columns.get("name") {
-            Some(SqlValue::Text(s)) => Some(s.clone()),
-            _ => None,
-        })
-        .collect()
 }
 
 fn migrate_subset_then_latest(
@@ -95,25 +71,10 @@ fn migrate_subset_then_latest(
     before_upgrade: impl FnOnce(&mut NativeSqliteConnection),
 ) -> NativeSqliteConnection {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    let subset_len = usize::try_from(start_version - 1).unwrap();
-    let prefix = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..subset_len];
-    assert_eq!(prefix.last().unwrap().version, start_version);
-    let _ = migrate_local_schema_subset(&mut conn, prefix, 1000, |_| Ok(())).unwrap();
+    migrate_through(&mut conn, start_version);
     before_upgrade(&mut conn);
-    let state = migrate_local_schema(&mut conn, 2000).unwrap();
-    assert_eq!(
-        state,
-        LocalSchemaState::Behind {
-            version: start_version,
-            pending_versions: ((start_version + 1)..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
-        }
-    );
-    assert_eq!(
-        migrate_local_schema(&mut conn, 3000).unwrap(),
-        LocalSchemaState::Current {
-            version: LOCAL_SCHEMA_LATEST_VERSION,
-        }
-    );
+    assert_upgrades_from(&mut conn, start_version, 2000);
+    assert_schema_current(&mut conn, 3000);
     conn
 }
 
@@ -141,15 +102,10 @@ fn migration_v40_to_v41_drops_attribution_baseline_version() {
                 own_peer_ids, attribution_baseline_version
             ) VALUES ('documents', 'loc-1', 'doc-1', 'u-1', 'vv-1', '77', 'vv-old')"#,
         ] {
-            let _ = db
-                .exec(&SqlQuery {
-                    sql: stmt.to_owned(),
-                    bindings: Vec::new(),
-                })
-                .unwrap();
+            let _ = query(db, stmt);
         }
     });
-    let names = table_column_names(&mut conn, "document_sync_progress");
+    let names = table_columns(&mut conn, "document_sync_progress");
     assert!(!names.iter().any(|c| c == "attribution_baseline_version"));
     let progress = get_document_sync_progress(&mut conn, "documents", "loc-1")
         .unwrap()
@@ -163,7 +119,7 @@ fn migration_v40_to_v41_drops_attribution_baseline_version() {
 #[test]
 fn migration_v35_to_latest_creates_document_verified_attribution_with_gate3_columns() {
     let mut conn = migrate_subset_then_latest(35, |_| {});
-    let names = table_column_names(&mut conn, "document_verified_attribution");
+    let names = table_columns(&mut conn, "document_verified_attribution");
     for required in [
         "app_kind",
         "local_id",

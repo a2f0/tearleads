@@ -1,16 +1,16 @@
 import { expect, test } from "bun:test";
 import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../stores/explorer/orphanedDocuments";
 import { EXPLORER_LABELS } from "../labels";
+import type { ExplorerActionSurface } from "./explorerActions";
 import {
   EXPLORER_CONTAINER_ACTION_LAYOUTS,
   EXPLORER_CONTAINER_ACTIONS,
-  type ExplorerContainerActionBindings,
   getExplorerContainerActions,
 } from "./explorerContainerActions";
 import {
   EXPLORER_DOCUMENT_ACTION_LAYOUTS,
   EXPLORER_DOCUMENT_ACTIONS,
-  type ExplorerDocumentActionBindings,
+  type getExplorerDocumentActions,
   getExplorerDocumentKind,
 } from "./explorerDocumentActions";
 
@@ -34,14 +34,20 @@ const CATALOGS: ReadonlyArray<{
   },
 ];
 
+/** What a surface must supply for the folder or document actions on it. */
+type ContainerBindings<Surface extends ExplorerActionSurface> = Parameters<
+  typeof getExplorerContainerActions<Surface>
+>[2];
+type DocumentBindings<Surface extends ExplorerActionSurface> = Parameters<
+  typeof getExplorerDocumentActions<Surface>
+>[2];
+
 const noop = () => undefined;
 
 function containerMenuBindings(
-  capabilities: Partial<
-    ExplorerContainerActionBindings<"menu">["capabilities"]
-  >,
+  capabilities: Partial<ContainerBindings<"menu">["capabilities"]>,
   ran: string[] = [],
-): ExplorerContainerActionBindings<"menu"> {
+): ContainerBindings<"menu"> {
   const record = (name: string) => (containerId: string) => {
     ran.push(`${name}:${containerId}`);
   };
@@ -170,15 +176,15 @@ type SameKeys<Left, Right> = [Left] extends [Right]
   : false;
 
 const folderToolbarRunsExactly: SameKeys<
-  keyof ExplorerContainerActionBindings<"toolbar">["run"],
+  keyof ContainerBindings<"toolbar">["run"],
   "createChild" | "newContact" | "newDocument" | "upload"
 > = true;
 const folderToolbarCapabilitiesExactly: SameKeys<
-  keyof ExplorerContainerActionBindings<"toolbar">["capabilities"],
+  keyof ContainerBindings<"toolbar">["capabilities"],
   "createChild" | "createContact" | "createDocument" | "upload"
 > = true;
 const documentToolbarRunsExactly: SameKeys<
-  keyof ExplorerDocumentActionBindings<"toolbar">["run"],
+  keyof DocumentBindings<"toolbar">["run"],
   "history" | "link" | "move"
 > = true;
 

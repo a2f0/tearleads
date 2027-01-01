@@ -8,7 +8,7 @@ pub use super::principal_policy_journal::{
     clear_principal_mutation_journal, get_principal_mutation_journal, get_signed_member_identity,
     index_principal_policy_bundle_references,
 };
-use super::{RepoError, exec_sql, opt_i64, run_in_savepoint};
+use super::{RepoError, exec_sql, opt_i64, query_all, run_in_savepoint, run_sql, text_binds};
 
 /// Persisted verified bundle row in `principal_policy_bundles`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,9 +72,7 @@ fn select_bundles<S: StoragePort + ?Sized>(
            FROM "principal_policy_bundles"
            {which}"#
     );
-    let bindings = bindings.iter().map(|it| SqlValue::Text((*it).to_owned()));
-    let res = exec_sql(storage, &sql, bindings.collect())?;
-    res.rows.iter().map(parse_policy_bundle).collect()
+    query_all(storage, &sql, text_binds(bindings), parse_policy_bundle)
 }
 
 fn bundles_content_equal(a: &PrincipalPolicyBundle, b: &PrincipalPolicyBundle) -> bool {
@@ -85,6 +83,27 @@ fn bundles_content_equal(a: &PrincipalPolicyBundle, b: &PrincipalPolicyBundle) -
         && a.current_grants_json == b.current_grants_json
         && a.current_member_envelopes_json == b.current_member_envelopes_json
         && a.previous_states_json == b.previous_states_json
+}
+
+/// Refuses a head whose content differs from the bundle retained at its `state_hash`.
+fn refuse_conflicting_retained_bundle<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    scope: &str,
+    bundle: &PrincipalPolicyBundle,
+) -> Result<(), RepoError> {
+    let retained = get_policy_bundle_by_hash(
+        tx,
+        &bundle.principal_type,
+        &bundle.principal_id,
+        &bundle.state_hash,
+    )?;
+    if retained.is_some_and(|retained| !bundles_content_equal(&retained, bundle)) {
+        return Err(RepoError::equivocation_detected(
+            scope.to_owned(),
+            "incoming head content conflicts with retained bundle at state_hash".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Reads the current (`is_current = 1`) bundle for `(principal_type, principal_id)`.
@@ -135,7 +154,7 @@ fn upsert_bundle_row<S: StoragePort + ?Sized>(
     bundle: &PrincipalPolicyBundle,
     is_current: bool,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"INSERT INTO "principal_policy_bundles"
              (principal_type, principal_id, state_hash, is_current,
@@ -167,8 +186,7 @@ fn upsert_bundle_row<S: StoragePort + ?Sized>(
             SqlValue::Text(bundle.previous_states_json.clone()),
             SqlValue::Text(bundle.updated_at.clone()),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 fn get_policy_bundle_by_hash<S: StoragePort + ?Sized>(
@@ -189,7 +207,7 @@ fn extract_stored_head_version<S: StoragePort + ?Sized>(
     let res = exec_sql(
         tx,
         "SELECT CASE WHEN json_valid(?1) THEN json_extract(?1, '$.version') END AS ver",
-        vec![SqlValue::Text(prev.current_state_json.clone())],
+        text_binds(&[&prev.current_state_json]),
     )?;
     if let Some(row) = res.rows.first()
         && let Some(ver) = opt_i64(row, "principal_policy_bundles", "ver")?
@@ -266,40 +284,16 @@ pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
                 return Ok(false);
             }
             // Check retained rows at `bundle.state_hash` before retiring the head.
-            if let Some(retained) = get_policy_bundle_by_hash(
-                tx,
-                &bundle.principal_type,
-                &bundle.principal_id,
-                &bundle.state_hash,
-            )? && !bundles_content_equal(&retained, bundle)
-            {
-                return Err(RepoError::equivocation_detected(
-                    scope.clone(),
-                    "incoming head content conflicts with retained bundle at state_hash".to_owned(),
-                ));
-            }
-            let _ = exec_sql(
+            refuse_conflicting_retained_bundle(tx, &scope, bundle)?;
+            run_sql(
                 tx,
                 r#"UPDATE "principal_policy_bundles"
                    SET is_current = 0
                    WHERE principal_type = ?1 AND principal_id = ?2 AND state_hash = ?3"#,
-                vec![
-                    SqlValue::Text(prev.principal_type.clone()),
-                    SqlValue::Text(prev.principal_id.clone()),
-                    SqlValue::Text(prev.state_hash.clone()),
-                ],
+                text_binds(&[&prev.principal_type, &prev.principal_id, &prev.state_hash]),
             )?;
-        } else if let Some(retained) = get_policy_bundle_by_hash(
-            tx,
-            &bundle.principal_type,
-            &bundle.principal_id,
-            &bundle.state_hash,
-        )? && !bundles_content_equal(&retained, bundle)
-        {
-            return Err(RepoError::equivocation_detected(
-                scope.clone(),
-                "incoming head content conflicts with retained bundle at state_hash".to_owned(),
-            ));
+        } else {
+            refuse_conflicting_retained_bundle(tx, &scope, bundle)?;
         }
         upsert_bundle_row(tx, bundle, true)?;
         index_principal_policy_bundle_references(tx, references)?;
@@ -317,15 +311,12 @@ pub fn delete_principal_policy_bundle<S: StoragePort + ?Sized>(
     principal_id: &str,
     state_hash: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"DELETE FROM "principal_policy_bundles"
            WHERE principal_type = ?1 AND principal_id = ?2 AND state_hash = ?3"#,
-        [principal_type, principal_id, state_hash]
-            .map(|text| SqlValue::Text(text.to_owned()))
-            .to_vec(),
-    )?;
-    Ok(())
+        text_binds(&[principal_type, principal_id, state_hash]),
+    )
 }
 
 /// Deletes superseded (`is_current = 0`) bundles for `(principal_type, principal_id)`
@@ -341,7 +332,7 @@ pub fn prune_superseded_principal_policy_bundles<S: StoragePort + ?Sized>(
     principal_id: &str,
     keep_state_hash: Option<&str>,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"DELETE FROM "principal_policy_bundles"
            WHERE principal_type = ?1
@@ -359,6 +350,5 @@ pub fn prune_superseded_principal_policy_bundles<S: StoragePort + ?Sized>(
             SqlValue::Text(principal_id.to_owned()),
             keep_state_hash.map_or(SqlValue::Null, |hash| SqlValue::Text(hash.to_owned())),
         ],
-    )?;
-    Ok(())
+    )
 }

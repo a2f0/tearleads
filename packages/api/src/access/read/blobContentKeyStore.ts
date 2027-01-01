@@ -7,4 +7,7 @@ export {
   getLatestBlobContentKeyBundle,
   getLatestBlobContentKeyBundles,
 } from "../shared/internal/blobs/blobContentKeyStore";
-export { listBlobContentWriteHeaders } from "../shared/internal/blobs/blobContentWriteHeaderStore";
+export {
+  getBlobContentWriteHeader,
+  listBlobContentWriteHeaders,
+} from "../shared/internal/blobs/blobContentWriteHeaderStore";

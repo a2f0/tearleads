@@ -8,7 +8,6 @@ import { createDirectoryFixture } from "../../../../test/helpers/org-manager/dir
 import { ORG_MANAGER_LABELS } from "../labels";
 import { GroupDetailSection } from "./GroupDetailSection";
 import { GroupListSection } from "./GroupTable";
-import { GROUP_LABELS } from "./groupLabels";
 
 afterEach(cleanup);
 
@@ -69,21 +68,21 @@ function detail(pending: boolean, members: OrganizationGroupMembers | null) {
 
 test("an empty groups list says it is loading until it has loaded", () => {
   const view = render(list(true));
-  expect(view.getByText(GROUP_LABELS.loadingGroups)).toBeTruthy();
+  expect(view.getByText(ORG_MANAGER_LABELS.loadingGroups)).toBeTruthy();
   expect(view.queryByText(ORG_MANAGER_LABELS.noGroups)).toBeNull();
 
   view.rerender(list(false));
-  expect(view.queryByText(GROUP_LABELS.loadingGroups)).toBeNull();
+  expect(view.queryByText(ORG_MANAGER_LABELS.loadingGroups)).toBeNull();
   expect(view.getByText(ORG_MANAGER_LABELS.noGroups)).toBeTruthy();
 });
 
 test("an opened group says its members are loading until they have loaded", () => {
   const view = render(detail(true, null));
-  expect(view.getByText(GROUP_LABELS.loadingMembers)).toBeTruthy();
+  expect(view.getByText(ORG_MANAGER_LABELS.loadingGroupMembers)).toBeTruthy();
   expect(view.queryByText(ORG_MANAGER_LABELS.noGroupMembers)).toBeNull();
 
   view.rerender(detail(false, null));
-  expect(view.queryByText(GROUP_LABELS.loadingMembers)).toBeNull();
+  expect(view.queryByText(ORG_MANAGER_LABELS.loadingGroupMembers)).toBeNull();
   expect(view.getByText(ORG_MANAGER_LABELS.noGroupMembers)).toBeTruthy();
 });
 
@@ -94,6 +93,6 @@ test("a refresh keeps showing the members it already has", () => {
     organizationId: group.organizationId,
   };
   const view = render(detail(true, members));
-  expect(view.queryByText(GROUP_LABELS.loadingMembers)).toBeNull();
+  expect(view.queryByText(ORG_MANAGER_LABELS.loadingGroupMembers)).toBeNull();
   expect(view.getByText("user-1")).toBeTruthy();
 });

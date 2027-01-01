@@ -254,6 +254,28 @@ export function readProjectionWriteHeader(
   return parseProjection(projectionWriteHeaderSchema, value, label, error);
 }
 
+/** The container epoch a content key is wrapped for, and its wrap. */
+interface ContainerKeyTarget {
+  readonly containerId: string;
+  readonly containerManifestHash: string;
+  readonly containerKeyEpochId: string;
+  readonly containerKeyEpoch: number;
+  readonly wrappedKey: string;
+}
+
+/** Only the container fields of a content-key target, never what else it has. */
+export function projectionContainerKeyTarget(
+  target: ContainerKeyTarget,
+): ContainerKeyTarget {
+  return {
+    containerId: target.containerId,
+    containerManifestHash: target.containerManifestHash,
+    containerKeyEpochId: target.containerKeyEpochId,
+    containerKeyEpoch: target.containerKeyEpoch,
+    wrappedKey: target.wrappedKey,
+  };
+}
+
 function accessEventRecord(event: AccessEvent): Record<string, unknown> {
   return {
     version: event.version,

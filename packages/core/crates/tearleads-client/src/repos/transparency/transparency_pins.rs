@@ -22,7 +22,10 @@ pub use super::transparency_pin_decisions::{
     ExpectedTransparencyPin, TransparencyCheckpointFingerprint, TransparencyPinAdvanceDecision,
     TransparencyPinKind, VerifiedCandidateWitnessed, decide_transparency_pin_advance,
 };
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
+use super::{
+    RepoError, opt_text, opt_text_bind, query_all, query_first, req_text, run_in_savepoint,
+    run_sql, text_binds,
+};
 
 const TABLE: &str = "transparency_log_pins";
 
@@ -102,15 +105,15 @@ pub fn get_transparency_log_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     log_id: &str,
 ) -> Result<Option<TransparencyLogPin>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
                   unwitnessed_checkpoints_json, updated_at
            FROM "transparency_log_pins"
            WHERE log_id = ?1"#,
-        vec![SqlValue::Text(log_id.to_owned())],
-    )?;
-    res.rows.first().map(decode_pin_row).transpose()
+        text_binds(&[log_id]),
+        decode_pin_row,
+    )
 }
 
 /// Lists all durable transparency log pins ordered canonically by `log_id ASC`.
@@ -120,15 +123,15 @@ pub fn get_transparency_log_pin<S: StoragePort + ?Sized>(
 pub fn list_transparency_log_pins<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<TransparencyLogPin>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
                   unwitnessed_checkpoints_json, updated_at
            FROM "transparency_log_pins"
            ORDER BY log_id ASC"#,
         Vec::new(),
-    )?;
-    res.rows.iter().map(decode_pin_row).collect()
+        decode_pin_row,
+    )
 }
 
 /// Performs the CAS read, decision, and upsert for a single
@@ -198,7 +201,7 @@ fn write_transparency_log_pin_in_tx<S: StoragePort + ?Sized>(
     let queue_json = encode_unwitnessed_checkpoint_queue_json(&pin.unwitnessed_checkpoints)
         .map_err(RepoError::invalid_input)?;
 
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"INSERT INTO "transparency_log_pins"
              (log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
@@ -216,8 +219,7 @@ fn write_transparency_log_pin_in_tx<S: StoragePort + ?Sized>(
             SqlValue::Text(queue_json),
             SqlValue::Text(pin.updated_at.clone()),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 fn merge_equal_witnessed_checkpoint(

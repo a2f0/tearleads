@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
-import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import {
   createExplorerOrphanedDocumentsNode,
   EXPLORER_ORPHANED_DOCUMENTS_ID,
 } from "../../../stores/explorer/orphanedDocuments";
 import { createCanonicalSelfContactIdentity } from "./canonicalSelfContact.testUtils";
-import { createExplorerContainerRulesContext } from "./containerRules";
+import {
+  containerNode,
+  createTestRulesContext,
+  TRASH_SLOT,
+} from "./containerRules.testUtils";
 import {
   createExplorerTargetLookups,
   getDocumentCopyTargetOptions,
@@ -14,35 +17,19 @@ import {
   getMoveTargetOptions,
 } from "./targetOptions";
 
-const TRASH_SLOT = "trash-slot";
-
-function containerNode(
-  overrides: Partial<ContainerNode> & Pick<ContainerNode, "id">,
-): ContainerNode {
-  return {
-    effectiveAccessLevel: "admin",
-    kind: "container",
-    name: overrides.name ?? overrides.id,
-    organizationId: "org-1",
-    parentId: "root",
-    syncState: syncedContainerDocumentObjectSyncState,
-    ...overrides,
-  };
-}
-
-const rulesContext = createExplorerContainerRulesContext({
+const rulesContext = createTestRulesContext({
   contactsContainerId: null,
   contactsSystemSlot: null,
-  currentOrganizationId: "org-1",
   selfContactIdentity: await createCanonicalSelfContactIdentity("fingerprint"),
-  trashSystemSlot: TRASH_SLOT,
 });
 
 const nodes: ReadonlyArray<ContainerNode> = [
   containerNode({ id: "root", name: "/", parentId: null }),
-  containerNode({ id: "trash", name: "Trash", systemSlot: TRASH_SLOT }),
-  containerNode({ id: "folder-a", name: "Folder A" }),
-  containerNode({ id: "folder-b", name: "Folder B" }),
+  ...[
+    { id: "trash", name: "Trash", systemSlot: TRASH_SLOT },
+    { id: "folder-a", name: "Folder A" },
+    { id: "folder-b", name: "Folder B" },
+  ].map((folder) => containerNode({ parentId: "root", ...folder })),
 ];
 
 test("container move excludes Trash as a destination (no child containers allowed)", () => {

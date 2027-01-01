@@ -4,7 +4,7 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::{
-    RepoError, exec_changed, exec_sql, opt_text, opt_text_bind, query_all, query_first, req_text,
+    RepoError, exec_changed, opt_text, opt_text_bind, query_all, query_first, req_text, row_exists,
     run_in_savepoint, run_sql, text_binds,
 };
 
@@ -435,7 +435,7 @@ pub fn is_storage_key_referenced_by_any_attachment<S: StoragePort + ?Sized>(
         r#"SELECT 1 FROM "document_attachment_blob_projection" WHERE storage_key = ?1 LIMIT 1"#,
         r#"SELECT 1 FROM "document_pending_attachments" WHERE storage_key = ?1 LIMIT 1"#,
     ] {
-        if !exec_sql(storage, sql, binds.clone())?.rows.is_empty() {
+        if row_exists(storage, sql, binds.clone())? {
             return Ok(true);
         }
     }
