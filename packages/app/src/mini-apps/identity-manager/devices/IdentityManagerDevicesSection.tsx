@@ -385,7 +385,8 @@ export function IdentityManagerDevicesSection() {
         <h2>Devices</h2>
         <MiniAppActions>
           <MiniAppButton
-            disabled={state.status === "loading" || mutating}
+            disabled={mutating}
+            loading={state.status === "loading"}
             onClick={() => void refreshDevices()}
             type="button"
           >

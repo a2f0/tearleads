@@ -6,22 +6,20 @@ import type {
 import { listUsersReachableFromCurrentPrincipal } from "../../../organizations/principalReachability";
 import { pruneRegainedAccessTombstones } from "../../../regainedAccessTombstones";
 
-export function directGrantKey(
+function directGrantKey(
   grant: Pick<ContainerDirectGrant, "subjectId" | "subjectType">,
 ): string {
   return `${grant.subjectType}:${grant.subjectId}`;
 }
 
-function addedDirectGrants(input: {
-  readonly manifest: VerifiedContainerAccessManifest;
-  readonly previousManifest: VerifiedContainerAccessManifest;
-}): ContainerDirectGrant[] {
-  const previousGrantKeys = new Set(
-    input.previousManifest.state.directGrants.map(directGrantKey),
-  );
-
-  return input.manifest.state.directGrants.filter(
-    (grant) => !previousGrantKeys.has(directGrantKey(grant)),
+/** The direct grants of `manifest` whose subject has none in `other`. */
+export function directGrantsMissingFrom(
+  other: VerifiedContainerAccessManifest,
+  manifest: VerifiedContainerAccessManifest,
+): ContainerDirectGrant[] {
+  const otherKeys = new Set(other.state.directGrants.map(directGrantKey));
+  return manifest.state.directGrants.filter(
+    (grant) => !otherKeys.has(directGrantKey(grant)),
   );
 }
 
@@ -32,7 +30,10 @@ async function addedGrantUserIds(input: {
 }): Promise<string[]> {
   const userIds = new Set<string>();
 
-  for (const grant of addedDirectGrants(input)) {
+  for (const grant of directGrantsMissingFrom(
+    input.previousManifest,
+    input.manifest,
+  )) {
     if (grant.subjectType === "user") {
       userIds.add(grant.subjectId);
       continue;

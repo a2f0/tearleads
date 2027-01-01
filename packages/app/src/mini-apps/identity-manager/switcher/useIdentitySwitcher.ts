@@ -9,6 +9,11 @@ export interface IdentitySwitcherState {
   readonly error: string | null;
   readonly identities: IdentityContextValue["localIdentities"];
   readonly selectIdentity: (signingFingerprint: string) => Promise<void>;
+  /**
+   * The device's identity is changing: one is being opened, created, paired,
+   * recovered or destroyed. It outlives a remount, which a switch causes.
+   */
+  readonly switching: boolean;
 }
 
 export function useIdentitySwitcher(
@@ -47,6 +52,7 @@ export function useIdentitySwitcher(
       error,
       identities: identity.localIdentities,
       selectIdentity,
+      switching: identity.identityTransitionInFlight,
     }),
     [
       createIdentity,

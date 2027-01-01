@@ -29,6 +29,8 @@ export const EXPLORER_LABELS = {
   documentMoveToFolderAction: "Move to folder…",
   documentOpenAction: "Open",
   documentPurgeAction: "Delete Forever",
+  documentPurgeBusy: "Deleting document...",
+  documentPurgeBusyDescription: "Permanently deleting it from the Trash.",
   documentRestoreAction: "Restore…",
   documentSaveCopyAction: "Save a copy to…",
   emptyTrashConfirmBody:

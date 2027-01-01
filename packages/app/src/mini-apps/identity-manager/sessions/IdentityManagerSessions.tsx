@@ -48,12 +48,20 @@ export function SessionsSection({
       (session) => session.id === contextMenuState.contextMenu?.id,
     ) ?? null;
 
+  // The current session's log out has a dialog that says it runs.
+  const endingSession = sessions.some(
+    (session) => !session.isCurrent && session.id === mutatingSessionId,
+  );
+
   return (
     <>
       <MiniAppSection className="identity-manager-sessions">
         <MiniAppSectionHeading>
           <h2>Active Sessions</h2>
         </MiniAppSectionHeading>
+        {endingSession && (
+          <MiniAppStatus busy>Logging out session...</MiniAppStatus>
+        )}
         {sessionError && (
           <MiniAppStatus tone="error">{sessionError}</MiniAppStatus>
         )}

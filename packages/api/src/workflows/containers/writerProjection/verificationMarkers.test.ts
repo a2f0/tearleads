@@ -52,6 +52,18 @@ async function storedManifestHash(): Promise<string> {
   return manifestHash;
 }
 
+/** What a later read finds after `markers` saves one for a new manifest. */
+async function markerAfterSaving(
+  markers: AccessManifestVerificationMarkerStore,
+) {
+  const manifestHash = await storedManifestHash();
+  await markers.save(manifestHash, "mac");
+  await markers.flush();
+  return databaseVerificationMarkerStore(db, { recordsMarkers: true }).load(
+    manifestHash,
+  );
+}
+
 test("verification that used request evidence records no marker anywhere", async () => {
   // Only the evidence's presence matters to the store.
   const evidence = [{} as AnyVerifiedPrincipalPolicy];
@@ -59,27 +71,19 @@ test("verification that used request evidence records no marker anywhere", async
     db,
     evidence,
   ).verificationMarkers;
-  const manifestHash = await storedManifestHash();
-  await markers.save(manifestHash, "mac");
-  await markers.flush();
-  expect(
-    await databaseVerificationMarkerStore(db, { recordsMarkers: true }).load(
-      manifestHash,
-    ),
-  ).toEqual({ table: null, process: null });
+  expect(await markerAfterSaving(markers)).toEqual({
+    table: null,
+    process: null,
+  });
 });
 
 test("verification from stored evidence alone records its marker", async () => {
   const markers =
     createContainerWriterProjectionContext(db).verificationMarkers;
-  const manifestHash = await storedManifestHash();
-  await markers.save(manifestHash, "mac");
-  await markers.flush();
-  expect(
-    await databaseVerificationMarkerStore(db, { recordsMarkers: true }).load(
-      manifestHash,
-    ),
-  ).toEqual({ table: "mac", process: "mac" });
+  expect(await markerAfterSaving(markers)).toEqual({
+    table: "mac",
+    process: "mac",
+  });
 });
 
 test("a seeded marker is checked without a query and never replaces a saved one", async () => {

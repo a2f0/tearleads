@@ -24,132 +24,18 @@ import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { queryContainerWriterProjectionRequest } from "../../../test/helpers/servedWriterProjection";
 import { assertPrincipalIdentityBundles } from "../principals/principalIdentityBundles";
 
-test("writer projection rejects unparseable, missing-state, and wrong-epoch container KEK user recipient wraps", async () => {
+/** An owner's child container and the request that shares it with a recipient. */
+async function shareableChild() {
   const owner = createTestUser();
   const recipient = createTestUser();
   await registerAndAuthenticate(owner);
   await registerAndAuthenticate(recipient);
-
   const root = await bootstrapRoot(owner);
   const child = await createChild({
     parent: root.bundle,
     parentKekState: root.kekState,
     signer: owner,
   });
-  const shared = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${child.containerId}/share`,
-      request: await buildContainerGrantRequest({
-        accessLevel: "write",
-        parentKekState: root.kekState,
-        previous: accessManifestFromResponse(child),
-        previousContainerPath: [root.bundle, accessManifestFromResponse(child)],
-        previousKekState: kekStateFromResponse(child),
-        recipient,
-        signer: owner,
-      }),
-      token: owner.token,
-    }),
-  );
-  const sharedKekEpochId = kekStateFromResponse(shared).containerKeyEpochId;
-  const wrapFilter = and(
-    eq(containerKeyWraps.containerKeyEpochId, sharedKekEpochId),
-    eq(containerKeyWraps.recipientKind, "user"),
-    eq(containerKeyWraps.recipientId, recipient.userId),
-  );
-
-  // 1. Unparseable recipientKeyEpochId -> 409 "Container KEK user recipient key is invalid"
-  await db
-    .update(containerKeyWraps)
-    .set({ recipientKeyEpochId: "not-a-valid-user-epoch-id" })
-    .where(wrapFilter);
-  const invalidRes = await queryContainerWriterProjectionRequest(
-    child.containerId,
-    recipient.token,
-  );
-  expect(invalidRes.status).toBe(200);
-  expect(await invalidRes.json()).toMatchObject({
-    results: [
-      {
-        containerId: child.containerId,
-        failure: {
-          error: "Container KEK user recipient key is invalid",
-          status: 409,
-        },
-      },
-    ],
-  });
-
-  // 2. Nonexistent cited userDeviceStateHash -> 409 "Container KEK user recipient key is stale"
-  await db
-    .update(containerKeyWraps)
-    .set({
-      recipientKeyEpochId: deriveUserRecipientKeyEpochId({
-        userDeviceStateHash: "f".repeat(64),
-        userId: recipient.userId,
-        userKeyEpoch: 1,
-      }),
-    })
-    .where(wrapFilter);
-  const missingStateRes = await queryContainerWriterProjectionRequest(
-    child.containerId,
-    recipient.token,
-  );
-  expect(missingStateRes.status).toBe(200);
-  expect(await missingStateRes.json()).toMatchObject({
-    results: [
-      {
-        containerId: child.containerId,
-        failure: {
-          error: "Container KEK user recipient key is stale",
-          status: 409,
-        },
-      },
-    ],
-  });
-
-  // 3. Valid stateHash but mismatched userKeyEpoch (2 instead of 1) -> 409 stale
-  await db
-    .update(containerKeyWraps)
-    .set({
-      recipientKeyEpochId: deriveUserRecipientKeyEpochId({
-        userDeviceStateHash: recipient.userDeviceStateHash,
-        userId: recipient.userId,
-        userKeyEpoch: 2,
-      }),
-    })
-    .where(wrapFilter);
-  const wrongEpochRes = await queryContainerWriterProjectionRequest(
-    child.containerId,
-    recipient.token,
-  );
-  expect(wrongEpochRes.status).toBe(200);
-  expect(await wrongEpochRes.json()).toMatchObject({
-    results: [
-      {
-        containerId: child.containerId,
-        failure: {
-          error: "Container KEK user recipient key is stale",
-          status: 409,
-        },
-      },
-    ],
-  });
-});
-
-test("container share rejects a recipient with no stored user_device_states rows with 409 not found", async () => {
-  const owner = createTestUser();
-  const recipient = createTestUser();
-  await registerAndAuthenticate(owner);
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const child = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
-
   const request = await buildContainerGrantRequest({
     accessLevel: "write",
     parentKekState: root.kekState,
@@ -159,16 +45,72 @@ test("container share rejects a recipient with no stored user_device_states rows
     recipient,
     signer: owner,
   });
+  const share = () =>
+    postMutation({
+      path: `/containers/${child.containerId}/share`,
+      request,
+      token: owner.token,
+    });
+  return { containerId: child.containerId, recipient, share };
+}
+
+test("writer projection rejects unparseable, missing-state, and wrong-epoch container KEK user recipient wraps", async () => {
+  const { containerId, recipient, share } = await shareableChild();
+  const shared = await expectMutationSuccess(await share());
+  const sharedKekEpochId = kekStateFromResponse(shared).containerKeyEpochId;
+  const wrapFilter = and(
+    eq(containerKeyWraps.containerKeyEpochId, sharedKekEpochId),
+    eq(containerKeyWraps.recipientKind, "user"),
+    eq(containerKeyWraps.recipientId, recipient.userId),
+  );
+
+  const expectRefusal = async (recipientKeyEpochId: string, error: string) => {
+    await db
+      .update(containerKeyWraps)
+      .set({ recipientKeyEpochId })
+      .where(wrapFilter);
+    const response = await queryContainerWriterProjectionRequest(
+      containerId,
+      recipient.token,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      results: [{ containerId, failure: { error, status: 409 } }],
+    });
+  };
+
+  await expectRefusal(
+    "not-a-valid-user-epoch-id",
+    "Container KEK user recipient key is invalid",
+  );
+  // A cited user device state that does not exist.
+  await expectRefusal(
+    deriveUserRecipientKeyEpochId({
+      userDeviceStateHash: "f".repeat(64),
+      userId: recipient.userId,
+      userKeyEpoch: 1,
+    }),
+    "Container KEK user recipient key is stale",
+  );
+  // The stored state's hash with another key epoch (2 instead of 1).
+  await expectRefusal(
+    deriveUserRecipientKeyEpochId({
+      userDeviceStateHash: recipient.userDeviceStateHash,
+      userId: recipient.userId,
+      userKeyEpoch: 2,
+    }),
+    "Container KEK user recipient key is stale",
+  );
+});
+
+test("container share rejects a recipient with no stored user_device_states rows with 409 not found", async () => {
+  const { recipient, share } = await shareableChild();
 
   await db
     .delete(userDeviceStates)
     .where(eq(userDeviceStates.userId, recipient.userId));
 
-  const res = await postMutation({
-    path: `/containers/${child.containerId}/share`,
-    request,
-    token: owner.token,
-  });
+  const res = await share();
   expect(res.status).toBe(409);
   expect(await res.json()).toEqual({
     error: "Recipient user device state not found",
@@ -196,8 +138,7 @@ test("assertPrincipalIdentityBundles rejects unknown userDeviceStateHash and mis
     },
   ];
 
-  // Unknown userDeviceStateHash -> invalid_artifact
-  await expect(
+  const assertCited = (userDeviceStateHash: string, userKeyEpoch: number) =>
     assertPrincipalIdentityBundles({
       executor: db,
       identityTrustDomain,
@@ -205,32 +146,19 @@ test("assertPrincipalIdentityBundles rejects unknown userDeviceStateHash and mis
         {
           kemCipherText: "AA==",
           memberKeyFingerprint,
-          userDeviceStateHash: "e".repeat(64),
+          userDeviceStateHash,
           userId: member.userId,
-          userKeyEpoch: 1,
+          userKeyEpoch,
           wrappedKey: "AA==",
         },
       ],
       projection,
-    }),
-  ).rejects.toMatchObject({ code: "invalid_artifact" });
+    });
 
-  // Valid userDeviceStateHash with wrong userKeyEpoch (2 instead of 1) -> invalid_artifact
+  await expect(assertCited("e".repeat(64), 1)).rejects.toMatchObject({
+    code: "invalid_artifact",
+  });
   await expect(
-    assertPrincipalIdentityBundles({
-      executor: db,
-      identityTrustDomain,
-      memberEnvelopes: [
-        {
-          kemCipherText: "AA==",
-          memberKeyFingerprint,
-          userDeviceStateHash: member.userDeviceStateHash,
-          userId: member.userId,
-          userKeyEpoch: 2,
-          wrappedKey: "AA==",
-        },
-      ],
-      projection,
-    }),
+    assertCited(member.userDeviceStateHash, 2),
   ).rejects.toMatchObject({ code: "invalid_artifact" });
 });

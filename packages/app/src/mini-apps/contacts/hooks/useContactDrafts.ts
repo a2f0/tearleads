@@ -168,19 +168,18 @@ export function useContactDrafts(input: ContactDraftsInput) {
     isSubmittingRef,
     setIsSubmitting,
   });
-  const { importContact: importDraftContact, error: importError } =
-    useImportContactIdentityLink({
-      logError,
-      draft: draftUserId,
-      identityScope: input.identityScope,
-      importVerifiedUser,
-      isImportReady,
-      isSubmittingRef,
-      setIsSubmitting,
-      verifyLink,
-      onImported: setSelectedContactId,
-      setDraft: setDraftUserId,
-    });
+  const linkImport = useImportContactIdentityLink({
+    logError,
+    draft: draftUserId,
+    identityScope: input.identityScope,
+    importVerifiedUser,
+    isImportReady,
+    isSubmittingRef,
+    setIsSubmitting,
+    verifyLink,
+    onImported: setSelectedContactId,
+    setDraft: setDraftUserId,
+  });
 
   return {
     canCreate,
@@ -191,8 +190,9 @@ export function useContactDrafts(input: ContactDraftsInput) {
     draftNickname,
     draftUserId,
     importContactByUserId,
-    importDraftContact,
-    importError,
+    importDraftContact: linkImport.importContact,
+    importError: linkImport.error,
+    importing: linkImport.importing,
     isImportReady,
     isSubmitting,
     setDraftFirstName,

@@ -6,6 +6,7 @@ import {
 } from "@tearleads/windowing";
 import { useCallback, useEffect } from "react";
 import {
+  MiniAppBusyDialog,
   MiniAppRoot,
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
@@ -276,6 +277,12 @@ function ExplorerOverlays(params: {
         onCancel={model.purgeRun.cancel}
         onClose={model.purgeRun.dismiss}
       />
+      {model.purgingDocument && (
+        <MiniAppBusyDialog
+          description={EXPLORER_LABELS.documentPurgeBusyDescription}
+          label={EXPLORER_LABELS.documentPurgeBusy}
+        />
+      )}
     </>
   );
 }

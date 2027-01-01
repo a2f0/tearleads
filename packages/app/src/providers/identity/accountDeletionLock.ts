@@ -68,6 +68,7 @@ interface RawIdentityProviderActions {
     options?: DestroyKeyOptions,
   ) => Promise<boolean>;
   readonly generateKey: (options?: GenerateKeyOptions) => Promise<boolean>;
+  readonly generatingKey: boolean;
   readonly identityDestroyed: boolean;
   readonly recoverWithSeedPhrase: (
     seedPhrase: string,
@@ -109,6 +110,7 @@ function guardIdentityActionsForAccountDeletion(
         : actions.destroyKey(signingFingerprint, options),
     generateKey: async (options?: GenerateKeyOptions): Promise<boolean> =>
       isAccountDeletionLocked(tearleads) ? false : actions.generateKey(options),
+    generatingKey: actions.generatingKey,
     identityDestroyed: actions.identityDestroyed,
     recoverWithSeedPhrase: async (
       seedPhrase: string,

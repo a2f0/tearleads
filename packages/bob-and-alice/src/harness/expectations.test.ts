@@ -1,0 +1,123 @@
+import { afterEach, expect, test } from "bun:test";
+import type { Device } from "./device";
+import { openAsHeld, readText } from "./documentReads";
+import { expectAccess } from "./expectations";
+import { primary, type SharedDocument, World } from "./world";
+
+let world: World | undefined;
+afterEach(() => {
+  world?.dispose();
+  world = undefined;
+});
+
+async function sharedNote() {
+  const created = await World.create();
+  world = created;
+  const alice = await created.register("alice");
+  const bob = await created.register("bob");
+  await created.addToOrganization(alice, bob);
+  const folder = await created.createFolder(
+    alice,
+    created.root(alice),
+    "plans",
+  );
+  const note = await created.createDocument(alice, folder, "seed\n");
+  await created.shareWithUser(alice, folder, bob);
+  await expectAccess(created, note);
+  return { alice, bob, bobDevice: primary(bob), folder, note, world: created };
+}
+
+/** Answers the next `count` pulls of `note` as a server not ready for them. */
+function answerPreparing(
+  device: Device,
+  { documentId }: SharedDocument,
+  count: number,
+): () => number {
+  let answered = 0;
+  device.transport.overrideResponses(
+    ({ method, path }) =>
+      method === "POST" && path === `/documents/${documentId}/sync`,
+    () => {
+      if (answered >= count) return null;
+      answered += 1;
+      return Response.json(
+        {
+          code: "principal_history_preparation_pending",
+          committed: false,
+          progressToken: `test-${answered}`,
+        },
+        { status: 202 },
+      );
+    },
+  );
+  return () => answered;
+}
+
+test("a refused edit excuses its own lines and nothing else", async () => {
+  const { alice, bob, bobDevice, folder, note, world } = await sharedNote();
+  await world.revoke(alice, folder, bob);
+  await world.editDocument(bob, note, "seed\nbob\n");
+  expect(await readText(bobDevice, world.documentRef(note))).toBe(
+    "seed\nbob\n",
+  );
+  await expectAccess(world, note);
+
+  // Bob's device must not show what the model never let Bob read.
+  world.refusedEdits.forget(bobDevice, note.documentId);
+  await expect(expectAccess(world, note)).rejects.toThrow("bob");
+  world.refusedEdits.add(bobDevice, note.documentId, "seed\n", "seed\nbo\n");
+  await expect(expectAccess(world, note)).rejects.toThrow("bob");
+}, 60_000);
+
+test("a user who may only read again sees newer text and the kept line", async () => {
+  const { alice, bob, bobDevice, folder, note, world } = await sharedNote();
+  await world.revoke(alice, folder, bob);
+  await world.editDocument(bob, note, "seed\nbob\n");
+  await world.editDocument(alice, note, "seed\nalice\n");
+  const readers = await world.createGroup(alice, "readers");
+  await world.addToGroup(alice, readers, bob);
+  await world.shareWithGroup(alice, folder, readers, "read");
+  await expectAccess(world, note);
+  const text = await readText(bobDevice, world.documentRef(note));
+  expect(text?.split("\n").sort()).toEqual(["", "alice", "bob", "seed"]);
+
+  world.refusedEdits.forget(bobDevice, note.documentId);
+  await expect(expectAccess(world, note)).rejects.toThrow("bob: shows");
+}, 60_000);
+
+test("a reader comes back after joining a pull that was already on its way", async () => {
+  const { alice, bobDevice, note, world } = await sharedNote();
+  const store = await openAsHeld(bobDevice, note);
+  const answered = answerPreparing(bobDevice, note, 1);
+  const gate = bobDevice.transport.hold(
+    "before-request",
+    ({ method, path }) =>
+      method === "POST" && path === `/documents/${note.documentId}/sync`,
+  );
+  // Held before the edit, so that no other pull can bring it first.
+  await world.editDocument(alice, note, "seed\nalice\n");
+  store.requestRemoteSync();
+  await gate.wait();
+  const access = expectAccess(world, note);
+  // Time for the read to find this pull under way and wait for it.
+  await Bun.sleep(500);
+  expect(answered()).toBe(0);
+  gate.release();
+  await access;
+  expect(answered()).toBe(1);
+}, 60_000);
+
+test("a reader comes back while the server prepares, but not for ever", async () => {
+  const { alice, bobDevice, note, world } = await sharedNote();
+  const ready = answerPreparing(bobDevice, note, 2);
+  await world.editDocument(alice, note, "seed\nalice\n");
+  await expectAccess(world, note);
+  expect(ready()).toBe(2);
+
+  const never = answerPreparing(bobDevice, note, Number.POSITIVE_INFINITY);
+  await world.editDocument(alice, note, "seed\nalice\nagain\n");
+  await expect(expectAccess(world, note)).rejects.toThrow(
+    /bob: shows "seed\\nalice\\n" instead of "seed\\nalice\\nagain\\n"/,
+  );
+  expect(never()).toBeGreaterThan(2);
+}, 90_000);

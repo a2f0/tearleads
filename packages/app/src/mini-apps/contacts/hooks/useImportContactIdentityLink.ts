@@ -26,6 +26,7 @@ export function useImportContactIdentityLink(input: ContactIdentityLinkImport) {
     identityScope: string;
     message: string;
   } | null>(null);
+  const [importing, setImporting] = useState(false);
   const live = useRef<ContactIdentityLinkImport | null>(input);
   useEffect(() => {
     live.current = input;
@@ -55,6 +56,7 @@ export function useImportContactIdentityLink(input: ContactIdentityLinkImport) {
     };
     input.isSubmittingRef.current = true;
     input.setIsSubmitting(true);
+    setImporting(true);
     setFailure(null);
     try {
       const identity = await input.verifyLink(input.draft);
@@ -72,6 +74,7 @@ export function useImportContactIdentityLink(input: ContactIdentityLinkImport) {
     } finally {
       input.isSubmittingRef.current = false;
       if (live.current) input.setIsSubmitting(false);
+      setImporting(false);
     }
   }, [
     input.draft,
@@ -90,5 +93,5 @@ export function useImportContactIdentityLink(input: ContactIdentityLinkImport) {
     failure.identityScope === input.identityScope
       ? failure.message
       : null;
-  return { importContact, error };
+  return { importContact, importing, error };
 }

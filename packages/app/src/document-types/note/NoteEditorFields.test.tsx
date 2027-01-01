@@ -147,6 +147,21 @@ test("an unavailable attachment offers a retry instead of a download", () => {
   expect(requested).toEqual(["slot-1"]);
 });
 
+test("an unavailable attachment reads as syncing while it is fetched again", () => {
+  const view = renderNoteEditorFields({
+    attachments: [attachment],
+    attachmentStatusBySlotId: { "slot-1": "unavailable" },
+    syncing: true,
+  });
+
+  expect(view.getByText("Syncing")).toBeTruthy();
+  expect(view.queryByText("Unavailable")).toBeNull();
+  const retry = view.getByRole("button", {
+    name: "Retry download of diagram.png",
+  }) as HTMLButtonElement;
+  expect(retry.disabled).toBe(true);
+});
+
 test("shows the attachment count in the section header", () => {
   const second: DocumentAttachment = {
     contentSha256: "1".repeat(64),

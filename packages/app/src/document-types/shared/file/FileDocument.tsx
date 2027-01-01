@@ -62,8 +62,10 @@ function FileDocumentNotices(params: {
   readonly attachmentNotice: string | null;
   readonly downloadError: string | null;
   readonly onRetryDownload?: (() => void) | undefined;
+  readonly retryingDownload: boolean;
 }) {
-  const { attachmentNotice, downloadError, onRetryDownload } = params;
+  const { attachmentNotice, downloadError, onRetryDownload, retryingDownload } =
+    params;
   if (!attachmentNotice && !onRetryDownload && !downloadError) {
     return null;
   }
@@ -77,6 +79,7 @@ function FileDocumentNotices(params: {
       {onRetryDownload ? (
         <AttachmentActionButton
           label="Retry Download"
+          loading={retryingDownload}
           onClick={onRetryDownload}
         />
       ) : null}
@@ -104,6 +107,7 @@ export function FileDocumentFields({
   onCommitFileName,
   onDownload,
   onRetryDownload,
+  retryingDownload = false,
   onToggleEditing,
   readFields,
 }: {
@@ -124,6 +128,7 @@ export function FileDocumentFields({
   onDownload: () => void;
   /** Fetch an unavailable file from the server again. */
   onRetryDownload?: (() => void) | undefined;
+  retryingDownload?: boolean | undefined;
   onToggleEditing: () => void;
   readFields: ReadonlyArray<FileDocumentField>;
 }) {
@@ -185,6 +190,7 @@ export function FileDocumentFields({
         attachmentNotice={attachmentNotice}
         downloadError={downloadError}
         onRetryDownload={onRetryDownload}
+        retryingDownload={retryingDownload}
       />
       <FileDocumentDetailsSection
         canWrite={canWrite}
@@ -292,6 +298,7 @@ function useFileDocument(params: {
     requestRemoteSync,
     setStructuredFields,
     structuredFields,
+    syncing,
   } = document;
   const [isEditing, , toggleEditing] = useStructuredDocumentEditing(
     ready && canWrite,
@@ -362,6 +369,7 @@ function useFileDocument(params: {
   return {
     attachmentNotice,
     retryDownload,
+    retryingDownload: syncing,
     canWrite,
     commitFileName,
     downloadError,
@@ -411,6 +419,7 @@ export function FileDocument(params: {
           onCommitFileName={model.commitFileName}
           onDownload={model.handleDownload}
           onRetryDownload={model.retryDownload}
+          retryingDownload={model.retryingDownload}
           onToggleEditing={model.toggleEditing}
           readFields={model.readFields}
         />

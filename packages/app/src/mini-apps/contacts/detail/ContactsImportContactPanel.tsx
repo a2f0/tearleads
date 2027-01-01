@@ -17,6 +17,7 @@ export function ContactsImportContactPanel(params: {
   canImport: boolean;
   draftUserId: string;
   importDraftContact: () => Promise<void>;
+  importing: boolean;
   isAuthenticated: boolean;
   setDraftUserId: (userId: string) => void;
 }) {
@@ -56,6 +57,9 @@ export function ContactsImportContactPanel(params: {
       <MiniAppStatus>
         Ask the person for their identity link through a trusted channel.
       </MiniAppStatus>
+      {params.importing && (
+        <MiniAppStatus busy>{CONTACTS_LABELS.importContactBusy}</MiniAppStatus>
+      )}
       {params.error && (
         <MiniAppStatus role="alert" tone="error">
           {params.error}
@@ -65,6 +69,7 @@ export function ContactsImportContactPanel(params: {
         <span>{CONTACTS_LABELS.contactUserIdField}</span>
         <MiniAppInput
           aria-label={CONTACTS_LABELS.contactUserIdField}
+          disabled={params.importing}
           value={draftUserId}
           onChange={(event) => setDraftUserId(event.target.value)}
           placeholder={CONTACTS_LABELS.userIdPlaceholder}

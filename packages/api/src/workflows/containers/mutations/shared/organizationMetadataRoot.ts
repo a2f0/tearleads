@@ -56,10 +56,16 @@ export function isOrganizationRosterProfileContainerState(
   );
 }
 
-function assertIndependentSystemRoot(
+/**
+ * The reserved metadata and roster-profiles roots never inherit grants or
+ * accept extra recipients: each is an independent root granted only to
+ * `Admins` (`admin`) and `Members` (`read`), so that every member can read
+ * the organization name and decrypt peer names. `name` opens the refusal.
+ */
+export function assertIndependentSystemRoot(
   organization: OrganizationBuiltinGrantSubjects | null,
   state: ContainerAccessManifestState,
-  errorMessage: string,
+  name: "Organization metadata" | "Organization roster profiles",
 ): void {
   if (
     !organization ||
@@ -78,34 +84,9 @@ function assertIndependentSystemRoot(
         grant.accessLevel === "read",
     )
   ) {
-    throw new ContainerMutationError(errorMessage, 403);
+    throw new ContainerMutationError(
+      `${name} requires only reserved Admins and Members grants on an independent root`,
+      403,
+    );
   }
-}
-
-/** The reserved metadata root never inherits grants or accepts extra recipients. */
-export function assertOrganizationMetadataRoot(
-  organization: OrganizationBuiltinGrantSubjects | null,
-  state: ContainerAccessManifestState,
-): void {
-  assertIndependentSystemRoot(
-    organization,
-    state,
-    "Organization metadata requires only reserved Admins and Members grants on an independent root",
-  );
-}
-
-/**
- * The reserved roster-profiles root mirrors `Organization Metadata`: an
- * independent root granted exclusively to `Admins` (`admin`) and `Members`
- * (`read`), so all organization members can decrypt and display peer names.
- */
-export function assertOrganizationRosterProfileContainer(
-  organization: OrganizationBuiltinGrantSubjects | null,
-  state: ContainerAccessManifestState,
-): void {
-  assertIndependentSystemRoot(
-    organization,
-    state,
-    "Organization roster profiles requires only reserved Admins and Members grants on an independent root",
-  );
 }

@@ -81,6 +81,7 @@ beforeEach(() => {
     signingKeyPair: null,
     encapsulationKeyPair: null,
     signingFingerprint: state.signingFingerprint,
+    generatingKey: false,
     identityDestroyed: false,
     identityTransitionInFlight: state.transitioning,
     localIdentities: [],

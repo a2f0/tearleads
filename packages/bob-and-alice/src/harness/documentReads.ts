@@ -123,6 +123,58 @@ export async function readDocument(
   return store;
 }
 
+/** How often a read may be answered 202 before it counts as it is. */
+const MAX_PREPARING_PULLS = 20;
+const PREPARING_WAIT_MS = 100;
+/** How the engine reports a lane whose last run the server answered 202. */
+const PREPARING_ERROR = "principal history preparation did not settle";
+
+/**
+ * Whether a read that began after `sent` requests met a server that was still
+ * preparing. A read may also join a pull that was on its way before, so the
+ * state the engine reports for the document counts too.
+ */
+async function metPreparingServer(
+  device: Device,
+  { documentId }: DocumentRef,
+  sent: number,
+): Promise<boolean> {
+  const requests = device.transport.history.slice(sent);
+  if (requests.some(({ status }) => status === 202)) return true;
+  const reply = await device.engine.dispatch({ method: "syncStatus" });
+  if (reply.kind !== "syncStatus") return false;
+  const failure = reply.status.lastLaneErrors?.[`doc:${documentId}`];
+  return failure?.includes(PREPARING_ERROR) ?? false;
+}
+
+/**
+ * Reads `document`, and again while the server answers the device with 202:
+ * it is rebuilding policy history and has nothing to serve yet, so a client
+ * comes back. Any other answer is final, whatever text it leaves, and so is the
+ * last of a limited number of pulls.
+ */
+export async function readPreparedDocument(
+  device: Device,
+  document: DocumentRef,
+): Promise<DocumentStore | null> {
+  for (let pull = 1; ; pull += 1) {
+    const sent = device.transport.history.length;
+    const store = await readDocument(device, document);
+    if (pull === MAX_PREPARING_PULLS) return store;
+    if (!(await metPreparingServer(device, document, sent))) return store;
+    await Bun.sleep(PREPARING_WAIT_MS);
+  }
+}
+
+/** The text that `readPreparedDocument` leaves, or null if it has none. */
+export async function readPreparedText(
+  device: Device,
+  document: DocumentRef,
+): Promise<string | null> {
+  const store = await readPreparedDocument(device, document);
+  return store?.getSnapshot().text ?? null;
+}
+
 /** The text `device` ends up with after one pull, or null if it has none. */
 export async function readText(
   device: Device,
