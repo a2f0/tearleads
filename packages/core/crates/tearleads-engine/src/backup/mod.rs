@@ -284,7 +284,7 @@ pub struct DecodedBackupArchive {
 }
 
 /// Options controlling [`pipeline::export_local_backup`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ExportLocalBackupOptions<'a> {
     /// Optional password encrypting the `.tbu` v19 stream (`None` = unencrypted).
     pub password: Option<&'a str>,
@@ -297,6 +297,10 @@ pub struct ExportLocalBackupOptions<'a> {
     /// Provenance metadata recorded in the manifest.
     pub source: BackupSourceMetadata,
 }
+
+tearleads_core::debug_fields! { |it| ExportLocalBackupOptions<'_> {
+    password = it.password.map(|_| "[REDACTED]"), kdf_iterations, include_blobs, created_at, source
+} }
 
 /// Result returned by [`pipeline::export_local_backup_to_sink`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,7 +325,7 @@ pub struct ExportLocalBackupResult {
 }
 
 /// Options controlling [`pipeline::restore_local_backup`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RestoreLocalBackupOptions<'a> {
     /// Password required when restoring an encrypted `.tbu` v19 archive.
     pub password: Option<&'a str>,
@@ -331,6 +335,10 @@ pub struct RestoreLocalBackupOptions<'a> {
     /// reconciled purge detachments and purge conflict incident timestamps.
     pub now_iso: &'a str,
 }
+
+tearleads_core::debug_fields! { |it| RestoreLocalBackupOptions<'_> {
+    password = it.password.map(|_| "[REDACTED]"), trust_domain, now_iso
+} }
 
 /// Result returned by [`pipeline::restore_local_backup`].
 #[derive(Debug, Clone, PartialEq, Eq)]

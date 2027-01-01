@@ -265,13 +265,17 @@ pub struct StripeSyncOption {
 }
 
 /// Inline Stripe checkout intent (`POST /organizations/{id}/billing/stripe/checkout`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StripeCheckoutIntent {
     /// Created/resumed Stripe subscription ID.
     pub subscription_id: String,
     /// Payment Element client secret.
     pub client_secret: String,
 }
+
+tearleads_core::debug_fields! { StripeCheckoutIntent {
+    subscription_id, client_secret: "[REDACTED]"
+} }
 
 /// How a Stripe plan change took effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
