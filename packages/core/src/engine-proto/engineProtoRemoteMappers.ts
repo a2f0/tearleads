@@ -20,6 +20,7 @@ import {
 } from "../generated/tearleads/engine/v1/remote_pb";
 import { assertWellFormedString, TearleadsCoreError } from "../rpc";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
+import { copyOptStringFields } from "./engineProtoCodec";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
 import { zeroizeBuffers } from "./engineProtoRpc";
 import { mapRemoteWorkflowKind, parseJsonRecord } from "./engineProtoSyncTypes";
@@ -269,6 +270,8 @@ export function mapTakeRemoteWorkflowResultResponse(
   };
 }
 
+export { copyOptStringFields };
+
 export function encodeRequiredEnum<T>(
   value: string,
   map: ReadonlyMap<string, T>,
@@ -292,19 +295,6 @@ export function encodeOptionalEnum<T>(
 ): T {
   if (value === undefined) return unspecified;
   return encodeRequiredEnum(value, map, label);
-}
-
-export function copyOptStringFields<K extends string>(
-  req: { [P in K]?: string | undefined },
-  input: { readonly [P in K]?: string | null | undefined },
-  keys: ReadonlyArray<K>,
-): void {
-  for (const key of keys) {
-    const val = input[key];
-    if (val != null) {
-      req[key] = val;
-    }
-  }
 }
 
 export type ProtoInit<T extends DescMessage> = Exclude<

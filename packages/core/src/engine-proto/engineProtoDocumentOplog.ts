@@ -1,30 +1,20 @@
 import type {
-  EngineDeletedRowTombstone,
-  EngineDeletedTextRegion,
   EngineDocumentOpAttribution,
-  EngineFieldHistoryEntry,
-  EngineInspectDeletedRegionsInput,
   EngineInspectDeletedRegionsResult,
-  EngineInspectDeletedRowsInput,
   EngineInspectDeletedRowsResult,
   EngineInspectFieldHistoryInput,
   EngineInspectFieldHistoryResult,
   EngineInspectRowHistoryInput,
   EngineInspectRowHistoryResult,
-  EngineRowHistoryEntry,
   EngineVerifyProvenanceBundleInput,
   EngineVerifyProvenanceBundleResult,
 } from "../engine/engineDocumentOplogTypes";
 import type {
-  DeletedRowTombstoneProto,
-  DeletedTextRegionProto,
   DocumentOpAttribution,
-  FieldHistoryEntryProto,
   InspectDeletedRegionsResponse,
   InspectDeletedRowsResponse,
   InspectFieldHistoryResponse,
   InspectRowHistoryResponse,
-  RowHistoryEntryProto,
   VerifyProvenanceBundleResponse,
 } from "../generated/tearleads/engine/v1/documents_blame_pb";
 import { toOptionalBigInt } from "./engineProtoBackupMethods";
@@ -40,7 +30,23 @@ function mapOpAttribution(
   };
 }
 
-function commonOplogFields(params: {
+function mapCommonHistoryEntry(entry: {
+  readonly committedAt: bigint;
+  readonly lamport: number;
+  readonly opCounter: number;
+  readonly opPeerId: string;
+  readonly writer?: DocumentOpAttribution | undefined;
+}) {
+  return {
+    committedAt: Number(entry.committedAt),
+    lamport: entry.lamport,
+    opCounter: entry.opCounter,
+    opPeerId: entry.opPeerId,
+    writer: mapOpAttribution(entry.writer),
+  };
+}
+
+export function buildCommonOplogRequest(params: {
   readonly localId: string;
   readonly appKind?: string;
   readonly stopIndex?: number;
@@ -57,60 +63,26 @@ function commonOplogFields(params: {
 export function buildInspectFieldHistoryRequest(
   params: EngineInspectFieldHistoryInput,
 ) {
-  return {
-    ...commonOplogFields(params),
-    fieldKey: params.fieldKey,
-  };
+  return { ...buildCommonOplogRequest(params), fieldKey: params.fieldKey };
 }
 
-function mapFieldHistoryEntry(
-  entry: FieldHistoryEntryProto,
-): EngineFieldHistoryEntry {
-  return {
-    committedAt: Number(entry.committedAt),
-    deleted: entry.deleted,
-    lamport: entry.lamport,
-    opCounter: entry.opCounter,
-    opPeerId: entry.opPeerId,
-    value: entry.value ?? null,
-    writer: mapOpAttribution(entry.writer),
-  };
+export function buildInspectRowHistoryRequest(
+  params: EngineInspectRowHistoryInput,
+) {
+  return { ...buildCommonOplogRequest(params), rowId: params.rowId };
 }
 
 export function mapInspectFieldHistoryResponse(
   res: InspectFieldHistoryResponse,
 ): EngineInspectFieldHistoryResult {
   return {
-    entries: res.entries.map(mapFieldHistoryEntry),
+    entries: res.entries.map((entry) => ({
+      ...mapCommonHistoryEntry(entry),
+      deleted: entry.deleted,
+      value: entry.value ?? null,
+    })),
     fieldKey: res.fieldKey,
     localId: res.localId,
-  };
-}
-
-export function buildInspectRowHistoryRequest(
-  params: EngineInspectRowHistoryInput,
-) {
-  return {
-    ...commonOplogFields(params),
-    rowId: params.rowId,
-  };
-}
-
-function mapRowHistoryEntry(
-  entry: RowHistoryEntryProto,
-): EngineRowHistoryEntry {
-  return {
-    action: entry.action,
-    cellChanges: entry.cellChanges.map((c) => ({
-      deleted: c.deleted,
-      fieldKey: c.fieldKey,
-      value: c.value ?? null,
-    })),
-    committedAt: Number(entry.committedAt),
-    lamport: entry.lamport,
-    opCounter: entry.opCounter,
-    opPeerId: entry.opPeerId,
-    writer: mapOpAttribution(entry.writer),
   };
 }
 
@@ -118,31 +90,17 @@ export function mapInspectRowHistoryResponse(
   res: InspectRowHistoryResponse,
 ): EngineInspectRowHistoryResult {
   return {
-    entries: res.entries.map(mapRowHistoryEntry),
+    entries: res.entries.map((entry) => ({
+      ...mapCommonHistoryEntry(entry),
+      action: entry.action,
+      cellChanges: entry.cellChanges.map((c) => ({
+        deleted: c.deleted,
+        fieldKey: c.fieldKey,
+        value: c.value ?? null,
+      })),
+    })),
     localId: res.localId,
     rowId: res.rowId,
-  };
-}
-
-export function buildInspectDeletedRegionsRequest(
-  params: EngineInspectDeletedRegionsInput,
-) {
-  return commonOplogFields(params);
-}
-
-function mapDeletedTextRegion(
-  region: DeletedTextRegionProto,
-): EngineDeletedTextRegion {
-  return {
-    author: mapOpAttribution(region.author),
-    authorEndCounter: region.authorEndCounter,
-    authorPeerId: region.authorPeerId,
-    authorStartCounter: region.authorStartCounter,
-    deleter: mapOpAttribution(region.deleter),
-    deleterCommittedAt: Number(region.deleterCommittedAt),
-    deleterCounter: region.deleterCounter,
-    deleterPeerId: region.deleterPeerId,
-    text: region.text,
   };
 }
 
@@ -151,27 +109,17 @@ export function mapInspectDeletedRegionsResponse(
 ): EngineInspectDeletedRegionsResult {
   return {
     localId: res.localId,
-    regions: res.regions.map(mapDeletedTextRegion),
-  };
-}
-
-export function buildInspectDeletedRowsRequest(
-  params: EngineInspectDeletedRowsInput,
-) {
-  return commonOplogFields(params);
-}
-
-function mapDeletedRowTombstone(
-  row: DeletedRowTombstoneProto,
-): EngineDeletedRowTombstone {
-  return {
-    createdBy: mapOpAttribution(row.createdBy),
-    deletedAt: Number(row.deletedAt),
-    deletedBy: mapOpAttribution(row.deletedBy),
-    deleteCounter: row.deleteCounter,
-    deletePeerId: row.deletePeerId,
-    fields: { ...row.fields },
-    rowId: row.rowId,
+    regions: res.regions.map((region) => ({
+      author: mapOpAttribution(region.author),
+      authorEndCounter: region.authorEndCounter,
+      authorPeerId: region.authorPeerId,
+      authorStartCounter: region.authorStartCounter,
+      deleter: mapOpAttribution(region.deleter),
+      deleterCommittedAt: Number(region.deleterCommittedAt),
+      deleterCounter: region.deleterCounter,
+      deleterPeerId: region.deleterPeerId,
+      text: region.text,
+    })),
   };
 }
 
@@ -180,7 +128,15 @@ export function mapInspectDeletedRowsResponse(
 ): EngineInspectDeletedRowsResult {
   return {
     localId: res.localId,
-    rows: res.rows.map(mapDeletedRowTombstone),
+    rows: res.rows.map((row) => ({
+      createdBy: mapOpAttribution(row.createdBy),
+      deletedAt: Number(row.deletedAt),
+      deletedBy: mapOpAttribution(row.deletedBy),
+      deleteCounter: row.deleteCounter,
+      deletePeerId: row.deletePeerId,
+      fields: { ...row.fields },
+      rowId: row.rowId,
+    })),
   };
 }
 

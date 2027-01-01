@@ -34,24 +34,18 @@ import {
   type PurgeContainerResponse,
   type RecoveryFolderSummary,
 } from "../generated/tearleads/engine/v1/containers_pb";
-import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
+import { copyOptStringFields, createEnumDecoder } from "./engineProtoCodec";
+import { mapLocalOrRemoteOutcome } from "./engineProtoSyncTypes";
 
-function decodeContainerSyncState(
-  value: ContainerSyncState,
-): EngineWasmContainerSyncState {
-  switch (value) {
-    case ContainerSyncState.LOCAL_ONLY:
-      return "local-only";
-    case ContainerSyncState.PENDING:
-      return "pending";
-    case ContainerSyncState.SYNCED:
-      return "synced";
-    case ContainerSyncState.BLOCKED:
-      return "blocked";
-    default:
-      throw new Error(`Invalid proto container sync state: ${String(value)}`);
-  }
-}
+const decodeContainerSyncState = createEnumDecoder<
+  ContainerSyncState,
+  EngineWasmContainerSyncState
+>("proto container sync state", {
+  [ContainerSyncState.LOCAL_ONLY]: "local-only",
+  [ContainerSyncState.PENDING]: "pending",
+  [ContainerSyncState.SYNCED]: "synced",
+  [ContainerSyncState.BLOCKED]: "blocked",
+});
 
 export function mapContainerSummary(
   entry: ContainerSummary,
@@ -116,53 +110,51 @@ export function mapRecoveryFolder(
 }
 
 export function buildUpsertContainerRequest(params: EngineWasmContainerInput) {
-  return {
-    ...(params.displayName !== undefined
-      ? { displayName: params.displayName }
-      : {}),
-    ...(params.effectiveAccessLevel !== undefined
-      ? { effectiveAccessLevel: params.effectiveAccessLevel }
-      : {}),
-    ...(params.icon !== undefined ? { icon: params.icon } : {}),
-    id: params.id,
-    ...(params.localCreatedAt !== undefined
-      ? { localCreatedAt: params.localCreatedAt }
-      : {}),
-    ...(params.localUpdatedAt !== undefined
-      ? { localUpdatedAt: params.localUpdatedAt }
-      : {}),
-    ...(params.metadataDocumentId !== undefined
-      ? { metadataDocumentId: params.metadataDocumentId }
-      : {}),
-    organizationId: params.organizationId,
-    ...(params.parentId !== undefined ? { parentId: params.parentId } : {}),
-    ...(params.rootLaneMember !== undefined
-      ? { rootLaneMember: params.rootLaneMember }
-      : {}),
-    ...(params.serverCreatedAt !== undefined
-      ? { serverCreatedAt: params.serverCreatedAt }
-      : {}),
-    ...(params.serverUpdatedAt !== undefined
-      ? { serverUpdatedAt: params.serverUpdatedAt }
-      : {}),
-    ...(params.systemSlot !== undefined
-      ? { systemSlot: params.systemSlot }
-      : {}),
-  };
+  const req: {
+    displayName?: string;
+    effectiveAccessLevel?: string;
+    icon?: string;
+    id: string;
+    localCreatedAt?: string;
+    localUpdatedAt?: string;
+    metadataDocumentId?: string;
+    organizationId: string;
+    parentId?: string;
+    rootLaneMember?: boolean;
+    serverCreatedAt?: string;
+    serverUpdatedAt?: string;
+    systemSlot?: string;
+  } = { id: params.id, organizationId: params.organizationId };
+  copyOptStringFields(req, params, [
+    "displayName",
+    "effectiveAccessLevel",
+    "icon",
+    "localCreatedAt",
+    "localUpdatedAt",
+    "metadataDocumentId",
+    "parentId",
+    "serverCreatedAt",
+    "serverUpdatedAt",
+    "systemSlot",
+  ]);
+  if (params.rootLaneMember !== undefined) {
+    req.rootLaneMember = params.rootLaneMember;
+  }
+  return req;
 }
 
 export function buildSetPrimaryDocRequest(
   params: EngineSetContainerPrimaryDocumentInput,
   runtimePeerSeed: string,
 ) {
-  return {
-    containerId: params.containerId,
-    ...(params.documentId !== undefined && params.documentId !== null
-      ? { documentId: params.documentId }
-      : {}),
-    runtimePeerSeed,
-    ...(params.userId !== undefined ? { userId: params.userId } : {}),
-  };
+  const req: {
+    containerId: string;
+    documentId?: string;
+    runtimePeerSeed: string;
+    userId?: string;
+  } = { containerId: params.containerId, runtimePeerSeed };
+  copyOptStringFields(req, params, ["documentId", "userId"]);
+  return req;
 }
 
 export function buildListRecoveryFoldersRequest(options?: {
@@ -187,75 +179,90 @@ export function buildCreateChildContainerRequest(
   params: EngineCreateChildContainerInput,
   runtimePeerSeed: string,
 ) {
-  return {
+  const req: {
+    awaitParentListing: boolean;
+    containerId?: string;
+    deferRemoteSync: boolean;
+    icon?: string;
+    name: string;
+    organizationId?: string;
+    parentId: string;
+    runtimePeerSeed: string;
+    systemSlot?: string;
+    userId?: string;
+  } = {
     awaitParentListing: params.awaitParentListing === true,
-    ...(params.containerId !== undefined
-      ? { containerId: params.containerId }
-      : {}),
     deferRemoteSync: params.deferRemoteSync === true,
-    ...(params.icon !== undefined && params.icon !== null
-      ? { icon: params.icon }
-      : {}),
     name: params.name,
-    ...(params.organizationId !== undefined
-      ? { organizationId: params.organizationId }
-      : {}),
     parentId: params.parentId,
     runtimePeerSeed,
-    ...(params.systemSlot !== undefined && params.systemSlot !== null
-      ? { systemSlot: params.systemSlot }
-      : {}),
-    ...(params.userId !== undefined ? { userId: params.userId } : {}),
   };
+  copyOptStringFields(req, params, [
+    "containerId",
+    "icon",
+    "organizationId",
+    "systemSlot",
+    "userId",
+  ]);
+  return req;
 }
 
 export function buildEnsureSystemContainerRequest(
   params: EngineEnsureSystemContainerInput,
   runtimePeerSeed: string,
 ) {
-  return {
+  const req: {
+    awaitParentListing: boolean;
+    deferRemoteSync: boolean;
+    icon?: string;
+    localCopyId?: string;
+    name: string;
+    organizationId: string;
+    parentId: string;
+    promoteLocalOnly: boolean;
+    runtimePeerSeed: string;
+    systemSlot: string;
+    userId?: string;
+  } = {
     awaitParentListing: params.awaitParentListing === true,
     deferRemoteSync: params.deferRemoteSync === true,
-    ...(params.icon !== undefined && params.icon !== null
-      ? { icon: params.icon }
-      : {}),
-    ...(params.localCopyId !== undefined
-      ? { localCopyId: params.localCopyId }
-      : {}),
     name: params.name,
     organizationId: params.organizationId,
     parentId: params.parentId,
     promoteLocalOnly: params.promoteLocalOnly === true,
     runtimePeerSeed,
     systemSlot: params.systemSlot,
-    ...(params.userId !== undefined ? { userId: params.userId } : {}),
   };
+  copyOptStringFields(req, params, ["icon", "localCopyId", "userId"]);
+  return req;
 }
 
 export function buildRenameContainerRequest(
   params: EngineRenameContainerInput,
   runtimePeerSeed: string,
 ) {
-  return {
-    containerId: params.containerId,
-    name: params.name,
-    runtimePeerSeed,
-    ...(params.userId !== undefined ? { userId: params.userId } : {}),
-  };
+  const req: {
+    containerId: string;
+    name: string;
+    runtimePeerSeed: string;
+    userId?: string;
+  } = { containerId: params.containerId, name: params.name, runtimePeerSeed };
+  copyOptStringFields(req, params, ["userId"]);
+  return req;
 }
 
 export function buildSetContainerIconRequest(
   params: EngineSetContainerIconInput,
   runtimePeerSeed: string,
 ) {
-  return {
-    containerId: params.containerId,
-    ...(params.icon !== undefined && params.icon !== null
-      ? { icon: params.icon }
-      : {}),
-    runtimePeerSeed,
-    ...(params.userId !== undefined ? { userId: params.userId } : {}),
-  };
+  const req: {
+    containerId: string;
+    icon?: string;
+    runtimePeerSeed: string;
+    userId?: string;
+  } = { containerId: params.containerId, runtimePeerSeed };
+  copyOptStringFields(req, params, ["icon", "userId"]);
+  return req;
 }
 
 export function mapCreateChildResponse(
@@ -313,43 +320,21 @@ export function mapCancelContainerMoveResponse(
 export function mapDeleteContainerResponse(
   res: DeleteContainerResponse,
 ): EngineDeleteContainerResult {
-  if (res.outcome.case === "local") {
-    const v = res.outcome.value;
-    return {
-      containerId: v.containerId,
-      deleted: v.deleted,
-      deletedAt: v.deletedAt ?? null,
-      mode: "local",
-    };
-  }
-  if (res.outcome.case === "remoteSyncStatus") {
-    return {
-      mode: "remote",
-      syncStatus: mapProtoSyncStatus(res.outcome.value),
-    };
-  }
-  throw new Error("Missing outcome in deleteContainer response");
+  return mapLocalOrRemoteOutcome(res.outcome, "deleteContainer", (v) => ({
+    containerId: v.containerId,
+    deleted: v.deleted,
+    deletedAt: v.deletedAt ?? null,
+  }));
 }
 
 export function mapPurgeContainerResponse(
   res: PurgeContainerResponse | EmptyTrashResponse,
   label: string,
 ): EnginePurgeContainerResult {
-  if (res.outcome.case === "local") {
-    const v = res.outcome.value;
-    return {
-      deletedContainerIds: [...v.deletedContainerIds],
-      mode: "local",
-      purgedDocumentCount: Number(v.purgedDocumentCount),
-      rootContainerId: v.rootContainerId,
-      unlinkedDocumentCount: Number(v.unlinkedDocumentCount),
-    };
-  }
-  if (res.outcome.case === "remoteSyncStatus") {
-    return {
-      mode: "remote",
-      syncStatus: mapProtoSyncStatus(res.outcome.value),
-    };
-  }
-  throw new Error(`Missing outcome in ${label} response`);
+  return mapLocalOrRemoteOutcome(res.outcome, label, (v) => ({
+    deletedContainerIds: [...v.deletedContainerIds],
+    purgedDocumentCount: Number(v.purgedDocumentCount),
+    rootContainerId: v.rootContainerId,
+    unlinkedDocumentCount: Number(v.unlinkedDocumentCount),
+  }));
 }

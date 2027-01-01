@@ -9,6 +9,7 @@ import type {
 import type { ListBlobsNeedingThumbnailsResponse } from "../generated/tearleads/engine/v1/thumbnails_pb";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { BlobThumbnailStatus } from "./engineProtoClients";
+import { createEnumDecoder } from "./engineProtoCodec";
 import { createServiceRpcBinder } from "./engineProtoRpc";
 
 export type EngineProtoThumbnailMethodKey =
@@ -18,28 +19,29 @@ export type EngineProtoThumbnailMethodKey =
   | "clearBlobThumbnails"
   | "listBlobsNeedingThumbnails";
 
-function decodeThumbnailStatus(
-  status: BlobThumbnailStatus,
-): EngineBlobThumbnailStatus {
-  switch (status) {
-    case BlobThumbnailStatus.READY:
-      return "ready";
-    case BlobThumbnailStatus.UNRENDERABLE:
-      return "unrenderable";
-    case BlobThumbnailStatus.RETRYABLE:
-      return "retryable";
-    default:
-      throw new Error(`Invalid blob thumbnail status: ${String(status)}`);
-  }
-}
+const decodeThumbnailStatus = createEnumDecoder<
+  BlobThumbnailStatus,
+  EngineBlobThumbnailStatus
+>("blob thumbnail status", {
+  [BlobThumbnailStatus.READY]: "ready",
+  [BlobThumbnailStatus.UNRENDERABLE]: "unrenderable",
+  [BlobThumbnailStatus.RETRYABLE]: "retryable",
+});
+
+const THUMBNAIL_STATUS_TO_PROTO: Readonly<
+  Record<EngineBlobThumbnailStatus, BlobThumbnailStatus>
+> = {
+  ready: BlobThumbnailStatus.READY,
+  retryable: BlobThumbnailStatus.RETRYABLE,
+  unrenderable: BlobThumbnailStatus.UNRENDERABLE,
+};
 
 function encodeThumbnailStatus(
   status: EngineBlobThumbnailStatus,
 ): BlobThumbnailStatus {
-  if (status === "ready") return BlobThumbnailStatus.READY;
-  if (status === "unrenderable") return BlobThumbnailStatus.UNRENDERABLE;
-  if (status === "retryable") return BlobThumbnailStatus.RETRYABLE;
-  return BlobThumbnailStatus.UNSPECIFIED;
+  return Object.hasOwn(THUMBNAIL_STATUS_TO_PROTO, status)
+    ? THUMBNAIL_STATUS_TO_PROTO[status]
+    : BlobThumbnailStatus.UNSPECIFIED;
 }
 
 function mapThumbnailRecord(entry: {
