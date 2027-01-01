@@ -34,6 +34,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::CoreError;
+use crate::handlers::answer::digest_outcome_of;
 use crate::keying::{document, read_artifact};
 
 pub(super) struct DocumentKeyingHandler;
@@ -52,10 +53,7 @@ impl DocumentKeyingServiceHandler for DocumentKeyingHandler {
             document::content_record_nonce_domain_hash,
         )?;
         Ok(ContentRecordNonceDomainHashResponse {
-            outcome: Some(match answer {
-                Ok(digest) => Outcome::Digest(digest.to_vec()),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
         })
     }
 

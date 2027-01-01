@@ -34,6 +34,8 @@ use tearleads_proto::v1::{
 };
 
 use crate::CoreError;
+use crate::handlers::answer::{digest_outcome_of, outcome_of};
+use crate::handlers::request::{ANSWER, invalid, path_within_one_part, whole_checkpoint_path};
 use crate::keying::container::access::{
     self, AccessEvent, AccessEventBody, IdentityCheckpointStanding, IdentityStateHead,
     ReferencedPrincipalHead, UnsignedAccessEvent, wire,
@@ -44,15 +46,6 @@ use crate::keying::{
 };
 
 pub(super) struct ContainerKeyingHandler;
-
-/// The label the serializer of `@tearleads/crypto` names a value by. A
-/// normalizer's answer is canonical JSON, so one that is not is refused in
-/// the serializer's words.
-const ANSWER: &str = "payload";
-
-fn invalid(problem: &str) -> CoreError {
-    CoreError::InvalidArgument(problem.to_owned())
-}
 
 /// A head as its answer carries it, refused if canonical JSON cannot say it.
 fn identity_head_answer(head: &IdentityStateHead<'_>) -> KeyingResult<IdentityStateHeadValue> {
@@ -91,10 +84,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             container::container_access_structural_hash,
         )?;
         Ok(ContainerAccessStructuralHashResponse {
-            outcome: Some(match answer {
-                Ok(digest) => Outcome::Digest(digest.to_vec()),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
         })
     }
 
@@ -145,10 +135,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             access::access_event_hash(&AccessEvent::normalize(event)?)
         })?;
         Ok(AccessEventHashResponse {
-            outcome: Some(match answer {
-                Ok(digest) => Outcome::Digest(digest.to_vec()),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
         })
     }
 
@@ -165,10 +152,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             })
         })?;
         Ok(AccessEventSigningInputResponse {
-            outcome: Some(match answer {
-                Ok(value) => Outcome::Value(value),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
     }
 
@@ -183,10 +167,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             Ok((&head).into())
         })?;
         Ok(NormalizeReferencedPrincipalHeadResponse {
-            outcome: Some(match answer {
-                Ok(value) => Outcome::Value(value),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
     }
 
@@ -213,10 +194,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             })
         })?;
         Ok(NormalizeReferencedPrincipalHeadsResponse {
-            outcome: Some(match answer {
-                Ok(value) => Outcome::Value(value),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
     }
 
@@ -233,10 +211,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             Ok((&manifest).into())
         })?;
         Ok(ReadAccessManifestResponse {
-            outcome: Some(match answer {
-                Ok(value) => Outcome::Value(value),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
     }
 
@@ -260,10 +235,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             },
         )?;
         Ok(VerifyAccessManifestResponse {
-            outcome: Some(match answer {
-                Ok(value) => Outcome::Value(value),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
     }
 
@@ -310,10 +282,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             identity_head_answer(&IdentityStateHead::normalize(head)?)
         })?;
         Ok(NormalizeIdentityStateHeadResponse {
-            outcome: Some(match answer {
-                Ok(value) => Outcome::Value(value),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
     }
 
@@ -459,10 +428,6 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
 
 // Directory names take no underscore here, so the rest of this service and
 // the tests sit beside this file.
-#[path = "keying_container_checkpoint.rs"]
-mod checkpoint;
-use checkpoint::{path_within_one_part, whole_checkpoint_path};
-
 #[path = "keying_container_delete.rs"]
 mod delete;
 

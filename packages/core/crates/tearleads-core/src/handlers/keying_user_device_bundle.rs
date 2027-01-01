@@ -14,6 +14,8 @@ use tearleads_proto::v1::{
 
 use super::wire::{chain_advance, state_value, trusted_chain, trusted_state};
 use crate::CoreError;
+use crate::handlers::answer::outcome_of;
+use crate::handlers::request::invalid;
 use crate::keying::device::bundle::{HeadArtifacts, assert_bundle_shape};
 use crate::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
 use crate::keying::device::envelopes::{
@@ -76,10 +78,7 @@ pub(super) fn normalize_user_key_envelopes_rpc(
         })
     })?;
     Ok(NormalizeUserKeyEnvelopesResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -99,10 +98,7 @@ pub(super) fn normalize_sealed_user_keyring_rpc(
         },
     )?;
     Ok(NormalizeSealedUserKeyringResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -176,16 +172,15 @@ pub(super) fn verify_user_device_head_artifacts_rpc(
             })
         })?,
         (None, None) => {
-            return Err(CoreError::InvalidArgument(
-                "key_envelopes or sealed_user_keyring is required".to_owned(),
-            ));
+            return Err(invalid("key_envelopes or sealed_user_keyring is required"));
         }
     };
     Ok(VerifyUserDeviceHeadArtifactsResponse {
-        outcome: Some(match answer {
-            Ok(artifacts) => Outcome::Value(artifacts_value(artifacts)),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(
+            answer,
+            |artifacts| Outcome::Value(artifacts_value(artifacts)),
+            Outcome::Refusal,
+        )),
     })
 }
 
@@ -225,10 +220,7 @@ pub(super) fn verify_user_device_state_bundle_rpc(
     });
     Ok(VerifyUserDeviceStateBundleResponse {
         obligations: obligations.into_wire(),
-        outcome: Some(match verified {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(verified, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -291,9 +283,6 @@ pub(super) fn normalize_user_device_state_bundle_rpc(
         },
     )?;
     Ok(NormalizeUserDeviceStateBundleResponse {
-        outcome: Some(match normalized {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(normalized, Outcome::Value, Outcome::Refusal)),
     })
 }

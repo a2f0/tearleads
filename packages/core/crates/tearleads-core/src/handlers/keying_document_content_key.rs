@@ -10,6 +10,8 @@
 use tearleads_proto::v1 as proto;
 
 use crate::CoreError;
+use crate::handlers::answer::{digest_outcome_of, outcome_of};
+use crate::handlers::request::invalid;
 use crate::keying::document::{
     self, BridgeBinding, DocumentContentKeyBundle, DocumentContentKeyBundleInput,
     DocumentContentKeyKeyring, DocumentContentKeyPredecessorBridge, MAX_SEALED_KEYRING_PART_BYTES,
@@ -81,9 +83,7 @@ fn sealed_text(
             decoded_bytes: u64::from(parts.decoded_bytes),
         }),
         Some(_) if may_be_pending => Ok(SealedText::Unmeasured),
-        Some(_) => Err(CoreError::InvalidArgument(
-            "sealed_in_parts must be measured".to_owned(),
-        )),
+        Some(_) => Err(invalid("sealed_in_parts must be measured")),
     }
 }
 
@@ -105,10 +105,7 @@ pub(super) fn normalize_bundle(
         Ok(bundle_view(&bundle))
     })?;
     Ok(proto::NormalizeDocumentContentKeyBundleResponse {
-        outcome: Some(match answer {
-            Ok(bundle) => Outcome::Value(bundle),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -122,10 +119,7 @@ pub(super) fn bundle_hash(
         document::document_content_key_bundle_hash,
     )?;
     Ok(proto::DocumentContentKeyBundleHashResponse {
-        outcome: Some(match answer {
-            Ok(digest) => Outcome::Digest(digest.to_vec()),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
     })
 }
 
@@ -144,10 +138,7 @@ pub(super) fn bundle_signing_input(
         })
     })?;
     Ok(proto::DocumentContentKeyBundleSigningInputResponse {
-        outcome: Some(match answer {
-            Ok(input) => Outcome::Value(input),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -199,10 +190,7 @@ pub(super) fn verify_bundle(
     )?;
     Ok(proto::VerifyDocumentContentKeyBundleResponse {
         obligations: obligations.into_wire(),
-        outcome: Some(match answer {
-            Ok(verified) => Outcome::Value(verified),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -217,10 +205,7 @@ pub(super) fn normalize_keyring(
         Ok(keyring_view(&keyring))
     })?;
     Ok(proto::NormalizeDocumentContentKeyKeyringResponse {
-        outcome: Some(match answer {
-            Ok(keyring) => Outcome::Value(keyring),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -234,10 +219,7 @@ pub(super) fn keyring_hash(
         document::document_content_key_keyring_hash,
     )?;
     Ok(proto::DocumentContentKeyKeyringHashResponse {
-        outcome: Some(match answer {
-            Ok(digest) => Outcome::Digest(digest.to_vec()),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
     })
 }
 
@@ -260,10 +242,7 @@ pub(super) fn expected_sealed_keyring_bytes(
     let answer = document::expected_sealed_keyring_bytes(content_key_epoch)
         .map(|bytes| u32::try_from(bytes).unwrap_or(u32::MAX));
     proto::ExpectedSealedDocumentContentKeyKeyringBytesResponse {
-        outcome: Some(match answer {
-            Ok(byte_length) => Outcome::ByteLength(byte_length),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::ByteLength, Outcome::Refusal)),
     }
 }
 
@@ -271,8 +250,8 @@ pub(super) fn measure_sealed_keyring_part(
     request: &proto::MeasureSealedDocumentContentKeyKeyringPartRequest,
 ) -> Result<proto::MeasureSealedDocumentContentKeyKeyringPartResponse, CoreError> {
     if request.text.len() > MAX_SEALED_KEYRING_PART_BYTES {
-        return Err(CoreError::InvalidArgument(
-            "text is larger than one part of a sealed keyring may be".to_owned(),
+        return Err(invalid(
+            "text is larger than one part of a sealed keyring may be",
         ));
     }
     Ok(proto::MeasureSealedDocumentContentKeyKeyringPartResponse {
@@ -317,10 +296,7 @@ pub(super) fn normalize_bridge(
     })?;
     Ok(
         proto::NormalizeDocumentContentKeyPredecessorBridgeResponse {
-            outcome: Some(match answer {
-                Ok(bridge) => Outcome::Value(bridge),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         },
     )
 }
@@ -335,10 +311,7 @@ pub(super) fn bridge_hash(
         document::document_content_key_predecessor_bridge_hash,
     )?;
     Ok(proto::DocumentContentKeyPredecessorBridgeHashResponse {
-        outcome: Some(match answer {
-            Ok(digest) => Outcome::Digest(digest.to_vec()),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
     })
 }
 

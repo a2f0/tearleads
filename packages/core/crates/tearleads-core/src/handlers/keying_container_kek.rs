@@ -9,8 +9,9 @@ use tearleads_proto::v1::{
     VerifyContainerKekStateRequest, VerifyContainerKekStateResponse,
 };
 
-use super::grants::{MAX_VERIFICATION_JSON_BYTES, absent, carried_bytes};
-use super::invalid;
+use super::grants::MAX_VERIFICATION_JSON_BYTES;
+use crate::handlers::answer::{digest_outcome_of, outcome_of};
+use crate::handlers::request::{absent, invalid, within_bytes};
 use crate::keying::container::kek::{self, ContainerKekStateInput, VerifiedContainerKekState};
 use crate::keying::{Draft, JsValue, KeyingResult, canonical_text, read_artifact, read_artifacts};
 use crate::{CoreError, encode_lower_hex};
@@ -51,17 +52,12 @@ fn answer_with(
         (artifacts.user_recipient_keys, "user_recipient_keys"),
         (artifacts.evidence, "evidence"),
     ];
-    let json_bytes = artifacts
-        .iter()
-        .filter_map(|(artifact, _)| *artifact)
-        .fold(beside_bytes, |bytes, artifact| {
-            bytes.saturating_add(carried_bytes(artifact))
-        });
-    if json_bytes > MAX_VERIFICATION_JSON_BYTES {
-        return Err(invalid(
-            "container KEK verification is larger than a keying request carries",
-        ));
-    }
+    within_bytes(
+        MAX_VERIFICATION_JSON_BYTES,
+        "container KEK verification",
+        beside_bytes,
+        &artifacts.map(|(artifact, _)| artifact),
+    )?;
     read_artifacts(
         artifacts.map(|(artifact, field)| (Some(artifact.unwrap_or(&absent)), field)),
         |read| canonical_text(answer(read)?),
@@ -132,10 +128,7 @@ pub(super) fn verify_state(
         Ok(state_answer(&verified))
     })?;
     Ok(VerifyContainerKekStateResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -159,10 +152,7 @@ pub(super) fn derive_recipient_targets(
         Ok(kek::targets_answer(&targets))
     })?;
     Ok(DeriveContainerKekRecipientTargetsResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -209,9 +199,6 @@ pub(super) fn part_hash(
     };
     let answer = read_artifact(Some(artifact), field, hash)?;
     Ok(ContainerKekPartHashResponse {
-        outcome: Some(match answer {
-            Ok(digest) => Outcome::Digest(digest.to_vec()),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
     })
 }
