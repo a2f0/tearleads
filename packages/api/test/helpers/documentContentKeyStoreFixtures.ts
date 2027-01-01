@@ -385,7 +385,10 @@ export function targetEnvelopes(
   }));
 }
 
-/** Stores a container manifest as its head, with the key epoch it names. */
+/**
+ * Stores a container manifest as its head, with the key epoch it names. Only
+ * for first and rotating manifests, whose epoch is also the key epoch.
+ */
 export async function storeContainerHead({
   parentContainerKeyEpochId,
   ...input
