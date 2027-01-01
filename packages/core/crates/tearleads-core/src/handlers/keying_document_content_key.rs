@@ -10,7 +10,7 @@
 use tearleads_proto::v1 as proto;
 
 use crate::CoreError;
-use crate::handlers::answer::{digest_outcome_of, outcome_of};
+use crate::handlers::answer::respond;
 use crate::handlers::request::invalid;
 use crate::keying::document::{
     self, BridgeBinding, DocumentContentKeyBundle, DocumentContentKeyBundleInput,
@@ -94,8 +94,7 @@ fn refusal_of(answer: KeyingResult<()>) -> Option<proto::KeyingRefusal> {
 pub(super) fn normalize_bundle(
     request: &proto::NormalizeDocumentContentKeyBundleRequest,
 ) -> Result<proto::NormalizeDocumentContentKeyBundleResponse, CoreError> {
-    use proto::normalize_document_content_key_bundle_response::Outcome;
-    let answer = read_artifact(request.bundle.as_ref(), "bundle", |bundle| {
+    read_artifact(request.bundle.as_ref(), "bundle", |bundle| {
         let bundle = if request.signed {
             DocumentContentKeyBundle::normalize_signed(bundle)?
         } else {
@@ -103,31 +102,25 @@ pub(super) fn normalize_bundle(
         };
         bundle.guard()?;
         Ok(bundle_view(&bundle))
-    })?;
-    Ok(proto::NormalizeDocumentContentKeyBundleResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 pub(super) fn bundle_hash(
     request: &proto::DocumentContentKeyBundleHashRequest,
 ) -> Result<proto::DocumentContentKeyBundleHashResponse, CoreError> {
-    use proto::document_content_key_bundle_hash_response::Outcome;
-    let answer = read_artifact(
+    read_artifact(
         request.bundle.as_ref(),
         "bundle",
         document::document_content_key_bundle_hash,
-    )?;
-    Ok(proto::DocumentContentKeyBundleHashResponse {
-        outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
-    })
+    )
+    .map(respond)
 }
 
 pub(super) fn bundle_signing_input(
     request: &proto::DocumentContentKeyBundleSigningInputRequest,
 ) -> Result<proto::DocumentContentKeyBundleSigningInputResponse, CoreError> {
-    use proto::document_content_key_bundle_signing_input_response::Outcome;
-    let answer = read_artifact(request.bundle.as_ref(), "bundle", |bundle| {
+    read_artifact(request.bundle.as_ref(), "bundle", |bundle| {
         let bundle = DocumentContentKeyBundle::normalize_unsigned(bundle)?;
         // The frame's guard refuses what the bundle's would, in the words
         // the signer met.
@@ -136,16 +129,13 @@ pub(super) fn bundle_signing_input(
             bundle: Some(bundle_view(&bundle)),
             signing_bytes,
         })
-    })?;
-    Ok(proto::DocumentContentKeyBundleSigningInputResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 pub(super) fn verify_bundle(
     request: &proto::VerifyDocumentContentKeyBundleRequest,
 ) -> Result<proto::VerifyDocumentContentKeyBundleResponse, CoreError> {
-    use proto::verify_document_content_key_bundle_response::Outcome;
     let sealed_text = sealed_text(request.sealed_in_parts.as_ref(), true)?;
     let mut obligations = Obligations::new();
     let answer = read_artifacts(
@@ -190,37 +180,31 @@ pub(super) fn verify_bundle(
     )?;
     Ok(proto::VerifyDocumentContentKeyBundleResponse {
         obligations: obligations.into_wire(),
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
+        ..respond(answer)
     })
 }
 
 pub(super) fn normalize_keyring(
     request: &proto::NormalizeDocumentContentKeyKeyringRequest,
 ) -> Result<proto::NormalizeDocumentContentKeyKeyringResponse, CoreError> {
-    use proto::normalize_document_content_key_keyring_response::Outcome;
     let sealed_text = sealed_text(request.sealed_in_parts.as_ref(), false)?;
-    let answer = read_artifact(request.keyring.as_ref(), "keyring", |keyring| {
+    read_artifact(request.keyring.as_ref(), "keyring", |keyring| {
         let keyring = DocumentContentKeyKeyring::normalize(keyring, sealed_text)?;
         keyring.guard()?;
         Ok(keyring_view(&keyring))
-    })?;
-    Ok(proto::NormalizeDocumentContentKeyKeyringResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 pub(super) fn keyring_hash(
     request: &proto::DocumentContentKeyKeyringHashRequest,
 ) -> Result<proto::DocumentContentKeyKeyringHashResponse, CoreError> {
-    use proto::document_content_key_keyring_hash_response::Outcome;
-    let answer = read_artifact(
+    read_artifact(
         request.keyring.as_ref(),
         "keyring",
         document::document_content_key_keyring_hash,
-    )?;
-    Ok(proto::DocumentContentKeyKeyringHashResponse {
-        outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
-    })
+    )
+    .map(respond)
 }
 
 pub(super) fn check_sealed_keyring_length(
@@ -238,12 +222,9 @@ pub(super) fn check_sealed_keyring_length(
 pub(super) fn expected_sealed_keyring_bytes(
     content_key_epoch: f64,
 ) -> proto::ExpectedSealedDocumentContentKeyKeyringBytesResponse {
-    use proto::expected_sealed_document_content_key_keyring_bytes_response::Outcome;
     let answer = document::expected_sealed_keyring_bytes(content_key_epoch)
         .map(|bytes| u32::try_from(bytes).unwrap_or(u32::MAX));
-    proto::ExpectedSealedDocumentContentKeyKeyringBytesResponse {
-        outcome: Some(outcome_of(answer, Outcome::ByteLength, Outcome::Refusal)),
-    }
+    respond(answer)
 }
 
 pub(super) fn measure_sealed_keyring_part(
@@ -288,31 +269,23 @@ pub(super) fn check_keyring_entry(
 pub(super) fn normalize_bridge(
     request: &proto::NormalizeDocumentContentKeyPredecessorBridgeRequest,
 ) -> Result<proto::NormalizeDocumentContentKeyPredecessorBridgeResponse, CoreError> {
-    use proto::normalize_document_content_key_predecessor_bridge_response::Outcome;
-    let answer = read_artifact(request.bridge.as_ref(), "bridge", |bridge| {
+    read_artifact(request.bridge.as_ref(), "bridge", |bridge| {
         let bridge = DocumentContentKeyPredecessorBridge::normalize(bridge)?;
         bridge.guard()?;
         Ok(bridge_view(&bridge))
-    })?;
-    Ok(
-        proto::NormalizeDocumentContentKeyPredecessorBridgeResponse {
-            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
-        },
-    )
+    })
+    .map(respond)
 }
 
 pub(super) fn bridge_hash(
     request: &proto::DocumentContentKeyPredecessorBridgeHashRequest,
 ) -> Result<proto::DocumentContentKeyPredecessorBridgeHashResponse, CoreError> {
-    use proto::document_content_key_predecessor_bridge_hash_response::Outcome;
-    let answer = read_artifact(
+    read_artifact(
         request.bridge.as_ref(),
         "bridge",
         document::document_content_key_predecessor_bridge_hash,
-    )?;
-    Ok(proto::DocumentContentKeyPredecessorBridgeHashResponse {
-        outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
-    })
+    )
+    .map(respond)
 }
 
 pub(super) fn check_bridge_binding(

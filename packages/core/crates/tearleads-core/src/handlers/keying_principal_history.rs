@@ -12,7 +12,7 @@ use tearleads_proto::v1::{
 
 use super::policy::order;
 use crate::CoreError;
-use crate::handlers::request::invalid;
+use crate::handlers::request::{invalid, judge_artifact};
 use crate::keying::limits::{MAX_KEYING_ARTIFACT_JSON_LENGTH, PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT};
 use crate::keying::principal::history::{
     HistoryIndex, HistoryPageAccepted, HistoryPageFailure, HistoryPageInput, HistoryPageRefusal,
@@ -212,12 +212,10 @@ pub(super) fn verify_references(
     request: &VerifyPrincipalPolicyHistoryReferencesRequest,
 ) -> Result<VerifyPrincipalPolicyHistoryReferencesResponse, CoreError> {
     use verify_principal_policy_history_references_response::Outcome;
-    let mut fault = None;
-    let answer = read_artifact(request.selection.as_ref(), "selection", |selection| {
-        let Some(selection) = selection.as_record() else {
-            fault = Some(MalformedHistory("selection must be an object"));
-            return KeyingResult::Ok(Vec::new());
-        };
+    let answer = judge_artifact(request.selection.as_ref(), "selection", |selection| {
+        let selection = selection
+            .as_record()
+            .ok_or_else(|| invalid("selection must be an object"))?;
         let root = selection
             .get("indexRootHash")
             .well_formed_str()
@@ -225,8 +223,7 @@ pub(super) fn verify_references(
         let tree_size = selection.get("treeSize").as_number();
         let items = selection.get("items").as_array();
         let (Some(index_root), Some(tree_size), Some(items)) = (root, tree_size, items) else {
-            fault = Some(MalformedHistory("a selection is from a verified history"));
-            return Ok(Vec::new());
+            return Err(invalid("a selection is from a verified history"));
         };
         let items: Vec<_> = items.iter().collect();
         let input = HistoryReferencesInput {
@@ -234,14 +231,8 @@ pub(super) fn verify_references(
             tree_size,
             items: &items,
         };
-        verify_history_references(&input).unwrap_or_else(|what| {
-            fault = Some(what);
-            Ok(Vec::new())
-        })
+        verify_history_references(&input).map_err(malformed)
     })?;
-    if let Some(what) = fault {
-        return Err(malformed(what));
-    }
     Ok(VerifyPrincipalPolicyHistoryReferencesResponse {
         outcome: Some(match answer {
             Ok(places) => Outcome::Value(PrincipalPolicyChainVerified {

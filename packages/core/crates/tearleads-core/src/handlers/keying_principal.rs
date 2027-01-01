@@ -5,31 +5,11 @@
 //! [`read_artifact`]. A refusal is an answer, carried in the response; only a
 //! request that is not well-formed is an RPC error.
 
-use tearleads_proto::v1 as proto;
-use tearleads_proto::v1::{
-    NormalizePrincipalCollectionRequest, NormalizePrincipalCollectionResponse,
-    NormalizePrincipalPolicyChainEntryRequest, NormalizePrincipalPolicyChainEntryResponse,
-    NormalizePrincipalStateRequest, NormalizePrincipalStateResponse,
-    OrganizationLeaveRequestFrameRequest, OrganizationLeaveRequestFrameResponse,
-    OrganizationReplacementFrameRequest, OrganizationReplacementFrameResponse,
-    OrganizationReplacementVerified, PrincipalCollectionRootRequest,
-    PrincipalCollectionRootResponse, PrincipalHistoryIndexLeafRequest,
-    PrincipalHistoryIndexLeafResponse, PrincipalKeyingServiceHandler, PrincipalStateHashRequest,
-    PrincipalStateHashResponse, VerifyOrganizationReplacementRequest,
-    VerifyOrganizationReplacementResponse, VerifyPrincipalPolicyChainRequest,
-    VerifyPrincipalPolicyChainResponse, VerifyPrincipalPolicyHistoryPageRequest,
-    VerifyPrincipalPolicyHistoryPageResponse, VerifyPrincipalPolicyHistoryReferencesRequest,
-    VerifyPrincipalPolicyHistoryReferencesResponse, VerifySignedPrincipalStateRequest,
-    VerifySignedPrincipalStateResponse, normalize_principal_collection_response,
-    normalize_principal_state_response, organization_leave_request_frame_response,
-    organization_replacement_frame_response, principal_collection_root_response,
-    principal_history_index_leaf_response, principal_state_hash_response,
-    verify_organization_replacement_response, verify_signed_principal_state_response,
-};
+use tearleads_proto::v1::{self as proto, PrincipalKeyingServiceHandler};
 
 use crate::CoreError;
-use crate::handlers::answer::{digest_outcome_of, outcome_of};
-use crate::handlers::request::invalid;
+use crate::handlers::answer::respond;
+use crate::handlers::request::{invalid, judge_artifact};
 use crate::keying::principal::{
     self, CollectionCarry, PrincipalCollectionKind, PrincipalState, RootStep,
 };
@@ -64,50 +44,41 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
 
     fn principal_history_index_leaf(
         &self,
-        request: PrincipalHistoryIndexLeafRequest,
-    ) -> Result<PrincipalHistoryIndexLeafResponse, Self::Error> {
-        use principal_history_index_leaf_response::Outcome;
-        let answer = read_artifact(
+        request: proto::PrincipalHistoryIndexLeafRequest,
+    ) -> Result<proto::PrincipalHistoryIndexLeafResponse, Self::Error> {
+        read_artifact(
             request.state.as_ref(),
             "state",
             principal::history_index_leaf,
-        )?;
-        Ok(PrincipalHistoryIndexLeafResponse {
-            outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
-        })
+        )
+        .map(respond)
     }
 
     fn normalize_principal_state(
         &self,
-        request: NormalizePrincipalStateRequest,
-    ) -> Result<NormalizePrincipalStateResponse, Self::Error> {
-        use normalize_principal_state_response::Outcome;
-        let answer = read_artifact(request.state.as_ref(), "state", |state| {
+        request: proto::NormalizePrincipalStateRequest,
+    ) -> Result<proto::NormalizePrincipalStateResponse, Self::Error> {
+        read_artifact(request.state.as_ref(), "state", |state| {
             PrincipalState::normalize(state).map(|state| state.frame())
-        })?;
-        Ok(NormalizePrincipalStateResponse {
-            outcome: Some(outcome_of(answer, Outcome::Frame, Outcome::Refusal)),
         })
+        .map(respond)
     }
 
     fn principal_state_hash(
         &self,
-        request: PrincipalStateHashRequest,
-    ) -> Result<PrincipalStateHashResponse, Self::Error> {
-        use principal_state_hash_response::Outcome;
-        let answer = read_artifact(request.state.as_ref(), "state", |state| {
+        request: proto::PrincipalStateHashRequest,
+    ) -> Result<proto::PrincipalStateHashResponse, Self::Error> {
+        read_artifact(request.state.as_ref(), "state", |state| {
             PrincipalState::normalize(state).map(|state| state.hash())
-        })?;
-        Ok(PrincipalStateHashResponse {
-            outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
         })
+        .map(respond)
     }
 
     fn verify_signed_principal_state(
         &self,
-        request: VerifySignedPrincipalStateRequest,
-    ) -> Result<VerifySignedPrincipalStateResponse, Self::Error> {
-        use verify_signed_principal_state_response::Outcome;
+        request: proto::VerifySignedPrincipalStateRequest,
+    ) -> Result<proto::VerifySignedPrincipalStateResponse, Self::Error> {
+        use proto::verify_signed_principal_state_response::Outcome;
         let mut obligations = Obligations::new();
         let answer = read_artifact(request.state.as_ref(), "state", |state| {
             principal::verify_signed_principal_state(state, &request.public_key, &mut obligations)
@@ -127,7 +98,7 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             }
             (Err(refusal), _) => Outcome::Refusal(refusal.into()),
         };
-        Ok(VerifySignedPrincipalStateResponse {
+        Ok(proto::VerifySignedPrincipalStateResponse {
             obligations: obligations.into_wire(),
             outcome: Some(outcome),
         })
@@ -135,25 +106,14 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
 
     fn normalize_principal_collection(
         &self,
-        request: NormalizePrincipalCollectionRequest,
-    ) -> Result<NormalizePrincipalCollectionResponse, Self::Error> {
-        use normalize_principal_collection_response::Outcome;
+        request: proto::NormalizePrincipalCollectionRequest,
+    ) -> Result<proto::NormalizePrincipalCollectionResponse, Self::Error> {
+        use proto::normalize_principal_collection_response::Outcome;
         let kind = collection_kind(request.kind)?;
-        // A run that does not follow the one before it is a malformed
-        // request. It is kept apart from the verifier's answer, which
-        // `read_artifact` must see as the refusal or the value it is.
-        let mut malformed = None;
-        let answer = read_artifact(request.items.as_ref(), "items", |items| {
+        let answer = judge_artifact(request.items.as_ref(), "items", |items| {
             kind.normalized_order(items, request.after_key.as_deref())
-                .unwrap_or_else(|error| {
-                    malformed = Some(error);
-                    Ok(Vec::new())
-                })
         })?;
-        if let Some(error) = malformed {
-            return Err(error);
-        }
-        Ok(NormalizePrincipalCollectionResponse {
+        Ok(proto::NormalizePrincipalCollectionResponse {
             outcome: Some(match answer {
                 Ok(order) => Outcome::Order(proto::PrincipalCollectionOrder {
                     positions: order
@@ -169,26 +129,18 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
 
     fn principal_collection_root(
         &self,
-        request: PrincipalCollectionRootRequest,
-    ) -> Result<PrincipalCollectionRootResponse, Self::Error> {
-        use principal_collection_root_response::Outcome;
+        request: proto::PrincipalCollectionRootRequest,
+    ) -> Result<proto::PrincipalCollectionRootResponse, Self::Error> {
+        use proto::principal_collection_root_response::Outcome;
         let kind = collection_kind(request.kind)?;
         let carry = request.carry.map(|carry| CollectionCarry {
             hash_state: carry.hash_state,
             last_key: carry.last_key,
         });
-        let mut malformed = None;
-        let answer = read_artifact(request.items.as_ref(), "items", |items| {
+        let answer = judge_artifact(request.items.as_ref(), "items", |items| {
             kind.root_run(items, carry.as_ref(), request.more)
-                .unwrap_or_else(|error| {
-                    malformed = Some(error);
-                    Ok(RootStep::Root([0; 32]))
-                })
         })?;
-        if let Some(error) = malformed {
-            return Err(error);
-        }
-        Ok(PrincipalCollectionRootResponse {
+        Ok(proto::PrincipalCollectionRootResponse {
             outcome: Some(match answer {
                 Ok(RootStep::Root(digest)) => Outcome::Digest(digest.to_vec()),
                 Ok(RootStep::Carry(carry)) => Outcome::Carry(proto::PrincipalCollectionCarry {
@@ -202,71 +154,60 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
 
     fn organization_replacement_frame(
         &self,
-        request: OrganizationReplacementFrameRequest,
-    ) -> Result<OrganizationReplacementFrameResponse, Self::Error> {
-        use organization_replacement_frame_response::Outcome;
-        let answer = read_artifact(
+        request: proto::OrganizationReplacementFrameRequest,
+    ) -> Result<proto::OrganizationReplacementFrameResponse, Self::Error> {
+        read_artifact(
             request.payload.as_ref(),
             "payload",
             principal::organization_replacement_frame,
-        )?;
-        Ok(OrganizationReplacementFrameResponse {
-            outcome: Some(outcome_of(answer, Outcome::Frame, Outcome::Refusal)),
-        })
+        )
+        .map(respond)
     }
 
     fn verify_organization_replacement(
         &self,
-        request: VerifyOrganizationReplacementRequest,
-    ) -> Result<VerifyOrganizationReplacementResponse, Self::Error> {
-        use verify_organization_replacement_response::Outcome;
+        request: proto::VerifyOrganizationReplacementRequest,
+    ) -> Result<proto::VerifyOrganizationReplacementResponse, Self::Error> {
         let mut obligations = Obligations::new();
         let answer = read_artifact(request.authorization.as_ref(), "authorization", |value| {
             principal::verify_organization_replacement(value, &request.public_key, &mut obligations)
         })?;
-        Ok(VerifyOrganizationReplacementResponse {
+        Ok(proto::VerifyOrganizationReplacementResponse {
             obligations: obligations.into_wire(),
-            outcome: Some(outcome_of(
-                answer,
-                |()| Outcome::Value(OrganizationReplacementVerified {}),
-                Outcome::Refusal,
-            )),
+            ..respond(answer.map(|()| proto::OrganizationReplacementVerified {}))
         })
     }
 
     fn organization_leave_request_frame(
         &self,
-        request: OrganizationLeaveRequestFrameRequest,
-    ) -> Result<OrganizationLeaveRequestFrameResponse, Self::Error> {
-        use organization_leave_request_frame_response::Outcome;
-        let answer = read_artifact(
+        request: proto::OrganizationLeaveRequestFrameRequest,
+    ) -> Result<proto::OrganizationLeaveRequestFrameResponse, Self::Error> {
+        read_artifact(
             request.payload.as_ref(),
             "payload",
             principal::organization_leave_request_frame,
-        )?;
-        Ok(OrganizationLeaveRequestFrameResponse {
-            outcome: Some(outcome_of(answer, Outcome::Frame, Outcome::Refusal)),
-        })
+        )
+        .map(respond)
     }
 
     fn normalize_principal_policy_chain_entry(
         &self,
-        request: NormalizePrincipalPolicyChainEntryRequest,
-    ) -> Result<NormalizePrincipalPolicyChainEntryResponse, Self::Error> {
+        request: proto::NormalizePrincipalPolicyChainEntryRequest,
+    ) -> Result<proto::NormalizePrincipalPolicyChainEntryResponse, Self::Error> {
         policy::normalize_chain_entry(&request)
     }
 
     fn verify_principal_policy_chain(
         &self,
-        request: VerifyPrincipalPolicyChainRequest,
-    ) -> Result<VerifyPrincipalPolicyChainResponse, Self::Error> {
+        request: proto::VerifyPrincipalPolicyChainRequest,
+    ) -> Result<proto::VerifyPrincipalPolicyChainResponse, Self::Error> {
         policy::verify_chain(&request)
     }
 
     fn verify_principal_policy_history_page(
         &self,
-        request: VerifyPrincipalPolicyHistoryPageRequest,
-    ) -> Result<VerifyPrincipalPolicyHistoryPageResponse, Self::Error> {
+        request: proto::VerifyPrincipalPolicyHistoryPageRequest,
+    ) -> Result<proto::VerifyPrincipalPolicyHistoryPageResponse, Self::Error> {
         history::verify_page(&request)
     }
 
@@ -300,8 +241,8 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
 
     fn verify_principal_policy_history_references(
         &self,
-        request: VerifyPrincipalPolicyHistoryReferencesRequest,
-    ) -> Result<VerifyPrincipalPolicyHistoryReferencesResponse, Self::Error> {
+        request: proto::VerifyPrincipalPolicyHistoryReferencesRequest,
+    ) -> Result<proto::VerifyPrincipalPolicyHistoryReferencesResponse, Self::Error> {
         history::verify_references(&request)
     }
 
@@ -367,31 +308,16 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         &self,
         request: proto::StepPrincipalPolicyRequest,
     ) -> Result<proto::StepPrincipalPolicyResponse, Self::Error> {
-        use proto::step_principal_policy_response::Outcome;
-        // A malformed step request is an RPC error, kept apart from refusals
-        // that `read_artifact` returns as verifier answers.
-        let mut malformed = None;
-        let answer = read_artifact(request.input.as_ref(), "input", |input| {
-            principal::policy::step_principal_policy(input).unwrap_or_else(|error| {
-                malformed = Some(error);
-                Ok(String::new())
-            })
-        })?;
-        if let Some(error) = malformed {
-            return Err(error);
-        }
-        let outcome = outcome_of(answer, Outcome::Json, Outcome::Refusal);
-        Ok(proto::StepPrincipalPolicyResponse {
-            outcome: Some(outcome),
-        })
+        judge_artifact(
+            request.input.as_ref(),
+            "input",
+            principal::policy::step_principal_policy,
+        )
+        .map(respond)
     }
 }
 
 // Directory names take no underscore here, so the tests sit beside this file.
-#[cfg(test)]
-#[path = "keying_principal_tests.rs"]
-mod tests;
-
 #[cfg(test)]
 #[path = "keying_principal_port_tests.rs"]
 mod port_tests;

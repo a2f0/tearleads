@@ -5,36 +5,10 @@
 //! [`read_artifact`]. A refusal is an answer, carried in the response; only a
 //! request that is not well-formed is an RPC error.
 
-use tearleads_proto::v1 as proto;
-use tearleads_proto::v1::{
-    AccessEventHashRequest, AccessEventHashResponse, AccessEventSigningInput,
-    AccessEventSigningInputRequest, AccessEventSigningInputResponse, AccessEventVerified,
-    AccessManifestCheckpointAccepted, CheckAccessManifestLocalCheckpointRequest,
-    CheckAccessManifestLocalCheckpointResponse, CheckContainerKekSealedArtifactRequest,
-    CheckContainerKekSealedArtifactResponse, ContainerAccessPartHashRequest,
-    ContainerAccessPartHashResponse, ContainerAccessStructuralHashRequest,
-    ContainerAccessStructuralHashResponse, ContainerKekPartHashRequest,
-    ContainerKekPartHashResponse, ContainerKeyingServiceHandler,
-    DeriveContainerAccessManifestRequest, DeriveContainerAccessManifestResponse,
-    DeriveContainerKekRecipientTargetsRequest, DeriveContainerKekRecipientTargetsResponse,
-    DeriveContentKeyKekTargetsRequest, DeriveContentKeyKekTargetsResponse, IdentityStateHeadValue,
-    MeasureSealedContainerKekKeyringPartRequest, MeasureSealedContainerKekKeyringPartResponse,
-    NormalizeContainerAccessEventBodyRequest, NormalizeContainerAccessEventBodyResponse,
-    NormalizeIdentityStateHeadRequest, NormalizeIdentityStateHeadResponse,
-    NormalizeReferencedPrincipalHeadRequest, NormalizeReferencedPrincipalHeadResponse,
-    NormalizeReferencedPrincipalHeadsRequest, NormalizeReferencedPrincipalHeadsResponse,
-    ReadAccessManifestRequest, ReadAccessManifestResponse, ReferencedPrincipalHeadList,
-    ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
-    VerifyAccessEventRequest, VerifyAccessEventResponse, VerifyAccessManifestRequest,
-    VerifyAccessManifestResponse, VerifyContainerAccessManifestRequest,
-    VerifyContainerAccessManifestResponse, VerifyContainerKekStateRequest,
-    VerifyContainerKekStateResponse, VerifyContainerParentEdgeRequest,
-    VerifyContainerParentEdgeResponse, VerifyIdentityStateCheckpointRequest,
-    VerifyIdentityStateCheckpointResponse, container_access_structural_hash_response,
-};
+use tearleads_proto::v1::{self as proto, ContainerKeyingServiceHandler};
 
 use crate::CoreError;
-use crate::handlers::answer::{digest_outcome_of, outcome_of};
+use crate::handlers::answer::{owed_if_accepted, respond};
 use crate::handlers::request::{ANSWER, invalid, path_within_one_part, whole_checkpoint_path};
 use crate::keying::container::access::{
     self, AccessEvent, AccessEventBody, IdentityCheckpointStanding, IdentityStateHead,
@@ -48,7 +22,9 @@ use crate::keying::{
 pub(super) struct ContainerKeyingHandler;
 
 /// A head as its answer carries it, refused if canonical JSON cannot say it.
-fn identity_head_answer(head: &IdentityStateHead<'_>) -> KeyingResult<IdentityStateHeadValue> {
+fn identity_head_answer(
+    head: &IdentityStateHead<'_>,
+) -> KeyingResult<proto::IdentityStateHeadValue> {
     head.draft().guard(ANSWER)?;
     Ok(head.into())
 }
@@ -59,9 +35,9 @@ fn verify_access_event(
     body: AccessEventBody<'_>,
     signer_public_key: &[u8],
     obligations: &mut Obligations,
-) -> KeyingResult<AccessEventVerified> {
+) -> KeyingResult<proto::AccessEventVerified> {
     let verified = access::verify_signed_access_event(body, event, signer_public_key, obligations)?;
-    Ok(AccessEventVerified {
+    Ok(proto::AccessEventVerified {
         event: Some(wire::event_value(
             &verified.event.unsigned,
             verified.event.signature.as_str(),
@@ -75,25 +51,21 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
 
     fn container_access_structural_hash(
         &self,
-        request: ContainerAccessStructuralHashRequest,
-    ) -> Result<ContainerAccessStructuralHashResponse, Self::Error> {
-        use container_access_structural_hash_response::Outcome;
-        let answer = read_artifact(
+        request: proto::ContainerAccessStructuralHashRequest,
+    ) -> Result<proto::ContainerAccessStructuralHashResponse, Self::Error> {
+        read_artifact(
             request.structural.as_ref(),
             "structural",
             container::container_access_structural_hash,
-        )?;
-        Ok(ContainerAccessStructuralHashResponse {
-            outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
-        })
+        )
+        .map(respond)
     }
 
     fn verify_access_event(
         &self,
-        request: VerifyAccessEventRequest,
-    ) -> Result<VerifyAccessEventResponse, Self::Error> {
-        use tearleads_proto::v1::verify_access_event_request::BodySource;
-        use tearleads_proto::v1::verify_access_event_response::Outcome;
+        request: proto::VerifyAccessEventRequest,
+    ) -> Result<proto::VerifyAccessEventResponse, Self::Error> {
+        use proto::verify_access_event_request::BodySource;
         let mut obligations = Obligations::new();
         let key = request.signer_public_key.as_slice();
         let answer = match request.body_source.as_ref() {
@@ -112,76 +84,58 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             }
             None => return Err(invalid("body is required")),
         };
-        Ok(match answer {
-            Ok(value) => VerifyAccessEventResponse {
-                obligations: obligations.into_wire(),
-                outcome: Some(Outcome::Value(value)),
-            },
-            // The verifier refuses before it reaches the signature or not at
-            // all, so a refusal is the whole answer.
-            Err(refusal) => VerifyAccessEventResponse {
-                obligations: Vec::new(),
-                outcome: Some(Outcome::Refusal(refusal.into())),
-            },
+        Ok(proto::VerifyAccessEventResponse {
+            obligations: owed_if_accepted(&answer, obligations),
+            ..respond(answer)
         })
     }
 
     fn access_event_hash(
         &self,
-        request: AccessEventHashRequest,
-    ) -> Result<AccessEventHashResponse, Self::Error> {
-        use tearleads_proto::v1::access_event_hash_response::Outcome;
-        let answer = read_artifact(request.event.as_ref(), "event", |event| {
+        request: proto::AccessEventHashRequest,
+    ) -> Result<proto::AccessEventHashResponse, Self::Error> {
+        read_artifact(request.event.as_ref(), "event", |event| {
             access::access_event_hash(&AccessEvent::normalize(event)?)
-        })?;
-        Ok(AccessEventHashResponse {
-            outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
         })
+        .map(respond)
     }
 
     fn access_event_signing_input(
         &self,
-        request: AccessEventSigningInputRequest,
-    ) -> Result<AccessEventSigningInputResponse, Self::Error> {
-        use tearleads_proto::v1::access_event_signing_input_response::Outcome;
-        let answer = read_artifact(request.event.as_ref(), "event", |event| {
+        request: proto::AccessEventSigningInputRequest,
+    ) -> Result<proto::AccessEventSigningInputResponse, Self::Error> {
+        read_artifact(request.event.as_ref(), "event", |event| {
             let event = UnsignedAccessEvent::normalize(event)?;
-            Ok(AccessEventSigningInput {
+            Ok(proto::AccessEventSigningInput {
                 signing_bytes: access::access_event_signing_bytes(&event)?,
                 event: Some(wire::event_value(&event, "")),
             })
-        })?;
-        Ok(AccessEventSigningInputResponse {
-            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
+        .map(respond)
     }
 
     fn normalize_referenced_principal_head(
         &self,
-        request: NormalizeReferencedPrincipalHeadRequest,
-    ) -> Result<NormalizeReferencedPrincipalHeadResponse, Self::Error> {
-        use tearleads_proto::v1::normalize_referenced_principal_head_response::Outcome;
-        let answer = read_artifact(request.head.as_ref(), "head", |head| {
+        request: proto::NormalizeReferencedPrincipalHeadRequest,
+    ) -> Result<proto::NormalizeReferencedPrincipalHeadResponse, Self::Error> {
+        read_artifact(request.head.as_ref(), "head", |head| {
             let head = access::normalize_referenced_principal_head(head)?;
             head.draft().guard(ANSWER)?;
             Ok((&head).into())
-        })?;
-        Ok(NormalizeReferencedPrincipalHeadResponse {
-            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
+        .map(respond)
     }
 
     fn normalize_referenced_principal_heads(
         &self,
-        request: NormalizeReferencedPrincipalHeadsRequest,
-    ) -> Result<NormalizeReferencedPrincipalHeadsResponse, Self::Error> {
-        use tearleads_proto::v1::normalize_referenced_principal_heads_response::Outcome;
+        request: proto::NormalizeReferencedPrincipalHeadsRequest,
+    ) -> Result<proto::NormalizeReferencedPrincipalHeadsResponse, Self::Error> {
         let after = request
             .after
             .as_ref()
             .map(wire::principal_key)
             .transpose()?;
-        let answer = read_artifact(request.heads.as_ref(), "heads", |heads| {
+        read_artifact(request.heads.as_ref(), "heads", |heads| {
             let Some(heads) = heads.as_array() else {
                 return refuse_error("referenced principal heads must be an array");
             };
@@ -189,42 +143,36 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
                 access::normalize_referenced_principal_heads_after(heads.iter(), after.as_ref())?;
             Draft::Array(heads.iter().map(ReferencedPrincipalHead::draft).collect())
                 .guard(ANSWER)?;
-            Ok(ReferencedPrincipalHeadList {
+            Ok(proto::ReferencedPrincipalHeadList {
                 heads: heads.iter().map(Into::into).collect(),
             })
-        })?;
-        Ok(NormalizeReferencedPrincipalHeadsResponse {
-            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
+        .map(respond)
     }
 
     fn read_access_manifest(
         &self,
-        request: ReadAccessManifestRequest,
-    ) -> Result<ReadAccessManifestResponse, Self::Error> {
-        use tearleads_proto::v1::read_access_manifest_response::Outcome;
+        request: proto::ReadAccessManifestRequest,
+    ) -> Result<proto::ReadAccessManifestResponse, Self::Error> {
         let expected = request.expected_manifest_hash.as_ref();
-        let answer = wire::read_manifest(request.source.as_ref(), None, |manifest, _| {
+        wire::read_manifest(request.source.as_ref(), None, |manifest, _| {
             if expected.is_some() {
                 access::verify_access_manifest_snapshot(&manifest, wire::cited(expected))?;
             }
             Ok((&manifest).into())
-        })?;
-        Ok(ReadAccessManifestResponse {
-            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
+        .map(respond)
     }
 
     fn verify_access_manifest(
         &self,
-        request: VerifyAccessManifestRequest,
-    ) -> Result<VerifyAccessManifestResponse, Self::Error> {
-        use tearleads_proto::v1::verify_access_manifest_response::Outcome;
+        request: proto::VerifyAccessManifestRequest,
+    ) -> Result<proto::VerifyAccessManifestResponse, Self::Error> {
         let expectations = wire::expectations(&request);
         let checkpoint = request.checkpoint.as_ref();
         whole_checkpoint_path(checkpoint)?;
         let predecessors = wire::links(checkpoint);
-        let answer = wire::read_manifest(
+        wire::read_manifest(
             request.source.as_ref(),
             checkpoint.and_then(|path| path.local_checkpoint.as_ref()),
             |manifest, local_checkpoint| {
@@ -233,17 +181,15 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
                 access::verify_access_manifest(&manifest, &expectations, path.as_ref())?;
                 Ok((&manifest).into())
             },
-        )?;
-        Ok(VerifyAccessManifestResponse {
-            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
-        })
+        )
+        .map(respond)
     }
 
     fn check_access_manifest_local_checkpoint(
         &self,
-        request: CheckAccessManifestLocalCheckpointRequest,
-    ) -> Result<CheckAccessManifestLocalCheckpointResponse, Self::Error> {
-        use tearleads_proto::v1::check_access_manifest_local_checkpoint_response::Outcome;
+        request: proto::CheckAccessManifestLocalCheckpointRequest,
+    ) -> Result<proto::CheckAccessManifestLocalCheckpointResponse, Self::Error> {
+        use proto::check_access_manifest_local_checkpoint_response::Outcome;
         let current = request
             .current
             .as_ref()
@@ -264,10 +210,10 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
                 Ok(resume.map(wire::resume_wire))
             },
         )?;
-        Ok(CheckAccessManifestLocalCheckpointResponse {
+        Ok(proto::CheckAccessManifestLocalCheckpointResponse {
             outcome: Some(match answer {
                 Ok(Some(resume)) => Outcome::Resume(resume),
-                Ok(None) => Outcome::Value(AccessManifestCheckpointAccepted {}),
+                Ok(None) => Outcome::Value(proto::AccessManifestCheckpointAccepted {}),
                 Err(refusal) => Outcome::Refusal(refusal.into()),
             }),
         })
@@ -275,22 +221,19 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
 
     fn normalize_identity_state_head(
         &self,
-        request: NormalizeIdentityStateHeadRequest,
-    ) -> Result<NormalizeIdentityStateHeadResponse, Self::Error> {
-        use tearleads_proto::v1::normalize_identity_state_head_response::Outcome;
-        let answer = read_artifact(request.head.as_ref(), "head", |head| {
+        request: proto::NormalizeIdentityStateHeadRequest,
+    ) -> Result<proto::NormalizeIdentityStateHeadResponse, Self::Error> {
+        read_artifact(request.head.as_ref(), "head", |head| {
             identity_head_answer(&IdentityStateHead::normalize(head)?)
-        })?;
-        Ok(NormalizeIdentityStateHeadResponse {
-            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
+        .map(respond)
     }
 
     fn verify_identity_state_checkpoint(
         &self,
-        request: VerifyIdentityStateCheckpointRequest,
-    ) -> Result<VerifyIdentityStateCheckpointResponse, Self::Error> {
-        use tearleads_proto::v1::verify_identity_state_checkpoint_response::Outcome;
+        request: proto::VerifyIdentityStateCheckpointRequest,
+    ) -> Result<proto::VerifyIdentityStateCheckpointResponse, Self::Error> {
+        use proto::verify_identity_state_checkpoint_response::Outcome;
         let head = (request.head.as_ref(), "head");
         let local_checkpoint = (request.local_checkpoint.as_ref(), "local_checkpoint");
         let answer = match request.checkpoint_predecessors.as_ref() {
@@ -322,43 +265,43 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
                 }
             })?,
         };
-        Ok(VerifyIdentityStateCheckpointResponse {
+        Ok(proto::VerifyIdentityStateCheckpointResponse {
             outcome: Some(answer.unwrap_or_else(|refusal| Outcome::Refusal(refusal.into()))),
         })
     }
 
     fn normalize_container_access_event_body(
         &self,
-        request: NormalizeContainerAccessEventBodyRequest,
-    ) -> Result<NormalizeContainerAccessEventBodyResponse, Self::Error> {
+        request: proto::NormalizeContainerAccessEventBodyRequest,
+    ) -> Result<proto::NormalizeContainerAccessEventBodyResponse, Self::Error> {
         grants::normalize_body(&request)
     }
 
     fn derive_container_access_manifest(
         &self,
-        request: DeriveContainerAccessManifestRequest,
-    ) -> Result<DeriveContainerAccessManifestResponse, Self::Error> {
+        request: proto::DeriveContainerAccessManifestRequest,
+    ) -> Result<proto::DeriveContainerAccessManifestResponse, Self::Error> {
         grants::derive_manifest(&request)
     }
 
     fn container_access_part_hash(
         &self,
-        request: ContainerAccessPartHashRequest,
-    ) -> Result<ContainerAccessPartHashResponse, Self::Error> {
+        request: proto::ContainerAccessPartHashRequest,
+    ) -> Result<proto::ContainerAccessPartHashResponse, Self::Error> {
         grants::part_hash(&request)
     }
 
     fn verify_container_access_manifest(
         &self,
-        request: VerifyContainerAccessManifestRequest,
-    ) -> Result<VerifyContainerAccessManifestResponse, Self::Error> {
+        request: proto::VerifyContainerAccessManifestRequest,
+    ) -> Result<proto::VerifyContainerAccessManifestResponse, Self::Error> {
         grants::verify_manifest(&request)
     }
 
     fn resolve_container_path_access(
         &self,
-        request: ResolveContainerPathAccessRequest,
-    ) -> Result<ResolveContainerPathAccessResponse, Self::Error> {
+        request: proto::ResolveContainerPathAccessRequest,
+    ) -> Result<proto::ResolveContainerPathAccessResponse, Self::Error> {
         grants::resolve_path_access(&request)
     }
 
@@ -378,50 +321,50 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
 
     fn verify_container_parent_edge(
         &self,
-        request: VerifyContainerParentEdgeRequest,
-    ) -> Result<VerifyContainerParentEdgeResponse, Self::Error> {
+        request: proto::VerifyContainerParentEdgeRequest,
+    ) -> Result<proto::VerifyContainerParentEdgeResponse, Self::Error> {
         grants::verify_parent_edge(&request)
     }
 
     fn verify_container_kek_state(
         &self,
-        request: VerifyContainerKekStateRequest,
-    ) -> Result<VerifyContainerKekStateResponse, Self::Error> {
+        request: proto::VerifyContainerKekStateRequest,
+    ) -> Result<proto::VerifyContainerKekStateResponse, Self::Error> {
         kek::verify_state(&request)
     }
 
     fn derive_container_kek_recipient_targets(
         &self,
-        request: DeriveContainerKekRecipientTargetsRequest,
-    ) -> Result<DeriveContainerKekRecipientTargetsResponse, Self::Error> {
+        request: proto::DeriveContainerKekRecipientTargetsRequest,
+    ) -> Result<proto::DeriveContainerKekRecipientTargetsResponse, Self::Error> {
         kek::derive_recipient_targets(&request)
     }
 
     fn container_kek_part_hash(
         &self,
-        request: ContainerKekPartHashRequest,
-    ) -> Result<ContainerKekPartHashResponse, Self::Error> {
+        request: proto::ContainerKekPartHashRequest,
+    ) -> Result<proto::ContainerKekPartHashResponse, Self::Error> {
         kek::part_hash(&request)
     }
 
     fn derive_content_key_kek_targets(
         &self,
-        request: DeriveContentKeyKekTargetsRequest,
-    ) -> Result<DeriveContentKeyKekTargetsResponse, Self::Error> {
+        request: proto::DeriveContentKeyKekTargetsRequest,
+    ) -> Result<proto::DeriveContentKeyKekTargetsResponse, Self::Error> {
         kek_sealed::derive_content_key_targets(&request)
     }
 
     fn measure_sealed_container_kek_keyring_part(
         &self,
-        request: MeasureSealedContainerKekKeyringPartRequest,
-    ) -> Result<MeasureSealedContainerKekKeyringPartResponse, Self::Error> {
+        request: proto::MeasureSealedContainerKekKeyringPartRequest,
+    ) -> Result<proto::MeasureSealedContainerKekKeyringPartResponse, Self::Error> {
         kek_sealed::measure_sealed_keyring_part(&request)
     }
 
     fn check_container_kek_sealed_artifact(
         &self,
-        request: CheckContainerKekSealedArtifactRequest,
-    ) -> Result<CheckContainerKekSealedArtifactResponse, Self::Error> {
+        request: proto::CheckContainerKekSealedArtifactRequest,
+    ) -> Result<proto::CheckContainerKekSealedArtifactResponse, Self::Error> {
         kek_sealed::check_sealed_artifact(&request)
     }
 }
@@ -451,10 +394,6 @@ mod kek_sealed_tests;
 #[cfg(test)]
 #[path = "keying_container_kek_tests.rs"]
 mod kek_tests;
-
-#[cfg(test)]
-#[path = "keying_container_tests.rs"]
-mod tests;
 
 #[cfg(test)]
 #[path = "keying_container_access_tests.rs"]

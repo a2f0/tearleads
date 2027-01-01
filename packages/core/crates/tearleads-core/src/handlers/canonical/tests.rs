@@ -1,4 +1,7 @@
-use tearleads_proto::v1::{ErrorCode, KeyingRefusal, KeyingVerificationCode as WireCode};
+use tearleads_proto::v1::{
+    ErrorCode, KeyingRefusal, KeyingVerificationCode as WireCode, canonicalize_json_response,
+    check_signed_name_response, keying_domain_frame_response, keying_domain_hash_response,
+};
 
 use super::*;
 use crate::encode_lower_hex;

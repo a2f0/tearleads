@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+
+use serde_json::json;
 use tearleads_proto::v1::{
     ArtifactJson, CheckUserDeviceStateSignatureRequest, CheckUserDeviceStateSignatureResponse,
     JsValueKind, KeyingVerificationCode, NormalizeUserDeviceStateRequest,
@@ -9,7 +12,8 @@ use tearleads_proto::v1::{
 
 use crate::canonical::parse_canonical_json;
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_verification_refusal, noted_artifact, rpc_call,
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, noted_artifact,
+    rpc_call,
 };
 use crate::keying::base64::decode_canonical_base64;
 use crate::keying::device::vector_scene::scene_json;
@@ -90,14 +94,11 @@ fn a_chain_is_answered_with_what_its_links_add_and_the_signatures_left_to_check(
 fn a_refusal_before_any_signature_is_the_whole_answer() {
     let response = verify_chain(&chain_request(&[1])).unwrap();
     assert_eq!(response.obligations.len(), 0);
-    let Some(verify_user_device_chain_response::Outcome::Refusal(refusal)) = response.outcome
-    else {
-        panic!("expected a refusal, got {:?}", response.outcome);
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        response.outcome,
+        verify_user_device_chain_response::Outcome::Refusal,
         KeyingVerificationCode::StalePredecessor,
-        "user device state transition refused: version_not_contiguous",
+        "user device state transition refused: version_not_contiguous"
     );
 }
 
@@ -114,14 +115,11 @@ fn a_refusal_at_a_later_link_follows_the_signatures_of_the_links_before_it() {
 #[test]
 fn a_chain_of_no_link_and_no_progress_has_no_genesis() {
     let response = verify_chain(&chain_request(&[])).unwrap();
-    let Some(verify_user_device_chain_response::Outcome::Refusal(refusal)) = response.outcome
-    else {
-        panic!("expected a refusal, got {:?}", response.outcome);
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        response.outcome,
+        verify_user_device_chain_response::Outcome::Refusal,
         KeyingVerificationCode::MissingDependency,
-        "user device chain has no genesis state",
+        "user device chain has no genesis state"
     );
     // One link at a time, there is no chain to miss a genesis.
     let mut one_link = chain_request(&[]);
@@ -186,6 +184,62 @@ fn normalize(state: ArtifactJson, signed: bool) -> normalize_user_device_state_r
     let response: NormalizeUserDeviceStateResponse =
         rpc_call(&format!("{SERVICE}/NormalizeUserDeviceState"), &request).unwrap();
     response.outcome.unwrap()
+}
+
+#[test]
+fn a_state_is_answered_with_each_of_its_fields() {
+    use normalize_user_device_state_response::Outcome;
+    let mut labels = 0;
+    for position in 0..3 {
+        let text = scene_json(&format!("bundles.{position}.link.state"));
+        let Outcome::Value(normalized) = normalize(artifact(&text), true) else {
+            panic!("expected state {position}");
+        };
+        let state = normalized.state.unwrap();
+        let devices = state.devices.iter().map(|device| {
+            labels += usize::from(device.encrypted_label.is_some());
+            let fields = [
+                ("deviceId", Some(&device.device_id)),
+                (
+                    "signingKeyFingerprint",
+                    Some(&device.signing_key_fingerprint),
+                ),
+                (
+                    "encapsulationKeyFingerprint",
+                    Some(&device.encapsulation_key_fingerprint),
+                ),
+                ("addedAt", Some(&device.added_at)),
+                ("encryptedLabel", device.encrypted_label.as_ref()),
+                ("encryptedDescriptor", device.encrypted_descriptor.as_ref()),
+            ];
+            BTreeMap::from(fields)
+        });
+        let answered = json!({
+            "userId": state.user_id,
+            "version": state.version,
+            "prevStateHash": state.prev_state_hash,
+            "keyEpoch": state.key_epoch,
+            "devices": devices.collect::<Vec<_>>(),
+            "rootSigningKeyFingerprint": state.root_signing_key_fingerprint,
+            "rootRecoveryKeyFingerprint": state.root_recovery_key_fingerprint,
+            "userEncryptionKeyFingerprint": state.user_encryption_key_fingerprint,
+            "keyEnvelopesHash": state.key_envelopes_hash,
+            "sealedUserKeyringHash": state.sealed_user_keyring_hash,
+            "signedAt": state.signed_at,
+            "signerKind": state.signer_kind,
+            "signerDeviceId": state.signer_device_id,
+            "signerKeyFingerprint": state.signer_key_fingerprint,
+        });
+        let mut signed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let fields = signed.as_object_mut().unwrap();
+        fields.remove("signature").unwrap();
+        fields.remove("suite").unwrap();
+        for number in ["version", "keyEpoch"] {
+            fields[number] = json!(fields[number].as_f64());
+        }
+        assert_eq!(answered, signed, "state {position}");
+    }
+    assert!(labels > 0);
 }
 
 #[test]
@@ -260,13 +314,11 @@ fn a_state_s_signature_is_an_obligation_under_the_key_its_signer_fields_name() {
 
     let other = check_signature("stranger.signingPublicKey");
     assert_eq!(other.obligations.len(), 0);
-    let Some(Outcome::Refusal(refusal)) = other.outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        other.outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::SignerMismatch,
-        "user device state signer fingerprint does not match the signer public key",
+        "user device state signer fingerprint does not match the signer public key"
     );
 }
 

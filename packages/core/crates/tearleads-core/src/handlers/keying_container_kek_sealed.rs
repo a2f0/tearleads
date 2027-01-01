@@ -9,7 +9,7 @@ use tearleads_proto::v1::{
     SealedContainerKekKeyringText,
 };
 
-use crate::handlers::answer::outcome_of;
+use crate::handlers::answer::respond;
 use crate::handlers::request::invalid;
 use crate::keying::container::kek::{
     self, BlobContentKeyTarget, BlobKekTargets, ContainerKekKeyring, ContainerKekPredecessorBridge,
@@ -96,22 +96,19 @@ pub(super) fn derive_content_key_targets(
     request: &DeriveContentKeyKekTargetsRequest,
 ) -> Result<DeriveContentKeyKekTargetsResponse, CoreError> {
     use tearleads_proto::v1::derive_content_key_kek_targets_request::Evidence;
-    use tearleads_proto::v1::derive_content_key_kek_targets_response::Outcome;
     let (evidence, field, of_blob) = match request.evidence.as_ref() {
         Some(Evidence::Document(evidence)) => (evidence, "document", false),
         Some(Evidence::Blob(evidence)) => (evidence, "blob", true),
         None => return Err(invalid("evidence is required")),
     };
-    let answer = read_artifact(Some(evidence), field, |read| {
+    read_artifact(Some(evidence), field, |read| {
         canonical_text(if of_blob {
             blob_answer(&kek::derive_blob_kek_targets(read)?)
         } else {
             document_answer(&kek::derive_document_kek_targets(read)?)
         })
-    })?;
-    Ok(DeriveContentKeyKekTargetsResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 fn measure_of(text: &SealedContainerKekKeyringText) -> SealedMeasure {
@@ -210,8 +207,5 @@ pub(super) fn check_sealed_artifact(
 }
 
 fn answer_of(answer: KeyingResult<u32>) -> CheckContainerKekSealedArtifactResponse {
-    use tearleads_proto::v1::check_container_kek_sealed_artifact_response::Outcome;
-    CheckContainerKekSealedArtifactResponse {
-        outcome: Some(outcome_of(answer, Outcome::ByteLength, Outcome::Refusal)),
-    }
+    respond(answer)
 }

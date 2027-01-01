@@ -2,6 +2,16 @@
 
 use tearleads_proto::v1::{ErrorCode, TransparencyConsistencyProof, TransparencyInclusionProof};
 
+use tearleads_proto::v1::{
+    CreateConsistencyProofRequest, CreateConsistencyProofResponse, CreateInclusionProofRequest,
+    CreateInclusionProofResponse, MerkleNodeHashRequest, MerkleNodeHashResponse, MerkleRootRequest,
+    MerkleRootResponse, TransparencyAcceptance, TransparencyCheckpoint, TransparencyRefusal,
+    TransparencyRefusalCode, VerifyConsistencyProofRequest, VerifyConsistencyProofResponse,
+    VerifyInclusionProofRequest, VerifyInclusionProofResponse, create_consistency_proof_response,
+    create_inclusion_proof_response, verify_consistency_proof_response,
+    verify_inclusion_proof_response,
+};
+
 use super::*;
 use crate::handlers::testing::rpc_call;
 use crate::hash::sha256_bytes;

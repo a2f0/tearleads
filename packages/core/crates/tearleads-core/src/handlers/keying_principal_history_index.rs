@@ -13,13 +13,12 @@ use tearleads_proto::v1::{
 use super::history::{index_step, malformed};
 use super::policy::order;
 use crate::CoreError;
-use crate::handlers::request::invalid;
+use crate::handlers::request::{invalid, judge_artifact};
 use crate::keying::principal::history::{
     BundleHistoryInput, HistoryIndex, IndexProofInput, IndexProofStep, MalformedHistory,
     resolve_history_index_proof, verify_bundle_history,
 };
 use crate::keying::principal::policy::PolicyChainPrincipal;
-use crate::keying::{KeyingResult, read_artifact};
 use crate::transparency::{Digest, digest_from_hex};
 
 /// An entry's order as this file's responses carry one.
@@ -79,16 +78,14 @@ pub(super) fn resolve_proof(
     request: &ResolvePrincipalHistoryIndexProofRequest,
 ) -> Result<ResolvePrincipalHistoryIndexProofResponse, CoreError> {
     use resolve_principal_history_index_proof_response::Outcome;
-    let mut fault = Some(MalformedHistory("walk must be an object"));
-    let answer = read_artifact(request.walk.as_ref(), "walk", |walk| {
-        let Some(walk) = walk.as_record() else {
-            return KeyingResult::Ok(IndexProofStep::Path(Vec::new()));
-        };
+    let answer = judge_artifact(request.walk.as_ref(), "walk", |walk| {
+        let walk = walk
+            .as_record()
+            .ok_or_else(|| invalid("walk must be an object"))?;
         let given = walk.get("nodes");
         let nodes: Option<Vec<_>> = given.as_array().map(|nodes| nodes.iter().collect());
         if nodes.is_none() && !given.is_undefined() {
-            fault = Some(MalformedHistory("nodes must be an array"));
-            return Ok(IndexProofStep::Path(Vec::new()));
+            return Err(invalid("nodes must be an array"));
         }
         let input = IndexProofInput {
             root_hash: walk.get("rootHash"),
@@ -96,20 +93,8 @@ pub(super) fn resolve_proof(
             version: walk.get("version"),
             nodes: nodes.as_deref(),
         };
-        match resolve_history_index_proof(&input) {
-            Ok(answer) => {
-                fault = None;
-                answer
-            }
-            Err(what) => {
-                fault = Some(what);
-                Ok(IndexProofStep::Path(Vec::new()))
-            }
-        }
+        resolve_history_index_proof(&input).map_err(malformed)
     })?;
-    if let Some(what) = fault {
-        return Err(malformed(what));
-    }
     Ok(ResolvePrincipalHistoryIndexProofResponse {
         outcome: Some(match answer {
             Ok(IndexProofStep::Path(right)) => Outcome::Path(PrincipalHistoryIndexPath { right }),
@@ -128,14 +113,9 @@ pub(super) fn verify_bundle(
     request: &VerifyPrincipalPolicyBundleHistoryRequest,
 ) -> Result<VerifyPrincipalPolicyBundleHistoryResponse, CoreError> {
     use verify_principal_policy_bundle_history_response::Outcome;
-    let mut fault = Some(MalformedHistory(
-        "run must hold a verified history's bundle",
-    ));
-    let mut accepted = None;
-    let answer = read_artifact(request.run.as_ref(), "run", |run| {
-        let Some(run) = run.as_record() else {
-            return KeyingResult::Ok(());
-        };
+    let answer = judge_artifact(request.run.as_ref(), "run", |run| {
+        let malformed = || invalid("run must hold a verified history's bundle");
+        let run = run.as_record().ok_or_else(malformed)?;
         let entries: Option<Vec<_>> = run
             .get("entries")
             .as_array()
@@ -149,13 +129,12 @@ pub(super) fn verify_bundle(
         let entries = entries.filter(|entries| !entries.is_empty());
         let (Some(entries), Ok(index), Some(first_version)) = (entries, index, first_version)
         else {
-            return Ok(());
+            return Err(malformed());
         };
         // A bundle's last run names the root, and no other run does.
         if expected_root.is_some() == request.more || expected.is_undefined() != request.more {
-            return Ok(());
+            return Err(malformed());
         }
-        fault = None;
         let input = BundleHistoryInput {
             principal: PolicyChainPrincipal {
                 principal_type: run.get("principalType").well_formed_str(),
@@ -166,14 +145,10 @@ pub(super) fn verify_bundle(
             index,
             expected_root,
         };
-        accepted = Some(verify_bundle_history(&input)?);
-        Ok(())
+        Ok(verify_bundle_history(&input))
     })?;
-    if let Some(what) = fault {
-        return Err(malformed(what));
-    }
-    let outcome = match (answer, accepted) {
-        (Ok(()), Some((places, index))) => {
+    let outcome = match answer {
+        Ok((places, index)) => {
             let run = PrincipalPolicyBundleHistoryRun {
                 entries: places
                     .into_iter()
@@ -191,10 +166,7 @@ pub(super) fn verify_bundle(
                 Outcome::Value(run)
             }
         }
-        (Err(refusal), _) => Outcome::Refusal(refusal.into()),
-        (Ok(()), None) => {
-            return Err(invalid("a refused bundle was answered as accepted"));
-        }
+        Err(refusal) => Outcome::Refusal(refusal.into()),
     };
     Ok(VerifyPrincipalPolicyBundleHistoryResponse {
         outcome: Some(outcome),

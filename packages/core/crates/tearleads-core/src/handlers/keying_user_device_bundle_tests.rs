@@ -7,7 +7,9 @@ use tearleads_proto::v1::{
 };
 
 use crate::canonical::parse_canonical_json;
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+};
 use crate::keying::base64::decode_canonical_base64;
 use crate::keying::device::vector_scene::scene_json;
 
@@ -146,13 +148,11 @@ fn a_head_s_artifacts_are_asked_about_together_or_one_at_a_time_and_never_neithe
     }
     // A keyring at key epoch 1 is one its state does not commit to.
     let keyring = Some(artifact(&scene_json("bundles.2.sealedUserKeyring")));
-    let Some(Outcome::Refusal(refusal)) = head_artifacts(None, keyring).unwrap().outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        head_artifacts(None, keyring).unwrap().outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::MissingDependency,
-        "sealed user keyring must be present exactly when its state commits to one",
+        "sealed user keyring must be present exactly when its state commits to one"
     );
     assert_malformed(
         &head_artifacts(None, None).unwrap_err(),

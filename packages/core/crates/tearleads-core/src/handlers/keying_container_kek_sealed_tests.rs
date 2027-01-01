@@ -15,7 +15,7 @@ use tearleads_proto::v1::{
 
 use crate::canonical::parse_canonical_json;
 use crate::encode_lower_hex;
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, rpc_call};
 use crate::handlers::vector_fixtures::{at, recorded, vector};
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
 
@@ -211,12 +211,12 @@ fn refused(
     sealed_in_parts: Option<SealedContainerKekKeyringText>,
     message: &str,
 ) {
-    match check(Some(artifact), sealed_in_parts).unwrap().outcome {
-        Some(Outcome::Refusal(refusal)) => {
-            assert_verification_refusal(&refusal, KeyingVerificationCode::InvalidShape, message);
-        }
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        check(Some(artifact), sealed_in_parts).unwrap().outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::InvalidShape,
+        message
+    );
 }
 
 /// The keyring of one entry, and its `sealed` text.

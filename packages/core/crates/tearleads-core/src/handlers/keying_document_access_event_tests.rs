@@ -58,13 +58,11 @@ fn an_attachment_event_is_answered_beside_its_signature() {
     // A refusal reached after the signature travels with the obligation.
     let after = call(&attachment("blob-2", linked));
     assert_eq!(after.obligations.len(), 1);
-    let Some(Outcome::Refusal(refusal)) = after.outcome else {
-        panic!("an event on another blob was accepted");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        after.outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::ObjectMismatch,
-        "attachment access event blob id does not match body",
+        "attachment access event blob id does not match body"
     );
 
     // The three artifacts are bounded together, as a link set's are.
@@ -125,13 +123,11 @@ fn a_purge_is_held_or_refused() {
         .unwrap()
     };
     assert_eq!(call("document-1").outcome, Some(Outcome::Held(true)));
-    let Some(Outcome::Refusal(refusal)) = call("document-2").outcome else {
-        panic!("a purge of another document was held");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        call("document-2").outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::ObjectMismatch,
-        "document purge event targets the wrong document",
+        "document purge event targets the wrong document"
     );
 }
 

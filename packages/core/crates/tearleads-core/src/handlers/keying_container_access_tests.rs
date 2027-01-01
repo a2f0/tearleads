@@ -14,7 +14,8 @@ use tearleads_proto::v1::{
 
 use crate::encode_lower_hex;
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_verification_refusal, noted_artifact, rpc_call,
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, noted_artifact,
+    rpc_call,
 };
 use crate::hash::sha256_bytes;
 
@@ -94,13 +95,11 @@ fn an_event_refused_before_its_signature_leaves_nothing_to_check() {
     use tearleads_proto::v1::verify_access_event_response::Outcome;
     let response = verify_event(&event_json(HASH), Some(BodySource::Body(artifact(BODY)))).unwrap();
     assert_eq!(response.obligations, []);
-    let Some(Outcome::Refusal(refusal)) = response.outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        response.outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::HashMismatch,
-        "access event body hash does not match body",
+        "access event body hash does not match body"
     );
 }
 
@@ -165,24 +164,20 @@ fn a_refusal_of_the_user_device_heads_is_answered_where_they_are_read() {
         Some(source(&manifest_json_with_user_heads("[{}]", "nope"))),
         None,
     );
-    let Some(Outcome::Refusal(refusal)) = response.unwrap().outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        response.unwrap().outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::InvalidShape,
-        "referenced user device head has unexpected keys: ",
+        "referenced user device head has unexpected keys: "
     );
     let earlier =
         manifest_json_with_user_heads("[{}]", HASH).replace(r#""epoch":1"#, r#""epoch":0"#);
     let response = read_manifest(Some(source(&earlier)), None);
-    let Some(Outcome::Refusal(refusal)) = response.unwrap().outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        response.unwrap().outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::InvalidShape,
-        "access manifest.epoch must be a positive integer",
+        "access manifest.epoch must be a positive integer"
     );
 }
 
@@ -200,16 +195,13 @@ fn a_manifest_is_read_and_held_to_the_hash_its_caller_expects() {
     assert_eq!(read.manifest.unwrap().epoch, 1.0);
     let held = read_manifest(Some(source(&manifest)), Some(&hash)).unwrap();
     assert!(matches!(held.outcome, Some(Outcome::Value(_))));
-    let Some(Outcome::Refusal(refusal)) = read_manifest(Some(source(&manifest)), Some(HASH))
-        .unwrap()
-        .outcome
-    else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        read_manifest(Some(source(&manifest)), Some(HASH))
+            .unwrap()
+            .outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::HashMismatch,
-        "access manifest snapshot hash does not match expected hash",
+        "access manifest snapshot hash does not match expected hash"
     );
 
     // A detached hash is the manifest's, whatever its own would be.
@@ -256,13 +248,11 @@ fn a_normalizers_answer_is_refused_where_canonical_json_cannot_say_it() {
         &NormalizeReferencedPrincipalHeadRequest { head: Some(noted) },
     )
     .unwrap();
-    let Some(Outcome::Refusal(refusal)) = response.outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        response.outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::InvalidShape,
-        "payload.principalId must be well-formed Unicode",
+        "payload.principalId must be well-formed Unicode"
     );
 }
 
@@ -293,14 +283,11 @@ fn a_list_of_heads_is_normalized_in_order_and_held_to_the_head_before_it() {
         .collect();
     assert_eq!(ids, ["b", "c"]);
 
-    let Some(Outcome::Refusal(refusal)) = normalize(&heads, Some(("group", "b"))).unwrap().outcome
-    else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        normalize(&heads, Some(("group", "b"))).unwrap().outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::DuplicateEntry,
-        "access manifest referencedPrincipalHeads contains a duplicate",
+        "access manifest referencedPrincipalHeads contains a duplicate"
     );
     let Some(Outcome::Refusal(refusal)) = normalize("{}", None).unwrap().outcome else {
         panic!("expected a refusal");

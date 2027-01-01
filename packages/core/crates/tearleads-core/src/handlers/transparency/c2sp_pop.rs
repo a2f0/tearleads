@@ -6,7 +6,7 @@ use tearleads_proto::v1 as proto;
 use super::{digest, invalid};
 use crate::CoreError;
 use crate::encode_lower_hex;
-use crate::handlers::answer::outcome_of;
+use crate::handlers::answer::respond;
 use crate::hash::sha256_bytes;
 use crate::keying::base64::encode_canonical_base64;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
@@ -37,11 +37,7 @@ fn encoded_leaf_frame_and_hash(leaf: &TransparencyLeaf) -> KeyingResult<(String,
 pub(super) fn handle_sign_root_identity_pop(
     request: &proto::SignRootIdentityPopRequest,
 ) -> proto::SignRootIdentityPopResponse {
-    use proto::sign_root_identity_pop_response::Outcome;
-    let outcome = outcome_of(sign_pop_inner(request), Outcome::Signed, Outcome::Refusal);
-    proto::SignRootIdentityPopResponse {
-        outcome: Some(outcome),
-    }
+    respond(sign_pop_inner(request))
 }
 
 fn sign_pop_inner(
@@ -81,15 +77,7 @@ fn sign_pop_inner(
 pub(super) fn handle_verify_root_identity_pop(
     request: &proto::VerifyRootIdentityPopRequest,
 ) -> proto::VerifyRootIdentityPopResponse {
-    use proto::verify_root_identity_pop_response::Outcome;
-    let outcome = outcome_of(
-        verify_pop_inner(request),
-        Outcome::Verified,
-        Outcome::Refusal,
-    );
-    proto::VerifyRootIdentityPopResponse {
-        outcome: Some(outcome),
-    }
+    respond(verify_pop_inner(request))
 }
 
 fn verify_pop_inner(
@@ -121,7 +109,6 @@ fn verify_pop_inner(
 pub(super) fn handle_sign_transparency_checkpoint(
     request: &proto::SignTransparencyCheckpointRequest,
 ) -> Result<proto::SignTransparencyCheckpointResponse, CoreError> {
-    use proto::sign_transparency_checkpoint_response::Outcome;
     let log_root = digest(&request.log_root, "log_root")?;
     let map_root = match request.map_root.as_deref() {
         Some(bytes) => Some(digest(bytes, "map_root")?),
@@ -136,14 +123,9 @@ pub(super) fn handle_sign_transparency_checkpoint(
             ),
             None => None,
         };
-    let outcome = outcome_of(
-        sign_checkpoint_inner(request, log_root, map_root, c2sp_seed),
-        Outcome::Signed,
-        Outcome::Refusal,
-    );
-    Ok(proto::SignTransparencyCheckpointResponse {
-        outcome: Some(outcome),
-    })
+    Ok(respond(sign_checkpoint_inner(
+        request, log_root, map_root, c2sp_seed,
+    )))
 }
 
 fn sign_checkpoint_inner(
@@ -190,7 +172,6 @@ fn sign_checkpoint_inner(
 pub(super) fn handle_verify_transparency_checkpoint(
     request: &proto::VerifyTransparencyCheckpointRequest,
 ) -> Result<proto::VerifyTransparencyCheckpointResponse, CoreError> {
-    use proto::verify_transparency_checkpoint_response::Outcome;
     let c2sp_pk: Option<[u8; ED25519_PUBLIC_KEY_BYTES]> =
         match request.c2sp_ed25519_public_key.as_deref() {
             Some(bytes) => Some(
@@ -200,14 +181,7 @@ pub(super) fn handle_verify_transparency_checkpoint(
             ),
             None => None,
         };
-    let outcome = outcome_of(
-        verify_checkpoint_inner(request, c2sp_pk.as_ref()),
-        Outcome::Verified,
-        Outcome::Refusal,
-    );
-    Ok(proto::VerifyTransparencyCheckpointResponse {
-        outcome: Some(outcome),
-    })
+    Ok(respond(verify_checkpoint_inner(request, c2sp_pk.as_ref())))
 }
 
 fn verify_checkpoint_inner(
@@ -247,7 +221,6 @@ fn verify_checkpoint_inner(
 pub(super) fn handle_parse_c2sp_cosignature_line(
     request: &proto::ParseC2spCosignatureLineRequest,
 ) -> Result<proto::ParseC2spCosignatureLineResponse, CoreError> {
-    use proto::parse_c2sp_cosignature_line_response::Outcome;
     let verify_target = match (
         request.note_body.as_deref(),
         request.witness_ed25519_public_key.as_deref(),
@@ -267,14 +240,10 @@ pub(super) fn handle_parse_c2sp_cosignature_line(
             ));
         }
     };
-    let outcome = outcome_of(
-        parse_cosignature_inner(&request.line, verify_target),
-        Outcome::Cosignature,
-        Outcome::Refusal,
-    );
-    Ok(proto::ParseC2spCosignatureLineResponse {
-        outcome: Some(outcome),
-    })
+    Ok(respond(parse_cosignature_inner(
+        &request.line,
+        verify_target,
+    )))
 }
 
 fn parse_cosignature_inner(
@@ -323,7 +292,6 @@ fn parse_cosignature_inner(
 pub(super) fn handle_validate_transparency_trust_manifest(
     request: &proto::ValidateTransparencyTrustManifestRequest,
 ) -> Result<proto::ValidateTransparencyTrustManifestResponse, CoreError> {
-    use proto::validate_transparency_trust_manifest_response::Outcome;
     let expected = match request.expected_tier.as_deref() {
         None => None,
         Some(t @ ("local" | "staging" | "prod")) => Some(t),
@@ -333,26 +301,22 @@ pub(super) fn handle_validate_transparency_trust_manifest(
             )));
         }
     };
-    let outcome = parse_transparency_trust_manifest(&request.manifest_json)
-        .and_then(|manifest| {
-            let tier = manifest.tier.as_str();
-            if expected.is_some_and(|want| tier != want) {
-                return refuse(
-                    KeyingVerificationCode::ObjectMismatch,
-                    format!(
-                        "transparency trust manifest tier must be \"{}\" (got \"{tier}\")",
-                        expected.unwrap_or_default()
-                    ),
-                );
-            }
-            Ok(proto::ValidateTransparencyTrustManifestSuccess {
-                tier: tier.to_owned(),
-                global_log_id: manifest.global_log.log_id,
-                org_shard_count: u32::try_from(manifest.org_shards.len()).unwrap_or(u32::MAX),
-            })
+    let summary = parse_transparency_trust_manifest(&request.manifest_json).and_then(|manifest| {
+        let tier = manifest.tier.as_str();
+        if expected.is_some_and(|want| tier != want) {
+            return refuse(
+                KeyingVerificationCode::ObjectMismatch,
+                format!(
+                    "transparency trust manifest tier must be \"{}\" (got \"{tier}\")",
+                    expected.unwrap_or_default()
+                ),
+            );
+        }
+        Ok(proto::ValidateTransparencyTrustManifestSuccess {
+            tier: tier.to_owned(),
+            global_log_id: manifest.global_log.log_id,
+            org_shard_count: u32::try_from(manifest.org_shards.len()).unwrap_or(u32::MAX),
         })
-        .map_or_else(|r| Outcome::Refusal(r.into()), Outcome::Valid);
-    Ok(proto::ValidateTransparencyTrustManifestResponse {
-        outcome: Some(outcome),
-    })
+    });
+    Ok(respond(summary))
 }

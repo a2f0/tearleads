@@ -13,7 +13,9 @@ use tearleads_proto::v1::{
     verify_signed_principal_state_response,
 };
 
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+};
 use crate::hash::sha256_bytes;
 use crate::keying::limits::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SIGNATURE_BYTES};
 
@@ -182,12 +184,7 @@ fn a_state_refused_before_its_signature_names_no_signature() {
     ] {
         let response = verify(&state, &public_key);
         assert_eq!(response.obligations.len(), 0, "{message}");
-        match response.outcome {
-            Some(Outcome::Refusal(refusal)) => {
-                assert_verification_refusal(&refusal, code, message);
-            }
-            other => panic!("expected a refusal, got {other:?}"),
-        }
+        assert_refused!(response.outcome, Outcome::Refusal, code, message);
     }
 }
 
@@ -215,13 +212,11 @@ fn an_organization_request_is_answered_with_its_canonical_frame() {
         String::from_utf8(frame).unwrap(),
         r#"{"adminGroupId":"g1","adminGroupStateHash":"h2","domain":"tearleads.organization-replacement.v2","memberGroupId":"g2","memberGroupStateHash":"h3","organizationId":"o-2","organizationStateHash":"h1","replacesOrganizationId":"o-1","rootContainerId":"c","rootManifestHash":"h4","rootMetadataDocumentId":"d","signerDeviceId":"root","signerKeyFingerprint":"f","userId":"u"}"#
     );
-    let Some(Replacement::Refusal(refusal)) = replacement_frame("null").outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        replacement_frame("null").outcome,
+        Replacement::Refusal,
         KeyingVerificationCode::InvalidShape,
-        "payload.replacesOrganizationId is undefined",
+        "payload.replacesOrganizationId is undefined"
     );
 
     let leave = |payload: &str| -> OrganizationLeaveRequestFrameResponse {
@@ -242,13 +237,11 @@ fn an_organization_request_is_answered_with_its_canonical_frame() {
         r#"{"domain":"tearleads.organization-leave-request.v3","membersHead":{"keyEpoch":2,"keyFingerprint":"k","principalId":"g","stateHash":"h","version":3},"organizationId":"o","requestedAt":"t","signerDeviceId":"root","signerKeyFingerprint":"f","userId":"u"}"#
     );
     for not_a_request in ["null", r#"{"membersHead":null}"#, "7"] {
-        let Some(Leave::Refusal(refusal)) = leave(not_a_request).outcome else {
-            panic!("expected a refusal");
-        };
-        assert_verification_refusal(
-            &refusal,
+        assert_refused!(
+            leave(not_a_request).outcome,
+            Leave::Refusal,
             KeyingVerificationCode::InvalidShape,
-            "payload.membersHead.keyEpoch is undefined",
+            "payload.membersHead.keyEpoch is undefined"
         );
     }
 }
@@ -288,25 +281,21 @@ fn a_replacement_is_answered_with_its_signature_and_what_follows_it() {
     // What is refused behind the signature travels with it.
     let own = call(&signed.replace(r#""organizationId":"o-2""#, r#""organizationId":"o-1""#));
     assert_eq!(own.obligations.len(), 1);
-    let Some(Outcome::Refusal(refusal)) = own.outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        own.outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::ObjectMismatch,
-        "Organization replacement does not name a fresh destination",
+        "Organization replacement does not name a fresh destination"
     );
 
     // What is refused ahead of it names no signature.
     let unsigned = call(&format!(r#"{REPLACEMENT},"signature":"AAAA"}}"#));
     assert_eq!(unsigned.obligations.len(), 0);
-    let Some(Outcome::Refusal(refusal)) = unsigned.outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        unsigned.outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::SignatureMismatch,
-        "Organization replacement signature is invalid",
+        "Organization replacement signature is invalid"
     );
     // An authorization the schema would not have passed is refused, and its
     // ids are never compared as anything but strings.
@@ -322,13 +311,11 @@ fn a_replacement_is_answered_with_its_signature_and_what_follows_it() {
     ] {
         let response = call(&malformed);
         assert_eq!(response.obligations.len(), 0);
-        let Some(Outcome::Refusal(refusal)) = response.outcome else {
-            panic!("expected a refusal");
-        };
-        assert_verification_refusal(
-            &refusal,
+        assert_refused!(
+            response.outcome,
+            Outcome::Refusal,
             KeyingVerificationCode::ObjectMismatch,
-            "Organization replacement authorization is missing or malformed",
+            "Organization replacement authorization is missing or malformed"
         );
     }
 }
