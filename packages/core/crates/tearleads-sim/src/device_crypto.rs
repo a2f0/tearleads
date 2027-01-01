@@ -59,17 +59,10 @@ pub struct ClusterTrustPlane {
     pub direct_grants: Vec<Value>,
 }
 
-impl std::fmt::Debug for ClusterTrustPlane {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ClusterTrustPlane")
-            .field("organization_id", &self.organization_id)
-            .field("container_id", &self.container_id)
-            .field("container_manifest_hash", &self.container_manifest_hash)
-            .field("doc_count", &self.doc_deks.len())
-            .field("writer_count", &self.writer_public_keys.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| ClusterTrustPlane {
+    organization_id, container_id, container_manifest_hash, doc_count = it.doc_deks.len(),
+    writer_count = it.writer_public_keys.len(), ..
+} }
 
 impl ClusterTrustPlane {
     /// Initializes a deterministic trust plane with real ML-KEM-1024 container KEKs

@@ -172,21 +172,10 @@ pub struct RemoveUserDeviceOutcome {
     pub key_epoch_secrets: Vec<Zeroizing<[u8; 32]>>,
 }
 
-impl std::fmt::Debug for RemoveUserDeviceOutcome {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RemoveUserDeviceOutcome")
-            .field("removed_device_id", &self.removed_device_id)
-            .field("version", &self.version)
-            .field("key_epoch", &self.key_epoch)
-            .field("state_hash", &self.state_hash)
-            .field("removed_current_device", &self.removed_current_device)
-            .field(
-                "key_epoch_secrets",
-                &format!("[{} redacted]", self.key_epoch_secrets.len()),
-            )
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| RemoveUserDeviceOutcome {
+    removed_device_id, version, key_epoch, state_hash, removed_current_device,
+    key_epoch_secrets = format!("[{} redacted]", it.key_epoch_secrets.len())
+} }
 
 /// Result of [`rotate_user_device_key_epoch`].
 #[cfg(test)]
@@ -203,19 +192,10 @@ pub(crate) struct RotateUserDeviceKeyEpochOutcome {
 }
 
 #[cfg(test)]
-impl std::fmt::Debug for RotateUserDeviceKeyEpochOutcome {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RotateUserDeviceKeyEpochOutcome")
-            .field("version", &self.version)
-            .field("key_epoch", &self.key_epoch)
-            .field("state_hash", &self.state_hash)
-            .field(
-                "key_epoch_secrets",
-                &format!("[{} redacted]", self.key_epoch_secrets.len()),
-            )
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| RotateUserDeviceKeyEpochOutcome {
+    version, key_epoch, state_hash,
+    key_epoch_secrets = format!("[{} redacted]", it.key_epoch_secrets.len())
+} }
 
 /// Returns `true` when the next device-chain transition exceeds the headroom
 /// reserved for device-signed mutations and therefore requires the root key.
@@ -256,11 +236,9 @@ pub struct ListUserDevicesInput<'a> {
     pub now_iso: &'a str,
 }
 
-super::impl_redacted_debug!(ListUserDevicesInput<'_>, "ListUserDevicesInput", |s| [
-    ("user_id", &s.user_id),
-    ("current_device_id", &s.current_device_id),
-    ("now_iso", &s.now_iso),
-]);
+tearleads_core::debug_fields! { ListUserDevicesInput<'_> {
+    user_id, current_device_id, now_iso, ..
+} }
 
 /// Fetches the verified device chain and current key epoch secret, returning all
 /// active devices with decrypted labels and descriptors.

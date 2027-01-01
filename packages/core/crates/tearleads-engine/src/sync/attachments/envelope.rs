@@ -58,19 +58,10 @@ pub struct BlobEncryptionPlan {
     pub layout: EncryptedUploadPartsLayout,
 }
 
-impl std::fmt::Debug for BlobEncryptionPlan {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BlobEncryptionPlan")
-            .field("organization_id", &self.organization_id)
-            .field("blob_id", &self.blob_id)
-            .field("content_key_epoch", &self.content_key_epoch)
-            .field("plaintext_byte_length", &self.plaintext_byte_length)
-            .field("encrypted_byte_length", &self.encrypted_byte_length)
-            .field("part_count", &self.layout.part_count)
-            .field("record_key", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| BlobEncryptionPlan {
+    organization_id, blob_id, content_key_epoch, plaintext_byte_length, encrypted_byte_length,
+    part_count = it.layout.part_count, record_key: "[REDACTED]", ..
+} }
 
 impl BlobEncryptionPlan {
     /// Encrypts 0-based plaintext chunk `chunk_index` from `source`.

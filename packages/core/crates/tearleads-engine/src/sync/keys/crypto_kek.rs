@@ -198,15 +198,9 @@ pub struct OpenedContainerKekEntry {
     pub key_material: Zeroizing<[u8; 32]>,
 }
 
-impl std::fmt::Debug for OpenedContainerKekEntry {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OpenedContainerKekEntry")
-            .field("key_epoch", &self.key_epoch)
-            .field("container_key_epoch_id", &self.container_key_epoch_id)
-            .field("key_material", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { OpenedContainerKekEntry {
+    key_epoch, container_key_epoch_id, key_material: "[REDACTED]"
+} }
 
 pub(in crate::sync) fn container_kek_keyring_aad(
     container_id: &str,

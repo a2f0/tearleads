@@ -116,14 +116,9 @@ pub struct PolicyHistoryPageReadStep {
     pub(super) next_parallel_slot_id: u64,
 }
 
-impl std::fmt::Debug for PolicyHistoryPageReadStep {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PolicyHistoryPageReadStep")
-            .field("principal_id", &self.read.history.principal_id)
-            .field("before_version", &self.read.before_version)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| PolicyHistoryPageReadStep {
+    principal_id = it.read.history.principal_id, before_version = it.read.before_version, ..
+} }
 
 type Progress = VerifiedReadProgress<Value>;
 

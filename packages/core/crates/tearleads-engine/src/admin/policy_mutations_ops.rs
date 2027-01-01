@@ -89,18 +89,9 @@ pub struct AddGroupMemberInput<'a> {
     pub signer_encryption_secret_key: Option<&'a [u8]>,
 }
 
-impl std::fmt::Debug for AddGroupMemberInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AddGroupMemberInput")
-            .field("context", &self.context)
-            .field("target_member", &self.target_member)
-            .field(
-                "has_signer_secret",
-                &self.signer_encryption_secret_key.is_some(),
-            )
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| AddGroupMemberInput<'_> {
+    context, target_member, has_signer_secret = it.signer_encryption_secret_key.is_some()
+} }
 
 /// Inputs for [`build_remove_group_member_policy`].
 #[derive(Debug, Clone)]

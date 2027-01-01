@@ -111,14 +111,9 @@ pub struct PolicyHistoryReadStep {
     pub(super) unpinned_signers_only: bool,
 }
 
-impl std::fmt::Debug for PolicyHistoryReadStep {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PolicyHistoryReadStep")
-            .field("principal_id", &self.read.principal_id)
-            .field("restarts", &self.restarts)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| PolicyHistoryReadStep {
+    principal_id = it.read.principal_id, restarts, ..
+} }
 
 type Progress = VerifiedReadProgress<VerifiedPrincipalHistorySummary>;
 

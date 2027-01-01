@@ -48,16 +48,9 @@ pub struct SeededDocumentCreatePlan {
     pub request: Value,
 }
 
-impl std::fmt::Debug for SeededDocumentCreatePlan {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SeededDocumentCreatePlan")
-            .field("document_id", &self.document_id)
-            .field("seed_update_id", &self.seed_update_id)
-            .field("manifest_hash", &self.manifest_hash)
-            .field("document_dek", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { SeededDocumentCreatePlan {
+    document_id, seed_update_id, manifest_hash, document_dek: "[REDACTED]", ..
+} }
 
 struct ExtractedContainerLeaf<'a> {
     organization_id: &'a str,

@@ -59,16 +59,9 @@ pub struct StepHttpEnv<'a> {
     pub now_iso: &'a str,
 }
 
-impl fmt::Debug for StepHttpEnv<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StepHttpEnv")
-            .field("api_origin", &self.api_origin)
-            .field("authenticated", &self.bearer_token.is_some())
-            .field("now_ms", &self.now_ms)
-            .field("now_iso", &self.now_iso)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| StepHttpEnv<'_> {
+    api_origin, authenticated = it.bearer_token.is_some(), now_ms, now_iso
+} }
 
 impl StepHttpEnv<'_> {
     /// Builds a JSON HTTP request (`GET`, `POST`, `PUT`, `DELETE`) against `api_origin`.

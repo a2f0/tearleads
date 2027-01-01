@@ -1,6 +1,5 @@
 //! The document as the detach step ([`super::DetachRemovedSlotsStep`]) sees it.
 
-use std::fmt;
 use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
@@ -73,14 +72,7 @@ pub(super) fn read_document<P: StepPorts>(
     })
 }
 
-impl fmt::Debug for DetachRemovedSlotsStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DetachRemovedSlotsStep")
-            .field("local_id", &self.local_id)
-            .field("document_id", &self.document_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { DetachRemovedSlotsStep { local_id, document_id, .. } }
 
 impl DetachRemovedSlotsStep {
     #[must_use]

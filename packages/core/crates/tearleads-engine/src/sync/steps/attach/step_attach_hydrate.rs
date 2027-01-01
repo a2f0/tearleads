@@ -1,7 +1,6 @@
 //! Resumable Loro-driven attachment hydration sub-machine (`HydrateAttachmentsStep`).
 
 use std::collections::VecDeque;
-use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
@@ -100,14 +99,7 @@ pub(in crate::sync) struct HydrateAttachmentsStep {
     pub(in crate::sync) phase: HydratePhase,
 }
 
-impl fmt::Debug for HydrateAttachmentsStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("HydrateAttachmentsStep")
-            .field("local_id", &self.local_id)
-            .field("document_id", &self.document_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { HydrateAttachmentsStep { local_id, document_id, .. } }
 
 impl HydrateAttachmentsStep {
     #[must_use]

@@ -3,7 +3,6 @@
 //! savepoint-atomic SQLite persistence.
 
 use std::borrow::Cow;
-use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -53,17 +52,11 @@ pub struct CreatedContainerResult {
     pub writer_projection: Value,
 }
 
-impl fmt::Debug for CreatedContainerResult {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CreatedContainerResult")
-            .field("container_id", &self.ack.container.container_id)
-            .field("metadata_document_id", &self.ack.metadata_document.id)
-            .field("container_key_epoch_id", &self.container_key_epoch_id)
-            .field("container_kek", &"[REDACTED]")
-            .field("metadata_document_dek", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| CreatedContainerResult {
+    container_id = it.ack.container.container_id,
+    metadata_document_id = it.ack.metadata_document.id, container_key_epoch_id,
+    container_kek: "[REDACTED]", metadata_document_dek: "[REDACTED]", ..
+} }
 
 /// Target identifiers, optional system slot, and initial group grants for [`create_container`].
 #[derive(Clone, Copy, Default)]
@@ -78,13 +71,7 @@ pub struct CreateContainerSpec<'a> {
     pub initial_group_grants: &'a [(&'a GroupPrincipalPolicyRef, &'a str)],
 }
 
-impl fmt::Debug for CreateContainerSpec<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CreateContainerSpec")
-            .field("container_id", &self.container_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { CreateContainerSpec<'_> { container_id, .. } }
 
 /// Creates a child container and its paired metadata document via
 /// `POST /containers/with-metadata-document`, repairing any stale parent KEK

@@ -315,14 +315,9 @@ pub struct DocumentHistoryViewer {
     cache_views: Vec<(isize, DocumentHistoryView)>,
 }
 
-impl std::fmt::Debug for DocumentHistoryViewer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DocumentHistoryViewer")
-            .field("stop_count", &self.stops.len())
-            .field("cursor_index", &self.cursor_index)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| DocumentHistoryViewer {
+    stop_count = it.stops.len(), cursor_index, ..
+} }
 
 impl DocumentHistoryViewer {
     /// Opens a read-only viewer taking ownership of a scratch `LoroDoc`.

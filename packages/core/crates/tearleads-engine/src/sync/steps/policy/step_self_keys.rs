@@ -4,8 +4,6 @@
 //! `GET /auth/device-state/keys`) when another device removed a device and
 //! rotated personal-org or shared-group keys.
 
-use std::fmt;
-
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
@@ -63,12 +61,7 @@ pub(in crate::sync) struct SelfKeyEpochRefreshStep {
     phase: SelfKeyRefreshPhase,
 }
 
-impl fmt::Debug for SelfKeyEpochRefreshStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SelfKeyEpochRefreshStep")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { SelfKeyEpochRefreshStep { .. } }
 
 /// Installs recovered `1..=head_epoch` user key epoch secrets into `exec`'s
 /// `caller_keys` and updates `user_targets[user_id]` to the latest epoch.

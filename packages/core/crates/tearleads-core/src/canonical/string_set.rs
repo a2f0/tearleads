@@ -153,12 +153,7 @@ pub struct StringSetDifference<'a> {
     other: &'a StringSet,
 }
 
-impl fmt::Debug for StringSetDifference<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StringSetDifference")
-            .finish_non_exhaustive()
-    }
-}
+crate::debug_fields! { StringSetDifference<'_> { .. } }
 
 impl<'a> Iterator for StringSetDifference<'a> {
     type Item = &'a String;
