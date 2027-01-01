@@ -76,7 +76,5 @@ const store = createContentWriteHeaderStore<
     ),
 });
 
-export const {
-  list: listBlobContentWriteHeaders,
-  store: storeBlobContentWriteHeader,
-} = store;
+export const storeBlobContentWriteHeader = store.store;
+export const listBlobContentWriteHeaders = store.list;

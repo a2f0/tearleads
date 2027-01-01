@@ -73,7 +73,7 @@ const documentContentWriteHeaderStore = createContentWriteHeaderStore<
     ),
 });
 
-export const {
-  list: listDocumentContentWriteHeaders,
-  store: storeDocumentContentWriteHeader,
-} = documentContentWriteHeaderStore;
+export const storeDocumentContentWriteHeader =
+  documentContentWriteHeaderStore.store;
+export const listDocumentContentWriteHeaders =
+  documentContentWriteHeaderStore.list;
