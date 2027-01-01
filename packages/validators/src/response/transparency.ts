@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  registerJsonSchemaFragment,
-  registerJsonSchemaRuntimeRefinements,
-  registerJsonSchemaView,
-} from "../jsonSchema";
+import { refinedSchema, registerJsonSchemaFragment } from "../jsonSchema";
 import {
   arraySchema,
   boundedNonEmptyStringSchema,
@@ -11,7 +7,9 @@ import {
   boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyStringSchema,
+  reportIssue,
   safeNonNegativeIntegerSchema,
+  schemaGuard,
   sha256HexStringSchema,
   uuidStringSchema,
   whenWellFormed,
@@ -186,93 +184,75 @@ function validateCheckpointFrontier(
 ): void {
   if (checkpoint === null) {
     if (expectedTreeSize > 0) {
-      context.addIssue({
-        code: "custom",
-        message: `${field} is required when ${sizeField} > 0`,
-        path: [field],
-      });
+      reportIssue(context, `${field} is required when ${sizeField} > 0`, field);
     }
     return;
   }
   if (checkpoint.logId !== expectedLogId) {
-    context.addIssue({
-      code: "custom",
-      message: `${field}.logId must match logId`,
-      path: [field, "logId"],
-    });
+    reportIssue(context, `${field}.logId must match logId`, field, "logId");
   }
   if (checkpoint.treeSize !== expectedTreeSize) {
-    context.addIssue({
-      code: "custom",
-      message: `${field}.treeSize must match ${sizeField}`,
-      path: [field, "treeSize"],
-    });
+    reportIssue(
+      context,
+      `${field}.treeSize must match ${sizeField}`,
+      field,
+      "treeSize",
+    );
   }
 }
 
-export const TransparencyLogCheckpointResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      TransparencyLogCheckpointResponseViewSchema.superRefine(
-        (value, context) => {
-          if (value.signedTreeSize > value.sequencedTreeSize) {
-            context.addIssue({
-              code: "custom",
-              message: "signedTreeSize must not exceed sequencedTreeSize",
-              path: ["signedTreeSize"],
-            });
-          }
-          if (value.witnessedTreeSize > value.signedTreeSize) {
-            context.addIssue({
-              code: "custom",
-              message: "witnessedTreeSize must not exceed signedTreeSize",
-              path: ["witnessedTreeSize"],
-            });
-          }
-          validateCheckpointFrontier(
-            context,
-            "signedCheckpoint",
-            value.signedCheckpoint,
-            value.logId,
-            value.signedTreeSize,
-            "signedTreeSize",
-          );
-          if (
-            (value.witnessedCheckpoint === null) !==
-            (value.witnessedAt === null)
-          ) {
-            context.addIssue({
-              code: "custom",
-              message:
-                "witnessedCheckpoint and witnessedAt must both be present or null",
-              path: ["witnessedAt"],
-            });
-          }
-          validateCheckpointFrontier(
-            context,
-            "witnessedCheckpoint",
-            value.witnessedCheckpoint,
-            value.logId,
-            value.witnessedTreeSize,
-            "witnessedTreeSize",
-          );
-        },
-        whenWellFormed,
-      ),
-      TransparencyLogCheckpointResponseViewSchema,
-    ),
-    [transparencyCheckpointInvariantsRefinement],
-  );
+export const TransparencyLogCheckpointResponseSchema = refinedSchema(
+  TransparencyLogCheckpointResponseViewSchema,
+  [transparencyCheckpointInvariantsRefinement],
+  (value, context) => {
+    if (value.signedTreeSize > value.sequencedTreeSize) {
+      reportIssue(
+        context,
+        "signedTreeSize must not exceed sequencedTreeSize",
+        "signedTreeSize",
+      );
+    }
+    if (value.witnessedTreeSize > value.signedTreeSize) {
+      reportIssue(
+        context,
+        "witnessedTreeSize must not exceed signedTreeSize",
+        "witnessedTreeSize",
+      );
+    }
+    validateCheckpointFrontier(
+      context,
+      "signedCheckpoint",
+      value.signedCheckpoint,
+      value.logId,
+      value.signedTreeSize,
+      "signedTreeSize",
+    );
+    if ((value.witnessedCheckpoint === null) !== (value.witnessedAt === null)) {
+      reportIssue(
+        context,
+        "witnessedCheckpoint and witnessedAt must both be present or null",
+        "witnessedAt",
+      );
+    }
+    validateCheckpointFrontier(
+      context,
+      "witnessedCheckpoint",
+      value.witnessedCheckpoint,
+      value.logId,
+      value.witnessedTreeSize,
+      "witnessedTreeSize",
+    );
+  },
+  whenWellFormed,
+);
 
 export type TransparencyLogCheckpointResponse = z.infer<
   typeof TransparencyLogCheckpointResponseSchema
 >;
 
-export function isTransparencyLogCheckpointResponse(
-  value: unknown,
-): value is TransparencyLogCheckpointResponse {
-  return TransparencyLogCheckpointResponseSchema.safeParse(value).success;
-}
+export const isTransparencyLogCheckpointResponse = schemaGuard(
+  TransparencyLogCheckpointResponseSchema,
+);
 
 const TransparencyTileResponseViewSchema = loosePlainObject({
   hashesHex: tileHashesHexSchema,
@@ -282,32 +262,28 @@ const TransparencyTileResponseViewSchema = loosePlainObject({
   tileWidth: boundedPositiveIntegerSchema(MAX_TRANSPARENCY_TILE_WIDTH),
 });
 
-export const TransparencyTileResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      TransparencyTileResponseViewSchema.superRefine((value, context) => {
-        if (value.hashesHex.length !== value.tileWidth * SHA256_HEX_LENGTH) {
-          context.addIssue({
-            code: "custom",
-            message: "hashesHex length must equal tileWidth * 64",
-            path: ["hashesHex"],
-          });
-        }
-      }, whenWellFormed),
-      TransparencyTileResponseViewSchema,
-    ),
-    [transparencyTileWidthHashesRefinement],
-  );
+export const TransparencyTileResponseSchema = refinedSchema(
+  TransparencyTileResponseViewSchema,
+  [transparencyTileWidthHashesRefinement],
+  (value, context) => {
+    if (value.hashesHex.length !== value.tileWidth * SHA256_HEX_LENGTH) {
+      reportIssue(
+        context,
+        "hashesHex length must equal tileWidth * 64",
+        "hashesHex",
+      );
+    }
+  },
+  whenWellFormed,
+);
 
 export type TransparencyTileResponse = z.infer<
   typeof TransparencyTileResponseSchema
 >;
 
-export function isTransparencyTileResponse(
-  value: unknown,
-): value is TransparencyTileResponse {
-  return TransparencyTileResponseSchema.safeParse(value).success;
-}
+export const isTransparencyTileResponse = schemaGuard(
+  TransparencyTileResponseSchema,
+);
 
 const TransparencyInclusionProofResponseViewSchema = loosePlainObject({
   auditPath: arraySchema(sha256HexStringSchema, MAX_TRANSPARENCY_PROOF_NODES),
@@ -317,35 +293,28 @@ const TransparencyInclusionProofResponseViewSchema = loosePlainObject({
   treeSize: safeNonNegativeIntegerSchema,
 });
 
-export const TransparencyInclusionProofResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      TransparencyInclusionProofResponseViewSchema.superRefine(
-        (value, context) => {
-          if (value.treeSize < 1 || value.leafIndex >= value.treeSize) {
-            context.addIssue({
-              code: "custom",
-              message: "leafIndex must be strictly less than treeSize",
-              path: ["leafIndex"],
-            });
-          }
-        },
-        whenWellFormed,
-      ),
-      TransparencyInclusionProofResponseViewSchema,
-    ),
-    [transparencyInclusionProofBoundsRefinement],
-  );
+export const TransparencyInclusionProofResponseSchema = refinedSchema(
+  TransparencyInclusionProofResponseViewSchema,
+  [transparencyInclusionProofBoundsRefinement],
+  (value, context) => {
+    if (value.treeSize < 1 || value.leafIndex >= value.treeSize) {
+      reportIssue(
+        context,
+        "leafIndex must be strictly less than treeSize",
+        "leafIndex",
+      );
+    }
+  },
+  whenWellFormed,
+);
 
 export type TransparencyInclusionProofResponse = z.infer<
   typeof TransparencyInclusionProofResponseSchema
 >;
 
-export function isTransparencyInclusionProofResponse(
-  value: unknown,
-): value is TransparencyInclusionProofResponse {
-  return TransparencyInclusionProofResponseSchema.safeParse(value).success;
-}
+export const isTransparencyInclusionProofResponse = schemaGuard(
+  TransparencyInclusionProofResponseSchema,
+);
 
 const TransparencyConsistencyProofResponseViewSchema = loosePlainObject({
   firstTreeSize: safeNonNegativeIntegerSchema,
@@ -354,35 +323,28 @@ const TransparencyConsistencyProofResponseViewSchema = loosePlainObject({
   secondTreeSize: safeNonNegativeIntegerSchema,
 });
 
-export const TransparencyConsistencyProofResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      TransparencyConsistencyProofResponseViewSchema.superRefine(
-        (value, context) => {
-          if (value.firstTreeSize > value.secondTreeSize) {
-            context.addIssue({
-              code: "custom",
-              message: "firstTreeSize must not exceed secondTreeSize",
-              path: ["firstTreeSize"],
-            });
-          }
-        },
-        whenWellFormed,
-      ),
-      TransparencyConsistencyProofResponseViewSchema,
-    ),
-    [transparencyConsistencyProofOrderRefinement],
-  );
+export const TransparencyConsistencyProofResponseSchema = refinedSchema(
+  TransparencyConsistencyProofResponseViewSchema,
+  [transparencyConsistencyProofOrderRefinement],
+  (value, context) => {
+    if (value.firstTreeSize > value.secondTreeSize) {
+      reportIssue(
+        context,
+        "firstTreeSize must not exceed secondTreeSize",
+        "firstTreeSize",
+      );
+    }
+  },
+  whenWellFormed,
+);
 
 export type TransparencyConsistencyProofResponse = z.infer<
   typeof TransparencyConsistencyProofResponseSchema
 >;
 
-export function isTransparencyConsistencyProofResponse(
-  value: unknown,
-): value is TransparencyConsistencyProofResponse {
-  return TransparencyConsistencyProofResponseSchema.safeParse(value).success;
-}
+export const isTransparencyConsistencyProofResponse = schemaGuard(
+  TransparencyConsistencyProofResponseSchema,
+);
 
 export const TransparencyVisibleEntryResponseSchema = loosePlainObject({
   canonicalLeafJson: boundedNonEmptyStringSchema(65536),
@@ -436,55 +398,45 @@ const TransparencyMonitorEntriesResponseViewSchema = loosePlainObject({
   ),
 });
 
-export const TransparencyMonitorEntriesResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      TransparencyMonitorEntriesResponseViewSchema.superRefine(
-        (value, context) => {
-          for (let index = 0; index < value.entries.length; index += 1) {
-            const entry = value.entries[index];
-            if (entry && entry.leafIndex !== value.startIndex + index) {
-              context.addIssue({
-                code: "custom",
-                message:
-                  "entries must be dense and contiguous starting at startIndex",
-                path: ["entries", index, "leafIndex"],
-              });
-            }
-          }
-          if (value.hasMore) {
-            if (
-              value.nextStartIndex !==
-              value.startIndex + value.entries.length
-            ) {
-              context.addIssue({
-                code: "custom",
-                message:
-                  "nextStartIndex must equal startIndex + entries.length when hasMore is true",
-                path: ["nextStartIndex"],
-              });
-            }
-          } else if (value.nextStartIndex !== null) {
-            context.addIssue({
-              code: "custom",
-              message: "nextStartIndex must be null when hasMore is false",
-              path: ["nextStartIndex"],
-            });
-          }
-        },
-        whenWellFormed,
-      ),
-      TransparencyMonitorEntriesResponseViewSchema,
-    ),
-    [transparencyMonitorEntriesContiguousRefinement],
-  );
+export const TransparencyMonitorEntriesResponseSchema = refinedSchema(
+  TransparencyMonitorEntriesResponseViewSchema,
+  [transparencyMonitorEntriesContiguousRefinement],
+  (value, context) => {
+    for (let index = 0; index < value.entries.length; index += 1) {
+      const entry = value.entries[index];
+      if (entry && entry.leafIndex !== value.startIndex + index) {
+        reportIssue(
+          context,
+          "entries must be dense and contiguous starting at startIndex",
+          "entries",
+          index,
+          "leafIndex",
+        );
+      }
+    }
+    if (value.hasMore) {
+      if (value.nextStartIndex !== value.startIndex + value.entries.length) {
+        reportIssue(
+          context,
+          "nextStartIndex must equal startIndex + entries.length when hasMore is true",
+          "nextStartIndex",
+        );
+      }
+    } else if (value.nextStartIndex !== null) {
+      reportIssue(
+        context,
+        "nextStartIndex must be null when hasMore is false",
+        "nextStartIndex",
+      );
+    }
+  },
+  whenWellFormed,
+);
 
 export type TransparencyMonitorEntriesResponse = z.infer<
   typeof TransparencyMonitorEntriesResponseSchema
 >;
 
-export function isTransparencyMonitorEntriesResponse(
-  value: unknown,
-): value is TransparencyMonitorEntriesResponse {
-  return TransparencyMonitorEntriesResponseSchema.safeParse(value).success;
-}
+export const isTransparencyMonitorEntriesResponse = schemaGuard(
+  TransparencyMonitorEntriesResponseSchema,
+);

@@ -9,13 +9,11 @@ import {
   MAX_CONTAINER_PARENT_LANES,
   refineContainerReadLaneRequests,
 } from "../containerReadSchemas";
-import {
-  registerJsonSchemaRuntimeRefinements,
-  registerJsonSchemaView,
-} from "../jsonSchema";
+import { refinedSchema } from "../jsonSchema";
 import {
   boundedNonEmptyArraySchema,
   boundedPositiveIntegerSchema,
+  schemaGuard,
   uuidV4StringSchema,
   whenWellFormed,
 } from "../schema";
@@ -42,27 +40,20 @@ const ListContainerParentLanesRequestViewSchema = z.strictObject({
   ),
 });
 
-export const ListContainerParentLanesRequestSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      ListContainerParentLanesRequestViewSchema.superRefine(
-        refineContainerReadLaneRequests("Container parent lane"),
-        whenWellFormed,
-      ),
-      ListContainerParentLanesRequestViewSchema,
-    ),
-    [
-      containerParentLaneRequestUniqueIdsRefinement,
-      containerParentLaneRequestPageTotalRefinement,
-    ],
-  );
+export const ListContainerParentLanesRequestSchema = refinedSchema(
+  ListContainerParentLanesRequestViewSchema,
+  [
+    containerParentLaneRequestUniqueIdsRefinement,
+    containerParentLaneRequestPageTotalRefinement,
+  ],
+  refineContainerReadLaneRequests("Container parent lane"),
+  whenWellFormed,
+);
 
 export type ListContainerParentLanesRequest = z.infer<
   typeof ListContainerParentLanesRequestSchema
 >;
 
-export function isListContainerParentLanesRequest(
-  value: unknown,
-): value is ListContainerParentLanesRequest {
-  return ListContainerParentLanesRequestSchema.safeParse(value).success;
-}
+export const isListContainerParentLanesRequest = schemaGuard(
+  ListContainerParentLanesRequestSchema,
+);

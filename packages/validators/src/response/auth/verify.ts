@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { loosePlainObject, nonEmptyStringSchema } from "../../schema";
+import {
+  codeSchema,
+  loosePlainObject,
+  nonEmptyStringSchema,
+} from "../../schema";
 import { UserDeviceStateHeadSchema } from "../../userDeviceStateSchemas";
 
 export const VERIFY_ERROR_CODES = {
@@ -25,13 +29,7 @@ export const VERIFY_ERROR_CODES = {
   twoFactorLocked: "two_factor_locked",
 } as const;
 
-export const VerifyErrorCodeSchema = z.literal([
-  VERIFY_ERROR_CODES.accountDeleted,
-  VERIFY_ERROR_CODES.accountSuspended,
-  VERIFY_ERROR_CODES.twoFactorRequired,
-  VERIFY_ERROR_CODES.twoFactorInvalid,
-  VERIFY_ERROR_CODES.twoFactorLocked,
-]);
+export const VerifyErrorCodeSchema = codeSchema(VERIFY_ERROR_CODES);
 
 export type VerifyErrorCode = z.infer<typeof VerifyErrorCodeSchema>;
 

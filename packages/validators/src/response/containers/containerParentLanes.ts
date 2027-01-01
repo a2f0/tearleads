@@ -6,19 +6,17 @@ import {
   refineContainerReadLaneResults,
 } from "../../containerReadSchemas";
 import { ContainerSystemSlotSchema } from "../../containerSystemSlot";
-import {
-  registerJsonSchemaRuntimeRefinements,
-  registerJsonSchemaView,
-} from "../../jsonSchema";
+import { refinedSchema } from "../../jsonSchema";
 import {
   arraySchema,
   boundedNonEmptyArraySchema,
+  schemaGuard,
   whenWellFormed,
 } from "../../schema";
 import { EffectiveAccessLevelSchema } from "../accessLevel";
 import { SyncWatermarkSchema } from "../syncWatermark";
 import { ListContainersResponseSchema } from "./container";
-import { CONTAINER_NOT_FOUND_ERROR_CODE } from "./containerNotFoundError";
+import { ContainerLaneFailureResultSchema } from "./containerLaneFailure";
 
 const ContainerParentLaneIdItemSchema = z.strictObject({
   effectiveAccessLevel: EffectiveAccessLevelSchema,
@@ -43,17 +41,6 @@ export type ContainerParentLaneIdsPage = z.infer<
   typeof ContainerParentLaneIdsPageSchema
 >;
 
-/**
- * A lane whose listing failed with a lane-local access or consistency error.
- * Other lanes in the same batch still list. Only a positive absence proof
- * (404) carries `container_not_found`.
- */
-const ContainerParentLaneFailureSchema = z.strictObject({
-  code: z.literal(CONTAINER_NOT_FOUND_ERROR_CODE).optional(),
-  error: z.string().min(1),
-  status: z.literal([403, 404, 409]),
-});
-
 const ContainerParentLaneResultSchema = z.union([
   z.strictObject({
     laneId: ContainerReadLaneIdSchema,
@@ -63,10 +50,7 @@ const ContainerParentLaneResultSchema = z.union([
     idsPage: ContainerParentLaneIdsPageSchema,
     laneId: ContainerReadLaneIdSchema,
   }),
-  z.strictObject({
-    failure: ContainerParentLaneFailureSchema,
-    laneId: ContainerReadLaneIdSchema,
-  }),
+  ContainerLaneFailureResultSchema,
 ]);
 
 const ListContainerParentLanesResponseViewSchema = z.strictObject({
@@ -76,24 +60,17 @@ const ListContainerParentLanesResponseViewSchema = z.strictObject({
   ),
 });
 
-export const ListContainerParentLanesResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      ListContainerParentLanesResponseViewSchema.superRefine(
-        refineContainerReadLaneResults("Container parent lane"),
-        whenWellFormed,
-      ),
-      ListContainerParentLanesResponseViewSchema,
-    ),
-    [containerParentLaneResponseUniqueIdsRefinement],
-  );
+export const ListContainerParentLanesResponseSchema = refinedSchema(
+  ListContainerParentLanesResponseViewSchema,
+  [containerParentLaneResponseUniqueIdsRefinement],
+  refineContainerReadLaneResults("Container parent lane"),
+  whenWellFormed,
+);
 
 export type ListContainerParentLanesResponse = z.infer<
   typeof ListContainerParentLanesResponseSchema
 >;
 
-export function isListContainerParentLanesResponse(
-  value: unknown,
-): value is ListContainerParentLanesResponse {
-  return ListContainerParentLanesResponseSchema.safeParse(value).success;
-}
+export const isListContainerParentLanesResponse = schemaGuard(
+  ListContainerParentLanesResponseSchema,
+);

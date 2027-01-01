@@ -13,6 +13,11 @@ import {
   isSha256HexString,
   SHA256_HEX_LENGTH,
 } from "./util/protocol";
+import {
+  CANONICAL_SIGNED_AT_PATTERN,
+  isCanonicalSignedAt,
+  SIGNED_AT_CONTRACT,
+} from "./util/signedAt";
 import { isUuidV4String, UUID_V4_PATTERN } from "./util/uuid";
 
 const LOWERCASE_HEX_PATTERN = "^[0-9a-f]+$";
@@ -122,37 +127,25 @@ export const safeIntegerSchema = registerJsonSchemaFragment(
 );
 
 export function boundedPositiveIntegerSchema(maximum: number) {
-  return registerJsonSchemaFragment(
-    z.custom<number>(
-      (value) =>
-        typeof value === "number" &&
-        Number.isInteger(value) &&
-        value > 0 &&
-        value <= maximum,
-    ),
-    {
-      maximum,
-      minimum: 1,
-      type: "integer",
-    },
-  );
+  return integerRangeSchema(1, maximum);
 }
 
 /** An integer from zero to `maximum`, both included. */
 export function boundedNonNegativeIntegerSchema(maximum: number) {
+  return integerRangeSchema(0, maximum);
+}
+
+/** An integer from `minimum` to `maximum`, both included. */
+export function integerRangeSchema(minimum: number, maximum: number) {
   return registerJsonSchemaFragment(
     z.custom<number>(
       (value) =>
         typeof value === "number" &&
         Number.isInteger(value) &&
-        value >= 0 &&
+        value >= minimum &&
         value <= maximum,
     ),
-    {
-      maximum,
-      minimum: 0,
-      type: "integer",
-    },
+    { maximum, minimum, type: "integer" },
   );
 }
 
@@ -354,4 +347,37 @@ export function loosePlainObject(
   });
 
   return registerJsonSchemaView(runtimeSchema, shapeSchema);
+}
+
+/** The type guard for what `schema` accepts. */
+export function schemaGuard<Schema extends z.ZodType>(
+  schema: Schema,
+): (value: unknown) => value is z.infer<Schema> {
+  return (value): value is z.infer<Schema> => schema.safeParse(value).success;
+}
+
+/** Refuses the value a refinement checks, naming where in it the fault is. */
+export function reportIssue(
+  context: z.RefinementCtx,
+  message: string,
+  ...path: (number | string)[]
+): void {
+  context.addIssue({ code: "custom", message, path });
+}
+
+/** One of `codes`, whatever its key. */
+export function codeSchema<const Code extends string>(
+  codes: Readonly<Record<string, Code>>,
+): z.ZodLiteral<Code> {
+  return z.literal(Object.values(codes));
+}
+
+/** The time in `field` that a signature covers, in its one signed form. */
+export function signedTimeSchema(field: string) {
+  return registerJsonSchemaFragment(
+    z.string().refine(isCanonicalSignedAt, {
+      message: `${field} must be ${SIGNED_AT_CONTRACT}`,
+    }),
+    { pattern: CANONICAL_SIGNED_AT_PATTERN.source, type: "string" },
+  );
 }

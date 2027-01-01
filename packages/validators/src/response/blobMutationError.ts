@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { codeSchema } from "../schema";
 import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "./containers/containerUnavailableError";
 
 /**
@@ -25,13 +26,7 @@ export type BlobMutationErrorCode =
   (typeof BLOB_MUTATION_ERROR_CODES)[keyof typeof BLOB_MUTATION_ERROR_CODES];
 
 export const BlobMutationFailureResponseSchema = z.looseObject({
-  code: z
-    .literal([
-      BLOB_MUTATION_ERROR_CODES.attachmentAccessStateStale,
-      BLOB_MUTATION_ERROR_CODES.attachmentDocumentChanged,
-      BLOB_MUTATION_ERROR_CODES.containerUnavailable,
-    ])
-    .optional(),
+  code: codeSchema(BLOB_MUTATION_ERROR_CODES).optional(),
   error: z.string().min(1),
 });
 

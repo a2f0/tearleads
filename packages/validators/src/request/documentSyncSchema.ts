@@ -6,19 +6,20 @@ import {
 import { classifyDocumentSyncRequestMode } from "../documentSyncRequestMode";
 import { isPlainObject } from "../isPlainObject";
 import {
+  refinedSchema,
   registerJsonSchemaFragment,
-  registerJsonSchemaRuntimeRefinements,
   registerJsonSchemaView,
 } from "../jsonSchema";
 import {
   arraySchema,
   boundedNonEmptyStringSchema,
+  boundedPositiveIntegerSchema,
   boundedStringSchema,
   loosePlainObject,
   nonEmptyStringSchema,
   plainObjectSchema,
   positiveIntegerSchema,
-  requiredUnknownSchema,
+  reportIssue,
   sha256HexStringSchema,
 } from "../schema";
 import { MAX_INLINE_CONTAINER_REKEYS } from "../util/containerKekKeyringWire";
@@ -40,20 +41,17 @@ import { isWalLsnString, WAL_LSN_PATTERN } from "../util/walLsn";
 import {
   type ContainerMutationRequest,
   ContainerMutationRequestSchema,
+  containerMutationRequestShape,
 } from "./container";
 import {
-  ContainerKekParentRefSchema,
   ContainerManifestPathSchema,
   type ContainerManifestRef,
-  ContainerManifestRefListSchema,
   ContainerManifestRefSchema,
-  OptionalContainerManifestPathSchema,
 } from "./containerManifestRef";
 import {
   ContentKeyWrappedKeySchema,
   contentKeyWrappingMetadataSchema,
 } from "./contentKeyEnvelopeSchema";
-import { PrincipalPolicyRefListSchema } from "./principalPolicyRef";
 
 export {
   ContainerManifestPathSchema,
@@ -133,26 +131,14 @@ const DocumentSyncContainerMutationRequestSchema = registerJsonSchemaView(
     (value) => ContainerMutationRequestSchema.safeParse(value).success,
   ),
   z.looseObject({
-    body: requiredUnknownSchema,
-    containerManifestHistoryRefs: ContainerManifestRefListSchema.optional(),
-    destinationParentContainerPathRefs:
-      OptionalContainerManifestPathSchema.optional(),
-    event: plainObjectSchema,
-    expectedManifestHash: nonEmptyStringSchema,
-    keyEpoch: plainObjectSchema,
+    ...containerMutationRequestShape,
     keyring: plainObjectSchema.nullable(),
-    parentContainerPathRefs: OptionalContainerManifestPathSchema.optional(),
-    parentKekRef: ContainerKekParentRefSchema.nullable().optional(),
-    predecessorBridge: plainObjectSchema.nullable(),
-    previousContainerPathRefs: OptionalContainerManifestPathSchema.optional(),
-    previousManifestRef: ContainerManifestRefSchema.nullable().optional(),
-    principalPolicyRefs: PrincipalPolicyRefListSchema,
     userRecipientKeys: z.array(plainObjectSchema).optional(),
     wraps: z.array(plainObjectSchema),
   }),
 );
 
-const WalLsnSchema = registerJsonSchemaFragment(
+export const WalLsnSchema = registerJsonSchemaFragment(
   z.string().refine(isWalLsnString),
   { pattern: WAL_LSN_PATTERN.source, type: "string" },
 );
@@ -182,16 +168,26 @@ export function addPullFrontierIssues(
     request.processedThroughUpdateId !== undefined &&
     request.localVersionVector === null
   ) {
-    context.addIssue({
-      code: "custom",
-      message:
-        "a processed cursor needs the version vector it was recorded with",
-      path: ["processedThroughUpdateId"],
-    });
+    reportIssue(
+      context,
+      "a processed cursor needs the version vector it was recorded with",
+      "processedThroughUpdateId",
+    );
   }
 }
 
-export const DocumentSyncRequestSchema = registerJsonSchemaRuntimeRefinements(
+/** How many updates one page of a document pull may hold. */
+export const DocumentPullPageLimitSchema = boundedPositiveIntegerSchema(
+  MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
+);
+
+/** The last update a client has already taken from a document's pull. */
+export const ProcessedThroughUpdateIdSchema = registerJsonSchemaFragment(
+  z.string().refine(isUuidV4String),
+  { pattern: UUID_V4_PATTERN.source, type: "string" },
+);
+
+export const DocumentSyncRequestSchema = refinedSchema(
   loosePlainObject({
     authorizingContainerPathRefs:
       ContainerManifestRefArrayArraySchema.optional(),
@@ -210,35 +206,24 @@ export const DocumentSyncRequestSchema = registerJsonSchemaRuntimeRefinements(
     localVersionVector: boundedStringSchema(
       MAX_DOCUMENT_SYNC_REQUEST_BYTES,
     ).nullable(),
-    maxPageUpdates: registerJsonSchemaFragment(
-      z.custom<number>(
-        (value) =>
-          typeof value === "number" &&
-          Number.isInteger(value) &&
-          value >= 1 &&
-          value <= MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
-      ),
-      {
-        maximum: MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
-        minimum: 1,
-        type: "integer",
-      },
-    ).optional(),
+    maxPageUpdates: DocumentPullPageLimitSchema.optional(),
     minLsn: WalLsnSchema.optional(),
     outgoingUpdates: arraySchema(
       DocumentSyncOutgoingUpdateSchema,
       MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
     ),
-    processedThroughUpdateId: registerJsonSchemaFragment(
-      z.string().refine(isUuidV4String),
-      { pattern: UUID_V4_PATTERN.source, type: "string" },
-    ).optional(),
+    processedThroughUpdateId: ProcessedThroughUpdateIdSchema.optional(),
     pullCursor: boundedNonEmptyStringSchema(
       MAX_DOCUMENT_SYNC_PULL_CURSOR_LENGTH,
     ).optional(),
     recoveryRepublish: z.boolean().optional(),
     supportsPullPagination: z.literal(true),
-  }).superRefine((request, context) => {
+  }),
+  [
+    ...documentSyncRequestEnvelopeRefinements,
+    ...documentSyncRequestPullRefinements,
+  ],
+  (request, context) => {
     if (!Array.isArray(request.outgoingUpdates)) {
       return;
     }
@@ -263,18 +248,14 @@ export const DocumentSyncRequestSchema = registerJsonSchemaRuntimeRefinements(
       request.authorizingContainerPathRefs !== undefined ||
       request.recoveryRepublish === true;
     if (hasContainerRekeys !== (request.inlineRekeyCommitId !== undefined)) {
-      context.addIssue({
-        code: "custom",
-        message: "inline rekey commit id must accompany container rekeys",
-        path: ["inlineRekeyCommitId"],
-      });
+      reportIssue(
+        context,
+        "inline rekey commit id must accompany container rekeys",
+        "inlineRekeyCommitId",
+      );
     }
     if (request.pullCursor !== undefined && carriesWrite) {
-      context.addIssue({
-        code: "custom",
-        message: "continued pulls must be read-only",
-        path: ["pullCursor"],
-      });
+      reportIssue(context, "continued pulls must be read-only", "pullCursor");
     }
     addPullFrontierIssues(request, context);
     const requestMode = classifyDocumentSyncRequestMode({
@@ -285,20 +266,19 @@ export const DocumentSyncRequestSchema = registerJsonSchemaRuntimeRefinements(
     });
 
     if (requestMode === "invalid-authorizing-path-refs-absent") {
-      context.addIssue({
-        code: "custom",
-        message:
-          "authorizing container paths are required for outgoing updates",
-        path: ["authorizingContainerPathRefs"],
-      });
+      reportIssue(
+        context,
+        "authorizing container paths are required for outgoing updates",
+        "authorizingContainerPathRefs",
+      );
     }
 
     if (requestMode === "invalid-rekeys-without-write") {
-      context.addIssue({
-        code: "custom",
-        message: "container rekeys require an outgoing update",
-        path: ["containerRekeys"],
-      });
+      reportIssue(
+        context,
+        "container rekeys require an outgoing update",
+        "containerRekeys",
+      );
     }
 
     if (
@@ -308,17 +288,13 @@ export const DocumentSyncRequestSchema = registerJsonSchemaRuntimeRefinements(
           .map((update) => Reflect.get(update, "id")),
       ).size !== request.outgoingUpdates.length
     ) {
-      context.addIssue({
-        code: "custom",
-        message: "outgoing update ids must be unique",
-        path: ["outgoingUpdates"],
-      });
+      reportIssue(
+        context,
+        "outgoing update ids must be unique",
+        "outgoingUpdates",
+      );
     }
-  }),
-  [
-    ...documentSyncRequestEnvelopeRefinements,
-    ...documentSyncRequestPullRefinements,
-  ],
+  },
 );
 
 export type DocumentSyncRequest = z.infer<typeof DocumentSyncRequestSchema>;

@@ -5,6 +5,7 @@ import {
   boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyStringSchema,
+  schemaGuard,
 } from "../../schema";
 
 /**
@@ -106,11 +107,9 @@ export type StripePlanChangeErrorResponse = z.infer<
   typeof StripePlanChangeErrorResponseSchema
 >;
 
-export function isStripePlanChangeResponse(
-  value: unknown,
-): value is StripePlanChangeResponse {
-  return StripePlanChangeResponseSchema.safeParse(value).success;
-}
+export const isStripePlanChangeResponse = schemaGuard(
+  StripePlanChangeResponseSchema,
+);
 
 /** Hosted Stripe Checkout URL, or null when unavailable or ineligible. */
 export const StripeCheckoutSessionResponseSchema = loosePlainObject({
@@ -121,26 +120,16 @@ export type StripeCheckoutSessionResponse = z.infer<
   typeof StripeCheckoutSessionResponseSchema
 >;
 
-export function isStripeCancelResponse(
-  value: unknown,
-): value is StripeCancelResponse {
-  return StripeCancelResponseSchema.safeParse(value).success;
-}
+export const isStripeCancelResponse = schemaGuard(StripeCancelResponseSchema);
 
-export function isStripeCheckoutSessionResponse(
-  value: unknown,
-): value is StripeCheckoutSessionResponse {
-  return StripeCheckoutSessionResponseSchema.safeParse(value).success;
-}
+export const isStripeCheckoutSessionResponse = schemaGuard(
+  StripeCheckoutSessionResponseSchema,
+);
 
-export function isStripeCheckoutOptionsResponse(
-  value: unknown,
-): value is StripeCheckoutOptionsResponse {
-  return StripeCheckoutOptionsResponseSchema.safeParse(value).success;
-}
+export const isStripeCheckoutOptionsResponse = schemaGuard(
+  StripeCheckoutOptionsResponseSchema,
+);
 
-export function isStripeCheckoutIntentResponse(
-  value: unknown,
-): value is StripeCheckoutIntentResponse {
-  return StripeCheckoutIntentResponseSchema.safeParse(value).success;
-}
+export const isStripeCheckoutIntentResponse = schemaGuard(
+  StripeCheckoutIntentResponseSchema,
+);

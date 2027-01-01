@@ -6,6 +6,7 @@ import {
   nonEmptyStringSchema,
   nonNegativeIntegerSchema,
   safeNonNegativeIntegerSchema,
+  schemaGuard,
   sha256HexStringSchema,
 } from "../../schema";
 import { OrganizationBillingStatusSchema } from "../billing/organizationBilling";
@@ -153,26 +154,18 @@ export type RootIdentityOrganizationsResponse = z.infer<
   typeof RootIdentityOrganizationsResponseSchema
 >;
 
-export function isRootIdentitiesResponse(
-  value: unknown,
-): value is RootIdentitiesResponse {
-  return RootIdentitiesResponseSchema.safeParse(value).success;
-}
+export const isRootIdentitiesResponse = schemaGuard(
+  RootIdentitiesResponseSchema,
+);
 
-export function isRootIdentityDetailResponse(
-  value: unknown,
-): value is RootIdentityDetailResponse {
-  return RootIdentityDetailResponseSchema.safeParse(value).success;
-}
+export const isRootIdentityDetailResponse = schemaGuard(
+  RootIdentityDetailResponseSchema,
+);
 
-export function isRootIdentitySuspensionResponse(
-  value: unknown,
-): value is RootIdentitySuspensionResponse {
-  return RootIdentitySuspensionResponseSchema.safeParse(value).success;
-}
+export const isRootIdentitySuspensionResponse = schemaGuard(
+  RootIdentitySuspensionResponseSchema,
+);
 
-export function isRootIdentityOrganizationsResponse(
-  value: unknown,
-): value is RootIdentityOrganizationsResponse {
-  return RootIdentityOrganizationsResponseSchema.safeParse(value).success;
-}
+export const isRootIdentityOrganizationsResponse = schemaGuard(
+  RootIdentityOrganizationsResponseSchema,
+);

@@ -6,6 +6,7 @@ import {
   nonEmptyStringSchema,
   plainObjectSchema,
   positiveIntegerSchema,
+  schemaGuard,
   sha256HexStringSchema,
 } from "../schema";
 import {
@@ -297,38 +298,26 @@ export type BlobAttachmentDetachResponse = z.infer<
   typeof BlobAttachmentDetachResponseSchema
 >;
 
-export function isInitiateMultipartBlobStageResponse(
-  value: unknown,
-): value is InitiateMultipartBlobStageResponse {
-  return InitiateMultipartBlobStageResponseSchema.safeParse(value).success;
-}
+export const isInitiateMultipartBlobStageResponse = schemaGuard(
+  InitiateMultipartBlobStageResponseSchema,
+);
 
-export function isMultipartBlobStageStatusResponse(
-  value: unknown,
-): value is MultipartBlobStageStatusResponse {
-  return MultipartBlobStageStatusResponseSchema.safeParse(value).success;
-}
+export const isMultipartBlobStageStatusResponse = schemaGuard(
+  MultipartBlobStageStatusResponseSchema,
+);
 
-export function isUploadMultipartBlobPartResponse(
-  value: unknown,
-): value is UploadMultipartBlobPartResponse {
-  return UploadMultipartBlobPartResponseSchema.safeParse(value).success;
-}
+export const isUploadMultipartBlobPartResponse = schemaGuard(
+  UploadMultipartBlobPartResponseSchema,
+);
 
-export function isListDocumentAttachmentsResponse(
-  value: unknown,
-): value is ListDocumentAttachmentsResponse {
-  return ListDocumentAttachmentsResponseSchema.safeParse(value).success;
-}
+export const isListDocumentAttachmentsResponse = schemaGuard(
+  ListDocumentAttachmentsResponseSchema,
+);
 
-export function isBlobAttachmentBindResponse(
-  value: unknown,
-): value is BlobAttachmentBindResponse {
-  return BlobAttachmentBindResponseSchema.safeParse(value).success;
-}
+export const isBlobAttachmentBindResponse = schemaGuard(
+  BlobAttachmentBindResponseSchema,
+);
 
-export function isBlobAttachmentDetachResponse(
-  value: unknown,
-): value is BlobAttachmentDetachResponse {
-  return BlobAttachmentDetachResponseSchema.safeParse(value).success;
-}
+export const isBlobAttachmentDetachResponse = schemaGuard(
+  BlobAttachmentDetachResponseSchema,
+);

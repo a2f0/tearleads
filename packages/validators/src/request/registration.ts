@@ -5,6 +5,7 @@ import {
   boundedNonEmptyStringSchema,
   fixedLengthBase64BytesSchema,
   loosePlainObject,
+  schemaGuard,
 } from "../schema";
 import {
   ML_DSA87_PUBLIC_KEY_BYTES,
@@ -28,8 +29,4 @@ export const RegistrationRequestSchema = loosePlainObject({
 
 export type RegistrationRequest = z.infer<typeof RegistrationRequestSchema>;
 
-export function isRegistrationRequest(
-  value: unknown,
-): value is RegistrationRequest {
-  return RegistrationRequestSchema.safeParse(value).success;
-}
+export const isRegistrationRequest = schemaGuard(RegistrationRequestSchema);

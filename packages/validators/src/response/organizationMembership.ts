@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { arraySchema, loosePlainObject } from "../schema";
+import { arraySchema, loosePlainObject, schemaGuard } from "../schema";
 
 /**
  * One organization the session user belongs to, as the user's own conduit to
@@ -37,14 +37,10 @@ export type OrganizationMembershipsResponse = z.infer<
   typeof OrganizationMembershipsResponseSchema
 >;
 
-export function isOrganizationMembershipResponse(
-  value: unknown,
-): value is OrganizationMembershipResponse {
-  return OrganizationMembershipResponseSchema.safeParse(value).success;
-}
+export const isOrganizationMembershipResponse = schemaGuard(
+  OrganizationMembershipResponseSchema,
+);
 
-export function isOrganizationMembershipsResponse(
-  value: unknown,
-): value is OrganizationMembershipsResponse {
-  return OrganizationMembershipsResponseSchema.safeParse(value).success;
-}
+export const isOrganizationMembershipsResponse = schemaGuard(
+  OrganizationMembershipsResponseSchema,
+);

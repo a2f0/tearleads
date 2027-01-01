@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loosePlainObject } from "../schema";
+import { loosePlainObject, schemaGuard } from "../schema";
 
 export const ErrorResponseSchema = loosePlainObject({
   error: z.string(),
@@ -7,6 +7,4 @@ export const ErrorResponseSchema = loosePlainObject({
 
 export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;
 
-export function isErrorResponse(value: unknown): value is ErrorResponse {
-  return ErrorResponseSchema.safeParse(value).success;
-}
+export const isErrorResponse = schemaGuard(ErrorResponseSchema);

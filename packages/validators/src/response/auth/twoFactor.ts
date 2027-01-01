@@ -4,6 +4,7 @@ import {
   loosePlainObject,
   nonEmptyStringSchema,
   nonNegativeIntegerSchema,
+  schemaGuard,
   sha256HexStringSchema,
 } from "../../schema";
 
@@ -102,26 +103,18 @@ export type TwoFactorEnableResponse = z.infer<
   typeof TwoFactorEnableResponseSchema
 >;
 
-export function isTwoFactorStatusResponse(
-  value: unknown,
-): value is TwoFactorStatusResponse {
-  return TwoFactorStatusResponseSchema.safeParse(value).success;
-}
+export const isTwoFactorStatusResponse = schemaGuard(
+  TwoFactorStatusResponseSchema,
+);
 
-export function isTwoFactorSetupResponse(
-  value: unknown,
-): value is TwoFactorSetupResponse {
-  return TwoFactorSetupResponseSchema.safeParse(value).success;
-}
+export const isTwoFactorSetupResponse = schemaGuard(
+  TwoFactorSetupResponseSchema,
+);
 
-export function isTwoFactorEnableResponse(
-  value: unknown,
-): value is TwoFactorEnableResponse {
-  return TwoFactorEnableResponseSchema.safeParse(value).success;
-}
+export const isTwoFactorEnableResponse = schemaGuard(
+  TwoFactorEnableResponseSchema,
+);
 
-export function isTwoFactorRecoveryCodesResponse(
-  value: unknown,
-): value is TwoFactorRecoveryCodesResponse {
-  return TwoFactorRecoveryCodesResponseSchema.safeParse(value).success;
-}
+export const isTwoFactorRecoveryCodesResponse = schemaGuard(
+  TwoFactorRecoveryCodesResponseSchema,
+);

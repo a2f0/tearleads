@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { codeSchema } from "../schema";
 
 /**
  * Read-model and data-usage denials purge requester-scoped presentation data.
@@ -10,9 +11,9 @@ export const ORGANIZATION_PRESENTATION_ERROR_CODES = {
   accessDenied: "organization_presentation_access_denied",
 } as const;
 
-export const OrganizationPresentationErrorCodeSchema = z.literal([
-  ORGANIZATION_PRESENTATION_ERROR_CODES.accessDenied,
-]);
+export const OrganizationPresentationErrorCodeSchema = codeSchema(
+  ORGANIZATION_PRESENTATION_ERROR_CODES,
+);
 
 export type OrganizationPresentationErrorCode = z.infer<
   typeof OrganizationPresentationErrorCodeSchema

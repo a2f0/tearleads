@@ -1,10 +1,12 @@
 import { z } from "zod";
-import { registerJsonSchemaRuntimeRefinements } from "../jsonSchema";
+import { refinedSchema } from "../jsonSchema";
 import { organizationProvisioningCommittedUpdateIdsRefinement } from "../organizationProvisioningRefinements";
 import {
   arraySchema,
   loosePlainObject,
   nonEmptyStringSchema,
+  reportIssue,
+  schemaGuard,
   sha256HexStringSchema,
   uuidV4StringSchema,
 } from "../schema";
@@ -65,47 +67,39 @@ export function addCommittedUpdateIdIssues(
       continue;
     }
     if (new Set(value[key]).size !== value[key].length) {
-      context.addIssue({
-        code: "custom",
-        message: "committed update ids must be unique",
-        path: [key],
-      });
+      reportIssue(context, "committed update ids must be unique", key);
     }
   }
 }
 
-export const OrganizationProvisioningResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject(organizationProvisioningResponseShape).superRefine(
-      addCommittedUpdateIdIssues,
-    ),
-    [organizationProvisioningCommittedUpdateIdsRefinement],
-  );
+export const OrganizationProvisioningResponseSchema = refinedSchema(
+  loosePlainObject(organizationProvisioningResponseShape),
+  [organizationProvisioningCommittedUpdateIdsRefinement],
+  addCommittedUpdateIdIssues,
+);
 
 export type OrganizationProvisioningResponse = z.infer<
   typeof OrganizationProvisioningResponseSchema
 >;
 
-export function isOrganizationProvisioningResponse(
-  value: unknown,
-): value is OrganizationProvisioningResponse {
-  return OrganizationProvisioningResponseSchema.safeParse(value).success;
-}
+export const isOrganizationProvisioningResponse = schemaGuard(
+  OrganizationProvisioningResponseSchema,
+);
 
 /**
  * Response to creating an additional organization for the authenticated user.
  * The user is already registered, so unlike registration this carries no auth
  * challenge. Replacements additionally carry identity-signed recovery intent.
  */
-export const CreateOrganizationResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      ...organizationProvisioningResponseShape,
-      replacementAuthorization:
-        OrganizationReplacementAuthorizationSchema.nullable(),
-    }).superRefine(addCommittedUpdateIdIssues),
-    [organizationProvisioningCommittedUpdateIdsRefinement],
-  );
+export const CreateOrganizationResponseSchema = refinedSchema(
+  loosePlainObject({
+    ...organizationProvisioningResponseShape,
+    replacementAuthorization:
+      OrganizationReplacementAuthorizationSchema.nullable(),
+  }),
+  [organizationProvisioningCommittedUpdateIdsRefinement],
+  addCommittedUpdateIdIssues,
+);
 
 export type CreateOrganizationResponse = z.infer<
   typeof CreateOrganizationResponseSchema
@@ -113,8 +107,6 @@ export type CreateOrganizationResponse = z.infer<
 
 export { USER_KEY_EPOCH_STALE_ERROR_CODE } from "./userKeyEpochStaleError";
 
-export function isCreateOrganizationResponse(
-  value: unknown,
-): value is CreateOrganizationResponse {
-  return CreateOrganizationResponseSchema.safeParse(value).success;
-}
+export const isCreateOrganizationResponse = schemaGuard(
+  CreateOrganizationResponseSchema,
+);

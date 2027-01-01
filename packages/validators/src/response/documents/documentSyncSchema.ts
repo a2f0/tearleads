@@ -7,10 +7,7 @@ import {
   documentSyncResponsePullPageCountRefinement,
   documentSyncResponsePullPageRefinement,
 } from "../../documentSyncRefinements";
-import {
-  registerJsonSchemaFragment,
-  registerJsonSchemaRuntimeRefinements,
-} from "../../jsonSchema";
+import { refinedSchema, registerJsonSchemaFragment } from "../../jsonSchema";
 import {
   arraySchema,
   boundedNonEmptyStringSchema,
@@ -22,6 +19,8 @@ import {
   plainObjectSchema,
   plainRecordSchema,
   positiveIntegerSchema,
+  reportIssue,
+  schemaGuard,
   sha256HexStringSchema,
   whenWellFormed,
 } from "../../schema";
@@ -39,6 +38,7 @@ import {
   MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
 } from "../../util/documentSyncLimits";
 import { isUuidV4String, UUID_V4_PATTERN } from "../../util/uuid";
+import { refineSingleKeyring } from "../keyLogKeyring";
 import { TransparencyProofEnvelopeSchema } from "../transparencyProofEnvelope";
 
 export const DocumentContentKeyTargetEnvelopeResponseSchema = loosePlainObject({
@@ -111,37 +111,28 @@ export type DocumentDekLogEpochResponse = z.infer<
   typeof DocumentDekLogEpochResponseSchema
 >;
 
-export const DocumentDekLogResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      documentId: nonEmptyStringSchema,
-      epochs: arraySchema(
-        DocumentDekLogEpochResponseSchema,
-        DOCUMENT_DEK_LOG_PAGE_LIMIT,
-      ),
-      hasMore: z.boolean(),
-      transparencyProof: TransparencyProofEnvelopeSchema.optional(),
-    }).superRefine(({ epochs }, context) => {
-      if (epochs.filter((epoch) => epoch.sealedKeyring !== null).length > 1) {
-        context.addIssue({
-          code: "custom",
-          message: "document DEK log pages contain at most one keyring",
-          path: ["epochs"],
-        });
-      }
-    }, whenWellFormed),
-    [documentDekLogSingleKeyringRefinement],
-  );
+export const DocumentDekLogResponseSchema = refinedSchema(
+  loosePlainObject({
+    documentId: nonEmptyStringSchema,
+    epochs: arraySchema(
+      DocumentDekLogEpochResponseSchema,
+      DOCUMENT_DEK_LOG_PAGE_LIMIT,
+    ),
+    hasMore: z.boolean(),
+    transparencyProof: TransparencyProofEnvelopeSchema.optional(),
+  }),
+  [documentDekLogSingleKeyringRefinement],
+  refineSingleKeyring("document DEK log", "sealedKeyring"),
+  whenWellFormed,
+);
 
 export type DocumentDekLogResponse = z.infer<
   typeof DocumentDekLogResponseSchema
 >;
 
-export function isDocumentDekLogResponse(
-  value: unknown,
-): value is DocumentDekLogResponse {
-  return DocumentDekLogResponseSchema.safeParse(value).success;
-}
+export const isDocumentDekLogResponse = schemaGuard(
+  DocumentDekLogResponseSchema,
+);
 
 export const DocumentContentHeadResponseSchema = loosePlainObject({
   committedVersionVectorHash: sha256HexStringSchema,
@@ -210,11 +201,13 @@ function addHistoricalContentKeyBundleIssues(
   // forEach skips holes exactly as arraySchema's item validation does.
   response.contentKeyBundles.forEach(({ contentKeyEpoch }, index) => {
     if (seenEpochs.has(contentKeyEpoch)) {
-      context.addIssue({
-        code: "custom",
-        message: "content-key bundles must be distinct epochs",
-        path: ["contentKeyBundles", index, "contentKeyEpoch"],
-      });
+      reportIssue(
+        context,
+        "content-key bundles must be distinct epochs",
+        "contentKeyBundles",
+        index,
+        "contentKeyEpoch",
+      );
     }
     seenEpochs.add(contentKeyEpoch);
   });
@@ -234,22 +227,22 @@ export function addCommitLsnIssues(
   context: z.RefinementCtx,
 ): void {
   if (response.commitLsnMode === "untracked" && response.commitLsn !== "0/0") {
-    context.addIssue({
-      code: "custom",
-      message: "untracked commit LSN must use the 0/0 sentinel",
-      path: ["commitLsn"],
-    });
+    reportIssue(
+      context,
+      "untracked commit LSN must use the 0/0 sentinel",
+      "commitLsn",
+    );
   }
   if (response.commitLsn === "0/0" && response.commitLsnMode !== "untracked") {
-    context.addIssue({
-      code: "custom",
-      message: "0/0 commit LSN must be declared untracked",
-      path: ["commitLsnMode"],
-    });
+    reportIssue(
+      context,
+      "0/0 commit LSN must be declared untracked",
+      "commitLsnMode",
+    );
   }
 }
 
-export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
+export const DocumentSyncResponseSchema = refinedSchema(
   loosePlainObject({
     acceptedOutgoingContentHeads: plainRecordSchema(
       DocumentContentHeadResponseSchema,
@@ -275,27 +268,7 @@ export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
       DocumentSyncUpdateResponseSchema,
       MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
     ),
-  }).superRefine((response, context) => {
-    if (response.pullPage.hasMore !== (response.pullPage.nextCursor !== null)) {
-      context.addIssue({
-        code: "custom",
-        message: "pull page continuation does not match hasMore",
-        path: ["pullPage", "nextCursor"],
-      });
-    }
-    if (
-      (response.pullPage.throughUpdateId === null) !==
-      (response.pullPage.throughUpdateCount === 0)
-    ) {
-      context.addIssue({
-        code: "custom",
-        message: "pull page update count does not match its upper bound",
-        path: ["pullPage", "throughUpdateCount"],
-      });
-    }
-    addCommitLsnIssues(response, context);
-    addHistoricalContentKeyBundleIssues(response, context);
-  }, whenWellFormed),
+  }),
   [
     documentSyncResponseCommitLsnModeRefinement,
     documentSyncResponseCommitLsnSentinelRefinement,
@@ -303,6 +276,30 @@ export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
     documentSyncResponsePullPageCountRefinement,
     documentSyncResponseHistoricalBundlesRefinement,
   ],
+  (response, context) => {
+    if (response.pullPage.hasMore !== (response.pullPage.nextCursor !== null)) {
+      reportIssue(
+        context,
+        "pull page continuation does not match hasMore",
+        "pullPage",
+        "nextCursor",
+      );
+    }
+    if (
+      (response.pullPage.throughUpdateId === null) !==
+      (response.pullPage.throughUpdateCount === 0)
+    ) {
+      reportIssue(
+        context,
+        "pull page update count does not match its upper bound",
+        "pullPage",
+        "throughUpdateCount",
+      );
+    }
+    addCommitLsnIssues(response, context);
+    addHistoricalContentKeyBundleIssues(response, context);
+  },
+  whenWellFormed,
 );
 
 export type DocumentSyncResponse = z.infer<typeof DocumentSyncResponseSchema>;

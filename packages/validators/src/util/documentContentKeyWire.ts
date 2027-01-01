@@ -3,8 +3,10 @@ import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
   arraySchema,
   boundedStringSchema,
+  integerRangeSchema,
   loosePlainObject,
   nonEmptyStringSchema,
+  schemaGuard,
 } from "../schema";
 import {
   MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
@@ -56,19 +58,6 @@ const DocumentContentKeyArtifactVersionSchema = registerJsonSchemaFragment(
   { const: 1, type: "number" },
 );
 
-function integerRangeSchema(minimum: number, maximum: number) {
-  return registerJsonSchemaFragment(
-    z.custom<number>(
-      (value) =>
-        typeof value === "number" &&
-        Number.isInteger(value) &&
-        value >= minimum &&
-        value <= maximum,
-    ),
-    { maximum, minimum, type: "integer" },
-  );
-}
-
 export const DocumentContentKeyKeyringWireRecordSchema = loosePlainObject({
   contentKeyCommitment: boundedStringSchema(SHA256_HEX_LENGTH),
   contentKeyEpoch: integerRangeSchema(2, MAX_DOCUMENT_CONTENT_KEY_EPOCH),
@@ -90,11 +79,9 @@ export type DocumentContentKeyKeyringWireRecord = z.infer<
  * Exact length for the epoch, AEAD authentication, and per-entry commitment
  * verification happen in `@tearleads/crypto`.
  */
-export function isDocumentContentKeyKeyringWireRecord(
-  value: unknown,
-): value is DocumentContentKeyKeyringWireRecord {
-  return DocumentContentKeyKeyringWireRecordSchema.safeParse(value).success;
-}
+export const isDocumentContentKeyKeyringWireRecord = schemaGuard(
+  DocumentContentKeyKeyringWireRecordSchema,
+);
 
 export const DocumentContentKeyPredecessorBridgeWireRecordSchema =
   loosePlainObject({
@@ -113,12 +100,9 @@ export type DocumentContentKeyPredecessorBridgeWireRecord = z.infer<
   typeof DocumentContentKeyPredecessorBridgeWireRecordSchema
 >;
 
-export function isDocumentContentKeyPredecessorBridgeWireRecord(
-  value: unknown,
-): value is DocumentContentKeyPredecessorBridgeWireRecord {
-  return DocumentContentKeyPredecessorBridgeWireRecordSchema.safeParse(value)
-    .success;
-}
+export const isDocumentContentKeyPredecessorBridgeWireRecord = schemaGuard(
+  DocumentContentKeyPredecessorBridgeWireRecordSchema,
+);
 
 export const SignedDocumentContentKeyBundleWireRecordSchema = loosePlainObject({
   authorizingManifestHashes: arraySchema(
@@ -148,12 +132,9 @@ export type SignedDocumentContentKeyBundleWireRecord = z.infer<
   typeof SignedDocumentContentKeyBundleWireRecordSchema
 >;
 
-export function isSignedDocumentContentKeyBundleWireRecord(
-  value: unknown,
-): value is SignedDocumentContentKeyBundleWireRecord {
-  return SignedDocumentContentKeyBundleWireRecordSchema.safeParse(value)
-    .success;
-}
+export const isSignedDocumentContentKeyBundleWireRecord = schemaGuard(
+  SignedDocumentContentKeyBundleWireRecordSchema,
+);
 
 /**
  * Maximum historical epochs one document DEK-log page may serve during

@@ -1,6 +1,10 @@
 import { z } from "zod";
-import { registerJsonSchemaRuntimeRefinements } from "../jsonSchema";
-import { loosePlainObject, sha256HexStringSchema } from "../schema";
+import { refinedSchema } from "../jsonSchema";
+import {
+  loosePlainObject,
+  reportIssue,
+  sha256HexStringSchema,
+} from "../schema";
 import { BillingErrorCodeSchema } from "./billing/organizationBilling";
 
 /** Sent only after the attempted operation has rolled back completely. */
@@ -18,28 +22,28 @@ export const principalHistoryRollbackRefinement = {
 
 // Preserve the ordinary error envelope; only the exact code plus false marker
 // proves rollback. Neither a generic 503 nor the marker alone is sufficient.
-export const PrincipalHistoryPreparationFailureResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      error: z.string(),
-      code: z
-        .literal([
-          ...BillingErrorCodeSchema.values,
-          "principal_history_preparation_unavailable",
-        ])
-        .optional(),
-      committed: z.boolean().optional(),
-    }).superRefine((value, context) => {
-      if (
-        value.code === "principal_history_preparation_unavailable" &&
-        value.committed !== false
-      ) {
-        context.addIssue({
-          code: "custom",
-          message: "Preparation refusal must prove the operation rolled back",
-          path: ["committed"],
-        });
-      }
-    }),
-    [principalHistoryRollbackRefinement],
-  );
+export const PrincipalHistoryPreparationFailureResponseSchema = refinedSchema(
+  loosePlainObject({
+    error: z.string(),
+    code: z
+      .literal([
+        ...BillingErrorCodeSchema.values,
+        "principal_history_preparation_unavailable",
+      ])
+      .optional(),
+    committed: z.boolean().optional(),
+  }),
+  [principalHistoryRollbackRefinement],
+  (value, context) => {
+    if (
+      value.code === "principal_history_preparation_unavailable" &&
+      value.committed !== false
+    ) {
+      reportIssue(
+        context,
+        "Preparation refusal must prove the operation rolled back",
+        "committed",
+      );
+    }
+  },
+);

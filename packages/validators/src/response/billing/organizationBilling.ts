@@ -1,13 +1,15 @@
 import { z } from "zod";
 import { BILLING_ERROR_CODES } from "../../billing";
-import { registerJsonSchemaRuntimeRefinements } from "../../jsonSchema";
+import { refinedSchema } from "../../jsonSchema";
 import { organizationBillingAssignedSeatsRefinement } from "../../organizationBillingRefinements";
 import {
   arraySchema,
   boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyStringSchema,
+  reportIssue,
   safeNonNegativeIntegerSchema,
+  schemaGuard,
   whenWellFormed,
 } from "../../schema";
 
@@ -57,61 +59,57 @@ export type OrganizationBillingSubscriptionSource = z.infer<
  * subscription, so the client can decide from this one read whether to offer
  * native plan changes, the direct card checkout, or neither.
  */
-export const OrganizationBillingResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      organizationId: z.string(),
-      activeMemberCount: safeNonNegativeIntegerSchema,
-      assignedSeatCount: safeNonNegativeIntegerSchema,
-      assignedUserIds: arraySchema(nonEmptyStringSchema),
-      currentUserHasSyncSeat: z.boolean(),
-      status: OrganizationBillingStatusSchema,
-      trialEndsAt: z.string().nullable(),
-      provider: OrganizationBillingProviderSchema.nullable(),
-      /** A retained Stripe subscription can be cancelled even during native ownership. */
-      canCancelDirectly: z.boolean(),
-      /**
-       * Store of record while a subscription can still bill or be repaired;
-       * null when nothing a new purchase would conflict with is bound.
-       */
-      subscriptionSource:
-        OrganizationBillingSubscriptionSourceSchema.nullable(),
-      currentPeriodStartsAt: z.string().nullable(),
-      currentPeriodEndsAt: z.string().nullable(),
-      seatCount: safeNonNegativeIntegerSchema,
-      /** Scheduled tier not effective yet: a native store change, or the smaller plan a Stripe subscription renews at. */
-      pendingSeatCount: boundedPositiveIntegerSchema(
-        Number.MAX_SAFE_INTEGER,
-      ).nullable(),
-      disabledAt: z.string().nullable(),
-      purgeAfter: z.string().nullable(),
-    }).superRefine((value, context) => {
-      if (value.assignedSeatCount !== value.assignedUserIds.length) {
-        context.addIssue({
-          code: "custom",
-          message: "assignedSeatCount must match assignedUserIds length",
-          path: ["assignedSeatCount"],
-        });
-      }
-    }, whenWellFormed),
-    [organizationBillingAssignedSeatsRefinement],
-  );
+export const OrganizationBillingResponseSchema = refinedSchema(
+  loosePlainObject({
+    organizationId: z.string(),
+    activeMemberCount: safeNonNegativeIntegerSchema,
+    assignedSeatCount: safeNonNegativeIntegerSchema,
+    assignedUserIds: arraySchema(nonEmptyStringSchema),
+    currentUserHasSyncSeat: z.boolean(),
+    status: OrganizationBillingStatusSchema,
+    trialEndsAt: z.string().nullable(),
+    provider: OrganizationBillingProviderSchema.nullable(),
+    /** A retained Stripe subscription can be cancelled even during native ownership. */
+    canCancelDirectly: z.boolean(),
+    /**
+     * Store of record while a subscription can still bill or be repaired;
+     * null when nothing a new purchase would conflict with is bound.
+     */
+    subscriptionSource: OrganizationBillingSubscriptionSourceSchema.nullable(),
+    currentPeriodStartsAt: z.string().nullable(),
+    currentPeriodEndsAt: z.string().nullable(),
+    seatCount: safeNonNegativeIntegerSchema,
+    /** Scheduled tier not effective yet: a native store change, or the smaller plan a Stripe subscription renews at. */
+    pendingSeatCount: boundedPositiveIntegerSchema(
+      Number.MAX_SAFE_INTEGER,
+    ).nullable(),
+    disabledAt: z.string().nullable(),
+    purgeAfter: z.string().nullable(),
+  }),
+  [organizationBillingAssignedSeatsRefinement],
+  (value, context) => {
+    if (value.assignedSeatCount !== value.assignedUserIds.length) {
+      reportIssue(
+        context,
+        "assignedSeatCount must match assignedUserIds length",
+        "assignedSeatCount",
+      );
+    }
+  },
+  whenWellFormed,
+);
 
 export type OrganizationBillingResponse = z.infer<
   typeof OrganizationBillingResponseSchema
 >;
 
-export function isOrganizationBillingStatus(
-  value: unknown,
-): value is OrganizationBillingStatus {
-  return OrganizationBillingStatusSchema.safeParse(value).success;
-}
+export const isOrganizationBillingStatus = schemaGuard(
+  OrganizationBillingStatusSchema,
+);
 
-export function isOrganizationBillingProvider(
-  value: unknown,
-): value is OrganizationBillingProvider {
-  return OrganizationBillingProviderSchema.safeParse(value).success;
-}
+export const isOrganizationBillingProvider = schemaGuard(
+  OrganizationBillingProviderSchema,
+);
 
 export function isOrganizationBillingResponse(
   value: unknown,
