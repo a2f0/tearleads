@@ -111,27 +111,17 @@ async function pendingEnrollment() {
     rootSignature: signedTwoFactorEnableSignature(user, setup.setupChallenge),
     setupChallenge: setup.setupChallenge,
   };
-  return { caller, request, runtime, user };
+  return { caller, pending, request, runtime, user };
 }
 
 test("enableTwoFactor refuses an interleaved secret replacement without incrementing failure count", async () => {
-  const user = createTestUser();
-  await registerAndAuthenticateWithOrganization(user);
-  const runtime = getDefaultApiServiceRuntime();
-  const caller = callerFor(user);
-
-  const firstSetup = await beginTwoFactorSetup(
-    runtime,
+  const {
     caller,
-    await signedTwoFactorSetupBody(user),
-  );
-  const firstRecord = await loadTwoFactorRecord(db, user.userId);
-  if (!firstRecord) throw new Error("expected first pending record");
-  const codeForFirst = await currentTotpCodeForRecord(firstRecord);
-  const firstRootSignature = signedTwoFactorEnableSignature(
+    pending: firstRecord,
+    request,
+    runtime,
     user,
-    firstSetup.setupChallenge,
-  );
+  } = await pendingEnrollment();
 
   const racingDb = racingTransaction(async () => {
     await beginTwoFactorSetup(
@@ -146,12 +136,7 @@ test("enableTwoFactor refuses an interleaved secret replacement without incremen
       { ...runtime, db: racingDb },
       createTestSessions(),
       caller,
-      {
-        code: codeForFirst,
-        rememberDevice: false,
-        rootSignature: firstRootSignature,
-        setupChallenge: firstSetup.setupChallenge,
-      },
+      request,
     ),
   ).rejects.toMatchObject({
     code: TWO_FACTOR_ERROR_CODES.invalidCode,

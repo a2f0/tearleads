@@ -20,6 +20,7 @@ import {
   resolveReadableContainerAccessBatch,
 } from "../../workflows/keyingReadAccess";
 import type { ApiServiceRuntime } from "../runtime";
+import { createLaneWriterProjectionContext } from "./boundedLaneWork";
 import {
   type ContainerDocumentPage,
   selectContainerDocumentPage,
@@ -32,7 +33,6 @@ import { discoveryCursor } from "./discoveryCursor";
 import { readDiscoveryKey, readDiscoverySources } from "./discoverySnapshot";
 import { normalizeSyncPageLimit, normalizeSyncWatermark } from "./syncPaging";
 import { readSyncTimestamp, syncItemTimestamp } from "./syncTimestamp";
-import { createContainerWriterProjectionContext } from "./writerProjection";
 
 interface ListContainerDocumentsOptions {
   readonly discoveryKey?: string;
@@ -313,10 +313,8 @@ async function readContainerDocumentPage(
     () => new ListContainerDocumentsError("Invalid watermark", 400),
   );
 
-  const context: ContainerWriterProjectionContext = options.context ?? {
-    ...createContainerWriterProjectionContext(runtime.db),
-    principalPolicyByReference: new Map(),
-  };
+  const context: ContainerWriterProjectionContext =
+    options.context ?? createLaneWriterProjectionContext(runtime.db);
   const containerAccess = await requireReadableContainer(
     runtime,
     containerId,

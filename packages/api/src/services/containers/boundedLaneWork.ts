@@ -1,3 +1,63 @@
+import { CONTAINER_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
+import type { ContainerWriterProjectionContext } from "../../workflows/containers/writerProjection/types";
+import type { ApiServiceRuntime } from "../runtime";
+import { createContainerWriterProjectionContext } from "./writerProjection";
+
+/** Formats a lane-local access error, attaching the absence code when requested. */
+export function toLaneAccessFailure<Status extends number>(
+  error: { readonly message: string; readonly status: Status },
+  includeNotFoundCode: boolean,
+): {
+  readonly code?: typeof CONTAINER_NOT_FOUND_ERROR_CODE;
+  readonly error: string;
+  readonly status: Status;
+} {
+  return {
+    ...(includeNotFoundCode ? { code: CONTAINER_NOT_FOUND_ERROR_CODE } : {}),
+    error: error.message,
+    status: error.status,
+  };
+}
+
+/** Creates a request-scoped writer-projection context with a principal policy cache. */
+export function createLaneWriterProjectionContext(
+  db: ApiServiceRuntime["db"],
+): ContainerWriterProjectionContext {
+  return {
+    ...createContainerWriterProjectionContext(db),
+    principalPolicyByReference: new Map(),
+  };
+}
+
+/**
+ * Executes one lane and converts lane-local errors via `mapError`.
+ * A `null` mapping rethrows so fatal or malformed-request errors fail the batch.
+ */
+export async function runContainerLaneWithFailureMapping<TLaneResult, TFailure>(
+  laneId: string,
+  run: () => Promise<TLaneResult>,
+  mapError: (error: unknown) => TFailure | null,
+): Promise<TLaneResult | { failure: TFailure; laneId: string }> {
+  try {
+    return await run();
+  } catch (error) {
+    const failure = mapError(error);
+    if (!failure) throw error;
+    return { failure, laneId };
+  }
+}
+
+/** Runs `run` against a read-only repeatable-read snapshot pinned onto `runtime`. */
+export function runInReadOnlyRepeatableSnapshot<T>(
+  runtime: ApiServiceRuntime,
+  run: (pinned: ApiServiceRuntime) => Promise<T>,
+): Promise<T> {
+  return runtime.db.transaction((tx) => run({ ...runtime, db: tx }), {
+    accessMode: "read only",
+    isolationLevel: "repeatable read",
+  });
+}
+
 /**
  * Runs `work` over every lane of a batched read with at most `concurrency`
  * in flight, and returns the results in lane order. The bound keeps a

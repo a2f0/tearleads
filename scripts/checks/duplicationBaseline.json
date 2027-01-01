@@ -14,8 +14,6 @@
     "packages/api/src/billing": 160,
     "packages/api/src/diagnostics": 164,
     "packages/api/src/documents": 112,
-    "packages/api/src/services/auth": 102,
-    "packages/api/src/services/containers": 224,
     "packages/api/src/worker": 118,
     "packages/api/src/workflows/billing": 143,
     "packages/api/src/workflows/billing/revenuecat": 151,
