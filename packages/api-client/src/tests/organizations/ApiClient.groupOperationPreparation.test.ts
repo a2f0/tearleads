@@ -132,3 +132,32 @@ for (const operation of ["create", "delete"] as const) {
     );
   }
 }
+
+testApiClient(
+  "group mutations reject asynchronously on invalid path parameters",
+  async () => {
+    const f = fixture("create");
+    const policy = createPrincipalPolicyRequest();
+    const deletion = { organizationPolicy: policy };
+
+    const calls = [
+      () => f.client.createOrganizationGroupResult("", f.input),
+      () =>
+        f.client.deleteOrganizationGroupResult("", f.input.groupId, deletion),
+      () =>
+        f.client.commitOrganizationGroupPolicyResult("", f.input.groupId, {
+          groupPolicy: policy,
+          organizationPolicy: policy,
+        }),
+    ];
+
+    for (const invoke of calls) {
+      let pendingResult: Promise<unknown> | undefined;
+      expect(() => {
+        pendingResult = invoke();
+      }).not.toThrow();
+      expect(pendingResult).toBeInstanceOf(Promise);
+      await expect(pendingResult).rejects.toThrow(TypeError);
+    }
+  },
+);

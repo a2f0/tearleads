@@ -78,7 +78,10 @@ export class ApiRequestRuntime {
     );
     this.baseUrl = normalizeApiBaseUrl(baseUrl);
     bindPrototypeMethods(this, ApiRequestRuntime.prototype);
-    this.request = this.makeRequest;
+    this.request = (...args) =>
+      this.makeRequestResult(...args).then((result) =>
+        result.ok ? result.data : null,
+      );
     this.requestResult = this.makeRequestResult;
     this.responseRequest = sessionResponseRequest(
       this.makeResponseRequest,
@@ -162,25 +165,6 @@ export class ApiRequestRuntime {
 
   getRequestFailure(input: { method: HttpMethod; path: string }) {
     return this.requestFailuresByKey.get(requestFailureKey(input)) ?? null;
-  }
-
-  private async makeRequest<T>(
-    path: string,
-    validator: (value: unknown) => value is T,
-    method: HttpMethod,
-    body: RequestBody | undefined,
-    options: RequestResultOptions | undefined,
-    failureOperation: Parameters<OperationRequestFn>[5],
-  ): Promise<T | null> {
-    const result = await this.makeRequestResult(
-      path,
-      validator,
-      method,
-      body,
-      options,
-      failureOperation,
-    );
-    return result.ok ? result.data : null;
   }
 
   private requestFailure(
