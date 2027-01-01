@@ -378,55 +378,48 @@ function findDocumentationContractViolations(params: {
   return [...missingEntries, ...unexpectedEntries, ...duplicatedEntries];
 }
 
-export async function findClientSdkPublicApiDocsViolations(): Promise<
-  ClientSdkDocumentationContractViolation[]
-> {
-  const docsContent = await readFile(clientSdkPublicApiDocsPath, "utf8");
-  const publicApiSection = markdownSectionContent(
-    docsContent,
-    "Public API Entry Points",
-  );
+async function findMarkdownSectionContractViolations(params: {
+  readonly docsPath: string;
+  readonly expectedEntries: readonly string[];
+  readonly sectionTitle: string;
+}): Promise<ClientSdkDocumentationContractViolation[]> {
+  const docsContent = await readFile(params.docsPath, "utf8");
+  const section = markdownSectionContent(docsContent, params.sectionTitle);
 
-  if (!publicApiSection) {
+  if (!section) {
     return [
       {
         detail: "section missing",
-        docsPath: clientSdkPublicApiDocsPath,
-        entryName: "Public API Entry Points",
+        docsPath: params.docsPath,
+        entryName: params.sectionTitle,
       },
     ];
   }
 
   return findDocumentationContractViolations({
-    actualEntries: markdownTableFirstColumnCodeValues(publicApiSection),
-    docsPath: clientSdkPublicApiDocsPath,
-    expectedEntries: expectedClientSdkPublicApiEntryPoints(),
+    actualEntries: markdownTableFirstColumnCodeValues(section),
+    docsPath: params.docsPath,
+    expectedEntries: params.expectedEntries,
   });
 }
 
-export async function findClientSdkWorkflowTaxonomyDocsViolations(): Promise<
+export function findClientSdkPublicApiDocsViolations(): Promise<
   ClientSdkDocumentationContractViolation[]
 > {
-  const docsContent = await readFile(clientSdkWorkflowDocsPath, "utf8");
-  const workflowTaxonomySection = markdownSectionContent(
-    docsContent,
-    "Facade Taxonomy",
-  );
+  return findMarkdownSectionContractViolations({
+    docsPath: clientSdkPublicApiDocsPath,
+    expectedEntries: expectedClientSdkPublicApiEntryPoints(),
+    sectionTitle: "Public API Entry Points",
+  });
+}
 
-  if (!workflowTaxonomySection) {
-    return [
-      {
-        detail: "section missing",
-        docsPath: clientSdkWorkflowDocsPath,
-        entryName: "Facade Taxonomy",
-      },
-    ];
-  }
-
-  return findDocumentationContractViolations({
-    actualEntries: markdownTableFirstColumnCodeValues(workflowTaxonomySection),
+export function findClientSdkWorkflowTaxonomyDocsViolations(): Promise<
+  ClientSdkDocumentationContractViolation[]
+> {
+  return findMarkdownSectionContractViolations({
     docsPath: clientSdkWorkflowDocsPath,
     expectedEntries: expectedClientSdkWorkflowFacadeNames(),
+    sectionTitle: "Facade Taxonomy",
   });
 }
 

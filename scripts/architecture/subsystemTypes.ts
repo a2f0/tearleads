@@ -42,3 +42,60 @@ export interface Subsystem {
  * `subsystem-imports-follow-layer-order`.
  */
 export type SubsystemLayers = readonly (readonly string[])[];
+
+export type PackageSubsystemRow =
+  | readonly [
+      name: string,
+      responsibility: string,
+      seam: string,
+      paths: readonly string[],
+    ]
+  | readonly [
+      name: string,
+      responsibility: string,
+      seam: string,
+      paths: readonly string[],
+      surface: readonly string[],
+    ];
+
+export function definePackageSubsystems(
+  pkg: string,
+  root: string,
+  rows: readonly PackageSubsystemRow[],
+  surfaces?: Readonly<Record<string, readonly string[] | null>>,
+): readonly Subsystem[] {
+  if (surfaces) {
+    const rowNames = new Set(rows.map(([name]) => name));
+    for (const surfaceName of Object.keys(surfaces)) {
+      if (!rowNames.has(surfaceName)) {
+        throw new Error(
+          `Unknown subsystem surface "${surfaceName}" for package "${pkg}".`,
+        );
+      }
+    }
+  }
+  const prefix = (relativePaths: readonly string[]): readonly string[] =>
+    relativePaths.map((relativePath) => `${root}/${relativePath}`);
+  return rows.map(([name, responsibility, seam, paths, explicitSurface]) => {
+    let surface = explicitSurface;
+    if (surface === undefined && surfaces) {
+      if (!Object.hasOwn(surfaces, name)) {
+        throw new Error(
+          `Missing subsystem surface entry for "${name}" in package "${pkg}" (use null to mark intentionally open).`,
+        );
+      }
+      const mapped = surfaces[name];
+      if (mapped !== null) {
+        surface = mapped;
+      }
+    }
+    return {
+      name,
+      package: pkg,
+      responsibility,
+      seam,
+      paths: prefix(paths),
+      ...(surface !== undefined ? { surface: prefix(surface) } : {}),
+    };
+  });
+}

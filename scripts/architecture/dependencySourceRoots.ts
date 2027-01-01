@@ -1,4 +1,24 @@
+import type { IConfiguration } from "dependency-cruiser";
 import { workspaceRegistry, workspaceSourcePaths } from "./workspaceRegistry";
+
+export type ForbiddenRule = NonNullable<IConfiguration["forbidden"]>[number];
+export type ForbiddenRules = NonNullable<IConfiguration["forbidden"]>;
+type RegularForbiddenRule = Extract<ForbiddenRule, { to: unknown }>;
+
+export function forbidRule(
+  name: string,
+  from: RegularForbiddenRule["from"],
+  to: RegularForbiddenRule["to"],
+  comment?: string,
+): ForbiddenRule {
+  return {
+    name,
+    severity: "error",
+    ...(comment !== undefined ? { comment } : {}),
+    from,
+    to,
+  };
+}
 
 function packageSourceRootPattern(sourcePath: string): string {
   return `^${sourcePath}/`;
