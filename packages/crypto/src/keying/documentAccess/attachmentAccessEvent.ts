@@ -1,10 +1,10 @@
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
-import { UNSIGNED_EVENT } from "../access/accessEvent";
 import { makeVerifiedAccessEvent } from "../access/accessEventTypes";
 import {
   hashHex,
   listArtifactBound,
   required,
+  UNSIGNED_EVENT,
   unsignedEventFromValue,
 } from "../access/accessWire";
 import { encodeArtifactJson } from "../core/artifactJson";

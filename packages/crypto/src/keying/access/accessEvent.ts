@@ -30,6 +30,7 @@ import {
   hashHex,
   listArtifactBound,
   required,
+  UNSIGNED_EVENT,
   unsignedEventFromValue,
 } from "./accessWire";
 
@@ -51,9 +52,6 @@ export { normalizeReferencedPrincipalHead } from "./referencedPrincipalHead";
  * longest any keying request carries.
  */
 const EVENT_BOUND = listArtifactBound("access event");
-
-/** What an event accepted on no signature, or on another key's, would be. */
-export const UNSIGNED_EVENT = "an access event without its signer's signature";
 
 export async function computeAccessEventBodyHash(
   body: KeyingCanonicalJson,
