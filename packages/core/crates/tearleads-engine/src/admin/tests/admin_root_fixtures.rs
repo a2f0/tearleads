@@ -367,6 +367,17 @@ fn organization_detail() -> Value {
             "subscriptionId": "sub_1",
             "billingReason": "subscription_cycle",
             "seatCount": 5,
+            "seatDelta": -1,
+            "activeSeatCount": 4,
+            "priceId": "price_1",
+            "unitAmount": 500,
+            "currency": "usd",
+            "interval": "month",
+            "intervalCount": 1,
+            "totalAmount": 2500,
+            "totalCurrency": "usd",
+            "periodStartsAt": NOW,
+            "periodEndsAt": NOW,
         }],
     })
 }

@@ -120,7 +120,7 @@ pub enum RootJobRunFilter {
 }
 
 /// An operation of the root console. Identifiers of users and organizations are
-/// `UUIDv4`, and page sizes `1..=200`.
+/// `UUIDv4`, and page sizes `1..=200` (`1..=100` for pending blob deletions).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RootAdminOp {
     /// `GET /root/identities`
