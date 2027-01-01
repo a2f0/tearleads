@@ -1,20 +1,17 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import {
-  createEngineClient,
-  type EngineSliceSnapshot,
-  type EngineSliceStateMap,
-  type EngineTransport,
-  type EngineTransportPushHandlers,
-  type Tearleads,
-} from "@tearleads/client-sdk";
+import type { EngineSliceStateMap, Tearleads } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import {
+  closeMemoryEngineHost,
+  createSliceHostConfig,
+  createSliceSnapshotTransport,
+  EngineHostOnlyProviders,
+  openMemoryEngineHost,
+} from "../../../test/helpers/engine/engineSliceTestHarness";
 import {
   type EngineHostContextValue,
-  EngineProvider,
   useOptionalEngineHost,
 } from "../../providers/engine/EngineProvider";
-import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import * as Runtime from "../../providers/sdk/TearleadsProvider";
 import {
   type DocumentHistoryControls,
@@ -42,37 +39,23 @@ test("useDocumentHistory consumes live Rust document-history slice with push inv
       updateId: "srv-1",
     },
   ];
-  let pushHandlers: EngineTransportPushHandlers | null = null;
   const requestedLocalIds: Array<string | undefined> = [];
 
-  const transport: EngineTransport = {
-    async close() {},
-    async execute(command) {
-      if (
-        command.method === "getSliceSnapshot" &&
-        command.slice === "document-history"
-      ) {
-        requestedLocalIds.push(command.params?.localId);
-        const snapshot: EngineSliceSnapshot<"document-history"> = {
-          revision,
-          slice: "document-history",
-          state: {
-            attributionSpans: [],
-            localId: command.params?.localId ?? null,
-            updates,
-          },
-        };
-        return { kind: "sliceSnapshot", snapshot };
-      }
-      return { kind: "closed" };
-    },
-    subscribePushEvents(handlers) {
-      pushHandlers = handlers;
-      return () => {
-        pushHandlers = null;
+  const { invalidate, transport } = createSliceSnapshotTransport(
+    "document-history",
+    (params) => {
+      requestedLocalIds.push(params?.localId);
+      return {
+        revision,
+        slice: "document-history",
+        state: {
+          attributionSpans: [],
+          localId: params?.localId ?? null,
+          updates,
+        },
       };
     },
-  };
+  );
 
   const sdkSpy = spyOn(Runtime, "useTearleads").mockReturnValue({
     documents: {
@@ -103,30 +86,17 @@ test("useDocumentHistory consumes live Rust document-history slice with push inv
     return null;
   }
 
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(transport),
-    wsUrl: "ws://localhost:3001/events",
-  });
+  const hostConfig = createSliceHostConfig(transport);
 
   const view = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <EngineProvider>
-        <Probe localId="doc-history-1" />
-      </EngineProvider>
-    </AppHostConfigProvider>,
+    <EngineHostOnlyProviders hostConfig={hostConfig}>
+      <Probe localId="doc-history-1" />
+    </EngineHostOnlyProviders>,
   );
 
   expect(captured.controls?.engineSlice).toBeNull();
 
-  await act(async () => {
-    await captured.host?.open({
-      dbName: "doc-history-slice-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "alice",
-    });
-  });
+  await openMemoryEngineHost(captured.host, "doc-history-slice-test");
 
   await waitFor(() => {
     expect(captured.controls?.engineSlice?.status).toBe("ready");
@@ -150,7 +120,7 @@ test("useDocumentHistory consumes live Rust document-history slice with push inv
     },
   ];
   act(() => {
-    pushHandlers?.onInvalidateSlices?.(["document-history"]);
+    invalidate();
   });
 
   await waitFor(() => {
@@ -161,9 +131,7 @@ test("useDocumentHistory consumes live Rust document-history slice with push inv
   });
 
   // Closing the Rust engine clears engineSlice seamlessly.
-  await act(async () => {
-    await captured.host?.close();
-  });
+  await closeMemoryEngineHost(captured.host);
   expect(captured.controls?.engineSlice).toBeNull();
 
   view.unmount();

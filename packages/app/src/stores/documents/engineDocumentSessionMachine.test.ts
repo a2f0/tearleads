@@ -368,7 +368,7 @@ describe("EngineDocumentStore session lifecycle races and cache eviction", () =>
   function createCloseHeldSessionClient(
     localId: string,
     extraHandler?: (
-      command: Parameters<Parameters<typeof createStubSessionClient>[0]>[0],
+      command: EngineClientCommand,
     ) => Promise<EngineClientCommandResult> | undefined,
   ) {
     const pending: {

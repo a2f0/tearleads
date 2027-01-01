@@ -2,8 +2,9 @@ import { spyOn } from "bun:test";
 import {
   type ContainerContentsStore,
   createEngineClient,
+  type EngineSliceId,
+  type EngineSliceParamsMap,
   type EngineSliceSnapshot,
-  type EngineSliceStateMap,
   type EngineTransport,
   type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
@@ -22,32 +23,27 @@ import { TearleadsProvider } from "../../../src/providers/sdk/TearleadsProvider"
 import * as DeviceFirstProvider from "../../../src/stores/device-first/DeviceFirstProvider";
 import { createHostConfigForTest } from "../testHostConfig";
 
-type EngineSliceName = keyof EngineSliceStateMap;
 type EngineTransportCommand = Parameters<EngineTransport["execute"]>[0];
-type SliceParamsMap = {
-  readonly [K in EngineSliceName]: Extract<
-    EngineTransportCommand,
-    { readonly method: "getSliceSnapshot"; readonly slice: K }
-  >["params"];
-};
-type TargetSliceCommand<TSlice extends EngineSliceName> = {
+type TargetSliceCommand<TSlice extends EngineSliceId> = {
   readonly method: "getSliceSnapshot";
   readonly slice: TSlice;
-  readonly params?: SliceParamsMap[TSlice];
+  readonly params?: EngineSliceParamsMap[TSlice];
 };
 
-function isTargetSliceCommand<TSlice extends EngineSliceName>(
+function isTargetSliceCommand<TSlice extends EngineSliceId>(
   command: EngineTransportCommand,
   slice: TSlice,
 ): command is EngineTransportCommand & TargetSliceCommand<TSlice> {
   return command.method === "getSliceSnapshot" && command.slice === slice;
 }
 
-export function createSliceSnapshotTransport<TSlice extends EngineSliceName>(
+export function createSliceSnapshotTransport<TSlice extends EngineSliceId>(
   slice: TSlice,
-  readSnapshot: (params: SliceParamsMap[TSlice]) => EngineSliceSnapshot,
+  readSnapshot: (
+    params: EngineSliceParamsMap[TSlice] | undefined,
+  ) => EngineSliceSnapshot & { readonly slice: NoInfer<TSlice> },
 ): {
-  readonly invalidate: (slices?: ReadonlyArray<EngineSliceName>) => void;
+  readonly invalidate: (slices?: ReadonlyArray<EngineSliceId>) => void;
   readonly transport: EngineTransport;
 } {
   let pushHandlers: EngineTransportPushHandlers | null = null;
