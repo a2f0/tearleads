@@ -18,7 +18,7 @@ import {
   type OkResponse,
   okResponseGuard,
 } from "./operationResponse";
-import type { JsonOperationRequestInput } from "./operationTransport";
+import type { HeaderlessOperationInput } from "./operationTransport";
 import { principalHistoryRequest } from "./principalHistoryRequest";
 import type { RequestResult, RequestResultOptions } from "./types";
 
@@ -60,7 +60,7 @@ export class PrincipalPolicyRequests {
   /** A group write can change any projection's policy evidence. */
   private async sendGroupMutation<Operation extends OkJsonOperation>(
     operation: Operation,
-    input: JsonOperationRequestInput<Operation>,
+    input: HeaderlessOperationInput<Operation>,
     organizationId: string,
     options: RequestResultOptions,
   ): Promise<RequestResult<OkResponse<Operation>>> {

@@ -253,10 +253,17 @@ for (const [line, call, body] of [
   ...WITHOUT_BODY,
   ...WITH_BODY.map(([at, run, as = sent]) => [at, run, as] as const),
 ]) {
-  test(`${line} is sent once and refuses an answer of another shape`, async () => {
+  const [, method] = /\bapi\s*\.(\w+)/.exec(String(call)) ?? [];
+  test(`${method} sends ${line} once and refuses an answer of another shape`, async () => {
     const { answer, requests } = await requestsOf(call);
     expect(requests).toEqual([{ body, line }]);
-    if (answer !== null) expect(answer).toMatchObject({ ok: false });
+    if (answer === null) return;
+    // A policy that was sent may be in force, whatever came back.
+    const kind =
+      method === "commitOrganizationGroupPolicyResult"
+        ? "outcome-unknown"
+        : "shape";
+    expect(answer).toMatchObject({ kind, ok: false });
   });
 }
 

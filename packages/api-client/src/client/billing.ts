@@ -13,7 +13,7 @@ import {
   startOrganizationTrialOperation,
 } from "@tearleads/validators/operation";
 import type { OkJsonOperation } from "../operationResponse";
-import type { OperationBody } from "../operationTransport";
+import type { OperationBodyArguments } from "../operationTransport";
 import { bindPrototypeMethods } from "../requestInternals";
 import {
   nativeEligibilityPath,
@@ -37,22 +37,27 @@ export class BillingArea {
   private sendBilling<Operation extends BillingOperation>(
     operation: Operation,
     organizationId: string,
+    ...body: OperationBodyArguments<Operation>
   ) {
-    return this.context.send(operation, {
-      path: organizationBillingPath(operation, organizationId),
-    });
+    return this.context.sendTo(
+      operation,
+      organizationBillingPath(operation, organizationId),
+      undefined,
+      ...body,
+    );
   }
 
   private sendBillingResult<Operation extends BillingOperation>(
     operation: Operation,
     organizationId: string,
-    body: OperationBody<Operation>,
     options: RequestResultOptions,
+    ...body: OperationBodyArguments<Operation>
   ) {
-    return this.context.sendResult(
+    return this.context.sendResultTo(
       operation,
-      { body, path: organizationBillingPath(operation, organizationId) },
+      organizationBillingPath(operation, organizationId),
       options,
+      ...body,
     );
   }
 
@@ -78,9 +83,10 @@ export class BillingArea {
     organizationId: string,
     store: NativeSubscriptionStore,
   ) {
-    return this.context.send(
+    return this.context.sendTo(
       getOrganizationNativePurchaseEligibilityOperation,
-      { path: nativeEligibilityPath(organizationId, store) },
+      nativeEligibilityPath(organizationId, store),
+      undefined,
     );
   }
 
@@ -88,9 +94,9 @@ export class BillingArea {
     organizationId: string,
     store: NativeSubscriptionStore,
   ) {
-    return this.context.sendResult(
+    return this.context.sendResultTo(
       claimNativeOrganizationSubscriptionOperation,
-      { path: nativeSubscriptionClaimPath(organizationId, store) },
+      nativeSubscriptionClaimPath(organizationId, store),
       { reportErrors: false },
     );
   }
@@ -103,7 +109,6 @@ export class BillingArea {
     return this.sendBillingResult(
       getStripeCheckoutOptionsOperation,
       organizationId,
-      undefined,
       options,
     );
   }
@@ -121,8 +126,8 @@ export class BillingArea {
     return this.sendBillingResult(
       createStripeCheckoutOperation,
       organizationId,
-      { priceId },
       options,
+      { priceId },
     );
   }
 
@@ -139,8 +144,8 @@ export class BillingArea {
     return this.sendBillingResult(
       createStripeCheckoutSessionOperation,
       organizationId,
-      { priceId, returnUrl },
       options,
+      { priceId, returnUrl },
     );
   }
 
@@ -165,8 +170,8 @@ export class BillingArea {
     return this.sendBillingResult(
       changeStripePlanOperation,
       organizationId,
-      { currentSeatCount, priceId },
       options,
+      { currentSeatCount, priceId },
     );
   }
 

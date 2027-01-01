@@ -342,9 +342,9 @@ export class BlobArea {
       ...(limit !== undefined ? { limit } : {}),
       ...(slotId !== undefined ? { slotId } : {}),
     };
-    return this.context.send(
+    return this.context.sendTo(
       listRecoverableDocumentAttachmentsOperation,
-      { path: recoverableAttachmentsPath(documentId, query) },
+      recoverableAttachmentsPath(documentId, query),
       {
         ...requestOpts,
         [boundedMetadata]: this.context.streamingDownloads
