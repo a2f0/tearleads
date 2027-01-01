@@ -1,13 +1,19 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{HttpResponse, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
+use tearleads_sqlite::NativeSqliteConnection;
 
-use super::admin_policy_tests::{TestIdentityKeys, snapshot_from_output};
+use super::admin_policy_tests::{
+    InitialOrgIds, TestIdentityKeys, founder_add_group_member, founder_initial_group_policy,
+    founder_initial_org_policy, plain_group_update_ctx, snapshot_from_output,
+};
+use super::test_admin_client;
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_history::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, PrincipalHistoryFetchRequest,
+    VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary,
     fetch_and_verify_principal_policy_history, load_verified_principal_history_entry,
     principal_history_scope_id,
 };
@@ -16,13 +22,10 @@ use crate::admin::policy_history_org::{
     fetch_organization_policy_history_page,
 };
 use crate::admin::policy_mutations_grants::build_set_group_container_grant_policy;
-use crate::admin::policy_mutations_ops::{
-    AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput, InitialOrgPolicyInput,
-    build_add_group_member_policy, build_initial_group_policy, build_initial_organization_policy,
+use crate::admin::policy_types::{
+    PrincipalGrantEntry, PrincipalHeadRef, SignedPrincipalPolicyOutput,
 };
-use crate::admin::policy_types::{PrincipalGrantEntry, PrincipalHeadRef};
 use crate::sync::SyncError;
-use crate::sync::http::SessionContext;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::sync::verified_read::run_verified_read;
@@ -34,24 +37,10 @@ pub(crate) const MEMBER_GRP: &str = "33333333-3333-4333-8333-333333333333";
 pub(crate) const ALICE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 pub(crate) const BOB: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 pub(crate) const SIGNED_AT: &str = "2026-04-01T12:00:00.000Z";
+pub(crate) const NOW_EPOCH_MS: i64 = 1_765_000_000_000;
+pub(crate) const NOW_CLOCK_MS: u64 = 1_765_000_000_000;
 
-pub(crate) fn admin_client<'a>(
-    http: &'a mut ScriptedHttp,
-    clock: &'a FixedClock,
-) -> AdminHttpClient<'a, ScriptedHttp, FixedClock> {
-    let mut client = AdminHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: ALICE.to_owned(),
-            token: "tok-hist".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    client
-}
-
-pub(crate) fn wire_state(out: &crate::admin::policy_types::SignedPrincipalPolicyOutput) -> Value {
+pub(crate) fn wire_state(out: &SignedPrincipalPolicyOutput) -> Value {
     let mut st = out.request_json["state"].clone();
     st.as_object_mut().unwrap().insert(
         "stateHash".to_owned(),
@@ -60,7 +49,7 @@ pub(crate) fn wire_state(out: &crate::admin::policy_types::SignedPrincipalPolicy
     st
 }
 
-pub(crate) fn chain_entry(out: &crate::admin::policy_types::SignedPrincipalPolicyOutput) -> Value {
+pub(crate) fn chain_entry(out: &SignedPrincipalPolicyOutput) -> Value {
     json!({
         "state": wire_state(out),
         "projection": out.request_json["projection"],
@@ -68,47 +57,225 @@ pub(crate) fn chain_entry(out: &crate::admin::policy_types::SignedPrincipalPolic
     })
 }
 
+pub(crate) fn history_page_json(
+    head: &SignedPrincipalPolicyOutput,
+    previous: &[Value],
+    after_version: u64,
+    next_after_version: Option<u64>,
+) -> Value {
+    json!({
+        "currentState": wire_state(head),
+        "currentProjection": head.request_json["projection"],
+        "currentGrants": head.request_json["grants"],
+        "previousStates": previous,
+        "historyPage": {
+            "afterVersion": after_version,
+            "nextAfterVersion": next_after_version,
+        },
+    })
+}
+
+pub(crate) fn wire_principal_bundle(
+    principal_type: &str,
+    principal_id: &str,
+    out: &SignedPrincipalPolicyOutput,
+    previous: &[Value],
+    after_version: u64,
+    next_after_version: Option<u64>,
+) -> Value {
+    let mut page = history_page_json(out, previous, after_version, next_after_version);
+    let obj = page.as_object_mut().unwrap();
+    obj.insert(
+        "currentPayload".to_owned(),
+        json!({
+            "principalType": principal_type,
+            "principalId": principal_id,
+            "stateHash": out.head.state_hash,
+            "ciphertext": out.request_json["encryptedPayload"]["ciphertext"],
+        }),
+    );
+    obj.insert(
+        "currentMemberEnvelopes".to_owned(),
+        json!({
+            "principalType": principal_type,
+            "principalId": principal_id,
+            "epoch": out.head.key_epoch,
+            "stateHash": out.head.state_hash,
+            "envelopes": out.request_json["memberEnvelopes"],
+        }),
+    );
+    page
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct HistoryFetchTarget<'a> {
+    pub(crate) principal_type: &'a str,
+    pub(crate) principal_id: &'a str,
+    pub(crate) pinned_state_hash: Option<&'a str>,
+    pub(crate) signers: &'a [PrincipalPolicySignerKey],
+    pub(crate) external_authority: Option<&'a VerifiedPolicyAuthority>,
+    pub(crate) expected_references: &'a [PrincipalHeadRef],
+    pub(crate) now_epoch_ms: i64,
+    pub(crate) stage_id: Option<&'a str>,
+}
+
+impl<'a> HistoryFetchTarget<'a> {
+    pub(crate) fn group(
+        signers: &'a [PrincipalPolicySignerKey],
+        pinned_state_hash: Option<&'a str>,
+        now_epoch_ms: i64,
+    ) -> Self {
+        Self {
+            principal_type: "group",
+            principal_id: GROUP_ID,
+            pinned_state_hash,
+            signers,
+            external_authority: None,
+            expected_references: &[],
+            now_epoch_ms,
+            stage_id: None,
+        }
+    }
+
+    pub(crate) fn org(
+        signers: &'a [PrincipalPolicySignerKey],
+        pinned_state_hash: Option<&'a str>,
+        now_epoch_ms: i64,
+    ) -> Self {
+        Self {
+            principal_type: "organization",
+            principal_id: ORG_ID,
+            ..Self::group(signers, pinned_state_hash, now_epoch_ms)
+        }
+    }
+
+    pub(crate) fn with_principal(mut self, principal_type: &'a str, principal_id: &'a str) -> Self {
+        self.principal_type = principal_type;
+        self.principal_id = principal_id;
+        self
+    }
+
+    pub(crate) fn with_stage_id(mut self, stage_id: &'a str) -> Self {
+        self.stage_id = Some(stage_id);
+        self
+    }
+
+    pub(crate) fn with_expected_references(mut self, refs: &'a [PrincipalHeadRef]) -> Self {
+        self.expected_references = refs;
+        self
+    }
+
+    pub(crate) fn with_external_authority(mut self, auth: &'a VerifiedPolicyAuthority) -> Self {
+        self.external_authority = Some(auth);
+        self
+    }
+}
+
+pub(crate) fn fetch_principal_history(
+    db: &mut impl StoragePort,
+    client: &mut AdminHttpClient<'_, ScriptedHttp, FixedClock>,
+    target: &HistoryFetchTarget<'_>,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
+    let HistoryFetchTarget {
+        principal_type,
+        principal_id,
+        pinned_state_hash,
+        signers,
+        external_authority,
+        expected_references,
+        now_epoch_ms,
+        stage_id,
+    } = *target;
+    fetch_and_verify_principal_policy_history(
+        db,
+        client,
+        &PrincipalHistoryFetchRequest {
+            organization_id: ORG_ID,
+            principal_type,
+            principal_id,
+            pinned_state_hash,
+            signers,
+            external_authority,
+            expected_references,
+            now_iso: SIGNED_AT,
+            now_epoch_ms,
+            stage_id,
+        },
+    )
+}
+
+pub(crate) fn fetch_principal_history_scripted(
+    db: &mut impl StoragePort,
+    clock: &FixedClock,
+    responses: Vec<HttpResponse>,
+    target: &HistoryFetchTarget<'_>,
+) -> (
+    Result<VerifiedPrincipalHistorySummary, SyncError>,
+    Vec<String>,
+) {
+    let mut http = ScriptedHttp::new(responses);
+    let mut client = test_admin_client(&mut http, clock, ALICE, "tok-hist");
+    let res = fetch_principal_history(db, &mut client, target);
+    drop(client);
+    let urls = http.seen.into_iter().map(|r| r.url).collect();
+    (res, urls)
+}
+
+pub(crate) struct AdminHistoryFixture {
+    pub(crate) db: NativeSqliteConnection,
+    pub(crate) clock: FixedClock,
+    pub(crate) rng: TestRng,
+    pub(crate) alice: TestIdentityKeys,
+    pub(crate) bob: TestIdentityKeys,
+    pub(crate) g1: SignedPrincipalPolicyOutput,
+    pub(crate) g2: SignedPrincipalPolicyOutput,
+    pub(crate) g3: SignedPrincipalPolicyOutput,
+    pub(crate) signers: [PrincipalPolicySignerKey; 1],
+    // Keep last so `db` drops and closes SQLite before `TempTestDir` cleans up.
+    dir: TempTestDir,
+}
+
+impl AdminHistoryFixture {
+    pub(crate) fn new(dir_prefix: &str, db_name: &str, db_seed: u8, rng_seed: u8) -> Self {
+        let dir = TempTestDir::new(dir_prefix);
+        let db = open_chacha_db(&dir, db_name, db_seed);
+        let clock = FixedClock(NOW_CLOCK_MS);
+        let mut rng = TestRng(rng_seed);
+        let alice = TestIdentityKeys::generate(&mut rng, ALICE);
+        let bob = TestIdentityKeys::generate(&mut rng, BOB);
+        let (g1, g2, g3) = build_three_version_group_chain(&mut rng, &alice, &bob);
+        let signers = [alice.signer_key()];
+        Self {
+            db,
+            clock,
+            rng,
+            alice,
+            bob,
+            g1,
+            g2,
+            g3,
+            signers,
+            dir,
+        }
+    }
+
+    pub(crate) fn open_db(&self, db_name: &str, db_seed: u8) -> NativeSqliteConnection {
+        open_chacha_db(&self.dir, db_name, db_seed)
+    }
+}
+
 pub(crate) fn build_three_version_group_chain(
     rng: &mut TestRng,
     alice: &TestIdentityKeys,
     bob: &TestIdentityKeys,
 ) -> (
-    crate::admin::policy_types::SignedPrincipalPolicyOutput,
-    crate::admin::policy_types::SignedPrincipalPolicyOutput,
-    crate::admin::policy_types::SignedPrincipalPolicyOutput,
+    SignedPrincipalPolicyOutput,
+    SignedPrincipalPolicyOutput,
+    SignedPrincipalPolicyOutput,
 ) {
-    let g1 = build_initial_group_policy(
-        rng,
-        &alice.signer(),
-        &InitialGroupPolicyInput {
-            group_id: GROUP_ID,
-            payload_ciphertext: "ct-grp",
-            initial_projection: &[alice.projection("admin")],
-            initial_member_targets: &[alice.target(1)],
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: SIGNED_AT,
-        },
-    )
-    .unwrap();
+    let g1 = founder_initial_group_policy(rng, alice, GROUP_ID, "ct-grp", SIGNED_AT);
     let s1 = snapshot_from_output(&g1, vec![alice.projection("admin")], vec![]);
-    let g2 = build_add_group_member_policy(
-        rng,
-        &alice.signer(),
-        &AddGroupMemberInput {
-            context: GroupPolicyUpdateContext {
-                current: &s1,
-                external_authority: None,
-                signed_at: SIGNED_AT,
-                container_mutations: None,
-            },
-            target_member: &bob.projection("member"),
-            target_encryption: &bob.target(1),
-            current_member_targets: &[alice.target(1)],
-            signer_encryption_secret_key: Some(&alice.kem_sk),
-        },
-    )
-    .unwrap();
+    let g2 = founder_add_group_member(rng, alice, &s1, bob, "member", SIGNED_AT);
     let s2 = snapshot_from_output(
         &g2,
         vec![alice.projection("admin"), bob.projection("member")],
@@ -117,12 +284,7 @@ pub(crate) fn build_three_version_group_chain(
     let g3 = build_set_group_container_grant_policy(
         rng,
         &alice.signer(),
-        &GroupPolicyUpdateContext {
-            current: &s2,
-            external_authority: None,
-            signed_at: SIGNED_AT,
-            container_mutations: None,
-        },
+        &plain_group_update_ctx(&s2, SIGNED_AT),
         "ctr-shared",
         "read",
     )
@@ -136,59 +298,31 @@ pub(crate) fn build_three_version_group_chain(
 
 #[test]
 fn paged_principal_history_verifies_merkle_proofs_and_rejects_tampering() {
-    let dir = TempTestDir::new("admin-hist");
-    let mut db = open_chacha_db(&dir, "hist.db", 41);
-    let clock = FixedClock(1_765_000_000_000);
-    let mut rng = TestRng(51);
-    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
-    let bob = TestIdentityKeys::generate(&mut rng, BOB);
-    let (g1, g2, g3) = build_three_version_group_chain(&mut rng, &alice, &bob);
-    let signers = [PrincipalPolicySignerKey {
-        user_id: ALICE.to_owned(),
-        signing_key_fingerprint: alice.dsa_fp.clone(),
-        signing_public_key: alice.dsa_pk.clone(),
-    }];
+    let mut fx = AdminHistoryFixture::new("admin-hist", "hist.db", 41, 51);
+    let page1 = history_page_json(
+        &fx.g3,
+        &[chain_entry(&fx.g1), chain_entry(&fx.g2)],
+        0,
+        Some(2),
+    );
+    let page2 = history_page_json(&fx.g3, &[], 2, None);
 
-    let page1 = json!({
-        "currentState": wire_state(&g3),
-        "currentProjection": g3.request_json["projection"],
-        "currentGrants": g3.request_json["grants"],
-        "previousStates": [chain_entry(&g1), chain_entry(&g2)],
-        "historyPage": { "afterVersion": 0, "nextAfterVersion": 2 },
-    });
-    let page2 = json!({
-        "currentState": wire_state(&g3),
-        "currentProjection": g3.request_json["projection"],
-        "currentGrants": g3.request_json["grants"],
-        "previousStates": [],
-        "historyPage": { "afterVersion": 2, "nextAfterVersion": Value::Null },
-    });
-
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &page1), json_resp(200, &page2)]);
-    let mut client = admin_client(&mut http, &clock);
-    let summary = fetch_and_verify_principal_policy_history(
-        &mut db,
-        &mut client,
-        &PrincipalHistoryFetchRequest {
-            organization_id: ORG_ID,
-            principal_type: "group",
-            principal_id: GROUP_ID,
-            pinned_state_hash: Some(&g3.head.state_hash),
-            signers: &signers,
-            external_authority: None,
-            expected_references: std::slice::from_ref(&g2.head),
-            now_iso: SIGNED_AT,
-            now_epoch_ms: 1_765_000_000_000,
-            stage_id: Some("stage-1"),
-        },
-    )
-    .unwrap();
+    let target = HistoryFetchTarget::group(&fx.signers, Some(&fx.g3.head.state_hash), NOW_EPOCH_MS)
+        .with_expected_references(std::slice::from_ref(&fx.g2.head))
+        .with_stage_id("stage-1");
+    let (summary, _) = fetch_principal_history_scripted(
+        &mut fx.db,
+        &fx.clock,
+        vec![json_resp(200, &page1), json_resp(200, &page2)],
+        &target,
+    );
+    let summary = summary.unwrap();
     assert_eq!(summary.pages_fetched, 2);
     assert_eq!(summary.tree_size, 3);
-    assert_eq!(summary.head, g3.head);
+    assert_eq!(summary.head, fx.g3.head);
 
     // Checkpoint advanced to v3.
-    let cp = get_principal_policy_checkpoint(&mut db, "group", GROUP_ID)
+    let cp = get_principal_policy_checkpoint(&mut fx.db, "group", GROUP_ID)
         .unwrap()
         .unwrap();
     assert!(matches!(
@@ -197,16 +331,16 @@ fn paged_principal_history_verifies_merkle_proofs_and_rejects_tampering() {
     ));
 
     // Merkle inclusion proof succeeds for EVERY version (v1, v2, v3).
-    for head in [&g1.head, &g2.head, &g3.head] {
-        let verified = load_verified_principal_history_entry(&mut db, head, None, None).unwrap();
+    for head in [&fx.g1.head, &fx.g2.head, &fx.g3.head] {
+        let verified = load_verified_principal_history_entry(&mut fx.db, head, None, None).unwrap();
         assert_eq!(verified["state"]["version"].as_u64(), Some(head.version));
     }
     assert_merkle_tamper_and_rollback_refusals(
-        &mut db,
-        &clock,
-        &signers,
-        &g1,
-        &g2,
+        &mut fx.db,
+        &fx.clock,
+        &fx.signers,
+        &fx.g1,
+        &fx.g2,
         &summary.index_root_hash,
     );
 }
@@ -215,8 +349,8 @@ fn assert_merkle_tamper_and_rollback_refusals(
     db: &mut impl StoragePort,
     clock: &FixedClock,
     signers: &[PrincipalPolicySignerKey],
-    g1: &crate::admin::policy_types::SignedPrincipalPolicyOutput,
-    g2: &crate::admin::policy_types::SignedPrincipalPolicyOutput,
+    g1: &SignedPrincipalPolicyOutput,
+    g2: &SignedPrincipalPolicyOutput,
     index_root_hash: &str,
 ) {
     let scope_id = principal_history_scope_id("group", GROUP_ID);
@@ -247,62 +381,26 @@ fn assert_merkle_tamper_and_rollback_refusals(
         Err(SyncError::Keying(_))
     ));
 
-    let rollback_page = json!({
-        "currentState": wire_state(g2),
-        "currentProjection": g2.request_json["projection"],
-        "currentGrants": g2.request_json["grants"],
-        "previousStates": [chain_entry(g1)],
-        "historyPage": { "afterVersion": 0, "nextAfterVersion": Value::Null },
-    });
-    let mut http_rb = ScriptedHttp::new(vec![json_resp(200, &rollback_page)]);
-    let mut client_rb = admin_client(&mut http_rb, clock);
+    let rollback_page = history_page_json(g2, &[chain_entry(g1)], 0, None);
+    let target = HistoryFetchTarget::group(signers, Some(&g2.head.state_hash), NOW_EPOCH_MS);
     assert!(
-        fetch_and_verify_principal_policy_history(
-            db,
-            &mut client_rb,
-            &PrincipalHistoryFetchRequest {
-                organization_id: ORG_ID,
-                principal_type: "group",
-                principal_id: GROUP_ID,
-                pinned_state_hash: Some(&g2.head.state_hash),
-                signers,
-                external_authority: None,
-                expected_references: &[],
-                now_iso: SIGNED_AT,
-                now_epoch_ms: 1_765_000_000_000,
-                stage_id: None,
-            },
-        )
-        .is_err()
+        fetch_principal_history_scripted(db, clock, vec![json_resp(200, &rollback_page)], &target)
+            .0
+            .is_err()
     );
 }
 
 #[test]
 fn projection_history_needs_its_state_and_org_policy_history_diffs() {
-    let dir = TempTestDir::new("admin-proj-hist");
-    let mut db = open_chacha_db(&dir, "proj.db", 42);
-    let clock = FixedClock(1_765_000_000_000);
-    let mut rng = TestRng(61);
-    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
-    let bob = TestIdentityKeys::generate(&mut rng, BOB);
-    let (g1, g2, g3) = build_three_version_group_chain(&mut rng, &alice, &bob);
-    let signers = [PrincipalPolicySignerKey {
-        user_id: ALICE.to_owned(),
-        signing_key_fingerprint: alice.dsa_fp.clone(),
-        signing_public_key: alice.dsa_pk.clone(),
-    }];
+    let mut fx = AdminHistoryFixture::new("admin-proj-hist", "proj.db", 42, 61);
 
     // A page without its state is refused, although its entries are fine.
     let mut read_page = |state: Value| {
-        let page = json!({
-            "currentState": state,
-            "currentProjection": g3.request_json["projection"],
-            "currentGrants": g3.request_json["grants"],
-            "previousStates": [chain_entry(&g1), chain_entry(&g2)],
-            "historyPage": { "afterVersion": 0, "nextAfterVersion": Value::Null },
-        });
+        let mut page =
+            history_page_json(&fx.g3, &[chain_entry(&fx.g1), chain_entry(&fx.g2)], 0, None);
+        page["currentState"] = state;
         let mut http = ScriptedHttp::new(vec![json_resp(200, &page)]);
-        let mut client = admin_client(&mut http, &clock);
+        let mut client = test_admin_client(&mut http, &fx.clock, ALICE, "tok-hist");
         let mut step = PolicyHistoryReadStep::new(PolicyHistoryRead {
             organization_id: ORG_ID.to_owned(),
             principal_type: "group".to_owned(),
@@ -310,20 +408,25 @@ fn projection_history_needs_its_state_and_org_policy_history_diffs() {
             source: PolicyHistorySource::Projection {
                 grant: "opaque-grant-token".to_owned(),
             },
-            signers: signers.to_vec(),
+            signers: fx.signers.to_vec(),
             external_authority: None,
             expected_references: Vec::new(),
-            now_epoch_ms: 1_765_000_000_000,
+            now_epoch_ms: NOW_EPOCH_MS,
         });
-        let read = run_verified_read(&mut step, &mut db, client.as_sync_client_mut(), SIGNED_AT);
+        let read = run_verified_read(
+            &mut step,
+            &mut fx.db,
+            client.as_sync_client_mut(),
+            SIGNED_AT,
+        );
         drop(client);
         assert!(http.seen[0].url.contains("grant=opaque-grant-token"));
         read
     };
     let refused = read_page(Value::Null).unwrap_err();
     assert!(refused.to_string().contains("missing currentState"));
-    assert_eq!(read_page(wire_state(&g3)).unwrap().tree_size, 3);
-    assert_org_policy_history_and_diffs(&mut rng, &clock, &alice, &bob, &g1, &g3);
+    assert_eq!(read_page(wire_state(&fx.g3)).unwrap().tree_size, 3);
+    assert_org_policy_history_and_diffs(&mut fx.rng, &fx.clock, &fx.alice, &fx.bob, &fx.g1, &fx.g3);
 }
 
 fn assert_org_policy_history_and_diffs(
@@ -331,37 +434,21 @@ fn assert_org_policy_history_and_diffs(
     clock: &FixedClock,
     alice: &TestIdentityKeys,
     bob: &TestIdentityKeys,
-    g1: &crate::admin::policy_types::SignedPrincipalPolicyOutput,
-    g3: &crate::admin::policy_types::SignedPrincipalPolicyOutput,
+    g1: &SignedPrincipalPolicyOutput,
+    g3: &SignedPrincipalPolicyOutput,
 ) {
-    let mem1 = build_initial_group_policy(
+    let mem1 = founder_initial_group_policy(rng, alice, MEMBER_GRP, "ct-mem", SIGNED_AT);
+    let org1 = founder_initial_org_policy(
         rng,
-        &alice.signer(),
-        &InitialGroupPolicyInput {
-            group_id: MEMBER_GRP,
-            payload_ciphertext: "ct-mem",
-            initial_projection: &[alice.projection("admin")],
-            initial_member_targets: &[alice.target(1)],
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: SIGNED_AT,
+        alice,
+        InitialOrgIds {
+            organization: ORG_ID,
+            admin_group: GROUP_ID,
+            member_group: MEMBER_GRP,
         },
-    )
-    .unwrap();
-    let org1 = build_initial_organization_policy(
-        rng,
-        &alice.signer(),
-        &InitialOrgPolicyInput {
-            organization_id: ORG_ID,
-            admin_group_id: GROUP_ID,
-            member_group_id: MEMBER_GRP,
-            group_heads: &[g1.head.clone(), mem1.head],
-            founder_projection: &alice.projection("admin"),
-            founder_target: &alice.target(1),
-            signed_at: SIGNED_AT,
-        },
-    )
-    .unwrap();
+        &[g1.head.clone(), mem1.head],
+        SIGNED_AT,
+    );
     let org_hist_resp = json!({
         "organizationId": ORG_ID,
         "stateHash": org1.head.state_hash,
@@ -378,9 +465,9 @@ fn assert_org_policy_history_and_diffs(
             "groups": [{ "head": g1.head.to_json(), "grant": "grant-grp" }],
         },
     });
-    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
     let mut http2 = ScriptedHttp::new(vec![json_resp(200, &org_hist_resp)]);
-    let mut client2 = admin_client(&mut http2, clock);
+    let mut client2 = test_admin_client(&mut http2, clock, ALICE, "tok-hist");
     let page = fetch_organization_policy_history_page(
         &mut db,
         &mut client2,

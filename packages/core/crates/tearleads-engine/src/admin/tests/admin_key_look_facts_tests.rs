@@ -322,6 +322,15 @@ fn an_organization_that_was_never_synced_is_not_looked_at() {
     assert_eq!(install.start("org-other", NOW_MS), nothing);
 }
 
+fn assert_bob_epoch2_due_then_cleared(install: &mut Install, expected_reason: &str) {
+    let facts = install.begin(NOW_MS + 1).unwrap();
+    assert_eq!(Vec::from_iter(facts.reasons), [expected_reason]);
+
+    // Nothing is newer than the wraps once the groups were rotated.
+    install.cache_group("members", &["alice", "bob"], 2);
+    assert_eq!(install.begin(NOW_MS + 1), None);
+}
+
 #[test]
 fn a_chain_that_was_read_for_another_reason_makes_a_look_due() {
     let mut install = Install::new(&["alice", "bob"], &["alice"]);
@@ -330,12 +339,7 @@ fn a_chain_that_was_read_for_another_reason_makes_a_look_due() {
     assert_eq!(install.begin(NOW_MS + 1), None);
 
     install.verify_chain_of_bob(2);
-    let facts = install.begin(NOW_MS + 1).unwrap();
-    assert_eq!(Vec::from_iter(facts.reasons), ["bob:2"]);
-
-    // Nothing is newer than the wraps once the groups were rotated.
-    install.cache_group("members", &["alice", "bob"], 2);
-    assert_eq!(install.begin(NOW_MS + 1), None);
+    assert_bob_epoch2_due_then_cleared(&mut install, "bob:2");
 }
 
 /// Bob removed a device, and the server says so. Nobody waits for the look of the day.
@@ -349,12 +353,7 @@ fn a_newer_key_that_the_list_of_members_names_makes_a_look_due() {
     }
 
     install.name_key_of("bob", 2);
-    let facts = install.begin(NOW_MS + 1).unwrap();
-    assert_eq!(Vec::from_iter(facts.reasons), ["bob:named:2"]);
-
-    // Nothing is newer than the wraps once the groups were rotated.
-    install.cache_group("members", &["alice", "bob"], 2);
-    assert_eq!(install.begin(NOW_MS + 1), None);
+    assert_bob_epoch2_due_then_cleared(&mut install, "bob:named:2");
 }
 
 /// Otherwise a server that names keys which do not exist would keep the install looking.

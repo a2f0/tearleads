@@ -183,17 +183,28 @@ fn an_unfinished_look_reads_again_what_may_have_changed() {
     }
 }
 
+fn create_numbered_members(
+    many: &mut ManyRng,
+    prefix: &str,
+    count: usize,
+) -> Vec<(
+    RosterUser,
+    crate::admin::tests::admin_roster_vouching_fixtures::RosterDevice,
+)> {
+    (0..count)
+        .map(|n| {
+            let user_id = format!("{prefix}-{n:012}");
+            RosterUser::create_with_device(many, Box::leak(user_id.into_boxed_str()))
+        })
+        .collect()
+}
+
 /// One command has a bounded remote-tape budget (128 steps), and every member costs one.
 #[test]
 fn a_large_organization_takes_several_runs() {
     let mut rng = TestRng(97);
     let mut many = ManyRng(0);
-    let mut members: Vec<_> = (0..66)
-        .map(|n| {
-            let user_id = format!("eeeeeeee-eeee-4eee-8eee-{n:012}");
-            RosterUser::create_with_device(&mut many, Box::leak(user_id.into_boxed_str()))
-        })
-        .collect();
+    let mut members = create_numbered_members(&mut many, "eeeeeeee-eeee-4eee-8eee", 66);
     let everyone: Vec<_> = members.iter().map(|(user, _)| linked(user)).collect();
     let mut org = SharedOrg::create(&mut rng, &everyone);
     let (last, phone) = members.last_mut().unwrap();
@@ -269,12 +280,7 @@ fn a_run_that_hits_the_request_limit_on_the_last_member_yields_before_rotating()
     // 1 (Bob) + 2 (org+Admins) + 1 (Members) + 1 (Alice) + 18 members = 23 requests;
     // the 18th member is Observed so `admit_recipients` sends the 24th request
     // (Members history) on the last member and returns `Done` right at `stop_at`.
-    let mut members: Vec<_> = (0..18)
-        .map(|n| {
-            let id = format!("ffffffff-ffff-4fff-8fff-{n:012}");
-            RosterUser::create_with_device(&mut many, Box::leak(id.into_boxed_str()))
-        })
-        .collect();
+    let mut members = create_numbered_members(&mut many, "ffffffff-ffff-4fff-8fff", 18);
     let specs: Vec<_> = members
         .iter()
         .enumerate()

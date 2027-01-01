@@ -7,6 +7,7 @@ use tearleads_client::repos::org_ops::get_org_provisioning_attempt;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
 
+use super::test_admin_client;
 use crate::admin::http::AdminHttpClient;
 #[cfg(feature = "billing")]
 use crate::admin::org_create::remove_native_restore_provisioning_attempt;
@@ -18,7 +19,6 @@ use crate::admin::org_replacement::{
     OrganizationReplacementAuthorization, sign_organization_replacement_authorization,
     verify_organization_replacement_response,
 };
-use crate::sync::http::SessionContext;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -32,22 +32,6 @@ const ADMIN_GRP_ID: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const MEMBER_GRP_ID: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const META_DOC_ID: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
-
-fn admin_client<'a>(
-    http: &'a mut ScriptedHttp,
-    clock: &'a FixedClock,
-) -> AdminHttpClient<'a, ScriptedHttp, FixedClock> {
-    let mut client = AdminHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: USER_ID.to_owned(),
-            token: "tok-org".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    client
-}
 
 fn h(ch: char) -> String {
     std::iter::repeat_n(ch, 64).collect()
@@ -104,7 +88,7 @@ fn ordinary_org_creation_persists_retains_on_503_and_clears_on_terminal_outcomes
         json_resp(503, &json!({ "error": "db unavailable" })),
         json_resp(200, &create_resp_body(NEW_ORG_ID, ROOT_CTR_ID, None)),
     ]);
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-org");
     assert!(submit_organization_creation(&mut db, &mut client, &req).is_err());
     assert!(
         get_org_provisioning_attempt(&mut db, NEW_ORG_ID)
@@ -140,7 +124,7 @@ fn ordinary_org_creation_persists_retains_on_503_and_clears_on_terminal_outcomes
             &json!({ "code": "organization_creation_purged", "error": "purged" }),
         ),
     ]);
-    let mut client2 = admin_client(&mut http2, &clock);
+    let mut client2 = test_admin_client(&mut http2, &clock, USER_ID, "tok-org");
     assert_eq!(
         submit_organization_creation(&mut db, &mut client2, &req).unwrap(),
         CreateOrganizationOutcome::StaleUserKeyEpoch
@@ -215,7 +199,7 @@ fn purged_org_replacement_signs_verifies_pins_checkpoints_and_rejects_tamper() {
     );
     let resp_json = create_resp_body(NEW_ORG_ID, ROOT_CTR_ID, Some(&signed_json));
     let mut http = ScriptedHttp::new(vec![json_resp(200, &resp_json), json_resp(200, &resp_json)]);
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-org");
     assert_replacement_submit_and_finalize(&mut db, &mut client, &req, &pk);
     drop(client);
     let sent: Value = serde_json::from_slice(&http.seen[1].body).unwrap();
@@ -239,7 +223,7 @@ fn purged_org_replacement_signs_verifies_pins_checkpoints_and_rejects_tamper() {
             200,
             &create_resp_body(NEW_ORG_ID, ROOT_CTR_ID, None),
         )]);
-        let mut client2 = admin_client(&mut http2, &clock);
+        let mut client2 = test_admin_client(&mut http2, &clock, USER_ID, "tok-org");
         submit_organization_creation(&mut db, &mut client2, &native_req).unwrap();
         assert!(remove_native_restore_provisioning_attempt(&mut db, USER_ID, NEW_ORG_ID).unwrap());
     }
@@ -284,7 +268,7 @@ fn a_replacement_stored_for_an_older_key_is_dropped_and_the_linked_one_adopted()
         json_resp(200, &linked),
         json_resp(200, &linked),
     ]);
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-org");
     assert!(submit_organization_creation(&mut db, &mut client, &first).is_err());
     let outcome = submit_organization_creation(&mut db, &mut client, &second).unwrap();
     let CreateOrganizationOutcome::Created {

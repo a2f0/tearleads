@@ -1,5 +1,48 @@
 //! Unit and integration tests for `crate::admin`.
 
+use tearleads_client::ports::{HttpPort, SqlQuery, SqlValue, StoragePort};
+
+use crate::admin::http::AdminHttpClient;
+use crate::sync::http::SessionContext;
+use crate::test_support::FixedClock;
+
+pub(crate) const TEST_API_ORIGIN: &str = "https://api.tearleads.test";
+
+pub(crate) fn test_admin_client<'a, H: HttpPort>(
+    http: &'a mut H,
+    clock: &'a FixedClock,
+    user_id: &str,
+    token: &str,
+) -> AdminHttpClient<'a, H, FixedClock> {
+    let mut client = match AdminHttpClient::new(TEST_API_ORIGIN, http, clock) {
+        Ok(client) => client,
+        Err(err) => panic!("AdminHttpClient::new failed: {err:?}"),
+    };
+    if let Err(err) = client.set_session(SessionContext {
+        user_id: user_id.to_owned(),
+        token: token.to_owned(),
+        issued_at_ms: clock.0,
+        login_ws_ticket: None,
+    }) {
+        panic!("AdminHttpClient::set_session failed: {err:?}");
+    }
+    client
+}
+
+pub(crate) fn count_table_rows<S: StoragePort + ?Sized>(db: &mut S, table: &str) -> i64 {
+    let res = match db.exec(&SqlQuery {
+        sql: format!(r#"SELECT COUNT(*) AS n FROM "{table}""#),
+        bindings: Vec::new(),
+    }) {
+        Ok(res) => res,
+        Err(err) => panic!("count_table_rows({table}) failed: {err:?}"),
+    };
+    match res.rows.first().and_then(|row| row.columns.get("n")) {
+        Some(SqlValue::Integer(n)) => *n,
+        other => panic!("expected integer count for {table}, got {other:?}"),
+    }
+}
+
 pub(crate) mod admin_cross_org_identity_isolation_tests;
 pub(crate) mod admin_damaged_policy_tests;
 pub(crate) mod admin_granted_folders_tests;

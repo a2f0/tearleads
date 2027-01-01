@@ -5,6 +5,9 @@ use tearleads_client::ports::RngPort;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 
+use super::admin_policy_history_tests::{
+    ALICE, BOB, GROUP_ID as ADMIN_GRP, MEMBER_GRP, ORG_ID, SIGNED_AT,
+};
 use crate::admin::policy_mutations::{
     AuthoredPolicyRequestRef, PolicyMutationResponseWire, assert_principal_policy_mutation_receipt,
     compute_authored_policy_head, unwrap_principal_secret_with_key,
@@ -21,19 +24,13 @@ use crate::admin::policy_mutations_ops::{
 };
 use crate::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, OrganizationAuthorityDescriptor,
-    PrincipalGrantEntry, PrincipalMemberEnvelope, PrincipalProjectionEntry, PrincipalSigner,
-    SignedPrincipalPolicyOutput, parse_organization_authority_descriptor,
+    PrincipalGrantEntry, PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalProjectionEntry,
+    PrincipalSigner, SignedPrincipalPolicyOutput, parse_organization_authority_descriptor,
 };
+use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 use crate::test_support::TestRng;
-
-const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
-const ADMIN_GRP: &str = "22222222-2222-4222-8222-222222222222";
-const MEMBER_GRP: &str = "33333333-3333-4333-8333-333333333333";
-const ALICE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const BOB: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-const SIGNED_AT: &str = "2026-04-01T12:00:00.000Z";
 
 pub(crate) struct TestIdentityKeys {
     pub(crate) user_id: &'static str,
@@ -95,6 +92,102 @@ impl TestIdentityKeys {
             public_key: self.kem_pk.clone(),
         }
     }
+
+    pub(crate) fn signer_key(&self) -> PrincipalPolicySignerKey {
+        PrincipalPolicySignerKey {
+            user_id: self.user_id.to_owned(),
+            signing_key_fingerprint: self.dsa_fp.clone(),
+            signing_public_key: self.dsa_pk.clone(),
+        }
+    }
+}
+
+pub(crate) fn plain_group_update_ctx<'a>(
+    current: &'a CurrentPrincipalPolicySnapshot,
+    signed_at: &'a str,
+) -> GroupPolicyUpdateContext<'a> {
+    GroupPolicyUpdateContext {
+        current,
+        external_authority: None,
+        signed_at,
+        container_mutations: None,
+    }
+}
+
+pub(crate) fn founder_initial_group_policy(
+    rng: &mut TestRng,
+    founder: &TestIdentityKeys,
+    group_id: &str,
+    payload_ciphertext: &str,
+    signed_at: &str,
+) -> SignedPrincipalPolicyOutput {
+    let founder_admin = founder.projection("admin");
+    build_initial_group_policy(
+        rng,
+        &founder.signer(),
+        &InitialGroupPolicyInput {
+            group_id,
+            payload_ciphertext,
+            initial_projection: std::slice::from_ref(&founder_admin),
+            initial_member_targets: &[founder.target(1)],
+            initial_grants: &[],
+            external_authority: None,
+            signed_at,
+        },
+    )
+    .unwrap()
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct InitialOrgIds<'a> {
+    pub(crate) organization: &'a str,
+    pub(crate) admin_group: &'a str,
+    pub(crate) member_group: &'a str,
+}
+
+pub(crate) fn founder_initial_org_policy(
+    rng: &mut TestRng,
+    founder: &TestIdentityKeys,
+    ids: InitialOrgIds<'_>,
+    group_heads: &[PrincipalHeadRef],
+    signed_at: &str,
+) -> SignedPrincipalPolicyOutput {
+    build_initial_organization_policy(
+        rng,
+        &founder.signer(),
+        &InitialOrgPolicyInput {
+            organization_id: ids.organization,
+            admin_group_id: ids.admin_group,
+            member_group_id: ids.member_group,
+            group_heads,
+            founder_projection: &founder.projection("admin"),
+            founder_target: &founder.target(1),
+            signed_at,
+        },
+    )
+    .unwrap()
+}
+
+pub(crate) fn founder_add_group_member(
+    rng: &mut TestRng,
+    founder: &TestIdentityKeys,
+    current: &CurrentPrincipalPolicySnapshot,
+    member: &TestIdentityKeys,
+    role: &str,
+    signed_at: &str,
+) -> SignedPrincipalPolicyOutput {
+    build_add_group_member_policy(
+        rng,
+        &founder.signer(),
+        &AddGroupMemberInput {
+            context: plain_group_update_ctx(current, signed_at),
+            target_member: &member.projection(role),
+            target_encryption: &member.target(1),
+            current_member_targets: &[founder.target(1)],
+            signer_encryption_secret_key: Some(&founder.kem_sk),
+        },
+    )
+    .unwrap()
 }
 
 pub(crate) fn snapshot_from_output(
@@ -138,20 +231,13 @@ fn policy_mutations_add_remove_rotate_grants_and_org_directory() {
     let bob_member = bob.projection("member");
 
     // 1. Initial group policy v1.
-    let g1 = build_initial_group_policy(
+    let g1 = founder_initial_group_policy(
         &mut rng,
-        &alice.signer(),
-        &InitialGroupPolicyInput {
-            group_id: ADMIN_GRP,
-            payload_ciphertext: "opaque-group-payload",
-            initial_projection: std::slice::from_ref(&alice_admin),
-            initial_member_targets: &[alice.target(1)],
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: SIGNED_AT,
-        },
-    )
-    .unwrap();
+        &alice,
+        ADMIN_GRP,
+        "opaque-group-payload",
+        SIGNED_AT,
+    );
     assert_eq!(g1.head.version, 1);
     assert_eq!(
         compute_authored_policy_head(&g1.request_json).unwrap(),
@@ -160,23 +246,7 @@ fn policy_mutations_add_remove_rotate_grants_and_org_directory() {
 
     // 2. Add Bob without rotating key epoch (unwraps Alice's envelope & wraps for Bob).
     let snap1 = snapshot_from_output(&g1, vec![alice_admin.clone()], vec![]);
-    let g2 = build_add_group_member_policy(
-        &mut rng,
-        &alice.signer(),
-        &AddGroupMemberInput {
-            context: GroupPolicyUpdateContext {
-                current: &snap1,
-                external_authority: None,
-                signed_at: SIGNED_AT,
-                container_mutations: None,
-            },
-            target_member: &bob_member,
-            target_encryption: &bob.target(1),
-            current_member_targets: &[alice.target(1)],
-            signer_encryption_secret_key: Some(&alice.kem_sk),
-        },
-    )
-    .unwrap();
+    let g2 = founder_add_group_member(&mut rng, &alice, &snap1, &bob, "member", SIGNED_AT);
     assert_eq!(g2.head.version, 2);
     assert_eq!(g2.head.key_epoch, 1);
     let snap2 = snapshot_from_output(&g2, vec![alice_admin.clone(), bob_member.clone()], vec![]);
@@ -195,12 +265,7 @@ fn policy_mutations_add_remove_rotate_grants_and_org_directory() {
     let g3 = build_set_group_container_grant_policy(
         &mut rng,
         &alice.signer(),
-        &GroupPolicyUpdateContext {
-            current: &snap2,
-            external_authority: None,
-            signed_at: SIGNED_AT,
-            container_mutations: None,
-        },
+        &plain_group_update_ctx(&snap2, SIGNED_AT),
         "ctr-1",
         "write",
     )
@@ -217,12 +282,7 @@ fn policy_mutations_add_remove_rotate_grants_and_org_directory() {
     let g4 = build_revoke_group_container_grant_policy(
         &mut rng,
         &alice.signer(),
-        &GroupPolicyUpdateContext {
-            current: &snap3,
-            external_authority: None,
-            signed_at: SIGNED_AT,
-            container_mutations: None,
-        },
+        &plain_group_update_ctx(&snap3, SIGNED_AT),
         "ctr-1",
         &[alice.target(1), bob.target(1)],
     )
@@ -245,12 +305,7 @@ fn assert_remove_rotate_and_org_directory(
         rng,
         &alice.signer(),
         &RemoveGroupMemberInput {
-            context: GroupPolicyUpdateContext {
-                current: &snap4,
-                external_authority: None,
-                signed_at: SIGNED_AT,
-                container_mutations: None,
-            },
+            context: plain_group_update_ctx(&snap4, SIGNED_AT),
             removed_user_id: BOB,
             remaining_member_targets: &[alice.target(1)],
             admin_group_id: ADMIN_GRP,
@@ -264,12 +319,7 @@ fn assert_remove_rotate_and_org_directory(
             rng,
             &alice.signer(),
             &RemoveGroupMemberInput {
-                context: GroupPolicyUpdateContext {
-                    current: &snap5,
-                    external_authority: None,
-                    signed_at: SIGNED_AT,
-                    container_mutations: None,
-                },
+                context: plain_group_update_ctx(&snap5, SIGNED_AT),
                 removed_user_id: ALICE,
                 remaining_member_targets: &[],
                 admin_group_id: ADMIN_GRP,
@@ -280,12 +330,7 @@ fn assert_remove_rotate_and_org_directory(
     let g6 = build_rotate_group_key_policy(
         rng,
         &alice.signer(),
-        &GroupPolicyUpdateContext {
-            current: &snap5,
-            external_authority: None,
-            signed_at: SIGNED_AT,
-            container_mutations: None,
-        },
+        &plain_group_update_ctx(&snap5, SIGNED_AT),
         &[alice.target(1)],
     )
     .unwrap();
@@ -300,34 +345,19 @@ fn assert_org_directory_and_receipt(
     g6: &SignedPrincipalPolicyOutput,
 ) {
     let alice_admin = alice.projection("admin");
-    let mem1 = build_initial_group_policy(
+    let mem1 =
+        founder_initial_group_policy(rng, alice, MEMBER_GRP, "opaque-members-payload", SIGNED_AT);
+    let org1 = founder_initial_org_policy(
         rng,
-        &alice.signer(),
-        &InitialGroupPolicyInput {
-            group_id: MEMBER_GRP,
-            payload_ciphertext: "opaque-members-payload",
-            initial_projection: std::slice::from_ref(&alice_admin),
-            initial_member_targets: &[alice.target(1)],
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: SIGNED_AT,
+        alice,
+        InitialOrgIds {
+            organization: ORG_ID,
+            admin_group: ADMIN_GRP,
+            member_group: MEMBER_GRP,
         },
-    )
-    .unwrap();
-    let org1 = build_initial_organization_policy(
-        rng,
-        &alice.signer(),
-        &InitialOrgPolicyInput {
-            organization_id: ORG_ID,
-            admin_group_id: ADMIN_GRP,
-            member_group_id: MEMBER_GRP,
-            group_heads: &[g1.head.clone(), mem1.head.clone()],
-            founder_projection: &alice_admin,
-            founder_target: &alice.target(1),
-            signed_at: SIGNED_AT,
-        },
-    )
-    .unwrap();
+        &[g1.head.clone(), mem1.head.clone()],
+        SIGNED_AT,
+    );
     let desc = parse_organization_authority_descriptor(
         org1.request_json["encryptedPayload"]["ciphertext"]
             .as_str()
@@ -414,12 +444,7 @@ fn policy_mutations_fail_closed_when_targets_mismatch_projection() {
     )
     .unwrap();
     let s1 = snapshot_from_output(&g1, vec![alice_admin.clone(), bob_member.clone()], vec![]);
-    let ctx = GroupPolicyUpdateContext {
-        current: &s1,
-        external_authority: None,
-        signed_at: SIGNED_AT,
-        container_mutations: None,
-    };
+    let ctx = plain_group_update_ctx(&s1, SIGNED_AT);
 
     // 1. Remove Bob with stale targets still including Bob -> refused.
     assert!(matches!(
@@ -461,20 +486,7 @@ fn policy_mutations_fail_closed_when_targets_mismatch_projection() {
         Err(SyncError::Protocol(_))
     ));
     // 4. Add Bob with mismatched target_encryption.user_id -> refused.
-    let g_only_alice = build_initial_group_policy(
-        &mut rng,
-        &alice.signer(),
-        &InitialGroupPolicyInput {
-            group_id: ADMIN_GRP,
-            payload_ciphertext: "ct-1",
-            initial_projection: std::slice::from_ref(&alice_admin),
-            initial_member_targets: &[alice.target(1)],
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: SIGNED_AT,
-        },
-    )
-    .unwrap();
+    let g_only_alice = founder_initial_group_policy(&mut rng, &alice, ADMIN_GRP, "ct-1", SIGNED_AT);
     let s_only_alice = snapshot_from_output(&g_only_alice, vec![alice_admin], vec![]);
     assert!(matches!(
         build_add_group_member_policy(

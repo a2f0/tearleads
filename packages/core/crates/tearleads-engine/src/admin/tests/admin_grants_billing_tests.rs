@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
 
 use super::admin_policy_tests::TestIdentityKeys;
+use super::test_admin_client;
 use crate::admin::http::AdminHttpClient;
 #[cfg(feature = "billing")]
 use crate::admin::org_billing::{
@@ -25,7 +26,6 @@ use crate::admin::org_leave::{
     verify_organization_leave_request, withdraw_organization_leave_request,
 };
 use crate::sync::SyncError;
-use crate::sync::http::SessionContext;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TestRng};
 
@@ -33,22 +33,6 @@ const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const USER_ID: &str = "22222222-2222-4222-8222-222222222222";
 const MEMBERS_GRP: &str = "33333333-3333-4333-8333-333333333333";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
-
-fn admin_client<'a>(
-    http: &'a mut ScriptedHttp,
-    clock: &'a FixedClock,
-) -> AdminHttpClient<'a, ScriptedHttp, FixedClock> {
-    let mut client = AdminHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: USER_ID.to_owned(),
-            token: "tok-gb".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    client
-}
 
 fn sample_roster_user(two_factor: bool) -> Value {
     json!({
@@ -126,7 +110,7 @@ fn profile_roster_two_factor_memberships_and_signed_leave_requests() {
             }),
         ),
     ]);
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-gb");
 
     // Profile, roster profile, and 2FA toggle.
     let prof = update_organization_profile(&mut client, ORG_ID, Some("doc-org-1")).unwrap();
@@ -201,7 +185,7 @@ fn list_organization_memberships_rejects_missing_or_empty_revision() {
         json_resp(200, &json!({ "memberships": [] })),
         json_resp(200, &json!({ "memberships": [], "revision": "" })),
     ]);
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-gb");
 
     assert!(matches!(
         list_organization_memberships(&mut client),
@@ -282,7 +266,7 @@ fn scripted_billing_responses() -> Vec<tearleads_client::ports::HttpResponse> {
 fn billing_all_eleven_endpoints_validation_and_view_projection() {
     let clock = FixedClock(1_765_000_000_000);
     let mut http = ScriptedHttp::new(scripted_billing_responses());
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-gb");
 
     let billing = get_organization_billing(&mut client, ORG_ID).unwrap();
     assert_eq!(billing.status, OrganizationBillingStatus::Active);

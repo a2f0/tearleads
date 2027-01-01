@@ -3,6 +3,8 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
 
+use super::admin_org_read_model_tests::org_usage_json;
+use super::test_admin_client;
 use crate::admin::http::AdminHttpClient;
 use crate::admin::root::{
     RootAdminContext, RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunsQuery,
@@ -18,29 +20,12 @@ use crate::admin::root::{
     root_list_organization_revenuecat_events, root_list_revenuecat_events_report,
 };
 use crate::sync::SyncError;
-use crate::sync::http::SessionContext;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::FixedClock;
 
 pub(crate) const ROOT_TEST_ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 pub(crate) const ROOT_TEST_USER_ID: &str = "22222222-2222-4222-8222-222222222222";
 pub(crate) const ROOT_TEST_NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
-
-pub(crate) fn root_admin_client<'a>(
-    http: &'a mut ScriptedHttp,
-    clock: &'a FixedClock,
-) -> AdminHttpClient<'a, ScriptedHttp, FixedClock> {
-    let mut client = AdminHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: ROOT_TEST_USER_ID.to_owned(),
-            token: "tok-root".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    client
-}
 
 pub(crate) fn root_test_fp() -> String {
     "a".repeat(64)
@@ -70,22 +55,11 @@ fn roster_json() -> Value {
 }
 
 fn usage_json() -> Value {
-    json!({
-        "organizationId": ROOT_TEST_ORG_ID,
-        "blobs": { "blobCount": 1, "byteLength": 100 },
-        "documents": {
-            "breakdown": [
-                { "category": "containerMetadata", "byteLength": 10, "documentCount": 1, "updateCount": 1 },
-                { "category": "rosterProfiles", "byteLength": 20, "documentCount": 1, "updateCount": 1 },
-                { "category": "organizationMetadata", "byteLength": 30, "documentCount": 1, "updateCount": 1 },
-                { "category": "user", "byteLength": 40, "documentCount": 1, "updateCount": 1 },
-            ],
-            "byteLength": 100,
-            "documentCount": 4,
-            "updateCount": 4,
-        },
-        "totalByteLength": 200,
-    })
+    org_usage_json(
+        ROOT_TEST_ORG_ID,
+        (1, 100),
+        [(10, 1, 1), (20, 1, 1), (30, 1, 1), (40, 1, 1)],
+    )
 }
 
 fn assert_forbidden<T: std::fmt::Debug>(res: &Result<T, SyncError>) {
@@ -103,7 +77,7 @@ fn assert_forbidden<T: std::fmt::Debug>(res: &Result<T, SyncError>) {
 fn non_root_context_refuses_all_eighteen_endpoints_locally_without_http() {
     let clock = FixedClock(1_765_000_000_000);
     let mut http = ScriptedHttp::new(vec![]);
-    let mut client = root_admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, ROOT_TEST_USER_ID, "tok-root");
     let non_root = RootAdminContext::new(false);
 
     assert_forbidden(&root_list_identities(
@@ -207,7 +181,7 @@ fn non_root_context_refuses_all_eighteen_endpoints_locally_without_http() {
 fn root_query_validation_rejects_malformed_inputs_before_http() {
     let clock = FixedClock(1_765_000_000_000);
     let mut http = ScriptedHttp::new(vec![]);
-    let mut client = root_admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, ROOT_TEST_USER_ID, "tok-root");
     let root = RootAdminContext::new(true);
 
     assert!(
@@ -392,7 +366,7 @@ fn assert_root_usage_and_suspension(
 fn root_identities_organizations_usage_pending_blobs_and_suspension() {
     let clock = FixedClock(1_765_000_000_000);
     let mut http = ScriptedHttp::new(scripted_root_core_responses());
-    let mut client = root_admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, ROOT_TEST_USER_ID, "tok-root");
     let root = RootAdminContext::new(true);
 
     let id_q = RootIdentitiesQuery {
