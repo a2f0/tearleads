@@ -1,4 +1,5 @@
 import { db } from "@tearleads/api-shared/postgres";
+import { accessManifests } from "@tearleads/api-shared/schema";
 import {
   computePrincipalStateHash,
   serializeKeyingCanonicalJson,
@@ -30,8 +31,10 @@ import {
   computeC2spKeyId,
 } from "../../src/workflows/transparency/c2spNote";
 import { signTransparencyLogFrontier } from "../../src/workflows/transparency/checkpointSigner";
+import { enqueuePendingTransparencyLeaves } from "../../src/workflows/transparency/pendingQueue";
 import {
   createTestWitnessTarget,
+  digestTag,
   type ProvisionedTestTransparencyLog,
   provisionTestTransparencyLog,
   witnessCurrentFrontierForTest,
@@ -63,6 +66,20 @@ export function transparencyAuthHeaders(
   };
 }
 
+function createLoggedTransparencyRouteApp(
+  provisioned: ProvisionedTestTransparencyLog,
+) {
+  return createRouteApp({
+    runtime: {
+      ...getDefaultApiServiceRuntime(),
+      transparencyLogId: provisioned.logId,
+      transparencySigningKeys: new Map([
+        [provisioned.logId, provisioned.signingKey],
+      ]),
+    },
+  });
+}
+
 export async function createWitnessedTransparencyRouteApp(
   prefix: string,
   seedByte: number,
@@ -82,15 +99,7 @@ export async function createWitnessedTransparencyRouteApp(
     signingKey: provisioned.signingKey,
   });
   await witnessCurrentFrontierForTest(provisioned, witness, t0);
-  const app = createRouteApp({
-    runtime: {
-      ...getDefaultApiServiceRuntime(),
-      transparencyLogId: provisioned.logId,
-      transparencySigningKeys: new Map([
-        [provisioned.logId, provisioned.signingKey],
-      ]),
-    },
-  });
+  const app = createLoggedTransparencyRouteApp(provisioned);
   return { app, provisioned, witness };
 }
 
@@ -389,4 +398,53 @@ export async function buildCustomGroupPolicyCommitBody(input: {
     previousGroupStateHash: customState.stateHash,
     previousOrganizationStateHash,
   };
+}
+
+export async function createUnwitnessedTransparencyRouteApp(
+  prefix: string,
+  seedByte: number,
+) {
+  const provisioned = await provisionTestTransparencyLog({
+    c2spFillByte: seedByte,
+    prefix,
+  });
+  return { app: createLoggedTransparencyRouteApp(provisioned), provisioned };
+}
+
+export async function seedOverflowContainerManifests(input: {
+  readonly count: number;
+  readonly logId: string;
+  readonly organizationId: string;
+  readonly tagPrefix: string;
+}) {
+  const manifestRows = Array.from({ length: input.count }, (_, index) => ({
+    epoch: 1,
+    eventHash: digestTag(`${input.tagPrefix}-ev-${index}`),
+    grantRoot: "a".repeat(64),
+    keyTargetHash: "b".repeat(64),
+    manifestHash: digestTag(`${input.tagPrefix}-mf-${index}`),
+    objectId: crypto.randomUUID(),
+    objectKind: "container" as const,
+    organizationId: input.organizationId,
+    previousManifestHash: null,
+    referencedPrincipalHeads: [],
+    referencedUserDeviceHeads: [],
+    state: {},
+    structuralHash: "c".repeat(64),
+    version: 1,
+  }));
+  await db.insert(accessManifests).values(manifestRows);
+  await enqueuePendingTransparencyLeaves(db, {
+    leaves: manifestRows.map((row) => ({
+      epoch: row.epoch,
+      leafKind: "access_manifest_head" as const,
+      manifestHash: row.manifestHash,
+      objectId: row.objectId,
+      objectKind: "container" as const,
+      organizationId: row.organizationId,
+      prevHash: null,
+    })),
+    logId: input.logId,
+  });
+  return manifestRows;
 }

@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { accessManifests } from "@tearleads/api-shared/schema";
 import {
   computeKeyingDomainHash,
   readKeyingCanonicalJson,
@@ -12,11 +10,7 @@ import {
   isDocumentSyncErrorResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
-import {
-  buildBind,
-  buildDetach,
-} from "../../../test/helpers/blobs/blobAttachmentKit";
-import { stageBlobEnvelopeFixture } from "../../../test/helpers/blobs/stagedBlobEnvelope";
+import { buildDetach } from "../../../test/helpers/blobs/blobAttachmentKit";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
@@ -37,6 +31,7 @@ import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
+  seedOverflowContainerManifests,
   transparencyAuthHeaders,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
@@ -45,12 +40,13 @@ import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { resolveDocumentPurgeWithTransparencyProof } from "../../services/transparency/documentProofAttachment";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
-import { enqueuePendingTransparencyLeaves } from "../../workflows/transparency/pendingQueue";
 import { MAX_ENVELOPE_REQUIRED_LEAVES } from "../../workflows/transparency/proofEnvelope";
+import { witnessCurrentFrontierForTest } from "../../workflows/transparency/sequencerWitness.testFixtures";
 import {
-  digestTag,
-  witnessCurrentFrontierForTest,
-} from "../../workflows/transparency/sequencerWitness.testFixtures";
+  createDocumentViaPost,
+  postTransparencyJson,
+  stageAndBuildAttachmentBind,
+} from "./transparencyRoute.testFixtures";
 
 describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", () => {
   test("post-commit proof failure still runs realtime publishes and returns 503 (never 409) across document and attachment mutations, while read-only sync emits coded 409", async () => {
@@ -184,18 +180,12 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
 
     // 4. Attachment bind & detach -> publish events, then return 503.
     const docAtt = await createDocument({ owner: alice, root });
-    const blobId = crypto.randomUUID();
-    const staged = await stageBlobEnvelopeFixture(runtime, {
-      blobId,
-      owner: alice,
-    });
-    const bind = await buildBind({
-      blobId,
+    const { bind, blobId } = await stageAndBuildAttachmentBind({
       document: docAtt,
       owner: alice,
       root,
+      runtime,
       slotId: "resilience-slot",
-      stagedBlob: { sha256: staged.sha256, stageId: staged.stageId },
     });
     await expect503WithPublish(
       `/blobs/${blobId}/attachment-bindings`,
@@ -231,60 +221,30 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
     const root = await bootstrapRoot(alice);
     const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
 
-    const docReq = await createDocumentRequest({ owner: alice, root });
-    const createRes = await app.request("/documents", {
-      body: JSON.stringify(docReq),
-      headers: transparencyAuthHeaders(alice.token, undefined, true),
-      method: "POST",
+    const doc = await createDocumentViaPost({
+      owner: alice,
+      postJson: (path, body) =>
+        postTransparencyJson(app, alice.token, path, body),
+      root,
     });
-    expect(createRes.status).toBe(200);
-    const doc = withDocumentMutationArtifacts(docReq, await createRes.json());
     const purgeReq = await buildDocumentPurgeRequest({
       documentId: doc.id,
       documentManifestHash: doc.manifestHash,
       owner: alice,
       root,
     });
-    const purgeRes = await app.request(`/documents/${doc.id}/purge`, {
-      body: JSON.stringify(purgeReq),
-      headers: transparencyAuthHeaders(alice.token, undefined, true),
-      method: "POST",
-    });
-    expect(purgeRes.status).toBe(200);
-    const purged = await purgeRes.json();
-
-    const overflowCount = MAX_ENVELOPE_REQUIRED_LEAVES + 4;
-    const extraManifests = Array.from(
-      { length: overflowCount },
-      (_, index) => ({
-        epoch: 1,
-        eventHash: digestTag(`s6b-ovf-ev-${doc.id}-${index}`),
-        grantRoot: "a".repeat(64),
-        keyTargetHash: "b".repeat(64),
-        manifestHash: digestTag(`s6b-ovf-mf-${doc.id}-${index}`),
-        objectId: crypto.randomUUID(),
-        objectKind: "container" as const,
-        organizationId: orgId,
-        previousManifestHash: null,
-        referencedPrincipalHeads: [],
-        referencedUserDeviceHeads: [],
-        state: {},
-        structuralHash: "c".repeat(64),
-        version: 1,
-      }),
+    const purged = await postTransparencyJson(
+      app,
+      alice.token,
+      `/documents/${doc.id}/purge`,
+      purgeReq,
     );
-    await db.insert(accessManifests).values(extraManifests);
-    await enqueuePendingTransparencyLeaves(db, {
-      leaves: extraManifests.map((row) => ({
-        epoch: 1,
-        leafKind: "access_manifest_head" as const,
-        manifestHash: row.manifestHash,
-        objectId: row.objectId,
-        objectKind: "container" as const,
-        organizationId: orgId,
-        prevHash: null,
-      })),
+
+    const extraManifests = await seedOverflowContainerManifests({
+      count: MAX_ENVELOPE_REQUIRED_LEAVES + 4,
       logId: provisioned.logId,
+      organizationId: orgId,
+      tagPrefix: `s6b-ovf-${doc.id}`,
     });
 
     const runtime = {
@@ -347,14 +307,12 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
       await createWitnessedTransparencyRouteApp("s6b-bind-dek-retry", 0xcf);
     const alice = await registerActorInTransparencyLog(app);
     const root = await bootstrapRoot(alice);
-    const docReq = await createDocumentRequest({ owner: alice, root });
-    const createRes = await app.request("/documents", {
-      body: JSON.stringify(docReq),
-      headers: transparencyAuthHeaders(alice.token, undefined, true),
-      method: "POST",
+    const doc = await createDocumentViaPost({
+      owner: alice,
+      postJson: (path, body) =>
+        postTransparencyJson(app, alice.token, path, body),
+      root,
     });
-    expect(createRes.status).toBe(200);
-    const doc = withDocumentMutationArtifacts(docReq, await createRes.json());
     const sync = await createSignedDocumentSyncRequest({
       created: doc,
       includeContentKeyBundle: true,
@@ -363,19 +321,13 @@ describe("Gate 3 Slice 6b resilience, coded sync 409, and overflow priority", ()
     });
     const firstUpdate = sync.request.outgoingUpdates[0];
     invariant(firstUpdate, "expected signed initial document update");
-    const blobId = crypto.randomUUID();
     const baseRuntime = createServiceTestRuntime();
-    const staged = await stageBlobEnvelopeFixture(baseRuntime, {
-      blobId,
-      owner: alice,
-    });
-    const bind = await buildBind({
-      blobId,
+    const { bind, blobId } = await stageAndBuildAttachmentBind({
       document: doc,
       owner: alice,
       root,
+      runtime: baseRuntime,
       slotId: "retry-dek-slot",
-      stagedBlob: { sha256: staged.sha256, stageId: staged.stageId },
     });
     const reqWithCarriedDek = {
       ...bind.request,

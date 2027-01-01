@@ -5,13 +5,8 @@ import {
   blobContentKeyEpochs,
   blobContentKeyTargets,
 } from "@tearleads/api-shared/schema";
-import {
-  buildBind,
-  buildDetach,
-} from "../../../test/helpers/blobs/blobAttachmentKit";
-import { stageBlobEnvelopeFixture } from "../../../test/helpers/blobs/stagedBlobEnvelope";
+import { buildDetach } from "../../../test/helpers/blobs/blobAttachmentKit";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   insertFixtureBlobRow,
   insertFixtureBlobWriteHeader,
@@ -20,7 +15,6 @@ import {
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
-  createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import {
@@ -32,6 +26,12 @@ import {
 import { resolveCurrentBlobKekTargets } from "../../access/read/blobKekTargets";
 import { createRouteApp } from "../../routeApp";
 import { listRecoverableDocumentAttachments } from "../../services/documents/listDocumentAttachments";
+import {
+  createDocumentViaPost,
+  getTransparencyJson,
+  postTransparencyJson,
+  stageAndBuildAttachmentBind,
+} from "./transparencyRoute.testFixtures";
 
 describe("Gate 3 Slice 6b recoverable attachment transparency isolation", () => {
   test("isolates >10 unprovable rows at limit=1 without short-page truncation, reports omissions, and preserves 503 for pending leaves", async () => {
@@ -61,60 +61,45 @@ describe("Gate 3 Slice 6b recoverable attachment transparency isolation", () => 
     });
     const alice = await registerActorInTransparencyLog(app);
     const root = await bootstrapRoot(alice);
-    const docReq = await createDocumentRequest({ owner: alice, root });
-    const docRes = await app.request("/documents", {
-      body: JSON.stringify(docReq),
-      headers: transparencyAuthHeaders(alice.token, undefined, true),
-      method: "POST",
+    const doc = await createDocumentViaPost({
+      owner: alice,
+      postJson: (path, body) =>
+        postTransparencyJson(app, alice.token, path, body),
+      root,
     });
-    expect(docRes.status).toBe(200);
-    const doc = withDocumentMutationArtifacts(docReq, await docRes.json());
 
-    const postMutation = (targetApp: typeof app, path: string, body: unknown) =>
-      targetApp.request(path, {
-        body: JSON.stringify(body),
-        headers: transparencyAuthHeaders(alice.token, undefined, true),
-        method: "POST",
-      });
-
-    const bindAndDetach = async (targetApp: typeof app, slotId: string) => {
-      const blobId = crypto.randomUUID();
-      const staged = await stageBlobEnvelopeFixture(runtime, {
-        blobId,
-        owner: alice,
-      });
-      const bind = await buildBind({
-        blobId,
+    const bindAndDetach = async (
+      targetApp: typeof app,
+      slotId: string,
+      expectedStatus = 200,
+    ) => {
+      const { bind, blobId } = await stageAndBuildAttachmentBind({
         document: doc,
         owner: alice,
         root,
+        runtime,
         slotId,
-        stagedBlob: { sha256: staged.sha256, stageId: staged.stageId },
       });
-      expect(
-        (
-          await postMutation(
-            targetApp,
-            `/blobs/${blobId}/attachment-bindings`,
-            bind.request,
-          )
-        ).status,
-      ).toBe(200);
+      await postTransparencyJson(
+        targetApp,
+        alice.token,
+        `/blobs/${blobId}/attachment-bindings`,
+        bind.request,
+        expectedStatus,
+      );
       const detachReq = await buildDetach({
         binding: bind.binding,
         document: doc,
         owner: alice,
         root,
       });
-      expect(
-        (
-          await postMutation(
-            targetApp,
-            `/blobs/${blobId}/attachment-bindings/${bind.binding.bindingId}/detach`,
-            detachReq,
-          )
-        ).status,
-      ).toBe(200);
+      await postTransparencyJson(
+        targetApp,
+        alice.token,
+        `/blobs/${blobId}/attachment-bindings/${bind.binding.bindingId}/detach`,
+        detachReq,
+        expectedStatus,
+      );
       return bind.binding.bindingId;
     };
 
@@ -129,12 +114,11 @@ describe("Gate 3 Slice 6b recoverable attachment transparency isolation", () => 
 
     // 1. `limit=1` lands on 11 newer unprovable rows: fixed 100-row chunk scan
     //    skips all 11, reports omissions, and returns `[goodNew]` with proof.
-    const page1Res = await app.request(
+    const page1 = await getTransparencyJson(
+      app,
+      alice.token,
       `/documents/${doc.id}/attachments/recoverable?limit=1`,
-      { headers: transparencyAuthHeaders(alice.token), method: "GET" },
     );
-    expect(page1Res.status, await page1Res.clone().text()).toBe(200);
-    const page1 = await page1Res.json();
     expect(
       page1.attachments.map((a: { bindingId: string }) => a.bindingId),
     ).toEqual([goodNew]);
@@ -151,12 +135,11 @@ describe("Gate 3 Slice 6b recoverable attachment transparency isolation", () => 
     });
 
     // 2. `limit=2` skips all newer/middle unprovable rows and fills `[goodNew, goodOld]`.
-    const fullPageRes = await app.request(
+    const fullPage = await getTransparencyJson(
+      app,
+      alice.token,
       `/documents/${doc.id}/attachments/recoverable?limit=2`,
-      { headers: transparencyAuthHeaders(alice.token), method: "GET" },
     );
-    expect(fullPageRes.status, await fullPageRes.clone().text()).toBe(200);
-    const fullPage = await fullPageRes.json();
     expect(
       fullPage.attachments.map((a: { bindingId: string }) => a.bindingId),
     ).toEqual([goodNew, goodOld]);
@@ -168,45 +151,7 @@ describe("Gate 3 Slice 6b recoverable attachment transparency isolation", () => 
     });
 
     // 3. Pending (in-flight) recoverable binding still returns 503 (never dropped).
-    const pendingBlobId = crypto.randomUUID();
-    const pendingStaged = await stageBlobEnvelopeFixture(runtime, {
-      blobId: pendingBlobId,
-      owner: alice,
-    });
-    const pendingBind = await buildBind({
-      blobId: pendingBlobId,
-      document: doc,
-      owner: alice,
-      root,
-      slotId: "slot:rec-pending",
-      stagedBlob: {
-        sha256: pendingStaged.sha256,
-        stageId: pendingStaged.stageId,
-      },
-    });
-    expect(
-      (
-        await postMutation(
-          noKeyApp,
-          `/blobs/${pendingBlobId}/attachment-bindings`,
-          pendingBind.request,
-        )
-      ).status,
-    ).toBe(503);
-    expect(
-      (
-        await postMutation(
-          noKeyApp,
-          `/blobs/${pendingBlobId}/attachment-bindings/${pendingBind.binding.bindingId}/detach`,
-          await buildDetach({
-            binding: pendingBind.binding,
-            document: doc,
-            owner: alice,
-            root,
-          }),
-        )
-      ).status,
-    ).toBe(503);
+    await bindAndDetach(noKeyApp, "slot:rec-pending", 503);
 
     const pendingRec503 = await noKeyApp.request(
       `/documents/${doc.id}/attachments/recoverable?limit=1`,
@@ -233,57 +178,39 @@ describe("Gate 3 Slice 6b recoverable attachment transparency isolation", () => 
     const root = await bootstrapRoot(alice);
     const organizationId = asVerifiedContainerManifest(root.bundle).state
       .organizationId;
-    const docReq = await createDocumentRequest({ owner: alice, root });
-    const docRes = await app.request("/documents", {
-      body: JSON.stringify(docReq),
-      headers: transparencyAuthHeaders(alice.token, undefined, true),
-      method: "POST",
+    const doc = await createDocumentViaPost({
+      owner: alice,
+      postJson: (path, body) =>
+        postTransparencyJson(app, alice.token, path, body),
+      root,
     });
-    expect(docRes.status).toBe(200);
-    const doc = withDocumentMutationArtifacts(docReq, await docRes.json());
 
     // 1. Seed one honest, logged, detached recoverable binding (oldest).
-    const goodBlobId = crypto.randomUUID();
-    const staged = await stageBlobEnvelopeFixture(runtime, {
-      blobId: goodBlobId,
-      owner: alice,
-    });
-    const goodBind = await buildBind({
-      blobId: goodBlobId,
-      document: doc,
-      owner: alice,
-      root,
-      slotId: "slot:rec-chunk-good",
-      stagedBlob: { sha256: staged.sha256, stageId: staged.stageId },
-    });
-    expect(
-      (
-        await app.request(`/blobs/${goodBlobId}/attachment-bindings`, {
-          body: JSON.stringify(goodBind.request),
-          headers: transparencyAuthHeaders(alice.token, undefined, true),
-          method: "POST",
-        })
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await app.request(
-          `/blobs/${goodBlobId}/attachment-bindings/${goodBind.binding.bindingId}/detach`,
-          {
-            body: JSON.stringify(
-              await buildDetach({
-                binding: goodBind.binding,
-                document: doc,
-                owner: alice,
-                root,
-              }),
-            ),
-            headers: transparencyAuthHeaders(alice.token, undefined, true),
-            method: "POST",
-          },
-        )
-      ).status,
-    ).toBe(200);
+    const { bind: goodBind, blobId: goodBlobId } =
+      await stageAndBuildAttachmentBind({
+        document: doc,
+        owner: alice,
+        root,
+        runtime,
+        slotId: "slot:rec-chunk-good",
+      });
+    await postTransparencyJson(
+      app,
+      alice.token,
+      `/blobs/${goodBlobId}/attachment-bindings`,
+      goodBind.request,
+    );
+    await postTransparencyJson(
+      app,
+      alice.token,
+      `/blobs/${goodBlobId}/attachment-bindings/${goodBind.binding.bindingId}/detach`,
+      await buildDetach({
+        binding: goodBind.binding,
+        document: doc,
+        owner: alice,
+        root,
+      }),
+    );
 
     // 2. Bulk-insert 105 NEWER unlogged recoverable bindings (>100 fixed chunk).
     const noiseBlob = await insertFixtureBlobRow({
@@ -359,12 +286,11 @@ describe("Gate 3 Slice 6b recoverable attachment transparency isolation", () => 
 
     // Multi-chunk HTTP scan crosses chunk 1 (100 unprovable rows) into chunk 2
     // and returns the honest older binding with a Rust-verified proof.
-    const multiChunkRes = await app.request(
+    const multiChunkBody = await getTransparencyJson(
+      app,
+      alice.token,
       `/documents/${doc.id}/attachments/recoverable?limit=1`,
-      { headers: transparencyAuthHeaders(alice.token), method: "GET" },
     );
-    expect(multiChunkRes.status, await multiChunkRes.clone().text()).toBe(200);
-    const multiChunkBody = await multiChunkRes.json();
     expect(
       multiChunkBody.attachments.map((a: { bindingId: string }) => a.bindingId),
     ).toEqual([goodBind.binding.bindingId]);
