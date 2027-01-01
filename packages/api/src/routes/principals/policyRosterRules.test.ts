@@ -40,6 +40,27 @@ async function setupActorAndRegisteredPeer() {
   return { actor, organizationId, peer };
 }
 
+async function expectActiveRosterMember(
+  organizationId: string,
+  userId: string,
+): Promise<void> {
+  expect(await listRosterStatus(organizationId)).toContainEqual({
+    status: "active",
+    userId,
+  });
+}
+
+async function expectReservedGroupSuccessorRejected(
+  input: Parameters<typeof putReservedGroupSuccessor>[0] & {
+    readonly expectedMessage: string;
+  },
+) {
+  const { expectedMessage, ...successorInput } = input;
+  const result = await putReservedGroupSuccessor(successorInput);
+  await expectJsonErrorResponse(result.response, 409, expectedMessage);
+  return result;
+}
+
 test("PUT /principals/:principalType/:principalId/policy syncs org roster from Members reachability", async () => {
   const {
     actor,
@@ -48,10 +69,7 @@ test("PUT /principals/:principalType/:principalId/policy syncs org roster from M
   } = await setupActorAndRegisteredPeer();
 
   await addOrganizationMember({ actor, member, organizationId });
-  expect(await listRosterStatus(organizationId)).toContainEqual({
-    status: "active",
-    userId: member.userId,
-  });
+  await expectActiveRosterMember(organizationId, member.userId);
 });
 
 test("PUT /principals/:principalType/:principalId/policy rejects Admins users who are not organization members", async () => {
@@ -61,8 +79,10 @@ test("PUT /principals/:principalType/:principalId/policy rejects Admins users wh
     peer: outsider,
   } = await setupActorAndRegisteredPeer();
 
-  const { response } = await putReservedGroupSuccessor({
+  await expectReservedGroupSuccessorRejected({
     actor,
+    expectedMessage:
+      "Principal contains users who are not active organization members",
     groupKind: "admin",
     organizationId,
     projection: [
@@ -70,12 +90,6 @@ test("PUT /principals/:principalType/:principalId/policy rejects Admins users wh
       { userId: outsider.userId, role: "admin" },
     ],
   });
-
-  await expectJsonErrorResponse(
-    response,
-    409,
-    "Principal contains users who are not active organization members",
-  );
 });
 
 test("PUT /principals/:principalType/:principalId/policy rejects a Members removal that strands an admin", async () => {
@@ -89,19 +103,15 @@ test("PUT /principals/:principalType/:principalId/policy rejects a Members remov
   } = await setupActorAndRegisteredPeer();
   await addUserToAdminGroup({ actor, member: admin, organizationId });
 
-  const { currentState, groupId, response } = await putReservedGroupSuccessor({
+  // The roster and policy removal roll back rather than stranding an admin.
+  const { currentState, groupId } = await expectReservedGroupSuccessorRejected({
     actor,
+    expectedMessage:
+      "Remove users from other organization groups before removing them from Members",
     groupKind: "member",
     organizationId,
     projection: [{ userId: actor.userId, role: "admin" }],
   });
-
-  // The roster and policy removal roll back rather than stranding an admin.
-  await expectJsonErrorResponse(
-    response,
-    409,
-    "Remove users from other organization groups before removing them from Members",
-  );
   expect((await getCurrentPrincipalState("group", groupId, db))?.version).toBe(
     currentState.version,
   );
@@ -119,29 +129,18 @@ test("PUT Members policy rejects direct-grant removal and rolls back", async () 
   );
   expect(isContainerMutationResponse(await grantResponse.json())).toBe(true);
 
-  const {
-    currentState,
-    groupId,
-    response: removalResponse,
-  } = await putReservedGroupSuccessor({
+  const { currentState, groupId } = await expectReservedGroupSuccessorRejected({
     actor,
+    expectedMessage:
+      "Members with direct container grants must be unshared before removal",
     groupKind: "member",
     organizationId,
     projection: [{ userId: actor.userId, role: "admin" }],
   });
-
-  await expectJsonErrorResponse(
-    removalResponse,
-    409,
-    "Members with direct container grants must be unshared before removal",
-  );
   expect(
     (await getCurrentPrincipalState("group", groupId, db))?.stateHash,
   ).toBe(currentState.stateHash);
-  expect(await listRosterStatus(organizationId)).toContainEqual({
-    status: "active",
-    userId: member.userId,
-  });
+  await expectActiveRosterMember(organizationId, member.userId);
 });
 
 test("PUT /principals/:principalType/:principalId/policy rejects disabled roster users in non-Members groups", async () => {

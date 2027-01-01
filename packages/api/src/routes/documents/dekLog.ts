@@ -1,27 +1,21 @@
-import {
-  getDocumentDekLogOperation,
-  operationRoutePath,
-} from "@tearleads/validators/operation";
+import { getDocumentDekLogOperation } from "@tearleads/validators/operation";
 import {
   DOCUMENT_NOT_FOUND_ERROR_CODE,
   type DocumentDekLogResponse,
 } from "@tearleads/validators/response";
-import type { MiddlewareHandler } from "hono";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import {
   DocumentWriterProjectionError,
   getDocumentDekLog,
 } from "../../services/documents/dekLog";
 import type { ApiServiceRuntime } from "../../services/runtime";
-import { headersValidator } from "../../validators/headers";
-import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
-import { readKnownTransparencyCheckpoints } from "../transparency/checkpointHeader";
 import {
-  invalidDocumentIdResponse,
   respondToDocumentReadError,
+  withValidDocumentId,
 } from "./mutationErrorResponses";
+import { registerDocumentParamQueryRoute } from "./registerDocumentRoute";
 
 interface DocumentDekLogRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
@@ -34,47 +28,36 @@ export function createDocumentDekLogRoute({
 }: DocumentDekLogRouteDeps) {
   const route = new Hono<SessionEnv>();
 
-  route.on(
-    getDocumentDekLogOperation.method,
-    operationRoutePath(getDocumentDekLogOperation),
+  registerDocumentParamQueryRoute(
+    route,
     requireAuth,
-    headersValidator(getDocumentDekLogOperation.headers),
-    pathParamsValidator(
-      getDocumentDekLogOperation.params,
-      "Invalid documentId",
-    ),
+    getDocumentDekLogOperation,
     queryParamsValidator(getDocumentDekLogOperation.query),
-    async (c) => {
-      const { documentId } = c.req.valid("param");
-      const invalidId = invalidDocumentIdResponse(c, documentId);
-      if (invalidId) return invalidId;
-      const session = c.get("session");
-      const { afterKeyEpoch, keyringForEpoch } = c.req.valid("query");
-
-      try {
-        return c.json<DocumentDekLogResponse>(
-          await getDocumentDekLog(runtime, {
-            afterKeyEpoch: Number(afterKeyEpoch ?? 0),
-            documentId,
-            keyringForEpoch: Number(keyringForEpoch ?? 0),
-            knownCheckpoints: readKnownTransparencyCheckpoints(
-              c.req.valid("header"),
-            ),
-            userId: session.userId,
-          }),
-        );
-      } catch (error) {
-        return respondToDocumentReadError(
-          c,
-          error,
-          DocumentWriterProjectionError,
-          {
-            code: DOCUMENT_NOT_FOUND_ERROR_CODE,
-            status: 404,
-          },
-        );
-      }
-    },
+    (c, { documentId, knownCheckpoints, query }) =>
+      withValidDocumentId(c, documentId, async (session) => {
+        try {
+          return c.json<DocumentDekLogResponse>(
+            await getDocumentDekLog(runtime, {
+              afterKeyEpoch: Number(query.afterKeyEpoch ?? 0),
+              documentId,
+              keyringForEpoch: Number(query.keyringForEpoch ?? 0),
+              knownCheckpoints,
+              userId: session.userId,
+            }),
+          );
+        } catch (error) {
+          return respondToDocumentReadError(
+            c,
+            error,
+            DocumentWriterProjectionError,
+            {
+              code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+              status: 404,
+            },
+          );
+        }
+      }),
+    "Invalid documentId",
   );
 
   return route;

@@ -55,13 +55,25 @@ export function respondToDocumentMutationFailure(
   );
 }
 
-export function invalidDocumentIdResponse(
+function invalidDocumentIdResponse(
   c: Context<SessionEnv>,
   documentId: string,
 ): Response | null {
   return isCanonicalLowercaseUuid(documentId)
     ? null
     : c.json({ error: "Invalid documentId" }, 400);
+}
+
+export function withValidDocumentId(
+  c: Context<SessionEnv>,
+  documentId: string,
+  handle: (session: SessionEnv["Variables"]["session"]) => Promise<Response>,
+): Promise<Response> {
+  const invalidId = invalidDocumentIdResponse(c, documentId);
+  if (invalidId) {
+    return Promise.resolve(invalidId);
+  }
+  return handle(c.get("session"));
 }
 
 export function respondToDocumentReadError(
