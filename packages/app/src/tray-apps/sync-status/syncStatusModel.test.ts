@@ -3,9 +3,9 @@ import type {
   PendingWriteQueueItem,
   PendingWriteQueueOperation,
 } from "@tearleads/client-sdk";
+import { countPendingWrites } from "../../stores/sync-queues/pendingWrites";
 import { DESCRIBED, SETTLED } from "./syncStatus.testFixtures";
 import {
-  countPendingWrites,
   describeSyncStatus,
   resolveSyncStatus,
   summarizePendingWrites,
@@ -55,6 +55,19 @@ function failedItem(lastError: string, count = 1): PendingWriteQueueItem {
   };
 }
 
+type StatusInput = Parameters<typeof resolveSyncStatus>[0];
+type TitleInput = Parameters<typeof describeSyncStatus>[0];
+
+/** The status of a synced device on which only `changed` differs. */
+const statusWith = (changed: Partial<StatusInput>) =>
+  resolveSyncStatus({ ...SETTLED, ...changed });
+
+/** The title for `status` on a synced device that differs in `changed`. */
+const titleOf = (
+  status: TitleInput["status"],
+  changed: Partial<TitleInput> = {},
+) => describeSyncStatus({ ...DESCRIBED, status, ...changed });
+
 test("countPendingWrites is 0 for an empty queue", () => {
   expect(countPendingWrites([])).toBe(0);
 });
@@ -64,17 +77,12 @@ test("countPendingWrites sums operation counts across items", () => {
 });
 
 test("resolveSyncStatus is synced when ready with an empty queue", () => {
-  expect(
-    resolveSyncStatus({
-      ...SETTLED,
-    }),
-  ).toBe("synced");
+  expect(statusWith({})).toBe("synced");
 });
 
 test("resolveSyncStatus is pending when ready with unflushed data", () => {
   expect(
-    resolveSyncStatus({
-      ...SETTLED,
+    statusWith({
       pendingWriteCount: 4,
     }),
   ).toBe("pending");
@@ -82,8 +90,7 @@ test("resolveSyncStatus is pending when ready with unflushed data", () => {
 
 test("resolveSyncStatus is loading before the first read resolves", () => {
   expect(
-    resolveSyncStatus({
-      ...SETTLED,
+    statusWith({
       ready: false,
     }),
   ).toBe("loading");
@@ -91,8 +98,7 @@ test("resolveSyncStatus is loading before the first read resolves", () => {
 
 test("resolveSyncStatus surfaces billing over a pending queue", () => {
   expect(
-    resolveSyncStatus({
-      ...SETTLED,
+    statusWith({
       billingNeedsAttention: true,
       pendingWriteCount: 9,
       failedWriteCount: 2,
@@ -102,8 +108,7 @@ test("resolveSyncStatus surfaces billing over a pending queue", () => {
 
 test("resolveSyncStatus surfaces billing even before the queue is read", () => {
   expect(
-    resolveSyncStatus({
-      ...SETTLED,
+    statusWith({
       billingNeedsAttention: true,
       ready: false,
     }),
@@ -114,8 +119,7 @@ test("resolveSyncStatus surfaces billing for a non-active organization", () => {
   // The write queue is identity-wide, so another org's 402 strands writes here
   // too — surface the reason instead of an unexplained red "pending" dot.
   expect(
-    resolveSyncStatus({
-      ...SETTLED,
+    statusWith({
       otherOrganizationBillingBlocked: true,
       pendingWriteCount: 5,
     }),
@@ -126,9 +130,7 @@ test("describeSyncStatus names another organization as the billing reason", () =
   // The billing snapshot only covers the active org, so a block elsewhere has
   // no status to name — the active org's own status must not be borrowed.
   expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "billing",
+    titleOf("billing", {
       billingStatus: "active",
       billingBlockScope: "other",
     }),
@@ -136,25 +138,13 @@ test("describeSyncStatus names another organization as the billing reason", () =
 });
 
 test("describeSyncStatus labels the settled states", () => {
-  expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "loading",
-    }),
-  ).toBe("Checking sync status…");
-  expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "synced",
-    }),
-  ).toBe("All changes synced");
+  expect(titleOf("loading")).toBe("Checking sync status…");
+  expect(titleOf("synced")).toBe("All changes synced");
 });
 
 test("describeSyncStatus uses the singular for one pending change", () => {
   expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "pending",
+    titleOf("pending", {
       pendingWriteCount: 1,
     }),
   ).toBe("1 change not yet synced");
@@ -162,9 +152,7 @@ test("describeSyncStatus uses the singular for one pending change", () => {
 
 test("describeSyncStatus pluralizes and notes offline for pending changes", () => {
   expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "pending",
+    titleOf("pending", {
       pendingWriteCount: 3,
       online: false,
     }),
@@ -173,9 +161,7 @@ test("describeSyncStatus pluralizes and notes offline for pending changes", () =
 
 test("describeSyncStatus names an expired trial as the billing reason", () => {
   expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "billing",
+    titleOf("billing", {
       billingStatus: "trialing",
     }),
   ).toContain("Free trial ended");
@@ -183,9 +169,7 @@ test("describeSyncStatus names an expired trial as the billing reason", () => {
 
 test("describeSyncStatus explains disabled billing", () => {
   expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "billing",
+    titleOf("billing", {
       billingStatus: "disabled",
     }),
   ).toContain("Subscription disabled");
@@ -193,9 +177,7 @@ test("describeSyncStatus explains disabled billing", () => {
 
 test("describeSyncStatus falls back to a generic billing message", () => {
   expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "billing",
+    titleOf("billing", {
       billingStatus: "deleting",
     }),
   ).toBe("Sync paused — billing needs attention.");
@@ -220,8 +202,7 @@ test("summarizePendingWrites counts failed items and captures the first error", 
 
 test("resolveSyncStatus surfaces error over a merely pending queue", () => {
   expect(
-    resolveSyncStatus({
-      ...SETTLED,
+    statusWith({
       pendingWriteCount: 4,
       failedWriteCount: 1,
     }),
@@ -230,18 +211,14 @@ test("resolveSyncStatus surfaces error over a merely pending queue", () => {
 
 test("describeSyncStatus appends the recorded failure to the error label", () => {
   expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "error",
+    titleOf("error", {
       pendingWriteCount: 4,
       failedWriteCount: 1,
       firstWriteError: "Write access denied by the server (403)",
     }),
   ).toBe("1 change failed to sync — Write access denied by the server (403)");
   expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "error",
+    titleOf("error", {
       pendingWriteCount: 4,
       failedWriteCount: 2,
     }),
@@ -252,8 +229,7 @@ test("resolveSyncStatus surfaces a failed queue read as error, not loading", () 
   // The first read never succeeded, so the queue is not loaded — but waiting on
   // a read that keeps failing must not leave the indicator checking forever.
   expect(
-    resolveSyncStatus({
-      ...SETTLED,
+    statusWith({
       ready: false,
       queueReadError: "Local database schema is obsolete",
     }),
@@ -262,8 +238,7 @@ test("resolveSyncStatus surfaces a failed queue read as error, not loading", () 
 
 test("resolveSyncStatus keeps billing over a failed queue read", () => {
   expect(
-    resolveSyncStatus({
-      ...SETTLED,
+    statusWith({
       billingNeedsAttention: true,
       ready: false,
       queueReadError: "Local database schema is obsolete",
@@ -273,9 +248,7 @@ test("resolveSyncStatus keeps billing over a failed queue read", () => {
 
 test("describeSyncStatus names the queue read failure over stale failed writes", () => {
   expect(
-    describeSyncStatus({
-      ...DESCRIBED,
-      status: "error",
+    titleOf("error", {
       pendingWriteCount: 4,
       failedWriteCount: 1,
       firstWriteError: "Write access denied by the server (403)",
@@ -285,18 +258,17 @@ test("describeSyncStatus names the queue read failure over stale failed writes",
 });
 
 test("describeSyncStatus names a sync pause as why changes are waiting", () => {
-  const pending = {
-    ...DESCRIBED,
-    status: "pending",
+  const paused = {
     pendingWriteCount: 2,
-  } as const;
-  const paused = { syncPaused: true, writesPaused: true } as const;
+    syncPaused: true,
+    writesPaused: true,
+  };
 
-  expect(describeSyncStatus({ ...pending, ...paused, online: true })).toBe(
+  expect(titleOf("pending", { ...paused, online: true })).toBe(
     "2 changes not yet synced (sync is paused for an organization)",
   );
   // Offline is the nearer reason: nothing would send even without the pause.
-  expect(describeSyncStatus({ ...pending, ...paused, online: false })).toBe(
+  expect(titleOf("pending", { ...paused, online: false })).toBe(
     "2 changes not yet synced (offline)",
   );
 });

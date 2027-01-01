@@ -6,6 +6,7 @@ import type {
 import type { EngineUnsavedDocuments } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineWaitReason } from "@tearleads/client-sdk/sqlite";
 import { formatSyncLaneError } from "../../components/shared/syncRefusalLabels";
+import { countPendingWrites } from "../../stores/sync-queues/pendingWrites";
 
 // The states the Sync Status tray app can be in. `inactive` outranks
 // everything: with no identity on this device yet, or its keys locked, there is
@@ -72,26 +73,6 @@ export function resolveSyncUnavailableReason(input: {
     return null;
   }
   return input.hasIdentity ? null : "no-identity";
-}
-
-// Aggregate unflushed-operation count across the durable write queue — the exact
-// figure the Explorer Write Queue panel derives (sum of every queued item's
-// per-operation counts). `> 0` means there is local data not yet synced. Errored
-// and blocked operations are counted too: they are still unflushed, so the
-// indicator deliberately treats a stuck write as "pending" (calm blue, or red
-// once terminally errored) rather than hiding it.
-export function countPendingWrites(
-  items: ReadonlyArray<PendingWriteQueueItem>,
-): number {
-  return items.reduce(
-    (total, item) =>
-      total +
-      item.operations.reduce(
-        (operationTotal, operation) => operationTotal + operation.count,
-        0,
-      ),
-    0,
-  );
 }
 
 /** One read of the write queue, reduced to what the indicator needs. */
@@ -232,6 +213,9 @@ export function resolveSyncStatus(input: SyncStatusInput): SyncStatus {
 
 export const SYNC_STATUS_OFFLINE_SYNCED_LABEL = "Offline — all changes synced";
 
+const changes = (count: number): string =>
+  `${count} ${count === 1 ? "change" : "changes"}`;
+
 const SYNC_STATUS_LABELS = {
   noIdentity: "Not syncing — this device has no identity yet",
   locked: "Not syncing — this device is locked",
@@ -243,22 +227,16 @@ const SYNC_STATUS_LABELS = {
   synced: "All changes synced",
   syncing: "Syncing updates…",
   offlineSynced: SYNC_STATUS_OFFLINE_SYNCED_LABEL,
-  offlinePendingOne: "Offline — 1 change saved on this device",
-  offlinePendingPrefix: "Offline —",
-  offlinePendingOther: "changes saved on this device",
+  offlinePending: (count: number) =>
+    `Offline — ${changes(count)} saved on this device`,
   reconnectingIdle: "Trouble syncing — retrying automatically",
-  reconnectingPendingOne: "Trouble syncing — 1 change waiting",
-  reconnectingPendingPrefix: "Trouble syncing —",
-  reconnectingPendingOther: "changes waiting",
-  pendingOne: "1 change not yet synced",
-  pendingOther: "changes not yet synced",
-  pendingSyncingOne: "Syncing 1 change…",
-  pendingSyncingPrefix: "Syncing",
-  pendingSyncingOther: "changes…",
-  errorOne: "1 change failed to sync",
-  errorOther: "changes failed to sync",
-  laneErrorOne: "1 sync task failed",
-  laneErrorOther: "sync tasks failed",
+  reconnectingPending: (count: number) =>
+    `Trouble syncing — ${changes(count)} waiting`,
+  pending: (count: number) => `${changes(count)} not yet synced`,
+  pendingSyncing: (count: number) => `Syncing ${changes(count)}…`,
+  writesFailed: (count: number) => `${changes(count)} failed to sync`,
+  lanesFailed: (count: number) =>
+    `${count} sync ${count === 1 ? "task" : "tasks"} failed`,
   queueReadFailed: "Unable to check sync status",
   offlineSuffix: " (offline)",
   syncPausedSuffix: " (sync is paused for an organization)",
@@ -341,13 +319,9 @@ function describeFailure(input: SyncStatusDescriptionInput): string {
     return `${SYNC_STATUS_LABELS.queueReadFailed} — ${input.queueReadError}`;
   }
   const writes = input.failedWriteCount > 0;
-  const count = writes ? input.failedWriteCount : input.failedLaneCount;
-  const base =
-    count === 1
-      ? writes
-        ? SYNC_STATUS_LABELS.errorOne
-        : SYNC_STATUS_LABELS.laneErrorOne
-      : `${count} ${writes ? SYNC_STATUS_LABELS.errorOther : SYNC_STATUS_LABELS.laneErrorOther}`;
+  const base = writes
+    ? SYNC_STATUS_LABELS.writesFailed(input.failedWriteCount)
+    : SYNC_STATUS_LABELS.lanesFailed(input.failedLaneCount);
   // The recorded failure (e.g. "Write access denied by the server (403)") is
   // the actionable part, so it rides along in the same label. Closed lane
   // refusal wire codes (such as `server_rejected`) are humanized here.
@@ -359,19 +333,6 @@ function describeFailure(input: SyncStatusDescriptionInput): string {
   return reason ? `${base} — ${reason}` : base;
 }
 
-function describeCountedStatus(
-  count: number,
-  labels: {
-    readonly zero: string;
-    readonly one: string;
-    readonly prefix: string;
-    readonly other: string;
-  },
-): string {
-  if (count === 0) return labels.zero;
-  return count === 1 ? labels.one : `${labels.prefix} ${count} ${labels.other}`;
-}
-
 function describePendingCount(input: SyncStatusDescriptionInput): string {
   const count = input.pendingWriteCount;
   // Running sync sends the queued writes unless some wait on a pause or on
@@ -379,14 +340,9 @@ function describePendingCount(input: SyncStatusDescriptionInput): string {
   // whose last attempt failed is already the `error` status.)
   const sending =
     input.syncActive && !input.writesPaused && input.blockedWriteCount === 0;
-  if (sending) {
-    return count === 1
-      ? SYNC_STATUS_LABELS.pendingSyncingOne
-      : `${SYNC_STATUS_LABELS.pendingSyncingPrefix} ${count} ${SYNC_STATUS_LABELS.pendingSyncingOther}`;
-  }
-  return count === 1
-    ? SYNC_STATUS_LABELS.pendingOne
-    : `${count} ${SYNC_STATUS_LABELS.pendingOther}`;
+  return sending
+    ? SYNC_STATUS_LABELS.pendingSyncing(count)
+    : SYNC_STATUS_LABELS.pending(count);
 }
 
 function describeUnavailable(reason: SyncUnavailableReason | null): string {
@@ -424,19 +380,13 @@ export function describeSyncStatus(input: SyncStatusDescriptionInput): string {
         ? SYNC_STATUS_LABELS.billingOtherOrganization
         : describeBillingBlock(input.billingStatus);
     case "offline":
-      return describeCountedStatus(input.pendingWriteCount, {
-        one: SYNC_STATUS_LABELS.offlinePendingOne,
-        other: SYNC_STATUS_LABELS.offlinePendingOther,
-        prefix: SYNC_STATUS_LABELS.offlinePendingPrefix,
-        zero: SYNC_STATUS_LABELS.offlineSynced,
-      });
+      return input.pendingWriteCount === 0
+        ? SYNC_STATUS_LABELS.offlineSynced
+        : SYNC_STATUS_LABELS.offlinePending(input.pendingWriteCount);
     case "reconnecting":
-      return describeCountedStatus(input.pendingWriteCount, {
-        one: SYNC_STATUS_LABELS.reconnectingPendingOne,
-        other: SYNC_STATUS_LABELS.reconnectingPendingOther,
-        prefix: SYNC_STATUS_LABELS.reconnectingPendingPrefix,
-        zero: SYNC_STATUS_LABELS.reconnectingIdle,
-      });
+      return input.pendingWriteCount === 0
+        ? SYNC_STATUS_LABELS.reconnectingIdle
+        : SYNC_STATUS_LABELS.reconnectingPending(input.pendingWriteCount);
     case "error":
       return describeFailure(input);
     case "pending":

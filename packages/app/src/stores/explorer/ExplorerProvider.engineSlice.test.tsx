@@ -1,10 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   type EngineSliceStateMap,
   type EngineTransportPushHandlers,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { act, cleanup, waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import {
   createContainerNode,
   createLegacyContainerStoreStub,
@@ -14,15 +14,9 @@ import {
   createExplorerSliceTransport,
   renderExplorerEngineSliceHarness,
 } from "../../../test/helpers/explorer-store/engineSliceHarness";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 
-const restorers: Array<() => void> = [];
-
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) {
-    restore();
-  }
-});
+const restorers = undoAfterEach();
 
 test("ExplorerProvider consumes live Rust explorer slice with push invalidations and falls back when closed", async () => {
   let revision = 1;

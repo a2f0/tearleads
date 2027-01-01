@@ -1,7 +1,7 @@
-import type { DomainScope } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
+import { perDomainScope } from "../../utils/perDomainScope";
 
 /** The last failed attach of each document, by local id. */
 function createFailedAttaches() {
@@ -31,17 +31,7 @@ function createFailedAttaches() {
   };
 }
 
-type FailedAttaches = ReturnType<typeof createFailedAttaches>;
-
-const failedByScope = new WeakMap<DomainScope, FailedAttaches>();
-
-function getOrCreateFailedAttaches(scope: DomainScope): FailedAttaches {
-  const existing = failedByScope.get(scope);
-  if (existing) return existing;
-  const created = createFailedAttaches();
-  failedByScope.set(scope, created);
-  return created;
-}
+const getOrCreateFailedAttaches = perDomainScope(createFailedAttaches);
 
 /**
  * Wraps a document's attach function and tells whether a call failed and none

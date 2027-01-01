@@ -1,15 +1,22 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
-  cleanup,
   fireEvent,
+  type RenderResult,
   render,
   waitFor,
   within,
 } from "@testing-library/react";
 import {
+  answerMediaQueries,
+  createEngineCountingHostConfig,
+  isolateAppShell,
+  windowTitles,
+} from "../test/helpers/appShell";
+import {
   createTestAppHostConfig,
   pinWindowedSystemMonitors,
 } from "../test/helpers/appTestHostConfig";
+import { setHappyDomUrl } from "../test/helpers/pane/happyDomUrlGuard";
 import { enableSystemMonitorDeveloperMode } from "../test/helpers/systemMonitorTestPreferences";
 import { App } from "./App";
 import { APP_HOST_PROFILES } from "./host/AppHostConfig";
@@ -19,31 +26,27 @@ import {
   saveAppFeatureFlag,
 } from "./providers/feature-flags/appFeatureFlags";
 
-const browser = window as typeof window & {
-  happyDOM: { setURL: (url: string) => void };
-};
+isolateAppShell();
 
-afterEach(() => {
-  cleanup();
-  globalThis.localStorage.clear();
-});
-
-function windowTitles(pane: Element | null): Array<string | null> {
-  return [...(pane?.querySelectorAll(".window") ?? [])].map(
-    (windowElement) =>
-      windowElement.querySelector(".window-titlebar-title")?.textContent ??
-      null,
+/** The App with the workspace switcher on, and its two workspaces. */
+function renderWorkspaces() {
+  saveAppFeatureFlag(appFeatureFlagStorageKey("workspace-switcher"), "enabled");
+  const view = render(<App hostConfig={createTestAppHostConfig()} />);
+  const hiddenPane = view.container.querySelector<HTMLElement>(".pane-hidden");
+  const visiblePane = view.container.querySelector<HTMLElement>(
+    ".pane:not(.pane-hidden)",
   );
+  if (!hiddenPane || !visiblePane)
+    throw new Error("Expected two workspace panes.");
+  return { hiddenPane, view, visiblePane };
 }
 
-// A no-op WebSocket so the runtime's event socket never reaches the network in
-// these full-app smoke tests (registration/sync run offline here).
-class SilentWebSocket extends EventTarget {
-  constructor(_url: string | URL) {
-    super();
-  }
-
-  close() {}
+async function expectWorkerReady(view: RenderResult): Promise<void> {
+  await waitFor(() => {
+    expect(view.container.textContent ?? "").toMatch(
+      /sqlite worker:?\s*ready/i,
+    );
+  });
 }
 
 test("normal App omits global chrome and keeps the lower layout switch", () => {
@@ -95,7 +98,7 @@ test("desktop App defaults to the tablet shell and can switch to windows", () =>
 });
 
 test("switching to windows opens the URL's app in front of Explorer", async () => {
-  browser.happyDOM.setURL("http://localhost/app/system-monitor/status");
+  setHappyDomUrl("http://localhost/app/system-monitor/status");
   const view = render(
     <App hostConfig={createTestAppHostConfig({ navigationMode: undefined })} />,
   );
@@ -121,7 +124,7 @@ test("switching to windows opens the URL's app in front of Explorer", async () =
 });
 
 test("a pinned System Monitor answers its URL from the desktop", () => {
-  browser.happyDOM.setURL("http://localhost/app/system-monitor");
+  setHappyDomUrl("http://localhost/app/system-monitor");
   pinWindowedSystemMonitors();
   const view = render(<App hostConfig={createTestAppHostConfig()} />);
 
@@ -135,15 +138,8 @@ test("a pinned System Monitor answers its URL from the desktop", () => {
 });
 
 test("only the workspace shown at the entry opens the URL's app", () => {
-  browser.happyDOM.setURL("http://localhost/app/system-monitor");
-  saveAppFeatureFlag(appFeatureFlagStorageKey("workspace-switcher"), "enabled");
-  const view = render(<App hostConfig={createTestAppHostConfig()} />);
-  const hiddenPane = view.container.querySelector<HTMLElement>(".pane-hidden");
-  const visiblePane = view.container.querySelector<HTMLElement>(
-    ".pane:not(.pane-hidden)",
-  );
-  if (!hiddenPane || !visiblePane)
-    throw new Error("Expected two workspace panes.");
+  setHappyDomUrl("http://localhost/app/system-monitor");
+  const { hiddenPane, view, visiblePane } = renderWorkspaces();
   expect(windowTitles(visiblePane)).toEqual(["Explorer", "System Monitor"]);
   expect(windowTitles(hiddenPane)).toEqual([]);
   fireEvent.click(within(visiblePane).getByRole("button", { name: "2" }));
@@ -152,14 +148,7 @@ test("only the workspace shown at the entry opens the URL's app", () => {
 });
 
 test("hidden workspaces defer Explorer until shown", () => {
-  saveAppFeatureFlag(appFeatureFlagStorageKey("workspace-switcher"), "enabled");
-  const view = render(<App hostConfig={createTestAppHostConfig()} />);
-  const hiddenPane = view.container.querySelector<HTMLElement>(".pane-hidden");
-  const visiblePane = view.container.querySelector<HTMLElement>(
-    ".pane:not(.pane-hidden)",
-  );
-  if (!hiddenPane || !visiblePane)
-    throw new Error("Expected two workspace panes.");
+  const { hiddenPane, view, visiblePane } = renderWorkspaces();
   expect(hiddenPane.querySelectorAll(".window")).toHaveLength(0);
   expect(visiblePane.querySelectorAll(".window")).toHaveLength(1);
   fireEvent.click(within(visiblePane).getByRole("button", { name: "2" }));
@@ -177,32 +166,15 @@ test("hidden workspaces defer Explorer until shown", () => {
 });
 
 test("mobile routed App omits the global frame header", () => {
-  const originalMatchMedia = window.matchMedia;
+  answerMediaQueries(() => false);
 
-  try {
-    window.matchMedia = ((query: string) => ({
-      addEventListener: () => {},
-      addListener: () => {},
-      dispatchEvent: () => false,
-      matches: false,
-      media: query,
-      onchange: null,
-      removeEventListener: () => {},
-      removeListener: () => {},
-    })) as unknown as typeof window.matchMedia;
+  const view = render(
+    <App hostConfig={createTestAppHostConfig({ navigationMode: "routed" })} />,
+  );
 
-    const view = render(
-      <App
-        hostConfig={createTestAppHostConfig({ navigationMode: "routed" })}
-      />,
-    );
-
-    expect(view.container.querySelector(".tearleads-header")).toBeNull();
-    expect(view.container.querySelector(".routed-pane-title")).toBeNull();
-    view.unmount();
-  } finally {
-    window.matchMedia = originalMatchMedia;
-  }
+  expect(view.container.querySelector(".tearleads-header")).toBeNull();
+  expect(view.container.querySelector(".routed-pane-title")).toBeNull();
+  view.unmount();
 });
 
 test("demo App starts split without global header controls", () => {
@@ -235,116 +207,62 @@ test("demo App starts split without global header controls", () => {
 });
 
 test("demo App defaults to its tablet peer split on desktop", () => {
-  const originalWidth = window.innerWidth;
-  const originalMatchMedia = window.matchMedia;
   Reflect.set(window, "innerWidth", 1440);
-  window.matchMedia = ((query: string) => ({
-    addEventListener: () => {},
-    addListener: () => {},
-    dispatchEvent: () => false,
-    matches: false,
-    media: query,
-    onchange: null,
-    removeEventListener: () => {},
-    removeListener: () => {},
-  })) as unknown as typeof window.matchMedia;
+  answerMediaQueries(() => false);
 
-  try {
-    const view = render(
-      <App
-        hostConfig={createTestAppHostConfig({
-          navigationMode: undefined,
-          profile: APP_HOST_PROFILES.demo,
-        })}
-      />,
-    );
+  const view = render(
+    <App
+      hostConfig={createTestAppHostConfig({
+        navigationMode: undefined,
+        profile: APP_HOST_PROFILES.demo,
+      })}
+    />,
+  );
 
-    expect(
-      view.container.querySelector(".layout--demo-peer-split.layout--routed"),
-    ).toBeTruthy();
-    view.unmount();
-  } finally {
-    Reflect.set(window, "innerWidth", originalWidth);
-    window.matchMedia = originalMatchMedia;
-  }
+  expect(
+    view.container.querySelector(".layout--demo-peer-split.layout--routed"),
+  ).toBeTruthy();
+  view.unmount();
 });
 
 test("switching workspaces shares one identity database instead of booting a second", async () => {
-  const originalWebSocket = globalThis.WebSocket;
-
   // The regular (shared-policy) app mounts both workspaces concurrently as two
   // views of the *same* user. A single runtime is hoisted above them, so the
   // workspace switcher only flips which view is visible — it must never boot a
   // second SQLite worker (the bug that gave each workspace its own identity).
-  let runtimeCreations = 0;
+  pinWindowedSystemMonitors();
+  saveAppFeatureFlag(appFeatureFlagStorageKey("workspace-switcher"), "enabled");
+  const { createdEngines, hostConfig } = createEngineCountingHostConfig({
+    autoProvisionIdentity: true,
+  });
+  const view = render(<App hostConfig={hostConfig} />);
 
-  try {
-    Reflect.set(globalThis, "WebSocket", SilentWebSocket);
+  await expectWorkerReady(view);
+  expect(createdEngines()).toBe(1);
 
-    pinWindowedSystemMonitors();
-    saveAppFeatureFlag(
-      appFeatureFlagStorageKey("workspace-switcher"),
-      "enabled",
-    );
-    const baseHostConfig = createTestAppHostConfig({
-      autoProvisionIdentity: true,
-    });
-    const baseCreateEngineClient = baseHostConfig.createEngineClient;
-    if (!baseCreateEngineClient) {
-      throw new Error("Expected default test createEngineClient.");
+  // Both workspace views are mounted concurrently, so each pane footer carries
+  // its own switcher — pick the first to drive the switch.
+  const clickWorkspaceButton = (name: string) => {
+    const button = view.getAllByRole("button", { name })[0];
+    if (!button) {
+      throw new Error(`Expected a workspace "${name}" switcher button.`);
     }
-    const view = render(
-      <App
-        hostConfig={baseHostConfig.withOverrides({
-          createEngineClient: (options) => {
-            runtimeCreations += 1;
-            return baseCreateEngineClient(options);
-          },
-        })}
-      />,
-    );
+    fireEvent.click(button);
+  };
 
-    await waitFor(() => {
-      expect(view.container.textContent ?? "").toMatch(
-        /sqlite worker:?\s*ready/i,
-      );
-    });
-    expect(runtimeCreations).toBe(1);
+  // Switch to workspace 2: a second view on the same runtime, not a reboot.
+  clickWorkspaceButton("2");
 
-    // Both workspace views are mounted concurrently, so each pane footer carries
-    // its own switcher — pick the first to drive the switch.
-    const clickWorkspaceButton = (name: string) => {
-      const button = view.getAllByRole("button", { name })[0];
-      if (!button) {
-        throw new Error(`Expected a workspace "${name}" switcher button.`);
-      }
-      fireEvent.click(button);
-    };
+  await expectWorkerReady(view);
+  expect(createdEngines()).toBe(1);
 
-    // Switch to workspace 2: a second view on the same runtime, not a reboot.
-    clickWorkspaceButton("2");
+  // Switch back to workspace 1: still the same single runtime.
+  clickWorkspaceButton("1");
 
-    await waitFor(() => {
-      expect(view.container.textContent ?? "").toMatch(
-        /sqlite worker:?\s*ready/i,
-      );
-    });
-    expect(runtimeCreations).toBe(1);
+  await expectWorkerReady(view);
+  expect(createdEngines()).toBe(1);
 
-    // Switch back to workspace 1: still the same single runtime.
-    clickWorkspaceButton("1");
-
-    await waitFor(() => {
-      expect(view.container.textContent ?? "").toMatch(
-        /sqlite worker:?\s*ready/i,
-      );
-    });
-    expect(runtimeCreations).toBe(1);
-
-    view.unmount();
-  } finally {
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  }
+  view.unmount();
 });
 
 test("the shared runtime persists the local identity under a stable namespace", async () => {
@@ -356,7 +274,6 @@ test("the shared runtime persists the local identity under a stable namespace", 
   // hard reload" / "same persisted identity can boot in two tabs" tests caught.
   // The shared runtime must fall back to a stable namespace; this pins that
   // without needing the browser.
-  const originalWebSocket = globalThis.WebSocket;
 
   // LOCAL_IDENTITY_REGISTRY_STORAGE_PREFIX + the shared namespace (see
   // localIdentityPersistence.ts and Layout's
@@ -364,35 +281,25 @@ test("the shared runtime persists the local identity under a stable namespace", 
   const sharedIdentityStorageKey =
     "tearleads.local-identity-registry:tearleads.app";
 
-  try {
-    Reflect.set(globalThis, "WebSocket", SilentWebSocket);
+  pinWindowedSystemMonitors();
+  const view = render(
+    <App
+      hostConfig={createTestAppHostConfig({ autoProvisionIdentity: true })}
+    />,
+  );
 
-    pinWindowedSystemMonitors();
-    const view = render(
-      <App
-        hostConfig={createTestAppHostConfig({ autoProvisionIdentity: true })}
-      />,
-    );
+  await expectWorkerReady(view);
 
-    await waitFor(() => {
-      expect(view.container.textContent ?? "").toMatch(
-        /sqlite worker:?\s*ready/i,
-      );
-    });
+  // The autopilot generates an identity and persists its key package under the
+  // shared namespace. Without the namespace fix this key is never written.
+  await waitFor(
+    () => {
+      expect(
+        globalThis.localStorage.getItem(sharedIdentityStorageKey),
+      ).not.toBeNull();
+    },
+    { timeout: 5_000 },
+  );
 
-    // The autopilot generates an identity and persists its key package under the
-    // shared namespace. Without the namespace fix this key is never written.
-    await waitFor(
-      () => {
-        expect(
-          globalThis.localStorage.getItem(sharedIdentityStorageKey),
-        ).not.toBeNull();
-      },
-      { timeout: 5_000 },
-    );
-
-    view.unmount();
-  } finally {
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  }
+  view.unmount();
 }, 10_000);

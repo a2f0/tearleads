@@ -1,8 +1,8 @@
 import type {
-  DomainScope,
   DomainSyncSnapshot,
   SyncLaneSnapshot,
 } from "@tearleads/client-sdk";
+import { perDomainScope } from "../../utils/perDomainScope";
 
 /**
  * Identifies the exact completed state a lane was in when the user cleared it.
@@ -124,14 +124,6 @@ function createExplorerDismissedSyncLanes(): ExplorerDismissedSyncLanes {
 
 // Kept for the domain scope's lifetime, matching ExplorerUploadHistory and the
 // SDK's download history and sync coordinator.
-const dismissedByScope = new WeakMap<DomainScope, ExplorerDismissedSyncLanes>();
-
-export function getOrCreateExplorerDismissedSyncLanes(
-  domainScope: DomainScope,
-): ExplorerDismissedSyncLanes {
-  const existing = dismissedByScope.get(domainScope);
-  if (existing) return existing;
-  const created = createExplorerDismissedSyncLanes();
-  dismissedByScope.set(domainScope, created);
-  return created;
-}
+export const getOrCreateExplorerDismissedSyncLanes = perDomainScope(
+  createExplorerDismissedSyncLanes,
+);

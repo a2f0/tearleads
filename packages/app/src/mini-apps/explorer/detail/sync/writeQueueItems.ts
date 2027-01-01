@@ -192,21 +192,6 @@ export function getWriteQueueItemDetail(
   return getWriteQueueItemError(item) ?? getLeaverReason(item);
 }
 
-/** Every queued write the entries hold, across their operations. */
-export function countWriteQueueWrites(
-  items: ReadonlyArray<PendingWriteQueueItem>,
-): number {
-  return items.reduce(
-    (total, item) =>
-      total +
-      item.operations.reduce(
-        (operationTotal, operation) => operationTotal + operation.count,
-        0,
-      ),
-    0,
-  );
-}
-
 // The entry's full identity: pending writes are grouped by
 // (objectKind, namespace, localId), so a localId alone can be ambiguous (e.g.
 // two unrecognized namespaces). This same key backs the row key, the detail

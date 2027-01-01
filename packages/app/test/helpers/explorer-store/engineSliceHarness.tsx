@@ -26,6 +26,7 @@ import {
   EngineSliceProviders,
   openMemoryEngineHost,
 } from "../engine/engineSliceTestHarness";
+import type { RestoreList } from "../undoAfterEach";
 
 function createExplorerSliceSnapshotResult(
   revision: number,
@@ -120,7 +121,7 @@ export function renderExplorerEngineSliceHarness(options: {
   containerId: string;
   legacyStore: ContainerContentsStore;
   logError?: () => void;
-  restorers: Array<() => void>;
+  restorers: RestoreList;
   systemContainers?: ReturnType<
     typeof UserSystemContainers.useUserSystemContainers
   >;

@@ -1,10 +1,11 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import * as AppNavigationProvider from "../../navigation/AppNavigationProvider";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import type { RuntimeSnapshot } from "../../providers/sdk/TearleadsProvider";
@@ -12,12 +13,7 @@ import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import { SyncStatusPopoverContent } from "./SyncStatusPopoverContent";
 import type { SyncStatusResult } from "./useSyncStatus";
 
-const restores: Array<() => void> = [];
-
-afterEach(() => {
-  cleanup();
-  for (const restore of restores.splice(0)) restore();
-});
+const restores = undoAfterEach();
 
 const WAITING: SyncStatusResult = {
   unavailableReason: null,
