@@ -434,7 +434,7 @@ where
 ///
 /// # Errors
 /// Returns [`SeedError::InvalidSpec`] if the path is empty or lacks an id or a hash.
-pub fn extract_container_path_refs(
+pub(super) fn extract_container_path_refs(
     writer_projection: &Value,
 ) -> Result<(Vec<Value>, Vec<String>), SeedError> {
     let path = writer_projection
