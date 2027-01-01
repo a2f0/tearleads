@@ -13,17 +13,15 @@ use tearleads_client::ports::{
     HttpMethod, HttpPort, HttpRequest, HttpResponse, SqlQuery, SqlValue,
 };
 use tearleads_client::repos::containers::get_container;
-use tearleads_core::canonical::StringMap;
 
 use crate::admin::group_metadata::GroupMetadataKey;
 use crate::admin::http::AdminHttpClient;
-use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync::mutations::SyncLanePorts;
+use crate::blobs::MemoryBlobStore;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
+    DynamicMockHttp, UserActor, authed_mock_client,
 };
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
+use crate::test_support::{FixedClock, TestRng, open_chacha_db, seed_container};
 
 use super::SeedError;
 use super::deterministic::{
@@ -31,11 +29,12 @@ use super::deterministic::{
     derive_contacts_system_slot_v2, seed_system_container_id,
 };
 use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext};
-use super::runner::{
-    SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,
-};
+use super::runner::SeedContinuityOnlineReport;
 use super::tests_metadata_guards::NoRoster;
 use super::tests_online::{make_admin_client, make_roster_ctx, owner_roster_entries};
+use super::tests_online_helpers::{
+    OnlineSeedFixture, OnlineSeedPassOptions, run_online_seed_with_options,
+};
 use super::tests_online_race_harness::{RaceMockServer, handle_race_mock_http};
 use super::tests_online_resume::build_mini_online_source;
 
@@ -47,30 +46,11 @@ impl MemberRegistrar for PanicRegistrar {
     }
 }
 
-struct ContactsSlotFixture {
-    dir: TempTestDir,
-    rng: TestRng,
-    clock: FixedClock,
-    alice: UserActor,
-    root_projection: Value,
-    signing_key: [u8; 32],
-}
+struct ContactsSlotFixture(OnlineSeedFixture);
 
 impl ContactsSlotFixture {
     fn new(tag: &str, seed: u8) -> Self {
-        let dir = TempTestDir::new(tag);
-        let mut rng = TestRng(seed);
-        let clock = FixedClock(1_775_001_600_000);
-        let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-        let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-        Self {
-            dir,
-            rng,
-            clock,
-            alice,
-            root_projection: root.writer_projection,
-            signing_key: [63_u8; 32],
-        }
+        Self(OnlineSeedFixture::new(tag, seed, [63_u8; 32]))
     }
 
     fn run_online<H: HttpPort, HA: HttpPort, M: MemberRegistrar>(
@@ -86,47 +66,39 @@ impl ContactsSlotFixture {
         )>,
     ) -> Result<SeedContinuityOnlineReport, SeedError> {
         let mut blobs = MemoryBlobStore::new();
-        let mut sync_client = authed_mock_client(http, &self.clock);
-        let mut source = build_mini_online_source();
-        let mut held = HeldProjectionCitations::default();
-        let caller_keys = self.alice.caller_keys();
-        let user_targets = StringMap::from([("user-alice".to_owned(), self.alice.target.clone())]);
-        let empty_groups = StringMap::new();
-        let signers = signer_keys_for(&[&self.alice]);
-        let mut lane = SyncLanePorts::new(
-            db,
-            &mut sync_client,
-            &PureRustBulkCrypto,
-            &mut self.rng,
-            &mut held,
+        let mut sync_client = authed_mock_client(http, &self.0.env.clock);
+        let (mut source, mut held) = (
+            build_mini_online_source(),
+            HeldProjectionCitations::default(),
         );
-        seed_continuity_online(
-            &mut lane,
+        let mut run = self
+            .0
+            .env
+            .run(&mut sync_client, &mut self.0.rng, &mut source, &mut held);
+        run_online_seed_with_options(
+            db,
             &mut blobs,
-            &self.clock,
-            &mut source,
-            SeedContinuityOnlineInput {
-                organization_id: "org-1",
-                root_id: "ctr-root",
-                root_projection: self.root_projection.clone(),
-                signing_private_key: &self.signing_key,
-                epoch1_user_encryption_secret_key: epoch1_key,
-                reference_date: Some("2026-04-01"),
-                mutation_ctx: make_ctx(
-                    &self.alice,
-                    &caller_keys,
-                    &user_targets,
-                    &empty_groups,
-                    &signers,
-                ),
+            &mut run,
+            OnlineSeedPassOptions {
+                epoch1_key,
                 container_projections,
-                known_keks: StringMap::new(),
-                existing_grants: Vec::new(),
-                owner_self_contact_local_id: None,
-                owner_encapsulation_public_key_b64: None,
+                extra_signers: &[],
+                roster,
             },
-            roster,
         )
+    }
+
+    fn run_online_against_race_mock(
+        &mut self,
+        db: &mut impl tearleads_client::ports::StoragePort,
+    ) -> SeedContinuityOnlineReport {
+        let srv = RefCell::new(RaceMockServer::new(
+            self.0.env.root.writer_projection.clone(),
+        ));
+        let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
+        let kem_sk = self.0.env.alice.kem_sk.clone();
+        self.run_online(db, &mut http, &kem_sk, BTreeMap::new(), NoRoster::None)
+            .unwrap()
     }
 }
 
@@ -135,16 +107,15 @@ fn online_seeding_refuses_invalid_epoch1_key_before_roster_or_http() {
     let mut fx = ContactsSlotFixture::new("seed-online-bad-epoch1", 51);
     let raw_32_byte_seed = [54_u8; 32];
     let meta_kek = [55_u8; 32];
-    let (owner_proj, owner_enc_target) = owner_roster_entries(&fx.alice);
+    let (owner_proj, owner_enc_target) = owner_roster_entries(&fx.0.env.alice);
     let alice_clone = UserActor::new(&mut TestRng(51), "org-1", "user-alice", "dev-alice");
-    let signing_key = fx.signing_key;
+    let signing_key = fx.0.env.signing_key;
 
     for (label, epoch1_key) in [
         ("empty", &[][..]),
         ("raw_32_byte_seed", &raw_32_byte_seed[..]),
     ] {
-        let mut db = open_chacha_db(&fx.dir, &format!("{label}.db"), 52);
-        seed_container(&mut db, "ctr-root", "org-1", None, true);
+        let (mut db, _) = fx.0.env.open_seeded_db(&format!("{label}.db"), 52);
         let mut sync_http = DynamicMockHttp::new(|req: &HttpRequest| -> HttpResponse {
             panic!(
                 "invalid epoch-1 key must fail before sync HTTP, got {}",
@@ -157,7 +128,7 @@ fn online_seeding_refuses_invalid_epoch1_key_before_roster_or_http() {
                 req.url
             )
         });
-        let admin_clock = FixedClock(fx.clock.0);
+        let admin_clock = FixedClock(fx.0.env.clock.0);
         let mut admin_client = make_admin_client(&mut admin_http, &admin_clock);
         let mut registrar = PanicRegistrar;
         let mut roster_ctx = make_roster_ctx(
@@ -198,18 +169,12 @@ fn online_seeding_refuses_invalid_epoch1_key_before_roster_or_http() {
 #[test]
 fn online_seeding_writes_contacts_on_v2_slot() {
     let mut fx = ContactsSlotFixture::new("seed-online-v2", 61);
-    let expected_v2 = derive_contacts_system_slot_v2(&fx.alice.kem_sk).unwrap();
-    let expected_v1 = derive_contacts_system_slot_v1(&fx.signing_key).unwrap();
+    let expected_v2 = derive_contacts_system_slot_v2(&fx.0.env.alice.kem_sk).unwrap();
+    let expected_v1 = derive_contacts_system_slot_v1(&fx.0.env.signing_key).unwrap();
     assert_ne!(expected_v1, expected_v2);
 
-    let mut db = open_chacha_db(&fx.dir, "fresh.db", 62);
-    seed_container(&mut db, "ctr-root", "org-1", None, true);
-    let srv = RefCell::new(RaceMockServer::new(fx.root_projection.clone()));
-    let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
-    let kem_sk = fx.alice.kem_sk.clone();
-    let report = fx
-        .run_online(&mut db, &mut http, &kem_sk, BTreeMap::new(), NoRoster::None)
-        .unwrap();
+    let (mut db, _) = fx.0.env.open_seeded_db("fresh.db", 62);
+    let report = fx.run_online_against_race_mock(&mut db);
     let contacts_row = get_container(&mut db, &report.contacts_container_id)
         .unwrap()
         .unwrap();
@@ -249,12 +214,12 @@ fn seed_synced_contacts_slot(
 #[test]
 fn online_seeding_reuses_preexisting_v2_contacts_folder() {
     let mut fx = ContactsSlotFixture::new("seed-online-existing-v2", 67);
-    let expected_v2 = derive_contacts_system_slot_v2(&fx.alice.kem_sk).unwrap();
+    let expected_v2 = derive_contacts_system_slot_v2(&fx.0.env.alice.kem_sk).unwrap();
 
-    let mut db = open_chacha_db(&fx.dir, "existing.db", 63);
+    let mut db = open_chacha_db(&fx.0.env.dir, "existing.db", 63);
     let existing_id = "ctr-contacts-existing-v2";
     seed_synced_contacts_slot(&mut db, existing_id, &expected_v2, "meta-existing-contacts");
-    let srv = RefCell::new(RaceMockServer::new(fx.root_projection.clone()));
+    let srv = RefCell::new(RaceMockServer::new(fx.0.env.root.writer_projection.clone()));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
         assert!(
             !(req.method == HttpMethod::Post
@@ -265,8 +230,11 @@ fn online_seeding_reuses_preexisting_v2_contacts_folder() {
         handle_race_mock_http(req, &srv)
     });
     let mut existing_projs = BTreeMap::new();
-    existing_projs.insert(existing_id.to_owned(), fx.root_projection.clone());
-    let kem_sk = fx.alice.kem_sk.clone();
+    existing_projs.insert(
+        existing_id.to_owned(),
+        fx.0.env.root.writer_projection.clone(),
+    );
+    let kem_sk = fx.0.env.alice.kem_sk.clone();
     let report = fx
         .run_online(&mut db, &mut http, &kem_sk, existing_projs, NoRoster::None)
         .unwrap();
@@ -276,18 +244,13 @@ fn online_seeding_reuses_preexisting_v2_contacts_folder() {
 #[test]
 fn online_seeding_ignores_synced_v1_and_writes_v2_contacts_folder() {
     let mut fx = ContactsSlotFixture::new("seed-online-ignore-v1", 71);
-    let expected_v2 = derive_contacts_system_slot_v2(&fx.alice.kem_sk).unwrap();
-    let expected_v1 = derive_contacts_system_slot_v1(&fx.signing_key).unwrap();
+    let expected_v2 = derive_contacts_system_slot_v2(&fx.0.env.alice.kem_sk).unwrap();
+    let expected_v1 = derive_contacts_system_slot_v1(&fx.0.env.signing_key).unwrap();
 
-    let mut db = open_chacha_db(&fx.dir, "synced-v1.db", 72);
+    let mut db = open_chacha_db(&fx.0.env.dir, "synced-v1.db", 72);
     let synced_v1_id = "ctr-contacts-v1";
     seed_synced_contacts_slot(&mut db, synced_v1_id, &expected_v1, "meta-v1-contacts");
-    let srv = RefCell::new(RaceMockServer::new(fx.root_projection.clone()));
-    let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
-    let kem_sk = fx.alice.kem_sk.clone();
-    let report = fx
-        .run_online(&mut db, &mut http, &kem_sk, BTreeMap::new(), NoRoster::None)
-        .unwrap();
+    let report = fx.run_online_against_race_mock(&mut db);
     assert_ne!(report.contacts_container_id, synced_v1_id);
     let contacts_row = get_container(&mut db, &report.contacts_container_id)
         .unwrap()

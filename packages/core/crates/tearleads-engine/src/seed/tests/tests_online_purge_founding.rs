@@ -5,30 +5,25 @@
 //! (`seedFoundingUpdate`).
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 
 use serde_json::json;
 use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::get_document;
-use tearleads_core::canonical::StringMap;
 
-use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync::mutations::SyncLanePorts;
+use crate::blobs::MemoryBlobStore;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::share_container_with_writer;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
-    signer_keys_for,
+    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::SeedError;
 use super::deterministic::{derive_stable_document_id, seed_local_id};
-use super::runner::{SeedContinuityOnlineInput, seed_continuity_online};
 use super::spec::load_continuity_assets;
 use super::tests_doc_recovery::run_recovery_online;
-use super::tests_metadata_guards::NoRoster;
+use super::tests_online_helpers::{OnlineSeedFixture, run_online_seed_with_signers};
 use super::tests_online_race_harness::{
     RaceMockServer, build_forged_founding_update, build_valid_purge_proof, handle_race_mock_http,
 };
@@ -62,30 +57,40 @@ impl OnlineTestEnv<'_> {
     }
 }
 
+fn derive_note_ids(
+    source: &mut super::spec::MemoryAssetSource,
+    signing_key: &[u8; 32],
+) -> (String, String) {
+    let assets = load_continuity_assets(source).unwrap();
+    let note_local =
+        seed_local_id(signing_key, "ctr-root", &assets.dataset_sha256, "note/0").unwrap();
+    let note_doc_id = derive_stable_document_id(&note_local);
+    (note_local, note_doc_id)
+}
+
 #[test]
 fn verified_purge_proof_pins_and_skips_while_missing_or_forged_proof_fails_closed() {
-    let dir = TempTestDir::new("seed-purged-doc");
-    let mut rng = TestRng(241);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let signing_key = [81_u8; 32];
+    let mut fx = OnlineSeedFixture::new("seed-purged-doc", 241, [81_u8; 32]);
     let mut source = build_mini_online_source();
-    let assets = load_continuity_assets(&mut source).unwrap();
-    let note_local =
-        seed_local_id(&signing_key, "ctr-root", &assets.dataset_sha256, "note/0").unwrap();
-    let note_doc_id = derive_stable_document_id(&note_local);
+    let (_, note_doc_id) = derive_note_ids(&mut source, &fx.env.signing_key);
     let env = OnlineTestEnv {
-        dir: &dir,
-        actor: OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key),
+        dir: &fx.env.dir,
+        actor: fx.env.actor(),
     };
 
-    let srv = RefCell::new(RaceMockServer::new(root.writer_projection.clone()));
+    let srv = RefCell::new(RaceMockServer::new(fx.env.root.writer_projection.clone()));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
-    let mut client = authed_mock_client(&mut http, &clock);
+    let mut client = authed_mock_client(&mut http, &fx.env.clock);
     let mut held = HeldProjectionCitations::default();
     let _ = env
-        .run_fresh("d1.db", 242, &mut client, &mut rng, &mut source, &mut held)
+        .run_fresh(
+            "d1.db",
+            242,
+            &mut client,
+            &mut fx.rng,
+            &mut source,
+            &mut held,
+        )
         .2
         .unwrap();
 
@@ -95,9 +100,9 @@ fn verified_purge_proof_pins_and_skips_while_missing_or_forged_proof_fails_close
         .remove(&note_doc_id)
         .unwrap();
     let valid_proof = build_valid_purge_proof(
-        &mut rng,
-        &alice,
-        &root.writer_projection,
+        &mut fx.rng,
+        &fx.env.alice,
+        &fx.env.root.writer_projection,
         &note_doc_id,
         &note_proj,
     );
@@ -111,8 +116,14 @@ fn verified_purge_proof_pins_and_skips_while_missing_or_forged_proof_fails_close
         st.purged_doc_status.insert(note_doc_id.clone(), 410);
         st.purge_proofs.insert(note_doc_id.clone(), forged);
     }
-    let (mut db_bad, _, bad_res) =
-        env.run_fresh("bad.db", 243, &mut client, &mut rng, &mut source, &mut held);
+    let (mut db_bad, _, bad_res) = env.run_fresh(
+        "bad.db",
+        243,
+        &mut client,
+        &mut fx.rng,
+        &mut source,
+        &mut held,
+    );
     assert!(bad_res.is_err());
     assert!(
         get_document_purge_checkpoint(&mut db_bad, &note_doc_id)
@@ -126,8 +137,14 @@ fn verified_purge_proof_pins_and_skips_while_missing_or_forged_proof_fails_close
         st.purged_doc_status.insert(note_doc_id.clone(), 409);
         st.purge_proofs.insert(note_doc_id.clone(), valid_proof);
     }
-    let (mut db2, mut blobs2, r2) =
-        env.run_fresh("d2.db", 244, &mut client, &mut rng, &mut source, &mut held);
+    let (mut db2, mut blobs2, r2) = env.run_fresh(
+        "d2.db",
+        244,
+        &mut client,
+        &mut fx.rng,
+        &mut source,
+        &mut held,
+    );
     assert_eq!(r2.unwrap().documents_skipped_purged, 1);
     assert!(
         get_document_purge_checkpoint(&mut db2, &note_doc_id)
@@ -137,7 +154,7 @@ fn verified_purge_proof_pins_and_skips_while_missing_or_forged_proof_fails_close
 
     // 3. Rerun honors local purge pin with zero POST /documents for note_doc_id.
     srv.borrow_mut().doc_post_ids.clear();
-    let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, env.actor);
+    let mut run = OnlineSeedRun::new(&mut client, &mut fx.rng, &mut source, &mut held, env.actor);
     let r3 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(r3.documents_skipped_purged, 1);
     assert!(!srv.borrow().doc_post_ids.contains(&note_doc_id));
@@ -168,10 +185,7 @@ fn run_founding_refusal_case(case: &str) {
     );
     let signing_key = [82_u8; 32];
     let mut source = build_mini_online_source();
-    let assets = load_continuity_assets(&mut source).unwrap();
-    let note_local =
-        seed_local_id(&signing_key, "ctr-root", &assets.dataset_sha256, "note/0").unwrap();
-    let note_doc_id = derive_stable_document_id(&note_local);
+    let (note_local, note_doc_id) = derive_note_ids(&mut source, &signing_key);
     let env = OnlineTestEnv {
         dir: &dir,
         actor: OnlineSeedActor::new(&clock, &alice, &shared_root_proj, &signing_key),
@@ -212,38 +226,8 @@ fn run_founding_refusal_case(case: &str) {
 
     let (mut db2, mut blobs2) = (open_chacha_db(&dir, "d2.db", 253), MemoryBlobStore::new());
     seed_container(&mut db2, "ctr-root", "org-1", None, true);
-    let (caller_keys, empty_groups) = (alice.caller_keys(), StringMap::new());
-    let user_targets = StringMap::from([("user-alice".to_owned(), alice.target.clone())]);
-    let signers = signer_keys_for(&[&alice, &bob]);
-    let mut lane = SyncLanePorts::new(
-        &mut db2,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
-    );
-    let err = seed_continuity_online(
-        &mut lane,
-        &mut blobs2,
-        &clock,
-        &mut source,
-        SeedContinuityOnlineInput {
-            organization_id: "org-1",
-            root_id: "ctr-root",
-            root_projection: shared_root_proj,
-            signing_private_key: &signing_key,
-            epoch1_user_encryption_secret_key: &alice.kem_sk,
-            reference_date: Some("2026-04-01"),
-            mutation_ctx: make_ctx(&alice, &caller_keys, &user_targets, &empty_groups, &signers),
-            container_projections: BTreeMap::new(),
-            known_keks: StringMap::new(),
-            existing_grants: Vec::new(),
-            owner_self_contact_local_id: None,
-            owner_encapsulation_public_key_b64: None,
-        },
-        NoRoster::None,
-    )
-    .unwrap_err();
+    let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, env.actor);
+    let err = run_online_seed_with_signers(&mut db2, &mut blobs2, &mut run, &[&bob]).unwrap_err();
     assert!(
         matches!(err, SeedError::VerificationFailed(_)),
         "case={case} err={err:?}"

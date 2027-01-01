@@ -14,13 +14,13 @@ import {
 } from "@tearleads/validators/response";
 import { and, desc, eq } from "drizzle-orm";
 import {
+  createAuditStoreUnavailableApp,
   grantTestRootAccess,
   testOperatorOrganization,
 } from "../../../test/helpers/auth/rootOperator";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { createRouteApp, routeApp } from "../../routeApp";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
+import { routeApp } from "../../routeApp";
 
 const root = createTestUser();
 const member = createTestUser();
@@ -372,22 +372,7 @@ test("an invalid audit cursor is a bad request", async () => {
 });
 
 test("a root lookup whose audit event cannot be written is refused", async () => {
-  const runtime = getDefaultApiServiceRuntime();
-  const app = createRouteApp({
-    runtime: {
-      ...runtime,
-      db: {
-        delete: runtime.db.delete.bind(runtime.db),
-        execute: runtime.db.execute.bind(runtime.db),
-        insert: () => {
-          throw new Error("audit store unavailable");
-        },
-        select: runtime.db.select.bind(runtime.db),
-        transaction: runtime.db.transaction.bind(runtime.db),
-        update: runtime.db.update.bind(runtime.db),
-      },
-    },
-  });
+  const app = createAuditStoreUnavailableApp();
 
   const response = await rootRequest(`/root/identities/${member.userId}`, app);
 

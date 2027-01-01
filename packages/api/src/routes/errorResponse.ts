@@ -3,7 +3,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { apiRequestContext } from "../diagnostics/requestContext";
 import { captureApiError } from "../diagnostics/sentry";
 
-type StatusErrorClass = abstract new (
+export type StatusErrorClass = abstract new (
   ...args: never[]
 ) => Error & { readonly status: ContentfulStatusCode };
 

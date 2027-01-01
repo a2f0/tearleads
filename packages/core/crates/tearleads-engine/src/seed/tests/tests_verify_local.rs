@@ -25,15 +25,16 @@ use crate::sync::tests::sync_container_test_helpers::{
 };
 use crate::test_support::{
     AttachmentBindingIds, AttachmentTestFixture, FixedClock, TempTestDir, TestRng,
-    build_signed_attachment_summary_json, open_chacha_db, raw_resp, seed_container,
+    build_signed_attachment_summary_json, open_chacha_db, raw_resp,
 };
 
 use super::SeedError;
 use super::deterministic::{seed_digest_bytes, seed_local_id};
 use super::documents::{PreparedAttachment, SeedDocument, continuity_documents};
-use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity_local};
+use super::runner::SeedContinuityLocalInput;
 use super::spec::load_continuity_assets;
 use super::tests_spec::build_sample_continuity_source;
+use super::tests_v9_helpers::{V9LocalHarness, v9_owner_local_input, v9_owner_verify_input};
 use super::verify::{
     OnlineAttachmentVerifyAuth, OnlineAttachmentVerifyTarget, VerifySeedLocalInput,
     check_document_content, verify_document_attachments_online, verify_seed_local,
@@ -179,47 +180,14 @@ fn assert_field_and_blob_and_placement_tampers_fail<S, B, A>(
 
 #[test]
 fn local_seed_then_verify_passes_and_detects_every_tamper_class() {
-    let dir = TempTestDir::new("seed-verify-local");
-    let mut db = open_chacha_db(&dir, "verify.db", 21);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
+    let (mut h, key) = V9LocalHarness::root_only("seed-verify-local", "verify.db", 21, 15);
     let mut source = build_sample_continuity_source();
-    let key = [15_u8; 32];
     let enc_key = [16_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
 
-    let _ = seed_continuity_local(
-        &mut db,
-        &mut blobs,
-        &clock,
-        &mut source,
-        &SeedContinuityLocalInput {
-            organization_id: "org-1",
-            root_id: "root-1",
-            writer_user_id: "user-owner",
-            signing_private_key: &key,
-            epoch1_user_encryption_secret_key: Some(&enc_key),
-            reference_date: Some("2026-04-01"),
-            apply_member_additions: false,
-            owner_self_contact_local_id: None,
-            owner_encapsulation_public_key_b64: None,
-            runtime_peer_seed: None,
-            sync_mode: LocalSeedSyncMode::DeviceFirstSync,
-        },
-    )
-    .unwrap();
+    let _ = h.seed(&mut source, &v9_owner_local_input(&key, Some(&enc_key)));
 
-    let verify_input = VerifySeedLocalInput {
-        root_id: "root-1",
-        writer_user_id: "user-owner",
-        signing_private_key: &key,
-        epoch1_user_encryption_secret_key: Some(&enc_key),
-        verify_folders_reference_date: Some("2026-04-01"),
-        expect_member_additions: false,
-        owner_self_contact_local_id: None,
-        owner_encapsulation_public_key_b64: None,
-    };
-    let report = verify_seed_local(&mut db, &mut blobs, &mut source, &verify_input).unwrap();
+    let verify_input = v9_owner_verify_input(&key, Some(&enc_key));
+    let report = h.verify(&mut source, &verify_input);
     assert_eq!(report.documents_verified, 10);
     assert_eq!(report.folders_verified, 2);
     assert_eq!(report.attachments_verified, 4);
@@ -229,7 +197,7 @@ fn local_seed_then_verify_passes_and_detects_every_tamper_class() {
     let docs = continuity_documents(&loaded.spec).unwrap();
     let note_spec = docs.get(2).unwrap();
     let note_local = seed_local_id(&key, "root-1", &loaded.dataset_sha256, &note_spec.key).unwrap();
-    let note_cp = get_history_checkpoint(&mut db, "documents", &note_local)
+    let note_cp = get_history_checkpoint(&mut h.db, "documents", &note_local)
         .unwrap()
         .unwrap();
     assert_direct_loro_tampers_fail(note_spec, &note_cp.snapshot);
@@ -237,8 +205,8 @@ fn local_seed_then_verify_passes_and_detects_every_tamper_class() {
     let contact_local =
         seed_local_id(&key, "root-1", &loaded.dataset_sha256, &docs[0].key).unwrap();
     assert_field_and_blob_and_placement_tampers_fail(
-        &mut db,
-        &mut blobs,
+        &mut h.db,
+        &mut h.blobs,
         &mut source,
         &verify_input,
         &contact_local,
@@ -393,51 +361,25 @@ fn verify_document_attachments_online_downloads_and_detects_tampering() {
 
 #[test]
 fn verify_seed_local_supports_applied_member_additions_flag() {
-    let dir = TempTestDir::new("seed-verify-member-adds");
-    let mut db = open_chacha_db(&dir, "verify-adds.db", 29);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
+    let (mut h, key) =
+        V9LocalHarness::root_only("seed-verify-member-adds", "verify-adds.db", 29, 17);
     let mut source = build_sample_continuity_source();
-    let key = [17_u8; 32];
     let enc_key = [18_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
 
-    let seeded = seed_continuity_local(
-        &mut db,
-        &mut blobs,
-        &clock,
+    let seeded = h.seed(
         &mut source,
         &SeedContinuityLocalInput {
-            organization_id: "org-1",
-            root_id: "root-1",
-            writer_user_id: "user-owner",
-            signing_private_key: &key,
-            epoch1_user_encryption_secret_key: Some(&enc_key),
-            reference_date: Some("2026-04-01"),
             apply_member_additions: true,
-            owner_self_contact_local_id: None,
-            owner_encapsulation_public_key_b64: None,
-            runtime_peer_seed: None,
-            sync_mode: LocalSeedSyncMode::DeviceFirstSync,
+            ..v9_owner_local_input(&key, Some(&enc_key))
         },
-    )
-    .unwrap();
+    );
     assert_eq!(seeded.note_additions_applied, 1);
     assert_eq!(seeded.file_additions_applied, 2);
 
     // Owner-only verification rejects documents mutated by member additions.
-    let owner_only = VerifySeedLocalInput {
-        root_id: "root-1",
-        writer_user_id: "user-owner",
-        signing_private_key: &key,
-        epoch1_user_encryption_secret_key: Some(&enc_key),
-        verify_folders_reference_date: Some("2026-04-01"),
-        expect_member_additions: false,
-        owner_self_contact_local_id: None,
-        owner_encapsulation_public_key_b64: None,
-    };
+    let owner_only = v9_owner_verify_input(&key, Some(&enc_key));
     assert!(matches!(
-        verify_seed_local(&mut db, &mut blobs, &mut source, &owner_only),
+        verify_seed_local(&mut h.db, &mut h.blobs, &mut source, &owner_only),
         Err(SeedError::VerificationFailed(_))
     ));
 
@@ -446,7 +388,7 @@ fn verify_seed_local_supports_applied_member_additions_flag() {
         expect_member_additions: true,
         ..owner_only
     };
-    let report = verify_seed_local(&mut db, &mut blobs, &mut source, &with_adds).unwrap();
+    let report = h.verify(&mut source, &with_adds);
     assert_eq!(report.documents_verified, 10);
     assert_eq!(report.folders_verified, 2);
 }

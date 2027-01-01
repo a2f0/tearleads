@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use loro::{ExportMode, LoroDoc};
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
@@ -25,20 +25,17 @@ use crate::sync::document_write::{WriteHeaderSignInput, random_uuid_v4, sign_wri
 use crate::sync::hex_lower;
 use crate::sync::mutations::{AccessEventSignInput, sign_access_event};
 use crate::sync::projections::unwrap_document_dek_from_targets;
-use crate::sync::tests::sync_container_query_helpers::{
-    encode_container_query_response, encode_document_query_response,
-};
-use crate::sync::tests::sync_container_test_helpers::{
-    UserActor, ack_from_mutation_request, status_resp,
-};
+use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
+use crate::sync::tests::sync_container_test_helpers::{UserActor, status_resp};
 use crate::test_support::TestRng;
 
 use super::tests_doc_recovery::push_served_updates;
-use super::tests_idempotency::child_projection_from_create;
-use super::tests_metadata_guards::build_meta_doc_projection;
-use super::tests_online_resume::{
-    doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
+use super::tests_online_helpers::{
+    document_sync_pull_response, extract_doc_id_from_url, handle_container_query_http,
+    handle_create_container_with_meta_http, handle_document_create_with_projection,
+    unavailable_doc_projection_response,
 };
+use super::tests_online_resume::{handle_attachment_upload_http, handle_document_sync_ack};
 
 pub(super) struct RaceMockServer {
     pub(super) projections: BTreeMap<String, Value>,
@@ -95,57 +92,22 @@ fn handle_query_or_container_http(
     st: &mut RaceMockServer,
 ) -> Option<HttpResponse> {
     if req.url.ends_with("/containers/writer-projections/query") {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["containerIds"][0].as_str().unwrap();
-        return Some(encode_container_query_response(&[st
-            .projections
-            .get(cid)
-            .unwrap()]));
+        return Some(handle_container_query_http(req, &st.projections));
     }
     if req.url.ends_with("/documents/writer-projections/query") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let did = body["documentIds"][0].as_str().unwrap();
-        if let Some(proj) = st.doc_projections.get(did) {
-            return Some(encode_document_query_response(proj));
-        }
-        return Some(status_resp(
-            200,
-            &json!({
-                "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
-                "results": [{ "documentId": did, "failure": { "status": 404, "code": "not_found", "error": "purged" } }]
-            }),
+        return Some(st.doc_projections.get(did).map_or_else(
+            || unavailable_doc_projection_response(did, "purged"),
+            encode_document_query_response,
         ));
     }
     if req.url.ends_with("/containers/with-metadata-document") {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let mut ctr_req = body["container"].clone();
-        let cid = ctr_req["event"]["objectId"].as_str().unwrap().to_owned();
-        if st.force_409_existing && st.projections.contains_key(&cid) {
-            return Some(status_resp(
-                409,
-                &json!({ "code": "conflict", "error": "exists" }),
-            ));
-        }
-        let pid = ctr_req["body"]["parentContainerId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let sys_slot = body.get("systemSlot").and_then(Value::as_str);
-        let ctr_ack = ack_from_mutation_request(&ctr_req, None, None, Some(&pid), sys_slot);
-        if let Some(slot) = sys_slot {
-            ctr_req["body"]["systemSlot"] = json!(slot);
-        }
-        let parent_proj = st.projections.get(&pid).unwrap().clone();
-        let child_proj = child_projection_from_create(&parent_proj, &ctr_req, &ctr_ack);
-        let (mid, mproj) = build_meta_doc_projection(&body["metadataDocument"], &child_proj);
-        st.projections.insert(cid, child_proj);
-        st.doc_projections.insert(mid, mproj);
-        return Some(status_resp(
-            201,
-            &json!({
-                "container": ctr_ack,
-                "metadataDocument": doc_create_ack(&body["metadataDocument"]),
-            }),
+        return Some(handle_create_container_with_meta_http(
+            req,
+            &mut st.projections,
+            Some(&mut st.doc_projections),
+            st.force_409_existing.then_some("exists"),
         ));
     }
     None
@@ -153,7 +115,7 @@ fn handle_query_or_container_http(
 
 fn handle_doc_or_purge_http(req: &HttpRequest, st: &mut RaceMockServer) -> Option<HttpResponse> {
     if req.url.ends_with("/purge") && req.url.contains("/documents/") {
-        let doc_id = extract_doc_id(&req.url, "/purge");
+        let doc_id = extract_doc_id_from_url(&req.url, "/purge");
         return Some(st.purge_proofs.get(doc_id).map_or_else(
             || {
                 status_resp(
@@ -165,7 +127,7 @@ fn handle_doc_or_purge_http(req: &HttpRequest, st: &mut RaceMockServer) -> Optio
         ));
     }
     if req.url.ends_with("/sync") && req.url.contains("/documents/") {
-        let doc_id = extract_doc_id(&req.url, "/sync").to_owned();
+        let doc_id = extract_doc_id_from_url(&req.url, "/sync").to_owned();
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let outgoing = body["outgoingUpdates"].as_array().unwrap();
         if !outgoing.is_empty() {
@@ -173,25 +135,12 @@ fn handle_doc_or_purge_http(req: &HttpRequest, st: &mut RaceMockServer) -> Optio
             return Some(handle_document_sync_ack(req));
         }
         let updates = st.stored_updates.get(&doc_id).cloned().unwrap_or_default();
-        let through_id = updates
-            .last()
-            .and_then(|u| u.get("id"))
-            .cloned()
-            .unwrap_or(Value::Null);
-        return Some(status_resp(
-            200,
-            &json!({
-                "documentId": doc_id, "commitLsn": "0/16B3749", "commitLsnMode": "tracked",
-                "acceptedOutgoingUpdateIds": [], "contentKeyBundles": [],
-                "pullPage": { "hasMore": false, "nextCursor": Value::Null, "throughUpdateCount": updates.len(), "throughUpdateId": through_id },
-                "updates": updates,
-            }),
-        ));
+        return Some(document_sync_pull_response(&doc_id, &updates));
     }
     if req.url.ends_with("/attachments") && req.url.contains("/documents/") {
         let list = st
             .remote_attachments
-            .get(extract_doc_id(&req.url, "/attachments"))
+            .get(extract_doc_id_from_url(&req.url, "/attachments"))
             .cloned()
             .unwrap_or_default();
         return Some(status_resp(200, &json!({ "attachments": list })));
@@ -206,23 +155,13 @@ fn handle_doc_or_purge_http(req: &HttpRequest, st: &mut RaceMockServer) -> Optio
                 &json!({ "code": "purged", "error": "purged" }),
             ));
         }
-        if st.force_409_existing && st.doc_projections.contains_key(&doc_id) {
-            return Some(status_resp(
-                409,
-                &json!({ "code": "conflict", "error": "exists" }),
-            ));
-        }
-        let cid = body["body"]["containerId"].as_str().unwrap();
-        let ctr_proj = st.projections.get(cid).unwrap().clone();
-        let (stored_id, doc_proj) = build_meta_doc_projection(&body, &ctr_proj);
-        st.doc_projections.insert(stored_id.clone(), doc_proj);
-        if let Some(updates) = body
-            .pointer("/initialSync/outgoingUpdates")
-            .and_then(Value::as_array)
-        {
-            push_served_updates(&mut st.stored_updates, &stored_id, updates);
-        }
-        return Some(status_resp(201, &doc_create_ack(&body)));
+        return Some(handle_document_create_with_projection(
+            &body,
+            &st.projections,
+            &mut st.doc_projections,
+            &mut st.stored_updates,
+            st.force_409_existing.then_some("exists"),
+        ));
     }
     None
 }
@@ -287,14 +226,6 @@ fn handle_blob_race_http(req: &HttpRequest, st: &mut RaceMockServer) -> HttpResp
             }));
     }
     handle_attachment_upload_http(req)
-}
-
-fn extract_doc_id<'a>(url: &'a str, suffix: &str) -> &'a str {
-    url.split("/documents/")
-        .nth(1)
-        .unwrap()
-        .strip_suffix(suffix)
-        .unwrap()
 }
 
 fn unwrap_test_doc_dek(
@@ -496,17 +427,4 @@ pub(super) fn build_valid_purge_proof(
         "authorizingContainerPath": root_proj["path"],
         "purgeEvent": { "event": signed.event, "body": body },
     })
-}
-
-pub(super) fn count_pending_rows(db: &mut impl StoragePort) -> i64 {
-    let res = db
-        .exec(&SqlQuery {
-            sql: r#"SELECT COUNT(*) FROM "document_pending_attachments""#.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    match res.rows.first().and_then(|r| r.columns.values().next()) {
-        Some(SqlValue::Integer(n)) => *n,
-        other => panic!("unexpected count: {other:?}"),
-    }
 }

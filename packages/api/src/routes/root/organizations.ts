@@ -2,103 +2,48 @@ import {
   getRootOrganizationOperation,
   listRootOrganizationIdentitiesOperation,
   listRootOrganizationsOperation,
-  operationRoutePath,
 } from "@tearleads/validators/operation";
-import { Hono } from "hono";
-import type { SessionEnv } from "../../middleware/session";
+import type {
+  RootOrganizationDetailResponse,
+  RootOrganizationIdentitiesResponse,
+  RootOrganizationsResponse,
+} from "@tearleads/validators/response";
 import {
   getOrganization,
   getOrganizationIdentities,
   listOrganizations,
   RootOrganizationError,
 } from "../../services/root/organizations";
-import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
-import { respondToStatusError } from "../errorResponse";
 import {
-  auditRootRequest,
+  createRootRouteBuilder,
   organizationSearchAudit,
   type RootRouterDeps,
 } from "./shared";
 
-export function createRootOrganizationsRoute({
-  requireAuth,
-  requireRoot,
-  runtime,
-}: RootRouterDeps) {
-  const route = new Hono<SessionEnv>();
-  route.on(
-    listRootOrganizationsOperation.method,
-    operationRoutePath(listRootOrganizationsOperation),
-    requireAuth,
-    requireRoot,
+export function createRootOrganizationsRoute(deps: RootRouterDeps) {
+  const { runtime } = deps;
+  const root = createRootRouteBuilder(deps, RootOrganizationError);
+  root.onQuery(
+    listRootOrganizationsOperation,
     queryParamsValidator(listRootOrganizationsOperation.query, "Invalid query"),
-    async (c) => {
-      try {
-        const query = c.req.valid("query");
-        await auditRootRequest(c, runtime, {
-          action: listRootOrganizationsOperation.id,
-          ...organizationSearchAudit(query.search),
-        });
-        return c.json(await listOrganizations(runtime, query));
-      } catch (error) {
-        return respondToStatusError(c, error, RootOrganizationError);
-      }
-    },
+    (query) => organizationSearchAudit(query.search),
+    (query): Promise<RootOrganizationsResponse> =>
+      listOrganizations(runtime, query),
   );
-  route.on(
-    getRootOrganizationOperation.method,
-    operationRoutePath(getRootOrganizationOperation),
-    requireAuth,
-    requireRoot,
-    pathParamsValidator(
-      getRootOrganizationOperation.params,
-      "Invalid organizationId",
-    ),
-    async (c) => {
-      try {
-        const { organizationId } = c.req.valid("param");
-        await auditRootRequest(c, runtime, {
-          action: getRootOrganizationOperation.id,
-          targetOrganizationId: organizationId,
-        });
-        return c.json(await getOrganization(runtime, organizationId));
-      } catch (error) {
-        return respondToStatusError(c, error, RootOrganizationError);
-      }
-    },
+  root.onOrganizationParam(
+    getRootOrganizationOperation,
+    (organizationId): Promise<RootOrganizationDetailResponse> =>
+      getOrganization(runtime, organizationId),
   );
-  route.on(
-    listRootOrganizationIdentitiesOperation.method,
-    operationRoutePath(listRootOrganizationIdentitiesOperation),
-    requireAuth,
-    requireRoot,
-    pathParamsValidator(
-      listRootOrganizationIdentitiesOperation.params,
-      "Invalid organizationId",
-    ),
+  root.onOrganizationParamQuery(
+    listRootOrganizationIdentitiesOperation,
     queryParamsValidator(
       listRootOrganizationIdentitiesOperation.query,
       "Invalid query",
     ),
-    async (c) => {
-      try {
-        const { organizationId } = c.req.valid("param");
-        await auditRootRequest(c, runtime, {
-          action: listRootOrganizationIdentitiesOperation.id,
-          targetOrganizationId: organizationId,
-        });
-        return c.json(
-          await getOrganizationIdentities(
-            runtime,
-            organizationId,
-            c.req.valid("query"),
-          ),
-        );
-      } catch (error) {
-        return respondToStatusError(c, error, RootOrganizationError);
-      }
-    },
+    (organizationId, query): Promise<RootOrganizationIdentitiesResponse> =>
+      getOrganizationIdentities(runtime, organizationId, query),
   );
-  return route;
+  return root.route;
 }

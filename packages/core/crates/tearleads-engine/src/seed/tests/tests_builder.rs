@@ -1,17 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use tearleads_client::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
-use tearleads_client::repos::documents::{DocumentSyncFailure, get_document, upsert_document};
+use tearleads_client::repos::containers::upsert_container;
+use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::get_history_checkpoint;
 use tearleads_core::canonical::StringMap;
 
-use crate::blobs::MemoryBlobStore;
 use crate::crdt::document_shape::{
     list_document_rows, read_document_text, write_structured_fields,
 };
 use crate::crdt::{decode_base64, import_snapshot};
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_container};
 
 use super::deterministic::{seed_folder_id, seed_local_id};
 use super::document_builder::{SeedDocumentBuildInput, build_seeded_loro_document};
@@ -20,11 +18,12 @@ use super::documents::{
     with_continuity_avatar,
 };
 use super::ordered_json::OrderedFields;
-use super::runner::{
-    LocalSeedSyncMode, SeedContinuityLocalInput, founding_seed_matches, seed_continuity_local,
-};
+use super::runner::{SeedContinuityLocalInput, founding_seed_matches};
 use super::spec::load_continuity_assets;
 use super::tests_spec::build_sample_continuity_source;
+use super::tests_v9_helpers::{
+    V9LocalHarness, mark_doc_remotely_purged, v9_folder_record, v9_owner_local_input,
+};
 
 fn fields_from(pairs: &[(&str, &str)]) -> Option<OrderedFields> {
     if pairs.is_empty() {
@@ -352,29 +351,15 @@ fn assert_local_additions_persisted(
 
 #[test]
 fn local_seeding_is_idempotent_respects_purged_and_moved_folders_and_additions() {
-    let dir = TempTestDir::new("seed-local-idem");
-    let mut db = open_chacha_db(&dir, "local.db", 11);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
+    let (mut h, key) = V9LocalHarness::root_only("seed-local-idem", "local.db", 11, 9);
     let mut source = build_sample_continuity_source();
-    let key = [9_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
-
+    let enc_key = [10_u8; 32];
     let input = SeedContinuityLocalInput {
-        organization_id: "org-1",
-        root_id: "root-1",
-        writer_user_id: "user-owner",
-        signing_private_key: &key,
-        epoch1_user_encryption_secret_key: Some(&[10_u8; 32]),
-        reference_date: Some("2026-04-01"),
         apply_member_additions: true,
-        owner_self_contact_local_id: None,
-        owner_encapsulation_public_key_b64: None,
-        runtime_peer_seed: None,
-        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
+        ..v9_owner_local_input(&key, Some(&enc_key))
     };
 
-    let first = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let first = h.seed(&mut source, &input);
     // 6 top-level + 3 in Household (note, file, calendar) + 1 in Receipts = 10 documents.
     assert_eq!(first.documents_created, 10);
     assert_eq!(first.documents_skipped_existing, 0);
@@ -384,10 +369,10 @@ fn local_seeding_is_idempotent_respects_purged_and_moved_folders_and_additions()
     assert_eq!(first.file_additions_applied, 2);
 
     let loaded = load_continuity_assets(&mut source).unwrap();
-    assert_local_additions_persisted(&mut db, &key, &loaded.dataset_sha256);
+    assert_local_additions_persisted(&mut h.db, &key, &loaded.dataset_sha256);
 
     // Re-running must be 100% idempotent (0 created, 10 skipped, 0 additions re-applied).
-    let second = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let second = h.seed(&mut source, &input);
     assert_eq!(second.documents_created, 0);
     assert_eq!(second.documents_skipped_existing, 10);
     assert_eq!(second.folders_created, 0);
@@ -397,37 +382,23 @@ fn local_seeding_is_idempotent_respects_purged_and_moved_folders_and_additions()
 
     // Mark one top-level note `remotely_purged` and move `Household` to another parent.
     let top_note_id = seed_local_id(&key, "root-1", &loaded.dataset_sha256, "note/0").unwrap();
-    let mut purged_row = get_document(&mut db, "documents", &top_note_id)
-        .unwrap()
-        .unwrap();
-    purged_row.sync_failure = DocumentSyncFailure::RemotelyPurged {
-        message: "purged".to_owned(),
-        attempted_at: "2026-04-01T00:00:00.000Z".to_owned(),
-    };
-    upsert_document(&mut db, &purged_row).unwrap();
+    mark_doc_remotely_purged(&mut h.db, &top_note_id);
 
     let household_id = seed_folder_id(&key, "root-1", "Household").unwrap();
     upsert_container(
-        &mut db,
-        &ContainerRecord {
-            id: household_id,
-            organization_id: "org-1".to_owned(),
-            parent_id: Some("other-parent".to_owned()),
-            system_slot: None,
-            metadata_document_id: None,
-            effective_access_level: "admin".to_owned(),
-            display_name: Some("Household".to_owned()),
-            icon: None,
-            root_lane_member: false,
-            local_created_at: "2026-04-01T00:00:00.000Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
+        &mut h.db,
+        &v9_folder_record(
+            &household_id,
+            "other-parent",
+            Some("Household"),
+            None,
+            "2026-04-01T00:00:00.000Z",
+            None,
+        ),
     )
     .unwrap();
 
-    let third = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let third = h.seed(&mut source, &input);
     assert_eq!(third.documents_skipped_purged, 1);
     assert_eq!(third.folders_left, 1);
     // Contact avatar slot matches `founding_seed_matches`.
