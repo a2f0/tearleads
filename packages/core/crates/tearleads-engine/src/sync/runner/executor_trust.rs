@@ -126,6 +126,21 @@ struct ProjectionStepRun<'a> {
     answer_status: Option<&'a mut u16>,
 }
 
+impl<'a> ProjectionStepRun<'a> {
+    const fn new(
+        step: &'a mut FetchVerifiedProjectionStep,
+        warmed_users: &'a mut StringSet,
+        now_iso: &'a str,
+    ) -> Self {
+        Self {
+            step,
+            warmed_users,
+            now_iso,
+            answer_status: None,
+        }
+    }
+}
+
 /// Runs `run.step` to completion and records the HTTP status of the last answer when provided.
 fn run_projection_step<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     exec: &mut DefaultSyncLaneExecutor,
@@ -217,12 +232,7 @@ pub(in crate::sync) fn fetch_and_verify_container_projections_batch<
             storage,
             client,
             held,
-            ProjectionStepRun {
-                step: &mut step,
-                warmed_users: &mut warmed_users,
-                now_iso,
-                answer_status: None,
-            },
+            ProjectionStepRun::new(&mut step, &mut warmed_users, now_iso),
         )?;
         exec.prime_verified_container_projection(primary_id.clone(), primary);
         for eid in extra_ids {
@@ -267,12 +277,7 @@ pub(in crate::sync) fn fetch_and_verify_container_projections_pair<
         storage,
         client,
         held,
-        ProjectionStepRun {
-            step: &mut step,
-            warmed_users: &mut warmed_users,
-            now_iso,
-            answer_status: None,
-        },
+        ProjectionStepRun::new(&mut step, &mut warmed_users, now_iso),
     )?;
     let cached = if step.verified_extra_ids.contains(secondary_id) {
         exec.cached_container_projection(storage, secondary_id)?
@@ -316,12 +321,7 @@ pub(in crate::sync) fn fetch_and_verify_document_projection<
         storage,
         client,
         held,
-        ProjectionStepRun {
-            step: &mut step,
-            warmed_users: &mut warmed_users,
-            now_iso,
-            answer_status: None,
-        },
+        ProjectionStepRun::new(&mut step, &mut warmed_users, now_iso),
     )
 }
 

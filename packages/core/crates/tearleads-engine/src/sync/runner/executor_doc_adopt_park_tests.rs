@@ -40,15 +40,16 @@ use crate::sync::runner::executor_doc_adopt_tests::{
 };
 use crate::test_support::TestRng;
 
-fn dismiss_parked_relink(
+/// Relinks a note without naming a folder, which takes back its waiting move.
+fn relink_nowhere(
     conn: &mut NativeSqliteConnection,
-    local_id: &str,
-    doc_id: &str,
-) -> RelinkDocumentResult {
-    let mut rng = TestRng(8);
+    seed: u8,
+    (local_id, doc_id): (&str, &str),
+    now_iso: &str,
+) -> Result<RelinkDocumentResult, EditingError> {
     relink_document(
         conn,
-        &mut rng,
+        &mut TestRng(seed),
         &RelinkDocumentInput {
             local_id: Some(local_id),
             document_id: Some(doc_id),
@@ -57,10 +58,17 @@ fn dismiss_parked_relink(
             add_container_ids: &[],
             remove_container_ids: &[],
             replace_linked_containers: false,
-            now_iso: "2026-06-01T00:01:00.000Z",
+            now_iso,
         },
     )
-    .unwrap()
+}
+
+fn dismiss_parked_relink(
+    conn: &mut NativeSqliteConnection,
+    local_id: &str,
+    doc_id: &str,
+) -> RelinkDocumentResult {
+    relink_nowhere(conn, 8, (local_id, doc_id), "2026-06-01T00:01:00.000Z").unwrap()
 }
 
 #[test]
@@ -313,21 +321,7 @@ fn pure_cancel_relink_result(
     local_id: &str,
     doc_id: &str,
 ) -> Result<RelinkDocumentResult, EditingError> {
-    let mut rng = TestRng(13);
-    relink_document(
-        conn,
-        &mut rng,
-        &RelinkDocumentInput {
-            local_id: Some(local_id),
-            document_id: Some(doc_id),
-            target_container_id: None,
-            source_container_id: None,
-            add_container_ids: &[],
-            remove_container_ids: &[],
-            replace_linked_containers: false,
-            now_iso: "2026-06-01T00:03:00.000Z",
-        },
-    )
+    relink_nowhere(conn, 13, (local_id, doc_id), "2026-06-01T00:03:00.000Z")
 }
 
 #[test]

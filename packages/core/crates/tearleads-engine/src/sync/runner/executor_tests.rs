@@ -13,13 +13,8 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::container_restorations::list_owed_container_restorations;
 use tearleads_client::repos::containers::{TombstoneReason, get_container};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
-use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::device_signer_name;
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
-use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
-use zeroize::Zeroizing;
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::test_support::{FixedClock, TestRng};
@@ -32,12 +27,12 @@ use crate::sync::crawl::containers_types::{
     ContainerSummaryWire, ContainerTombstoneWire, ParentLaneCrawlOutcome,
 };
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
-use crate::sync::hex_lower;
 use crate::sync::ids::DocumentId;
-use crate::sync::mutations::author::ContainerMutationAuthor;
-use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
+use crate::sync::runner::fixtures::{
+    chain_device, migrated_storage, note_executor, signing_key, user_chain,
+};
 use crate::sync::transport::coordinator::{
     AttachmentSyncTarget, DocumentSyncTarget, SyncLaneExecutor, SyncLanePorts,
 };
@@ -52,28 +47,13 @@ impl HttpPort for UnusedHttp {
     }
 }
 
-fn make_author(seed_byte: u8) -> ContainerMutationAuthor {
-    let (pk, sk) = ml_dsa87_keygen(&[seed_byte; 32]).unwrap();
-    ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "user-1".to_owned(),
-        signer_device_id: "dev-1".to_owned(),
-        signer_public_key: pk,
-        signer_secret_key: Zeroizing::new(sk),
-    }
-}
-
 #[test]
 fn register_trusted_signer_rejects_mismatched_fingerprint_and_accepts_chain() {
-    let author = make_author(1);
-    let mut exec = DefaultSyncLaneExecutor::new(author, CallerUnwrapKeys::default(), "note", 42);
+    let mut exec = note_executor(1, 42);
 
-    let (root_pk, _root_sk) = ml_dsa87_keygen(&[2; 32]).unwrap();
-    let (dev_pk, _dev_sk) = ml_dsa87_keygen(&[3; 32]).unwrap();
-    let (revoked_pk, _revoked_sk) = ml_dsa87_keygen(&[4; 32]).unwrap();
-    let root_fp = hex_lower(&sha256_bytes(&root_pk));
-    let dev_fp = hex_lower(&sha256_bytes(&dev_pk));
-    let revoked_fp = hex_lower(&sha256_bytes(&revoked_pk));
+    let (root_pk, root_fp) = signing_key(2);
+    let (dev_pk, dev_fp) = signing_key(3);
+    let (revoked_pk, revoked_fp) = signing_key(4);
 
     let bad = exec.register_trusted_signer_key(
         WriterKeyIdentity::new("u2", "d2", &"0".repeat(64)),
@@ -84,34 +64,11 @@ fn register_trusted_signer_rejects_mismatched_fingerprint_and_accepts_chain() {
     let device_uuid = "11111111-2222-3333-4444-555555555555";
     let revoked_uuid = "66666666-7777-8888-9999-aaaaaaaaaaaa";
     let head_hash = "c".repeat(64);
-    let chain = UserDeviceChain {
-        user_id: "u2".to_owned(),
-        root_signing_key_fingerprint: root_fp.clone(),
-        root_recovery_key_fingerprint: "a".repeat(64),
-        head_version: 2.0,
-        head_key_epoch: 1.0,
-        head_user_encryption_key_fingerprint: "b".repeat(64),
-        head_state_hash: Some(head_hash.clone()),
-        devices: vec![
-            ChainDevice {
-                device_id: device_uuid.to_owned(),
-                signing_key_fingerprint: dev_fp.clone(),
-                encapsulation_key_fingerprint: "d".repeat(64),
-                added_at: "2026-04-07T00:00:00.000Z".to_owned(),
-                active: true,
-                signing_public_key: HeldSigningKey::Bytes(dev_pk),
-            },
-            ChainDevice {
-                device_id: revoked_uuid.to_owned(),
-                signing_key_fingerprint: revoked_fp.clone(),
-                encapsulation_key_fingerprint: "e".repeat(64),
-                added_at: "2026-04-07T00:00:00.000Z".to_owned(),
-                active: false,
-                signing_public_key: HeldSigningKey::Bytes(revoked_pk),
-            },
-        ],
-        key_epoch_fingerprints: vec!["b".repeat(64)],
-    };
+    let devices = vec![
+        chain_device(device_uuid, &dev_pk, "d", true),
+        chain_device(revoked_uuid, &revoked_pk, "e", false),
+    ];
+    let chain = user_chain("u2", &root_fp, 2.0, &head_hash, devices);
     exec.register_trusted_user_chain(&root_pk, chain).unwrap();
     for root_name in [format!("signing-key:{root_fp}"), "root".to_owned()] {
         assert!(
@@ -151,8 +108,7 @@ fn register_trusted_signer_rejects_mismatched_fingerprint_and_accepts_chain() {
 
 #[test]
 fn executor_refuses_sync_and_attachments_for_terminally_purged_document() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    let mut storage = migrated_storage();
     let _ = record_document_purge_checkpoint(
         &mut storage,
         &DocumentPurgeCheckpoint {
@@ -165,8 +121,7 @@ fn executor_refuses_sync_and_attachments_for_terminally_purged_document() {
     )
     .unwrap();
 
-    let mut exec =
-        DefaultSyncLaneExecutor::new(make_author(5), CallerUnwrapKeys::default(), "note", 77);
+    let mut exec = note_executor(5, 77);
     let mut http = UnusedHttp(VecDeque::new());
     let clock = FixedClock(1_000);
     let mut client = SyncHttpClient::new("https://api.example.test", &mut http, &clock).unwrap();
@@ -298,8 +253,7 @@ fn apply_lane_ok(
 
 #[test]
 fn root_lane_accepts_cross_page_child_and_fences_all_descendants_on_parent_tombstone() {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1_765_000_000_000).unwrap();
+    let mut db = migrated_storage();
     let p1 = [
         make_summary("local-root", None, "admin"),
         make_summary("moved-root", None, "admin"),
@@ -410,8 +364,7 @@ fn apply_lane_err(
 
 #[test]
 fn root_lane_accepts_directly_granted_nested_child_and_refuses_self_parent() {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1_765_000_000_000).unwrap();
+    let mut db = migrated_storage();
     // Owner holds direct grants on both root and a nested shared folder on the
     // same root-lane page (`listContainerRows.ts` / `containerEvents.ts`).
     apply_lane_ok(
