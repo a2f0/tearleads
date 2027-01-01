@@ -33,6 +33,16 @@ pub(crate) fn push_query_param(url: &mut String, key: &str, value: &str) {
     url.push_str(&encode_query_component(value));
 }
 
+/// Who signed a policy's `state`: the user, their device and the fingerprint of its key.
+pub(crate) fn policy_signer(state: &Value) -> Option<(&str, &str, &str)> {
+    let field = |name| state.get(name).and_then(Value::as_str);
+    Some((
+        field("signerUserId")?,
+        field("signerDeviceId")?,
+        field("signerUserKeyFingerprint")?,
+    ))
+}
+
 /// Returns `true` iff `value` is a canonical UUID v4 string.
 #[must_use]
 pub(crate) fn is_uuid_v4(value: &str) -> bool {

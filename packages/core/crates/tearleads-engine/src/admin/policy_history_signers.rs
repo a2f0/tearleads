@@ -23,6 +23,7 @@ use super::policy_signer_identities::{
     add_device_signers, authorizing_projection, device_signed_users, knows_signer,
     pinned_chain_target, push_signer,
 };
+use super::wire::policy_signer;
 use crate::sync::auth::{
     ExpectedUserIdentityFingerprints, UserIdentityResponseWire,
     verify_user_identity_response_with_pop,
@@ -456,17 +457,10 @@ fn collect_page_signer_candidates<S: StoragePort + ?Sized>(
     let mut queued = StringSet::new();
     let mut missing = VecDeque::new();
     for (idx, entry) in entries.iter().enumerate() {
-        let Some(state) = entry.get("state") else {
-            prev_anchored = false;
-            continue;
-        };
-        let (Some(uid), Some(dev_id), Some(fp)) = (
-            state.get("signerUserId").and_then(Value::as_str),
-            state.get("signerDeviceId").and_then(Value::as_str),
-            state
-                .get("signerUserKeyFingerprint")
-                .and_then(Value::as_str),
-        ) else {
+        let Some((state, (uid, dev_id, fp))) = entry
+            .get("state")
+            .and_then(|state| Some((state, policy_signer(state)?)))
+        else {
             prev_anchored = false;
             continue;
         };

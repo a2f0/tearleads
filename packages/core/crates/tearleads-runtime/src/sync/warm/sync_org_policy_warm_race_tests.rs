@@ -177,9 +177,9 @@ pub(super) fn page_json_from_request(kind: &str, id: &str, state_hash: &str, req
 
 pub(super) fn principal_policy_page_json(p: &BuiltPrincipalPolicy) -> Value {
     page_json_from_request(
-        &p.principal_type,
-        &p.principal_id,
-        &p.state_hash,
+        &p.head.principal_type,
+        &p.head.principal_id,
+        &p.head.state_hash,
         &p.request_json,
     )
 }
@@ -234,7 +234,7 @@ fn setup_warm_fixture(seed: u8) -> (NativeCallbackHost, WasmSyncRuntime, BuiltPr
 
     let alice = IdentityFixture::generate(seed, "22222222-2222-4222-8222-222222222221");
     let (_, _, org) = founding_org(&alice, RACE_ORG_ID, RACE_ADMINS_ID, RACE_MEMBERS_ID);
-    seed_read_model_head(&host, RACE_ORG_ID, &org.state_hash, RACE_MEMBERS_ID);
+    seed_read_model_head(&host, RACE_ORG_ID, &org.head.state_hash, RACE_MEMBERS_ID);
     let _ =
         upsert_trusted_user_identity_pin(&mut HostStoragePort::new(&host), &alice.pin()).unwrap();
     let rt = runtime_for_bob(RACE_ORG_ID, &alice);
@@ -256,10 +256,10 @@ fn stale_v1_read_model_response(org: &BuiltPrincipalPolicy) -> HttpResponse {
                 "organizationPolicy": {
                     "organizationId": RACE_ORG_ID,
                     "currentState": {
-                        "stateHash": org.state_hash,
+                        "stateHash": org.head.state_hash,
                         "version": 1,
                         "keyEpoch": 1,
-                        "keyFingerprint": org.key_fingerprint,
+                        "keyFingerprint": org.head.key_fingerprint,
                         "memberCount": 1,
                     },
                 },
@@ -390,7 +390,7 @@ fn inflight_warm_response_dropped_after_pause_with_no_followup_or_settlement() {
     assert!(
         !rt.checks
             .org_policy_warm
-            .is_settled(RACE_ORG_ID, &org.state_hash, rt.trust_epoch()),
+            .is_settled(RACE_ORG_ID, &org.head.state_hash, rt.trust_epoch()),
         "paused org warm response must not mark the org settled"
     );
 }

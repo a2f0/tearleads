@@ -11,7 +11,7 @@ use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
 use super::policy_mutations::{
     CurrentPrincipalPolicySnapshot, PrincipalGrantEntry, PrincipalHeadRef, PrincipalMemberEnvelope,
-    PrincipalProjectionEntry, compute_authored_policy_head, compute_policy_collection_roots,
+    PrincipalProjectionEntry, compute_authored_policy_head, compute_policy_collections,
     unwrap_principal_secret_with_key,
 };
 use super::wire::{req_array, req_non_empty_str, req_obj, req_u64};
@@ -69,7 +69,7 @@ pub(crate) fn check_covered_by_state(
             "cached policy state does not match its hash",
         ));
     }
-    let (_, _, _, roots) = compute_policy_collection_roots(
+    let lists = compute_policy_collections(
         &snapshot.projection,
         &snapshot.grants,
         &snapshot.member_envelopes,
@@ -77,9 +77,9 @@ pub(crate) fn check_covered_by_state(
     )?;
     let state = req_obj(state, "cached_policy.state")?;
     for (field, root) in [
-        ("membershipRoot", &roots.membership_root),
-        ("projectionRoot", &roots.projection_root),
-        ("grantRoot", &roots.grant_root),
+        ("membershipRoot", &lists.membership_root),
+        ("projectionRoot", &lists.projection_root),
+        ("grantRoot", &lists.grant_root),
     ] {
         if req_non_empty_str(state, field, "cached_policy.state")? != *root {
             return Err(SyncError::Protocol(format!(
@@ -125,15 +125,11 @@ pub(super) fn parse_projection_entries(
     container: &Map<String, Value>,
     field: &str,
 ) -> Result<Vec<PrincipalProjectionEntry>, SyncError> {
-    parse_entries(container, field, "projection", |obj| {
+    parse_entries(container, field, "projection", |text| {
         Ok(PrincipalProjectionEntry {
-            user_id: req_non_empty_str(obj, "userId", "projection")?,
-            role: req_non_empty_str(obj, "role", "projection")?,
-            identity_bundle_fingerprint: req_non_empty_str(
-                obj,
-                "identityBundleFingerprint",
-                "projection",
-            )?,
+            user_id: text("userId")?,
+            role: text("role")?,
+            identity_bundle_fingerprint: text("identityBundleFingerprint")?,
         })
     })
 }
@@ -142,23 +138,28 @@ pub(super) fn parse_grant_entries(
     container: &Map<String, Value>,
     field: &str,
 ) -> Result<Vec<PrincipalGrantEntry>, SyncError> {
-    parse_entries(container, field, "grant", |obj| {
+    parse_entries(container, field, "grant", |text| {
         Ok(PrincipalGrantEntry {
-            container_id: req_non_empty_str(obj, "containerId", "grant")?,
-            access_level: req_non_empty_str(obj, "accessLevel", "grant")?,
+            container_id: text("containerId")?,
+            access_level: text("accessLevel")?,
         })
     })
 }
 
+/// Parses each object of a list. `parse` is given a reader of the object's texts, which
+/// refuses one that is missing or empty.
 fn parse_entries<T>(
     container: &Map<String, Value>,
     field: &str,
     entry_ctx: &str,
-    parse: impl Fn(&Map<String, Value>) -> Result<T, SyncError>,
+    parse: impl Fn(&dyn Fn(&str) -> Result<String, SyncError>) -> Result<T, SyncError>,
 ) -> Result<Vec<T>, SyncError> {
     req_array(container, field, "policy_bundle")?
         .iter()
-        .map(|item| parse(req_obj(item, entry_ctx)?))
+        .map(|item| {
+            let entry = req_obj(item, entry_ctx)?;
+            parse(&|key| req_non_empty_str(entry, key, entry_ctx))
+        })
         .collect()
 }
 
@@ -176,13 +177,14 @@ fn parse_envelope_entries(
     arr.iter()
         .map(|e| {
             let obj = req_obj(e, "envelope")?;
+            let text = |key| req_non_empty_str(obj, key, "envelope");
             Ok(PrincipalMemberEnvelope {
-                user_id: req_non_empty_str(obj, "userId", "envelope")?,
-                user_device_state_hash: req_non_empty_str(obj, "userDeviceStateHash", "envelope")?,
+                user_id: text("userId")?,
+                user_device_state_hash: text("userDeviceStateHash")?,
                 user_key_epoch: req_u64(obj, "userKeyEpoch", "envelope")?,
-                member_key_fingerprint: req_non_empty_str(obj, "memberKeyFingerprint", "envelope")?,
-                kem_cipher_text: req_non_empty_str(obj, "kemCipherText", "envelope")?,
-                wrapped_key: req_non_empty_str(obj, "wrappedKey", "envelope")?,
+                member_key_fingerprint: text("memberKeyFingerprint")?,
+                kem_cipher_text: text("kemCipherText")?,
+                wrapped_key: text("wrappedKey")?,
             })
         })
         .collect()

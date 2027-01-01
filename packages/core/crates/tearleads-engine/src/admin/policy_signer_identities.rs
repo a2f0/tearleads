@@ -20,6 +20,7 @@ use super::roster_vouching_cache::StagedAdmissionCache;
 use super::roster_vouching_history::{
     VerifiedExternalAuthority, VerifiedMembersHistory, VerifiedPolicyEntry,
 };
+use super::wire::policy_signer;
 use crate::sync::SyncError;
 use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::device_chain_step::DeviceChainTarget;
@@ -228,16 +229,10 @@ pub(super) fn check_held_signer_identities(
         ))
     };
     for (idx, (_, entry)) in leaf_entries.iter().enumerate() {
-        let Some(state) = entry.get("state").and_then(Value::as_object) else {
-            continue;
-        };
-        let (Some(uid), Some(dev_id), Some(fp)) = (
-            state.get("signerUserId").and_then(Value::as_str),
-            state.get("signerDeviceId").and_then(Value::as_str),
-            state
-                .get("signerUserKeyFingerprint")
-                .and_then(Value::as_str),
-        ) else {
+        let Some((state, (uid, dev_id, fp))) = entry
+            .get("state")
+            .and_then(|state| state.as_object().zip(policy_signer(state)))
+        else {
             continue;
         };
         let Some(person) = held.iter().find(|p| p.user_id() == uid) else {
@@ -373,42 +368,36 @@ fn corroborate_history_signers<S: StoragePort + ?Sized>(
         let entry_anchored = if anchored_users.contains(uid)
             || cache.has_verified_durable_pin(storage, uid)?
         {
-            let _ = anchored_users.insert(uid.to_owned());
             true
-        } else if let Some((ea_hash, ea_ver)) = state.external_authority_ref() {
-            let ea_anchored = ea_hash
-                .is_some_and(|h| anchored_external_hashes.is_some_and(|hashes| hashes.contains(h)));
-            if ea_anchored
-                && let Some(pin) = cache.known_pin(storage, uid)?
-                && let Some(member) = ea_hash
+        } else {
+            // Who may have signed this state: a member of the anchored state of another
+            // principal that it cites, or else of the anchored state before it.
+            let authorizing = if let Some((ea_hash, ea_ver)) = state.external_authority_ref() {
+                ea_hash
+                    .filter(|h| anchored_external_hashes.is_some_and(|hashes| hashes.contains(h)))
                     .zip(ea_ver)
-                    .and_then(|(hash, ver)| {
-                        external_authority.and_then(|ea| ea.projection_for_head(hash, ver))
-                    })
-                    .and_then(|proj| proj.find_member(uid))
+                    .zip(external_authority)
+                    .and_then(|((hash, ver), ea)| ea.projection_for_head(hash, ver))
+            } else {
+                idx.checked_sub(1)
+                    .filter(|_| prev_anchored)
+                    .and_then(|before| entries.get(before))
+                    .and_then(VerifiedPolicyEntry::projection_opt)
+            };
+            if let Some(projection) = authorizing
+                && let Some(pin) = cache.known_pin(storage, uid)?
+                && let Some(member) = projection.find_member(uid)
             {
                 assert_identity_commitment(cache.api_origin(), member, &pin)?;
                 cache.mark_corroborated(uid);
-                let _ = anchored_users.insert(uid.to_owned());
                 true
             } else {
                 false
             }
-        } else if idx > 0
-            && prev_anchored
-            && let Some(pin) = cache.known_pin(storage, uid)?
-            && let Some(member) = entries
-                .get(idx - 1)
-                .and_then(VerifiedPolicyEntry::projection_opt)
-                .and_then(|proj| proj.find_member(uid))
-        {
-            assert_identity_commitment(cache.api_origin(), member, &pin)?;
-            cache.mark_corroborated(uid);
-            let _ = anchored_users.insert(uid.to_owned());
-            true
-        } else {
-            false
         };
+        if entry_anchored {
+            let _ = anchored_users.insert(uid.to_owned());
+        }
         if entry_anchored && let Some(hash) = state.state_hash_opt() {
             let _ = anchored_hashes.insert(hash.to_owned());
         }

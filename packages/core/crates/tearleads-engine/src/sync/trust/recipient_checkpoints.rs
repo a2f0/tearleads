@@ -115,6 +115,12 @@ impl RecipientCheckpoints {
         Ok(loaded)
     }
 
+    /// For the first policies of an account or organization that is being made: they follow
+    /// no state. No member can be checked with these, so no key can be wrapped for one.
+    pub(crate) const fn of_a_new_account() -> Self {
+        Self::empty(Identities::NotLoaded)
+    }
+
     /// [`Self::load`], with global verified identities (`trusted_user_identity_pins`)
     /// only. Use [`Self::load_with_identities_for_org`] when signing a policy inside
     /// a specific organization so that organization's observed pins apply without

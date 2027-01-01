@@ -19,7 +19,7 @@ use tearleads_core::keying::device::progress::HeldSigningKey;
 
 use super::http::AdminHttpClient;
 use super::org_leave::{OrganizationLeaveRequest, verify_organization_leave_request};
-use super::roster_vouching::{assert_admission_signer_matches, assert_identity_commitment};
+use super::roster_vouching::{admission_signer, assert_identity_commitment, state_signer};
 use super::roster_vouching_cache::{StagedAdmissionCache, decode_pin_root_keys};
 use super::roster_vouching_history::{
     MembersHistoryTarget, RosterAdmissionEnv, VerifiedMembersHistory, VerifiedPolicyEntry,
@@ -307,26 +307,10 @@ where
     let Some(start) = members.membership_start(user_id, at_version, false) else {
         return Ok(false);
     };
+    let Some(signer_pin) = admission_signer(env, start, user_id, pin)? else {
+        return Ok(false);
+    };
     let state = start.state()?;
-    let signer_user_id = state.signer_user_id()?;
-    if signer_user_id == user_id {
-        return Ok(false);
-    }
-    let projection = start.projection()?;
-    let Some(member) = projection.find_member(user_id) else {
-        return Ok(false);
-    };
-    assert_identity_commitment(env.cache.api_origin(), member, pin)?;
-    let Some(signer_pin) = env
-        .cache
-        .load_pin(env.storage, env.client, signer_user_id)?
-    else {
-        return Ok(false);
-    };
-    assert_admission_signer_matches(env, state, &signer_pin)?;
-    if let Some(signer_member) = projection.find_member(signer_user_id) {
-        assert_identity_commitment(env.cache.api_origin(), signer_member, &signer_pin)?;
-    }
     let start_version = state.version()?;
     if start_version <= 1 {
         return Ok(is_trust_anchor(&signer_pin, founder_root));
@@ -335,7 +319,7 @@ where
         env,
         members,
         founder_root,
-        signer_user_id,
+        state.signer_user_id()?,
         &signer_pin,
         start_version - 1,
         visited,
@@ -361,27 +345,16 @@ where
     else {
         return Ok(false);
     };
-    let signer_user_id = head_state.signer_user_id()?;
-    let Some(signer_pin) = env
-        .cache
-        .load_pin(env.storage, env.client, signer_user_id)?
+    let Some(signer_pin) = state_signer(env, head_state, members.current_projection.as_ref())?
     else {
         return Ok(false);
     };
-    assert_admission_signer_matches(env, head_state, &signer_pin)?;
-    if let Some(member) = members
-        .current_projection
-        .as_ref()
-        .find_member(signer_user_id)
-    {
-        assert_identity_commitment(env.cache.api_origin(), member, &signer_pin)?;
-    }
     let mut visited = StringSet::new();
     signer_is_anchored(
         env,
         members,
         founder_root,
-        signer_user_id,
+        head_state.signer_user_id()?,
         &signer_pin,
         members.head.version,
         &mut visited,

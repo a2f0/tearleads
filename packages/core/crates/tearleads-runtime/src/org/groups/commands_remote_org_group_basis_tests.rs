@@ -152,7 +152,7 @@ fn reset_if_organization_moved_checks_group_pin_vs_held_directory() {
     // 1. Matching group pins (v1 == v1, same hash) -> Unchanged.
     let mut basis = ChangeBasis::Read {
         conflicts: 0,
-        state_hash: org.state_hash.clone(),
+        state_hash: org.head.state_hash.clone(),
     };
     assert_eq!(
         basis.reset_if_organization_moved(&mut db, org_id).unwrap(),
@@ -167,7 +167,7 @@ fn reset_if_organization_moved_checks_group_pin_vs_held_directory() {
                 .to_owned(),
             bindings: vec![
                 SqlValue::Text("e".repeat(64)),
-                SqlValue::Text(admin.principal_id.clone()),
+                SqlValue::Text(admin.head.principal_id.clone()),
             ],
         })
         .unwrap();
@@ -184,7 +184,7 @@ fn reset_if_organization_moved_checks_group_pin_vs_held_directory() {
                 .to_owned(),
             bindings: vec![
                 SqlValue::Text("c".repeat(64)),
-                SqlValue::Text(admin.principal_id.clone()),
+                SqlValue::Text(admin.head.principal_id.clone()),
             ],
         })
         .unwrap();
@@ -197,7 +197,7 @@ fn reset_if_organization_moved_checks_group_pin_vs_held_directory() {
     let _ = advance_principal_policy_checkpoint(
         &mut db,
         "group",
-        &admin.principal_id,
+        &admin.head.principal_id,
         org_id,
         2,
         &"f".repeat(64),
@@ -206,7 +206,7 @@ fn reset_if_organization_moved_checks_group_pin_vs_held_directory() {
     .unwrap();
     let mut basis_ahead = ChangeBasis::Read {
         conflicts: 0,
-        state_hash: org.state_hash,
+        state_hash: org.head.state_hash,
     };
     assert_eq!(
         basis_ahead

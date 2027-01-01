@@ -151,18 +151,18 @@ fn build_root_grant_inputs(
 ) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
     let mut direct_grants = vec![json_obj! {
         "subjectType": "group",
-        "subjectId": &admin_group.principal_id,
+        "subjectId": &admin_group.head.principal_id,
         "accessLevel": "admin",
     }];
-    let mut principal_heads = vec![admin_group.referenced_head_json()];
+    let mut principal_heads = vec![admin_group.head.to_json()];
     let mut policy_refs = vec![admin_group.policy_ref_json()];
     if let Some(member) = member_group {
         direct_grants.push(json_obj! {
             "subjectType": "group",
-            "subjectId": &member.principal_id,
+            "subjectId": &member.head.principal_id,
             "accessLevel": "read",
         });
-        principal_heads.push(member.referenced_head_json());
+        principal_heads.push(member.head.to_json());
         policy_refs.push(member.policy_ref_json());
     }
     tearleads_core::canonical::sort_stable_by(&mut direct_grants, |a, b| {
@@ -464,7 +464,7 @@ fn wrap_kek_for_group(
     manifest_hash: &str,
     group: &BuiltPrincipalPolicy,
 ) -> Result<Value, SyncError> {
-    let head_art = artifact_from_json(&group.referenced_head_json())?;
+    let head_art = artifact_from_json(&group.head.to_json())?;
     let recipient_key_epoch_id = read_artifact(Some(&head_art), "principalHead", |val| {
         Ok(derive_principal_recipient_key_epoch_id(val)?.1)
     })??;
@@ -486,9 +486,9 @@ fn wrap_kek_for_group(
     Ok(json_obj! {
         "containerKeyEpochId": container_key_epoch_id,
         "recipientKind": "group",
-        "recipientId": &group.principal_id,
+        "recipientId": &group.head.principal_id,
         "recipientKeyEpochId": recipient_key_epoch_id,
-        "recipientKeyFingerprint": &group.key_fingerprint,
+        "recipientKeyFingerprint": &group.head.key_fingerprint,
         "kemCipherText": encode_canonical_base64(&entry.kem_ciphertext),
         "wrappedKey": encode_canonical_base64(&entry.wrapped_key),
         "wrapManifestHash": manifest_hash,

@@ -15,10 +15,8 @@ use tearleads_engine::admin::policy_history_page_step::{
     PolicyHistoryPageRead, PolicyHistoryPageReadStep, PolicyHistoryRead, PolicyHistorySource,
 };
 use tearleads_engine::admin::policy_mutations::{
-    InitialOrgPolicyInput, PrincipalSigner, build_initial_organization_policy,
-};
-use tearleads_engine::admin::policy_types::{
-    MemberEncryptionTarget, PrincipalHeadRef, PrincipalProjectionEntry, SignedPrincipalPolicyOutput,
+    InitialOrgPolicyInput, MemberEncryptionTarget, PrincipalProjectionEntry, PrincipalSigner,
+    SignedPrincipalPolicyOutput, build_initial_organization_policy,
 };
 use tearleads_engine::auth::register_policies::BuiltPrincipalPolicy;
 use tearleads_engine::sync::SyncError;
@@ -63,7 +61,7 @@ fn run_warm_until_settled(
 ) -> CheckReport {
     let run = OrganizationCheckRun::for_test(
         OrganizationCheck::OrgPolicyWarm { pass: 1 },
-        org.principal_id.clone(),
+        org.head.principal_id.clone(),
         rt.session_user_id(),
         10_000,
         "2026-04-01T00:00:00.000Z".to_owned(),
@@ -110,7 +108,7 @@ fn unpinned_signer_records_no_incident_and_wakes_on_trust_commit() {
     let alice = IdentityFixture::generate(11, "22222222-2222-4222-8222-222222222222");
     let bob = IdentityFixture::generate(61, "99999999-9999-4999-8999-999999999999");
     let (_, _, org) = founding_org(&alice, ORG_ID, ADMINS_ID, MEMBERS_ID);
-    seed_read_model_head(&host, ORG_ID, &org.state_hash, MEMBERS_ID);
+    seed_read_model_head(&host, ORG_ID, &org.head.state_hash, MEMBERS_ID);
 
     // Bob has NO identity pin for Alice -> unpinned signer must NOT record an incident.
     let mut rt = runtime_for_bob(ORG_ID, &bob);
@@ -118,7 +116,7 @@ fn unpinned_signer_records_no_incident_and_wakes_on_trust_commit() {
     assert!(report.refusals.is_empty(), "{:?}", report.refusals);
     let epoch = rt.trust_epoch();
     let expected = PolicyWarmOutcome::Unpinned {
-        org_state_hash: org.state_hash.clone(),
+        org_state_hash: org.head.state_hash.clone(),
         trust_epoch: epoch,
     };
     assert_eq!(report.warm, Some(expected.clone()));
@@ -136,7 +134,7 @@ fn unpinned_signer_records_no_incident_and_wakes_on_trust_commit() {
     assert!(
         rt.checks
             .org_policy_warm
-            .is_settled(ORG_ID, &org.state_hash, epoch)
+            .is_settled(ORG_ID, &org.head.state_hash, epoch)
     );
     rt.executor.as_mut().unwrap().note_trust_commit();
     assert_eq!(rt.org_policy_warm_wakeup_ms(), Some(0));
@@ -159,7 +157,7 @@ fn pinned_signer_with_mismatched_key_still_records_security_incident() {
     let pinned_other_alice = IdentityFixture::generate(55, "22222222-2222-4222-8222-222222222223");
     let bob = IdentityFixture::generate(62, "99999999-9999-4999-8999-999999999998");
     let (_, _, org) = founding_org(&signer_alice, ORG_ID, ADMINS_ID, MEMBERS_ID);
-    seed_read_model_head(&host, ORG_ID, &org.state_hash, MEMBERS_ID);
+    seed_read_model_head(&host, ORG_ID, &org.head.state_hash, MEMBERS_ID);
 
     // Pin Alice with a DIFFERENT root signing key -> missing key is NOT an unpinned signer.
     let mut storage = HostStoragePort::new(&host);
@@ -175,17 +173,6 @@ fn pinned_signer_with_mismatched_key_still_records_security_incident() {
         "expected MissingDependency refusal: {:?}",
         report.refusals
     );
-}
-
-fn principal_head_ref(p: &BuiltPrincipalPolicy) -> PrincipalHeadRef {
-    PrincipalHeadRef {
-        principal_type: "group".to_owned(),
-        principal_id: p.principal_id.clone(),
-        version: 1,
-        state_hash: p.state_hash.clone(),
-        key_epoch: 1,
-        key_fingerprint: p.key_fingerprint.clone(),
-    }
 }
 
 fn build_org_referencing_groups(
@@ -209,7 +196,7 @@ fn build_org_referencing_groups(
         },
     )
     .unwrap();
-    let heads = [principal_head_ref(admins), principal_head_ref(members)];
+    let heads = [admins.head.clone(), members.head.clone()];
     let proj = PrincipalProjectionEntry {
         user_id: alice.user_id.clone(),
         role: "admin".to_owned(),
@@ -237,8 +224,8 @@ fn build_org_referencing_groups(
         },
         &InitialOrgPolicyInput {
             organization_id: ORG_ID,
-            admin_group_id: &admins.principal_id,
-            member_group_id: &members.principal_id,
+            admin_group_id: &admins.head.principal_id,
+            member_group_id: &members.head.principal_id,
             group_heads: &heads,
             founder_projection: &proj,
             founder_target: &target,
@@ -313,8 +300,8 @@ fn unpinned_signers_only_propagates_through_admins_phase() {
                 "payload": org.request_json["encryptedPayload"],
             }],
             "groups": [
-                { "head": carol_admins.referenced_head_json(), "grant": "grant-admins" },
-                { "head": carol_members.referenced_head_json(), "grant": "grant-members" },
+                { "head": carol_admins.head.to_json(), "grant": "grant-admins" },
+                { "head": carol_members.head.to_json(), "grant": "grant-members" },
             ]
         }
     });
@@ -370,12 +357,12 @@ fn build_org_warm_transparency_fixture(now_iso: &str) -> OrgWarmTransparencyFixt
         &alice, API_ORIGIN, ORG_ID, ADMINS_ID, MEMBERS_ID,
     );
     let mut v1_state = org_v1.request_json["state"].clone();
-    v1_state["stateHash"] = json!(org_v1.state_hash);
+    v1_state["stateHash"] = json!(org_v1.head.state_hash);
     let v2_state_hash = "2".repeat(64);
     let mut v2_state = org_v2_tpl.request_json["state"].clone();
     v2_state["version"] = json!(2);
-    v2_state["prevStateHash"] = json!(org_v1.state_hash);
-    v2_state["previousStateHash"] = json!(org_v1.state_hash);
+    v2_state["prevStateHash"] = json!(org_v1.head.state_hash);
+    v2_state["previousStateHash"] = json!(org_v1.head.state_hash);
     v2_state["stateHash"] = json!(v2_state_hash);
     let mut policy_body = principal_policy_page_json(&org_v2_tpl);
     policy_body["currentState"] = v2_state;
@@ -396,8 +383,8 @@ fn build_org_warm_transparency_fixture(now_iso: &str) -> OrgWarmTransparencyFixt
             policy_version: 1,
             prev_hash: None,
             key_epoch: 1,
-            state_hash: org_v1.state_hash.clone(),
-            key_fingerprint: org_v1.key_fingerprint.clone(),
+            state_hash: org_v1.head.state_hash.clone(),
+            key_fingerprint: org_v1.head.key_fingerprint.clone(),
         },
     ));
     let idx_v2 = log.append(&TransparencyLeaf::PrincipalPolicyHead(
@@ -406,10 +393,10 @@ fn build_org_warm_transparency_fixture(now_iso: &str) -> OrgWarmTransparencyFixt
             principal_type: ManagedPrincipalKind::Organization,
             principal_id: ORG_ID.to_owned(),
             policy_version: 2,
-            prev_hash: Some(org_v1.state_hash.clone()),
+            prev_hash: Some(org_v1.head.state_hash.clone()),
             key_epoch: 1,
             state_hash: v2_state_hash.clone(),
-            key_fingerprint: org_v2_tpl.key_fingerprint.clone(),
+            key_fingerprint: org_v2_tpl.head.key_fingerprint.clone(),
         },
     ));
     let (alice_body, alice_leaf, _) = build_verified_user_identity(&alice.user_id, 11, now_iso);

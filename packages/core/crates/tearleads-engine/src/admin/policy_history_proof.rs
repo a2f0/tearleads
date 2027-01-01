@@ -18,6 +18,7 @@ use tearleads_core::keying::{
     JsValue, KeyingRefusal, KeyingVerificationCode, read_artifact, read_artifacts,
 };
 use tearleads_core::transparency::{Digest, digest_from_hex};
+use tearleads_proto::v1::ArtifactJson;
 
 use super::policy_history::parse::parse_head_from_state;
 use super::policy_history::{VerifiedPrincipalHistorySummary, principal_history_scope_id};
@@ -227,33 +228,12 @@ fn resolve_merkle_proof_from_storage<S: StoragePort + ?Sized>(
     tree_size: u64,
     version: u64,
 ) -> Result<(Digest, Vec<Digest>), SyncError> {
-    let root_art = artifact_from_json(&Value::String(root_hash.to_owned()))?;
-    let size_art = artifact_from_json(&serde_json::Value::from(tree_size))?;
-    let ver_art = artifact_from_json(&serde_json::Value::from(version))?;
-
-    let first = read_artifacts(
-        [
-            (Some(&root_art), "rootHash"),
-            (Some(&size_art), "treeSize"),
-            (Some(&ver_art), "version"),
-        ],
-        |[root_js, size_js, ver_js]| {
-            resolve_history_index_proof(&IndexProofInput {
-                root_hash: root_js,
-                tree_size: size_js,
-                version: ver_js,
-                nodes: None,
-            })
-            .unwrap_or_else(|e| {
-                Err(KeyingRefusal::verification(
-                    KeyingVerificationCode::InvalidShape,
-                    format!("malformed history proof request: {}", e.0),
-                ))
-            })
-        },
-    )??;
-
-    match first {
+    let index = [
+        artifact_from_json(&Value::String(root_hash.to_owned()))?,
+        artifact_from_json(&Value::from(tree_size))?,
+        artifact_from_json(&Value::from(version))?,
+    ];
+    match resolve_proof_step(&index, None)? {
         IndexProofStep::Proof { leaf, audit_path } => Ok((leaf, audit_path)),
         IndexProofStep::Path(directions) => {
             let mut node_values = Vec::with_capacity(directions.len());
@@ -283,34 +263,7 @@ fn resolve_merkle_proof_from_storage<S: StoragePort + ?Sized>(
                     node_values.push(Value::Null);
                 }
             }
-            let nodes_art = artifact_from_json(&Value::Array(node_values))?;
-            let step = read_artifacts(
-                [
-                    (Some(&root_art), "rootHash"),
-                    (Some(&size_art), "treeSize"),
-                    (Some(&ver_art), "version"),
-                    (Some(&nodes_art), "nodes"),
-                ],
-                |[root_js, size_js, ver_js, nodes_js]| {
-                    let node_vec: Vec<JsValue<'_>> = nodes_js
-                        .as_array()
-                        .map(|arr| arr.iter().collect())
-                        .unwrap_or_default();
-                    resolve_history_index_proof(&IndexProofInput {
-                        root_hash: root_js,
-                        tree_size: size_js,
-                        version: ver_js,
-                        nodes: Some(&node_vec),
-                    })
-                    .unwrap_or_else(|e| {
-                        Err(KeyingRefusal::verification(
-                            KeyingVerificationCode::InvalidShape,
-                            format!("malformed history proof nodes: {}", e.0),
-                        ))
-                    })
-                },
-            )??;
-            match step {
+            match resolve_proof_step(&index, Some(node_values))? {
                 IndexProofStep::Proof { leaf, audit_path } => Ok((leaf, audit_path)),
                 IndexProofStep::Path(_) => {
                     Err(SyncError::protocol("incomplete Merkle proof resolution"))
@@ -318,4 +271,42 @@ fn resolve_merkle_proof_from_storage<S: StoragePort + ?Sized>(
             }
         }
     }
+}
+
+/// The next step to the proof of a version in an index of `[root hash, tree size, version]`:
+/// the directions to the nodes on the way, or the proof once their `nodes` are given.
+fn resolve_proof_step(
+    [root_hash, tree_size, version]: &[ArtifactJson; 3],
+    nodes: Option<Vec<Value>>,
+) -> Result<IndexProofStep, SyncError> {
+    let given = nodes.is_some();
+    let nodes = artifact_from_json(&Value::Array(nodes.unwrap_or_default()))?;
+    let step = read_artifacts(
+        [
+            (Some(root_hash), "rootHash"),
+            (Some(tree_size), "treeSize"),
+            (Some(version), "version"),
+            (Some(&nodes), "nodes"),
+        ],
+        |[root_hash, tree_size, version, nodes]| {
+            let nodes: Vec<JsValue<'_>> = nodes
+                .as_array()
+                .map(|arr| arr.iter().collect())
+                .unwrap_or_default();
+            resolve_history_index_proof(&IndexProofInput {
+                root_hash,
+                tree_size,
+                version,
+                nodes: given.then_some(nodes.as_slice()),
+            })
+            .unwrap_or_else(|e| {
+                let what = if given { "nodes" } else { "request" };
+                Err(KeyingRefusal::verification(
+                    KeyingVerificationCode::InvalidShape,
+                    format!("malformed history proof {what}: {}", e.0),
+                ))
+            })
+        },
+    )??;
+    Ok(step)
 }
