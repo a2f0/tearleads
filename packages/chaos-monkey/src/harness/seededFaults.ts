@@ -1,18 +1,20 @@
 import { expect } from "bun:test";
 import { startApiServer } from "@tearleads/bob-and-alice/harness/apiServer";
 import { Device } from "@tearleads/bob-and-alice/harness/device";
-import { readText } from "@tearleads/bob-and-alice/harness/documentReads";
+import { readPreparedText } from "@tearleads/bob-and-alice/harness/documentReads";
 import { expectAccess } from "@tearleads/bob-and-alice/harness/expectations";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import type { World } from "@tearleads/bob-and-alice/harness/world";
 import { restoreDatabase, snapshotDatabase } from "./databaseSnapshot";
+import { ExpectedIncidents, unexpectedIncidents } from "./expectedIncidents";
 import { connectRealtimeSocket } from "./realtimeClient";
+import { sendRestoredEdits } from "./restoredEdits";
 import {
   type CandidateAction,
   type ChaosRunState,
   createSeededRng,
+  editNote,
   grantKey,
-  nextEditText,
   pushDirectShareCandidates,
   pushDocumentLinkCandidates,
   pushEditAndDeviceCandidates,
@@ -90,6 +92,10 @@ async function runDropRealtimeHubFault(state: ChaosRunState): Promise<string> {
 
 async function runCorruptUpdateFault(state: ChaosRunState): Promise<string> {
   const doc = state.rng.pick(state.documents);
+  // A device merges repeats of an incident, so an unexplained one has to be
+  // found before this fault explains the next.
+  expectNoUnexpectedIncidents(state);
+  const from = Date.now();
   const repair = await corruptNewestUpdate(doc.documentId);
   const origin = await startApiServer();
   const probe = await Device.login(
@@ -99,10 +105,17 @@ async function runCorruptUpdateFault(state: ChaosRunState): Promise<string> {
   );
   try {
     const ref = state.world.documentRef(doc);
-    expect(await readText(probe, ref)).toBe("");
+    expect(await readPreparedText(probe, ref)).toBe("");
     expect(incidentCodes(probe)).toContain("invalid_shape document.sync");
     await repair();
-    expect(await readText(probe, ref)).toBe(
+    await settleDevices(state);
+    state.expectedIncidents.add({
+      documentId: doc.documentId,
+      from,
+      incident: "invalid_shape document.sync",
+      until: Date.now(),
+    });
+    expect(await readPreparedText(probe, ref)).toBe(
       state.world.model.latestText(doc.documentId),
     );
   } catch (error) {
@@ -114,31 +127,39 @@ async function runCorruptUpdateFault(state: ChaosRunState): Promise<string> {
   return `fault:corruptNewestUpdate+repair(${doc.documentId.slice(0, 8)})`;
 }
 
-// Runs the pre-restore edit and `restoreDatabase(backup)` back-to-back with no
-// other device pulling in between (devices in `World` only sync when explicitly
-// driven), so no peer caches a dropped content-key epoch before the restore.
+/** Waits until no device is still working on what it had asked for. */
+async function settleDevices(state: ChaosRunState): Promise<void> {
+  for (const { devices } of state.world.allUsers) {
+    for (const device of devices) await device.idle();
+  }
+}
+
+// Runs the pre-restore edit and `restoreDatabase(backup)` back-to-back. Devices
+// also sync by themselves, so a peer may have pulled the edit before it is lost.
+// It must converge all the same.
 async function runSnapshotRestoreLostEditFault(
   state: ChaosRunState,
 ): Promise<string> {
   const doc = state.rng.pick(state.documents);
   const epochBefore = await state.world.contentKeyEpoch(state.alice, doc);
   const backup = await snapshotDatabase();
-  const lostText = nextEditText(state, state.alice, "lost-before-restore");
-  await state.world.editDocument(state.alice, doc, lostText);
+  await editNote(state, state.alice, doc, "lost-before-restore");
   const epochAfter = await state.world.contentKeyEpoch(state.alice, doc);
-  if (epochAfter > epochBefore) {
-    const activeAliceDevice = state.alice.devices[0];
-    if (activeAliceDevice) {
-      state.expectedRewinds.add(`${activeAliceDevice.label}:${doc.documentId}`);
-    }
-  }
+  expectNoUnexpectedIncidents(state);
+  const from = Date.now();
   await restoreDatabase(backup);
-  const recoveredText = nextEditText(
-    state,
-    state.alice,
-    "resent-after-restore",
-  );
-  await state.world.editDocument(state.alice, doc, recoveredText);
+  await editNote(state, state.alice, doc, "resent-after-restore");
+  if (epochAfter > epochBefore) {
+    // The edit above rotates the key again. Until then, each device that had
+    // pulled the lost rotation meets a key older than its own.
+    await settleDevices(state);
+    state.expectedIncidents.add({
+      documentId: doc.documentId,
+      from,
+      incident: "rollback document.content_key_rewind",
+      until: Date.now(),
+    });
+  }
   return `fault:snapshotRestoreLostEdit(${doc.documentId.slice(0, 8)})`;
 }
 
@@ -182,38 +203,15 @@ function pickWeighted(
   return fallback;
 }
 
-function isExpectedRestoreRewind(
-  state: ChaosRunState,
-  deviceLabel: string,
-  incident: unknown,
-): boolean {
-  if (typeof incident !== "object" || incident === null) return false;
-  const code = Reflect.get(incident, "code");
-  const operation = Reflect.get(incident, "operation");
-  const objectId = Reflect.get(incident, "objectId");
-  return (
-    code === "rollback" &&
-    operation === "document.content_key_rewind" &&
-    typeof objectId === "string" &&
-    state.expectedRewinds.has(`${deviceLabel}:${objectId}`)
-  );
+function expectNoUnexpectedIncidents(state: ChaosRunState): void {
+  expect(unexpectedIncidents(state.world, state.expectedIncidents)).toEqual([]);
 }
 
 async function verifyWorldState(state: ChaosRunState): Promise<void> {
   for (const doc of state.documents) {
     await expectAccess(state.world, doc);
   }
-  for (const user of state.world.allUsers) {
-    for (const device of user.devices) {
-      const unexpected = device.incidents.filter(
-        (incident) => !isExpectedRestoreRewind(state, device.label, incident),
-      );
-      expect({ device: device.label, incidents: unexpected }).toEqual({
-        device: device.label,
-        incidents: [],
-      });
-    }
-  }
+  expectNoUnexpectedIncidents(state);
 }
 
 export interface SeededChaosRunResult {
@@ -268,7 +266,7 @@ export async function runSeededChaosSequence(
     documents: [initialDoc],
     directGrants: new Set([grantKey(shared.id, bob.userId)]),
     groupGrants: new Set(),
-    expectedRewinds: new Set(),
+    expectedIncidents: new ExpectedIncidents(),
     cleanups,
     transcript: [
       `setup: org(alice,bob,carol), folders(Shared,Aux), doc#${initialDoc.documentId.slice(0, 8)}, share(Shared->bob)`,
@@ -293,6 +291,13 @@ export async function runSeededChaosSequence(
       const summary = await chosen.run();
       if (summary.startsWith("fault:")) faultsInjected += 1;
       state.transcript.push(`${step}. ${summary}`);
+      for (const doc of state.documents) {
+        if (await sendRestoredEdits(world, doc)) {
+          state.transcript.push(
+            `   [refused edits sent: ${doc.documentId.slice(0, 8)}]`,
+          );
+        }
+      }
 
       if (step % 6 === 0 || step === steps) {
         await verifyWorldState(state);

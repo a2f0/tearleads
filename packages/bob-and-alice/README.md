@@ -58,8 +58,10 @@ can only do and observe what a deployed client could.
 - [`expectAccess`](src/harness/expectations.ts) reads a document on every device
   of every user and compares the result with the model. A current reader must
   see the latest text. Anyone else may see nothing written after they lost
-  access, apart from their own refused edit of that document. Restored writers
-  must converge again.
+  access, apart from the lines of their own refused edits of that document.
+  Restored writers must converge again. While the server answers a reader with
+  `202` because it is preparing policy history, the reader comes back a limited
+  number of times.
   [`expectNoSecurityIncidents`](src/harness/expectations.ts) requires an honest
   API to trip no device's trust-boundary checks.
 - An edit the actor may make must change local text and settle with nothing
@@ -226,8 +228,9 @@ for irreversible purge refusal, preserved newer local state and storage limits.
 - Devices do not connect to the `/events` realtime gateway unless a scenario
   opens a realtime socket (as `realtimeHints` does), so default scenarios learn
   about changes only when they pull. A device that lost write access may keep
-  accepting local edits that never sync, and keeps showing them. The harness
-  records those as the device's own refused edits and accepts them on that
+  accepting local edits. It shows them, and sends them once its user may write
+  again. The harness records those as the device's own refused edits
+  ([`RefusedEdits`](src/harness/refusedEdits.ts)) and accepts them on that
   device and document alone while it lacks write access.
 - Every device trusts identities on first use through the SDK's own pins. Some
   scenarios rewrite or withhold responses at the device proxy, such as

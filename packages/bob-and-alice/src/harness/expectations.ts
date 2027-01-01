@@ -1,7 +1,8 @@
 import { expect } from "bun:test";
 import type { Device } from "./device";
-import { readDocument, readText } from "./documentReads";
+import { readPreparedDocument, readText } from "./documentReads";
 import { reportOldText } from "./oldTextReport";
+import { addsOnly } from "./refusedEdits";
 import { trace } from "./trace";
 import type { SharedDocument, World } from "./world";
 
@@ -21,9 +22,13 @@ function assertNoLeak(
       document.documentId,
     ),
   ]);
+  const kept = world.refusedEdits.on(device, document.documentId);
   const own =
     text !== null &&
-    world.refusedEditsOn(device, document.documentId).has(text);
+    (kept.texts.has(text) ||
+      [...allowed].some(
+        (known) => known !== null && addsOnly(kept.lines, text, known),
+      ));
   expect({
     device: device.label,
     text,
@@ -56,14 +61,15 @@ async function expectLatestText(
   device: Device,
 ): Promise<void> {
   const readAt = performance.now();
-  const store = await readDocument(device, world.documentRef(document));
+  const store = await readPreparedDocument(device, world.documentRef(document));
   const text = store?.getSnapshot().text ?? null;
   trace(`${device.label} canRead=true read=${text}`);
+  const expected = world.model.latestText(document.documentId);
+  const kept = world.refusedEdits.on(device, document.documentId);
   const mayShowOwn =
     text !== null &&
-    world.refusedEditsOn(device, document.documentId).has(text) &&
-    !world.model.canWrite(device.userId, document.documentId);
-  const expected = world.model.latestText(document.documentId);
+    !world.model.canWrite(device.userId, document.documentId) &&
+    (kept.texts.has(text) || addsOnly(kept.lines, text, expected));
   if (text === expected || mayShowOwn) return;
   throw new Error(
     await reportOldText({
@@ -81,8 +87,9 @@ async function expectLatestText(
 /**
  * Reads `document` on every device of every user and compares each result
  * with the model: a current reader sees the latest text, and anyone else
- * sees nothing written after they lost access. A non-writer may instead show
- * its own refused edit of this document. Restored writers must converge.
+ * sees nothing written after they lost access. A non-writer may also show
+ * its own refused edits of this document, alone or between the lines of a text
+ * it may see. Restored writers must converge.
  */
 export async function expectAccess(
   world: World,
