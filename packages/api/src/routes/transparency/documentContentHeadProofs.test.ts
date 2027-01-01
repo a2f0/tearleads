@@ -23,12 +23,15 @@ import {
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import {
+  createTransparencyEventRecorder,
+  createTransparencyLogRuntime,
+} from "../../../test/helpers/transparency/transparencyLogFixtures";
+import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
   transparencyAuthHeaders,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
-import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { createRouteApp } from "../../routeApp";
 import * as contentHeadLeaves from "../../services/transparency/contentHeadLeaves";
 import { loadContentHeadsByUpdateIds } from "../../services/transparency/contentHeadLeaves";
@@ -39,6 +42,7 @@ import {
   createDocumentViaPost,
   postTransparencyJson,
   setupPinnedTransparencyActor,
+  setupTransparencyActorWithDocument,
   stageAndBuildAttachmentBind,
 } from "./transparencyRoute.testFixtures";
 
@@ -347,28 +351,12 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
       "p5-bind-enrich-503",
       0xb5,
     );
-    const alice = await registerActorInTransparencyLog(app);
-    const root = await bootstrapRoot(alice);
-    const doc = await createDocumentViaPost({
-      owner: alice,
-      postJson: (path, body) =>
-        postTransparencyJson(app, alice.token, path, body),
-      root,
+    const { alice, doc, root } = await setupTransparencyActorWithDocument(app);
+    const { eventPublisher, published } = createTransparencyEventRecorder();
+    const runtime = createTransparencyLogRuntime(provisioned, {
+      baseRuntime: createServiceTestRuntime(),
+      overrides: { eventPublisher },
     });
-
-    const published: PublishedRealtimeEvent[] = [];
-    const runtime = {
-      ...createServiceTestRuntime(),
-      eventPublisher: {
-        publish: async (event: PublishedRealtimeEvent) => {
-          published.push(event);
-        },
-      },
-      transparencyLogId: provisioned.logId,
-      transparencySigningKeys: new Map([
-        [provisioned.logId, provisioned.signingKey],
-      ]),
-    };
     const sync = await createSignedDocumentSyncRequest({
       created: doc,
       owner: alice,

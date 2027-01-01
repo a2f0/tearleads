@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
-  accessEvents,
   organizations,
   userDeviceStates,
   userRootIdentityPops,
@@ -16,10 +15,6 @@ import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { createOrganizationRequestBody } from "../../../test/helpers/api";
 import { authenticate } from "../../../test/helpers/authenticate";
-import {
-  buildCreateRequest,
-  withMetadataDocumentForCreate,
-} from "../../../test/helpers/containers/containerCreateRequests";
 import { buildContainerDeleteRequest } from "../../../test/helpers/containers/containerDelete";
 import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
 import { buildReciteRequest } from "../../../test/helpers/containers/containerRecite";
@@ -29,6 +24,11 @@ import {
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import {
+  createTransparencyEventRecorder,
+  createTransparencyLogRuntime,
+  loadContainerDeleteEventHash,
+} from "../../../test/helpers/transparency/transparencyLogFixtures";
 import {
   buildRegisteredActorPayload,
   createWitnessedTransparencyRouteApp,
@@ -46,6 +46,10 @@ import {
   provisionTestTransparencyLog,
   witnessCurrentFrontierForTest,
 } from "../../workflows/transparency/sequencerWitness.testFixtures";
+import {
+  buildChildWithMetadataBody,
+  postTransparencyJson,
+} from "./transparencyRoute.testFixtures";
 
 describe("Gate 3 Slice 6a provisioning proofs and post-commit publish-before-proof resilience", () => {
   test("POST /auth/register and POST /organizations serve Rust-verified proofs and refresh proofs on replay", async () => {
@@ -186,21 +190,18 @@ describe("Gate 3 Slice 6a provisioning proofs and post-commit publish-before-pro
       prefix: "s6a-unwit-org",
     });
     const witness = createTestWitnessTarget("w-s6a-org.example/v1", 0x8a);
-    const published: PublishedRealtimeEvent[] = [];
-    const recordPublish = async (event: PublishedRealtimeEvent) => {
-      published.push(event);
-    };
+    const {
+      eventPublisher,
+      publish: recordPublish,
+      published,
+    } = createTransparencyEventRecorder();
     const baseRuntime = getDefaultApiServiceRuntime();
     const unwitApp = createRouteApp({
       publish: recordPublish,
-      runtime: {
-        ...baseRuntime,
-        eventPublisher: { publish: recordPublish },
-        transparencyLogId: provisioned.logId,
-        transparencySigningKeys: new Map([
-          [provisioned.logId, provisioned.signingKey],
-        ]),
-      },
+      runtime: createTransparencyLogRuntime(provisioned, {
+        baseRuntime,
+        overrides: { eventPublisher },
+      }),
     });
     const alice = createTestUser();
     await registerAndAuthenticate(alice);
@@ -260,25 +261,16 @@ describe("Gate 3 Slice 6a provisioning proofs and post-commit publish-before-pro
       runtime: { ...baseRuntime, transparencyLogId: null },
     });
     const createUnloggedChild = async () => {
-      const containerId = crypto.randomUUID();
-      const res = await noLogApp.request("/containers/with-metadata-document", {
-        body: JSON.stringify(
-          await withMetadataDocumentForCreate({
-            container: await buildCreateRequest({
-              containerId,
-              parent: root.bundle,
-              parentKekState: root.kekState,
-              signer: alice,
-            }),
-            parent: root.bundle,
-            signer: alice,
-          }),
-        ),
-        headers: transparencyAuthHeaders(alice.token, undefined, true),
-        method: "POST",
-      });
-      expect(res.status).toBe(200);
-      const created = await res.json();
+      const { body, containerId } = await buildChildWithMetadataBody(
+        root,
+        alice,
+      );
+      const created = await postTransparencyJson(
+        noLogApp,
+        alice.token,
+        "/containers/with-metadata-document",
+        body,
+      );
       return {
         bundle: await accessManifestFromContainerResponse(created.container),
         containerId,
@@ -318,16 +310,8 @@ describe("Gate 3 Slice 6a provisioning proofs and post-commit publish-before-pro
       }),
       ["access_changed", "container_deleted"],
     );
-    const [deletedEvent] = await db
-      .select({ eventHash: accessEvents.eventHash })
-      .from(accessEvents)
-      .where(
-        and(
-          eq(accessEvents.objectKind, "container"),
-          eq(accessEvents.objectId, deleteTarget.containerId),
-          eq(accessEvents.eventType, "container.delete"),
-        ),
-      );
-    expect(deletedEvent).toBeDefined();
+    expect(
+      await loadContainerDeleteEventHash(deleteTarget.containerId),
+    ).toBeDefined();
   });
 });

@@ -31,6 +31,7 @@ import {
   signGroupSuccessor,
   submitSuccessor,
 } from "../../../test/helpers/principals/rotatedReadGroupGrant";
+import { createTransparencyLogRuntime } from "../../../test/helpers/transparency/transparencyLogFixtures";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
@@ -38,13 +39,7 @@ import {
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
 import { createRouteApp } from "../../routeApp";
-import {
-  type ApiServiceRuntime,
-  getDefaultApiServiceRuntime,
-} from "../../services/runtime";
-
-export const TRANSPARENCY_TEST_LOG_KEY_FP = "1".repeat(64);
-export const TRANSPARENCY_TEST_ISSUED_AT = "2026-12-29T00:00:00.000Z";
+import type { ApiServiceRuntime } from "../../services/runtime";
 
 type PinnedCheckpoint = { readonly root: string; readonly size: number };
 type RouteApp = ReturnType<typeof createRouteApp>;
@@ -56,37 +51,26 @@ type TransparencyActor = Awaited<
 >;
 type BootstrappedRoot = Awaited<ReturnType<typeof bootstrapRoot>>;
 
-export function makeSignedTestCheckpoint(
-  logId: string,
-  treeSize: number,
-  logRoot: string,
-) {
-  return {
-    c2spNoteSignature: "c2sp-sig",
-    issuedAt: TRANSPARENCY_TEST_ISSUED_AT,
-    logId,
-    logKeyFingerprint: TRANSPARENCY_TEST_LOG_KEY_FP,
-    logRoot,
-    mapRoot: null,
-    signature: "ml-dsa-sig",
-    treeSize,
-    version: 1 as const,
-    witnessCosignatures: [
-      {
-        algorithm: "ed25519-cosignature-v1" as const,
-        signature: "witness-sig",
-        timestampUnixSeconds: 1_798_502_400,
-        witnessId: "witness.example/prod",
-      },
-    ],
-  };
+interface PinnedPostFixtureInput {
+  readonly postJson: (path: string, body: unknown) => Promise<unknown>;
+  readonly root: BootstrappedRoot;
+  readonly verifyAndAdvancePin?: (
+    envelope: unknown,
+    minInclusions: number,
+  ) => Promise<unknown>;
 }
 
-export function encodedTransparencyLogPath(
-  logId: string,
-  suffix: string,
-): string {
-  return `/transparency/logs/${encodeURIComponent(logId)}${suffix}`;
+async function requestTransparencyJson(
+  app: RouteApp,
+  path: string,
+  init: RequestInit,
+  expectedStatus = 200,
+) {
+  const res = await app.request(path, init);
+  expect(res.status, `${path}: ${await res.clone().text()}`).toBe(
+    expectedStatus,
+  );
+  return res.json();
 }
 
 export async function postTransparencyJson(
@@ -96,15 +80,16 @@ export async function postTransparencyJson(
   body: unknown,
   expectedStatus = 200,
 ) {
-  const res = await app.request(path, {
-    body: JSON.stringify(body),
-    headers: transparencyAuthHeaders(token, undefined, true),
-    method: "POST",
-  });
-  expect(res.status, `${path}: ${await res.clone().text()}`).toBe(
+  return requestTransparencyJson(
+    app,
+    path,
+    {
+      body: JSON.stringify(body),
+      headers: transparencyAuthHeaders(token, undefined, true),
+      method: "POST",
+    },
     expectedStatus,
   );
-  return res.json();
 }
 
 export async function getTransparencyJson(
@@ -112,12 +97,10 @@ export async function getTransparencyJson(
   token: string,
   path: string,
 ) {
-  const res = await app.request(path, {
+  return requestTransparencyJson(app, path, {
     headers: transparencyAuthHeaders(token),
     method: "GET",
   });
-  expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
-  return res.json();
 }
 
 function createPinnedTransparencyClient(input: {
@@ -144,24 +127,18 @@ function createPinnedTransparencyClient(input: {
       jsonBody,
     );
 
-  const postJson = async (path: string, body: unknown) => {
-    const res = await app.request(path, {
+  const postJson = (path: string, body: unknown) =>
+    requestTransparencyJson(app, path, {
       body: JSON.stringify(body),
       headers: pinnedHeaders(true),
       method: "POST",
     });
-    expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
-    return res.json();
-  };
 
-  const getJson = async (path: string) => {
-    const res = await app.request(path, {
+  const getJson = (path: string) =>
+    requestTransparencyJson(app, path, {
       headers: pinnedHeaders(false),
       method: "GET",
     });
-    expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
-    return res.json();
-  };
 
   const verifyAndAdvancePin = async (
     envelope: unknown,
@@ -195,13 +172,10 @@ export async function setupPinnedTransparencyActor(
   options?: { readonly baseRuntime?: ApiServiceRuntime },
 ) {
   const witnessed = await createWitnessedTransparencyRouteApp(prefix, seedByte);
-  const runtime: ApiServiceRuntime = {
-    ...(options?.baseRuntime ?? getDefaultApiServiceRuntime()),
-    transparencyLogId: witnessed.provisioned.logId,
-    transparencySigningKeys: new Map([
-      [witnessed.provisioned.logId, witnessed.provisioned.signingKey],
-    ]),
-  };
+  const runtime = createTransparencyLogRuntime(
+    witnessed.provisioned,
+    options?.baseRuntime ? { baseRuntime: options.baseRuntime } : undefined,
+  );
   const app = options?.baseRuntime
     ? createRouteApp({ runtime })
     : witnessed.app;
@@ -326,15 +300,9 @@ async function postAndVerifyResponse<
   return created;
 }
 
-export async function createChildContainerWithMetadata(input: {
-  readonly actor: TransparencyActor;
-  readonly postJson: (path: string, body: unknown) => Promise<unknown>;
-  readonly root: BootstrappedRoot;
-  readonly verifyAndAdvancePin?: (
-    envelope: unknown,
-    minInclusions: number,
-  ) => Promise<unknown>;
-}) {
+export async function createChildContainerWithMetadata(
+  input: PinnedPostFixtureInput & { readonly actor: TransparencyActor },
+) {
   const { body, containerId } = await buildChildWithMetadataBody(
     input.root,
     input.actor,
@@ -356,15 +324,9 @@ export async function createChildContainerWithMetadata(input: {
   };
 }
 
-export async function createDocumentViaPost(input: {
-  readonly owner: TransparencyActor;
-  readonly postJson: (path: string, body: unknown) => Promise<unknown>;
-  readonly root: BootstrappedRoot;
-  readonly verifyAndAdvancePin?: (
-    envelope: unknown,
-    minInclusions: number,
-  ) => Promise<unknown>;
-}) {
+export async function createDocumentViaPost(
+  input: PinnedPostFixtureInput & { readonly owner: TransparencyActor },
+) {
   const req = await createDocumentRequest({
     owner: input.owner,
     root: input.root,
@@ -378,6 +340,19 @@ export async function createDocumentViaPost(input: {
     verifyAndAdvancePin: input.verifyAndAdvancePin,
   });
   return withDocumentMutationArtifacts(req, created);
+}
+
+export async function setupTransparencyActorWithDocument(app: RouteApp) {
+  const alice = await registerActorInTransparencyLog(app);
+  const root = await bootstrapRoot(alice);
+  const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
+  const doc = await createDocumentViaPost({
+    owner: alice,
+    postJson: (path, body) =>
+      postTransparencyJson(app, alice.token, path, body),
+    root,
+  });
+  return { alice, doc, orgId, root };
 }
 
 export async function stageAndBuildAttachmentBind(input: {

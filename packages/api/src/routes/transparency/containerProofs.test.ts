@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { accessEvents } from "@tearleads/api-shared/schema";
 import {
   isContainerDeleteResponse,
   isContainerKekLogResponse,
@@ -9,7 +7,6 @@ import {
   isQueryContainerWriterProjectionsWireResponse,
   isQueryDocumentWriterProjectionsWireResponse,
 } from "@tearleads/validators/response";
-import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { buildContainerDeleteRequest } from "../../../test/helpers/containers/containerDelete";
 import {
@@ -25,6 +22,10 @@ import {
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
+import {
+  loadContainerDeleteEventHash,
+  preparePurgeProofLeafHash,
+} from "../../../test/helpers/transparency/transparencyLogFixtures";
 import { registerActorInTransparencyLog } from "../../../test/helpers/transparencyProofFixtures";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import {
@@ -63,6 +64,13 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
       childKek = await kekStateFromContainerResponse(json);
     };
 
+    const childMutationBase = (parentPath = [root.bundle]) => ({
+      previous: childBundle,
+      previousContainerPath: [...parentPath, childBundle],
+      previousKekState: childKek,
+      signer: alice,
+    });
+
     // 2-6. share -> recite -> rekey -> move -> revoke
     await addMemberGroupUser({
       actor: alice,
@@ -73,12 +81,9 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
     await applyRotationStep(
       `/containers/${child.containerId}/share`,
       await buildGrantRequest({
+        ...childMutationBase(),
         parentKekState: root.kekState,
-        previous: childBundle,
-        previousContainerPath: [root.bundle, childBundle],
-        previousKekState: childKek,
         recipient: bob,
-        signer: alice,
       }),
     );
 
@@ -96,34 +101,25 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
     await applyRotationStep(
       `/containers/${child.containerId}/rekey`,
       await buildRekeyRequest({
+        ...childMutationBase(),
         parentKekState: root.kekState,
-        previous: childBundle,
-        previousContainerPath: [root.bundle, childBundle],
-        previousKekState: childKek,
-        signer: alice,
       }),
     );
     await applyRotationStep(
       `/containers/${child.containerId}/move`,
       await buildMoveRequest({
+        ...childMutationBase(),
         destinationParent: sibling.bundle,
         destinationParentKekState: sibling.kek,
         destinationParentPath: [root.bundle, sibling.bundle],
-        previous: childBundle,
-        previousContainerPath: [root.bundle, childBundle],
-        previousKekState: childKek,
-        signer: alice,
       }),
     );
     await applyRotationStep(
       `/containers/${child.containerId}/revoke`,
       await buildRevokeRequest({
+        ...childMutationBase([root.bundle, sibling.bundle]),
         parentKekState: sibling.kek,
-        previous: childBundle,
-        previousContainerPath: [root.bundle, sibling.bundle, childBundle],
-        previousKekState: childKek,
         revokedUser: bob,
-        signer: alice,
       }),
     );
 
@@ -208,28 +204,19 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
       2,
     );
     expect(deleteBundle.inclusions).toHaveLength(2);
-    const [deleteEventRow] = await db
-      .select({ eventHash: accessEvents.eventHash })
-      .from(accessEvents)
-      .where(
-        and(
-          eq(accessEvents.objectKind, "container"),
-          eq(accessEvents.objectId, child.containerId),
-          eq(accessEvents.eventType, "container.delete"),
-        ),
-      );
-    invariant(deleteEventRow, "expected stored container.delete event");
-    const expectedPurge = await prepareCanonicalTransparencyLeaf({
-      eventHash: deleteEventRow.eventHash,
-      leafKind: "purge_proof",
+    const deleteEventHash = await loadContainerDeleteEventHash(
+      child.containerId,
+    );
+    invariant(deleteEventHash, "expected stored container.delete event");
+    const expectedPurgeHash = await preparePurgeProofLeafHash({
+      eventHash: deleteEventHash,
       objectId: child.containerId,
       objectKind: "container",
       organizationId: orgId,
       prevHash: childBundle.manifestHash,
-      sourceContainerId: null,
     });
     expect(deleteBundle.inclusions.map((i) => i.leafHash)).toContain(
-      expectedPurge.leafHash,
+      expectedPurgeHash,
     );
 
     const deletedProjJson = await postJson(
@@ -244,7 +231,7 @@ describe("Gate 3 Slice 6a container and writer-projection proof envelopes", () =
       4,
     );
     expect(delProjBundle.inclusions.map((i) => i.leafHash)).toContain(
-      expectedPurge.leafHash,
+      expectedPurgeHash,
     );
   });
 });

@@ -36,13 +36,13 @@ import {
   asVerifiedContainerManifest,
   registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
+import { createTransparencyLogRuntime } from "../../../test/helpers/transparency/transparencyLogFixtures";
 import {
   expectChainedLeafKind,
   sequenceVerifyAllKindsAndLoadEntries,
   withWitnessedActiveTransparencyLog,
 } from "../../../test/helpers/transparency/writeHooks";
 import { createRouteApp } from "../../routeApp";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { sequenceAndSignTransparencyLog } from "../../workflows/transparency/checkpointSigner";
 import {
   createTestWitnessTarget,
@@ -56,24 +56,31 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
       prefix: "hooks-reg",
     });
     const app = createRouteApp({
-      runtime: {
-        ...getDefaultApiServiceRuntime(),
-        transparencyLogId: provisioned.logId,
-        transparencySigningKeys: new Map([
-          [provisioned.logId, provisioned.signingKey],
-        ]),
-      },
+      runtime: createTransparencyLogRuntime(provisioned),
     });
     const trustDomain = "http://localhost";
+    const postRegister = (body: unknown) =>
+      app.request("/auth/register", {
+        body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+    const signPopFor = (
+      registration: Awaited<ReturnType<typeof buildRegistrationRequest>>,
+      signedAt: string,
+      identityTrustDomain = trustDomain,
+    ) =>
+      signRootIdentityPop({
+        identityTrustDomain,
+        rootRecoveryPublicKey: registration.publicKey,
+        rootSigningPublicKey: registration.signingPublicKey,
+        rootSigningSecretKey: registration.signingPrivateKey,
+        signedAt,
+        userId: registration.body.userId,
+      });
+
     const reg = await buildRegistrationRequest();
-    const signedPop = await signRootIdentityPop({
-      identityTrustDomain: trustDomain,
-      rootRecoveryPublicKey: reg.publicKey,
-      rootSigningPublicKey: reg.signingPublicKey,
-      rootSigningSecretKey: reg.signingPrivateKey,
-      signedAt: "2026-12-29T12:00:00.000Z",
-      userId: reg.body.userId,
-    });
+    const signedPop = await signPopFor(reg, "2026-12-29T12:00:00.000Z");
     const validPop = JSON.parse(signedPop.signedJson) as Record<
       string,
       unknown
@@ -82,11 +89,7 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
     // Omitting rootIdentityPop is refused with 400 and creates neither a user
     // nor a root-identity PoP row.
     const { rootIdentityPop: _omittedPop, ...bodyWithoutPop } = reg.body;
-    const missingPopRes = await app.request("/auth/register", {
-      body: JSON.stringify(bodyWithoutPop),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
+    const missingPopRes = await postRegister(bodyWithoutPop);
     expect(missingPopRes.status).toBe(400);
     expect(
       await db.select().from(users).where(eq(users.id, reg.body.userId)),
@@ -101,44 +104,35 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
     // Wrong identityTrustDomain is refused with 400 before creating the user.
     const wrongDomainPop = JSON.parse(
       (
-        await signRootIdentityPop({
-          identityTrustDomain: "https://wrong-domain.example",
-          rootRecoveryPublicKey: reg.publicKey,
-          rootSigningPublicKey: reg.signingPublicKey,
-          rootSigningSecretKey: reg.signingPrivateKey,
-          signedAt: "2026-12-29T12:00:00.000Z",
-          userId: reg.body.userId,
-        })
+        await signPopFor(
+          reg,
+          "2026-12-29T12:00:00.000Z",
+          "https://wrong-domain.example",
+        )
       ).signedJson,
     );
-    const badRes = await app.request("/auth/register", {
-      body: JSON.stringify({ ...reg.body, rootIdentityPop: wrongDomainPop }),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
+    const badRes = await postRegister({
+      ...reg.body,
+      rootIdentityPop: wrongDomainPop,
     });
     expect(badRes.status).toBe(400);
 
     // Uppercase userId in rootIdentityPop is refused with 400 so Postgres uuid
     // normalization can never silently invalidate a stored signature.
-    const upperRes = await app.request("/auth/register", {
-      body: JSON.stringify({
-        ...reg.body,
-        rootIdentityPop: {
-          ...validPop,
-          userId: reg.body.userId.toUpperCase(),
-        },
-      }),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
+    const upperRes = await postRegister({
+      ...reg.body,
+      rootIdentityPop: {
+        ...validPop,
+        userId: reg.body.userId.toUpperCase(),
+      },
     });
     expect(upperRes.status).toBe(400);
 
     // Valid rootIdentityPop commits registration and persists the PoP row, then
     // fails closed with 503 while the active transparency log is unwitnessed.
-    const okRes = await app.request("/auth/register", {
-      body: JSON.stringify({ ...reg.body, rootIdentityPop: validPop }),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
+    const okRes = await postRegister({
+      ...reg.body,
+      rootIdentityPop: validPop,
     });
     expect(okRes.status, await okRes.clone().text()).toBe(503);
 
@@ -174,21 +168,10 @@ describe("Gate 2 root_identity_pop and write-path transparency hooks", () => {
     // Once witnessed, subsequent POST /auth/register requests return 200 with a
     // valid inline transparencyProof covering the registered root_identity_pop.
     const reg2 = await buildRegistrationRequest();
-    const signedPop2 = await signRootIdentityPop({
-      identityTrustDomain: trustDomain,
-      rootRecoveryPublicKey: reg2.publicKey,
-      rootSigningPublicKey: reg2.signingPublicKey,
-      rootSigningSecretKey: reg2.signingPrivateKey,
-      signedAt: "2026-12-29T12:06:00.000Z",
-      userId: reg2.body.userId,
-    });
-    const witnessedRegRes = await app.request("/auth/register", {
-      body: JSON.stringify({
-        ...reg2.body,
-        rootIdentityPop: JSON.parse(signedPop2.signedJson),
-      }),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
+    const signedPop2 = await signPopFor(reg2, "2026-12-29T12:06:00.000Z");
+    const witnessedRegRes = await postRegister({
+      ...reg2.body,
+      rootIdentityPop: JSON.parse(signedPop2.signedJson),
     });
     expect(witnessedRegRes.status, await witnessedRegRes.clone().text()).toBe(
       200,
