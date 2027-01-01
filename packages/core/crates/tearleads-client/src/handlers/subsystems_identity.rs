@@ -1,17 +1,11 @@
 //! Identity, organization, session, and keyring RPC handlers for
 //! `tearleads.client.v1.ClientSubsystemsService`.
 
-use tearleads_proto::client::v1::{
-    EncryptionKeyScopeMessage, HeldHeadEventKind as ProtoHeldHeadEvent,
-    HeldHeadStatus as ProtoHeldHeadStatus, OrganizationCreationStatus as ProtoOrgStatus,
-    PairingSessionEventKind as ProtoPairingEvent, PairingSessionStatus as ProtoPairingStatus,
-    TransitionHeldHeadRequest, TransitionHeldHeadResponse, TransitionOrganizationCreationRequest,
-    TransitionOrganizationCreationResponse, TransitionPairingSessionRequest,
-    TransitionPairingSessionResponse, TransitionUserEncryptionKeysRequest,
-    TransitionUserEncryptionKeysResponse, UserEncryptionKeysEventKind as ProtoKeysEvent,
-    UserEncryptionKeysStatus as ProtoKeysStatus,
-};
+use tearleads_proto::client::v1 as proto;
+use tearleads_proto::{WireEnum, read_variant, wire_enums, write_variant};
 
+#[cfg(not(feature = "billing"))]
+use super::invalid;
 use crate::ClientError;
 use crate::subsystems::identity::{
     HeldHeadStatus, OrganizationCreationOutcome, OrganizationCreationStatus, PairingSessionEvent,
@@ -23,52 +17,42 @@ use crate::subsystems::keyring::{
     transition_user_encryption_keys,
 };
 
-fn invalid(msg: &str) -> ClientError {
-    ClientError::InvalidArgument(msg.to_owned())
+wire_enums! {
+    HeldHeadStatus = proto::HeldHeadStatus { Disabled, Eligible, HeldSent };
+    OrganizationCreationStatus = proto::OrganizationCreationStatus {
+        Pending, Refused, StaleUserKeyEpoch, Received,
+    };
+    UserEncryptionKeysStatus = proto::UserEncryptionKeysStatus {
+        Unhydrated, Unenrolled, Enrolled, Removed, Disposed,
+    };
+    UserEncryptionKeysEventKind = proto::UserEncryptionKeysEventKind {
+        SetScope, AdoptEnrolled, MarkUnenrolled, MarkRemoved, Dispose,
+    };
 }
 
 pub(crate) fn handle_held_head(
-    req: TransitionHeldHeadRequest,
-) -> Result<TransitionHeldHeadResponse, ClientError> {
-    let current = match ProtoHeldHeadStatus::try_from(req.status) {
-        Ok(ProtoHeldHeadStatus::Disabled) => HeldHeadStatus::Disabled,
-        Ok(ProtoHeldHeadStatus::Eligible) => HeldHeadStatus::Eligible,
-        Ok(ProtoHeldHeadStatus::HeldSent) => HeldHeadStatus::HeldSent,
-        _ => return Err(invalid("invalid HeldHeadStatus")),
-    };
-    let held_loaded = match ProtoHeldHeadEvent::try_from(req.event_kind) {
-        Ok(ProtoHeldHeadEvent::HeldLoaded) => true,
-        Ok(ProtoHeldHeadEvent::HeldMissing) => false,
-        _ => return Err(invalid("invalid HeldHeadEventKind")),
-    };
+    req: proto::TransitionHeldHeadRequest,
+) -> Result<proto::TransitionHeldHeadResponse, ClientError> {
+    let current = HeldHeadStatus::from_wire(req.status)?;
+    let held_loaded = read_variant!(req.event_kind, proto::HeldHeadEventKind {
+        HeldLoaded => true,
+        HeldMissing => false,
+    });
     let (next, changed) = transition_held_head(current, held_loaded);
-    let status = match next {
-        HeldHeadStatus::Disabled => ProtoHeldHeadStatus::Disabled,
-        HeldHeadStatus::Eligible => ProtoHeldHeadStatus::Eligible,
-        HeldHeadStatus::HeldSent => ProtoHeldHeadStatus::HeldSent,
-    };
-    Ok(TransitionHeldHeadResponse {
-        status: status.into(),
-        changed,
-    })
+    let status = next.to_wire();
+    Ok(proto::TransitionHeldHeadResponse { status, changed })
 }
 
 pub(crate) fn handle_organization_creation(
-    req: &TransitionOrganizationCreationRequest,
-) -> Result<TransitionOrganizationCreationResponse, ClientError> {
+    req: &proto::TransitionOrganizationCreationRequest,
+) -> Result<proto::TransitionOrganizationCreationResponse, ClientError> {
     #[cfg(not(feature = "billing"))]
     if req.native_subscription_restore {
         return Err(invalid(
             "native_subscription_restore is unavailable in this build",
         ));
     }
-    let current = match ProtoOrgStatus::try_from(req.status) {
-        Ok(ProtoOrgStatus::Pending) => OrganizationCreationStatus::Pending,
-        Ok(ProtoOrgStatus::Refused) => OrganizationCreationStatus::Refused,
-        Ok(ProtoOrgStatus::StaleUserKeyEpoch) => OrganizationCreationStatus::StaleUserKeyEpoch,
-        Ok(ProtoOrgStatus::Received) => OrganizationCreationStatus::Received,
-        _ => return Err(invalid("invalid OrganizationCreationStatus")),
-    };
+    let current = OrganizationCreationStatus::from_wire(req.status)?;
     let (next, changed) = transition_organization_creation(
         current,
         &OrganizationCreationOutcome {
@@ -83,53 +67,37 @@ pub(crate) fn handle_organization_creation(
             native_subscription_restore: req.native_subscription_restore,
         },
     );
-    let status = match next {
-        OrganizationCreationStatus::Pending => ProtoOrgStatus::Pending,
-        OrganizationCreationStatus::Refused => ProtoOrgStatus::Refused,
-        OrganizationCreationStatus::StaleUserKeyEpoch => ProtoOrgStatus::StaleUserKeyEpoch,
-        OrganizationCreationStatus::Received => ProtoOrgStatus::Received,
-    };
-    Ok(TransitionOrganizationCreationResponse {
-        status: status.into(),
-        changed,
-    })
+    let status = next.to_wire();
+    Ok(proto::TransitionOrganizationCreationResponse { status, changed })
 }
 
 pub(crate) fn handle_pairing_session(
-    req: TransitionPairingSessionRequest,
-) -> Result<TransitionPairingSessionResponse, ClientError> {
-    let current = match ProtoPairingStatus::try_from(req.status) {
-        Ok(ProtoPairingStatus::Pending) => PairingSessionState::Pending,
-        Ok(ProtoPairingStatus::Approved) => PairingSessionState::Approved,
-        Ok(ProtoPairingStatus::Finishing) => PairingSessionState::Finishing {
-            cancel_requested: req.cancel_requested,
-        },
-        _ => return Err(invalid("invalid PairingSessionStatus")),
-    };
-    let event = match ProtoPairingEvent::try_from(req.event_kind) {
-        Ok(ProtoPairingEvent::Approve) => PairingSessionEvent::Approve,
-        Ok(ProtoPairingEvent::BeginFinish) => PairingSessionEvent::BeginFinish,
-        Ok(ProtoPairingEvent::FinishFailed) => PairingSessionEvent::FinishFailed,
-        Ok(ProtoPairingEvent::RequestCancel) => PairingSessionEvent::RequestCancel,
-        _ => return Err(invalid("invalid PairingSessionEventKind")),
-    };
-    let (next, use_event_approved, changed) = transition_pairing_session(current, event);
-    let (status, cancel_requested) = match next {
-        PairingSessionState::Pending => (ProtoPairingStatus::Pending, false),
-        PairingSessionState::Approved => (ProtoPairingStatus::Approved, false),
-        PairingSessionState::Finishing { cancel_requested } => {
-            (ProtoPairingStatus::Finishing, cancel_requested)
+    req: proto::TransitionPairingSessionRequest,
+) -> Result<proto::TransitionPairingSessionResponse, ClientError> {
+    let current = read_variant!(req.status, proto::PairingSessionStatus => PairingSessionState {
+        Pending, Approved,
+        Finishing { cancel_requested: req.cancel_requested },
+    });
+    let event = read_variant!(
+        req.event_kind,
+        proto::PairingSessionEventKind => PairingSessionEvent {
+            Approve, BeginFinish, FinishFailed, RequestCancel,
         }
-    };
-    Ok(TransitionPairingSessionResponse {
-        status: status.into(),
-        cancel_requested,
+    );
+    let (next, use_event_approved, changed) = transition_pairing_session(current, event);
+    let mut reply = proto::TransitionPairingSessionResponse {
         use_event_approved,
         changed,
-    })
+        ..proto::TransitionPairingSessionResponse::default()
+    };
+    write_variant!(reply, next, PairingSessionState => proto::PairingSessionStatus {
+        Pending, Approved,
+        Finishing { cancel_requested },
+    });
+    Ok(reply)
 }
 
-fn decode_scope(msg: Option<EncryptionKeyScopeMessage>) -> EncryptionKeyScope {
+fn decode_scope(msg: Option<proto::EncryptionKeyScopeMessage>) -> EncryptionKeyScope {
     msg.map_or_else(EncryptionKeyScope::default, |s| EncryptionKeyScope {
         database_id: s.database_id,
         root_fingerprint: s.root_fingerprint,
@@ -137,8 +105,8 @@ fn decode_scope(msg: Option<EncryptionKeyScopeMessage>) -> EncryptionKeyScope {
     })
 }
 
-fn encode_scope(scope: EncryptionKeyScope) -> EncryptionKeyScopeMessage {
-    EncryptionKeyScopeMessage {
+fn encode_scope(scope: EncryptionKeyScope) -> proto::EncryptionKeyScopeMessage {
+    proto::EncryptionKeyScopeMessage {
         database_id: scope.database_id,
         root_fingerprint: scope.root_fingerprint,
         user_id: scope.user_id,
@@ -146,24 +114,10 @@ fn encode_scope(scope: EncryptionKeyScope) -> EncryptionKeyScopeMessage {
 }
 
 pub(crate) fn handle_user_encryption_keys(
-    req: TransitionUserEncryptionKeysRequest,
-) -> Result<TransitionUserEncryptionKeysResponse, ClientError> {
-    let current_status = match ProtoKeysStatus::try_from(req.status) {
-        Ok(ProtoKeysStatus::Unhydrated) => UserEncryptionKeysStatus::Unhydrated,
-        Ok(ProtoKeysStatus::Unenrolled) => UserEncryptionKeysStatus::Unenrolled,
-        Ok(ProtoKeysStatus::Enrolled) => UserEncryptionKeysStatus::Enrolled,
-        Ok(ProtoKeysStatus::Removed) => UserEncryptionKeysStatus::Removed,
-        Ok(ProtoKeysStatus::Disposed) => UserEncryptionKeysStatus::Disposed,
-        _ => return Err(invalid("invalid UserEncryptionKeysStatus")),
-    };
-    let event_kind = match ProtoKeysEvent::try_from(req.event_kind) {
-        Ok(ProtoKeysEvent::SetScope) => UserEncryptionKeysEventKind::SetScope,
-        Ok(ProtoKeysEvent::AdoptEnrolled) => UserEncryptionKeysEventKind::AdoptEnrolled,
-        Ok(ProtoKeysEvent::MarkUnenrolled) => UserEncryptionKeysEventKind::MarkUnenrolled,
-        Ok(ProtoKeysEvent::MarkRemoved) => UserEncryptionKeysEventKind::MarkRemoved,
-        Ok(ProtoKeysEvent::Dispose) => UserEncryptionKeysEventKind::Dispose,
-        _ => return Err(invalid("invalid UserEncryptionKeysEventKind")),
-    };
+    req: proto::TransitionUserEncryptionKeysRequest,
+) -> Result<proto::TransitionUserEncryptionKeysResponse, ClientError> {
+    let current_status = UserEncryptionKeysStatus::from_wire(req.status)?;
+    let event_kind = UserEncryptionKeysEventKind::from_wire(req.event_kind)?;
     let out = transition_user_encryption_keys(
         current_status,
         decode_scope(req.current_scope),
@@ -173,15 +127,9 @@ pub(crate) fn handle_user_encryption_keys(
         req.event_key_count,
         req.keys_equal,
     );
-    let status = match out.status {
-        UserEncryptionKeysStatus::Unhydrated => ProtoKeysStatus::Unhydrated,
-        UserEncryptionKeysStatus::Unenrolled => ProtoKeysStatus::Unenrolled,
-        UserEncryptionKeysStatus::Enrolled => ProtoKeysStatus::Enrolled,
-        UserEncryptionKeysStatus::Removed => ProtoKeysStatus::Removed,
-        UserEncryptionKeysStatus::Disposed => ProtoKeysStatus::Disposed,
-    };
-    Ok(TransitionUserEncryptionKeysResponse {
-        status: status.into(),
+    let status = out.status.to_wire();
+    Ok(proto::TransitionUserEncryptionKeysResponse {
+        status,
         scope: Some(encode_scope(out.scope)),
         use_event_keys: out.use_event_keys,
         changed: out.changed,

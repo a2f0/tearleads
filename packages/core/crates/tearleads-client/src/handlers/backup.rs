@@ -1,17 +1,7 @@
 //! RPC handler for `tearleads.client.v1.ClientBackupService`.
 
-use tearleads_proto::client::v1::{
-    self as proto, BackupCreateKind as ProtoCreateKind, BackupSqlFieldMessage, BackupSqlRowMessage,
-    BackupSqlValueMessage, BackupTableMessage, BuildBackupChunkAadRequest,
-    BuildBackupChunkAadResponse, DeriveBackupChunkIvRequest, DeriveBackupChunkIvResponse,
-    DocumentPurgeConflictInfo, EncodeBackupChunkHeaderRequest, EncodeBackupChunkHeaderResponse,
-    EncodeBackupFileHeaderRequest, EncodeBackupFileHeaderResponse, MergeSecurityAnchorTableRequest,
-    MergeSecurityAnchorTableResponse, ParseBackupChunkHeaderRequest,
-    ParseBackupChunkHeaderResponse, ParseBackupFileHeaderRequest, ParseBackupFileHeaderResponse,
-    SecurityAnchorKind, ValidateBackupCreateStatementRequest,
-    ValidateBackupCreateStatementResponse, ValidateSecurityIncidentIdentityRequest,
-    ValidateSecurityIncidentIdentityResponse, backup_sql_value_message,
-};
+use tearleads_proto::client::v1 as proto;
+use tearleads_proto::read_variant;
 
 use crate::ClientError;
 use crate::backup::BackupError;
@@ -43,24 +33,28 @@ fn map_backup_err(err: BackupError) -> ClientError {
     }
 }
 
-fn decode_value(message: Option<BackupSqlValueMessage>) -> BackupSqlValue {
+fn decode_value(message: Option<proto::BackupSqlValueMessage>) -> BackupSqlValue {
     match message.and_then(|msg| msg.kind) {
-        Some(backup_sql_value_message::Kind::StringValue(text)) => BackupSqlValue::String(text),
-        Some(backup_sql_value_message::Kind::NumberValue(num)) => BackupSqlValue::Number(num),
-        Some(backup_sql_value_message::Kind::IsNull(_)) | None => BackupSqlValue::Null,
+        Some(proto::backup_sql_value_message::Kind::StringValue(text)) => {
+            BackupSqlValue::String(text)
+        }
+        Some(proto::backup_sql_value_message::Kind::NumberValue(num)) => {
+            BackupSqlValue::Number(num)
+        }
+        Some(proto::backup_sql_value_message::Kind::IsNull(_)) | None => BackupSqlValue::Null,
     }
 }
 
-fn encode_value(value: BackupSqlValue) -> BackupSqlValueMessage {
+fn encode_value(value: BackupSqlValue) -> proto::BackupSqlValueMessage {
     let kind = match value {
-        BackupSqlValue::Null => backup_sql_value_message::Kind::IsNull(true),
-        BackupSqlValue::String(text) => backup_sql_value_message::Kind::StringValue(text),
-        BackupSqlValue::Number(num) => backup_sql_value_message::Kind::NumberValue(num),
+        BackupSqlValue::Null => proto::backup_sql_value_message::Kind::IsNull(true),
+        BackupSqlValue::String(text) => proto::backup_sql_value_message::Kind::StringValue(text),
+        BackupSqlValue::Number(num) => proto::backup_sql_value_message::Kind::NumberValue(num),
     };
-    BackupSqlValueMessage { kind: Some(kind) }
+    proto::BackupSqlValueMessage { kind: Some(kind) }
 }
 
-fn decode_row(msg: BackupSqlRowMessage) -> Result<BackupRow, ClientError> {
+fn decode_row(msg: proto::BackupSqlRowMessage) -> Result<BackupRow, ClientError> {
     let mut seen = tearleads_core::canonical::StringSet::new();
     let mut fields = Vec::with_capacity(msg.fields.len());
     for field in msg.fields {
@@ -75,12 +69,12 @@ fn decode_row(msg: BackupSqlRowMessage) -> Result<BackupRow, ClientError> {
     Ok(BackupRow { fields })
 }
 
-fn encode_row(row: BackupRow) -> BackupSqlRowMessage {
-    BackupSqlRowMessage {
+fn encode_row(row: BackupRow) -> proto::BackupSqlRowMessage {
+    proto::BackupSqlRowMessage {
         fields: row
             .fields
             .into_iter()
-            .map(|(column, value)| BackupSqlFieldMessage {
+            .map(|(column, value)| proto::BackupSqlFieldMessage {
                 column,
                 value: Some(encode_value(value)),
             })
@@ -88,7 +82,7 @@ fn encode_row(row: BackupRow) -> BackupSqlRowMessage {
     }
 }
 
-fn decode_table(msg: BackupTableMessage) -> Result<BackupTable, ClientError> {
+fn decode_table(msg: proto::BackupTableMessage) -> Result<BackupTable, ClientError> {
     let rows = msg
         .rows
         .into_iter()
@@ -102,8 +96,8 @@ fn decode_table(msg: BackupTableMessage) -> Result<BackupTable, ClientError> {
     })
 }
 
-fn encode_table(table: BackupTable) -> BackupTableMessage {
-    BackupTableMessage {
+fn encode_table(table: BackupTable) -> proto::BackupTableMessage {
+    proto::BackupTableMessage {
         name: table.name,
         sql: table.sql,
         columns: table.columns,
@@ -116,8 +110,8 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
 
     fn encode_backup_file_header(
         &self,
-        request: EncodeBackupFileHeaderRequest,
-    ) -> Result<EncodeBackupFileHeaderResponse, Self::Error> {
+        request: proto::EncodeBackupFileHeaderRequest,
+    ) -> Result<proto::EncodeBackupFileHeaderResponse, Self::Error> {
         let kdf_iterations = request.has_kdf_iterations.then_some(request.kdf_iterations);
         let bytes = encode_backup_file_header(
             request.encrypted,
@@ -126,17 +120,17 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
             &request.base_iv,
         )
         .map_err(map_backup_err)?;
-        Ok(EncodeBackupFileHeaderResponse {
+        Ok(proto::EncodeBackupFileHeaderResponse {
             header_bytes: bytes.to_vec(),
         })
     }
 
     fn parse_backup_file_header(
         &self,
-        request: ParseBackupFileHeaderRequest,
-    ) -> Result<ParseBackupFileHeaderResponse, Self::Error> {
+        request: proto::ParseBackupFileHeaderRequest,
+    ) -> Result<proto::ParseBackupFileHeaderResponse, Self::Error> {
         let parsed = parse_backup_file_header(&request.bytes).map_err(map_backup_err)?;
-        Ok(ParseBackupFileHeaderResponse {
+        Ok(proto::ParseBackupFileHeaderResponse {
             version: u32::from(parsed.version),
             flags: u32::from(parsed.flags),
             encrypted: parsed.encrypted,
@@ -149,8 +143,8 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
 
     fn encode_backup_chunk_header(
         &self,
-        request: EncodeBackupChunkHeaderRequest,
-    ) -> Result<EncodeBackupChunkHeaderResponse, Self::Error> {
+        request: proto::EncodeBackupChunkHeaderRequest,
+    ) -> Result<proto::EncodeBackupChunkHeaderResponse, Self::Error> {
         let bytes = encode_backup_chunk_header(
             request.chunk_index,
             request.chunk_type,
@@ -158,18 +152,18 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
             request.payload_length,
         )
         .map_err(map_backup_err)?;
-        Ok(EncodeBackupChunkHeaderResponse {
+        Ok(proto::EncodeBackupChunkHeaderResponse {
             header_bytes: bytes.to_vec(),
         })
     }
 
     fn parse_backup_chunk_header(
         &self,
-        request: ParseBackupChunkHeaderRequest,
-    ) -> Result<ParseBackupChunkHeaderResponse, Self::Error> {
+        request: proto::ParseBackupChunkHeaderRequest,
+    ) -> Result<proto::ParseBackupChunkHeaderResponse, Self::Error> {
         let parsed = parse_backup_chunk_header(&request.bytes, request.expected_chunk_index)
             .map_err(map_backup_err)?;
-        Ok(ParseBackupChunkHeaderResponse {
+        Ok(proto::ParseBackupChunkHeaderResponse {
             payload_length: parsed.payload_length,
             chunk_type: u32::from(parsed.chunk_type),
             chunk_flags: u32::from(parsed.chunk_flags),
@@ -181,49 +175,43 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
 
     fn derive_backup_chunk_iv(
         &self,
-        request: DeriveBackupChunkIvRequest,
-    ) -> Result<DeriveBackupChunkIvResponse, Self::Error> {
+        request: proto::DeriveBackupChunkIvRequest,
+    ) -> Result<proto::DeriveBackupChunkIvResponse, Self::Error> {
         let iv = derive_backup_chunk_iv(&request.base_iv, request.chunk_index)
             .map_err(map_backup_err)?;
-        Ok(DeriveBackupChunkIvResponse { iv: iv.to_vec() })
+        Ok(proto::DeriveBackupChunkIvResponse { iv: iv.to_vec() })
     }
 
     fn build_backup_chunk_aad(
         &self,
-        request: BuildBackupChunkAadRequest,
-    ) -> Result<BuildBackupChunkAadResponse, Self::Error> {
+        request: proto::BuildBackupChunkAadRequest,
+    ) -> Result<proto::BuildBackupChunkAadResponse, Self::Error> {
         let aad = build_backup_chunk_aad(&request.file_header_bytes, &request.chunk_header_bytes)
             .map_err(map_backup_err)?;
-        Ok(BuildBackupChunkAadResponse { aad: aad.to_vec() })
+        Ok(proto::BuildBackupChunkAadResponse { aad: aad.to_vec() })
     }
 
     fn validate_backup_create_statement(
         &self,
-        request: ValidateBackupCreateStatementRequest,
-    ) -> Result<ValidateBackupCreateStatementResponse, Self::Error> {
-        let kind = match ProtoCreateKind::try_from(request.kind) {
-            Ok(ProtoCreateKind::Table) => BackupCreateKind::Table,
-            Ok(ProtoCreateKind::Index) => BackupCreateKind::Index,
-            _ => {
-                return Err(ClientError::InvalidArgument(
-                    "Backup create kind must be TABLE or INDEX".to_owned(),
-                ));
-            }
-        };
+        request: proto::ValidateBackupCreateStatementRequest,
+    ) -> Result<proto::ValidateBackupCreateStatementResponse, Self::Error> {
+        let kind = read_variant!(request.kind, proto::BackupCreateKind => BackupCreateKind {
+            Table, Index,
+        } else "Backup create kind must be TABLE or INDEX");
         let table_name = request
             .has_table_name
             .then_some(request.table_name.as_str());
         let declared_columns =
             validate_create_statement(kind, &request.name, &request.sql, table_name)
                 .map_err(map_backup_err)?;
-        Ok(ValidateBackupCreateStatementResponse { declared_columns })
+        Ok(proto::ValidateBackupCreateStatementResponse { declared_columns })
     }
 
     fn merge_security_anchor_table(
         &self,
-        request: MergeSecurityAnchorTableRequest,
-    ) -> Result<MergeSecurityAnchorTableResponse, Self::Error> {
-        let kind = SecurityAnchorKind::try_from(request.kind).map_err(|_| {
+        request: proto::MergeSecurityAnchorTableRequest,
+    ) -> Result<proto::MergeSecurityAnchorTableResponse, Self::Error> {
+        let kind = proto::SecurityAnchorKind::try_from(request.kind).map_err(|_| {
             ClientError::InvalidArgument("Unsupported security anchor kind".to_owned())
         })?;
         let current = if request.has_current {
@@ -240,30 +228,30 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
         let result = match kind {
             // The answer is the table of this device. What the file says beyond it is no
             // checkpoint, and only the restore of a whole file keeps it.
-            SecurityAnchorKind::AccessManifestCheckpoints => {
+            proto::SecurityAnchorKind::AccessManifestCheckpoints => {
                 merge_access_manifest_checkpoints(current.as_ref(), restored.as_ref())
                     .map(|merged| merged.own)
             }
-            SecurityAnchorKind::PrincipalPolicyCheckpoints => {
+            proto::SecurityAnchorKind::PrincipalPolicyCheckpoints => {
                 merge_principal_policy_checkpoints(current.as_ref(), restored.as_ref())
                     .map(|merged| merged.own)
             }
-            SecurityAnchorKind::TrustedUserIdentityPins => {
+            proto::SecurityAnchorKind::TrustedUserIdentityPins => {
                 merge_trusted_identity_pins(current.as_ref(), restored.as_ref())
             }
-            SecurityAnchorKind::OrganizationFounders => {
+            proto::SecurityAnchorKind::OrganizationFounders => {
                 merge_organization_founders(current.as_ref(), restored.as_ref())
             }
-            SecurityAnchorKind::PrincipalGrantRetirements => {
+            proto::SecurityAnchorKind::PrincipalGrantRetirements => {
                 merge_principal_grant_retirements(current.as_ref(), restored.as_ref())
             }
-            SecurityAnchorKind::DocumentPurgeCheckpoints => {
+            proto::SecurityAnchorKind::DocumentPurgeCheckpoints => {
                 merge_document_purge_checkpoints(current.as_ref(), restored.as_ref())
             }
-            SecurityAnchorKind::SecurityIncidents => {
+            proto::SecurityAnchorKind::SecurityIncidents => {
                 merge_security_incidents(current.as_ref(), restored.as_ref(), request.now_ms)
             }
-            SecurityAnchorKind::Unspecified => {
+            proto::SecurityAnchorKind::Unspecified => {
                 return Err(ClientError::InvalidArgument(
                     "Security anchor kind must be specified".to_owned(),
                 ));
@@ -271,41 +259,43 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
         };
 
         match result {
-            Ok(Some(table)) => Ok(MergeSecurityAnchorTableResponse {
+            Ok(Some(table)) => Ok(proto::MergeSecurityAnchorTableResponse {
                 has_table: true,
                 table: Some(encode_table(table)),
                 has_purge_conflict: false,
                 purge_conflict: None,
             }),
-            Ok(None) => Ok(MergeSecurityAnchorTableResponse {
+            Ok(None) => Ok(proto::MergeSecurityAnchorTableResponse {
                 has_table: false,
                 table: None,
                 has_purge_conflict: false,
                 purge_conflict: None,
             }),
-            Err(BackupError::PurgeConflict(conflict)) => Ok(MergeSecurityAnchorTableResponse {
-                has_table: false,
-                table: None,
-                has_purge_conflict: true,
-                purge_conflict: Some(DocumentPurgeConflictInfo {
-                    document_id: conflict.document_id,
-                    organization_id: conflict.organization_id,
-                    current_document_manifest_hash: conflict.current_document_manifest_hash,
-                    current_purge_event_hash: conflict.current_purge_event_hash,
-                    restored_document_manifest_hash: conflict.restored_document_manifest_hash,
-                    restored_purge_event_hash: conflict.restored_purge_event_hash,
-                }),
-            }),
+            Err(BackupError::PurgeConflict(conflict)) => {
+                Ok(proto::MergeSecurityAnchorTableResponse {
+                    has_table: false,
+                    table: None,
+                    has_purge_conflict: true,
+                    purge_conflict: Some(proto::DocumentPurgeConflictInfo {
+                        document_id: conflict.document_id,
+                        organization_id: conflict.organization_id,
+                        current_document_manifest_hash: conflict.current_document_manifest_hash,
+                        current_purge_event_hash: conflict.current_purge_event_hash,
+                        restored_document_manifest_hash: conflict.restored_document_manifest_hash,
+                        restored_purge_event_hash: conflict.restored_purge_event_hash,
+                    }),
+                })
+            }
             Err(err) => Err(map_backup_err(err)),
         }
     }
 
     fn validate_security_incident_identity(
         &self,
-        request: ValidateSecurityIncidentIdentityRequest,
-    ) -> Result<ValidateSecurityIncidentIdentityResponse, Self::Error> {
+        request: proto::ValidateSecurityIncidentIdentityRequest,
+    ) -> Result<proto::ValidateSecurityIncidentIdentityResponse, Self::Error> {
         let row = request.row.map(decode_row).transpose()?.unwrap_or_default();
         validate_security_incident_identity(&row).map_err(map_backup_err)?;
-        Ok(ValidateSecurityIncidentIdentityResponse { valid: true })
+        Ok(proto::ValidateSecurityIncidentIdentityResponse { valid: true })
     }
 }

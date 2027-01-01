@@ -1,11 +1,7 @@
 //! Protobuf RPC handler for `tearleads.client.v1.ClientEngineService`.
 
-use tearleads_proto::client::v1::{
-    BulkCryptoBackend as ProtoBulkCryptoBackend, ClientEngineServiceHandler,
-    EvaluateCapabilitiesRequest, EvaluateCapabilitiesResponse, GetEngineInfoRequest,
-    GetEngineInfoResponse, KeyMaterialStorage as ProtoKeyMaterialStorage,
-    StorageBackend as ProtoStorageBackend, TargetPlatform as ProtoTargetPlatform,
-};
+use tearleads_proto::client::v1 as proto;
+use tearleads_proto::{WireEnum, read_variant, wire_enums};
 
 use crate::capabilities::{
     HostCapabilities, KeyMaterialStorage, StorageBackend, TargetPlatform, evaluate_capabilities,
@@ -13,16 +9,24 @@ use crate::capabilities::{
 use crate::ports::{BulkCryptoBackend, SUPPORTED_PORT_NAMES};
 use crate::{CLIENT_ENGINE_ABI_VERSION, CLIENT_VERSION, ClientError};
 
+wire_enums! {
+    TargetPlatform = proto::TargetPlatform {
+        Web, Capacitor, Electrobun, Cli, Native,
+    } else "target_platform must be specified";
+    StorageBackend = proto::StorageBackend { OpfsWorker, NativeSqlite, InMemory };
+    BulkCryptoBackend = proto::BulkCryptoBackend { WebCrypto, NativeRust };
+}
+
 pub(super) struct ClientEngineHandler;
 
-impl ClientEngineServiceHandler for ClientEngineHandler {
+impl proto::ClientEngineServiceHandler for ClientEngineHandler {
     type Error = ClientError;
 
     fn get_engine_info(
         &self,
-        _request: GetEngineInfoRequest,
-    ) -> Result<GetEngineInfoResponse, Self::Error> {
-        Ok(GetEngineInfoResponse {
+        _request: proto::GetEngineInfoRequest,
+    ) -> Result<proto::GetEngineInfoResponse, Self::Error> {
+        Ok(proto::GetEngineInfoResponse {
             client_version: CLIENT_VERSION.to_owned(),
             core_version: tearleads_core::CORE_VERSION.to_owned(),
             engine_abi_version: CLIENT_ENGINE_ABI_VERSION,
@@ -35,64 +39,35 @@ impl ClientEngineServiceHandler for ClientEngineHandler {
 
     fn evaluate_capabilities(
         &self,
-        request: EvaluateCapabilitiesRequest,
-    ) -> Result<EvaluateCapabilitiesResponse, Self::Error> {
+        request: proto::EvaluateCapabilitiesRequest,
+    ) -> Result<proto::EvaluateCapabilitiesResponse, Self::Error> {
         let matrix = request.capabilities.ok_or_else(|| {
             ClientError::InvalidArgument("capabilities matrix is required".to_owned())
         })?;
 
-        let target_platform = match ProtoTargetPlatform::try_from(matrix.target_platform) {
-            Ok(ProtoTargetPlatform::Web) => TargetPlatform::Web,
-            Ok(ProtoTargetPlatform::Capacitor) => TargetPlatform::Capacitor,
-            Ok(ProtoTargetPlatform::Electrobun) => TargetPlatform::Electrobun,
-            Ok(ProtoTargetPlatform::Cli) => TargetPlatform::Cli,
-            Ok(ProtoTargetPlatform::Native) => TargetPlatform::Native,
-            Ok(ProtoTargetPlatform::Unspecified) | Err(_) => {
-                return Err(ClientError::InvalidArgument(
-                    "target_platform must be specified".to_owned(),
-                ));
-            }
-        };
-
-        let storage_backend = match ProtoStorageBackend::try_from(matrix.storage_backend) {
-            Ok(ProtoStorageBackend::Unspecified) => None,
-            Ok(ProtoStorageBackend::OpfsWorker) => Some(StorageBackend::OpfsWorker),
-            Ok(ProtoStorageBackend::NativeSqlite) => Some(StorageBackend::NativeSqlite),
-            Ok(ProtoStorageBackend::InMemory) => Some(StorageBackend::InMemory),
-            Err(_) => {
-                return Err(ClientError::InvalidArgument(
-                    "unknown storage_backend value".to_owned(),
-                ));
-            }
-        };
-
-        let bulk_crypto_backend = match ProtoBulkCryptoBackend::try_from(matrix.bulk_crypto_backend)
-        {
-            Ok(ProtoBulkCryptoBackend::Unspecified) => None,
-            Ok(ProtoBulkCryptoBackend::WebCrypto) => Some(BulkCryptoBackend::WebCrypto),
-            Ok(ProtoBulkCryptoBackend::NativeRust) => Some(BulkCryptoBackend::NativeRust),
-            Err(_) => {
-                return Err(ClientError::InvalidArgument(
-                    "unknown bulk_crypto_backend value".to_owned(),
-                ));
-            }
-        };
-
-        let key_material_storage =
-            match ProtoKeyMaterialStorage::try_from(matrix.key_material_storage) {
-                Ok(ProtoKeyMaterialStorage::Unspecified) => None,
-                Ok(ProtoKeyMaterialStorage::NonExtractableCryptoKey) => {
-                    Some(KeyMaterialStorage::NonExtractableCryptoKey)
-                }
-                Ok(ProtoKeyMaterialStorage::NativeKeychain) => {
-                    Some(KeyMaterialStorage::NativeKeychain)
-                }
-                Err(_) => {
-                    return Err(ClientError::InvalidArgument(
-                        "unknown key_material_storage value".to_owned(),
-                    ));
-                }
-            };
+        let target_platform = TargetPlatform::from_wire(matrix.target_platform)?;
+        let storage_backend = read_variant!(matrix.storage_backend, proto::StorageBackend {
+            Unspecified => None,
+            OpfsWorker => Some(StorageBackend::OpfsWorker),
+            NativeSqlite => Some(StorageBackend::NativeSqlite),
+            InMemory => Some(StorageBackend::InMemory),
+        } else "unknown storage_backend value");
+        let bulk_crypto_backend = read_variant!(
+            matrix.bulk_crypto_backend,
+            proto::BulkCryptoBackend {
+                Unspecified => None,
+                WebCrypto => Some(BulkCryptoBackend::WebCrypto),
+                NativeRust => Some(BulkCryptoBackend::NativeRust),
+            } else "unknown bulk_crypto_backend value"
+        );
+        let key_material_storage = read_variant!(
+            matrix.key_material_storage,
+            proto::KeyMaterialStorage {
+                Unspecified => None,
+                NonExtractableCryptoKey => Some(KeyMaterialStorage::NonExtractableCryptoKey),
+                NativeKeychain => Some(KeyMaterialStorage::NativeKeychain),
+            } else "unknown key_material_storage value"
+        );
 
         let evaluation = evaluate_capabilities(&HostCapabilities {
             target_platform,
@@ -113,29 +88,13 @@ impl ClientEngineServiceHandler for ClientEngineHandler {
             native_cache_clear: matrix.native_cache_clear,
         });
 
-        Ok(EvaluateCapabilitiesResponse {
+        Ok(proto::EvaluateCapabilitiesResponse {
             valid: evaluation.valid,
-            resolved_storage_backend: to_proto_storage(evaluation.resolved_storage_backend).into(),
-            resolved_bulk_crypto_backend: to_proto_crypto(evaluation.resolved_bulk_crypto_backend)
-                .into(),
+            resolved_storage_backend: evaluation.resolved_storage_backend.to_wire(),
+            resolved_bulk_crypto_backend: evaluation.resolved_bulk_crypto_backend.to_wire(),
             requires_web_crypto_bulk_aead: evaluation.requires_web_crypto_bulk_aead,
             supports_native_direct_io: evaluation.supports_native_direct_io,
             warnings: evaluation.warnings,
         })
-    }
-}
-
-const fn to_proto_storage(backend: StorageBackend) -> ProtoStorageBackend {
-    match backend {
-        StorageBackend::OpfsWorker => ProtoStorageBackend::OpfsWorker,
-        StorageBackend::NativeSqlite => ProtoStorageBackend::NativeSqlite,
-        StorageBackend::InMemory => ProtoStorageBackend::InMemory,
-    }
-}
-
-const fn to_proto_crypto(backend: BulkCryptoBackend) -> ProtoBulkCryptoBackend {
-    match backend {
-        BulkCryptoBackend::WebCrypto => ProtoBulkCryptoBackend::WebCrypto,
-        BulkCryptoBackend::NativeRust => ProtoBulkCryptoBackend::NativeRust,
     }
 }
