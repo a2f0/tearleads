@@ -22,11 +22,8 @@ use tearleads_proto::viewmodels::v1::{
     ProjectorRowMessage, ValidateDocumentValueRequest, ValidateDocumentValueResponse,
 };
 
+use super::wire::invalid;
 use crate::ViewModelError;
-
-fn invalid(msg: &str) -> ViewModelError {
-    ViewModelError::InvalidArgument(msg.to_owned())
-}
 
 fn decode_raw_fields(
     entries: Vec<ProjectorRawFieldEntry>,

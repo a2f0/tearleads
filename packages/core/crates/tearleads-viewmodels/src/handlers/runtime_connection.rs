@@ -15,6 +15,7 @@ use tearleads_proto::viewmodels::v1::{
     TransitionServerEventsConnectionResponse,
 };
 
+use super::wire::{WireEnum, invalid, wire_enums};
 use crate::ViewModelError;
 use crate::runtime::connection::{
     ContainerInterestBindingEffect, ContainerInterestBindingEvent, ContainerInterestBindingStatus,
@@ -27,8 +28,11 @@ use crate::runtime::seed_runner::{
     SeedActionKind, SeedRunnerEvent, SeedRunnerState, transition_seed_runner,
 };
 
-fn invalid(msg: &str) -> ViewModelError {
-    ViewModelError::InvalidArgument(msg.to_owned())
+wire_enums! {
+    ContainerInterestBindingStatus = ProtoBindingStatus { AwaitingTree, Declared, Unavailable, Stopped }
+    ReconciliationPassStatus = ProtoPassStatus { Queued, Checking, Reading }
+    SeedActionKind = ProtoSeedKind { Continuity, SyncRefusals, DisasterRecovery }
+    ContainerInterestBindingEffect = ProtoBindingEffect { None, Rebind, CloseSocket, MarkUnavailable }
 }
 
 pub(crate) fn handle_server_events_connection(
@@ -103,13 +107,7 @@ pub(crate) fn handle_server_events_connection(
 pub(crate) fn handle_container_interest_binding(
     req: &TransitionContainerInterestBindingRequest,
 ) -> Result<TransitionContainerInterestBindingResponse, ViewModelError> {
-    let status = match ProtoBindingStatus::try_from(req.status) {
-        Ok(ProtoBindingStatus::AwaitingTree) => ContainerInterestBindingStatus::AwaitingTree,
-        Ok(ProtoBindingStatus::Declared) => ContainerInterestBindingStatus::Declared,
-        Ok(ProtoBindingStatus::Unavailable) => ContainerInterestBindingStatus::Unavailable,
-        Ok(ProtoBindingStatus::Stopped) => ContainerInterestBindingStatus::Stopped,
-        _ => return Err(invalid("invalid ContainerInterestBindingStatus")),
-    };
+    let status = ContainerInterestBindingStatus::from_wire(req.status)?;
     let event = match ProtoBindingEvent::try_from(req.event_kind) {
         Ok(ProtoBindingEvent::DeclarationSent) => ContainerInterestBindingEvent::DeclarationSent {
             same_scope: req.same_scope,
@@ -127,21 +125,11 @@ pub(crate) fn handle_container_interest_binding(
         _ => return Err(invalid("invalid ContainerInterestBindingEventKind")),
     };
     let out = transition_container_interest_binding(status, event);
-    let next_status = match out.status {
-        ContainerInterestBindingStatus::AwaitingTree => ProtoBindingStatus::AwaitingTree,
-        ContainerInterestBindingStatus::Declared => ProtoBindingStatus::Declared,
-        ContainerInterestBindingStatus::Unavailable => ProtoBindingStatus::Unavailable,
-        ContainerInterestBindingStatus::Stopped => ProtoBindingStatus::Stopped,
-    };
-    let effect = match out.effect {
-        ContainerInterestBindingEffect::None => ProtoBindingEffect::None,
-        ContainerInterestBindingEffect::Rebind => ProtoBindingEffect::Rebind,
-        ContainerInterestBindingEffect::CloseSocket => ProtoBindingEffect::CloseSocket,
-        ContainerInterestBindingEffect::MarkUnavailable => ProtoBindingEffect::MarkUnavailable,
-    };
+    let next_status = out.status.to_wire();
+    let effect = out.effect.to_wire();
     Ok(TransitionContainerInterestBindingResponse {
-        status: next_status.into(),
-        effect: effect.into(),
+        status: next_status,
+        effect,
         use_next_scope: out.use_next_scope,
         changed: out.changed,
     })
@@ -150,12 +138,7 @@ pub(crate) fn handle_container_interest_binding(
 pub(crate) fn handle_reconciliation_pass(
     req: &TransitionReconciliationPassRequest,
 ) -> Result<TransitionReconciliationPassResponse, ViewModelError> {
-    let status = match ProtoPassStatus::try_from(req.status) {
-        Ok(ProtoPassStatus::Queued) => ReconciliationPassStatus::Queued,
-        Ok(ProtoPassStatus::Checking) => ReconciliationPassStatus::Checking,
-        Ok(ProtoPassStatus::Reading) => ReconciliationPassStatus::Reading,
-        _ => return Err(invalid("invalid ReconciliationPassStatus")),
-    };
+    let status = ReconciliationPassStatus::from_wire(req.status)?;
     let event = match ProtoPassEvent::try_from(req.event_kind) {
         Ok(ProtoPassEvent::Requested) => ReconciliationPassEvent::Requested {
             demanded: req.event_demanded,
@@ -181,13 +164,9 @@ pub(crate) fn handle_reconciliation_pass(
         use_sdk_barrier: req.use_sdk_barrier,
     };
     let out = transition_reconciliation_pass(snap, event);
-    let next_status = match out.next.status {
-        ReconciliationPassStatus::Queued => ProtoPassStatus::Queued,
-        ReconciliationPassStatus::Checking => ProtoPassStatus::Checking,
-        ReconciliationPassStatus::Reading => ProtoPassStatus::Reading,
-    };
+    let next_status = out.next.status.to_wire();
     Ok(TransitionReconciliationPassResponse {
-        status: next_status.into(),
+        status: next_status,
         demanded: out.next.demanded,
         requires_sdk_barrier: out.next.requires_sdk_barrier,
         iteration: out.next.iteration,
@@ -198,35 +177,18 @@ pub(crate) fn handle_reconciliation_pass(
     })
 }
 
-fn decode_seed_kind(raw: i32) -> Result<SeedActionKind, ViewModelError> {
-    match ProtoSeedKind::try_from(raw) {
-        Ok(ProtoSeedKind::Continuity) => Ok(SeedActionKind::Continuity),
-        Ok(ProtoSeedKind::SyncRefusals) => Ok(SeedActionKind::SyncRefusals),
-        Ok(ProtoSeedKind::DisasterRecovery) => Ok(SeedActionKind::DisasterRecovery),
-        _ => Err(invalid("invalid SeedActionKind")),
-    }
-}
-
-const fn encode_seed_kind(kind: SeedActionKind) -> ProtoSeedKind {
-    match kind {
-        SeedActionKind::Continuity => ProtoSeedKind::Continuity,
-        SeedActionKind::SyncRefusals => ProtoSeedKind::SyncRefusals,
-        SeedActionKind::DisasterRecovery => ProtoSeedKind::DisasterRecovery,
-    }
-}
-
 fn decode_seed_state(req: &TransitionSeedRunnerRequest) -> Result<SeedRunnerState, ViewModelError> {
     match ProtoSeedStatus::try_from(req.status) {
         Ok(ProtoSeedStatus::Idle) => Ok(SeedRunnerState::Idle),
         Ok(ProtoSeedStatus::Running) => Ok(SeedRunnerState::Running {
-            kind: decode_seed_kind(req.current_kind)?,
+            kind: SeedActionKind::from_wire(req.current_kind)?,
             run_id: req.current_run_id,
             step: req.current_step.clone(),
             completed: req.current_completed,
             total: req.current_total,
         }),
         Ok(ProtoSeedStatus::Cancelling) => Ok(SeedRunnerState::Cancelling {
-            kind: decode_seed_kind(req.current_kind)?,
+            kind: SeedActionKind::from_wire(req.current_kind)?,
             run_id: req.current_run_id,
             step: req.current_step.clone(),
             completed: req.current_completed,
@@ -236,16 +198,16 @@ fn decode_seed_state(req: &TransitionSeedRunnerRequest) -> Result<SeedRunnerStat
             run_id: req.current_run_id,
         }),
         Ok(ProtoSeedStatus::Completed) => Ok(SeedRunnerState::Completed {
-            kind: decode_seed_kind(req.current_kind)?,
+            kind: SeedActionKind::from_wire(req.current_kind)?,
             summary: req.current_summary.clone(),
             details: req.current_details.clone(),
         }),
         Ok(ProtoSeedStatus::Cancelled) => Ok(SeedRunnerState::Cancelled {
-            kind: decode_seed_kind(req.current_kind)?,
+            kind: SeedActionKind::from_wire(req.current_kind)?,
             summary: req.current_summary.clone(),
         }),
         Ok(ProtoSeedStatus::Failed) => Ok(SeedRunnerState::Failed {
-            kind: decode_seed_kind(req.current_kind)?,
+            kind: SeedActionKind::from_wire(req.current_kind)?,
             error: req.current_error.clone(),
         }),
         _ => Err(invalid("invalid SeedRunnerStatus")),
@@ -275,7 +237,7 @@ fn encode_seed_response(state: SeedRunnerState, changed: bool) -> TransitionSeed
             total,
         } => {
             resp.status = ProtoSeedStatus::Running.into();
-            resp.kind = encode_seed_kind(kind).into();
+            resp.kind = kind.to_wire();
             resp.run_id = run_id;
             resp.step = step;
             resp.completed = completed;
@@ -289,7 +251,7 @@ fn encode_seed_response(state: SeedRunnerState, changed: bool) -> TransitionSeed
             total,
         } => {
             resp.status = ProtoSeedStatus::Cancelling.into();
-            resp.kind = encode_seed_kind(kind).into();
+            resp.kind = kind.to_wire();
             resp.run_id = run_id;
             resp.step = step;
             resp.completed = completed;
@@ -305,18 +267,18 @@ fn encode_seed_response(state: SeedRunnerState, changed: bool) -> TransitionSeed
             details,
         } => {
             resp.status = ProtoSeedStatus::Completed.into();
-            resp.kind = encode_seed_kind(kind).into();
+            resp.kind = kind.to_wire();
             resp.summary = summary;
             resp.details = details;
         }
         SeedRunnerState::Cancelled { kind, summary } => {
             resp.status = ProtoSeedStatus::Cancelled.into();
-            resp.kind = encode_seed_kind(kind).into();
+            resp.kind = kind.to_wire();
             resp.summary = summary;
         }
         SeedRunnerState::Failed { kind, error } => {
             resp.status = ProtoSeedStatus::Failed.into();
-            resp.kind = encode_seed_kind(kind).into();
+            resp.kind = kind.to_wire();
             resp.error = error;
         }
     }
@@ -329,7 +291,7 @@ pub(crate) fn handle_seed_runner(
     let current = decode_seed_state(&req)?;
     let event = match ProtoSeedEvent::try_from(req.event_kind) {
         Ok(ProtoSeedEvent::Start) => SeedRunnerEvent::Start {
-            kind: decode_seed_kind(req.event_action_kind)?,
+            kind: SeedActionKind::from_wire(req.event_action_kind)?,
             run_id: req.event_run_id,
             step: req.event_step,
         },
