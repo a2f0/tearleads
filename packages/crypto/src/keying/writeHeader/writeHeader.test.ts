@@ -1,8 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { userGrant } from "../containerAccess/containerAccessScenario.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
+import { documentKeyingClient } from "../core/documentKeyingClient";
+import { expectSignatureRequired } from "../core/signatureObligations.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import {
   CONTENT_RECORD_ENCRYPTION_SUITE,
@@ -11,6 +13,7 @@ import {
   signWriteHeader,
   verifyWriteHeader,
 } from "../index";
+import { createWriteHeaderFixture } from "./writeHeader.testFixtures";
 import { createDocumentWriteScenario } from "./writeHeaderScenario.testFixtures";
 
 test("write headers are signed, hashed, and verified against expected targets", async () => {
@@ -137,5 +140,27 @@ test("write headers prove document write access through committed targets", asyn
       writerPublicKey: readerSigning.signingPublicKey,
     }),
     "unauthorized",
+  );
+});
+
+test("a write header accepted without its writer's signature is a fault", async () => {
+  const signing = generateSigningSeedAndKeyPair();
+  const header = await createWriteHeaderFixture({
+    accessManifestHash: await fixtureHash("write-access-manifest"),
+    objectId: "document-1",
+    organizationId: "organization-1",
+    signing,
+    targetHash: await fixtureHash("write-targets"),
+    writerUserId: "user-1",
+  });
+  const ask = documentKeyingClient.verifyWriteHeader;
+  await expectSignatureRequired(
+    () =>
+      verifyWriteHeader({ header, writerPublicKey: signing.signingPublicKey }),
+    (change) =>
+      spyOn(documentKeyingClient, "verifyWriteHeader").mockImplementation(
+        (request) => change(ask(request)),
+      ),
+    "@tearleads/core accepted a write header without its writer's signature",
   );
 });

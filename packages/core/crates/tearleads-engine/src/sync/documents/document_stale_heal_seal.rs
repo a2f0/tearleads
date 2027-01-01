@@ -17,8 +17,7 @@ pub(in crate::sync) use crate::sync::documents::document_stale_heal_parse::{
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
 use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
 use crate::sync::keys::crypto_dek_seal::{
-    DocumentDekKeyringEntryInput, SealDocumentDekBridgeInput, seal_document_dek_keyring,
-    seal_document_dek_predecessor_bridge,
+    DocumentDekKeyringEntryInput, seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
 };
 use crate::sync::keys::crypto_dek_wrap::{
     DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget, UnsignedDocumentContentKeyBundle,
@@ -36,6 +35,7 @@ use crate::sync::projections::{
     parse_document_content_key_bundle_wire, query_document_writer_projections,
     verify_signed_document_content_key_bundle,
 };
+use crate::sync::sealing::{EpochKey, SealBridgeInput};
 use crate::sync::transport::coordinator_types::SyncLanePorts;
 use crate::sync::transport::http::SyncHttpClient;
 
@@ -148,14 +148,18 @@ pub(in crate::sync) fn seal_and_sign_healed_bundle<
     let bridge = seal_document_dek_predecessor_bridge(
         crypto,
         rng,
-        &SealDocumentDekBridgeInput {
-            document_id: &spec.document_id,
-            predecessor_epoch: spec.stale_epoch,
-            predecessor_commitment: spec.stale_commitment,
-            predecessor_dek: spec.prior_dek,
-            successor_epoch: spec.next_epoch,
-            successor_commitment: &spec.next_commitment,
-            successor_dek: &spec.new_dek,
+        &SealBridgeInput {
+            object_id: &spec.document_id,
+            predecessor: EpochKey {
+                epoch: spec.stale_epoch,
+                name: spec.stale_commitment,
+                key: spec.prior_dek,
+            },
+            successor: EpochKey {
+                epoch: spec.next_epoch,
+                name: &spec.next_commitment,
+                key: &spec.new_dek,
+            },
         },
     )?;
     let (bridge_json, bridge_hash) = bridge.to_json_with_hash()?;

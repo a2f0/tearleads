@@ -13,13 +13,18 @@ afterEach(cleanup);
 
 function dialogElement(
   mutating: boolean,
-  options: { close?: () => void; isOpen?: boolean } = {},
+  options: {
+    allowed?: boolean;
+    close?: () => void;
+    create?: () => void;
+    isOpen?: boolean;
+  } = {},
 ) {
   return (
     <CreateGroupDialog
-      canCreateGroup
+      canCreateGroup={options.allowed ?? true}
       closeCreateGroupDialog={options.close ?? (() => undefined)}
-      createGroup={() => undefined}
+      createGroup={options.create ?? (() => undefined)}
       error={null}
       groupNameDraft="Operators"
       isOpen={options.isOpen ?? true}
@@ -31,7 +36,7 @@ function dialogElement(
 
 function renderDialog(
   mutating: boolean,
-  options: { close?: () => void; isOpen?: boolean } = {},
+  options: Parameters<typeof dialogElement>[1] = {},
 ) {
   return render(dialogElement(mutating, options));
 }
@@ -85,4 +90,25 @@ test("create group dialog traps Tab focus, guards Escape while mutating, and res
   } finally {
     cleanupOpener();
   }
+});
+
+test("create group dialog submits once, and not while creating or without permission", () => {
+  const create = mock(() => undefined);
+  const view = renderDialog(false, { create });
+  const submit = () => {
+    const form = view.getByRole("dialog").querySelector("form");
+    if (!form) throw new Error("Expected the dialog form.");
+    fireEvent.submit(form);
+  };
+  submit();
+  expect(create).toHaveBeenCalledTimes(1);
+
+  view.rerender(dialogElement(true, { create }));
+  submit();
+  view.rerender(dialogElement(false, { allowed: false, create }));
+  submit();
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(
+    view.getByLabelText(ORG_MANAGER_LABELS.groupName).hasAttribute("disabled"),
+  ).toBe(true);
 });

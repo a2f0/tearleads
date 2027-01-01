@@ -1,32 +1,28 @@
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { bytesToBase64 } from "@tearleads/encoding";
+import { sameBytes } from "../../primitives/sameBytes";
 import {
   AES_256_KEY_BYTES,
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
 import { encodeArtifactJson } from "../core/artifactJson";
-import { serializeKeyingCanonicalJson } from "../core/canonical";
-import { digestHex } from "../core/coreKeying";
+import { keyingDomainBytes } from "../core/canonical";
+import { digestHex, outcomeValue } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
+import { assertDistinctBridgeKeys } from "../core/distinctKeys";
 import { documentKeyingClient } from "../core/documentKeyingClient";
 import { throwVerification } from "../core/shared";
 import {
   assertDocumentContentKeyMatchesCommitment,
-  deriveDocumentContentKeyArtifactSealKey,
+  openDocumentContentKeyArtifact,
+  withDocumentContentKeyArtifactSealKey,
 } from "./documentContentKeyCommitment";
 import {
   DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
   type DocumentContentKeyPredecessorBridge,
-  sameBytes,
 } from "./documentContentKeyTypes";
-import {
-  BRIDGE_BOUND,
-  type BridgeView,
-  bridgeFromView,
-  outcomeValue,
-} from "./documentContentKeyWire";
+import { BRIDGE_BOUND, bridgeFromView } from "./documentContentKeyWire";
 
-const TEXT_ENCODER = new TextEncoder();
 const LABEL = "document content-key predecessor bridge";
 
 /*
@@ -36,26 +32,37 @@ const LABEL = "document content-key predecessor bridge";
  * the document's content keys, which stay here.
  */
 
-function bridgeAdditionalData(input: {
+/** The two epochs a bridge joins, and the commitment of each one's key. */
+interface BridgeBinding {
   readonly documentId: string;
   readonly predecessorEpoch: number;
   readonly predecessorCommitment: string;
   readonly successorEpoch: number;
   readonly successorCommitment: string;
-}): Uint8Array<ArrayBuffer> {
-  return TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.document-content-key-predecessor-bridge.aad",
-      payload: {
-        version: 1,
-        wrappingSuite: DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
-        documentId: input.documentId,
-        predecessorEpoch: input.predecessorEpoch,
-        predecessorCommitment: input.predecessorCommitment,
-        successorEpoch: input.successorEpoch,
-        successorCommitment: input.successorCommitment,
-      },
-    }),
+}
+
+function bridgeBinding(input: BridgeBinding) {
+  return {
+    documentId: input.documentId,
+    predecessorEpoch: input.predecessorEpoch,
+    predecessorCommitment: input.predecessorCommitment,
+    successorEpoch: input.successorEpoch,
+    successorCommitment: input.successorCommitment,
+  };
+}
+
+function bridgeMetadata(input: BridgeBinding) {
+  return {
+    version: 1,
+    wrappingSuite: DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
+    ...bridgeBinding(input),
+  } as const;
+}
+
+function bridgeAdditionalData(input: BridgeBinding): Uint8Array<ArrayBuffer> {
+  return keyingDomainBytes(
+    "tearleads.document-content-key-predecessor-bridge.aad",
+    bridgeMetadata(input),
   );
 }
 
@@ -63,25 +70,10 @@ function bridgeAdditionalData(input: {
  * Holds a bridge about to be created to consecutive epochs of one document
  * under distinct commitments.
  */
-function assertBridgeEpochsAndCommitments(input: {
-  readonly documentId: string;
-  readonly predecessorEpoch: number;
-  readonly predecessorCommitment: string;
-  readonly successorEpoch: number;
-  readonly successorCommitment: string;
-}): void {
+function assertBridgeEpochsAndCommitments(input: BridgeBinding): void {
   const { refusal } =
     documentKeyingClient.checkDocumentContentKeyPredecessorBridgeBinding({
-      binding: encodeArtifactJson(
-        {
-          documentId: input.documentId,
-          predecessorEpoch: input.predecessorEpoch,
-          predecessorCommitment: input.predecessorCommitment,
-          successorEpoch: input.successorEpoch,
-          successorCommitment: input.successorCommitment,
-        },
-        BRIDGE_BOUND,
-      ),
+      binding: encodeArtifactJson(bridgeBinding(input), BRIDGE_BOUND),
     });
   if (refusal !== undefined) {
     throwCoreRefusal(refusal);
@@ -95,7 +87,7 @@ export function normalizeDocumentContentKeyPredecessorBridge(
     documentKeyingClient.normalizeDocumentContentKeyPredecessorBridge({
       bridge: encodeArtifactJson(value, BRIDGE_BOUND),
     });
-  return bridgeFromView(outcomeValue<BridgeView>(outcome));
+  return bridgeFromView(outcomeValue(outcome));
 }
 
 export async function computeDocumentContentKeyPredecessorBridgeHash(
@@ -122,27 +114,12 @@ export async function createDocumentContentKeyPredecessorBridge(input: {
   readonly successorEpoch: number;
   readonly successorCommitment: string;
 }): Promise<DocumentContentKeyPredecessorBridge> {
-  if (
-    input.predecessorContentKey.byteLength !== AES_256_KEY_BYTES ||
-    input.successorContentKey.byteLength !== AES_256_KEY_BYTES
-  ) {
-    throwVerification("invalid_shape", `${LABEL} keys must be 32 bytes`);
-  }
-  if (sameBytes(input.predecessorContentKey, input.successorContentKey)) {
-    throwVerification(
-      "key_epoch_reuse",
-      `${LABEL} must use distinct key material`,
-    );
-  }
-  const metadata = {
-    version: 1,
-    wrappingSuite: DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
-    documentId: input.documentId,
-    predecessorEpoch: input.predecessorEpoch,
-    predecessorCommitment: input.predecessorCommitment,
-    successorEpoch: input.successorEpoch,
-    successorCommitment: input.successorCommitment,
-  } as const;
+  assertDistinctBridgeKeys(
+    LABEL,
+    input.predecessorContentKey,
+    input.successorContentKey,
+  );
+  const metadata = bridgeMetadata(input);
   assertBridgeEpochsAndCommitments(metadata);
   await assertDocumentContentKeyMatchesCommitment({
     contentKey: input.predecessorContentKey,
@@ -156,37 +133,37 @@ export async function createDocumentContentKeyPredecessorBridge(input: {
     contentKeyEpoch: input.successorEpoch,
     documentId: input.documentId,
   });
-  const sealKey = deriveDocumentContentKeyArtifactSealKey({
-    contentKey: input.successorContentKey,
-    contentKeyEpoch: input.successorEpoch,
-    documentId: input.documentId,
-    purpose: "predecessor-bridge",
-  });
-  let encrypted: Awaited<ReturnType<typeof encryptWithDek>>;
-  try {
-    encrypted = await encryptWithDek(
-      input.predecessorContentKey,
-      sealKey,
-      bridgeAdditionalData(metadata),
-    );
-    const roundTripped = await decryptWithDek(
-      encrypted,
-      sealKey,
-      bridgeAdditionalData(metadata),
-    );
-    try {
-      if (!sameBytes(roundTripped, input.predecessorContentKey)) {
-        throwVerification(
-          "hash_mismatch",
-          `${LABEL} failed local round-trip verification`,
-        );
+  const encrypted = await withDocumentContentKeyArtifactSealKey(
+    {
+      contentKey: input.successorContentKey,
+      contentKeyEpoch: input.successorEpoch,
+      documentId: input.documentId,
+      purpose: "predecessor-bridge",
+    },
+    async (sealKey) => {
+      const sealed = await encryptWithDek(
+        input.predecessorContentKey,
+        sealKey,
+        bridgeAdditionalData(metadata),
+      );
+      const roundTripped = await decryptWithDek(
+        sealed,
+        sealKey,
+        bridgeAdditionalData(metadata),
+      );
+      try {
+        if (!sameBytes(roundTripped, input.predecessorContentKey)) {
+          throwVerification(
+            "hash_mismatch",
+            `${LABEL} failed local round-trip verification`,
+          );
+        }
+      } finally {
+        roundTripped.fill(0);
       }
-    } finally {
-      roundTripped.fill(0);
-    }
-  } finally {
-    sealKey.fill(0);
-  }
+      return sealed;
+    },
+  );
   return {
     ...metadata,
     iv: bytesToBase64(encrypted.iv),
@@ -217,30 +194,17 @@ export async function unwrapDocumentContentKeyPredecessorBridge(input: {
     contentKeyEpoch: bridge.successorEpoch,
     documentId: bridge.documentId,
   });
-  const sealKey = deriveDocumentContentKeyArtifactSealKey({
-    contentKey: input.successorContentKey,
-    contentKeyEpoch: bridge.successorEpoch,
-    documentId: bridge.documentId,
-    purpose: "predecessor-bridge",
-  });
-  let predecessorKey: Uint8Array;
-  try {
-    predecessorKey = await decryptWithDek(
-      {
-        iv: base64ToBytes(bridge.iv),
-        ciphertext: base64ToBytes(bridge.wrappedKey),
-      },
-      sealKey,
-      bridgeAdditionalData(bridge),
-    ).catch(() =>
-      throwVerification(
-        "hash_mismatch",
-        `${LABEL} does not authenticate for its document and content-key epoch`,
-      ),
-    );
-  } finally {
-    sealKey.fill(0);
-  }
+  const predecessorKey = await openDocumentContentKeyArtifact(
+    LABEL,
+    {
+      contentKey: input.successorContentKey,
+      contentKeyEpoch: bridge.successorEpoch,
+      documentId: bridge.documentId,
+      purpose: "predecessor-bridge",
+    },
+    { iv: bridge.iv, ciphertext: bridge.wrappedKey },
+    bridgeAdditionalData(bridge),
+  );
   try {
     if (predecessorKey.byteLength !== AES_256_KEY_BYTES) {
       throwVerification("invalid_shape", `${LABEL} plaintext must be 32 bytes`);

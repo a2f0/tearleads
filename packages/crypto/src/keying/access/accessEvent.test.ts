@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { fixtureHash } from "../core/canonical.testFixtures";
-import { expectVerificationError } from "../core/verificationError.testFixtures";
+import type { KeyingVerificationCode } from "../core/verificationError";
+import {
+  expectVerificationError,
+  expectVerified,
+} from "../core/verificationError.testFixtures";
 import type { AccessEvent, AccessManifestCheckpoint } from "../index";
 import {
   computeAccessManifestHash,
@@ -30,6 +34,62 @@ const verifySigned = (
     body,
     event,
     signerPublicKey: signingPublicKey,
+    ...changes,
+  });
+
+/** Holds an event changed after it was signed to the refusal `code`. */
+async function expectTamperedRefused(
+  fields: Partial<AccessEvent>,
+  code: KeyingVerificationCode,
+) {
+  const fixture = await createSignedContainerEvent({});
+  const event = { ...fixture.event, ...fields };
+  expectVerificationError(await verifySigned(fixture, { event }), code);
+}
+
+/** Holds an event signed with `overrides` to the refusal `code`. */
+async function expectOverridesRefused(
+  overrides: Partial<AccessEvent>,
+  code: KeyingVerificationCode,
+) {
+  const fixture = await createSignedContainerEvent({ overrides });
+  expectVerificationError(await verifySigned(fixture), code);
+}
+
+/** The first two manifests of one object, each with its checkpoint. */
+async function createCheckpointedPair() {
+  const first = await createVerifiedAccessManifestCheckpointFixture({
+    epoch: 1,
+    previousManifestHash: null,
+  });
+  const second = await createVerifiedAccessManifestCheckpointFixture({
+    epoch: 2,
+    previousManifestHash: first.manifestHash,
+  });
+  return { first, second };
+}
+
+async function createManifestFixture() {
+  const event = await createVerifiedEvent();
+  return { event, ...(await createManifest(event)) };
+}
+
+/** Verifies a manifest against its own hash, with what a test changes. */
+const verifyManifest = (
+  {
+    event,
+    manifest,
+    manifestHash,
+  }: Pick<
+    Awaited<ReturnType<typeof createManifestFixture>>,
+    "event" | "manifest" | "manifestHash"
+  >,
+  changes: Partial<Parameters<typeof verifyAccessManifest>[0]> = {},
+) =>
+  verifyAccessManifest({
+    manifest,
+    expectedManifestHash: manifestHash,
+    event,
     ...changes,
   });
 
@@ -82,106 +142,65 @@ test("verifySignedAccessEvent rejects tampered bodies and wrong domain hashes", 
     "tearleads.keying.document-content-key-targets",
     [{ action: "grant" }],
   );
-  const wrongDomainFixture = await createSignedContainerEvent({
-    overrides: {
-      bodyHash: wrongDomainBodyHash,
-    },
-  });
-  const wrongDomainResult = await verifySigned(wrongDomainFixture);
-  expectVerificationError(wrongDomainResult, "hash_mismatch");
+  await expectOverridesRefused(
+    { bodyHash: wrongDomainBodyHash },
+    "hash_mismatch",
+  );
 });
 
 test("verifySignedAccessEvent rejects bad signatures and wrong signer fingerprints", async () => {
-  const fixture = await createSignedContainerEvent({});
-  const badSignatureResult = await verifySigned(fixture, {
-    event: {
-      ...fixture.event,
-      eventId: "tampered-event-id",
-    },
-  });
-  expectVerificationError(badSignatureResult, "signature_mismatch");
+  await expectTamperedRefused(
+    { eventId: "tampered-event-id" },
+    "signature_mismatch",
+  );
 
   const otherSigning = generateSigningSeedAndKeyPair();
-  const wrongFingerprintFixture = await createSignedContainerEvent({
-    overrides: {
+  await expectOverridesRefused(
+    {
       signerKeyFingerprint: await toFingerprint(otherSigning.signingPublicKey),
     },
-  });
-  const wrongFingerprintResult = await verifySigned(wrongFingerprintFixture);
-  expectVerificationError(wrongFingerprintResult, "signer_mismatch");
+    "signer_mismatch",
+  );
 });
 
 test("verifySignedAccessEvent rejects event/object kind domain mismatches", async () => {
-  const fixture = await createSignedContainerEvent({});
-
-  const result = await verifySigned(fixture, {
-    event: {
-      ...fixture.event,
-      objectKind: "document",
-    },
-  });
-
-  expectVerificationError(result, "object_mismatch");
+  await expectTamperedRefused({ objectKind: "document" }, "object_mismatch");
 });
 
 test("verifyAccessManifest accepts a valid manifest", async () => {
-  const event = await createVerifiedEvent();
-  const { manifest, manifestHash } = await createManifest(event);
-  const result = await verifyAccessManifest({
-    manifest,
-    expectedManifestHash: manifestHash,
-    event,
-    expectedObject: {
-      objectKind: "container",
-      objectId: "container-1",
-    },
-    expectedPreviousManifestHash: event.event.previousManifestHash,
+  const fixture = await createManifestFixture();
+  const result = await verifyManifest(fixture, {
+    expectedObject: { objectKind: "container", objectId: "container-1" },
+    expectedPreviousManifestHash: fixture.event.event.previousManifestHash,
   });
 
-  expect(result.ok).toBe(true);
-  if (result.ok) {
-    expect(result.value.manifestHash).toBe(manifestHash);
-  }
+  expect(expectVerified(result).manifestHash).toBe(fixture.manifestHash);
 });
 
 test("verifyAccessManifest rejects tampered manifest hashes and stale predecessors", async () => {
-  const event = await createVerifiedEvent();
-  const { manifest } = await createManifest(event);
-  const wrongHashResult = await verifyAccessManifest({
-    manifest,
+  const fixture = await createManifestFixture();
+  const wrongHashResult = await verifyManifest(fixture, {
     expectedManifestHash: await fixtureHash("wrong-manifest-hash"),
-    event,
   });
   expectVerificationError(wrongHashResult, "hash_mismatch");
 
-  const stalePredecessorResult = await verifyAccessManifest({
-    manifest,
-    expectedManifestHash: await computeAccessManifestHash(manifest),
-    event,
+  const stalePredecessorResult = await verifyManifest(fixture, {
+    expectedManifestHash: await computeAccessManifestHash(fixture.manifest),
     expectedPreviousManifestHash: await fixtureHash("unexpected-previous"),
   });
   expectVerificationError(stalePredecessorResult, "stale_predecessor");
 });
 
 test("verifyAccessManifest rejects wrong expected object ids", async () => {
-  const event = await createVerifiedEvent();
-  const { manifest, manifestHash } = await createManifest(event);
-  const result = await verifyAccessManifest({
-    manifest,
-    expectedManifestHash: manifestHash,
-    event,
-    expectedObject: {
-      objectKind: "container",
-      objectId: "other-container",
-    },
+  const result = await verifyManifest(await createManifestFixture(), {
+    expectedObject: { objectKind: "container", objectId: "other-container" },
   });
 
   expectVerificationError(result, "object_mismatch");
 });
 
 test("verifyAccessManifest rejects duplicate referenced principal heads", async () => {
-  const event = await createVerifiedEvent();
-  const { manifest } = await createManifest(event);
+  const { manifest } = await createManifestFixture();
   const referencedPrincipalHead = manifest.referencedPrincipalHeads.at(0);
 
   if (!referencedPrincipalHead) {
@@ -202,20 +221,10 @@ test("verifyAccessManifest rejects duplicate referenced principal heads", async 
 });
 
 test("verifyAccessManifest rejects rollback and equivocation against local checkpoints", async () => {
-  const first = await createVerifiedAccessManifestCheckpointFixture({
-    epoch: 1,
-    previousManifestHash: null,
-  });
-  const second = await createVerifiedAccessManifestCheckpointFixture({
-    epoch: 2,
-    previousManifestHash: first.manifestHash,
-  });
+  const { first, second } = await createCheckpointedPair();
   const checkpoint: AccessManifestCheckpoint = second.checkpoint;
 
-  const rollback = await verifyAccessManifest({
-    manifest: first.manifest,
-    expectedManifestHash: first.manifestHash,
-    event: first.event,
+  const rollback = await verifyManifest(first, {
     localCheckpoint: checkpoint,
   });
   expectVerificationError(rollback, "rollback");
@@ -225,46 +234,27 @@ test("verifyAccessManifest rejects rollback and equivocation against local check
     previousManifestHash: first.manifestHash,
     structuralLabel: "alternate-second-structural",
   });
-  const equivocation = await verifyAccessManifest({
-    manifest: alternateSecond.manifest,
-    expectedManifestHash: alternateSecond.manifestHash,
-    event: alternateSecond.event,
+  const equivocation = await verifyManifest(alternateSecond, {
     localCheckpoint: checkpoint,
   });
   expectVerificationError(equivocation, "equivocation");
 });
 
 test("verifyAccessManifest requires a verified predecessor chain to advance past a checkpoint gap", async () => {
-  const first = await createVerifiedAccessManifestCheckpointFixture({
-    epoch: 1,
-    previousManifestHash: null,
-  });
-  const second = await createVerifiedAccessManifestCheckpointFixture({
-    epoch: 2,
-    previousManifestHash: first.manifestHash,
-  });
+  const { first, second } = await createCheckpointedPair();
   const third = await createVerifiedAccessManifestCheckpointFixture({
     epoch: 3,
     previousManifestHash: second.manifestHash,
   });
 
-  const missingProof = await verifyAccessManifest({
-    manifest: third.manifest,
-    expectedManifestHash: third.manifestHash,
-    event: third.event,
+  const missingProof = await verifyManifest(third, {
     localCheckpoint: first.checkpoint,
   });
   expectVerificationError(missingProof, "stale_predecessor");
 
-  const withProof = await verifyAccessManifest({
-    manifest: third.manifest,
-    expectedManifestHash: third.manifestHash,
-    event: third.event,
+  const withProof = await verifyManifest(third, {
     localCheckpoint: first.checkpoint,
     checkpointPredecessors: [second],
   });
-  expect(withProof.ok).toBe(true);
-  if (withProof.ok) {
-    expect(withProof.value.checkpoint).toEqual(third.checkpoint);
-  }
+  expect(expectVerified(withProof).checkpoint).toEqual(third.checkpoint);
 });

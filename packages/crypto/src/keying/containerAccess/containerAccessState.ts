@@ -1,8 +1,14 @@
 import { listArtifactBound } from "../access/accessWire";
-import { encodeArtifactJson } from "../core/artifactJson";
+import {
+  encodeArtifactJson,
+  type KeyingArtifactBound,
+} from "../core/artifactJson";
 import { containerKeyingClient } from "../core/containerKeyingClient";
-import { digestHex, recordArtifactBound } from "../core/coreKeying";
-import { throwCoreRefusal } from "../core/coreRefusal";
+import {
+  digestHex,
+  outcomeValue,
+  recordArtifactBound,
+} from "../core/coreKeying";
 import type {
   ContainerAccessKeyState,
   ContainerAccessManifest,
@@ -34,30 +40,29 @@ export async function computeContainerAccessStructuralHash(
   return digestHex(outcome);
 }
 
+function partHash(
+  part: "directGrants" | "keyState",
+  value: unknown,
+  bound: KeyingArtifactBound,
+): string {
+  const { outcome } = containerKeyingClient.containerAccessPartHash({
+    part: { case: part, value: encodeArtifactJson(value, bound) },
+  });
+  return digestHex(outcome);
+}
+
 /** The hash a container access manifest commits to as its `grantRoot`. */
 export async function computeContainerDirectGrantRoot(
   grants: readonly ContainerDirectGrant[],
 ): Promise<string> {
-  const { outcome } = containerKeyingClient.containerAccessPartHash({
-    part: {
-      case: "directGrants",
-      value: encodeArtifactJson(grants, GRANTS_BOUND),
-    },
-  });
-  return digestHex(outcome);
+  return partHash("directGrants", grants, GRANTS_BOUND);
 }
 
 /** The hash a container access manifest commits to as its `keyTargetHash`. */
 export async function computeContainerAccessKeyTargetHash(
   keyState: ContainerAccessKeyState,
 ): Promise<string> {
-  const { outcome } = containerKeyingClient.containerAccessPartHash({
-    part: {
-      case: "keyState",
-      value: encodeArtifactJson(keyState, KEY_STATE_BOUND),
-    },
-  });
-  return digestHex(outcome);
+  return partHash("keyState", keyState, KEY_STATE_BOUND);
 }
 
 /**
@@ -70,7 +75,5 @@ export async function deriveContainerAccessManifest(
   const { outcome } = containerKeyingClient.deriveContainerAccessManifest({
     state: encodeArtifactJson(state, STATE_BOUND),
   });
-  return outcome.case === "value"
-    ? manifestFromDerived(outcome.value)
-    : throwCoreRefusal(outcome.value);
+  return manifestFromDerived(outcomeValue(outcome));
 }

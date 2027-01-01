@@ -2,7 +2,7 @@ import { listArtifactBound } from "../access/accessWire";
 import { encodeArtifactJson } from "../core/artifactJson";
 import type { KeyingCanonicalJson } from "../core/canonicalJsonTypes";
 import { containerKeyingClient } from "../core/containerKeyingClient";
-import { throwCoreRefusal } from "../core/coreRefusal";
+import { outcomeValue } from "../core/coreKeying";
 import type { ContainerAccessEventBody } from "./containerAccessTypes";
 import { bodyFromValue } from "./containerAccessWire";
 
@@ -19,7 +19,5 @@ export function normalizeContainerAccessEventBody(
   const { outcome } = containerKeyingClient.normalizeContainerAccessEventBody({
     body: encodeArtifactJson(value, BODY_BOUND),
   });
-  return outcome.case === "value"
-    ? bodyFromValue(outcome.value)
-    : throwCoreRefusal(outcome.value);
+  return bodyFromValue(outcomeValue(outcome));
 }

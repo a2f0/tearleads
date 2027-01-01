@@ -1,12 +1,9 @@
 import { hkdfSha256Key } from "../../primitives/hashClient";
 import { hexToBytes } from "../../primitives/hex";
 import { AES_256_KEY_BYTES } from "../../primitives/symmetric";
+import { keyingDomainBytes } from "../core/canonical";
 import { throwVerification } from "../core/shared";
-import {
-  openDeviceField,
-  sealDeviceField,
-  sealedDeviceFieldAad,
-} from "./sealedDeviceField";
+import { openDeviceField, sealDeviceField } from "./sealedDeviceField";
 import {
   decodeUserDeviceDescriptor,
   encodeUserDeviceDescriptor,
@@ -46,7 +43,7 @@ function pairingDescriptorKey(pairingNonceHex: string): Uint8Array {
 }
 
 function additionalData(deviceId: string): Uint8Array {
-  return sealedDeviceFieldAad("tearleads.device-pairing.descriptor.aad", {
+  return keyingDomainBytes("tearleads.device-pairing.descriptor.aad", {
     version: 1,
     deviceId,
   });

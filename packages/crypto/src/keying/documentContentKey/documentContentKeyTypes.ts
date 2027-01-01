@@ -1,4 +1,5 @@
 import { sha256 } from "../../primitives/hashClient";
+import { sameBytes } from "../../primitives/sameBytes";
 import { verifiedBrandValue } from "../core/keyingVerifiedBrand";
 
 export const DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE =
@@ -55,13 +56,6 @@ const verifiedKeyringEntries = new WeakMap<
   object,
   VerifiedKeyringEntryRecord
 >();
-
-export function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
-  return (
-    left.byteLength === right.byteLength &&
-    left.every((byte, index) => byte === right[index])
-  );
-}
 
 export function makeVerifiedDocumentContentKeyKeyringEntry(
   entry: DocumentContentKeyKeyringEntry,

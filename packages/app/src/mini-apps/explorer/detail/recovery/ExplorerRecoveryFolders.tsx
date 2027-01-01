@@ -3,17 +3,14 @@ import type {
   LocalSyncNotice,
   RecoveryFolder,
 } from "@tearleads/client-sdk";
-import { type MouseEvent, useId, useRef } from "react";
+import type { MouseEvent } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalForm,
+  MiniAppFormDialog,
   MiniAppModalHighlight,
-  MiniAppModalPanel,
   MiniAppNoticeBanner,
   MiniAppStatus,
-  useModalEscapeAndFocusRestore,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
 import { getLocalSyncNoticePresentation } from "../../shared/syncAttentionPresentation";
@@ -108,48 +105,22 @@ function RecoveryDiscardDialog(params: {
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const { busy, confirm, onCancel, onConfirm } = params;
-  const titleId = useId();
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef, {
-    escapeDisabled: busy,
-  });
-
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-      >
-        <MiniAppModalForm
-          onSubmit={(event) => {
-            event.preventDefault();
-            onConfirm();
-          }}
-        >
-          <h2 id={titleId}>Discard local folder copy?</h2>
-          <MiniAppStatus>
-            This permanently removes saved metadata and queued edits for{" "}
-            <MiniAppModalHighlight>{confirm.name}</MiniAppModalHighlight>, and
-            cancels pending links to this folder. Documents and remote data are
-            kept.
-          </MiniAppStatus>
-          <MiniAppActions>
-            <MiniAppButton
-              ref={cancelButtonRef}
-              disabled={busy}
-              onClick={onCancel}
-            >
-              Cancel
-            </MiniAppButton>
-            <MiniAppButton disabled={busy} type="submit">
-              Discard local copy
-            </MiniAppButton>
-          </MiniAppActions>
-        </MiniAppModalForm>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+    <MiniAppFormDialog
+      busy={params.busy}
+      cancelLabel="Cancel"
+      onCancel={params.onCancel}
+      onSubmit={params.onConfirm}
+      submitLabel="Discard local copy"
+      title="Discard local folder copy?"
+    >
+      <MiniAppStatus>
+        This permanently removes saved metadata and queued edits for{" "}
+        <MiniAppModalHighlight>{params.confirm.name}</MiniAppModalHighlight>,
+        and cancels pending links to this folder. Documents and remote data are
+        kept.
+      </MiniAppStatus>
+    </MiniAppFormDialog>
   );
 }
 

@@ -3,7 +3,8 @@ import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
-import { verifySignedAccessEvent } from "../index";
+import { expectVerified } from "../core/verificationError.testFixtures";
+import { type VerifiedAccessEvent, verifySignedAccessEvent } from "../index";
 import {
   createVerifiedContainerAccessEvent,
   createVerifiedDocumentAccessEvent,
@@ -11,6 +12,18 @@ import {
 
 // The fixture brands its own event as verified without running the verifier;
 // this pins that shortcut to what the verifier returns for the same event.
+async function expectVerifierAgrees(
+  verified: VerifiedAccessEvent,
+  signer: ReturnType<typeof generateSigningSeedAndKeyPair>,
+) {
+  const result = await verifySignedAccessEvent({
+    body: verified.body,
+    event: verified.event,
+    signerPublicKey: signer.signingPublicKey,
+  });
+  expect(expectVerified(result)).toEqual(verified);
+}
+
 test("a fixture-verified access event equals the verifier's result", async () => {
   const signer = generateSigningSeedAndKeyPair();
   const verified = await createVerifiedContainerAccessEvent({
@@ -42,16 +55,7 @@ test("a fixture-verified access event equals the verifier's result", async () =>
     signerUserId: "user-1",
   });
 
-  const result = await verifySignedAccessEvent({
-    body: verified.body,
-    event: verified.event,
-    signerPublicKey: signer.signingPublicKey,
-  });
-
-  expect(result.ok).toBe(true);
-  if (result.ok) {
-    expect(result.value).toEqual(verified);
-  }
+  await expectVerifierAgrees(verified, signer);
 });
 
 test("a fixture-verified document access event equals the verifier's result", async () => {
@@ -72,14 +76,5 @@ test("a fixture-verified document access event equals the verifier's result", as
     signerUserId: "user-1",
   });
 
-  const result = await verifySignedAccessEvent({
-    body: verified.body,
-    event: verified.event,
-    signerPublicKey: signer.signingPublicKey,
-  });
-
-  expect(result.ok).toBe(true);
-  if (result.ok) {
-    expect(result.value).toEqual(verified);
-  }
+  await expectVerifierAgrees(verified, signer);
 });

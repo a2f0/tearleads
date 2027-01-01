@@ -1,8 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import type {
-  OrganizationDirectoryUser,
-  OrganizationGroupSummary,
-} from "@tearleads/client-sdk";
 import {
   act,
   cleanup,
@@ -13,74 +9,35 @@ import {
   within,
 } from "@testing-library/react";
 import { useState } from "react";
-import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
+import {
+  createDirectoryFixture,
+  createRosterUserFixture,
+} from "../../../../test/helpers/org-manager/directoryFixtures";
+import {
+  createGroupFixture,
+  makeGroupDetailProps,
+  RoutedGroupDetailSection,
+} from "../../../../test/helpers/org-manager/groupFixtures";
 import type { NamedGrants } from "../grants/namedGrants";
 import {
   groupDisplayName,
   groupSignedName,
   ORG_MANAGER_LABELS,
 } from "../labels";
-import { GroupDetailSection } from "./GroupDetailSection";
-
-const RoutedGroupDetailSection = withOrgManagerRoute(GroupDetailSection, {
-  groupId: "group-1",
-  tab: "members",
-  view: "groups",
-});
 
 afterEach(cleanup);
 
 const MEMBER_ACTIONS_NAME = /^Actions for /u;
 
-const group: OrganizationGroupSummary = {
-  createdAt: "2026-05-20T12:00:00.000Z",
-  currentState: {
-    keyEpoch: 2,
-    keyFingerprint: "group-key-fingerprint",
-    memberCount: 0,
-    stateHash: "group-state-hash",
-    version: 3,
-  },
-  groupId: "550e8400-e29b-41d4-a716-446655440010",
-  isBuiltin: true,
-  name: "Admins",
-  nameUnreadable: false,
-  organizationId: "organization-1",
-};
-
-const owner: OrganizationDirectoryUser = {
-  userId: "owner",
+const group = createGroupFixture();
+const owner = createRosterUserFixture({
   isPersonalOrganizationOwner: true,
-  isSelf: false,
-  status: "active",
-  createdAt: group.createdAt,
-  joinedAt: group.createdAt,
-  leaveRequest: null,
-  updatedAt: group.createdAt,
-  profileDocumentId: null,
-  disabledAt: null,
-  disabledByUserId: null,
-  twoFactorRequired: false,
-  signingKeyFingerprint: "signing-fingerprint",
-  encapsulationKeyFingerprint: "kem-fingerprint",
-};
+  userId: "owner",
+});
 
-const memberControlProps = {
-  addUser: () => undefined,
-  addUserId: "",
-  addableUsers: [],
+const memberControlProps = makeGroupDetailProps({
   canMutateSelectedGroup: true,
-  canRevokeGrants: false,
-  directory: {
-    organizationId: group.organizationId,
-    currentUser: { isOrgAdmin: true },
-    profileDocumentId: null,
-    users: [owner],
-  },
-  grants: null,
-  grantsPending: false,
-  groupPolicyHistory: null,
-  memberGroupId: null,
+  directory: createDirectoryFixture({ users: [owner] }),
   members: {
     groupId: group.groupId,
     organizationId: group.organizationId,
@@ -90,17 +47,9 @@ const memberControlProps = {
     })),
   },
   memberUserIds: new Set(["owner", "peer"]),
-  mutating: false,
-  pending: false,
-  openGrantRoute: () => undefined,
-  openGroupContextMenu: () => undefined,
-  openRosterUser: () => undefined,
-  removeMember: () => undefined,
-  revokeGrant: () => undefined,
   selectedGroup: group,
-  setAddUserId: () => undefined,
   userId: "peer",
-};
+});
 
 // Opens the member's row menu through its kebab and returns the Remove item.
 // The list keeps one menu, so opening the next row's replaces this one.

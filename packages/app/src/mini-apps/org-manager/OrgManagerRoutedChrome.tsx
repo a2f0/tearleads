@@ -2,7 +2,7 @@ import {
   useWindowTitleBarAction,
   useWindowToolbarReservation,
 } from "@tearleads/windowing";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import {
   UserPlusIcon,
   UsersThreeIcon,
@@ -13,6 +13,30 @@ import type { OrgManagerView } from "./routes";
 
 const NEW_GROUP_TOOLBAR_ICON = <UsersThreeIcon aria-hidden size={18} />;
 const IMPORT_USER_TOOLBAR_ICON = <UserPlusIcon aria-hidden size={18} />;
+
+/** One route's own toolbar action, absent on every other route. */
+function useRouteToolbarAction({
+  disabled,
+  icon,
+  id,
+  label,
+  onClick,
+  shown,
+}: {
+  disabled: boolean;
+  icon: ReactNode;
+  id: string;
+  label: string;
+  onClick: () => void;
+  shown: boolean;
+}) {
+  const action = useMemo(
+    () =>
+      shown ? { disabled, icon, id, label, onClick, priority: 100 } : null,
+    [disabled, icon, id, label, onClick, shown],
+  );
+  useWindowTitleBarAction(action);
+}
 
 /**
  * Registers org-manager's window toolbar chrome. The title-bar actions are
@@ -58,39 +82,6 @@ export function useOrgManagerRoutedChromeActions({
   // no menu items either) does not carry a lone empty bar.
   useWindowToolbarReservation(canLoadAuthenticatedOrgData);
 
-  const showNewGroup = canLoadAuthenticatedOrgData && view === "groups";
-  const newGroupDisabled = !canCreateGroup || loading || mutating;
-  const newGroupAction = useMemo(
-    () =>
-      showNewGroup
-        ? {
-            disabled: newGroupDisabled,
-            icon: NEW_GROUP_TOOLBAR_ICON,
-            id: "org-manager-new-group-toolbar",
-            label: ORG_MANAGER_LABELS.newGroupAction,
-            onClick: openCreateGroupDialog,
-            priority: 100,
-          }
-        : null,
-    [newGroupDisabled, openCreateGroupDialog, showNewGroup],
-  );
-
-  const showImportUser = canLoadAuthenticatedOrgData && view === "directory";
-  const importUserDisabled = !canImportRosterUser || loading || mutating;
-  const importUserAction = useMemo(
-    () =>
-      showImportUser
-        ? {
-            disabled: importUserDisabled,
-            icon: IMPORT_USER_TOOLBAR_ICON,
-            id: "org-manager-import-user-toolbar",
-            label: ORG_MANAGER_LABELS.importUserAction,
-            onClick: openImportUserDialog,
-            priority: 100,
-          }
-        : null,
-    [importUserDisabled, openImportUserDialog, showImportUser],
-  );
   // A link can name a detail that nobody is signed in to see.
   const detailBackAction = useMemo(
     () =>
@@ -101,6 +92,20 @@ export function useOrgManagerRoutedChromeActions({
   );
 
   useMiniAppDetailBackAction(detailBackAction);
-  useWindowTitleBarAction(newGroupAction);
-  useWindowTitleBarAction(importUserAction);
+  useRouteToolbarAction({
+    disabled: !canCreateGroup || loading || mutating,
+    icon: NEW_GROUP_TOOLBAR_ICON,
+    id: "org-manager-new-group-toolbar",
+    label: ORG_MANAGER_LABELS.newGroupAction,
+    onClick: openCreateGroupDialog,
+    shown: canLoadAuthenticatedOrgData && view === "groups",
+  });
+  useRouteToolbarAction({
+    disabled: !canImportRosterUser || loading || mutating,
+    icon: IMPORT_USER_TOOLBAR_ICON,
+    id: "org-manager-import-user-toolbar",
+    label: ORG_MANAGER_LABELS.importUserAction,
+    onClick: openImportUserDialog,
+    shown: canLoadAuthenticatedOrgData && view === "directory",
+  });
 }

@@ -14,11 +14,11 @@ import {
 import { getMiniAppVirtualFrameStyle } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
 import { ORG_MANAGER_LABELS } from "../labels";
-import { useOrgManagerTableColumns } from "../orgManagerTableColumns";
+import { useOrgManagerTableColumns } from "../tables/orgManagerTableColumns";
 import {
   getPolicyHistoryCompactFields,
   POLICY_HISTORY_COLUMN_WIDTHS_STORAGE_KEY,
-  POLICY_HISTORY_TABLE_COLUMNS_CONFIG,
+  POLICY_HISTORY_TABLE_COLUMNS,
   type PolicyHistoryColumnId,
   renderPolicyHistoryCell,
 } from "./policyHistoryColumns";
@@ -101,7 +101,7 @@ export function PolicyHistoryTable({
     }
   }, [focusKey]);
   const { columns, visibleColumnIds } = useOrgManagerTableColumns(
-    POLICY_HISTORY_TABLE_COLUMNS_CONFIG,
+    POLICY_HISTORY_TABLE_COLUMNS,
     { compact },
   );
   const columnWidths = useMiniAppColumnWidths(

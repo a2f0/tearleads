@@ -47,11 +47,15 @@ test("revoke grant confirmation dialog summarizes the grant and confirms", () =>
     />,
   );
 
-  expect(
-    view.getByRole("dialog", {
-      name: ORG_MANAGER_LABELS.revokeGrantConfirmationTitle,
-    }),
-  ).toBeTruthy();
+  const dialog = view.getByRole("dialog", {
+    name: ORG_MANAGER_LABELS.revokeGrantConfirmationTitle,
+  });
+  const message = document.getElementById(
+    dialog.getAttribute("aria-describedby") ?? "",
+  );
+  expect(message?.textContent).toBe(
+    ORG_MANAGER_LABELS.revokeGrantConfirmationMessage,
+  );
   expect(view.getByText("Editors")).toBeTruthy();
   expect(view.getByText("Roadmap")).toBeTruthy();
   expect(view.getByText(ORG_MANAGER_LABELS.accessWrite)).toBeTruthy();

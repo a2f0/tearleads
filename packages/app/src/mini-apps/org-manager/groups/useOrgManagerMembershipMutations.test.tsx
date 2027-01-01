@@ -1,5 +1,8 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { UnverifiedUserIdentityError } from "@tearleads/client-sdk";
+import {
+  type ResolvedUserIdentity,
+  UnverifiedUserIdentityError,
+} from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import * as identityLinks from "../../../providers/identity-links/useIdentityLinks";
 import { ORG_MANAGER_LABELS } from "../labels";
@@ -22,7 +25,7 @@ function openTeam(
   shown: Partial<Params> = {},
 ) {
   const resolveVerified = mock(async () => null);
-  const verifyLink = mock(async () => {
+  const verifyLink = mock(async (): Promise<ResolvedUserIdentity> => {
     throw new Error("A directory selection is not an identity link");
   });
   spyOn(identityLinks, "useIdentityLinks").mockReturnValue({
@@ -161,4 +164,56 @@ test("nobody joins or leaves a group whose name cannot be read", async () => {
   ]);
   expect(addUserToGroup).not.toHaveBeenCalled();
   expect(removeUserFromGroup).not.toHaveBeenCalled();
+});
+
+test("a disabled user joins no group but Members, picked or by their link", async () => {
+  const addUserToGroup = mock(async () => CHANGED);
+  const directory = {
+    currentUser: { isOrgAdmin: true },
+    organizationId: "org-a",
+    profileDocumentId: null,
+    users: [{ status: "disabled", userId: "bob" } as DirectoryUser],
+  };
+  for (const addUserId of ["bob", "link-to-bob"]) {
+    const team = openTeam({ addUserToGroup }, { addUserId, directory });
+    team.verifyLink.mockResolvedValue({
+      userId: "bob",
+    } as ResolvedUserIdentity);
+    await team.addUser();
+    expect(team.setError).toHaveBeenLastCalledWith(
+      ORG_MANAGER_LABELS.userNotFound,
+    );
+    cleanup();
+  }
+  expect(addUserToGroup).not.toHaveBeenCalled();
+
+  const members = openTeam(
+    { addUserToGroup },
+    {
+      addUserId: "link-to-bob",
+      directory,
+      selectedGroupIsMembersGroup: true,
+    },
+  );
+  members.verifyLink.mockResolvedValue({
+    userId: "bob",
+  } as ResolvedUserIdentity);
+  await members.addUser();
+  expect(addUserToGroup).toHaveBeenCalledWith("team", "bob", "Team");
+});
+
+test("a removal that outlives its organization leaves the lists alone", async () => {
+  let active = true;
+  const team = openTeam(
+    {
+      removeUserFromGroup: async () => {
+        active = false;
+        return CHANGED;
+      },
+    },
+    { isOperationActive: () => active },
+  );
+  await team.removeMember("bob");
+  expect(active).toBe(false);
+  expect(team.refreshDirectoryAndGroups).not.toHaveBeenCalled();
 });

@@ -1,5 +1,6 @@
 import { test } from "bun:test";
 import { expectManifestVectorFile } from "../access/manifestVectors.testFixtures";
+import { recordedFrom } from "../core/keyingVectors.testFixtures";
 import { verifyContainerAccessManifest } from "./containerAccess";
 import { containerAccessManifestEvidence } from "./containerAccessEvidence";
 import { CREATE_SCENES } from "./containerAccessManifestVectorCreates.testFixtures";
@@ -34,8 +35,7 @@ test("container access manifests answer as their recorded vectors say", async ()
     [
       "verifyContainerAccessManifest. `input` is what the verifier is handed",
       "and `crossing` what of it the core reads.",
-      "Recorded from packages/crypto/src/keying/containerAccess at f048d88be,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("containerAccess", "f048d88be"),
     ],
     "verifyContainerAccessManifest",
     scenes,

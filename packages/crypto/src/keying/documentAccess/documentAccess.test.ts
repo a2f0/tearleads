@@ -1,6 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createSingleUserContainerFixture } from "../containerAccess/containerAccessScenario.testFixtures";
-import { expectVerificationError } from "../core/verificationError.testFixtures";
+import { documentKeyingClient } from "../core/documentKeyingClient";
+import { expectSignatureRequired } from "../core/signatureObligations.testFixtures";
+import {
+  expectVerificationError,
+  expectVerified,
+} from "../core/verificationError.testFixtures";
 import type {
   AttachmentBindAccessEventBody,
   AttachmentDetachAccessEventBody,
@@ -50,11 +55,7 @@ test("verifyDocumentLinkSetManifest advances signed link and unlink heads", asyn
     signerUserId: writerUserId,
   });
 
-  expect(initialResult.ok).toBe(true);
-  if (!initialResult.ok) {
-    throw initialResult.error;
-  }
-
+  const initial = expectVerified(initialResult);
   const {
     event: linkEvent,
     manifest: linkedManifest,
@@ -67,7 +68,7 @@ test("verifyDocumentLinkSetManifest advances signed link and unlink heads", asyn
       secondContainer.state.containerId,
     ],
     dependencyContainers: [firstContainer, secondContainer],
-    previousManifest: initialResult.value,
+    previousManifest: initial,
     epoch: 2,
     signer: writerSigning,
     signerUserId: writerUserId,
@@ -79,17 +80,14 @@ test("verifyDocumentLinkSetManifest advances signed link and unlink heads", asyn
     await verifyDocumentLinkSetManifest({
       expectedManifestHash: linkedManifest.manifestHash,
       event: linkEvent,
-      previousManifest: initialResult.value,
+      previousManifest: initial,
       authorizingContainerPaths: [[firstContainer]],
       targetContainerPath: [secondContainer],
     }),
   ).toEqual(linkResult);
 
-  expect(linkResult.ok).toBe(true);
-  if (!linkResult.ok) {
-    throw linkResult.error;
-  }
-  expect(linkResult.value.state.linkedContainerIds).toEqual([
+  const linked = expectVerified(linkResult);
+  expect(linked.state.linkedContainerIds).toEqual([
     firstContainer.state.containerId,
     secondContainer.state.containerId,
   ]);
@@ -100,18 +98,14 @@ test("verifyDocumentLinkSetManifest advances signed link and unlink heads", asyn
     targetContainer: secondContainer,
     linkedContainerIds: [firstContainer.state.containerId],
     dependencyContainers: [firstContainer, secondContainer],
-    previousManifest: linkResult.value,
+    previousManifest: linked,
     epoch: 3,
     signer: writerSigning,
     signerUserId: writerUserId,
     authorizingContainerPaths: [[firstContainer]],
   });
 
-  expect(unlinkResult.ok).toBe(true);
-  if (!unlinkResult.ok) {
-    throw unlinkResult.error;
-  }
-  expect(unlinkResult.value.state.linkedContainerIds).toEqual([
+  expect(expectVerified(unlinkResult).state.linkedContainerIds).toEqual([
     firstContainer.state.containerId,
   ]);
 });
@@ -133,7 +127,8 @@ test("verifyDocumentLinkSetManifest rejects forged linked containers", async () 
   expectVerificationError(result, "hash_mismatch");
 });
 
-test("attachment binding events prove signed document write authority", async () => {
+/** A document in one container, and a signed event binding a blob to it. */
+async function createSignedBinding() {
   const writerUserId = "writer-user";
   const { container, signer: writerSigning } =
     await createSingleUserContainerFixture({
@@ -174,18 +169,24 @@ test("attachment binding events prove signed document write authority", async ()
   };
   const bindEvent = await signAttachment(bindBody);
 
-  const bindResult = await verifyAttachmentBindingEvent({
+  const bind = {
     body: bindBody as unknown as KeyingCanonicalJson,
     event: bindEvent,
     signerPublicKey: writerSigning.signingPublicKey,
     documentManifest,
+  };
+  return { bind, bindBody, container, signAttachment };
+}
+
+test("attachment binding events prove signed document write authority", async () => {
+  const { bind, bindBody, container, signAttachment } =
+    await createSignedBinding();
+  const { documentManifest } = bind;
+  const bindResult = await verifyAttachmentBindingEvent({
+    ...bind,
     authorizingContainerPaths: [[container]],
   });
-  expect(bindResult.ok).toBe(true);
-  if (!bindResult.ok) {
-    throw bindResult.error;
-  }
-  expect(bindResult.value).toMatchObject({
+  expect(expectVerified(bindResult)).toMatchObject({
     bindingId: "binding-1",
     blobId: "blob-1",
     documentId: "attachment-document",
@@ -193,10 +194,7 @@ test("attachment binding events prove signed document write authority", async ()
   });
 
   const missingAuthorityResult = await verifyAttachmentBindingEvent({
-    body: bindBody as unknown as KeyingCanonicalJson,
-    event: bindEvent,
-    signerPublicKey: writerSigning.signingPublicKey,
-    documentManifest,
+    ...bind,
     authorizingContainerPaths: [],
   });
   expectVerificationError(missingAuthorityResult, "missing_dependency");
@@ -213,10 +211,27 @@ test("attachment binding events prove signed document write authority", async ()
   const detachResult = await verifyAttachmentDetachEvent({
     body: detachBody as unknown as KeyingCanonicalJson,
     event: detachEvent,
-    signerPublicKey: writerSigning.signingPublicKey,
+    signerPublicKey: bind.signerPublicKey,
     documentManifest,
     authorizingContainerPaths: [[container]],
   });
 
   expect(detachResult.ok).toBe(true);
+});
+
+test("an attachment accepted without its signer's signature is a fault", async () => {
+  const { bind, container } = await createSignedBinding();
+  const ask = documentKeyingClient.verifyAttachmentEvent;
+  await expectSignatureRequired(
+    () =>
+      verifyAttachmentBindingEvent({
+        ...bind,
+        authorizingContainerPaths: [[container]],
+      }),
+    (change) =>
+      spyOn(documentKeyingClient, "verifyAttachmentEvent").mockImplementation(
+        (request) => change(ask(request)),
+      ),
+    "@tearleads/core accepted an access event without its signer's signature",
+  );
 });
