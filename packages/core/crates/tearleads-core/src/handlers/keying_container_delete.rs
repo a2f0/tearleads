@@ -7,6 +7,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::CoreError;
+use crate::handlers::answer::outcome_of;
 use crate::keying::container::grants::{
     ContainerDeleteAccessEventBody, verify_container_delete_event,
 };
@@ -23,9 +24,8 @@ pub(super) fn normalize_body(
             authorizing_container_manifest_hashes: hashes.into_iter().map(str::to_owned).collect(),
         })
     })?;
-    let outcome = answer.map_or_else(|refusal| Outcome::Refusal(refusal.into()), Outcome::Value);
     Ok(NormalizeContainerDeleteBodyResponse {
-        outcome: Some(outcome),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -40,12 +40,12 @@ pub(super) fn verify_event(
         ],
         |[body, evidence]| verify_container_delete_event(body, evidence),
     )?;
-    let outcome = answer.map_or_else(
-        |refusal| Outcome::Refusal(refusal.into()),
-        |()| Outcome::Held(true),
-    );
     Ok(VerifyContainerDeleteEventResponse {
-        outcome: Some(outcome),
+        outcome: Some(outcome_of(
+            answer,
+            |()| Outcome::Held(true),
+            Outcome::Refusal,
+        )),
     })
 }
 

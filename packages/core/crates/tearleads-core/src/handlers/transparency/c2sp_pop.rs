@@ -6,6 +6,7 @@ use tearleads_proto::v1 as proto;
 use super::{digest, invalid};
 use crate::CoreError;
 use crate::encode_lower_hex;
+use crate::handlers::answer::outcome_of;
 use crate::hash::sha256_bytes;
 use crate::keying::base64::encode_canonical_base64;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
@@ -37,10 +38,7 @@ pub(super) fn handle_sign_root_identity_pop(
     request: &proto::SignRootIdentityPopRequest,
 ) -> proto::SignRootIdentityPopResponse {
     use proto::sign_root_identity_pop_response::Outcome;
-    let outcome = match sign_pop_inner(request) {
-        Ok(signed) => Outcome::Signed(signed),
-        Err(refusal) => Outcome::Refusal(refusal.into()),
-    };
+    let outcome = outcome_of(sign_pop_inner(request), Outcome::Signed, Outcome::Refusal);
     proto::SignRootIdentityPopResponse {
         outcome: Some(outcome),
     }
@@ -84,10 +82,11 @@ pub(super) fn handle_verify_root_identity_pop(
     request: &proto::VerifyRootIdentityPopRequest,
 ) -> proto::VerifyRootIdentityPopResponse {
     use proto::verify_root_identity_pop_response::Outcome;
-    let outcome = match verify_pop_inner(request) {
-        Ok(verified) => Outcome::Verified(verified),
-        Err(refusal) => Outcome::Refusal(refusal.into()),
-    };
+    let outcome = outcome_of(
+        verify_pop_inner(request),
+        Outcome::Verified,
+        Outcome::Refusal,
+    );
     proto::VerifyRootIdentityPopResponse {
         outcome: Some(outcome),
     }
@@ -137,10 +136,11 @@ pub(super) fn handle_sign_transparency_checkpoint(
             ),
             None => None,
         };
-    let outcome = match sign_checkpoint_inner(request, log_root, map_root, c2sp_seed) {
-        Ok(signed) => Outcome::Signed(signed),
-        Err(refusal) => Outcome::Refusal(refusal.into()),
-    };
+    let outcome = outcome_of(
+        sign_checkpoint_inner(request, log_root, map_root, c2sp_seed),
+        Outcome::Signed,
+        Outcome::Refusal,
+    );
     Ok(proto::SignTransparencyCheckpointResponse {
         outcome: Some(outcome),
     })
@@ -200,10 +200,11 @@ pub(super) fn handle_verify_transparency_checkpoint(
             ),
             None => None,
         };
-    let outcome = match verify_checkpoint_inner(request, c2sp_pk.as_ref()) {
-        Ok(verified) => Outcome::Verified(verified),
-        Err(refusal) => Outcome::Refusal(refusal.into()),
-    };
+    let outcome = outcome_of(
+        verify_checkpoint_inner(request, c2sp_pk.as_ref()),
+        Outcome::Verified,
+        Outcome::Refusal,
+    );
     Ok(proto::VerifyTransparencyCheckpointResponse {
         outcome: Some(outcome),
     })
@@ -266,10 +267,11 @@ pub(super) fn handle_parse_c2sp_cosignature_line(
             ));
         }
     };
-    let outcome = match parse_cosignature_inner(&request.line, verify_target) {
-        Ok(cosig) => Outcome::Cosignature(cosig),
-        Err(refusal) => Outcome::Refusal(refusal.into()),
-    };
+    let outcome = outcome_of(
+        parse_cosignature_inner(&request.line, verify_target),
+        Outcome::Cosignature,
+        Outcome::Refusal,
+    );
     Ok(proto::ParseC2spCosignatureLineResponse {
         outcome: Some(outcome),
     })

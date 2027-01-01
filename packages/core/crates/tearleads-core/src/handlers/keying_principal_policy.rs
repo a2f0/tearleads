@@ -11,6 +11,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::CoreError;
+use crate::handlers::request::invalid;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_LENGTH;
 use crate::keying::principal::policy::{
     CurrentMutation, ExpectedCurrent, MalformedCurrent, PolicyChainEntry, PolicyChainEntryInput,
@@ -34,11 +35,7 @@ pub(super) fn order(
             .into_iter()
             .map(u32::try_from)
             .collect::<Result<Vec<u32>, _>>()
-            .map_err(|_| {
-                CoreError::InvalidArgument(
-                    "a chain entry holds more than a keying request may".to_owned(),
-                )
-            })
+            .map_err(|_| invalid("a chain entry holds more than a keying request may"))
     };
     Ok(PrincipalPolicyChainEntryOrder {
         projection: positions(projection)?,
@@ -73,8 +70,8 @@ pub(super) fn verify_chain(
         |bytes, key| bytes.saturating_add(key.len()),
     );
     if beside > MAX_KEYING_ARTIFACT_JSON_LENGTH {
-        return Err(CoreError::InvalidArgument(
-            "policy carries more keys and payload than a keying request may".to_owned(),
+        return Err(invalid(
+            "policy carries more keys and payload than a keying request may",
         ));
     }
     let mut obligations = Obligations::new();
@@ -110,9 +107,7 @@ pub(super) fn verify_chain(
             .map(|chain| chain.entries.into_iter().map(places).collect())
     })?;
     if malformed {
-        return Err(CoreError::InvalidArgument(
-            "policy must be an object".to_owned(),
-        ));
+        return Err(invalid("policy must be an object"));
     }
     let outcome = match answer {
         Ok(entries) => Outcome::Value(PrincipalPolicyChainVerified {
@@ -164,8 +159,8 @@ pub(super) fn verify_current(
 ) -> Result<VerifyPrincipalPolicyCurrentResponse, CoreError> {
     use verify_principal_policy_current_response::Outcome;
     if request.payload_ciphertext.as_ref().map_or(0, Vec::len) > MAX_KEYING_ARTIFACT_JSON_LENGTH {
-        return Err(CoreError::InvalidArgument(
-            "current carries more payload than a keying request may".to_owned(),
+        return Err(invalid(
+            "current carries more payload than a keying request may",
         ));
     }
     let mut fault = Some("current must be an object");

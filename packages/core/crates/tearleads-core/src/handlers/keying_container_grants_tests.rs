@@ -389,6 +389,39 @@ fn a_parent_edge_is_held_or_refused() {
 }
 
 #[test]
+fn a_path_request_with_policies_is_held_to_two_artifacts_of_text_in_all() {
+    use tearleads_proto::v1::{
+        ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
+        resolve_container_path_access_response::Outcome as Access,
+    };
+    const USER: &str = r#""alice""#;
+    let resolve = |policies: usize| {
+        rpc_call::<_, ResolveContainerPathAccessResponse>(
+            &format!("{SERVICE}/ResolveContainerPathAccess"),
+            &ResolveContainerPathAccessRequest {
+                path: Some(padding(MAX_KEYING_ARTIFACT_JSON_BYTES)),
+                user_id: Some(artifact(USER)),
+                principal_policies: Some(padding(policies)),
+                ..ResolveContainerPathAccessRequest::default()
+            },
+        )
+    };
+    let room = MAX_KEYING_ARTIFACT_JSON_BYTES - USER.len();
+    // Exactly at the bound the request is read, and answered that a path of
+    // text is no path; one byte more and it is not read at all.
+    match resolve(room).unwrap().outcome {
+        Some(Access::Refusal(refusal)) => {
+            assert_eq!(refusal.message, "container path entry is not an object");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert_malformed(
+        &resolve(room + 1).unwrap_err(),
+        "container path access request is larger than a keying request carries",
+    );
+}
+
+#[test]
 fn a_path_request_without_its_path_or_user_is_an_rpc_error() {
     use tearleads_proto::v1::{
         ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,

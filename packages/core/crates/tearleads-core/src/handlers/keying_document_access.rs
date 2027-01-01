@@ -3,9 +3,9 @@
 //! attachment, and purge events.
 
 use tearleads_proto::v1::{
-    AccessEventVerified, AccessManifestCheckpointPath, ArtifactJson, AttachmentEventVerified,
+    AccessEventVerified, ArtifactJson, AttachmentEventVerified,
     DeriveDocumentLinkSetManifestRequest, DeriveDocumentLinkSetManifestResponse,
-    DocumentLinkSetDerived, JsValueKind, JsValueNote, NormalizeDocumentAccessBodyRequest,
+    DocumentLinkSetDerived, NormalizeDocumentAccessBodyRequest,
     NormalizeDocumentAccessBodyResponse, VerifyAttachmentEventRequest,
     VerifyAttachmentEventResponse, VerifyDocumentLinkSetManifestRequest,
     VerifyDocumentLinkSetManifestResponse, VerifyDocumentLinkSetSnapshotRequest,
@@ -13,6 +13,8 @@ use tearleads_proto::v1::{
     VerifyDocumentPurgeEventResponse,
 };
 
+use crate::handlers::answer::outcome_of;
+use crate::handlers::request::{ANSWER, absent, invalid, whole_checkpoint_path, within_bytes};
 use crate::keying::container::access::{
     check_access_manifest_local_checkpoint, verify_access_manifest_snapshot, wire as access_wire,
 };
@@ -25,92 +27,20 @@ use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
 use crate::keying::{KeyingResult, Obligations, canonical_text, read_artifact, read_artifacts};
 use crate::{CoreError, encode_lower_hex};
 
-/// The label the serializer of `@tearleads/crypto` names a value by. A
-/// normalizer's answer is canonical JSON, so one that is not is refused in
-/// the serializer's words.
-const ANSWER: &str = "payload";
-
 /// The most JSON text the artifacts of one verification request hold
 /// together: three artifacts at their bound. An event may cite 6,400
 /// manifests, which is most of one artifact, and the paths that authorize it
 /// then cross as two more: their containers, and their manifests' hashes.
 const MAX_VERIFICATION_JSON_BYTES: usize = 3 * MAX_KEYING_ARTIFACT_JSON_BYTES;
 
-/// The most verified manifests of a checkpoint path one request carries, as
-/// `MAX_CHECKPOINT_PATH_PART` of `@tearleads/crypto` splits a longer one.
-const MAX_CHECKPOINT_PATH_PART: usize = 2048;
-
-fn invalid(problem: &str) -> CoreError {
-    CoreError::InvalidArgument(problem.to_owned())
-}
-
-/// An artifact a request does not carry, read as `undefined`.
-pub(super) fn absent() -> ArtifactJson {
-    ArtifactJson {
-        json: "null".to_owned(),
-        notes: vec![JsValueNote {
-            path: Vec::new(),
-            kind: JsValueKind::Undefined.into(),
-            utf16: Vec::new(),
-        }],
-    }
-}
-
-/// What an artifact counts toward a bound: its text and what its notes
-/// carry, as the reader of one artifact counts them.
-fn carried_bytes(artifact: &ArtifactJson) -> usize {
-    artifact
-        .notes
-        .iter()
-        .fold(artifact.json.len(), |bytes, note| {
-            let path = note
-                .path
-                .iter()
-                .fold(0_usize, |sum, segment| sum.saturating_add(segment.len()));
-            bytes.saturating_add(path).saturating_add(note.utf16.len())
-        })
-}
-
-/// Holds a manifest's checkpoint to a whole path, which names its
-/// checkpoint: a part of one would leave the manifest unheld and still be
-/// answered as accepted, and a path with no checkpoint would read as a
-/// manifest held to nothing.
-fn whole_checkpoint_path(
-    checkpoint: Option<&AccessManifestCheckpointPath>,
-) -> Result<(), CoreError> {
-    let Some(path) = checkpoint else {
-        return Ok(());
-    };
-    if path.more || path.resume.is_some() {
-        return Err(invalid("checkpoint must be a whole path"));
-    }
-    if path.local_checkpoint.is_none() {
-        return Err(invalid("local_checkpoint is required"));
-    }
-    if path.predecessors.len() > MAX_CHECKPOINT_PATH_PART {
-        return Err(invalid(
-            "checkpoint path part is longer than a request carries",
-        ));
-    }
-    Ok(())
-}
-
 /// Holds the artifacts of one verification to the text it may carry.
-pub(super) fn within_bound<const N: usize>(
-    carried: [Option<&ArtifactJson>; N],
-) -> Result<(), CoreError> {
-    let json_bytes = carried
-        .into_iter()
-        .flatten()
-        .fold(0_usize, |bytes, artifact| {
-            bytes.saturating_add(carried_bytes(artifact))
-        });
-    if json_bytes > MAX_VERIFICATION_JSON_BYTES {
-        return Err(invalid(
-            "document access verification is larger than a keying request carries",
-        ));
-    }
-    Ok(())
+pub(super) fn within_bound(carried: &[Option<&ArtifactJson>]) -> Result<(), CoreError> {
+    within_bytes(
+        MAX_VERIFICATION_JSON_BYTES,
+        "document access verification",
+        0,
+        carried,
+    )
 }
 
 pub(super) fn normalize_body(
@@ -132,10 +62,7 @@ pub(super) fn normalize_body(
         })
     })?;
     Ok(NormalizeDocumentAccessBodyResponse {
-        outcome: Some(match answer {
-            Ok(json) => Outcome::Json(json),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Json, Outcome::Refusal)),
     })
 }
 
@@ -186,10 +113,7 @@ pub(super) fn derive_manifest(
         }),
     };
     Ok(DeriveDocumentLinkSetManifestResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -206,7 +130,7 @@ pub(super) fn verify_manifest(
         ));
     }
     let local_checkpoint = checkpoint.and_then(|path| path.local_checkpoint.as_ref());
-    within_bound([
+    within_bound(&[
         request.body.as_ref(),
         request.evidence.as_ref(),
         request.paths.as_ref(),
@@ -331,7 +255,7 @@ pub(super) fn verify_attachment_event(
     request: &VerifyAttachmentEventRequest,
 ) -> Result<VerifyAttachmentEventResponse, CoreError> {
     use tearleads_proto::v1::verify_attachment_event_response::Outcome;
-    within_bound([
+    within_bound(&[
         request.event.as_ref(),
         request.body.as_ref(),
         request.evidence.as_ref(),
@@ -381,10 +305,7 @@ pub(super) fn verify_attachment_event(
     // signature holds.
     Ok(VerifyAttachmentEventResponse {
         obligations: obligations.into_wire(),
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -400,9 +321,10 @@ pub(super) fn verify_purge_event(
         |[body, evidence]| access::verify_document_purge_event(body, evidence),
     )?;
     Ok(VerifyDocumentPurgeEventResponse {
-        outcome: Some(match answer {
-            Ok(()) => Outcome::Held(true),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(
+            answer,
+            |()| Outcome::Held(true),
+            Outcome::Refusal,
+        )),
     })
 }

@@ -10,8 +10,8 @@ use tearleads_proto::v1::{
     verify_principal_policy_bundle_history_response, verify_principal_policy_current_response,
 };
 
-use crate::canonical::{CanonicalJson, CanonicalObject, parse_canonical_json};
 use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::vector_fixtures::{text, with_arguments};
 use crate::hash::sha256_bytes;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_LENGTH;
 use crate::transparency::{merkle_root, node_hash};
@@ -150,30 +150,11 @@ fn a_proof_walk_answers_its_path_and_then_its_proof() {
     assert_malformed(&resolve("[]").unwrap_err(), "walk must be an object");
 }
 
-/// Runs `read` on the arguments of the vector named `name`.
-fn with_arguments<T>(name: &str, read: impl Fn(&CanonicalObject<'_>) -> T) -> T {
-    CURRENT
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-        .find_map(|line| {
-            let parsed = parse_canonical_json(line).unwrap();
-            let vector = parsed.as_object().unwrap();
-            (vector.get("name").unwrap().as_str() == Some(name))
-                .then(|| read(vector.get("args").unwrap().as_object().unwrap()))
-        })
-        .unwrap_or_else(|| panic!("no vector {name}"))
-}
-
-fn text(object: &CanonicalObject<'_>, key: &str) -> String {
-    object
-        .get(key)
-        .map_or_else(|| "null".to_owned(), CanonicalJson::to_canonical_string)
-}
-
 /// The request for the artifacts of a history's current state, held to
 /// themselves: `fields` replaces or adds fields of the `current` object.
 fn current_request(fields: &[(&str, &str)]) -> VerifyPrincipalPolicyCurrentRequest {
     with_arguments(
+        CURRENT,
         "verifyPrincipalPolicyCurrent of the current state's artifacts",
         |args| {
             let current = args.get("current").unwrap().as_object().unwrap();
@@ -235,6 +216,7 @@ fn a_current_state_is_held_to_what_is_expected_and_to_its_artifacts() {
     // The same state under another hash, or with another signature, is not
     // the expected one.
     let (state, hash, signature) = with_arguments(
+        CURRENT,
         "verifyPrincipalPolicyCurrent of the current state's artifacts",
         |args| {
             let current = args.get("current").unwrap().as_object().unwrap();
@@ -372,6 +354,7 @@ fn bundle_request(
     more: bool,
 ) -> VerifyPrincipalPolicyBundleHistoryRequest {
     with_arguments(
+        CURRENT,
         "verifyPrincipalPolicyBundleAgainstHistory of the history's whole bundle",
         |args| {
             let bundle = args.get("bundle").unwrap().as_object().unwrap();

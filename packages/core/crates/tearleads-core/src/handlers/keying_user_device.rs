@@ -18,6 +18,8 @@ use tearleads_proto::v1::{
 
 use self::wire::{chain_advance, state_value, trusted_chain, trusted_state};
 use crate::CoreError;
+use crate::handlers::answer::{digest_outcome_of, outcome_of};
+use crate::handlers::request::{carried_bytes, invalid};
 use crate::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
 use crate::keying::device::state::UserDeviceState;
 use crate::keying::device::transition::transition_mismatch;
@@ -42,14 +44,7 @@ pub(super) struct UserDeviceStateHandler;
 /// never gives memory back, many times further than a request of one may.
 fn assert_links_fit_one_request(links: &[ArtifactJson]) -> Result<(), CoreError> {
     let carried = links.iter().fold(0_usize, |bytes, link| {
-        let noted = link.notes.iter().fold(0_usize, |sum, note| {
-            let path = note
-                .path
-                .iter()
-                .fold(0_usize, |sum, segment| sum.saturating_add(segment.len()));
-            sum.saturating_add(path).saturating_add(note.utf16.len())
-        });
-        bytes.saturating_add(link.json.len()).saturating_add(noted)
+        bytes.saturating_add(carried_bytes(link))
     });
     let notes = links
         .iter()
@@ -58,9 +53,7 @@ fn assert_links_fit_one_request(links: &[ArtifactJson]) -> Result<(), CoreError>
         || notes > MAX_KEYING_ARTIFACT_NOTES
         || links.len() > USER_DEVICE_CHAIN_PAGE_LIMIT as usize
     {
-        return Err(CoreError::InvalidArgument(
-            "links are larger than a keying request may carry".to_owned(),
-        ));
+        return Err(invalid("links are larger than a keying request may carry"));
     }
     Ok(())
 }
@@ -79,10 +72,7 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
             device::device_pairing_commitment,
         )?;
         Ok(DevicePairingCommitmentResponse {
-            outcome: Some(match answer {
-                Ok(digest) => Outcome::Digest(digest.to_vec()),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
         })
     }
 
@@ -180,10 +170,7 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
             })
         })?;
         Ok(NormalizeUserDeviceStateResponse {
-            outcome: Some(match answer {
-                Ok(value) => Outcome::Value(value),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
         })
     }
 
@@ -199,10 +186,11 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
         })?;
         Ok(CheckUserDeviceStateSignatureResponse {
             obligations: obligations.into_wire(),
-            outcome: Some(match answer {
-                Ok(()) => Outcome::Value(true),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(
+                answer,
+                |()| Outcome::Value(true),
+                Outcome::Refusal,
+            )),
         })
     }
 
@@ -246,10 +234,11 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
                 run = Err(refusal);
             }
         }
-        let outcome = match run.and_then(ChainRun::finish) {
-            Ok(advance) => Outcome::Value(chain_advance(advance)),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        };
+        let outcome = outcome_of(
+            run.and_then(ChainRun::finish),
+            |advance| Outcome::Value(chain_advance(advance)),
+            Outcome::Refusal,
+        );
         Ok(VerifyUserDeviceChainResponse {
             obligations: obligations.into_wire(),
             outcome: Some(outcome),

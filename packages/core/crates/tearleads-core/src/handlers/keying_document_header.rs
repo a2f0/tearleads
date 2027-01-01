@@ -5,8 +5,10 @@ use tearleads_proto::v1::{
     VerifyWriteHeaderResponse, WriteHeaderRead,
 };
 
-use super::access::{absent, within_bound};
+use super::access::within_bound;
 use crate::CoreError;
+use crate::handlers::answer::outcome_of;
+use crate::handlers::request::absent;
 use crate::keying::document::header::{WriteHeader, WriteHeaderInput, verify_write_header};
 use crate::keying::{JsValue, Obligations, canonical_text, read_artifact, read_artifacts};
 
@@ -30,10 +32,7 @@ pub(super) fn read(request: &ReadWriteHeaderRequest) -> Result<ReadWriteHeaderRe
         })
     })?;
     Ok(ReadWriteHeaderResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -47,7 +46,7 @@ pub(super) fn verify(
     request: &VerifyWriteHeaderRequest,
 ) -> Result<VerifyWriteHeaderResponse, CoreError> {
     use tearleads_proto::v1::verify_write_header_response::Outcome;
-    within_bound([
+    within_bound(&[
         request.header.as_ref(),
         request.evidence.as_ref(),
         request.paths.as_ref(),

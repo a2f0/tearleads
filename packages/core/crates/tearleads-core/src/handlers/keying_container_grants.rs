@@ -3,17 +3,18 @@
 //! container access event's manifest.
 
 use tearleads_proto::v1::{
-    ArtifactJson, ContainerAccessPartHashRequest, ContainerAccessPartHashResponse,
-    ContainerParentEdgeHeld, ContainerPathAccess, DeriveContainerAccessManifestRequest,
-    DeriveContainerAccessManifestResponse, JsValueKind, JsValueNote,
-    NormalizeContainerAccessEventBodyRequest, NormalizeContainerAccessEventBodyResponse,
-    ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
-    VerifyContainerAccessManifestRequest, VerifyContainerAccessManifestResponse,
-    VerifyContainerParentEdgeRequest, VerifyContainerParentEdgeResponse,
+    ContainerAccessPartHashRequest, ContainerAccessPartHashResponse, ContainerParentEdgeHeld,
+    ContainerPathAccess, DeriveContainerAccessManifestRequest,
+    DeriveContainerAccessManifestResponse, NormalizeContainerAccessEventBodyRequest,
+    NormalizeContainerAccessEventBodyResponse, ResolveContainerPathAccessRequest,
+    ResolveContainerPathAccessResponse, VerifyContainerAccessManifestRequest,
+    VerifyContainerAccessManifestResponse, VerifyContainerParentEdgeRequest,
+    VerifyContainerParentEdgeResponse,
 };
 
-use super::{ANSWER, invalid, whole_checkpoint_path};
 use crate::CoreError;
+use crate::handlers::answer::{digest_outcome_of, outcome_of};
+use crate::handlers::request::{ANSWER, absent, invalid, whole_checkpoint_path, within_bytes};
 use crate::keying::container::access::{ReferencedPrincipalKey, wire as access_wire};
 use crate::keying::container::grants::{
     self, ContainerAccessEventBody, ContainerAccessKeyState, ContainerAccessManifestInput,
@@ -35,33 +36,6 @@ pub(super) const MAX_VERIFICATION_JSON_BYTES: usize = 2 * MAX_KEYING_ARTIFACT_JS
 /// request cites fewer heads than this, and each is named at most once.
 const MAX_BODY_MEMBER_PRINCIPALS: usize = 4096;
 
-/// An artifact a request does not carry, read as `undefined`.
-pub(super) fn absent() -> ArtifactJson {
-    ArtifactJson {
-        json: "null".to_owned(),
-        notes: vec![JsValueNote {
-            path: Vec::new(),
-            kind: JsValueKind::Undefined.into(),
-            utf16: Vec::new(),
-        }],
-    }
-}
-
-/// What an artifact counts toward a bound: its text and what its notes
-/// carry, as the reader of one artifact counts them.
-pub(super) fn carried_bytes(artifact: &ArtifactJson) -> usize {
-    artifact
-        .notes
-        .iter()
-        .fold(artifact.json.len(), |bytes, note| {
-            let path = note
-                .path
-                .iter()
-                .fold(0_usize, |sum, segment| sum.saturating_add(segment.len()));
-            bytes.saturating_add(path).saturating_add(note.utf16.len())
-        })
-}
-
 pub(super) fn normalize_body(
     request: &NormalizeContainerAccessEventBodyRequest,
 ) -> Result<NormalizeContainerAccessEventBodyResponse, CoreError> {
@@ -72,10 +46,7 @@ pub(super) fn normalize_body(
         Ok((&body).into())
     })?;
     Ok(NormalizeContainerAccessEventBodyResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -91,10 +62,7 @@ pub(super) fn derive_manifest(
         Ok(wire::derived(&derived, None))
     })?;
     Ok(DeriveContainerAccessManifestResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -115,10 +83,7 @@ pub(super) fn part_hash(
         None => return Err(invalid("part is required")),
     };
     Ok(ContainerAccessPartHashResponse {
-        outcome: Some(match answer {
-            Ok(digest) => Outcome::Digest(digest.to_vec()),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
     })
 }
 
@@ -147,8 +112,6 @@ fn body_members(
 /// Holds a request to the text one verification may carry.
 fn within_bound(request: &VerifyContainerAccessManifestRequest) -> Result<(), CoreError> {
     let checkpoint = request.checkpoint.as_ref();
-    // What the request carries counts; an artifact it does not carry, read
-    // as `undefined`, is none of its text.
     let carried = [
         request.body.as_ref(),
         request.event.as_ref(),
@@ -160,18 +123,12 @@ fn within_bound(request: &VerifyContainerAccessManifestRequest) -> Result<(), Co
         checkpoint.and_then(|path| path.local_checkpoint.as_ref()),
         request.principal_policies.as_ref(),
     ];
-    let json_bytes = carried
-        .into_iter()
-        .flatten()
-        .fold(0_usize, |bytes, artifact| {
-            bytes.saturating_add(carried_bytes(artifact))
-        });
-    if json_bytes > MAX_VERIFICATION_JSON_BYTES {
-        return Err(invalid(
-            "container access verification is larger than a keying request carries",
-        ));
-    }
-    Ok(())
+    within_bytes(
+        MAX_VERIFICATION_JSON_BYTES,
+        "container access verification",
+        0,
+        &carried,
+    )
 }
 
 pub(super) fn verify_manifest(
@@ -260,10 +217,7 @@ pub(super) fn verify_manifest(
         },
     )?;
     Ok(VerifyContainerAccessManifestResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -291,21 +245,16 @@ pub(super) fn resolve_path_access(
     }
     let absent = absent();
     if let Some(policies) = request.principal_policies.as_ref() {
-        let carried = [
-            request.path.as_ref(),
-            request.user_id.as_ref(),
-            Some(policies),
-        ]
-        .into_iter()
-        .flatten()
-        .fold(0_usize, |bytes, artifact| {
-            bytes.saturating_add(carried_bytes(artifact))
-        });
-        if carried > MAX_VERIFICATION_JSON_BYTES {
-            return Err(invalid(
-                "container path access request is larger than a keying request carries",
-            ));
-        }
+        within_bytes(
+            MAX_VERIFICATION_JSON_BYTES,
+            "container path access request",
+            0,
+            &[
+                request.path.as_ref(),
+                request.user_id.as_ref(),
+                Some(policies),
+            ],
+        )?;
     }
     let answer = read_artifacts(
         [
@@ -337,10 +286,7 @@ pub(super) fn resolve_path_access(
         },
     )?;
     Ok(ResolveContainerPathAccessResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 

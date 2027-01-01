@@ -13,38 +13,15 @@ use tearleads_proto::v1::{
     derive_content_key_kek_targets_response,
 };
 
-use crate::canonical::{CanonicalJson, parse_canonical_json};
+use crate::canonical::parse_canonical_json;
 use crate::encode_lower_hex;
 use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::vector_fixtures::{at, recorded, vector};
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
 
 const SERVICE: &str = "tearleads.core.v1.ContainerKeyingService";
 const TARGETS: &str = include_str!("../keying/vectors/container/container_kek_targets.jsonl");
 const SEALED: &str = include_str!("../keying/vectors/container/container_kek_sealed.jsonl");
-
-/// The vector of `file` named `name`.
-fn vector<'f>(file: &'f str, name: &str) -> &'f str {
-    file.lines()
-        .find(|line| line.starts_with(&format!(r#"{{"name":"{name}","#)))
-        .unwrap()
-}
-
-/// The JSON of the value at `path` of a vector's line.
-fn at(line: &str, path: &[&str]) -> String {
-    let parsed = parse_canonical_json(line).unwrap();
-    let mut value: &CanonicalJson<'_> = &parsed;
-    for key in path {
-        value = value.as_object().unwrap().get(key).unwrap();
-    }
-    value.to_canonical_string()
-}
-
-/// A vector's answer, which it records as a string of canonical JSON.
-fn recorded(line: &str) -> String {
-    let answer = at(line, &["ok"]);
-    let answer = parse_canonical_json(&answer).unwrap();
-    answer.as_str().unwrap().to_owned()
-}
 
 fn derive(evidence: Option<Evidence>) -> Result<DeriveContentKeyKekTargetsResponse, ErrorResponse> {
     rpc_call(

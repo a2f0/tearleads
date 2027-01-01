@@ -13,6 +13,7 @@ use tearleads_proto::v1::{
 use super::history::{index_step, malformed};
 use super::policy::order;
 use crate::CoreError;
+use crate::handlers::request::invalid;
 use crate::keying::principal::history::{
     BundleHistoryInput, HistoryIndex, IndexProofInput, IndexProofStep, MalformedHistory,
     resolve_history_index_proof, verify_bundle_history,
@@ -192,9 +193,7 @@ pub(super) fn verify_bundle(
         }
         (Err(refusal), _) => Outcome::Refusal(refusal.into()),
         (Ok(()), None) => {
-            return Err(CoreError::InvalidArgument(
-                "a refused bundle was answered as accepted".to_owned(),
-            ));
+            return Err(invalid("a refused bundle was answered as accepted"));
         }
     };
     Ok(VerifyPrincipalPolicyBundleHistoryResponse {

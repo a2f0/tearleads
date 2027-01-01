@@ -1,8 +1,11 @@
-//! RPC handlers: one file per Protobuf service, plus the method router.
+//! RPC handlers: one file per Protobuf service, plus the method router and
+//! what the keying handlers share: how a `request` is held to its bounds and
+//! how an `answer` is written.
 //!
 //! Adding a service takes one `mod` line and one line in the `route_services!`
 //! table below. Keep both lists alphabetical so parallel changes stay apart.
 
+mod answer;
 mod canonical;
 mod core;
 mod envelope;
@@ -13,6 +16,7 @@ mod keying_document;
 mod keying_principal;
 mod keying_user_device;
 mod pqc;
+mod request;
 mod transparency;
 
 use tearleads_proto::{DecodeError, dispatch_unary_rpc, require_rpc_method, v1 as proto};
@@ -87,6 +91,9 @@ pub(crate) fn route_page_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, Co
     }
 }
 
+#[cfg(test)]
+pub(crate) mod vector_fixtures;
+
 /// Shared helpers for handler tests.
 #[cfg(test)]
 pub(crate) mod testing {
@@ -142,6 +149,25 @@ pub(crate) mod testing {
     pub(crate) fn assert_malformed(error: &ErrorResponse, message: &str) {
         assert_eq!(error.code, i32::from(ErrorCode::InvalidArgument));
         assert_eq!(error.message, format!("invalid argument: {message}"));
+    }
+
+    /// Asserts a method reads the artifact its request names `field` as one:
+    /// it must be there, be canonical JSON, and have notes that fit it.
+    /// `accepted` is the text of an artifact the method accepts.
+    pub(crate) fn assert_reads_an_artifact<Answer: std::fmt::Debug>(
+        call: impl Fn(Option<ArtifactJson>) -> Result<Answer, ErrorResponse>,
+        field: &str,
+        accepted: &str,
+    ) {
+        assert_malformed(&call(None).unwrap_err(), &format!("{field} is required"));
+        let unread = call(Some(artifact("{"))).unwrap_err();
+        let problem = format!("{field} is not canonical JSON");
+        assert!(unread.message.contains(&problem));
+        let misfit = noted_artifact(accepted, &["nowhere"], JsValueKind::Undefined, &[]);
+        assert_malformed(
+            &call(Some(misfit)).unwrap_err(),
+            &format!("{field} has a note that does not fit its JSON text"),
+        );
     }
 
     /// Sends `request` to `method` through the full encoded RPC path.

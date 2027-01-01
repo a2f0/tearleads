@@ -12,6 +12,8 @@ use tearleads_proto::v1::{
 };
 
 use crate::CoreError;
+use crate::handlers::answer::outcome_of;
+use crate::handlers::request::invalid;
 use crate::keying::device::pairing::{
     device_pairing_approval_tag, device_pairing_request, format_device_pairing_sas_code,
     format_device_pairing_token, parse_device_pairing_token, verify_device_pairing_approval_tag,
@@ -39,17 +41,18 @@ pub(super) fn format_device_pairing_token_rpc(
     let token = request
         .token
         .as_ref()
-        .ok_or_else(|| CoreError::InvalidArgument("token is required".to_owned()))?;
+        .ok_or_else(|| invalid("token is required"))?;
     let formatted = format_device_pairing_token(
         &token.pairing_id,
         &token.pairing_nonce_hex,
         &token.commitment_hex,
     );
     Ok(FormatDevicePairingTokenResponse {
-        outcome: Some(match formatted {
-            Ok(value) => Outcome::Value(value.to_string()),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(
+            formatted,
+            |value| Outcome::Value(value.to_string()),
+            Outcome::Refusal,
+        )),
     })
 }
 
@@ -58,12 +61,11 @@ pub(super) fn format_device_pairing_sas_code_rpc(
 ) -> FormatDevicePairingSasCodeResponse {
     use format_device_pairing_sas_code_response::Outcome;
     FormatDevicePairingSasCodeResponse {
-        outcome: Some(
-            match format_device_pairing_sas_code(&request.commitment_hex) {
-                Ok(value) => Outcome::Value(value),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            },
-        ),
+        outcome: Some(outcome_of(
+            format_device_pairing_sas_code(&request.commitment_hex),
+            Outcome::Value,
+            Outcome::Refusal,
+        )),
     }
 }
 
@@ -77,10 +79,7 @@ pub(super) fn verify_device_pairing_request_rpc(
     })?;
     Ok(VerifyDevicePairingRequestResponse {
         obligations: obligations.into_wire(),
-        outcome: Some(match answer {
-            Ok(sized) => Outcome::Value(sized),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 

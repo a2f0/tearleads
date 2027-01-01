@@ -28,6 +28,8 @@ use tearleads_proto::v1::{
 };
 
 use crate::CoreError;
+use crate::handlers::answer::{digest_outcome_of, outcome_of};
+use crate::handlers::request::invalid;
 use crate::keying::principal::{
     self, CollectionCarry, PrincipalCollectionKind, PrincipalState, RootStep,
 };
@@ -51,9 +53,9 @@ fn collection_kind(kind: i32) -> Result<PrincipalCollectionKind, CoreError> {
         }
         Ok(proto::PrincipalCollectionKind::Projection) => Ok(PrincipalCollectionKind::Projection),
         Ok(proto::PrincipalCollectionKind::Grants) => Ok(PrincipalCollectionKind::Grants),
-        Ok(proto::PrincipalCollectionKind::Unspecified) | Err(_) => Err(
-            CoreError::InvalidArgument("kind must name a principal collection".to_owned()),
-        ),
+        Ok(proto::PrincipalCollectionKind::Unspecified) | Err(_) => {
+            Err(invalid("kind must name a principal collection"))
+        }
     }
 }
 
@@ -71,10 +73,7 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             principal::history_index_leaf,
         )?;
         Ok(PrincipalHistoryIndexLeafResponse {
-            outcome: Some(match answer {
-                Ok(digest) => Outcome::Digest(digest.to_vec()),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
         })
     }
 
@@ -87,10 +86,7 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             PrincipalState::normalize(state).map(|state| state.frame())
         })?;
         Ok(NormalizePrincipalStateResponse {
-            outcome: Some(match answer {
-                Ok(frame) => Outcome::Frame(frame),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Frame, Outcome::Refusal)),
         })
     }
 
@@ -103,10 +99,7 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             PrincipalState::normalize(state).map(|state| state.hash())
         })?;
         Ok(PrincipalStateHashResponse {
-            outcome: Some(match answer {
-                Ok(digest) => Outcome::Digest(digest.to_vec()),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
         })
     }
 
@@ -128,8 +121,8 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         let outcome = match (answer, frame) {
             (Ok(()), Some(frame)) => Outcome::Value(frame),
             (Ok(()), None) => {
-                return Err(CoreError::InvalidArgument(
-                    "a principal state was accepted without its signature".to_owned(),
+                return Err(invalid(
+                    "a principal state was accepted without its signature",
                 ));
             }
             (Err(refusal), _) => Outcome::Refusal(refusal.into()),
@@ -167,11 +160,7 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
                         .into_iter()
                         .map(u32::try_from)
                         .collect::<Result<_, _>>()
-                        .map_err(|_| {
-                            CoreError::InvalidArgument(
-                                "items holds more than a run of a collection may".to_owned(),
-                            )
-                        })?,
+                        .map_err(|_| invalid("items holds more than a run of a collection may"))?,
                 }),
                 Err(refusal) => Outcome::Refusal(refusal.into()),
             }),
@@ -222,10 +211,7 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             principal::organization_replacement_frame,
         )?;
         Ok(OrganizationReplacementFrameResponse {
-            outcome: Some(match answer {
-                Ok(frame) => Outcome::Frame(frame),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Frame, Outcome::Refusal)),
         })
     }
 
@@ -240,10 +226,11 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         })?;
         Ok(VerifyOrganizationReplacementResponse {
             obligations: obligations.into_wire(),
-            outcome: Some(match answer {
-                Ok(()) => Outcome::Value(OrganizationReplacementVerified {}),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(
+                answer,
+                |()| Outcome::Value(OrganizationReplacementVerified {}),
+                Outcome::Refusal,
+            )),
         })
     }
 
@@ -258,10 +245,7 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             principal::organization_leave_request_frame,
         )?;
         Ok(OrganizationLeaveRequestFrameResponse {
-            outcome: Some(match answer {
-                Ok(frame) => Outcome::Frame(frame),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome_of(answer, Outcome::Frame, Outcome::Refusal)),
         })
     }
 
@@ -396,10 +380,7 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         if let Some(error) = malformed {
             return Err(error);
         }
-        let outcome = match answer {
-            Ok(json) => Outcome::Json(json),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        };
+        let outcome = outcome_of(answer, Outcome::Json, Outcome::Refusal);
         Ok(proto::StepPrincipalPolicyResponse {
             outcome: Some(outcome),
         })

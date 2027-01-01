@@ -12,6 +12,7 @@ use tearleads_proto::v1::{
 
 use super::policy::order;
 use crate::CoreError;
+use crate::handlers::request::invalid;
 use crate::keying::limits::{MAX_KEYING_ARTIFACT_JSON_LENGTH, PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT};
 use crate::keying::principal::history::{
     HistoryIndex, HistoryPageAccepted, HistoryPageFailure, HistoryPageInput, HistoryPageRefusal,
@@ -34,9 +35,8 @@ fn run(walk: HistoryPageWalk) -> Result<PrincipalPolicyHistoryRun, CoreError> {
             .into_iter()
             .map(order)
             .collect::<Result<_, _>>()?,
-        latest_authority_entry: place.map_err(|_| {
-            CoreError::InvalidArgument("a run holds more entries than a page may".to_owned())
-        })?,
+        latest_authority_entry: place
+            .map_err(|_| invalid("a run holds more entries than a page may"))?,
         signer_bundles: walk
             .signer_bundles
             .into_iter()
@@ -107,9 +107,7 @@ fn settle(
         // an acceptance: no part of the run stands.
         (Err(refusal), _) => Outcome::Refusal(refusal.into()),
         (Ok(()), Answer::Refused(..)) => {
-            return Err(CoreError::InvalidArgument(
-                "a refused page was answered as accepted".to_owned(),
-            ));
+            return Err(invalid("a refused page was answered as accepted"));
         }
     })
 }
@@ -124,9 +122,7 @@ pub(super) fn verify_page(
         .iter()
         .fold(0_usize, |bytes, key| bytes.saturating_add(key.len()));
     if beside > MAX_KEYING_ARTIFACT_JSON_LENGTH {
-        return Err(CoreError::InvalidArgument(
-            "page carries more keys than a keying request may".to_owned(),
-        ));
+        return Err(invalid("page carries more keys than a keying request may"));
     }
     let mut obligations = Obligations::new();
     // The verifier's answer reaches `read_artifact` as the refusal or the

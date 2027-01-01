@@ -8,8 +8,8 @@ use tearleads_proto::v1::{
     verify_principal_policy_chain_response::Outcome,
 };
 
-use crate::canonical::{CanonicalJson, CanonicalObject, parse_canonical_json};
 use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::vector_fixtures::{text, with_arguments};
 use crate::keying::limits::{
     MAX_KEYING_ARTIFACT_JSON_LENGTH, ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SIGNATURE_BYTES,
 };
@@ -20,25 +20,6 @@ const HELPERS: &str = include_str!("../keying/vectors/principal/policy_helpers.j
 
 fn method(name: &str) -> String {
     format!("tearleads.core.v1.PrincipalKeyingService/{name}")
-}
-
-/// Runs `read` on the arguments of the vector of `file` named `name`.
-fn with_arguments<T>(file: &str, name: &str, read: impl Fn(&CanonicalObject<'_>) -> T) -> T {
-    file.lines()
-        .filter(|line| !line.starts_with('#'))
-        .find_map(|line| {
-            let parsed = parse_canonical_json(line).unwrap();
-            let vector = parsed.as_object().unwrap();
-            (vector.get("name").unwrap().as_str() == Some(name))
-                .then(|| read(vector.get("args").unwrap().as_object().unwrap()))
-        })
-        .unwrap_or_else(|| panic!("no vector {name}"))
-}
-
-fn text(object: &CanonicalObject<'_>, key: &str) -> String {
-    object
-        .get(key)
-        .map_or_else(|| "null".to_owned(), CanonicalJson::to_canonical_string)
 }
 
 /// The request a client sends for a vector's bundle or snapshot, with one

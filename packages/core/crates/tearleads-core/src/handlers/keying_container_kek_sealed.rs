@@ -9,7 +9,8 @@ use tearleads_proto::v1::{
     SealedContainerKekKeyringText,
 };
 
-use super::invalid;
+use crate::handlers::answer::outcome_of;
+use crate::handlers::request::invalid;
 use crate::keying::container::kek::{
     self, BlobContentKeyTarget, BlobKekTargets, ContainerKekKeyring, ContainerKekPredecessorBridge,
     ContainerKekTarget, DocumentKekTargets, SealedMeasure, SealedText,
@@ -109,10 +110,7 @@ pub(super) fn derive_content_key_targets(
         })
     })?;
     Ok(DeriveContentKeyKekTargetsResponse {
-        outcome: Some(match answer {
-            Ok(value) => Outcome::Value(value),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
 }
 
@@ -214,9 +212,6 @@ pub(super) fn check_sealed_artifact(
 fn answer_of(answer: KeyingResult<u32>) -> CheckContainerKekSealedArtifactResponse {
     use tearleads_proto::v1::check_container_kek_sealed_artifact_response::Outcome;
     CheckContainerKekSealedArtifactResponse {
-        outcome: Some(match answer {
-            Ok(byte_length) => Outcome::ByteLength(byte_length),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
+        outcome: Some(outcome_of(answer, Outcome::ByteLength, Outcome::Refusal)),
     }
 }
