@@ -1,43 +1,23 @@
 import { afterEach, expect, test } from "bun:test";
-import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
+import {
+  createGroupFixture,
+  makeGroupDetailProps,
+  RoutedGroupDetailSection,
+} from "../../../../test/helpers/org-manager/groupFixtures";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import type { NamedGrant, NamedGrants } from "../grants/namedGrants";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerGrantRouteRef } from "../routes";
-import { GroupDetailSection } from "./GroupDetailSection";
-
-const RoutedGroupDetailSection = withOrgManagerRoute(GroupDetailSection, {
-  groupId: "group-1",
-  tab: "members",
-  view: "groups",
-});
 
 afterEach(cleanup);
 
-const adminsGroup: OrganizationGroupSummary = {
-  createdAt: "2026-05-20T12:00:00.000Z",
-  currentState: {
-    keyEpoch: 2,
-    keyFingerprint: "group-key-fingerprint",
-    memberCount: 1,
-    stateHash: "group-state-hash",
-    version: 3,
-  },
-  groupId: "550e8400-e29b-41d4-a716-446655440010",
-  isBuiltin: true,
-  name: "Admins",
-  nameUnreadable: false,
-  organizationId: "organization-1",
-};
-
-const otherGroup: OrganizationGroupSummary = {
-  ...adminsGroup,
+const adminsGroup = createGroupFixture();
+const otherGroup = createGroupFixture({
   groupId: "550e8400-e29b-41d4-a716-446655440011",
   isBuiltin: false,
   name: "Auditors",
-};
+});
 
 function groupGrantFixture(
   overrides: Partial<NamedGrant> & {
@@ -67,35 +47,11 @@ function groupGrantFixture(
 }
 
 function groupDetailElement(
-  overrides: Partial<Parameters<typeof RoutedGroupDetailSection>[0]> = {},
+  overrides: Parameters<typeof makeGroupDetailProps>[0],
 ) {
   return (
     <AppFeatureFlagsProvider>
-      <RoutedGroupDetailSection
-        addUser={() => undefined}
-        addUserId=""
-        addableUsers={[]}
-        canMutateSelectedGroup={false}
-        canRevokeGrants={false}
-        directory={null}
-        grants={null}
-        grantsPending={false}
-        groupPolicyHistory={null}
-        memberGroupId={null}
-        members={null}
-        memberUserIds={new Set()}
-        mutating={false}
-        openGrantRoute={() => undefined}
-        openGroupContextMenu={() => undefined}
-        openRosterUser={() => undefined}
-        pending={false}
-        removeMember={() => undefined}
-        revokeGrant={() => undefined}
-        selectedGroup={adminsGroup}
-        setAddUserId={() => undefined}
-        userId="user-1"
-        {...overrides}
-      />
+      <RoutedGroupDetailSection {...makeGroupDetailProps(overrides)} />
     </AppFeatureFlagsProvider>
   );
 }

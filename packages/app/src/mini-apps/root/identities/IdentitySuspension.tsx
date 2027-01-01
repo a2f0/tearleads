@@ -1,25 +1,13 @@
 import type { RootIdentity } from "@tearleads/client-sdk";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
-import {
-  type FormEvent,
-  type ReactElement,
-  useCallback,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type ReactElement, useCallback, useId, useRef, useState } from "react";
 import {
   ProhibitIcon,
   UserCheckIcon,
 } from "../../../components/icons/themedIcons";
 import {
-  MiniAppActions,
-  MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalForm,
-  MiniAppModalPanel,
+  MiniAppFormDialog,
   MiniAppStatus,
-  useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import {
@@ -63,52 +51,22 @@ function SuspendConfirmationDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const titleId = useId();
   const messageId = useId();
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef, {
-    escapeDisabled: busy,
-  });
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    // Reflects the last render only; the suspension machine is what keeps a
-    // second submit from starting a second change.
-    if (!busy) {
-      onConfirm();
-    }
-  };
-
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        aria-describedby={messageId}
-        aria-labelledby={titleId}
-        aria-modal="true"
-        role="dialog"
-      >
-        <MiniAppModalForm onSubmit={handleSubmit}>
-          <h2 id={titleId}>Suspend account?</h2>
-          <MiniAppStatus id={messageId} tone="error">
-            This signs the account out of every device and blocks sign-in until
-            the suspension is lifted. Its data is untouched.
-          </MiniAppStatus>
-          <MiniAppActions>
-            <MiniAppButton
-              ref={cancelButtonRef}
-              disabled={busy}
-              onClick={onCancel}
-              type="button"
-            >
-              Cancel
-            </MiniAppButton>
-            <MiniAppButton disabled={busy} type="submit">
-              {busy ? "Suspending..." : "Suspend"}
-            </MiniAppButton>
-          </MiniAppActions>
-        </MiniAppModalForm>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+    <MiniAppFormDialog
+      busy={busy}
+      cancelLabel="Cancel"
+      describedBy={messageId}
+      onCancel={onCancel}
+      onSubmit={onConfirm}
+      submitLabel={busy ? "Suspending..." : "Suspend"}
+      title="Suspend account?"
+    >
+      <MiniAppStatus id={messageId} tone="error">
+        This signs the account out of every device and blocks sign-in until the
+        suspension is lifted. Its data is untouched.
+      </MiniAppStatus>
+    </MiniAppFormDialog>
   );
 }
 
