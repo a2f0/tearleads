@@ -375,8 +375,8 @@ test("OpenAPI declares each container read runtime-only invariant", () => {
 });
 
 test("lane batches with malformed entries are rejected, not thrown", () => {
-  // The duplicate-id and page-total refinements run over an array whose
-  // entries the lane schema already rejected.
+  // The duplicate-id and page-total refinements are skipped once the lane
+  // schema has rejected an entry.
   for (const schema of [
     ListContainerDocumentLanesRequestSchema,
     ListContainerParentLanesRequestSchema,

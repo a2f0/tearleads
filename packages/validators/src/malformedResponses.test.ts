@@ -10,9 +10,11 @@ import {
   createListContainerDocumentLanesResponse,
   createListContainerParentLanesRequest,
   createListContainerParentLanesResponse,
+  createSyncRequest,
   createSyncResponse,
 } from "./operation/openapi/openApiTestFixtures";
 import {
+  DocumentSyncRequestSchema,
   ListContainerDocumentLanesRequestSchema,
   ListContainerParentLanesRequestSchema,
 } from "./request";
@@ -107,6 +109,14 @@ test.each([
     }
   },
 );
+
+test("a document sync request with uncountable rekeys is refused", () => {
+  const request = {
+    ...createSyncRequest(),
+    containerRekeys: { length: UNCOMPARABLE },
+  };
+  expect(DocumentSyncRequestSchema.safeParse(request).success).toBe(false);
+});
 
 test.each([
   ["container", responses.QueryContainerWriterProjectionsWireResponseSchema],
