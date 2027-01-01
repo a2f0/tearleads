@@ -11,6 +11,7 @@ pub(crate) mod auth_device_pin_and_edge_tests;
 pub(crate) mod auth_device_recovery_tests;
 pub(crate) mod auth_device_security_tests;
 pub(crate) mod auth_enrolled_signer_tests;
+mod auth_joined_device_tests;
 #[cfg(feature = "billing")]
 pub(crate) mod auth_org_create_restore_tests;
 pub(crate) mod auth_org_create_stale_device_tests;

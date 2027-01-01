@@ -43,7 +43,7 @@ fn rc_event_json() -> Value {
     })
 }
 
-fn scripted_root_ops_responses() -> Vec<tearleads_client::ports::HttpResponse> {
+pub(crate) fn scripted_root_ops_responses() -> Vec<tearleads_client::ports::HttpResponse> {
     let run_summary = json!({
         "id": "run-1",
         "jobId": "billing-sweep",

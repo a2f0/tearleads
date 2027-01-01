@@ -10,9 +10,8 @@ use super::root_ops_types::{
 };
 #[cfg(feature = "billing")]
 use super::root_ops_types::{RootSeatSyncIssue, RootTrialEnding, RootTrialExpiryIssue};
-use super::wire::{
-    JsonObjReader, map_json_array, opt_str, req_array, req_bool, req_obj, req_str, req_u64,
-};
+use super::root_wire::{opt_value, parse_page, read_strings, req_value, req_word};
+use super::wire::{JsonObjReader, map_json_array, req_array, req_bool, req_obj, req_str, req_u64};
 use crate::sync::SyncError;
 
 pub(super) fn parse_root_ops_health(value: &Value) -> Result<RootOpsHealthReport, SyncError> {
@@ -26,9 +25,7 @@ pub(super) fn parse_root_ops_health(value: &Value) -> Result<RootOpsHealthReport
     #[cfg(feature = "billing")]
     let trials_ending = parse_section(root, "trialsEnding", parse_trial_ending)?;
     let purges_due = parse_section(root, "purgesDue", parse_purge_due)?;
-    let duc_val = root
-        .get("documentUpdateCounts")
-        .ok_or_else(|| SyncError::protocol("root_ops_health missing documentUpdateCounts"))?;
+    let duc_val = req_value(root, "documentUpdateCounts", "root_ops_health")?;
     let duc_obj = req_obj(duc_val, "root_ops_health.documentUpdateCounts")?;
     let duc_rows = map_json_array(
         req_array(duc_obj, "rows", "documentUpdateCounts")?,
@@ -64,14 +61,8 @@ pub(super) fn parse_root_jobs_list(value: &Value) -> Result<RootJobsList, SyncEr
 }
 
 pub(super) fn parse_root_job_runs_page(value: &Value) -> Result<RootJobRunsPage, SyncError> {
-    let ctx = "root_job_runs";
-    let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "runs", ctx)?;
-    let runs = map_json_array(arr, parse_job_run_summary)?;
-    Ok(RootJobRunsPage {
-        runs,
-        next_cursor: opt_str(root, "nextCursor", ctx)?,
-    })
+    let (runs, next_cursor) = parse_page(value, "root_job_runs", "runs", parse_job_run_summary)?;
+    Ok(RootJobRunsPage { runs, next_cursor })
 }
 
 pub(super) fn parse_root_job_run_detail(value: &Value) -> Result<RootJobRunDetail, SyncError> {
@@ -79,9 +70,7 @@ pub(super) fn parse_root_job_run_detail(value: &Value) -> Result<RootJobRunDetai
     let root = req_obj(value, ctx)?;
     let summary = parse_job_run_summary(value)?;
     let steps = map_json_array(req_array(root, "steps", ctx)?, parse_job_run_step_result)?;
-    let out_val = root
-        .get("output")
-        .ok_or_else(|| SyncError::protocol("root_job_run_detail missing output"))?;
+    let out_val = req_value(root, "output", "root_job_run_detail")?;
     let out_obj = req_obj(out_val, "root_job_run_detail.output")?;
     let lines = map_json_array(req_array(out_obj, "lines", "output")?, parse_output_line)?;
     Ok(RootJobRunDetail {
@@ -97,10 +86,7 @@ fn parse_section_header<'a>(
     root: &'a serde_json::Map<String, Value>,
     key: &str,
 ) -> Result<(&'a [Value], bool), SyncError> {
-    let val = root
-        .get(key)
-        .ok_or_else(|| SyncError::Protocol(format!("root_ops_health missing {key}")))?;
-    let obj = req_obj(val, key)?;
+    let obj = req_obj(req_value(root, key, "root_ops_health")?, key)?;
     Ok((
         req_array(obj, "rows", key)?,
         req_bool(obj, "truncated", key)?,
@@ -124,14 +110,11 @@ fn parse_seat_sync_issue(value: &Value) -> Result<RootSeatSyncIssue, SyncError> 
     let ctx = "seatSync.row";
     let obj = req_obj(value, ctx)?;
     let conds_arr = req_array(obj, "conditions", ctx)?;
-    let mut conditions = Vec::with_capacity(conds_arr.len());
-    for item in conds_arr {
-        let c = item
-            .as_str()
-            .filter(|s| matches!(*s, "failing" | "stalled" | "leaseExpired"))
-            .ok_or_else(|| SyncError::protocol("invalid seatSync condition"))?;
-        conditions.push(c.to_owned());
-    }
+    let conditions = read_strings(
+        conds_arr,
+        |condition| matches!(condition, "failing" | "stalled" | "leaseExpired"),
+        "invalid seatSync condition",
+    )?;
     let mut r = JsonObjReader::new(obj, ctx);
     let rec = RootSeatSyncIssue {
         organization_id: r.req_non_empty_str("organizationId"),
@@ -166,12 +149,13 @@ fn parse_trial_expiry_issue(value: &Value) -> Result<RootTrialExpiryIssue, SyncE
 fn parse_purge_issue(value: &Value) -> Result<RootPurgeIssue, SyncError> {
     let ctx = "purges.row";
     let obj = req_obj(value, ctx)?;
-    let status = req_str(obj, "status", ctx)?;
-    if status != "disabled" && status != "deleting" {
-        return Err(SyncError::Protocol(format!(
-            "invalid purge issue status '{status}'"
-        )));
-    }
+    let status = req_word(
+        obj,
+        "status",
+        ctx,
+        &["disabled", "deleting"],
+        "purge issue status",
+    )?;
     let mut r = JsonObjReader::new(obj, ctx);
     let rec = RootPurgeIssue {
         organization_id: r.req_non_empty_str("organizationId"),
@@ -221,25 +205,22 @@ fn parse_doc_update_drift(value: &Value) -> Result<RootDocumentUpdateCountDrift,
 fn parse_root_job(value: &Value) -> Result<RootJob, SyncError> {
     let ctx = "root_job";
     let obj = req_obj(value, ctx)?;
-    let sched_val = obj
-        .get("schedule")
-        .ok_or_else(|| SyncError::protocol("root_job missing schedule"))?;
+    let sched_val = req_value(obj, "schedule", "root_job")?;
     let sched = req_obj(sched_val, "root_job.schedule")?;
-    let timezone = req_str(sched, "timezone", "root_job.schedule")?;
-    if timezone != "UTC" {
-        return Err(SyncError::Protocol(format!(
-            "invalid job schedule timezone '{timezone}'"
-        )));
-    }
-    let health = req_str(obj, "health", ctx)?;
-    if !matches!(
-        health.as_str(),
-        "healthy" | "running" | "failing" | "late" | "neverRun"
-    ) {
-        return Err(SyncError::Protocol(format!(
-            "invalid job health '{health}'"
-        )));
-    }
+    let timezone = req_word(
+        sched,
+        "timezone",
+        "root_job.schedule",
+        &["UTC"],
+        "job schedule timezone",
+    )?;
+    let health = req_word(
+        obj,
+        "health",
+        ctx,
+        &["healthy", "running", "failing", "late", "neverRun"],
+        "job health",
+    )?;
     let mut steps = Vec::new();
     for s in req_array(obj, "steps", ctx)? {
         let so = req_obj(s, "root_job.step")?;
@@ -251,10 +232,7 @@ fn parse_root_job(value: &Value) -> Result<RootJob, SyncError> {
         };
         steps.push(sr.finish(step)?);
     }
-    let last_run = match obj.get("lastRun") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(parse_job_run_summary(v)?),
-    };
+    let last_run = opt_value(obj, "lastRun", parse_job_run_summary)?;
     let mut r = JsonObjReader::new(obj, ctx);
     let id = r.req_non_empty_str("id");
     let name = r.req_non_empty_str("name");
@@ -286,24 +264,19 @@ fn parse_root_job(value: &Value) -> Result<RootJob, SyncError> {
 fn parse_job_run_summary(value: &Value) -> Result<RootJobRunSummary, SyncError> {
     let ctx = "root_job_run_summary";
     let obj = req_obj(value, ctx)?;
-    let status = req_str(obj, "status", ctx)?;
-    if !matches!(
-        status.as_str(),
-        "running" | "succeeded" | "failed" | "abandoned"
-    ) {
-        return Err(SyncError::Protocol(format!(
-            "invalid job run status '{status}'"
-        )));
-    }
+    let status = req_word(
+        obj,
+        "status",
+        ctx,
+        &["running", "succeeded", "failed", "abandoned"],
+        "job run status",
+    )?;
     let failed_arr = req_array(obj, "failedSteps", ctx)?;
-    let mut failed_steps = Vec::with_capacity(failed_arr.len());
-    for item in failed_arr {
-        let s = item
-            .as_str()
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| SyncError::protocol("failedSteps entries must be non-empty"))?;
-        failed_steps.push(s.to_owned());
-    }
+    let failed_steps = read_strings(
+        failed_arr,
+        |step| !step.is_empty(),
+        "failedSteps entries must be non-empty",
+    )?;
     let mut r = JsonObjReader::new(obj, ctx);
     let rec = RootJobRunSummary {
         id: r.req_non_empty_str("id"),
@@ -322,15 +295,14 @@ fn parse_job_run_summary(value: &Value) -> Result<RootJobRunSummary, SyncError> 
 fn parse_job_run_step_result(value: &Value) -> Result<RootJobRunStepResult, SyncError> {
     let ctx = "root_job_run_step";
     let obj = req_obj(value, ctx)?;
-    let status = req_str(obj, "status", ctx)?;
-    if status != "succeeded" && status != "failed" {
-        return Err(SyncError::Protocol(format!(
-            "invalid job step status '{status}'"
-        )));
-    }
-    let counts_val = obj
-        .get("counts")
-        .ok_or_else(|| SyncError::protocol("root_job_run_step missing counts"))?;
+    let status = req_word(
+        obj,
+        "status",
+        ctx,
+        &["succeeded", "failed"],
+        "job step status",
+    )?;
+    let counts_val = req_value(obj, "counts", "root_job_run_step")?;
     let counts_obj = req_obj(counts_val, "root_job_run_step.counts")?;
     let mut counts = tearleads_core::canonical::StringMap::new();
     for (k, v) in counts_obj {
@@ -369,12 +341,13 @@ fn parse_job_run_step_result(value: &Value) -> Result<RootJobRunStepResult, Sync
 fn parse_output_line(value: &Value) -> Result<RootJobRunOutputLine, SyncError> {
     let ctx = "root_job_run_output_line";
     let obj = req_obj(value, ctx)?;
-    let level = req_str(obj, "level", ctx)?;
-    if !matches!(level.as_str(), "debug" | "error" | "info" | "log" | "warn") {
-        return Err(SyncError::Protocol(format!(
-            "invalid job output level '{level}'"
-        )));
-    }
+    let level = req_word(
+        obj,
+        "level",
+        ctx,
+        &["debug", "error", "info", "log", "warn"],
+        "job output level",
+    )?;
     let mut r = JsonObjReader::new(obj, ctx);
     let rec = RootJobRunOutputLine {
         at: r.req_str("at"),
