@@ -8,7 +8,7 @@ import {
   fetchAccessiblePendingDeletionsPage,
   listProvenanceDocumentIds,
   seedDetachedBlobForDocument,
-  seedLegacyPrunedBlob,
+  seedUnprovenancedPrunedBlob,
   setupSharedPendingDeletionOrgFixture,
 } from "../../../test/helpers/blobs/accessiblePendingDeletionFixtures";
 import { seedPendingBlobDeletion } from "../../../test/helpers/blobs/pendingBlobDeletion";
@@ -29,7 +29,7 @@ import { runReclaimDereferencedBlobsWorkflow } from "../../workflows/blobs/gc/re
 
 const GRACE = DEFAULT_BLOB_GC_GRACE_PERIOD_MS;
 
-test("ordinary members see authorized live and provenance-backed pruned blobs while unrelated and legacy rows stay hidden", async () => {
+test("ordinary members see authorized live and provenance-backed pruned blobs while unrelated and unprovenanced rows stay hidden", async () => {
   const f = await setupSharedPendingDeletionOrgFixture();
   const otherOrg = await registeredRoot();
   const otherOrgId = asVerifiedContainerManifest(otherOrg.root.bundle).state
@@ -63,7 +63,7 @@ test("ordinary members see authorized live and provenance-backed pruned blobs wh
     organizationId: f.organizationId,
   });
   const noProvenanceBlob = await seedPendingBlobDeletion(db, f.organizationId);
-  const legacyPrunedBlob = await seedLegacyPrunedBlob({
+  const unprovenancedPrunedBlob = await seedUnprovenancedPrunedBlob({
     organizationId: f.organizationId,
   });
   const prunedAliceBlob = await seedDetachedBlobForDocument({
@@ -141,7 +141,7 @@ test("ordinary members see authorized live and provenance-backed pruned blobs wh
     bobBlob.blobId,
     privateBlob.blobId,
     noProvenanceBlob.blobId,
-    legacyPrunedBlob.blobId,
+    unprovenancedPrunedBlob.blobId,
     foreignOrgBlob.blobId,
     aliceGrace.storageKey,
     prunedAliceBlob.storageKey,
@@ -171,7 +171,7 @@ test("ordinary members see authorized live and provenance-backed pruned blobs wh
       bobBlob.blobId,
       privateBlob.blobId,
       noProvenanceBlob.blobId,
-      legacyPrunedBlob.blobId,
+      unprovenancedPrunedBlob.blobId,
       prunedAliceBlob.blobId,
     ].sort(),
   );
@@ -179,7 +179,8 @@ test("ordinary members see authorized live and provenance-backed pruned blobs wh
     adminPage.blobs.find((b) => b.blobId === prunedAliceBlob.blobId)?.status,
   ).toBe("deletion-pending");
   expect(
-    adminPage.blobs.find((b) => b.blobId === legacyPrunedBlob.blobId)?.status,
+    adminPage.blobs.find((b) => b.blobId === unprovenancedPrunedBlob.blobId)
+      ?.status,
   ).toBe("deletion-pending");
 
   await recordBlobObjectDeleted(db, {
@@ -310,7 +311,7 @@ test("mixed live and deletion-pending rows paginate in strict blobId order witho
     documentId: f.docA.documentId,
     organizationId: f.organizationId,
   });
-  await seedLegacyPrunedBlob({
+  await seedUnprovenancedPrunedBlob({
     blobId: "30000000-0000-4000-8000-000000000005",
     organizationId: f.organizationId,
   });

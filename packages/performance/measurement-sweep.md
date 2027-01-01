@@ -26,10 +26,6 @@ before it:
 | `scenarios` | `perf:scenarios` with the same four flags, over the eleven core scenarios | none (PGlite) |
 | `realtime` | `perf:realtime --sizes 100 --samples 3` | `tearleads_realtime_probe` |
 
-The legacy TS-SDK scaled probes (`reload`, `refresh`, `rotations`, `baselines`,
-and `hydration`) were retired during the Rust engine cutover (`#3840`).
-Historical epoch snapshots retain their recorded fields for reference.
-
 The core scenarios are `attachmentAccess`, `billingPurgeRecovery`,
 `concurrentFirstWriters`, `deviceFirstCatchUp`, `documentPurge`,
 `firstMemberAdd`, `groupShrinkCarry`, `multiLinkDocument`, `nestedTree`,

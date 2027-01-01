@@ -279,8 +279,8 @@ anyone other than the signed-in user. The admission paths build on them:
 
 Importing the current user's verified identity targets
 [canonical personal Me](../../../packages/app/src/document-types/contact/README.md#personal-me-identity),
-not a distinct roster profile or arbitrary same-user contact. The greenfield
-contract has no legacy self-contact adoption or automatic history migration.
+not a distinct roster profile or arbitrary same-user contact. The contract has
+no automatic self-contact adoption or history migration.
 Peer-contact import remains idempotent within its address book; neither path
 turns an identity pin into authority to purge another document.
 

@@ -70,7 +70,7 @@ function createSuggestedBackupFileName(signingFingerprint: string): string {
  * keep transient user activation and cancellation skips staging altogether.
  *
  * When `input.fileSaver` does not implement `saveFileStream`, delegates to
- * {@link exportLocalBackupViaEngineClient} so legacy savers allocate only one
+ * {@link exportLocalBackupViaEngineClient} so non-streaming savers allocate only one
  * pre-sized `Uint8Array(totalBytes)` rather than holding chunks plus a copy.
  */
 export async function exportLocalBackupToFileSaver(

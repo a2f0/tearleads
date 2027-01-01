@@ -44,7 +44,7 @@ document they can currently read) at
 `GET /organizations/:organizationId/blobs/pending-deletion/accessible` using
 caller- and organization-sealed continuation cursors. All return bounded cursor
 pages of lifecycle metadata without object keys or content, including pending
-physical deletion after live-row pruning (legacy pruned rows without recorded
+physical deletion after live-row pruning (pruned rows without recorded
 provenance fail closed for ordinary members). Eligibility
 uses the database clock and the garbage collector's shared grace duration; it is
 not a promise of when deletion will finish. Root reads are audited before

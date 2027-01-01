@@ -12,8 +12,8 @@ import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 
 /**
  * Subscribes to the live SQLite-backed Rust `"sync-queues"` ViewModel slice
- * when `EngineProvider` has an open `EngineClient`, or returns `null` in
- * legacy mode.
+ * when `EngineProvider` has an open `EngineClient`, or returns `null` when
+ * closed.
  */
 export function useSyncQueuesEngineSlice(
   params?: EngineSliceParamsMap["sync-queues"],

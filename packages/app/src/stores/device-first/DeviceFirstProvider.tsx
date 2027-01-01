@@ -142,7 +142,7 @@ export function useDeviceFirstContextIfMounted(): DeviceFirstContextValue | null
 /**
  * Resolves the active `DeviceFirstContainerContents` from `DeviceFirstProvider`
  * when mounted, or falls back to the Rust engine bundle (when an identity-bound
- * `EngineClient` is open) or `tearleads.deviceFirst.open()` in legacy tests
+ * `EngineClient` is open) or `tearleads.deviceFirst.open()` in unit tests
  * rendered without `DeviceFirstProvider`.
  */
 export function useOptionalDeviceFirstContainerContents(): DeviceFirstContainerContents {

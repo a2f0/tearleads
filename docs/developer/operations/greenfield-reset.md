@@ -214,7 +214,7 @@ The complete member identity commitment introduced by
 change. Every signed principal projection now requires
 `identityBundleFingerprint`, bound into its `projectionRoot`. Filling an old
 row from today's identity endpoint would change the signed projection; there
-is no backfill, legacy-envelope fallback, or mixed-format rollout.
+is no backfill, envelope fallback, or mixed-format rollout.
 
 Before deploying this format to an existing environment, separately authorize
 and perform the selected environment's reset. Apply the Postgres migrations,
@@ -238,8 +238,9 @@ Merging the format change does not perform or authorize a deployed-data reset.
 
 ML-KEM-1024 content-key wraps (`#3588` Option 2B) and writer-signed
 `SignedDocumentContentKeyBundle` rows with `predecessor_bridge` and
-`sealed_keyring` (`0026`, Option C1) are reset-only format breaks with no legacy
-reader or backfill; deploy only after an authorized reset with fresh clients.
+`sealed_keyring` (`0026`, Option C1) are reset-only format breaks with no
+older-format reader or backfill; deploy only after an authorized reset with
+fresh clients.
 
 ## Preflight before downtime
 

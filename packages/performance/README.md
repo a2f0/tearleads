@@ -15,9 +15,7 @@ The [database experiment](database-experiment.md) (`bun run perf:database`)
 measures Hyperdrive round trips; the
 [realtime hub probe](#realtime-hub-interest-authorization) (`perf:realtime`) and
 [contention probe](#realtime-hub-contention) (`perf:realtime-contention`)
-measure local PostgreSQL scaling (legacy TypeScript-SDK reload, refresh,
-hydration, rotation, and baseline probes were retired during the Rust engine
-cutover in #3840).
+measure local PostgreSQL scaling.
 
 The [request-volume canaries](#request-volume-canaries) record app canary traffic,
 payload audit (`--payload-audit`, `--stacks`), API SQL (`--statements`), and

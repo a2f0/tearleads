@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="476" viewBox="0 0 720 476" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Enrolling an install in its user’s device chain</title>
-  <desc>Four paths where an install meets its user’s device chain: registration commits genesis atomically (or a root sign-in writes genesis if absent); an enrolled sign-in keeps what it holds while the head is its checkpoint, and verifies a chain that moved past it and unwraps its key epochs; public-key pairing or explicit cold recovery enrolls a new device; and a removed install erases its keys and keeps a removed marker until explicit cold recovery or re-pairing replaces it via allowRecoveryReplacement (pending at >= chainVersion, enrolled at > chainVersion).</desc>
+  <desc>Four paths where an install meets its user’s device chain: registration commits genesis atomically; an enrolled sign-in keeps what it holds while the head is its checkpoint, and verifies a chain that moved past it and unwraps its key epochs; public-key pairing or explicit cold recovery enrolls a new device; and a removed install erases its keys and keeps a removed marker until explicit cold recovery or re-pairing replaces it via allowRecoveryReplacement (pending at &gt;= chainVersion, enrolled at &gt; chainVersion).</desc>
   <defs>
     <marker id="device-enrollment-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
@@ -41,8 +41,8 @@
   <text x="26" y="126" class="name">Registration</text>
   <text x="26" y="146" class="meta">POST /auth/register</text>
   <text x="26" y="163" class="meta">commits v1 genesis</text>
-  <text x="26" y="180" class="meta">atomically (root sign-in</text>
-  <text x="26" y="197" class="meta">fallback if no chain)</text>
+  <text x="26" y="180" class="meta">atomically; empty chain</text>
+  <text x="26" y="197" class="meta">refuses enrollment</text>
 
   <rect x="192" y="102" width="160" height="104" rx="4" class="box"/>
   <text x="202" y="126" class="name">Enrolled sign-in</text>

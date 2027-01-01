@@ -128,10 +128,10 @@ encrypted content. The stored shapes enforce:
   through writer projections and paginated `GET /documents/{documentId}/dek-log`.
   Sync and pull reads never select the keyring column: they check and serve an
   epoch's targets and hashes only.
-  Migration `0026` adds `signed_bundle` as `NOT NULL` with no default and
-  replaces the legacy symmetric wrap suite (`#3588` Options 2B and C1): it fails
-  on databases holding old epoch rows and requires the reset above and fresh
-  client databases.
+  Migration `0026` adds `signed_bundle` as `NOT NULL` with no default under the
+  ML-KEM-1024 wrap suite (`#3588` Options 2B and C1): it fails on databases
+  holding old epoch rows and requires the reset above and fresh client
+  databases.
 - Each document content-key epoch stores the
   [content-key commitment](../../glossary/keys.md#content-key-commitment) its
   opening bundle declared, and every document update envelope names it

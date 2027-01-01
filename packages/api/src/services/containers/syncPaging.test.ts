@@ -92,11 +92,11 @@ test("uuidWatermarkPredicate matches pre-deploy text order across hex boundaries
     const upperCursor = `${baseOrder.toString()}/${secondId.toUpperCase()}`;
     expect(await pageFrom(upperCursor, 10)).toEqual(ids.slice(2));
 
-    // Legacy or non-UUID cursor replays safely from the beginning without cast errors.
+    // Malformed or non-UUID cursor replays safely from the beginning without cast errors.
     expect(
-      await pageFrom(`${baseOrder.toString()}/legacy-non-uuid`, 10),
+      await pageFrom(`${baseOrder.toString()}/malformed-non-uuid`, 10),
     ).toEqual(ids);
-    expect(await pageFrom("unstructured-legacy-cursor", 10)).toEqual(ids);
+    expect(await pageFrom("unstructured-malformed-cursor", 10)).toEqual(ids);
   } finally {
     await db.delete(containers).where(inArray(containers.id, ids));
   }

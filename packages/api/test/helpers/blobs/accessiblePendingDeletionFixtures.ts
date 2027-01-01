@@ -99,7 +99,7 @@ export async function seedDetachedBlobForDocument(input: {
   return seeded;
 }
 
-export async function seedLegacyPrunedBlob(input: {
+export async function seedUnprovenancedPrunedBlob(input: {
   readonly blobId?: string;
   readonly organizationId: string;
 }) {

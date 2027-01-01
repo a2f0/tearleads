@@ -7,12 +7,6 @@ encrypted databases in memory or in OPFS (through the SAH pool VFS), executes
 synchronous statements on the worker thread, and provides OPFS purge/wipe and
 back/forward-cache eviction helpers.
 
-The legacy per-statement SQL-proxying worker (`/worker.js`), cross-tab SQL
-coordinator, and `TransactionLease` machinery have been retired: browser vaults
-now run the Rust engine co-located with `sqlite3.wasm` inside one owner
-Dedicated Worker per database, coordinating tabs with coarse ViewModel commands
-instead of proxied SQL statements.
-
 Hosts do not import this package directly: the
 [client SDK](../client-sdk/README.md) wraps it under
 `@tearleads/client-sdk/sqlite`, and

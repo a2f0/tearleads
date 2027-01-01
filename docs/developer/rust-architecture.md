@@ -152,8 +152,8 @@ stateful engine through the reactive `EngineClient`:
   System Monitor Environment, and store domains under
   [`packages/app/src/stores/`](../../packages/app/src/stores/) read slices
   through `useOptionalEngineSlice` and `useEngineSyncStatus`, which both return
-  `null` while no client matching the active identity is ready. No runtime
-  mode selects a legacy TypeScript store: the app's SDK object is always
+  `null` while no client matching the active identity is ready. The app's SDK
+  object is always
   [`createEngineRuntimeShell`](../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts),
   whose `documents.open()` and `deviceFirst.open()` return idle no-op handles
   and whose retired facade methods reject. Once a client is ready, Explorer,

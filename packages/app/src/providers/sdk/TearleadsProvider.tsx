@@ -399,14 +399,13 @@ async function rustEngineOverlayExecSql(): Promise<never> {
 
 /**
  * Overlays Rust-engine database readiness (`dbStatus`, `dbId`) onto
- * `RuntimeContext` when legacy `DatabaseProvider` is disabled in
- * `"rust-engine"` mode so every `useTearleadsRuntime()` consumer unlocks on
- * Rust engine schema readiness without touching legacy SQLite state.
+ * `RuntimeContext` so every `useTearleadsRuntime()` consumer unlocks on Rust
+ * engine schema readiness.
  *
- * When legacy SQLite is not open (`baseRuntime.infra.dbStatus !== "ready"`),
- * `infra.execSql` is replaced with a failing stub so an unmigrated caller that
- * gates on `dbStatus === "ready"` fails loudly instead of running against a
- * closed legacy database.
+ * When direct SQLite is not open (`baseRuntime.infra.dbStatus !== "ready"`),
+ * `infra.execSql` is replaced with a failing stub so any caller gating on
+ * `dbStatus === "ready"` fails loudly instead of running against an unopened
+ * SQLite handle.
  */
 export function TearleadsRuntimeInfraOverlay({
   blobStore,

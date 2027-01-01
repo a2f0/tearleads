@@ -3,7 +3,7 @@
 [`PendingBlobDeletionVisibility.tla`](./PendingBlobDeletionVisibility.tla)
 models permission-scoped pending-deletion visibility for ordinary organization
 members across active binding, detach, live-state GC pruning, physical object
-deletion, document purge, organization purge, legacy pruned rows without
+deletion, document purge, organization purge, pruned rows without
 provenance, membership and grant changes, and tampered database projections.
 
 | Model action or predicate | Production seam |
@@ -44,7 +44,7 @@ disables one production guard:
 - `RequireSignedVerification = FALSE` violates `OnlyAuthorizedMemberSeesBlob`:
   a tampered unsigned grant projection row exposes an unauthorized blob.
 - `RequireProvenanceForPruned = FALSE` violates `OnlyAuthorizedMemberSeesBlob`:
-  falling back to organization ownership leaks legacy pruned rows and
+  falling back to organization ownership leaks unprovenanced pruned rows and
   purge-orphaned blobs to ordinary members.
 - `RecordProvenanceOnPrune = FALSE` violates
   `PrunedProvenanceMatchesLiveDetached`: live-state pruning drops detached

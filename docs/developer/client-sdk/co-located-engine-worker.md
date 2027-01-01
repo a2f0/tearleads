@@ -10,9 +10,8 @@ worker per database
 > browser dev shell) boot through
 > [`EngineProvider`](../../../packages/app/src/providers/engine/EngineProvider.tsx)
 > over `/engine-worker.js`, while desktop (`app-electrobun`) and native mobile
-> (`app-capacitor`) boot native `libtearleads_native` directly. The legacy
-> `/worker.js` SQL-proxying worker and `TransactionLease` machinery have been
-> retired. Browser OPFS worker behavior is exercised by
+> (`app-capacitor`) boot native `libtearleads_native` directly. Browser OPFS
+> worker behavior is exercised by
 > [`rustEngineWorkerFixture.ts`](../../../packages/app-web/e2e/fixtures/rustEngineWorkerFixture.ts).
 
 ![Multi-tab browser pages elect one leader via Web Locks and BroadcastChannel keyed by dbName; only the leader spawns /engine-worker.js, which co-locates tearleads_engine_wasm.wasm with synchronous sqlite3.wasm and TLB2 dual-pack OPFS blob storage alongside an async fetch and WebSocket sync effect runner.](../../diagrams/co-located-engine-worker.svg)

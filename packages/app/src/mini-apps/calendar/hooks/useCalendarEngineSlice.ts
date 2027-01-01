@@ -69,7 +69,7 @@ export function projectCalendarEngineSliceToQueryState(
 
 /**
  * Subscribes to the live SQLite-backed Rust `"calendar"` ViewModel slice when
- * `EngineProvider` has an open `EngineClient`, or returns `null` in legacy mode.
+ * `EngineProvider` has an open `EngineClient`, or returns `null` when closed.
  */
 export function useCalendarEngineSlice(
   params?: EngineSliceParamsMap["calendar"],

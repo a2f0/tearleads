@@ -59,7 +59,7 @@ Personal Me bootstrap and self-import use the
 [canonical contact identity](../../../../packages/app/src/document-types/contact/README.md#personal-me-identity).
 Same-document recovery remains supported; distinct same-user or roster
 documents are not automatically adopted, deleted, or used as replacement edit
-targets. There is no legacy self-contact migration or reconnect purge queue.
+targets. There is no automatic self-contact migration or reconnect purge queue.
 
 The Shared with Me list reads the same shared container store and lists every
 folder the user can reach, grouped by organization, including one shared from

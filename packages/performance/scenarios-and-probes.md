@@ -39,11 +39,3 @@ Reports are saved under `.test_files/performance/scenarios-<run>.json` and
 `.md`, with per-scenario logs and raw captures under `scenarios-<run>/`.
 Relative paths for `--baseline` and `--compare` resolve from the repository
 root.
-
-## Retired legacy TypeScript-SDK probes
-
-The standalone legacy TypeScript-SDK scaled probes (`perf:rotations`,
-`perf:baselines`, and `perf:hydration`) were retired during the Rust engine
-cutover (`#3840`). Historical snapshots recorded by those probes remain in
-[`packages/performance/results/`](results/README.md) and are still readable by
-`perf:epoch`.

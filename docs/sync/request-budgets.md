@@ -283,10 +283,9 @@ named, longer if no administrator is online.
 
 ## Explorer refresh and rebuild
 
-Explorer's Refresh lists the folders and their documents, and reads none when
-nothing moved; Rebuild Sync State then reads every listed document. Their
-pinned counts, and how each scales to 1,000 notes, are in
-[Explorer refresh and rebuild](request-budgets/explorer-refresh.md).
+Explorer's Refresh lists folders and documents without reading unchanged ones;
+Rebuild Sync State clears cached projections and policy caches first. Pinned
+counts are in [Explorer refresh and rebuild](request-budgets/explorer-refresh.md).
 
 A directory without an open [leave
 request](../principals/organization-memberships.md#asking-to-leave) costs nothing
