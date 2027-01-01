@@ -20,6 +20,7 @@ test.each([
   ["a line of somebody else", "seed\nalice\nbob\ncarol\n"],
   ["a damaged line", "seed\nalibobce\n"],
   ["a repeated line", "seed\nalice\nalice\nbob\n"],
+  ["a waiting line sent twice", "seed\nalice\nbob\nbob\n"],
 ])("refuses %s", (_, text) => {
   expect(addsOnly(LINES, text, KNOWN)).toBe(false);
 });

@@ -35,5 +35,17 @@ test.each([
       expect(expected.includes({ ...met, ...change })).toBe(false);
     }
     expect(expected.includes(null)).toBe(false);
+
+    // Met again in a later period, which leaves one record of both.
+    const again = { ...met, lastDetectedAt: at(5_500) };
+    expect(expected.includes(again)).toBe(false);
+    expected.add({ documentId: "doc", from: 5_000, incident, until: 6_000 });
+    expect(expected.includes(again)).toBe(true);
+    for (const between of [
+      { detectedAt: at(3_000) },
+      { lastDetectedAt: at(3_000) },
+    ]) {
+      expect(expected.includes({ ...again, ...between })).toBe(false);
+    }
   },
 );

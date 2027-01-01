@@ -92,6 +92,8 @@ async function runDropRealtimeHubFault(state: ChaosRunState): Promise<string> {
 
 async function runCorruptUpdateFault(state: ChaosRunState): Promise<string> {
   const doc = state.rng.pick(state.documents);
+  // A device merges repeats of an incident, so an unexplained one has to be
+  // found before this fault explains the next.
   expectNoUnexpectedIncidents(state);
   const from = Date.now();
   const repair = await corruptNewestUpdate(doc.documentId);
@@ -143,6 +145,7 @@ async function runSnapshotRestoreLostEditFault(
   const backup = await snapshotDatabase();
   await editNote(state, state.alice, doc, "lost-before-restore");
   const epochAfter = await state.world.contentKeyEpoch(state.alice, doc);
+  expectNoUnexpectedIncidents(state);
   const from = Date.now();
   await restoreDatabase(backup);
   await editNote(state, state.alice, doc, "resent-after-restore");

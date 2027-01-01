@@ -46,22 +46,20 @@ export class RefusedEdits {
 }
 
 /**
- * Whether `text` is `known` with nothing but some of `lines` added. A device
- * keeps a refused edit until its writer may write again, and the edit keeps no
- * newer text away meanwhile, so the device shows both. Taking `lines` away must
- * leave exactly `known`, in its order: a line that is missing, moved, damaged,
- * deleted before, or written by anybody else makes this false.
+ * Whether `text` is `known` with nothing but some of `lines` added, each once. A
+ * device keeps a refused edit until its writer may write again, and the edit
+ * keeps no newer text away meanwhile, so the device shows both. Taking `lines`
+ * away must leave exactly `known`, in its order: a line that is missing, moved,
+ * damaged, deleted before, sent twice, or written by anybody else makes this
+ * false.
  */
 export function addsOnly(
   lines: ReadonlySet<string>,
   text: string,
   known: string,
 ): boolean {
-  const knownLines = new Set(known.split("\n"));
-  return (
-    text
-      .split("\n")
-      .filter((line) => knownLines.has(line) || !lines.has(line))
-      .join("\n") === known
-  );
+  const added = new Set(lines);
+  for (const line of known.split("\n")) added.delete(line);
+  const rest = text.split("\n").filter((line) => !added.delete(line));
+  return rest.join("\n") === known;
 }

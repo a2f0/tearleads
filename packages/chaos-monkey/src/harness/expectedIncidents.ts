@@ -31,18 +31,17 @@ export class ExpectedIncidents {
   includes(incident: unknown): boolean {
     if (typeof incident !== "object" || incident === null) return false;
     const field = (key: string): unknown => Reflect.get(incident, key);
-    const time = (key: string): number => {
-      const at = field(key);
-      return typeof at === "string" ? Date.parse(at) : Number.NaN;
-    };
     const kind = `${String(field("code"))} ${String(field("operation"))}`;
-    return this.periods.some(
+    const periods = this.periods.filter(
       (period) =>
-        period.incident === kind &&
-        period.documentId === field("objectId") &&
-        time("detectedAt") >= period.from &&
-        time("lastDetectedAt") <= period.until,
+        period.incident === kind && period.documentId === field("objectId"),
     );
+    // A device keeps one record of a repeated incident, from its first time to
+    // its last, so these may belong to different periods.
+    return [field("detectedAt"), field("lastDetectedAt")].every((at) => {
+      const time = typeof at === "string" ? Date.parse(at) : Number.NaN;
+      return periods.some(({ from, until }) => time >= from && time <= until);
+    });
   }
 }
 
