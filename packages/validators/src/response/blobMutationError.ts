@@ -29,7 +29,3 @@ export const BlobMutationFailureResponseSchema = z.looseObject({
   code: codeSchema(BLOB_MUTATION_ERROR_CODES).optional(),
   error: z.string().min(1),
 });
-
-export type BlobMutationFailureResponse = z.infer<
-  typeof BlobMutationFailureResponseSchema
->;

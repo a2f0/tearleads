@@ -28,10 +28,6 @@ const EmptyDocumentMutationPathParamsSchema = z.strictObject({});
 
 export const DocumentMutationPathParamsSchema = DocumentSyncPathParamsSchema;
 
-export type DocumentMutationPathParams = z.infer<
-  typeof DocumentMutationPathParamsSchema
->;
-
 const checkpointManifestHashQuerySchema = registerJsonSchemaFragment(
   z.string().min(1).max(6_500),
   { maxLength: 6_500, minLength: 1, type: "string" },
@@ -40,10 +36,6 @@ const checkpointManifestHashQuerySchema = registerJsonSchemaFragment(
 export const DocumentPurgeProofQuerySchema = z.strictObject({
   documentCheckpointManifestHash: checkpointManifestHashQuerySchema.optional(),
 });
-
-export type DocumentPurgeProofQuery = z.infer<
-  typeof DocumentPurgeProofQuerySchema
->;
 
 const documentMutationFailures = operationFailures(
   [400, 401, 402, 403, 404, 409, 500, 503],

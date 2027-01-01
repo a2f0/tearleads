@@ -9,7 +9,6 @@ import {
   nonEmptyStringSchema,
   reportIssue,
   safeNonNegativeIntegerSchema,
-  schemaGuard,
   whenWellFormed,
 } from "../../schema";
 
@@ -103,14 +102,6 @@ export type OrganizationBillingResponse = z.infer<
   typeof OrganizationBillingResponseSchema
 >;
 
-export const isOrganizationBillingStatus = schemaGuard(
-  OrganizationBillingStatusSchema,
-);
-
-export const isOrganizationBillingProvider = schemaGuard(
-  OrganizationBillingProviderSchema,
-);
-
 export function isOrganizationBillingResponse(
   value: unknown,
 ): value is OrganizationBillingResponse {
@@ -129,8 +120,6 @@ export const BillingErrorResponseSchema = loosePlainObject({
   code: BillingErrorCodeSchema.optional(),
   error: z.string(),
 });
-
-export type BillingErrorResponse = z.infer<typeof BillingErrorResponseSchema>;
 
 /**
  * The HTTP 402 body a sync write returns when its target organization cannot

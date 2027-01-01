@@ -55,10 +55,6 @@ export const ContainerMutationErrorCodeSchema = z.union([
   DocumentMutationErrorCodeSchema,
 ]);
 
-export type ContainerMutationErrorCode = z.infer<
-  typeof ContainerMutationErrorCodeSchema
->;
-
 const containerMutationFailureObjectShape = {
   code: ContainerMutationErrorCodeSchema.optional(),
   error: z.string().min(1),

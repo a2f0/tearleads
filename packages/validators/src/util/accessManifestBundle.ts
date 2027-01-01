@@ -39,26 +39,6 @@ export type AccessManifestBundleWireResponse = z.infer<
   typeof AccessManifestBundleWireResponseSchema
 >;
 
-export const isAccessEventBundleWireResponse = schemaGuard(
-  AccessEventBundleWireResponseSchema,
-);
-
-export const isAccessManifestBundleWire = schemaGuard(
-  AccessManifestBundleWireSchema,
-);
-
-export function isAccessManifestBundleWireArray(
-  value: unknown,
-): value is AccessManifestBundleWire[] {
-  return Array.isArray(value) && value.every(isAccessManifestBundleWire);
-}
-
-export function isOptionalAccessManifestBundleWireArray(
-  value: unknown,
-): value is AccessManifestBundleWire[] | undefined {
-  return value === undefined || isAccessManifestBundleWireArray(value);
-}
-
 export const isAccessManifestBundleWireResponse = schemaGuard(
   AccessManifestBundleWireResponseSchema,
 );

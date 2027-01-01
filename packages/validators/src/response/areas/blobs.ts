@@ -24,7 +24,6 @@ export {
   ListDocumentAttachmentsResponseSchema,
   type ListRecoverableDocumentAttachmentsResponse,
   ListRecoverableDocumentAttachmentsResponseSchema,
-  type MultipartBlobStagePart,
   MultipartBlobStagePartSchema,
   type MultipartBlobStageStatusResponse,
   MultipartBlobStageStatusResponseSchema,
@@ -37,24 +36,19 @@ export {
 } from "../blob";
 export {
   BLOB_BYTES_ERROR_CODES,
-  type BlobBytesConflictErrorResponse,
   BlobBytesConflictErrorResponseSchema,
   type BlobBytesErrorCode,
 } from "../blobBytesError";
 export {
   BLOB_MUTATION_ERROR_CODES,
   type BlobMutationErrorCode,
-  type BlobMutationFailureResponse,
   BlobMutationFailureResponseSchema,
 } from "../blobMutationError";
 export {
   MULTIPART_BLOB_STAGE_ERROR_CODES,
-  type MultipartBlobStageConflictErrorResponse,
   MultipartBlobStageConflictErrorResponseSchema,
   type MultipartBlobStageErrorCode,
-  type MultipartBlobStageExpiredErrorResponse,
   MultipartBlobStageExpiredErrorResponseSchema,
-  type MultipartBlobStageNotFoundErrorResponse,
   MultipartBlobStageNotFoundErrorResponseSchema,
 } from "../multipartBlobStageError";
 export {

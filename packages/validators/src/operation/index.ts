@@ -22,26 +22,21 @@ export {
   StripeWebhookHeadersSchema,
 } from "./billingWebhooks";
 export {
-  type BlobAttachmentBindingPathParams,
   BlobAttachmentBindingPathParamsSchema,
-  type BlobAttachmentPathParams,
   BlobAttachmentPathParamsSchema,
   bindBlobAttachmentOperation,
-  type DocumentAttachmentsPathParams,
   DocumentAttachmentsPathParamsSchema,
   detachBlobAttachmentOperation,
   listDocumentAttachmentsOperation,
 } from "./blobs/attachments";
 export {
   BinaryBodySchema,
-  type BlobBytesPathParams,
   BlobBytesPathParamsSchema,
   type BlobBytesResponseHeaders,
   BlobBytesResponseHeadersSchema,
   blobWireHeaderKeys,
   blobWireHeaderNames,
   getBlobBytesOperation,
-  type MultipartBlobPartPathParams,
   MultipartBlobPartPathParamsSchema,
   reportMissingBlobBytesOperation,
 } from "./blobs/blobBytes";
@@ -53,7 +48,6 @@ export {
 export {
   getMultipartBlobStageOperation,
   initiateMultipartBlobStageOperation,
-  type MultipartBlobStagePathParams,
   MultipartBlobStagePathParamsSchema,
 } from "./blobs/multipartBlobs";
 export {
@@ -74,7 +68,6 @@ export {
 } from "./blobs/pendingBlobDeletions";
 export {
   abandonCarriedRekeyStageOperation,
-  type CarriedRekeyStagePathParams,
   CarriedRekeyStagePathParamsSchema,
   createCarriedRekeyStageOperation,
   getCarriedRekeyStageOperation,
@@ -92,9 +85,7 @@ export {
   shareContainerOperation,
 } from "./containerMutations";
 export {
-  type ContainerKekLogQuery,
   ContainerKekLogQuerySchema,
-  type ContainerReadPathParams,
   ContainerReadPathParamsSchema,
   getContainerKekLogOperation,
   listContainerDocumentLanesOperation,
@@ -107,7 +98,6 @@ export {
   type HttpOperationMediaType,
   type HttpOperationMethod,
   type JsonOperation,
-  type JsonOperationMethod,
   type OperationSchemaInput,
   type OperationSchemaOutput,
   operationRequestPath,
@@ -120,9 +110,7 @@ export {
   cancelDevicePairingOperation,
   completeDevicePairingOperation,
   createDevicePairingOperation,
-  type DevicePairingPathParams,
   DevicePairingPathParamsSchema,
-  type DevicePairingStatusRequestHeaders,
   DevicePairingStatusRequestHeadersSchema,
   devicePairingWireHeaderKeys,
   devicePairingWireHeaderNames,
@@ -131,9 +119,7 @@ export {
 } from "./devicePairing";
 export {
   createDocumentOperation,
-  type DocumentMutationPathParams,
   DocumentMutationPathParamsSchema,
-  type DocumentPurgeProofQuery,
   DocumentPurgeProofQuerySchema,
   getDocumentPurgeProofOperation,
   linkDocumentOperation,
@@ -141,9 +127,7 @@ export {
   unlinkDocumentOperation,
 } from "./documentMutations";
 export {
-  type DocumentDekLogQuery,
   DocumentDekLogQuerySchema,
-  type DocumentSyncPathParams,
   DocumentSyncPathParamsSchema,
   documentSyncOperation,
   getDocumentDekLogOperation,
@@ -160,17 +144,13 @@ export {
   getOrganizationBillingManagementUrlOperation,
   getOrganizationBillingOperation,
   getOrganizationNativePurchaseEligibilityOperation,
-  type OrganizationBillingNativeClaimPathParams,
   OrganizationBillingNativeClaimPathParamsSchema,
-  type OrganizationBillingNativeEligibilityQuery,
   OrganizationBillingNativeEligibilityQuerySchema,
-  type OrganizationBillingPathParams,
   OrganizationBillingPathParamsSchema,
   startOrganizationTrialOperation,
 } from "./organizationBilling";
 export {
   listOrganizationMembershipsOperation,
-  type OrganizationMembershipPathParams,
   OrganizationMembershipPathParamsSchema,
   requestOrganizationLeaveOperation,
   updateOrganizationMembershipOperation,
@@ -183,11 +163,8 @@ export {
   deleteOrganizationGroupOperation,
   getOrganizationDataUsageOperation,
   getOrganizationReadModelOperation,
-  type OrganizationGroupPathParams,
   OrganizationGroupPathParamsSchema,
-  type OrganizationPathParams,
   OrganizationPathParamsSchema,
-  type OrganizationRosterPathParams,
   OrganizationRosterPathParamsSchema,
   updateOrganizationProfileOperation,
   updateOrganizationRosterEntryOperation,
@@ -201,11 +178,9 @@ export {
   commitOrganizationGroupPolicyOperation,
   getPrincipalMemberEnvelopesOperation,
   getPrincipalPolicyOperation,
-  type OrganizationGroupPolicyPathParams,
   OrganizationGroupPolicyPathParamsSchema,
   type PrincipalMemberEnvelopesQuery,
   PrincipalMemberEnvelopesQuerySchema,
-  type PrincipalPolicyPathParams,
   PrincipalPolicyPathParamsSchema,
 } from "./principals";
 export {
@@ -230,7 +205,6 @@ export {
   MIN_ROOT_FINGERPRINT_PREFIX_LENGTH,
   type RootIdentitiesQuery,
   RootIdentitiesQuerySchema,
-  type RootIdentityPathParams,
   RootIdentityPathParamsSchema,
 } from "./root/root";
 export {
@@ -269,7 +243,6 @@ export {
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
   getStripeCheckoutOptionsOperation,
-  type StripeCheckoutPathParams,
   StripeCheckoutPathParamsSchema,
 } from "./stripeCheckout";
 export {
@@ -282,11 +255,9 @@ export {
   TransparencyConsistencyProofQuerySchema,
   type TransparencyInclusionProofQuery,
   TransparencyInclusionProofQuerySchema,
-  type TransparencyLogPathParams,
   TransparencyLogPathParamsSchema,
   type TransparencyMonitorEntriesQuery,
   TransparencyMonitorEntriesQuerySchema,
-  type TransparencyTilePathParams,
   TransparencyTilePathParamsSchema,
   type TransparencyTileQuery,
   TransparencyTileQuerySchema,
@@ -302,7 +273,6 @@ export {
   commitUserDeviceStateOperation,
   getUserDeviceChainOperation,
   getUserDeviceKeysOperation,
-  type UserDeviceChainQuery,
   UserDeviceChainQuerySchema,
 } from "./userDeviceState";
 export {

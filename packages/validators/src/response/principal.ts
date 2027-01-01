@@ -28,8 +28,6 @@ export {
   type CurrentPrincipalMemberEnvelopesResponse,
   CurrentPrincipalMemberEnvelopesResponseSchema,
   isCurrentPrincipalMemberEnvelopesResponse,
-  isPrincipalPolicyStateChainEntryResponse,
-  isPrincipalStatePayloadResponse,
   isPrincipalStateResponse,
   type PrincipalContainerGrantResponse,
   PrincipalContainerGrantResponseSchema,
@@ -37,11 +35,9 @@ export {
   PrincipalMemberEnvelopeResponseSchema,
   type PrincipalPolicySnapshotResponse,
   PrincipalPolicySnapshotResponseSchema,
-  type PrincipalPolicyStateChainEntryResponse,
   PrincipalPolicyStateChainEntryResponseSchema,
   type PrincipalProjectionMemberResponse,
   PrincipalProjectionMemberResponseSchema,
-  type PrincipalStateExternalAuthorityResponse,
   PrincipalStateExternalAuthorityResponseSchema,
   type PrincipalStatePayloadResponse,
   PrincipalStatePayloadResponseSchema,
@@ -84,10 +80,6 @@ export type PrincipalPolicyMutationResponse = z.infer<
 >;
 
 export const PrincipalPolicyErrorResponseSchema = BillingErrorResponseSchema;
-
-export type PrincipalPolicyErrorResponse = z.infer<
-  typeof PrincipalPolicyErrorResponseSchema
->;
 
 /**
  * A group policy change rematerializes its granted containers, and a rekey or
@@ -139,10 +131,6 @@ export type PrincipalPolicyStaleErrorResponse = z.infer<
 
 export const isPrincipalPolicyBundleResponse = schemaGuard(
   PrincipalPolicyBundleResponseSchema,
-);
-
-export const isPrincipalPolicyMutationResponse = schemaGuard(
-  PrincipalPolicyMutationResponseSchema,
 );
 
 export const isPrincipalPolicyStaleErrorResponse = schemaGuard(

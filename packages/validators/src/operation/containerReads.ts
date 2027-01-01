@@ -51,11 +51,6 @@ export const ContainerKekLogQuerySchema = loosePlainObject({
   afterKeyEpoch: containerKekLogEpochQuerySchema().optional(),
 });
 
-export type ContainerReadPathParams = z.infer<
-  typeof ContainerReadPathParamsSchema
->;
-export type ContainerKekLogQuery = z.infer<typeof ContainerKekLogQuerySchema>;
-
 export const getContainerKekLogOperation = defineJsonOperation({
   auth: "session",
   ...operationFailures([400, 401, 403, 404, 409, 500]),

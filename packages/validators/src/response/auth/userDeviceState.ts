@@ -60,14 +60,6 @@ export type UserDeviceStateErrorResponse = z.infer<
   typeof UserDeviceStateErrorResponseSchema
 >;
 
-export const isCommitUserDeviceStateResponse = schemaGuard(
-  CommitUserDeviceStateResponseSchema,
-);
-
 export const isUserDeviceChainResponse = schemaGuard(
   UserDeviceChainResponseSchema,
-);
-
-export const isUserDeviceKeysResponse = schemaGuard(
-  UserDeviceKeysResponseSchema,
 );

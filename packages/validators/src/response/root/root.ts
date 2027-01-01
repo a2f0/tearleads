@@ -129,10 +129,6 @@ export const RootIdentityOrganizationBillingResponseSchema = loosePlainObject(
   rootOrganizationBillingShape,
 );
 
-export type RootIdentityOrganizationBillingResponse = z.infer<
-  typeof RootIdentityOrganizationBillingResponseSchema
->;
-
 export const RootIdentityOrganizationResponseSchema = loosePlainObject({
   /** Null only when the organization has no billing row, which is unexpected. */
   billing: RootIdentityOrganizationBillingResponseSchema.nullable(),
@@ -154,18 +150,6 @@ export type RootIdentityOrganizationsResponse = z.infer<
   typeof RootIdentityOrganizationsResponseSchema
 >;
 
-export const isRootIdentitiesResponse = schemaGuard(
-  RootIdentitiesResponseSchema,
-);
-
 export const isRootIdentityDetailResponse = schemaGuard(
   RootIdentityDetailResponseSchema,
-);
-
-export const isRootIdentitySuspensionResponse = schemaGuard(
-  RootIdentitySuspensionResponseSchema,
-);
-
-export const isRootIdentityOrganizationsResponse = schemaGuard(
-  RootIdentityOrganizationsResponseSchema,
 );

@@ -45,10 +45,6 @@ export const PrincipalPolicyUnchangedResponseSchema = loosePlainObject({
   transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
-export type PrincipalPolicyUnchangedResponse = z.infer<
-  typeof PrincipalPolicyUnchangedResponseSchema
->;
-
 /** A policy page, or the bare head when a conditional read named it. */
 export const PrincipalPolicyReadResponseSchema = z.union([
   PrincipalPolicyPageResponseSchema,

@@ -88,10 +88,6 @@ const documentWireShape = {
 export const ContainerMetadataDocumentProjectionWireSchema =
   loosePlainObject(documentWireShape);
 
-export type ContainerMetadataDocumentProjectionWire = z.infer<
-  typeof ContainerMetadataDocumentProjectionWireSchema
->;
-
 export const ContainerDeletionProofWireSchema = loosePlainObject({
   body: requiredUnknownSchema,
   containerManifestHistory: arraySchema(ManifestHashReferenceSchema),
@@ -129,10 +125,6 @@ export const PublicContainerManifestPathWireResponseSchema = loosePlainObject({
   path: nonEmptyArraySchema(ManifestHashReferenceSchema),
 });
 
-export type PublicContainerManifestPathWireResponse = z.infer<
-  typeof PublicContainerManifestPathWireResponseSchema
->;
-
 export const DocumentWriterProjectionBatchItemWireSchema = loosePlainObject({
   authorizingContainerPaths: nonEmptyArraySchema(
     ContainerKeyingPathWireResponseSchema,
@@ -143,10 +135,6 @@ export const DocumentWriterProjectionBatchItemWireSchema = loosePlainObject({
   ).optional(),
   organizationId: z.string(),
 });
-
-export type DocumentWriterProjectionBatchItemWire = z.infer<
-  typeof DocumentWriterProjectionBatchItemWireSchema
->;
 
 const DocumentWriterProjectionBatchResultWireSchema = z.union([
   z.strictObject({

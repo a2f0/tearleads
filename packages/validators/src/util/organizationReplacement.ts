@@ -2,7 +2,6 @@ import { z } from "zod";
 import {
   boundedNonEmptyStringSchema,
   nonEmptyStringSchema,
-  schemaGuard,
   sha256HexStringSchema,
   uuidV4StringSchema,
 } from "../schema";
@@ -29,7 +28,3 @@ export const OrganizationReplacementAuthorizationSchema = z.strictObject({
 export type OrganizationReplacementAuthorization = z.infer<
   typeof OrganizationReplacementAuthorizationSchema
 >;
-
-export const isOrganizationReplacementAuthorization = schemaGuard(
-  OrganizationReplacementAuthorizationSchema,
-);

@@ -5,11 +5,7 @@ export {
   type AccessManifestBundleWireResponse,
   AccessManifestBundleWireResponseSchema,
   AccessManifestBundleWireSchema,
-  isAccessEventBundleWireResponse,
-  isAccessManifestBundleWire,
-  isAccessManifestBundleWireArray,
   isAccessManifestBundleWireResponse,
-  isOptionalAccessManifestBundleWireArray,
 } from "./accessManifestBundle";
 export {
   MAX_BLOB_ENCRYPTED_BYTES,
@@ -51,9 +47,7 @@ export {
 export { MAX_CONTAINER_PATH_LENGTH } from "./containerLimits";
 export {
   DOCUMENT_DEK_LOG_PAGE_LIMIT,
-  type DocumentContentKeyKeyringWireRecord,
   DocumentContentKeyKeyringWireRecordSchema,
-  type DocumentContentKeyPredecessorBridgeWireRecord,
   DocumentContentKeyPredecessorBridgeWireRecordSchema,
   isDocumentContentKeyKeyringWireRecord,
   isDocumentContentKeyPredecessorBridgeWireRecord,
@@ -81,11 +75,6 @@ export {
   MAX_WRITE_HEADER_WRITER_DEVICE_ID_LENGTH,
 } from "./documentSyncLimits";
 export {
-  isSerializedKeyEnvelope,
-  isSerializedKeyEnvelopeArray,
-  type SerializedKeyEnvelope,
-} from "./keyEnvelope";
-export {
   KNOWN_DIRECTORY_HINT_LIMIT,
   KNOWN_MANIFEST_HINT_LIMIT,
 } from "./knownManifestWire";
@@ -96,7 +85,6 @@ export {
   OrganizationLeaveRequestSchema,
 } from "./organizationLeaveRequest";
 export {
-  isOrganizationReplacementAuthorization,
   type OrganizationReplacementAuthorization,
   OrganizationReplacementAuthorizationSchema,
 } from "./organizationReplacement";
@@ -105,22 +93,8 @@ export {
   PRINCIPAL_POLICY_REPAIR_HEAD_LIMIT,
 } from "./principalHistoryWire";
 export {
-  hasArrayProperty,
-  hasBooleanProperty,
-  hasNonEmptyStringProperty,
-  hasNullableNumberProperty,
-  hasNullableStringProperty,
-  hasNumberProperty,
-  hasObjectProperty,
-  hasOptionalStringProperty,
-  hasPositiveIntegerProperty,
-  hasPropertyValue,
   hasStringProperty,
   isNonEmptyStringArray,
-  isOptionalRecordArray,
-  isOptionalRecordArrayArray,
-  isRecordArray,
-  isRecordArrayArray,
   isStringArray,
 } from "./properties";
 export {

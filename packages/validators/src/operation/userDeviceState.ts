@@ -43,8 +43,6 @@ export const UserDeviceChainQuerySchema = z.strictObject({
   afterVersion: afterVersion.optional(),
 });
 
-export type UserDeviceChainQuery = z.infer<typeof UserDeviceChainQuerySchema>;
-
 export const commitUserDeviceStateOperation = defineJsonOperation({
   auth: "session",
   body: CommitUserDeviceStateRequestSchema,

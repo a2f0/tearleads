@@ -5,7 +5,6 @@ import { PaymentRequiredErrorResponseSchema } from "../response/billing/organiza
 import { ErrorResponseSchema } from "../response/error";
 
 export type HttpOperationMethod = "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
-export type JsonOperationMethod = HttpOperationMethod;
 export type HttpOperationMediaType =
   "application/json" | "application/octet-stream";
 

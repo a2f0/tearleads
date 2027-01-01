@@ -63,11 +63,3 @@ export type PrincipalPolicySnapshotPage = Omit<
 export const isPrincipalPolicySnapshotPageResponse = schemaGuard(
   PrincipalPolicySnapshotPageResponseSchema,
 );
-
-export function isPrincipalPolicySnapshotPage(
-  value: unknown,
-): value is PrincipalPolicySnapshotPage {
-  return (
-    isPrincipalPolicySnapshotPageResponse(value) && value.currentState !== null
-  );
-}
