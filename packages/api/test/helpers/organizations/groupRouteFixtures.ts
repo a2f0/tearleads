@@ -4,14 +4,24 @@ import {
   principalMembershipProjection,
   principalStates,
 } from "@tearleads/api-shared/schema";
-import type { TestUser } from "@tearleads/test-utils";
+import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { isCreateOrganizationGroupResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import { getCurrentPrincipalState } from "../../../src/access/read/principalStateStore";
 import { routeApp } from "../../../src/routeApp";
+import { buildContainerGrantRequest } from "../containers/containerGrantMutation";
+import { createChildContainerFixture } from "../keyingWriterProjectionChild";
+import {
+  accessManifestFromContainerResponse,
+  bootstrapRoot,
+  kekStateFromContainerResponse,
+} from "../keyingWriterProjectionKit";
+import { registerAndAuthenticateUsers } from "../principalPolicyReadFixtures";
 import { registeredProjection } from "../principals/policyProjection";
+import { loadOrganizationGroups } from "../principals/principalPolicyFixture";
 import { requestAfterPrincipalPreparation } from "../principals/principalPreparationRequest";
 import { createGroupRequest } from "./organizationGroup";
+import { getDefaultOrganizationId } from "./organizationMembership";
 
 type RequestClient = Pick<typeof routeApp, "request">;
 
@@ -91,7 +101,7 @@ export function putOrganizationProfile(input: {
   });
 }
 
-export async function injectTamperedGroupProjectionMember(input: {
+async function injectTamperedGroupProjectionMember(input: {
   readonly groupId: string;
   readonly role: "admin" | "member";
   readonly userId: string;
@@ -112,6 +122,81 @@ export async function injectTamperedGroupProjectionMember(input: {
     stateHash: state.stateHash,
     ...projection,
   });
+}
+
+async function injectTamperedOrganizationMember(input: {
+  readonly organizationId: string;
+  readonly role: "admin" | "member";
+  readonly userId: string;
+}): Promise<void> {
+  const { adminGroupId, memberGroupId } = await loadOrganizationGroups(
+    input.organizationId,
+  );
+  await injectTamperedGroupProjectionMember({
+    groupId: input.role === "admin" ? adminGroupId : memberGroupId,
+    role: input.role,
+    userId: input.userId,
+  });
+}
+
+export async function setupTamperedOrganizationMember(
+  role: "admin" | "member",
+): Promise<{
+  readonly organizationId: string;
+  readonly outsider: TestUser;
+}> {
+  const owner = createTestUser();
+  const outsider = createTestUser();
+  await registerAndAuthenticateUsers(owner, outsider);
+  const organizationId = await getDefaultOrganizationId(owner.userId);
+  await injectTamperedOrganizationMember({
+    organizationId,
+    role,
+    userId: outsider.userId,
+  });
+  return { organizationId, outsider };
+}
+
+export async function expectOrganizationIntegrityConflict(
+  path: string,
+  user: Pick<TestUser, "token">,
+): Promise<void> {
+  const response = await routeApp.request(path, {
+    headers: { Authorization: `Bearer ${user.token}` },
+  });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({
+    error: "Organization access policy failed integrity verification",
+  });
+}
+
+export function buildOwnerChildReadGrant(
+  fixture: Awaited<ReturnType<typeof createOwnerMemberChildContainer>>,
+) {
+  return buildContainerGrantRequest({
+    accessLevel: "read",
+    parentKekState: fixture.root.kekState,
+    previous: fixture.childBundle,
+    previousContainerPath: [fixture.root.bundle, fixture.childBundle],
+    previousKekState: fixture.childKek,
+    recipient: fixture.member,
+    signer: fixture.owner,
+  });
+}
+
+export async function createOwnerMemberChildContainer() {
+  const owner = createTestUser();
+  const member = createTestUser();
+  await registerAndAuthenticateUsers(owner, member);
+  const organizationId = await getDefaultOrganizationId(owner.userId);
+  const root = await bootstrapRoot(owner);
+  const child = await createChildContainerFixture({
+    parent: { bundle: root.bundle, kekState: root.kekState },
+    signer: owner,
+  });
+  const childBundle = await accessManifestFromContainerResponse(child.response);
+  const childKek = await kekStateFromContainerResponse(child.response);
+  return { childBundle, childKek, member, organizationId, owner, root };
 }
 
 export async function deleteCurrentGroupPolicyState(

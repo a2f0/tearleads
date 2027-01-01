@@ -1,5 +1,4 @@
 import {
-  operationRoutePath,
   updateOrganizationRosterEntryOperation,
   updateOrganizationRosterTwoFactorOperation,
 } from "@tearleads/validators/operation";
@@ -13,9 +12,10 @@ import {
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import {
-  type OrganizationRosterRouteDeps,
-  toOrganizationManagerErrorResponse,
-} from "./shared";
+  registerOrgJsonParamRoute,
+  respondWithOrganizationJson,
+} from "./registerOrgRoute";
+import type { OrganizationRosterRouteDeps } from "./shared";
 
 export function createOrganizationRosterRoute({
   requireAuth,
@@ -23,70 +23,58 @@ export function createOrganizationRosterRoute({
   sessions,
 }: OrganizationRosterRouteDeps) {
   const route = new Hono<SessionEnv>();
+  const registerRosterRoute = <TBody>(
+    operation:
+      | typeof updateOrganizationRosterEntryOperation
+      | typeof updateOrganizationRosterTwoFactorOperation,
+    bodyValidator: Parameters<
+      typeof registerOrgJsonParamRoute<
+        { readonly organizationId: string; readonly userId: string },
+        TBody
+      >
+    >[3],
+    handle: (
+      params: { readonly organizationId: string; readonly userId: string },
+      sessionUserId: string,
+      body: TBody,
+    ) => Promise<OrganizationDirectoryUserResponse>,
+  ) =>
+    registerOrgJsonParamRoute(
+      route,
+      requireAuth,
+      operation,
+      bodyValidator,
+      pathParamsValidator(operation.params, "Invalid roster route"),
+      (c, params, body) =>
+        respondWithOrganizationJson<OrganizationDirectoryUserResponse>(
+          c,
+          (sessionUserId) => handle(params, sessionUserId, body),
+        ),
+    );
 
-  route.on(
-    updateOrganizationRosterEntryOperation.method,
-    operationRoutePath(updateOrganizationRosterEntryOperation),
-    requireAuth,
+  registerRosterRoute(
+    updateOrganizationRosterEntryOperation,
     jsonRequestValidator(updateOrganizationRosterEntryOperation.body),
-    pathParamsValidator(
-      updateOrganizationRosterEntryOperation.params,
-      "Invalid roster route",
-    ),
-    async (c) => {
-      const { organizationId, userId } = c.req.valid("param");
-
-      try {
-        return c.json<OrganizationDirectoryUserResponse>(
-          await updateOrganizationRosterEntry(
-            runtime,
-            organizationId,
-            userId,
-            c.get("session").userId,
-            c.req.valid("json"),
-          ),
-        );
-      } catch (error) {
-        const response = toOrganizationManagerErrorResponse(error);
-        if (response) {
-          return response;
-        }
-
-        throw error;
-      }
-    },
+    ({ organizationId, userId }, sessionUserId, body) =>
+      updateOrganizationRosterEntry(
+        runtime,
+        organizationId,
+        userId,
+        sessionUserId,
+        body,
+      ),
   );
 
-  route.on(
-    updateOrganizationRosterTwoFactorOperation.method,
-    operationRoutePath(updateOrganizationRosterTwoFactorOperation),
-    requireAuth,
+  registerRosterRoute(
+    updateOrganizationRosterTwoFactorOperation,
     jsonRequestValidator(updateOrganizationRosterTwoFactorOperation.body),
-    pathParamsValidator(
-      updateOrganizationRosterTwoFactorOperation.params,
-      "Invalid roster route",
-    ),
-    async (c) => {
-      const { organizationId, userId } = c.req.valid("param");
-
-      try {
-        return c.json<OrganizationDirectoryUserResponse>(
-          await updateOrganizationRosterTwoFactor(runtime, sessions, {
-            organizationId,
-            request: c.req.valid("json"),
-            sessionUserId: c.get("session").userId,
-            userId,
-          }),
-        );
-      } catch (error) {
-        const response = toOrganizationManagerErrorResponse(error);
-        if (response) {
-          return response;
-        }
-
-        throw error;
-      }
-    },
+    ({ organizationId, userId }, sessionUserId, request) =>
+      updateOrganizationRosterTwoFactor(runtime, sessions, {
+        organizationId,
+        request,
+        sessionUserId,
+        userId,
+      }),
   );
 
   return route;

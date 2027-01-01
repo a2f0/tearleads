@@ -6,14 +6,10 @@ import {
   users,
 } from "@tearleads/api-shared/schema";
 import { signOrganizationLeaveRequest } from "@tearleads/crypto";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import {
-  isOrganizationMembershipResponse,
-  isOrganizationReadModelResponse,
-} from "@tearleads/validators/response";
+import type { TestUser } from "@tearleads/test-utils";
+import { isOrganizationMembershipResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
 import {
   addMemberGroupUser,
@@ -23,17 +19,14 @@ import {
   addOrganizationMember,
   getDefaultOrganizationId,
 } from "../../../test/helpers/organizations/organizationMembership";
+import {
+  loadOrganizationReadModelDelta,
+  loadOrganizationReadModelSnapshot,
+} from "../../../test/helpers/organizations/organizationReadModel";
 import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { createRouteApp } from "../../routeApp";
-
-async function registeredUser(): Promise<TestUser> {
-  const user = createTestUser();
-  await registerUser(user);
-  await authenticate(user);
-  return user;
-}
 
 /** A founder's organization with a second user enrolled in Members. */
 async function organizationWithMember() {
@@ -127,17 +120,12 @@ async function directoryLeaveRequest(
   organizationId: string,
   userId: string,
 ) {
-  const response = await app.request(
-    `/organizations/${organizationId}/read-model`,
-    { headers: { Authorization: `Bearer ${viewer.token}` } },
+  const snapshot = await loadOrganizationReadModelSnapshot(
+    viewer,
+    organizationId,
+    app,
   );
-  expect(response.status).toBe(200);
-  const body: unknown = await response.json();
-  invariant(
-    isOrganizationReadModelResponse(body) && body.mode === "snapshot",
-    "expected organization read-model snapshot",
-  );
-  return body.lanes.directory.users.find((user) => user.userId === userId)
+  return snapshot.lanes.directory.users.find((user) => user.userId === userId)
     ?.leaveRequest;
 }
 
@@ -298,33 +286,27 @@ async function organizationWithMembers() {
   return { colleague, founder, member, organizationId };
 }
 
-async function readModel(
+async function fileSignedLeaveRequest(
   app: ReturnType<typeof createApp>,
-  viewer: TestUser,
+  member: TestUser,
   organizationId: string,
-  cursor?: string,
+  membersHead?: Parameters<typeof signedRequest>[1]["membersHead"],
 ) {
-  const response = await app.request(
-    `/organizations/${organizationId}/read-model${cursor ? `?cursor=${cursor}` : ""}`,
-    { headers: { Authorization: `Bearer ${viewer.token}` } },
-  );
-  expect(response.status).toBe(200);
-  const body: unknown = await response.json();
-  invariant(
-    isOrganizationReadModelResponse(body),
-    "expected organization read model",
-  );
-  return body;
+  const request = await signedRequest(member, {
+    ...(membersHead ? { membersHead } : {}),
+    organizationId,
+  });
+  expect(
+    (await putLeaveRequest(app, member, organizationId, request)).status,
+  ).toBe(200);
+  return request;
 }
 
 test("only administrators and the member see a pending leave request", async () => {
   const app = createApp();
   const { colleague, founder, member, organizationId } =
     await organizationWithMembers();
-  const request = await signedRequest(member, { organizationId });
-  expect(
-    (await putLeaveRequest(app, member, organizationId, request)).status,
-  ).toBe(200);
+  const request = await fileSignedLeaveRequest(app, member, organizationId);
 
   expect(
     await directoryLeaveRequest(app, founder, organizationId, member.userId),
@@ -341,12 +323,12 @@ test("a new administrator's next directory delta carries pending leave requests"
   const app = createApp();
   const { colleague, founder, member, organizationId } =
     await organizationWithMembers();
-  const request = await signedRequest(member, { organizationId });
-  expect(
-    (await putLeaveRequest(app, member, organizationId, request)).status,
-  ).toBe(200);
-  const before = await readModel(app, colleague, organizationId);
-  invariant(before.mode === "snapshot", "expected a snapshot");
+  const request = await fileSignedLeaveRequest(app, member, organizationId);
+  const before = await loadOrganizationReadModelSnapshot(
+    colleague,
+    organizationId,
+    app,
+  );
   expect(
     before.lanes.directory.users.find((user) => user.userId === member.userId)
       ?.leaveRequest,
@@ -358,13 +340,12 @@ test("a new administrator's next directory delta carries pending leave requests"
     organizationId,
   });
 
-  const delta = await readModel(
-    app,
+  const delta = await loadOrganizationReadModelDelta(
     colleague,
     organizationId,
     before.nextCursor,
+    app,
   );
-  invariant(delta.mode === "delta", "expected a delta");
   expect(
     delta.lanes.directory?.users.find((user) => user.userId === member.userId)
       ?.leaveRequest,
@@ -427,13 +408,12 @@ test("a leave request may cite an earlier head of the member's current membershi
     organizationId,
   });
 
-  const request = await signedRequest(member, {
-    membersHead: seen,
+  const request = await fileSignedLeaveRequest(
+    app,
+    member,
     organizationId,
-  });
-  expect(
-    (await putLeaveRequest(app, member, organizationId, request)).status,
-  ).toBe(200);
+    seen,
+  );
   expect(
     await directoryLeaveRequest(app, founder, organizationId, member.userId),
   ).toEqual(request);

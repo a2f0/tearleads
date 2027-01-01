@@ -5,11 +5,11 @@ import { PendingBlobDeletionsResponseSchema } from "@tearleads/validators/respon
 import { seedPendingBlobDeletion } from "../../../test/helpers/blobs/pendingBlobDeletion";
 import {
   deleteCurrentGroupPolicyState,
-  injectTamperedGroupProjectionMember,
+  expectOrganizationIntegrityConflict,
+  setupTamperedOrganizationMember,
 } from "../../../test/helpers/organizations/groupRouteFixtures";
 import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
 import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
-import { loadOrganizationGroups } from "../../../test/helpers/principals/principalPolicyFixture";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
@@ -90,23 +90,9 @@ test("only the current organization admin reads the queue, and query filters can
 });
 
 test("database-injected admin membership cannot authorize pending deletion reads", async () => {
-  const owner = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(owner);
-  const outsider = createTestUser();
-  await registerAndAuthenticateWithOrganization(outsider);
-  const { adminGroupId } = await loadOrganizationGroups(organizationId);
-  await injectTamperedGroupProjectionMember({
-    groupId: adminGroupId,
-    role: "admin",
-    userId: outsider.userId,
-  });
-  const response = await routeApp.request(path(organizationId), {
-    headers: headers(outsider),
-  });
-  expect(response.status).toBe(409);
-  expect(await response.json()).toEqual({
-    error: "Organization access policy failed integrity verification",
-  });
+  const { organizationId, outsider } =
+    await setupTamperedOrganizationMember("admin");
+  await expectOrganizationIntegrityConflict(path(organizationId), outsider);
 });
 
 test("each page verifies current signed directory heads rather than trusting a prior admin decision", async () => {

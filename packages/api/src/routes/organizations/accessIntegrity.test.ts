@@ -1,42 +1,30 @@
-import { expect, test } from "bun:test";
+import { test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { organizations } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import {
   deleteCurrentGroupPolicyState,
-  injectTamperedGroupProjectionMember,
+  expectOrganizationIntegrityConflict,
+  setupTamperedOrganizationMember,
 } from "../../../test/helpers/organizations/groupRouteFixtures";
 import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
 import { loadOrganizationGroups } from "../../../test/helpers/principals/principalPolicyFixture";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
 
-async function expectIntegrityConflict(
+function expectIntegrityConflict(
   organizationId: string,
   user: TestUser,
 ): Promise<void> {
-  const response = await routeApp.request(
+  return expectOrganizationIntegrityConflict(
     `/organizations/${organizationId}/read-model`,
-    { headers: { Authorization: `Bearer ${user.token}` } },
+    user,
   );
-  expect(response.status).toBe(409);
-  expect(await response.json()).toEqual({
-    error: "Organization access policy failed integrity verification",
-  });
 }
 
 test("organization access rejects database-injected membership", async () => {
-  const owner = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(owner);
-  const outsider = createTestUser();
-  await registerAndAuthenticateWithOrganization(outsider);
-  const { memberGroupId } = await loadOrganizationGroups(organizationId);
-  await injectTamperedGroupProjectionMember({
-    groupId: memberGroupId,
-    role: "member",
-    userId: outsider.userId,
-  });
+  const { organizationId, outsider } =
+    await setupTamperedOrganizationMember("member");
 
   await expectIntegrityConflict(organizationId, outsider);
 });

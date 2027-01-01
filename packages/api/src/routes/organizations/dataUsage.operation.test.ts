@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
-import {
-  getOrganizationDataUsageOperation,
-  operationRoutePath,
-} from "@tearleads/validators/operation";
+import { test } from "bun:test";
+import { getOrganizationDataUsageOperation } from "@tearleads/validators/operation";
 import type { MiddlewareHandler } from "hono";
+import {
+  expectRouteBoundaryErrors,
+  expectRoutesRegisterOperations,
+} from "../../../test/helpers/routes/operationRouteFixtures";
 import type { SessionEnv } from "../../middleware/session";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { createOrganizationDataUsageRoute } from "./dataUsage";
@@ -15,36 +16,34 @@ function createTestRoute(requireAuth: MiddlewareHandler<SessionEnv>) {
   });
 }
 
-test("organization data usage route is registered from the shared operation", () => {
-  const route = createTestRoute((_c, next) => next());
+const INVALID_DATA_USAGE_CASES = [
+  {
+    method: getOrganizationDataUsageOperation.method,
+    path: "/organizations/invalid/data-usage",
+  },
+] as const;
 
-  expect(
-    route.routes.some(
-      ({ method, path }) =>
-        method === getOrganizationDataUsageOperation.method &&
-        path === operationRoutePath(getOrganizationDataUsageOperation),
-    ),
-  ).toBe(true);
+test("organization data usage route is registered from the shared operation", () => {
+  expectRoutesRegisterOperations([
+    {
+      operation: getOrganizationDataUsageOperation,
+      route: createTestRoute((_c, next) => next()),
+    },
+  ]);
 });
 
 test("organization data usage authenticates before validating path parameters", async () => {
-  const route = createTestRoute(async (c) =>
-    c.json({ error: "Unauthorized" }, 401),
+  await expectRouteBoundaryErrors(
+    createTestRoute(async (c) => c.json({ error: "Unauthorized" }, 401)),
+    INVALID_DATA_USAGE_CASES,
+    { error: "Unauthorized", status: 401 },
   );
-  const response = await route.request("/organizations/invalid/data-usage", {
-    method: getOrganizationDataUsageOperation.method,
-  });
-
-  expect(response.status).toBe(401);
-  expect(await response.json()).toEqual({ error: "Unauthorized" });
 });
 
 test("organization data usage rejects invalid path parameters at the HTTP boundary", async () => {
-  const route = createTestRoute((_c, next) => next());
-  const response = await route.request("/organizations/invalid/data-usage", {
-    method: getOrganizationDataUsageOperation.method,
-  });
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({ error: "Invalid organizationId" });
+  await expectRouteBoundaryErrors(
+    createTestRoute((_c, next) => next()),
+    INVALID_DATA_USAGE_CASES,
+    { error: "Invalid organizationId", status: 400 },
+  );
 });

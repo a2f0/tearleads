@@ -23,6 +23,10 @@ import type { ApiServiceRuntime } from "../../services/runtime";
 import { publishBestEffort } from "../../utils/publishBestEffort";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
+import {
+  registerOrgJsonParamRoute,
+  registerOrgParamRoute,
+} from "./registerOrgRoute";
 import { toOrganizationManagerErrorResponse } from "./shared";
 
 interface OrganizationMembershipsRouteDeps {
@@ -56,62 +60,62 @@ export function createOrganizationMembershipsRoute({
     },
   );
 
-  route.on(
-    updateOrganizationMembershipOperation.method,
-    operationRoutePath(updateOrganizationMembershipOperation),
-    requireAuth,
+  const registerMembershipJsonRoute = <TBody>(
+    operation:
+      | typeof updateOrganizationMembershipOperation
+      | typeof requestOrganizationLeaveOperation,
+    bodyValidator: Parameters<
+      typeof registerOrgJsonParamRoute<
+        { readonly organizationId: string },
+        TBody
+      >
+    >[3],
+    paramError: string,
+    change: (
+      organizationId: string,
+      userId: string,
+      body: TBody,
+    ) => Promise<OrganizationMembershipResponse>,
+  ) =>
+    registerOrgJsonParamRoute(
+      route,
+      requireAuth,
+      operation,
+      bodyValidator,
+      pathParamsValidator(operation.params, paramError),
+      (c, { organizationId }, body) => {
+        const userId = c.get("session").userId;
+        return respondWithMembership(publish, userId, () =>
+          change(organizationId, userId, body),
+        );
+      },
+    );
+
+  registerMembershipJsonRoute(
+    updateOrganizationMembershipOperation,
     jsonRequestValidator(updateOrganizationMembershipOperation.body),
-    pathParamsValidator(
-      updateOrganizationMembershipOperation.params,
-      "Invalid organization membership route",
-    ),
-    async (c) => {
-      const { organizationId } = c.req.valid("param");
-      const userId = c.get("session").userId;
-      return respondWithMembership(publish, userId, () =>
-        updateOrganizationMembership(
-          runtime,
-          organizationId,
-          userId,
-          c.req.valid("json"),
-        ),
-      );
-    },
+    "Invalid organization membership route",
+    (organizationId, userId, body) =>
+      updateOrganizationMembership(runtime, organizationId, userId, body),
   );
 
-  route.on(
-    requestOrganizationLeaveOperation.method,
-    operationRoutePath(requestOrganizationLeaveOperation),
-    requireAuth,
+  registerMembershipJsonRoute(
+    requestOrganizationLeaveOperation,
     jsonRequestValidator(requestOrganizationLeaveOperation.body),
-    pathParamsValidator(
-      requestOrganizationLeaveOperation.params,
-      "Invalid organization leave request route",
-    ),
-    async (c) => {
-      const { organizationId } = c.req.valid("param");
-      const userId = c.get("session").userId;
-      return respondWithMembership(publish, userId, () =>
-        requestOrganizationLeave(
-          runtime,
-          organizationId,
-          userId,
-          c.req.valid("json"),
-        ),
-      );
-    },
+    "Invalid organization leave request route",
+    (organizationId, userId, body) =>
+      requestOrganizationLeave(runtime, organizationId, userId, body),
   );
 
-  route.on(
-    withdrawOrganizationLeaveRequestOperation.method,
-    operationRoutePath(withdrawOrganizationLeaveRequestOperation),
+  registerOrgParamRoute(
+    route,
     requireAuth,
+    withdrawOrganizationLeaveRequestOperation,
     pathParamsValidator(
       withdrawOrganizationLeaveRequestOperation.params,
       "Invalid organization leave request route",
     ),
-    async (c) => {
-      const { organizationId } = c.req.valid("param");
+    (c, { organizationId }) => {
       const userId = c.get("session").userId;
       return respondWithMembership(publish, userId, () =>
         withdrawOrganizationLeaveRequest(runtime, organizationId, userId),
