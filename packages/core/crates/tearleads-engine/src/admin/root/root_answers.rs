@@ -38,6 +38,7 @@ static IDENTITY: Shape = Object(
         ("lastActiveAt", OptText),
         ("registrationSourceIpAddress", OptText),
         ("suspendedAt", OptText),
+        ("deletedAt", OptText),
     ],
 );
 
@@ -61,9 +62,25 @@ static SESSION: Shape = Object(
     ],
 );
 
+static DEVICE_CHAIN: Shape = Object(
+    "root_identity_device_chain",
+    &[
+        ("activeDeviceCount", Count),
+        ("removedDeviceCount", Count),
+        ("byteLength", Count),
+        ("headStoredAt", Text),
+        ("keyEpoch", Count),
+        ("length", Count),
+    ],
+);
+
 pub(super) static IDENTITY_DETAIL: Shape = Object(
     "root_identity_detail",
-    &[("identity", One(&IDENTITY)), ("sessions", List(&SESSION))],
+    &[
+        ("identity", One(&IDENTITY)),
+        ("deviceChain", OptOne(&DEVICE_CHAIN)),
+        ("sessions", List(&SESSION)),
+    ],
 );
 
 static IDENTITY_ORGANIZATION: Shape = Object(
