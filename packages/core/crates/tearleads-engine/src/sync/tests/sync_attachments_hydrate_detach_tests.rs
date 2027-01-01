@@ -1,30 +1,116 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
-use tearleads_core::canonical::StringMap;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
+use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
+use super::sync_attachments_upload_tests::{
+    ATTACH_CLOCK_MS, AttachmentTestEnv, single_stub_attachment_list, stub_binding_entry,
+};
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
+use crate::sync::SyncError;
 use crate::sync::attachments::{
     DetachReconcileInput, DocumentAttachmentSlotIntent, HydrateAttachmentsInput,
-    hydrate_document_attachments, prepare_blob_encryption, reconcile_removed_attachment_slots,
-    rejected_binding_key,
+    HydratedAttachmentResult, hydrate_document_attachments, prepare_blob_encryption,
+    reconcile_removed_attachment_slots, rejected_binding_key,
 };
 use crate::sync::document_sync_wire::{
     DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
 };
 use crate::sync::hex_lower;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::DocumentId;
 use crate::test_support::{
-    AttachmentBindingIds, AttachmentTestFixture, FixedClock, TempTestDir, TestRng,
-    build_signed_attachment_summary_json, open_chacha_db, raw_resp,
+    AttachmentBindingIds, AttachmentTestFixture, FixedClock, TestRng,
+    build_signed_attachment_summary_json, raw_resp,
 };
 
-fn test_detach_input<'a>(
+pub(crate) struct HydrateTestContext {
+    pub(crate) doc_auth: DocumentWriteAuthorizationEvidence,
+    pub(crate) signer_pks: WriterKeyMap,
+    pub(crate) keks: StringMap<Zeroizing<[u8; 32]>>,
+}
+
+impl HydrateTestContext {
+    pub(crate) fn new(
+        fx: &AttachmentTestFixture,
+        doc_id: &str,
+        (doc_manifest, target_digest, ctr_manifest): (&str, &str, &str),
+    ) -> Self {
+        let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_write_user(
+            doc_id,
+            "org-1",
+            doc_manifest,
+            target_digest,
+            "ctr-1",
+            ctr_manifest,
+            "user-test",
+        );
+        let mut signer_pks = WriterKeyMap::new();
+        signer_pks.insert(
+            WriterKeyIdentity {
+                writer_user_id: "user-test".to_owned(),
+                writer_device_id: "dev-test".to_owned(),
+                writer_key_fingerprint: fx.dsa_fp.clone(),
+            },
+            fx.dsa_pk.clone(),
+        );
+        let mut keks = StringMap::new();
+        keks.insert("cke-1".to_owned(), Zeroizing::new(fx.container_kek));
+        Self {
+            doc_auth,
+            signer_pks,
+            keks,
+        }
+    }
+}
+
+pub(crate) struct HydrateSlotRequest<'a> {
+    pub(crate) local_id: &'a str,
+    pub(crate) document_id: &'a str,
+    pub(crate) content_sha256: String,
+    pub(crate) held_slots: &'a StringMap<(String, Option<String>)>,
+    pub(crate) now_iso: &'a str,
+}
+
+pub(crate) fn run_hydrate_slot(
+    db: &mut NativeSqliteConnection,
+    client: &mut SyncHttpClient<'_, ScriptedHttp, FixedClock>,
+    store: &mut MemoryBlobStore,
+    ctx: &HydrateTestContext,
+    req: HydrateSlotRequest<'_>,
+    rejected: &mut StringSet,
+) -> Result<Vec<HydratedAttachmentResult>, SyncError> {
+    hydrate_document_attachments(
+        db,
+        client,
+        store,
+        &PureRustBulkCrypto,
+        HydrateAttachmentsInput {
+            local_id: req.local_id,
+            document_id: req.document_id,
+            organization_id: "org-1",
+            slots: &[DocumentAttachmentSlotIntent {
+                slot_id: "slot-1".to_owned(),
+                mime_type: Some("text/plain".to_owned()),
+                content_sha256: req.content_sha256,
+                max_encrypted_bytes: None,
+            }],
+            held_slots: req.held_slots,
+            document_authorization: &ctx.doc_auth,
+            signer_public_keys: &ctx.signer_pks,
+            container_keks_by_epoch_id: &ctx.keks,
+            rejected_served_bindings: rejected,
+            now_iso: req.now_iso,
+        },
+    )
+}
+
+pub(crate) fn test_detach_input<'a>(
     document_id: &'a str,
     document_version_vector: &'a str,
     signer: &'a crate::sync::attachments::AttachmentEventSigner<'a>,
@@ -40,24 +126,112 @@ fn test_detach_input<'a>(
     }
 }
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
-    let dir = TempTestDir::new("att-hydrate-intent");
-    let mut db = open_chacha_db(&dir, "att.db", 0x44);
-    let mut rng = TestRng(0x55);
-    let fx = AttachmentTestFixture::new(&mut rng);
-    let crypto = PureRustBulkCrypto;
-    let clock = FixedClock(1_765_000_000_000);
+struct HydrateApiHarness<'a> {
+    summary_json: &'a serde_json::Value,
+    api_desc: &'a serde_json::Value,
+    ctx: &'a HydrateTestContext,
+}
 
+impl HydrateApiHarness<'_> {
+    fn call(
+        &self,
+        env: &mut AttachmentTestEnv,
+        rejected: &mut StringSet,
+        bytes: Vec<u8>,
+        sha: String,
+        held: &StringMap<(String, Option<String>)>,
+        now_iso: &str,
+    ) -> Vec<HydratedAttachmentResult> {
+        let mut http = ScriptedHttp::new(vec![
+            json_resp(200, self.summary_json),
+            json_resp(200, self.api_desc),
+            raw_resp(200, bytes),
+        ]);
+        let mut client = authed_client(&mut http, &env.clock);
+        run_hydrate_slot(
+            &mut env.db,
+            &mut client,
+            &mut env.store,
+            self.ctx,
+            HydrateSlotRequest {
+                local_id: "loc-h-1",
+                document_id: "doc-h-1",
+                content_sha256: sha,
+                held_slots: held,
+                now_iso,
+            },
+            rejected,
+        )
+        .unwrap()
+    }
+}
+
+fn assert_signed_url_hydrate(
+    env: &mut AttachmentTestEnv,
+    ctx: &HydrateTestContext,
+    summary_json: &serde_json::Value,
+    blob_id: &str,
+    plan: &crate::sync::attachments::BlobEncryptionPlan,
+    (encrypted, actual_sha, plaintext): (&[u8], &str, &[u8]),
+    rejected: &mut StringSet,
+) {
+    let signed_desc = json!({
+        "blobId": blob_id,
+        "byteLength": plan.encrypted_byte_length,
+        "sha256": plan.encrypted_sha256,
+        "source": {
+            "kind": "signed-url",
+            "url": "https://r2-download.example/blob-1?sig=xyz",
+            "expiresAt": "2026-04-01T01:00:00.000Z",
+        },
+    });
+    let empty_held = StringMap::new();
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, summary_json),
+        json_resp(200, &signed_desc),
+        raw_resp(200, encrypted.to_vec()),
+    ]);
+    let mut client = authed_client(&mut http, &env.clock);
+    let res = run_hydrate_slot(
+        &mut env.db,
+        &mut client,
+        &mut env.store,
+        ctx,
+        HydrateSlotRequest {
+            local_id: "loc-h-1",
+            document_id: "doc-h-1",
+            content_sha256: actual_sha.to_owned(),
+            held_slots: &empty_held,
+            now_iso: "2026-04-01T00:00:10.000Z",
+        },
+        rejected,
+    )
+    .unwrap();
+    assert_eq!(res.len(), 1);
+    assert!(!res[0].intent_mismatch);
+    assert_eq!(
+        env.store.read_blob(&res[0].storage_key).unwrap().unwrap(),
+        plaintext
+    );
+    drop(client);
+    assert!(
+        !http.seen[2]
+            .headers
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("authorization")),
+        "Bearer token leaked on signed-url download!"
+    );
+}
+
+#[test]
+fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
+    let mut env = AttachmentTestEnv::new("att-hydrate-intent", 0x44, 0x55);
+    let crypto = PureRustBulkCrypto;
     let blob_id = "44444444-4444-4444-8444-444444444444";
-    let doc_manifest = "a".repeat(64);
-    let doc_target = "c".repeat(64);
-    let ctr_mh = "b".repeat(64);
+    let (doc_manifest, doc_target, ctr_mh) = ("a".repeat(64), "c".repeat(64), "b".repeat(64));
     let plaintext = b"verified decrypted attachment payload bytes";
     let actual_sha = hex_lower(&sha256_bytes(plaintext));
     let content_key = [0x99_u8; 32];
-    let nonce_seed = [0x44_u8; 12];
     let source = SliceBlobSource(plaintext);
     let plan = prepare_blob_encryption(
         &crypto,
@@ -65,97 +239,32 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
         blob_id,
         1,
         &content_key,
-        &nonce_seed,
+        &[0x44_u8; 12],
         &source,
     )
     .unwrap();
     let encrypted = plan.encrypt_transport_part(&crypto, &source, 0).unwrap();
     let summary_json = build_signed_attachment_summary_json(
-        &fx,
-        &mut rng,
+        &env.fx,
+        &mut env.rng,
         AttachmentBindingIds::new(blob_id, "bind-h-1", "doc-h-1", "slot-1"),
         (&doc_manifest, &ctr_mh),
         (&content_key, &plan),
     );
-
-    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_write_user(
-        "doc-h-1",
-        "org-1",
-        &doc_manifest,
-        &doc_target,
-        "ctr-1",
-        &ctr_mh,
-        "user-test",
-    );
-    let mut signer_pks = WriterKeyMap::new();
-    signer_pks.insert(
-        WriterKeyIdentity {
-            writer_user_id: "user-test".to_owned(),
-            writer_device_id: "dev-test".to_owned(),
-            writer_key_fingerprint: fx.dsa_fp.clone(),
-        },
-        fx.dsa_pk.clone(),
-    );
-    let mut keks = StringMap::new();
-    keks.insert("cke-1".to_owned(), Zeroizing::new(fx.container_kek));
+    let hydrate_ctx =
+        HydrateTestContext::new(&env.fx, "doc-h-1", (&doc_manifest, &doc_target, &ctr_mh));
+    let empty_held = StringMap::new();
+    let mut rejected = StringSet::new();
 
     // 1. Empty slot with matching intent hydrates via signed-url (no Bearer on signed URL!).
-    let mut http = ScriptedHttp::new(vec![
-        json_resp(200, &summary_json),
-        json_resp(
-            200,
-            &json!({
-                "blobId": blob_id,
-                "byteLength": plan.encrypted_byte_length,
-                "sha256": plan.encrypted_sha256,
-                "source": {
-                    "kind": "signed-url",
-                    "url": "https://r2-download.example/blob-1?sig=xyz",
-                    "expiresAt": "2026-04-01T01:00:00.000Z",
-                },
-            }),
-        ),
-        raw_resp(200, encrypted.clone()),
-    ]);
-    let mut client = authed_client(&mut http, &clock);
-    let mut store = MemoryBlobStore::new();
-    let mut rejected = StringSet::new();
-    let res = hydrate_document_attachments(
-        &mut db,
-        &mut client,
-        &mut store,
-        &crypto,
-        HydrateAttachmentsInput {
-            local_id: "loc-h-1",
-            document_id: "doc-h-1",
-            organization_id: "org-1",
-            slots: &[DocumentAttachmentSlotIntent {
-                slot_id: "slot-1".to_owned(),
-                mime_type: Some("text/plain".to_owned()),
-                content_sha256: actual_sha,
-                max_encrypted_bytes: None,
-            }],
-            held_slots: &StringMap::new(),
-            document_authorization: &doc_auth,
-            signer_public_keys: &signer_pks,
-            container_keks_by_epoch_id: &keks,
-            rejected_served_bindings: &mut rejected,
-            now_iso: "2026-04-01T00:00:10.000Z",
-        },
-    )
-    .unwrap();
-    assert_eq!(res.len(), 1);
-    assert!(!res[0].intent_mismatch);
-    assert_eq!(
-        store.read_blob(&res[0].storage_key).unwrap().unwrap(),
-        plaintext
-    );
-    assert!(
-        !http.seen[2]
-            .headers
-            .iter()
-            .any(|h| h.name.eq_ignore_ascii_case("authorization")),
-        "Bearer token leaked on signed-url download!"
+    assert_signed_url_hydrate(
+        &mut env,
+        &hydrate_ctx,
+        &summary_json,
+        blob_id,
+        &plan,
+        (&encrypted, &actual_sha, plaintext),
+        &mut rejected,
     );
 
     let api_desc = json!({
@@ -164,156 +273,89 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
         "sha256": plan.encrypted_sha256,
         "source": { "kind": "api" },
     });
+    let api = HydrateApiHarness {
+        summary_json: &summary_json,
+        api_desc: &api_desc,
+        ctx: &hydrate_ctx,
+    };
 
     // 2. Empty slot with mismatched intent writes bytes and sets intent_mismatch == true.
-    let mut http_empty_mis = ScriptedHttp::new(vec![
-        json_resp(200, &summary_json),
-        json_resp(200, &api_desc),
-        raw_resp(200, encrypted.clone()),
-    ]);
-    let mut client_em = authed_client(&mut http_empty_mis, &clock);
-    let res_em = hydrate_document_attachments(
-        &mut db,
-        &mut client_em,
-        &mut store,
-        &crypto,
-        HydrateAttachmentsInput {
-            local_id: "loc-h-1",
-            document_id: "doc-h-1",
-            organization_id: "org-1",
-            slots: &[DocumentAttachmentSlotIntent {
-                slot_id: "slot-1".to_owned(),
-                mime_type: Some("text/plain".to_owned()),
-                content_sha256: "e".repeat(64),
-                max_encrypted_bytes: None,
-            }],
-            held_slots: &StringMap::new(),
-            document_authorization: &doc_auth,
-            signer_public_keys: &signer_pks,
-            container_keks_by_epoch_id: &keks,
-            rejected_served_bindings: &mut rejected,
-            now_iso: "2026-04-01T00:00:11.000Z",
-        },
-    )
-    .unwrap();
+    let res_em = api.call(
+        &mut env,
+        &mut rejected,
+        encrypted.clone(),
+        "e".repeat(64),
+        &empty_held,
+        "2026-04-01T00:00:11.000Z",
+    );
     assert_eq!(res_em.len(), 1);
     assert!(res_em[0].intent_mismatch);
 
     // 3. HELD slot with differing intent MUST protect held bytes and record rejected binding.
     let mut held_slots = StringMap::new();
-    store
+    env.store
         .write_blob("blob/held-good", b"locally held canonical copy")
         .unwrap();
     held_slots.insert(
         "slot-1".to_owned(),
         ("blob/held-good".to_owned(), Some("other-blob".to_owned())),
     );
-    let mut http2 = ScriptedHttp::new(vec![
-        json_resp(200, &summary_json),
-        json_resp(200, &api_desc),
-        raw_resp(200, encrypted),
-    ]);
-    let mut client2 = authed_client(&mut http2, &clock);
-    let res2 = hydrate_document_attachments(
-        &mut db,
-        &mut client2,
-        &mut store,
-        &crypto,
-        HydrateAttachmentsInput {
-            local_id: "loc-h-1",
-            document_id: "doc-h-1",
-            organization_id: "org-1",
-            slots: &[DocumentAttachmentSlotIntent {
-                slot_id: "slot-1".to_owned(),
-                mime_type: Some("text/plain".to_owned()),
-                content_sha256: "f".repeat(64),
-                max_encrypted_bytes: None,
-            }],
-            held_slots: &held_slots,
-            document_authorization: &doc_auth,
-            signer_public_keys: &signer_pks,
-            container_keks_by_epoch_id: &keks,
-            rejected_served_bindings: &mut rejected,
-            now_iso: "2026-04-01T00:00:12.000Z",
-        },
-    )
-    .unwrap();
+    let res2 = api.call(
+        &mut env,
+        &mut rejected,
+        encrypted,
+        "f".repeat(64),
+        &held_slots,
+        "2026-04-01T00:00:12.000Z",
+    );
     assert_eq!(res2.len(), 0);
     assert_eq!(
-        store.read_blob("blob/held-good").unwrap().unwrap(),
+        env.store.read_blob("blob/held-good").unwrap().unwrap(),
         b"locally held canonical copy"
     );
     assert!(rejected.contains(&rejected_binding_key("slot-1", "bind-h-1", &"f".repeat(64))));
 
     // 4. Replacing a held slot with a matching new blob deletes the orphaned old blob.
-    let mut http3 = ScriptedHttp::new(vec![
-        json_resp(200, &summary_json),
-        json_resp(200, &api_desc),
-        raw_resp(
-            200,
-            plan.encrypt_transport_part(&crypto, &source, 0).unwrap(),
-        ),
-    ]);
-    let mut client3 = authed_client(&mut http3, &clock);
-    let res3 = hydrate_document_attachments(
-        &mut db,
-        &mut client3,
-        &mut store,
-        &crypto,
-        HydrateAttachmentsInput {
-            local_id: "loc-h-1",
-            document_id: "doc-h-1",
-            organization_id: "org-1",
-            slots: &[DocumentAttachmentSlotIntent {
-                slot_id: "slot-1".to_owned(),
-                mime_type: Some("text/plain".to_owned()),
-                content_sha256: hex_lower(&sha256_bytes(plaintext)),
-                max_encrypted_bytes: None,
-            }],
-            held_slots: &held_slots,
-            document_authorization: &doc_auth,
-            signer_public_keys: &signer_pks,
-            container_keks_by_epoch_id: &keks,
-            rejected_served_bindings: &mut rejected,
-            now_iso: "2026-04-01T00:00:13.000Z",
-        },
-    )
-    .unwrap();
+    let res3 = api.call(
+        &mut env,
+        &mut rejected,
+        plan.encrypt_transport_part(&crypto, &source, 0).unwrap(),
+        actual_sha,
+        &held_slots,
+        "2026-04-01T00:00:13.000Z",
+    );
     assert_eq!(res3.len(), 1);
-    assert!(store.read_blob("blob/held-good").unwrap().is_none());
+    assert!(env.store.read_blob("blob/held-good").unwrap().is_none());
 }
 
 #[test]
 fn removed_slot_detach_handles_settled_stale_retry_and_document_changed_refusal() {
     let mut rng = TestRng(0x77);
     let fx = AttachmentTestFixture::new(&mut rng);
-    let clock = FixedClock(1_765_000_000_000);
+    let clock = FixedClock(ATTACH_CLOCK_MS);
     let doc_manifest = "a".repeat(64);
     let ctr_mh = "b".repeat(64);
-
-    let list_json = json!({ "attachments": [{
-        "bindingId": "bind-det-1",
-        "blobId": "55555555-5555-4555-8555-555555555555",
-        "slotId": "slot-live",
-        "previousBindingId": Value::Null,
-        "documentManifestHash": doc_manifest,
-        "bindingEvent": {},
-        "writeHeader": {},
-        "blobKekTargets": { "blobKeyTargetHash": "1".repeat(64), "targets": [] },
-        "writeAuthorization": { "blobKeyTargetHash": "1".repeat(64) },
-        "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
-    }, {
-        "bindingId": "bind-det-2",
-        "blobId": "66666666-6666-4666-8666-666666666666",
-        "slotId": "slot-refused",
-        "previousBindingId": Value::Null,
-        "documentManifestHash": doc_manifest,
-        "bindingEvent": {},
-        "writeHeader": {},
-        "blobKekTargets": { "blobKeyTargetHash": "1".repeat(64), "targets": [] },
-        "writeAuthorization": { "blobKeyTargetHash": "1".repeat(64) },
-        "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
-    }] });
+    let th = "1".repeat(64);
+    let list_json = json!({
+        "attachments": [
+            stub_binding_entry(
+                "bind-det-1",
+                "55555555-5555-4555-8555-555555555555",
+                "slot-live",
+                &doc_manifest,
+                &json!({}),
+                &th,
+            ),
+            stub_binding_entry(
+                "bind-det-2",
+                "66666666-6666-4666-8666-666666666666",
+                "slot-refused",
+                &doc_manifest,
+                &json!({}),
+                &th,
+            ),
+        ]
+    });
 
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &list_json),
@@ -336,12 +378,13 @@ fn removed_slot_detach_handles_settled_stale_retry_and_document_changed_refusal(
             &json!({ "code": "attachment_document_changed", "error": "doc advanced" }),
         ),
     ]);
-    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
     let mut client = authed_client(&mut http, &clock);
-    let mut states = tearleads_core::canonical::StringMap::new();
-    states.insert("slot-absent".to_owned(), RemovedSlotDetachState::Seen);
-    states.insert("slot-live".to_owned(), RemovedSlotDetachState::Seen);
-    states.insert("slot-refused".to_owned(), RemovedSlotDetachState::Seen);
+    let mut states = StringMap::from([
+        ("slot-absent".to_owned(), RemovedSlotDetachState::Seen),
+        ("slot-live".to_owned(), RemovedSlotDetachState::Seen),
+        ("slot-refused".to_owned(), RemovedSlotDetachState::Seen),
+    ]);
 
     let access_v1 = fx.access(&doc_manifest, &ctr_mh);
     let access_v2 = fx.access(&"2".repeat(64), &"c".repeat(64));
@@ -422,33 +465,24 @@ fn multi_chunk_over_5mib_encrypt_parts_and_decrypt_round_trip() {
 fn removed_slot_detach_skips_already_refused_slot_without_reposting() {
     let mut rng = TestRng(0x85);
     let fx = AttachmentTestFixture::new(&mut rng);
-    let clock = FixedClock(1_765_000_000_000);
+    let clock = FixedClock(ATTACH_CLOCK_MS);
     let doc_mh = "a".repeat(64);
-    let mut http = ScriptedHttp::new(vec![json_resp(
-        200,
-        &json!({ "attachments": [{
-            "bindingId": "bind-refused-1",
-            "blobId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-            "slotId": "slot-refused",
-            "previousBindingId": Value::Null,
-            "documentManifestHash": doc_mh,
-            "bindingEvent": {},
-            "writeHeader": {},
-            "blobKekTargets": { "blobKeyTargetHash": "1".repeat(64), "targets": [] },
-            "writeAuthorization": { "blobKeyTargetHash": "1".repeat(64) },
-            "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
-        }] }),
-    )]);
+    let list_json = single_stub_attachment_list(
+        "bind-refused-1",
+        "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "slot-refused",
+        &doc_mh,
+    );
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &list_json)]);
     let mut client = authed_client(&mut http, &clock);
-    let mut states = tearleads_core::canonical::StringMap::new();
-    states.insert(
+    let mut states = StringMap::from([(
         "slot-refused".to_owned(),
         RemovedSlotDetachState::Refused {
             binding_id: "bind-refused-1".to_owned(),
             version_vector: "vv-10".to_owned(),
         },
-    );
-    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
+    )]);
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
     let signer = fx.signer();
     let report = reconcile_removed_attachment_slots(
         &mut db,
