@@ -5,6 +5,7 @@ import {
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
 import type { CoLocatedSyncNetworkOptions } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { waitFor } from "../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -12,6 +13,7 @@ import {
   type EngineClientCommandResult,
   type EngineWasmSyncStatus,
 } from ".";
+import { jsonResponse } from "./engineClient.testUtils";
 
 const hasNative = isNativeLibraryAvailable();
 
@@ -32,21 +34,6 @@ function expectRootAccessDenied(result: EngineClientCommandResult): void {
       status: 403,
     });
   }
-}
-
-async function waitFor<T>(
-  predicate: () => T | undefined,
-  timeoutMs = 3_000,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const val = predicate();
-    if (val !== undefined) {
-      return val;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`Timed out after ${timeoutMs}ms`);
 }
 
 describe.if(hasNative)(
@@ -92,10 +79,7 @@ describe.if(hasNative)(
               : url.includes("/root/reports/revenuecat-events")
                 ? { events: [], nextCursor: null }
                 : { generatedAt: "2026-04-01T00:00:00.000Z", jobs: [] };
-        return new Response(JSON.stringify(body), {
-          headers: { "content-type": "application/json" },
-          status: 200,
-        });
+        return jsonResponse(body);
       };
 
       const srcClient = createEngineClient(

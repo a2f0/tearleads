@@ -1,4 +1,7 @@
-import type { EngineOrgReadModelResult } from "@tearleads/core/engine-wasm";
+import type {
+  EngineOrgReadModelResult,
+  EngineRemoteOrgWorkflowInput,
+} from "@tearleads/core/engine-wasm";
 import { OrganizationDirectoryUserResponseSchema } from "@tearleads/validators/response";
 import type {
   OrganizationDirectoryUser,
@@ -96,8 +99,12 @@ async function fetchEngineOrgReadModel(
   return response.kind === "orgReadModel" ? response.readModel : null;
 }
 
-function parseRosterUser(value: unknown): OrganizationDirectoryUser | null {
-  const parsed = OrganizationDirectoryUserResponseSchema.safeParse(value);
+function readRosterUser(
+  data: Readonly<Record<string, unknown>>,
+): OrganizationDirectoryUser | null {
+  const parsed = OrganizationDirectoryUserResponseSchema.safeParse(
+    readRecordField(data, "rosterUser"),
+  );
   return parsed.success ? parsed.data : null;
 }
 
@@ -211,12 +218,8 @@ function createEngineOrgUsageAndHistoryActions(
   | "loadLocalPolicyHistory"
   | "loadPolicyHistory"
 > {
-  const loadLocalDataUsage: Organizations["loadLocalDataUsage"] = async () => {
-    const scope = activeOrgScope(tearleads);
-    if (!scope) return null;
-    const readModel = await fetchEngineOrgReadModel(client, scope);
-    return readModel ? projectEngineDataUsage(readModel) : null;
-  };
+  const loadLocalDataUsage = () =>
+    withOrgReadModel(client, tearleads, projectEngineDataUsage);
   return {
     async loadDataUsage() {
       const scope = activeOrgScope(tearleads);
@@ -305,49 +308,62 @@ function createEngineOrgProfileActions(
   EngineOrganizationActions,
   "setRosterTwoFactorRequired" | "updateProfile" | "updateRosterEntry"
 > {
+  /** Has the server change the user's organization. Null if there is none. */
+  async function change<T>(
+    request: (organizationId: string) => EngineRemoteOrgWorkflowInput,
+    read: (
+      data: Readonly<Record<string, unknown>>,
+      organizationId: string,
+    ) => T,
+  ): Promise<T | null> {
+    const scope = activeOrgScope(tearleads);
+    if (!scope) return null;
+    const { organizationId } = scope;
+    await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
+    return read(
+      await runEngineRemoteOrgWorkflow(client, request(organizationId)),
+      organizationId,
+    );
+  }
   return {
-    async setRosterTwoFactorRequired(userId, required) {
-      const scope = activeOrgScope(tearleads);
-      if (!scope) return null;
-      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
-      const data = await runEngineRemoteOrgWorkflow(client, {
-        operation: "setRosterTwoFactorRequired",
-        organizationId: scope.organizationId,
-        required,
-        userId,
-      });
-      return parseRosterUser(readRecordField(data, "rosterUser"));
-    },
-    async updateProfile(profileDocumentId) {
-      const scope = activeOrgScope(tearleads);
-      if (!scope) return null;
-      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
-      const data = await runEngineRemoteOrgWorkflow(client, {
-        operation: "updateOrgProfile",
-        organizationId: scope.organizationId,
-        profileDocumentId,
-      });
-      const resolvedProfileId = readRecordField(data, "profileDocumentId");
-      return {
-        organizationId: String(
-          readRecordField(data, "organizationId") ?? scope.organizationId,
-        ),
-        profileDocumentId:
-          typeof resolvedProfileId === "string" ? resolvedProfileId : null,
-      } satisfies OrganizationProfile;
-    },
-    async updateRosterEntry(userId, profileDocumentId) {
-      const scope = activeOrgScope(tearleads);
-      if (!scope) return null;
-      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
-      const data = await runEngineRemoteOrgWorkflow(client, {
-        operation: "updateRosterEntry",
-        organizationId: scope.organizationId,
-        profileDocumentId,
-        userId,
-      });
-      return parseRosterUser(readRecordField(data, "rosterUser"));
-    },
+    setRosterTwoFactorRequired: (userId, required) =>
+      change(
+        (organizationId) => ({
+          operation: "setRosterTwoFactorRequired",
+          organizationId,
+          required,
+          userId,
+        }),
+        readRosterUser,
+      ),
+    updateProfile: (profileDocumentId) =>
+      change(
+        (organizationId) => ({
+          operation: "updateOrgProfile",
+          organizationId,
+          profileDocumentId,
+        }),
+        (data, organizationId): OrganizationProfile => {
+          const resolvedProfileId = readRecordField(data, "profileDocumentId");
+          return {
+            organizationId: String(
+              readRecordField(data, "organizationId") ?? organizationId,
+            ),
+            profileDocumentId:
+              typeof resolvedProfileId === "string" ? resolvedProfileId : null,
+          };
+        },
+      ),
+    updateRosterEntry: (userId, profileDocumentId) =>
+      change(
+        (organizationId) => ({
+          operation: "updateRosterEntry",
+          organizationId,
+          profileDocumentId,
+          userId,
+        }),
+        readRosterUser,
+      ),
   };
 }
 

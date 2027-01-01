@@ -26,7 +26,7 @@ use crate::test_support::{
 };
 use crate::trace::Tracer;
 
-pub(crate) fn make_transfer_env(
+fn make_transfer_env(
     data_dir: Option<PathBuf>,
     server: &TransferMockServer,
     fill: u8,
@@ -52,16 +52,42 @@ pub(crate) fn make_transfer_env(
     ))
 }
 
+/// A signed-in account of the development environment on a mock server.
+pub(crate) struct TransferBench {
+    pub(crate) env: CliEnv<MemoryKeychain, LoopbackHttpFactory>,
+    pub(crate) server: TransferMockServer,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) tmp: TempDirGuard,
+}
+
+impl TransferBench {
+    pub(crate) fn start(fill: u8, name: &str) -> Result<Self, CliError> {
+        let server =
+            TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
+        let tmp = TempDirGuard::new(name)?;
+        let data_dir = tmp.path().join("data");
+        fs::create_dir_all(&data_dir)?;
+        let env = make_transfer_env(Some(data_dir.clone()), &server, fill)?;
+        Ok(Self {
+            env,
+            server,
+            data_dir,
+            tmp,
+        })
+    }
+
+    /// Runs the CLI in the development environment.
+    pub(crate) fn run(&mut self, io: &mut MockIo, args: &[&str]) -> Result<(), CliError> {
+        let args = [args, &["--env", "development"]].concat();
+        run_cli(&argv(&args), &mut self.env, io)
+    }
+}
+
 #[test]
 fn restore_and_export_matrix_secrets_roundtrip_end_to_end() -> Result<(), CliError> {
-    let fill = 0x61;
-    let server = TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("matrix-e2e")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
-    let mut env = make_transfer_env(Some(data_dir.clone()), &server, fill)?;
+    let mut bench = TransferBench::start(0x61, "matrix-e2e")?;
 
-    let src = tmp.path().join("src-secrets");
+    let src = bench.tmp.path().join("src-secrets");
     fs::create_dir_all(src.join("nested"))?;
     fs::write(
         src.join("app.env"),
@@ -75,19 +101,16 @@ fn restore_and_export_matrix_secrets_roundtrip_end_to_end() -> Result<(), CliErr
 
     let src_s = src.to_string_lossy().into_owned();
     let mut restore_io = MockIo::new();
-    run_cli(
-        &argv(&[
+    bench.run(
+        &mut restore_io,
+        &[
             "restore-matrix-secrets",
             &src_s,
             "--name",
             "Prod Secrets",
             "--ephemeral",
-            "--env",
-            "development",
             "--trace",
-        ]),
-        &mut env,
-        &mut restore_io,
+        ],
     )?;
 
     let restore_out = restore_io.stdout_str();
@@ -108,24 +131,16 @@ fn restore_and_export_matrix_secrets_roundtrip_end_to_end() -> Result<(), CliErr
         "stderr: {:?}",
         restore_io.stderr
     );
-    assert_eq!(server.counts(), (2, 3, 1));
-    assert_eq!(fs::read_dir(&data_dir)?.count(), 0);
+    assert_eq!(bench.server.counts(), (2, 3, 1));
+    assert_eq!(fs::read_dir(&bench.data_dir)?.count(), 0);
 
     // Export back into a fresh directory and verify exact round-trip + ephemeral guarantee.
-    let dest = tmp.path().join("exported-secrets");
+    let dest = bench.tmp.path().join("exported-secrets");
     let dest_s = dest.to_string_lossy().into_owned();
     let mut export_io = MockIo::new();
-    run_cli(
-        &argv(&[
-            "export-matrix-secrets",
-            &dest_s,
-            "--name",
-            "Prod Secrets",
-            "--env",
-            "development",
-        ]),
-        &mut env,
+    bench.run(
         &mut export_io,
+        &["export-matrix-secrets", &dest_s, "--name", "Prod Secrets"],
     )?;
 
     let export_out = export_io.stdout_str();
@@ -154,47 +169,31 @@ fn restore_and_export_matrix_secrets_roundtrip_end_to_end() -> Result<(), CliErr
             0o600
         );
     }
-    assert_eq!(server.counts(), (2, 3, 2));
-    assert_eq!(fs::read_dir(&data_dir)?.count(), 0);
-    assert_matrix_secrets_guards(&mut env, &server, &src_s, &dest_s);
+    assert_eq!(bench.server.counts(), (2, 3, 2));
+    assert_eq!(fs::read_dir(&bench.data_dir)?.count(), 0);
+    assert_matrix_secrets_guards(&mut bench, &src_s, &dest_s);
     Ok(())
 }
 
-fn assert_matrix_secrets_guards(
-    env: &mut CliEnv<MemoryKeychain, LoopbackHttpFactory>,
-    server: &TransferMockServer,
-    src_s: &str,
-    dest_s: &str,
-) {
+fn assert_matrix_secrets_guards(bench: &mut TransferBench, src_s: &str, dest_s: &str) {
     let mut again_io = MockIo::new();
-    let again_err = run_cli(
-        &argv(&[
-            "export-matrix-secrets",
-            dest_s,
-            "--name",
-            "Prod Secrets",
-            "--env",
-            "development",
-        ]),
-        env,
+    let again_err = bench.run(
         &mut again_io,
+        &["export-matrix-secrets", dest_s, "--name", "Prod Secrets"],
     );
     assert!(again_err.is_err());
-    assert_eq!(server.counts().2, 2);
+    assert_eq!(bench.server.counts().2, 2);
 
     let mut team_io = MockIo::new();
-    let team_err = run_cli(
-        &argv(&[
+    let team_err = bench.run(
+        &mut team_io,
+        &[
             "restore-matrix-secrets",
             src_s,
             "--org",
             ORG_TEAM,
             "--ephemeral",
-            "--env",
-            "development",
-        ]),
-        env,
-        &mut team_io,
+        ],
     );
     assert!(
         team_err
@@ -252,37 +251,23 @@ fn sample_keepass_upload_tree() -> KeepassOutputGroup {
     }
 }
 
-fn assert_keepass_pre_auth_guards(
-    env: &mut CliEnv<MemoryKeychain, LoopbackHttpFactory>,
-    server: &TransferMockServer,
-    in_s: &str,
-    kf_s: &str,
-    out_s: &str,
-) {
+fn assert_keepass_pre_auth_guards(bench: &mut TransferBench, in_s: &str, kf_s: &str, out_s: &str) {
     let mut wrong_io = MockIo::with_secret("wrong-pass");
     assert!(
-        run_cli(
-            &argv(&[
-                "restore-keepass",
-                in_s,
-                "--key-file",
-                kf_s,
-                "--ephemeral",
-                "--env",
-                "development",
-            ]),
-            env,
-            &mut wrong_io,
-        )
-        .is_err()
+        bench
+            .run(
+                &mut wrong_io,
+                &["restore-keepass", in_s, "--key-file", kf_s, "--ephemeral"]
+            )
+            .is_err()
     );
-    assert_eq!(server.counts(), (0, 0, 0));
+    assert_eq!(bench.server.counts(), (0, 0, 0));
 
     let mut piped_io = MockIo::new();
     assert!(
         run_cli(
             &argv(&["restore-keepass", in_s, "--key-stdin"]),
-            env,
+            &mut bench.env,
             &mut piped_io
         )
         .err()
@@ -291,7 +276,7 @@ fn assert_keepass_pre_auth_guards(
     assert!(
         run_cli(
             &argv(&["export-keepass", out_s, "--key-stdin"]),
-            env,
+            &mut bench.env,
             &mut piped_io
         )
         .err()
@@ -303,30 +288,22 @@ fn assert_keepass_pre_auth_guards(
     mismatch_io.secrets.push_back("first-pw".to_owned());
     mismatch_io.secrets.push_back("second-pw".to_owned());
     assert!(
-        run_cli(
-            &argv(&["export-keepass", out_s, "--env", "development"]),
-            env,
-            &mut mismatch_io,
-        )
-        .err()
-        .is_some_and(|e| e.to_string().contains("do not match"))
+        bench
+            .run(&mut mismatch_io, &["export-keepass", out_s])
+            .err()
+            .is_some_and(|e| e.to_string().contains("do not match"))
     );
-    assert_eq!(server.counts(), (0, 0, 0));
+    assert_eq!(bench.server.counts(), (0, 0, 0));
 }
 
 #[test]
 fn restore_and_export_keepass_roundtrip_and_guards_end_to_end() -> Result<(), CliError> {
-    let fill = 0x62;
-    let server = TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("keepass-e2e")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
-    let mut env = make_transfer_env(Some(data_dir.clone()), &server, fill)?;
+    let mut bench = TransferBench::start(0x62, "keepass-e2e")?;
 
-    let kf_path = tmp.path().join("vault.key");
+    let kf_path = bench.tmp.path().join("vault.key");
     let kf_bytes = [0x5A_u8; 32];
     fs::write(&kf_path, kf_bytes)?;
-    let in_kdbx = tmp.path().join("source.kdbx");
+    let in_kdbx = bench.tmp.path().join("source.kdbx");
     let in_bytes = write_keepass_database(
         &sample_keepass_upload_tree(),
         &KeepassWriteOptions {
@@ -342,13 +319,14 @@ fn restore_and_export_keepass_roundtrip_and_guards_end_to_end() -> Result<(), Cl
 
     let in_s = in_kdbx.to_string_lossy().into_owned();
     let kf_s = kf_path.to_string_lossy().into_owned();
-    let out_kdbx = tmp.path().join("exported.kdbx");
+    let out_kdbx = bench.tmp.path().join("exported.kdbx");
     let out_s = out_kdbx.to_string_lossy().into_owned();
-    assert_keepass_pre_auth_guards(&mut env, &server, &in_s, &kf_s, &out_s);
+    assert_keepass_pre_auth_guards(&mut bench, &in_s, &kf_s, &out_s);
 
     let mut restore_io = MockIo::with_secret("vault-pass-1");
-    run_cli(
-        &argv(&[
+    bench.run(
+        &mut restore_io,
+        &[
             "restore-keepass",
             &in_s,
             "--key-file",
@@ -356,18 +334,14 @@ fn restore_and_export_keepass_roundtrip_and_guards_end_to_end() -> Result<(), Cl
             "--name",
             "Team Vault",
             "--ephemeral",
-            "--env",
-            "development",
-        ]),
-        &mut env,
-        &mut restore_io,
+        ],
     )?;
     assert!(
         restore_io
             .stdout_str()
             .contains("Restored 2 passcodes in 2 folders to \"Team Vault\"")
     );
-    assert_eq!(server.counts(), (2, 2, 1));
+    assert_eq!(bench.server.counts(), (2, 2, 1));
 
     let mut export_io = MockIo::new();
     export_io.is_tty = true;
@@ -383,7 +357,7 @@ fn restore_and_export_keepass_roundtrip_and_guards_end_to_end() -> Result<(), Cl
         trace: false,
     };
     run_export_keepass_with_kdf(
-        &mut env,
+        &mut bench.env,
         &global,
         &KeepassCommandArgs {
             file: &out_kdbx,
@@ -399,22 +373,19 @@ fn restore_and_export_keepass_roundtrip_and_guards_end_to_end() -> Result<(), Cl
             .stdout_str()
             .contains("Exported 2 passcodes in 2 folders from \"Team Vault\"")
     );
-    assert_eq!(server.counts(), (2, 2, 2));
-    assert_eq!(fs::read_dir(&data_dir)?.count(), 0);
+    assert_eq!(bench.server.counts(), (2, 2, 2));
+    assert_eq!(fs::read_dir(&bench.data_dir)?.count(), 0);
     #[cfg(unix)]
     assert_eq!(fs::metadata(&out_kdbx)?.permissions().mode() & 0o777, 0o600);
 
     verify_exported_keepass_file(&out_kdbx, &kf_bytes)?;
     let mut exist_io = MockIo::with_secret("pw");
     assert!(
-        run_cli(
-            &argv(&["export-keepass", &out_s, "--env", "development"]),
-            &mut env,
-            &mut exist_io,
-        )
-        .is_err()
+        bench
+            .run(&mut exist_io, &["export-keepass", &out_s])
+            .is_err()
     );
-    assert_eq!(server.counts().2, 2);
+    assert_eq!(bench.server.counts().2, 2);
     Ok(())
 }
 

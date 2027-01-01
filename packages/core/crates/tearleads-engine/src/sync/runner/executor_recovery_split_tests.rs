@@ -1,27 +1,23 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
-};
+use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, SettledTailOrigin,
-    append_history_updates, list_queued_history_updates,
+    HistoryUpdateState, PartialVersionRange, SettledTailOrigin, append_history_updates,
+    list_queued_history_updates,
 };
-use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
+use crate::crdt::document_shape::set_document_text;
 use crate::crdt::{
-    create_document_with_peer_id, empty_version_vector, encode_base64, encode_version_vector,
+    create_document_with_peer_id, empty_version_vector, encode_version_vector,
     export_updates_since, import_updates,
 };
 use crate::sync::document_sync_wire::DocumentPeerFrontier;
 use crate::sync::peer_rebase::PeerRefusalKind;
-use crate::sync::runner::executor_doc_pull::{
-    PeerRefusalRecoveryInput, apply_peer_refusal_recovery,
+use crate::sync::runner::executor_doc_pull::PeerRefusalRecoveryInput;
+use crate::sync::runner::fixtures::{
+    history_row, migrated_storage, note_record, recover_refused_push, typed_note,
 };
 use crate::sync::tail_settlement::extract_update_peer_ids;
-use crate::test_support::TestRng;
 
 impl<'a> PeerRefusalRecoveryInput<'a> {
     pub(in crate::sync) const fn for_test(
@@ -74,60 +70,11 @@ fn queued_local_state(update_id: &str, start: &str, end: &str) -> HistoryUpdateS
     }
 }
 
-fn frontier(peer_id: &str) -> DocumentPeerFrontier {
-    DocumentPeerFrontier {
-        peer_id: peer_id.to_owned(),
-        committed_end_counter: 0,
-    }
-}
-
-fn doc_row(local_id: &str, committed_version: Option<&str>) -> DocumentRecord {
-    DocumentRecord {
-        app_kind: "note".to_owned(),
-        local_id: local_id.to_owned(),
-        document_id: Some(format!("doc-{local_id}")),
-        access_epoch: 1,
-        access_state_hash: Some("a".repeat(64)),
-        effective_access_level: "write".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: committed_version.map(str::to_owned),
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: committed_version.map(str::to_owned),
-        recovery_generation: 0,
-        recovery_document_id: None,
-        snapshot_end_version: String::new(),
-        sync_failure: DocumentSyncFailure::None,
-        restored_from_backup: false,
-        updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
-    }
-}
-
-fn history_row(
-    id: &str,
-    local_id: &str,
-    bytes: &[u8],
-    created_at: &str,
-    state: HistoryUpdateState,
-) -> DocumentHistoryUpdate {
-    DocumentHistoryUpdate {
-        id: id.to_owned(),
-        app_kind: "note".to_owned(),
-        local_id: local_id.to_owned(),
-        update_data: encode_base64(bytes),
-        created_at: created_at.to_owned(),
-        state,
-    }
-}
-
 #[test]
 fn peer_relay_recovery_splits_recovery_and_live_peers() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    let mut storage = migrated_storage();
 
-    let pre_doc = create_document_with_peer_id(10).unwrap();
-    initialize_document_kind(&pre_doc, "note").unwrap();
-    set_document_text(&pre_doc, "Pre-1").unwrap();
+    let pre_doc = typed_note(10, "Pre-1");
     let pre1_bytes = export_updates_since(&pre_doc, None).unwrap();
     let pre1_vv = encode_version_vector(&pre_doc);
     set_document_text(&pre_doc, "Pre-1 + Pre-2").unwrap();
@@ -142,7 +89,11 @@ fn peer_relay_recovery_splits_recovery_and_live_peers() {
     import_updates(&committed_doc, &[&pre1_bytes, &sib_bytes]).unwrap();
     let committed_vv = encode_version_vector(&committed_doc);
 
-    let _ = upsert_document(&mut storage, &doc_row("loc-split", Some(&committed_vv))).unwrap();
+    let _ = upsert_document(
+        &mut storage,
+        &note_record("loc-split", "doc-loc-split", Some(&committed_vv)),
+    )
+    .unwrap();
     let remote = HistoryUpdateState::SettledTail {
         origin: SettledTailOrigin::Remote,
         rekey_count: 0,
@@ -186,19 +137,14 @@ fn peer_relay_recovery_splits_recovery_and_live_peers() {
     ];
     append_history_updates(&mut storage, &rows).unwrap();
 
-    let mut rng = TestRng(88);
-    let frontiers = [frontier("10"), frontier("77")];
-    let recovered = apply_peer_refusal_recovery(
+    let recovered = recover_refused_push(
         &mut storage,
-        &mut rng,
-        &PeerRefusalRecoveryInput::for_test(
-            "loc-split",
-            PeerRefusalKind::DependencyUncommitted,
-            &frontiers,
-            "2026-04-07T00:00:03.000Z",
-        ),
-    )
-    .unwrap();
+        88,
+        "loc-split",
+        PeerRefusalKind::DependencyUncommitted,
+        &["10", "77"],
+        "2026-04-07T00:00:03.000Z",
+    );
     assert!(recovered);
 
     let queued = list_queued_history_updates(&mut storage, "note", "loc-split").unwrap();
@@ -218,20 +164,15 @@ fn peer_relay_recovery_splits_recovery_and_live_peers() {
 
 #[test]
 fn peer_rebase_splits_unrefused_recovery_peers_from_rebased_fresh_peer() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    let mut storage = migrated_storage();
 
     // Two independent pre-purge peers (10 and 11) carried in one `recovery:` row.
     // Peer 10 is refused (`PeerOwned` at 0) and rebased onto a fresh salted peer,
     // while unrefused pre-purge peer 11 stays in a `recovery:` row.
-    let pre10 = create_document_with_peer_id(10).unwrap();
-    initialize_document_kind(&pre10, "note").unwrap();
-    set_document_text(&pre10, "Peer10").unwrap();
+    let pre10 = typed_note(10, "Peer10");
     let pre10_bytes = export_updates_since(&pre10, None).unwrap();
 
-    let pre11 = create_document_with_peer_id(11).unwrap();
-    initialize_document_kind(&pre11, "note").unwrap();
-    set_document_text(&pre11, "Peer11").unwrap();
+    let pre11 = typed_note(11, "Peer11");
     let pre11_bytes = export_updates_since(&pre11, None).unwrap();
 
     let combined = create_document_with_peer_id(99).unwrap();
@@ -239,7 +180,11 @@ fn peer_rebase_splits_unrefused_recovery_peers_from_rebased_fresh_peer() {
     let combined_bytes = export_updates_since(&combined, None).unwrap();
     let combined_vv = encode_version_vector(&combined);
 
-    let _ = upsert_document(&mut storage, &doc_row("loc-rebase", None)).unwrap();
+    let _ = upsert_document(
+        &mut storage,
+        &note_record("loc-rebase", "doc-loc-rebase", None),
+    )
+    .unwrap();
     append_history_updates(
         &mut storage,
         &[
@@ -271,21 +216,14 @@ fn peer_rebase_splits_unrefused_recovery_peers_from_rebased_fresh_peer() {
     )
     .unwrap();
 
-    let mut rng = TestRng(89);
-    let recovered = apply_peer_refusal_recovery(
+    let recovered = recover_refused_push(
         &mut storage,
-        &mut rng,
-        &PeerRefusalRecoveryInput::for_test(
-            "loc-rebase",
-            PeerRefusalKind::PeerOwned,
-            &[DocumentPeerFrontier {
-                peer_id: "10".to_owned(),
-                committed_end_counter: 0,
-            }],
-            "2026-04-07T00:00:02.000Z",
-        ),
-    )
-    .unwrap();
+        89,
+        "loc-rebase",
+        PeerRefusalKind::PeerOwned,
+        &["10"],
+        "2026-04-07T00:00:02.000Z",
+    );
     assert!(recovered);
 
     let queued = list_queued_history_updates(&mut storage, "note", "loc-rebase").unwrap();

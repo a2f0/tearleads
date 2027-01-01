@@ -22,7 +22,9 @@ use crate::sync::document_push::{
 };
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{ContainerMutationContext, CreatedContainerResult, create_container};
+use crate::sync::mutations::{
+    ContainerMutationAuthor, ContainerMutationContext, CreatedContainerResult, create_container,
+};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
@@ -53,10 +55,12 @@ pub(super) enum NamedContainerOutcome {
 }
 
 /// Target display name and optional icon for a seeded container's metadata document.
-#[derive(Clone, Copy)]
-pub(super) struct ContainerDisplayTarget<'a> {
-    pub(super) display_name: &'a str,
-    pub(super) icon: Option<&'a str>,
+#[derive(Debug, Clone, Copy)]
+pub struct ContainerDisplayTarget<'a> {
+    /// The name to show.
+    pub display_name: &'a str,
+    /// The icon's slug.
+    pub icon: Option<&'a str>,
 }
 
 /// Target identity and display metadata for creating or recovering a named container.
@@ -133,16 +137,18 @@ where
 }
 
 /// Encrypts, signs, and pushes the initial container metadata Loro update
-/// (`container["name"]` and optional `container["icon"]`) to
-/// `POST /documents/{metadataDocumentId}/sync`, then updates the local SQLite
-/// `containers` row with the committed `display_name` and `icon`.
-pub(super) fn push_container_metadata_display_name<S, H, K, C, R>(
+/// (`container["name"]` and optional `container["icon"]`) of a folder that `author`
+/// just created to `POST /documents/{metadataDocumentId}/sync`.
+///
+/// # Errors
+/// Returns [`SeedError`] if the update cannot be stored, sealed or sent.
+pub fn push_created_container_display<S, H, K, C, R>(
     lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     created: &CreatedContainerResult,
     display: ContainerDisplayTarget<'_>,
-    mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<(), SeedError>
+    author: &ContainerMutationAuthor,
+    now_iso: &str,
+) -> Result<DocumentPushOutcome, SeedError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -150,8 +156,6 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let author = mutation_ctx.author;
-    let now_iso = mutation_ctx.now_iso;
     let container_id = &created.ack.container.container_id;
     let end_vv = queue_container_metadata_fields(
         lane.storage,
@@ -174,7 +178,7 @@ where
         pull_cursor: None,
     };
     let auth_path_refs = Value::Array(vec![Value::Array(path_refs)]);
-    let push_res = push_queued_document_updates(
+    Ok(push_queued_document_updates(
         lane.storage,
         lane.client,
         lane.crypto,
@@ -196,8 +200,33 @@ where
             rekey_only_pass_count: 0,
             now_iso,
         },
-    );
-    match push_res {
+    )?)
+}
+
+/// Sends a new folder's display name and icon with [`push_created_container_display`],
+/// then updates the local SQLite `containers` row with them.
+pub(super) fn push_container_metadata_display_name<S, H, K, C, R>(
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    created: &CreatedContainerResult,
+    display: ContainerDisplayTarget<'_>,
+    mutation_ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<(), SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let container_id = &created.ack.container.container_id;
+    match push_created_container_display(
+        lane,
+        created,
+        display,
+        mutation_ctx.author,
+        mutation_ctx.now_iso,
+    ) {
         Ok(DocumentPushOutcome::Synced { settled_count, .. }) if settled_count >= 1 => {
             return upsert_committed_container_display(
                 lane.storage,
@@ -213,14 +242,14 @@ where
             | DocumentPushOutcome::RekeyedForRetry { .. }
             | DocumentPushOutcome::ContentKeyEpochAhead,
         ) => {}
-        Err(SyncError::HttpStatus(http)) if http.status == 409 => {}
+        Err(SeedError::Sync(SyncError::HttpStatus(http))) if http.status == 409 => {}
         Ok(other) => {
             return Err(SeedError::Sync(SyncError::Protocol(format!(
                 "failed to commit container metadata display name for {container_id}: {}",
                 other.kind_name()
             ))));
         }
-        Err(err) => return Err(SeedError::Sync(err)),
+        Err(err) => return Err(err),
     }
     ensure_container_metadata_committed(
         lane,
@@ -400,15 +429,20 @@ where
     )
 }
 
+/// Reads `[{ containerId, manifestHash }]` and the sorted unique `manifestHash`es
+/// from the path of a verified container writer projection.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if the path is empty or lacks an id or a hash.
 pub(super) fn extract_container_path_refs(
     writer_projection: &Value,
-) -> Result<(Vec<Value>, Vec<String>), SeedError> {
+) -> Result<(Vec<Value>, Vec<String>), SyncError> {
     let path = writer_projection
         .get("path")
         .and_then(Value::as_array)
         .filter(|arr| !arr.is_empty())
         .ok_or_else(|| {
-            SeedError::InvalidSpec("container writer projection missing non-empty path".to_owned())
+            SyncError::Protocol("container writer projection missing non-empty path".to_owned())
         })?;
     let mut path_refs = Vec::with_capacity(path.len());
     let mut dep_hashes = Vec::with_capacity(path.len());
@@ -418,7 +452,7 @@ pub(super) fn extract_container_path_refs(
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
-                SeedError::InvalidSpec("container path bundle missing manifestHash".to_owned())
+                SyncError::Protocol("container path bundle missing manifestHash".to_owned())
             })?
             .to_owned();
         let cid = entry
@@ -427,7 +461,7 @@ pub(super) fn extract_container_path_refs(
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
-                SeedError::InvalidSpec("container path bundle missing state.containerId".to_owned())
+                SyncError::Protocol("container path bundle missing state.containerId".to_owned())
             })?
             .to_owned();
         path_refs.push(json!({ "containerId": cid, "manifestHash": mh }));

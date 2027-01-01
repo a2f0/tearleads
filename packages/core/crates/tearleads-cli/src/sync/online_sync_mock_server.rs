@@ -1,24 +1,20 @@
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 
-use serde_json::{Map, Value, json};
-use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::pqc::ml_dsa87_verify;
-use tearleads_engine::sync::crypto::auth_challenge_signing_bytes;
-use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
+use serde_json::{Value, json};
 
 use crate::error::CliError;
+use crate::mock_http::{MockBody, MockHttpServer, MockListener, MockRequest};
+use crate::online_sync_mock_answers::{
+    answer_account_request, answer_document_lanes, answer_parent_lanes, answer_projections,
+    document_of_path, document_sync_answer, folder_chain, mock_document_lane_item,
+    mock_parent_lane_item, project_document, project_folder,
+};
 use crate::online_sync_mock_attachments::{
-    damage_bundles, empty_policy_evidence, handle_doc_lanes, handle_org_policy,
-    handle_parent_lanes, maybe_damage_blob_bytes, memberships_payload,
+    damage_bundles, handle_org_policy, maybe_damage_blob_bytes,
 };
-use crate::online_sync_mock_crypto::{
-    BLOB_ATT_ID, BuiltContainer, CTR_ROOT, DOC_NOTE, ORG_PERSONAL, USER_ID,
-};
+use crate::online_sync_mock_crypto::{BLOB_ATT_ID, DOC_NOTE};
 use crate::online_sync_mock_docs::{MockSyncDataset, build_dataset};
 
 #[derive(Default)]
@@ -38,47 +34,26 @@ pub(crate) struct MockSyncCounters {
 pub(crate) struct OnlineSyncMockServer {
     pub(crate) origin: String,
     pub(crate) counters: Arc<MockSyncCounters>,
-    stop: Arc<AtomicBool>,
-    handle: Option<thread::JoinHandle<()>>,
+    _http: MockHttpServer,
 }
 
 impl OnlineSyncMockServer {
     pub(crate) fn start(entropy_fill: u8, expected_sign_origin: String) -> Result<Self, CliError> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let addr = listener.local_addr()?;
-        listener.set_nonblocking(true)?;
-        let origin = format!("http://127.0.0.1:{}", addr.port());
-        let sign_origin = if expected_sign_origin.is_empty() {
-            origin.clone()
-        } else {
-            expected_sign_origin
-        };
-        let dataset = Arc::new(build_dataset(entropy_fill, sign_origin)?);
+        let listener = MockListener::bind()?;
+        let dataset = build_dataset(entropy_fill, listener.sign_origin(expected_sign_origin))?;
         let counters = Arc::new(MockSyncCounters::default());
-        let stop = Arc::new(AtomicBool::new(false));
         let counters_bg = Arc::clone(&counters);
-        let stop_bg = Arc::clone(&stop);
-
-        let handle = thread::spawn(move || {
-            while !stop_bg.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let _ = stream.set_nonblocking(false);
-                        handle_conn(&mut stream, &dataset, &counters_bg);
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(std::time::Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-
         Ok(Self {
-            origin,
+            origin: listener.origin.clone(),
             counters,
-            stop,
-            handle: Some(handle),
+            _http: listener.serve(move |request| {
+                counters_bg.total_requests.fetch_add(1, Ordering::Relaxed);
+                let (status, mut body) = route_request(request, &dataset, &counters_bg);
+                if let MockBody::Json(answer) = &mut body {
+                    damage_bundles(answer, &counters_bg.damaged);
+                }
+                (status, body)
+            }),
         })
     }
 
@@ -94,329 +69,132 @@ impl OnlineSyncMockServer {
     }
 }
 
-impl Drop for OnlineSyncMockServer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
-    }
-}
-
-enum RespBody {
-    Json(Value),
-    Raw(Vec<u8>),
-}
-
-fn handle_conn(stream: &mut TcpStream, ds: &MockSyncDataset, counters: &MockSyncCounters) {
-    let Ok(cloned) = stream.try_clone() else {
-        return;
-    };
-    let mut reader = BufReader::new(cloned);
-    let mut req_line = String::new();
-    if reader.read_line(&mut req_line).is_err() {
-        return;
-    }
-    let mut parts = req_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let raw_path = parts.next().unwrap_or("");
-    let path = raw_path.split('?').next().unwrap_or(raw_path);
-    let mut content_len = 0_usize;
-    let mut authed = false;
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).is_err() || line == "\r\n" || line.is_empty() {
-            break;
-        }
-        let lower = line.to_ascii_lowercase();
-        if let Some(v) = lower.strip_prefix("content-length:") {
-            content_len = v.trim().parse().unwrap_or(0);
-        }
-        if lower.starts_with("authorization: bearer tok-sync") {
-            authed = true;
-        }
-    }
-    let mut body_bytes = vec![0_u8; content_len];
-    if content_len > 0 && reader.read_exact(&mut body_bytes).is_err() {
-        return;
-    }
-    let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
-    counters.total_requests.fetch_add(1, Ordering::Relaxed);
-
-    let (status, resp) = route_request(method, path, authed, &body, ds, counters);
-    let (ctype, payload) = match resp {
-        RespBody::Json(mut val) => {
-            damage_bundles(&mut val, &counters.damaged);
-            ("application/json", val.to_string().into_bytes())
-        }
-        RespBody::Raw(raw) => ("application/octet-stream", raw),
-    };
-    let header = format!(
-        "HTTP/1.1 {status} OK\r\nContent-Type: {ctype}\r\nX-Tearleads-Api-Version: 7\r\nServer-Timing: total;dur=2.4, db;dur=0.8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
-    );
-    let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(&payload);
-    let _ = stream.flush();
-}
-
 fn route_request(
-    method: &str,
-    path: &str,
-    authed: bool,
-    body: &Value,
+    request: &MockRequest,
     ds: &MockSyncDataset,
     counters: &MockSyncCounters,
-) -> (u16, RespBody) {
-    match (method, path) {
-        ("POST", "/auth/challenge") => (
+) -> (u16, MockBody) {
+    if let Some((status, answer)) = answer_account_request(request, &ds.fx, &ds.sign_in) {
+        return (status, MockBody::Json(answer));
+    }
+    let (body, path) = (&request.body, request.path.as_str());
+    if request.token == ds.sign_in.token {
+        match (request.method.as_str(), path) {
+            ("GET", p) if p == format!("/blobs/{BLOB_ATT_ID}/bytes") => {
+                let bytes =
+                    maybe_damage_blob_bytes(&ds.attachment.encrypted_bytes, &counters.damaged);
+                return (200, MockBody::Raw(bytes));
+            }
+            ("GET", p) => {
+                if let Some((status, answer)) = answer_read(p, ds, counters) {
+                    return (status, MockBody::Json(answer));
+                }
+            }
+            ("POST", "/auth/logout") => {
+                counters.logout_calls.fetch_add(1, Ordering::Relaxed);
+                return (200, MockBody::Json(json!({ "ok": true })));
+            }
+            ("POST", p) => {
+                if let Some(answer) = answer_query(p, body, ds, counters) {
+                    return (200, MockBody::Json(answer));
+                }
+            }
+            _ => {}
+        }
+    }
+    (404, MockBody::Json(json!({ "error": "not found" })))
+}
+
+fn answer_read(
+    path: &str,
+    ds: &MockSyncDataset,
+    counters: &MockSyncCounters,
+) -> Option<(u16, Value)> {
+    if let Some(org_id) = path
+        .strip_prefix("/principals/organization/")
+        .and_then(|rest| rest.strip_suffix("/policy"))
+    {
+        let policies = counters.policies.lock().ok();
+        let policy = policies.and_then(|policies| policies.get(org_id).cloned());
+        return Some(policy.map_or_else(
+            || handle_org_policy(org_id, &counters.damaged),
+            |policy| (200, policy),
+        ));
+    }
+    if let Some(doc_id) = document_of_path(path, "attachments") {
+        counters.attachment_requests.fetch_add(1, Ordering::Relaxed);
+        return Some((
             200,
-            RespBody::Json(json!({ "challenge": ds.challenge_hex })),
-        ),
-        ("POST", "/auth/verify") => verify_auth(body, ds),
-        ("POST", "/auth/logout") if authed => {
-            counters.logout_calls.fetch_add(1, Ordering::Relaxed);
-            (200, RespBody::Json(json!({ "ok": true })))
-        }
-        ("GET", "/organization-memberships") if authed => {
-            (200, RespBody::Json(memberships_payload()))
-        }
-        ("GET", p) if authed && p == format!("/auth/device-states/{USER_ID}") => (
-            200,
-            RespBody::Json(json!({
-                "head": { "version": 1, "stateHash": ds.fx.device_state_hash },
-                "links": [ds.fx.device_link_v1],
-            })),
-        ),
-        ("GET", "/auth/device-state/keys") if authed => (
-            200,
-            RespBody::Json(json!({
-                "head": { "version": 1, "stateHash": ds.fx.device_state_hash },
-                "keyEnvelopes": ds.fx.device_key_envelopes,
-                "sealedUserKeyring": Value::Null,
-            })),
-        ),
-        ("GET", p)
-            if authed && p.starts_with("/principals/organization/") && p.ends_with("/policy") =>
-        {
-            let org_id = p
-                .trim_start_matches("/principals/organization/")
-                .trim_end_matches("/policy");
-            let policy = counters
-                .policies
-                .lock()
-                .ok()
-                .and_then(|policies| policies.get(org_id).cloned());
-            let (code, val) = policy.map_or_else(
-                || handle_org_policy(org_id, &counters.damaged),
-                |policy| (200, policy),
-            );
-            (code, RespBody::Json(val))
-        }
-        ("POST", "/containers/parent-lanes/query") if authed => {
-            (200, RespBody::Json(handle_parent_lanes(body, ds)))
-        }
-        ("POST", "/containers/writer-projections/query") if authed => (
-            200,
-            RespBody::Json(handle_container_projections(
-                body,
-                ds,
-                counters.fail_container_projection.load(Ordering::Relaxed),
-            )),
-        ),
-        ("POST", "/containers/documents/query") if authed => {
-            (200, RespBody::Json(handle_doc_lanes(body, ds)))
-        }
-        ("POST", "/documents/writer-projections/query") if authed => (
-            200,
-            RespBody::Json(handle_doc_projections(
-                body,
-                ds,
-                counters.fail_doc_projection.load(Ordering::Relaxed),
-            )),
-        ),
-        ("POST", p) if authed && p.starts_with("/documents/") && p.ends_with("/sync") => {
-            let doc_id = p
-                .trim_start_matches("/documents/")
-                .trim_end_matches("/sync");
-            (200, RespBody::Json(handle_doc_sync(doc_id, body, ds)))
-        }
-        ("GET", p) if authed && p.starts_with("/documents/") && p.ends_with("/attachments") => {
-            counters.attachment_requests.fetch_add(1, Ordering::Relaxed);
-            let doc_id = p
-                .trim_start_matches("/documents/")
-                .trim_end_matches("/attachments");
-            let resp = if doc_id == DOC_NOTE {
+            if doc_id == DOC_NOTE {
                 ds.attachment.list_json.clone()
             } else {
                 json!({ "attachments": [] })
-            };
-            (200, RespBody::Json(resp))
-        }
-        ("GET", p) if authed && p == format!("/blobs/{BLOB_ATT_ID}/download") => {
-            counters
-                .blob_download_requests
-                .fetch_add(1, Ordering::Relaxed);
-            (200, RespBody::Json(ds.attachment.download_meta.clone()))
-        }
-        ("GET", p) if authed && p == format!("/blobs/{BLOB_ATT_ID}/bytes") => (
-            200,
-            RespBody::Raw(maybe_damage_blob_bytes(
-                &ds.attachment.encrypted_bytes,
-                &counters.damaged,
-            )),
-        ),
-        _ => (404, RespBody::Json(json!({ "error": "not found" }))),
-    }
-}
-
-fn verify_auth(body: &Value, ds: &MockSyncDataset) -> (u16, RespBody) {
-    let fp = body
-        .get("fingerprint")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let sig_b64 = body.get("signature").and_then(Value::as_str).unwrap_or("");
-    let ok = fp == ds.fx.root_sign_fp
-        && decode_canonical_base64(sig_b64).is_some_and(|sig| {
-            auth_challenge_signing_bytes(&ds.sign_origin, &ds.challenge_hex, fp)
-                .is_ok_and(|msg| ml_dsa87_verify(&sig, &msg, &ds.fx.root_sign_pk, &[]))
-        });
-    if ok {
-        (
-            200,
-            RespBody::Json(json!({
-                "authenticated": true, "token": "tok-sync", "userId": USER_ID,
-                "organizationId": ORG_PERSONAL, "rootContainerId": CTR_ROOT, "isRoot": false,
-            })),
-        )
-    } else {
-        (401, RespBody::Json(json!({ "error": "invalid signature" })))
-    }
-}
-
-fn container_chain<'a>(ds: &'a MockSyncDataset, cid: &str) -> Vec<&'a BuiltContainer> {
-    let mut out = Vec::new();
-    let mut cur = ds.containers.get(cid);
-    while let Some(c) = cur {
-        out.push(c);
-        cur = c
-            .parent_id
-            .as_deref()
-            .and_then(|pid| ds.containers.get(pid));
-    }
-    out.reverse();
-    out
-}
-
-fn insert_served(bundles: &mut Map<String, Value>, bundle: &Value) {
-    if let Some(h) = bundle.get("manifestHash").and_then(Value::as_str)
-        && let Ok(served) = to_served_access_manifest_bundle(bundle)
-    {
-        let _ = bundles.insert(h.to_owned(), served);
-    }
-}
-
-fn handle_container_projections(body: &Value, ds: &MockSyncDataset, fail: bool) -> Value {
-    let ids = body
-        .get("containerIds")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let mut bundles = Map::new();
-    let mut results = Vec::new();
-    for cid in ids.iter().filter_map(Value::as_str) {
-        if fail {
-            results.push(json!({
-                "containerId": cid,
-                "failure": { "status": 403, "code": "FORBIDDEN", "error": "container access denied" },
-            }));
-            continue;
-        }
-        let chain = container_chain(ds, cid);
-        let Some(leaf) = chain.last().copied() else {
-            continue;
-        };
-        let path_hashes: Vec<Value> = chain
-            .iter()
-            .map(|c| {
-                insert_served(&mut bundles, &c.bundle);
-                Value::String(c.manifest_hash.clone())
-            })
-            .collect();
-        let keks: Vec<Value> = chain.iter().map(|c| c.kek_level.clone()).collect();
-        insert_served(&mut bundles, &leaf.meta_doc.bundle);
-        results.push(json!({
-            "containerId": cid,
-            "projection": {
-                "containerId": cid, "organizationId": leaf.org_id,
-                "path": path_hashes, "containerKeks": keks,
             },
-            "metadataDocument": {
-                "documentId": leaf.meta_doc.id,
-                "documentManifest": leaf.meta_doc.manifest_hash,
-                "documentManifestHistory": [], "documentContainerManifestHistory": [],
-                "documentManifestContainerPaths": [],
-                "documentKekTargets": leaf.meta_doc.kek_targets,
-                "contentKeyBundle": leaf.meta_doc.content_key_bundle,
-            },
-        }));
+        ));
     }
-    json!({
-        "bundles": Value::Object(bundles),
-        "omittedBundles": [],
-        "policyEvidenceByOrganization": empty_policy_evidence(),
-        "results": results,
+    (path == format!("/blobs/{BLOB_ATT_ID}/download")).then(|| {
+        counters
+            .blob_download_requests
+            .fetch_add(1, Ordering::Relaxed);
+        (200, ds.attachment.download_meta.clone())
     })
 }
 
-fn handle_doc_projections(body: &Value, ds: &MockSyncDataset, fail: bool) -> Value {
-    let ids = body
-        .get("documentIds")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let mut bundles = Map::new();
-    let mut results = Vec::new();
-    for did in ids.iter().filter_map(Value::as_str) {
-        if fail {
-            results.push(json!({
-                "documentId": did,
-                "failure": { "status": 403, "code": "FORBIDDEN", "error": "document access denied" },
-            }));
-            continue;
+fn answer_query(
+    path: &str,
+    body: &Value,
+    ds: &MockSyncDataset,
+    counters: &MockSyncCounters,
+) -> Option<Value> {
+    match path {
+        "/containers/parent-lanes/query" => Some(answer_parent_lanes(body, true, |parent_id| {
+            ds.containers
+                .values()
+                .filter(|c| c.parent_id.as_deref() == parent_id)
+                .map(|c| mock_parent_lane_item(&c.id, &c.org_id, parent_id, &c.meta_doc_id))
+                .collect()
+        })),
+        "/containers/documents/query" => Some(answer_document_lanes(body, true, |folder_id| {
+            ds.docs
+                .values()
+                .filter(|d| d.container_id == folder_id)
+                .map(|d| {
+                    let linked = std::slice::from_ref(&d.container_id);
+                    mock_document_lane_item(&d.id, &d.manifest_hash, 1, linked, 1)
+                })
+                .collect()
+        })),
+        "/containers/writer-projections/query" => {
+            let fail = counters.fail_container_projection.load(Ordering::Relaxed);
+            Some(answer_projections(body, "containerIds", |id, bundles| {
+                if fail {
+                    return Some(denied("containerId", id, "container access denied"));
+                }
+                let chain = folder_chain(&ds.containers, id);
+                let name_document = chain.last()?.meta_doc.served();
+                Some(project_folder(bundles, id, &chain, Some(&name_document)))
+            }))
         }
-        let Some(doc) = ds.docs.get(did) else {
-            continue;
-        };
-        let chain = container_chain(ds, &doc.container_id);
-        let path_hashes: Vec<Value> = chain
-            .iter()
-            .map(|c| {
-                insert_served(&mut bundles, &c.bundle);
-                Value::String(c.manifest_hash.clone())
-            })
-            .collect();
-        let keks: Vec<Value> = chain.iter().map(|c| c.kek_level.clone()).collect();
-        insert_served(&mut bundles, &doc.bundle);
-        results.push(json!({
-            "documentId": did,
-            "projection": {
-                "documentId": did, "organizationId": doc.org_id,
-                "authorizingContainerPaths": [{
-                    "containerId": doc.container_id, "organizationId": doc.org_id,
-                    "path": path_hashes, "containerKeks": keks,
-                }],
-                "documentManifest": doc.manifest_hash,
-                "documentManifestHistory": [], "documentContainerManifestHistory": [],
-                "documentManifestContainerPaths": [],
-                "documentKekTargets": doc.kek_targets,
-                "contentKeyBundle": doc.content_key_bundle,
-            },
-        }));
+        "/documents/writer-projections/query" => {
+            let fail = counters.fail_doc_projection.load(Ordering::Relaxed);
+            Some(answer_projections(body, "documentIds", |id, bundles| {
+                if fail {
+                    return Some(denied("documentId", id, "document access denied"));
+                }
+                let doc = ds.docs.get(id)?;
+                let folder = doc.container_id.as_str();
+                let paths = [(folder, folder_chain(&ds.containers, folder))];
+                Some(project_document(bundles, &doc.org_id, &doc.served(), paths))
+            }))
+        }
+        _ => document_of_path(path, "sync").map(|doc_id| handle_doc_sync(doc_id, body, ds)),
     }
+}
+
+fn denied(id_field: &str, id: &str, error: &str) -> Value {
     json!({
-        "bundles": Value::Object(bundles),
-        "omittedBundles": [],
-        "policyEvidenceByOrganization": empty_policy_evidence(),
-        "results": results,
+        id_field: id,
+        "failure": { "status": 403, "code": "FORBIDDEN", "error": error },
     })
 }
 
@@ -430,27 +208,9 @@ fn handle_doc_sync(doc_id: &str, body: &Value, ds: &MockSyncDataset) -> Value {
     });
     let updates = match doc {
         Some(d) if processed_through != d.sync_update.get("id").and_then(Value::as_str) => {
-            vec![d.sync_update.clone()]
+            std::slice::from_ref(&d.sync_update)
         }
-        _ => Vec::new(),
+        _ => &[],
     };
-    let through_id = updates
-        .last()
-        .and_then(|u| u.get("id"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    json!({
-        "documentId": doc_id,
-        "commitLsn": "0/10",
-        "commitLsnMode": "tracked",
-        "acceptedOutgoingUpdateIds": [],
-        "contentKeyBundles": [],
-        "pullPage": {
-            "hasMore": false,
-            "nextCursor": Value::Null,
-            "throughUpdateCount": updates.len(),
-            "throughUpdateId": through_id,
-        },
-        "updates": updates,
-    })
+    document_sync_answer(doc_id, "0/10", &[], updates)
 }

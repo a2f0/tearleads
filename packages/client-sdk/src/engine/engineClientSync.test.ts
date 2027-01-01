@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { openNativeMemoryEngine } from "@tearleads/core/native";
 import type { CoLocatedSyncWebSocketLike } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
+import { waitUntil } from "../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -10,19 +11,7 @@ import {
   type EngineTransport,
   type EngineWasmSyncStatus,
 } from ".";
-
-async function waitUntil(
-  predicate: () => boolean,
-  timeoutMs = 2_000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) {
-      throw new Error(`waitUntil timed out after ${timeoutMs}ms`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
+import { EMPTY_ROOT_LANE, jsonResponse } from "./engineClient.testUtils";
 
 class StubWebSocket implements CoLocatedSyncWebSocketLike {
   readyState = 1;
@@ -153,37 +142,12 @@ describe("EngineClient cache eviction, error recovery, and direct sync runner", 
     const fetchImpl = (url: string, init?: RequestInit): Promise<Response> => {
       fetchedUrls.push(url);
       if (url.endsWith("/auth/ws-ticket")) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ ticket: "direct-ticket-1" }), {
-            headers: { "content-type": "application/json" },
-            status: 200,
-          }),
-        );
+        return Promise.resolve(jsonResponse({ ticket: "direct-ticket-1" }));
       }
       if (url.endsWith("/containers/parent-lanes/query")) {
         crawlCount += 1;
         if (crawlCount === 1) {
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                results: [
-                  {
-                    laneId: "root",
-                    page: {
-                      hasMore: false,
-                      items: [],
-                      nextWatermark: null,
-                      tombstones: [],
-                    },
-                  },
-                ],
-              }),
-              {
-                headers: { "content-type": "application/json" },
-                status: 200,
-              },
-            ),
-          );
+          return Promise.resolve(jsonResponse(EMPTY_ROOT_LANE));
         }
       }
       return new Promise<Response>((resolve, reject) => {
@@ -281,12 +245,7 @@ describe("EngineClient cache eviction, error recovery, and direct sync runner", 
           },
           fetchImpl: (url) => {
             if (url.endsWith("/auth/ws-ticket")) {
-              return Promise.resolve(
-                new Response(JSON.stringify({ ticket: "err-ticket" }), {
-                  headers: { "content-type": "application/json" },
-                  status: 200,
-                }),
-              );
+              return Promise.resolve(jsonResponse({ ticket: "err-ticket" }));
             }
             return Promise.resolve(new Response("{}", { status: 200 }));
           },

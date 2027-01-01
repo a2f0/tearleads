@@ -285,13 +285,11 @@ impl TransparencyProofError {
 
     /// Classifies `refusal` directly when not coming from a consistency stage.
     pub(super) fn from_refusal(log_id: Option<String>, refusal: KeyingRefusal) -> Self {
-        let kind = match refusal.kind {
-            crate::keying::KeyingRefusalKind::Verification(
-                KeyingVerificationCode::Equivocation,
-            ) => TransparencyProofFailureKind::Equivocation,
-            crate::keying::KeyingRefusalKind::Verification(KeyingVerificationCode::Rollback) => {
-                TransparencyProofFailureKind::Rollback
+        let kind = match refusal.verification_code() {
+            Some(KeyingVerificationCode::Equivocation) => {
+                TransparencyProofFailureKind::Equivocation
             }
+            Some(KeyingVerificationCode::Rollback) => TransparencyProofFailureKind::Rollback,
             _ => TransparencyProofFailureKind::Other,
         };
         Self::new(log_id, kind, refusal, false, false)
@@ -302,19 +300,14 @@ impl TransparencyProofError {
     /// `Equivocation`, `Rollback`, and root `HashMismatch` are proven security
     /// violations; missing/truncated/extra-node shapes map to `Other`.
     pub(super) fn from_consistency_refusal(log_id: String, refusal: KeyingRefusal) -> Self {
-        let kind = match refusal.kind {
-            crate::keying::KeyingRefusalKind::Verification(
-                KeyingVerificationCode::Equivocation,
-            ) => TransparencyProofFailureKind::Equivocation,
-            crate::keying::KeyingRefusalKind::Verification(KeyingVerificationCode::Rollback) => {
-                TransparencyProofFailureKind::Rollback
-            }
-            crate::keying::KeyingRefusalKind::Verification(
-                KeyingVerificationCode::HashMismatch,
-            ) => TransparencyProofFailureKind::ConsistencyFailed,
-            _ => TransparencyProofFailureKind::Other,
-        };
-        Self::new(Some(log_id), kind, refusal, true, true)
+        let other_root = refusal.verification_code() == Some(KeyingVerificationCode::HashMismatch);
+        let mut failure = Self::from_refusal(Some(log_id), refusal)
+            .with_current_authenticated(true)
+            .with_witnessed_authenticated(true);
+        if other_root {
+            failure.kind = TransparencyProofFailureKind::ConsistencyFailed;
+        }
+        failure
     }
 
     /// Whether this failure is a proven security violation requiring a durable

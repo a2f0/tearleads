@@ -31,6 +31,7 @@ mod frame;
 mod freshness;
 mod json_read;
 mod leaf;
+mod leaf_fields;
 mod leaf_parse;
 mod leaf_validate;
 mod lineage;
@@ -52,6 +53,8 @@ mod envelope_policy_tests;
 mod envelope_refusal_tests;
 #[cfg(test)]
 mod envelope_tests;
+#[cfg(test)]
+mod field_tests;
 #[cfg(test)]
 mod kat_tests;
 #[cfg(test)]

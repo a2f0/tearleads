@@ -7,7 +7,8 @@
 
 use super::Digest;
 use super::frame::rfc6962_leaf_hash;
-use super::leaf_validate::{draft_leaf, validate_key_segment, validate_leaf, validate_non_empty};
+use super::leaf_fields::draft_leaf;
+use super::leaf_validate::{validate_key_segment, validate_leaf, validate_non_empty};
 use crate::canonical::{KeyingHashDomain, compare_canonical_strings, sort_stable_by};
 use crate::encode_lower_hex;
 use crate::keying::enums::ManagedPrincipalKind;
@@ -21,36 +22,7 @@ pub const TRANSPARENCY_LEAF_VERSION: u32 = 1;
 /// Largest integer represented losslessly in canonical JSON (`2^53 - 1`).
 pub const MAX_TRANSPARENCY_SAFE_INT: u64 = (1_u64 << 53) - 1;
 
-macro_rules! closed_str_enum {
-    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident => $text:literal,)+ }) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        pub enum $name {
-            $($(#[$vmeta])* $variant,)+
-        }
-
-        impl $name {
-            /// Canonical wire spelling.
-            #[must_use]
-            pub const fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $text,)+
-                }
-            }
-
-            /// Parses a canonical wire spelling.
-            #[must_use]
-            pub fn parse(text: &str) -> Option<Self> {
-                match text {
-                    $($text => Some(Self::$variant),)+
-                    _ => None,
-                }
-            }
-        }
-    };
-}
-
-closed_str_enum! {
+closed_names! {
     /// The closed set of `v1` transparency leaf kinds.
     TransparencyLeafKind {
         /// Root-signed identity proof-of-possession statement.
@@ -72,21 +44,7 @@ closed_str_enum! {
     }
 }
 
-impl TransparencyLeafKind {
-    /// Every `v1` leaf kind in declaration order.
-    pub const ALL: [Self; 8] = [
-        Self::RootIdentityPop,
-        Self::UserDeviceStateHead,
-        Self::PrincipalPolicyHead,
-        Self::AccessManifestHead,
-        Self::DocumentContentKeyBundle,
-        Self::AttachmentBindingEvent,
-        Self::PurgeProof,
-        Self::DocumentContentHead,
-    ];
-}
-
-closed_str_enum! {
+closed_names! {
     /// Object kinds covered by `access_manifest_head` and `purge_proof` leaves.
     ///
     /// `BlobAccessManifest` is an unsigned derived view and never enters the
@@ -99,7 +57,7 @@ closed_str_enum! {
     }
 }
 
-closed_str_enum! {
+closed_names! {
     /// Attachment event types logged in [`AttachmentBindingEventLeaf`].
     TransparencyAttachmentEventType {
         /// `attachment.bind` (initial bind, replacement, or post-detach re-bind).

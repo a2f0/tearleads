@@ -7,7 +7,7 @@ import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRust
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import { dispatchAsyncWorkflowCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncWorkflowDispatch";
 import { createRunnerDispatchSync } from "../sqlite/engine-worker/dispatch/coLocatedRustDispatchSync";
-import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
+import { expectRequestChecks } from "./engineClient.testUtils";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 
 describe("EngineClient workflow read-only classification and worker protocol validation", () => {
@@ -261,9 +261,6 @@ describe("EngineClient workflow read-only classification and worker protocol val
         workflowId: 7,
       },
     ];
-    for (const sample of validSamples) {
-      expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
-    }
 
     const invalidSamples: unknown[] = [
       // Silent unencrypted beginBackupExport, zero totalBytes, negative chunkIndex, invalid workflowId/claimToken.
@@ -361,9 +358,7 @@ describe("EngineClient workflow read-only classification and worker protocol val
         input: { isRoot: true, operation: "bogus" },
       },
     ];
-    for (const sample of invalidSamples) {
-      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
-    }
+    expectRequestChecks({ invalid: invalidSamples, valid: validSamples });
   });
 
   test("maps conditional dirty slices in coLocatedRustPushHub for recovery and policy journal commands", () => {

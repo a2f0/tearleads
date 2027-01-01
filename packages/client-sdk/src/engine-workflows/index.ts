@@ -346,7 +346,6 @@ export {
   prepareStoreRestoreOrganization,
 } from "./org/engineOrgProvision";
 export {
-  type EngineOrgSessionOptions,
   getCachedEngineUserOrganizations,
   listEngineOrgSyncPauses,
   listEngineUserOrganizations,
@@ -365,6 +364,7 @@ export {
   projectEngineGroupMembers,
   projectEngineUserDetail,
 } from "./org/engineOrgReadModelAdapter";
+export type { EngineOrgSessionOptions } from "./org/engineOrgRequestSession";
 export {
   listEngineAccessiblePendingBlobDeletions,
   listEnginePendingBlobDeletions,

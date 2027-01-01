@@ -287,21 +287,6 @@ pub(in crate::sync) fn verify_update_write_header(
     })
 }
 
-#[inline(never)]
-fn format_uuid_v4_bytes(mut b: [u8; 16]) -> String {
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let hex = hex_lower(&b);
-    format!(
-        "{}-{}-{}-{}-{}",
-        hex.get(0..8).unwrap_or_default(),
-        hex.get(8..12).unwrap_or_default(),
-        hex.get(12..16).unwrap_or_default(),
-        hex.get(16..20).unwrap_or_default(),
-        hex.get(20..32).unwrap_or_default(),
-    )
-}
-
 /// Generates a lowercase RFC 4122 version-4 UUID from `rng`.
 ///
 /// # Errors
@@ -309,5 +294,5 @@ fn format_uuid_v4_bytes(mut b: [u8; 16]) -> String {
 pub fn random_uuid_v4<R: RngPort + ?Sized>(rng: &mut R) -> Result<String, SyncError> {
     let mut b = [0_u8; 16];
     rng.fill_bytes(&mut b)?;
-    Ok(format_uuid_v4_bytes(b))
+    Ok(tearleads_core::uuid_v4_from_bytes(b))
 }

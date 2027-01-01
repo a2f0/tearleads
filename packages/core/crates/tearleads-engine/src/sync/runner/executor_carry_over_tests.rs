@@ -5,26 +5,12 @@
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 use tearleads_core::pqc::ml_dsa87_keygen;
-use zeroize::Zeroizing;
 
-use super::DefaultSyncLaneExecutor;
 use crate::sync::hex_lower;
-use crate::sync::mutations::author::{ContainerMutationAuthor, UserEncryptionTarget};
-use crate::sync::mutations::wraps::CallerUnwrapKeys;
+use crate::sync::mutations::author::UserEncryptionTarget;
+use crate::sync::runner::fixtures::note_executor;
 
 const PEER: &str = "u-peer";
-
-fn executor() -> DefaultSyncLaneExecutor {
-    let (signer_public_key, secret_key) = ml_dsa87_keygen(&[1; 32]).unwrap();
-    let author = ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "user-1".to_owned(),
-        signer_device_id: "dev-1".to_owned(),
-        signer_public_key,
-        signer_secret_key: Zeroizing::new(secret_key),
-    };
-    DefaultSyncLaneExecutor::new(author, CallerUnwrapKeys::default(), "note", 42)
-}
 
 fn key_of_peer(user_key_epoch: u32) -> UserEncryptionTarget {
     UserEncryptionTarget {
@@ -40,7 +26,7 @@ fn key_of_peer(user_key_epoch: u32) -> UserEncryptionTarget {
 #[test]
 fn the_key_of_known_devices_is_taken_over_unless_a_newer_one_is_there() {
     let (root_key, _) = ml_dsa87_keygen(&[2; 32]).unwrap();
-    let mut prev = executor();
+    let mut prev = note_executor(1, 42);
     let devices = UserDeviceChain {
         user_id: PEER.to_owned(),
         root_signing_key_fingerprint: hex_lower(&sha256_bytes(&root_key)),
@@ -57,7 +43,7 @@ fn the_key_of_known_devices_is_taken_over_unless_a_newer_one_is_there() {
     prev.register_user_target(key_of_peer(2));
 
     for (own, expected) in [(None, 2), (Some(1), 2), (Some(3), 3)] {
-        let mut next = executor();
+        let mut next = note_executor(1, 42);
         if let Some(epoch) = own {
             next.register_user_target(key_of_peer(epoch));
         }

@@ -204,6 +204,18 @@ describe("transparency signing and witness policy config validation", () => {
     ).toBe("https://w1.cfg/v1");
   });
 
+  test("refuses two entries for one log", () => {
+    const entry = {
+      logId: "transparency.tearleads.com/v1/prod",
+      mlDsa87SeedBase64: Buffer.alloc(32, 0x31).toString("base64"),
+    };
+    expect(() =>
+      parseTransparencySigningConfigJson(JSON.stringify([entry, entry])),
+    ).toThrow(
+      "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON has duplicate logId 'transparency.tearleads.com/v1/prod'",
+    );
+  });
+
   test("never leaks secret seed material when parsing invalid signing config", () => {
     const secretSentinel = "SUPER_SECRET_SEED_MATERIAL_DO_NOT_LEAK";
     let parseErr = "";

@@ -3,9 +3,9 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
-import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import { createEngineClient } from "./engineClient";
+import { expectRequestChecks } from "./engineClient.testUtils";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 
 describe("EngineClient oplog blame commands", () => {
@@ -40,9 +40,6 @@ describe("EngineClient oplog blame commands", () => {
         params: { appKind: "documents", localId: "doc-1" },
       },
     ];
-    for (const sample of valid) {
-      expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
-    }
 
     const invalid: unknown[] = [
       {
@@ -66,9 +63,7 @@ describe("EngineClient oplog blame commands", () => {
         params: { localId: "doc-1", stopIndex: -2 },
       },
     ];
-    for (const sample of invalid) {
-      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
-    }
+    expectRequestChecks({ invalid, valid });
   });
 
   test.skipIf(!isNativeLibraryAvailable())(
@@ -101,27 +96,16 @@ describe("EngineClient oplog blame commands", () => {
           method: "openDocumentSession",
           params: { localId: "sdk-oplog-1" },
         });
-        await client.dispatch({
-          method: "applyDocumentSessionEdit",
-          params: {
-            edit: { key: "firstName", kind: "setField", value: "Grace" },
-            localId: "sdk-oplog-1",
-          },
-        });
-        await client.dispatch({
-          method: "applyDocumentSessionEdit",
-          params: {
-            edit: { deleteLen: 7, insert: "", kind: "spliceText", pos: 6 },
-            localId: "sdk-oplog-1",
-          },
-        });
-        await client.dispatch({
-          method: "applyDocumentSessionEdit",
-          params: {
-            edit: { kind: "deleteRow", rowId: "row-1" },
-            localId: "sdk-oplog-1",
-          },
-        });
+        for (const edit of [
+          { key: "firstName", kind: "setField", value: "Grace" },
+          { deleteLen: 7, insert: "", kind: "spliceText", pos: 6 },
+          { kind: "deleteRow", rowId: "row-1" },
+        ] as const) {
+          await client.dispatch({
+            method: "applyDocumentSessionEdit",
+            params: { edit, localId: "sdk-oplog-1" },
+          });
+        }
         await client.dispatch({
           localId: "sdk-oplog-1",
           method: "closeDocumentSession",

@@ -6,6 +6,8 @@
 use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::{hkdf_sha256, hmac_sha256, sha256_bytes};
 use tearleads_core::identity::seed_phrase_from_entropy;
+use tearleads_core::keying::container::format_container_system_slot;
+use tearleads_core::uuid_v4_from_bytes;
 use zeroize::Zeroizing;
 
 pub use crate::auth::{derive_stable_document_id, derive_stable_uuid_v4_shaped};
@@ -74,10 +76,17 @@ pub fn derive_seed_local_id(
     namespace: &str,
     key: &str,
 ) -> Result<String, SeedError> {
-    let msg = format!("{namespace}/{key}");
-    let tag = hmac_sha256(signing_private_key, msg.as_bytes())
-        .map_err(|err| SeedError::Crypto(err.to_string()))?;
+    let tag = seed_tag(signing_private_key, namespace, key)?;
     Ok(hex_lower(tag.as_slice()))
+}
+
+fn seed_tag(
+    signing_private_key: &[u8],
+    namespace: &str,
+    key: &str,
+) -> Result<Zeroizing<[u8; 32]>, SeedError> {
+    hmac_sha256(signing_private_key, format!("{namespace}/{key}").as_bytes())
+        .map_err(|err| SeedError::Crypto(err.to_string()))
 }
 
 /// Deterministic RFC 4122 UUID v4-shaped identifier derived from
@@ -91,15 +100,13 @@ pub fn derive_seed_uuid(
     namespace: &str,
     key: &str,
 ) -> Result<String, SeedError> {
-    let msg = format!("{namespace}/{key}");
-    let tag = hmac_sha256(signing_private_key, msg.as_bytes())
-        .map_err(|err| SeedError::Crypto(err.to_string()))?;
+    let tag = seed_tag(signing_private_key, namespace, key)?;
     let mut bytes = [0_u8; 16];
     let prefix = tag
         .get(..16)
         .ok_or_else(|| SeedError::Crypto("HMAC-SHA256 digest shorter than 16 bytes".to_owned()))?;
     bytes.copy_from_slice(prefix);
-    Ok(format_uuid_v4_shaped(bytes))
+    Ok(uuid_v4_from_bytes(bytes))
 }
 
 /// Deterministic Continuity document `localId` matching `seedLocalId`.
@@ -301,48 +308,6 @@ pub fn unique_folder_name(name: &str, sibling_names: &StringSet) -> String {
         }
         suffix = suffix.saturating_add(1);
     }
-}
-
-fn format_uuid_v4_shaped(mut bytes: [u8; 16]) -> String {
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex = hex_lower(&bytes);
-    format!(
-        "{}-{}-{}-{}-{}",
-        hex.get(0..8).unwrap_or_default(),
-        hex.get(8..12).unwrap_or_default(),
-        hex.get(12..16).unwrap_or_default(),
-        hex.get(16..20).unwrap_or_default(),
-        hex.get(20..32).unwrap_or_default(),
-    )
-}
-
-const fn base64url_char(sextet: u8) -> char {
-    match sextet & 0x3f {
-        v @ 0..=25 => (b'A' + v) as char,
-        v @ 26..=51 => (b'a' + (v - 26)) as char,
-        v @ 52..=61 => (b'0' + (v - 52)) as char,
-        62 => '-',
-        _ => '_',
-    }
-}
-
-fn format_container_system_slot(digest: &[u8; 32]) -> String {
-    let mut slot = String::with_capacity(7 + 43);
-    slot.push_str("sys_v1_");
-    let (triples, tail) = digest.as_chunks::<3>();
-    for &[a, b, c] in triples {
-        slot.push(base64url_char(a >> 2));
-        slot.push(base64url_char(((a & 0x03) << 4) | (b >> 4)));
-        slot.push(base64url_char(((b & 0x0f) << 2) | (c >> 6)));
-        slot.push(base64url_char(c & 0x3f));
-    }
-    if let [a, b] = *tail {
-        slot.push(base64url_char(a >> 2));
-        slot.push(base64url_char(((a & 0x03) << 4) | (b >> 4)));
-        slot.push(base64url_char((b & 0x0f) << 2));
-    }
-    slot
 }
 
 /// Closed provenance classification for locally queued Continuity seed history

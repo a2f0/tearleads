@@ -5,7 +5,7 @@ import type { OrganizationProfileResponse } from "@tearleads/validators/response
 import { and, eq, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
 import { OrganizationManagerError } from "../errors";
-import { requireSerializedOrganizationMutationAccess } from "../mutationAccess";
+import { withSerializedOrganizationMutation } from "../mutationAccess";
 import { appendOrganizationReadModelChangeInTransaction } from "../readModel/readModelChanges";
 import { isOrganizationProfileDocument } from "./profileDocumentValidity";
 
@@ -15,13 +15,8 @@ export async function runUpdateOrganizationProfileWorkflow(
   sessionUserId: string,
   input: UpdateOrganizationProfileRequest,
 ): Promise<OrganizationProfileResponse> {
-  return db.transaction(async (tx) => {
-    await requireSerializedOrganizationMutationAccess({
-      organizationId,
-      requireAdmin: true,
-      tx,
-      userId: sessionUserId,
-    });
+  const access = { organizationId, requireAdmin: true, userId: sessionUserId };
+  return withSerializedOrganizationMutation(db, access, async (tx) => {
     await assertOrganizationCanSync(tx, organizationId, sessionUserId);
 
     if (

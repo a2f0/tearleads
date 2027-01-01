@@ -6,16 +6,21 @@ import {
 import { errorMessage as unknownErrorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
 import type { RootRequestOutcome } from "../../workflows/root";
-import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
   EngineRemoteWorkflowError,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
-import type { EngineOrgSessionOptions } from "./engineOrgQueries";
+import {
+  type EngineOrgSessionOptions,
+  signInForRequest,
+} from "./engineOrgRequestSession";
+
+type PendingBlobDeletionsOperation =
+  "listAccessiblePendingBlobDeletions" | "listPendingBlobDeletions";
 
 async function runEnginePendingBlobDeletionsQuery(
   client: EngineClient,
-  operation: "listPendingBlobDeletions" | "listAccessiblePendingBlobDeletions",
+  operation: PendingBlobDeletionsOperation,
   organizationId: string,
   query?: PendingBlobDeletionsQuery,
   options?: EngineOrgSessionOptions,
@@ -27,12 +32,9 @@ async function runEnginePendingBlobDeletionsQuery(
     status: null,
   });
   try {
-    if (options?.tearleads && options.apiBaseUrl) {
-      await ensureAuthenticatedEngineSyncSession(
-        client,
-        options.apiBaseUrl,
-        options.tearleads,
-      );
+    const signIn = signInForRequest(client, options);
+    if (signIn) {
+      await signIn;
       if (sameSignIn && !sameSignIn()) return suppressed();
     }
     const data = await runEngineRemoteOrgWorkflow(client, {
@@ -56,32 +58,25 @@ async function runEnginePendingBlobDeletionsQuery(
   }
 }
 
-export function listEnginePendingBlobDeletions(
-  client: EngineClient,
-  organizationId: string,
-  query?: PendingBlobDeletionsQuery,
-  options?: EngineOrgSessionOptions,
-): Promise<RootRequestOutcome<PendingBlobDeletionsResponse>> {
-  return runEnginePendingBlobDeletionsQuery(
-    client,
-    "listPendingBlobDeletions",
-    organizationId,
-    query,
-    options,
-  );
-}
+const listPendingBlobDeletions =
+  (operation: PendingBlobDeletionsOperation) =>
+  (
+    client: EngineClient,
+    organizationId: string,
+    query?: PendingBlobDeletionsQuery,
+    options?: EngineOrgSessionOptions,
+  ) =>
+    runEnginePendingBlobDeletionsQuery(
+      client,
+      operation,
+      organizationId,
+      query,
+      options,
+    );
 
-export function listEngineAccessiblePendingBlobDeletions(
-  client: EngineClient,
-  organizationId: string,
-  query?: PendingBlobDeletionsQuery,
-  options?: EngineOrgSessionOptions,
-): Promise<RootRequestOutcome<PendingBlobDeletionsResponse>> {
-  return runEnginePendingBlobDeletionsQuery(
-    client,
-    "listAccessiblePendingBlobDeletions",
-    organizationId,
-    query,
-    options,
-  );
-}
+export const listEnginePendingBlobDeletions = listPendingBlobDeletions(
+  "listPendingBlobDeletions",
+);
+
+export const listEngineAccessiblePendingBlobDeletions =
+  listPendingBlobDeletions("listAccessiblePendingBlobDeletions");

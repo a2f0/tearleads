@@ -13,7 +13,7 @@ import {
   type CreateOrganizationResponse,
   isCreateOrganizationResponse,
 } from "@tearleads/validators/response";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, type SQL } from "drizzle-orm";
 import {
   loadCurrentUserDeviceHead,
   lockUserDeviceChainsShared,
@@ -31,6 +31,7 @@ import {
   lockOrganizationReadModelHeadForUpdateInTransaction,
 } from "../readModel/readModelChanges";
 import {
+  isStoredResponseTo,
   readOrganizationCreationReplay,
   recordOrganizationCreationReplay,
 } from "./organizationCreationReplay";
@@ -210,10 +211,7 @@ async function readNativeRestoreReplay(
   if (
     billing.userId !== input.userId ||
     billing.requestSha256 !== nativeRestoreRequestSha256(input) ||
-    !isCreateOrganizationResponse(billing.response) ||
-    billing.response.organizationId !== input.organizationId ||
-    billing.response.rootContainerId !== input.rootContainerId ||
-    billing.response.userId !== input.userId
+    !isStoredResponseTo(billing.response, input)
   ) {
     throw new OrganizationProvisioningError(
       "Stored native restore organization is inconsistent",
@@ -223,27 +221,38 @@ async function readNativeRestoreReplay(
   return billing.response;
 }
 
+/** Updates one billing row, refusing with `missing` when none matches. */
+async function updateBillingRow(
+  tx: DatabaseTransaction,
+  input: {
+    readonly missing: string;
+    readonly values: Partial<typeof organizationBilling.$inferInsert>;
+    readonly where: SQL | undefined;
+  },
+): Promise<void> {
+  const [updated] = await tx
+    .update(organizationBilling)
+    .set(input.values)
+    .where(input.where)
+    .returning({ organizationId: organizationBilling.organizationId });
+  if (!updated) throw new OrganizationProvisioningError(input.missing, 409);
+}
+
 async function markNativeRestoreDestination(
   tx: DatabaseTransaction,
   input: CreateOrganizationRequest,
   response: CreateOrganizationResponse,
 ): Promise<void> {
   if (!input.nativeSubscriptionRestore) return;
-  const [marked] = await tx
-    .update(organizationBilling)
-    .set({
+  await updateBillingRow(tx, {
+    missing: "Native restore organization billing was not provisioned",
+    values: {
       nativeRestoreProvisioningResponse: response,
       nativeRestoreProvisioningRequestSha256: nativeRestoreRequestSha256(input),
       nativeRestoreUserId: input.userId,
-    })
-    .where(eq(organizationBilling.organizationId, input.organizationId))
-    .returning({ organizationId: organizationBilling.organizationId });
-  if (!marked) {
-    throw new OrganizationProvisioningError(
-      "Native restore organization billing was not provisioned",
-      409,
-    );
-  }
+    },
+    where: eq(organizationBilling.organizationId, input.organizationId),
+  });
 }
 
 async function linkReplacementOrganization(
@@ -252,26 +261,19 @@ async function linkReplacementOrganization(
   response: CreateOrganizationResponse,
 ): Promise<void> {
   if (!input.replacesOrganizationId) return;
-  const [linked] = await tx
-    .update(organizationBilling)
-    .set({
+  await updateBillingRow(tx, {
+    missing:
+      "The personal organization replacement changed during provisioning",
+    values: {
       replacementOrganizationId: input.organizationId,
       replacementProvisioningResponse: response,
-    })
-    .where(
-      and(
-        eq(organizationBilling.organizationId, input.replacesOrganizationId),
-        eq(organizationBilling.status, "purged"),
-        isNull(organizationBilling.replacementOrganizationId),
-      ),
-    )
-    .returning({ organizationId: organizationBilling.organizationId });
-  if (!linked) {
-    throw new OrganizationProvisioningError(
-      "The personal organization replacement changed during provisioning",
-      409,
-    );
-  }
+    },
+    where: and(
+      eq(organizationBilling.organizationId, input.replacesOrganizationId),
+      eq(organizationBilling.status, "purged"),
+      isNull(organizationBilling.replacementOrganizationId),
+    ),
+  });
 }
 
 async function finalizeReplacementDefaultOrganization(

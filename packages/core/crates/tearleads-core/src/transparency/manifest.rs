@@ -31,28 +31,20 @@ use crate::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
 /// Wire version of [`TransparencyTrustManifest`].
 pub const TRANSPARENCY_TRUST_MANIFEST_VERSION: u32 = 1;
 
-/// Deployment tier selecting the default global `logId` and quorum policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TransparencyDeploymentTier {
-    /// Local developer / test environment (`1-of-1`, `f = 0`).
-    Local,
-    /// Staging environment (`1-of-1`, `f = 0`).
-    Staging,
-    /// Production environment (`3-of-4`, `f = 1`).
-    Production,
+closed_names! {
+    /// Deployment tier selecting the default global `logId` and quorum policy,
+    /// named as the schema-less C2SP origin of its log does.
+    TransparencyDeploymentTier {
+        /// Local developer / test environment (`1-of-1`, `f = 0`).
+        Local => "local",
+        /// Staging environment (`1-of-1`, `f = 0`).
+        Staging => "staging",
+        /// Production environment (`3-of-4`, `f = 1`).
+        Production => "prod",
+    }
 }
 
 impl TransparencyDeploymentTier {
-    /// Tier slug used inside the schema-less C2SP origin.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Local => "local",
-            Self::Staging => "staging",
-            Self::Production => "prod",
-        }
-    }
-
     /// Default initial global `logId` for this tier.
     #[must_use]
     pub const fn default_global_log_id(self) -> &'static str {

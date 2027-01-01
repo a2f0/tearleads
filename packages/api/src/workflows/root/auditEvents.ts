@@ -7,7 +7,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { RootAuditEventResponse } from "@tearleads/validators/response";
 import { and, eq, or } from "drizzle-orm";
-import { firstPage, listedAfter, newestFirst } from "./newestFirst";
+import { firstPage, listedAfter, newestFirst } from "../../utils/newestFirst";
 
 export interface RootAuditEventInput {
   readonly action: RootAuditAction;

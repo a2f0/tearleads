@@ -11,6 +11,7 @@ import {
   documents,
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { atCurrentDocumentHead } from "../../access/read/currentHeadJoins";
 import { uniqueSortedStrings } from "../../utils/array";
 import { isSerializationFailure } from "../../utils/databaseErrors";
 import { resolveMissingContainerAncestorPaths } from "../containers/containerAncestorPaths";
@@ -49,20 +50,7 @@ async function loadDocumentContainers(
       documentId: accessManifestDocumentLinkProjection.documentId,
     })
     .from(accessManifestDocumentLinkProjection)
-    .innerJoin(
-      accessManifestHeads,
-      and(
-        eq(accessManifestHeads.objectKind, "document"),
-        eq(
-          accessManifestHeads.objectId,
-          accessManifestDocumentLinkProjection.documentId,
-        ),
-        eq(
-          accessManifestHeads.manifestHash,
-          accessManifestDocumentLinkProjection.manifestHash,
-        ),
-      ),
-    )
+    .innerJoin(accessManifestHeads, atCurrentDocumentHead())
     .where(
       inArray(accessManifestDocumentLinkProjection.documentId, documentIds),
     );

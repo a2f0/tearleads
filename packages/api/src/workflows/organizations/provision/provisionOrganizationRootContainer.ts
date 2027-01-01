@@ -26,7 +26,7 @@ import {
   containerUserRecipientKeySchema,
 } from "../../containers/mutations/shared/containerKekRecords";
 import { assertPrincipalPoliciesCurrent } from "../../containers/mutations/shared/principalPolicies";
-import { enqueueContainerManifestTransparencyLeaf } from "../../transparency/activeLog";
+import { enqueueAccessManifestTransparencyLeaf } from "../../transparency/activeLog";
 import { OrganizationProvisioningError } from "./provisionOrganizationError";
 
 interface RootContainerSigner {
@@ -223,7 +223,7 @@ export async function storeInitialRootContainer(
     { verifiedManifest: manifest },
     tx,
   );
-  await enqueueContainerManifestTransparencyLeaf(tx, manifest);
+  await enqueueAccessManifestTransparencyLeaf(tx, manifest);
   await storeVerifiedContainerKekStateInTransaction(
     { keyring: null, predecessorBridge: null, verifiedState: kekState },
     tx,

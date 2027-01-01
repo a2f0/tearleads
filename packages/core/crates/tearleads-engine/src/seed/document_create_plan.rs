@@ -4,17 +4,13 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use zeroize::Zeroizing;
 
-use crate::crdt::get_import_blob_metadata;
 use crate::sync::crypto_dek::derive_document_content_key_commitment;
 use crate::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
     sign_document_content_key_bundle, wrap_document_dek_for_container,
 };
-use crate::sync::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
-use crate::sync::document_sync_wire::{
-    DocumentOutgoingUpdateWire, MAX_DOCUMENT_SYNC_REQUEST_BYTES,
-};
-use crate::sync::document_write::{WriteHeaderSignInput, random_uuid_v4, sign_write_header};
+use crate::sync::document_sync_wire::MAX_DOCUMENT_SYNC_REQUEST_BYTES;
+use crate::sync::document_write::random_uuid_v4;
 use crate::sync::folder_key_currency::FolderPublicKey;
 use crate::sync::mutations::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
@@ -23,6 +19,7 @@ use crate::sync::mutations::{
 use crate::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
+use crate::sync::{SyncError, UpdateSeal};
 
 use super::SeedError;
 use super::container_metadata::extract_container_path_refs;
@@ -75,7 +72,7 @@ struct ExtractedContainerLeaf<'a> {
 
 fn extract_container_path_leaf(
     container_projection: &Value,
-) -> Result<ExtractedContainerLeaf<'_>, SeedError> {
+) -> Result<ExtractedContainerLeaf<'_>, SyncError> {
     let organization_id = req_json_str(container_projection, "organizationId")?;
     let container_id = req_json_str(container_projection, "containerId")?;
     let path = container_projection
@@ -83,15 +80,15 @@ fn extract_container_path_leaf(
         .and_then(Value::as_array)
         .filter(|arr| !arr.is_empty())
         .ok_or_else(|| {
-            SeedError::InvalidSpec("container writer projection missing non-empty path".to_owned())
+            SyncError::Protocol("container writer projection missing non-empty path".to_owned())
         })?;
     let leaf_bundle = path
         .last()
-        .ok_or_else(|| SeedError::InvalidSpec("empty container path".to_owned()))?;
+        .ok_or_else(|| SyncError::Protocol("empty container path".to_owned()))?;
     let leaf_manifest_hash = req_json_str(leaf_bundle, "manifestHash")?;
     let leaf_state = leaf_bundle
         .get("state")
-        .ok_or_else(|| SeedError::InvalidSpec("container leaf missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::Protocol("container leaf missing state".to_owned()))?;
     let leaf_key_epoch_id = req_json_str(leaf_state, "containerKeyEpochId")?;
     let keks = container_projection
         .get("containerKeks")
@@ -110,7 +107,7 @@ fn extract_container_path_leaf(
         .and_then(|v| u32::try_from(v).ok())
         .filter(|&v| v >= 1)
         .ok_or_else(|| {
-            SeedError::InvalidSpec(
+            SyncError::Protocol(
                 "container writer projection missing positive containerKeyEpoch".to_owned(),
             )
         })?;
@@ -149,63 +146,21 @@ where
     if seed.updates.is_empty() {
         return Ok(None);
     }
-    let meta = get_import_blob_metadata(seed.updates)?;
     let update_id = random_uuid_v4(rng)?;
-    let encrypted = encrypt_document_loro_update(
-        crypto,
-        rng,
-        &signed.document_dek,
-        &DocumentUpdateRecordMeta {
-            organization_id: leaf.organization_id,
-            document_id: seed.document_id,
-            content_key_epoch: 1,
-            update_id: &update_id,
-            partial_start_vv: &meta.partial_start_version_vector,
-            partial_end_vv: &meta.partial_end_version_vector,
-            dependency_vv: &meta.dependency_version_vector,
-        },
-        seed.updates,
-    )?;
-    let write_header = sign_write_header(
-        rng,
-        &WriteHeaderSignInput {
-            organization_id: leaf.organization_id,
-            object_kind: "document",
-            object_id: seed.document_id,
-            access_manifest_hash: &signed.manifest_hash,
-            content_key_epoch: 1,
-            target_hash: &signed.target_hash,
-            content_record_id: &update_id,
-            nonce_domain_hash: &encrypted.nonce_domain_hash,
-            metadata_hash: &encrypted.metadata_hash,
-            ciphertext_hash: &encrypted.ciphertext_hash,
-            dependency_manifest_hashes: &leaf.dep_hashes,
-            writer_user_id: &seed.author.signer_user_id,
-            writer_device_id: &seed.author.signer_device_id,
-            writer_public_key: &seed.author.signer_public_key,
-            signed_at: seed.signed_at,
-        },
-        &seed.author.signer_secret_key,
-    )?;
-    let outgoing = DocumentOutgoingUpdateWire {
-        id: update_id.clone(),
-        dependency_version_vector: meta.dependency_version_vector,
-        partial_start_version_vector: meta.partial_start_version_vector,
-        partial_end_version_vector: meta.partial_end_version_vector,
-        plaintext_hash: encrypted.plaintext_hash,
-        encrypted_data: encrypted.encrypted_data,
-        write_header: write_header.header_json,
-    };
-    let initial_sync = json!({ "outgoingUpdates": [outgoing.to_json()] });
-    let serialized_len = serde_json::to_string(&initial_sync).map_or(usize::MAX, |s| s.len());
-    if serialized_len <= MAX_DOCUMENT_SYNC_REQUEST_BYTES {
-        Ok(Some((update_id, initial_sync)))
-    } else {
-        Err(SeedError::InvalidSpec(format!(
-            "seeded document {} initialSync payload ({serialized_len} bytes) exceeds MAX_DOCUMENT_SYNC_REQUEST_BYTES ({MAX_DOCUMENT_SYNC_REQUEST_BYTES})",
-            seed.document_id
-        )))
+    let sealed = UpdateSeal {
+        organization_id: leaf.organization_id,
+        document_id: seed.document_id,
+        content_key_epoch: 1,
+        dek: &signed.document_dek,
+        link_set_manifest_hash: &signed.manifest_hash,
+        target_hash: &signed.target_hash,
+        dependency_manifest_hashes: &leaf.dep_hashes,
+        writer: seed.author.into(),
+        signed_at: seed.signed_at,
     }
+    .seal_bytes(crypto, rng, &update_id, seed.updates)?;
+    let initial_sync = json!({ "outgoingUpdates": [sealed.wire.to_json()] });
+    Ok(Some((update_id, initial_sync)))
 }
 
 struct SignedCreateArtifacts {
@@ -358,20 +313,61 @@ fn sign_link_and_key_bundle<R: RngPort + ?Sized>(
     })
 }
 
-/// Builds a complete signed `POST /documents` create plan (DEK minting, ML-KEM
-/// container wrap, `document.link` access event, link-set manifest, signed
-/// `contentKeyBundle`, and encrypted `initialSync` seed update with signed
-/// `WriteHeader`) from a container `writer_projection` and [`BuiltSeedDocument`].
+/// Builds the create plan of a seeded document, like [`build_document_create_plan`].
 ///
 /// # Errors
-/// Returns [`SeedError::Sync`] or [`SeedError::Crdt`] on malformed container
-/// projection or cryptographic failure.
+/// As [`build_document_create_plan`], and [`SeedError::InvalidSpec`] on an update
+/// that is too large to send.
 pub fn build_seeded_document_create_plan<C, R>(
     crypto: &C,
     rng: &mut R,
     container_projection: &Value,
     document_id: &str,
     built: &BuiltSeedDocument,
+    author: &ContainerMutationAuthor,
+    signed_at: &str,
+) -> Result<SeededDocumentCreatePlan, SeedError>
+where
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let plan = build_document_create_plan(
+        crypto,
+        rng,
+        container_projection,
+        document_id,
+        &built.updates,
+        author,
+        signed_at,
+    )?;
+    let serialized_len = plan.request.get("initialSync").map_or(0, |initial_sync| {
+        serde_json::to_string(initial_sync).map_or(usize::MAX, |s| s.len())
+    });
+    if serialized_len <= MAX_DOCUMENT_SYNC_REQUEST_BYTES {
+        Ok(plan)
+    } else {
+        Err(SeedError::InvalidSpec(format!(
+            "seeded document {document_id} initialSync payload ({serialized_len} bytes) exceeds MAX_DOCUMENT_SYNC_REQUEST_BYTES ({MAX_DOCUMENT_SYNC_REQUEST_BYTES})"
+        )))
+    }
+}
+
+/// Builds a complete signed `POST /documents` create plan (DEK minting, ML-KEM
+/// container wrap, `document.link` access event, link-set manifest, signed
+/// `contentKeyBundle`, and, unless `updates` is empty, the encrypted `initialSync`
+/// update with signed `WriteHeader`) from a container `writer_projection`.
+///
+/// # Errors
+/// Returns [`SeedError::Sync`] if the container projection or the update is malformed,
+/// the folder's key has to be renewed first
+/// ([`ContainerKekRepairRequired`](SyncError::ContainerKekRepairRequired)), or
+/// cryptography fails.
+pub fn build_document_create_plan<C, R>(
+    crypto: &C,
+    rng: &mut R,
+    container_projection: &Value,
+    document_id: &str,
+    updates: &[u8],
     author: &ContainerMutationAuthor,
     signed_at: &str,
 ) -> Result<SeededDocumentCreatePlan, SeedError>
@@ -389,7 +385,7 @@ where
         &signed,
         &InitialSyncSeed {
             document_id,
-            updates: &built.updates,
+            updates,
             author,
             signed_at,
         },
@@ -415,18 +411,17 @@ where
     })
 }
 
-fn req_json_str<'a>(val: &'a Value, field: &str) -> Result<&'a str, SeedError> {
+fn req_json_str<'a>(val: &'a Value, field: &str) -> Result<&'a str, SyncError> {
     val.get(field)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| SeedError::InvalidSpec(format!("missing required JSON string '{field}'")))
+        .ok_or_else(|| SyncError::Protocol(format!("missing required JSON string '{field}'")))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
-    use crate::sync::SyncError;
     use crate::sync::mutations::rebase_container_writer_projection;
     use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in};
     use crate::test_support::TestRng;
@@ -440,7 +435,7 @@ mod tests {
         let outdated = rebase_container_writer_projection(&folder, &world.current).unwrap();
         assert!(matches!(
             extract_container_path_leaf(&outdated),
-            Err(SeedError::Sync(SyncError::ContainerKekRepairRequired { container_id }))
+            Err(SyncError::ContainerKekRepairRequired { container_id })
                 if container_id == "ctr-sub"
         ));
 

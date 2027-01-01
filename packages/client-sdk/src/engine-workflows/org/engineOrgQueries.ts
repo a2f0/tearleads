@@ -22,20 +22,31 @@ import {
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
+import { createClientListeners } from "./clientListeners";
+import {
+  type EngineOrgSessionOptions,
+  signInForRequest,
+} from "./engineOrgRequestSession";
 import {
   type EngineOrgSigner,
   resolveEngineOrgSigner,
 } from "./engineOrgSigner";
 import { runEngineRefreshRootLane } from "./engineRootRefreshWorkflow";
 
-export interface EngineOrgSessionOptions {
-  readonly apiBaseUrl?: string | undefined;
-  readonly tearleads?: Tearleads | undefined;
+function failed(message: string, httpStatus: number | null = null) {
+  return { httpStatus, message, status: "failed" } as const;
+}
+
+function failedRequest(error: unknown) {
+  return failed(
+    unknownErrorMessage(error),
+    error instanceof EngineRemoteWorkflowError ? error.status : null,
+  );
 }
 
 const FOLDER_LISTING_TIMEOUT_MS = 15_000;
 
-const pauseListenersByClient = new WeakMap<EngineClient, Set<() => void>>();
+const pauseListeners = createClientListeners();
 const inFlightReadModelSyncByClient = new WeakMap<
   EngineClient,
   Map<string, Promise<void>>
@@ -82,31 +93,11 @@ export async function syncEngineOrgReadModelOnce(
   return run;
 }
 
-function notifyEngineOrgSyncPauses(client: EngineClient): void {
-  const listeners = pauseListenersByClient.get(client);
-  if (!listeners) return;
-  for (const listener of Array.from(listeners)) {
-    try {
-      listener();
-    } catch {
-      // Listener errors must not break sibling subscribers.
-    }
-  }
-}
-
 export function subscribeEngineOrgSyncPauses(
   client: EngineClient,
   listener: () => void,
 ): () => void {
-  let listeners = pauseListenersByClient.get(client);
-  if (!listeners) {
-    listeners = new Set();
-    pauseListenersByClient.set(client, listeners);
-  }
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  return pauseListeners.subscribe(client, listener);
 }
 
 export async function listEngineOrgSyncPauses(
@@ -127,12 +118,9 @@ export async function setEngineOrgSyncPause(
 ): Promise<OrganizationSyncPauseResult> {
   try {
     let remoteMembership: OrganizationMembership | null = null;
-    if (options?.tearleads && options.apiBaseUrl) {
-      await ensureAuthenticatedEngineSyncSession(
-        client,
-        options.apiBaseUrl,
-        options.tearleads,
-      );
+    const signIn = signInForRequest(client, options);
+    if (signIn) {
+      await signIn;
       const data = await runEngineRemoteOrgWorkflow(client, {
         operation: "updateOrganizationMembership",
         organizationId,
@@ -148,13 +136,9 @@ export async function setEngineOrgSyncPause(
       paused,
     });
     if (response.kind !== "orgSyncPauseUpdated") {
-      return {
-        httpStatus: null,
-        message: "Failed to update organization sync pause state.",
-        status: "failed",
-      };
+      return failed("Failed to update organization sync pause state.");
     }
-    notifyEngineOrgSyncPauses(client);
+    pauseListeners.notify(client);
     if (!response.paused) {
       await client.dispatch({ method: "syncNow" }).catch(() => undefined);
     }
@@ -177,19 +161,14 @@ export async function setEngineOrgSyncPause(
         entry.organizationId === response.organizationId ? membership : entry,
       );
       cachedMembershipsByClient.set(client, updatedList);
-      notifyEngineUserOrganizations(client, updatedList);
+      membershipsListeners.notify(client, updatedList);
     }
     return {
       membership,
       status: "updated",
     };
   } catch (error: unknown) {
-    return {
-      httpStatus:
-        error instanceof EngineRemoteWorkflowError ? error.status : null,
-      message: unknownErrorMessage(error),
-      status: "failed",
-    };
+    return failedRequest(error);
   }
 }
 
@@ -211,10 +190,8 @@ function parseOrganizationMembership(
   };
 }
 
-const membershipsListenersByClient = new WeakMap<
-  EngineClient,
-  Set<(memberships: ReadonlyArray<OrganizationMembership>) => void>
->();
+const membershipsListeners =
+  createClientListeners<[memberships: ReadonlyArray<OrganizationMembership>]>();
 
 const cachedMembershipsByClient = new WeakMap<
   EngineClient,
@@ -233,28 +210,15 @@ export function subscribeEngineUserOrganizations(
   client: EngineClient,
   listener: (memberships: ReadonlyArray<OrganizationMembership>) => void,
 ): () => void {
-  let listeners = membershipsListenersByClient.get(client);
-  if (!listeners) {
-    listeners = new Set();
-    membershipsListenersByClient.set(client, listeners);
-  }
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  return membershipsListeners.subscribe(client, listener);
 }
 
 export async function listEngineUserOrganizations(
   client: EngineClient,
   options?: EngineOrgSessionOptions,
 ): Promise<OrganizationMembership[]> {
-  if (options?.tearleads && options.apiBaseUrl) {
-    await ensureAuthenticatedEngineSyncSession(
-      client,
-      options.apiBaseUrl,
-      options.tearleads,
-    );
-  }
+  const signIn = signInForRequest(client, options);
+  if (signIn) await signIn;
   const data = await runEngineRemoteOrgWorkflow(client, {
     operation: "listUserOrganizations",
   });
@@ -263,21 +227,6 @@ export async function listEngineUserOrganizations(
   return memberships
     .map(parseOrganizationMembership)
     .filter((item): item is OrganizationMembership => item !== null);
-}
-
-function notifyEngineUserOrganizations(
-  client: EngineClient,
-  memberships: ReadonlyArray<OrganizationMembership>,
-): void {
-  const listeners = membershipsListenersByClient.get(client);
-  if (!listeners) return;
-  for (const listener of Array.from(listeners)) {
-    try {
-      listener(memberships);
-    } catch {
-      // Listener errors must not break sibling subscribers.
-    }
-  }
 }
 
 export async function refreshEngineUserOrganizations(
@@ -291,7 +240,7 @@ export async function refreshEngineUserOrganizations(
     return [...(cachedMembershipsByClient.get(client) ?? memberships)];
   }
   cachedMembershipsByClient.set(client, memberships);
-  notifyEngineUserOrganizations(client, memberships);
+  membershipsListeners.notify(client, memberships);
   return memberships;
 }
 
@@ -401,11 +350,7 @@ function leaveOutcomeFromData(
   );
   return membership
     ? { membership, status: "updated" }
-    : {
-        httpStatus: null,
-        message: "Unexpected leave-organization response.",
-        status: "failed",
-      };
+    : failed("Unexpected leave-organization response.");
 }
 
 export async function setEngineOrganizationLeaveRequested(
@@ -433,25 +378,12 @@ export async function setEngineOrganizationLeaveRequested(
       tearleads,
       apiBaseUrl,
     );
-    const data = author
-      ? await askToLeave(client, tearleads, organizationId, author)
-      : null;
-    if (!author || !data) {
-      return {
-        httpStatus: null,
-        message: author
-          ? "Organization membership evidence is not synced locally yet."
-          : "Connect to ask to leave an organization.",
-        status: "failed",
-      };
-    }
-    return leaveOutcomeFromData(data);
+    if (!author) return failed("Connect to ask to leave an organization.");
+    const data = await askToLeave(client, tearleads, organizationId, author);
+    return data
+      ? leaveOutcomeFromData(data)
+      : failed("Organization membership evidence is not synced locally yet.");
   } catch (error: unknown) {
-    return {
-      httpStatus:
-        error instanceof EngineRemoteWorkflowError ? error.status : null,
-      message: unknownErrorMessage(error),
-      status: "failed",
-    };
+    return failedRequest(error);
   }
 }
