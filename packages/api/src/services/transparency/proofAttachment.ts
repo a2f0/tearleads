@@ -62,16 +62,6 @@ export interface TransparencyProofResolutionOptions {
   readonly postCommit?: boolean | undefined;
 }
 
-function normalizeProofErrorStatus(
-  status: 400 | 404 | 409 | 500 | 503,
-  postCommit: boolean,
-): 400 | 409 | 500 | 503 {
-  if (postCommit) {
-    return 503;
-  }
-  return status === 404 ? 503 : status;
-}
-
 export function wrapPostCommitProofError(
   error: unknown,
 ): TransparencyProofServiceError {
@@ -279,7 +269,6 @@ export async function resolveUserDeviceStateTransparencyProof(
   if (uniqueVersions.length === 0) {
     return undefined;
   }
-  const postCommit = options.postCommit ?? false;
   return resolveActiveServiceTransparencyProof(runtime, options, async () => {
     const rows = await runtime.db
       .select(USER_DEVICE_STATE_LEAF_COLUMNS)
@@ -293,7 +282,7 @@ export async function resolveUserDeviceStateTransparencyProof(
     if (rows.length < uniqueVersions.length) {
       throw new TransparencyProofServiceError(
         "Required user device state is unavailable for transparency proof",
-        normalizeProofErrorStatus(409, postCommit),
+        409,
       );
     }
     return rows.map(userDeviceStateTransparencyLeaf);
