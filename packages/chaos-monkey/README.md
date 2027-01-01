@@ -107,8 +107,9 @@ only them:
   a refused edit and sends it once its writer may write again. The note must then
   gain exactly the lines that were kept, or the run fails.
 - [`src/harness/expectedIncidents.ts`](src/harness/expectedIncidents.ts): devices
-  sync by themselves, so any of them may meet an update while it is damaged. Its
-  `invalid_shape` is expected for that document and that time alone.
+  sync by themselves, so any of them may meet an update while it is damaged, or
+  a key that a restore rewound. Its `invalid_shape` or `rollback` is expected
+  for that document and that time alone.
 - `readPreparedDocument` in bob-and-alice: a server that is rebuilding policy
   history answers `202`, and a reader comes back a limited number of times.
 

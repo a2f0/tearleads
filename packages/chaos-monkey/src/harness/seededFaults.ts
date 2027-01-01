@@ -107,9 +107,10 @@ async function runCorruptUpdateFault(state: ChaosRunState): Promise<string> {
     expect(incidentCodes(probe)).toContain("invalid_shape document.sync");
     await repair();
     await settleDevices(state);
-    state.expectedIncidents.addDamage({
+    state.expectedIncidents.add({
       documentId: doc.documentId,
       from,
+      incident: "invalid_shape document.sync",
       until: Date.now(),
     });
     expect(await readPreparedText(probe, ref)).toBe(
@@ -142,17 +143,20 @@ async function runSnapshotRestoreLostEditFault(
   const backup = await snapshotDatabase();
   await editNote(state, state.alice, doc, "lost-before-restore");
   const epochAfter = await state.world.contentKeyEpoch(state.alice, doc);
-  if (epochAfter > epochBefore) {
-    const activeAliceDevice = state.alice.devices[0];
-    if (activeAliceDevice) {
-      state.expectedIncidents.addRewind(
-        activeAliceDevice.label,
-        doc.documentId,
-      );
-    }
-  }
+  const from = Date.now();
   await restoreDatabase(backup);
   await editNote(state, state.alice, doc, "resent-after-restore");
+  if (epochAfter > epochBefore) {
+    // The edit above rotates the key again. Until then, each device that had
+    // pulled the lost rotation meets a key older than its own.
+    await settleDevices(state);
+    state.expectedIncidents.add({
+      documentId: doc.documentId,
+      from,
+      incident: "rollback document.content_key_rewind",
+      until: Date.now(),
+    });
+  }
   return `fault:snapshotRestoreLostEdit(${doc.documentId.slice(0, 8)})`;
 }
 
