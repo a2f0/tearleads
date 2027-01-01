@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "./device";
-import { readText } from "./documentReads";
+import { openAsHeld, readText } from "./documentReads";
 import { expectAccess } from "./expectations";
 import { primary, type SharedDocument, World } from "./world";
 
@@ -83,6 +83,28 @@ test("a user who may only read again sees newer text and the kept line", async (
 
   world.refusedEdits.forget(bobDevice, note.documentId);
   await expect(expectAccess(world, note)).rejects.toThrow("bob: shows");
+}, 60_000);
+
+test("a reader comes back after joining a pull that was already on its way", async () => {
+  const { alice, bobDevice, note, world } = await sharedNote();
+  const store = await openAsHeld(bobDevice, note);
+  const answered = answerPreparing(bobDevice, note, 1);
+  const gate = bobDevice.transport.hold(
+    "before-request",
+    ({ method, path }) =>
+      method === "POST" && path === `/documents/${note.documentId}/sync`,
+  );
+  // Held before the edit, so that no other pull can bring it first.
+  await world.editDocument(alice, note, "seed\nalice\n");
+  store.requestRemoteSync();
+  await gate.wait();
+  const access = expectAccess(world, note);
+  // Time for the read to find this pull under way and wait for it.
+  await Bun.sleep(500);
+  expect(answered()).toBe(0);
+  gate.release();
+  await access;
+  expect(answered()).toBe(1);
 }, 60_000);
 
 test("a reader comes back while the server prepares, but not for ever", async () => {
