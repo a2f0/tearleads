@@ -4,6 +4,7 @@ import {
   createGate,
   createRecordingBackend,
   createTestPurchases,
+  delay,
   flushMacrotask,
   neverSettles,
 } from "../../../test/helpers/client/revenueCatFakes";
@@ -133,7 +134,7 @@ test("organization binding exposes a terminal provider timeout", async () => {
 test("an Android native move gives Play reconnect the checkout deadline", async () => {
   const backend = createRecordingBackend();
   backend.restorePurchases = async () => {
-    await flushMacrotask(20);
+    await delay(20);
     return syncEntitlement;
   };
   const capability = createTimedPurchases(backend, {
@@ -190,7 +191,7 @@ test("destination preparation is outside the server claim deadline", async () =>
     capability.moveNativeSubscription({
       ...defaultMoveInput,
       prepareClaim: async () => {
-        await flushMacrotask(20);
+        await delay(20);
         return "org-1";
       },
     }),
@@ -256,7 +257,7 @@ test("an iOS native move leaves StoreKit restore buyer-paced", async () => {
     });
 
   await restoreGate.started.promise;
-  await flushMacrotask(60);
+  await delay(60);
   expect(settled).toBe(false);
   restoreGate.release.resolve();
   await moving;

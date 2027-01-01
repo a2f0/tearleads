@@ -5,7 +5,7 @@ import {
 } from "../../../src/client/billing/purchases";
 import { createRevenueCatIdentityCoordinator } from "../../../src/client/billing/revenueCatIdentity";
 
-export interface RecordingBackend extends RevenueCatBackend {
+interface RecordingBackend extends RevenueCatBackend {
   readonly calls: string[];
 }
 
@@ -66,8 +66,12 @@ export function createGate() {
   };
 }
 
-export function flushMacrotask(ms = 0): Promise<void> {
+export function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function flushMacrotask(): Promise<void> {
+  return delay(0);
 }
 
 export function neverSettles<T = never>(): Promise<T> {
@@ -106,17 +110,10 @@ export function runNoopRead(
   });
 }
 
-export function pauseLogin(
-  backend: RecordingBackend,
-  options: {
-    readonly matchUserId?: string;
-    readonly recordCall?: boolean;
-  } = {},
-) {
-  const { matchUserId, recordCall = true } = options;
+export function pauseLogin(backend: RecordingBackend, matchUserId?: string) {
   const gate = createGate();
   backend.logIn = async ({ appUserId }) => {
-    if (recordCall) backend.calls.push(`login:${appUserId}`);
+    backend.calls.push(`login:${appUserId}`);
     if (matchUserId === undefined || appUserId === matchUserId) {
       await gate.wait();
     }
@@ -131,7 +128,6 @@ export async function startGatedCheckout(
     readonly checkoutSettlementTimeoutMs?: number;
     readonly result?: string;
     readonly timeoutMs?: number;
-    readonly userId?: string;
   } = {},
 ) {
   const backend = options.backend ?? createRecordingBackend();
@@ -141,7 +137,7 @@ export async function startGatedCheckout(
     options.timeoutMs,
     options.checkoutSettlementTimeoutMs,
   );
-  await identity.identify(options.userId ?? "user-1");
+  await identity.identify("user-1");
   const purchasing = identity.runCheckout({
     ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
     operation: async () => {

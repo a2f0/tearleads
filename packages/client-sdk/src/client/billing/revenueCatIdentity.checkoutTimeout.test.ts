@@ -64,7 +64,7 @@ test("a checkout timeout rejects an already-queued restore", async () => {
 
 test("a customer read keeps its FIFO position between identities", async () => {
   const backend = createBackend();
-  const login = pauseLogin(backend, { matchUserId: "user-2" });
+  const login = pauseLogin(backend, "user-2");
   const identity = coordinator(backend);
   await identity.identify("user-1");
   const firstIdentity = identity.identify("user-2");

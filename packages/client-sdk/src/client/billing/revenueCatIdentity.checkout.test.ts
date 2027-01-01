@@ -4,6 +4,7 @@ import {
   createCoordinator as coordinator,
   createRecordingBackend as createBackend,
   createGate,
+  delay,
   flushMacrotask,
   neverSettles,
   pauseLogin,
@@ -48,7 +49,7 @@ test("checkout blocks identity changes but not provider reads", async () => {
 
 test("a restore waits only for identity changes pending at reservation", async () => {
   const backend = createBackend();
-  const firstLogin = pauseLogin(backend, { matchUserId: "user-2" });
+  const firstLogin = pauseLogin(backend, "user-2");
   const restore = createGate();
   const identity = coordinator(backend);
   await identity.identify("user-1");
@@ -105,7 +106,7 @@ test("a buyer-paced checkout keeps a waiting identity retryable", async () => {
 
 test("a late identity mutation stall promotes restart guidance", async () => {
   const backend = createBackend();
-  const login = pauseLogin(backend, { recordCall: false });
+  const login = pauseLogin(backend);
   const { checkout, identity, purchasing } = await startGatedCheckout({
     backend,
     timeoutMs: 5,
@@ -117,7 +118,7 @@ test("a late identity mutation stall promotes restart guidance", async () => {
   checkout.release.resolve();
   await purchasing;
   await login.started.promise;
-  await flushMacrotask(10);
+  await delay(10);
   await expect(runNoopRead(identity, "stalled read")).rejects.toMatchObject({
     restartRequired: true,
   });
@@ -148,7 +149,7 @@ test("a queued provider stall eventually promotes restart guidance", async () =>
   restore.release.resolve();
   await restoring;
   await read.started.promise;
-  await flushMacrotask(10);
+  await delay(10);
   await expect(runNoopRead(identity, "stalled read")).rejects.toMatchObject({
     restartRequired: true,
   });
