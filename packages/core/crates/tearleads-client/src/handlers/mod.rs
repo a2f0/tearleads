@@ -11,9 +11,19 @@ mod sync;
 mod sync_codec;
 
 use tearleads_proto::client::v1 as proto;
-use tearleads_proto::{DecodeError, dispatch_unary_rpc, require_rpc_method};
+use tearleads_proto::{DecodeError, UnknownVariant, dispatch_unary_rpc, require_rpc_method};
 
 use crate::ClientError;
+
+fn invalid(msg: &str) -> ClientError {
+    ClientError::InvalidArgument(msg.to_owned())
+}
+
+impl From<UnknownVariant> for ClientError {
+    fn from(refusal: UnknownVariant) -> Self {
+        invalid(refusal.0)
+    }
+}
 
 macro_rules! route_client_services {
     ($method:ident, $payload:ident; $($dispatch:ident => $handler:expr,)+) => {

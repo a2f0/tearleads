@@ -9,12 +9,21 @@ mod slices;
 mod slices_history;
 mod slices_queues;
 mod viewmodel;
-mod wire;
 
 use tearleads_proto::viewmodels::v1 as proto;
-use tearleads_proto::{DecodeError, dispatch_unary_rpc, require_rpc_method};
+use tearleads_proto::{DecodeError, UnknownVariant, dispatch_unary_rpc, require_rpc_method};
 
 use crate::ViewModelError;
+
+fn invalid(msg: &str) -> ViewModelError {
+    ViewModelError::InvalidArgument(msg.to_owned())
+}
+
+impl From<UnknownVariant> for ViewModelError {
+    fn from(refusal: UnknownVariant) -> Self {
+        invalid(refusal.0)
+    }
+}
 
 macro_rules! route_viewmodel_services {
     ($method:ident, $payload:ident; $($dispatch:ident => $handler:expr,)+) => {
