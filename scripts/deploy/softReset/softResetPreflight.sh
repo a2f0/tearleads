@@ -75,15 +75,6 @@ case "$MODE" in
           TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
           TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}" \
           bun -e 'import { validateTransparencyEnvConfig } from "./src/workflows/transparency/configValidation"; validateTransparencyEnvConfig(process.env);'
-        # Clients refuse a log their manifest does not pin, so a stale one in
-        # app.env would ship an app that cannot sync. A rebuilt log starts empty.
-        for manifest in BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON VITE_TRANSPARENCY_TRUST_MANIFEST_JSON; do
-          [[ -z "${!manifest:-}" ]] ||
-            bun scripts/exportTransparencyManifest.ts --tier "$TIER" --genesis-tree-size 0 --verify-env "$manifest" || {
-              echo "$manifest does not pin an empty $TRANSPARENCY_ACTIVE_LOG_ID; \`bun run rotate:transparency-log $TIER\` replaces it." >&2
-              exit 1
-            }
-        done
       )
     fi
     if [[ -f "$REPO_ROOT/.secrets/$TIER/witness.env" ]]; then
@@ -111,6 +102,17 @@ case "$MODE" in
     ;;
   web)
     bun --no-env-file --config=/dev/null "$REPO_ROOT/packages/core/scripts/validateTransparencyManifestEnv.ts" "$TIER"
+    # Clients refuse a log their manifest does not pin, so a stale one in app.env
+    # would ship an app that cannot sync. A rebuilt log starts empty. This reads
+    # the @tearleads/core bundle, so it follows the runtime build.
+    for manifest in BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON VITE_TRANSPARENCY_TRUST_MANIFEST_JSON; do
+      [[ -n "${!manifest:-}" ]] || continue
+      bun --no-env-file "$REPO_ROOT/packages/api/scripts/exportTransparencyManifest.ts" \
+        --tier "$TIER" --genesis-tree-size 0 --verify-env "$manifest" || {
+        echo "$manifest does not pin an empty log as worker.env configures it; see docs/keying-design/witnessing.md#rotating-the-log-for-a-reset." >&2
+        exit 1
+      }
+    done
     export NODE_ENV=production APP_WEB_TIER="$TIER"
     export BUN_PUBLIC_API_BASE_URL="$API_PUBLIC_ORIGIN"
     BUN_PUBLIC_WS_URL="wss://$(tier_api_hostname "$TIER")/events"

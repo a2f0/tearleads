@@ -202,15 +202,15 @@ its old `logId` would look like a split history to its witnesses and clients.
 Each reset therefore needs a `logId` the tier has never used:
 `transparency.tearleads.com/v1/prod`, then `/r2`, `/r3`, and so on.
 
-`bun run soft-reset` rotates on its own when the live database already holds
-the configured log and `witness.env` exists. It does so in its last preflight
-step, `rotate-transparency-log`, and keeps the originals in the run's `private`
-directory until the reset completes. If a run stops after that step but before
+`bun run soft-reset` rotates on its own when the live database already holds the
+configured log and `witness.env` exists. It does so in its last preflight step,
+`rotate-transparency-log`, and keeps the originals in the run's `private`
+directory until the reset completes. If a run stops in that step or before
 `maintenance`, the live tier still serves the old log: restore the originals
-before deploying anything, or keep the new files for the next reset. The reset
-also refuses a client manifest in `app.env` that does not pin the configured log
-at tree size `0`, such as one from a disaster-recovery cutover; rotate by hand
-first to replace it.
+before deploying anything, or, if the step succeeded, keep the new files for the
+next reset. The reset also refuses a client manifest in `app.env` that does not
+pin the configured log at tree size `0`, such as one from a disaster-recovery
+cutover; rotate by hand first to replace it.
 
 For any other reset, rotate by hand just before it:
 

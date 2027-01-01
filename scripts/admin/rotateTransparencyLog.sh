@@ -28,8 +28,9 @@ fail() {
   return 1
 }
 
-# worker.env names the active log, so it is replaced last: a rotation cut short
-# leaves the old log active, and running this again replaces all three.
+# worker.env names the active log, so it is replaced last. A rotation cut short
+# between replacements leaves files that disagree, which this script and the
+# soft reset both refuse until the printed originals are restored.
 ENV_FILES=(app.env witness.env worker.env)
 MANIFEST_NAMES=(
   BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON
@@ -111,7 +112,7 @@ stage_files() {
     jq -r '.[0] | "\(.witnesses | length) \(.requiredWitnesses) \(.maxColludingFaults)"' \
       <<<"$TRANSPARENCY_WITNESS_CONFIG_JSON"
   )
-  generated="$(bun "$REPO_ROOT/packages/witness/scripts/generateWitnessEnv.ts" \
+  generated="$(bun --no-env-file "$REPO_ROOT/packages/witness/scripts/generateWitnessEnv.ts" \
     --tier "$TIER" --domain "$TF_VAR_domain" --log-id "$log_id" --generate-log-seeds \
     --slots "$witnesses" --required-witnesses "$required" --max-colluding-faults "$faults")"
   # The witness section ends at the blank line before the worker section.
@@ -129,7 +130,7 @@ stage_files() {
     [[ "$name" == VITE_* ]] && format=dotenv-capacitor
     (
       _source_env_file "$STAGED/worker.env"
-      bun "$REPO_ROOT/packages/api/scripts/exportTransparencyManifest.ts" \
+      bun --no-env-file "$REPO_ROOT/packages/api/scripts/exportTransparencyManifest.ts" \
         --tier "$TIER" --genesis-tree-size 0 --format "$format"
     ) >>"$STAGED/app.env"
   done
@@ -149,10 +150,10 @@ check_staged_files() {
     for file in "${ENV_FILES[@]}"; do
       _source_env_file "$STAGED/$file"
     done
-    bun "$REPO_ROOT/packages/witness/scripts/validateWitnessEnv.ts"
+    bun --no-env-file "$REPO_ROOT/packages/witness/scripts/validateWitnessEnv.ts"
     for name in "${MANIFEST_NAMES[@]}"; do
       [[ -n "${!name:-}" ]] || continue
-      bun "$REPO_ROOT/packages/api/scripts/exportTransparencyManifest.ts" \
+      bun --no-env-file "$REPO_ROOT/packages/api/scripts/exportTransparencyManifest.ts" \
         --tier "$TIER" --genesis-tree-size 0 --verify-env "$name"
     done
   )
@@ -230,6 +231,9 @@ main() {
   # Staged beside the originals, so each replacement is one rename.
   STAGED="$(mktemp -d "$SECRETS/.rotate-transparency-log-XXXXXX")"
   trap 'rm -rf "$STAGED"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   stage_files "$log_id"
   check_staged_files
 
@@ -239,11 +243,11 @@ main() {
   for file in "${ENV_FILES[@]}"; do
     cp -p "$SECRETS/$file" "$backup_dir/$file.bak-$stamp"
   done
+  echo "Originals: $backup_dir/*.bak-$stamp"
   for file in "${ENV_FILES[@]}"; do
     mv -f "$STAGED/$file" "$SECRETS/$file"
   done
   echo "Rotated the $TIER transparency log from $old_log_id to $log_id."
-  echo "Originals: $backup_dir/*.bak-$stamp"
   echo "Reset $TIER before any other deploy: its database still holds the old log."
 }
 

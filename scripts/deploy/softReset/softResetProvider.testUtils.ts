@@ -91,7 +91,7 @@ const markTierState = (name: string) => {
   writeFileSync(join(root, `${tier}-${name}`), "");
 };
 const failing = fault("fail") && readFileSync(join(root, "fail"), "utf8");
-if (failing === tool || failing === args[0]) {
+if (failing && [tool, ...args].includes(failing)) {
   console.error("SECRET_CANARY");
   process.exit(9);
 }

@@ -130,6 +130,7 @@ test("soft-reset validates witness.env, dry-runs witness wrangler, and deploys w
 function expectTransparencyPreflightFailure(
   f: ReturnType<typeof fixture>,
   expectedError: string,
+  label = "transparency-config",
 ): void {
   const result = f.run();
   expect(result.exitCode).toBe(1);
@@ -137,7 +138,7 @@ function expectTransparencyPreflightFailure(
   const failed = record.steps.find(
     (step: { status: string }) => step.status === "failed",
   );
-  expect(failed?.label).toBe("transparency-config");
+  expect(failed?.label).toBe(label);
   expect(record.steps.at(-1)?.label).toBe("release-lock");
   expect(f.calls().some((call) => call[0] === "deployApiMaintenance.sh")).toBe(
     false,
@@ -285,11 +286,21 @@ test("soft-reset refuses a client manifest that does not pin the configured log"
       "worker-prod.env",
       `${workerEnv}VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='{"stale":true}'\n`,
     );
-    writeRootFile(f, "fail", "scripts/exportTransparencyManifest.ts");
-    expectTransparencyPreflightFailure(f, "SECRET_CANARY");
+    const exporter = join(
+      f.repo,
+      "packages/api/scripts/exportTransparencyManifest.ts",
+    );
+    writeRootFile(f, "fail", exporter);
+    // The exporter reads the @tearleads/core bundle runtime-build produces.
+    expectTransparencyPreflightFailure(
+      f,
+      "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON does not pin an empty log",
+      "web-readiness",
+    );
     expect(f.calls()).toContainEqual([
       "bun",
-      "scripts/exportTransparencyManifest.ts",
+      "--no-env-file",
+      exporter,
       ...["--tier", "prod", "--genesis-tree-size", "0"],
       ...["--verify-env", "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON"],
     ]);
