@@ -7,7 +7,7 @@ pub use super::dormant_metadata::{
     DormantContainerMetadata, clear_dormant_container_metadata,
     list_dormant_container_metadata_by_org, retain_dormant_container_metadata,
 };
-use super::{RepoError, TableRow, exec_changed, exec_sql, table_row, text_binds};
+use super::{RepoError, TableRow, WritableRow, exec_changed, exec_sql, text_binds, writable_row};
 
 /// Persisted row in `container_metadata_revalidations`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub struct ContainerMetadataRevalidation {
     pub requested_at: String,
 }
 
-table_row! { ContainerMetadataRevalidation in "container_metadata_revalidations" =>
+writable_row! { ContainerMetadataRevalidation in "container_metadata_revalidations" =>
     document_id, advertised_update_count, revision, requested_at
 }
 

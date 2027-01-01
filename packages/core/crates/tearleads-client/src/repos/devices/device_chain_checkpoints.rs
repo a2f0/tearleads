@@ -3,7 +3,10 @@
 
 use crate::ports::StoragePort;
 
-use super::{RepoError, TableRow, exec_sql, req_text, run_in_savepoint, table_row, text_binds};
+use super::{
+    RepoError, TableRow, WritableRow, exec_sql, req_text, run_in_savepoint, text_binds,
+    writable_row,
+};
 
 /// Anti-rollback pin for verified user device chains in
 /// `user_device_chain_checkpoints`.
@@ -25,7 +28,7 @@ pub struct UserDeviceChainCheckpoint {
     pub updated_at: String,
 }
 
-table_row! { UserDeviceChainCheckpoint in "user_device_chain_checkpoints" =>
+writable_row! { UserDeviceChainCheckpoint in "user_device_chain_checkpoints" =>
     identity_trust_domain, user_id, root_signing_key_fingerprint,
     root_recovery_key_fingerprint, version, state_hash, updated_at
 }

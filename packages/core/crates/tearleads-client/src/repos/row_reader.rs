@@ -133,26 +133,6 @@ pub(crate) trait TableRow: Sized {
     /// Reads the record, refusing the row at the first column that does not fit.
     fn decode(row: &SqlRow) -> Result<Self, RepoError>;
 
-    /// The fields, in the order of their columns.
-    fn bindings(&self) -> Vec<SqlValue>;
-
-    /// The statement that writes a record, whose values are its
-    /// [`bindings`](Self::bindings). `clauses` say what to do with a row that
-    /// is there already.
-    fn insert_sql(clauses: &str) -> String {
-        insert_sql(Self::TABLE, Self::COLUMNS, clauses)
-    }
-
-    /// Writes the record. `clauses` say what to do with a row that is there
-    /// already.
-    fn insert<S: StoragePort + ?Sized>(
-        &self,
-        storage: &mut S,
-        clauses: &str,
-    ) -> Result<(), RepoError> {
-        run_sql(storage, &Self::insert_sql(clauses), self.bindings())
-    }
-
     /// Reads the first record that `clauses` select, if there is one.
     fn first<S: StoragePort + ?Sized>(
         storage: &mut S,
@@ -174,15 +154,43 @@ pub(crate) trait TableRow: Sized {
     }
 }
 
+/// A record that is written as it is read: it has every column that a new row
+/// needs.
+pub(crate) trait WritableRow: TableRow {
+    /// The fields, in the order of their columns.
+    fn bindings(&self) -> Vec<SqlValue>;
+
+    /// The statement that writes a record, whose values are its
+    /// [`bindings`](Self::bindings). `insert` is `INSERT`, `INSERT OR IGNORE` or
+    /// `INSERT OR REPLACE`, and `clauses` is what follows the values.
+    fn insert_sql(insert: &str, clauses: &str) -> String {
+        insert_sql(insert, Self::TABLE, Self::COLUMNS, clauses)
+    }
+
+    /// Writes the record. `clauses` say what to do with a row that is there
+    /// already.
+    fn insert<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        clauses: &str,
+    ) -> Result<(), RepoError> {
+        run_sql(
+            storage,
+            &Self::insert_sql("INSERT", clauses),
+            self.bindings(),
+        )
+    }
+}
+
 #[inline(never)]
 fn select_sql(table: &str, columns: &str, clauses: &str) -> String {
     format!(r#"SELECT {columns} FROM "{table}" {clauses}"#)
 }
 
 #[inline(never)]
-fn insert_sql(table: &str, columns: &str, clauses: &str) -> String {
+fn insert_sql(insert: &str, table: &str, columns: &str, clauses: &str) -> String {
     let values = in_placeholders(1, columns.split(", ").count());
-    format!(r#"INSERT INTO "{table}" ({columns}) VALUES ({values}) {clauses}"#)
+    format!(r#"{insert} INTO "{table}" ({columns}) VALUES ({values}) {clauses}"#)
 }
 
 /// Makes a record a [`TableRow`]: its table, and its fields in the order in
@@ -212,16 +220,30 @@ macro_rules! table_row {
                 };
                 row.finish(record)
             }
-
-            fn bindings(&self) -> Vec<$crate::ports::SqlValue> {
-                $crate::repos::binds![&self.$first $(, &self.$field)*]
-            }
         }
     };
     (@column $field:ident) => { stringify!($field) };
     (@column $field:ident $column:literal) => { $column };
 }
 pub(crate) use table_row;
+
+/// Makes a record a [`TableRow`] and a [`WritableRow`]. It takes the same as
+/// [`table_row!`].
+macro_rules! writable_row {
+    ($record:ident in $table:expr =>
+        $first:ident $(= $first_column:literal)? $(, $field:ident $(= $column:literal)?)*) => {
+        $crate::repos::table_row! { $record in $table =>
+            $first $(= $first_column)? $(, $field $(= $column)?)*
+        }
+
+        impl $crate::repos::WritableRow for $record {
+            fn bindings(&self) -> Vec<$crate::ports::SqlValue> {
+                $crate::repos::binds![&self.$first $(, &self.$field)*]
+            }
+        }
+    };
+}
+pub(crate) use writable_row;
 
 #[cfg(test)]
 mod tests {
@@ -231,7 +253,7 @@ mod tests {
 
     use crate::ports::{SqlRow, SqlRowLayout, SqlValue};
 
-    use super::{RepoError, RowReader, TableRow, insert_sql, select_sql};
+    use super::{RepoError, RowReader, TableRow, WritableRow, insert_sql, select_sql};
 
     /// One field of each type a column can have, one of them under another name.
     #[derive(Debug, Clone, PartialEq)]
@@ -243,7 +265,7 @@ mod tests {
         shown: bool,
     }
 
-    table_row! { Item in "items" => id, note, size, limit = "size_limit", shown }
+    writable_row! { Item in "items" => id, note, size, limit = "size_limit", shown }
 
     fn item_row(mut cells: Vec<SqlValue>) -> SqlRow {
         let names = Item::COLUMNS.split(", ").map(str::to_owned).collect();
@@ -281,8 +303,13 @@ mod tests {
             r#"SELECT id, note, size, size_limit, shown FROM "items" WHERE id = ?1"#
         );
         assert_eq!(
-            insert_sql(Item::TABLE, Item::COLUMNS, "ON CONFLICT (id) DO NOTHING"),
-            r#"INSERT INTO "items" (id, note, size, size_limit, shown) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (id) DO NOTHING"#
+            insert_sql(
+                "INSERT OR IGNORE",
+                Item::TABLE,
+                Item::COLUMNS,
+                "RETURNING id"
+            ),
+            r#"INSERT OR IGNORE INTO "items" (id, note, size, size_limit, shown) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id"#
         );
     }
 

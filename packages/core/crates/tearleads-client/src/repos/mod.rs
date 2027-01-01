@@ -195,7 +195,9 @@ pub use self::error::{
     CorruptRowError, EquivocationDetectedError, FalseGroupPolicyError, OwnershipMismatchError,
     RepoError, RollbackDetectedError, SavepointRollbackFailedError,
 };
-pub(crate) use self::row_reader::{Column, RowReader, TableRow, table_row};
+pub(crate) use self::row_reader::{
+    Column, RowReader, TableRow, WritableRow, table_row, writable_row,
+};
 pub(crate) use self::sql::{
     binds, exec_changed, exec_sql, in_batches, query_all, query_first, row_exists, run_sql,
     text_binds,

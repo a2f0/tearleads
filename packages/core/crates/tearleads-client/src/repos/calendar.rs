@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::{
-    RepoError, TableRow, binds, exec_sql, req_i64, run_in_savepoint, run_sql, table_row, text_binds,
+    RepoError, TableRow, WritableRow, binds, exec_sql, req_i64, run_in_savepoint, run_sql,
+    text_binds, writable_row,
 };
 
 /// Calendar index ledger row in `document_calendar_index`.
@@ -68,7 +69,7 @@ pub struct DocumentCalendarItem {
     pub row_id: Option<String>,
 }
 
-table_row! { DocumentCalendarItem in "document_calendar_items" =>
+writable_row! { DocumentCalendarItem in "document_calendar_items" =>
     local_id, item_key, category, title, all_day, start_date, start_time, end_date,
     end_time, time_zone, location, notes, repeat, repeat_interval, repeat_until, exdates,
     row_id
@@ -104,9 +105,6 @@ fn delete_calendar_items_where<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Where `item_key` is among the columns of a [`DocumentCalendarItem`].
-const ITEM_KEY: usize = 1;
-
 /// Inserts `batch` (the bindings of items) and indexes exactly those rows
 /// in both FTS5 tables.
 fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
@@ -128,7 +126,7 @@ fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
         Some(row) => req_i64(row, "document_calendar_items", "last")?,
         None => 0,
     };
-    let _ = tx.exec_many(&DocumentCalendarItem::insert_sql(""), batch)?;
+    let _ = tx.exec_many(&DocumentCalendarItem::insert_sql("INSERT", ""), batch)?;
     for table in FTS_TABLES {
         run_sql(
             tx,
@@ -151,9 +149,11 @@ fn match_stored_items(stored: &[SqlRow], wanted: &[Vec<SqlValue>]) -> (Vec<bool>
     // Rows come back in the order of their keys, not of `wanted`, so each is
     // looked up by its key. Of two items with one key only the first can
     // match: the other is left to be inserted, and refused.
+    let mut columns = DocumentCalendarItem::COLUMNS.split(", ");
+    let item_key = columns.position(|column| column == "item_key");
     let mut by_key: BTreeMap<String, usize> = BTreeMap::new();
     for (at, bindings) in wanted.iter().enumerate() {
-        if let Some(SqlValue::Text(key)) = bindings.get(ITEM_KEY) {
+        if let Some(SqlValue::Text(key)) = item_key.and_then(|at| bindings.get(at)) {
             let _ = by_key.entry(key.clone()).or_insert(at);
         }
     }
@@ -269,7 +269,7 @@ pub fn replace_document_calendar<S: StoragePort + ?Sized>(
             mismatched.item_key, mismatched.local_id, index.local_id
         )));
     }
-    let wanted = items.iter().map(TableRow::bindings).collect();
+    let wanted = items.iter().map(WritableRow::bindings).collect();
     run_in_savepoint(storage, "replace_doc_calendar", |tx| {
         let missing = remove_stale_calendar_items(tx, &index.local_id, wanted)?;
         run_sql(

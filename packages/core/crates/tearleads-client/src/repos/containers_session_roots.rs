@@ -4,8 +4,8 @@
 use crate::ports::StoragePort;
 
 use super::{
-    RepoError, TableRow, binds, query_all, query_first, req_text, row_exists, run_sql, table_row,
-    text_binds,
+    RepoError, TableRow, WritableRow, binds, query_all, query_first, req_text, row_exists, run_sql,
+    table_row, text_binds, writable_row,
 };
 
 /// Verified root/system-folder binding in `verified_session_roots`.
@@ -140,7 +140,7 @@ pub struct PersonalRootProof {
     pub updated_at: String,
 }
 
-table_row! { PersonalRootProof in "personal_root_proofs" =>
+writable_row! { PersonalRootProof in "personal_root_proofs" =>
     organization_id, container_id, signer_user_id, signer_key_fingerprint, event_json,
     body_json, updated_at
 }
@@ -175,10 +175,7 @@ pub fn insert_personal_root_proof_if_absent<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     run_sql(
         storage,
-        r#"INSERT OR IGNORE INTO "personal_root_proofs" (
-             organization_id, container_id, signer_user_id,
-             signer_key_fingerprint, event_json, body_json, updated_at
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+        &PersonalRootProof::insert_sql("INSERT OR IGNORE", ""),
         proof.bindings(),
     )
 }

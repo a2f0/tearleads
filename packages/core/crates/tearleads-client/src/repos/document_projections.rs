@@ -6,8 +6,8 @@ use crate::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 
 use super::tombstone_holds::first_folder_sql;
 use super::{
-    RepoError, TableRow, binds, exec_sql, query_all, req_text, run_in_savepoint, run_sql,
-    table_row, text_binds,
+    RepoError, TableRow, WritableRow, binds, exec_sql, query_all, req_text, run_in_savepoint,
+    run_sql, text_binds, writable_row,
 };
 
 /// Summary projection row in `document_projection`.
@@ -31,7 +31,8 @@ pub struct DocumentProjectionRecord {
     pub updated_at: String,
 }
 
-table_row! { DocumentProjectionRecord in "document_projection" =>
+// The upsert below numbers these values by hand: keep both in the same order.
+writable_row! { DocumentProjectionRecord in "document_projection" =>
     local_id, document_id, container_id, organization_id, document_kind, icon, title,
     updated_at
 }
@@ -177,7 +178,8 @@ pub struct ContactProjectionRecord {
     pub updated_at: String,
 }
 
-table_row! { ContactProjectionRecord in "contact_projection" =>
+// The upsert below numbers these values by hand: keep both in the same order.
+writable_row! { ContactProjectionRecord in "contact_projection" =>
     local_id, document_id, container_id, first_name, last_name, nickname, birthday, user_id,
     encapsulation_public_key, is_self, updated_at
 }

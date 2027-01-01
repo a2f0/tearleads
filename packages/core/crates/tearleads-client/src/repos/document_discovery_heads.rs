@@ -4,8 +4,8 @@ use crate::ports::StoragePort;
 
 use super::document_discovery::is_discovery_generation_current;
 use super::{
-    RepoError, TableRow, exec_changed, exec_sql, query_first, req_i64, req_text, run_in_savepoint,
-    table_row, text_binds,
+    RepoError, TableRow, WritableRow, exec_changed, exec_sql, query_first, req_i64, req_text,
+    run_in_savepoint, text_binds, writable_row,
 };
 
 /// Cached verified discovery head in `document_discovery_heads`.
@@ -23,7 +23,7 @@ pub struct DocumentDiscoveryHead {
     pub links_json: String,
 }
 
-table_row! { DocumentDiscoveryHead in "document_discovery_heads" =>
+writable_row! { DocumentDiscoveryHead in "document_discovery_heads" =>
     document_id, organization_id, manifest_hash, access_epoch, links_json
 }
 
@@ -74,6 +74,7 @@ pub fn save_document_discovery_head<S: StoragePort + ?Sized>(
         exec_changed(
             tx,
             &DocumentDiscoveryHead::insert_sql(
+                "INSERT",
                 "ON CONFLICT (document_id, organization_id) DO UPDATE SET
                  manifest_hash = excluded.manifest_hash,
                  access_epoch = excluded.access_epoch,
@@ -136,7 +137,7 @@ pub struct DocumentListingRevalidation {
     pub requested_at: String,
 }
 
-table_row! { DocumentListingRevalidation in "document_listing_revalidations" =>
+writable_row! { DocumentListingRevalidation in "document_listing_revalidations" =>
     local_id, document_id, advertised_update_count, advertised_access_epoch, revision,
     requested_at
 }

@@ -5,8 +5,8 @@ use crate::ports::StoragePort;
 
 use super::typed_places::encode_json_string_array;
 use super::{
-    RepoError, TableRow, binds, exec_changed, exec_sql, req_i64, req_text, run_in_savepoint,
-    run_sql, table_row, text_binds,
+    RepoError, TableRow, WritableRow, binds, exec_changed, exec_sql, req_i64, req_text,
+    run_in_savepoint, run_sql, text_binds, writable_row,
 };
 
 /// Secondary reference index entry in `principal_policy_bundle_references`.
@@ -110,7 +110,7 @@ pub struct PrincipalMutationJournalRow {
     pub signature: String,
 }
 
-table_row! { PrincipalMutationJournalRow in "principal_mutation_journal" =>
+writable_row! { PrincipalMutationJournalRow in "principal_mutation_journal" =>
     scope_id, organization_id, identity_bundle_format, serialized_request, signature
 }
 

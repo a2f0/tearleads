@@ -10,7 +10,8 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
 use super::{
-    RepoError, TableRow, binds, exec_sql, query_all, req_text, run_sql, table_row, text_binds,
+    RepoError, TableRow, WritableRow, binds, exec_sql, query_all, req_text, run_sql, text_binds,
+    writable_row,
 };
 
 /// Base retry delay (`15 min`) for held container-document tombstones.
@@ -46,7 +47,7 @@ pub struct ContainerDocumentTombstoneHold {
     pub updated_at: String,
 }
 
-table_row! { ContainerDocumentTombstoneHold in TABLE =>
+writable_row! { ContainerDocumentTombstoneHold in TABLE =>
     document_id, container_id, tombstoned_at, attempts, hidden, updated_at
 }
 
@@ -155,13 +156,9 @@ pub fn save_tombstone_hold<S: StoragePort + ?Sized>(
     storage: &mut S,
     hold: &ContainerDocumentTombstoneHold,
 ) -> Result<(), RepoError> {
-    let columns = ContainerDocumentTombstoneHold::COLUMNS;
     run_sql(
         storage,
-        &format!(
-            r#"INSERT OR REPLACE INTO "{TABLE}" ({columns})
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#
-        ),
+        &ContainerDocumentTombstoneHold::insert_sql("INSERT OR REPLACE", ""),
         hold.bindings(),
     )
 }

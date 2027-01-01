@@ -15,7 +15,10 @@ pub use super::principal_policy_checkpoints::{
     list_principal_policy_checkpoints, pin_principal_policy_owner,
 };
 use super::restored_checkpoints::{ShownAt, VerifiedState, compare_with_restored_checkpoints};
-use super::{RepoError, TableRow, query_all, run_in_savepoint, run_sql, table_row, text_binds};
+use super::{
+    RepoError, TableRow, WritableRow, query_all, run_in_savepoint, run_sql, text_binds,
+    writable_row,
+};
 
 /// Monotonic anti-rollback pin in `access_manifest_checkpoints`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +37,7 @@ pub struct AccessManifestCheckpoint {
     pub updated_at: String,
 }
 
-table_row! { AccessManifestCheckpoint in "access_manifest_checkpoints" =>
+writable_row! { AccessManifestCheckpoint in "access_manifest_checkpoints" =>
     object_kind, organization_id, object_id, epoch, manifest_hash, updated_at
 }
 
@@ -231,7 +234,7 @@ pub struct DocumentPurgeCheckpoint {
     pub updated_at: String,
 }
 
-table_row! { DocumentPurgeCheckpoint in "document_purge_checkpoints" =>
+writable_row! { DocumentPurgeCheckpoint in "document_purge_checkpoints" =>
     document_id, organization_id, document_manifest_hash, purge_event_hash, updated_at
 }
 

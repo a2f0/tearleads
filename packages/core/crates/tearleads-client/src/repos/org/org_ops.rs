@@ -11,8 +11,8 @@ pub use super::org_data_usage::{
     load_org_data_usage_snapshot, purge_org_data_usage_snapshots, save_org_data_usage_snapshot,
 };
 use super::{
-    RepoError, TableRow, exec_changed, exec_sql, req_text, run_in_savepoint, run_sql, table_row,
-    text_binds,
+    RepoError, TableRow, WritableRow, exec_changed, exec_sql, req_text, run_in_savepoint, run_sql,
+    text_binds, writable_row,
 };
 
 /// Persisted crash-recovery record in `organization_provisioning_attempts`.
@@ -36,7 +36,7 @@ pub struct OrganizationProvisioningAttempt {
     pub created_at: String,
 }
 
-table_row! { OrganizationProvisioningAttempt in "organization_provisioning_attempts" =>
+writable_row! { OrganizationProvisioningAttempt in "organization_provisioning_attempts" =>
     replaced_organization_id, user_id, organization_id, root_container_id,
     identity_bundle_format, serialized_artifacts, creation_intent, created_at
 }

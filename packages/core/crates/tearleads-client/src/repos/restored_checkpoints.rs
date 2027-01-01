@@ -11,7 +11,7 @@ use tearleads_core::keying::KeyingVerificationCode;
 use crate::ports::StoragePort;
 
 use super::incidents::{SecurityIncidentWrite, append_security_incident};
-use super::{RepoError, TableRow, binds, run_sql, table_row, text_binds};
+use super::{RepoError, TableRow, WritableRow, binds, run_sql, text_binds, writable_row};
 
 const TABLE: &str = "restored_checkpoints";
 
@@ -33,7 +33,7 @@ pub struct RestoredCheckpoint {
     pub hash: String,
 }
 
-table_row! { RestoredCheckpoint in TABLE =>
+writable_row! { RestoredCheckpoint in TABLE =>
     object_kind, object_id, organization_id, position, hash
 }
 

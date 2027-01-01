@@ -13,8 +13,8 @@ pub use super::containers_removal::{
     quarantine_containers_discovery_preserving, update_unsynced_container_move_source,
 };
 use super::{
-    RepoError, TableRow, binds, exec_changed, exec_sql, query_first, req_bool, req_i64, req_text,
-    run_in_savepoint, run_sql, table_row, text_binds,
+    RepoError, TableRow, WritableRow, binds, exec_changed, exec_sql, query_first, req_bool,
+    req_i64, req_text, run_in_savepoint, run_sql, text_binds, writable_row,
 };
 
 /// Materialized local container row from `containers`.
@@ -48,7 +48,7 @@ pub struct ContainerRecord {
     pub server_updated_at: Option<String>,
 }
 
-table_row! { ContainerRecord in "containers" =>
+writable_row! { ContainerRecord in "containers" =>
     id, organization_id, parent_id, metadata_document_id, system_slot, display_name, icon,
     effective_access_level, root_lane_member, local_created_at, local_updated_at,
     server_created_at, server_updated_at

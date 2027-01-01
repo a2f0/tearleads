@@ -4,8 +4,8 @@
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{
-    RepoError, TableRow, binds, exec_changed, exec_sql, opt_text, query_all, req_text,
-    run_in_savepoint, run_sql, table_row, text_binds,
+    RepoError, TableRow, WritableRow, binds, exec_changed, exec_sql, opt_text, query_all, req_text,
+    run_in_savepoint, run_sql, text_binds, writable_row,
 };
 
 /// Sync lane key stored in `container_sync_watermarks`.
@@ -205,7 +205,7 @@ pub struct DocumentLaneRevalidation {
     pub requested_at: String,
 }
 
-table_row! { DocumentLaneRevalidation in "document_lane_revalidations" =>
+writable_row! { DocumentLaneRevalidation in "document_lane_revalidations" =>
     container_id, revision, requested_at
 }
 
@@ -226,9 +226,11 @@ pub fn request_document_lane_revalidations<S: StoragePort + ?Sized>(
     if requests.is_empty() {
         return Ok(());
     }
-    let batch: Vec<Vec<SqlValue>> = requests.iter().map(TableRow::bindings).collect();
-    let sql = DocumentLaneRevalidation::insert_sql(&format!(
-        "ON CONFLICT (container_id) DO UPDATE SET
+    let batch: Vec<Vec<SqlValue>> = requests.iter().map(WritableRow::bindings).collect();
+    let sql = DocumentLaneRevalidation::insert_sql(
+        "INSERT",
+        &format!(
+            "ON CONFLICT (container_id) DO UPDATE SET
              revision = CASE
                WHEN document_lane_revalidations.revision LIKE '{FULL_RESCAN_REVALIDATION_PREFIX}%'
                  AND excluded.revision NOT LIKE '{FULL_RESCAN_REVALIDATION_PREFIX}%'
@@ -236,7 +238,8 @@ pub fn request_document_lane_revalidations<S: StoragePort + ?Sized>(
                ELSE excluded.revision
              END,
              requested_at = excluded.requested_at"
-    ));
+        ),
+    );
     run_in_savepoint(storage, "req_lane_revalidations", |tx| {
         let _ = tx.exec_many(&sql, &batch)?;
         Ok(())

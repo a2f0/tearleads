@@ -2,7 +2,9 @@
 
 use crate::ports::StoragePort;
 
-use super::{RepoError, TableRow, exec_sql, run_in_savepoint, run_sql, table_row, text_binds};
+use super::{
+    RepoError, TableRow, WritableRow, exec_sql, run_in_savepoint, run_sql, text_binds, writable_row,
+};
 
 /// Current schema version for `organization_data_usage_snapshots`.
 pub const ORGANIZATION_DATA_USAGE_PROJECTION_VERSION: i64 = 1;
@@ -34,7 +36,7 @@ pub struct OrganizationDataUsageSnapshot {
     pub refreshed_at: String,
 }
 
-table_row! { OrganizationDataUsageSnapshot in "organization_data_usage_snapshots" =>
+writable_row! { OrganizationDataUsageSnapshot in "organization_data_usage_snapshots" =>
     organization_id, requester_user_id, projection_version, blob_count, blob_byte_length,
     document_byte_length, document_count, document_update_count, total_byte_length,
     category_breakdown_json, refreshed_at

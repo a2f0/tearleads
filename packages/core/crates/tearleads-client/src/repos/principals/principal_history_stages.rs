@@ -9,7 +9,10 @@ use super::principal_history_retention::{
 use super::principal_history_types::{
     PrincipalHistoryPrefix, PrincipalHistoryRootDelta, PrincipalHistoryStage,
 };
-use super::{RepoError, TableRow, binds, run_in_savepoint, run_sql, table_row, text_binds};
+use super::{
+    RepoError, TableRow, WritableRow, binds, run_in_savepoint, run_sql, table_row, text_binds,
+    writable_row,
+};
 
 table_row! { PrincipalHistoryPrefix in "principal_history_prefixes" =>
     scope_id, organization_id, version, identity_bundle_format, head_json, current_json,
@@ -124,7 +127,7 @@ pub fn save_principal_history_prefix<S: StoragePort + ?Sized>(
     })
 }
 
-table_row! { PrincipalHistoryStage in "principal_history_stages" =>
+writable_row! { PrincipalHistoryStage in "principal_history_stages" =>
     id, organization_id, scope_id, identity_bundle_format, current_json, after_version,
     complete, touched_at, progress, root_hash
 }

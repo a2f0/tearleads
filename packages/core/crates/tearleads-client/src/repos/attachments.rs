@@ -6,8 +6,8 @@ use crate::ports::StoragePort;
 use super::typed_places::keep_typed_places_for_attachment;
 use super::unused_files::write_row_naming_file;
 use super::{
-    RepoError, RowReader, TableRow, binds, exec_changed, exec_sql, opt_i64, opt_text, query_all,
-    req_text, row_exists, run_in_savepoint, table_row, text_binds,
+    RepoError, RowReader, TableRow, WritableRow, binds, exec_changed, exec_sql, opt_i64, opt_text,
+    query_all, req_text, row_exists, run_in_savepoint, text_binds, writable_row,
 };
 
 /// Multipart stage parameters attached to a staged pending attachment upload
@@ -258,7 +258,7 @@ pub struct AttachmentBlobProjectionRecord {
     pub detached_at: Option<String>,
 }
 
-table_row! { AttachmentBlobProjectionRecord in "document_attachment_blob_projection" =>
+writable_row! { AttachmentBlobProjectionRecord in "document_attachment_blob_projection" =>
     local_id, slot_id, blob_id, storage_key, mime_type, byte_length, content_sha256,
     updated_at, detached_at
 }
@@ -276,6 +276,7 @@ pub fn upsert_attachment_blob_projection<S: StoragePort + ?Sized>(
         storage,
         &record.storage_key,
         &AttachmentBlobProjectionRecord::insert_sql(
+            "INSERT",
             "ON CONFLICT (local_id, slot_id) DO UPDATE SET
              blob_id = excluded.blob_id,
              storage_key = excluded.storage_key,

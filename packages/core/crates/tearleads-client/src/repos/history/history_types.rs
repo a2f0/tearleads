@@ -3,7 +3,7 @@
 
 use crate::ports::SqlRow;
 
-use super::{RepoError, opt_text, req_i64, req_text, table_row};
+use super::{RepoError, opt_text, req_i64, req_text, writable_row};
 
 /// Durable full-history checkpoint row in `document_history_checkpoints`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub struct DocumentHistoryCheckpoint {
     pub updated_at: String,
 }
 
-table_row! { DocumentHistoryCheckpoint in "document_history_checkpoints" =>
+writable_row! { DocumentHistoryCheckpoint in "document_history_checkpoints" =>
     app_kind, local_id, snapshot, end_version_vector, revision, updated_at
 }
 

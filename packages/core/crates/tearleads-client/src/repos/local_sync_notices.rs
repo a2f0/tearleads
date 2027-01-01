@@ -3,8 +3,8 @@
 use crate::ports::StoragePort;
 
 use super::{
-    RepoError, TableRow, binds, exec_changed, exec_sql, opt_text, req_text, run_in_savepoint,
-    run_sql, table_row, text_binds,
+    RepoError, TableRow, WritableRow, binds, exec_changed, exec_sql, opt_text, req_text,
+    run_in_savepoint, run_sql, text_binds, writable_row,
 };
 
 /// Maximum `local_sync_notices` rows retained locally.
@@ -36,7 +36,7 @@ pub struct LocalSyncNoticeRecord {
     pub created_at: String,
 }
 
-table_row! { LocalSyncNoticeRecord in "local_sync_notices" =>
+writable_row! { LocalSyncNoticeRecord in "local_sync_notices" =>
     id, kind, organization_id, object_id, refusal_code, message, created_at
 }
 

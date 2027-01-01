@@ -3,7 +3,10 @@
 
 use crate::ports::StoragePort;
 
-use super::{RepoError, TableRow, row_exists, run_in_savepoint, run_sql, table_row, text_binds};
+use super::{
+    RepoError, TableRow, WritableRow, row_exists, run_in_savepoint, run_sql, text_binds,
+    writable_row,
+};
 
 /// Immutable organization founder pin in `organization_founders`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +21,7 @@ pub struct OrganizationFounderPin {
     pub genesis_state_hash: String,
 }
 
-table_row! { OrganizationFounderPin in "organization_founders" =>
+writable_row! { OrganizationFounderPin in "organization_founders" =>
     organization_id, user_id, signing_key_fingerprint, genesis_state_hash
 }
 

@@ -2,7 +2,10 @@
 
 use crate::ports::StoragePort;
 
-use super::{RepoError, TableRow, exec_sql, in_batches, run_in_savepoint, table_row, text_binds};
+use super::{
+    RepoError, TableRow, WritableRow, exec_sql, in_batches, run_in_savepoint, text_binds,
+    writable_row,
+};
 
 /// Persisted row in `dormant_container_metadata`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +18,7 @@ pub struct DormantContainerMetadata {
     pub retained_at: String,
 }
 
-table_row! { DormantContainerMetadata in "dormant_container_metadata" =>
+writable_row! { DormantContainerMetadata in "dormant_container_metadata" =>
     container_id, organization_id, retained_at
 }
 
