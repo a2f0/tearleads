@@ -21,7 +21,8 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   the command and result types of the coordinator (covering domain workflows,
   sync control, and all 10 live ViewModel slices), the shape checks applied to a
   command a follower tab forwards, and the explicit `status`-tagged lifecycle
-  state machine for the Rust engine worker host.
+  state machine for the Rust engine worker host. `payloadChecks.ts` is in the
+  worker bundle too, so it holds only the parts that checks are made of.
 - [`coLocatedRustWorkerProtocol.ts`](coLocatedRustWorkerProtocol.ts),
   [`coLocatedRustWorkerValidators.ts`](protocol/coLocatedRustWorkerValidators.ts),
   [`coLocatedRustRawRpcPolicy.ts`](coLocatedRustRawRpcPolicy.ts), &
@@ -50,7 +51,8 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   the async dispatchers beside it run commands over any synchronous or async
   engine host; the worker bundle only includes
   [`coLocatedRustAsyncSyncDispatch.ts`](dispatch/coLocatedRustAsyncSyncDispatch.ts)
-  for sync control.
+  for sync control, with the helpers in
+  [`commandAnswers.ts`](dispatch/commandAnswers.ts).
   `tearleads-engine-wasm`
   installs the 32-byte blob encryption key once on open (zeroized on `dispose()`)
   and wraps `EngineWasmBlobStore` inside Tearleads' v2 chunked AES-256-GCM
