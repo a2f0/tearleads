@@ -23,14 +23,15 @@ type ValidatedMiddleware<TOut extends Record<string, unknown>> =
     Response | TypedResponse
   >;
 
-export async function respondWithOrganizationJson<T extends object>(
+async function respondWithMappedErrorJson<T extends object>(
   c: Context<SessionEnv>,
   handle: (sessionUserId: string) => Promise<T>,
+  mapError: (c: Context<SessionEnv>, error: unknown) => Response | null,
 ): Promise<Response> {
   try {
-    return c.json(await handle(c.get("session").userId));
+    return c.json<T>(await handle(c.get("session").userId));
   } catch (error) {
-    const response = toOrganizationManagerErrorResponse(error);
+    const response = mapError(c, error);
     if (response) {
       return response;
     }
@@ -38,39 +39,36 @@ export async function respondWithOrganizationJson<T extends object>(
   }
 }
 
-export async function respondWithOrganizationPresentationJson<T extends object>(
+export function respondWithOrganizationJson<T extends object>(
   c: Context<SessionEnv>,
   handle: (sessionUserId: string) => Promise<T>,
 ): Promise<Response> {
-  try {
-    return c.json(await handle(c.get("session").userId));
-  } catch (error) {
-    const response = toOrganizationPresentationErrorResponse(error);
-    if (response) {
-      return response;
-    }
-    throw error;
-  }
+  return respondWithMappedErrorJson(c, handle, (_ctx, error) =>
+    toOrganizationManagerErrorResponse(error),
+  );
 }
 
-export async function respondWithOrganizationGroupMutationJson<
-  T extends object,
->(
+export function respondWithOrganizationPresentationJson<T extends object>(
   c: Context<SessionEnv>,
   handle: (sessionUserId: string) => Promise<T>,
 ): Promise<Response> {
-  try {
-    return c.json(await handle(c.get("session").userId));
-  } catch (error) {
-    const response =
-      respondToTransparencyProofError(c, error) ??
+  return respondWithMappedErrorJson(c, handle, (_ctx, error) =>
+    toOrganizationPresentationErrorResponse(error),
+  );
+}
+
+export function respondWithOrganizationGroupMutationJson<T extends object>(
+  c: Context<SessionEnv>,
+  handle: (sessionUserId: string) => Promise<T>,
+): Promise<Response> {
+  return respondWithMappedErrorJson(
+    c,
+    handle,
+    (ctx, error) =>
+      respondToTransparencyProofError(ctx, error) ??
       toPrincipalHistoryPreparationResponse(error) ??
-      toOrganizationManagerErrorResponse(error);
-    if (response) {
-      return response;
-    }
-    throw error;
-  }
+      toOrganizationManagerErrorResponse(error),
+  );
 }
 
 export function registerOrgParamRoute<TParams>(

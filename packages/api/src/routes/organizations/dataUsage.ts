@@ -1,4 +1,5 @@
 import { getOrganizationDataUsageOperation } from "@tearleads/validators/operation";
+import type { OrganizationDataUsageResponse } from "@tearleads/validators/response";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import { getOrganizationDataUsage } from "../../services/organizations/orgManager";
@@ -24,8 +25,10 @@ export function createOrganizationDataUsageRoute({
       "Invalid organizationId",
     ),
     (c, { organizationId }) =>
-      respondWithOrganizationPresentationJson(c, (sessionUserId) =>
-        getOrganizationDataUsage(runtime, organizationId, sessionUserId),
+      respondWithOrganizationPresentationJson<OrganizationDataUsageResponse>(
+        c,
+        (sessionUserId) =>
+          getOrganizationDataUsage(runtime, organizationId, sessionUserId),
       ),
   );
 

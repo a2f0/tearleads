@@ -1,4 +1,5 @@
 import { getOrganizationReadModelOperation } from "@tearleads/validators/operation";
+import type { OrganizationReadModelResponse } from "@tearleads/validators/response";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import { getOrganizationReadModel } from "../../services/organizations/orgManager";
@@ -27,13 +28,15 @@ export function createOrganizationReadModelRoute({
     queryParamsValidator(getOrganizationReadModelOperation.query),
     (c, { organizationId }, { cursor }) => {
       c.header("Cache-Control", "private, no-store");
-      return respondWithOrganizationPresentationJson(c, (sessionUserId) =>
-        getOrganizationReadModel(
-          runtime,
-          organizationId,
-          sessionUserId,
-          cursor,
-        ),
+      return respondWithOrganizationPresentationJson<OrganizationReadModelResponse>(
+        c,
+        (sessionUserId) =>
+          getOrganizationReadModel(
+            runtime,
+            organizationId,
+            sessionUserId,
+            cursor,
+          ),
       );
     },
   );

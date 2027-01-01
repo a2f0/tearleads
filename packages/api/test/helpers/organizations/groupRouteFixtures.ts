@@ -144,7 +144,6 @@ export async function setupTamperedOrganizationMember(
 ): Promise<{
   readonly organizationId: string;
   readonly outsider: TestUser;
-  readonly owner: TestUser;
 }> {
   const owner = createTestUser();
   const outsider = createTestUser();
@@ -155,7 +154,7 @@ export async function setupTamperedOrganizationMember(
     role,
     userId: outsider.userId,
   });
-  return { organizationId, outsider, owner };
+  return { organizationId, outsider };
 }
 
 export async function expectOrganizationIntegrityConflict(

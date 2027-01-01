@@ -2,6 +2,7 @@ import {
   updateOrganizationRosterEntryOperation,
   updateOrganizationRosterTwoFactorOperation,
 } from "@tearleads/validators/operation";
+import type { OrganizationDirectoryUserResponse } from "@tearleads/validators/response";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import {
@@ -36,7 +37,7 @@ export function createOrganizationRosterRoute({
       params: { readonly organizationId: string; readonly userId: string },
       sessionUserId: string,
       body: TBody,
-    ) => Promise<object>,
+    ) => Promise<OrganizationDirectoryUserResponse>,
   ) =>
     registerOrgJsonParamRoute(
       route,
@@ -45,8 +46,9 @@ export function createOrganizationRosterRoute({
       bodyValidator,
       pathParamsValidator(operation.params, "Invalid roster route"),
       (c, params, body) =>
-        respondWithOrganizationJson(c, (sessionUserId) =>
-          handle(params, sessionUserId, body),
+        respondWithOrganizationJson<OrganizationDirectoryUserResponse>(
+          c,
+          (sessionUserId) => handle(params, sessionUserId, body),
         ),
     );
 

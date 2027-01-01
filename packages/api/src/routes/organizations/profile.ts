@@ -1,4 +1,5 @@
 import { updateOrganizationProfileOperation } from "@tearleads/validators/operation";
+import type { OrganizationProfileResponse } from "@tearleads/validators/response";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import { updateOrganizationProfile } from "../../services/organizations/orgManager";
@@ -26,8 +27,15 @@ export function createOrganizationProfileRoute({
       "Invalid organizationId",
     ),
     (c, { organizationId }, body) =>
-      respondWithOrganizationJson(c, (sessionUserId) =>
-        updateOrganizationProfile(runtime, organizationId, sessionUserId, body),
+      respondWithOrganizationJson<OrganizationProfileResponse>(
+        c,
+        (sessionUserId) =>
+          updateOrganizationProfile(
+            runtime,
+            organizationId,
+            sessionUserId,
+            body,
+          ),
       ),
   );
 

@@ -3,6 +3,10 @@ import {
   deleteOrganizationGroupOperation,
   operationRoutePath,
 } from "@tearleads/validators/operation";
+import type {
+  CreateOrganizationGroupResponse,
+  DeleteOrganizationGroupResponse,
+} from "@tearleads/validators/response";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import {
@@ -35,16 +39,18 @@ export function createOrganizationMutationsRoute({
     ),
     queryParamsValidator(createOrganizationGroupOperation.query),
     (c) =>
-      respondWithOrganizationGroupMutationJson(c, (sessionUserId) =>
-        createOrganizationGroup(
-          runtime,
-          c.req.valid("param").organizationId,
-          sessionUserId,
-          c.req.valid("json"),
-          c.req.url,
-          c.req.valid("query").readModelCursor,
-          readKnownTransparencyCheckpoints(c.req.valid("header")),
-        ),
+      respondWithOrganizationGroupMutationJson<CreateOrganizationGroupResponse>(
+        c,
+        (sessionUserId) =>
+          createOrganizationGroup(
+            runtime,
+            c.req.valid("param").organizationId,
+            sessionUserId,
+            c.req.valid("json"),
+            c.req.url,
+            c.req.valid("query").readModelCursor,
+            readKnownTransparencyCheckpoints(c.req.valid("header")),
+          ),
       ),
   );
 
@@ -60,16 +66,18 @@ export function createOrganizationMutationsRoute({
     jsonRequestValidator(deleteOrganizationGroupOperation.body),
     (c) => {
       const { groupId, organizationId } = c.req.valid("param");
-      return respondWithOrganizationGroupMutationJson(c, (sessionUserId) =>
-        deleteOrganizationGroup(
-          runtime,
-          organizationId,
-          groupId,
-          sessionUserId,
-          c.req.valid("json"),
-          c.req.url,
-          readKnownTransparencyCheckpoints(c.req.valid("header")),
-        ),
+      return respondWithOrganizationGroupMutationJson<DeleteOrganizationGroupResponse>(
+        c,
+        (sessionUserId) =>
+          deleteOrganizationGroup(
+            runtime,
+            organizationId,
+            groupId,
+            sessionUserId,
+            c.req.valid("json"),
+            c.req.url,
+            readKnownTransparencyCheckpoints(c.req.valid("header")),
+          ),
       );
     },
   );
