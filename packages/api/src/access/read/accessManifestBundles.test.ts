@@ -15,6 +15,17 @@ import {
   getAccessManifestBundles,
 } from "./accessManifestStore";
 
+async function storeManifestWithoutEvent(): Promise<string> {
+  const { registration } = await registerServiceUser();
+  const manifestHash = String(registration.rootMetadataDocument.manifestHash);
+  const bundle = await getAccessManifestBundle(manifestHash, db);
+  if (!bundle) throw new Error("Missing manifest fixture");
+  await db
+    .delete(accessEvents)
+    .where(eq(accessEvents.eventHash, bundle.event.eventHash));
+  return manifestHash;
+}
+
 test("manifest bundles load their signed events in one query and preserve missing hashes", async () => {
   const { registration } = await registerServiceUser();
   const expected = [
@@ -45,13 +56,7 @@ test("manifest bundles load their signed events in one query and preserve missin
 });
 
 test("a manifest with a missing event remains an integrity error", async () => {
-  const { registration } = await registerServiceUser();
-  const manifestHash = String(registration.rootMetadataDocument.manifestHash);
-  const bundle = await getAccessManifestBundle(manifestHash, db);
-  if (!bundle) throw new Error("Missing manifest fixture");
-  await db
-    .delete(accessEvents)
-    .where(eq(accessEvents.eventHash, bundle.event.eventHash));
+  const manifestHash = await storeManifestWithoutEvent();
   await expect(getAccessManifestBundle(manifestHash, db)).rejects.toThrow(
     "Access event not found",
   );
@@ -119,13 +124,7 @@ test("a transaction reads each stored manifest bundle once", async () => {
 });
 
 test("a malformed bundle is not memoized and fails again in the same transaction", async () => {
-  const { registration } = await registerServiceUser();
-  const manifestHash = String(registration.rootMetadataDocument.manifestHash);
-  const bundle = await getAccessManifestBundle(manifestHash, db);
-  if (!bundle) throw new Error("Missing manifest fixture");
-  await db
-    .delete(accessEvents)
-    .where(eq(accessEvents.eventHash, bundle.event.eventHash));
+  const manifestHash = await storeManifestWithoutEvent();
   await db.transaction(async (tx) => {
     await expect(getAccessManifestBundle(manifestHash, tx)).rejects.toThrow(
       "Access event not found",

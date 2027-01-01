@@ -3,8 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
 import {
   createVerifiedContainerManifest,
-  createVerifiedDocumentLinkSetManifest,
-  insertContainerKeyEpoch,
+  setupDocumentTargets,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
 import { storeVerifiedAccessManifest } from "../write/accessManifestStore";
 import {
@@ -13,43 +12,14 @@ import {
 } from "./documentKekTargets";
 
 test("assertDocumentKekTargetsCurrent rejects stale target hashes", async () => {
-  const organizationId = crypto.randomUUID();
-  const documentId = crypto.randomUUID();
-  const containerId = crypto.randomUUID();
-  const firstContainerManifest = await createVerifiedContainerManifest({
-    containerId,
-    organizationId,
-    salt: "initial",
-  });
-  await storeVerifiedAccessManifest(
-    {
-      verifiedManifest: firstContainerManifest,
-    },
-    db,
-  );
-  await insertContainerKeyEpoch({
-    containerId,
-    keyEpochId: `${containerId}:key-epoch-1`,
-    manifestHash: firstContainerManifest.manifestHash,
-  });
-  const documentManifest = await createVerifiedDocumentLinkSetManifest({
-    containerManifestHashes: [firstContainerManifest.manifestHash],
-    documentId,
-    linkedContainerIds: [containerId],
-    organizationId,
-  });
-  await storeVerifiedAccessManifest(
-    {
-      verifiedManifest: documentManifest,
-    },
-    db,
-  );
+  const { documentId, firstContainer, firstContainerId, organizationId } =
+    await setupDocumentTargets(1);
   const oldTargets = await resolveCurrentDocumentKekTargets(documentId, db);
   const nextContainerManifest = await createVerifiedContainerManifest({
-    containerId,
+    containerId: firstContainerId,
     epoch: 2,
     organizationId,
-    previousManifestHash: firstContainerManifest.manifestHash,
+    previousManifestHash: firstContainer.manifestHash,
     salt: "next",
   });
   await storeVerifiedAccessManifest(

@@ -9,8 +9,8 @@ import {
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   createVerifiedContainerManifest,
-  createVerifiedDocumentLinkSetManifest,
   setupDocumentTargets,
+  storeDocumentLinkSet,
   targetEnvelopes,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
 import { getLatestCurrentDocumentContentKeyBundle } from "../read/documentContentKeyStore";
@@ -20,6 +20,22 @@ import {
   DocumentContentKeyBundleError,
   requireAndRefreshCurrentDocumentContentKeyBundle,
 } from "./documentContentKeyStore";
+
+async function expectStoredAtFirstEpoch(
+  documentId: string,
+  resolvedTargets: Awaited<ReturnType<typeof resolveCurrentDocumentKekTargets>>,
+  targets: ReturnType<typeof targetEnvelopes>,
+) {
+  const stored = await storeDocumentBundleAttempt({
+    contentKeyEpoch: 1,
+    documentId,
+    includeSignedBundle: false,
+    resolvedTargets,
+    targets,
+  });
+  expect(stored.contentKeyEpoch).toBe(1);
+  expect(stored.targets).toEqual(targets);
+}
 
 test("storeDocumentContentKeyBundle stores one canonical bundle for current targets", async () => {
   const { documentId } = await setupDocumentTargets(2);
@@ -115,7 +131,7 @@ test("storeDocumentContentKeyBundle allows additive target growth on the same co
   const { initialEnvelopes } = await storeInitialDocumentBundleForSetup(
     setup.documentId,
   );
-  const expandedManifest = await createVerifiedDocumentLinkSetManifest({
+  await storeDocumentLinkSet({
     containerManifestHashes: [
       setup.firstContainer.manifestHash,
       setup.secondContainer.manifestHash,
@@ -126,7 +142,6 @@ test("storeDocumentContentKeyBundle allows additive target growth on the same co
     organizationId: setup.organizationId,
     previousManifestHash: setup.documentManifest.manifestHash,
   });
-  await storeVerifiedAccessManifest({ verifiedManifest: expandedManifest }, db);
   const expandedTargets = await resolveCurrentDocumentKekTargets(
     setup.documentId,
     db,
@@ -146,16 +161,11 @@ test("storeDocumentContentKeyBundle allows additive target growth on the same co
     );
   });
 
-  const stored = await storeDocumentBundleAttempt({
-    contentKeyEpoch: 1,
-    documentId: setup.documentId,
-    includeSignedBundle: false,
-    resolvedTargets: expandedTargets,
-    targets: expandedEnvelopes,
-  });
-
-  expect(stored.contentKeyEpoch).toBe(1);
-  expect(stored.targets).toEqual(expandedEnvelopes);
+  await expectStoredAtFirstEpoch(
+    setup.documentId,
+    expandedTargets,
+    expandedEnvelopes,
+  );
 });
 
 test("storeDocumentContentKeyBundle refreshes same-epoch container manifest targets", async () => {
@@ -219,14 +229,9 @@ test("storeDocumentContentKeyBundle refreshes same-epoch container manifest targ
   expect(refreshedBundle.contentKeyEpoch).toBe(1);
   expect(refreshedBundle.targets).toEqual(refreshedEnvelopes);
 
-  const stored = await storeDocumentBundleAttempt({
-    contentKeyEpoch: 1,
-    documentId: setup.documentId,
-    includeSignedBundle: false,
-    resolvedTargets: refreshedTargets,
-    targets: refreshedEnvelopes,
-  });
-
-  expect(stored.contentKeyEpoch).toBe(1);
-  expect(stored.targets).toEqual(refreshedEnvelopes);
+  await expectStoredAtFirstEpoch(
+    setup.documentId,
+    refreshedTargets,
+    refreshedEnvelopes,
+  );
 });

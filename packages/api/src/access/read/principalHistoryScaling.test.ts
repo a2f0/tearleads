@@ -54,6 +54,21 @@ async function seed(principalType: "group" | "organization") {
   return { principalId, otherId, rows, user, containerId };
 }
 
+/** A group whose id an organization state also uses, at `version`. */
+async function seedGroupWithOrganizationTwin(version: number) {
+  const fixture = await seed("group");
+  const template = fixture.rows[0];
+  if (!template) throw new Error("Missing history fixture");
+  await db.insert(principalStates).values({
+    ...template,
+    id: crypto.randomUUID(),
+    principalType: "organization",
+    version,
+    stateHash: crypto.randomUUID(),
+  });
+  return fixture;
+}
+
 for (const kind of ["group", "organization"] as const) {
   test(`${kind} single-version history reads state and scoped members in one statement`, async () => {
     const fixture = await seed(kind);
@@ -105,16 +120,7 @@ for (const kind of ["group", "organization"] as const) {
 }
 
 test("one history page pins scope, lower cursor and upper version", async () => {
-  const fixture = await seed("group");
-  const template = fixture.rows[0];
-  if (!template) throw new Error("Missing history fixture");
-  await db.insert(principalStates).values({
-    ...template,
-    id: crypto.randomUUID(),
-    principalType: "organization",
-    version: 99,
-    stateHash: crypto.randomUUID(),
-  });
+  const fixture = await seedGroupWithOrganizationTwin(99);
   const queries: unknown[][] = [];
   const first = await readPrincipalHistoryPage(observeQueries(db, queries), {
     principalType: "group",
@@ -186,16 +192,7 @@ test("completed principal history cursors do not query storage", async () => {
 });
 
 test("bulk current heads transfer one row per principal, not full histories", async () => {
-  const fixture = await seed("group");
-  const first = fixture.rows[0];
-  if (!first) throw new Error("Missing head fixture");
-  await db.insert(principalStates).values({
-    ...first,
-    id: crypto.randomUUID(),
-    principalType: "organization",
-    version: 1_000,
-    stateHash: crypto.randomUUID(),
-  });
+  const fixture = await seedGroupWithOrganizationTwin(1_000);
   const queries: unknown[][] = [];
   expect(
     await getCurrentPrincipalStates("group", [], observeQueries(db, queries)),

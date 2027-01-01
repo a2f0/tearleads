@@ -30,19 +30,21 @@ async function expectRotationArtifactInsertRejected(
   );
 }
 
+const completeBridge = () => ({
+  predecessorContainerKeyEpochId: `partial:${crypto.randomUUID()}`,
+  predecessorBridgeVersion: 1,
+  predecessorBridgeSuite: "partial-artifacts-suite",
+  predecessorBridgeIv: "partial-artifacts-iv",
+  wrappedPredecessorKey: "partial-artifacts-wrapped-key",
+});
+
 test("container KEK rotation artifact columns are all present or all absent", async () => {
   // A bridge fragment without the rest of the bridge or the keyring.
   await expectRotationArtifactInsertRejected({
     predecessorContainerKeyEpochId: `partial:${crypto.randomUUID()}`,
   });
   // A complete bridge without its keyring.
-  await expectRotationArtifactInsertRejected({
-    predecessorContainerKeyEpochId: `partial:${crypto.randomUUID()}`,
-    predecessorBridgeVersion: 1,
-    predecessorBridgeSuite: "partial-artifacts-suite",
-    predecessorBridgeIv: "partial-artifacts-iv",
-    wrappedPredecessorKey: "partial-artifacts-wrapped-key",
-  });
+  await expectRotationArtifactInsertRejected(completeBridge());
   // A complete keyring without its bridge.
   await expectRotationArtifactInsertRejected({
     keyringIv: "partial-artifacts-keyring-iv",
@@ -50,11 +52,7 @@ test("container KEK rotation artifact columns are all present or all absent", as
   });
   // A keyring fragment alongside a complete bridge.
   await expectRotationArtifactInsertRejected({
-    predecessorContainerKeyEpochId: `partial:${crypto.randomUUID()}`,
-    predecessorBridgeVersion: 1,
-    predecessorBridgeSuite: "partial-artifacts-suite",
-    predecessorBridgeIv: "partial-artifacts-iv",
-    wrappedPredecessorKey: "partial-artifacts-wrapped-key",
+    ...completeBridge(),
     keyringIv: "partial-artifacts-keyring-iv",
   });
 });

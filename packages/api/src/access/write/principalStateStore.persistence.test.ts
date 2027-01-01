@@ -8,6 +8,7 @@ import {
 import {
   buildSignedPrincipalState,
   createSignedPrincipalSigner,
+  signerWithMember,
   storeSignedPrincipalState,
 } from "../../../test/helpers/accessWrite/principalStateFixtures";
 import { storePrincipalState as storeVerifiedPrincipalState } from "../../../test/helpers/principalState";
@@ -22,11 +23,7 @@ test("storeVerifiedPrincipalState persists signed state and epoch key", async ()
     principalType: "group",
     principalId,
     kemPublicKey: publicKey,
-    members: [{ userId: signer.signerUserId }, { userId: secondMemberId }],
-    projection: [
-      { userId: signer.signerUserId, role: "admin" },
-      { userId: secondMemberId, role: "member" },
-    ],
+    ...signerWithMember(signer, secondMemberId),
     signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
     signer,
   });

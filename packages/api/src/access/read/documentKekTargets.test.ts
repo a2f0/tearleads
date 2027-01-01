@@ -3,41 +3,26 @@ import { db } from "@tearleads/api-shared/postgres";
 import { computeDocumentContentKeyTargetHash } from "@tearleads/crypto";
 import {
   createVerifiedContainerManifest,
-  createVerifiedDocumentLinkSetManifest,
   insertContainerKeyEpoch,
+  setupDocumentTargets,
+  storeContainerHead,
+  storeContainerHeadPair,
+  storeDocumentLinkSet,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
 import { staleLink } from "../../../test/helpers/documents/documentKekTargetFixtures";
 import { storeVerifiedAccessManifest } from "../write/accessManifestStore";
 import { resolveCurrentDocumentKekTargets } from "./documentKekTargets";
 
 test("resolveCurrentDocumentKekTargets derives targets from linked container heads", async () => {
-  const organizationId = crypto.randomUUID();
   const documentId = crypto.randomUUID();
-  const firstContainerId = crypto.randomUUID();
-  const secondContainerId = crypto.randomUUID();
-  const firstContainer = await createVerifiedContainerManifest({
-    containerId: firstContainerId,
+  const {
+    firstContainer,
+    firstContainerId,
     organizationId,
-    salt: "first",
-  });
-  const secondContainer = await createVerifiedContainerManifest({
-    containerId: secondContainerId,
-    organizationId,
-    salt: "second",
-  });
-  await storeVerifiedAccessManifest({ verifiedManifest: firstContainer }, db);
-  await storeVerifiedAccessManifest({ verifiedManifest: secondContainer }, db);
-  await insertContainerKeyEpoch({
-    containerId: firstContainerId,
-    keyEpochId: `${firstContainerId}:key-epoch-1`,
-    manifestHash: firstContainer.manifestHash,
-  });
-  await insertContainerKeyEpoch({
-    containerId: secondContainerId,
-    keyEpochId: `${secondContainerId}:key-epoch-1`,
-    manifestHash: secondContainer.manifestHash,
-  });
-  const documentManifest = await createVerifiedDocumentLinkSetManifest({
+    secondContainer,
+    secondContainerId,
+  } = await storeContainerHeadPair();
+  const documentManifest = await storeDocumentLinkSet({
     containerManifestHashes: [
       firstContainer.manifestHash,
       secondContainer.manifestHash,
@@ -46,12 +31,6 @@ test("resolveCurrentDocumentKekTargets derives targets from linked container hea
     linkedContainerIds: [secondContainerId, firstContainerId],
     organizationId,
   });
-  await storeVerifiedAccessManifest(
-    {
-      verifiedManifest: documentManifest,
-    },
-    db,
-  );
 
   const targets = await resolveCurrentDocumentKekTargets(documentId, db);
   const expectedTargets = [
@@ -77,39 +56,17 @@ test("resolveCurrentDocumentKekTargets derives targets from linked container hea
 });
 
 test("resolveCurrentDocumentKekTargets uses the container manifest key epoch", async () => {
-  const organizationId = crypto.randomUUID();
-  const documentId = crypto.randomUUID();
-  const containerId = crypto.randomUUID();
-  const container = await createVerifiedContainerManifest({
-    containerId,
-    organizationId,
-    salt: "manifest-key-epoch",
-  });
-  const manifestKeyEpochId = `${containerId}:key-epoch-1`;
-  await storeVerifiedAccessManifest({ verifiedManifest: container }, db);
-  await insertContainerKeyEpoch({
-    containerId,
-    keyEpochId: manifestKeyEpochId,
-    manifestHash: container.manifestHash,
-  });
+  const {
+    documentId,
+    firstContainer: container,
+    firstContainerId: containerId,
+  } = await setupDocumentTargets(1);
   await insertContainerKeyEpoch({
     containerId,
     keyEpoch: 2,
     keyEpochId: `${containerId}:unreferenced-key-epoch-2`,
     manifestHash: container.manifestHash,
   });
-  const documentManifest = await createVerifiedDocumentLinkSetManifest({
-    containerManifestHashes: [container.manifestHash],
-    documentId,
-    linkedContainerIds: [containerId],
-    organizationId,
-  });
-  await storeVerifiedAccessManifest(
-    {
-      verifiedManifest: documentManifest,
-    },
-    db,
-  );
 
   const targets = await resolveCurrentDocumentKekTargets(documentId, db);
 
@@ -117,7 +74,7 @@ test("resolveCurrentDocumentKekTargets uses the container manifest key epoch", a
     {
       containerId,
       containerManifestHash: container.manifestHash,
-      containerKeyEpochId: manifestKeyEpochId,
+      containerKeyEpochId: `${containerId}:key-epoch-1`,
       containerKeyEpoch: 1,
     },
   ]);
@@ -151,18 +108,12 @@ test("resolveCurrentDocumentKekTargets rejects key epochs bound outside current 
     keyEpochId: currentKeyEpochId,
     manifestHash: initialContainer.manifestHash,
   });
-  const documentManifest = await createVerifiedDocumentLinkSetManifest({
+  await storeDocumentLinkSet({
     containerManifestHashes: [currentContainer.manifestHash],
     documentId,
     linkedContainerIds: [containerId],
     organizationId,
   });
-  await storeVerifiedAccessManifest(
-    {
-      verifiedManifest: documentManifest,
-    },
-    db,
-  );
 
   await expect(
     resolveCurrentDocumentKekTargets(documentId, db),
@@ -176,45 +127,27 @@ test("resolveCurrentDocumentKekTargets rejects linked containers with stale pare
   const childContainerId = crypto.randomUUID();
   const rootKeyEpochId = `${rootContainerId}:key-epoch-1`;
   const childKeyEpochId = `${childContainerId}:key-epoch-1`;
-  const root = await createVerifiedContainerManifest({
+  const root = await storeContainerHead({
     containerId: rootContainerId,
     containerKeyEpochId: rootKeyEpochId,
     organizationId,
     salt: "root",
   });
-  const child = await createVerifiedContainerManifest({
+  const child = await storeContainerHead({
     containerId: childContainerId,
     containerKeyEpochId: childKeyEpochId,
     organizationId,
     parentContainerId: rootContainerId,
+    parentContainerKeyEpochId: rootKeyEpochId,
     parentManifestHash: root.manifestHash,
     salt: "child",
   });
-  await storeVerifiedAccessManifest({ verifiedManifest: root }, db);
-  await storeVerifiedAccessManifest({ verifiedManifest: child }, db);
-  await insertContainerKeyEpoch({
-    containerId: rootContainerId,
-    keyEpochId: rootKeyEpochId,
-    manifestHash: root.manifestHash,
-  });
-  await insertContainerKeyEpoch({
-    containerId: childContainerId,
-    keyEpochId: childKeyEpochId,
-    manifestHash: child.manifestHash,
-    parentContainerKeyEpochId: rootKeyEpochId,
-  });
-  const documentManifest = await createVerifiedDocumentLinkSetManifest({
+  await storeDocumentLinkSet({
     containerManifestHashes: [child.manifestHash],
     documentId,
     linkedContainerIds: [childContainerId],
     organizationId,
   });
-  await storeVerifiedAccessManifest(
-    {
-      verifiedManifest: documentManifest,
-    },
-    db,
-  );
 
   await expect(
     resolveCurrentDocumentKekTargets(documentId, db),
@@ -225,7 +158,7 @@ test("resolveCurrentDocumentKekTargets rejects linked containers with stale pare
   );
 
   const rotatedRootKeyEpochId = `${rootContainerId}:key-epoch-2`;
-  const rotatedRoot = await createVerifiedContainerManifest({
+  const rotatedRoot = await storeContainerHead({
     containerId: rootContainerId,
     containerKeyEpochId: rotatedRootKeyEpochId,
     epoch: 2,
@@ -233,36 +166,22 @@ test("resolveCurrentDocumentKekTargets rejects linked containers with stale pare
     previousManifestHash: root.manifestHash,
     salt: "root-rotated",
   });
-  await storeVerifiedAccessManifest({ verifiedManifest: rotatedRoot }, db);
-  await insertContainerKeyEpoch({
-    containerId: rootContainerId,
-    keyEpoch: 2,
-    keyEpochId: rotatedRootKeyEpochId,
-    manifestHash: rotatedRoot.manifestHash,
-  });
 
   await expect(
     resolveCurrentDocumentKekTargets(documentId, db),
   ).rejects.toEqual(staleLink("parent edge", childContainerId));
 
   const rotatedChildKeyEpochId = `${childContainerId}:key-epoch-2`;
-  const rotatedChild = await createVerifiedContainerManifest({
+  await storeContainerHead({
     containerId: childContainerId,
     containerKeyEpochId: rotatedChildKeyEpochId,
     epoch: 2,
     organizationId,
     parentContainerId: rootContainerId,
+    parentContainerKeyEpochId: rotatedRootKeyEpochId,
     parentManifestHash: rotatedRoot.manifestHash,
     previousManifestHash: child.manifestHash,
     salt: "child-rotated",
-  });
-  await storeVerifiedAccessManifest({ verifiedManifest: rotatedChild }, db);
-  await insertContainerKeyEpoch({
-    containerId: childContainerId,
-    keyEpoch: 2,
-    keyEpochId: rotatedChildKeyEpochId,
-    manifestHash: rotatedChild.manifestHash,
-    parentContainerKeyEpochId: rotatedRootKeyEpochId,
   });
 
   await expect(

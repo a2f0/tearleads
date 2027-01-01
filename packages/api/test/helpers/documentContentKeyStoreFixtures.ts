@@ -385,34 +385,64 @@ export function targetEnvelopes(
   }));
 }
 
-export async function setupDocumentTargets(linkedContainerCount: 1 | 2) {
+/** Stores a container manifest as its head, with the key epoch it names. */
+export async function storeContainerHead({
+  parentContainerKeyEpochId,
+  ...input
+}: Parameters<typeof createVerifiedContainerManifest>[0] & {
+  readonly parentContainerKeyEpochId?: string;
+}) {
+  const containerKeyEpochId =
+    input.containerKeyEpochId ?? `${input.containerId}:key-epoch-1`;
+  const verifiedManifest = await createVerifiedContainerManifest({
+    ...input,
+    containerKeyEpochId,
+  });
+  await storeVerifiedAccessManifest({ verifiedManifest }, db);
+  await insertContainerKeyEpoch({
+    containerId: input.containerId,
+    keyEpoch: input.epoch ?? 1,
+    keyEpochId: containerKeyEpochId,
+    manifestHash: verifiedManifest.manifestHash,
+    parentContainerKeyEpochId: parentContainerKeyEpochId ?? null,
+  });
+  return verifiedManifest;
+}
+
+export async function storeDocumentLinkSet(
+  input: Parameters<typeof createVerifiedDocumentLinkSetManifest>[0],
+) {
+  const verifiedManifest = await createVerifiedDocumentLinkSetManifest(input);
+  await storeVerifiedAccessManifest({ verifiedManifest }, db);
+  return verifiedManifest;
+}
+
+export async function storeContainerHeadPair() {
   const organizationId = crypto.randomUUID();
-  const documentId = crypto.randomUUID();
   const firstContainerId = crypto.randomUUID();
   const secondContainerId = crypto.randomUUID();
-  const firstContainer = await createVerifiedContainerManifest({
-    containerId: firstContainerId,
+  return {
+    firstContainer: await storeContainerHead({
+      containerId: firstContainerId,
+      organizationId,
+      salt: "first",
+    }),
+    firstContainerId,
     organizationId,
-    salt: "first",
-  });
-  const secondContainer = await createVerifiedContainerManifest({
-    containerId: secondContainerId,
-    organizationId,
-    salt: "second",
-  });
+    secondContainer: await storeContainerHead({
+      containerId: secondContainerId,
+      organizationId,
+      salt: "second",
+    }),
+    secondContainerId,
+  };
+}
 
-  await storeVerifiedAccessManifest({ verifiedManifest: firstContainer }, db);
-  await storeVerifiedAccessManifest({ verifiedManifest: secondContainer }, db);
-  await insertContainerKeyEpoch({
-    containerId: firstContainerId,
-    keyEpochId: `${firstContainerId}:key-epoch-1`,
-    manifestHash: firstContainer.manifestHash,
-  });
-  await insertContainerKeyEpoch({
-    containerId: secondContainerId,
-    keyEpochId: `${secondContainerId}:key-epoch-1`,
-    manifestHash: secondContainer.manifestHash,
-  });
+export async function setupDocumentTargets(linkedContainerCount: 1 | 2) {
+  const documentId = crypto.randomUUID();
+  const containers = await storeContainerHeadPair();
+  const { firstContainer, firstContainerId, organizationId } = containers;
+  const { secondContainer, secondContainerId } = containers;
 
   const linkedContainerIds =
     linkedContainerCount === 1
@@ -422,21 +452,12 @@ export async function setupDocumentTargets(linkedContainerCount: 1 | 2) {
     linkedContainerCount === 1
       ? [firstContainer.manifestHash]
       : [firstContainer.manifestHash, secondContainer.manifestHash];
-  const documentManifest = await createVerifiedDocumentLinkSetManifest({
+  const documentManifest = await storeDocumentLinkSet({
     containerManifestHashes,
     documentId,
     linkedContainerIds,
     organizationId,
   });
-  await storeVerifiedAccessManifest({ verifiedManifest: documentManifest }, db);
 
-  return {
-    documentId,
-    firstContainer,
-    firstContainerId,
-    organizationId,
-    secondContainer,
-    secondContainerId,
-    documentManifest,
-  };
+  return { ...containers, documentId, documentManifest };
 }

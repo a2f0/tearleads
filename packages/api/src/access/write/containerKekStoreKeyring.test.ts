@@ -7,6 +7,7 @@ import type {
 } from "@tearleads/crypto";
 import {
   createContainerRotationArtifacts,
+  createContainerRotationManifests,
   verifyUserContainerKekState,
 } from "../../../test/helpers/accessWrite/containerKekFixtures";
 import { createTestContainerKekMaterial } from "../../../test/helpers/containers/containerKekMaterial";
@@ -37,12 +38,6 @@ interface RotationFixture {
 }
 
 async function createRotationFixture(): Promise<RotationFixture> {
-  const containerId = crypto.randomUUID();
-  const organizationId = crypto.randomUUID();
-  const { containerKeyEpochId: oldKeyEpochId, plaintextKek: oldKey } =
-    await createTestContainerKekMaterial({ containerId, keyEpoch: 1 });
-  const { containerKeyEpochId: newKeyEpochId, plaintextKek: newKey } =
-    await createTestContainerKekMaterial({ containerId, keyEpoch: 2 });
   const adminUserId = crypto.randomUUID();
   const adminKey = await createContainerKekStoreUserKey(adminUserId);
   const directGrants = [
@@ -52,21 +47,19 @@ async function createRotationFixture(): Promise<RotationFixture> {
       accessLevel: "admin" as const,
     },
   ];
-  const previousManifest = await createContainerManifestFixture({
+  const {
     containerId,
-    containerKeyEpochId: oldKeyEpochId,
+    currentManifest,
+    newKey,
+    newKeyEpochId,
+    oldKey,
+    oldKeyEpochId,
     organizationId,
-    directGrants,
-    salt: "keyring-previous",
-  });
-  const currentManifest = await createContainerManifestFixture({
-    containerId,
-    containerKeyEpochId: newKeyEpochId,
-    organizationId,
-    epoch: 2,
-    previousManifestHash: previousManifest.manifestHash,
-    directGrants,
-    salt: "keyring-current",
+    previousManifest,
+  } = await createContainerRotationManifests({
+    currentGrants: directGrants,
+    previousGrants: directGrants,
+    saltPrefix: "keyring",
   });
   const oldState = await verifyUserContainerKekState({
     manifest: previousManifest,
