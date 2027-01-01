@@ -8,6 +8,36 @@ import { formatPayloadAuditMarkdown } from "./payloadMarkdown";
 
 const bigPayload = (tag: string) => `${tag}_${"a".repeat(80)}`;
 
+const samplePolicy = {
+  principalType: "organization",
+  principalId: "org-12345678-aaaa",
+  version: 3,
+  stateHash: "hash-abcdef1234567890",
+};
+
+function getPolicyRequest(input: {
+  readonly authorization: string;
+  readonly knownManifestsCount: number;
+  readonly responseBody: Record<string, unknown>;
+  readonly responseBodyBytes: number;
+}) {
+  return {
+    authorization: input.authorization,
+    knownManifestsCount: input.knownManifestsCount,
+    method: "GET",
+    url: "http://localhost:3001/principals/organization/org-1/policy",
+    routeKey: "GET /principals/organization/:organizationId/policy",
+    status: 200,
+    requestBody: null,
+    requestBodyBytes: 0,
+    responseBody: JSON.stringify({
+      ...input.responseBody,
+      policy: samplePolicy,
+    }),
+    responseBodyBytes: input.responseBodyBytes,
+  };
+}
+
 test("tracks per-pane echoes, redeliveries, uploaded-then-redownloaded bytes, citations, and exact-head re-reads without leaking secrets", () => {
   const lines: string[] = [];
   const auditor = createPayloadAuditor({ write: (line) => lines.push(line) });
@@ -31,57 +61,23 @@ test("tracks per-pane echoes, redeliveries, uploaded-then-redownloaded bytes, ci
         responseBody: JSON.stringify({
           event: echoed,
           policyEvidence: serverOnly,
-          policy: {
-            principalType: "organization",
-            principalId: "org-12345678-aaaa",
-            version: 3,
-            stateHash: "hash-abcdef1234567890",
-          },
+          policy: samplePolicy,
         }),
         responseBodyBytes: 380,
       },
-      {
+      getPolicyRequest({
         authorization: "Bearer secret-token-pane-a",
         knownManifestsCount: 1,
-        method: "GET",
-        url: "http://localhost:3001/principals/organization/org-1/policy",
-        routeKey: "GET /principals/organization/:organizationId/policy",
-        status: 200,
-        requestBody: null,
-        requestBodyBytes: 0,
-        responseBody: JSON.stringify({
-          policyEvidence: serverOnly,
-          returnedUpload: uploaded,
-          policy: {
-            principalType: "organization",
-            principalId: "org-12345678-aaaa",
-            version: 3,
-            stateHash: "hash-abcdef1234567890",
-          },
-        }),
+        responseBody: { policyEvidence: serverOnly, returnedUpload: uploaded },
         responseBodyBytes: 340,
-      },
+      }),
       // Second pane receives the same bytes for the first time: NOT a redelivery.
-      {
+      getPolicyRequest({
         authorization: "Bearer secret-token-pane-b",
         knownManifestsCount: 0,
-        method: "GET",
-        url: "http://localhost:3001/principals/organization/org-1/policy",
-        routeKey: "GET /principals/organization/:organizationId/policy",
-        status: 200,
-        requestBody: null,
-        requestBodyBytes: 0,
-        responseBody: JSON.stringify({
-          policyEvidence: serverOnly,
-          policy: {
-            principalType: "organization",
-            principalId: "org-12345678-aaaa",
-            version: 3,
-            stateHash: "hash-abcdef1234567890",
-          },
-        }),
+        responseBody: { policyEvidence: serverOnly },
         responseBodyBytes: 220,
-      },
+      }),
     ],
   });
 
@@ -129,25 +125,12 @@ test("tracks per-pane echoes, redeliveries, uploaded-then-redownloaded bytes, ci
     label: "phase-2",
     startIndex: 3,
     requests: [
-      {
+      getPolicyRequest({
         authorization: "Bearer secret-token-pane-a",
         knownManifestsCount: 0,
-        method: "GET",
-        url: "http://localhost:3001/principals/organization/org-1/policy",
-        routeKey: "GET /principals/organization/:organizationId/policy",
-        status: 200,
-        requestBody: null,
-        requestBodyBytes: 0,
-        responseBody: JSON.stringify({
-          policy: {
-            principalType: "organization",
-            principalId: "org-12345678-aaaa",
-            version: 3,
-            stateHash: "hash-abcdef1234567890",
-          },
-        }),
+        responseBody: {},
         responseBodyBytes: 120,
-      },
+      }),
     ],
   });
   const withReread = summarizePayloadAudit(parsePayloadAudit(lines.join("")));

@@ -1,76 +1,49 @@
-import { readFile } from "node:fs/promises";
+import { loadCompleteProfileReport } from "../profileRunner";
+import type {
+  ProfileReportBase,
+  ProfileRunBase,
+  ProfileRunStatus,
+  RunCaptureState,
+} from "../profileSummary";
 import type { ClientSqlSummary } from "../statements/clientSqlSummary";
-import type { PhaseMetrics, TestCounts } from "./output";
+import type { PhaseMetrics } from "./output";
 import type { PayloadAuditSummary } from "./payloadAuditSummary";
 import type { RunStatements } from "./runStatements";
 import type { PhaseSummary, Range } from "./summary";
 
 /** `unprofiled`: the file passed but printed no request metrics. */
-export type CanaryRunStatus = "passed" | "failed" | "timed-out" | "unprofiled";
+export type CanaryRunStatus = ProfileRunStatus;
 
-export type RunClientSql =
-  | { readonly status: "off" }
-  | { readonly status: "missing"; readonly capture: string }
-  | {
-      readonly status: "captured";
-      readonly capture: string;
-      readonly summary: ClientSqlSummary;
-    };
+export type RunClientSql = RunCaptureState<ClientSqlSummary>;
 
-export type RunPayloadAudit =
-  | { readonly status: "off" }
-  | { readonly status: "missing"; readonly capture: string }
-  | {
-      readonly status: "captured";
-      readonly capture: string;
-      readonly summary: PayloadAuditSummary;
-    };
+export type RunPayloadAudit = RunCaptureState<PayloadAuditSummary>;
 
-export interface CanaryRun {
+export interface CanaryRun extends ProfileRunBase {
   readonly canary: string;
-  /** Relative to `packages/app`. */
-  readonly file: string;
-  /** 1-based. */
-  readonly sample: number;
-  readonly status: CanaryRunStatus;
-  readonly exitCode: number | null;
-  readonly wallMs: number;
-  readonly tests: TestCounts | null;
-  /** The run's complete output, private beside the report. */
-  readonly log: string;
   readonly phases: readonly PhaseMetrics[];
   readonly statements: RunStatements;
   readonly clientSql?: RunClientSql;
   readonly payloadAudit?: RunPayloadAudit;
 }
 
-export interface CanaryReport {
+export interface CanaryReportOptions {
+  readonly canaries: readonly string[];
+  readonly samples: number;
+  readonly statements: boolean;
+  readonly paramHash: boolean;
+  readonly clientStatements?: boolean;
+  readonly payloadAudit?: boolean;
+  readonly stacks?: boolean;
+}
+
+export interface CanaryReport
+  extends ProfileReportBase<
+    "request-volume-canaries",
+    CanaryReportOptions,
+    PhaseSummary,
+    CanaryRun
+  > {
   readonly schemaVersion: 2;
-  readonly scenario: "request-volume-canaries";
-  readonly runId: string;
-  readonly startedAt: string;
-  readonly updatedAt: string;
-  readonly status: "running" | "complete" | "failed";
-  readonly revision: string;
-  readonly dirty: boolean;
-  readonly runtime: {
-    readonly bun: string;
-    readonly platform: string;
-    readonly arch: string;
-    readonly cpu: string | null;
-  };
-  readonly options: {
-    readonly canaries: readonly string[];
-    readonly samples: number;
-    readonly statements: boolean;
-    readonly paramHash: boolean;
-    readonly clientStatements?: boolean;
-    readonly payloadAudit?: boolean;
-    readonly stacks?: boolean;
-  };
-  readonly boundary: string;
-  readonly summary: readonly PhaseSummary[];
-  readonly runs: readonly CanaryRun[];
 }
 
 /**
@@ -149,12 +122,10 @@ function upgradeV1(report: CanaryReportV1): CanaryReport {
  * canaries, which a comparison would show as removed, so it is refused.
  */
 export async function loadCanaryReport(path: string): Promise<CanaryReport> {
-  const value: unknown = JSON.parse(await readFile(path, "utf8"));
-  if (!isSavedReport(value))
-    throw new Error(`${path} is not a request-volume canary report.`);
-  if (value.status !== "complete")
-    throw new Error(
-      `${path} is a ${value.status} report; compare only complete ones.`,
-    );
+  const value = await loadCompleteProfileReport(
+    path,
+    isSavedReport,
+    "request-volume canary report",
+  );
   return value.schemaVersion === 1 ? upgradeV1(value) : value;
 }

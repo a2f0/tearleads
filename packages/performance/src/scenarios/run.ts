@@ -6,6 +6,7 @@ import {
   summarizePayloadAudit,
 } from "../canaries/payloadAuditSummary";
 import type { RunClientSql, RunPayloadAudit } from "../canaries/report";
+import { profileCaptureEnv, readCaptureSummary } from "../profileRunner";
 import { readCaptureFile } from "../statements/captureFile";
 import {
   parseClientSqlCapture,
@@ -100,48 +101,24 @@ async function readHttpSummary(
   }
 }
 
-async function readApiStatements(
+function readApiStatements(
   capturePath: string,
 ): Promise<RunScenarioStatements> {
-  const text = await readCaptureFile(capturePath).catch(() => null);
-  if (text === null) return { status: "missing", capture: capturePath };
-  try {
-    return {
-      status: "captured",
-      capture: capturePath,
-      summary: summarizeCapture(parseCapture(text)),
-    };
-  } catch {
-    return { status: "missing", capture: capturePath };
-  }
+  return readCaptureSummary(capturePath, (text) =>
+    summarizeCapture(parseCapture(text)),
+  );
 }
 
-async function readClientSql(capturePath: string): Promise<RunClientSql> {
-  const text = await readCaptureFile(capturePath).catch(() => null);
-  if (text === null) return { status: "missing", capture: capturePath };
-  try {
-    return {
-      status: "captured",
-      capture: capturePath,
-      summary: summarizeClientSqlCapture(parseClientSqlCapture(text)),
-    };
-  } catch {
-    return { status: "missing", capture: capturePath };
-  }
+function readClientSql(capturePath: string): Promise<RunClientSql> {
+  return readCaptureSummary(capturePath, (text) =>
+    summarizeClientSqlCapture(parseClientSqlCapture(text)),
+  );
 }
 
-async function readPayloadAudit(capturePath: string): Promise<RunPayloadAudit> {
-  const text = await readCaptureFile(capturePath).catch(() => null);
-  if (text === null) return { status: "missing", capture: capturePath };
-  try {
-    return {
-      status: "captured",
-      capture: capturePath,
-      summary: summarizePayloadAudit(parsePayloadAudit(text)),
-    };
-  } catch {
-    return { status: "missing", capture: capturePath };
-  }
+function readPayloadAudit(capturePath: string): Promise<RunPayloadAudit> {
+  return readCaptureSummary(capturePath, (text) =>
+    summarizePayloadAudit(parsePayloadAudit(text)),
+  );
 }
 
 function buildScenarioEnv(
@@ -165,17 +142,7 @@ function buildScenarioEnv(
     ...cleanEnv,
     API_DATABASE: apiDatabase ?? "memory",
     PERF_SCENARIO_HTTP_OUT: input.httpCapture,
-    ...(input.statements && {
-      PERF_STATEMENTS_OUT: input.statements.out,
-      PERF_STATEMENTS_PARAM_HASH: input.statements.paramHash ? "1" : "0",
-    }),
-    ...(input.clientSql && {
-      PERF_CLIENT_SQL_OUT: input.clientSql.out,
-    }),
-    ...(input.payloadAudit && {
-      PERF_PAYLOAD_AUDIT_OUT: input.payloadAudit.out,
-      PERF_PAYLOAD_AUDIT_STACKS: input.payloadAudit.stacks ? "1" : "0",
-    }),
+    ...profileCaptureEnv(input),
   };
 }
 

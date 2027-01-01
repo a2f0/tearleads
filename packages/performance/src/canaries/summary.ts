@@ -1,10 +1,17 @@
+import {
+  capturedRange,
+  diffMetricMap,
+  pairByKey,
+  type Range,
+  sameRange,
+  sortedKeys,
+  summaryPairChanged,
+  valueRange,
+} from "../profileSummary";
 import type { PhaseMetrics } from "./output";
 import { phaseStatementCount, type RunStatements } from "./runStatements";
 
-export interface Range {
-  readonly min: number;
-  readonly max: number;
-}
+export type { Range };
 
 /** One phase of one canary across every sample that printed it. */
 export interface PhaseSummary {
@@ -32,19 +39,6 @@ export interface CanarySample {
   readonly canary: string;
   readonly phases: readonly PhaseMetrics[];
   readonly statements?: RunStatements;
-}
-
-function range(values: readonly number[]): Range {
-  return { min: Math.min(...values), max: Math.max(...values) };
-}
-
-function capturedRange(counts: readonly (number | undefined)[]): Range | null {
-  const captured = counts.filter((count) => count !== undefined);
-  return captured.length === counts.length ? range(captured) : null;
-}
-
-function sortedKeys(keys: Iterable<string>): string[] {
-  return [...new Set(keys)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 function phaseKey(phase: {
@@ -96,9 +90,9 @@ export function summarizePhases(
   return [...groups.values()].map(({ phases, statements, ...identity }) => ({
     ...identity,
     samples: phases.length,
-    requests: range(phases.map((phase) => phase.total)),
-    requestBytes: range(phases.map((phase) => phase.bodyBytes.request)),
-    responseBytes: range(phases.map((phase) => phase.bodyBytes.response)),
+    requests: valueRange(phases.map((phase) => phase.total)),
+    requestBytes: valueRange(phases.map((phase) => phase.bodyBytes.request)),
+    responseBytes: valueRange(phases.map((phase) => phase.bodyBytes.response)),
     statements: capturedRange(statements),
     byRequest: Object.fromEntries(
       sortedKeys(phases.flatMap((phase) => Object.keys(phase.byRequest))).map(
@@ -107,11 +101,11 @@ export function summarizePhases(
           return [
             request,
             {
-              count: range(entries.map((entry) => entry?.count ?? 0)),
-              requestBytes: range(
+              count: valueRange(entries.map((entry) => entry?.count ?? 0)),
+              requestBytes: valueRange(
                 entries.map((entry) => entry?.bodyBytes.request ?? 0),
               ),
-              responseBytes: range(
+              responseBytes: valueRange(
                 entries.map((entry) => entry?.bodyBytes.response ?? 0),
               ),
             },
@@ -144,7 +138,6 @@ const absent: EndpointSummary = {
   requestBytes: zero,
   responseBytes: zero,
 };
-const sameRange = (a: Range, b: Range) => a.min === b.min && a.max === b.max;
 const sameEndpoint = (a: EndpointSummary, b: EndpointSummary) =>
   sameRange(a.count, b.count) &&
   sameRange(a.requestBytes, b.requestBytes) &&
@@ -155,52 +148,39 @@ export function comparePhases(
   before: readonly PhaseSummary[],
   after: readonly PhaseSummary[],
 ): PhaseChange[] {
-  const afterByKey = new Map(after.map((phase) => [phaseKey(phase), phase]));
-  const beforeKeys = new Set(before.map(phaseKey));
-  const pairs: [PhaseSummary | null, PhaseSummary | null][] = [
-    ...before.map((phase): [PhaseSummary, PhaseSummary | null] => [
-      phase,
-      afterByKey.get(phaseKey(phase)) ?? null,
-    ]),
-    ...after
-      .filter((phase) => !beforeKeys.has(phaseKey(phase)))
-      .map((phase): [null, PhaseSummary] => [null, phase]),
-  ];
-  return pairs.map(([was, now]) => {
+  return pairByKey(before, after, phaseKey).map(([was, now]) => {
     const identity = now ?? was;
     if (!identity) throw new Error("A phase pair is empty.");
-    const requests = sortedKeys([
-      ...Object.keys(was?.byRequest ?? {}),
-      ...Object.keys(now?.byRequest ?? {}),
-    ]);
     return {
       canary: identity.canary,
       label: identity.label,
       occurrence: identity.occurrence,
       before: was,
       after: now,
-      endpoints: requests
-        .map((request) => ({
-          request,
-          before: was?.byRequest[request] ?? absent,
-          after: now?.byRequest[request] ?? absent,
-        }))
-        .filter((change) => !sameEndpoint(change.before, change.after)),
+      endpoints: diffMetricMap(
+        was?.byRequest,
+        now?.byRequest,
+        absent,
+        sameEndpoint,
+      ).map(({ key, before: prev, after: next }) => ({
+        request: key,
+        before: prev,
+        after: next,
+      })),
     };
   });
 }
 
 /** Whether a pair changed in requests, bytes, or presence. */
 export function phaseChanged(change: PhaseChange): boolean {
-  const { before, after } = change;
-  if (!before || !after) return true;
-  return (
-    change.endpoints.length > 0 ||
-    !sameRange(before.requests, after.requests) ||
-    !sameRange(before.requestBytes, after.requestBytes) ||
-    !sameRange(before.responseBytes, after.responseBytes) ||
-    (before.statements !== null &&
-      after.statements !== null &&
-      !sameRange(before.statements, after.statements))
+  return summaryPairChanged(
+    change,
+    change.endpoints.length > 0,
+    (before, after) => [
+      [before.requests, after.requests],
+      [before.requestBytes, after.requestBytes],
+      [before.responseBytes, after.responseBytes],
+    ],
+    (before, after) => [[before.statements, after.statements]],
   );
 }
