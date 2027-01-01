@@ -1,5 +1,6 @@
 import {
   getContainerKekLogOperation,
+  type HttpOperation,
   isGetContainerKekLogOperationResponse,
   isListContainerDocumentLanesOperationResponse,
   isListContainerParentLanesOperationResponse,
@@ -38,15 +39,102 @@ export const containerKekLog = {
     ),
 } as const;
 
-function resultsMatchLanes(
-  lanes: ReadonlyArray<{ readonly laneId: string }>,
-  results: ReadonlyArray<{ readonly laneId: string }>,
+type LaneResultEntry = {
+  readonly laneId: string;
+  readonly failure?: {
+    readonly code?: string | undefined;
+    readonly error: string;
+    readonly status: number;
+  };
+};
+
+function resultsMatchRequestedLanes<
+  TRequested extends { readonly laneId: string },
+  TResult extends LaneResultEntry,
+>(
+  lanes: readonly TRequested[],
+  results: readonly TResult[],
+  matchesLaneResult: (requested: TRequested, result: TResult) => boolean,
 ): boolean {
-  const expectedLaneIds = new Set(lanes.map((lane) => lane.laneId));
+  if (results.length !== lanes.length) return false;
+  const requestedById = new Map(lanes.map((lane) => [lane.laneId, lane]));
+  return results.every((result) => {
+    const requested = requestedById.get(result.laneId);
+    return requested !== undefined && matchesLaneResult(requested, result);
+  });
+}
+
+function isNonAbsenceLaneFailure(
+  lane: LaneResultEntry,
+): lane is LaneResultEntry & {
+  readonly failure: NonNullable<LaneResultEntry["failure"]>;
+} {
   return (
-    results.length === lanes.length &&
-    results.every((result) => expectedLaneIds.has(result.laneId))
+    "failure" in lane &&
+    lane.failure !== undefined &&
+    !(
+      lane.failure.status === 404 &&
+      lane.failure.code === CONTAINER_NOT_FOUND_ERROR_CODE
+    )
   );
+}
+
+/**
+ * Identical concurrent batches share one silent fetch; each caller then
+ * applies its own reporting policy. A lane rejected for anything but a
+ * positive absence proof (exact 404 + `container_not_found`) is reported
+ * like the failed request it replaces.
+ */
+function createContainerLaneRoute<
+  TRequested extends { readonly laneId: string },
+  TRequest extends { readonly lanes: readonly TRequested[] },
+  TResult extends LaneResultEntry,
+  TResponse extends { readonly results: readonly TResult[] },
+  TOperation extends Pick<HttpOperation, "id" | "method" | "params" | "path">,
+>(input: {
+  readonly isOperationResponse: (value: unknown) => value is TResponse;
+  readonly matchesLaneResult: (
+    requested: TRequested,
+    result: TResult,
+  ) => boolean;
+  readonly operation: TOperation;
+  readonly path: string;
+}) {
+  const { isOperationResponse, matchesLaneResult, operation, path } = input;
+  return {
+    isResponseForRequest: (
+      request: TRequest,
+      value: unknown,
+    ): value is TResponse =>
+      isOperationResponse(value) &&
+      resultsMatchRequestedLanes(
+        request.lanes,
+        value.results,
+        matchesLaneResult,
+      ),
+    method: operation.method,
+    path,
+    settle: (
+      result: RequestResult<TResponse> | null,
+      reportErrors: boolean,
+      reportError: (message: string) => void,
+    ): TResponse | null => {
+      if (result?.ok !== true) {
+        if (reportErrors) result?.report();
+        return null;
+      }
+      if (reportErrors) {
+        for (const lane of result.data.results) {
+          if (isNonAbsenceLaneFailure(lane)) {
+            reportError(
+              `${operation.method} ${operation.path}: ${lane.failure.status} ${lane.failure.error}`,
+            );
+          }
+        }
+      }
+      return result.data;
+    },
+  } as const;
 }
 
 /**
@@ -56,116 +144,36 @@ function resultsMatchLanes(
  * whole response, as one unexpected lane id does: the listing fails, and
  * every lane the request carried is unavailable to its caller.
  */
-function documentLaneResultsMatchRequest(
-  lanes: ListContainerDocumentLanesRequest["lanes"],
-  results: ListContainerDocumentLanesResponse["results"],
-): boolean {
-  if (!resultsMatchLanes(lanes, results)) return false;
-  const requestedById = new Map(lanes.map((lane) => [lane.laneId, lane]));
-  return results.every((result) => {
-    const requested = requestedById.get(result.laneId);
-    if (!requested) return false;
+export const containerDocumentLanes = createContainerLaneRoute<
+  ListContainerDocumentLanesRequest["lanes"][number],
+  ListContainerDocumentLanesRequest,
+  ListContainerDocumentLanesResponse["results"][number],
+  ListContainerDocumentLanesResponse,
+  typeof listContainerDocumentLanesOperation
+>({
+  isOperationResponse: isListContainerDocumentLanesOperationResponse,
+  matchesLaneResult: (requested, result) => {
     if ("failure" in result) return true;
     const { heads, items } = result.page;
     return requested.headsOnly
       ? heads !== undefined && items.length === 0
       : heads === undefined;
-  });
-}
-
-export const containerDocumentLanes = {
-  isResponseForRequest: (
-    input: ListContainerDocumentLanesRequest,
-    value: unknown,
-  ): value is ListContainerDocumentLanesResponse =>
-    isListContainerDocumentLanesOperationResponse(value) &&
-    documentLaneResultsMatchRequest(input.lanes, value.results),
-  method: listContainerDocumentLanesOperation.method,
+  },
+  operation: listContainerDocumentLanesOperation,
   path: operationRequestPath(listContainerDocumentLanesOperation, {}),
-  /**
-   * Identical concurrent batches share one silent fetch; each caller then
-   * applies its own reporting policy. A lane rejected for anything but a
-   * positive absence proof is reported like the failed request it replaces.
-   */
-  settle: (
-    result: RequestResult<ListContainerDocumentLanesResponse> | null,
-    reportErrors: boolean,
-    reportError: (message: string) => void,
-  ): ListContainerDocumentLanesResponse | null => {
-    if (result?.ok !== true) {
-      if (reportErrors) result?.report();
-      return null;
-    }
-    if (reportErrors) {
-      for (const lane of result.data.results) {
-        // Only the exact 404 + absence-code pair proves the container is gone.
-        if (
-          "failure" in lane &&
-          !(
-            lane.failure.status === 404 &&
-            lane.failure.code === CONTAINER_NOT_FOUND_ERROR_CODE
-          )
-        )
-          reportError(
-            `${listContainerDocumentLanesOperation.method} ${listContainerDocumentLanesOperation.path}: ${lane.failure.status} ${lane.failure.error}`,
-          );
-      }
-    }
-    return result.data;
-  },
-} as const;
+});
 
-function parentLaneResultsMatchRequest(
-  lanes: ListContainerParentLanesRequest["lanes"],
-  results: ListContainerParentLanesResponse["results"],
-): boolean {
-  if (!resultsMatchLanes(lanes, results)) return false;
-  const requestedById = new Map(lanes.map((lane) => [lane.laneId, lane]));
-  return results.every((result) => {
-    const requested = requestedById.get(result.laneId);
-    if (!requested) return false;
-    if ("failure" in result) return true;
-    return requested.idsOnly ? "idsPage" in result : "page" in result;
-  });
-}
-
-export const containerParentLanes = {
-  isResponseForRequest: (
-    input: ListContainerParentLanesRequest,
-    value: unknown,
-  ): value is ListContainerParentLanesResponse =>
-    isListContainerParentLanesOperationResponse(value) &&
-    parentLaneResultsMatchRequest(input.lanes, value.results),
-  method: listContainerParentLanesOperation.method,
+export const containerParentLanes = createContainerLaneRoute<
+  ListContainerParentLanesRequest["lanes"][number],
+  ListContainerParentLanesRequest,
+  ListContainerParentLanesResponse["results"][number],
+  ListContainerParentLanesResponse,
+  typeof listContainerParentLanesOperation
+>({
+  isOperationResponse: isListContainerParentLanesOperationResponse,
+  matchesLaneResult: (requested, result) =>
+    "failure" in result ||
+    (requested.idsOnly ? "idsPage" in result : "page" in result),
+  operation: listContainerParentLanesOperation,
   path: operationRequestPath(listContainerParentLanesOperation, {}),
-  /**
-   * Identical concurrent batches share one silent fetch; each caller applies
-   * its own reporting policy. Non-absence lane failures are reported like the
-   * failed request they replace.
-   */
-  settle: (
-    result: RequestResult<ListContainerParentLanesResponse> | null,
-    reportErrors: boolean,
-    reportError: (message: string) => void,
-  ): ListContainerParentLanesResponse | null => {
-    if (result?.ok !== true) {
-      if (reportErrors) result?.report();
-      return null;
-    }
-    if (reportErrors) {
-      for (const lane of result.data.results) {
-        if (
-          "failure" in lane &&
-          !(
-            lane.failure.status === 404 &&
-            lane.failure.code === CONTAINER_NOT_FOUND_ERROR_CODE
-          )
-        )
-          reportError(
-            `${listContainerParentLanesOperation.method} ${listContainerParentLanesOperation.path}: ${lane.failure.status} ${lane.failure.error}`,
-          );
-      }
-    }
-    return result.data;
-  },
-} as const;
+});

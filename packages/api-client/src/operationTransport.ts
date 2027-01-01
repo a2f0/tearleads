@@ -192,7 +192,7 @@ function deriveRuntimeOperationRequestMetadata(
   };
 }
 
-export function mergeOperationRequestHeaders(
+function mergeOperationRequestHeaders(
   derived: Record<string, string> | undefined,
   overrides: Record<string, string> | undefined,
 ): Record<string, string> {
@@ -209,6 +209,54 @@ export function mergeOperationRequestHeaders(
   return merged;
 }
 
+export async function executeOperationRequest<
+  TOperation extends HttpOperation,
+  TEnvelope,
+>(
+  responseRequest: OperationResponseRequestFn,
+  surface: Parameters<typeof requireOperationTransportSurface>[1],
+  operation: TOperation,
+  input: RuntimeOperationRequestInput,
+  options: RequestResultOptions,
+  decode: (
+    request: OperationResponseRequestFn,
+    operation: TOperation,
+    response: Response,
+    path: string,
+    options: RequestResultOptions,
+    session?: AbortSignal,
+  ) => Promise<RequestResult<TEnvelope>>,
+): Promise<RequestResult<TEnvelope>> {
+  requireOperationTransportSurface(operation, surface);
+  const derived = deriveRuntimeOperationRequest(operation, input);
+  const headers = mergeOperationRequestHeaders(
+    derived.headers,
+    options.headers,
+  );
+  const requestOptions =
+    Object.keys(headers).length === 0 ? options : { ...options, headers };
+  const session = responseRequest.sessionSignal?.();
+  const result = await responseRequest(
+    derived.path,
+    derived.method,
+    derived.body,
+    requestOptions,
+    additionalOperationSuccessStatuses(operation),
+    operation,
+  );
+  if (!result.ok) {
+    return result;
+  }
+  return decode(
+    responseRequest,
+    operation,
+    result.data,
+    derived.path,
+    options,
+    session,
+  );
+}
+
 export function createJsonOperationTransport(
   responseRequest: OperationResponseRequestFn,
 ): JsonOperationTransport {
@@ -217,38 +265,18 @@ export function createJsonOperationTransport(
     input: JsonOperationRequestInput<Operation>,
     options?: RequestResultOptions,
   ): Promise<RequestResult<JsonOperationResponseEnvelope<Operation>>>;
-  async function requestResponseResult(
+  function requestResponseResult(
     operation: JsonOperation,
     input: RuntimeOperationRequestInput,
     options: RequestResultOptions = {},
   ): Promise<RequestResult<unknown>> {
-    requireOperationTransportSurface(operation, "json");
-    const derived = deriveRuntimeOperationRequest(operation, input);
-    const headers = mergeOperationRequestHeaders(
-      derived.headers,
-      options.headers,
-    );
-    const requestOptions =
-      Object.keys(headers).length === 0 ? options : { ...options, headers };
-    const session = responseRequest.sessionSignal?.();
-    const result = await responseRequest(
-      derived.path,
-      derived.method,
-      derived.body,
-      requestOptions,
-      additionalOperationSuccessStatuses(operation),
-      operation,
-    );
-    if (!result.ok) {
-      return result;
-    }
-    return decodeJsonOperationResponse(
+    return executeOperationRequest(
       responseRequest,
+      "json",
       operation,
-      result.data,
-      derived.path,
+      input,
       options,
-      session,
+      decodeJsonOperationResponse,
     );
   }
 

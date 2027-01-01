@@ -3,6 +3,7 @@ import {
   createOrganizationGroupOperation,
   deleteOrganizationGroupOperation,
   getPrincipalMemberEnvelopesOperation,
+  type JsonOperation,
 } from "@tearleads/validators/operation";
 import type {
   CommitOrganizationGroupPolicyRequest,
@@ -18,7 +19,12 @@ import {
   commitOrganizationGroupPolicy,
   getPrincipalMemberEnvelopes,
 } from "./routes/principals/policy";
-import type { RequestResult, RequestResultOptions } from "./types";
+import type { HttpMethod, RequestResult, RequestResultOptions } from "./types";
+
+interface GroupMutationRoute<TResponse> {
+  readonly isResponse: (value: unknown) => value is TResponse;
+  readonly method: HttpMethod;
+}
 
 export class PrincipalPolicyRequests {
   constructor(
@@ -53,24 +59,45 @@ export class PrincipalPolicyRequests {
     });
   }
 
+  /** A group write can change any projection's policy evidence. */
+  private async sendGroupMutation<TResponse>(
+    route: GroupMutationRoute<TResponse>,
+    operation: JsonOperation,
+    organizationId: string,
+    path: string,
+    body: unknown,
+    options: RequestResultOptions,
+  ): Promise<RequestResult<TResponse>> {
+    try {
+      return await principalHistoryRequest(this.runtime, {
+        body: JSON.stringify(body),
+        method: route.method,
+        operation,
+        options: {
+          expectedPaymentRequiredOrganizationId: organizationId,
+          ...options,
+        },
+        path,
+        validator: route.isResponse,
+      });
+    } finally {
+      this.clearWriterProjectionCaches();
+    }
+  }
+
   createResult(
     organizationId: string,
     input: CreateOrganizationGroupWithPolicyRequest,
     options: RequestResultOptions = {},
   ) {
     const { readModelCursor, ...requestOptions } = options;
-    return this.groupMutation(() =>
-      principalHistoryRequest(this.runtime, {
-        path: createOrganizationGroup.path(organizationId, readModelCursor),
-        validator: createOrganizationGroup.isResponse,
-        method: createOrganizationGroup.method,
-        body: JSON.stringify(input),
-        options: {
-          expectedPaymentRequiredOrganizationId: organizationId,
-          ...requestOptions,
-        },
-        operation: createOrganizationGroupOperation,
-      }),
+    return this.sendGroupMutation(
+      createOrganizationGroup,
+      createOrganizationGroupOperation,
+      organizationId,
+      createOrganizationGroup.path(organizationId, readModelCursor),
+      input,
+      requestOptions,
     );
   }
 
@@ -80,28 +107,14 @@ export class PrincipalPolicyRequests {
     input: DeleteOrganizationGroupRequest,
     options: RequestResultOptions = {},
   ) {
-    return this.groupMutation(() =>
-      principalHistoryRequest(this.runtime, {
-        path: deleteOrganizationGroup.path(organizationId, groupId),
-        validator: deleteOrganizationGroup.isResponse,
-        method: deleteOrganizationGroup.method,
-        body: JSON.stringify(input),
-        options: {
-          expectedPaymentRequiredOrganizationId: organizationId,
-          ...options,
-        },
-        operation: deleteOrganizationGroupOperation,
-      }),
+    return this.sendGroupMutation(
+      deleteOrganizationGroup,
+      deleteOrganizationGroupOperation,
+      organizationId,
+      deleteOrganizationGroup.path(organizationId, groupId),
+      input,
+      options,
     );
-  }
-
-  /** A group write can change any projection's policy evidence. */
-  private async groupMutation<T>(request: () => Promise<T>): Promise<T> {
-    try {
-      return await request();
-    } finally {
-      this.clearWriterProjectionCaches();
-    }
   }
 
   commitResult(
@@ -111,22 +124,17 @@ export class PrincipalPolicyRequests {
     options: RequestResultOptions = {},
   ) {
     const { readModelCursor, ...requestOptions } = options;
-    return this.groupMutation(() =>
-      principalHistoryRequest(this.runtime, {
-        path: commitOrganizationGroupPolicy.path(
-          organizationId,
-          groupId,
-          readModelCursor,
-        ),
-        validator: commitOrganizationGroupPolicy.isResponse,
-        method: commitOrganizationGroupPolicy.method,
-        body: JSON.stringify(input),
-        options: {
-          expectedPaymentRequiredOrganizationId: organizationId,
-          ...requestOptions,
-        },
-        operation: commitOrganizationGroupPolicyOperation,
-      }),
+    return this.sendGroupMutation(
+      commitOrganizationGroupPolicy,
+      commitOrganizationGroupPolicyOperation,
+      organizationId,
+      commitOrganizationGroupPolicy.path(
+        organizationId,
+        groupId,
+        readModelCursor,
+      ),
+      input,
+      requestOptions,
     );
   }
 }
