@@ -6,6 +6,7 @@
  */
 
 import { readFile } from "node:fs/promises";
+import { requireExactKeys } from "../recordReaders";
 
 export const FORMAL_VERIFICATION_SCHEMA_VERSION = 1 as const;
 
@@ -63,26 +64,6 @@ export interface FormalVerificationHistory {
   readonly schemaVersion: typeof FORMAL_VERIFICATION_SCHEMA_VERSION;
   readonly generatedAt: string;
   readonly days: readonly FormalVerificationDay[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function requireExactKeys(
-  value: unknown,
-  keys: readonly string[],
-  path: string,
-): Record<string, unknown> {
-  if (!isRecord(value)) throw new Error(`Expected object at ${path}`);
-  const expected = new Set(keys);
-  for (const key of Object.keys(value)) {
-    if (!expected.has(key)) throw new Error(`Unexpected key ${path}.${key}`);
-  }
-  for (const key of keys) {
-    if (!(key in value)) throw new Error(`Missing key ${path}.${key}`);
-  }
-  return value;
 }
 
 function isCount(value: unknown): boolean {

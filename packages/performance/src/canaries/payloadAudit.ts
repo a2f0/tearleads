@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { isRecord } from "../jsonRecord";
 
 const minTrackedStringLength = 64;
 
@@ -42,10 +43,6 @@ export interface PayloadRequestRecord {
 
 function hmacShort(key: Buffer, value: string): string {
   return createHmac("sha256", key).update(value).digest("hex").slice(0, 12);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parseJsonObject(text: string | null): Record<string, unknown> | null {

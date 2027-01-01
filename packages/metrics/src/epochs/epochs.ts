@@ -1,11 +1,12 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isRecord, requireString } from "../recordReaders";
 import {
   METRIC_SPECS,
   type MetricDirection,
   type MetricSpec,
 } from "./epochDescriptors";
-import { fieldNum, isRecord } from "./epochMetricHelpers";
+import { fieldNum } from "./epochMetricHelpers";
 
 export type StepVerdict =
   "improved" | "regressed" | "changed" | "unchanged" | "baseline" | "missing";
@@ -70,18 +71,6 @@ export interface StepDelta {
 }
 
 const EPOCH_DIR_PATTERN = /^epoch-([1-9]\d*)$/u;
-
-function requireString(
-  record: Record<string, unknown>,
-  key: string,
-  path: string,
-): string {
-  const value = record[key];
-  if (typeof value !== "string" || value.length === 0) {
-    throw new Error(`Expected non-empty string at ${path}.${key}`);
-  }
-  return value;
-}
 
 function readOptionalString(
   record: Record<string, unknown>,

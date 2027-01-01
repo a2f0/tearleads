@@ -1,4 +1,10 @@
 import { readFile } from "node:fs/promises";
+import {
+  isRecord,
+  requireIsoDate,
+  requireNonNegativeInt,
+  requireString,
+} from "./recordReaders";
 import type { LineStats } from "./tokeiParser";
 
 export const CODEBASE_LINES_SCHEMA_VERSION = 2 as const;
@@ -48,42 +54,6 @@ export interface CodebaseLinesHistory {
   readonly tokeiVersion?: string;
   readonly days: readonly CodebaseDaySnapshot[];
   readonly cleanupPasses: readonly CleanupPass[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function requireString(
-  record: Record<string, unknown>,
-  key: string,
-  path: string,
-): string {
-  const value = record[key];
-  if (typeof value !== "string" || value.length === 0) {
-    throw new Error(`Expected non-empty string at ${path}.${key}`);
-  }
-  return value;
-}
-
-function requireIsoDate(record: Record<string, unknown>, path: string): string {
-  const date = requireString(record, "date", path);
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) {
-    throw new Error(`Invalid ISO date at ${path}.date: ${date}`);
-  }
-  return date;
-}
-
-function requireNonNegativeInt(value: unknown, path: string): number {
-  if (
-    typeof value !== "number" ||
-    !Number.isInteger(value) ||
-    value < 0 ||
-    !Number.isFinite(value)
-  ) {
-    throw new Error(`Expected non-negative integer at ${path}`);
-  }
-  return value;
 }
 
 function parseLineStats(value: unknown, path: string): LineStats {

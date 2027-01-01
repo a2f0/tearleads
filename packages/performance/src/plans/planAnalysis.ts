@@ -3,6 +3,7 @@
  * FORMAT JSON)` output over top normalized queries from a statement capture.
  */
 
+import { isRecord } from "../jsonRecord";
 import type { CaptureRecord } from "../statements/recorder";
 import { normalizeSql } from "../statements/summary";
 
@@ -45,10 +46,6 @@ export function firstRawSamples(
     if (!samples.has(normalized)) samples.set(normalized, record.sql);
   }
   return samples;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**

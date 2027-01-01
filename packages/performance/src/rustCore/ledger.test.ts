@@ -80,6 +80,11 @@ describe("rustCore benchmark ledger", () => {
     );
     expect(reparsed).toEqual(appended);
 
+    const withPr = upsertBenchmarkRun(null, { ...first, pr: 4943 });
+    expect(
+      parseExistingLedger(JSON.stringify(withPr), "benchmarks.json"),
+    ).toEqual(withPr);
+
     const withInit = upsertBenchmarkRun(null, {
       ...first,
       wasm: { ...first.wasm, initMs: 9.25 },

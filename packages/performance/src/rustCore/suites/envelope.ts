@@ -76,60 +76,48 @@ async function symmetricSpecs(
     ) && sameBytes(coreOpen(sealedLarge).plaintext, large),
     "AES-256-GCM differs between @tearleads/crypto and @tearleads/core",
   );
+  const shared = { group: "AES-256-GCM", activeBackend: "js" } as const;
   return [
     {
-      id: "envelope.aes-gcm-seal-4kb",
-      group: "AES-256-GCM",
-      label: "AES-256-GCM seal (4 KB)",
+      suffix: "4kb",
+      size: "4 KB",
       iterationsPerSample: 4500,
-      activeBackend: "js",
-      runActive: async () => {
-        await encryptWithDek(small, dek);
-      },
-      runRust: () => {
-        coreSeal(small, sealedSmall.iv);
-      },
+      plaintext: small,
+      sealed: sealedSmall,
     },
     {
-      id: "envelope.aes-gcm-open-4kb",
-      group: "AES-256-GCM",
-      label: "AES-256-GCM open (4 KB)",
-      iterationsPerSample: 4500,
-      activeBackend: "js",
-      runActive: async () => {
-        await decryptWithDek(sealedSmall, dek);
-      },
-      runRust: () => {
-        coreOpen(sealedSmall);
-      },
-    },
-    {
-      id: "envelope.aes-gcm-seal-1mb",
-      group: "AES-256-GCM",
-      label: "AES-256-GCM seal (1 MiB)",
+      suffix: "1mb",
+      size: "1 MiB",
       iterationsPerSample: 180,
-      activeBackend: "js",
+      plaintext: large,
+      sealed: sealedLarge,
+    },
+  ].flatMap(({ suffix, size, iterationsPerSample, plaintext, sealed }) => [
+    {
+      ...shared,
+      id: `envelope.aes-gcm-seal-${suffix}`,
+      label: `AES-256-GCM seal (${size})`,
+      iterationsPerSample,
       runActive: async () => {
-        await encryptWithDek(large, dek);
+        await encryptWithDek(plaintext, dek);
       },
       runRust: () => {
-        coreSeal(large, sealedLarge.iv);
+        coreSeal(plaintext, sealed.iv);
       },
     },
     {
-      id: "envelope.aes-gcm-open-1mb",
-      group: "AES-256-GCM",
-      label: "AES-256-GCM open (1 MiB)",
-      iterationsPerSample: 180,
-      activeBackend: "js",
+      ...shared,
+      id: `envelope.aes-gcm-open-${suffix}`,
+      label: `AES-256-GCM open (${size})`,
+      iterationsPerSample,
       runActive: async () => {
-        await decryptWithDek(sealedLarge, dek);
+        await decryptWithDek(sealed, dek);
       },
       runRust: () => {
-        coreOpen(sealedLarge);
+        coreOpen(sealed);
       },
     },
-  ];
+  ]);
 }
 
 async function recipientSpecs(

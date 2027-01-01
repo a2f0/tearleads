@@ -74,6 +74,7 @@
         "$TURBO_ROOT$/packages/metrics/src/probes/nightlyProbes.ts",
         "$TURBO_ROOT$/packages/metrics/src/probes/nightlyProbesRegressions.ts",
         "$TURBO_ROOT$/packages/metrics/src/probes/nightlyProbesTypes.ts",
+        "$TURBO_ROOT$/packages/metrics/src/recordReaders.ts",
         "$TURBO_ROOT$/packages/metrics/src/reviews/reviews.ts",
         "$TURBO_ROOT$/packages/metrics/src/reviews/reviewsFields.ts",
         "$TURBO_ROOT$/packages/metrics/src/reviews/reviewsTypes.ts",

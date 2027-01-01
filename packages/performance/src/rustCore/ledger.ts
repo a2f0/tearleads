@@ -1,3 +1,4 @@
+import { isRecord, jsonRecord } from "../jsonRecord";
 import {
   RUST_CORE_BENCHMARK_SCHEMA_VERSION,
   type RustCoreBenchmarkLedger,
@@ -7,18 +8,13 @@ import {
 } from "./schema";
 import { summarizeRunTotals } from "./stats";
 
-function isObject(value: unknown): value is object {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function validateSuites(raw: unknown, path: string): RustCoreSuiteInfo[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new Error(`Expected non-empty suites at ${path}`);
   }
   const seen = new Set<string>();
   return raw.map((suite: unknown, index) => {
-    const id = isObject(suite) ? Reflect.get(suite, "id") : undefined;
-    const label = isObject(suite) ? Reflect.get(suite, "label") : undefined;
+    const { id, label } = jsonRecord(suite);
     if (
       typeof id !== "string" ||
       typeof label !== "string" ||
@@ -40,23 +36,25 @@ function validateOperation(
   suiteIds: ReadonlySet<string>,
   path: string,
 ): RustCoreOperationBenchmark {
-  if (!isObject(op)) {
+  if (!isRecord(op)) {
     throw new Error(`Expected object at ${path}`);
   }
-  const id = Reflect.get(op, "id");
-  const suite = Reflect.get(op, "suite");
-  const slice = Reflect.get(op, "slice");
-  const label = Reflect.get(op, "label");
-  const unit = Reflect.get(op, "unit");
-  const iterationsPerSample = Reflect.get(op, "iterationsPerSample");
-  const samples = Reflect.get(op, "samples");
-  const jsBaselineMs = Reflect.get(op, "jsBaselineMs");
-  const jsBaselineRunId = Reflect.get(op, "jsBaselineRunId");
-  const rustWasmMs = Reflect.get(op, "rustWasmMs");
-  const activeCryptoMs = Reflect.get(op, "activeCryptoMs");
-  const speedup = Reflect.get(op, "speedup");
-  const activeSpeedup = Reflect.get(op, "activeSpeedup");
-  const activeBackend = Reflect.get(op, "activeBackend");
+  const {
+    id,
+    suite,
+    slice,
+    label,
+    unit,
+    iterationsPerSample,
+    samples,
+    jsBaselineMs,
+    jsBaselineRunId,
+    rustWasmMs,
+    activeCryptoMs,
+    speedup,
+    activeSpeedup,
+    activeBackend,
+  } = op;
   if (
     typeof id !== "string" ||
     typeof suite !== "string" ||
@@ -76,7 +74,7 @@ function validateOperation(
   if (!suiteIds.has(suite)) {
     throw new Error(`Unknown suite '${suite}' at ${path}`);
   }
-  const base = {
+  const base: Omit<RustCoreOperationBenchmark, "rustWasmMs" | "speedup"> = {
     id,
     suite,
     slice,
@@ -103,45 +101,43 @@ function validateOperation(
 }
 
 function validateRunEntry(entry: unknown, path: string): RustCoreRunEntry {
-  if (!isObject(entry)) {
+  if (!isRecord(entry)) {
     throw new Error(`Expected object at ${path}`);
   }
-  const id = Reflect.get(entry, "id");
-  const label = Reflect.get(entry, "label");
-  const recordedAt = Reflect.get(entry, "recordedAt");
-  const revision = Reflect.get(entry, "revision");
-  const runtime = Reflect.get(entry, "runtime");
-  const wasm = Reflect.get(entry, "wasm");
-  const rawOps = Reflect.get(entry, "operations");
+  const {
+    id,
+    label,
+    recordedAt,
+    revision,
+    runtime,
+    wasm,
+    operations: rawOps,
+    suites: rawSuites,
+    pr: rawPr,
+  } = entry;
   if (
     typeof id !== "string" ||
     typeof label !== "string" ||
     typeof recordedAt !== "string" ||
     typeof revision !== "string" ||
-    !isObject(runtime) ||
-    !isObject(wasm) ||
+    !isRecord(runtime) ||
+    !isRecord(wasm) ||
     !Array.isArray(rawOps) ||
     rawOps.length === 0
   ) {
     throw new Error(`Malformed run entry at ${path}`);
   }
-  const suites = validateSuites(Reflect.get(entry, "suites"), `${path}.suites`);
+  const suites = validateSuites(rawSuites, `${path}.suites`);
   const suiteIds = new Set(suites.map((suite) => suite.id));
   const operations = rawOps.map((op, idx) =>
     validateOperation(op, suiteIds, `${path}.operations[${idx}]`),
   );
-  const prRaw = Reflect.get(entry, "pr");
   const pr =
-    typeof prRaw === "number" && Number.isInteger(prRaw) && prRaw > 0
-      ? prRaw
+    typeof rawPr === "number" && Number.isInteger(rawPr) && rawPr > 0
+      ? rawPr
       : undefined;
-  const bun = Reflect.get(runtime, "bun");
-  const platform = Reflect.get(runtime, "platform");
-  const arch = Reflect.get(runtime, "arch");
-  const cpuRaw = Reflect.get(runtime, "cpu");
-  const rawBytes = Reflect.get(wasm, "rawBytes");
-  const gzipBytes = Reflect.get(wasm, "gzipBytes");
-  const initMsRaw = Reflect.get(wasm, "initMs");
+  const { bun, platform, arch, cpu } = runtime;
+  const { rawBytes, gzipBytes, initMs } = wasm;
   if (
     typeof bun !== "string" ||
     typeof platform !== "string" ||
@@ -152,10 +148,8 @@ function validateRunEntry(entry: unknown, path: string): RustCoreRunEntry {
     throw new Error(`Malformed runtime/wasm metadata at ${path}`);
   }
   if (
-    initMsRaw !== undefined &&
-    (typeof initMsRaw !== "number" ||
-      !Number.isFinite(initMsRaw) ||
-      initMsRaw < 0)
+    initMs !== undefined &&
+    (typeof initMs !== "number" || !Number.isFinite(initMs) || initMs < 0)
   ) {
     throw new Error(`Malformed wasm.initMs at ${path}`);
   }
@@ -169,12 +163,12 @@ function validateRunEntry(entry: unknown, path: string): RustCoreRunEntry {
       bun,
       platform,
       arch,
-      cpu: typeof cpuRaw === "string" && cpuRaw.length > 0 ? cpuRaw : null,
+      cpu: typeof cpu === "string" && cpu.length > 0 ? cpu : null,
     },
     wasm: {
       rawBytes,
       gzipBytes,
-      ...(initMsRaw === undefined ? {} : { initMs: initMsRaw }),
+      ...(initMs === undefined ? {} : { initMs }),
     },
     ...summarizeRunTotals(operations),
     suites,
@@ -187,17 +181,15 @@ export function parseExistingLedger(
   sourcePath: string,
 ): RustCoreBenchmarkLedger {
   const parsed: unknown = JSON.parse(rawJson);
-  if (!isObject(parsed)) {
+  if (!isRecord(parsed)) {
     throw new Error(`Invalid rust-core benchmark ledger at ${sourcePath}`);
   }
-  const schemaVersion = Reflect.get(parsed, "schemaVersion");
+  const { schemaVersion, updatedAt, runs: rawRuns } = parsed;
   if (schemaVersion !== RUST_CORE_BENCHMARK_SCHEMA_VERSION) {
     throw new Error(
       `Unsupported rust-core ledger schemaVersion in ${sourcePath}: ${String(schemaVersion)}`,
     );
   }
-  const updatedAt = Reflect.get(parsed, "updatedAt");
-  const rawRuns = Reflect.get(parsed, "runs");
   if (typeof updatedAt !== "string" || !Array.isArray(rawRuns)) {
     throw new Error(`Malformed rust-core benchmark ledger at ${sourcePath}`);
   }
