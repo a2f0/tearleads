@@ -21,8 +21,8 @@ pub use super::verdicts_types::{
     set_document_reconcile_lost_ops,
 };
 use super::{
-    RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, query_all, query_first,
-    req_text, row_exists, run_in_savepoint, run_sql, text_binds,
+    RepoError, binds, exec_sql, opt_i64, opt_text, query_all, query_first, req_text, row_exists,
+    run_in_savepoint, run_sql, text_binds,
 };
 
 /// Reads the stored `document_sync_progress` row for `(app_kind, local_id)`.
@@ -118,11 +118,7 @@ pub fn list_final_void_update_ids<S: StoragePort + ?Sized>(
            WHERE document_id = ?1 AND judge = ?2
              AND (stage <> 'loro_runtime' OR COALESCE(attempts, 0) >= ?3)
            ORDER BY update_id ASC"#,
-        vec![
-            SqlValue::Text(document_id.to_owned()),
-            SqlValue::Text(judge.to_owned()),
-            SqlValue::Integer(MAX_LORO_RUNTIME_ATTEMPTS),
-        ],
+        binds![document_id, judge, MAX_LORO_RUNTIME_ATTEMPTS],
         |row| req_text(row, "document_void_updates", "update_id"),
     )
 }
@@ -294,16 +290,16 @@ fn upsert_void_rows<S: StoragePort + ?Sized>(
                    ELSE excluded.message
                  END,
                  stage = excluded.stage"#,
-            vec![
-                SqlValue::Text(input.app_kind.to_owned()),
-                SqlValue::Text(input.local_id.to_owned()),
-                SqlValue::Text(input.document_id.to_owned()),
-                SqlValue::Text(voided.update_id.clone()),
-                SqlValue::Text(voided.stage.as_str().to_owned()),
-                SqlValue::Text(voided.message.clone()),
-                opt_i64_bind(voided.attempts),
-                SqlValue::Text(input.judge.to_owned()),
-                SqlValue::Text(input.now_iso.to_owned()),
+            binds![
+                input.app_kind,
+                input.local_id,
+                input.document_id,
+                &voided.update_id,
+                voided.stage.as_str(),
+                &voided.message,
+                voided.attempts,
+                input.judge,
+                input.now_iso
             ],
         )?;
     }
@@ -322,15 +318,15 @@ fn insert_peer_preemptions<S: StoragePort + ?Sized>(
                  app_kind, local_id, document_id, update_id, peer_id,
                  writer_user_id, author_fingerprint, noticed_at
                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
-            vec![
-                SqlValue::Text(input.app_kind.to_owned()),
-                SqlValue::Text(input.local_id.to_owned()),
-                SqlValue::Text(input.document_id.to_owned()),
-                SqlValue::Text(p.update_id.clone()),
-                SqlValue::Text(p.peer_id.clone()),
-                opt_text_bind(p.writer_user_id.as_deref()),
-                opt_text_bind(p.author_fingerprint.as_deref()),
-                SqlValue::Text(input.now_iso.to_owned()),
+            binds![
+                input.app_kind,
+                input.local_id,
+                input.document_id,
+                &p.update_id,
+                &p.peer_id,
+                &p.writer_user_id,
+                &p.author_fingerprint,
+                input.now_iso
             ],
         )?;
         if res.rows_affected > 0 {
@@ -385,12 +381,12 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                      pull_sent_cursor = excluded.pull_sent_cursor,
                      reconcile_lost_ops = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.reconcile_lost_ops ELSE 0 END,
                      own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END"#,
-                vec![
-                    SqlValue::Text(input.app_kind.to_owned()),
-                    SqlValue::Text(input.local_id.to_owned()),
-                    SqlValue::Text(input.document_id.to_owned()),
-                    SqlValue::Text(premise.judge),
-                    opt_text_bind(premise.sent_cursor.as_deref()),
+                binds![
+                    input.app_kind,
+                    input.local_id,
+                    input.document_id,
+                    premise.judge,
+                    &premise.sent_cursor
                 ],
             )
         }

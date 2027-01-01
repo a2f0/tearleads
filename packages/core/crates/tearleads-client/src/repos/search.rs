@@ -10,9 +10,7 @@ use crate::persistence::search::parse_hybrid_search_query;
 use crate::ports::{SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
 
-use super::{
-    RepoError, exec_sql, opt_text_bind, req_i64, req_text, run_in_savepoint, run_sql, text_binds,
-};
+use super::{RepoError, binds, exec_sql, req_i64, req_text, run_in_savepoint, run_sql, text_binds};
 
 /// Searchable container type text indexed in `container_search_fts_word`.
 pub const CONTAINER_SEARCH_TYPE_TEXT: &str = "folder folders";
@@ -76,13 +74,13 @@ fn write_document_fts_rows<S: StoragePort + ?Sized>(
     rowid: i64,
     entry: &DocumentSearchEntry,
 ) -> Result<(), RepoError> {
-    let mut bindings = vec![
-        opt_text_bind(command),
-        SqlValue::Integer(rowid),
-        SqlValue::Text(entry.title.clone()),
-        SqlValue::Text(entry.structured_text.clone()),
-        SqlValue::Text(entry.attachment_text.clone()),
-        SqlValue::Text(entry.body_text.clone()),
+    let mut bindings = binds![
+        command,
+        rowid,
+        &entry.title,
+        &entry.structured_text,
+        &entry.attachment_text,
+        &entry.body_text
     ];
     run_sql(
         storage,
@@ -182,15 +180,15 @@ pub fn upsert_document_search_entry<S: StoragePort + ?Sized>(
                  attachment_text = excluded.attachment_text, body_text = excluded.body_text,
                  type_text = excluded.type_text, index_version = excluded.index_version,
                  snapshot_end_version = excluded.snapshot_end_version"#,
-            vec![
-                SqlValue::Text(entry.local_id.clone()),
-                SqlValue::Text(entry.title.clone()),
-                SqlValue::Text(entry.structured_text.clone()),
-                SqlValue::Text(entry.attachment_text.clone()),
-                SqlValue::Text(entry.body_text.clone()),
-                SqlValue::Text(entry.type_text.clone()),
-                SqlValue::Integer(entry.index_version),
-                SqlValue::Text(entry.snapshot_end_version.clone()),
+            binds![
+                &entry.local_id,
+                &entry.title,
+                &entry.structured_text,
+                &entry.attachment_text,
+                &entry.body_text,
+                &entry.type_text,
+                entry.index_version,
+                &entry.snapshot_end_version
             ],
         )?;
         let rowid = if let Some((rowid, _)) = stored {
@@ -227,7 +225,7 @@ pub fn delete_document_search_entry<S: StoragePort + ?Sized>(
         run_sql(
             tx,
             r#"DELETE FROM "document_search_content" WHERE search_rowid = ?1"#,
-            vec![SqlValue::Integer(rowid)],
+            binds![rowid],
         )?;
         Ok(true)
     })
@@ -297,7 +295,7 @@ fn search_hybrid<S: StoragePort + ?Sized>(
                        ORDER BY bm25("{table}", {weights}) ASC, c.{id_column} ASC
                        LIMIT ?2"#
                 ),
-                vec![SqlValue::Text(expr), SqlValue::Integer(limit_i64)],
+                binds![expr, limit_i64],
             )?;
             for row in &res.rows {
                 if results.len() >= limit {
@@ -335,11 +333,7 @@ fn write_container_fts_rows<S: StoragePort + ?Sized>(
     name: &str,
     type_text: &str,
 ) -> Result<(), RepoError> {
-    let mut bindings = vec![
-        opt_text_bind(command),
-        SqlValue::Integer(rowid),
-        SqlValue::Text(name.to_owned()),
-    ];
+    let mut bindings = binds![command, rowid, name];
     run_sql(
         storage,
         r#"INSERT INTO "container_search_fts_trigram" ("container_search_fts_trigram", rowid, name)
@@ -395,11 +389,11 @@ pub fn upsert_container_search_entry<S: StoragePort + ?Sized>(
                 r#"UPDATE "container_search_content"
                    SET source_name = ?2, name = ?3, type_text = ?4
                    WHERE search_rowid = ?1"#,
-                vec![
-                    SqlValue::Integer(rowid),
-                    SqlValue::Text(source_name.to_owned()),
-                    SqlValue::Text(normalized_name.to_owned()),
-                    SqlValue::Text(CONTAINER_SEARCH_TYPE_TEXT.to_owned()),
+                binds![
+                    rowid,
+                    source_name,
+                    normalized_name,
+                    CONTAINER_SEARCH_TYPE_TEXT
                 ],
             )?;
             rowid
@@ -443,7 +437,7 @@ pub fn delete_container_search_entry<S: StoragePort + ?Sized>(
         run_sql(
             tx,
             r#"DELETE FROM "container_search_content" WHERE search_rowid = ?1"#,
-            vec![SqlValue::Integer(rowid)],
+            binds![rowid],
         )?;
         Ok(true)
     })

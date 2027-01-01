@@ -14,7 +14,7 @@ use super::intents::{
     LocalIntentLane, LocalIntentSyncStatus, LocalSyncNoticeRecord, record_local_sync_notice,
     upsert_local_intent,
 };
-use super::{RepoError, run_sql, text_binds};
+use super::{RepoError, binds, run_sql, text_binds};
 
 /// Error message returned when adopted placement forms an unbreakable local cycle.
 pub const ADOPTED_PLACEMENT_CYCLE_ERR: &str =
@@ -215,7 +215,7 @@ pub fn cleanup_document_placement_intents_for_deleted_container<S: StoragePort +
                     WHERE lane = 'document.placement' AND id = ?1
                       AND NOT EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = ?1)"#
                 .to_owned(),
-            bindings: vec![SqlValue::Text(intent_id)],
+            bindings: binds![intent_id],
         })?;
     }
     Ok(())

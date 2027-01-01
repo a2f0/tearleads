@@ -11,10 +11,7 @@ pub use super::document_attribution_reducer::{
     compare_peer_id_numeric, reduce_verified_attribution_spans,
     reduce_verified_attribution_spans_with_baseline, sort_attribution_spans,
 };
-use super::{
-    RepoError, RowReader, exec_sql, opt_i64_bind, opt_text_bind, row_exists, run_in_savepoint,
-    text_binds,
-};
+use super::{RepoError, RowReader, binds, exec_sql, row_exists, run_in_savepoint, text_binds};
 
 const SELECT_ATTRIBUTION_SQL: &str = r#"SELECT peer_id, start_counter, end_counter, update_id,
     receive_order, writer_user_id, writer_device_id, writer_key_fingerprint,
@@ -101,26 +98,26 @@ fn encode_insert_bindings(
     local_id: &str,
     span: &VerifiedAttributionSpan,
 ) -> Vec<SqlValue> {
-    vec![
-        SqlValue::Text(app_kind.to_owned()),
-        SqlValue::Text(local_id.to_owned()),
-        SqlValue::Text(span.peer_id.clone()),
-        SqlValue::Integer(i64::from(span.start_counter)),
-        SqlValue::Integer(i64::from(span.end_counter)),
-        SqlValue::Text(span.update_id.clone()),
-        SqlValue::Integer(span.receive_order),
-        SqlValue::Text(span.writer_user_id.clone()),
-        SqlValue::Text(span.writer_device_id.clone()),
-        SqlValue::Text(span.writer_key_fingerprint.clone()),
-        SqlValue::Text(span.author_user_id.clone()),
-        SqlValue::Text(span.author_device_id.clone()),
-        SqlValue::Text(span.author_key_fingerprint.clone()),
-        SqlValue::Text(span.authority_kind.as_str().to_owned()),
-        SqlValue::Text(span.signed_at.clone()),
-        SqlValue::Text(span.server_created_at.clone()),
-        opt_text_bind(span.transparency.log_id.as_deref()),
-        opt_i64_bind(span.transparency.tree_size),
-        opt_i64_bind(span.transparency.leaf_index),
+    binds![
+        app_kind,
+        local_id,
+        &span.peer_id,
+        span.start_counter,
+        span.end_counter,
+        &span.update_id,
+        span.receive_order,
+        &span.writer_user_id,
+        &span.writer_device_id,
+        &span.writer_key_fingerprint,
+        &span.author_user_id,
+        &span.author_device_id,
+        &span.author_key_fingerprint,
+        span.authority_kind.as_str(),
+        &span.signed_at,
+        &span.server_created_at,
+        &span.transparency.log_id,
+        span.transparency.tree_size,
+        span.transparency.leaf_index
     ]
 }
 
@@ -242,13 +239,7 @@ fn apply_attribution_plan<S: StoragePort + ?Sized>(
             .backfill_server_created_at
             .iter()
             .map(|(peer_id, start_counter, ts)| {
-                span_key_binds(
-                    vec![SqlValue::Text(ts.clone())],
-                    app_kind,
-                    local_id,
-                    peer_id,
-                    *start_counter,
-                )
+                span_key_binds(binds![&ts], app_kind, local_id, peer_id, *start_counter)
             })
             .collect();
         let _ = tx.exec_many(
@@ -265,11 +256,7 @@ fn apply_attribution_plan<S: StoragePort + ?Sized>(
             .iter()
             .map(|(peer_id, start_counter, coords)| {
                 span_key_binds(
-                    vec![
-                        opt_text_bind(coords.log_id.as_deref()),
-                        opt_i64_bind(coords.tree_size),
-                        opt_i64_bind(coords.leaf_index),
-                    ],
+                    binds![&coords.log_id, coords.tree_size, coords.leaf_index],
                     app_kind,
                     local_id,
                     peer_id,

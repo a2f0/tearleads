@@ -28,7 +28,7 @@ use super::containers::{
     ContainerRecord, list_all_containers, list_unsynced_container_move_sources,
 };
 use super::listed_places::{SignedAccessInfo, list_listed_places, list_signed_access_info};
-use super::{RepoError, run_in_savepoint, text_binds};
+use super::{RepoError, binds, run_in_savepoint, text_binds};
 
 /// Defensive cycle/depth cap aligned with `MAX_CONTAINER_PATH_DEPTH` in `tearleads-engine`.
 const MAX_CONTAINER_PATH_DEPTH: usize = 100;
@@ -199,12 +199,7 @@ pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
             if !level_changed && !root_member_changed {
                 continue;
             }
-            update_rows.push(vec![
-                SqlValue::Text(derived_level.to_owned()),
-                SqlValue::Integer(i64::from(new_root_member)),
-                SqlValue::Text(now_iso.to_owned()),
-                SqlValue::Text(ctr.id.clone()),
-            ]);
+            update_rows.push(binds![derived_level, new_root_member, now_iso, &ctr.id]);
             if level_changed {
                 outcome.updated_container_ids.push(ctr.id.clone());
                 updated_levels.push((ctr.id.as_str(), derived_level));

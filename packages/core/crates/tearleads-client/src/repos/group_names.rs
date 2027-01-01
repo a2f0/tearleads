@@ -1,8 +1,8 @@
 //! Repository for `organization_group_names`: the names that this device has
 //! read out of the signed policies of an organization's custom groups.
 
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_sql, text_binds};
-use crate::ports::{SqlValue, StoragePort};
+use super::{RepoError, TableRow, binds, exec_sql, req_text, run_sql, table_row, text_binds};
+use crate::ports::StoragePort;
 
 const TABLE: &str = "organization_group_names";
 
@@ -15,6 +15,10 @@ pub struct StoredGroupName {
     pub state_hash: String,
     /// The name, or `None` if the one in that state cannot be read by anybody.
     pub name: Option<String>,
+}
+
+table_row! { StoredGroupName in TABLE =>
+    group_id, state_hash, name
 }
 
 /// The current state of a custom group, whose name was not read yet.
@@ -34,20 +38,11 @@ pub fn list_group_names<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Vec<StoredGroupName>, RepoError> {
-    let res = exec_sql(
+    StoredGroupName::all(
         storage,
-        r#"SELECT group_id, state_hash, name FROM "organization_group_names"
-           WHERE organization_id = ?1 ORDER BY group_id ASC"#,
+        "WHERE organization_id = ?1 ORDER BY group_id ASC",
         text_binds(&[organization_id]),
-    )?;
-    let stored = res.rows.iter().map(|row| {
-        Ok(StoredGroupName {
-            group_id: req_text(row, TABLE, "group_id")?,
-            state_hash: req_text(row, TABLE, "state_hash")?,
-            name: opt_text(row, TABLE, "name")?,
-        })
-    });
-    stored.collect()
+    )
 }
 
 /// Lists the custom groups of `organization_id` whose current state nobody has
@@ -96,12 +91,7 @@ pub fn save_group_name<S: StoragePort + ?Sized>(
            VALUES (?1, ?2, ?3, ?4)
            ON CONFLICT (organization_id, group_id) DO UPDATE SET
              state_hash = excluded.state_hash, name = excluded.name"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(group.group_id.clone()),
-            SqlValue::Text(group.state_hash.clone()),
-            opt_text_bind(name),
-        ],
+        binds![organization_id, &group.group_id, &group.state_hash, name],
     )
 }
 

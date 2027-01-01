@@ -299,7 +299,12 @@ fn identity_pins_device_chains_founders_retirements_and_incidents_enforce_anchor
         signing_key_fingerprint: "fp-s".to_owned(),
         genesis_state_hash: "gen-1".to_owned(),
     };
-    pin_organization_founder(&mut conn, &founder).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            pin_organization_founder(&mut conn, &founder).unwrap(),
+            founder
+        );
+    }
     assert!(matches!(
         pin_organization_founder(
             &mut conn,

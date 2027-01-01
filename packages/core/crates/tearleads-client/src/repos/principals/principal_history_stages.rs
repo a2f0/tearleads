@@ -1,6 +1,6 @@
 //! Repositories for `principal_history_prefixes` and `principal_history_stages`.
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::principal_history_retention::{
     apply_root_deltas_in_tx, reclaim_completed_stages_for_prefix_in_tx,
@@ -10,22 +10,13 @@ use super::principal_history_types::{
     PrincipalHistoryPrefix, PrincipalHistoryRootDelta, PrincipalHistoryStage,
 };
 use super::{
-    RepoError, opt_text, opt_text_bind, query_first, req_i64, req_text, run_in_savepoint, run_sql,
-    text_binds,
+    RepoError, TableRow, WritableRow, binds, run_in_savepoint, run_sql, table_row, text_binds,
+    writable_row,
 };
 
-fn parse_prefix_row(row: &SqlRow) -> Result<PrincipalHistoryPrefix, RepoError> {
-    let table = "principal_history_prefixes";
-    Ok(PrincipalHistoryPrefix {
-        scope_id: req_text(row, table, "scope_id")?,
-        organization_id: req_text(row, table, "organization_id")?,
-        version: req_i64(row, table, "version")?,
-        identity_bundle_format: req_i64(row, table, "identity_bundle_format")?,
-        head_json: req_text(row, table, "head_json")?,
-        current_json: req_text(row, table, "current_json")?,
-        progress: req_text(row, table, "progress")?,
-        root_hash: opt_text(row, table, "root_hash")?,
-    })
+table_row! { PrincipalHistoryPrefix in "principal_history_prefixes" =>
+    scope_id, organization_id, version, identity_bundle_format, head_json, current_json,
+    progress, root_hash
 }
 
 /// Reads `principal_history_prefixes` for `scope_id`.
@@ -36,15 +27,7 @@ pub fn get_principal_history_prefix<S: StoragePort + ?Sized>(
     storage: &mut S,
     scope_id: &str,
 ) -> Result<Option<PrincipalHistoryPrefix>, RepoError> {
-    query_first(
-        storage,
-        r#"SELECT scope_id, organization_id, version, identity_bundle_format,
-                  head_json, current_json, progress, root_hash
-           FROM "principal_history_prefixes"
-           WHERE scope_id = ?1"#,
-        text_binds(&[scope_id]),
-        parse_prefix_row,
-    )
+    PrincipalHistoryPrefix::first(storage, "WHERE scope_id = ?1", text_binds(&[scope_id]))
 }
 
 /// Monotonically saves a `principal_history_prefixes` row inside a `SAVEPOINT`,
@@ -95,15 +78,15 @@ pub fn save_principal_history_prefix<S: StoragePort + ?Sized>(
                  current_json = excluded.current_json,
                  progress = excluded.progress,
                  root_hash = excluded.root_hash"#,
-            vec![
-                SqlValue::Text(prefix.scope_id.clone()),
-                SqlValue::Text(prefix.organization_id.clone()),
-                SqlValue::Integer(prefix.version),
-                SqlValue::Integer(prefix.identity_bundle_format),
-                SqlValue::Text(prefix.head_json.clone()),
-                SqlValue::Text(prefix.current_json.clone()),
-                SqlValue::Text(progress),
-                opt_text_bind(prefix.root_hash.as_deref()),
+            binds![
+                &prefix.scope_id,
+                &prefix.organization_id,
+                prefix.version,
+                prefix.identity_bundle_format,
+                &prefix.head_json,
+                &prefix.current_json,
+                progress,
+                &prefix.root_hash
             ],
         )?;
         if let Some(new_root) = &prefix.root_hash {
@@ -144,21 +127,9 @@ pub fn save_principal_history_prefix<S: StoragePort + ?Sized>(
     })
 }
 
-fn parse_stage_row(row: &SqlRow) -> Result<PrincipalHistoryStage, RepoError> {
-    let mut r = super::RowReader::new(row, "principal_history_stages");
-    let rec = PrincipalHistoryStage {
-        id: r.req_text("id"),
-        organization_id: r.req_text("organization_id"),
-        scope_id: r.req_text("scope_id"),
-        identity_bundle_format: r.req_i64("identity_bundle_format"),
-        current_json: r.req_text("current_json"),
-        after_version: r.req_i64("after_version"),
-        complete: r.req_bool("complete"),
-        touched_at: r.req_i64("touched_at"),
-        progress: r.req_text("progress"),
-        root_hash: r.opt_text("root_hash"),
-    };
-    r.finish(rec)
+writable_row! { PrincipalHistoryStage in "principal_history_stages" =>
+    id, organization_id, scope_id, identity_bundle_format, current_json, after_version,
+    complete, touched_at, progress, root_hash
 }
 
 /// Reads a `principal_history_stages` row by `id`.
@@ -169,15 +140,7 @@ pub fn get_principal_history_stage<S: StoragePort + ?Sized>(
     storage: &mut S,
     id: &str,
 ) -> Result<Option<PrincipalHistoryStage>, RepoError> {
-    query_first(
-        storage,
-        r#"SELECT id, organization_id, scope_id, identity_bundle_format,
-                  current_json, after_version, complete, touched_at, progress, root_hash
-           FROM "principal_history_stages"
-           WHERE id = ?1"#,
-        text_binds(&[id]),
-        parse_stage_row,
-    )
+    PrincipalHistoryStage::first(storage, "WHERE id = ?1", text_binds(&[id]))
 }
 
 /// Saves a `principal_history_stages` row with strict CAS on `expected_previous_progress`,
@@ -200,13 +163,9 @@ pub fn save_principal_history_stage<S: StoragePort + ?Sized>(
                 stage.id
             )));
         }
-        run_sql(
+        stage.insert(
             tx,
-            r#"INSERT INTO "principal_history_stages"
-                 (id, organization_id, scope_id, identity_bundle_format,
-                  current_json, after_version, complete, touched_at, progress, root_hash)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-               ON CONFLICT (id) DO UPDATE SET
+            "ON CONFLICT (id) DO UPDATE SET
                  organization_id = excluded.organization_id,
                  scope_id = excluded.scope_id,
                  identity_bundle_format = excluded.identity_bundle_format,
@@ -215,19 +174,7 @@ pub fn save_principal_history_stage<S: StoragePort + ?Sized>(
                  complete = excluded.complete,
                  touched_at = excluded.touched_at,
                  progress = excluded.progress,
-                 root_hash = excluded.root_hash"#,
-            vec![
-                SqlValue::Text(stage.id.clone()),
-                SqlValue::Text(stage.organization_id.clone()),
-                SqlValue::Text(stage.scope_id.clone()),
-                SqlValue::Integer(stage.identity_bundle_format),
-                SqlValue::Text(stage.current_json.clone()),
-                SqlValue::Integer(stage.after_version),
-                SqlValue::Integer(i64::from(stage.complete)),
-                SqlValue::Integer(stage.touched_at),
-                SqlValue::Text(stage.progress.clone()),
-                opt_text_bind(stage.root_hash.as_deref()),
-            ],
+                 root_hash = excluded.root_hash",
         )?;
         if let Some(new_root) = &stage.root_hash {
             apply_root_deltas_in_tx(

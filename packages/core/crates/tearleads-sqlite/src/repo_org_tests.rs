@@ -205,6 +205,7 @@ fn org_provisioning_pauses_and_data_usage_snapshots() {
     let dup = OrganizationProvisioningAttempt {
         replaced_organization_id: "org-other".to_owned(),
         organization_id: "org-other-new".to_owned(),
+        created_at: "2026-02-02T00:00:00.000Z".to_owned(),
         ..attempt.clone()
     };
     assert_eq!(

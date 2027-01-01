@@ -1,11 +1,11 @@
 //! Repositories for `document_discovery_heads` and `document_listing_revalidations`.
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::document_discovery::is_discovery_generation_current;
 use super::{
-    RepoError, RowReader, exec_changed, exec_sql, query_all, query_first, req_i64, req_text,
-    run_in_savepoint, run_sql, text_binds,
+    RepoError, TableRow, WritableRow, exec_changed, exec_sql, query_first, req_i64, req_text,
+    run_in_savepoint, text_binds, writable_row,
 };
 
 /// Cached verified discovery head in `document_discovery_heads`.
@@ -21,6 +21,10 @@ pub struct DocumentDiscoveryHead {
     pub access_epoch: i64,
     /// Serialized container links JSON.
     pub links_json: String,
+}
+
+writable_row! { DocumentDiscoveryHead in "document_discovery_heads" =>
+    document_id, organization_id, manifest_hash, access_epoch, links_json
 }
 
 /// Monotonically upserts a `document_discovery_heads` row (never regresses
@@ -69,20 +73,14 @@ pub fn save_document_discovery_head<S: StoragePort + ?Sized>(
         }
         exec_changed(
             tx,
-            r#"INSERT INTO "document_discovery_heads"
-                 (document_id, organization_id, manifest_hash, access_epoch, links_json)
-               VALUES (?1, ?2, ?3, ?4, ?5)
-               ON CONFLICT (document_id, organization_id) DO UPDATE SET
+            &DocumentDiscoveryHead::insert_sql(
+                "INSERT",
+                "ON CONFLICT (document_id, organization_id) DO UPDATE SET
                  manifest_hash = excluded.manifest_hash,
                  access_epoch = excluded.access_epoch,
-                 links_json = excluded.links_json"#,
-            vec![
-                SqlValue::Text(head.document_id.clone()),
-                SqlValue::Text(head.organization_id.clone()),
-                SqlValue::Text(head.manifest_hash.clone()),
-                SqlValue::Integer(head.access_epoch),
-                SqlValue::Text(head.links_json.clone()),
-            ],
+                 links_json = excluded.links_json",
+            ),
+            head.bindings(),
         )
     })
 }
@@ -118,17 +116,7 @@ pub fn get_document_discovery_head<S: StoragePort + ?Sized>(
              )
            LIMIT 1"#,
         text_binds(&[document_id, manifest_hash]),
-        |row| {
-            let mut r = RowReader::new(row, "document_discovery_heads");
-            let rec = DocumentDiscoveryHead {
-                document_id: r.req_text("document_id"),
-                organization_id: r.req_text("organization_id"),
-                manifest_hash: r.req_text("manifest_hash"),
-                access_epoch: r.req_i64("access_epoch"),
-                links_json: r.req_text("links_json"),
-            };
-            r.finish(rec)
-        },
+        DocumentDiscoveryHead::decode,
     )
 }
 
@@ -149,17 +137,9 @@ pub struct DocumentListingRevalidation {
     pub requested_at: String,
 }
 
-fn parse_listing_reval(row: &SqlRow) -> Result<DocumentListingRevalidation, RepoError> {
-    let mut r = RowReader::new(row, "document_listing_revalidations");
-    let rec = DocumentListingRevalidation {
-        local_id: r.req_text("local_id"),
-        document_id: r.req_text("document_id"),
-        advertised_update_count: r.req_i64("advertised_update_count"),
-        advertised_access_epoch: r.req_i64("advertised_access_epoch"),
-        revision: r.req_text("revision"),
-        requested_at: r.req_text("requested_at"),
-    };
-    r.finish(rec)
+writable_row! { DocumentListingRevalidation in "document_listing_revalidations" =>
+    local_id, document_id, advertised_update_count, advertised_access_epoch, revision,
+    requested_at
 }
 
 /// Upserts `document_listing_revalidations`, preserving `revision` and
@@ -177,13 +157,7 @@ pub fn request_document_listing_revalidations<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "request_doc_listing_reval", |tx| {
         for req in requests {
-            run_sql(
-                tx,
-                r#"INSERT INTO "document_listing_revalidations"
-                     (local_id, document_id, advertised_update_count,
-                      advertised_access_epoch, revision, requested_at)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                   ON CONFLICT (local_id) DO UPDATE SET
+            req.insert(tx, "ON CONFLICT (local_id) DO UPDATE SET
                      document_id = excluded.document_id,
                      advertised_update_count = CASE
                        WHEN document_listing_revalidations.document_id = excluded.document_id
@@ -208,16 +182,7 @@ pub fn request_document_listing_revalidations<S: StoragePort + ?Sized>(
                         AND excluded.advertised_update_count <= document_listing_revalidations.advertised_update_count
                        THEN document_listing_revalidations.requested_at
                        ELSE excluded.requested_at
-                     END"#,
-                vec![
-                    SqlValue::Text(req.local_id.clone()),
-                    SqlValue::Text(req.document_id.clone()),
-                    SqlValue::Integer(req.advertised_update_count),
-                    SqlValue::Integer(req.advertised_access_epoch),
-                    SqlValue::Text(req.revision.clone()),
-                    SqlValue::Text(req.requested_at.clone()),
-                ],
-            )?;
+                     END")?;
         }
         Ok(())
     })
@@ -232,14 +197,10 @@ pub fn find_document_listing_revalidation<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
 ) -> Result<Option<DocumentListingRevalidation>, RepoError> {
-    query_first(
+    DocumentListingRevalidation::first(
         storage,
-        r#"SELECT local_id, document_id, advertised_update_count,
-                  advertised_access_epoch, revision, requested_at
-           FROM "document_listing_revalidations"
-           WHERE local_id = ?1 AND document_id = ?2"#,
+        "WHERE local_id = ?1 AND document_id = ?2",
         text_binds(&[local_id, document_id]),
-        parse_listing_reval,
     )
 }
 
@@ -250,14 +211,10 @@ pub fn find_document_listing_revalidation<S: StoragePort + ?Sized>(
 pub fn list_owed_document_listing_revalidations<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<DocumentListingRevalidation>, RepoError> {
-    query_all(
+    DocumentListingRevalidation::all(
         storage,
-        r#"SELECT local_id, document_id, advertised_update_count,
-                  advertised_access_epoch, revision, requested_at
-           FROM "document_listing_revalidations"
-           ORDER BY document_id ASC, local_id ASC"#,
+        "ORDER BY document_id ASC, local_id ASC",
         Vec::new(),
-        parse_listing_reval,
     )
 }
 

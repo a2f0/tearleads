@@ -3,7 +3,8 @@
 use crate::ports::StoragePort;
 
 use super::{
-    RepoError, exec_sql, in_batches, query_all, req_text, run_in_savepoint, run_sql, text_binds,
+    RepoError, TableRow, WritableRow, exec_sql, in_batches, run_in_savepoint, text_binds,
+    writable_row,
 };
 
 /// Persisted row in `dormant_container_metadata`.
@@ -15,6 +16,10 @@ pub struct DormantContainerMetadata {
     pub organization_id: String,
     /// ISO-8601 retention timestamp.
     pub retained_at: String,
+}
+
+writable_row! { DormantContainerMetadata in "dormant_container_metadata" =>
+    container_id, organization_id, retained_at
 }
 
 /// Retains dormant container metadata rows (`ON CONFLICT DO UPDATE`).
@@ -30,15 +35,11 @@ pub fn retain_dormant_container_metadata<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "retain_dormant_meta", |tx| {
         for row in rows {
-            run_sql(
+            row.insert(
                 tx,
-                r#"INSERT INTO "dormant_container_metadata"
-                     (container_id, organization_id, retained_at)
-                   VALUES (?1, ?2, ?3)
-                   ON CONFLICT (container_id) DO UPDATE SET
+                "ON CONFLICT (container_id) DO UPDATE SET
                      organization_id = excluded.organization_id,
-                     retained_at = excluded.retained_at"#,
-                text_binds(&[&row.container_id, &row.organization_id, &row.retained_at]),
+                     retained_at = excluded.retained_at",
             )?;
         }
         Ok(())
@@ -80,20 +81,9 @@ pub fn list_dormant_container_metadata_by_org<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Vec<DormantContainerMetadata>, RepoError> {
-    query_all(
+    DormantContainerMetadata::all(
         storage,
-        r#"SELECT container_id, organization_id, retained_at
-           FROM "dormant_container_metadata"
-           WHERE organization_id = ?1
-           ORDER BY container_id ASC"#,
+        "WHERE organization_id = ?1 ORDER BY container_id ASC",
         text_binds(&[organization_id]),
-        |row| {
-            let table = "dormant_container_metadata";
-            Ok(DormantContainerMetadata {
-                container_id: req_text(row, table, "container_id")?,
-                organization_id: req_text(row, table, "organization_id")?,
-                retained_at: req_text(row, table, "retained_at")?,
-            })
-        },
     )
 }

@@ -6,11 +6,10 @@ use std::borrow::Cow;
 use tearleads_core::canonical::{CanonicalJson, CanonicalObject, StringMap};
 
 pub use crate::backup::anchors_terminal::derive_security_incident_id;
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::{
-    RepoError, RowReader, opt_text_bind, query_all, query_first, row_exists, run_in_savepoint,
-    run_sql, text_binds,
+    RepoError, TableRow, binds, row_exists, run_in_savepoint, run_sql, table_row, text_binds,
 };
 
 /// Maximum `security_incidents` rows retained per trust domain.
@@ -71,6 +70,12 @@ pub struct SecurityIncidentRecord {
     pub last_detected_at: String,
     /// Total observed occurrence count (`>= 1`).
     pub occurrence_count: i64,
+}
+
+table_row! { SecurityIncidentRecord in "security_incidents" =>
+    id, trust_domain, code, operation, object_kind, object_id, organization_id,
+    evidence_hashes_json = "evidence_hashes", detected_at, last_detected_at,
+    occurrence_count
 }
 
 /// Serializes `evidence_hashes` to canonical JSON (UTF-16 key order, matching
@@ -146,18 +151,18 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
                      THEN 9007199254740991
                    ELSE security_incidents.occurrence_count + excluded.occurrence_count
                  END"#,
-            vec![
-                SqlValue::Text(id.clone()),
-                opt_text_bind(incident.trust_domain.as_deref()),
-                SqlValue::Text(incident.code.clone()),
-                SqlValue::Text(incident.operation.clone()),
-                SqlValue::Text(incident.object_kind.clone()),
-                opt_text_bind(incident.object_id.as_deref()),
-                opt_text_bind(incident.organization_id.as_deref()),
-                SqlValue::Text(evidence_hashes_json),
-                SqlValue::Text(incident.detected_at.clone()),
-                SqlValue::Text(incident.last_detected_at.clone()),
-                SqlValue::Integer(incident.occurrence_count),
+            binds![
+                &id,
+                &incident.trust_domain,
+                &incident.code,
+                &incident.operation,
+                &incident.object_kind,
+                &incident.object_id,
+                &incident.organization_id,
+                evidence_hashes_json,
+                &incident.detected_at,
+                &incident.last_detected_at,
+                incident.occurrence_count
             ],
         )?;
         let limit = i64::try_from(MAX_SECURITY_INCIDENTS_PER_DOMAIN).unwrap_or(1_000);
@@ -170,38 +175,10 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
                  ORDER BY last_detected_at DESC, id DESC
                  LIMIT -1 OFFSET ?2
                )"#,
-            vec![
-                opt_text_bind(incident.trust_domain.as_deref()),
-                SqlValue::Integer(limit),
-            ],
+            binds![&incident.trust_domain, limit],
         )?;
-        query_first(
-            tx,
-            r#"SELECT id, trust_domain, code, operation, object_kind, object_id,
-                      organization_id, evidence_hashes, detected_at, last_detected_at, occurrence_count
-               FROM "security_incidents" WHERE id = ?1"#,
-            vec![SqlValue::Text(id)],
-            decode_incident_row,
-        )
+        SecurityIncidentRecord::first(tx, "WHERE id = ?1", binds![id])
     })
-}
-
-fn decode_incident_row(row: &SqlRow) -> Result<SecurityIncidentRecord, RepoError> {
-    let mut r = RowReader::new(row, "security_incidents");
-    let rec = SecurityIncidentRecord {
-        id: r.req_text("id"),
-        trust_domain: r.opt_text("trust_domain"),
-        code: r.req_text("code"),
-        operation: r.req_text("operation"),
-        object_kind: r.req_text("object_kind"),
-        object_id: r.opt_text("object_id"),
-        organization_id: r.opt_text("organization_id"),
-        evidence_hashes_json: r.req_text("evidence_hashes"),
-        detected_at: r.req_text("detected_at"),
-        last_detected_at: r.req_text("last_detected_at"),
-        occurrence_count: r.req_i64("occurrence_count"),
-    };
-    r.finish(rec)
 }
 
 /// Lists persisted `security_incidents` ordered newest-first (`last_detected_at DESC, id DESC`).
@@ -216,15 +193,10 @@ pub fn list_security_incidents<S: StoragePort + ?Sized>(
         return Ok(Vec::new());
     }
     let lim = i64::try_from(limit).unwrap_or(i64::MAX);
-    query_all(
+    SecurityIncidentRecord::all(
         storage,
-        r#"SELECT id, trust_domain, code, operation, object_kind, object_id,
-                  organization_id, evidence_hashes, detected_at, last_detected_at, occurrence_count
-           FROM "security_incidents"
-           ORDER BY last_detected_at DESC, id DESC
-           LIMIT ?1"#,
-        vec![SqlValue::Integer(lim)],
-        decode_incident_row,
+        "ORDER BY last_detected_at DESC, id DESC LIMIT ?1",
+        binds![lim],
     )
 }
 

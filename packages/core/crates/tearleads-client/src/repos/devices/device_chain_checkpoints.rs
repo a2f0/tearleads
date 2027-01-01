@@ -1,10 +1,11 @@
 //! Anti-rollback checkpoints for verified user device chains
 //! (`user_device_chain_checkpoints`).
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::{
-    RepoError, RowReader, exec_sql, query_first, req_text, run_in_savepoint, run_sql, text_binds,
+    RepoError, TableRow, WritableRow, exec_sql, req_text, run_in_savepoint, text_binds,
+    writable_row,
 };
 
 /// Anti-rollback pin for verified user device chains in
@@ -27,6 +28,11 @@ pub struct UserDeviceChainCheckpoint {
     pub updated_at: String,
 }
 
+writable_row! { UserDeviceChainCheckpoint in "user_device_chain_checkpoints" =>
+    identity_trust_domain, user_id, root_signing_key_fingerprint,
+    root_recovery_key_fingerprint, version, state_hash, updated_at
+}
+
 /// Reads one `user_device_chain_checkpoints` row by full root identity key.
 ///
 /// # Errors
@@ -38,28 +44,18 @@ pub fn get_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
     root_signing_key_fingerprint: &str,
     root_recovery_key_fingerprint: &str,
 ) -> Result<Option<UserDeviceChainCheckpoint>, RepoError> {
-    query_first(
+    UserDeviceChainCheckpoint::first(
         storage,
-        r#"SELECT identity_trust_domain, user_id, root_signing_key_fingerprint, root_recovery_key_fingerprint, version, state_hash, updated_at FROM "user_device_chain_checkpoints" WHERE identity_trust_domain = ?1 AND user_id = ?2 AND root_signing_key_fingerprint = ?3 AND root_recovery_key_fingerprint = ?4"#,
+        "WHERE identity_trust_domain = ?1
+           AND user_id = ?2
+           AND root_signing_key_fingerprint = ?3
+           AND root_recovery_key_fingerprint = ?4",
         text_binds(&[
             identity_trust_domain,
             user_id,
             root_signing_key_fingerprint,
             root_recovery_key_fingerprint,
         ]),
-        |row| {
-            let mut r = RowReader::new(row, "user_device_chain_checkpoints");
-            let rec = UserDeviceChainCheckpoint {
-                identity_trust_domain: r.req_text("identity_trust_domain"),
-                user_id: r.req_text("user_id"),
-                root_signing_key_fingerprint: r.req_text("root_signing_key_fingerprint"),
-                root_recovery_key_fingerprint: r.req_text("root_recovery_key_fingerprint"),
-                version: r.req_i64("version"),
-                state_hash: r.req_text("state_hash"),
-                updated_at: r.req_text("updated_at"),
-            };
-            r.finish(rec)
-        },
     )
 }
 
@@ -142,18 +138,16 @@ pub fn advance_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
                 return Ok(existing);
             }
         }
-        run_sql(
+        candidate.insert(
             tx,
-            r#"INSERT INTO "user_device_chain_checkpoints" (identity_trust_domain, user_id, root_signing_key_fingerprint, root_recovery_key_fingerprint, version, state_hash, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (identity_trust_domain, user_id, root_signing_key_fingerprint, root_recovery_key_fingerprint) DO UPDATE SET version = excluded.version, state_hash = excluded.state_hash, updated_at = excluded.updated_at, verified_progress = NULL"#,
-            vec![
-                SqlValue::Text(candidate.identity_trust_domain.clone()),
-                SqlValue::Text(candidate.user_id.clone()),
-                SqlValue::Text(candidate.root_signing_key_fingerprint.clone()),
-                SqlValue::Text(candidate.root_recovery_key_fingerprint.clone()),
-                SqlValue::Integer(candidate.version),
-                SqlValue::Text(candidate.state_hash.clone()),
-                SqlValue::Text(candidate.updated_at.clone()),
-            ],
+            "ON CONFLICT (
+               identity_trust_domain, user_id, root_signing_key_fingerprint,
+               root_recovery_key_fingerprint
+             ) DO UPDATE SET
+               version = excluded.version,
+               state_hash = excluded.state_hash,
+               updated_at = excluded.updated_at,
+               verified_progress = NULL",
         )?;
         Ok(candidate.clone())
     })

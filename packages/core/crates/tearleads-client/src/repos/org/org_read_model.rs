@@ -25,8 +25,8 @@ pub use super::org_read_model_types::{
     OrgReadModelMode, OrgReadModelRequesterRow, OrgReadModelStateRow, ReplacedGroupMembership,
 };
 use super::{
-    RepoError, exec_sql, opt_i64, opt_text, query_first, req_text, row_exists, run_in_savepoint,
-    run_sql, text_binds,
+    RepoError, TableRow, exec_sql, opt_i64, opt_text, query_first, req_text, row_exists,
+    run_in_savepoint, run_sql, text_binds,
 };
 
 /// Loads the shared `organization_read_model_state` row for `organization_id`.
@@ -37,32 +37,10 @@ pub fn load_org_read_model_state<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Option<OrgReadModelStateRow>, RepoError> {
-    query_first(
+    OrgReadModelStateRow::first(
         storage,
-        r#"SELECT organization_id, cursor, profile_document_id, member_group_id,
-                  member_group_state_hash, organization_state_hash,
-                  organization_state_version, organization_key_epoch,
-                  organization_key_fingerprint, organization_member_count, updated_at
-           FROM "organization_read_model_state"
-           WHERE organization_id = ?1"#,
+        "WHERE organization_id = ?1",
         text_binds(&[organization_id]),
-        |row| {
-            let mut r = super::RowReader::new(row, "organization_read_model_state");
-            let rec = OrgReadModelStateRow {
-                organization_id: r.req_text("organization_id"),
-                cursor: r.req_text("cursor"),
-                profile_document_id: r.opt_text("profile_document_id"),
-                member_group_id: r.req_text("member_group_id"),
-                member_group_state_hash: r.req_text("member_group_state_hash"),
-                organization_state_hash: r.req_text("organization_state_hash"),
-                organization_state_version: r.req_i64("organization_state_version"),
-                organization_key_epoch: r.req_i64("organization_key_epoch"),
-                organization_key_fingerprint: r.req_text("organization_key_fingerprint"),
-                organization_member_count: r.req_i64("organization_member_count"),
-                updated_at: r.req_text("updated_at"),
-            };
-            r.finish(rec)
-        },
     )
 }
 

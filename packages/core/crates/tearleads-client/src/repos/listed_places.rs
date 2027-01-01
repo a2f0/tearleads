@@ -9,8 +9,7 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::container_access::normalize_effective_access_level;
 use super::{
-    RepoError, exec_sql, opt_text, opt_text_bind, query_all, query_first, req_text, run_sql,
-    text_binds,
+    RepoError, binds, exec_sql, opt_text, query_all, query_first, req_text, run_sql, text_binds,
 };
 
 const LISTED: &str = "container_listed_places";
@@ -38,10 +37,7 @@ pub fn compare_listed_place<S: StoragePort + ?Sized>(
     run_sql(
         storage,
         "INSERT OR REPLACE INTO container_listed_places(id,parent_id) VALUES(?1,?2)",
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            opt_text_bind(listed_parent_id),
-        ],
+        binds![container_id, listed_parent_id],
     )?;
     Ok(Some(signed))
 }
@@ -54,11 +50,7 @@ pub(super) fn forget_listed_place<S: StoragePort + ?Sized>(
     anywhere: bool,
 ) -> Result<(), RepoError> {
     let sql = "DELETE FROM container_listed_places WHERE id=?1 AND (?3 OR parent_id IS ?2)";
-    let bindings = vec![
-        SqlValue::Text(container_id.to_owned()),
-        opt_text_bind(parent_id),
-        SqlValue::Integer(i64::from(anywhere)),
-    ];
+    let bindings = binds![container_id, parent_id, anywhere];
     exec_sql(storage, sql, bindings).map(drop)
 }
 
@@ -218,11 +210,7 @@ pub fn record_signed_access_level<S: StoragePort + ?Sized>(
              AND (effective_access_level IS NOT ?2
                   OR direct_access_level IS NOT ?3
                   OR listed_access_level = ?2)"#,
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(level.to_owned()),
-            direct_val,
-        ],
+        binds![container_id, level, direct_val],
     )
 }
 
@@ -335,7 +323,7 @@ pub fn list_containers_with_listed_access<S: StoragePort + ?Sized>(
              AND (?1 IS NULL OR c.parent_id = ?1)
              AND (?2 IS NULL OR c.organization_id = ?2)
            ORDER BY c.id ASC"#,
-        vec![opt_text_bind(parent_id), opt_text_bind(organization_id)],
+        binds![parent_id, organization_id],
         |row| {
             Ok((
                 req_text(row, "containers", "id")?,
