@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { postContainerAction } from "../../../../test/helpers/containers/carriedRekeyStages";
 import {
   createOwnedTree,
   isPathCurrent,
@@ -7,7 +8,15 @@ import {
   createPureApiDocument,
   syncPureApiDocument,
 } from "../../../../test/helpers/documents/pureApiDocumentOps";
-import { routeApp } from "../../../routeApp";
+
+async function expectNotBelowRotationRefusal(response: Response) {
+  expect(response.status, (await response.clone().text()).slice(0, 300)).toBe(
+    409,
+  );
+  expect(await response.json()).toMatchObject({
+    error: "Carried container rekey is not below the rotated container",
+  });
+}
 
 // #2340 finding 1, continued from `documents/inaccessibleIntermediateRepair`:
 // every rotation source, the share precondition, and the shape of the owed set.
@@ -104,14 +113,12 @@ test("the owed set is the union of granted chains within the organization", asyn
     const foreignLower = await other.createChild(foreignUpper);
     await other.share(foreignLower, outsider.userId);
 
-    const refused = await routeApp.request(`/containers/${tree.rootId}/rekey`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${tree.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(await tree.bareRootRekeyRequest()),
-    });
+    const refused = await postContainerAction(
+      tree.owner.token,
+      tree.rootId,
+      "rekey",
+      await tree.bareRootRekeyRequest(),
+    );
     expect(refused.status).toBe(409);
     const body: unknown = await refused.json();
     // `shared` is owed once though two grants sit below it, and comes first.
@@ -148,41 +155,21 @@ test("carrying an ancestor's rekey is refused as not below the rotation", async 
     await tree.share(granted, writer.userId);
     const before = await tree.keksOf(granted);
 
-    const refused = await routeApp.request(`/containers/${lower}/rekey`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${tree.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    await expectNotBelowRotationRefusal(
+      await postContainerAction(tree.owner.token, lower, "rekey", {
         ...(await tree.bareRekeyRequest(lower)),
         containerRekeys: [await tree.bareRekeyRequest(upper)],
       }),
-    });
-    expect(refused.status, (await refused.clone().text()).slice(0, 300)).toBe(
-      409,
     );
-    expect(await refused.json()).toMatchObject({
-      error: "Carried container rekey is not below the rotated container",
-    });
     // Refused whole: neither rotation landed.
     expect(await tree.keksOf(granted)).toEqual(before);
 
-    const selfCarried = await routeApp.request(`/containers/${lower}/rekey`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${tree.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    await expectNotBelowRotationRefusal(
+      await postContainerAction(tree.owner.token, lower, "rekey", {
         ...(await tree.bareRekeyRequest(lower)),
         containerRekeys: [await tree.bareRekeyRequest(lower)],
       }),
-    });
-    expect(selfCarried.status).toBe(409);
-    expect(await selfCarried.json()).toMatchObject({
-      error: "Carried container rekey is not below the rotated container",
-    });
+    );
     expect(await tree.keksOf(granted)).toEqual(before);
   } finally {
     tree.close();
@@ -198,13 +185,9 @@ test("only a rotation may carry rekeys, and only as a list", async () => {
     const child = await tree.createChild(tree.rootId);
     const request = await tree.bareRekeyRequest(child);
     const share = (containerRekeys: unknown) =>
-      routeApp.request(`/containers/${child}/share`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${tree.owner.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ ...request, containerRekeys }),
+      postContainerAction(tree.owner.token, child, "share", {
+        ...request,
+        containerRekeys,
       });
     const carried = await share([request]);
     expect(carried.status).toBe(400);
@@ -240,23 +223,12 @@ test("a carried rekey in another organization is refused as not below the rotati
     await away.share(lower, outsider.userId);
     const before = await away.keksOf(lower);
 
-    const refused = await routeApp.request(`/containers/${home.rootId}/rekey`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${home.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    await expectNotBelowRotationRefusal(
+      await postContainerAction(home.owner.token, home.rootId, "rekey", {
         ...(await home.bareRootRekeyRequest()),
         containerRekeys: [await away.bareRekeyRequestAs(home.owner, upper)],
       }),
-    });
-    expect(refused.status, (await refused.clone().text()).slice(0, 300)).toBe(
-      409,
     );
-    expect(await refused.json()).toMatchObject({
-      error: "Carried container rekey is not below the rotated container",
-    });
     expect(await away.keksOf(lower)).toEqual(before);
   } finally {
     home.close();
@@ -282,14 +254,12 @@ test("a grant on an unrelated branch owes a rotation nothing", async () => {
     await tree.share(leftLower, writer.userId);
     await tree.share(rightLower, writer.userId);
 
-    const refused = await routeApp.request(`/containers/${left}/rekey`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${tree.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(await tree.bareRekeyRequest(left)),
-    });
+    const refused = await postContainerAction(
+      tree.owner.token,
+      left,
+      "rekey",
+      await tree.bareRekeyRequest(left),
+    );
     expect(refused.status).toBe(409);
     // Only the left chain; nothing under `right` is owed or named.
     expect(await refused.json()).toMatchObject({
@@ -298,21 +268,12 @@ test("a grant on an unrelated branch owes a rotation nothing", async () => {
 
     // Nor may the rotation carry a rekey from that branch: a sibling's
     // descendant is not below `left`, however much it shares.
-    const sibling = await routeApp.request(`/containers/${left}/rekey`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${tree.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    await expectNotBelowRotationRefusal(
+      await postContainerAction(tree.owner.token, left, "rekey", {
         ...(await tree.bareRekeyRequest(left)),
         containerRekeys: [await tree.bareRekeyRequest(rightUpper)],
       }),
-    });
-    expect(sibling.status).toBe(409);
-    expect(await sibling.json()).toMatchObject({
-      error: "Carried container rekey is not below the rotated container",
-    });
+    );
   } finally {
     tree.close();
   }

@@ -2,20 +2,21 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { carriedRekeyStages } from "@tearleads/api-shared/schema";
 import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
-import {
-  CARRIED_REKEY_STAGE_ERROR_CODES,
-  isContainerRotationResponse,
-} from "@tearleads/validators/response";
+import { CARRIED_REKEY_STAGE_ERROR_CODES } from "@tearleads/validators/response";
 import { MAX_STAGED_CARRIED_REKEYS_CHUNK } from "@tearleads/validators/util";
 import { eq, inArray } from "drizzle-orm";
 import {
   createContainerRotationStage,
   expectCarriedRekeyStageStatus,
+  findCarriedRekeyStageIds,
   getCarriedRekeyStageRequest,
+  promoteContainerRotationWithStage,
   rekeyContainerWithStage,
+  signChildRekeyRequest,
+  stageRootChildRotation,
+  uploadCarriedRekeyStageChunk,
   uploadCarriedRekeyStageChunkRequest,
 } from "../../../../test/helpers/containers/carriedRekeyStages";
-import { buildRekeyRequest } from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   createChild,
@@ -28,16 +29,21 @@ import {
   createOwnedTree,
   isPathCurrent,
 } from "../../../../test/helpers/containers/ownedContainerTree";
-import {
-  buildBareRekeyMutation,
-  fetchContainerProjection,
-} from "../../../../test/helpers/containers/pureApiContainerOps";
+import { buildBareRekeyMutation } from "../../../../test/helpers/containers/pureApiContainerOps";
 import { withStoredContainerMutation } from "../../../../test/helpers/containers/storedContainerMutation";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { putGroupPrincipalPolicy } from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 import { registeredUser } from "../../../../test/helpers/registerUser";
 import { getCurrentContainerKeyEpoch } from "../../../access/read/containerKekStore";
 import { cleanupExpiredCarriedRekeyStagesWorkflow } from "../../../workflows/containers/carriedRekeyStages";
+
+async function expectStageRefusal(
+  response: Response,
+  expected: Record<string, unknown>,
+) {
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject(expected);
+}
 
 test("container rotation streams 65 staged entries across two 64-row pages in exact seqIndex order", async () => {
   const tree = await createOwnedTree(1);
@@ -57,20 +63,15 @@ test("container rotation streams 65 staged entries across two 64-row pages in ex
 
   const rootRekey = await buildBareRekeyMutation(tree.owner, tree.rootId);
   const entries = await Promise.all(
-    children.map(async (containerId) => {
-      const projection = await fetchContainerProjection(
-        tree.owner,
-        containerId,
-      );
-      const request = await buildRekeyRequest({
+    children.map(async (containerId) => ({
+      containerId,
+      request: await signChildRekeyRequest({
+        childId: containerId,
+        parentBundle: rootRekey.bundle,
         parentKekState: rootRekey.kekState,
-        previous: projection.bundle,
-        previousContainerPath: [rootRekey.bundle, projection.bundle],
-        previousKekState: projection.kekState,
         signer: tree.owner,
-      });
-      return { containerId, request };
-    }),
+      }),
+    })),
   );
 
   const stage = await createContainerRotationStage(tree.owner.token, {
@@ -79,46 +80,32 @@ test("container rotation streams 65 staged entries across two 64-row pages in ex
     targetContainerId: tree.rootId,
   });
   // Upload in two chunks: 64 entries + 1 entry.
-  const afterChunk1 = await expectCarriedRekeyStageStatus(
-    await uploadCarriedRekeyStageChunkRequest(
-      tree.owner.token,
-      stage.stageId,
-      entries.slice(0, MAX_STAGED_CARRIED_REKEYS_CHUNK),
-    ),
-    200,
+  const afterChunk1 = await uploadCarriedRekeyStageChunk(
+    tree.owner.token,
+    stage.stageId,
+    entries.slice(0, MAX_STAGED_CARRIED_REKEYS_CHUNK),
   );
   expect(afterChunk1.stagedContainerIds).toHaveLength(
     MAX_STAGED_CARRIED_REKEYS_CHUNK,
   );
   expect(afterChunk1.missingContainerIds).toEqual([lastChild]);
 
-  const afterChunk2 = await expectCarriedRekeyStageStatus(
-    await uploadCarriedRekeyStageChunkRequest(
-      tree.owner.token,
-      stage.stageId,
-      entries.slice(MAX_STAGED_CARRIED_REKEYS_CHUNK),
-    ),
-    200,
+  const afterChunk2 = await uploadCarriedRekeyStageChunk(
+    tree.owner.token,
+    stage.stageId,
+    entries.slice(MAX_STAGED_CARRIED_REKEYS_CHUNK),
   );
   expect(afterChunk2.missingContainerIds).toEqual([]);
   expect(afterChunk2.staleContainerIds).toEqual([]);
 
-  const promoted = await rekeyContainerWithStage(
-    tree.owner.token,
-    tree.rootId,
-    rootRekey.request,
-    stage.stageId,
-  );
-  expect(promoted.status, (await promoted.clone().text()).slice(0, 300)).toBe(
-    200,
-  );
-  const body: unknown = await promoted.json();
-  expect(isContainerRotationResponse(body)).toBe(true);
-  if (isContainerRotationResponse(body)) {
-    expect(body.containerRekeys?.map((item) => item.containerId)).toEqual(
-      children,
-    );
-  }
+  await promoteContainerRotationWithStage({
+    action: "rekey",
+    containerId: tree.rootId,
+    expectedCarriedIds: children,
+    request: rootRekey.request,
+    stageId: stage.stageId,
+    token: tree.owner.token,
+  });
   const [firstEpoch, lastEpoch] = await Promise.all([
     getCurrentContainerKeyEpoch(firstChild, db),
     getCurrentContainerKeyEpoch(lastChild, db),
@@ -130,12 +117,6 @@ test("container rotation streams 65 staged entries across two 64-row pages in ex
     rootRekey.kekState.containerKeyEpochId,
   );
   expect(isPathCurrent((await tree.keksOf(leaf)).slice(0, -1))).toBe(true);
-  expect(
-    await db
-      .select({ id: carriedRekeyStages.id })
-      .from(carriedRekeyStages)
-      .where(eq(carriedRekeyStages.id, stage.stageId)),
-  ).toEqual([]);
 }, 180_000);
 
 test("expired stages refuse chunk upload and promotion, and sweep drains multiple batches", async () => {
@@ -146,53 +127,34 @@ test("expired stages refuse chunk upload and promotion, and sweep drains multipl
   await tree.share(tree.rootId, writer.userId);
   const rootEpochBefore = await getCurrentContainerKeyEpoch(tree.rootId, db);
 
-  const rootRekey = await buildBareRekeyMutation(tree.owner, tree.rootId);
-  const childProj = await fetchContainerProjection(tree.owner, child);
-  const childReq = await buildRekeyRequest({
-    parentKekState: rootRekey.kekState,
-    previous: childProj.bundle,
-    previousContainerPath: [rootRekey.bundle, childProj.bundle],
-    previousKekState: childProj.kekState,
-    signer: tree.owner,
-  });
-
-  const stage = await createContainerRotationStage(tree.owner.token, {
-    expectedContainerIds: [child],
+  const { childReq, rootRekey, stage } = await stageRootChildRotation({
+    childId: child,
     organizationId: tree.organizationId,
-    targetContainerId: tree.rootId,
+    owner: tree.owner,
+    rootId: tree.rootId,
   });
-  await expectCarriedRekeyStageStatus(
-    await uploadCarriedRekeyStageChunkRequest(tree.owner.token, stage.stageId, [
-      { containerId: child, request: childReq },
-    ]),
-    200,
-  );
 
   await db
     .update(carriedRekeyStages)
     .set({ expiresAt: new Date(Date.now() - 60_000) })
     .where(eq(carriedRekeyStages.id, stage.stageId));
 
-  const expiredUpload = await uploadCarriedRekeyStageChunkRequest(
-    tree.owner.token,
-    stage.stageId,
-    [{ containerId: child, request: childReq }],
+  await expectStageRefusal(
+    await uploadCarriedRekeyStageChunkRequest(tree.owner.token, stage.stageId, [
+      { containerId: child, request: childReq },
+    ]),
+    { code: CARRIED_REKEY_STAGE_ERROR_CODES.expired },
   );
-  expect(expiredUpload.status).toBe(409);
-  expect(await expiredUpload.json()).toMatchObject({
-    code: CARRIED_REKEY_STAGE_ERROR_CODES.expired,
-  });
 
-  const expiredPromote = await rekeyContainerWithStage(
-    tree.owner.token,
-    tree.rootId,
-    rootRekey.request,
-    stage.stageId,
+  await expectStageRefusal(
+    await rekeyContainerWithStage(
+      tree.owner.token,
+      tree.rootId,
+      rootRekey.request,
+      stage.stageId,
+    ),
+    { code: CARRIED_REKEY_STAGE_ERROR_CODES.expired },
   );
-  expect(expiredPromote.status).toBe(409);
-  expect(await expiredPromote.json()).toMatchObject({
-    code: CARRIED_REKEY_STAGE_ERROR_CODES.expired,
-  });
   expect(await getCurrentContainerKeyEpoch(tree.rootId, db)).toEqual(
     rootEpochBefore,
   );
@@ -217,12 +179,7 @@ test("expired stages refuse chunk upload and promotion, and sweep drains multipl
     maxBatches: 10,
   });
   expect(drained.deletedStages).toBeGreaterThanOrEqual(batchStageIds.length);
-  expect(
-    await db
-      .select({ id: carriedRekeyStages.id })
-      .from(carriedRekeyStages)
-      .where(inArray(carriedRekeyStages.id, batchStageIds)),
-  ).toEqual([]);
+  expect(await findCarriedRekeyStageIds(batchStageIds)).toEqual([]);
 }, 120_000);
 
 test("user key-epoch staleness, group policy staleness, and malformed citation UUIDs are enforced", async () => {
@@ -232,20 +189,16 @@ test("user key-epoch staleness, group policy staleness, and malformed citation U
   const upper = await tree.createChild(tree.rootId);
   await tree.share(upper, recipient.userId);
 
-  const rootRekey = await buildBareRekeyMutation(tree.owner, tree.rootId);
-  const upperProj = await fetchContainerProjection(tree.owner, upper);
-  const upperReq = await buildRekeyRequest({
-    parentKekState: rootRekey.kekState,
-    previous: upperProj.bundle,
-    previousContainerPath: [rootRekey.bundle, upperProj.bundle],
-    previousKekState: upperProj.kekState,
-    signer: tree.owner,
-  });
-
-  const stage = await createContainerRotationStage(tree.owner.token, {
-    expectedContainerIds: [upper],
+  const {
+    childReq: upperReq,
+    rootRekey,
+    stage,
+  } = await stageRootChildRotation({
+    childId: upper,
     organizationId: tree.organizationId,
-    targetContainerId: tree.rootId,
+    owner: tree.owner,
+    rootId: tree.rootId,
+    upload: false,
   });
 
   // Malformed UUIDs in parentKekRef.containerId and userRecipientKeys[].userId return 400.
@@ -290,11 +243,10 @@ test("user key-epoch staleness, group policy staleness, and malformed citation U
   expect(badRecipientUuid.status).toBe(400);
 
   // Valid upload is fresh until the cited user rotates their device key epoch.
-  const uploaded = await expectCarriedRekeyStageStatus(
-    await uploadCarriedRekeyStageChunkRequest(tree.owner.token, stage.stageId, [
-      { containerId: upper, request: upperReq },
-    ]),
-    200,
+  const uploaded = await uploadCarriedRekeyStageChunk(
+    tree.owner.token,
+    stage.stageId,
+    [{ containerId: upper, request: upperReq }],
   );
   expect(uploaded.staleContainerIds).toEqual([]);
 
@@ -305,17 +257,18 @@ test("user key-epoch staleness, group policy staleness, and malformed citation U
   );
   expect(afterKeyRotate.staleContainerIds).toEqual([upper]);
 
-  const staleByUserKey = await rekeyContainerWithStage(
-    tree.owner.token,
-    tree.rootId,
-    rootRekey.request,
-    stage.stageId,
+  await expectStageRefusal(
+    await rekeyContainerWithStage(
+      tree.owner.token,
+      tree.rootId,
+      rootRekey.request,
+      stage.stageId,
+    ),
+    {
+      code: CARRIED_REKEY_STAGE_ERROR_CODES.stale,
+      staleContainerIds: [upper],
+    },
   );
-  expect(staleByUserKey.status).toBe(409);
-  expect(await staleByUserKey.json()).toMatchObject({
-    code: CARRIED_REKEY_STAGE_ERROR_CODES.stale,
-    staleContainerIds: [upper],
-  });
 
   // Group policy staleness: a staged child citing a group granted on root
   // becomes stale when that group advances while the child's head is unchanged.
@@ -366,32 +319,14 @@ test("user key-epoch staleness, group policy staleness, and malformed citation U
     signer: owner,
   });
   const childId = childRes.containerId;
-  const freshRootRekey = await buildBareRekeyMutation(
-    owner,
-    root.kekState.containerId,
-  );
-  const childProjection = await fetchContainerProjection(owner, childId);
-  const childStageReq = await buildRekeyRequest({
-    parentKekState: freshRootRekey.kekState,
-    previous: childProjection.bundle,
-    previousContainerPath: [freshRootRekey.bundle, childProjection.bundle],
-    previousKekState: childProjection.kekState,
-    signer: owner,
-  });
-  const policyStage = await createContainerRotationStage(owner.token, {
-    expectedContainerIds: [childId],
-    organizationId: rootOrgId,
-    targetContainerId: root.kekState.containerId,
-  });
-  const beforePolicyAdvance = await expectCarriedRekeyStageStatus(
-    await uploadCarriedRekeyStageChunkRequest(
-      owner.token,
-      policyStage.stageId,
-      [{ containerId: childId, request: childStageReq }],
-    ),
-    200,
-  );
-  expect(beforePolicyAdvance.staleContainerIds).toEqual([]);
+  const { stage: policyStage, uploaded: beforePolicyAdvance } =
+    await stageRootChildRotation({
+      childId,
+      organizationId: rootOrgId,
+      owner,
+      rootId: root.kekState.containerId,
+    });
+  expect(beforePolicyAdvance?.staleContainerIds).toEqual([]);
 
   // Advance `groupId` to version 3 (rekeying root while leaving `childId`'s
   // manifest head untouched).
@@ -434,15 +369,16 @@ test("user key-epoch staleness, group policy staleness, and malformed citation U
     owner,
     root.kekState.containerId,
   );
-  const staleByGroupPolicy = await rekeyContainerWithStage(
-    owner.token,
-    root.kekState.containerId,
-    rootRekeyAfterPolicyAdvance.request,
-    policyStage.stageId,
+  await expectStageRefusal(
+    await rekeyContainerWithStage(
+      owner.token,
+      root.kekState.containerId,
+      rootRekeyAfterPolicyAdvance.request,
+      policyStage.stageId,
+    ),
+    {
+      code: CARRIED_REKEY_STAGE_ERROR_CODES.stale,
+      staleContainerIds: [childId],
+    },
   );
-  expect(staleByGroupPolicy.status).toBe(409);
-  expect(await staleByGroupPolicy.json()).toMatchObject({
-    code: CARRIED_REKEY_STAGE_ERROR_CODES.stale,
-    staleContainerIds: [childId],
-  });
 }, 180_000);

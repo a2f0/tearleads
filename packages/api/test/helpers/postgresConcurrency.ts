@@ -115,6 +115,7 @@ export async function waitForPostgresLockWait(input: {
 export async function queueBehindAccessManifestHead(input: {
   readonly objectId: string;
   readonly objectKind: "blob" | "container" | "document";
+  readonly queryFragments?: readonly string[];
   readonly requests: readonly (() => Promise<Response>)[];
 }): Promise<Response[]> {
   const headLock = await holdAccessManifestHeadForUpdate({
@@ -124,12 +125,14 @@ export async function queueBehindAccessManifestHead(input: {
   const contenders: Promise<Response>[] = [];
   let synchronizationError: unknown;
   try {
-    for (const request of input.requests) {
+    for (const [index, request] of input.requests.entries()) {
       contenders.push(request());
+      const queryFragment =
+        input.queryFragments?.[index] ?? "access_manifest_heads";
       await waitForPostgresLockWait({
         blockerPid: headLock.backendPid,
-        minimumWaiters: contenders.length,
-        queryFragment: "access_manifest_heads",
+        minimumWaiters: input.queryFragments ? 1 : contenders.length,
+        queryFragment,
       });
     }
   } catch (error) {

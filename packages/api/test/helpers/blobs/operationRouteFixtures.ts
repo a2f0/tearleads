@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   type HttpOperation,
   operationRoutePath,
@@ -79,4 +79,48 @@ export async function expectRouteBoundaryErrors<
     expect(response.status).toBe(expected.status);
     expect(await response.json()).toEqual({ error: expected.error });
   }
+}
+
+export function registerOperationBoundarySuite<
+  TRoute extends BlobOperationRoute,
+>(input: {
+  readonly boundaryCases: readonly BoundaryRequestCase[];
+  readonly factory: BlobOperationRouteFactory<TRoute>;
+  readonly label: string;
+  readonly malformedJsonCases: readonly BoundaryRequestCase[];
+  readonly operations: readonly Pick<HttpOperation, "method" | "path">[];
+}): void {
+  test(`${input.label} register from shared operations`, () => {
+    expectRegisteredBlobOperations(
+      buildBlobOperationRoute(input.factory, "allow"),
+      input.operations,
+    );
+  });
+
+  test(`${input.label} authenticate before boundary parsing`, async () => {
+    await expectRouteBoundaryErrors(
+      input.factory,
+      "unauthorized",
+      input.boundaryCases,
+      { error: "Unauthorized", status: 401 },
+    );
+  });
+
+  test(`${input.label} reject invalid inputs at the boundary`, async () => {
+    await expectRouteBoundaryErrors(
+      input.factory,
+      "allow",
+      input.boundaryCases,
+      { error: "Invalid request", status: 400 },
+    );
+  });
+
+  test(`${input.label} reject malformed JSON bodies`, async () => {
+    await expectRouteBoundaryErrors(
+      input.factory,
+      "allow",
+      input.malformedJsonCases,
+      { error: "Invalid request", status: 400 },
+    );
+  });
 }
