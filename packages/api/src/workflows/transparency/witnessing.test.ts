@@ -3,11 +3,11 @@ import { db } from "@tearleads/api-shared/postgres";
 import { signTransparencyCheckpoint } from "@tearleads/crypto/transparency";
 import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
 import { sequenceAndSignTransparencyLog } from "./checkpointSigner";
-import type { TransparencyLogWitnessPolicyConfig } from "./config";
 import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
 import { runGetTransparencyCheckpointWorkflow } from "./readLog";
 import {
   cosignWitnessResponse,
+  createTestWitnessPolicy,
   createTestWitnessTarget,
   loadSignedC2spNoteForTest,
   provisionTestTransparencyLog,
@@ -20,6 +20,28 @@ import {
   runTransparencyWitnessSweep,
   witnessTransparencyLogCheckpoint,
 } from "./witnessing";
+
+function createMatchingWitnessFetch(input: {
+  readonly noteBody: string;
+  readonly onBody?: ((body: string) => void) | undefined;
+  readonly targets: readonly ReturnType<typeof createTestWitnessTarget>[];
+  readonly timestampUnixSeconds: number;
+}) {
+  return wrapWorkersFetch(async (url, init) => {
+    const host = new URL(url).host;
+    input.onBody?.(String(init.body ?? ""));
+    const match = input.targets.find((w) =>
+      w.target.submissionUrl.includes(host),
+    );
+    if (!match) return new Response("not found", { status: 404 });
+    return cosignWitnessResponse({
+      keyPair: match.keyPair,
+      noteBody: input.noteBody,
+      timestampUnixSeconds: input.timestampUnixSeconds,
+      witnessId: match.target.witnessId,
+    });
+  });
+}
 
 describe("C2SP tlog-witness client and quiet-log refresh", () => {
   test("witnesses a 3-of-4 quorum with 409 text/x.tlog.size retry, quiet-log refresh, and anti-regression", async () => {
@@ -78,17 +100,19 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
     });
     expect(signedNote).toBe(rustDirect.c2spSignedNote ?? "");
 
-    const w1 = createTestWitnessTarget("w1.example/v1", 0x71);
-    const w2 = createTestWitnessTarget("w2.example/v1", 0x72);
-    const w3 = createTestWitnessTarget("w3.example/v1", 0x73);
-    const w4 = createTestWitnessTarget("w4.example/v1", 0x74);
-    const policy: TransparencyLogWitnessPolicyConfig = {
+    const witnessTargets = [
+      createTestWitnessTarget("w1.example/v1", 0x71),
+      createTestWitnessTarget("w2.example/v1", 0x72),
+      createTestWitnessTarget("w3.example/v1", 0x73),
+      createTestWitnessTarget("w4.example/v1", 0x74),
+    ] as const;
+    const [w1, w2, w3] = witnessTargets;
+    const policy = createTestWitnessPolicy({
       logId: provisioned.logId,
       maxColludingFaults: 1,
-      requestTimeoutMs: 5_000,
       requiredWitnesses: 3,
-      witnesses: [w1.target, w2.target, w3.target, w4.target],
-    };
+      witnesses: witnessTargets.map((w) => w.target),
+    });
 
     const requestsByHost = new Map<string, string[]>();
     const t1 = new Date("2026-12-29T12:02:00.000Z");
@@ -166,21 +190,12 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
     // Replaying older timestamps (ts1 - 10, still within 300s skew!) on quiet-log
     // refresh MUST NOT overwrite fresher stored cosignatures.
     const tReplay = new Date("2026-12-29T12:03:00.000Z");
-    const replayFetch = wrapWorkersFetch(async (url) => {
-      const host = new URL(url).host;
-      const match = [w1, w2, w3, w4].find((w) =>
-        w.target.submissionUrl.includes(host),
-      );
-      if (!match) return new Response("not found", { status: 404 });
-      return cosignWitnessResponse({
-        keyPair: match.keyPair,
-        noteBody,
-        timestampUnixSeconds: ts1 - 10,
-        witnessId: match.target.witnessId,
-      });
-    });
     const replayRound = await witnessTransparencyLogCheckpoint(db, {
-      fetchFn: replayFetch,
+      fetchFn: createMatchingWitnessFetch({
+        noteBody,
+        targets: witnessTargets,
+        timestampUnixSeconds: ts1 - 10,
+      }),
       logId: provisioned.logId,
       now: tReplay,
       policy,
@@ -194,23 +209,14 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
     const t2 = new Date("2026-12-29T12:04:00.000Z");
     const ts2 = Math.floor(t2.getTime() / 1000);
     const quietBodies: string[] = [];
-    const quietFetch = wrapWorkersFetch(async (url, init) => {
-      const host = new URL(url).host;
-      quietBodies.push(String(init.body ?? ""));
-      const match = [w1, w2, w3, w4].find((w) =>
-        w.target.submissionUrl.includes(host),
-      );
-      if (!match) return new Response("not found", { status: 404 });
-      return cosignWitnessResponse({
-        keyPair: match.keyPair,
-        noteBody,
-        timestampUnixSeconds: ts2,
-        witnessId: match.target.witnessId,
-      });
-    });
 
     const quietRound = await witnessTransparencyLogCheckpoint(db, {
-      fetchFn: quietFetch,
+      fetchFn: createMatchingWitnessFetch({
+        noteBody,
+        onBody: (body) => quietBodies.push(body),
+        targets: witnessTargets,
+        timestampUnixSeconds: ts2,
+      }),
       logId: provisioned.logId,
       now: t2,
       policy,
@@ -248,26 +254,19 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
     });
     const { noteBody } = await loadSignedC2spNoteForTest(provisioned);
 
-    const w1 = createTestWitnessTarget("w1.refuse/v1", 0x81);
-    const w2 = createTestWitnessTarget("w2.refuse/v1", 0x82);
-    const w3 = createTestWitnessTarget("w3.refuse/v1", 0x83);
-    const w4 = createTestWitnessTarget("w4.refuse/v1", 0x84);
-    const w5 = createTestWitnessTarget("w5.refuse/v1", 0x85);
-    const w6 = createTestWitnessTarget("w6.refuse/v1", 0x86);
-    const policy: TransparencyLogWitnessPolicyConfig = {
+    const refuseTargets = [0x81, 0x82, 0x83, 0x84, 0x85, 0x86].map(
+      (byte, idx) => createTestWitnessTarget(`w${idx + 1}.refuse/v1`, byte),
+    );
+    const [w1, w2, w3] = refuseTargets;
+    if (!w1 || !w2 || !w3) {
+      throw new Error("expected refuse witness targets");
+    }
+    const policy = createTestWitnessPolicy({
       logId: provisioned.logId,
       maxColludingFaults: 1,
-      requestTimeoutMs: 5_000,
       requiredWitnesses: 4,
-      witnesses: [
-        w1.target,
-        w2.target,
-        w3.target,
-        w4.target,
-        w5.target,
-        w6.target,
-      ],
-    };
+      witnesses: refuseTargets.map((w) => w.target),
+    });
 
     const now = new Date("2026-12-29T12:05:00.000Z");
     const nowSec = Math.floor(now.getTime() / 1000);
@@ -400,13 +399,10 @@ describe("C2SP tlog-witness client and quiet-log refresh", () => {
         policiesByLogId: new Map([
           [
             healthyLog.logId,
-            {
+            createTestWitnessPolicy({
               logId: healthyLog.logId,
-              maxColludingFaults: 0,
-              requestTimeoutMs: 5_000,
-              requiredWitnesses: 1,
               witnesses: [wHealthy.target],
-            },
+            }),
           ],
         ]),
         report: (_err, op) => reported.push(op),

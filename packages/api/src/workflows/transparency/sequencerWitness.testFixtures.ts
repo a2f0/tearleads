@@ -15,10 +15,13 @@ import {
   computeC2spKeyId,
   reconstructC2spSignedNote,
 } from "./c2spNote";
+import { sequenceAndSignTransparencyLog } from "./checkpointSigner";
 import type {
   TransparencyLogSigningKeyConfig,
+  TransparencyLogWitnessPolicyConfig,
   TransparencyWitnessTargetConfig,
 } from "./config";
+import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
 import { runGetTransparencyCheckpointWorkflow } from "./readLog";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
 import type { WitnessFetchFn } from "./witnessClient";
@@ -50,14 +53,15 @@ export function createTestEd25519KeyPair(fillByte: number): TestEd25519KeyPair {
   };
 }
 
-function formatTestC2spVkey(
+export function formatTestC2spVkey(
   keyName: string,
   sigType: number,
   publicKey: Uint8Array,
+  overrideKeyIdHex?: string,
 ): string {
-  const keyIdHex = Buffer.from(
-    computeC2spKeyId(keyName, sigType, publicKey),
-  ).toString("hex");
+  const keyIdHex =
+    overrideKeyIdHex ??
+    Buffer.from(computeC2spKeyId(keyName, sigType, publicKey)).toString("hex");
   const material = Buffer.concat([
     Buffer.from([sigType]),
     Buffer.from(publicKey),
@@ -336,6 +340,57 @@ export async function withFreshMigratedTransparencyDb<T>(
   }
 }
 
+export function createTestWitnessPolicy(input: {
+  readonly logId: string;
+  readonly maxColludingFaults?: number | undefined;
+  readonly requestTimeoutMs?: number | undefined;
+  readonly requiredWitnesses?: number | undefined;
+  readonly witnesses: readonly TransparencyWitnessTargetConfig[];
+}): TransparencyLogWitnessPolicyConfig {
+  return {
+    logId: input.logId,
+    maxColludingFaults: input.maxColludingFaults ?? 0,
+    requestTimeoutMs: input.requestTimeoutMs ?? 5_000,
+    requiredWitnesses: input.requiredWitnesses ?? input.witnesses.length,
+    witnesses: input.witnesses,
+  };
+}
+
+export async function provisionAndSequenceSingleManifestLog(input: {
+  readonly c2spFillByte: number;
+  readonly hashLabel: string;
+  readonly now?: Date | undefined;
+  readonly prefix: string;
+}): Promise<{
+  readonly docId: string;
+  readonly orgId: string;
+  readonly provisioned: ProvisionedTestTransparencyLog;
+}> {
+  const provisioned = await provisionTestTransparencyLog({
+    c2spFillByte: input.c2spFillByte,
+    prefix: input.prefix,
+  });
+  const orgId = crypto.randomUUID();
+  const docId = crypto.randomUUID();
+  await enqueuePendingTransparencyLeaves(db, {
+    leaves: [
+      testDocManifestLeaf({
+        docId,
+        epoch: 1,
+        hashLabel: input.hashLabel,
+        orgId,
+      }),
+    ],
+    logId: provisioned.logId,
+  });
+  await sequenceAndSignTransparencyLog(db, {
+    logId: provisioned.logId,
+    ...(input.now === undefined ? {} : { now: input.now }),
+    signingKey: provisioned.signingKey,
+  });
+  return { docId, orgId, provisioned };
+}
+
 export async function witnessCurrentFrontierForTest(
   provisioned: ProvisionedTestTransparencyLog,
   witness: ReturnType<typeof createTestWitnessTarget>,
@@ -353,13 +408,10 @@ export async function witnessCurrentFrontierForTest(
     ),
     logId: provisioned.logId,
     now,
-    policy: {
+    policy: createTestWitnessPolicy({
       logId: provisioned.logId,
-      maxColludingFaults: 0,
-      requestTimeoutMs: 5_000,
-      requiredWitnesses: 1,
       witnesses: [witness.target],
-    },
+    }),
   });
   if (res.status !== "witnessed") {
     throw new Error(`expected witnessed status, got ${res.status}`);

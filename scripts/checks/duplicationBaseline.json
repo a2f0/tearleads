@@ -59,7 +59,7 @@
     "packages/api/src/workflows/principals": 178,
     "packages/api/src/workflows/principals/reads": 166,
     "packages/api/src/workflows/root": 144,
-    "packages/api/src/workflows/transparency": 532,
+    "packages/api/src/workflows/transparency": 198,
     "packages/api/test/helpers": 216,
     "packages/api/test/helpers/blobs": 116,
     "packages/api/test/helpers/containers": 276,

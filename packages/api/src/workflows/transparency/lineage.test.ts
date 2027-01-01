@@ -221,74 +221,82 @@ describe("canonical transparency leaves and lineage transitions", () => {
   });
 
   test("enforces attachment slot bind -> replace -> detach -> re-bind and rejects bindingId reuse", () => {
-    const base = {
+    const makeAttachmentEvent = (input: {
+      readonly bindingId: string;
+      readonly blobId: string;
+      readonly eventHash: string;
+      readonly eventType: "attachment.bind" | "attachment.detach";
+      readonly prevHash: string | null;
+      readonly previousBindingId?: string | null | undefined;
+    }): Extract<
+      CanonicalTransparencyLeaf,
+      { readonly leafKind: "attachment_binding_event" }
+    > => ({
+      bindingId: input.bindingId,
+      blobId: input.blobId,
       documentId: DOC_ID,
       documentManifestHash: h("40"),
-      leafKind: "attachment_binding_event" as const,
+      eventHash: input.eventHash,
+      eventType: input.eventType,
+      leafKind: "attachment_binding_event",
       organizationId: ORG_ID,
+      prevHash: input.prevHash,
+      previousBindingId: input.previousBindingId ?? null,
       slotIdHash: h("99"),
-    };
-    const bind1: CanonicalTransparencyLeaf = {
-      ...base,
+    });
+    const bind1 = makeAttachmentEvent({
       bindingId: "bind-1",
       blobId: "blob-1",
       eventHash: h("c1"),
       eventType: "attachment.bind",
       prevHash: null,
-      previousBindingId: null,
-    };
+    });
     expect(validatePostGenesisLineage(undefined, bind1, false)).toEqual({
       ok: true,
     });
     let tip = advanceObjectLineageTip(undefined, bind1);
 
+    const expectRejectedThenAdvance = (
+      currentTip: TransparencyObjectTipState,
+      rejected: CanonicalTransparencyLeaf,
+      expectedCode: string,
+      accepted: CanonicalTransparencyLeaf,
+    ): TransparencyObjectTipState => {
+      expect(
+        validatePostGenesisLineage(currentTip, rejected, false),
+      ).toMatchObject({
+        code: expectedCode,
+        ok: false,
+      });
+      expect(validatePostGenesisLineage(currentTip, accepted, false)).toEqual({
+        ok: true,
+      });
+      return advanceObjectLineageTip(currentTip, accepted);
+    };
+
     // Replacement bind must cite active bindingId.
-    const badReplace: CanonicalTransparencyLeaf = {
-      ...base,
+    const badReplace = makeAttachmentEvent({
       bindingId: "bind-2",
       blobId: "blob-2",
       eventHash: h("c2"),
       eventType: "attachment.bind",
       prevHash: h("c1"),
-      previousBindingId: null,
-    };
-    expect(validatePostGenesisLineage(tip, badReplace, false)).toMatchObject({
-      code: "stale_predecessor",
-      ok: false,
     });
-
-    const replace2: CanonicalTransparencyLeaf = {
+    tip = expectRejectedThenAdvance(tip, badReplace, "stale_predecessor", {
       ...badReplace,
       previousBindingId: "bind-1",
-    };
-    expect(validatePostGenesisLineage(tip, replace2, false)).toEqual({
-      ok: true,
     });
-    tip = advanceObjectLineageTip(tip, replace2);
 
     // Detach with mismatched blobId -> refused.
-    const badDetach: CanonicalTransparencyLeaf = {
-      ...base,
+    const badDetach = makeAttachmentEvent({
       bindingId: "bind-2",
       blobId: "blob-wrong",
       eventHash: h("c3"),
       eventType: "attachment.detach",
       prevHash: h("c2"),
-      previousBindingId: null,
-    };
-    expect(validatePostGenesisLineage(tip, badDetach, false)).toMatchObject({
-      code: "object_mismatch",
-      ok: false,
     });
-
-    const detach2: CanonicalTransparencyLeaf = {
-      ...badDetach,
-      blobId: "blob-2",
-    };
-    expect(validatePostGenesisLineage(tip, detach2, false)).toEqual({
-      ok: true,
-    });
-    tip = advanceObjectLineageTip(tip, detach2);
+    const detach2 = { ...badDetach, blobId: "blob-2" };
+    tip = expectRejectedThenAdvance(tip, badDetach, "object_mismatch", detach2);
 
     // Double detach -> refused.
     expect(
@@ -303,29 +311,25 @@ describe("canonical transparency leaves and lineage transitions", () => {
     expect(
       validatePostGenesisLineage(
         tip,
-        {
-          ...base,
+        makeAttachmentEvent({
           bindingId: "bind-1",
           blobId: "blob-3",
           eventHash: h("c4"),
           eventType: "attachment.bind",
           prevHash: h("c3"),
-          previousBindingId: null,
-        },
+        }),
         false,
       ),
     ).toMatchObject({ code: "equivocation", ok: false });
 
     // Fresh post-detach re-bind -> accepted!
-    const rebind3: CanonicalTransparencyLeaf = {
-      ...base,
+    const rebind3 = makeAttachmentEvent({
       bindingId: "bind-3",
       blobId: "blob-3",
       eventHash: h("c4"),
       eventType: "attachment.bind",
       prevHash: h("c3"),
-      previousBindingId: null,
-    };
+    });
     expect(validatePostGenesisLineage(tip, rebind3, false)).toEqual({
       ok: true,
     });

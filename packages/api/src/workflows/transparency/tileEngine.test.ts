@@ -11,12 +11,15 @@ import {
   rfc6962NodeHashHex,
   type StoredTransparencyTile,
   sliceTileHashesHex,
-  tileCoordinateKey,
 } from "./tileEngine";
 import {
   buildAllHeight8Tiles,
+  expectValidTileConsistencyProof,
+  expectValidTileInclusionProof,
+  RUST_RFC6962_KAT_ROOTS,
   referenceRfc6962Root,
   rfc6962TestLeafHash,
+  selectTileSubset,
   verifyRfc6962ConsistencyProof,
   verifyRfc6962InclusionProof,
 } from "./tileEngine.testFixtures";
@@ -50,35 +53,6 @@ const LEAN_VECTORS_PATH = resolve(
   "../../../../../formal/lean/vectors/transparency.json",
 );
 
-function selectTileSubset(
-  allTiles: ReadonlyMap<string, StoredTransparencyTile>,
-  coords: readonly { readonly tileIndex: number; readonly tileLevel: number }[],
-): Map<string, StoredTransparencyTile> {
-  const subset = new Map<string, StoredTransparencyTile>();
-  for (const coord of coords) {
-    const key = tileCoordinateKey(coord);
-    const tile = allTiles.get(key);
-    expect(tile).toBeDefined();
-    if (tile !== undefined) {
-      subset.set(key, tile);
-    }
-  }
-  return subset;
-}
-
-const RUST_RFC6962_KAT_ROOTS: readonly (readonly [number, string])[] = [
-  [0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
-  [1, "6e7a1aa40f71e32783a0ca009c00878a3954c1a353e19fb4c70ac02a595b99eb"],
-  [2, "9a97499308af2973302fc60e1e2eec20d61c1082d3265762785d857c86aeb822"],
-  [3, "b21e50b981f2768cb83416a7d52b441eac332f72e60f559c911e0395bb462e7d"],
-  [4, "0ef537b52b13b3e2c4cdc9937a0635f56961449f050a21440d1967b8d1ded267"],
-  [5, "871a9b25f5d0b41abae48a93071c2bd139a20fba806b29965ed7ea8e3ca6cbf0"],
-  [6, "e7d313c04e94558ef217d1b3f459b0402093b4fb74b2a389e35676fa26746c58"],
-  [7, "caffd55513d1b1ab1745b2ab7de5dad099f4f45c33da8ad07487fbaaf146c057"],
-  [8, "2e5a0b05b721d9cc102eebf510808cc0440e687225fb281debf07bc0cab5bcef"],
-  [9, "8e117f8315970400813832e7da66f21dce2e7c31ab64aa5799d4f8c57cf190de"],
-];
-
 describe("RFC 6962 height-8 tile proof engine", () => {
   test("matches pinned Rust tearleads-core RFC 6962 KAT roots independently", () => {
     const leaves = Array.from({ length: 9 }, (_, i) =>
@@ -92,45 +66,23 @@ describe("RFC 6962 height-8 tile proof engine", () => {
     for (const [size, expectedRoot] of RUST_RFC6962_KAT_ROOTS) {
       expect(referenceRfc6962Root(leaves.slice(0, size))).toBe(expectedRoot);
       for (let leafIndex = 0; leafIndex < size; leafIndex += 1) {
-        const auditPath = buildInclusionProofFromTiles(
+        expectValidTileInclusionProof(allTiles, {
+          expectedRoot,
+          leafHash: leaves[leafIndex] ?? "",
           leafIndex,
-          size,
-          selectTileSubset(
-            allTiles,
-            requiredTilesForInclusionProof(leafIndex, size),
-          ),
-        );
-        expect(
-          verifyRfc6962InclusionProof({
-            auditPath,
-            expectedRoot,
-            leafHash: leaves[leafIndex] ?? "",
-            leafIndex,
-            treeSize: size,
-          }),
-        ).toBe(true);
+          treeSize: size,
+        });
       }
       for (const [prevSize, prevRoot] of RUST_RFC6962_KAT_ROOTS) {
         if (prevSize > size) {
           continue;
         }
-        const nodeHashes = buildConsistencyProofFromTiles(
-          prevSize,
-          size,
-          selectTileSubset(
-            allTiles,
-            requiredTilesForConsistencyProof(prevSize, size),
-          ),
-        );
-        expect(
-          verifyRfc6962ConsistencyProof({
-            firstRoot: prevRoot,
-            firstTreeSize: prevSize,
-            nodeHashes,
-            secondRoot: expectedRoot,
-            secondTreeSize: size,
-          }),
-        ).toBe(true);
+        expectValidTileConsistencyProof(allTiles, {
+          firstRoot: prevRoot,
+          firstTreeSize: prevSize,
+          secondRoot: expectedRoot,
+          secondTreeSize: size,
+        });
       }
     }
   });
@@ -261,22 +213,13 @@ describe("RFC 6962 height-8 tile proof engine", () => {
         treeSize - 1,
       ].filter((idx) => idx >= 0 && idx < treeSize);
       for (const leafIndex of new Set(sampleIndices)) {
-        const required = requiredTilesForInclusionProof(leafIndex, treeSize);
-        expect(required.length).toBeLessThanOrEqual(8);
-        const auditPath = buildInclusionProofFromTiles(
+        expectValidTileInclusionProof(allTiles, {
+          expectedRoot: roots.get(treeSize) ?? "",
+          leafHash: leaves[leafIndex] ?? "",
           leafIndex,
+          maxRequiredTiles: 8,
           treeSize,
-          selectTileSubset(allTiles, required),
-        );
-        expect(
-          verifyRfc6962InclusionProof({
-            auditPath,
-            expectedRoot: roots.get(treeSize) ?? "",
-            leafHash: leaves[leafIndex] ?? "",
-            leafIndex,
-            treeSize,
-          }),
-        ).toBe(true);
+        });
       }
     }
 
@@ -289,22 +232,13 @@ describe("RFC 6962 height-8 tile proof engine", () => {
         if (first > second) {
           continue;
         }
-        const required = requiredTilesForConsistencyProof(first, second);
-        expect(required.length).toBeLessThanOrEqual(16);
-        const nodeHashes = buildConsistencyProofFromTiles(
-          first,
-          second,
-          selectTileSubset(allTiles, required),
-        );
-        expect(
-          verifyRfc6962ConsistencyProof({
-            firstRoot,
-            firstTreeSize: first,
-            nodeHashes,
-            secondRoot: roots.get(second) ?? "",
-            secondTreeSize: second,
-          }),
-        ).toBe(true);
+        expectValidTileConsistencyProof(allTiles, {
+          firstRoot,
+          firstTreeSize: first,
+          maxRequiredTiles: 16,
+          secondRoot: roots.get(second) ?? "",
+          secondTreeSize: second,
+        });
       }
     }
   });
