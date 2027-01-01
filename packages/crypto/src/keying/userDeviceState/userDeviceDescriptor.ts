@@ -5,10 +5,10 @@ import {
 import { assertExactKeys, throwVerification } from "../core/shared";
 import {
   decodeUtf8OrNull,
+  deviceFieldAdditionalData,
   openDeviceField,
   readSealedDeviceField,
   sealDeviceField,
-  sealedDeviceFieldAad,
 } from "./sealedDeviceField";
 import {
   USER_DEVICE_PLATFORMS,
@@ -190,16 +190,7 @@ export function decodeUserDeviceDescriptor(
   }
 }
 
-function additionalData(input: {
-  readonly userId: string;
-  readonly deviceId: string;
-}): Uint8Array {
-  return sealedDeviceFieldAad("tearleads.user-device-descriptor.aad", {
-    version: 1,
-    userId: input.userId,
-    deviceId: input.deviceId,
-  });
-}
+const DESCRIPTOR_DOMAIN = "tearleads.user-device-descriptor.aad";
 
 /** A sealed descriptor: canonical base64 of an IV, its plaintext, and a tag. */
 export function readSealedUserDeviceDescriptor(
@@ -221,7 +212,7 @@ export async function sealUserDeviceDescriptor(input: {
 }): Promise<string> {
   return sealDeviceField({
     key: deriveUserDeviceDescriptorKey(input.secret),
-    additionalData: additionalData(input),
+    additionalData: deviceFieldAdditionalData(DESCRIPTOR_DOMAIN, input),
     plaintext: encodeUserDeviceDescriptor(input.descriptor),
   });
 }
@@ -240,7 +231,7 @@ export async function openUserDeviceDescriptor(input: {
   const key = deriveUserDeviceDescriptorKey(input.secret);
   const plaintext = await openDeviceField({
     key,
-    additionalData: additionalData(input),
+    additionalData: deviceFieldAdditionalData(DESCRIPTOR_DOMAIN, input),
     sealed,
   });
   const descriptor =

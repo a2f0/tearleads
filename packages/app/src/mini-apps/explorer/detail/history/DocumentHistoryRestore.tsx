@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   MiniAppButton,
+  MiniAppConfirmDialog,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import {
@@ -19,7 +20,6 @@ import {
   useDocument,
 } from "../../../../stores/documents/DocumentsProvider";
 import { EXPLORER_LABELS } from "../../labels";
-import { DocumentHistoryConfirmation } from "./DocumentHistoryConfirmation";
 
 /**
  * Restores the version on screen into the live document, after a
@@ -144,16 +144,15 @@ export function DocumentHistoryRestore(params: {
         </MiniAppStatus>
       ) : null}
       {state.status === "confirming" ? (
-        <DocumentHistoryConfirmation
+        <MiniAppConfirmDialog
           cancelLabel={EXPLORER_LABELS.documentHistoryRestoreCancel}
-          confirmLabel={EXPLORER_LABELS.documentHistoryRestoreConfirm}
-          message={EXPLORER_LABELS.documentHistoryRestoreMessage(
-            state.versionTime,
-          )}
           onCancel={() => send({ type: "cancelled" })}
-          onConfirm={confirm}
+          onSubmit={confirm}
+          submitLabel={EXPLORER_LABELS.documentHistoryRestoreConfirm}
           title={EXPLORER_LABELS.documentHistoryRestoreTitle}
-        />
+        >
+          {EXPLORER_LABELS.documentHistoryRestoreMessage(state.versionTime)}
+        </MiniAppConfirmDialog>
       ) : null}
     </div>
   );

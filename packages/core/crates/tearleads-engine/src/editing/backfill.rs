@@ -32,11 +32,12 @@ pub use super::backfill_queries::{
     CALENDAR_INDEXABLE_DOCUMENT_KINDS, IndexBackfillProgress, is_calendar_indexable_kind,
 };
 use super::backfill_queries::{
-    CALENDAR_KINDS_SQL, RESOLVED_CONTAINER_NAME_SQL, StaleDocumentCandidate,
+    RESOLVED_CONTAINER_NAME_SQL, SEARCH_ORPHANS_SQL, StaleDocumentCandidate, calendar_orphans_sql,
     count_remaining_stale_containers, count_remaining_stale_documents, list_stale_documents,
-    query_rows, read_progress_rows, row_text,
+    read_progress_rows,
 };
 use super::error::EditingError;
+use super::local_projection_queries::{col_str, query_rows};
 
 /// Default per-batch document and container backfill cap matching TS
 /// `BACKFILL_BATCH_SIZE` (`16`).
@@ -86,26 +87,18 @@ fn prune_document_orphans_bounded<S: StoragePort + ?Sized>(
 
     let search_orphans = query_rows(
         storage,
-        r#"SELECT s.local_id AS local_id
-           FROM "document_search_content" s
-           WHERE NOT EXISTS (
-             SELECT 1
-             FROM "document_projection" d
-             INNER JOIN "documents" doc
-               ON doc.app_kind = 'documents' AND doc.local_id = d.local_id
-             WHERE d.local_id = s.local_id
-               AND d.document_kind <> ?1
-               AND NOT (doc.document_id IS NOT NULL AND doc.snapshot_end_version = '')
-           )
-           ORDER BY s.local_id ASC
-           LIMIT ?2"#,
+        &format!(
+            "SELECT s.local_id AS local_id {SEARCH_ORPHANS_SQL}
+             ORDER BY s.local_id ASC
+             LIMIT ?2"
+        ),
         vec![
             SqlValue::Text(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned()),
             SqlValue::Integer(limit_i64),
         ],
     )?;
     for row in &search_orphans {
-        if let Some(lid) = row_text(row, "local_id")
+        if let Some(lid) = col_str(row, "local_id")
             && delete_document_search_entry(storage, &lid)?
         {
             pruned += 1;
@@ -119,26 +112,17 @@ fn prune_document_orphans_bounded<S: StoragePort + ?Sized>(
     let cal_orphans = query_rows(
         storage,
         &format!(
-            r#"SELECT ci.local_id AS local_id
-               FROM "document_calendar_index" ci
-               WHERE NOT EXISTS (
-                 SELECT 1
-                 FROM "document_projection" d
-                 INNER JOIN "documents" doc
-                   ON doc.app_kind = 'documents' AND doc.local_id = d.local_id
-                 WHERE d.local_id = ci.local_id
-                   AND d.document_kind IN ({CALENDAR_KINDS_SQL})
-                   AND NOT (doc.document_id IS NOT NULL AND doc.snapshot_end_version = '')
-               )
-               ORDER BY ci.local_id ASC
-               LIMIT ?1"#
+            "SELECT ci.local_id AS local_id {}
+             ORDER BY ci.local_id ASC
+             LIMIT ?1",
+            calendar_orphans_sql()
         ),
         vec![SqlValue::Integer(
             i64::try_from(remaining).unwrap_or(i64::MAX),
         )],
     )?;
     for row in &cal_orphans {
-        if let Some(lid) = row_text(row, "local_id") {
+        if let Some(lid) = col_str(row, "local_id") {
             delete_document_calendar(storage, &lid)?;
             pruned += 1;
         }
@@ -231,7 +215,7 @@ fn backfill_containers_bounded<S: StoragePort + ?Sized>(
         vec![SqlValue::Integer(limit_i64)],
     )?;
     for row in &orphan_rows {
-        if let Some(cid) = row_text(row, "container_id")
+        if let Some(cid) = col_str(row, "container_id")
             && delete_container_search_entry(storage, &cid)?
         {
             pruned += 1;
@@ -260,10 +244,10 @@ fn backfill_containers_bounded<S: StoragePort + ?Sized>(
     )?;
     let mut processed = 0_usize;
     for row in &stale_rows {
-        let Some(cid) = row_text(row, "container_id") else {
+        let Some(cid) = col_str(row, "container_id") else {
             continue;
         };
-        let source_name = row_text(row, "source_name").unwrap_or_default();
+        let source_name = col_str(row, "source_name").unwrap_or_default();
         let normalized =
             normalize_document_search_text(&source_name, DOCUMENT_SEARCH_MAX_TITLE_CHARS);
         let _ = upsert_container_search_entry(storage, &cid, &source_name, &normalized)?;

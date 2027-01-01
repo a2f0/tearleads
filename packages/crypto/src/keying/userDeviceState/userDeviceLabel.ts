@@ -2,33 +2,15 @@ import { MAX_USER_DEVICE_LABEL_BYTES } from "@tearleads/validators/util";
 import { throwVerification } from "../core/shared";
 import {
   decodeUtf8OrNull,
+  deviceFieldAdditionalData,
   openDeviceField,
   readSealedDeviceField,
   sealDeviceField,
-  sealedDeviceFieldAad,
 } from "./sealedDeviceField";
 import { deriveUserDeviceLabelKey } from "./userKeyEpoch";
 
 const TEXT_ENCODER = new TextEncoder();
-
-function additionalData(input: {
-  readonly userId: string;
-  readonly deviceId: string;
-}): Uint8Array {
-  return sealedDeviceFieldAad("tearleads.user-device-label.aad", {
-    version: 1,
-    userId: input.userId,
-    deviceId: input.deviceId,
-  });
-}
-
-/** A sealed label is canonical base64 of an IV, 1 to 128 bytes, and a tag. */
-function readSealedUserDeviceLabel(
-  value: unknown,
-  label: string,
-): { readonly base64: string; readonly bytes: Uint8Array } {
-  return readSealedDeviceField(value, label, MAX_USER_DEVICE_LABEL_BYTES);
-}
+const LABEL_DOMAIN = "tearleads.user-device-label.aad";
 
 /**
  * Seals a device's display name under the key epoch, as the 12-byte IV followed
@@ -54,7 +36,7 @@ export async function sealUserDeviceLabel(input: {
   }
   return sealDeviceField({
     key: deriveUserDeviceLabelKey(input.secret),
-    additionalData: additionalData(input),
+    additionalData: deviceFieldAdditionalData(LABEL_DOMAIN, input),
     plaintext,
   });
 }
@@ -65,16 +47,17 @@ export async function openUserDeviceLabel(input: {
   readonly deviceId: string;
   readonly encryptedLabel: string;
 }): Promise<string> {
-  const sealed = readSealedUserDeviceLabel(
+  const sealed = readSealedDeviceField(
     input.encryptedLabel,
     "user device label",
+    MAX_USER_DEVICE_LABEL_BYTES,
   ).bytes;
   // Derived outside the guard: a malformed secret is its own refusal, not a
   // label that failed to open.
   const key = deriveUserDeviceLabelKey(input.secret);
   const plaintext = await openDeviceField({
     key,
-    additionalData: additionalData(input),
+    additionalData: deviceFieldAdditionalData(LABEL_DOMAIN, input),
     sealed,
   });
   const label = plaintext === null ? null : decodeUtf8OrNull(plaintext);

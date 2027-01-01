@@ -82,6 +82,35 @@ function withoutField(
   return copy;
 }
 
+type FieldCase = [
+  name: string,
+  value: Record<string, unknown>,
+  message: string,
+];
+
+/** Cases of `base` with a field wrong, and the message that names it. */
+function fieldCasesOf(label: string, base: () => Record<string, unknown>) {
+  const reports = (
+    key: string,
+    fields: Record<string, unknown>,
+    name: string,
+  ): FieldCase => [
+    name,
+    { ...base(), ...fields },
+    `${label}.${key} is invalid`,
+  ];
+  return {
+    reports,
+    bad: (key: string, value: unknown, name: string) =>
+      reports(key, { [key]: value }, name),
+    missing: (key: string): FieldCase => [
+      `missing ${key}`,
+      withoutField(base(), key),
+      `${label}.${key} is invalid`,
+    ],
+  };
+}
+
 const notPlainObjects: readonly [string, unknown][] = [
   ["null", null],
   ["undefined", undefined],
@@ -100,6 +129,7 @@ describe("readProjectionAccessEvent", () => {
     expect(rejectionMessage(() => read(value))).toBe("Event is invalid");
   });
 
+  const { bad, missing, reports } = fieldCasesOf("Event", accessEvent);
   const stringFields = [
     "eventId",
     "objectId",
@@ -111,141 +141,55 @@ describe("readProjectionAccessEvent", () => {
     "signedAt",
     "signature",
   ];
-  const fieldCases: [string, Record<string, unknown>, string][] = [
-    ...stringFields.flatMap(
-      (key): [string, Record<string, unknown>, string][] => [
-        [
-          `missing ${key}`,
-          withoutField(accessEvent(), key),
-          `Event.${key} is invalid`,
-        ],
-        [
-          `empty ${key}`,
-          withField(accessEvent(), key, ""),
-          `Event.${key} is invalid`,
-        ],
-        [
-          `numeric ${key}`,
-          withField(accessEvent(), key, 1),
-          `Event.${key} is invalid`,
-        ],
-        [
-          `null ${key}`,
-          withField(accessEvent(), key, null),
-          `Event.${key} is invalid`,
-        ],
-      ],
-    ),
-    [
-      "unknown eventType",
-      withField(accessEvent(), "eventType", "container.copy"),
-      "Event.eventType is invalid",
-    ],
-    [
-      "missing eventType",
-      withoutField(accessEvent(), "eventType"),
-      "Event.eventType is invalid",
-    ],
-    [
-      "unknown objectKind",
-      withField(accessEvent(), "objectKind", "group"),
-      "Event.objectKind is invalid",
-    ],
-    [
-      "version 2",
-      withField(accessEvent(), "version", 2),
-      "Event.version is invalid",
-    ],
-    [
-      "version 0",
-      withField(accessEvent(), "version", 0),
-      "Event.version is invalid",
-    ],
-    [
-      "fractional version",
-      withField(accessEvent(), "version", 1.5),
-      "Event.version is invalid",
-    ],
-    [
-      "string version",
-      withField(accessEvent(), "version", "1"),
-      "Event.version is invalid",
-    ],
-    [
-      "missing version",
-      withoutField(accessEvent(), "version"),
-      "Event.version is invalid",
-    ],
-    [
-      "missing previousManifestHash",
-      withoutField(accessEvent(), "previousManifestHash"),
-      "Event.previousManifestHash is invalid",
-    ],
-    [
-      "undefined previousManifestHash",
-      withField(accessEvent(), "previousManifestHash", undefined),
-      "Event.previousManifestHash is invalid",
-    ],
-    [
-      "numeric previousManifestHash",
-      withField(accessEvent(), "previousManifestHash", 1),
-      "Event.previousManifestHash is invalid",
-    ],
-    [
-      "string dependencies",
-      withField(accessEvent(), "dependencyManifestHashes", "dependency"),
-      "Event.dependencyManifestHashes is invalid",
-    ],
-    [
-      "null dependencies",
-      withField(accessEvent(), "dependencyManifestHashes", null),
-      "Event.dependencyManifestHashes is invalid",
-    ],
-    [
-      "numeric dependency entry",
-      withField(accessEvent(), "dependencyManifestHashes", ["a", 2]),
-      "Event.dependencyManifestHashes is invalid",
-    ],
-    [
-      "missing dependencies",
-      withoutField(accessEvent(), "dependencyManifestHashes"),
-      "Event.dependencyManifestHashes is invalid",
-    ],
+  const fieldCases: FieldCase[] = [
+    ...stringFields.flatMap((key) => [
+      missing(key),
+      bad(key, "", `empty ${key}`),
+      bad(key, 1, `numeric ${key}`),
+      bad(key, null, `null ${key}`),
+    ]),
+    bad("eventType", "container.copy", "unknown eventType"),
+    missing("eventType"),
+    bad("objectKind", "group", "unknown objectKind"),
+    bad("version", 2, "version 2"),
+    bad("version", 0, "version 0"),
+    bad("version", 1.5, "fractional version"),
+    bad("version", "1", "string version"),
+    missing("version"),
+    missing("previousManifestHash"),
+    bad("previousManifestHash", undefined, "undefined previousManifestHash"),
+    bad("previousManifestHash", 1, "numeric previousManifestHash"),
+    bad("dependencyManifestHashes", "dependency", "string dependencies"),
+    bad("dependencyManifestHashes", null, "null dependencies"),
+    bad("dependencyManifestHashes", ["a", 2], "numeric dependency entry"),
+    missing("dependencyManifestHashes"),
     // The discriminators are checked before the fields that precede them.
-    [
+    reports(
+      "eventType",
+      { eventType: "x", eventId: "" },
       "bad eventType and eventId",
-      { ...accessEvent(), eventType: "x", eventId: "" },
-      "Event.eventType is invalid",
-    ],
-    [
+    ),
+    reports(
+      "objectKind",
+      { objectKind: "x", version: 2 },
       "bad objectKind and version",
-      { ...accessEvent(), objectKind: "x", version: 2 },
-      "Event.objectKind is invalid",
-    ],
-    [
-      "bad version and eventId",
-      { ...accessEvent(), version: 2, eventId: "" },
-      "Event.version is invalid",
-    ],
-    [
+    ),
+    reports("version", { version: 2, eventId: "" }, "bad version and eventId"),
+    reports(
+      "eventId",
+      { eventId: "", signature: "" },
       "bad eventId and signature",
-      { ...accessEvent(), eventId: "", signature: "" },
-      "Event.eventId is invalid",
-    ],
-    [
+    ),
+    reports(
+      "dependencyManifestHashes",
+      { dependencyManifestHashes: [1], bodyHash: "" },
       "bad dependencies and bodyHash",
-      { ...accessEvent(), dependencyManifestHashes: [1], bodyHash: "" },
-      "Event.dependencyManifestHashes is invalid",
-    ],
-    [
+    ),
+    reports(
+      "previousManifestHash",
+      { previousManifestHash: 1, dependencyManifestHashes: [1] },
       "bad previous hash and dependencies",
-      {
-        ...accessEvent(),
-        previousManifestHash: 1,
-        dependencyManifestHashes: [1],
-      },
-      "Event.previousManifestHash is invalid",
-    ],
+    ),
   ];
 
   test.each(fieldCases)("rejects %s", (_name, value, message) => {
@@ -296,12 +240,17 @@ describe("readProjectionAccessManifest", () => {
     expect(rejectionMessage(() => read(value))).toBe("Manifest is invalid");
   });
 
-  const headWith = (key: string, value: unknown) =>
-    withField(accessManifest(), "referencedPrincipalHeads", [
+  const { bad, missing, reports } = fieldCasesOf("Manifest", accessManifest);
+  const heads = "referencedPrincipalHeads";
+  const badHead = (key: string, value: unknown, name: string): FieldCase => [
+    name,
+    withField(accessManifest(), heads, [
       principalHead(),
       withField(principalHead(), key, value),
-    ]);
-  const fieldCases: [string, Record<string, unknown>, string][] = [
+    ]),
+    `Manifest.${heads}[1].${key} is invalid`,
+  ];
+  const fieldCases: FieldCase[] = [
     ...[
       "objectId",
       "organizationId",
@@ -309,142 +258,60 @@ describe("readProjectionAccessManifest", () => {
       "structuralHash",
       "grantRoot",
       "keyTargetHash",
-    ].flatMap((key): [string, Record<string, unknown>, string][] => [
-      [
-        `missing ${key}`,
-        withoutField(accessManifest(), key),
-        `Manifest.${key} is invalid`,
-      ],
-      [
-        `empty ${key}`,
-        withField(accessManifest(), key, ""),
-        `Manifest.${key} is invalid`,
-      ],
-    ]),
-    [
-      "objectKind",
-      withField(accessManifest(), "objectKind", "group"),
-      "Manifest.objectKind is invalid",
-    ],
-    [
-      "version 2",
-      withField(accessManifest(), "version", 2),
-      "Manifest.version is invalid",
-    ],
-    [
-      "epoch 0",
-      withField(accessManifest(), "epoch", 0),
-      "Manifest.epoch is invalid",
-    ],
-    [
-      "negative epoch",
-      withField(accessManifest(), "epoch", -1),
-      "Manifest.epoch is invalid",
-    ],
-    [
-      "fractional epoch",
-      withField(accessManifest(), "epoch", 1.5),
-      "Manifest.epoch is invalid",
-    ],
-    [
-      "string epoch",
-      withField(accessManifest(), "epoch", "4"),
-      "Manifest.epoch is invalid",
-    ],
-    [
-      "infinite epoch",
-      withField(accessManifest(), "epoch", Number.POSITIVE_INFINITY),
-      "Manifest.epoch is invalid",
-    ],
-    [
-      "NaN epoch",
-      withField(accessManifest(), "epoch", Number.NaN),
-      "Manifest.epoch is invalid",
-    ],
-    [
-      "missing previous hash",
-      withoutField(accessManifest(), "previousManifestHash"),
-      "Manifest.previousManifestHash is invalid",
-    ],
-    [
-      "object heads",
-      withField(accessManifest(), "referencedPrincipalHeads", {}),
-      "Manifest.referencedPrincipalHeads is invalid",
-    ],
+    ].flatMap((key) => [missing(key), bad(key, "", `empty ${key}`)]),
+    bad("objectKind", "group", "objectKind"),
+    bad("version", 2, "version 2"),
+    bad("epoch", 0, "epoch 0"),
+    bad("epoch", -1, "negative epoch"),
+    bad("epoch", 1.5, "fractional epoch"),
+    bad("epoch", "4", "string epoch"),
+    bad("epoch", Number.POSITIVE_INFINITY, "infinite epoch"),
+    bad("epoch", Number.NaN, "NaN epoch"),
+    missing("previousManifestHash"),
+    bad("referencedPrincipalHeads", {}, "object heads"),
     [
       "null head",
-      withField(accessManifest(), "referencedPrincipalHeads", [null]),
-      "Manifest.referencedPrincipalHeads[0] is invalid",
+      withField(accessManifest(), heads, [null]),
+      `Manifest.${heads}[0] is invalid`,
     ],
     [
       "array head",
-      withField(accessManifest(), "referencedPrincipalHeads", [
-        principalHead(),
-        [],
-      ]),
-      "Manifest.referencedPrincipalHeads[1] is invalid",
+      withField(accessManifest(), heads, [principalHead(), []]),
+      `Manifest.${heads}[1] is invalid`,
     ],
-    [
-      "user head",
-      headWith("principalType", "user"),
-      "Manifest.referencedPrincipalHeads[1].principalType is invalid",
-    ],
-    [
-      "empty head id",
-      headWith("principalId", ""),
-      "Manifest.referencedPrincipalHeads[1].principalId is invalid",
-    ],
-    [
-      "head version 0",
-      headWith("version", 0),
-      "Manifest.referencedPrincipalHeads[1].version is invalid",
-    ],
-    [
-      "fractional key epoch",
-      headWith("keyEpoch", 2.5),
-      "Manifest.referencedPrincipalHeads[1].keyEpoch is invalid",
-    ],
+    badHead("principalType", "user", "user head"),
+    badHead("principalId", "", "empty head id"),
+    badHead("version", 0, "head version 0"),
+    badHead("keyEpoch", 2.5, "fractional key epoch"),
     [
       "missing state hash",
-      withField(accessManifest(), "referencedPrincipalHeads", [
+      withField(accessManifest(), heads, [
         withoutField(principalHead(), "stateHash"),
       ]),
-      "Manifest.referencedPrincipalHeads[0].stateHash is invalid",
+      `Manifest.${heads}[0].stateHash is invalid`,
     ],
-    [
-      "empty key fingerprint",
-      headWith("keyFingerprint", ""),
-      "Manifest.referencedPrincipalHeads[1].keyFingerprint is invalid",
-    ],
-    [
+    badHead("keyFingerprint", "", "empty key fingerprint"),
+    reports(
+      "objectKind",
+      { objectKind: "x", version: 2 },
       "bad objectKind and version",
-      { ...accessManifest(), objectKind: "x", version: 2 },
-      "Manifest.objectKind is invalid",
-    ],
-    [
+    ),
+    reports(
+      "version",
+      { version: 2, objectId: "" },
       "bad version and objectId",
-      { ...accessManifest(), version: 2, objectId: "" },
-      "Manifest.version is invalid",
-    ],
-    [
+    ),
+    reports(
+      "epoch",
+      { epoch: 0, referencedPrincipalHeads: null },
       "bad epoch and heads",
-      { ...accessManifest(), epoch: 0, referencedPrincipalHeads: null },
-      "Manifest.epoch is invalid",
-    ],
-    [
+    ),
+    reports(
+      "referencedPrincipalHeads",
+      { referencedPrincipalHeads: null, keyTargetHash: "" },
       "bad heads and key target",
-      {
-        ...accessManifest(),
-        referencedPrincipalHeads: null,
-        keyTargetHash: "",
-      },
-      "Manifest.referencedPrincipalHeads is invalid",
-    ],
-    [
-      "bad head type and id",
-      headWith("principalType", "x"),
-      "Manifest.referencedPrincipalHeads[1].principalType is invalid",
-    ],
+    ),
+    badHead("principalType", "x", "bad head type and id"),
   ];
 
   test.each(fieldCases)("rejects %s", (_name, value, message) => {

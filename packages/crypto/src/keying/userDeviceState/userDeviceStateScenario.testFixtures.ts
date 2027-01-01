@@ -152,16 +152,16 @@ export async function createRotatedDeviceFieldScenario(
 export async function expectUserDeviceSceneVectors(
   file: string,
   header: readonly string[],
-  buildCases: (
+  builders: readonly ((
     scene: UserDeviceVectorScene,
-  ) => readonly KeyingVectorCase[] | Promise<readonly KeyingVectorCase[]>,
+  ) => readonly KeyingVectorCase[])[],
   operations: KeyingVectorOperations,
 ): Promise<void> {
   const scene = await loadUserDeviceVectorScene();
   await expectKeyingVectorFile(
     file,
     header,
-    sceneCases(await buildCases(scene)),
+    sceneCases(builders.flatMap((build) => build(scene))),
     operations,
   );
 }

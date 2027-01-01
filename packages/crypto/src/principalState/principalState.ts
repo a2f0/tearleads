@@ -7,13 +7,11 @@ import { principalKeyingClient } from "../keying/core/principalKeyingClient";
 import { toFingerprint } from "../primitives/fingerprint";
 import { sign } from "../signing/sign";
 import {
-  normalizePrincipalCollection,
-  type PrincipalCollection,
-  principalCollectionRoot,
+  principalCollection,
+  refusesOversize,
 } from "./principalCollectionKeying";
 import { computePrincipalContainerGrantRoot } from "./principalContainerGrants";
 import { computePrincipalMemberEnvelopesRoot } from "./principalMemberEnvelopes";
-import { throwPrincipalPolicyValidationError } from "./principalPolicyValidationError";
 import type {
   ManagedRecipientPrincipalType,
   PrincipalProjectionMember,
@@ -144,19 +142,18 @@ export function isPrincipalProjectionRole(
 /** Members and projection members are a few dozen characters of JSON each. */
 const SMALL_ITEM_RUN_LENGTH = 2048;
 
-const MEMBERS: PrincipalCollection<PrincipalStateMember> = {
+const stateMembers = principalCollection<PrincipalStateMember>({
   kind: PrincipalCollectionKind.MEMBERS,
   runLength: SMALL_ITEM_RUN_LENGTH,
   pick: (member) => ({ userId: member.userId }),
   key: (member) => member.userId,
-  refuseOversize: () =>
-    throwPrincipalPolicyValidationError(
-      "invalid_shape",
-      "Principal state members are larger than a keying request carries",
-    ),
-};
+  refuseOversize: refusesOversize("Principal state members are"),
+});
 
-const PROJECTION: PrincipalCollection<PrincipalProjectionMember> = {
+export const normalizePrincipalStateMembers = stateMembers.normalize;
+export const computePrincipalMembershipRoot = stateMembers.root;
+
+const projectionMembers = principalCollection<PrincipalProjectionMember>({
   kind: PrincipalCollectionKind.PROJECTION,
   runLength: SMALL_ITEM_RUN_LENGTH,
   pick: (member) => ({
@@ -165,18 +162,11 @@ const PROJECTION: PrincipalCollection<PrincipalProjectionMember> = {
     identityBundleFingerprint: member.identityBundleFingerprint,
   }),
   key: (member) => member.userId,
-  refuseOversize: () =>
-    throwPrincipalPolicyValidationError(
-      "invalid_shape",
-      "Principal projection is larger than a keying request carries",
-    ),
-};
+  refuseOversize: refusesOversize("Principal projection is"),
+});
 
-export function normalizePrincipalStateMembers(
-  members: ReadonlyArray<PrincipalStateMember>,
-): PrincipalStateMember[] {
-  return normalizePrincipalCollection(MEMBERS, members);
-}
+export const normalizePrincipalProjectionMembers = projectionMembers.normalize;
+export const computePrincipalProjectionRoot = projectionMembers.root;
 
 export function derivePrincipalProjectionMembers(
   members: ReadonlyArray<
@@ -186,24 +176,6 @@ export function derivePrincipalProjectionMembers(
   return normalizePrincipalProjectionMembers(
     members.map((member) => ({ ...member, role: "member" })),
   );
-}
-
-export function normalizePrincipalProjectionMembers(
-  members: ReadonlyArray<PrincipalProjectionMember>,
-): PrincipalProjectionMember[] {
-  return normalizePrincipalCollection(PROJECTION, members);
-}
-
-export async function computePrincipalMembershipRoot(
-  members: ReadonlyArray<PrincipalStateMember>,
-): Promise<string> {
-  return principalCollectionRoot(MEMBERS, members);
-}
-
-export async function computePrincipalProjectionRoot(
-  members: ReadonlyArray<PrincipalProjectionMember>,
-): Promise<string> {
-  return principalCollectionRoot(PROJECTION, members);
 }
 
 export async function computePrincipalStatePayloadCiphertextHash(

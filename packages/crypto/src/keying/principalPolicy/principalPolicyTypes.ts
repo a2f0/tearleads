@@ -50,20 +50,17 @@ export interface PrincipalPolicyMemberEnvelopes {
   readonly envelopes: readonly PrincipalStateMemberEnvelope[];
 }
 
-export interface PrincipalPolicyBundle {
-  readonly currentState: PrincipalPolicySignedState;
-  readonly currentPayload: PrincipalPolicyPayload;
-  readonly currentProjection: readonly PrincipalProjectionMember[];
-  readonly currentGrants: readonly PrincipalContainerGrant[];
-  readonly currentMemberEnvelopes: PrincipalPolicyMemberEnvelopes;
-  readonly previousStates: readonly PrincipalPolicyStateChainEntry[];
-}
-
 export interface PrincipalPolicySnapshot {
   readonly currentState: PrincipalPolicySignedState;
   readonly currentProjection: readonly PrincipalProjectionMember[];
   readonly currentGrants: readonly PrincipalContainerGrant[];
   readonly previousStates: readonly PrincipalPolicyStateChainEntry[];
+}
+
+/** A snapshot with the current state's payload and member envelopes. */
+export interface PrincipalPolicyBundle extends PrincipalPolicySnapshot {
+  readonly currentPayload: PrincipalPolicyPayload;
+  readonly currentMemberEnvelopes: PrincipalPolicyMemberEnvelopes;
 }
 
 export interface PrincipalPolicySignerPublicKey {
@@ -72,19 +69,22 @@ export interface PrincipalPolicySignerPublicKey {
   readonly signingPublicKey: Uint8Array;
 }
 
-export interface VerifyPrincipalPolicyBundleInput {
-  readonly bundle: PrincipalPolicyBundle;
+/** What a policy chain is verified against, besides itself. */
+interface PrincipalPolicyEvidence {
   readonly externalAuthority?: PrincipalPolicyExternalAuthority;
   readonly expectedReference?: ReferencedPrincipalHead;
-  readonly localCheckpoint?: PrincipalPolicyCheckpoint | null;
   readonly signerPublicKeys: readonly PrincipalPolicySignerPublicKey[];
 }
 
-export interface VerifyPrincipalPolicySnapshotInput {
+export interface VerifyPrincipalPolicyBundleInput
+  extends PrincipalPolicyEvidence {
+  readonly bundle: PrincipalPolicyBundle;
+  readonly localCheckpoint?: PrincipalPolicyCheckpoint | null;
+}
+
+export interface VerifyPrincipalPolicySnapshotInput
+  extends PrincipalPolicyEvidence {
   readonly snapshot: PrincipalPolicySnapshot;
-  readonly externalAuthority?: PrincipalPolicyExternalAuthority;
-  readonly expectedReference?: ReferencedPrincipalHead;
-  readonly signerPublicKeys: readonly PrincipalPolicySignerPublicKey[];
 }
 
 export interface NormalizedPrincipalPolicyStateChainEntry {
@@ -98,7 +98,7 @@ const verifiedPrincipalPolicyBrand: unique symbol = Symbol(
 );
 const verifiedPrincipalPolicySnapshotBrand: unique symbol = Symbol();
 
-export interface VerifiedPrincipalPolicy {
+interface VerifiedPrincipalPolicyFields {
   readonly principalType: ManagedPrincipalKind;
   readonly principalId: string;
   readonly version: number;
@@ -107,22 +107,17 @@ export interface VerifiedPrincipalPolicy {
   readonly state: PrincipalPolicySignedState;
   readonly projection: PrincipalProjectionMember[];
   readonly grants: PrincipalContainerGrant[];
-  readonly history?: readonly NormalizedPrincipalPolicyStateChainEntry[];
   readonly checkpoint: PrincipalPolicyCheckpoint;
+}
+
+export interface VerifiedPrincipalPolicy extends VerifiedPrincipalPolicyFields {
+  readonly history?: readonly NormalizedPrincipalPolicyStateChainEntry[];
   readonly [verifiedPrincipalPolicyBrand]: true;
 }
 
-export interface VerifiedPrincipalPolicySnapshot {
-  readonly principalType: ManagedPrincipalKind;
-  readonly principalId: string;
-  readonly version: number;
-  readonly keyEpoch: number;
-  readonly stateHash: string;
-  readonly state: PrincipalPolicySignedState;
-  readonly projection: PrincipalProjectionMember[];
-  readonly grants: PrincipalContainerGrant[];
+export interface VerifiedPrincipalPolicySnapshot
+  extends VerifiedPrincipalPolicyFields {
   readonly history: readonly NormalizedPrincipalPolicyStateChainEntry[];
-  readonly checkpoint: PrincipalPolicyCheckpoint;
   readonly [verifiedPrincipalPolicySnapshotBrand]: true;
 }
 
@@ -141,18 +136,7 @@ const verifiedCurrentBrand: unique symbol = Symbol(
 
 /** Verified current artifacts and selected history, never a full-chain policy. */
 export interface VerifiedPrincipalPolicyCurrent
-  extends Pick<
-    VerifiedPrincipalPolicy,
-    | "principalType"
-    | "principalId"
-    | "version"
-    | "keyEpoch"
-    | "stateHash"
-    | "state"
-    | "projection"
-    | "grants"
-    | "checkpoint"
-  > {
+  extends VerifiedPrincipalPolicyFields {
   readonly [verifiedCurrentBrand]: true;
   readonly retainedHistory: NonNullable<VerifiedPrincipalPolicy["history"]>;
 }
@@ -163,19 +147,8 @@ const verifiedSelectionBrand: unique symbol = Symbol(
 
 /** Public authorization only; neither full history nor current key material. */
 export interface VerifiedPrincipalPolicySelection
-  extends Pick<
-    VerifiedPrincipalPolicyCurrent,
-    | "principalType"
-    | "principalId"
-    | "version"
-    | "keyEpoch"
-    | "stateHash"
-    | "state"
-    | "projection"
-    | "grants"
-    | "checkpoint"
-    | "retainedHistory"
-  > {
+  extends VerifiedPrincipalPolicyFields,
+    Pick<VerifiedPrincipalPolicyCurrent, "retainedHistory"> {
   readonly [verifiedSelectionBrand]: true;
 }
 

@@ -5,27 +5,22 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::{CanonicalJson, StringSet};
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::document::{SealedText, assert_sealed_keyring_length};
-use tearleads_core::keying::limits::{
-    MAX_DOCUMENT_CONTENT_KEY_EPOCH, SEALED_DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES,
-    SEALED_DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES,
-};
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
+use tearleads_core::keying::limits::MAX_DOCUMENT_CONTENT_KEY_EPOCH;
+use tearleads_core::keying::{KeyingVerificationCode, read_artifact};
 use zeroize::Zeroizing;
 
-use crate::sync::keys::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64};
 use crate::sync::keys::crypto_dek::{
     DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE, DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
     DocumentDekPredecessorBridgeInput, derive_document_content_key_commitment,
-    derive_document_dek_artifact_seal_key, open_document_dek_keyring,
+    derive_document_dek_artifact_seal_key, document_dek_keyring_aad,
+    document_dek_predecessor_bridge_aad, open_document_dek_keyring,
     open_document_dek_predecessor_bridge,
 };
+use crate::sync::keys::sealing::{
+    DistinctKeys, KeyringPlaintext, SealBridgeInput, refused, seal_with_fresh_iv,
+};
 use crate::sync::{SyncError, artifact_from_json, decode_sha256_hex, is_sha256_hex};
-
-const KEYRING_FORMAT_VERSION: u32 = 1;
 
 /// One verified predecessor DEK entry supplied to [`seal_document_dek_keyring`].
 #[derive(Clone)]
@@ -144,38 +139,6 @@ impl DocumentDekKeyringWire {
     }
 }
 
-/// Inputs for [`seal_document_dek_predecessor_bridge`].
-pub(crate) struct SealDocumentDekBridgeInput<'a> {
-    /// Document identifier.
-    pub document_id: &'a str,
-    /// Predecessor epoch (`>= 1`, must equal `successor_epoch - 1`).
-    pub predecessor_epoch: u32,
-    /// Verified 64-hex commitment for `predecessor_epoch`.
-    pub predecessor_commitment: &'a str,
-    /// 32-byte predecessor DEK.
-    pub predecessor_dek: &'a [u8; 32],
-    /// Successor epoch (`2..=MAX_DOCUMENT_CONTENT_KEY_EPOCH`).
-    pub successor_epoch: u32,
-    /// Verified 64-hex commitment for `successor_epoch`.
-    pub successor_commitment: &'a str,
-    /// 32-byte successor DEK.
-    pub successor_dek: &'a [u8; 32],
-}
-
-impl fmt::Debug for SealDocumentDekBridgeInput<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SealDocumentDekBridgeInput")
-            .field("document_id", &self.document_id)
-            .field("predecessor_epoch", &self.predecessor_epoch)
-            .field("predecessor_commitment", &self.predecessor_commitment)
-            .field("predecessor_dek", &"[REDACTED]")
-            .field("successor_epoch", &self.successor_epoch)
-            .field("successor_commitment", &self.successor_commitment)
-            .field("successor_dek", &"[REDACTED]")
-            .finish()
-    }
-}
-
 /// Seals a document DEK predecessor bridge under the successor DEK's
 /// domain-separated HKDF sealing key and round-trip verifies via
 /// [`open_document_dek_predecessor_bridge`].
@@ -188,89 +151,41 @@ pub(crate) fn seal_document_dek_predecessor_bridge<
 >(
     crypto: &C,
     rng: &mut R,
-    input: &SealDocumentDekBridgeInput<'_>,
+    input: &SealBridgeInput<'_>,
 ) -> Result<DocumentDekPredecessorBridgeWire, SyncError> {
-    if input.document_id.is_empty()
-        || input.predecessor_epoch < 1
-        || input.predecessor_epoch.checked_add(1) != Some(input.successor_epoch)
-        || input.successor_epoch > MAX_DOCUMENT_CONTENT_KEY_EPOCH
-    {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            "document DEK predecessor bridge requires consecutive epochs within bounds",
-        )));
-    }
-    if *input.predecessor_dek == *input.successor_dek
-        || input.predecessor_commitment == input.successor_commitment
-    {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::KeyEpochReuse,
-            "document DEK predecessor bridge must use distinct key material and commitments",
-        )));
-    }
-    if derive_document_content_key_commitment(
-        input.document_id,
-        input.predecessor_epoch,
-        input.predecessor_dek,
-    )? != input.predecessor_commitment
-        || derive_document_content_key_commitment(
-            input.document_id,
-            input.successor_epoch,
-            input.successor_dek,
-        )? != input.successor_commitment
-    {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::HashMismatch,
-            "document DEK predecessor bridge keys do not match commitments",
-        )));
-    }
+    input.check_epochs(
+        MAX_DOCUMENT_CONTENT_KEY_EPOCH,
+        "document DEK predecessor bridge requires consecutive epochs within bounds",
+    )?;
+    input.check_keys(
+        derive_document_content_key_commitment,
+        "document DEK predecessor bridge must use distinct key material and commitments",
+        "document DEK predecessor bridge keys do not match commitments",
+    )?;
+    let SealBridgeInput {
+        object_id: document_id,
+        predecessor,
+        successor,
+    } = input;
 
-    let seal_key = derive_document_dek_artifact_seal_key(
-        input.document_id,
-        input.successor_epoch,
-        input.successor_dek,
-        false,
+    let seal_key =
+        derive_document_dek_artifact_seal_key(document_id, successor.epoch, successor.key, false)?;
+    let aad = document_dek_predecessor_bridge_aad(
+        document_id,
+        (predecessor.epoch, predecessor.name),
+        (successor.epoch, successor.name),
     )?;
-    let aad = canonical_domain_bytes(
-        "tearleads.document-content-key-predecessor-bridge.aad",
-        canonical_obj(vec![
-            ("version", canonical_u64(1)?),
-            (
-                "wrappingSuite",
-                CanonicalJson::from(DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE),
-            ),
-            ("documentId", CanonicalJson::from(input.document_id)),
-            (
-                "predecessorEpoch",
-                canonical_u64(u64::from(input.predecessor_epoch))?,
-            ),
-            (
-                "predecessorCommitment",
-                CanonicalJson::from(input.predecessor_commitment),
-            ),
-            (
-                "successorEpoch",
-                canonical_u64(u64::from(input.successor_epoch))?,
-            ),
-            (
-                "successorCommitment",
-                CanonicalJson::from(input.successor_commitment),
-            ),
-        ])?,
-    )?;
-    let mut iv = [0_u8; 12];
-    rng.fill_bytes(&mut iv)?;
-    let wrapped = crypto.aes_256_gcm_seal(&*seal_key, &iv, &aad, input.predecessor_dek)?;
+    let (iv, wrapped_key) = seal_with_fresh_iv(crypto, rng, &seal_key, &aad, predecessor.key)?;
     let wire = DocumentDekPredecessorBridgeWire {
         version: 1,
         wrapping_suite: DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE.to_owned(),
-        document_id: input.document_id.to_owned(),
-        predecessor_epoch: input.predecessor_epoch,
-        predecessor_commitment: input.predecessor_commitment.to_owned(),
-        successor_epoch: input.successor_epoch,
-        successor_commitment: input.successor_commitment.to_owned(),
-        iv: encode_canonical_base64(&iv),
-        wrapped_key: encode_canonical_base64(&wrapped),
+        document_id: (*document_id).to_owned(),
+        predecessor_epoch: predecessor.epoch,
+        predecessor_commitment: predecessor.name.to_owned(),
+        successor_epoch: successor.epoch,
+        successor_commitment: successor.name.to_owned(),
+        iv,
+        wrapped_key,
     };
     let round_tripped = open_document_dek_predecessor_bridge(
         crypto,
@@ -283,9 +198,9 @@ pub(crate) fn seal_document_dek_predecessor_bridge<
             iv_b64: &wire.iv,
             wrapped_key_b64: &wire.wrapped_key,
         },
-        input.successor_dek,
+        successor.key,
     )?;
-    if *round_tripped != *input.predecessor_dek {
+    if *round_tripped != *predecessor.key {
         return Err(SyncError::crypto(
             "document DEK predecessor bridge failed local round-trip verification",
         ));
@@ -310,26 +225,26 @@ pub(crate) fn seal_document_dek_keyring<C: BulkCryptoPort + ?Sized, R: RngPort +
 ) -> Result<DocumentDekKeyringWire, SyncError> {
     if document_id.is_empty() || !(2..=MAX_DOCUMENT_CONTENT_KEY_EPOCH).contains(&content_key_epoch)
     {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
+        return Err(refused(
             KeyingVerificationCode::InvalidShape,
             "document DEK keyring requires non-empty documentId and epoch in [2, MAX_DOCUMENT_CONTENT_KEY_EPOCH]",
-        )));
+        ));
     }
     let expected_count = usize::try_from(content_key_epoch - 1)
         .map_err(|_| SyncError::crypto("document DEK keyring count overflow"))?;
     if entries.len() != expected_count {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
+        return Err(refused(
             KeyingVerificationCode::InvalidShape,
             "document DEK keyring must contain exactly one entry per predecessor epoch",
-        )));
+        ));
     }
     if derive_document_content_key_commitment(document_id, content_key_epoch, successor_dek)?
         != successor_commitment
     {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
+        return Err(refused(
             KeyingVerificationCode::HashMismatch,
             "successor DEK does not match keyring contentKeyCommitment",
-        )));
+        ));
     }
 
     let plaintext = encode_validated_dek_entries(
@@ -341,36 +256,16 @@ pub(crate) fn seal_document_dek_keyring<C: BulkCryptoPort + ?Sized, R: RngPort +
     )?;
     let seal_key =
         derive_document_dek_artifact_seal_key(document_id, content_key_epoch, successor_dek, true)?;
-    let aad = canonical_domain_bytes(
-        "tearleads.document-content-key-keyring.aad",
-        canonical_obj(vec![
-            ("version", canonical_u64(1)?),
-            (
-                "sealingSuite",
-                CanonicalJson::from(DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE),
-            ),
-            ("documentId", CanonicalJson::from(document_id)),
-            (
-                "contentKeyEpoch",
-                canonical_u64(u64::from(content_key_epoch))?,
-            ),
-            (
-                "contentKeyCommitment",
-                CanonicalJson::from(successor_commitment),
-            ),
-        ])?,
-    )?;
-    let mut iv = [0_u8; 12];
-    rng.fill_bytes(&mut iv)?;
-    let sealed_bytes = crypto.aes_256_gcm_seal(&*seal_key, &iv, &aad, &plaintext)?;
+    let aad = document_dek_keyring_aad(document_id, content_key_epoch, successor_commitment)?;
+    let (iv, sealed) = seal_with_fresh_iv(crypto, rng, &seal_key, &aad, plaintext.as_bytes())?;
     let wire = DocumentDekKeyringWire {
         version: 1,
         sealing_suite: DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE.to_owned(),
         document_id: document_id.to_owned(),
         content_key_epoch,
         content_key_commitment: successor_commitment.to_owned(),
-        iv: encode_canonical_base64(&iv),
-        sealed: encode_canonical_base64(&sealed_bytes),
+        iv,
+        sealed,
     };
     verify_sealed_dek_keyring_roundtrip(
         crypto,
@@ -389,32 +284,19 @@ fn encode_validated_dek_entries(
     successor_commitment: &str,
     successor_dek: &[u8; 32],
     entries: &[DocumentDekKeyringEntryInput],
-) -> Result<Zeroizing<Vec<u8>>, SyncError> {
-    let plaintext_len = SEALED_DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES
-        .checked_add(
-            entries
-                .len()
-                .checked_mul(SEALED_DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES)
-                .ok_or_else(|| SyncError::crypto("DEK keyring size overflow"))?,
-        )
-        .ok_or_else(|| SyncError::crypto("DEK keyring size overflow"))?;
-    let mut plaintext = Zeroizing::new(Vec::with_capacity(plaintext_len));
-    plaintext.extend_from_slice(&KEYRING_FORMAT_VERSION.to_be_bytes());
-    plaintext.extend_from_slice(&(content_key_epoch - 1).to_be_bytes());
+) -> Result<KeyringPlaintext, SyncError> {
+    let mut plaintext = KeyringPlaintext::for_entries(content_key_epoch - 1)?;
 
-    let mut seen_material: Vec<[u8; 32]> = Vec::with_capacity(1 + entries.len());
-    seen_material.push(sha256_bytes(successor_dek));
-    let mut seen_commitments: StringSet = StringSet::new();
-    let _ = seen_commitments.insert(successor_commitment.to_owned());
+    let mut keys = DistinctKeys::sealed_by(successor_dek, successor_commitment);
 
     for (idx, entry) in entries.iter().enumerate() {
         let expected_ep =
             u32::try_from(idx + 1).map_err(|_| SyncError::crypto("DEK keyring epoch overflow"))?;
         if entry.content_key_epoch != expected_ep {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(refused(
                 KeyingVerificationCode::InvalidShape,
                 format!("document DEK keyring entry {idx} must carry epoch {expected_ep}"),
-            )));
+            ));
         }
         if !is_sha256_hex(&entry.content_key_commitment)
             || derive_document_content_key_commitment(
@@ -423,24 +305,21 @@ fn encode_validated_dek_entries(
                 &entry.key_material,
             )? != entry.content_key_commitment
         {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(refused(
                 KeyingVerificationCode::HashMismatch,
                 format!("document DEK keyring entry {idx} fails commitment verification"),
-            )));
+            ));
         }
-        let mat_hash = sha256_bytes(&*entry.key_material);
-        if seen_material.contains(&mat_hash)
-            || !seen_commitments.insert(entry.content_key_commitment.clone())
-        {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+        if !keys.add(&entry.key_material, &entry.content_key_commitment) {
+            return Err(refused(
                 KeyingVerificationCode::KeyEpochReuse,
                 format!("document DEK keyring entry {idx} reuses key material or commitment"),
-            )));
+            ));
         }
-        seen_material.push(mat_hash);
-        let comm_bytes = decode_sha256_hex(&entry.content_key_commitment)?;
-        plaintext.extend_from_slice(&comm_bytes);
-        plaintext.extend_from_slice(&*entry.key_material);
+        plaintext.push(
+            &decode_sha256_hex(&entry.content_key_commitment)?,
+            &entry.key_material,
+        );
     }
     Ok(plaintext)
 }

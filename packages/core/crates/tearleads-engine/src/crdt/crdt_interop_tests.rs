@@ -198,3 +198,23 @@ fn version_vector_ops_reused_op_id_and_unresolved_dependencies_are_typed() {
         Err(EngineCrdtError::ReusedOperationId(reused)) if reused.peer_id == 77
     ));
 }
+
+#[test]
+fn an_update_matches_only_the_version_bounds_it_was_made_with() {
+    let update = decode_base64(JS_DELTA_V1_V2_B64).unwrap();
+    let meta = get_import_blob_metadata(&update).unwrap();
+    assert!(meta.has_bounds(JS_V1, JS_V2, JS_V1));
+
+    let none = empty_version_vector();
+    for other in [none.as_str(), "", "not a version vector"] {
+        assert!(!meta.has_bounds(other, JS_V2, JS_V1), "start {other:?}");
+        assert!(!meta.has_bounds(JS_V1, other, JS_V1), "end {other:?}");
+        assert!(
+            !meta.has_bounds(JS_V1, JS_V2, other),
+            "dependency {other:?}"
+        );
+    }
+    assert!(!meta.has_bounds(JS_V2, JS_V2, JS_V1));
+    assert!(!meta.has_bounds(JS_V1, JS_V1, JS_V1));
+    assert!(!meta.has_bounds(JS_V1, JS_V2, JS_V2));
+}

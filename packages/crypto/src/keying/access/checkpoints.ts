@@ -1,6 +1,6 @@
 import { encodeArtifactJson } from "../core/artifactJson";
 import { containerKeyingClient } from "../core/containerKeyingClient";
-import { recordArtifactBound } from "../core/coreKeying";
+import { outcomeValue, recordArtifactBound } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
@@ -59,9 +59,7 @@ export function normalizeIdentityStateHead(value: unknown): IdentityStateHead {
   const { outcome } = containerKeyingClient.normalizeIdentityStateHead({
     head: encodeArtifactJson(value, HEAD_BOUND),
   });
-  return outcome.case === "value"
-    ? identityStateHeadFromValue(outcome.value)
-    : throwCoreRefusal(outcome.value);
+  return identityStateHeadFromValue(outcomeValue(outcome));
 }
 
 /**

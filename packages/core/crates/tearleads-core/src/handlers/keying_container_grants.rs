@@ -13,7 +13,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::CoreError;
-use crate::handlers::answer::{digest_outcome_of, outcome_of};
+use crate::handlers::answer::respond;
 use crate::handlers::request::{ANSWER, absent, invalid, whole_checkpoint_path, within_bytes};
 use crate::keying::container::access::{ReferencedPrincipalKey, wire as access_wire};
 use crate::keying::container::grants::{
@@ -39,38 +39,31 @@ const MAX_BODY_MEMBER_PRINCIPALS: usize = 4096;
 pub(super) fn normalize_body(
     request: &NormalizeContainerAccessEventBodyRequest,
 ) -> Result<NormalizeContainerAccessEventBodyResponse, CoreError> {
-    use tearleads_proto::v1::normalize_container_access_event_body_response::Outcome;
-    let answer = read_artifact(request.body.as_ref(), "body", |body| {
+    read_artifact(request.body.as_ref(), "body", |body| {
         let body = ContainerAccessEventBody::normalize(body)?;
         body.draft().guard(ANSWER)?;
         Ok((&body).into())
-    })?;
-    Ok(NormalizeContainerAccessEventBodyResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 pub(super) fn derive_manifest(
     request: &DeriveContainerAccessManifestRequest,
 ) -> Result<DeriveContainerAccessManifestResponse, CoreError> {
-    use tearleads_proto::v1::derive_container_access_manifest_response::Outcome;
-    let answer = read_artifact(request.state.as_ref(), "state", |state| {
+    read_artifact(request.state.as_ref(), "state", |state| {
         let derived = ContainerAccessManifestState::normalize(state)?.derive()?;
         // The manifest is the answer: one canonical JSON cannot say is
         // refused in the serializer's words.
         derived.manifest().draft().guard(ANSWER)?;
         Ok(wire::derived(&derived, None))
-    })?;
-    Ok(DeriveContainerAccessManifestResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 pub(super) fn part_hash(
     request: &ContainerAccessPartHashRequest,
 ) -> Result<ContainerAccessPartHashResponse, CoreError> {
     use tearleads_proto::v1::container_access_part_hash_request::Part;
-    use tearleads_proto::v1::container_access_part_hash_response::Outcome;
     let answer = match request.part.as_ref() {
         Some(Part::DirectGrants(grants)) => read_artifact(
             Some(grants),
@@ -82,9 +75,7 @@ pub(super) fn part_hash(
         })?,
         None => return Err(invalid("part is required")),
     };
-    Ok(ContainerAccessPartHashResponse {
-        outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
-    })
+    Ok(respond(answer))
 }
 
 /// The principals a request says its body's signer is a member of.
@@ -134,7 +125,6 @@ fn within_bound(request: &VerifyContainerAccessManifestRequest) -> Result<(), Co
 pub(super) fn verify_manifest(
     request: &VerifyContainerAccessManifestRequest,
 ) -> Result<VerifyContainerAccessManifestResponse, CoreError> {
-    use tearleads_proto::v1::verify_container_access_manifest_response::Outcome;
     let checkpoint = request.checkpoint.as_ref();
     whole_checkpoint_path(checkpoint)?;
     let predecessors = access_wire::links(checkpoint);
@@ -179,7 +169,7 @@ pub(super) fn verify_manifest(
             "principal_policies",
         ),
     ];
-    let answer = read_artifacts(
+    read_artifacts(
         artifacts,
         |[
             body,
@@ -215,10 +205,8 @@ pub(super) fn verify_manifest(
                 Some(verified.manifest_hash),
             ))
         },
-    )?;
-    Ok(VerifyContainerAccessManifestResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
-    })
+    )
+    .map(respond)
 }
 
 /// A level as an answer carries it: the JSON of the value the grant holds,
@@ -230,7 +218,6 @@ fn level_json(level: Option<JsValue<'_>>) -> KeyingResult<String> {
 pub(super) fn resolve_path_access(
     request: &ResolveContainerPathAccessRequest,
 ) -> Result<ResolveContainerPathAccessResponse, CoreError> {
-    use tearleads_proto::v1::resolve_container_path_access_response::Outcome;
     let label = request.label.as_deref();
     let minimum = request
         .minimum_access_level
@@ -256,7 +243,7 @@ pub(super) fn resolve_path_access(
             ],
         )?;
     }
-    let answer = read_artifacts(
+    read_artifacts(
         [
             (request.path.as_ref(), "path"),
             (request.user_id.as_ref(), "user_id"),
@@ -284,10 +271,8 @@ pub(super) fn resolve_path_access(
                     .collect::<KeyingResult<_>>()?,
             })
         },
-    )?;
-    Ok(ResolveContainerPathAccessResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
-    })
+    )
+    .map(respond)
 }
 
 pub(super) fn verify_parent_edge(

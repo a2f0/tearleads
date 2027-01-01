@@ -277,16 +277,13 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if code.trim().is_empty() {
-        return Err(SyncError::protocol(
-            "two-factor disable requires a non-empty verification code",
-        ));
-    }
-    let body = crate::json_obj! {
-        "code": code,
-        "method": method.as_str(),
-    };
-    let resp = client.post_json("/auth/two-factor/disable", Some(&body), true)?;
+    let resp = post_two_factor_code(
+        client,
+        "/auth/two-factor/disable",
+        code,
+        method,
+        "two-factor disable requires a non-empty verification code",
+    )?;
     parse_two_factor_status(&resp, "POST /auth/two-factor/disable")
 }
 
@@ -303,18 +300,33 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let resp = post_two_factor_code(
+        client,
+        "/auth/two-factor/recovery-codes",
+        code,
+        method,
+        "recovery-code regeneration requires a non-empty verification code",
+    )?;
+    let recovery_codes = parse_recovery_codes(&resp, "two-factor recovery-codes")?;
+    Ok(TwoFactorRecoveryCodes { recovery_codes })
+}
+
+/// Posts a second factor to `path`, or refuses an empty one with `no_code`.
+fn post_two_factor_code<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    path: &str,
+    code: &str,
+    method: TwoFactorMethod,
+    no_code: &'static str,
+) -> Result<Value, SyncError> {
     if code.trim().is_empty() {
-        return Err(SyncError::protocol(
-            "recovery-code regeneration requires a non-empty verification code",
-        ));
+        return Err(SyncError::protocol(no_code));
     }
     let body = crate::json_obj! {
         "code": code,
         "method": method.as_str(),
     };
-    let resp = client.post_json("/auth/two-factor/recovery-codes", Some(&body), true)?;
-    let recovery_codes = parse_recovery_codes(&resp, "two-factor recovery-codes")?;
-    Ok(TwoFactorRecoveryCodes { recovery_codes })
+    client.post_json(path, Some(&body), true)
 }
 
 fn validate_root_signing_public_key(public_key: &[u8]) -> Result<String, SyncError> {
@@ -338,10 +350,12 @@ fn sign_with_ml_dsa87<R: RngPort + ?Sized>(
 }
 
 fn parse_two_factor_status(val: &Value, label: &str) -> Result<TwoFactorStatus, SyncError> {
-    let enabled = val
-        .get("enabled")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing enabled bool")))?;
+    let flag = |name: &str| {
+        val.get(name)
+            .and_then(Value::as_bool)
+            .ok_or_else(|| SyncError::Protocol(format!("{label} missing {name} bool")))
+    };
+    let enabled = flag("enabled")?;
     let remaining_u64 = val
         .get("recoveryCodesRemaining")
         .and_then(Value::as_u64)
@@ -350,10 +364,7 @@ fn parse_two_factor_status(val: &Value, label: &str) -> Result<TwoFactorStatus, 
         })?;
     let recovery_codes_remaining = u32::try_from(remaining_u64)
         .map_err(|_| SyncError::Protocol(format!("{label} recoveryCodesRemaining out of range")))?;
-    let session_verified = val
-        .get("sessionVerified")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing sessionVerified bool")))?;
+    let session_verified = flag("sessionVerified")?;
     let org_arr = val
         .get("requiredByOrganizationIds")
         .and_then(Value::as_array)

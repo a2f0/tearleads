@@ -8,22 +8,7 @@
 
 mod c2sp_pop;
 
-use tearleads_proto::v1::{
-    CreateConsistencyProofRequest, CreateConsistencyProofResponse, CreateInclusionProofRequest,
-    CreateInclusionProofResponse, MerkleNodeHashRequest, MerkleNodeHashResponse, MerkleRootRequest,
-    MerkleRootResponse, ParseC2spCosignatureLineRequest, ParseC2spCosignatureLineResponse,
-    Rfc6962LeafHashRequest, Rfc6962LeafHashResponse, SignRootIdentityPopRequest,
-    SignRootIdentityPopResponse, SignTransparencyCheckpointRequest,
-    SignTransparencyCheckpointResponse, TransparencyAcceptance, TransparencyCheckpoint,
-    TransparencyHashScheme, TransparencyRefusal, TransparencyRefusalCode,
-    TransparencyServiceHandler, ValidateTransparencyTrustManifestRequest,
-    ValidateTransparencyTrustManifestResponse, VerifyConsistencyProofRequest,
-    VerifyConsistencyProofResponse, VerifyInclusionProofRequest, VerifyInclusionProofResponse,
-    VerifyRootIdentityPopRequest, VerifyRootIdentityPopResponse,
-    VerifyTransparencyCheckpointRequest, VerifyTransparencyCheckpointResponse,
-    create_consistency_proof_response, create_inclusion_proof_response,
-    verify_consistency_proof_response, verify_inclusion_proof_response,
-};
+use tearleads_proto::v1::{self as proto, TransparencyServiceHandler};
 
 use crate::CoreError;
 use crate::transparency::{
@@ -73,11 +58,12 @@ fn proof_nodes<'a>(
 }
 
 fn hash_scheme(wire: i32) -> Result<MerkleHashScheme, CoreError> {
-    match TransparencyHashScheme::try_from(wire) {
-        Ok(TransparencyHashScheme::Unspecified | TransparencyHashScheme::CanonicalJson) => {
-            Ok(MerkleHashScheme::CanonicalJson)
-        }
-        Ok(TransparencyHashScheme::Rfc6962Binary) => Ok(MerkleHashScheme::Rfc6962Binary),
+    match proto::TransparencyHashScheme::try_from(wire) {
+        Ok(
+            proto::TransparencyHashScheme::Unspecified
+            | proto::TransparencyHashScheme::CanonicalJson,
+        ) => Ok(MerkleHashScheme::CanonicalJson),
+        Ok(proto::TransparencyHashScheme::Rfc6962Binary) => Ok(MerkleHashScheme::Rfc6962Binary),
         Err(_) => Err(invalid(format!("unknown transparency hash scheme {wire}"))),
     }
 }
@@ -94,7 +80,7 @@ fn require_proof<T>(proof: Option<&T>) -> Result<&T, CoreError> {
 }
 
 fn checkpoint<'a>(
-    message: Option<&'a TransparencyCheckpoint>,
+    message: Option<&'a proto::TransparencyCheckpoint>,
     field: &str,
 ) -> Result<Checkpoint<'a>, CoreError> {
     let message = message.ok_or_else(|| invalid(format!("{field} is required")))?;
@@ -105,16 +91,16 @@ fn checkpoint<'a>(
     })
 }
 
-fn refusal(refusal: Refusal) -> TransparencyRefusal {
+fn refusal(refusal: Refusal) -> proto::TransparencyRefusal {
     let code = match refusal.code {
-        RefusalCode::Equivocation => TransparencyRefusalCode::Equivocation,
-        RefusalCode::HashMismatch => TransparencyRefusalCode::HashMismatch,
-        RefusalCode::InvalidShape => TransparencyRefusalCode::InvalidShape,
-        RefusalCode::MissingDependency => TransparencyRefusalCode::MissingDependency,
-        RefusalCode::ObjectMismatch => TransparencyRefusalCode::ObjectMismatch,
-        RefusalCode::Rollback => TransparencyRefusalCode::Rollback,
+        RefusalCode::Equivocation => proto::TransparencyRefusalCode::Equivocation,
+        RefusalCode::HashMismatch => proto::TransparencyRefusalCode::HashMismatch,
+        RefusalCode::InvalidShape => proto::TransparencyRefusalCode::InvalidShape,
+        RefusalCode::MissingDependency => proto::TransparencyRefusalCode::MissingDependency,
+        RefusalCode::ObjectMismatch => proto::TransparencyRefusalCode::ObjectMismatch,
+        RefusalCode::Rollback => proto::TransparencyRefusalCode::Rollback,
     };
-    TransparencyRefusal {
+    proto::TransparencyRefusal {
         code: code.into(),
         message: refusal.message.to_owned(),
     }
@@ -123,7 +109,7 @@ fn refusal(refusal: Refusal) -> TransparencyRefusal {
 fn map_proof_outcome<T>(
     result: Result<Vec<Digest>, Refusal>,
     ok: impl FnOnce(Vec<u8>) -> T,
-    err: impl FnOnce(TransparencyRefusal) -> T,
+    err: impl FnOnce(proto::TransparencyRefusal) -> T,
 ) -> T {
     match result {
         Ok(nodes) => ok(nodes.as_flattened().to_vec()),
@@ -133,11 +119,11 @@ fn map_proof_outcome<T>(
 
 fn map_verify_outcome<T>(
     result: Result<(), Refusal>,
-    ok: impl FnOnce(TransparencyAcceptance) -> T,
-    err: impl FnOnce(TransparencyRefusal) -> T,
+    ok: impl FnOnce(proto::TransparencyAcceptance) -> T,
+    err: impl FnOnce(proto::TransparencyRefusal) -> T,
 ) -> T {
     match result {
-        Ok(()) => ok(TransparencyAcceptance {}),
+        Ok(()) => ok(proto::TransparencyAcceptance {}),
         Err(refused) => err(refusal(refused)),
     }
 }
@@ -145,59 +131,62 @@ fn map_verify_outcome<T>(
 impl TransparencyServiceHandler for TransparencyHandler {
     type Error = CoreError;
 
-    fn merkle_root(&self, request: MerkleRootRequest) -> Result<MerkleRootResponse, Self::Error> {
+    fn merkle_root(
+        &self,
+        request: proto::MerkleRootRequest,
+    ) -> Result<proto::MerkleRootResponse, Self::Error> {
         let (leaves, scheme) = leaves_and_scheme(&request.leaf_hashes, request.scheme)?;
-        Ok(MerkleRootResponse {
+        Ok(proto::MerkleRootResponse {
             root_hash: transparency::merkle_root_with_scheme(leaves, scheme).to_vec(),
         })
     }
 
     fn merkle_node_hash(
         &self,
-        request: MerkleNodeHashRequest,
-    ) -> Result<MerkleNodeHashResponse, Self::Error> {
+        request: proto::MerkleNodeHashRequest,
+    ) -> Result<proto::MerkleNodeHashResponse, Self::Error> {
         let scheme = hash_scheme(request.scheme)?;
         let left = digest(&request.left_hash, "left_hash")?;
         let right = digest(&request.right_hash, "right_hash")?;
-        Ok(MerkleNodeHashResponse {
+        Ok(proto::MerkleNodeHashResponse {
             node_hash: scheme.node_hash(&left, &right).to_vec(),
         })
     }
 
     fn rfc6962_leaf_hash(
         &self,
-        request: Rfc6962LeafHashRequest,
-    ) -> Result<Rfc6962LeafHashResponse, Self::Error> {
-        Ok(Rfc6962LeafHashResponse {
+        request: proto::Rfc6962LeafHashRequest,
+    ) -> Result<proto::Rfc6962LeafHashResponse, Self::Error> {
+        Ok(proto::Rfc6962LeafHashResponse {
             leaf_hash: transparency::rfc6962_leaf_hash(&request.leaf_bytes).to_vec(),
         })
     }
 
     fn create_inclusion_proof(
         &self,
-        request: CreateInclusionProofRequest,
-    ) -> Result<CreateInclusionProofResponse, Self::Error> {
-        use create_inclusion_proof_response::Outcome;
+        request: proto::CreateInclusionProofRequest,
+    ) -> Result<proto::CreateInclusionProofResponse, Self::Error> {
+        use proto::create_inclusion_proof_response::Outcome;
         let (leaves, scheme) = leaves_and_scheme(&request.leaf_hashes, request.scheme)?;
         let res =
             transparency::create_inclusion_proof_with_scheme(leaves, request.leaf_index, scheme);
-        Ok(CreateInclusionProofResponse {
+        Ok(proto::CreateInclusionProofResponse {
             outcome: Some(map_proof_outcome(res, Outcome::AuditPath, Outcome::Refusal)),
         })
     }
 
     fn create_consistency_proof(
         &self,
-        request: CreateConsistencyProofRequest,
-    ) -> Result<CreateConsistencyProofResponse, Self::Error> {
-        use create_consistency_proof_response::Outcome;
+        request: proto::CreateConsistencyProofRequest,
+    ) -> Result<proto::CreateConsistencyProofResponse, Self::Error> {
+        use proto::create_consistency_proof_response::Outcome;
         let (leaves, scheme) = leaves_and_scheme(&request.leaf_hashes, request.scheme)?;
         let res = transparency::create_consistency_proof_with_scheme(
             leaves,
             request.previous_tree_size,
             scheme,
         );
-        Ok(CreateConsistencyProofResponse {
+        Ok(proto::CreateConsistencyProofResponse {
             outcome: Some(map_proof_outcome(
                 res,
                 Outcome::NodeHashes,
@@ -208,9 +197,9 @@ impl TransparencyServiceHandler for TransparencyHandler {
 
     fn verify_inclusion_proof(
         &self,
-        request: VerifyInclusionProofRequest,
-    ) -> Result<VerifyInclusionProofResponse, Self::Error> {
-        use verify_inclusion_proof_response::Outcome;
+        request: proto::VerifyInclusionProofRequest,
+    ) -> Result<proto::VerifyInclusionProofResponse, Self::Error> {
+        use proto::verify_inclusion_proof_response::Outcome;
         let scheme = hash_scheme(request.scheme)?;
         let leaf_hash = digest(&request.leaf_hash, "leaf_hash")?;
         let checkpoint = checkpoint(request.checkpoint.as_ref(), "checkpoint")?;
@@ -226,16 +215,16 @@ impl TransparencyServiceHandler for TransparencyHandler {
         };
         let res =
             transparency::verify_inclusion_with_scheme(&leaf_hash, &checkpoint, &proof, scheme);
-        Ok(VerifyInclusionProofResponse {
+        Ok(proto::VerifyInclusionProofResponse {
             outcome: Some(map_verify_outcome(res, Outcome::Accepted, Outcome::Refusal)),
         })
     }
 
     fn verify_consistency_proof(
         &self,
-        request: VerifyConsistencyProofRequest,
-    ) -> Result<VerifyConsistencyProofResponse, Self::Error> {
-        use verify_consistency_proof_response::Outcome;
+        request: proto::VerifyConsistencyProofRequest,
+    ) -> Result<proto::VerifyConsistencyProofResponse, Self::Error> {
+        use proto::verify_consistency_proof_response::Outcome;
         let scheme = hash_scheme(request.scheme)?;
         let previous = checkpoint(request.previous_checkpoint.as_ref(), "previous_checkpoint")?;
         let current = checkpoint(request.checkpoint.as_ref(), "checkpoint")?;
@@ -250,50 +239,50 @@ impl TransparencyServiceHandler for TransparencyHandler {
             )?,
         };
         let res = transparency::verify_consistency_with_scheme(&previous, &current, &proof, scheme);
-        Ok(VerifyConsistencyProofResponse {
+        Ok(proto::VerifyConsistencyProofResponse {
             outcome: Some(map_verify_outcome(res, Outcome::Accepted, Outcome::Refusal)),
         })
     }
 
     fn sign_root_identity_pop(
         &self,
-        request: SignRootIdentityPopRequest,
-    ) -> Result<SignRootIdentityPopResponse, Self::Error> {
+        request: proto::SignRootIdentityPopRequest,
+    ) -> Result<proto::SignRootIdentityPopResponse, Self::Error> {
         Ok(c2sp_pop::handle_sign_root_identity_pop(&request))
     }
 
     fn verify_root_identity_pop(
         &self,
-        request: VerifyRootIdentityPopRequest,
-    ) -> Result<VerifyRootIdentityPopResponse, Self::Error> {
+        request: proto::VerifyRootIdentityPopRequest,
+    ) -> Result<proto::VerifyRootIdentityPopResponse, Self::Error> {
         Ok(c2sp_pop::handle_verify_root_identity_pop(&request))
     }
 
     fn sign_transparency_checkpoint(
         &self,
-        request: SignTransparencyCheckpointRequest,
-    ) -> Result<SignTransparencyCheckpointResponse, Self::Error> {
+        request: proto::SignTransparencyCheckpointRequest,
+    ) -> Result<proto::SignTransparencyCheckpointResponse, Self::Error> {
         c2sp_pop::handle_sign_transparency_checkpoint(&request)
     }
 
     fn verify_transparency_checkpoint(
         &self,
-        request: VerifyTransparencyCheckpointRequest,
-    ) -> Result<VerifyTransparencyCheckpointResponse, Self::Error> {
+        request: proto::VerifyTransparencyCheckpointRequest,
+    ) -> Result<proto::VerifyTransparencyCheckpointResponse, Self::Error> {
         c2sp_pop::handle_verify_transparency_checkpoint(&request)
     }
 
     fn parse_c2sp_cosignature_line(
         &self,
-        request: ParseC2spCosignatureLineRequest,
-    ) -> Result<ParseC2spCosignatureLineResponse, Self::Error> {
+        request: proto::ParseC2spCosignatureLineRequest,
+    ) -> Result<proto::ParseC2spCosignatureLineResponse, Self::Error> {
         c2sp_pop::handle_parse_c2sp_cosignature_line(&request)
     }
 
     fn validate_transparency_trust_manifest(
         &self,
-        request: ValidateTransparencyTrustManifestRequest,
-    ) -> Result<ValidateTransparencyTrustManifestResponse, Self::Error> {
+        request: proto::ValidateTransparencyTrustManifestRequest,
+    ) -> Result<proto::ValidateTransparencyTrustManifestResponse, Self::Error> {
         c2sp_pop::handle_validate_transparency_trust_manifest(&request)
     }
 }

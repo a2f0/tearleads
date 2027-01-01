@@ -12,7 +12,7 @@ use super::extract::{
     push_device_state_leaf_from_state, push_policy_evidence_leaves, push_principal_policy_leaf,
     push_root_identity_pop_leaf, req_str, req_u64, resolve_prev_hash, shape_refusal,
 };
-use super::extract_containers::{collect_req_prev_manifest_hashes, push_container_manifest_head};
+use super::extract_containers::push_container_manifest_heads;
 use super::route::{TransparencyRouteKind, path_segment};
 use super::types::TransparencyLogScope;
 use crate::sync::SyncError;
@@ -45,35 +45,16 @@ fn push_full_principal_state_or_lineage(
     }
 }
 
-fn push_container_mutation_entries(
-    out: &mut ExtractedObligation,
-    org_id: &str,
-    policy_result: &Value,
-    req_body: Option<&Value>,
-    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
-) -> Result<(), SyncError> {
-    let Some(muts) = policy_result
-        .get("containerMutations")
-        .and_then(Value::as_array)
-    else {
-        return Ok(());
-    };
-    if muts.is_empty() {
-        return Ok(());
-    }
-    let req_prev = collect_req_prev_manifest_hashes(req_body, "containerMutations");
-    for m in muts {
-        let mh = m
-            .get("manifestHead")
-            .and_then(|head| opt_str(head, "manifestHash"));
-        let cid = opt_str(m, "containerId");
-        let fallback_prev = mh
-            .and_then(|h| req_prev.get(h))
-            .or_else(|| cid.and_then(|id| req_prev.get(id)))
-            .map(String::as_str);
-        push_container_manifest_head(out, m, Some(org_id), fallback_prev, leaf_index)?;
-    }
-    Ok(())
+/// Requires the device state in `head`, of which the response holds only the hash.
+fn push_compact_device_head(out: &mut ExtractedObligation, head: &Value, state_hash: &str) {
+    out.push_compact(CompactLeafObligation {
+        leaf_kind: TransparencyLeafKind::UserDeviceStateHead,
+        object_kind: None,
+        object_id: opt_str(head, "userId").map(str::to_owned),
+        organization_id: None,
+        lineage_hash: state_hash.to_owned(),
+    });
+    out.required_scopes.push(TransparencyLogScope::Global);
 }
 
 #[inline(never)]
@@ -132,14 +113,7 @@ fn extract_auth_route(
             if let Some(head) = resp_body.get("head").filter(|v| v.is_object()) {
                 let state_hash = req_str(head, "stateHash")?;
                 if !covered_hashes.contains(state_hash) {
-                    out.push_compact(CompactLeafObligation {
-                        leaf_kind: TransparencyLeafKind::UserDeviceStateHead,
-                        object_kind: None,
-                        object_id: opt_str(head, "userId").map(str::to_owned),
-                        organization_id: None,
-                        lineage_hash: state_hash.to_owned(),
-                    });
-                    out.required_scopes.push(TransparencyLogScope::Global);
+                    push_compact_device_head(out, head, state_hash);
                 }
             }
         }
@@ -154,14 +128,7 @@ fn extract_auth_route(
             {
                 push_device_state_leaf_from_state(out, state, state_hash)?;
             } else {
-                out.push_compact(CompactLeafObligation {
-                    leaf_kind: TransparencyLeafKind::UserDeviceStateHead,
-                    object_kind: None,
-                    object_id: opt_str(head, "userId").map(str::to_owned),
-                    organization_id: None,
-                    lineage_hash: state_hash.to_owned(),
-                });
-                out.required_scopes.push(TransparencyLogScope::Global);
+                push_compact_device_head(out, head, state_hash);
             }
         }
         TransparencyRouteKind::AuthDeviceStateKeys => {
@@ -193,14 +160,7 @@ fn extract_auth_route(
                     },
                 ))?;
             } else {
-                out.push_compact(CompactLeafObligation {
-                    leaf_kind: TransparencyLeafKind::UserDeviceStateHead,
-                    object_kind: None,
-                    object_id: opt_str(head, "userId").map(str::to_owned),
-                    organization_id: None,
-                    lineage_hash: state_hash.to_owned(),
-                });
-                out.required_scopes.push(TransparencyLogScope::Global);
+                push_compact_device_head(out, head, state_hash);
             }
         }
         _ => {}
@@ -220,11 +180,12 @@ fn push_org_policy_section(
         if let Some(head) = pol.get("head") {
             push_principal_policy_leaf(out, org_id, head, leaf_index)?;
         }
-        push_container_mutation_entries(
+        push_container_manifest_heads(
             out,
-            org_id,
             pol,
             req_body.and_then(|r| r.get(field)),
+            "containerMutations",
+            Some(org_id),
             leaf_index,
         )?;
     }

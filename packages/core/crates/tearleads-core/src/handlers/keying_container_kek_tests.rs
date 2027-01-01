@@ -11,7 +11,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::encode_lower_hex;
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, rpc_call};
 use crate::handlers::vector_fixtures::{at, recorded, vector};
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
 
@@ -93,10 +93,12 @@ fn accepted(request: &VerifyContainerKekStateRequest) -> String {
 }
 
 fn refused(request: &VerifyContainerKekStateRequest, code: KeyingVerificationCode, message: &str) {
-    match verify(request).unwrap().outcome {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(&refusal, code, message),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        verify(request).unwrap().outcome,
+        Outcome::Refusal,
+        code,
+        message
+    );
 }
 
 #[test]
@@ -299,14 +301,12 @@ fn recipient_targets_are_derived_from_evidence_and_user_keys() {
         ),
         other => panic!("expected targets, got {other:?}"),
     }
-    match derive(None) {
-        Some(Derived::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::MissingDependency,
-            "container KEK target derivation requires a user recipient key",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        derive(None),
+        Derived::Refusal,
+        KeyingVerificationCode::MissingDependency,
+        "container KEK target derivation requires a user recipient key"
+    );
 }
 
 fn part_hash(

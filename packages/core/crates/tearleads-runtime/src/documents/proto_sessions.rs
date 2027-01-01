@@ -26,9 +26,9 @@ use crate::documents::commands_sessions_history::{
     InspectHistoryCoreInput, inspect_document_history_core,
 };
 use crate::documents::proto_documents_encode::{
-    decode_opt_stop_index, encode_blame_report_proto, encode_founding_update_proto,
-    encode_history_change_proto, encode_history_stop_proto, encode_history_view_proto,
-    encode_session_snapshot_proto, extract_blob_override,
+    decode_document_key, decode_opt_stop_index, encode_blame_report_proto,
+    encode_founding_update_proto, encode_history_change_proto, encode_history_stop_proto,
+    encode_history_view_proto, encode_session_snapshot_proto, extract_blob_override,
 };
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
 use crate::proto_dispatch::{
@@ -382,9 +382,8 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
         &mut self,
         request: InspectDocumentHistoryRequest,
     ) -> Result<InspectDocumentHistoryResponse, Self::Error> {
-        let local_id = require_non_empty(&request.local_id, "localId")?;
-        let app_kind = validate_opt_non_empty(request.app_kind.as_deref(), "appKind")?
-            .unwrap_or(DOCUMENTS_APP_KIND);
+        let (local_id, app_kind) =
+            decode_document_key(&request.local_id, request.app_kind.as_deref())?;
         let stop_index = decode_opt_stop_index(request.stop_index, "stopIndex")?;
         let include_blame = request.include_blame.unwrap_or(false);
 

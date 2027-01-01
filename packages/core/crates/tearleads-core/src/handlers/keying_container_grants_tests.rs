@@ -10,7 +10,7 @@ use tearleads_proto::v1::{
     verify_container_access_manifest_response::Outcome,
 };
 
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, rpc_call};
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
 
 const SERVICE: &str = "tearleads.core.v1.ContainerKeyingService";
@@ -124,14 +124,12 @@ fn a_manifest_of_another_hash_is_refused_and_names_no_hash() {
             expected_manifest_hash: expected,
             ..request("")
         };
-        match verify(&unexpected).unwrap().outcome {
-            Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-                &refusal,
-                KeyingVerificationCode::HashMismatch,
-                "container access manifest hash does not match derived state",
-            ),
-            other => panic!("expected a refusal, got {other:?}"),
-        }
+        assert_refused!(
+            verify(&unexpected).unwrap().outcome,
+            Outcome::Refusal,
+            KeyingVerificationCode::HashMismatch,
+            "container access manifest hash does not match derived state"
+        );
     }
 }
 
@@ -245,14 +243,12 @@ fn a_body_and_a_state_are_answered_as_values_or_refusals() {
         }
         other => panic!("expected a body, got {other:?}"),
     }
-    match normalize(r#"{"eventType":"container.destroy"}"#) {
-        Some(Body::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::InvalidDomain,
-            "container access event body eventType is unsupported",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        normalize(r#"{"eventType":"container.destroy"}"#),
+        Body::Refusal,
+        KeyingVerificationCode::InvalidDomain,
+        "container access event body eventType is unsupported"
+    );
     let derived: tearleads_proto::v1::DeriveContainerAccessManifestResponse = rpc_call(
         &format!("{SERVICE}/DeriveContainerAccessManifest"),
         &DeriveContainerAccessManifestRequest {
@@ -335,10 +331,8 @@ fn a_parent_edge_is_held_or_refused() {
         .unwrap()
         .outcome
     };
-    let refused = |outcome, code, message: &str| match outcome {
-        Some(Edge::Refusal(refusal)) => assert_verification_refusal(&refusal, code, message),
-        other => panic!("expected a refusal, got {other:?}"),
-    };
+    let refused =
+        |outcome, code, message: &str| assert_refused!(outcome, Edge::Refusal, code, message);
     let missing = KeyingVerificationCode::MissingDependency;
 
     assert!(matches!(
@@ -441,14 +435,12 @@ fn a_path_request_without_its_path_or_user_is_an_rpc_error() {
         minimum_access_level: Some("read".to_owned()),
         principal_policies: None,
     };
-    match resolve(&whole).unwrap().outcome {
-        Some(Access::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::MissingDependency,
-            "a move path is required",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        resolve(&whole).unwrap().outcome,
+        Access::Refusal,
+        KeyingVerificationCode::MissingDependency,
+        "a move path is required"
+    );
     let without_path = ResolveContainerPathAccessRequest {
         path: None,
         ..whole.clone()

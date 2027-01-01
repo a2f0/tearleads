@@ -27,6 +27,7 @@ import type {
 } from "./userDeviceStateTypes";
 import {
   sceneOperation,
+  sceneOperationOn,
   type UserDeviceVectorScene,
 } from "./userDeviceVectorScene.testFixtures";
 
@@ -323,22 +324,19 @@ test("referenced heads and a chain's lookups answer as the recorded vectors say"
       "chain of device/scene.jsonl. Recorded from",
       "packages/crypto/src/keying/userDeviceState/ at 18c966a84, under Bun 1.4.3.",
     ],
-    (scene) => [
-      ...referenceCases(scene),
-      ...epochIdCases(scene),
-      ...chainCases(scene),
-      ...checkpointCases(scene),
-    ],
+    [referenceCases, epochIdCases, chainCases, checkpointCases],
     {
-      [REF_OPS.head]: sceneOperation((args: { value: unknown }) =>
-        normalizeReferencedUserDeviceHead(args.value),
+      [REF_OPS.head]: sceneOperationOn(
+        "value",
+        normalizeReferencedUserDeviceHead,
       ),
-      [REF_OPS.heads]: sceneOperation((args: { values: unknown[] }) =>
-        normalizeReferencedUserDeviceHeads(args.values),
+      [REF_OPS.heads]: sceneOperationOn(
+        "values",
+        normalizeReferencedUserDeviceHeads,
       ),
-      [REF_OPS.epochId]: sceneOperation(
-        (args: { reference: ReferencedUserDeviceHead }) =>
-          deriveUserRecipientKeyEpochId(args.reference),
+      [REF_OPS.epochId]: sceneOperationOn(
+        "reference",
+        deriveUserRecipientKeyEpochId,
       ),
       [REF_OPS.parseEpochId]: (args: { value: string }) =>
         parseUserRecipientKeyEpochId(args.value),
@@ -348,9 +346,9 @@ test("referenced heads and a chain's lookups answer as the recorded vectors say"
           reference: ReferencedUserDeviceHead;
         }) => userDeviceChainMatchesReference(args),
       ),
-      [REF_OPS.fromProgress]: sceneOperation(
-        (args: { progress: UserDeviceChainProgress }) =>
-          referencedUserDeviceHeadFromProgress(args.progress),
+      [REF_OPS.fromProgress]: sceneOperationOn(
+        "progress",
+        referencedUserDeviceHeadFromProgress,
       ),
       [CHAIN_OPS.signer]: sceneOperation(
         (args: Parameters<typeof resolveUserDeviceSigner>[0]) => {

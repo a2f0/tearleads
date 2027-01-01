@@ -1,40 +1,40 @@
-import { ptr } from "bun:ffi";
+import { type Pointer, ptr } from "bun:ffi";
 import {
   decodeNativeUtf8,
   loadNativeLibrary,
   type NativeLibrary,
-  nativeSlicePtr,
-  parseNativeErrorEnvelope,
-  takeNativeOutputBytes,
 } from "../nativeLibrary";
+import {
+  callNativeOutput,
+  createNativeOutputSlots,
+  NativeKindError,
+  nativeKindErrorReader,
+  nativeSliceArgs,
+} from "./nativeCall";
 
 const UTF8_ENCODER = new TextEncoder();
 
+const NATIVE_KEYCHAIN_ERROR_KINDS = [
+  "locked",
+  "unavailable",
+  "invalid",
+  "keychain",
+  "panic",
+] as const;
 export type NativeKeychainErrorKind =
-  "locked" | "unavailable" | "invalid" | "keychain" | "panic";
+  (typeof NATIVE_KEYCHAIN_ERROR_KINDS)[number];
 
-function normalizeKeychainErrorKind(kind: string): NativeKeychainErrorKind {
-  switch (kind) {
-    case "locked":
-    case "unavailable":
-    case "invalid":
-    case "keychain":
-    case "panic":
-      return kind;
-    default:
-      return "keychain";
-  }
-}
-
-export class NativeKeychainError extends Error {
-  readonly kind: NativeKeychainErrorKind;
-
+export class NativeKeychainError extends NativeKindError<NativeKeychainErrorKind> {
   constructor(kind: NativeKeychainErrorKind, message: string) {
-    super(message);
-    this.name = "NativeKeychainError";
-    this.kind = kind;
+    super("NativeKeychainError", kind, message);
   }
 }
+
+const toNativeKeychainError = nativeKindErrorReader(
+  NativeKeychainError,
+  NATIVE_KEYCHAIN_ERROR_KINDS,
+  "keychain",
+);
 
 /** Injectable OS credential store seam backed by `@tearleads/core/native`. */
 export interface NativeKeychainBackend {
@@ -43,18 +43,36 @@ export interface NativeKeychainBackend {
   set(service: string, account: string, secret: string): void;
 }
 
-function throwNativeKeychainError(
-  library: NativeLibrary,
-  errPtr: bigint,
-  errLen: bigint,
+/** Runs one native keychain call about the item of `service` and `account`. */
+function callNativeKeychain(
+  service: string,
+  account: string,
+  invoke: (
+    symbols: NativeLibrary["symbols"],
+    item: readonly [
+      ...service: ReturnType<typeof nativeSliceArgs>,
+      ...account: ReturnType<typeof nativeSliceArgs>,
+    ],
+    outPtr: Pointer,
+    outLen: Pointer,
+  ) => number,
   fallbackMessage: string,
-): never {
-  const bytes = takeNativeOutputBytes(library, errPtr, errLen);
-  const envelope = parseNativeErrorEnvelope(bytes, fallbackMessage, "keychain");
-  throw new NativeKeychainError(
-    normalizeKeychainErrorKind(envelope.kind),
-    envelope.message,
-  );
+): Uint8Array<ArrayBuffer> {
+  const library = loadNativeLibrary();
+  const serviceBytes = UTF8_ENCODER.encode(service);
+  const accountBytes = UTF8_ENCODER.encode(account);
+  return callNativeOutput({
+    invoke: (outPtr, outLen) =>
+      invoke(
+        library.symbols,
+        [...nativeSliceArgs(serviceBytes), ...nativeSliceArgs(accountBytes)],
+        outPtr,
+        outLen,
+      ),
+    library,
+    slots: createNativeOutputSlots(),
+    toError: toNativeKeychainError(fallbackMessage),
+  });
 }
 
 /**
@@ -66,33 +84,19 @@ export function nativeKeychainGet(
   service: string,
   account: string,
 ): string | null {
-  const library = loadNativeLibrary();
-  const serviceBytes = UTF8_ENCODER.encode(service);
-  const accountBytes = UTF8_ENCODER.encode(account);
   const outFound = new Uint8Array(1);
-  const outPtr = new BigUint64Array(1);
-  const outLen = new BigUint64Array(1);
-
-  const rc = library.symbols.tearleads_native_keychain_get(
-    nativeSlicePtr(serviceBytes),
-    BigInt(serviceBytes.byteLength),
-    nativeSlicePtr(accountBytes),
-    BigInt(accountBytes.byteLength),
-    ptr(outFound),
-    ptr(outPtr),
-    ptr(outLen),
+  const secretBytes = callNativeKeychain(
+    service,
+    account,
+    (symbols, item, outPtr, outLen) =>
+      symbols.tearleads_native_keychain_get(
+        ...item,
+        ptr(outFound),
+        outPtr,
+        outLen,
+      ),
+    "Failed to read secret from native OS keychain.",
   );
-  const addr = outPtr[0] ?? 0n;
-  const len = outLen[0] ?? 0n;
-  if (rc !== 0) {
-    throwNativeKeychainError(
-      library,
-      addr,
-      len,
-      "Failed to read secret from native OS keychain.",
-    );
-  }
-  const secretBytes = takeNativeOutputBytes(library, addr, len);
   if (outFound[0] === 0) {
     secretBytes.fill(0);
     return null;
@@ -113,35 +117,20 @@ export function nativeKeychainSet(
   account: string,
   secret: string,
 ): void {
-  const library = loadNativeLibrary();
-  const serviceBytes = UTF8_ENCODER.encode(service);
-  const accountBytes = UTF8_ENCODER.encode(account);
   const secretBytes = UTF8_ENCODER.encode(secret);
-  const outPtr = new BigUint64Array(1);
-  const outLen = new BigUint64Array(1);
-
   try {
-    const rc = library.symbols.tearleads_native_keychain_set(
-      nativeSlicePtr(serviceBytes),
-      BigInt(serviceBytes.byteLength),
-      nativeSlicePtr(accountBytes),
-      BigInt(accountBytes.byteLength),
-      nativeSlicePtr(secretBytes),
-      BigInt(secretBytes.byteLength),
-      ptr(outPtr),
-      ptr(outLen),
+    callNativeKeychain(
+      service,
+      account,
+      (symbols, item, outPtr, outLen) =>
+        symbols.tearleads_native_keychain_set(
+          ...item,
+          ...nativeSliceArgs(secretBytes),
+          outPtr,
+          outLen,
+        ),
+      "Failed to save secret in native OS keychain.",
     );
-    const addr = outPtr[0] ?? 0n;
-    const len = outLen[0] ?? 0n;
-    if (rc !== 0) {
-      throwNativeKeychainError(
-        library,
-        addr,
-        len,
-        "Failed to save secret in native OS keychain.",
-      );
-    }
-    takeNativeOutputBytes(library, addr, len);
   } finally {
     secretBytes.fill(0);
   }
@@ -155,33 +144,19 @@ export function nativeKeychainDelete(
   service: string,
   account: string,
 ): boolean {
-  const library = loadNativeLibrary();
-  const serviceBytes = UTF8_ENCODER.encode(service);
-  const accountBytes = UTF8_ENCODER.encode(account);
   const outDeleted = new Uint8Array(1);
-  const outPtr = new BigUint64Array(1);
-  const outLen = new BigUint64Array(1);
-
-  const rc = library.symbols.tearleads_native_keychain_delete(
-    nativeSlicePtr(serviceBytes),
-    BigInt(serviceBytes.byteLength),
-    nativeSlicePtr(accountBytes),
-    BigInt(accountBytes.byteLength),
-    ptr(outDeleted),
-    ptr(outPtr),
-    ptr(outLen),
+  callNativeKeychain(
+    service,
+    account,
+    (symbols, item, outPtr, outLen) =>
+      symbols.tearleads_native_keychain_delete(
+        ...item,
+        ptr(outDeleted),
+        outPtr,
+        outLen,
+      ),
+    "Failed to delete secret from native OS keychain.",
   );
-  const addr = outPtr[0] ?? 0n;
-  const len = outLen[0] ?? 0n;
-  if (rc !== 0) {
-    throwNativeKeychainError(
-      library,
-      addr,
-      len,
-      "Failed to delete secret from native OS keychain.",
-    );
-  }
-  takeNativeOutputBytes(library, addr, len);
   return outDeleted[0] !== 0;
 }
 

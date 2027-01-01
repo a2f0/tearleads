@@ -20,6 +20,7 @@ import type {
   PrincipalPolicyMemberEnvelopes,
   PrincipalPolicySignedState,
   PrincipalPolicySignerPublicKey,
+  PrincipalPolicySnapshot,
   PrincipalPolicyStateChainEntry,
   ReferencedPrincipalHead,
 } from "./principalPolicyTypes";
@@ -217,11 +218,7 @@ export function pickMemberEnvelopes(
 }
 
 /** What `verifyPrincipalPolicyBundle` or `...Snapshot` was given. */
-export interface PolicyChainToCross {
-  readonly previousStates: readonly PrincipalPolicyStateChainEntry[];
-  readonly currentState: PrincipalPolicySignedState;
-  readonly currentProjection: readonly PrincipalProjectionMember[];
-  readonly currentGrants: readonly PrincipalContainerGrant[];
+export interface PolicyChainToCross extends PrincipalPolicySnapshot {
   readonly signerPublicKeys: readonly PrincipalPolicySignerPublicKey[];
   readonly externalAuthority: PrincipalPolicyExternalAuthority | undefined;
   readonly expectedReference: ReferencedPrincipalHead | undefined;

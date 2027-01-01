@@ -17,7 +17,7 @@ import {
   MAX_KEYING_ARTIFACT_JSON_LENGTH,
 } from "../core/artifactJson";
 import { containerKeyingClient } from "../core/containerKeyingClient";
-import { throwCoreRefusal } from "../core/coreRefusal";
+import { outcomeValue } from "../core/coreKeying";
 import { runVerifier, throwVerification } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import { BODY_BOUND } from "./containerAccessBodies";
@@ -231,10 +231,7 @@ export async function verifyContainerAccessManifest(
       manifest: crossing.received,
       checkpoint: crossing.checkpoint,
     });
-    const derived =
-      outcome.case === "value"
-        ? outcome.value
-        : throwCoreRefusal(outcome.value);
+    const derived = outcomeValue(outcome);
     const verified = {
       manifest: manifestFromDerived(derived),
       manifestHash: derived.manifestHash,

@@ -1,12 +1,13 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import { createPrincipalPolicyHistoryVerifier } from "../principalPolicyHistory/principalPolicyHistory";
-import {
-  verifyPrincipalPolicyBundle,
-  verifyPrincipalPolicySnapshot,
-} from "./principalPolicy";
+import { verifyPrincipalPolicySnapshot } from "./principalPolicy";
 import { normalizePrincipalPolicyStateChainEntry } from "./principalPolicyChainEntry";
-import { answerOf, chainOf } from "./principalPolicyPort.testFixtures";
+import {
+  answerOf,
+  bundleAnswer,
+  chainOf,
+} from "./principalPolicyPort.testFixtures";
 import {
   createPolicySigner,
   policyMember,
@@ -26,23 +27,17 @@ test("a chain too long for one keying request is still verified as a bundle", as
   const { signer, bundle } = await chainOf(59);
   expect(JSON.stringify(bundle).length).toBeGreaterThan(512 * 1024);
   const whole = spyOn(principalKeyingClient, "verifyPrincipalPolicyChain");
+  expect(await bundleAnswer(bundle, [signer])).toEqual({ ok: true });
   expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({ bundle, signerPublicKeys: [signer] }),
-    ),
-  ).toEqual({ ok: true });
-  expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({
-        bundle: {
-          ...bundle,
-          currentMemberEnvelopes: {
-            ...bundle.currentMemberEnvelopes,
-            envelopes: [],
-          },
+    await bundleAnswer(
+      {
+        ...bundle,
+        currentMemberEnvelopes: {
+          ...bundle.currentMemberEnvelopes,
+          envelopes: [],
         },
-        signerPublicKeys: [signer],
-      }),
+      },
+      [signer],
     ),
   ).toEqual({
     ok: false,
@@ -220,11 +215,9 @@ test("a payload that is no text is refused on the long path as on the short", as
   const { bundle } = await chainOf(59, [signer]);
   const whole = spyOn(principalKeyingClient, "verifyPrincipalPolicyChain");
   expect(
-    await answerOf(
-      verifyPrincipalPolicyBundle({
-        bundle: { ...bundle, currentPayload: { ciphertext: 7 as never } },
-        signerPublicKeys: [signer],
-      }),
+    await bundleAnswer(
+      { ...bundle, currentPayload: { ciphertext: 7 as never } },
+      [signer],
     ),
   ).toEqual({
     ok: false,

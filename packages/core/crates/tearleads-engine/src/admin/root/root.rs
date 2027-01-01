@@ -10,6 +10,7 @@ use super::pending_blobs::{
     PendingBlobDeletionsPage, PendingBlobDeletionsQuery, parse_pending_blob_deletions_page,
     validate_pending_blob_deletions_query,
 };
+use super::root_http::RootRequest;
 pub use super::root_ops::{
     root_get_job_run, root_get_ops_health_report, root_list_audit_events, root_list_job_runs,
     root_list_jobs,
@@ -28,8 +29,8 @@ pub use super::root_ops_types::{
 pub use super::root_ops_types::{RootSeatSyncIssue, RootTrialEnding, RootTrialExpiryIssue};
 use super::root_parse::{
     parse_root_data_usage_report, parse_root_identities_page, parse_root_identity_detail,
-    parse_root_identity_organizations, parse_root_identity_summary, parse_root_org_identities_page,
-    parse_root_organization_detail, parse_root_organizations_page,
+    parse_root_identity_organizations, parse_root_identity_suspension,
+    parse_root_org_identities_page, parse_root_organization_detail, parse_root_organizations_page,
 };
 pub use super::root_types::{
     RootAuditEvent, RootAuditEventsPage, RootAuditEventsQuery, RootDataUsageReportEntry,
@@ -45,7 +46,7 @@ pub use super::root_types::{
     RootOrganizationRevenuecatEventsPage, RootOrganizationStripeState, RootRevenuecatDisposition,
     RootRevenuecatEvent, RootRevenuecatEventsReportPage,
 };
-use super::wire::{is_uuid_v4, push_query_param, req_obj};
+use super::wire::is_uuid_v4;
 use crate::sync::SyncError;
 
 /// Caller-supplied client-side root-privilege guard for `/root/*` calls.
@@ -108,20 +109,18 @@ pub fn root_list_identities<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     if let Some(uid) = query.user_id.as_deref() {
         require_uuid_v4(uid, "userId")?;
     }
-    let mut path = "/root/identities".to_owned();
-    push_opt(&mut path, "cursor", query.cursor.as_deref());
-    push_opt(&mut path, "fingerprint", query.fingerprint.as_deref());
-    push_opt_u32(&mut path, "limit", query.limit);
-    if let Some(root_only) = query.root_only {
-        push_query_param(
-            &mut path,
+    RootRequest::new("/root/identities")
+        .text("cursor", query.cursor.as_deref())
+        .text("fingerprint", query.fingerprint.as_deref())
+        .limit(query.limit)
+        .text(
             "rootOnly",
-            if root_only { "true" } else { "false" },
-        );
-    }
-    push_opt(&mut path, "userId", query.user_id.as_deref());
-    let resp = client.get_json(&path, true)?;
-    parse_root_identities_page(&resp)
+            query
+                .root_only
+                .map(|root_only| if root_only { "true" } else { "false" }),
+        )
+        .text("userId", query.user_id.as_deref())
+        .get(client, parse_root_identities_page)
 }
 
 /// 2. Inspects one identity and its live sessions via `GET /root/identities/{user_id}`.
@@ -135,8 +134,7 @@ pub fn root_get_identity<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ) -> Result<RootIdentityDetail, SyncError> {
     ctx.require_root()?;
     require_uuid_v4(user_id, "userId")?;
-    let resp = client.get_json(&format!("/root/identities/{user_id}"), true)?;
-    parse_root_identity_detail(&resp)
+    RootRequest::new(format!("/root/identities/{user_id}")).get(client, parse_root_identity_detail)
 }
 
 /// 3. Lists organizations an identity belongs to via `GET /root/identities/{user_id}/organizations`.
@@ -150,8 +148,8 @@ pub fn root_list_identity_organizations<H: HttpPort + ?Sized, K: ClockPort + ?Si
 ) -> Result<Vec<RootIdentityOrganization>, SyncError> {
     ctx.require_root()?;
     require_uuid_v4(user_id, "userId")?;
-    let resp = client.get_json(&format!("/root/identities/{user_id}/organizations"), true)?;
-    parse_root_identity_organizations(&resp)
+    RootRequest::new(format!("/root/identities/{user_id}/organizations"))
+        .get(client, parse_root_identity_organizations)
 }
 
 /// 4. Searches/lists organizations via `GET /root/organizations`.
@@ -165,12 +163,10 @@ pub fn root_list_organizations<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ) -> Result<RootOrganizationsPage, SyncError> {
     ctx.require_root()?;
     validate_orgs_query(query)?;
-    let mut path = "/root/organizations".to_owned();
-    push_opt(&mut path, "cursor", query.cursor.as_deref());
-    push_opt_u32(&mut path, "limit", query.limit);
-    push_opt(&mut path, "search", query.search.as_deref());
-    let resp = client.get_json(&path, true)?;
-    parse_root_organizations_page(&resp)
+    RootRequest::new("/root/organizations")
+        .page(query.cursor.as_deref(), query.limit)
+        .text("search", query.search.as_deref())
+        .get(client, parse_root_organizations_page)
 }
 
 /// 5. Inspects one organization in detail via `GET /root/organizations/{organization_id}`.
@@ -184,8 +180,8 @@ pub fn root_get_organization<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ) -> Result<RootOrganizationDetail, SyncError> {
     ctx.require_root()?;
     require_uuid_v4(organization_id, "organizationId")?;
-    let resp = client.get_json(&format!("/root/organizations/{organization_id}"), true)?;
-    parse_root_organization_detail(&resp)
+    RootRequest::new(format!("/root/organizations/{organization_id}"))
+        .get(client, parse_root_organization_detail)
 }
 
 /// 6. Lists roster identities for an organization via
@@ -203,11 +199,9 @@ pub fn root_list_organization_identities<H: HttpPort + ?Sized, K: ClockPort + ?S
     ctx.require_root()?;
     require_uuid_v4(organization_id, "organizationId")?;
     validate_limit_200(limit, "organization identities")?;
-    let mut path = format!("/root/organizations/{organization_id}/identities");
-    push_opt(&mut path, "cursor", cursor);
-    push_opt_u32(&mut path, "limit", limit);
-    let resp = client.get_json(&path, true)?;
-    parse_root_org_identities_page(&resp)
+    RootRequest::new(format!("/root/organizations/{organization_id}/identities"))
+        .page(cursor, limit)
+        .get(client, parse_root_org_identities_page)
 }
 
 /// 7. Reads one organization's data usage via
@@ -222,11 +216,8 @@ pub fn root_get_organization_data_usage<H: HttpPort + ?Sized, K: ClockPort + ?Si
 ) -> Result<OrganizationDataUsage, SyncError> {
     ctx.require_root()?;
     require_uuid_v4(organization_id, "organizationId")?;
-    let resp = client.get_json(
-        &format!("/root/organizations/{organization_id}/data-usage"),
-        true,
-    )?;
-    parse_organization_data_usage(&resp)
+    RootRequest::new(format!("/root/organizations/{organization_id}/data-usage"))
+        .get(client, parse_organization_data_usage)
 }
 
 /// 8. Lists cross-organization data usage via `GET /root/reports/data-usage`.
@@ -240,12 +231,10 @@ pub fn root_list_data_usage_report<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ) -> Result<RootDataUsageReportPage, SyncError> {
     ctx.require_root()?;
     validate_orgs_query(query)?;
-    let mut path = "/root/reports/data-usage".to_owned();
-    push_opt(&mut path, "cursor", query.cursor.as_deref());
-    push_opt_u32(&mut path, "limit", query.limit);
-    push_opt(&mut path, "search", query.search.as_deref());
-    let resp = client.get_json(&path, true)?;
-    parse_root_data_usage_report(&resp)
+    RootRequest::new("/root/reports/data-usage")
+        .page(query.cursor.as_deref(), query.limit)
+        .text("search", query.search.as_deref())
+        .get(client, parse_root_data_usage_report)
 }
 
 /// 9. Lists pending blob deletions globally or for one org via
@@ -266,16 +255,10 @@ pub fn root_list_pending_blob_deletions<H: HttpPort + ?Sized, K: ClockPort + ?Si
     if let Some(org_id) = query.organization_id.as_deref() {
         require_uuid_v4(org_id, "organizationId")?;
     }
-    let mut path = "/root/blobs/pending-deletion".to_owned();
-    push_opt(&mut path, "cursor", query.cursor.as_deref());
-    push_opt_u32(&mut path, "limit", query.limit);
-    push_opt(
-        &mut path,
-        "organizationId",
-        query.organization_id.as_deref(),
-    );
-    let resp = client.get_json(&path, true)?;
-    parse_pending_blob_deletions_page(&resp)
+    RootRequest::new("/root/blobs/pending-deletion")
+        .page(query.cursor.as_deref(), query.limit)
+        .text("organizationId", query.organization_id.as_deref())
+        .get(client, parse_pending_blob_deletions_page)
 }
 
 /// 17. Suspends an identity and revokes its sessions via
@@ -295,11 +278,7 @@ pub fn root_suspend_identity<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         None,
         true,
     )?;
-    let root = req_obj(&resp, "root_identity_suspension")?;
-    let id_val = root
-        .get("identity")
-        .ok_or_else(|| SyncError::protocol("suspension response missing identity"))?;
-    parse_root_identity_summary(id_val)
+    parse_root_identity_suspension(&resp)
 }
 
 /// 18. Lifts an identity suspension via `DELETE /root/identities/{user_id}/suspension`.
@@ -318,11 +297,7 @@ pub fn root_lift_identity_suspension<H: HttpPort + ?Sized, K: ClockPort + ?Sized
         None,
         true,
     )?;
-    let root = req_obj(&resp, "root_identity_suspension")?;
-    let id_val = root
-        .get("identity")
-        .ok_or_else(|| SyncError::protocol("suspension response missing identity"))?;
-    parse_root_identity_summary(id_val)
+    parse_root_identity_suspension(&resp)
 }
 
 pub(super) fn require_uuid_v4(value: &str, label: &str) -> Result<(), SyncError> {
@@ -356,18 +331,4 @@ fn validate_orgs_query(query: &RootOrganizationsQuery) -> Result<(), SyncError> 
         ));
     }
     Ok(())
-}
-
-pub(super) fn push_opt(path: &mut String, key: &str, value: Option<&str>) {
-    if let Some(v) = value
-        && !v.is_empty()
-    {
-        push_query_param(path, key, v);
-    }
-}
-
-pub(super) fn push_opt_u32(path: &mut String, key: &str, value: Option<u32>) {
-    if let Some(v) = value {
-        push_query_param(path, key, &v.to_string());
-    }
 }

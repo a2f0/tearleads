@@ -7,15 +7,16 @@ import {
   USER_KEY_EPOCH_SECRET_BYTES,
 } from "@tearleads/validators/util";
 import { bytesToHex, hexToBytes } from "../../primitives/hex";
-import {
-  AES_GCM_TAG_BYTES,
-  decryptWithDek,
-  encryptWithDek,
-} from "../../primitives/symmetric";
+import { decryptWithDek, encryptWithDek } from "../../primitives/symmetric";
 import { encodeArtifactJson } from "../core/artifactJson";
-import { serializeKeyingCanonicalJson } from "../core/canonical";
-import { digestHex } from "../core/coreKeying";
-import { throwCoreRefusal } from "../core/coreRefusal";
+import { keyingDomainBytes } from "../core/canonical";
+import { digestHex, outcomeValue } from "../core/coreKeying";
+import {
+  assertKeyRecordLayout,
+  decodeKeyRecords,
+  encodeKeyRecords,
+  type KeyRecord,
+} from "../core/keyRecords";
 import { throwVerification } from "../core/shared";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import {
@@ -27,48 +28,38 @@ import {
 import {
   SEALED_USER_KEYRING_BOUND,
   sealedUserKeyringFromValue,
-  trustedUserDeviceState,
+  verifiedHeadArtifact,
 } from "./userDeviceWire";
 import {
   computeUserEncryptionKeyFingerprint,
   deriveUserKeyringSealKey,
 } from "./userKeyEpoch";
 
-/**
- * Sealed-keyring plaintext, fixed width by construction as the container KEK
- * keyring is: an 8-byte header (u32 BE format version, u32 BE entry count),
- * then one 64-byte record per predecessor key epoch in ascending order (the
- * epoch's 32-byte user encryption key fingerprint, then its 32-byte secret).
- * Record i is key epoch i + 1, so the sealed length is an equality.
- */
-const USER_KEYRING_FORMAT_VERSION = 1;
 const LABEL = "sealed user keyring";
-const TEXT_ENCODER = new TextEncoder();
 
-if (
-  SEALED_USER_KEYRING_AEAD_OVERHEAD_BYTES !== AES_GCM_TAG_BYTES ||
-  SEALED_USER_KEYRING_ENTRY_BYTES !== 32 + USER_KEY_EPOCH_SECRET_BYTES
-) {
-  throw new Error("User keyring wire arithmetic does not match its layout");
-}
+/**
+ * The plaintext is laid out as `keyRecords.ts` says: each record is a key
+ * epoch's user encryption key fingerprint, then its secret.
+ */
+assertKeyRecordLayout("User keyring", {
+  headerBytes: SEALED_USER_KEYRING_HEADER_BYTES,
+  entryBytes: SEALED_USER_KEYRING_ENTRY_BYTES,
+  keyBytes: USER_KEY_EPOCH_SECRET_BYTES,
+  aeadOverheadBytes: SEALED_USER_KEYRING_AEAD_OVERHEAD_BYTES,
+});
 
 function additionalData(keyring: {
   readonly userId: string;
   readonly keyEpoch: number;
   readonly userEncryptionKeyFingerprint: string;
 }): Uint8Array {
-  return TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.user-keyring.aad",
-      payload: {
-        version: 1,
-        sealingSuite: USER_KEYRING_SEAL_SUITE,
-        userId: keyring.userId,
-        keyEpoch: keyring.keyEpoch,
-        userEncryptionKeyFingerprint: keyring.userEncryptionKeyFingerprint,
-      },
-    }),
-  );
+  return keyingDomainBytes("tearleads.user-keyring.aad", {
+    version: 1,
+    sealingSuite: USER_KEYRING_SEAL_SUITE,
+    userId: keyring.userId,
+    keyEpoch: keyring.keyEpoch,
+    userEncryptionKeyFingerprint: keyring.userEncryptionKeyFingerprint,
+  });
 }
 
 /** A keyring in canonical form, and the hash a state signs it by. */
@@ -76,16 +67,12 @@ function normalized(value: unknown) {
   const { outcome } = userDeviceStateClient.normalizeSealedUserKeyring({
     sealedUserKeyring: encodeArtifactJson(value, SEALED_USER_KEYRING_BOUND),
   });
-  if (outcome.case !== "value") {
-    return throwCoreRefusal(outcome.value);
-  }
-  const sealedUserKeyring = sealedUserKeyringFromValue(
-    outcome.value.sealedUserKeyring,
-  );
-  if (!sealedUserKeyring) {
+  const { sealedUserKeyring, hash } = outcomeValue(outcome);
+  const keyring = sealedUserKeyringFromValue(sealedUserKeyring);
+  if (!keyring) {
     throw new Error("@tearleads/core answered without a sealed user keyring");
   }
-  return { keyring: sealedUserKeyring, hash: outcome.value.hash };
+  return { keyring, hash };
 }
 
 export function normalizeSealedUserKeyring(value: unknown): SealedUserKeyring {
@@ -106,27 +93,20 @@ export async function assertSealedUserKeyringMatchesState(
   state: UnsignedUserDeviceState,
   value: unknown,
 ): Promise<SealedUserKeyring | null> {
-  const { outcome } = userDeviceStateClient.verifyUserDeviceHeadArtifacts({
-    head: trustedUserDeviceState(state),
-    sealedUserKeyring: encodeArtifactJson(value, SEALED_USER_KEYRING_BOUND),
-  });
-  if (outcome.case !== "value") {
-    return throwCoreRefusal(outcome.value);
-  }
-  return sealedUserKeyringFromValue(outcome.value.sealedUserKeyring);
+  const { sealedUserKeyring } = verifiedHeadArtifact(
+    state,
+    "sealedUserKeyring",
+    value,
+    SEALED_USER_KEYRING_BOUND,
+  );
+  return sealedUserKeyringFromValue(sealedUserKeyring);
 }
 
 async function encodeEntries(
   predecessorSecrets: readonly Uint8Array[],
   currentSecret: Uint8Array,
 ): Promise<Uint8Array> {
-  const plaintext = new Uint8Array(
-    SEALED_USER_KEYRING_HEADER_BYTES +
-      predecessorSecrets.length * SEALED_USER_KEYRING_ENTRY_BYTES,
-  );
-  const view = new DataView(plaintext.buffer);
-  view.setUint32(0, USER_KEYRING_FORMAT_VERSION);
-  view.setUint32(4, predecessorSecrets.length);
+  const records: KeyRecord[] = [];
   const seen = new Set([bytesToHex(currentSecret)]);
   for (const [index, secret] of predecessorSecrets.entries()) {
     const secretHex = bytesToHex(secret);
@@ -137,16 +117,12 @@ async function encodeEntries(
       );
     }
     seen.add(secretHex);
-    const offset =
-      SEALED_USER_KEYRING_HEADER_BYTES +
-      index * SEALED_USER_KEYRING_ENTRY_BYTES;
-    plaintext.set(
-      hexToBytes(await computeUserEncryptionKeyFingerprint(secret)),
-      offset,
-    );
-    plaintext.set(secret, offset + 32);
+    records.push({
+      name: hexToBytes(await computeUserEncryptionKeyFingerprint(secret)),
+      keyMaterial: secret,
+    });
   }
-  return plaintext;
+  return encodeKeyRecords(records);
 }
 
 /** Seals every predecessor epoch's secret, oldest first, under `currentSecret`. */
@@ -218,30 +194,15 @@ export async function openUserKeyring(input: {
       `${LABEL} does not authenticate for its user and key epoch`,
     ),
   );
-  const view = new DataView(
-    plaintext.buffer,
-    plaintext.byteOffset,
-    plaintext.byteLength,
-  );
-  if (
-    view.getUint32(0) !== USER_KEYRING_FORMAT_VERSION ||
-    view.getUint32(4) !== keyring.keyEpoch - 1
-  ) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL} plaintext does not match its key epoch`,
-    );
-  }
+  const mismatch = `${LABEL} plaintext does not match its key epoch`;
+  const records = decodeKeyRecords(plaintext, keyring.keyEpoch - 1, {
+    version: mismatch,
+    count: mismatch,
+  });
   const entries: UserKeyringEntry[] = [];
   const seen = new Set([keyring.userEncryptionKeyFingerprint]);
-  for (let index = 0; index < keyring.keyEpoch - 1; index += 1) {
-    const offset =
-      SEALED_USER_KEYRING_HEADER_BYTES +
-      index * SEALED_USER_KEYRING_ENTRY_BYTES;
-    const secret = plaintext.slice(offset + 32, offset + 64);
-    const userEncryptionKeyFingerprint = bytesToHex(
-      plaintext.subarray(offset, offset + 32),
-    );
+  for (const [index, { keyMaterial: secret, name }] of records.entries()) {
+    const userEncryptionKeyFingerprint = bytesToHex(name);
     if (
       (await computeUserEncryptionKeyFingerprint(secret)) !==
       userEncryptionKeyFingerprint

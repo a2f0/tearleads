@@ -218,4 +218,34 @@ describe("@tearleads/core/native SQLite", () => {
       db.close();
     }
   });
+
+  test("each refused write throws the error its guard threw for it", () => {
+    let refusal: Error | undefined;
+    const db = openNativePersistentDatabase(
+      join(tempDir(), "guarded.db"),
+      KEY,
+      {
+        assertWritable: () => {
+          if (refusal) throw refusal;
+        },
+      },
+    );
+    const insert = () =>
+      db.exec({ sql: "INSERT INTO guarded (value) VALUES ('x')" });
+    try {
+      db.exec({ sql: "CREATE TABLE guarded (value TEXT)" });
+      for (const message of ["lock lost", "lock lost again"]) {
+        refusal = new Error(message);
+        expect(insert).toThrow(refusal);
+        expect(refusal.cause).toBeInstanceOf(Error);
+      }
+      refusal = undefined;
+      insert();
+      expect(db.exec({ sql: "SELECT value FROM guarded" }).rows).toEqual([
+        { value: "x" },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
 });

@@ -6,10 +6,13 @@ use std::borrow::Cow;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::{CanonicalJson, CanonicalNumber, CanonicalObject, StringSet};
 use tearleads_core::hash::{hkdf_sha256, sha256_bytes};
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
+use crate::sync::keys::sealing::{
+    Base64Field, KeyringPlaintext, open_sealed, parse_keyring_entries, seal_with_fresh_iv,
+};
 use crate::sync::transport::http::canonical_auth_origin;
 use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, decode_sha256_hex, hex_lower, is_sha256_hex};
 
@@ -23,10 +26,6 @@ const USER_KEYRING_SEAL_INFO: &[u8] = b"tearleads.user-key-epoch.keyring-seal.ae
 const USER_DEVICE_LABEL_INFO: &[u8] = b"tearleads.user-key-epoch.device-label.aes-256-gcm.v1";
 const USER_DEVICE_DESCRIPTOR_INFO: &[u8] =
     b"tearleads.user-key-epoch.device-descriptor.aes-256-gcm.v1";
-
-const KEYRING_FORMAT_VERSION: u32 = 1;
-const KEYRING_HEADER_BYTES: usize = 8;
-const KEYRING_ENTRY_BYTES: usize = 64;
 
 #[inline(never)]
 pub(in crate::sync) fn canonical_obj<'a>(
@@ -66,62 +65,6 @@ pub(in crate::sync) fn canonical_u64(val: u64) -> Result<CanonicalJson<'static>,
     CanonicalNumber::new(f)
         .map(CanonicalJson::Number)
         .map_err(|err| SyncError::Crypto(format!("invalid canonical integer: {err}")))
-}
-
-pub(in crate::sync) struct RawKeyringEntry<'a> {
-    pub(in crate::sync) digest: &'a [u8; 32],
-    pub(in crate::sync) secret: &'a [u8; 32],
-}
-
-/// Parses the common `version(4) || count(4) || (digest32 || secret32) * count`
-/// binary keyring layout shared by user, container KEK, and document DEK keyrings.
-pub(in crate::sync) fn parse_keyring_entries<'a>(
-    plaintext: &'a [u8],
-    expected_count: u32,
-    label: &str,
-) -> Result<Vec<RawKeyringEntry<'a>>, SyncError> {
-    let expected = usize::try_from(expected_count)
-        .map_err(|_| SyncError::Crypto(format!("{label} entry count overflow")))?;
-    let expected_len = expected
-        .checked_mul(KEYRING_ENTRY_BYTES)
-        .and_then(|n| n.checked_add(KEYRING_HEADER_BYTES))
-        .ok_or_else(|| SyncError::Crypto(format!("{label} plaintext size overflow")))?;
-    if plaintext.len() != expected_len {
-        return Err(SyncError::Crypto(format!(
-            "{label} plaintext length does not match expected entry count"
-        )));
-    }
-    let ver = u32::from_be_bytes(
-        plaintext
-            .get(0..4)
-            .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| SyncError::Crypto(format!("truncated {label} header")))?,
-    );
-    let count = u32::from_be_bytes(
-        plaintext
-            .get(4..8)
-            .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| SyncError::Crypto(format!("truncated {label} count")))?,
-    );
-    if ver != KEYRING_FORMAT_VERSION || count != expected_count {
-        return Err(SyncError::Crypto(format!(
-            "{label} header version or count mismatch"
-        )));
-    }
-    let mut out = Vec::with_capacity(expected);
-    for idx in 0..expected {
-        let off = KEYRING_HEADER_BYTES + idx * KEYRING_ENTRY_BYTES;
-        let digest: &[u8; 32] = plaintext
-            .get(off..off + 32)
-            .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| SyncError::Crypto(format!("truncated {label} digest entry")))?;
-        let secret: &[u8; 32] = plaintext
-            .get(off + 32..off + 64)
-            .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| SyncError::Crypto(format!("truncated {label} key entry")))?;
-        out.push(RawKeyringEntry { digest, secret });
-    }
-    Ok(out)
 }
 
 pub(in crate::sync) fn hkdf_32(
@@ -390,11 +333,7 @@ pub fn seal_user_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
         .ok_or_else(|| SyncError::crypto("user key epoch overflow"))?;
     let current_fp = compute_user_encryption_key_fingerprint(current_secret)?;
 
-    let mut plaintext = Zeroizing::new(Vec::with_capacity(
-        KEYRING_HEADER_BYTES + predecessor_secrets.len() * KEYRING_ENTRY_BYTES,
-    ));
-    plaintext.extend_from_slice(&KEYRING_FORMAT_VERSION.to_be_bytes());
-    plaintext.extend_from_slice(&pred_count.to_be_bytes());
+    let mut plaintext = KeyringPlaintext::for_entries(pred_count)?;
     let mut seen_hashes: Vec<[u8; 32]> = Vec::with_capacity(1 + predecessor_secrets.len());
     seen_hashes.push(sha256_bytes(current_secret));
     let mut seen_fps: StringSet = StringSet::new();
@@ -413,24 +352,20 @@ pub fn seal_user_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
                 "user keyring entry reuses a key epoch fingerprint",
             ));
         }
-        let fp_bytes = decode_sha256_hex(&fp)?;
-        plaintext.extend_from_slice(&fp_bytes);
-        plaintext.extend_from_slice(secret);
+        plaintext.push(&decode_sha256_hex(&fp)?, secret);
     }
 
     let seal_key = derive_user_keyring_seal_key(current_secret)?;
     let aad = user_keyring_aad(user_id, key_epoch, &current_fp)?;
-    let mut iv = [0_u8; 12];
-    rng.fill_bytes(&mut iv)?;
-    let sealed = crypto.aes_256_gcm_seal(&*seal_key, &iv, &aad, &plaintext)?;
+    let (iv, sealed) = seal_with_fresh_iv(crypto, rng, &seal_key, &aad, plaintext.as_bytes())?;
     Ok(SealedUserKeyringWire {
         version: 1,
         sealing_suite: USER_KEYRING_SEAL_SUITE.to_owned(),
         user_id: user_id.to_owned(),
         key_epoch,
         user_encryption_key_fingerprint: current_fp,
-        iv: encode_canonical_base64(&iv),
-        sealed: encode_canonical_base64(&sealed),
+        iv,
+        sealed,
     })
 }
 
@@ -459,17 +394,25 @@ pub fn open_user_keyring<C: BulkCryptoPort + ?Sized>(
             "sealed user keyring is not sealed under this key epoch secret",
         ));
     }
-    let iv = decode_canonical_base64(&keyring.iv)
-        .ok_or_else(|| SyncError::crypto("sealed user keyring IV is invalid base64"))?;
-    let ciphertext = decode_canonical_base64(&keyring.sealed)
-        .ok_or_else(|| SyncError::crypto("sealed user keyring ciphertext is invalid base64"))?;
     let seal_key = derive_user_keyring_seal_key(current_secret)?;
     let aad = user_keyring_aad(
         &keyring.user_id,
         keyring.key_epoch,
         &keyring.user_encryption_key_fingerprint,
     )?;
-    let plaintext = Zeroizing::new(crypto.aes_256_gcm_open(&*seal_key, &iv, &aad, &ciphertext)?);
+    let plaintext = open_sealed(
+        crypto,
+        &seal_key,
+        &aad,
+        &Base64Field {
+            text: &keyring.iv,
+            refusal: "sealed user keyring IV is invalid base64",
+        },
+        &Base64Field {
+            text: &keyring.sealed,
+            refusal: "sealed user keyring ciphertext is invalid base64",
+        },
+    )?;
     let raw_entries = parse_keyring_entries(&plaintext, keyring.key_epoch - 1, "user keyring")?;
     let mut entries = Vec::with_capacity(raw_entries.len());
     let mut seen_fps = StringSet::new();

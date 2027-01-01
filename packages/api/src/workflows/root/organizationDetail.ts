@@ -9,6 +9,7 @@ import {
 import type { RootOrganizationDetailResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { serializeOrganizationBillingHistory } from "../../billing/organizationBilling";
+import { pickFields } from "../../utils/pickFields";
 import { loadOrganizationBillingHistory } from "../billing/organizationBillingHistory";
 import { loadRootOrganizationOverview } from "./organizationOverview";
 import { getRootOrganization } from "./organizations";
@@ -21,9 +22,16 @@ async function loadBilling(executor: DatabaseSession, organizationId: string) {
     .limit(1);
   if (!row) return null;
   return {
-    status: row.status,
-    provider: row.provider,
-    seatCount: row.seatCount,
+    ...pickFields(row, [
+      "status",
+      "provider",
+      "seatCount",
+      "providerCustomerId",
+      "providerSubscriptionId",
+      "providerProductId",
+      "providerTransactionId",
+      "entitlementId",
+    ]),
     trialEndsAt: row.trialEndsAt?.toISOString() ?? null,
     currentPeriodStartsAt: row.currentPeriodStartsAt?.toISOString() ?? null,
     currentPeriodEndsAt: row.currentPeriodEndsAt?.toISOString() ?? null,
@@ -31,11 +39,6 @@ async function loadBilling(executor: DatabaseSession, organizationId: string) {
     purgeAfter: row.purgeAfter?.toISOString() ?? null,
     purgedAt: row.purgedAt?.toISOString() ?? null,
     purgeStartedAt: row.purgeStartedAt?.toISOString() ?? null,
-    providerCustomerId: row.providerCustomerId,
-    providerSubscriptionId: row.providerSubscriptionId,
-    providerProductId: row.providerProductId,
-    providerTransactionId: row.providerTransactionId,
-    entitlementId: row.entitlementId,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -48,17 +51,19 @@ async function loadStripe(executor: DatabaseSession, organizationId: string) {
     .limit(1);
   if (!row) return null;
   return {
-    customerId: row.customerId,
-    subscriptionId: row.subscriptionId,
-    subscriptionItemId: row.subscriptionItemId,
-    priceId: row.priceId,
-    lastInvoiceId: row.lastInvoiceId,
-    desiredPaidCapacity: row.desiredPaidCapacity,
-    desiredRenewalQuantity: row.desiredRenewalQuantity,
-    appliedPaidCapacity: row.appliedPaidCapacity,
-    observedQuantity: row.observedQuantity,
-    attemptCount: row.attemptCount,
-    lastError: row.lastError,
+    ...pickFields(row, [
+      "customerId",
+      "subscriptionId",
+      "subscriptionItemId",
+      "priceId",
+      "lastInvoiceId",
+      "desiredPaidCapacity",
+      "desiredRenewalQuantity",
+      "appliedPaidCapacity",
+      "observedQuantity",
+      "attemptCount",
+      "lastError",
+    ]),
     lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
     nextAttemptAt: row.nextAttemptAt?.toISOString() ?? null,
   };

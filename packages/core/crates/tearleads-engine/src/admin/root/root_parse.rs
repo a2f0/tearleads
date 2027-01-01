@@ -21,21 +21,24 @@ use super::root_types::{
     RootOrganizationRevenuecatEventsPage, RootOrganizationStripeState, RootRevenuecatEvent,
     RootRevenuecatEventsReportPage,
 };
-use super::wire::{
-    JsonObjReader, map_json_array, opt_non_empty_str, opt_str, req_array, req_non_empty_str,
-    req_obj, req_str,
-};
+#[cfg(feature = "billing")]
+use super::root_wire::opt_value;
+use super::root_wire::{parse_page, read_strings, req_value, req_word};
+use super::wire::{JsonObjReader, opt_non_empty_str, req_array, req_non_empty_str, req_obj};
+#[cfg(feature = "billing")]
+use super::wire::{map_json_array, opt_str, req_str};
 use crate::sync::{SyncError, is_sha256_hex};
 
 pub(super) fn parse_root_roster(value: &Value) -> Result<RootRosterEntry, SyncError> {
     let ctx = "root_roster";
     let obj = req_obj(value, ctx)?;
-    let status = req_str(obj, "status", ctx)?;
-    if status != "active" && status != "disabled" {
-        return Err(SyncError::Protocol(format!(
-            "invalid root roster status '{status}'"
-        )));
-    }
+    let status = req_word(
+        obj,
+        "status",
+        ctx,
+        &["active", "disabled"],
+        "root roster status",
+    )?;
     let mut r = JsonObjReader::new(obj, ctx);
     let rec = RootRosterEntry {
         status,
@@ -70,23 +73,30 @@ pub(super) fn parse_root_identity_summary(value: &Value) -> Result<RootIdentityS
     r.finish(rec)
 }
 
+pub(super) fn parse_root_identity_suspension(
+    value: &Value,
+) -> Result<RootIdentitySummary, SyncError> {
+    let root = req_obj(value, "root_identity_suspension")?;
+    parse_root_identity_summary(req_value(root, "identity", "suspension response")?)
+}
+
 pub(super) fn parse_root_identities_page(value: &Value) -> Result<RootIdentitiesPage, SyncError> {
-    let ctx = "root_identities";
-    let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "identities", ctx)?;
-    let identities = map_json_array(arr, parse_root_identity_summary)?;
+    let (identities, next_cursor) = parse_page(
+        value,
+        "root_identities",
+        "identities",
+        parse_root_identity_summary,
+    )?;
     Ok(RootIdentitiesPage {
         identities,
-        next_cursor: opt_str(root, "nextCursor", ctx)?,
+        next_cursor,
     })
 }
 
 pub(super) fn parse_root_identity_detail(value: &Value) -> Result<RootIdentityDetail, SyncError> {
     let ctx = "root_identity_detail";
     let root = req_obj(value, ctx)?;
-    let id_val = root
-        .get("identity")
-        .ok_or_else(|| SyncError::protocol("root_identity_detail missing identity"))?;
+    let id_val = req_value(root, "identity", "root_identity_detail")?;
     let identity = parse_root_identity_summary(id_val)?;
     let sess_arr = req_array(root, "sessions", ctx)?;
     let mut sessions = Vec::with_capacity(sess_arr.len());
@@ -99,14 +109,11 @@ pub(super) fn parse_root_identity_detail(value: &Value) -> Result<RootIdentityDe
             ));
         }
         let ips_arr = req_array(obj, "ipAddresses", "root_identity_session")?;
-        let mut ip_addresses = Vec::with_capacity(ips_arr.len());
-        for ip in ips_arr {
-            let s = ip
-                .as_str()
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| SyncError::protocol("ipAddresses must contain non-empty strings"))?;
-            ip_addresses.push(s.to_owned());
-        }
+        let ip_addresses = read_strings(
+            ips_arr,
+            |ip| !ip.is_empty(),
+            "ipAddresses must contain non-empty strings",
+        )?;
         let mut r = JsonObjReader::new(obj, "root_identity_session");
         let rec = RootIdentitySession {
             id: sid,
@@ -131,13 +138,8 @@ pub(super) fn parse_root_identity_organizations(
     for item in arr {
         let obj = req_obj(item, "root_identity_org")?;
         #[cfg(feature = "billing")]
-        let billing = match obj.get("billing") {
-            None | Some(Value::Null) => None,
-            Some(v) => Some(parse_root_billing_summary(v)?),
-        };
-        let roster_val = obj
-            .get("roster")
-            .ok_or_else(|| SyncError::protocol("root_identity_org missing roster"))?;
+        let billing = opt_value(obj, "billing", parse_root_billing_summary)?;
+        let roster_val = req_value(obj, "roster", "root_identity_org")?;
         let mut r = JsonObjReader::new(obj, "root_identity_org");
         let organization_id = r.req_non_empty_str("organizationId");
         let created_at = r.req_str("createdAt");
@@ -179,13 +181,15 @@ pub(super) fn parse_root_org_summary(value: &Value) -> Result<RootOrganizationSu
 pub(super) fn parse_root_organizations_page(
     value: &Value,
 ) -> Result<RootOrganizationsPage, SyncError> {
-    let ctx = "root_organizations";
-    let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "organizations", ctx)?;
-    let organizations = map_json_array(arr, parse_root_org_summary)?;
+    let (organizations, next_cursor) = parse_page(
+        value,
+        "root_organizations",
+        "organizations",
+        parse_root_org_summary,
+    )?;
     Ok(RootOrganizationsPage {
         organizations,
-        next_cursor: opt_str(root, "nextCursor", ctx)?,
+        next_cursor,
     })
 }
 
@@ -194,12 +198,8 @@ pub(super) fn parse_root_organization_detail(
 ) -> Result<RootOrganizationDetail, SyncError> {
     let ctx = "root_org_detail";
     let root = req_obj(value, ctx)?;
-    let org_val = root
-        .get("organization")
-        .ok_or_else(|| SyncError::protocol("root_org_detail missing organization"))?;
-    let ov_val = root
-        .get("overview")
-        .ok_or_else(|| SyncError::protocol("root_org_detail missing overview"))?;
+    let org_val = req_value(root, "organization", "root_org_detail")?;
+    let ov_val = req_value(root, "overview", "root_org_detail")?;
     let ov = req_obj(ov_val, "root_org_overview")?;
     let mut ov_r = JsonObjReader::new(ov, "root_org_overview");
     let overview = RootOrganizationOverview {
@@ -212,15 +212,9 @@ pub(super) fn parse_root_organization_detail(
     };
     let overview = ov_r.finish(overview)?;
     #[cfg(feature = "billing")]
-    let billing = match root.get("billing") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(parse_root_billing_detail(v)?),
-    };
+    let billing = opt_value(root, "billing", parse_root_billing_detail)?;
     #[cfg(feature = "billing")]
-    let stripe = match root.get("stripe") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(parse_root_stripe_state(v)?),
-    };
+    let stripe = opt_value(root, "stripe", parse_root_stripe_state)?;
     #[cfg(feature = "billing")]
     let history = map_json_array(
         req_array(root, "history", ctx)?,
@@ -238,55 +232,71 @@ pub(super) fn parse_root_organization_detail(
     })
 }
 
+fn parse_root_org_identity(value: &Value) -> Result<RootOrganizationIdentity, SyncError> {
+    let obj = req_obj(value, "root_org_identity")?;
+    let id_val = req_value(obj, "identity", "root_org_identity")?;
+    let roster_val = req_value(obj, "roster", "root_org_identity")?;
+    Ok(RootOrganizationIdentity {
+        identity: parse_root_identity_summary(id_val)?,
+        roster: parse_root_roster(roster_val)?,
+    })
+}
+
 pub(super) fn parse_root_org_identities_page(
     value: &Value,
 ) -> Result<RootOrganizationIdentitiesPage, SyncError> {
-    let ctx = "root_org_identities";
-    let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "identities", ctx)?;
-    let mut identities = Vec::with_capacity(arr.len());
-    for item in arr {
-        let obj = req_obj(item, "root_org_identity")?;
-        let id_val = obj
-            .get("identity")
-            .ok_or_else(|| SyncError::protocol("root_org_identity missing identity"))?;
-        let roster_val = obj
-            .get("roster")
-            .ok_or_else(|| SyncError::protocol("root_org_identity missing roster"))?;
-        identities.push(RootOrganizationIdentity {
-            identity: parse_root_identity_summary(id_val)?,
-            roster: parse_root_roster(roster_val)?,
-        });
-    }
+    let (identities, next_cursor) = parse_page(
+        value,
+        "root_org_identities",
+        "identities",
+        parse_root_org_identity,
+    )?;
     Ok(RootOrganizationIdentitiesPage {
         identities,
-        next_cursor: opt_str(root, "nextCursor", ctx)?,
+        next_cursor,
+    })
+}
+
+fn parse_root_data_usage_entry(value: &Value) -> Result<RootDataUsageReportEntry, SyncError> {
+    let obj = req_obj(value, "root_data_usage_report.item")?;
+    let org_val = req_value(obj, "organization", "data-usage report item")?;
+    let usage_val = req_value(obj, "dataUsage", "data-usage report item")?;
+    Ok(RootDataUsageReportEntry {
+        organization: parse_root_org_summary(org_val)?,
+        data_usage: parse_organization_data_usage(usage_val)?,
     })
 }
 
 pub(super) fn parse_root_data_usage_report(
     value: &Value,
 ) -> Result<RootDataUsageReportPage, SyncError> {
-    let ctx = "root_data_usage_report";
-    let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "organizations", ctx)?;
-    let mut organizations = Vec::with_capacity(arr.len());
-    for item in arr {
-        let obj = req_obj(item, "root_data_usage_report.item")?;
-        let org_val = obj
-            .get("organization")
-            .ok_or_else(|| SyncError::protocol("data-usage report item missing organization"))?;
-        let usage_val = obj
-            .get("dataUsage")
-            .ok_or_else(|| SyncError::protocol("data-usage report item missing dataUsage"))?;
-        organizations.push(RootDataUsageReportEntry {
-            organization: parse_root_org_summary(org_val)?,
-            data_usage: parse_organization_data_usage(usage_val)?,
-        });
-    }
+    let (organizations, next_cursor) = parse_page(
+        value,
+        "root_data_usage_report",
+        "organizations",
+        parse_root_data_usage_entry,
+    )?;
     Ok(RootDataUsageReportPage {
         organizations,
-        next_cursor: opt_str(root, "nextCursor", ctx)?,
+        next_cursor,
+    })
+}
+
+#[cfg(feature = "billing")]
+fn parse_root_org_revenuecat_event(
+    value: &Value,
+) -> Result<RootOrganizationRevenuecatEvent, SyncError> {
+    let obj = req_obj(value, "root_org_rc_event")?;
+    let role = req_word(
+        obj,
+        "role",
+        "root_org_rc_event",
+        &["target", "source"],
+        "RevenueCat event role",
+    )?;
+    Ok(RootOrganizationRevenuecatEvent {
+        event: parse_revenuecat_event(value)?,
+        role,
     })
 }
 
@@ -294,26 +304,15 @@ pub(super) fn parse_root_data_usage_report(
 pub(super) fn parse_root_org_revenuecat_events(
     value: &Value,
 ) -> Result<RootOrganizationRevenuecatEventsPage, SyncError> {
-    let ctx = "root_org_rc_events";
-    let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "events", ctx)?;
-    let mut events = Vec::with_capacity(arr.len());
-    for item in arr {
-        let obj = req_obj(item, "root_org_rc_event")?;
-        let role = req_str(obj, "role", "root_org_rc_event")?;
-        if role != "target" && role != "source" {
-            return Err(SyncError::Protocol(format!(
-                "invalid RevenueCat event role '{role}'"
-            )));
-        }
-        events.push(RootOrganizationRevenuecatEvent {
-            event: parse_revenuecat_event(item)?,
-            role,
-        });
-    }
+    let (events, next_cursor) = parse_page(
+        value,
+        "root_org_rc_events",
+        "events",
+        parse_root_org_revenuecat_event,
+    )?;
     Ok(RootOrganizationRevenuecatEventsPage {
         events,
-        next_cursor: opt_str(root, "nextCursor", ctx)?,
+        next_cursor,
     })
 }
 
@@ -321,13 +320,11 @@ pub(super) fn parse_root_org_revenuecat_events(
 pub(super) fn parse_root_revenuecat_report(
     value: &Value,
 ) -> Result<RootRevenuecatEventsReportPage, SyncError> {
-    let ctx = "root_rc_report";
-    let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "events", ctx)?;
-    let events = map_json_array(arr, parse_revenuecat_event)?;
+    let (events, next_cursor) =
+        parse_page(value, "root_rc_report", "events", parse_revenuecat_event)?;
     Ok(RootRevenuecatEventsReportPage {
         events,
-        next_cursor: opt_str(root, "nextCursor", ctx)?,
+        next_cursor,
     })
 }
 

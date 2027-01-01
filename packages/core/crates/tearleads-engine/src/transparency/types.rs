@@ -313,38 +313,22 @@ impl CompactLeafObligation {
         {
             return false;
         }
-        match leaf {
-            TransparencyLeaf::RootIdentityPop(l) => {
-                self.object_id.as_deref().is_none_or(|id| id == l.user_id)
-            }
-            TransparencyLeaf::UserDeviceStateHead(l) => {
-                self.object_id.as_deref().is_none_or(|id| id == l.user_id)
-            }
-            TransparencyLeaf::PrincipalPolicyHead(l) => self
-                .object_id
-                .as_deref()
-                .is_none_or(|id| id == l.principal_id),
-            TransparencyLeaf::AccessManifestHead(l) => {
-                self.object_kind.is_none_or(|k| k == l.object_kind)
-                    && self.object_id.as_deref().is_none_or(|id| id == l.object_id)
-            }
-            TransparencyLeaf::DocumentContentKeyBundle(l) => self
-                .object_id
-                .as_deref()
-                .is_none_or(|id| id == l.document_id),
-            TransparencyLeaf::AttachmentBindingEvent(l) => self
-                .object_id
-                .as_deref()
-                .is_none_or(|id| id == l.document_id),
-            TransparencyLeaf::PurgeProof(l) => {
-                self.object_kind.is_none_or(|k| k == l.object_kind)
-                    && self.object_id.as_deref().is_none_or(|id| id == l.object_id)
-            }
-            TransparencyLeaf::DocumentContentHead(l) => self
-                .object_id
-                .as_deref()
-                .is_none_or(|id| id == l.document_id),
-        }
+        let (object_id, object_kind) = match leaf {
+            TransparencyLeaf::RootIdentityPop(l) => (&l.user_id, None),
+            TransparencyLeaf::UserDeviceStateHead(l) => (&l.user_id, None),
+            TransparencyLeaf::PrincipalPolicyHead(l) => (&l.principal_id, None),
+            TransparencyLeaf::AccessManifestHead(l) => (&l.object_id, Some(l.object_kind)),
+            TransparencyLeaf::DocumentContentKeyBundle(l) => (&l.document_id, None),
+            TransparencyLeaf::AttachmentBindingEvent(l) => (&l.document_id, None),
+            TransparencyLeaf::PurgeProof(l) => (&l.object_id, Some(l.object_kind)),
+            TransparencyLeaf::DocumentContentHead(l) => (&l.document_id, None),
+        };
+        // Only some leaves have an object kind. The others match any.
+        let kind_matches = match (self.object_kind, object_kind) {
+            (Some(required), Some(actual)) => required == actual,
+            _ => true,
+        };
+        kind_matches && self.object_id.as_ref().is_none_or(|id| id == object_id)
     }
 }
 

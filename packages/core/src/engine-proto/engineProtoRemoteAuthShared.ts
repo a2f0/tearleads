@@ -2,6 +2,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import type {
   EngineRemoteDeviceActorInput,
   EngineRemoteDeviceDescriptorInput,
+  EngineRemoteSystemContainerInput,
   EngineRemoteTwoFactorInput,
 } from "../engine/engineRemoteWorkflowTypes";
 import {
@@ -99,13 +100,7 @@ export function encodeRemoteTwoFactorInput(
 }
 
 export function encodeRemoteSystemContainers(
-  containers:
-    | ReadonlyArray<{
-        readonly slotNamespace: string;
-        readonly name: string;
-        readonly icon?: string;
-      }>
-    | undefined,
+  containers: ReadonlyArray<EngineRemoteSystemContainerInput> | undefined,
 ): Array<MessageInitShape<typeof RemoteProvisionedSystemContainerSchema>> {
   if (!containers) return [];
   return containers.map((c) => ({

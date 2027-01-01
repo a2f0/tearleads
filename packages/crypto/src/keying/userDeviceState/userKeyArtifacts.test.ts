@@ -293,6 +293,18 @@ test("a rotation re-seals device labels under the new key epoch", async () => {
   expect(await seal("")).toBe("invalid_shape");
 });
 
+test("a label sealed by an earlier build opens", async () => {
+  // Sealing and opening share what binds a label to its device, so only text
+  // sealed before a change to it shows that stored labels would no longer open.
+  const label = await openUserDeviceLabel({
+    secret: new Uint8Array(32).fill(0x11),
+    userId: "0b5ad0c4-1e7f-4a3b-9c2d-5e6f7a8b9c0d",
+    deviceId: "7c3e9a1b-2d4f-4e6a-8b0c-1d2e3f4a5b6c",
+    encryptedLabel: "QfS5pPVlhTc9hfYqiEd3OmyELEPsC4tgGIONX/k9rbqKDzVK78GNAA==",
+  });
+  expect(label).toBe("Ada's laptop");
+});
+
 test("a label that does not open cannot block removing its writer", async () => {
   // The phone, compromised, overwrites the laptop's label with bytes of a
   // valid shape that open under no key.

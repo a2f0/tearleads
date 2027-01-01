@@ -8,15 +8,23 @@ import {
   signPolicyState,
 } from "./principalPolicyTestFixtures";
 
-test("verifyPrincipalPolicyBundle rejects member envelopes that do not match the signed root", async () => {
-  const signer = await createPolicySigner();
-  const current = await signPolicyState({
-    principalId: "group-member-envelope-root-mismatch",
+/** The first state of a group whose one member is `signer`. */
+const signGroup = (
+  signer: Awaited<ReturnType<typeof createPolicySigner>>,
+  memberEnvelopes?: Parameters<typeof signPolicyState>[0]["memberEnvelopes"],
+) =>
+  signPolicyState({
+    principalId: "group-member-envelopes",
     version: 1,
     prevStateHash: null,
     members: [{ userId: signer.userId }],
+    ...(memberEnvelopes ? { memberEnvelopes } : {}),
     signer,
   });
+
+test("verifyPrincipalPolicyBundle rejects member envelopes that do not match the signed root", async () => {
+  const signer = await createPolicySigner();
+  const current = await signGroup(signer);
   const bundle = createBundle({ current });
 
   const result = await verifyPrincipalPolicyBundle({
@@ -35,13 +43,7 @@ test("verifyPrincipalPolicyBundle rejects member envelopes that do not match the
 
 test("verifyPrincipalPolicyBundle rejects signed envelopes outside the projection", async () => {
   const signer = await createPolicySigner();
-  const base = await signPolicyState({
-    principalId: "group-member-envelope-projection-mismatch",
-    version: 1,
-    prevStateHash: null,
-    members: [{ userId: signer.userId }],
-    signer,
-  });
+  const base = await signGroup(signer);
   const signerEnvelope = base.memberEnvelopes[0];
   if (!signerEnvelope) {
     throw new Error("Expected signer envelope");
@@ -51,14 +53,7 @@ test("verifyPrincipalPolicyBundle rejects signed envelopes outside the projectio
     userId: "user-outside-projection",
     memberKeyFingerprint: "2".repeat(64),
   };
-  const current = await signPolicyState({
-    principalId: "group-member-envelope-projection-mismatch",
-    version: 1,
-    prevStateHash: null,
-    members: [{ userId: signer.userId }],
-    memberEnvelopes: [signerEnvelope, extraEnvelope],
-    signer,
-  });
+  const current = await signGroup(signer, [signerEnvelope, extraEnvelope]);
 
   expect(
     await computePrincipalMemberEnvelopesRoot(current.memberEnvelopes),

@@ -6,7 +6,6 @@ import type {
   GroupDetailsRefreshOptions,
   RefreshBehaviorOptions,
 } from "../refresh";
-import type { OrgManagerView } from "../routes";
 import {
   type LeaveRequestDirectory,
   useOrgManagerDetailRefreshEffects,
@@ -14,119 +13,90 @@ import {
 
 afterEach(() => cleanup());
 
-interface DetailRefreshProbeProps {
-  readonly directory?: LeaveRequestDirectory | null;
-  readonly readModelCursor: string | null;
-  readonly refreshGrants: (options?: RefreshBehaviorOptions) => Promise<void>;
-  readonly refreshSelectedGroupDetails: (
-    groupId: string | null,
-  ) => Promise<void>;
-  readonly refreshSelectedUserDetail: (
-    userId: string | null,
-    options?: GroupDetailsRefreshOptions,
-  ) => Promise<void>;
-  readonly selectedGroupAvailable: boolean;
-  readonly selectedGroupId: string | null;
-  readonly selectedGroupStateHash: string | null;
-  readonly selectedUserId: string | null;
-  readonly skippedGroupDetailsEffectRef: {
-    current: GroupDetailsEffectKey | null;
-  };
-  readonly view: OrgManagerView;
-}
+type ProbeProps = Parameters<typeof useOrgManagerDetailRefreshEffects>[0];
 
-function DetailRefreshProbe(props: DetailRefreshProbeProps) {
-  useOrgManagerDetailRefreshEffects({ directory: null, ...props });
+function DetailRefreshProbe(props: ProbeProps) {
+  useOrgManagerDetailRefreshEffects(props);
   return null;
 }
 
-test("retained selections load details only in their visible view", () => {
+/** Group A and user A selected with the groups open, and every load they start. */
+function renderProbe(initial: Partial<ProbeProps>, strict = false) {
+  const grantLoads: Array<RefreshBehaviorOptions | undefined> = [];
   const groupLoads: Array<string | null> = [];
-  const userLoads: Array<string | null> = [];
-  const skippedGroupDetailsEffectRef = { current: null };
-  const stableProps = {
+  const userLoads: Array<{
+    options: GroupDetailsRefreshOptions | undefined;
+    userId: string | null;
+  }> = [];
+  let props: ProbeProps = {
+    directory: null,
     readModelCursor: "cursor-1",
-    refreshGrants: async () => {},
-    refreshSelectedGroupDetails: async (groupId: string | null) => {
+    refreshGrants: async (options) => {
+      grantLoads.push(options);
+    },
+    refreshSelectedGroupDetails: async (groupId) => {
       groupLoads.push(groupId);
     },
-    refreshSelectedUserDetail: async (userId: string | null) => {
-      userLoads.push(userId);
+    refreshSelectedUserDetail: async (userId, options) => {
+      userLoads.push({ options, userId });
     },
-    skippedGroupDetailsEffectRef,
     selectedGroupAvailable: true,
-    selectedGroupStateHash: "state-a",
-  };
-  const view = render(
-    <DetailRefreshProbe
-      {...stableProps}
-      selectedGroupId="group-a"
-      selectedUserId="user-a"
-      view="grants"
-    />,
-  );
-
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        selectedGroupId="group-b"
-        selectedUserId="user-b"
-        view="usage"
-      />,
-    );
-  });
-  expect(groupLoads).toEqual([]);
-  expect(userLoads).toEqual([]);
-
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        selectedGroupId="group-b"
-        selectedUserId="user-b"
-        view="groups"
-      />,
-    );
-  });
-  expect(groupLoads).toEqual(["group-b"]);
-  expect(userLoads).toEqual([]);
-
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        selectedGroupId="group-c"
-        selectedUserId="user-c"
-        view="directory"
-      />,
-    );
-  });
-  expect(groupLoads).toEqual(["group-b"]);
-  expect(userLoads).toEqual(["user-c"]);
-});
-
-test("a manual group refresh skip is consumed only when groups are visible", () => {
-  const groupLoads: Array<string | null> = [];
-  const skippedGroupDetailsEffectRef: {
-    current: GroupDetailsEffectKey | null;
-  } = { current: { groupId: "group-a", stateHash: "state-a" } };
-  const stableProps = {
-    readModelCursor: "cursor-1",
-    refreshGrants: async () => {},
-    refreshSelectedGroupDetails: async (groupId: string | null) => {
-      groupLoads.push(groupId);
-    },
-    refreshSelectedUserDetail: async (_userId: string | null) => undefined,
     selectedGroupId: "group-a",
     selectedGroupStateHash: "state-a",
     selectedUserId: "user-a",
-    selectedGroupAvailable: true,
-    skippedGroupDetailsEffectRef,
+    skippedGroupDetailsEffectRef: { current: null },
+    view: "groups",
+    ...initial,
   };
   const view = render(
-    <DetailRefreshProbe {...stableProps} view="organization" />,
+    <DetailRefreshProbe {...props} />,
+    strict ? { wrapper: StrictMode } : undefined,
   );
+  return {
+    grantLoads,
+    groupLoads,
+    /** Changes what is given and keeps the rest as it was. */
+    show: (next: Partial<ProbeProps>) => {
+      props = { ...props, ...next };
+      act(() => view.rerender(<DetailRefreshProbe {...props} />));
+    },
+    userLoads,
+  };
+}
+
+test("retained selections load details only in their visible view", () => {
+  const probe = renderProbe({ view: "grants" });
+  const loadedUserIds = () => probe.userLoads.map(({ userId }) => userId);
+
+  probe.show({
+    selectedGroupId: "group-b",
+    selectedUserId: "user-b",
+    view: "usage",
+  });
+  expect(probe.groupLoads).toEqual([]);
+  expect(loadedUserIds()).toEqual([]);
+
+  probe.show({ view: "groups" });
+  expect(probe.groupLoads).toEqual(["group-b"]);
+  expect(loadedUserIds()).toEqual([]);
+
+  probe.show({
+    selectedGroupId: "group-c",
+    selectedUserId: "user-c",
+    view: "directory",
+  });
+  expect(probe.groupLoads).toEqual(["group-b"]);
+  expect(loadedUserIds()).toEqual(["user-c"]);
+});
+
+test("a manual group refresh skip is consumed only when groups are visible", () => {
+  const skippedGroupDetailsEffectRef: {
+    current: GroupDetailsEffectKey | null;
+  } = { current: { groupId: "group-a", stateHash: "state-a" } };
+  const { groupLoads, show } = renderProbe({
+    skippedGroupDetailsEffectRef,
+    view: "organization",
+  });
 
   expect(groupLoads).toEqual([]);
   expect(skippedGroupDetailsEffectRef.current).toEqual({
@@ -134,240 +104,87 @@ test("a manual group refresh skip is consumed only when groups are visible", () 
     stateHash: "state-a",
   });
 
-  act(() => {
-    view.rerender(<DetailRefreshProbe {...stableProps} view="groups" />);
-  });
+  show({ view: "groups" });
   expect(groupLoads).toEqual([]);
   expect(skippedGroupDetailsEffectRef.current).toBeNull();
 
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        selectedGroupStateHash="state-b"
-        view="groups"
-      />,
-    );
-  });
+  show({ selectedGroupStateHash: "state-b" });
   expect(groupLoads).toEqual(["group-a"]);
 });
 
 test("a cold group deep link loads once its group arrives in the snapshot", () => {
-  const groupLoads: Array<string | null> = [];
-  const skippedGroupDetailsEffectRef = { current: null };
-  const refreshSelectedGroupDetails = async (nextGroupId: string | null) => {
-    groupLoads.push(nextGroupId);
-  };
-  const stableProps = {
-    readModelCursor: "cursor-1",
-    refreshGrants: async () => {},
-    refreshSelectedGroupDetails,
-    refreshSelectedUserDetail: async () => {},
-    selectedGroupId: "group-a",
-    selectedGroupStateHash: "state-a",
+  const { groupLoads, show } = renderProbe({
+    selectedGroupAvailable: false,
     selectedUserId: null,
-    skippedGroupDetailsEffectRef,
-    view: "groups" as const,
-  };
-  const view = render(
-    <DetailRefreshProbe {...stableProps} selectedGroupAvailable={false} />,
-  );
-
+  });
   expect(groupLoads).toEqual([]);
 
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe {...stableProps} selectedGroupAvailable />,
-    );
-  });
+  show({ selectedGroupAvailable: true });
   expect(groupLoads).toEqual(["group-a"]);
 });
 
 test("a reconciled membership state reloads a retained group", () => {
-  const groupLoads: Array<string | null> = [];
-  const stableProps = {
-    readModelCursor: "cursor-1",
-    refreshGrants: async () => {},
-    refreshSelectedGroupDetails: async (groupId: string | null) => {
-      groupLoads.push(groupId);
-    },
-    refreshSelectedUserDetail: async () => {},
-    selectedGroupAvailable: true,
-    selectedGroupId: "group-a",
+  const { groupLoads, show } = renderProbe({
+    selectedGroupStateHash: "state-1",
     selectedUserId: null,
-    skippedGroupDetailsEffectRef: { current: null },
-    view: "groups" as const,
-  };
-  const view = render(
-    <DetailRefreshProbe {...stableProps} selectedGroupStateHash="state-1" />,
-  );
-
+  });
   expect(groupLoads).toEqual(["group-a"]);
 
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe {...stableProps} selectedGroupStateHash="state-2" />,
-    );
-  });
+  show({ selectedGroupStateHash: "state-2" });
   expect(groupLoads).toEqual(["group-a", "group-a"]);
 
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe {...stableProps} selectedGroupStateHash="state-2" />,
-    );
-  });
+  show({ selectedGroupStateHash: "state-2" });
   expect(groupLoads).toEqual(["group-a", "group-a"]);
 });
 
 test("a skip for an older state does not hide reconciled members", () => {
-  const groupLoads: Array<string | null> = [];
   const skippedGroupDetailsEffectRef = {
     current: { groupId: "group-a", stateHash: "state-1" },
   };
-
-  render(
-    <DetailRefreshProbe
-      readModelCursor="cursor-1"
-      refreshGrants={async () => {}}
-      refreshSelectedGroupDetails={async (groupId) => {
-        groupLoads.push(groupId);
-      }}
-      refreshSelectedUserDetail={async () => {}}
-      selectedGroupAvailable
-      selectedGroupId="group-a"
-      selectedGroupStateHash="state-2"
-      selectedUserId={null}
-      skippedGroupDetailsEffectRef={skippedGroupDetailsEffectRef}
-      view="groups"
-    />,
-  );
+  const { groupLoads } = renderProbe({
+    selectedGroupStateHash: "state-2",
+    selectedUserId: null,
+    skippedGroupDetailsEffectRef,
+  });
 
   expect(groupLoads).toEqual(["group-a"]);
   expect(skippedGroupDetailsEffectRef.current).toBeNull();
 });
 
 test("cursor advancement repaints local details without reloading group policy", () => {
-  const groupLoads: Array<string | null> = [];
-  const grantLoads: Array<RefreshBehaviorOptions | undefined> = [];
-  const userLoads: Array<string | null> = [];
-  const stableProps = {
-    refreshGrants: async (options?: RefreshBehaviorOptions) => {
-      grantLoads.push(options);
-    },
-    refreshSelectedGroupDetails: async (groupId: string | null) => {
-      groupLoads.push(groupId);
-    },
-    refreshSelectedUserDetail: async (userId: string | null) => {
-      userLoads.push(userId);
-    },
-    selectedGroupAvailable: true,
-    selectedGroupId: "group-a",
-    selectedGroupStateHash: "state-1",
-    selectedUserId: "user-a",
-    skippedGroupDetailsEffectRef: { current: null },
-  };
-  const view = render(
-    <DetailRefreshProbe
-      {...stableProps}
-      readModelCursor="cursor-1"
-      view="groups"
-    />,
-  );
+  const { grantLoads, groupLoads, show, userLoads } = renderProbe({});
+  const quiet = { clearError: false, manageLoading: false };
+  const loadedUserIds = () => userLoads.map(({ userId }) => userId);
 
   expect(groupLoads).toEqual(["group-a"]);
-  expect(grantLoads).toEqual([{ clearError: false, manageLoading: false }]);
+  expect(grantLoads).toEqual([quiet]);
 
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        readModelCursor="cursor-2"
-        view="groups"
-      />,
-    );
-  });
+  show({ readModelCursor: "cursor-2" });
   expect(groupLoads).toEqual(["group-a"]);
-  expect(grantLoads).toEqual([
-    { clearError: false, manageLoading: false },
-    { clearError: false, manageLoading: false },
-  ]);
+  expect(grantLoads).toEqual([quiet, quiet]);
 
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        readModelCursor="cursor-2"
-        selectedGroupId={null}
-        view="groups"
-      />,
-    );
-  });
+  show({ selectedGroupId: null });
   expect(grantLoads).toHaveLength(2);
 
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        readModelCursor="cursor-2"
-        view="directory"
-      />,
-    );
-  });
-  expect(userLoads).toEqual(["user-a"]);
+  show({ selectedGroupId: "group-a", view: "directory" });
+  expect(loadedUserIds()).toEqual(["user-a"]);
 
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        readModelCursor="cursor-3"
-        view="directory"
-      />,
-    );
-  });
-  expect(userLoads).toEqual(["user-a", "user-a"]);
+  show({ readModelCursor: "cursor-3" });
+  expect(loadedUserIds()).toEqual(["user-a", "user-a"]);
 });
 
 test("cursor updates on directory refresh selected user quietly and skip when no user is selected", () => {
-  const userCalls: Array<{
-    options: GroupDetailsRefreshOptions | undefined;
-    userId: string | null;
-  }> = [];
-  const stableProps = {
-    refreshGrants: async () => {},
-    refreshSelectedGroupDetails: async () => {},
-    refreshSelectedUserDetail: async (
-      userId: string | null,
-      options?: GroupDetailsRefreshOptions,
-    ) => {
-      userCalls.push({ options, userId });
-    },
+  const { show, userLoads } = renderProbe({
     selectedGroupAvailable: false,
     selectedGroupId: null,
     selectedGroupStateHash: null,
-    skippedGroupDetailsEffectRef: { current: null },
-    view: "directory" as const,
-  };
-
-  const view = render(
-    <DetailRefreshProbe
-      {...stableProps}
-      readModelCursor="cursor-1"
-      selectedUserId="user-a"
-    />,
-  );
-  expect(userCalls).toEqual([{ options: undefined, userId: "user-a" }]);
+    view: "directory",
+  });
+  expect(userLoads).toEqual([{ options: undefined, userId: "user-a" }]);
 
   // Cursor-only sync update runs quietly without flipping loadingUserDetail.
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        readModelCursor="cursor-2"
-        selectedUserId="user-a"
-      />,
-    );
-  });
-  expect(userCalls).toEqual([
+  show({ readModelCursor: "cursor-2" });
+  expect(userLoads).toEqual([
     { options: undefined, userId: "user-a" },
     {
       options: { clearError: true, manageLoading: false },
@@ -376,89 +193,50 @@ test("cursor updates on directory refresh selected user quietly and skip when no
   ]);
 
   // Deselecting clears once; subsequent cursor updates with null user do not re-run.
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        readModelCursor="cursor-2"
-        selectedUserId={null}
-      />,
-    );
-  });
-  expect(userCalls).toHaveLength(3);
-  expect(userCalls[2]).toEqual({ options: undefined, userId: null });
+  show({ selectedUserId: null });
+  expect(userLoads).toHaveLength(3);
+  expect(userLoads[2]).toEqual({ options: undefined, userId: null });
 
-  act(() => {
-    view.rerender(
-      <DetailRefreshProbe
-        {...stableProps}
-        readModelCursor="cursor-3"
-        selectedUserId={null}
-      />,
-    );
-  });
-  expect(userCalls).toHaveLength(3);
+  show({ readModelCursor: "cursor-3" });
+  expect(userLoads).toHaveLength(3);
 });
 
 test("an open member shows a leave request that was checked after the directory was read", () => {
-  const quiet: boolean[] = [];
-  const stableProps = {
-    readModelCursor: "cursor-1",
-    refreshGrants: async () => {},
-    refreshSelectedGroupDetails: async () => {},
-    refreshSelectedUserDetail: async (
-      _userId: string | null,
-      options?: GroupDetailsRefreshOptions,
-    ) => {
-      quiet.push(options?.manageLoading === false);
-    },
-    selectedGroupAvailable: false,
-    selectedGroupId: null,
-    selectedGroupStateHash: null,
-    selectedUserId: "user-a",
-    skippedGroupDetailsEffectRef: { current: null },
-    view: "directory" as const,
-  };
   const directory = (requestedAt: string | null): LeaveRequestDirectory => ({
     users: [
       { leaveRequest: requestedAt ? { requestedAt } : null, userId: "user-a" },
     ],
   });
-  const view = render(
-    <DetailRefreshProbe {...stableProps} directory={directory(null)} />,
-  );
-  const show = (next: LeaveRequestDirectory) =>
-    act(() => {
-      view.rerender(<DetailRefreshProbe {...stableProps} directory={next} />);
-    });
+  const { show, userLoads } = renderProbe({
+    directory: directory(null),
+    selectedGroupAvailable: false,
+    selectedGroupId: null,
+    selectedGroupStateHash: null,
+    view: "directory",
+  });
+  const quiet = () =>
+    userLoads.map(({ options }) => options?.manageLoading === false);
 
-  show(directory(null));
-  expect(quiet).toEqual([false]);
-  show(directory("2026-12-19T00:00:00.000Z"));
-  expect(quiet).toEqual([false, true]);
+  show({ directory: directory(null) });
+  expect(quiet()).toEqual([false]);
+  show({ directory: directory("2026-12-19T00:00:00.000Z") });
+  expect(quiet()).toEqual([false, true]);
 });
 
 test("StrictMode double-effect mount keeps the initial directory load foreground", () => {
-  const optionsSeen: Array<GroupDetailsRefreshOptions | undefined> = [];
-  render(
-    <StrictMode>
-      <DetailRefreshProbe
-        directory={{ users: [{ leaveRequest: null, userId: "user-a" }] }}
-        readModelCursor="cursor-1"
-        refreshGrants={async () => {}}
-        refreshSelectedGroupDetails={async () => {}}
-        refreshSelectedUserDetail={async (_userId, options) => {
-          optionsSeen.push(options);
-        }}
-        selectedGroupAvailable={false}
-        selectedGroupId={null}
-        selectedGroupStateHash={null}
-        selectedUserId="user-a"
-        skippedGroupDetailsEffectRef={{ current: null }}
-        view="directory"
-      />
-    </StrictMode>,
+  const { userLoads } = renderProbe(
+    {
+      directory: { users: [{ leaveRequest: null, userId: "user-a" }] },
+      selectedGroupAvailable: false,
+      selectedGroupId: null,
+      selectedGroupStateHash: null,
+      view: "directory",
+    },
+    true,
   );
 
-  expect(optionsSeen).toEqual([undefined, undefined]);
+  expect(userLoads.map(({ options }) => options)).toEqual([
+    undefined,
+    undefined,
+  ]);
 });

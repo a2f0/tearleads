@@ -3,8 +3,8 @@ import { cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { getContainerDisplayLabel, getGrantPrincipalLabel } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
-import { useOrgManagerTableColumns } from "../orgManagerTableColumns";
 import type { OrgManagerGrantRouteRef } from "../routes";
+import { useOrgManagerTableColumns } from "../tables/orgManagerTableColumns";
 import { GrantTable } from "./GrantTable";
 import type { NamedGrant } from "./namedGrants";
 
@@ -289,7 +289,6 @@ test("org manager grant table can omit the principal column for single-subject t
 const COLUMNS_RULE_CONFIG = {
   actionColumn: { header: "Revoke", id: "action" },
   allColumnIds: ["name"],
-  columnLabels: { name: "Name" },
   dataColumns: [{ header: "Name", id: "name" as const }],
   menuOptions: [],
   storageKey: "tearleads.org-manager.columns-test:hidden-columns",

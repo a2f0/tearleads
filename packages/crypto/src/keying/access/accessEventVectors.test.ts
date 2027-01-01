@@ -4,10 +4,14 @@ import { hexToBytes } from "../../primitives/hex";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { encodeDomainPayload } from "../core/canonical";
 import type { KeyingCanonicalJson } from "../core/canonicalJsonTypes";
-import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
+import {
+  fieldProbeCases,
+  namedCases,
+} from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
+  recordedFrom,
 } from "../core/keyingVectors.testFixtures";
 import {
   computeAccessEventBodyHash,
@@ -275,17 +279,9 @@ async function verifyCases(): Promise<KeyingVectorCase[]> {
 }
 
 const structuralCases: KeyingVectorCase[] = [
-  ...UNSIGNED.map(([name, value]) => ({
-    name: `${SIGNING} of ${name}`,
-    op: SIGNING,
-    args: { event: value },
-  })),
+  ...namedCases(SIGNING, UNSIGNED, (value) => ({ event: value })),
   ...fieldProbeCases(SIGNING, "event", unsigned),
-  ...SIGNED.map(([name, value]) => ({
-    name: `${HASH} of ${name}`,
-    op: HASH,
-    args: { event: value },
-  })),
+  ...namedCases(HASH, SIGNED, (value) => ({ event: value })),
   ...fieldProbeCases(HASH, "event", { signature: "c2lnbmF0dXJl" }).map(
     (probe) => ({
       ...probe,
@@ -300,8 +296,7 @@ test("access events answer as their recorded vectors say", async () => {
     [
       "signAccessEvent (what it signs), computeAccessEventHash, and",
       "verifySignedAccessEvent up to its signature.",
-      "Recorded from packages/crypto/src/keying/access at 30a318fc7,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("access", "30a318fc7"),
     ],
     [...structuralCases, ...(await verifyCases())],
     {

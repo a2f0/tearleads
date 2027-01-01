@@ -3,8 +3,8 @@ import type {
   AccessManifest,
   ContainerAccessManifestState,
   ContainerDirectGrant,
+  ContainerGrantPrincipalHead,
   DocumentLinkSetManifestState,
-  ReferencedPrincipalHead,
   ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
@@ -14,30 +14,32 @@ import {
   documentLinkSetStateRecord,
 } from "./keyingProjectionManifestRecords";
 
+/** `value` with a field that no record keeps. */
+function extended<Value extends object>(value: Value): Value {
+  return { ...value, ignored: "extension" };
+}
+
 test("projects the canonical container manifest state field set", () => {
-  const directGrant = {
+  const directGrant: ContainerDirectGrant = {
     accessLevel: "admin",
     subjectId: "subject-id",
     subjectType: "user",
-    ignored: "grant-extension",
-  } satisfies ContainerDirectGrant & { readonly ignored: string };
-  const principalHead = {
+  };
+  const principalHead: ContainerGrantPrincipalHead = {
     principalType: "group",
     principalId: "principal-id",
     version: 3,
     keyEpoch: 4,
     stateHash: "state-hash",
     keyFingerprint: "key-fingerprint",
-    ignored: "head-extension",
-  } satisfies ReferencedPrincipalHead & { readonly ignored: string };
-  const userDeviceHead = {
+  };
+  const userDeviceHead: ReferencedUserDeviceHead = {
     userId: "subject-id",
     userDeviceStateHash: "device-state-hash",
     userKeyEpoch: 2,
     keyFingerprint: "user-key-fingerprint",
-    ignored: "user-head-extension",
-  } satisfies ReferencedUserDeviceHead & { readonly ignored: string };
-  const state = {
+  };
+  const state: ContainerAccessManifestState = {
     containerKeyPublicKey: containerWrappingPublicKeyForTest(
       "container-key-epoch-id",
     ),
@@ -55,54 +57,22 @@ test("projects the canonical container manifest state field set", () => {
     directGrants: [directGrant],
     referencedPrincipalHeads: [principalHead],
     referencedUserDeviceHeads: [userDeviceHead],
-    ignored: "state-extension",
-  } satisfies ContainerAccessManifestState & { readonly ignored: string };
+  };
 
-  expect(containerAccessManifestStateRecord(state)).toEqual({
-    containerKeyPublicKey: containerWrappingPublicKeyForTest(
-      "container-key-epoch-id",
+  expect(
+    containerAccessManifestStateRecord(
+      extended({
+        ...state,
+        directGrants: [extended(directGrant)],
+        referencedPrincipalHeads: [extended(principalHead)],
+        referencedUserDeviceHeads: [extended(userDeviceHead)],
+      }),
     ),
-    systemSlot: null,
-    version: 1,
-    containerId: "container-id",
-    organizationId: "organization-id",
-    epoch: 2,
-    previousManifestHash: "previous-hash",
-    eventHash: "event-hash",
-    parentContainerId: "parent-id",
-    parentManifestHash: "parent-hash",
-    metadataDocumentId: "metadata-document-id",
-    containerKeyEpochId: "container-key-epoch-id",
-    directGrants: [
-      {
-        accessLevel: "admin",
-        subjectId: "subject-id",
-        subjectType: "user",
-      },
-    ],
-    referencedPrincipalHeads: [
-      {
-        principalType: "group",
-        principalId: "principal-id",
-        version: 3,
-        keyEpoch: 4,
-        stateHash: "state-hash",
-        keyFingerprint: "key-fingerprint",
-      },
-    ],
-    referencedUserDeviceHeads: [
-      {
-        userId: "subject-id",
-        userDeviceStateHash: "device-state-hash",
-        userKeyEpoch: 2,
-        keyFingerprint: "user-key-fingerprint",
-      },
-    ],
-  });
+  ).toEqual(state);
 });
 
 test("projects canonical document state and checkpoint field sets", () => {
-  const state = {
+  const state: DocumentLinkSetManifestState = {
     version: 1,
     documentId: "document-id",
     organizationId: "organization-id",
@@ -110,16 +80,12 @@ test("projects canonical document state and checkpoint field sets", () => {
     previousManifestHash: null,
     eventHash: "event-hash",
     linkedContainerIds: ["container-a", "container-b"],
-    ignored: "state-extension",
-  } satisfies DocumentLinkSetManifestState & { readonly ignored: string };
+  };
+  const { documentId: objectId, linkedContainerIds: _, ...shared } = state;
   const manifest = {
-    version: 1,
+    ...shared,
     objectKind: "document",
-    objectId: "document-id",
-    organizationId: "organization-id",
-    epoch: 5,
-    previousManifestHash: null,
-    eventHash: "event-hash",
+    objectId,
     structuralHash: "structural-hash",
     grantRoot: "grant-root",
     referencedPrincipalHeads: [],
@@ -127,15 +93,7 @@ test("projects canonical document state and checkpoint field sets", () => {
     keyTargetHash: "key-target-hash",
   } satisfies AccessManifest;
 
-  expect(documentLinkSetStateRecord(state)).toEqual({
-    version: 1,
-    documentId: "document-id",
-    organizationId: "organization-id",
-    epoch: 5,
-    previousManifestHash: null,
-    eventHash: "event-hash",
-    linkedContainerIds: ["container-a", "container-b"],
-  });
+  expect(documentLinkSetStateRecord(extended(state))).toEqual(state);
   expect(
     accessManifestCheckpoint({ manifest, manifestHash: "manifest-hash" }),
   ).toEqual({

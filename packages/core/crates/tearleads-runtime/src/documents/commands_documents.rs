@@ -37,6 +37,7 @@ use crate::documents::commands_doc_mutations::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
+use crate::sync::sync_runtime::WasmSyncRuntime;
 
 fn load_or_init_document<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -155,9 +156,12 @@ pub(crate) struct SaveDocumentCoreInput<'a> {
     pub(crate) encryption: Option<(&'a [u8], &'a str)>,
 }
 
-fn ensure_no_unsaved_session_edits(
+/// Refuses a command on a document whose open session has edits that are not saved yet.
+/// `advice` tells the caller how to go on.
+pub(crate) fn ensure_no_unsaved_session_edits(
     state: &WasmEngineState,
     local_id: &str,
+    advice: &str,
 ) -> Result<(), (&'static str, String)> {
     if state
         .editing_sessions
@@ -166,9 +170,7 @@ fn ensure_no_unsaved_session_edits(
     {
         return Err((
             "unsaved_session_edits",
-            format!(
-                "document session '{local_id}' has unflushed stageOnly edits; flush or close it before calling saveDocument"
-            ),
+            format!("document session '{local_id}' has unflushed stageOnly edits; {advice}"),
         ));
     }
     Ok(())
@@ -259,13 +261,14 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     input: &SaveDocumentCoreInput<'_>,
 ) -> Result<(String, DocumentMaterializationSummary), (&'static str, String)> {
-    ensure_no_unsaved_session_edits(state, input.local_id)?;
-    let user_id = input.user_id.or_else(|| {
-        state
-            .sync
-            .as_ref()
-            .map(|r| r.engine.config().user_id.as_str())
-    });
+    ensure_no_unsaved_session_edits(
+        state,
+        input.local_id,
+        "flush or close it before calling saveDocument",
+    )?;
+    let user_id = input
+        .user_id
+        .or_else(|| state.sync.as_ref().map(WasmSyncRuntime::user_id));
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);

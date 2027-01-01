@@ -32,3 +32,9 @@ pub mod crypto_records;
 pub(crate) mod crypto_wire;
 #[cfg(test)]
 mod crypto_wire_tests;
+/// Opening an encrypted record, with a check of the crypto backend if it refuses.
+mod record_opening;
+/// Steps that sealing and opening user, container and document keys share.
+pub(crate) mod sealing;
+#[cfg(test)]
+mod sealing_tests;

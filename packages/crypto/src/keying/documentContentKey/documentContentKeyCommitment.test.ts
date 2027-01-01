@@ -1,10 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { bytesToBase64 } from "@tearleads/encoding";
 import { bytesToHex } from "../../primitives/hex";
+import { encryptWithDek } from "../../primitives/symmetric";
 import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { KeyingVerificationError } from "../core/verificationError";
 import {
   assertDocumentContentKeyMatchesCommitment,
+  deriveDocumentContentKeyArtifactSealKey,
   deriveDocumentContentKeyCommitment,
+  openDocumentContentKeyArtifact,
+  withDocumentContentKeyArtifactSealKey,
 } from "./documentContentKeyCommitment";
 
 function makeKey(seed: number): Uint8Array {
@@ -134,5 +139,60 @@ describe("documentContentKeyCommitment", () => {
         documentId: "",
       }),
     ).rejects.toThrow(KeyingVerificationError);
+  });
+});
+
+describe("documentContentKeyArtifactSealKey", () => {
+  const sealKeyOf = {
+    contentKey: makeKey(13),
+    contentKeyEpoch: 3,
+    documentId: "doc-seal-1",
+    purpose: "keyring",
+  } as const;
+
+  test("is zeroed once its use ends, whether that succeeds or fails", async () => {
+    const lent: Uint8Array[] = [];
+    const expected = deriveDocumentContentKeyArtifactSealKey(sealKeyOf);
+    const answer = await withDocumentContentKeyArtifactSealKey(
+      sealKeyOf,
+      async (sealKey) => {
+        lent.push(sealKey);
+        return bytesToHex(sealKey);
+      },
+    );
+    expect(answer).toBe(bytesToHex(expected));
+    await expect(
+      withDocumentContentKeyArtifactSealKey(sealKeyOf, async (sealKey) => {
+        lent.push(sealKey);
+        throw new Error("the use failed");
+      }),
+    ).rejects.toThrow("the use failed");
+    expect(lent).toEqual([new Uint8Array(32), new Uint8Array(32)]);
+  });
+
+  test("opens only what was sealed under the same additional data", async () => {
+    const additionalData = new Uint8Array([1, 2, 3]);
+    const plaintext = new Uint8Array([4, 5, 6]);
+    const sealed = await withDocumentContentKeyArtifactSealKey(
+      sealKeyOf,
+      (sealKey) => encryptWithDek(plaintext, sealKey, additionalData),
+    );
+    const open = (data: Uint8Array) =>
+      openDocumentContentKeyArtifact(
+        "an artifact",
+        sealKeyOf,
+        {
+          iv: bytesToBase64(sealed.iv),
+          ciphertext: bytesToBase64(sealed.ciphertext),
+        },
+        data,
+      );
+
+    expect(bytesToHex(await open(additionalData))).toBe(bytesToHex(plaintext));
+    await expect(open(new Uint8Array([1, 2, 4]))).rejects.toMatchObject({
+      code: "hash_mismatch",
+      message:
+        "an artifact does not authenticate for its document and content-key epoch",
+    });
   });
 });

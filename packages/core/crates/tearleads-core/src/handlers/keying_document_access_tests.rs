@@ -18,7 +18,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::encode_lower_hex;
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, rpc_call};
 use crate::hash::sha256_bytes;
 use crate::keying::container::access::{access_event_body_hash, hash_access_manifest};
 use crate::keying::document::access::DocumentLinkSetManifestState;
@@ -148,15 +148,11 @@ fn a_link_set_derives_its_state_and_hashes_by_what_it_is_asked() {
     assert_eq!(constant.grant_root, whole.grant_root);
     assert_eq!(constant.key_target_hash, whole.key_target_hash);
     assert_eq!(constant.structural_hash, "");
-    let Some(derive_document_link_set_manifest_response::Outcome::Refusal(refusal)) =
-        derive(Some(Source::State(artifact("null")))).outcome
-    else {
-        panic!("a state that is null derived");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        derive(Some(Source::State(artifact("null")))).outcome,
+        derive_document_link_set_manifest_response::Outcome::Refusal,
         KeyingVerificationCode::InvalidShape,
-        "document link-set manifest state must be a plain object",
+        "document link-set manifest state must be a plain object"
     );
 }
 
@@ -192,13 +188,11 @@ fn a_link_set_event_is_accepted_only_as_a_value() {
     other.manifest = Some(artifact(
         &manifest(&state()).replace("\"epoch\":1", "\"epoch\":2"),
     ));
-    let Some(Outcome::Refusal(refusal)) = verify(&other).unwrap().outcome else {
-        panic!("another manifest was accepted");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        verify(&other).unwrap().outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::HashMismatch,
-        "access manifest hash does not match expected hash",
+        "access manifest hash does not match expected hash"
     );
 }
 
@@ -213,13 +207,11 @@ fn a_manifest_received_apart_is_derived_and_never_accepted() {
 
     // The event is still judged: one that derives another state is refused.
     apart.expected_manifest_hash = Some(cited(EVENT_HASH));
-    let Some(Outcome::Refusal(refusal)) = verify(&apart).unwrap().outcome else {
-        panic!("another hash was answered as derived");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        verify(&apart).unwrap().outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::HashMismatch,
-        "document link-set manifest hash does not match derived state",
+        "document link-set manifest hash does not match derived state"
     );
 
     let apart_message =
@@ -322,13 +314,11 @@ fn a_snapshot_is_held_only_with_its_manifest() {
     both_bad.state = Some(artifact("null"));
     both_bad.source = Some(source("null"));
     let answer = snapshot(&both_bad).unwrap();
-    let Some(Outcome::Refusal(refusal)) = answer.outcome else {
-        panic!("a state that is null was held");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        answer.outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::InvalidShape,
-        "document link-set manifest state must be a plain object",
+        "document link-set manifest state must be a plain object"
     );
     let mut bad_manifest = whole;
     bad_manifest.source = Some(source("null"));

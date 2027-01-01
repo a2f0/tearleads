@@ -36,8 +36,7 @@ use super::test_fixture_updates::{
 use super::transparency_test_fixture::build_export_transparency_state;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto_dek_seal::{
-    DocumentDekKeyringEntryInput, SealDocumentDekBridgeInput, seal_document_dek_keyring,
-    seal_document_dek_predecessor_bridge,
+    DocumentDekKeyringEntryInput, seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
 };
 use crate::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, SignedDocumentContentKeyBundleResult,
@@ -60,6 +59,7 @@ use crate::sync::mutations::{
     derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use crate::sync::projections_wire::to_served_access_manifest_bundle;
+use crate::sync::sealing::{EpochKey, SealBridgeInput};
 use crate::test_support::TestRng;
 
 pub(super) const BOB_ID: &str = "88888888-8888-4888-8888-888888888888";
@@ -472,14 +472,18 @@ fn build_export_ckbs(
     let bridge_json = seal_document_dek_predecessor_bridge(
         &PureRustBulkCrypto,
         rng,
-        &SealDocumentDekBridgeInput {
-            document_id: DOC_ID,
-            predecessor_epoch: 1,
-            predecessor_commitment: &comm1,
-            predecessor_dek: &dek1,
-            successor_epoch: 2,
-            successor_commitment: &comm2,
-            successor_dek: &dek2,
+        &SealBridgeInput {
+            object_id: DOC_ID,
+            predecessor: EpochKey {
+                epoch: 1,
+                name: &comm1,
+                key: &dek1,
+            },
+            successor: EpochKey {
+                epoch: 2,
+                name: &comm2,
+                key: &dek2,
+            },
         },
     )
     .unwrap()

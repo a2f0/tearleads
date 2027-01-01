@@ -34,7 +34,7 @@ import {
   type PurgeContainerResponse,
   type RecoveryFolderSummary,
 } from "../generated/tearleads/engine/v1/containers_pb";
-import { copyOptStringFields, createEnumDecoder } from "./engineProtoCodec";
+import { createEnumDecoder, optStrings } from "./engineProtoCodec";
 import { mapLocalOrRemoteOutcome } from "./engineProtoSyncTypes";
 
 const decodeContainerSyncState = createEnumDecoder<
@@ -110,51 +110,36 @@ export function mapRecoveryFolder(
 }
 
 export function buildUpsertContainerRequest(params: EngineWasmContainerInput) {
-  const req: {
-    displayName?: string;
-    effectiveAccessLevel?: string;
-    icon?: string;
-    id: string;
-    localCreatedAt?: string;
-    localUpdatedAt?: string;
-    metadataDocumentId?: string;
-    organizationId: string;
-    parentId?: string;
-    rootLaneMember?: boolean;
-    serverCreatedAt?: string;
-    serverUpdatedAt?: string;
-    systemSlot?: string;
-  } = { id: params.id, organizationId: params.organizationId };
-  copyOptStringFields(req, params, [
-    "displayName",
-    "effectiveAccessLevel",
-    "icon",
-    "localCreatedAt",
-    "localUpdatedAt",
-    "metadataDocumentId",
-    "parentId",
-    "serverCreatedAt",
-    "serverUpdatedAt",
-    "systemSlot",
-  ]);
-  if (params.rootLaneMember !== undefined) {
-    req.rootLaneMember = params.rootLaneMember;
-  }
-  return req;
+  return {
+    id: params.id,
+    organizationId: params.organizationId,
+    ...optStrings(params, [
+      "displayName",
+      "effectiveAccessLevel",
+      "icon",
+      "localCreatedAt",
+      "localUpdatedAt",
+      "metadataDocumentId",
+      "parentId",
+      "serverCreatedAt",
+      "serverUpdatedAt",
+      "systemSlot",
+    ]),
+    ...(params.rootLaneMember !== undefined
+      ? { rootLaneMember: params.rootLaneMember }
+      : {}),
+  };
 }
 
 export function buildSetPrimaryDocRequest(
   params: EngineSetContainerPrimaryDocumentInput,
   runtimePeerSeed: string,
 ) {
-  const req: {
-    containerId: string;
-    documentId?: string;
-    runtimePeerSeed: string;
-    userId?: string;
-  } = { containerId: params.containerId, runtimePeerSeed };
-  copyOptStringFields(req, params, ["documentId", "userId"]);
-  return req;
+  return {
+    containerId: params.containerId,
+    runtimePeerSeed,
+    ...optStrings(params, ["documentId", "userId"]),
+  };
 }
 
 export function buildListRecoveryFoldersRequest(options?: {
@@ -179,51 +164,27 @@ export function buildCreateChildContainerRequest(
   params: EngineCreateChildContainerInput,
   runtimePeerSeed: string,
 ) {
-  const req: {
-    awaitParentListing: boolean;
-    containerId?: string;
-    deferRemoteSync: boolean;
-    icon?: string;
-    name: string;
-    organizationId?: string;
-    parentId: string;
-    runtimePeerSeed: string;
-    systemSlot?: string;
-    userId?: string;
-  } = {
+  return {
     awaitParentListing: params.awaitParentListing === true,
     deferRemoteSync: params.deferRemoteSync === true,
     name: params.name,
     parentId: params.parentId,
     runtimePeerSeed,
+    ...optStrings(params, [
+      "containerId",
+      "icon",
+      "organizationId",
+      "systemSlot",
+      "userId",
+    ]),
   };
-  copyOptStringFields(req, params, [
-    "containerId",
-    "icon",
-    "organizationId",
-    "systemSlot",
-    "userId",
-  ]);
-  return req;
 }
 
 export function buildEnsureSystemContainerRequest(
   params: EngineEnsureSystemContainerInput,
   runtimePeerSeed: string,
 ) {
-  const req: {
-    awaitParentListing: boolean;
-    deferRemoteSync: boolean;
-    icon?: string;
-    localCopyId?: string;
-    name: string;
-    organizationId: string;
-    parentId: string;
-    promoteLocalOnly: boolean;
-    runtimePeerSeed: string;
-    systemSlot: string;
-    userId?: string;
-  } = {
+  return {
     awaitParentListing: params.awaitParentListing === true,
     deferRemoteSync: params.deferRemoteSync === true,
     name: params.name,
@@ -232,37 +193,31 @@ export function buildEnsureSystemContainerRequest(
     promoteLocalOnly: params.promoteLocalOnly === true,
     runtimePeerSeed,
     systemSlot: params.systemSlot,
+    ...optStrings(params, ["icon", "localCopyId", "userId"]),
   };
-  copyOptStringFields(req, params, ["icon", "localCopyId", "userId"]);
-  return req;
 }
 
 export function buildRenameContainerRequest(
   params: EngineRenameContainerInput,
   runtimePeerSeed: string,
 ) {
-  const req: {
-    containerId: string;
-    name: string;
-    runtimePeerSeed: string;
-    userId?: string;
-  } = { containerId: params.containerId, name: params.name, runtimePeerSeed };
-  copyOptStringFields(req, params, ["userId"]);
-  return req;
+  return {
+    containerId: params.containerId,
+    name: params.name,
+    runtimePeerSeed,
+    ...optStrings(params, ["userId"]),
+  };
 }
 
 export function buildSetContainerIconRequest(
   params: EngineSetContainerIconInput,
   runtimePeerSeed: string,
 ) {
-  const req: {
-    containerId: string;
-    icon?: string;
-    runtimePeerSeed: string;
-    userId?: string;
-  } = { containerId: params.containerId, runtimePeerSeed };
-  copyOptStringFields(req, params, ["icon", "userId"]);
-  return req;
+  return {
+    containerId: params.containerId,
+    runtimePeerSeed,
+    ...optStrings(params, ["icon", "userId"]),
+  };
 }
 
 export function mapCreateChildResponse(

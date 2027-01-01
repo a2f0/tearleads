@@ -7,23 +7,17 @@
 use std::cell::Cell;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
-};
-use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
-};
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::device_enrollments::{DeviceEnrollmentStatus, UserDeviceEnrollment};
+use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::{SeedPhraseError, derive_identity_key_pairs, read_seed_phrase};
 use zeroize::Zeroizing;
 
 use super::copy_zeroized_secrets;
-use super::device_enrollment::{
-    EnrollmentRowSpec, RootKeyMaterial, build_enrollment_row, self_pin_root_identity,
-};
+use super::device_enrollment::{EnrollmentRowSpec, RootKeyMaterial, build_enrollment_row};
 use super::device_keys::UserDeviceDescriptor;
 use super::device_recovery_enroll::{RecoveryEnrollInput, enroll_recovered_device};
+use super::joined_device::JoinedDevice;
 use crate::sync::SyncError;
 use crate::sync::auth::{
     AuthenticateOptions, AuthenticatedSession, TwoFactorCredential, authenticate_with_signing_key,
@@ -235,15 +229,13 @@ where
         state_hash: enrolled.chain_state_hash.clone(),
         updated_at: now_iso.to_owned(),
     };
-    let persisted = match persist_recovered_identity_atomically(
-        storage,
-        &api_origin,
-        &user_id,
-        &root_keys,
-        &checkpoint,
-        &enrollment_row,
-        now_iso,
-    ) {
+    let joined = JoinedDevice {
+        root_signing_public_key: &root_keys.signing_public_key,
+        root_recovery_public_key: &root_keys.recovery_public_key,
+        checkpoint: &checkpoint,
+        row: &enrollment_row,
+    };
+    let persisted = match joined.persist(storage, "recover_seed_phrase", |_| Ok(())) {
         Ok(saved) => saved,
         Err(err) => {
             client.revoke_token_best_effort(&device_auth.session.token);
@@ -369,35 +361,4 @@ fn restore_previous_session<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     if let Some(prev) = previous {
         let _ = client.set_session(prev);
     }
-}
-
-fn persist_recovered_identity_atomically<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    user_id: &str,
-    root_keys: &RootKeyMaterial,
-    checkpoint: &UserDeviceChainCheckpoint,
-    enrollment_row: &UserDeviceEnrollment,
-    now_iso: &str,
-) -> Result<UserDeviceEnrollment, SyncError> {
-    let mut inner_err: Option<SyncError> = None;
-    let res = run_in_savepoint(storage, "recover_seed_phrase", |tx| {
-        if let Err(err) = self_pin_root_identity(
-            tx,
-            api_origin,
-            user_id,
-            &root_keys.signing_public_key,
-            &root_keys.recovery_public_key,
-            now_iso,
-        ) {
-            inner_err = Some(err);
-            return Err(RepoError::Conflict("recovery self-pin failed".to_owned()));
-        }
-        let _ = advance_user_device_chain_checkpoint(tx, checkpoint)?;
-        save_user_device_enrollment(tx, enrollment_row, true)
-    });
-    if let Some(err) = inner_err {
-        return Err(err);
-    }
-    Ok(res?)
 }

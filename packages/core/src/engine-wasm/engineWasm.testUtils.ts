@@ -20,7 +20,7 @@ import {
   type ErrorCode,
   file_tearleads_core_v1_rpc,
 } from "../generated/tearleads/core/v1/rpc_pb";
-import { TearleadsCoreError } from "../rpc";
+import { captureCoreError } from "../rpcTransport.testUtils";
 
 export const ENGINE_WASM_PATH = resolve(
   import.meta.dir,
@@ -88,18 +88,7 @@ export function deriveOrganizationTrashSystemSlot(
 }
 
 export function captureCoreErrorCode(fn: () => void): ErrorCode {
-  let caught: unknown;
-  try {
-    fn();
-  } catch (err: unknown) {
-    caught = err;
-  }
-  if (!(caught instanceof TearleadsCoreError)) {
-    throw new Error(
-      `Expected TearleadsCoreError, got: ${caught instanceof Error ? caught.message : String(caught)}`,
-    );
-  }
-  return caught.code;
+  return captureCoreError(fn).code;
 }
 
 export function runProtocGenTearleads(

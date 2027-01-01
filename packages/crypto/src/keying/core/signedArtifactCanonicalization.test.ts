@@ -1,13 +1,12 @@
 import { expect, test } from "bun:test";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import { generateKemSeedAndKeyPair } from "../../encapsulation/generateKeyPair";
 import { toFingerprint } from "../../primitives/fingerprint";
 import {
-  buildPrincipalStateSigningInput,
   computePrincipalStateHash,
   serializeUnsignedPrincipalState,
   signPrincipalState,
 } from "../../principalState/principalState";
+import { createPrincipalStateInput } from "../../principalState/principalStateInput.testFixtures";
 import {
   verifySignedPrincipalState,
   verifySignedPrincipalStateResult,
@@ -56,30 +55,12 @@ const boundaryTimestamps = [
   "9999-12-31T23:59:59.999Z",
 ];
 
-async function createPrincipalInput() {
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const signing = generateSigningSeedAndKeyPair();
-  const input = await buildPrincipalStateSigningInput({
-    principalType: "group",
+const createPrincipalInput = () =>
+  createPrincipalStateInput({
     principalId: "group-1",
-    version: 1,
-    prevStateHash: null,
-    keyEpoch: 1,
-    encapsulationPublicKey: bytesToBase64(publicKey),
-    keyFingerprint: await toFingerprint(publicKey),
-    members: [],
-    memberEnvelopes: [],
-    projection: [],
-    grants: [],
-    payloadCiphertext: "ciphertext",
-    externalAuthority: null,
     signedAt: "2026-09-12T00:00:00.000Z",
-    signerDeviceId: "root",
     signerUserId: "alice",
-    signerUserKeyFingerprint: await toFingerprint(signing.signingPublicKey),
   });
-  return { input, ...signing };
-}
 
 test("signed timestamps must survive database ISO serialization unchanged", () => {
   for (const signedAt of nonCanonicalTimestamps) {
@@ -106,8 +87,11 @@ test("out-of-range years are canonical toISOString output and still refused", ()
 });
 
 test("principal state verification types shape failures apart from signature failures", async () => {
-  const { input, signingPrivateKey, signingPublicKey } =
-    await createPrincipalInput();
+  const {
+    signingInput: input,
+    signingPrivateKey,
+    signingPublicKey,
+  } = await createPrincipalInput();
   const signed = await signPrincipalState(input, signingPrivateKey);
   expect(
     await verifySignedPrincipalStateResult(signed, signingPublicKey),
@@ -166,8 +150,11 @@ test("access event verification rejects a correctly signed noncanonical timestam
 });
 
 test("principal signing, hashing and verification reject noncanonical timestamps", async () => {
-  const { input, signingPrivateKey, signingPublicKey } =
-    await createPrincipalInput();
+  const {
+    signingInput: input,
+    signingPrivateKey,
+    signingPublicKey,
+  } = await createPrincipalInput();
   const signed = await signPrincipalState(input, signingPrivateKey);
   expect(await verifySignedPrincipalState(signed, signingPublicKey)).toBe(true);
   for (const signedAt of nonCanonicalTimestamps) {
@@ -245,8 +232,11 @@ test("document content-key bundles reject correctly signed noncanonical timestam
 });
 
 test("principal state signatures and hashes bind their signing domain", async () => {
-  const { input, signingPrivateKey, signingPublicKey } =
-    await createPrincipalInput();
+  const {
+    signingInput: input,
+    signingPrivateKey,
+    signingPublicKey,
+  } = await createPrincipalInput();
   const serialized = await serializeUnsignedPrincipalState(input);
   expect(serialized).toStartWith('{"domain":"tearleads.principal-state",');
   const bytes = new TextEncoder().encode(serialized);

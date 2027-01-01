@@ -7,16 +7,11 @@ use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::container::kek::{
     SealedText, assert_sealed_container_kek_keyring_length, is_container_kek_material_id,
 };
-use tearleads_core::keying::limits::{
-    MAX_CONTAINER_KEY_EPOCH, SEALED_CONTAINER_KEK_KEYRING_ENTRY_BYTES,
-    SEALED_CONTAINER_KEK_KEYRING_HEADER_BYTES,
-};
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
+use tearleads_core::keying::limits::MAX_CONTAINER_KEY_EPOCH;
+use tearleads_core::keying::{KeyingVerificationCode, read_artifact};
 use zeroize::Zeroizing;
 
 use crate::sync::keys::crypto_kek::{
@@ -26,9 +21,10 @@ use crate::sync::keys::crypto_kek::{
     container_kek_keyring_aad, container_kek_predecessor_bridge_aad, open_container_kek_keyring,
     open_container_kek_predecessor_bridge,
 };
+use crate::sync::keys::sealing::{
+    DistinctKeys, KeyringPlaintext, SealBridgeInput, refused, seal_with_fresh_iv,
+};
 use crate::sync::{SyncError, artifact_from_json, decode_sha256_hex};
-
-const KEYRING_FORMAT_VERSION: u32 = 1;
 
 /// One predecessor container KEK entry supplied to [`seal_container_kek_keyring`].
 #[derive(Clone)]
@@ -110,26 +106,26 @@ pub(crate) fn verify_container_kek_keyring_entries_for_seal(
     let mut entry_ids = StringSet::new();
     for (idx, entry) in entries.iter().enumerate() {
         let ep = u32::try_from(idx + 1).map_err(|_| {
-            SyncError::Keying(KeyingRefusal::verification(
+            refused(
                 KeyingVerificationCode::InvalidShape,
                 "container KEK keyring entry epoch overflow",
-            ))
+            )
         })?;
         let computed = compute_container_kek_material_id(container_id, ep, &entry.key_material)?;
         if computed != entry.container_key_epoch_id {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(refused(
                 KeyingVerificationCode::HashMismatch,
                 "container KEK keyring entry does not match its committed epoch id",
-            )));
+            ));
         }
         let _ = entry_ids.insert(entry.container_key_epoch_id.clone());
     }
     for historical_id in signed_epoch_ids {
         if !entry_ids.contains(historical_id) {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(refused(
                 KeyingVerificationCode::MissingDependency,
                 "Container KEK keyring omits an epoch its manifest history commits to",
-            )));
+            ));
         }
     }
     Ok(())
@@ -156,10 +152,10 @@ pub(crate) fn assert_override_matches_signed_lineage(
     );
     for epoch_id in &entry_ids {
         if !signed_epoch_ids.contains(epoch_id) {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(refused(
                 KeyingVerificationCode::ObjectMismatch,
                 "Container rekey keyring override names an epoch outside the container's signed lineage",
-            )));
+            ));
         }
     }
     for epoch_id in signed_epoch_ids {
@@ -187,26 +183,26 @@ pub(crate) fn seal_container_kek_keyring<C: BulkCryptoPort + ?Sized, R: RngPort 
     entries: &[ContainerKekKeyringEntryInput],
 ) -> Result<ContainerKekKeyringWire, SyncError> {
     if container_id.is_empty() || !(2..=MAX_CONTAINER_KEY_EPOCH).contains(&key_epoch) {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
+        return Err(refused(
             KeyingVerificationCode::InvalidShape,
             "container KEK keyring requires non-empty containerId and keyEpoch in [2, MAX_CONTAINER_KEY_EPOCH]",
-        )));
+        ));
     }
     let expected_entries = usize::try_from(key_epoch - 1)
         .map_err(|_| SyncError::crypto("container KEK keyring entry count overflow"))?;
     if entries.len() != expected_entries {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
+        return Err(refused(
             KeyingVerificationCode::InvalidShape,
             "container KEK keyring must contain exactly one entry per predecessor epoch",
-        )));
+        ));
     }
     if compute_container_kek_material_id(container_id, key_epoch, successor_kek)?
         != successor_epoch_id
     {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
+        return Err(refused(
             KeyingVerificationCode::HashMismatch,
             "container KEK keyring sealing key does not match successor epoch id",
-        )));
+        ));
     }
 
     let plaintext = encode_validated_kek_entries(
@@ -217,16 +213,14 @@ pub(crate) fn seal_container_kek_keyring<C: BulkCryptoPort + ?Sized, R: RngPort 
         entries,
     )?;
     let aad = container_kek_keyring_aad(container_id, successor_epoch_id)?;
-    let mut iv = [0_u8; 12];
-    rng.fill_bytes(&mut iv)?;
-    let sealed_bytes = crypto.aes_256_gcm_seal(successor_kek, &iv, &aad, &plaintext)?;
+    let (iv, sealed) = seal_with_fresh_iv(crypto, rng, successor_kek, &aad, plaintext.as_bytes())?;
     let wire = ContainerKekKeyringWire {
         version: 1,
         sealing_suite: CONTAINER_KEK_KEYRING_SEAL_SUITE.to_owned(),
         container_id: container_id.to_owned(),
         container_key_epoch_id: successor_epoch_id.to_owned(),
-        iv: encode_canonical_base64(&iv),
-        sealed: encode_canonical_base64(&sealed_bytes),
+        iv,
+        sealed,
     };
     verify_sealed_kek_keyring_roundtrip(crypto, &wire, key_epoch, successor_kek, entries)?;
     Ok(wire)
@@ -238,58 +232,39 @@ fn encode_validated_kek_entries(
     successor_kek: &[u8; 32],
     successor_epoch_id: &str,
     entries: &[ContainerKekKeyringEntryInput],
-) -> Result<Zeroizing<Vec<u8>>, SyncError> {
-    let plaintext_len = SEALED_CONTAINER_KEK_KEYRING_HEADER_BYTES
-        .checked_add(
-            entries
-                .len()
-                .checked_mul(SEALED_CONTAINER_KEK_KEYRING_ENTRY_BYTES)
-                .ok_or_else(|| SyncError::crypto("keyring size overflow"))?,
-        )
-        .ok_or_else(|| SyncError::crypto("keyring size overflow"))?;
-    let mut plaintext = Zeroizing::new(Vec::with_capacity(plaintext_len));
-    plaintext.extend_from_slice(&KEYRING_FORMAT_VERSION.to_be_bytes());
-    plaintext.extend_from_slice(&(key_epoch - 1).to_be_bytes());
+) -> Result<KeyringPlaintext, SyncError> {
+    let mut plaintext = KeyringPlaintext::for_entries(key_epoch - 1)?;
 
-    let mut seen_material: Vec<[u8; 32]> = Vec::with_capacity(1 + entries.len());
-    seen_material.push(sha256_bytes(successor_kek));
-    let mut seen_epoch_ids: StringSet = StringSet::new();
-    let _ = seen_epoch_ids.insert(successor_epoch_id.to_owned());
+    let mut keys = DistinctKeys::sealed_by(successor_kek, successor_epoch_id);
 
     for (idx, entry) in entries.iter().enumerate() {
         let ep = u32::try_from(idx + 1)
             .map_err(|_| SyncError::crypto("container KEK epoch overflow"))?;
         if !is_container_kek_material_id(&entry.container_key_epoch_id) {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(refused(
                 KeyingVerificationCode::InvalidShape,
                 format!("container KEK keyring entry {idx} epoch id must commit to key material"),
-            )));
+            ));
         }
         if compute_container_kek_material_id(container_id, ep, &entry.key_material)?
             != entry.container_key_epoch_id
         {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(refused(
                 KeyingVerificationCode::HashMismatch,
                 format!("container KEK keyring entry {idx} does not match committed epoch id"),
-            )));
+            ));
         }
-        let mat_hash = sha256_bytes(&*entry.key_material);
-        if seen_material.contains(&mat_hash)
-            || !seen_epoch_ids.insert(entry.container_key_epoch_id.clone())
-        {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+        if !keys.add(&entry.key_material, &entry.container_key_epoch_id) {
+            return Err(refused(
                 KeyingVerificationCode::KeyEpochReuse,
                 format!("container KEK keyring entry {idx} reuses key material or epoch id"),
-            )));
+            ));
         }
-        seen_material.push(mat_hash);
         let hex_part = entry
             .container_key_epoch_id
             .strip_prefix(CONTAINER_KEK_MATERIAL_ID_PREFIX)
             .ok_or_else(|| SyncError::crypto("invalid container KEK material id"))?;
-        let digest_bytes = decode_sha256_hex(hex_part)?;
-        plaintext.extend_from_slice(&digest_bytes);
-        plaintext.extend_from_slice(&*entry.key_material);
+        plaintext.push(&decode_sha256_hex(hex_part)?, &entry.key_material);
     }
     Ok(plaintext)
 }
@@ -323,39 +298,7 @@ fn verify_sealed_kek_keyring_roundtrip<C: BulkCryptoPort + ?Sized>(
     Ok(())
 }
 
-/// Inputs for [`seal_container_kek_predecessor_bridge`].
-pub(crate) struct SealContainerKekBridgeInput<'a> {
-    /// Container identifier.
-    pub container_id: &'a str,
-    /// Predecessor epoch (`>= 1`, must equal `successor_key_epoch - 1`).
-    pub predecessor_key_epoch: u32,
-    /// Committed predecessor `containerKeyEpochId`.
-    pub predecessor_epoch_id: &'a str,
-    /// 32-byte predecessor KEK.
-    pub predecessor_kek: &'a [u8; 32],
-    /// Successor epoch (`>= 2`).
-    pub successor_key_epoch: u32,
-    /// Committed successor `containerKeyEpochId`.
-    pub successor_epoch_id: &'a str,
-    /// 32-byte successor KEK.
-    pub successor_kek: &'a [u8; 32],
-}
-
-impl fmt::Debug for SealContainerKekBridgeInput<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SealContainerKekBridgeInput")
-            .field("container_id", &self.container_id)
-            .field("predecessor_key_epoch", &self.predecessor_key_epoch)
-            .field("predecessor_epoch_id", &self.predecessor_epoch_id)
-            .field("predecessor_kek", &"[REDACTED]")
-            .field("successor_key_epoch", &self.successor_key_epoch)
-            .field("successor_epoch_id", &self.successor_epoch_id)
-            .field("successor_kek", &"[REDACTED]")
-            .finish()
-    }
-}
-
-/// Seals `predecessor_kek` under `successor_kek` with canonical bridge AAD,
+/// Seals the predecessor KEK under the successor KEK with canonical bridge AAD,
 /// verifying commitments, disallowing key reuse, and round-trip opening via
 /// [`open_container_kek_predecessor_bridge`].
 ///
@@ -368,82 +311,56 @@ pub(crate) fn seal_container_kek_predecessor_bridge<
 >(
     crypto: &C,
     rng: &mut R,
-    input: &SealContainerKekBridgeInput<'_>,
+    input: &SealBridgeInput<'_>,
 ) -> Result<ContainerKekPredecessorBridgeWire, SyncError> {
-    if input.container_id.is_empty()
-        || input.predecessor_key_epoch < 1
-        || input.predecessor_key_epoch.checked_add(1) != Some(input.successor_key_epoch)
-        || input.successor_key_epoch > MAX_CONTAINER_KEY_EPOCH
+    input.check_epochs(
+        MAX_CONTAINER_KEY_EPOCH,
+        "container KEK predecessor bridge requires consecutive epochs within bounds",
+    )?;
+    let SealBridgeInput {
+        object_id: container_id,
+        predecessor,
+        successor,
+    } = input;
+    if !is_container_kek_material_id(predecessor.name)
+        || !is_container_kek_material_id(successor.name)
     {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            "container KEK predecessor bridge requires consecutive epochs within bounds",
-        )));
-    }
-    if !is_container_kek_material_id(input.predecessor_epoch_id)
-        || !is_container_kek_material_id(input.successor_epoch_id)
-    {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
+        return Err(refused(
             KeyingVerificationCode::InvalidShape,
             "container KEK predecessor bridge epoch ids must commit to key material",
-        )));
+        ));
     }
-    if *input.predecessor_kek == *input.successor_kek
-        || input.predecessor_epoch_id == input.successor_epoch_id
-    {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::KeyEpochReuse,
-            "container KEK predecessor bridge must connect distinct keys and epochs",
-        )));
-    }
-    if compute_container_kek_material_id(
-        input.container_id,
-        input.predecessor_key_epoch,
-        input.predecessor_kek,
-    )? != input.predecessor_epoch_id
-        || compute_container_kek_material_id(
-            input.container_id,
-            input.successor_key_epoch,
-            input.successor_kek,
-        )? != input.successor_epoch_id
-    {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::HashMismatch,
-            "container KEK predecessor bridge keys do not match epoch ids",
-        )));
-    }
-
-    let aad = container_kek_predecessor_bridge_aad(
-        input.container_id,
-        input.predecessor_epoch_id,
-        input.successor_epoch_id,
+    input.check_keys(
+        compute_container_kek_material_id,
+        "container KEK predecessor bridge must connect distinct keys and epochs",
+        "container KEK predecessor bridge keys do not match epoch ids",
     )?;
-    let mut iv = [0_u8; 12];
-    rng.fill_bytes(&mut iv)?;
-    let wrapped = crypto.aes_256_gcm_seal(input.successor_kek, &iv, &aad, input.predecessor_kek)?;
+
+    let aad = container_kek_predecessor_bridge_aad(container_id, predecessor.name, successor.name)?;
+    let (iv, wrapped_key) = seal_with_fresh_iv(crypto, rng, successor.key, &aad, predecessor.key)?;
     let wire = ContainerKekPredecessorBridgeWire {
         version: 1,
         wrapping_suite: CONTAINER_KEK_PREDECESSOR_WRAP_SUITE.to_owned(),
-        container_id: input.container_id.to_owned(),
-        predecessor_container_key_epoch_id: input.predecessor_epoch_id.to_owned(),
-        successor_container_key_epoch_id: input.successor_epoch_id.to_owned(),
-        iv: encode_canonical_base64(&iv),
-        wrapped_key: encode_canonical_base64(&wrapped),
+        container_id: (*container_id).to_owned(),
+        predecessor_container_key_epoch_id: predecessor.name.to_owned(),
+        successor_container_key_epoch_id: successor.name.to_owned(),
+        iv,
+        wrapped_key,
     };
     let round_tripped = open_container_kek_predecessor_bridge(
         crypto,
         &ContainerKekPredecessorBridgeInput {
             container_id: &wire.container_id,
-            predecessor_key_epoch: input.predecessor_key_epoch,
+            predecessor_key_epoch: predecessor.epoch,
             predecessor_epoch_id: &wire.predecessor_container_key_epoch_id,
-            successor_key_epoch: input.successor_key_epoch,
+            successor_key_epoch: successor.epoch,
             successor_epoch_id: &wire.successor_container_key_epoch_id,
             iv_b64: &wire.iv,
             wrapped_key_b64: &wire.wrapped_key,
         },
-        input.successor_kek,
+        successor.key,
     )?;
-    if *round_tripped != *input.predecessor_kek {
+    if *round_tripped != *predecessor.key {
         return Err(SyncError::crypto(
             "container KEK predecessor bridge failed local round-trip verification",
         ));

@@ -12,12 +12,14 @@ export type { DirtySliceSaveHints } from "./engineSliceDirty";
 export { dirtyEngineSlicesForMethod } from "./engineSliceDirty";
 
 /** Correlated `(slice, params)` input union for `getSliceSnapshot`. */
-export type EngineGetSliceSnapshotInput = {
-  readonly [K in EngineSliceId]: {
-    readonly slice: K;
-    readonly params?: EngineSliceParamsMap[K];
+export type EngineGetSliceSnapshotInput<
+  K extends EngineSliceId = EngineSliceId,
+> = {
+  readonly [S in K]: {
+    readonly slice: S;
+    readonly params?: EngineSliceParamsMap[S];
   };
-}[EngineSliceId];
+}[K];
 
 /**
  * Constructs a per-slice `Map` lookup table across all canonical
@@ -75,49 +77,29 @@ export function initialLoadingEngineSliceView<K extends EngineSliceId>(
   return INITIAL_LOADING_VIEWS[slice];
 }
 
+function snapshotInput<K extends EngineSliceId>(
+  slice: K,
+  params: EngineSliceParamsMap[K] | undefined,
+): EngineGetSliceSnapshotInput<K> {
+  return params !== undefined ? { params, slice } : { slice };
+}
+
+// One entry for each slice ties its parameters to its name in the union.
 const BUILD_SNAPSHOT_INPUT: {
   readonly [K in EngineSliceId]: (
     params: EngineSliceParamsMap[K] | undefined,
   ) => EngineGetSliceSnapshotInput;
 } = {
-  calendar: (params) =>
-    params !== undefined
-      ? { params, slice: "calendar" }
-      : { slice: "calendar" },
-  contacts: (params) =>
-    params !== undefined
-      ? { params, slice: "contacts" }
-      : { slice: "contacts" },
-  "document-history": (params) =>
-    params !== undefined
-      ? { params, slice: "document-history" }
-      : { slice: "document-history" },
-  "document-session": (params) =>
-    params !== undefined
-      ? { params, slice: "document-session" }
-      : { slice: "document-session" },
-  explorer: (params) =>
-    params !== undefined
-      ? { params, slice: "explorer" }
-      : { slice: "explorer" },
-  favorites: (params) =>
-    params !== undefined
-      ? { params, slice: "favorites" }
-      : { slice: "favorites" },
-  "org-manager": (params) =>
-    params !== undefined
-      ? { params, slice: "org-manager" }
-      : { slice: "org-manager" },
-  runtime: (params) =>
-    params !== undefined ? { params, slice: "runtime" } : { slice: "runtime" },
-  "sync-queues": (params) =>
-    params !== undefined
-      ? { params, slice: "sync-queues" }
-      : { slice: "sync-queues" },
-  "system-monitor": (params) =>
-    params !== undefined
-      ? { params, slice: "system-monitor" }
-      : { slice: "system-monitor" },
+  calendar: (params) => snapshotInput("calendar", params),
+  contacts: (params) => snapshotInput("contacts", params),
+  "document-history": (params) => snapshotInput("document-history", params),
+  "document-session": (params) => snapshotInput("document-session", params),
+  explorer: (params) => snapshotInput("explorer", params),
+  favorites: (params) => snapshotInput("favorites", params),
+  "org-manager": (params) => snapshotInput("org-manager", params),
+  runtime: (params) => snapshotInput("runtime", params),
+  "sync-queues": (params) => snapshotInput("sync-queues", params),
+  "system-monitor": (params) => snapshotInput("system-monitor", params),
 };
 
 export function buildEngineSliceSnapshotInput<K extends EngineSliceId>(
@@ -127,56 +109,25 @@ export function buildEngineSliceSnapshotInput<K extends EngineSliceId>(
   return BUILD_SNAPSHOT_INPUT[slice](params);
 }
 
-const NARROW_SNAPSHOT: {
-  readonly [K in EngineSliceId]: (
-    snapshot: EngineSliceSnapshot,
-  ) => EngineSliceSnapshot<K> | null;
-} = {
-  calendar: (s) => (s.slice === "calendar" ? s : null),
-  contacts: (s) => (s.slice === "contacts" ? s : null),
-  "document-history": (s) => (s.slice === "document-history" ? s : null),
-  "document-session": (s) => (s.slice === "document-session" ? s : null),
-  explorer: (s) => (s.slice === "explorer" ? s : null),
-  favorites: (s) => (s.slice === "favorites" ? s : null),
-  "org-manager": (s) => (s.slice === "org-manager" ? s : null),
-  runtime: (s) => (s.slice === "runtime" ? s : null),
-  "sync-queues": (s) => (s.slice === "sync-queues" ? s : null),
-  "system-monitor": (s) => (s.slice === "system-monitor" ? s : null),
-};
+function isSnapshotOfSlice<K extends EngineSliceId>(
+  slice: K,
+  snapshot: EngineSliceSnapshot,
+): snapshot is EngineSliceSnapshot & EngineSliceSnapshot<K> {
+  return snapshot.slice === slice;
+}
 
 export function narrowEngineSliceSnapshot<K extends EngineSliceId>(
   slice: K,
   snapshot: EngineSliceSnapshot,
 ): EngineSliceSnapshot<K> | null {
-  return NARROW_SNAPSHOT[slice](snapshot);
+  return isSnapshotOfSlice(slice, snapshot) ? snapshot : null;
 }
 
 export function dispatchEngineSliceSnapshot(
   engine: EngineSliceMethods,
   input: EngineGetSliceSnapshotInput,
 ): EngineSliceSnapshot {
-  switch (input.slice) {
-    case "runtime":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "explorer":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "document-session":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "document-history":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "calendar":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "sync-queues":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "org-manager":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "favorites":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "contacts":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "system-monitor":
-      return engine.getSliceSnapshot(input.slice, input.params);
-  }
+  return engine.getSliceSnapshot(input.slice, input.params);
 }
 
 export function dispatchAsyncEngineSliceSnapshot(
@@ -188,28 +139,7 @@ export function dispatchAsyncEngineSliceSnapshot(
   },
   input: EngineGetSliceSnapshotInput,
 ): Promise<EngineSliceSnapshot> {
-  switch (input.slice) {
-    case "runtime":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "explorer":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "document-session":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "document-history":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "calendar":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "sync-queues":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "org-manager":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "favorites":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "contacts":
-      return engine.getSliceSnapshot(input.slice, input.params);
-    case "system-monitor":
-      return engine.getSliceSnapshot(input.slice, input.params);
-  }
+  return engine.getSliceSnapshot(input.slice, input.params);
 }
 
 /**

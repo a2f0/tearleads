@@ -99,12 +99,17 @@ export interface EngineProjectionContainerNode {
   readonly metadataReady: boolean;
 }
 
-export interface EngineSetContainerPrimaryDocumentInput {
-  readonly containerId: string;
-  readonly documentId?: string | null;
+/** Who changes a folder. */
+export interface EngineContainerWriteInput {
   /** Ignored by engine hosts; the host's configured `runtimePeerSeed` always wins. */
   readonly runtimePeerSeed?: string;
   readonly userId?: string;
+}
+
+export interface EngineSetContainerPrimaryDocumentInput
+  extends EngineContainerWriteInput {
+  readonly containerId: string;
+  readonly documentId?: string | null;
 }
 
 export interface EngineSetContainerPrimaryDocumentResult {
@@ -127,43 +132,36 @@ export interface EngineDiscardRecoveryFolderResult {
   readonly discarded: boolean;
 }
 
+// Types and not interfaces, so that what is inferred from the unions below spells them out.
+type EngineDownloadItemDocument = {
+  readonly localId: string;
+  readonly documentId: string;
+  readonly title: string | null;
+};
+
+type EngineWaitingDownloadItem = EngineDownloadItemDocument & {
+  readonly lastError: string | null;
+};
+
 export type EnginePendingDownloadItem =
-  | {
+  | (EngineWaitingDownloadItem & {
       readonly kind: "content";
-      readonly localId: string;
-      readonly documentId: string;
       readonly objectKind: "document" | "container";
-      readonly title: string | null;
       readonly reason: "initial" | "continuation";
-      readonly lastError: string | null;
-    }
-  | {
+    })
+  | (EngineWaitingDownloadItem & {
       readonly kind: "attachment";
-      readonly localId: string;
-      readonly documentId: string;
-      readonly title: string | null;
-      readonly lastError: string | null;
       readonly slotId: string;
       readonly fileName: string;
-    };
+    });
 
 export type EngineCompletedDownloadItem =
-  | {
-      readonly localId: string;
-      readonly documentId: string;
+  | (EngineDownloadItemDocument & {
       readonly objectKind: "document";
-      readonly title: string | null;
       readonly containerId: string | null;
-    }
-  | {
-      readonly localId: string;
-      readonly documentId: string;
-      readonly objectKind: "container";
-      readonly title: string | null;
-    }
-  | {
-      readonly localId: string;
-      readonly documentId: string;
+    })
+  | (EngineDownloadItemDocument & { readonly objectKind: "container" })
+  | (EngineDownloadItemDocument & {
       readonly objectKind: "attachment";
       readonly slotId: string;
       readonly fileName: string;
@@ -171,7 +169,7 @@ export type EngineCompletedDownloadItem =
       readonly containerId: string | null;
       readonly storageKey: string;
       readonly blobId: string | null;
-    };
+    });
 
 export interface EngineInspectDocumentBlameInput {
   readonly localId: string;
@@ -258,18 +256,21 @@ export type EnginePolicyJournalStatusResult =
       readonly reason: "authentication" | "format";
     };
 
-export interface EngineAbandonPolicyJournalInput {
+/** Gives up a journal entry without knowing whether the server took it. */
+interface EngineGiveUpPolicyJournalInput {
   readonly scope: EnginePolicyJournalScope;
   readonly signingPublicKeyBase64: string;
-  readonly expectedMutation: EngineAuthoredPrincipalMutation;
   readonly acknowledgeUnknownOutcome: boolean;
 }
 
-export interface EngineDiscardUnreadablePolicyJournalInput {
-  readonly scope: EnginePolicyJournalScope;
-  readonly signingPublicKeyBase64: string;
+export interface EngineAbandonPolicyJournalInput
+  extends EngineGiveUpPolicyJournalInput {
+  readonly expectedMutation: EngineAuthoredPrincipalMutation;
+}
+
+export interface EngineDiscardUnreadablePolicyJournalInput
+  extends EngineGiveUpPolicyJournalInput {
   readonly expectedRecordId: string;
-  readonly acknowledgeUnknownOutcome: boolean;
 }
 
 export type EngineWasmRemoteWorkflowKind =
@@ -304,7 +305,16 @@ export interface EngineBlobInfoInput {
   readonly sort?: EngineBlobInfoSortInput | undefined;
 }
 
-export interface EngineBlobInfoDocumentReference {
+/** Who uploaded a file, and with which device. */
+interface EngineBlobUploader {
+  readonly uploaderUserId?: string | null;
+  readonly uploaderDeviceId?: string | null;
+  readonly uploaderDeviceLabel?: string | null;
+  readonly uploaderKeyFingerprint?: string | null;
+  readonly uploaderSignedAt?: string | null;
+}
+
+export interface EngineBlobInfoDocumentReference extends EngineBlobUploader {
   readonly attachmentKind: "local" | "pending";
   readonly blobId: string | null;
   readonly byteLength: number;
@@ -327,14 +337,9 @@ export interface EngineBlobInfoDocumentReference {
   readonly binderDeviceLabel?: string | null;
   readonly binderKeyFingerprint?: string | null;
   readonly binderSignedAt?: string | null;
-  readonly uploaderUserId?: string | null;
-  readonly uploaderDeviceId?: string | null;
-  readonly uploaderDeviceLabel?: string | null;
-  readonly uploaderKeyFingerprint?: string | null;
-  readonly uploaderSignedAt?: string | null;
 }
 
-export interface EngineBlobInfoItem {
+export interface EngineBlobInfoItem extends EngineBlobUploader {
   readonly blobId: string | null;
   readonly byteLength: number;
   readonly createdAt: string | null;
@@ -347,11 +352,6 @@ export interface EngineBlobInfoItem {
   readonly references: ReadonlyArray<EngineBlobInfoDocumentReference>;
   readonly storageKey: string;
   readonly updatedAt: string | null;
-  readonly uploaderUserId?: string | null;
-  readonly uploaderDeviceId?: string | null;
-  readonly uploaderDeviceLabel?: string | null;
-  readonly uploaderKeyFingerprint?: string | null;
-  readonly uploaderSignedAt?: string | null;
   readonly attributionEvents?: ReadonlyArray<EngineBlobVerifiedAttributionEvent>;
 }
 

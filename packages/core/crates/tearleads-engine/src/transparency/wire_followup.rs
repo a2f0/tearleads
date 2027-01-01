@@ -328,34 +328,30 @@ fn plan_bridge_queries(
         let resp_seen = to_note(&bundle.current_checkpoint.unsigned)?;
         let seen_dom = note_dominated_by(&resp_seen, &pin_seen);
         let seen_advancing = resp_seen.tree_size > pin_seen.tree_size;
-        if pin_seen.tree_size == resp_seen.tree_size {
-            upsert_entry(&mut updates.seen, log_id.clone(), Vec::new());
-        } else {
-            push_bridge_item(
-                &mut bridges,
-                log_id,
-                BridgeTarget::Seen,
-                pin_seen.clone(),
-                resp_seen.clone(),
-            );
-        }
+        let seen = BridgeTarget::Seen;
+        plan_bridge(
+            &mut bridges,
+            &mut updates.seen,
+            log_id,
+            seen,
+            &pin_seen,
+            &resp_seen,
+        );
 
         let (wit_dom, wit_advancing) = if let Some(pin_wit_cp) = &pin.latest_witnessed_checkpoint {
             let pin_wit = to_note(&pin_wit_cp.unsigned)?;
             let resp_wit = to_note(&bundle.witnessed_checkpoint.unsigned)?;
             let dom = note_dominated_by(&resp_wit, &pin_wit);
             let adv = resp_wit.tree_size > pin_wit.tree_size;
-            if pin_wit.tree_size == resp_wit.tree_size {
-                upsert_entry(&mut updates.wit, log_id.clone(), Vec::new());
-            } else {
-                push_bridge_item(
-                    &mut bridges,
-                    log_id,
-                    BridgeTarget::Witnessed,
-                    pin_wit.clone(),
-                    resp_wit.clone(),
-                );
-            }
+            let witnessed = BridgeTarget::Witnessed;
+            plan_bridge(
+                &mut bridges,
+                &mut updates.wit,
+                log_id,
+                witnessed,
+                &pin_wit,
+                &resp_wit,
+            );
             if seen_advancing && resp_wit.tree_size < pin_wit.tree_size {
                 upsert_entry(
                     &mut updates.promoted_wit,
@@ -393,6 +389,23 @@ fn to_note(
 ) -> Result<C2spCheckpointNote, SyncError> {
     cp.to_c2sp_note()
         .map_err(|r| SyncError::TransparencyProofRefused(Box::new(r)))
+}
+
+/// Plans the bridge from the pin to the response. Equal sizes need none, so their
+/// proof in `proofs` is empty.
+fn plan_bridge(
+    bridges: &mut Vec<PendingBridgeItem>,
+    proofs: &mut Vec<(String, Vec<String>)>,
+    log_id: &str,
+    target: BridgeTarget,
+    pin_note: &C2spCheckpointNote,
+    resp_note: &C2spCheckpointNote,
+) {
+    if pin_note.tree_size == resp_note.tree_size {
+        upsert_entry(proofs, log_id.to_owned(), Vec::new());
+    } else {
+        push_bridge_item(bridges, log_id, target, pin_note.clone(), resp_note.clone());
+    }
 }
 
 fn push_bridge_item(

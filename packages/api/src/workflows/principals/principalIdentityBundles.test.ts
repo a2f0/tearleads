@@ -23,7 +23,44 @@ import { assertPrincipalIdentityBundles } from "./principalIdentityBundles";
 import { buildPrincipalPolicyCurrentForStateWithExecutor } from "./principalPolicyBundleRecords";
 import { storeVerifiedPrincipalPolicyInTransaction } from "./storeVerifiedPrincipalPolicy";
 
-const options = { identityTrustDomain };
+type IdentityBoundPolicy = Awaited<
+  ReturnType<typeof createIdentityBoundPolicy>
+>;
+type PolicyBundle = IdentityBoundPolicy["bundle"];
+
+function storePolicy(bundle: PolicyBundle) {
+  return db.transaction((tx) =>
+    storeVerifiedPrincipalPolicyInTransaction(bundle, tx, {
+      identityTrustDomain,
+    }),
+  );
+}
+
+async function expectRefused(bundle: PolicyBundle, message: string) {
+  await expect(storePolicy(bundle)).rejects.toThrow(message);
+  expect(
+    await getCurrentPrincipalState("group", bundle.state.principalId, db),
+  ).toBeNull();
+}
+
+/** The policy signed with the member's envelope wrapped for the signer's key. */
+function wrappedForSigner({
+  member,
+  signer,
+  signingInput,
+}: IdentityBoundPolicy): Promise<PolicyBundle> {
+  return signPrincipalStateBundle({
+    ...signingInput,
+    memberEnvelopes: signingInput.memberEnvelopes.map((envelope) =>
+      envelope.userId === member.userId
+        ? {
+            ...envelope,
+            memberKeyFingerprint: signer.userEncryptionKeyFingerprint,
+          }
+        : envelope,
+    ),
+  });
+}
 
 for (const changed of [
   "identityTrustDomain",
@@ -44,14 +81,7 @@ for (const changed of [
         }),
     });
     expect(bundle.state.signerUserId).toBe(signer.userId);
-    await expect(
-      db.transaction((tx) =>
-        storeVerifiedPrincipalPolicyInTransaction(bundle, tx, options),
-      ),
-    ).rejects.toThrow("Principal member identity bundle mismatch");
-    expect(
-      await getCurrentPrincipalState("group", bundle.state.principalId, db),
-    ).toBeNull();
+    await expectRefused(bundle, "Principal member identity bundle mismatch");
   });
 }
 
@@ -75,79 +105,40 @@ test("registry checking uses two set reads (users and device heads) for distinct
 test("unknown projected users cannot be committed", async () => {
   const { bundle, member } = await createIdentityBoundPolicy();
   await db.delete(users).where(eq(users.id, member.userId));
-  await expect(
-    db.transaction((tx) =>
-      storeVerifiedPrincipalPolicyInTransaction(bundle, tx, options),
-    ),
-  ).rejects.toThrow("Missing registered principal member identity");
-  expect(
-    await getCurrentPrincipalState("group", bundle.state.principalId, db),
-  ).toBeNull();
+  await expectRefused(bundle, "Missing registered principal member identity");
 });
 
 test("envelopes bind to the same real KEM keys as the member identity bundles", async () => {
-  const { signingInput, member, signer } = await createIdentityBoundPolicy();
-  const bundle = await signPrincipalStateBundle({
-    ...signingInput,
-    memberEnvelopes: signingInput.memberEnvelopes.map((envelope) =>
-      envelope.userId === member.userId
-        ? {
-            ...envelope,
-            memberKeyFingerprint: signer.userEncryptionKeyFingerprint,
-          }
-        : envelope,
-    ),
-  });
-  await expect(
-    db.transaction((tx) =>
-      storeVerifiedPrincipalPolicyInTransaction(bundle, tx, options),
-    ),
-  ).rejects.toThrow("Principal member envelope identity key mismatch");
-  expect(
-    await getCurrentPrincipalState("group", bundle.state.principalId, db),
-  ).toBeNull();
+  const policy = await createIdentityBoundPolicy();
+  const bundle = await wrappedForSigner(policy);
+  await expectRefused(
+    bundle,
+    "Principal member envelope identity key mismatch",
+  );
 });
 
 test("registry fingerprint columns cannot replace the actual public key bytes", async () => {
-  const { signingInput, member, signer } = await createIdentityBoundPolicy();
+  const policy = await createIdentityBoundPolicy();
   await db
     .update(users)
-    .set({ encapsulationKeyFingerprint: signer.encapsulationKeyFingerprint })
-    .where(eq(users.id, member.userId));
-  const bundle = await signPrincipalStateBundle({
-    ...signingInput,
-    memberEnvelopes: signingInput.memberEnvelopes.map((envelope) =>
-      envelope.userId === member.userId
-        ? {
-            ...envelope,
-            memberKeyFingerprint: signer.userEncryptionKeyFingerprint,
-          }
-        : envelope,
-    ),
-  });
-  await expect(
-    db.transaction((tx) =>
-      storeVerifiedPrincipalPolicyInTransaction(bundle, tx, options),
-    ),
-  ).rejects.toThrow("Principal member identity bundle mismatch");
+    .set({
+      encapsulationKeyFingerprint: policy.signer.encapsulationKeyFingerprint,
+    })
+    .where(eq(users.id, policy.member.userId));
+  const bundle = await wrappedForSigner(policy);
+  await expectRefused(bundle, "Principal member identity bundle mismatch");
 });
 
 test("exact retries preserve the full committed projection", async () => {
   const { bundle } = await createIdentityBoundPolicy();
-  const first = await db.transaction((tx) =>
-    storeVerifiedPrincipalPolicyInTransaction(bundle, tx, options),
-  );
-  const replay = await db.transaction((tx) =>
-    storeVerifiedPrincipalPolicyInTransaction(bundle, tx, options),
-  );
+  const first = await storePolicy(bundle);
+  const replay = await storePolicy(bundle);
   expect(replay).toEqual(first);
 });
 
 test("identity-bound projections round-trip through storage and response selectors", async () => {
   const { bundle } = await createIdentityBoundPolicy();
-  const state = await db.transaction((tx) =>
-    storeVerifiedPrincipalPolicyInTransaction(bundle, tx, options),
-  );
+  const state = await storePolicy(bundle);
   const projection = await listProjectionMembersForState(
     "group",
     state.principalId,
@@ -177,12 +168,5 @@ test("valid signed policy cannot substitute a non-signing member's identity bund
         signingPublicKey: replacement.signingPublicKey,
       }),
   });
-  await expect(
-    db.transaction((tx) =>
-      storeVerifiedPrincipalPolicyInTransaction(bundle, tx, options),
-    ),
-  ).rejects.toThrow("Principal member identity bundle mismatch");
-  expect(
-    await getCurrentPrincipalState("group", bundle.state.principalId, db),
-  ).toBeNull();
+  await expectRefused(bundle, "Principal member identity bundle mismatch");
 });

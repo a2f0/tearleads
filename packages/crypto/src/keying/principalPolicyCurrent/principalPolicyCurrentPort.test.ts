@@ -13,14 +13,13 @@ import {
   chainEntry,
   envelopeOf,
   member,
-  publicKeyOf,
+  signerPublicKeyOf,
   type VectorEntry,
   withPolicySignaturesSaidTo,
 } from "../principalPolicy/principalPolicyVectors.testFixtures";
 import { verifyPrincipalPolicyBundleAgainstHistory } from "../principalPolicyHistory/principalPolicyBundleHistory";
-import { createPrincipalPolicyHistoryVerifier } from "../principalPolicyHistory/principalPolicyHistory";
 import { resolvePrincipalHistoryIndexProof } from "../principalPolicyHistory/principalPolicyHistoryIndex";
-import { historyHead } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
+import { verifiedHistoryOf } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
 import { verifyPrincipalPolicyCurrent } from "./principalPolicyCurrent";
 import { verifyPrincipalPolicyCurrentMutation } from "./principalPolicyCurrentMutation";
 import { verifyPrincipalPolicyCurrentSuccessor } from "./principalPolicyCurrentSuccessor";
@@ -31,7 +30,6 @@ import { verifyPrincipalPolicyCurrentSuccessor } from "./principalPolicyCurrentS
  * that cannot cross at all, and answers the core could not have meant.
  */
 
-const GROUP = { principalId: "group-1", principalType: "group" } as const;
 const STATES = 70;
 
 let world: Awaited<ReturnType<typeof policyWorld>>;
@@ -54,28 +52,8 @@ function steps(count: number, step: ChainStep = {}): ChainStep[] {
   }));
 }
 
-/** The history a verifier issues for `entries`, and the index nodes it made. */
-async function historyOf(entries: readonly VectorEntry[]) {
-  const verifier = createPrincipalPolicyHistoryVerifier(GROUP);
-  const { value: appended } = await withPolicySignaturesSaidTo(true, () =>
-    verifier.append({
-      entries: entries.map(chainEntry),
-      signerPublicKeys: [
-        {
-          userId: world.admin.userId,
-          signingKeyFingerprint: world.admin.signingKeyFingerprint,
-          signingPublicKey: publicKeyOf(world.admin),
-        },
-      ],
-    }),
-  );
-  if (!appended.ok) throw appended.error;
-  const last = entries.at(-1);
-  if (!last) throw new Error("missing entry");
-  const finished = verifier.finish(historyHead(last.state));
-  if (!finished.ok) throw finished.error;
-  return { history: finished.value, nodes: appended.value.indexNodes, last };
-}
+const historyOf = (entries: readonly VectorEntry[]) =>
+  verifiedHistoryOf(entries, world.admin);
 
 function currentOf(entry: VectorEntry) {
   const { previousStates: _, ...current } = bundleOf([entry]);
@@ -233,13 +211,7 @@ test("artifacts with more envelopes than a request carries are verified in core 
     history: first.history,
   });
   if (!prior.ok) throw prior.error;
-  const signerPublicKeys = [
-    {
-      userId: world.admin.userId,
-      signingKeyFingerprint: world.admin.signingKeyFingerprint,
-      signingPublicKey: publicKeyOf(world.admin),
-    },
-  ];
+  const signerPublicKeys = [signerPublicKeyOf(world.admin)];
   const succeed = (current: ReturnType<typeof currentOf>) =>
     withPolicySignaturesSaidTo(true, () =>
       verifyPrincipalPolicyCurrentSuccessor({
@@ -350,7 +322,7 @@ test("a bundle longer than a keying request is held to its history in runs", asy
 
 test("a proof is walked a node a level, and the store's answers are judged by the core", async () => {
   const entries = await world.signed(...steps(13));
-  const { history, nodes } = await historyOf(entries);
+  const { history, indexNodes: nodes } = await historyOf(entries);
   const store = new Map<string, unknown>(
     nodes.map((node) => [node.hash, node]),
   );

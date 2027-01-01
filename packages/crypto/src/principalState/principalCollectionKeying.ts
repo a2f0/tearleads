@@ -8,6 +8,7 @@ import { keyingRefusalToError } from "../keying/core/coreRefusal";
 import { principalKeyingClient } from "../keying/core/principalKeyingClient";
 import { compareCanonicalStrings } from "../primitives/canonicalOrdering";
 import { bytesToHex } from "../primitives/hex";
+import { throwPrincipalPolicyValidationError } from "./principalPolicyValidationError";
 
 /*
  * The collections a principal state commits to (members, member envelopes,
@@ -23,7 +24,7 @@ import { bytesToHex } from "../primitives/hex";
  */
 
 /** How one kind of collection crosses into the core. */
-export interface PrincipalCollection<T> {
+interface PrincipalCollection<T> {
   readonly kind: PrincipalCollectionKind;
   /**
    * The most items one request carries. At this many, the JSON text of items
@@ -39,6 +40,13 @@ export interface PrincipalCollection<T> {
   /** The error a refusal of the core is thrown as. */
   readonly refused?: (refusal: KeyingRefusal | undefined) => Error;
 }
+
+/** Refuses a run of `what`, which names the collection and its verb. */
+export const refusesOversize = (what: string) => (): never =>
+  throwPrincipalPolicyValidationError(
+    "invalid_shape",
+    `${what} larger than a keying request carries`,
+  );
 
 const SHA256_DIGEST_BYTES = 32;
 
@@ -125,8 +133,18 @@ function runsOf<T>(
   return runs;
 }
 
+/** What one kind of collection is asked for: its canonical order, and its root. */
+export function principalCollection<T>(collection: PrincipalCollection<T>) {
+  return {
+    normalize: (items: ReadonlyArray<T>): T[] =>
+      normalizePrincipalCollection(collection, items),
+    root: async (items: ReadonlyArray<T>): Promise<string> =>
+      principalCollectionRoot(collection, items),
+  };
+}
+
 /** The collection's root: SHA-256 of its normalized JSON text, in hex. */
-export function principalCollectionRoot<T>(
+function principalCollectionRoot<T>(
   collection: PrincipalCollection<T>,
   items: ReadonlyArray<T>,
 ): string {
@@ -189,7 +207,7 @@ export function ordered<T>(
  * covers. The items are the ones that crossed: the core says only where each
  * stands.
  */
-export function normalizePrincipalCollection<T>(
+function normalizePrincipalCollection<T>(
   collection: PrincipalCollection<T>,
   items: ReadonlyArray<T>,
 ): T[] {

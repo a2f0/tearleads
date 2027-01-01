@@ -1,9 +1,11 @@
 import type {
   EngineDocumentVerifiedAttributionSpan,
   EnginePeerWriterAttribution,
+  EngineTransparencyPosition,
 } from "../engine/engineSessionTypes";
 
-export interface EngineVerifiedAccessEventAttribution {
+export interface EngineVerifiedAccessEventAttribution
+  extends EngineTransparencyPosition {
   readonly objectKind: "container" | "document";
   readonly objectId: string;
   readonly eventHash: string;
@@ -19,12 +21,10 @@ export interface EngineVerifiedAccessEventAttribution {
   readonly signerKeyFingerprint: string;
   readonly signedAt: string;
   readonly detailJson: string;
-  readonly transparencyLogId: string | null;
-  readonly transparencyTreeSize: number | null;
-  readonly transparencyLeafIndex: number | null;
 }
 
-export interface EngineBlobVerifiedAttributionEvent {
+export interface EngineBlobVerifiedAttributionEvent
+  extends EngineTransparencyPosition {
   readonly blobId: string;
   readonly eventHash: string;
   readonly documentId: string;
@@ -45,9 +45,6 @@ export interface EngineBlobVerifiedAttributionEvent {
   readonly uploaderSignedAt: string | null;
   readonly writeHeaderHash: string | null;
   readonly documentManifestHash: string;
-  readonly transparencyLogId: string | null;
-  readonly transparencyTreeSize: number | null;
-  readonly transparencyLeafIndex: number | null;
 }
 
 export interface EngineListBlobAttributionInput {

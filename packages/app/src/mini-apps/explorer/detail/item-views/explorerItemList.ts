@@ -223,7 +223,8 @@ function shouldAbortExplorerAutoFocus(params: {
  * or keyboard) or from another mini-app over the bus: waits until loading
  * completes (and a newly opened window finishes laying out), consumes the
  * request, and focuses the first item (or the scroll frame when empty) unless
- * focus moved to a dialog, popup menu, or another pane while loading.
+ * focus moved to a dialog, a popup menu, the open launcher sheet, or another
+ * pane while loading.
  */
 export function useExplorerItemAutoFocus(params: {
   focusIndex: (index: number) => void;

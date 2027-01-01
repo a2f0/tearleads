@@ -8,8 +8,9 @@ import {
 } from "../principalPolicy/principalPolicyVectorCases.testFixtures";
 import {
   chainEntry,
+  GROUP,
   member,
-  publicKeyOf,
+  signerPublicKeyOf,
   type VectorEntry,
   withPolicySignaturesSaidTo,
 } from "../principalPolicy/principalPolicyVectors.testFixtures";
@@ -22,7 +23,10 @@ import {
   createPrincipalHistoryIndexProof,
 } from "./principalPolicyHistoryIndex";
 import { verifyPrincipalPolicyHistoryReferences } from "./principalPolicyHistoryReferences";
-import { historyHead } from "./principalPolicyHistoryTestFixtures";
+import {
+  historyHead,
+  verifiedHistoryOf,
+} from "./principalPolicyHistoryTestFixtures";
 import type { PrincipalPolicyHistoryPage } from "./principalPolicyHistoryTypes";
 
 /*
@@ -31,7 +35,6 @@ import type { PrincipalPolicyHistoryPage } from "./principalPolicyHistoryTypes";
  * core could not have meant.
  */
 
-const GROUP = { principalId: "group-1", principalType: "group" } as const;
 /** States enough that a page of them is longer than one keying request. */
 const STATES = 70;
 
@@ -62,13 +65,7 @@ afterEach(() => {
 function pageOf(given: readonly VectorEntry[]): PrincipalPolicyHistoryPage {
   return {
     entries: given.map(chainEntry),
-    signerPublicKeys: [
-      {
-        userId: world.admin.userId,
-        signingKeyFingerprint: world.admin.signingKeyFingerprint,
-        signingPublicKey: publicKeyOf(world.admin),
-      },
-    ],
+    signerPublicKeys: [signerPublicKeyOf(world.admin)],
   };
 }
 
@@ -370,19 +367,11 @@ test("an answer the core could not have meant is never read as acceptance", asyn
 });
 
 test("a selection longer than a keying request is checked by the core in order", async () => {
-  const verifier = createPrincipalPolicyHistoryVerifier(GROUP);
-  const { value: appended } = await withPolicySignaturesSaidTo(true, () =>
-    verifier.append(pageOf(entries)),
+  const { history, indexNodes, last } = await verifiedHistoryOf(
+    entries,
+    world.admin,
   );
-  if (!appended.ok) throw appended.error;
-  const last = entries.at(-1);
-  if (!last) throw new Error("missing entry");
-  const finished = verifier.finish(historyHead(last.state));
-  if (!finished.ok) throw finished.error;
-  const history = finished.value;
-  const nodes = new Map(
-    appended.value.indexNodes.map((node) => [node.hash, node]),
-  );
+  const nodes = new Map(indexNodes.map((node) => [node.hash, node]));
   const selected = async (entry: VectorEntry) => ({
     reference: historyHead(entry.state),
     entry: chainEntry(entry),
