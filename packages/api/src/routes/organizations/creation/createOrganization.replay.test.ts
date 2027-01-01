@@ -207,6 +207,28 @@ for (const binding of ["user", "hash"] as const) {
   });
 }
 
+for (const field of ["organizationId", "rootContainerId", "userId"] as const) {
+  test(`ordinary replay refuses a stored response naming another ${field}`, async () => {
+    const user = await actor();
+    const body = await createOrganizationRequestBody(user);
+    const created = await submitCreateOrganization(user, body);
+    const response = await created.json();
+    if (!isCreateOrganizationResponse(response))
+      throw new Error("Invalid response");
+    await db
+      .update(organizations)
+      .set({
+        provisioningResponse: { ...response, [field]: crypto.randomUUID() },
+      })
+      .where(eq(organizations.id, body.organizationId));
+    const replay = await submitCreateOrganization(user, body);
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toEqual({
+      error: "Stored organization provisioning attempt is inconsistent",
+    });
+  });
+}
+
 test("committed create is discoverable on local billing and replays cleanly after newer writes", async () => {
   const user = await actor();
   const body = await createOrganizationRequestBody(user);

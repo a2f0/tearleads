@@ -14,6 +14,16 @@ const descriptorSelect = {
   organizationId: organizations.id,
 };
 
+function rememberFirst(
+  tx: DatabaseSession,
+  [row]: readonly OrganizationDescriptor[],
+  groupId?: string,
+): OrganizationDescriptor | null {
+  if (!row) return null;
+  rememberOrganizationDescriptor(tx, row, groupId);
+  return row;
+}
+
 /**
  * The organization's reserved group ids. Under the organization's principal
  * lock the first read serves the rest of the transaction.
@@ -24,14 +34,14 @@ export async function loadOrganizationDescriptor(
 ): Promise<OrganizationDescriptor | null> {
   const memoized = memoizedOrganizationDescriptor(tx, organizationId);
   if (memoized) return memoized;
-  const [row] = await tx
-    .select(descriptorSelect)
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
-  if (!row) return null;
-  rememberOrganizationDescriptor(tx, row);
-  return row;
+  return rememberFirst(
+    tx,
+    await tx
+      .select(descriptorSelect)
+      .from(organizations)
+      .where(eq(organizations.id, organizationId))
+      .limit(1),
+  );
 }
 
 /** The organization owning `groupId`, kept like `loadOrganizationDescriptor`. */
@@ -41,13 +51,14 @@ export async function loadGroupOrganizationDescriptor(
 ): Promise<OrganizationDescriptor | null> {
   const memoized = memoizedGroupOrganizationDescriptor(tx, groupId);
   if (memoized) return memoized;
-  const [row] = await tx
-    .select(descriptorSelect)
-    .from(groups)
-    .innerJoin(organizations, eq(organizations.id, groups.organizationId))
-    .where(eq(groups.id, groupId))
-    .limit(1);
-  if (!row) return null;
-  rememberOrganizationDescriptor(tx, row, groupId);
-  return row;
+  return rememberFirst(
+    tx,
+    await tx
+      .select(descriptorSelect)
+      .from(groups)
+      .innerJoin(organizations, eq(organizations.id, groups.organizationId))
+      .where(eq(groups.id, groupId))
+      .limit(1),
+    groupId,
+  );
 }

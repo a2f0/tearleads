@@ -12,6 +12,10 @@ import {
 import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import type { OrganizationDirectoryUserResponse } from "@tearleads/validators/response";
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
+import {
+  atCurrentContainerHead,
+  atCurrentDocumentHead,
+} from "../../access/read/currentHeadJoins";
 import { uniqueSortedStrings } from "../../utils/array";
 import { OrganizationManagerError } from "./errors";
 import { readStoredLeaveRequest } from "./leaveRequest";
@@ -215,20 +219,7 @@ export async function assertOrganizationUsersHaveNoCurrentDirectContainerGrants(
       containers,
       eq(containers.id, accessManifestContainerGrantProjection.containerId),
     )
-    .innerJoin(
-      accessManifestHeads,
-      and(
-        eq(accessManifestHeads.objectKind, "container"),
-        eq(
-          accessManifestHeads.objectId,
-          accessManifestContainerGrantProjection.containerId,
-        ),
-        eq(
-          accessManifestHeads.manifestHash,
-          accessManifestContainerGrantProjection.manifestHash,
-        ),
-      ),
-    )
+    .innerJoin(accessManifestHeads, atCurrentContainerHead())
     .where(
       and(
         eq(accessManifestHeads.organizationId, input.organizationId),
@@ -325,19 +316,7 @@ export async function isOrganizationRosterProfileDocumentForUser(input: {
       systemSlot: containers.systemSlot,
     })
     .from(accessManifestHeads)
-    .innerJoin(
-      accessManifestDocumentLinkProjection,
-      and(
-        eq(
-          accessManifestDocumentLinkProjection.documentId,
-          accessManifestHeads.objectId,
-        ),
-        eq(
-          accessManifestDocumentLinkProjection.manifestHash,
-          accessManifestHeads.manifestHash,
-        ),
-      ),
-    )
+    .innerJoin(accessManifestDocumentLinkProjection, atCurrentDocumentHead())
     .innerJoin(
       containers,
       eq(containers.id, accessManifestDocumentLinkProjection.containerId),
@@ -356,7 +335,6 @@ export async function isOrganizationRosterProfileDocumentForUser(input: {
     )
     .where(
       and(
-        eq(accessManifestHeads.objectKind, "document"),
         eq(accessManifestHeads.objectId, input.profileDocumentId),
         eq(accessManifestHeads.organizationId, input.organizationId),
         isNull(containerMetadataDocuments.documentId),

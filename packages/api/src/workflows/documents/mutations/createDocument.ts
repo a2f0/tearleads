@@ -32,8 +32,8 @@ import {
   outgoingWriteHeaderSigners,
 } from "../../signerPublicKey";
 import {
+  enqueueAccessManifestTransparencyLeaf,
   enqueueDocumentContentKeyBundleTransparencyLeaf,
-  enqueueDocumentManifestTransparencyLeaf,
 } from "../../transparency/activeLog";
 import { markStoredDocumentManifest } from "../markStoredDocumentManifest";
 import { lockDocumentLifecycleInTransaction } from "./documentLifecycleLock";
@@ -314,7 +314,7 @@ async function persistCreatedDocumentArtifacts(
     { verifiedManifest: manifest },
     input.executor,
   );
-  await enqueueDocumentManifestTransparencyLeaf(input.executor, manifest);
+  await enqueueAccessManifestTransparencyLeaf(input.executor, manifest);
   // Epoch-1 document creates always have a single linked container (enforced
   // by `verifyDocumentLinkSetManifest`), so only `document.link` can reach >= 2
   // links and grow the organization's carried-rekey closure.

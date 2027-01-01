@@ -73,14 +73,16 @@ export async function createProvisioningVerifiedContext(input: {
   };
 }
 
+interface ProvisionedSystemContainerInput {
+  readonly provisioningContext?: ProvisioningVerifiedContext | undefined;
+  readonly request: ProvisionedSystemContainerRequest;
+  readonly signer: SystemContainerSigner;
+  readonly userId: string;
+}
+
 async function createProvisionedSystemContainer(
   tx: DatabaseTransaction,
-  input: {
-    provisioningContext?: ProvisioningVerifiedContext | undefined;
-    request: ProvisionedSystemContainerRequest;
-    signer: SystemContainerSigner;
-    userId: string;
-  },
+  input: ProvisionedSystemContainerInput,
 ): Promise<ContainerCreateWithMetadataDocumentResponse> {
   const {
     metadataDocumentId,
@@ -140,6 +142,23 @@ async function createProvisionedSystemContainer(
   return { container, metadataDocument };
 }
 
+/** Creates a container the request must have put at `systemSlot`. */
+async function createAtSystemSlot(
+  tx: DatabaseTransaction,
+  input: ProvisionedSystemContainerInput & {
+    readonly label: string;
+    readonly systemSlot: string;
+  },
+): Promise<ContainerCreateWithMetadataDocumentResponse> {
+  if (input.request.systemSlot !== input.systemSlot) {
+    throw new OrganizationProvisioningError(
+      `${input.label} has the wrong system slot`,
+      400,
+    );
+  }
+  return createProvisionedSystemContainer(tx, input);
+}
+
 export async function createInitialRosterProfileContainer(
   tx: DatabaseTransaction,
   input: OrganizationProvisioningRequest,
@@ -158,17 +177,12 @@ export async function createInitialRosterProfileContainer(
   const rosterSlot = organizationRosterProfileContainerSystemSlot(
     input.organizationId,
   );
-  if (input.initialRosterProfileContainer.systemSlot !== rosterSlot) {
-    throw new OrganizationProvisioningError(
-      "Initial roster profile container has the wrong system slot",
-      400,
-    );
-  }
-
-  return createProvisionedSystemContainer(tx, {
+  return createAtSystemSlot(tx, {
+    label: "Initial roster profile container",
     provisioningContext,
     request: input.initialRosterProfileContainer,
     signer,
+    systemSlot: rosterSlot,
     userId: input.userId,
   });
 }
@@ -182,19 +196,16 @@ export async function createInitialOrganizationMetadataContainer(
   const metadataSlot = await deriveOrganizationMetadataContainerSystemSlot({
     organizationId: input.organizationId,
   });
-  if (input.initialOrganizationMetadataContainer.systemSlot !== metadataSlot) {
-    throw new OrganizationProvisioningError(
-      "Initial organization metadata container has the wrong system slot",
-      400,
-    );
-  }
+
   // Both metadata-root grants are built-in by derivation from the slot and the
   // reserved groups: grant guards reject their removal or access-level change
   // and permit re-wraps on key rotation.
-  return createProvisionedSystemContainer(tx, {
+  return createAtSystemSlot(tx, {
+    label: "Initial organization metadata container",
     provisioningContext,
     request: input.initialOrganizationMetadataContainer,
     signer,
+    systemSlot: metadataSlot,
     userId: input.userId,
   });
 }

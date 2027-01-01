@@ -5,7 +5,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { RootOrganizationSummaryResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { listedAfter, newestFirst } from "./newestFirst";
+import { listedAfter, newestFirst } from "../../utils/newestFirst";
 
 const selection = {
   organizationId: organizations.id,
