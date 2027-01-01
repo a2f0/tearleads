@@ -1,10 +1,11 @@
 import type {
   OrganizationDirectory,
   OrganizationGroupMembers,
+  OrganizationGroupMutationResult,
   UserIdentities,
 } from "@tearleads/client-sdk";
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type { UserKeyCapabilities } from "../../../providers/engine/useUserKeyCapabilities";
 import { useIdentityLinks } from "../../../providers/identity-links/useIdentityLinks";
 import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
@@ -42,41 +43,105 @@ interface OrgManagerMembershipMutationsParams {
   readonly setMutating: Dispatch<SetStateAction<boolean>>;
 }
 
-type AddMemberInput = Pick<
+/** What either mutation needs of the open group to change it and refresh. */
+type GroupMutationScope = Pick<
   OrgManagerMembershipMutationsParams,
-  | "addUserId"
   | "directory"
   | "invalidateSelectedGroupDetails"
   | "isOperationActive"
   | "logError"
-  | "members"
   | "orgManagerActions"
   | "refreshDirectoryAndGroups"
   | "refreshSelectedGroupDetails"
   | "selectedGroupId"
-  | "selectedGroupIsMembersGroup"
   | "selectedGroupName"
-  | "setAddUserId"
   | "setError"
   | "setMutating"
-> & { readonly canSignAndEncrypt: boolean };
+>;
 
-type RemoveMemberInput = Pick<
-  OrgManagerMembershipMutationsParams,
-  | "directory"
-  | "invalidateSelectedGroupDetails"
-  | "isOperationActive"
-  | "logError"
-  | "memberGroupId"
-  | "orgManagerActions"
-  | "refreshDirectoryAndGroups"
-  | "refreshSelectedGroupDetails"
-  | "selectedGroupId"
-  | "selectedGroupIsAdminsGroup"
-  | "selectedGroupName"
-  | "setError"
-  | "setMutating"
-> & { readonly canSign: boolean };
+type AddMemberInput = GroupMutationScope &
+  Pick<
+    OrgManagerMembershipMutationsParams,
+    "addUserId" | "members" | "selectedGroupIsMembersGroup" | "setAddUserId"
+  > & { readonly canSignAndEncrypt: boolean };
+
+type RemoveMemberInput = GroupMutationScope &
+  Pick<
+    OrgManagerMembershipMutationsParams,
+    "memberGroupId" | "selectedGroupIsAdminsGroup"
+  > & { readonly canSign: boolean };
+
+function useGroupMutationScope({
+  directory,
+  invalidateSelectedGroupDetails,
+  isOperationActive,
+  logError,
+  orgManagerActions,
+  refreshDirectoryAndGroups,
+  refreshSelectedGroupDetails,
+  selectedGroupId,
+  selectedGroupName,
+  setError,
+  setMutating,
+}: GroupMutationScope): GroupMutationScope {
+  return useMemo(
+    () => ({
+      directory,
+      invalidateSelectedGroupDetails,
+      isOperationActive,
+      logError,
+      orgManagerActions,
+      refreshDirectoryAndGroups,
+      refreshSelectedGroupDetails,
+      selectedGroupId,
+      selectedGroupName,
+      setError,
+      setMutating,
+    }),
+    [
+      directory,
+      invalidateSelectedGroupDetails,
+      isOperationActive,
+      logError,
+      orgManagerActions,
+      refreshDirectoryAndGroups,
+      refreshSelectedGroupDetails,
+      selectedGroupId,
+      selectedGroupName,
+      setError,
+      setMutating,
+    ],
+  );
+}
+
+/** Runs one membership change, then shows the group as it left it. */
+async function mutateGroupMembers(
+  scope: GroupMutationScope,
+  operationOrganizationId: string,
+  mutate: () => Promise<OrganizationGroupMutationResult | null>,
+): Promise<void> {
+  const { isOperationActive } = scope;
+  await runScopedOrgMutation({
+    isOperationActive,
+    logError: scope.logError,
+    operationOrganizationId,
+    run: async () => {
+      const mutationResult = await mutate();
+      // Null when it changed nothing, or the operation went stale under it.
+      if (mutationResult === null) return;
+      await refreshAfterGroupMutation({
+        invalidateSelectedGroupDetails: scope.invalidateSelectedGroupDetails,
+        isOperationActive,
+        mutationResult,
+        operationOrganizationId,
+        refreshDirectoryAndGroups: scope.refreshDirectoryAndGroups,
+        refreshSelectedGroupDetails: scope.refreshSelectedGroupDetails,
+      });
+    },
+    setError: scope.setError,
+    setMutating: scope.setMutating,
+  });
+}
 
 // Both mutations only check that the actor's keys are present before starting.
 function signingReadiness({
@@ -122,52 +187,37 @@ async function addUserToSelectedGroup(
     return;
   }
 
-  await runScopedOrgMutation({
-    isOperationActive: params.isOperationActive,
-    logError: params.logError,
-    operationOrganizationId,
-    run: async () => {
-      // Active roster selections reach the SDK's authoritative admission.
-      // Only an identity link can directly admit a new roster member.
-      const candidate = await resolveGroupIdentity({
-        directoryUser,
-        value: targetUserId,
-        ...identities,
-      });
-      if (!params.isOperationActive(operationOrganizationId)) return;
-      const candidateDirectoryUser = params.directory?.users.find(
-        (user) => user.userId === candidate.userId,
-      );
-      if (
-        candidateDirectoryUser?.status === "disabled" &&
-        !params.selectedGroupIsMembersGroup
-      ) {
-        params.setError(ORG_MANAGER_LABELS.userNotFound);
-        return;
-      }
-      const mutationResult = await addRosterUserToGroup({
-        groupId: selectedGroupId,
-        groupName,
-        isOperationActive: params.isOperationActive,
-        operationOrganizationId,
-        orgManagerActions: params.orgManagerActions,
-        targetUserId: candidate.userId,
-      });
-      if (!mutationResult) {
-        return;
-      }
+  await mutateGroupMembers(params, operationOrganizationId, async () => {
+    // Active roster selections reach the SDK's authoritative admission.
+    // Only an identity link can directly admit a new roster member.
+    const candidate = await resolveGroupIdentity({
+      directoryUser,
+      value: targetUserId,
+      ...identities,
+    });
+    if (!params.isOperationActive(operationOrganizationId)) return null;
+    const candidateDirectoryUser = params.directory?.users.find(
+      (user) => user.userId === candidate.userId,
+    );
+    if (
+      candidateDirectoryUser?.status === "disabled" &&
+      !params.selectedGroupIsMembersGroup
+    ) {
+      params.setError(ORG_MANAGER_LABELS.userNotFound);
+      return null;
+    }
+    const mutationResult = await addRosterUserToGroup({
+      groupId: selectedGroupId,
+      groupName,
+      isOperationActive: params.isOperationActive,
+      operationOrganizationId,
+      orgManagerActions: params.orgManagerActions,
+      targetUserId: candidate.userId,
+    });
+    if (mutationResult) {
       params.setAddUserId("");
-      await refreshAfterGroupMutation({
-        invalidateSelectedGroupDetails: params.invalidateSelectedGroupDetails,
-        isOperationActive: params.isOperationActive,
-        mutationResult,
-        operationOrganizationId,
-        refreshDirectoryAndGroups: params.refreshDirectoryAndGroups,
-        refreshSelectedGroupDetails: params.refreshSelectedGroupDetails,
-      });
-    },
-    setError: params.setError,
-    setMutating: params.setMutating,
+    }
+    return mutationResult;
   });
 }
 
@@ -196,165 +246,74 @@ async function removeUserFromSelectedGroup(
   const selectedGroupId = params.selectedGroupId;
   const groupName = params.selectedGroupName;
   const operationOrganizationId = params.directory.organizationId;
-  await runScopedOrgMutation({
-    isOperationActive: params.isOperationActive,
-    logError: params.logError,
-    operationOrganizationId,
-    run: async () => {
-      const mutationResult = await params.orgManagerActions.removeUserFromGroup(
-        selectedGroupId,
-        removedUserId,
-        groupName,
-      );
-      if (!params.isOperationActive(operationOrganizationId)) {
-        return;
-      }
-      await refreshAfterGroupMutation({
-        invalidateSelectedGroupDetails: params.invalidateSelectedGroupDetails,
-        isOperationActive: params.isOperationActive,
-        mutationResult,
-        operationOrganizationId,
-        refreshDirectoryAndGroups: params.refreshDirectoryAndGroups,
-        refreshSelectedGroupDetails: params.refreshSelectedGroupDetails,
-      });
-    },
-    setError: params.setError,
-    setMutating: params.setMutating,
+  await mutateGroupMembers(params, operationOrganizationId, async () => {
+    const mutationResult = await params.orgManagerActions.removeUserFromGroup(
+      selectedGroupId,
+      removedUserId,
+      groupName,
+    );
+    return params.isOperationActive(operationOrganizationId)
+      ? mutationResult
+      : null;
   });
 }
 
 function useAddUserToSelectedGroup(
+  scope: GroupMutationScope,
   params: OrgManagerMembershipMutationsParams,
 ) {
   const { verifyLink, resolveVerified } = useIdentityLinks();
   const { canSignAndEncrypt } = signingReadiness(params);
-  const {
-    addUserId,
-    directory,
-    invalidateSelectedGroupDetails,
-    isOperationActive,
-    logError,
-    members,
-    orgManagerActions,
-    refreshDirectoryAndGroups,
-    refreshSelectedGroupDetails,
-    selectedGroupId,
-    selectedGroupIsMembersGroup,
-    selectedGroupName,
-    setAddUserId,
-    setError,
-    setMutating,
-  } = params;
+  const { addUserId, members, selectedGroupIsMembersGroup, setAddUserId } =
+    params;
   return useCallback(
     () =>
       addUserToSelectedGroup(
         {
+          ...scope,
           addUserId,
           canSignAndEncrypt,
-          directory,
-          invalidateSelectedGroupDetails,
-          isOperationActive,
-          logError,
           members,
-          orgManagerActions,
-          refreshDirectoryAndGroups,
-          refreshSelectedGroupDetails,
-          selectedGroupId,
           selectedGroupIsMembersGroup,
-          selectedGroupName,
           setAddUserId,
-          setError,
-          setMutating,
         },
         { resolveVerified, verifyLink },
       ),
     [
       addUserId,
       canSignAndEncrypt,
-      directory,
-      invalidateSelectedGroupDetails,
-      isOperationActive,
-      logError,
       members,
-      orgManagerActions,
-      refreshDirectoryAndGroups,
-      refreshSelectedGroupDetails,
       resolveVerified,
-      selectedGroupId,
+      scope,
       selectedGroupIsMembersGroup,
-      selectedGroupName,
       setAddUserId,
-      setError,
-      setMutating,
       verifyLink,
     ],
   );
 }
 
 function useRemoveUserFromSelectedGroup(
+  scope: GroupMutationScope,
   params: OrgManagerMembershipMutationsParams,
 ) {
   const { canSign } = signingReadiness(params);
-  const {
-    directory,
-    invalidateSelectedGroupDetails,
-    isOperationActive,
-    logError,
-    memberGroupId,
-    orgManagerActions,
-    refreshDirectoryAndGroups,
-    refreshSelectedGroupDetails,
-    selectedGroupId,
-    selectedGroupIsAdminsGroup,
-    selectedGroupName,
-    setError,
-    setMutating,
-  } = params;
+  const { memberGroupId, selectedGroupIsAdminsGroup } = params;
   return useCallback(
     (removedUserId: string) =>
       removeUserFromSelectedGroup(
-        {
-          canSign,
-          directory,
-          invalidateSelectedGroupDetails,
-          isOperationActive,
-          logError,
-          memberGroupId,
-          orgManagerActions,
-          refreshDirectoryAndGroups,
-          refreshSelectedGroupDetails,
-          selectedGroupId,
-          selectedGroupIsAdminsGroup,
-          selectedGroupName,
-          setError,
-          setMutating,
-        },
+        { ...scope, canSign, memberGroupId, selectedGroupIsAdminsGroup },
         removedUserId,
       ),
-    [
-      canSign,
-      directory,
-      invalidateSelectedGroupDetails,
-      isOperationActive,
-      logError,
-      memberGroupId,
-      orgManagerActions,
-      refreshDirectoryAndGroups,
-      refreshSelectedGroupDetails,
-      selectedGroupId,
-      selectedGroupIsAdminsGroup,
-      selectedGroupName,
-      setError,
-      setMutating,
-    ],
+    [canSign, memberGroupId, scope, selectedGroupIsAdminsGroup],
   );
 }
 
 export function useOrgManagerMembershipMutations(
   params: OrgManagerMembershipMutationsParams,
 ) {
+  const scope = useGroupMutationScope(params);
   return {
-    addUser: useAddUserToSelectedGroup(params),
-    removeMember: useRemoveUserFromSelectedGroup(params),
+    addUser: useAddUserToSelectedGroup(scope, params),
+    removeMember: useRemoveUserFromSelectedGroup(scope, params),
   };
 }

@@ -1,45 +1,24 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import { createDomainScope } from "@tearleads/client-sdk";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { OrganizationWorkspace } from "./orgSwitcherTypes";
-import { useLocalOrganizations } from "./useLocalOrganizations";
+import { cleanup, waitFor } from "@testing-library/react";
+import {
+  ORGANIZATION_A,
+  ORGANIZATION_B,
+  renderLocalOrganizations,
+} from "../../../../test/helpers/org-manager/organizationSwitcher";
 
 afterEach(() => cleanup());
-
-const ORGANIZATION_A: OrganizationWorkspace = {
-  name: "Acme",
-  organizationId: "org-a",
-  rootContainerId: "container-a",
-};
-const ORGANIZATION_B: OrganizationWorkspace = {
-  name: "Beta",
-  organizationId: "org-b",
-  rootContainerId: "container-b",
-};
 
 test("reloads when the organization index refresh key changes", async () => {
   let organizations = [ORGANIZATION_A];
   const listLocalOrganizations = mock(async () => organizations);
-  const scopeKey = createDomainScope();
-  const view = renderHook(
-    ({ refreshKey }: { refreshKey: string }) =>
-      useLocalOrganizations({
-        activeOrganization: null,
-        databaseReady: true,
-        enabled: true,
-        listLocalOrganizations,
-        refreshKey,
-        scopeKey,
-      }),
-    { initialProps: { refreshKey: "organization-index-a" } },
-  );
+  const view = renderLocalOrganizations(listLocalOrganizations);
 
   await waitFor(() => {
     expect(view.result.current.organizations).toEqual([ORGANIZATION_A]);
   });
 
   organizations = [ORGANIZATION_A, ORGANIZATION_B];
-  view.rerender({ refreshKey: "organization-index-b" });
+  view.refresh("organization-index-b");
 
   await waitFor(() => {
     expect(listLocalOrganizations).toHaveBeenCalledTimes(2);
@@ -53,19 +32,7 @@ test("reloads when the organization index refresh key changes", async () => {
 test("refreshes a populated list without blinking the loading status", async () => {
   let organizations = [ORGANIZATION_A];
   const listLocalOrganizations = mock(async () => organizations);
-  const scopeKey = createDomainScope();
-  const view = renderHook(
-    ({ refreshKey }: { refreshKey: string }) =>
-      useLocalOrganizations({
-        activeOrganization: null,
-        databaseReady: true,
-        enabled: true,
-        listLocalOrganizations,
-        refreshKey,
-        scopeKey,
-      }),
-    { initialProps: { refreshKey: "organization-index-a" } },
-  );
+  const view = renderLocalOrganizations(listLocalOrganizations);
 
   await waitFor(() => {
     expect(view.result.current.organizations).toEqual([ORGANIZATION_A]);
@@ -73,7 +40,7 @@ test("refreshes a populated list without blinking the loading status", async () 
   });
 
   organizations = [ORGANIZATION_A, ORGANIZATION_B];
-  view.rerender({ refreshKey: "organization-index-b" });
+  view.refresh("organization-index-b");
 
   // The list is already on screen, so a refresh-key change stays silent rather
   // than blinking "Loading organizations..." on every organization-profile
@@ -102,17 +69,7 @@ test("retries until a late organization profile name resolves", async () => {
       ? [{ ...ORGANIZATION_A, name: null }]
       : [ORGANIZATION_A];
   });
-  const scopeKey = createDomainScope();
-  const view = renderHook(() =>
-    useLocalOrganizations({
-      activeOrganization: null,
-      databaseReady: true,
-      enabled: true,
-      listLocalOrganizations,
-      refreshKey: "organization-index-a",
-      scopeKey,
-    }),
-  );
+  const view = renderLocalOrganizations(listLocalOrganizations);
 
   await waitFor(() => {
     expect(view.result.current.organizations).toEqual([

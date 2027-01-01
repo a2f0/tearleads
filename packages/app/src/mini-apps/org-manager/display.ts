@@ -59,28 +59,26 @@ export function getGrantPrincipalLabel(grant: NamedGrant): string {
   );
 }
 
-export function getContainerDisplayLabel(
-  container: Pick<
-    OrganizationGroupContainer,
-    "containerDisplayName" | "containerId"
-  >,
-): string {
-  const displayName = container.containerDisplayName?.trim();
+type NamedContainer = Pick<
+  OrganizationGroupContainer,
+  "containerDisplayName" | "containerId"
+>;
 
-  return displayName && displayName.length > 0
-    ? displayName
-    : compactFingerprint(container.containerId);
+function getContainerDisplayName(container: NamedContainer): string | null {
+  return container.containerDisplayName?.trim() || null;
 }
 
-export function getContainerDisplayTitle(
-  container: Pick<
-    OrganizationGroupContainer,
-    "containerDisplayName" | "containerId"
-  >,
-): string {
-  const displayName = container.containerDisplayName?.trim();
+export function getContainerDisplayLabel(container: NamedContainer): string {
+  return (
+    getContainerDisplayName(container) ??
+    compactFingerprint(container.containerId)
+  );
+}
 
-  return displayName && displayName.length > 0
-    ? `${displayName} (${container.containerId})`
-    : container.containerId;
+export function getContainerDisplayTitle(container: NamedContainer): string {
+  const displayName = getContainerDisplayName(container);
+
+  return displayName === null
+    ? container.containerId
+    : `${displayName} (${container.containerId})`;
 }

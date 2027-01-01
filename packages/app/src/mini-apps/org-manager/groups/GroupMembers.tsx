@@ -2,34 +2,27 @@ import type { OrganizationGroupMember } from "@tearleads/client-sdk";
 import { Menu, MenuItem, useContextMenuState } from "@tearleads/windowing";
 import { type ComponentProps, type MouseEvent, useEffect } from "react";
 import { UserMinusIcon } from "../../../components/icons/themedIcons";
-import {
-  type KeyboardRovingItemProps,
-  useKeyboardListNavigation,
-} from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
+import type { KeyboardRovingItemProps } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import {
-  MiniAppCompactTableCell,
   MiniAppRowActionsCell,
-  MiniAppTable,
-  MiniAppTableFrame,
   MiniAppTableRow,
   useMiniAppColumnWidths,
-  useMiniAppCompactTableRows,
 } from "../../../components/mini-app/MiniAppTable";
-import {
-  getMiniAppVirtualFrameStyle,
-  MiniAppVirtualTableRows,
-} from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { getRosterUserLabel } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
-import { useOrgManagerTableColumns } from "../orgManagerTableColumns";
+import {
+  OrgManagerRowCells,
+  OrgManagerTable,
+  type OrgManagerTableLayout,
+  useOrgManagerTable,
+} from "../tables/OrgManagerTable";
 import {
   GROUP_MEMBER_COLUMN_WIDTHS_STORAGE_KEY,
-  GROUP_MEMBER_TABLE_COLUMNS_CONFIG,
+  GROUP_MEMBER_TABLE_COLUMNS,
   type GroupMemberCellParams,
   type GroupMemberColumnId,
-  getGroupMemberCompactField,
-  renderGroupMemberCell,
+  getGroupMemberCell,
 } from "./groupMemberColumns";
 
 type GroupMemberContextMenuHandler = (
@@ -38,29 +31,21 @@ type GroupMemberContextMenuHandler = (
 ) => void;
 
 function GroupMemberRow({
-  compact,
   keyboardProps,
   menuOpen,
   openMemberContextMenu,
   openRosterUser,
-  showActions,
-  visibleColumnIds,
+  table,
   ...cellParams
 }: GroupMemberCellParams & {
-  compact: boolean;
-  keyboardProps: KeyboardRovingItemProps;
+  keyboardProps: KeyboardRovingItemProps | undefined;
   menuOpen: boolean;
   /** Absent when the viewer cannot change the group: no kebab, no menu. */
   openMemberContextMenu: GroupMemberContextMenuHandler | undefined;
   openRosterUser: (userId: string) => void;
-  showActions: boolean;
-  visibleColumnIds: ReadonlyArray<GroupMemberColumnId>;
+  table: OrgManagerTableLayout<GroupMemberColumnId>;
 }) {
   const { label, member } = cellParams;
-  const compactFields = visibleColumnIds.map((columnId) =>
-    getGroupMemberCompactField(columnId, cellParams),
-  );
-
   return (
     <MiniAppTableRow
       {...keyboardProps}
@@ -74,17 +59,11 @@ function GroupMemberRow({
       }
       selected={menuOpen}
     >
-      {compact ? (
-        <MiniAppCompactTableCell
-          primary={compactFields.slice(0, 1)}
-          secondary={compactFields.slice(1)}
-        />
-      ) : (
-        visibleColumnIds.map((columnId) =>
-          renderGroupMemberCell(columnId, cellParams),
-        )
-      )}
-      {showActions ? (
+      <OrgManagerRowCells
+        getCell={(columnId) => getGroupMemberCell(columnId, cellParams)}
+        table={table}
+      />
+      {table.showActions ? (
         <MiniAppRowActionsCell
           label={`${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${label}`}
           onOpen={(event) => openMemberContextMenu?.(event, member.userId)}
@@ -205,55 +184,19 @@ function getGroupMemberCellParams(
   };
 }
 
-/**
- * The org-manager table parts: virtual rows that fold onto two lines on a
- * phone or in a narrow frame, roving keyboard focus, the column menu, and the
- * reader's column widths, which a folded table has no edges to drag.
- */
-function useGroupMembersTable(
-  members: ReadonlyArray<OrganizationGroupMember>,
-  openMemberContextMenu: GroupMemberContextMenuHandler | undefined,
-) {
-  const virtualMembers = useMiniAppCompactTableRows({ rows: members });
-  const { compact, rowHeight } = virtualMembers;
-  const keyboard = useKeyboardListNavigation({
-    frame: virtualMembers.frame,
-    getItemKey: (member) => member.userId,
-    items: virtualMembers.rows,
-    offset: virtualMembers.offset,
-    primary: true,
-    rowHeight,
-    totalCount: virtualMembers.totalCount,
-  });
-  const tableColumns = useOrgManagerTableColumns(
-    GROUP_MEMBER_TABLE_COLUMNS_CONFIG,
-    { compact, openRowContextMenu: openMemberContextMenu },
-  );
-  const columnWidths = useMiniAppColumnWidths(
-    GROUP_MEMBER_COLUMN_WIDTHS_STORAGE_KEY,
-  );
-
-  return {
-    ...tableColumns,
-    columnWidths: compact ? undefined : columnWidths,
-    keyboard,
-    virtualMembers,
-  };
-}
-
 export function GroupMembers(props: GroupMembersProps) {
   const { members, openRosterUser } = props;
   const memberMenu = useGroupMemberMenu(props.canMutateGroup, members);
   const { openMemberContextMenu } = memberMenu;
-  const {
-    columns,
-    columnWidths,
-    keyboard,
-    showActions,
-    virtualMembers,
-    visibleColumnIds,
-  } = useGroupMembersTable(members, openMemberContextMenu);
-  const { compact, rowHeight } = virtualMembers;
+  const table = useOrgManagerTable({
+    config: GROUP_MEMBER_TABLE_COLUMNS,
+    getRowKey: (member: OrganizationGroupMember) => member.userId,
+    openRowContextMenu: openMemberContextMenu,
+    rows: members,
+  });
+  const columnWidths = useMiniAppColumnWidths(
+    GROUP_MEMBER_COLUMN_WIDTHS_STORAGE_KEY,
+  );
 
   if (members.length === 0) {
     return (
@@ -264,44 +207,22 @@ export function GroupMembers(props: GroupMembersProps) {
   }
 
   return (
-    <MiniAppTableFrame
-      className={`mini-app-table-frame--virtual mini-app-table-frame--compact org-manager-virtual-table${
-        compact ? " mini-app-table-frame--two-line" : ""
-      }`}
-      ref={virtualMembers.frameRef}
-      style={getMiniAppVirtualFrameStyle(rowHeight)}
+    <OrgManagerTable
+      columnWidths={columnWidths}
+      inset
+      label={ORG_MANAGER_LABELS.members}
+      renderRow={(member, getKeyboardProps) => (
+        <GroupMemberRow
+          {...getGroupMemberCellParams(member, props)}
+          keyboardProps={getKeyboardProps(() => openRosterUser(member.userId))}
+          menuOpen={memberMenu.open?.member.userId === member.userId}
+          openMemberContextMenu={openMemberContextMenu}
+          openRosterUser={openRosterUser}
+          table={table}
+        />
+      )}
+      table={table}
     >
-      <MiniAppTable
-        {...keyboard.containerProps}
-        aria-label={ORG_MANAGER_LABELS.members}
-        columnWidths={columnWidths}
-        columns={columns}
-        ref={keyboard.setContainerNode}
-      >
-        <MiniAppVirtualTableRows
-          bottomPadding={virtualMembers.bottomPadding}
-          colSpan={columns.length}
-          topPadding={virtualMembers.topPadding}
-        >
-          {virtualMembers.rows.map((member, localIndex) => (
-            <GroupMemberRow
-              {...getGroupMemberCellParams(member, props)}
-              compact={compact}
-              key={member.userId}
-              keyboardProps={keyboard.getItemProps({
-                index: virtualMembers.offset + localIndex,
-                key: member.userId,
-                onActivate: () => openRosterUser(member.userId),
-              })}
-              menuOpen={memberMenu.open?.member.userId === member.userId}
-              openMemberContextMenu={openMemberContextMenu}
-              openRosterUser={openRosterUser}
-              showActions={showActions}
-              visibleColumnIds={visibleColumnIds}
-            />
-          ))}
-        </MiniAppVirtualTableRows>
-      </MiniAppTable>
       {memberMenu.open ? (
         <GroupMemberMenu
           member={memberMenu.open.member}
@@ -311,6 +232,6 @@ export function GroupMembers(props: GroupMembersProps) {
           removeMember={props.removeMember}
         />
       ) : null}
-    </MiniAppTableFrame>
+    </OrgManagerTable>
   );
 }

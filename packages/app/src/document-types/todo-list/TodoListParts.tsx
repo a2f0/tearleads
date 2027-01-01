@@ -14,6 +14,7 @@ import type { MiniAppSelectMenuOption } from "../../components/mini-app/controls
 import {
   MiniAppButton,
   MiniAppCheckbox,
+  MiniAppConfirmDialog,
   MiniAppModalHighlight,
   MiniAppProgressBar,
 } from "../../components/mini-app/MiniAppLayout";
@@ -22,7 +23,6 @@ import {
   StructuredDocumentField,
   StructuredDocumentFields,
 } from "../shared/structured/StructuredDocument";
-import { TodoConfirmDialog } from "./TodoConfirmDialog";
 import { TodoItemEditor } from "./TodoItemEditor";
 import { TodoItemRow, type TodoRowContext } from "./TodoItemRow";
 import {
@@ -297,6 +297,8 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+// A removal asks first. It is a local CRDT edit with no round-trip, so these
+// dialogs have no busy state.
 export function TodoListDialogs(params: {
   model: TodoListModel;
   onCancel: () => void;
@@ -314,26 +316,30 @@ export function TodoListDialogs(params: {
       planRemoveItem(model, view.itemId).length - 1,
     );
     return (
-      <TodoConfirmDialog
-        confirmLabel="Delete"
+      <MiniAppConfirmDialog
+        cancelLabel="Cancel"
         onCancel={onCancel}
-        onConfirm={() => params.onConfirmDelete(view.itemId)}
+        onSubmit={() => params.onConfirmDelete(view.itemId)}
+        submitLabel="Delete"
+        submitVariant="danger"
         title="Delete item?"
       >
         This deletes <MiniAppModalHighlight>{title}</MiniAppModalHighlight>
         {subtaskCount > 0
           ? ` and its ${plural(subtaskCount, "subtask", "subtasks")}.`
           : "."}
-      </TodoConfirmDialog>
+      </MiniAppConfirmDialog>
     );
   }
   if (view.status === "confirming-clear") {
     const count = planClearCompleted(model).length;
     return (
-      <TodoConfirmDialog
-        confirmLabel="Clear"
+      <MiniAppConfirmDialog
+        cancelLabel="Cancel"
         onCancel={onCancel}
-        onConfirm={params.onConfirmClear}
+        onSubmit={params.onConfirmClear}
+        submitLabel="Clear"
+        submitVariant="danger"
         title="Clear completed items?"
       >
         This deletes{" "}
@@ -341,7 +347,7 @@ export function TodoListDialogs(params: {
           {plural(count, "completed item", "completed items")}
         </MiniAppModalHighlight>
         . Open subtasks of a completed item are kept.
-      </TodoConfirmDialog>
+      </MiniAppConfirmDialog>
     );
   }
   return null;

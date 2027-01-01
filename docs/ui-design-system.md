@@ -347,6 +347,11 @@ it. Every confirmation and prompt renders through the primitives in
 `MiniAppModalBusyOverlay` while an action runs. Do not hand-roll a backdrop or
 re-declare a panel's size in feature CSS.
 
+- A dialog that offers only Cancel and one action is a
+  [`MiniAppFormDialog`](../packages/app/src/components/mini-app/overlays/MiniAppFormDialog.tsx),
+  or a `MiniAppConfirmDialog` when one question is all it says. They lock
+  Cancel, Escape, and the action while it runs, and focus Cancel first unless
+  the dialog has an input to fill in.
 - The backdrop paints an opaque surface over its region, and the panel fills
   it. The panel keeps its content in one column at the form measure,
   centered both ways, and scrolls from the title once the content is taller

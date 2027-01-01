@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import {
   MINI_APP_TABLE_DATE_COLUMN_WIDTH,
-  type MiniAppColumnMenuOption,
   type MiniAppCompactTableField,
   MiniAppTableCell,
   type MiniAppTableColumn,
@@ -11,6 +10,7 @@ import {
   formatMiniAppDate,
   formatMiniAppDateTime,
 } from "../../../utils/formatMiniAppDate";
+import { defineOrgManagerTableColumns } from "../tables/orgManagerTableColumns";
 import {
   describePolicyChanges,
   getPolicyUserLabel,
@@ -33,13 +33,6 @@ const POLICY_HISTORY_COLUMN_LABELS: Readonly<
   version: POLICY_HISTORY_LABELS.version,
 };
 
-const POLICY_HISTORY_COLUMN_MENU_OPTIONS: ReadonlyArray<
-  MiniAppColumnMenuOption<PolicyHistoryColumnId>
-> = [
-  { id: "signer", label: POLICY_HISTORY_COLUMN_LABELS.signer },
-  { id: "signed", label: POLICY_HISTORY_COLUMN_LABELS.signed },
-];
-
 function policyHistoryColumn(
   id: PolicyHistoryColumnId,
   size: Pick<MiniAppTableColumn, "minWidth" | "width">,
@@ -48,34 +41,27 @@ function policyHistoryColumn(
   return { ...size, header: label, id, resizeLabel: label };
 }
 
-// What changed leads and takes the spare width; the reader can drag the edges
-// between it and the sized columns, as in the list of a group's members. The
-// date trails because it is wide enough to share its heading with the column
-// menu.
-const POLICY_HISTORY_TABLE_COLUMNS = [
-  policyHistoryColumn("change", { minWidth: "10rem" }),
-  policyHistoryColumn("signer", { width: "9rem" }),
-  policyHistoryColumn("version", { width: "6rem" }),
-  policyHistoryColumn("signed", { width: MINI_APP_TABLE_DATE_COLUMN_WIDTH }),
-];
-
-// A folded row has room for two short values under the change, so the version
-// is left to the detail it titles.
-const POLICY_HISTORY_COMPACT_PRIMARY_COLUMN_IDS: ReadonlyArray<PolicyHistoryColumnId> =
-  ["change"];
-const POLICY_HISTORY_COMPACT_SECONDARY_COLUMN_IDS: ReadonlyArray<PolicyHistoryColumnId> =
-  ["signer", "signed"];
-
-export const POLICY_HISTORY_TABLE_COLUMNS_CONFIG = {
-  allColumnIds: POLICY_HISTORY_TABLE_COLUMNS.map((column) => column.id),
-  columnLabels: POLICY_HISTORY_COLUMN_LABELS,
-  compactPrimaryColumnIds: POLICY_HISTORY_COMPACT_PRIMARY_COLUMN_IDS,
-  compactSecondaryColumnIds: POLICY_HISTORY_COMPACT_SECONDARY_COLUMN_IDS,
-  dataColumns: POLICY_HISTORY_TABLE_COLUMNS,
-  menuOptions: POLICY_HISTORY_COLUMN_MENU_OPTIONS,
-  storageKey: "tearleads.org-manager.policy-history:hidden-columns",
-  toggleableColumnIds: POLICY_HISTORY_COLUMN_MENU_OPTIONS.map(({ id }) => id),
-};
+export const POLICY_HISTORY_TABLE_COLUMNS =
+  defineOrgManagerTableColumns<PolicyHistoryColumnId>({
+    // A folded row has room for two short values under the change, so the
+    // version is left to the detail it titles.
+    compactPrimaryColumnIds: ["change"],
+    compactSecondaryColumnIds: ["signer", "signed"],
+    // What changed leads and takes the spare width; the reader can drag the
+    // edges between it and the sized columns, as in the list of a group's
+    // members. The date trails because it is wide enough to share its heading
+    // with the column menu.
+    dataColumns: [
+      policyHistoryColumn("change", { minWidth: "10rem" }),
+      policyHistoryColumn("signer", { width: "9rem" }),
+      policyHistoryColumn("version", { width: "6rem" }),
+      policyHistoryColumn("signed", {
+        width: MINI_APP_TABLE_DATE_COLUMN_WIDTH,
+      }),
+    ],
+    pinnedColumnIds: ["change", "version"],
+    storageKey: "tearleads.org-manager.policy-history:hidden-columns",
+  });
 
 export const POLICY_HISTORY_COLUMN_WIDTHS_STORAGE_KEY =
   "tearleads.org-manager.policy-history:column-widths";

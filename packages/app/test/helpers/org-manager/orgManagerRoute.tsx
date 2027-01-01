@@ -13,7 +13,7 @@ import {
 } from "../../../src/mini-apps/org-manager/routes";
 
 /** What a page reads from Org Manager's route, and how it changes it. */
-interface RoutedPageProps {
+export interface RoutedPageProps {
   openPolicyVersion: OpenPolicyVersion;
   policyStateHash: string | null;
   selectTab: SelectOrgManagerTab;

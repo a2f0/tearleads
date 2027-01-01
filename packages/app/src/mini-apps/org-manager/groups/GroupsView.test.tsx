@@ -11,6 +11,7 @@ import {
   createDirectoryFixture,
   createRosterUserFixture,
 } from "../../../../test/helpers/org-manager/directoryFixtures";
+import { createGroupFixture } from "../../../../test/helpers/org-manager/groupFixtures";
 import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { compactFingerprint } from "../display";
@@ -37,29 +38,12 @@ function usePhoneLayout() {
   restorePhoneLayout = mockPhoneRoutedLayout();
 }
 
-const group: OrganizationGroupSummary = {
-  createdAt: "2026-05-20T12:00:00.000Z",
-  currentState: {
-    keyEpoch: 2,
-    keyFingerprint: "group-key-fingerprint",
-    memberCount: 1,
-    stateHash: "group-state-hash",
-    version: 3,
-  },
-  groupId: "550e8400-e29b-41d4-a716-446655440010",
-  isBuiltin: true,
-  name: "Admins",
-  nameUnreadable: false,
-  organizationId: "organization-1",
-};
-
-const customGroup: OrganizationGroupSummary = {
-  ...group,
+const group = createGroupFixture();
+const customGroup = createGroupFixture({
   groupId: "550e8400-e29b-41d4-a716-446655440011",
   isBuiltin: false,
   name: "Operators",
-  nameUnreadable: false,
-};
+});
 const rosterUser = createRosterUserFixture();
 const directory = createDirectoryFixture({ users: [rosterUser] });
 const groupPolicyHistory: OrganizationGroupPolicyHistory = {

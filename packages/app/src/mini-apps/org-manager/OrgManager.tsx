@@ -33,15 +33,18 @@ import { OrgSwitcher } from "./organization/OrgSwitcher";
 import "./OrgManager.css";
 import type { NamedGrant } from "./grants/namedGrants";
 
+interface OrgManagerContentProps {
+  model: NamedOrgManagerModel;
+  organizationId: string;
+  revokeGrant: (grant: NamedGrant) => void;
+}
+
 function OrgManagerDirectoryContent({
   model,
   organizationId,
   revokeGrant,
   syncSeatUserIds,
-}: {
-  model: NamedOrgManagerModel;
-  organizationId: string;
-  revokeGrant: (grant: NamedGrant) => void;
+}: OrgManagerContentProps & {
   syncSeatUserIds: ReadonlySet<string> | null;
 }) {
   return (
@@ -100,11 +103,7 @@ function OrgManagerContent({
   model,
   organizationId,
   revokeGrant,
-}: {
-  model: NamedOrgManagerModel;
-  organizationId: string;
-  revokeGrant: (grant: NamedGrant) => void;
-}) {
+}: OrgManagerContentProps) {
   const { billing, billingMatchesOrganization, syncSeatUserIds } =
     useOrgManagerBillingRosterState(model, organizationId);
 
@@ -194,10 +193,7 @@ function OrgManagerContent({
 function OrgManagerGroupsContent({
   model,
   revokeGrant,
-}: {
-  model: NamedOrgManagerModel;
-  revokeGrant: (grant: NamedGrant) => void;
-}) {
+}: Omit<OrgManagerContentProps, "organizationId">) {
   return (
     <GroupsView
       addUser={model.addUser}
