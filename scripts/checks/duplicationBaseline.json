@@ -124,7 +124,6 @@
     "packages/bob-and-alice/src/harness": 198,
     "packages/chaos-monkey/src/harness": 104,
     "packages/chaos-monkey/src/scenarios": 190,
-    "packages/client-sdk/src/client/billing": 333,
     "packages/client-sdk/src/data/blobs": 118,
     "packages/client-sdk/src/engine": 170,
     "packages/client-sdk/src/engine-workflows/auth": 114,

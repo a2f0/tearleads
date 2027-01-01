@@ -3,15 +3,16 @@ import {
   createCoordinator as coordinator,
   createRecordingBackend as createBackend,
   createDeferred,
+  createGate,
+  flushMacrotask,
+  neverSettles,
+  pauseLogin,
+  runNoopRead,
 } from "../../../test/helpers/client/revenueCatFakes";
 import { revenueCatOperationTimeoutMs } from "./revenueCatErrors";
 
 function configureAnonymously(identity: ReturnType<typeof coordinator>) {
-  return identity.runProviderOperation({
-    operation: async () => undefined,
-    operationName: "test setup",
-    requiresKnownIdentity: false,
-  });
+  return runNoopRead(identity, "test setup", { requiresKnownIdentity: false });
 }
 
 test("initial configuration establishes the requested identity", async () => {
@@ -34,58 +35,48 @@ test("identification logs in after anonymous configuration", async () => {
 
 test("concurrent same-user identification shares one login", async () => {
   const backend = createBackend();
-  const login = createDeferred();
-  const loginStarted = createDeferred();
-  backend.logIn = async (input) => {
-    backend.calls.push(`login:${input.appUserId}`);
-    loginStarted.resolve();
-    await login.promise;
-  };
+  const login = pauseLogin(backend);
   const identity = coordinator(backend);
   await configureAnonymously(identity);
 
   const first = identity.identify("user-1");
   const second = identity.identify("user-1");
-  await loginStarted.promise;
+  await login.started.promise;
   expect(backend.calls).toEqual(["configure:anonymous", "login:user-1"]);
 
-  login.resolve();
+  login.release.resolve();
   await Promise.all([first, second]);
   expect(backend.calls).toEqual(["configure:anonymous", "login:user-1"]);
 });
 
 test("different-user identity transitions do not overlap", async () => {
   const backend = createBackend();
-  const firstLogin = createDeferred();
-  const secondLogin = createDeferred();
-  const firstStarted = createDeferred();
-  const secondStarted = createDeferred();
+  const firstLogin = createGate();
+  const secondLogin = createGate();
   backend.logIn = async (input) => {
     backend.calls.push(`login:${input.appUserId}`);
     if (input.appUserId === "user-1") {
-      firstStarted.resolve();
-      await firstLogin.promise;
+      await firstLogin.wait();
       return;
     }
-    secondStarted.resolve();
-    await secondLogin.promise;
+    await secondLogin.wait();
   };
   const identity = coordinator(backend);
   await configureAnonymously(identity);
 
   const first = identity.identify("user-1");
   const second = identity.identify("user-2");
-  await firstStarted.promise;
+  await firstLogin.started.promise;
   expect(backend.calls).toEqual(["configure:anonymous", "login:user-1"]);
 
-  firstLogin.resolve();
-  await secondStarted.promise;
+  firstLogin.release.resolve();
+  await secondLogin.started.promise;
   expect(backend.calls).toEqual([
     "configure:anonymous",
     "login:user-1",
     "login:user-2",
   ]);
-  secondLogin.resolve();
+  secondLogin.release.resolve();
   await Promise.all([first, second]);
 });
 
@@ -120,7 +111,7 @@ test("a delayed identity recovery clears its timeout wedge", async () => {
   );
   recovery.resolve();
   await readRan.promise;
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flushMacrotask();
   await identity.identify("user-1");
 
   expect(attempts).toBe(2);
@@ -184,55 +175,40 @@ test("reset logs out an identity restored by bare configuration", async () => {
 
 test("identity settlement waits for a queued login", async () => {
   const backend = createBackend();
-  const login = createDeferred();
-  const loginStarted = createDeferred();
-  backend.logIn = async (input) => {
-    backend.calls.push(`login:${input.appUserId}`);
-    loginStarted.resolve();
-    await login.promise;
-  };
+  const login = pauseLogin(backend);
   const identity = coordinator(backend);
   await configureAnonymously(identity);
   const identifying = identity.identify("user-1");
-  await loginStarted.promise;
+  await login.started.promise;
 
   let settled = false;
-  const settling = identity
-    .runProviderOperation({
-      operation: async () => undefined,
-      operationName: "test read",
-    })
-    .then(() => {
-      settled = true;
-    });
+  const settling = runNoopRead(identity, "test read").then(() => {
+    settled = true;
+  });
   await Promise.resolve();
   expect(settled).toBe(false);
 
-  login.resolve();
+  login.release.resolve();
   await Promise.all([identifying, settling]);
   expect(settled).toBe(true);
 });
 
 test("an identity change cannot overtake a provider operation", async () => {
   const backend = createBackend();
-  const operation = createDeferred();
-  const operationStarted = createDeferred();
+  const operation = createGate();
   const identity = coordinator(backend);
   await identity.identify("user-1");
   const reading = identity.runProviderOperation({
-    operation: async () => {
-      operationStarted.resolve();
-      await operation.promise;
-    },
+    operation: () => operation.wait(),
     operationName: "test read",
   });
-  await operationStarted.promise;
+  await operation.started.promise;
 
   const identifying = identity.identify("user-2");
   await Promise.resolve();
   expect(backend.calls).toEqual(["configure:user-1"]);
 
-  operation.resolve();
+  operation.release.resolve();
   await Promise.all([reading, identifying]);
   expect(backend.calls).toEqual(["configure:user-1", "login:user-2"]);
 });
@@ -246,11 +222,7 @@ test("a configuration timeout never starts a second configure", async () => {
   };
   const identity = coordinator(backend, 5);
 
-  const configure = () =>
-    identity.runProviderOperation({
-      operation: async () => undefined,
-      operationName: "configuration",
-    });
+  const configure = () => runNoopRead(identity, "configuration");
   await expect(configure()).rejects.toThrow(
     "RevenueCat configuration timed out after 5ms",
   );
@@ -260,14 +232,14 @@ test("a configuration timeout never starts a second configure", async () => {
   expect(backend.calls).toEqual(["configure:anonymous"]);
 
   configuration.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flushMacrotask();
   await configure();
   expect(backend.calls).toEqual(["configure:anonymous"]);
 });
 
 test("a stalled login times out without leaving the caller busy", async () => {
   const backend = createBackend();
-  backend.logIn = () => new Promise(() => {});
+  backend.logIn = neverSettles;
   const identity = coordinator(backend, 5);
   await configureAnonymously(identity);
 
@@ -298,7 +270,7 @@ test("a stalled login times out without leaving the caller busy", async () => {
 
 test("a stalled logout times out without leaving the caller busy", async () => {
   const backend = createBackend();
-  backend.logOut = () => new Promise(() => {});
+  backend.logOut = neverSettles;
   const identity = coordinator(backend, 5);
   await identity.identify("user-1");
 
