@@ -86,7 +86,6 @@ pub(crate) fn run_seed_sync_refusals<K: KeychainBackend, F: HttpPortFactory, I: 
     let mut sink = FileBackupSink::new(temp_file);
 
     let api_origin = resolve_api_origin(env, global).to_owned();
-    let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let mut store = NativeAccountStore::open_ephemeral(
         global.target,
         &cred.derived.signing_fingerprint,
@@ -99,7 +98,7 @@ pub(crate) fn run_seed_sync_refusals<K: KeychainBackend, F: HttpPortFactory, I: 
             global,
             remote: opts.remote,
             derived: &cred.derived,
-            expected_uid: expected_uid.as_deref(),
+            expected_uid: cred.user_id(),
             api_origin: &api_origin,
             now_iso: &now_iso,
         },

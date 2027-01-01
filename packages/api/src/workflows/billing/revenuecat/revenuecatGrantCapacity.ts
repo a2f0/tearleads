@@ -145,15 +145,18 @@ function classifyBoundProductChange(input: {
   return { kind: "schedule", fields: { status: input.billing.status } };
 }
 
-/** Resolves transitions that require the organization's locked provider state. */
-export function resolveBoundRevenueCatTransition(input: {
-  readonly allowSandboxEvents: boolean;
+interface BoundTransitionInput {
   readonly billing: LockedBillingIdentity | undefined;
   readonly event: RevenueCatWebhookEvent;
   readonly matchedIdentifiers?: readonly string[] | undefined;
   readonly now: Date;
   readonly transition: RevenueCatBillingTransition;
-}): RevenueCatBillingTransition {
+}
+
+/** Resolves transitions that require the organization's locked provider state. */
+export function resolveBoundRevenueCatTransition(
+  input: BoundTransitionInput & { readonly allowSandboxEvents: boolean },
+): RevenueCatBillingTransition {
   let transition = input.transition;
   if (
     transition.kind === "ignore" &&
@@ -203,13 +206,9 @@ const CONTINUATION_PERIOD_EVENT_TYPES = new Set([
   "UNCANCELLATION",
 ]);
 
-export function preserveContinuationPeriodBounds(input: {
-  readonly billing: LockedBillingIdentity | undefined;
-  readonly event: RevenueCatWebhookEvent;
-  readonly matchedIdentifiers?: readonly string[] | undefined;
-  readonly now: Date;
-  readonly transition: RevenueCatBillingTransition;
-}): RevenueCatBillingTransition {
+export function preserveContinuationPeriodBounds(
+  input: BoundTransitionInput,
+): RevenueCatBillingTransition {
   if (
     input.transition.kind !== "grant" ||
     !CONTINUATION_PERIOD_EVENT_TYPES.has(input.event.type) ||

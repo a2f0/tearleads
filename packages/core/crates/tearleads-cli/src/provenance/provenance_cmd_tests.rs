@@ -38,15 +38,13 @@ use tearleads_engine::sync::crypto_records::{
     compute_document_content_record_metadata_hash, derive_document_content_key_commitment,
 };
 
-use tearleads_host::clock_rng::{NativeClock, NativeRng};
-use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 
 use crate::args::{Command, ProvenanceCommand, parse_cli_args};
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
 use crate::runner::NativeHttpFactory;
-use crate::test_support::{TempDirGuard, argv, run_json, run_stdout};
+use crate::test_support::{TempDirGuard, argv, empty_env, run_json, run_stdout};
 
 const API_ORIGIN: &str = "https://api.tearleads.test";
 const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -696,14 +694,7 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
     fs::write(&bundle_path, &bundle_json).expect("write bundle");
     fs::write(&manifest_path, &manifest_json).expect("write manifest");
 
-    let mut env = CliEnv {
-        key_store: RecoveryKeyStore::new(MemoryKeychain::default()),
-        http_factory: NativeHttpFactory,
-        data_dir: Some(dir.path().to_path_buf()),
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    let mut env = empty_env(NativeHttpFactory, Some(dir.path().to_path_buf()));
     let b_str = bundle_path.to_str().expect("utf8");
     let m_str = manifest_path.to_str().expect("utf8");
     let v_args = [

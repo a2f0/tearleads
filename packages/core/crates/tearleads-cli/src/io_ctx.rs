@@ -176,6 +176,13 @@ pub(crate) struct LoadedCredential {
     pub(crate) saved: Option<SavedIdentity>,
 }
 
+impl LoadedCredential {
+    /// The user id saved with this identity, if it is a saved one.
+    pub(crate) fn user_id(&self) -> Option<&str> {
+        self.saved.as_ref().map(|saved| saved.user_id.as_str())
+    }
+}
+
 /// Resolves the active (or `--identity`) saved identity from Keychain, or reads
 /// a one-time recovery key from stdin when `--key-stdin` is set.
 ///
@@ -380,6 +387,46 @@ pub(crate) fn new_cli_sync_client<'a, H: HttpPort + ?Sized>(
     )
 }
 
+/// Signs `client` in with the keys of `derived`.
+pub(crate) fn sign_in<H: HttpPort + ?Sized>(
+    client: &mut SyncHttpClient<'_, H, NativeClock>,
+    rng: &mut NativeRng,
+    derived: &DerivedIdentity,
+    expected_user_id: Option<&str>,
+    tracer: &Tracer,
+) -> Result<AuthenticatedSession, CliError> {
+    tracer.span("sign in", || {
+        authenticate_with_signing_key(
+            client,
+            rng,
+            &derived.keys.signing_public_key,
+            &derived.keys.signing_secret_key,
+            &AuthenticateOptions {
+                user_id: expected_user_id,
+                ..AuthenticateOptions::default()
+            },
+        )
+        .map_err(CliError::from)
+    })
+}
+
+/// Revokes the session of `client`, and warns on stderr if the server refuses.
+pub(crate) fn sign_out<H: HttpPort + ?Sized, I: CliIo>(
+    client: &mut SyncHttpClient<'_, H, NativeClock>,
+    tracer: &Tracer,
+    io: &mut I,
+) {
+    let logout_res = tracer.span("sign out", || {
+        logout_session(client).map_err(CliError::from)
+    });
+    tracer.flush(io);
+    if let Err(logout_err) = logout_res {
+        let _ = io.write_stderr_line(&printable(&format!(
+            "Warning: failed to revoke CLI session via POST /auth/logout: {logout_err}"
+        )));
+    }
+}
+
 /// Runs `work` inside an authenticated ML-DSA-87 API session and always calls
 /// `POST /auth/logout` before returning (emitting a warning on stderr if server
 /// revocation fails so a lingering bearer token is never hidden silently).
@@ -408,28 +455,8 @@ where
     let raw_http = env.http_factory.create(api_origin)?;
     let mut http = TracingHttpPort::new(raw_http, api_origin, tracer.clone());
     let mut client = new_cli_sync_client(api_origin, &mut http, &env.clock, tracer)?;
-    let auth = tracer.span("sign in", || {
-        authenticate_with_signing_key(
-            &mut client,
-            &mut env.rng,
-            &derived.keys.signing_public_key,
-            &derived.keys.signing_secret_key,
-            &AuthenticateOptions {
-                user_id: expected_user_id,
-                ..AuthenticateOptions::default()
-            },
-        )
-        .map_err(CliError::from)
-    })?;
+    let auth = sign_in(&mut client, &mut env.rng, derived, expected_user_id, tracer)?;
     let result = work(&mut client, &auth, &mut env.rng);
-    let logout_res = tracer.span("sign out", || {
-        logout_session(&mut client).map_err(CliError::from)
-    });
-    tracer.flush(io);
-    if let Err(logout_err) = logout_res {
-        let _ = io.write_stderr_line(&printable(&format!(
-            "Warning: failed to revoke CLI session via POST /auth/logout: {logout_err}"
-        )));
-    }
+    sign_out(&mut client, tracer, io);
     result
 }

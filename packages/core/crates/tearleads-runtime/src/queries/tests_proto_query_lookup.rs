@@ -11,12 +11,11 @@ use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use tearleads_engine::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use tearleads_proto::engine::v1::{
     FindDocumentSummaryRequest, FindDocumentSummaryResponse, ListDocumentFinalVoidUpdateIdsRequest,
-    ListDocumentFinalVoidUpdateIdsResponse, SaveDocumentRequest, SaveDocumentResponse,
+    ListDocumentFinalVoidUpdateIdsResponse, SaveDocumentRequest,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
-use crate::documents::tests_proto_documents::doc_rpc;
 use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_dispatch::ProtoHarness;
 
@@ -39,7 +38,7 @@ fn save(
     req.document_kind = Some(kind.to_owned());
     req.text = Some(local_id.to_owned());
     "query-lookup-seed".clone_into(&mut req.runtime_peer_seed);
-    let _: SaveDocumentResponse = h.call(&doc_rpc("SaveDocument"), &req)?;
+    h.save_document(&req)?;
     Ok(())
 }
 

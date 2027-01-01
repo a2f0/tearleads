@@ -171,16 +171,7 @@ fn an_unsigned_deletion_tombstone_keeps_a_new_move_intact() {
     world.remove(FOLDER, "deleted");
     world.install_credentials();
     assert_eq!(world.run(), NOTHING);
-    let waiting = world
-        .queued_move(FOLDER)
-        .expect("unsigned deletion tombstone must not drop queued move");
-    assert_eq!(
-        (waiting.sync_status, waiting.failure_code.as_deref()),
-        (
-            LocalIntentSyncStatus::Denied,
-            Some("missing_local_container")
-        )
-    );
+    world.assert_folder_missing(FOLDER, LocalIntentSyncStatus::Denied);
 }
 
 #[test]
@@ -304,16 +295,7 @@ fn a_waiting_move_survives_deleted_destination_and_cancels_or_retargets_cleanly(
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
     world.install_credentials();
     assert_eq!(world.run(), NOTHING);
-    let parked = world
-        .queued_move(FOLDER)
-        .expect("waiting move stays visible");
-    assert_eq!(
-        (parked.sync_status, parked.failure_code.as_deref()),
-        (
-            LocalIntentSyncStatus::Unavailable,
-            Some("missing_local_container"),
-        )
-    );
+    world.assert_folder_missing(FOLDER, LocalIntentSyncStatus::Unavailable);
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
 
     world.cancel_move(FOLDER);
@@ -429,14 +411,7 @@ fn a_new_move_is_not_dropped_for_a_folder_out_of_reach() {
     world.remove(FOLDER, "access_revoked");
     world.install_credentials();
     assert_eq!(world.run(), NOTHING);
-    let waiting = world.queued_move(FOLDER).expect("the move is still there");
-    assert_eq!(
-        (waiting.sync_status, waiting.failure_code.as_deref()),
-        (
-            LocalIntentSyncStatus::Denied,
-            Some("missing_local_container")
-        )
-    );
+    world.assert_folder_missing(FOLDER, LocalIntentSyncStatus::Denied);
 
     let back = world.list(vec![restored(FOLDER)]);
     assert_eq!(back, [sent(FOLDER)], "access is back");

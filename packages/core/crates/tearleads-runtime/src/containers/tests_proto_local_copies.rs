@@ -5,7 +5,7 @@ use tearleads_client::repos::documents::get_document_projection;
 use tearleads_engine::sync::coordinator_lanes::SyncLaneKind;
 use tearleads_proto::engine::v1::{
     EnsureSystemContainerRequest, EnsureSystemContainerResponse, SaveDocumentRequest,
-    SaveDocumentResponse, UpsertContainerRequest, UpsertContainerResponse,
+    UpsertContainerRequest,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -13,6 +13,7 @@ use super::{TestRes, boot_root, ctr_rpc};
 use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
 use crate::sync::tests_owed_reads::seed_read_name;
 use crate::sync::tests_wave8b_runtime::init_authed_sync;
+use crate::tests_proto_calls::listed_folder;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const NOW: &str = "2026-12-25T00:00:00.000Z";
@@ -55,10 +56,7 @@ fn device_with_copy() -> TestRes<(ProtoHarness, String)> {
     note.organization_id = Some("org".to_owned());
     note.runtime_peer_seed = "seed-copy".to_owned();
     note.text = Some("made before".to_owned());
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &note,
-    )?;
+    h.save_document(&note)?;
     Ok((h, copy))
 }
 
@@ -101,21 +99,12 @@ fn a_copy_takes_the_slot_and_only_the_folders_are_told() -> TestRes {
 #[test]
 fn a_fold_is_told_to_every_view_that_shows_its_documents() -> TestRes {
     let (mut h, copy) = device_with_copy()?;
-    let _: UpsertContainerResponse = h.call(
-        &ctr_rpc("UpsertContainer"),
-        &UpsertContainerRequest {
-            id: "account".to_owned(),
-            organization_id: "org".to_owned(),
-            parent_id: Some("root".to_owned()),
-            metadata_document_id: Some("meta-account".to_owned()),
-            display_name: Some("Contacts".to_owned()),
-            system_slot: Some(CURRENT.to_owned()),
-            effective_access_level: Some("admin".to_owned()),
-            server_created_at: Some(NOW.to_owned()),
-            server_updated_at: Some(NOW.to_owned()),
-            ..UpsertContainerRequest::default()
-        },
-    )?;
+    h.upsert_container(&UpsertContainerRequest {
+        system_slot: Some(CURRENT.to_owned()),
+        server_created_at: Some(NOW.to_owned()),
+        server_updated_at: Some(NOW.to_owned()),
+        ..listed_folder("account", "org", "root", "Contacts")
+    })?;
     let waits = ensure(&mut h, CURRENT, Some(&copy))?;
     assert!(!waits.documents_moved, "its role is not proven yet");
     assert_eq!(folder_of_note(&h)?, Some(copy.clone()));

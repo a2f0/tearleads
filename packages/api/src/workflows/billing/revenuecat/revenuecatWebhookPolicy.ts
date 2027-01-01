@@ -26,6 +26,7 @@ import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
 import type {
   ImmutableStripeStoreOrgResolution,
   LockedBillingIdentity,
+  ResolvedStripeStoreOrg,
 } from "./revenuecatStripeResolution";
 import {
   DELETED_PERSONAL_ORGANIZATION_BILLING_REASON,
@@ -110,6 +111,15 @@ export function isStripeEventSupersededByNative(
   );
 }
 
+interface StripeTierFallbackInput {
+  readonly allowSandboxEvents: boolean;
+  readonly billing: LockedBillingIdentity | undefined;
+  readonly event: RevenueCatWebhookEvent;
+  readonly executor: DatabaseSession;
+  readonly now: Date;
+  readonly resolution: ResolvedStripeStoreOrg;
+}
+
 /**
  * Safely keeps a known subscription alive after its configured Price rotates.
  * A new purchase or changed identity still fails closed; only lifecycle events
@@ -117,17 +127,9 @@ export function isStripeEventSupersededByNative(
  * its already licensed fixed-tier capacity (including from the durable Stripe
  * seat row when a prior revoke reset `organization_billing.seat_count` to 0).
  */
-async function resolveLockedStripeTierFallback(input: {
-  readonly allowSandboxEvents: boolean;
-  readonly billing: LockedBillingIdentity | undefined;
-  readonly event: RevenueCatWebhookEvent;
-  readonly executor: DatabaseSession;
-  readonly now: Date;
-  readonly resolution: Extract<
-    ImmutableStripeStoreOrgResolution,
-    { kind: "resolved" }
-  >;
-}): Promise<RevenueCatBillingTransition | null> {
+async function resolveLockedStripeTierFallback(
+  input: StripeTierFallbackInput,
+): Promise<RevenueCatBillingTransition | null> {
   const { billing } = input;
   if (
     billing?.provider !== "revenuecat" ||
@@ -203,17 +205,9 @@ type LockedStripeTierFallbackOutcome =
     }
   | { readonly kind: "retry" };
 
-export async function resolveStripeTierFallbackOutcome(input: {
-  readonly allowSandboxEvents: boolean;
-  readonly billing: LockedBillingIdentity | undefined;
-  readonly event: RevenueCatWebhookEvent;
-  readonly executor: DatabaseSession;
-  readonly now: Date;
-  readonly resolution: Extract<
-    ImmutableStripeStoreOrgResolution,
-    { kind: "resolved" }
-  >;
-}): Promise<LockedStripeTierFallbackOutcome> {
+export async function resolveStripeTierFallbackOutcome(
+  input: StripeTierFallbackInput,
+): Promise<LockedStripeTierFallbackOutcome> {
   const fallback = await resolveLockedStripeTierFallback(input);
   if (fallback?.kind === "ignore") {
     return { kind: "ignore", reason: fallback.reason, transition: fallback };

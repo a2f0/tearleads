@@ -4,17 +4,20 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq, isNull, notInArray, or } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   normalizeRevenueCatOptionalString,
   resolveOrganizationIdFromEvent,
 } from "../../../billing/revenuecatWebhook";
+import { holdsRevenueCatSubscription } from "../billingQueries";
 import {
   canInferNativeBindingWithoutReceiptId,
   resolveRetainedNativeSubscriptionOrganizationForUser,
 } from "../nativeSubscriptionResolution";
 import { isRecognizedNativeRevenueCatStore } from "./revenuecatBuyerPolicy";
 import {
+  acceptedPlayProductChange,
+  boundPlaySubscription,
   matchesVerifiedPlayReplacement,
   type VerifiedPlayReplacement,
 } from "./revenuecatPlayReplacement";
@@ -43,48 +46,17 @@ async function queryAcceptedPlayProductChange(input: {
   return input.db
     .select({ organizationId: revenuecatWebhookEvents.organizationId })
     .from(revenuecatWebhookEvents)
-    .innerJoin(
-      organizationBilling,
-      and(
-        eq(
-          organizationBilling.organizationId,
-          revenuecatWebhookEvents.organizationId,
-        ),
-        eq(organizationBilling.provider, "revenuecat"),
-        notInArray(organizationBilling.status, ["deleting", "purged"]),
-        eq(organizationBilling.providerCustomerId, input.appUserId),
-        eq(
-          organizationBilling.providerSubscriptionId,
-          revenuecatWebhookEvents.sourceOriginalTransactionId,
-        ),
-      ),
-    )
+    .innerJoin(organizationBilling, boundPlaySubscription(input.appUserId))
     .where(
       and(
-        eq(revenuecatWebhookEvents.appUserId, input.appUserId),
+        acceptedPlayProductChange(input),
         eq(
           revenuecatWebhookEvents.organizationId,
           input.verifiedReplacement.organizationId,
         ),
-        eq(revenuecatWebhookEvents.eventType, "PRODUCT_CHANGE"),
-        eq(
-          revenuecatWebhookEvents.originalTransactionId,
-          revenuecatWebhookEvents.sourceOriginalTransactionId,
-        ),
         eq(
           revenuecatWebhookEvents.sourceOriginalTransactionId,
           input.verifiedReplacement.predecessorSubscriptionId,
-        ),
-        eq(revenuecatWebhookEvents.store, "PLAY_STORE"),
-        or(
-          and(
-            eq(revenuecatWebhookEvents.outcome, "applied"),
-            eq(revenuecatWebhookEvents.productId, input.productId),
-          ),
-          and(
-            eq(revenuecatWebhookEvents.outcome, "ignored"),
-            isNull(revenuecatWebhookEvents.productId),
-          ),
         ),
       ),
     )
@@ -175,12 +147,7 @@ async function resolveBoundNativeOrganization(
   const [binding] = await db
     .select({ organizationId: organizationBilling.organizationId })
     .from(organizationBilling)
-    .where(
-      and(
-        eq(organizationBilling.provider, "revenuecat"),
-        eq(organizationBilling.providerSubscriptionId, originalTransactionId),
-      ),
-    )
+    .where(holdsRevenueCatSubscription(originalTransactionId))
     .limit(1);
   if (binding) {
     return { kind: "resolved", organizationId: binding.organizationId };

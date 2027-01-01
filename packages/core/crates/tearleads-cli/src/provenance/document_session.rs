@@ -61,7 +61,6 @@ where
 {
     let cred = resolve_credential(env, global, io)?;
     let api_origin = resolve_api_origin(env, global).to_owned();
-    let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let now_iso = env.clock.now_iso();
     let mut store = open_sync_account_store(env, global, &cred)?;
 
@@ -69,7 +68,7 @@ where
         env,
         &api_origin,
         &cred.derived,
-        expected_uid.as_deref(),
+        cred.user_id(),
         tracer,
         io,
         |client, auth, rng| {

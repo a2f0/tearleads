@@ -9,17 +9,18 @@ use tearleads_proto::engine::v1::{
     CloseDocumentSessionRequest, CloseDocumentSessionResponse, DeleteRowSessionEdit,
     DocumentRowInput, DocumentSessionCommitMode, InspectDeletedRegionsRequest,
     InspectDeletedRegionsResponse, InspectDeletedRowsRequest, InspectDeletedRowsResponse,
-    InspectDocumentBlameRequest, InspectDocumentBlameResponse, InspectDocumentHistoryRequest,
-    InspectDocumentHistoryResponse, InspectFieldHistoryRequest, InspectFieldHistoryResponse,
-    InspectRowHistoryRequest, InspectRowHistoryResponse, NullableStringValue,
-    OpenDocumentSessionRequest, OpenDocumentSessionResponse, SaveDocumentRequest,
-    SaveDocumentResponse, SetFieldSessionEdit, SpliceTextSessionEdit, TextSpliceEncoding,
+    InspectDocumentHistoryRequest, InspectDocumentHistoryResponse, InspectFieldHistoryRequest,
+    InspectFieldHistoryResponse, InspectRowHistoryRequest, InspectRowHistoryResponse,
+    NullableStringValue, OpenDocumentSessionRequest, OpenDocumentSessionResponse,
+    SaveDocumentRequest, SetFieldSessionEdit, SpliceTextSessionEdit, TextSpliceEncoding,
     UpsertRowSessionEdit, document_session_edit,
 };
 
 use crate::containers::tests_proto_containers::TestRes;
 use crate::documents::tests_proto_sessions::{apply_doc_session_edit, sess_rpc};
 use crate::host_bridge::HostStoragePort;
+use crate::test_host::save_doc_proto_req;
+use crate::tests_proto_calls::user_of;
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_slices::upsert_slice_folder;
 
@@ -81,10 +82,7 @@ fn seed_oplog_rpc_fixture(h: &mut ProtoHarness) -> TestRes<()> {
         id: "row-1".to_owned(),
         fields: row_fields,
     }];
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &save,
-    )?;
+    h.save_document(&save)?;
 
     let mut open_req = OpenDocumentSessionRequest::default();
     open_req.local_id = "oplog-doc-1".to_owned();
@@ -175,21 +173,9 @@ fn proto_oplog_blame_rpcs_return_field_history_row_history_and_tombstones() -> T
     )?;
     assert_eq!(fh.entries.len(), 2);
     assert_eq!(fh.entries[0].value.as_deref(), Some("Ada"));
-    assert_eq!(
-        fh.entries[0]
-            .writer
-            .as_ref()
-            .map(|w| w.writer_user_id.as_str()),
-        Some("user-alice")
-    );
+    assert_eq!(user_of(fh.entries[0].writer.as_ref()), Some("user-alice"));
     assert_eq!(fh.entries[1].value.as_deref(), Some("Grace"));
-    assert_eq!(
-        fh.entries[1]
-            .writer
-            .as_ref()
-            .map(|w| w.writer_user_id.as_str()),
-        Some("user-bob")
-    );
+    assert_eq!(user_of(fh.entries[1].writer.as_ref()), Some("user-bob"));
 
     let rh: InspectRowHistoryResponse = h.call(
         "tearleads.engine.v1.EngineDocumentService/InspectRowHistory",
@@ -213,20 +199,8 @@ fn proto_oplog_blame_rpcs_return_field_history_row_history_and_tombstones() -> T
     )?;
     assert_eq!(dr.regions.len(), 1);
     assert_eq!(dr.regions[0].text, "secret ");
-    assert_eq!(
-        dr.regions[0]
-            .author
-            .as_ref()
-            .map(|w| w.writer_user_id.as_str()),
-        Some("user-alice")
-    );
-    assert_eq!(
-        dr.regions[0]
-            .deleter
-            .as_ref()
-            .map(|w| w.writer_user_id.as_str()),
-        Some("user-bob")
-    );
+    assert_eq!(user_of(dr.regions[0].author.as_ref()), Some("user-alice"));
+    assert_eq!(user_of(dr.regions[0].deleter.as_ref()), Some("user-bob"));
 
     let drows: InspectDeletedRowsResponse = h.call(
         "tearleads.engine.v1.EngineDocumentService/InspectDeletedRows",
@@ -243,19 +217,69 @@ fn proto_oplog_blame_rpcs_return_field_history_row_history_and_tombstones() -> T
         Some("grace@v2")
     );
     assert_eq!(
-        drows.rows[0]
-            .created_by
-            .as_ref()
-            .map(|w| w.writer_user_id.as_str()),
+        user_of(drows.rows[0].created_by.as_ref()),
         Some("user-alice")
     );
+    assert_eq!(user_of(drows.rows[0].deleted_by.as_ref()), Some("user-bob"));
+    Ok(())
+}
+
+/// The document was made at the first stop. All else happened later.
+#[test]
+fn proto_oplog_blame_rpcs_answer_as_of_the_stop_they_name() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    seed_oplog_rpc_fixture(&mut h)?;
+    let local_id = "oplog-doc-1".to_owned();
+
+    let field: InspectFieldHistoryResponse = h.call(
+        "tearleads.engine.v1.EngineDocumentService/InspectFieldHistory",
+        &InspectFieldHistoryRequest {
+            local_id: local_id.clone(),
+            stop_index: Some(0),
+            field_key: "firstName".to_owned(),
+            ..Default::default()
+        },
+    )?;
+    let values: Vec<_> = field.entries.iter().map(|e| e.value.as_deref()).collect();
     assert_eq!(
-        drows.rows[0]
-            .deleted_by
-            .as_ref()
-            .map(|w| w.writer_user_id.as_str()),
-        Some("user-bob")
+        (field.local_id, values),
+        (local_id.clone(), vec![Some("Ada")])
     );
+
+    let row: InspectRowHistoryResponse = h.call(
+        "tearleads.engine.v1.EngineDocumentService/InspectRowHistory",
+        &InspectRowHistoryRequest {
+            local_id: local_id.clone(),
+            stop_index: Some(0),
+            row_id: "row-1".to_owned(),
+            ..Default::default()
+        },
+    )?;
+    let actions: Vec<_> = row.entries.iter().map(|e| e.action.as_str()).collect();
+    assert_eq!((row.local_id, actions), (local_id.clone(), vec!["created"]));
+
+    let regions: InspectDeletedRegionsResponse = h.call(
+        "tearleads.engine.v1.EngineDocumentService/InspectDeletedRegions",
+        &InspectDeletedRegionsRequest {
+            local_id: local_id.clone(),
+            stop_index: Some(0),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(
+        (regions.local_id, regions.regions),
+        (local_id.clone(), vec![])
+    );
+
+    let rows: InspectDeletedRowsResponse = h.call(
+        "tearleads.engine.v1.EngineDocumentService/InspectDeletedRows",
+        &InspectDeletedRowsRequest {
+            local_id: local_id.clone(),
+            stop_index: Some(0),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!((rows.local_id, rows.rows), (local_id, vec![]));
     Ok(())
 }
 
@@ -268,26 +292,16 @@ fn proto_inspect_document_blame_succeeds_above_100k_chars_unbounded() -> TestRes
     let expected_chars = u64::try_from(body.chars().count())?;
     assert!(expected_chars > 100_000);
 
-    let mut save = SaveDocumentRequest::default();
-    save.local_id = "large-blame-doc".to_owned();
-    save.container_id = Some("ctr-slice-1".to_owned());
-    save.document_kind = Some("note".to_owned());
-    save.runtime_peer_seed = "seed-large-1".to_owned();
-    save.text = Some(body);
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &save,
-    )?;
+    h.save_document(&save_doc_proto_req(
+        "large-blame-doc",
+        "seed-large-1",
+        Some("ctr-slice-1"),
+        None,
+        Some("note"),
+        Some(&body),
+    ))?;
 
-    let resp: InspectDocumentBlameResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectDocumentBlame",
-        &InspectDocumentBlameRequest {
-            local_id: "large-blame-doc".to_owned(),
-            app_kind: None,
-            max_characters: None,
-            stop_index: None,
-        },
-    )?;
+    let resp = h.inspect_blame("large-blame-doc")?;
     let tb = resp
         .blame
         .ok_or("missing blame")?
