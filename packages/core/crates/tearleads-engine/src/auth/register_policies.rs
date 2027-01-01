@@ -287,6 +287,11 @@ pub fn persist_founding_principal_policies<S: StoragePort + ?Sized>(
             state_hash,
             ..
         } = &p.head;
+        let state = p.part("state")?;
+        let payload = p.part("encryptedPayload")?;
+        let projection = p.part("projection")?;
+        let grants = p.part("grants")?;
+        let member_envelopes = p.part("memberEnvelopes")?;
         let _ = pin_principal_policy_owner(tx, principal_type, principal_id, org_id)?;
         let _ = advance_principal_policy_checkpoint(
             tx,
@@ -297,11 +302,6 @@ pub fn persist_founding_principal_policies<S: StoragePort + ?Sized>(
             state_hash,
             now_iso,
         )?;
-        let state = p.part("state")?;
-        let payload = p.part("encryptedPayload")?;
-        let projection = p.part("projection")?;
-        let grants = p.part("grants")?;
-        let member_envelopes = p.part("memberEnvelopes")?;
         let bundle = PrincipalPolicyBundle {
             principal_type: principal_type.clone(),
             principal_id: principal_id.clone(),

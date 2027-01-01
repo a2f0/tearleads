@@ -471,7 +471,8 @@ fn answers_with_unknown_words_or_malformed_values_are_refused() {
     assert_eq!(counts, "counts.checked must be a finite number");
 }
 
-/// The words are those of `packages/validators/src/response/root`.
+/// The words are those of `packages/validators/src/response/root`, and for a billing status
+/// those of `packages/validators/src/response/billing/organizationBilling.ts`.
 #[test]
 fn every_word_of_the_api_is_accepted() {
     for (name, pointer, words) in [
