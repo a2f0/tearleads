@@ -7,8 +7,8 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::containers::upsert_container;
+use tearleads_client::repos::documents::upsert_document;
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
@@ -26,7 +26,6 @@ use tearleads_engine::materializer::{
 };
 use tearleads_engine::sync::hex_lower;
 use tearleads_host::account_store::NativeAccountStore;
-use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::disk_paths::{clear_store, store_location};
 use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
@@ -37,7 +36,10 @@ use zeroize::Zeroizing;
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
 use crate::runner::{NativeHttpFactory, run_cli};
-use crate::test_support::{MockIo, TempDirGuard, TestIdentity, argv, make_identity};
+use crate::test_support::{
+    MockIo, TempDirGuard, TestIdentity, argv, env_with_keys, local_document, local_folder,
+    make_identity,
+};
 
 const NOW: &str = "2026-04-01T12:00:00.000Z";
 
@@ -86,25 +88,7 @@ fn seed_doc(store: &mut NativeAccountStore, spec: &SeedDocSpec<'_>) -> Result<()
     let vv = encode_version_vector(&doc);
     let _ = upsert_document(
         store.db_mut(),
-        &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: spec.local_id.to_owned(),
-            document_id: Some(format!("srv-{}", spec.local_id)),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: vv,
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: NOW.to_owned(),
-        },
+        &local_document(spec.local_id, &format!("srv-{}", spec.local_id), vv, NOW),
     )?;
     append_history_updates(
         store.db_mut(),
@@ -147,21 +131,7 @@ pub(crate) fn seed_rich_account_store(data_dir: &Path, id: &TestIdentity) -> Res
 
     upsert_container(
         store.db_mut(),
-        &ContainerRecord {
-            id: "c-projects".to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
-            system_slot: None,
-            display_name: Some("Projects".to_owned()),
-            icon: None,
-            effective_access_level: "write".to_owned(),
-            root_lane_member: true,
-            local_created_at: NOW.to_owned(),
-            local_updated_at: NOW.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
+        &local_folder("c-projects", "org-1", "Projects", NOW),
     )?;
 
     let blob_payload = b"hello-encrypted-attachment-bytes";
@@ -238,14 +208,7 @@ pub(crate) fn make_saved_env(
         },
         &Zeroizing::new(id.phrase.clone()),
     )?;
-    Ok(CliEnv {
-        key_store,
-        http_factory: NativeHttpFactory,
-        data_dir: Some(data_dir),
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    })
+    Ok(env_with_keys(key_store, NativeHttpFactory, Some(data_dir)))
 }
 
 /// The folder "Projects" waits to be moved, and a file that is gone to be uploaded.

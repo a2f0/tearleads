@@ -90,12 +90,15 @@ test("Lift suspension reads Lifting... and is disabled until the lift settles", 
     fireEvent.click(toolbar.getByRole("button", { name: "Lift suspension" }));
     const lifting = toolbar.getByRole("button", { name: "Lifting..." });
     expect((lifting as HTMLButtonElement).disabled).toBe(true);
+    // The toolbar button is an icon, so the view says it too.
+    expect(view.getByRole("status").textContent).toBe("Lifting...");
 
     await act(async () =>
       held.resolve({ data: { ...ROOT_IDENTITY, suspendedAt: null }, ok: true }),
     );
     const lift = toolbar.getByRole("button", { name: "Lift suspension" });
     expect((lift as HTMLButtonElement).disabled).toBe(false);
+    expect(view.queryByRole("status")).toBeNull();
   } finally {
     spy.mockRestore();
   }

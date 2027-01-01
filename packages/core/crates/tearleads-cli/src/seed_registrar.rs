@@ -3,18 +3,11 @@
 
 use tearleads_client::ports::{ClockPort, StringMap};
 use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
-use tearleads_engine::auth::register::{
-    ProvisionedSystemContainerSpec, RegisterUserInput, RegisterUserOutcome, RegisteredIdentity,
-    register_user,
-};
-use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::auth::register::RegisteredIdentity;
 use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::roster::{MemberRegistrar, RegisteredSeedMember};
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::auth::{
-    AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
-};
+use tearleads_engine::sync::auth::AuthenticatedSession;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_host::account_store::NativeAccountStore;
@@ -22,12 +15,12 @@ use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
 
 use crate::cmd_register::{
-    TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME, TRASH_SLOT_NAMESPACE, agree_to_legal_terms,
-    cli_device_descriptor, is_unknown_account_error, verify_authenticated_account,
+    AccountRegistration, agree_to_legal_terms, is_unknown_account_error, register_identity,
+    verify_authenticated_account,
 };
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase, printable,
+    CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase, sign_in, sign_out,
 };
 use crate::online_sync_policy::{pin_self_identity, sync_own_device_chain};
 use crate::trace::{Tracer, TracingHttpPort};
@@ -59,19 +52,7 @@ where
     let raw_http = http_factory.create(api_origin)?;
     let mut http = TracingHttpPort::new(raw_http, api_origin, tracer.clone());
     let mut client = crate::io_ctx::new_cli_sync_client(api_origin, &mut http, &clock, tracer)?;
-    let auth = match tracer.span("sign in", || {
-        authenticate_with_signing_key(
-            &mut client,
-            &mut rng,
-            &derived.keys.signing_public_key,
-            &derived.keys.signing_secret_key,
-            &AuthenticateOptions {
-                user_id: expected_user_id,
-                ..AuthenticateOptions::default()
-            },
-        )
-        .map_err(CliError::from)
-    }) {
+    let auth = match sign_in(&mut client, &mut rng, derived, expected_user_id, tracer) {
         Ok(auth) => auth,
         Err(err) => {
             tracer.flush(io);
@@ -79,15 +60,7 @@ where
         }
     };
     let result = work(&mut client, &auth, &mut rng, io);
-    let logout_res = tracer.span("sign out", || {
-        logout_session(&mut client).map_err(CliError::from)
-    });
-    tracer.flush(io);
-    if let Err(logout_err) = logout_res {
-        let _ = io.write_stderr_line(&printable(&format!(
-            "Warning: failed to revoke CLI session via POST /auth/logout: {logout_err}"
-        )));
-    }
+    sign_out(&mut client, tracer, io);
     result
 }
 
@@ -284,61 +257,20 @@ fn register_member_account<F: HttpPortFactory, I: CliIo>(
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<RegisteredIdentity, CliError> {
-    let clock = NativeClock;
-    let mut rng = NativeRng;
-    let raw_http = http_factory.create(api_origin)?;
-    let mut http = TracingHttpPort::new(raw_http, api_origin, tracer.clone());
-    let mut client = crate::io_ctx::new_cli_sync_client(api_origin, &mut http, &clock, tracer)?;
-
-    let now_ms = i64::try_from(clock.now_ms()).unwrap_or(i64::MAX);
-    let now_iso = clock.now_iso();
-    let mut store =
-        NativeAccountStore::open_ephemeral(target, &derived.signing_fingerprint, now_ms)?;
-    let root_keys = RootKeyMaterial {
-        signing_public_key: derived.keys.signing_public_key.clone(),
-        signing_secret_key: derived.keys.signing_secret_key.clone(),
-        recovery_public_key: derived.keys.encapsulation_public_key.clone(),
-        recovery_secret_key: derived.keys.encapsulation_secret_key.clone(),
-    };
-    let device_descriptor = cli_device_descriptor();
-    let system_containers = [ProvisionedSystemContainerSpec {
-        slot_namespace: TRASH_SLOT_NAMESPACE.to_owned(),
-        name: TRASH_CONTAINER_NAME.to_owned(),
-        icon: Some(TRASH_CONTAINER_ICON.to_owned()),
-    }];
-    let crypto = PureRustBulkCrypto;
-    let input = RegisterUserInput {
-        root_keys: &root_keys,
-        accepted_legal_terms_version,
-        user_id: None,
-        root_container_id: None,
-        device_label: None,
-        device_descriptor: Some(&device_descriptor),
-        organization_profile_name: None,
-        roster_profile_nickname: None,
-        system_containers: &system_containers,
-        now_iso: &now_iso,
-    };
-
-    let outcome = tracer.span("register member", || {
-        register_user(store.db_mut(), &mut client, &crypto, &mut rng, &input)
-            .map_err(CliError::from)
-    });
-    store.close_now();
-    tracer.flush(io);
-
-    match outcome? {
-        RegisterUserOutcome::Registered(registered) => Ok(*registered),
-        RegisterUserOutcome::LegalTermsOutdated {
-            accepted_version,
-            message,
-        } => Err(CliError::Runtime(format!(
-            "legal terms version {accepted_version} is outdated ({message}); update tearleads to review and accept the current Privacy Policy and Terms of Service"
-        ))),
-        RegisterUserOutcome::DuplicateSigningKey { message } => Err(CliError::Runtime(format!(
-            "the API refused registration because this recovery key is already registered ({message})"
-        ))),
-    }
+    register_identity(
+        http_factory,
+        NativeClock,
+        &mut NativeRng,
+        &AccountRegistration {
+            target,
+            api_origin,
+            derived,
+            accepted_legal_terms_version,
+            span: "register member",
+        },
+        tracer,
+        io,
+    )
 }
 
 fn resolve_member_device_state<S, H, K>(

@@ -25,24 +25,19 @@ use tearleads_engine::auth::device_enrollment::self_pin_root_identity;
 use tearleads_engine::auth::device_management::{ListUserDevicesInput, list_user_devices};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_host::account_store::NativeAccountStore;
-use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
-use tearleads_host::identity_store::RecoveryKeyStore;
-use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
 
 use crate::cmd_register::cli_device_descriptor;
 use crate::error::CliError;
-use crate::io_ctx::{
-    CliEnv, HttpPortFactory, derive_identity_from_phrase, with_authenticated_session,
-};
+use crate::io_ctx::{HttpPortFactory, derive_identity_from_phrase, with_authenticated_session};
 use crate::keepass::{
     KeepassCredentials, KeepassOutputEntry, KeepassOutputGroup, KeepassWriteOptions,
     read_keepass_database, write_keepass_database,
 };
 use crate::keepass_tests::FAST_TEST_KDF;
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, argv};
+use crate::test_support::{MockIo, argv, empty_env};
 use crate::trace::Tracer;
 
 pub(crate) struct LiveOriginHttpFactory(pub(crate) String);
@@ -144,14 +139,10 @@ fn live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout() {
     let alice_phrase = unique_phrase(0xA1);
     let bob_phrase = unique_phrase(0xB2);
 
-    let mut env = CliEnv {
-        key_store: RecoveryKeyStore::new(MemoryKeychain::new()),
-        http_factory: LiveOriginHttpFactory(origin.clone()),
-        data_dir: Some(data_dir.clone()),
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    let mut env = empty_env(
+        LiveOriginHttpFactory(origin.clone()),
+        Some(data_dir.clone()),
+    );
 
     // 1. Register Alice & Bob (saving both via keychain), inspect identities, and switch.
     for (name, phrase) in [("alice", &alice_phrase), ("bob", &bob_phrase)] {

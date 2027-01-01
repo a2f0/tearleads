@@ -11,14 +11,15 @@ use tearleads_proto::engine::v1::{
     CopyDocumentRequest, CopyDocumentResponse, DeleteBlobRequest, DeleteBlobResponse,
     DocumentAttachmentInput, DocumentRowInput, InstallBlobKeyRequest, InstallBlobKeyResponse,
     ListDocumentsRequest, ListDocumentsResponse, NullableStringValue, ReadDocumentRequest,
-    ReadDocumentResponse, SaveDocumentRequest, SaveDocumentResponse, WriteBlobRequest,
-    WriteBlobResponse, document_raw_field_value,
+    ReadDocumentResponse, SaveDocumentRequest, WriteBlobRequest, WriteBlobResponse,
+    document_raw_field_value,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
 use crate::documents::tests_proto_documents::doc_rpc;
 use crate::host_bridge::HostStoragePort;
+use crate::test_host::save_doc_proto_req;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const PLAN: &[u8] = b"the plan";
@@ -112,7 +113,7 @@ fn world() -> TestRes<ProtoHarness> {
     ];
     request.runtime_peer_seed = "seed".to_owned();
     request.user_id = Some("user-1".to_owned());
-    let _: SaveDocumentResponse = h.call(&doc_rpc("SaveDocument"), &request)?;
+    h.save_document(&request)?;
     Ok(h)
 }
 
@@ -263,16 +264,14 @@ fn a_copy_finds_a_file_that_the_row_does_not_name() -> TestRes {
 #[test]
 fn a_copy_takes_the_length_from_the_file() -> TestRes {
     let mut h = world()?;
-    let mut request = SaveDocumentRequest::default();
-    request.local_id = "source".to_owned();
+    let mut request = save_doc_proto_req("source", "seed", None, None, None, None);
     request.attachments = vec![DocumentAttachmentInput {
         slot_id: "slot-wrong".to_owned(),
         storage_key: None,
         byte_length: 1,
         ..attachment("slot-wrong", "wrong.txt", &plan_key(), PLAN)?
     }];
-    request.runtime_peer_seed = "seed".to_owned();
-    let _: SaveDocumentResponse = h.call(&doc_rpc("SaveDocument"), &request)?;
+    h.save_document(&request)?;
 
     let (local_id, skipped) = copy(&mut h)?;
 

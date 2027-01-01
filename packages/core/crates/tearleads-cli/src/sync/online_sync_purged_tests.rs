@@ -36,6 +36,7 @@ use crate::online_sync_mock_crypto::{
 use crate::online_sync_mock_docs::{MockSyncDataset, build_dataset};
 use crate::sync_transfer::PersonalAccountContext;
 use crate::sync_transfer_doc_read::read_subtree_documents;
+use crate::test_support::local_folder;
 use crate::trace::Tracer;
 
 fn fixture_author(fx: &CryptoFixture) -> ContainerMutationAuthor {
@@ -226,19 +227,12 @@ fn read_subtree_documents_omits_purged_doc_while_returning_live_sibling() {
     let tracer = Tracer::disabled();
 
     let child_ctr = ContainerRecord {
-        id: CTR_CHILD.to_owned(),
-        organization_id: ORG_PERSONAL.to_owned(),
         parent_id: Some(CTR_ROOT.to_owned()),
-        metadata_document_id: None,
-        system_slot: None,
-        display_name: Some("Projects".to_owned()),
-        icon: None,
         effective_access_level: "admin".to_owned(),
         root_lane_member: false,
-        local_created_at: NOW.to_owned(),
-        local_updated_at: NOW.to_owned(),
         server_created_at: Some(NOW.to_owned()),
         server_updated_at: Some(NOW.to_owned()),
+        ..local_folder(CTR_CHILD, ORG_PERSONAL, "Projects", NOW)
     };
     let mut account = PersonalAccountContext {
         root_id: CTR_ROOT.to_owned(),

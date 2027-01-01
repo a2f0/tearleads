@@ -10,8 +10,7 @@ use tearleads_proto::engine::v1::{
     InspectBackupResponse, InstallBlobKeyRequest, InstallBlobKeyResponse,
     OpenDocumentSessionRequest, OpenDocumentSessionResponse, ReadBackupExportChunkRequest,
     ReadBackupExportChunkResponse, ReadBlobRequest, ReadBlobResponse, RestoreBackupRequest,
-    RestoreBackupResponse, SaveDocumentResponse, UpsertContainerRequest, UpsertContainerResponse,
-    WriteBlobRequest, WriteBlobResponse,
+    RestoreBackupResponse, UpsertContainerRequest, WriteBlobRequest, WriteBlobResponse,
 };
 use tearleads_proto::v1::ErrorCode;
 use tearleads_viewmodels::slice::SliceId;
@@ -59,15 +58,12 @@ fn seed_backup_source() -> Result<ProtoHarness, Box<dyn std::error::Error>> {
         },
     )?;
     let sha = tearleads_engine::sync::hex_lower(&tearleads_core::hash::sha256_bytes(&payload));
-    let _: UpsertContainerResponse = h.call(
-        "tearleads.engine.v1.EngineContainerService/UpsertContainer",
-        &UpsertContainerRequest {
-            id: "ctr-bk".to_owned(),
-            organization_id: "org-bk".to_owned(),
-            display_name: Some("Backups".to_owned()),
-            ..UpsertContainerRequest::default()
-        },
-    )?;
+    h.upsert_container(&UpsertContainerRequest {
+        id: "ctr-bk".to_owned(),
+        organization_id: "org-bk".to_owned(),
+        display_name: Some("Backups".to_owned()),
+        ..UpsertContainerRequest::default()
+    })?;
     let mut save_req = save_doc_proto_req(
         "doc-bk",
         "proto-bk-seed",
@@ -85,10 +81,7 @@ fn seed_backup_source() -> Result<ProtoHarness, Box<dyn std::error::Error>> {
         u64::try_from(payload.len())?,
         &sha,
     )];
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &save_req,
-    )?;
+    h.save_document(&save_req)?;
     Ok(h)
 }
 
@@ -96,10 +89,7 @@ fn seed_restore_target_with_session() -> Result<ProtoHarness, Box<dyn std::error
     let mut dst = ProtoHarness::open_migrated()?;
     install_backup_key(&mut dst)?;
     let save_req = save_doc_proto_req("stale-doc", "s", Some("ctr-old"), None, None, Some("old"));
-    let _: SaveDocumentResponse = dst.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &save_req,
-    )?;
+    dst.save_document(&save_req)?;
     let mut open_req = OpenDocumentSessionRequest::default();
     open_req.local_id = "stale-doc".to_owned();
     open_req.runtime_peer_seed = "s".to_owned();

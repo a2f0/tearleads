@@ -1,4 +1,5 @@
 import type { OrganizationDirectoryUser } from "@tearleads/client-sdk";
+import { useState } from "react";
 import { MiniAppButton } from "../../../components/mini-app/MiniAppLayout";
 import { ORG_MANAGER_LABELS } from "../labels";
 
@@ -26,10 +27,21 @@ export function RosterTwoFactorToggle({
     "status" | "twoFactorRequired" | "userId"
   >;
 }) {
+  // `mutating` covers every change in the organization; only this one spins.
+  const [changing, setChanging] = useState(false);
+  const change = async () => {
+    setChanging(true);
+    try {
+      await requirement.set(user.userId, !user.twoFactorRequired);
+    } finally {
+      setChanging(false);
+    }
+  };
   return (
     <MiniAppButton
       disabled={requirement.mutating || user.status !== "active"}
-      onClick={() => void requirement.set(user.userId, !user.twoFactorRequired)}
+      loading={changing}
+      onClick={() => void change()}
       type="button"
       variant="ghost"
     >

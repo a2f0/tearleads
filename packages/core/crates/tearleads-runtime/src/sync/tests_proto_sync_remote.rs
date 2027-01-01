@@ -10,14 +10,14 @@ use tearleads_proto::engine::v1::{
     GetSyncStatusRequest, GetSyncStatusResponse, OrgManagerSliceParams,
     RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse,
     RemoteOrgWorkflowRequest, RemoteRootAdminRequest, RemoteRootAdminResponse, RootAdminOperation,
-    RuntimeSliceParams, SaveDocumentRequest, SaveDocumentResponse, SyncAuthorCredentials,
-    SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest,
-    SyncDeliverHttpResponseResponse, SyncHttpHeader, SyncInitRequest, SyncInitResponse,
-    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLifecycle,
-    SyncLoginWsTicket, SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest,
-    SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest,
-    SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse, SyncQueuesSliceParams,
-    SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
+    RuntimeSliceParams, SyncAuthorCredentials, SyncDeliverHttpErrorRequest,
+    SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse,
+    SyncHttpHeader, SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
+    SyncInstallCredentialsResponse, SyncLifecycle, SyncLoginWsTicket, SyncLogoutRequest,
+    SyncLogoutResponse, SyncOnTimerRequest, SyncOnTimerResponse, SyncOnWsCloseRequest,
+    SyncOnWsCloseResponse, SyncOnWsFrameRequest, SyncOnWsFrameResponse, SyncOnWsOpenRequest,
+    SyncOnWsOpenResponse, SyncQueuesSliceParams, SyncRefreshRootLaneRequest,
+    SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
     SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest, SyncRequestCrawlResponse,
     SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncSetOnlineRequest,
     SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse, SyncStatus,
@@ -28,6 +28,7 @@ use tearleads_proto::engine::v1::{
 use tearleads_proto::v1::ErrorCode;
 
 use crate::containers::tests_proto_containers::TestRes;
+use crate::test_host::save_doc_proto_req;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 fn slice_rpc(name: &str) -> String {
@@ -185,17 +186,14 @@ fn slice_service_get_slice_snapshot_covers_all_ten_slices() -> TestRes<()> {
         "tearleads.engine.v1.EngineContainerService/BootstrapLocalRootContainer",
         &boot_sl,
     )?;
-    let mut save_req = SaveDocumentRequest::default();
-    save_req.local_id = "doc-sl".to_owned();
-    save_req.document_kind = Some("note".to_owned());
-    save_req.container_id = Some("root-sl".to_owned());
-    save_req.organization_id = Some("org-sl".to_owned());
-    save_req.runtime_peer_seed = "seed-sl".to_owned();
-    save_req.text = Some("Hello slice".to_owned());
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &save_req,
-    )?;
+    h.save_document(&save_doc_proto_req(
+        "doc-sl",
+        "seed-sl",
+        Some("root-sl"),
+        Some("org-sl"),
+        Some("note"),
+        Some("Hello slice"),
+    ))?;
 
     for (params, expected_slice) in slice_snapshot_cases() {
         let resp: GetSliceSnapshotResponse = h.call(

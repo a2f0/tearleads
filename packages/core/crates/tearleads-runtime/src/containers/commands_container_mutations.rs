@@ -243,6 +243,12 @@ pub(crate) fn ensure_intent_not_in_flight(
     Ok(())
 }
 
+/// Forgets that earlier moves of a folder were refused, and sends what now waits.
+fn replay_moves_of(state: &mut WasmEngineState, container_id: &str) {
+    clear_refused_move_for_state(state, LocalIntentLane::ContainerMove, container_id);
+    auto_enqueue_local_intents(state);
+}
+
 /// Shared execution core for `moveContainer`.
 #[inline(never)]
 pub(crate) fn move_container_core<H: EngineHostCallbacks>(
@@ -278,8 +284,7 @@ pub(crate) fn move_container_core<H: EngineHostCallbacks>(
     .map_err(|e| map_editing_error(&e))?;
     // Moving or re-targeting the folder clears any prior refusal backoff and wakes replay.
     if res.moved || res.intent_enqueued {
-        clear_refused_move_for_state(state, LocalIntentLane::ContainerMove, container_id);
-        auto_enqueue_local_intents(state);
+        replay_moves_of(state, container_id);
     }
     Ok(res)
 }
@@ -304,8 +309,7 @@ pub(crate) fn cancel_container_move_core<H: EngineHostCallbacks>(
     let res = cancel_container_move(&mut storage, &mut rng, container_id, &now_iso)
         .map_err(|e| map_editing_error(&e))?;
     if res.cancelled {
-        clear_refused_move_for_state(state, LocalIntentLane::ContainerMove, container_id);
-        auto_enqueue_local_intents(state);
+        replay_moves_of(state, container_id);
     }
     Ok(res)
 }

@@ -14,14 +14,10 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
     find_document_by_server_id, list_document_container_links, replace_document_container_links,
 };
-use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
-    list_queued_history_updates,
-};
+use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::typed_places::choose_folders;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::crdt::{encode_base64, get_import_blob_metadata};
 use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, set_container_primary_document};
 use tearleads_engine::seed::deterministic::derive_stable_document_id;
 use tearleads_engine::seed::documents::ContinuityFolder;
@@ -29,13 +25,13 @@ use tearleads_engine::seed::prepare_org_profile_rename_delta;
 use tearleads_engine::seed::runner::SeedContinuityOnlineReport;
 use tearleads_engine::seed::spec::LoadedContinuityAssets;
 use tearleads_engine::sync::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
-use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, RecordWriter};
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::targets::TargetName;
 
+use crate::cmd_seed_additions_doc::queue_local_delta;
 use crate::cmd_seed_external_shares::provision_external_shares_online;
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory};
@@ -54,8 +50,8 @@ pub(crate) struct SeedV9Report {
     pub(crate) external_share_grants: usize,
 }
 
-/// Parameters for [`apply_online_v9_enhancements`].
-pub(crate) struct SeedV9Params<'a> {
+/// What one `tearleads seed` run was asked to do, and for which account.
+pub(crate) struct SeedSessionParams<'a> {
     pub(crate) target: TargetName,
     pub(crate) api_origin: &'a str,
     pub(crate) derived: &'a DerivedIdentity,
@@ -87,7 +83,7 @@ pub(crate) fn apply_online_v9_enhancements<H, K, R, F, I>(
     clients: &mut V9EnhancementClients<'_, '_, H, K, R>,
     seed_report: &SeedContinuityOnlineReport,
     http_factory: &F,
-    params: &SeedV9Params<'_>,
+    params: &SeedSessionParams<'_>,
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<SeedV9Report, CliError>
@@ -192,27 +188,7 @@ where
         return Ok(false);
     }
     if let Some(delta_bytes) = delta_bytes {
-        let meta =
-            get_import_blob_metadata(&delta_bytes).map_err(|e| CliError::Runtime(e.to_string()))?;
-        let update_id = random_uuid_v4(rng)?;
-        append_history_updates(
-            store.db_mut(),
-            &[DocumentHistoryUpdate {
-                id: format!("local:{update_id}"),
-                app_kind: DOCUMENTS_APP_KIND.to_owned(),
-                local_id: local_id.clone(),
-                update_data: encode_base64(&delta_bytes),
-                created_at: now_iso.to_owned(),
-                state: HistoryUpdateState::QueuedLocal {
-                    update_id,
-                    partial: Some(PartialVersionRange {
-                        start_version_vector: meta.partial_start_version_vector,
-                        end_version_vector: meta.partial_end_version_vector,
-                    }),
-                    rekey_count: 0,
-                },
-            }],
-        )?;
+        queue_local_delta(store, rng, &local_id, &delta_bytes, now_iso)?;
     }
     let _ = account.sync.sync_single_document(
         &mut CliSyncPorts::new(store.db_mut(), client, &crypto, rng),

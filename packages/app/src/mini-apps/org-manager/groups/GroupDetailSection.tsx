@@ -253,25 +253,32 @@ export function GroupDetailSection({
               <MiniAppSectionHeading>
                 {ORG_MANAGER_LABELS.members}
               </MiniAppSectionHeading>
-              <GroupMembers
-                canMutateGroup={canMutateSelectedGroup}
-                // Per group, so an open member menu never carries over to
-                // another group that holds the same user.
-                key={selectedGroup.groupId}
-                members={members?.members ?? []}
-                mutating={mutating}
-                openRosterUser={openRosterUser}
-                profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-                protectedUserId={getProtectedUserId(selectedGroup, directory)}
-                protectSelf={selectedGroup.isBuiltin}
-                removeMember={(removedUserId) =>
-                  void memberAction.remove(removedUserId, () =>
-                    removeMember(removedUserId),
-                  )
-                }
-                removingUserId={memberAction.removingUserId}
-                userId={userId}
-              />
+              {!members && pending ? (
+                <MiniAppStatePanel
+                  busy
+                  title={ORG_MANAGER_LABELS.loadingGroupMembers}
+                />
+              ) : (
+                <GroupMembers
+                  canMutateGroup={canMutateSelectedGroup}
+                  // Per group, so an open member menu never carries over to
+                  // another group that holds the same user.
+                  key={selectedGroup.groupId}
+                  members={members?.members ?? []}
+                  mutating={mutating}
+                  openRosterUser={openRosterUser}
+                  profileDisplayNamesByUserId={profileDisplayNamesByUserId}
+                  protectedUserId={getProtectedUserId(selectedGroup, directory)}
+                  protectSelf={selectedGroup.isBuiltin}
+                  removeMember={(removedUserId) =>
+                    void memberAction.remove(removedUserId, () =>
+                      removeMember(removedUserId),
+                    )
+                  }
+                  removingUserId={memberAction.removingUserId}
+                  userId={userId}
+                />
+              )}
             </MiniAppSection>
           </>
         ) : null}

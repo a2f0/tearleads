@@ -1,26 +1,20 @@
 use std::collections::BTreeMap;
 
-use tearleads_client::repos::document_attribution::{
-    AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
-    TransparencyProofCoords, replace_document_verified_attribution,
-};
-use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_proto::engine::v1::{
     ApplyDocumentSessionEditRequest, ApplyDocumentSessionEditResponse, ApplySessionEditOperation,
     ContactsSliceParams, DocumentHistorySliceParams, DocumentSessionCommitMode,
     DocumentSessionEdit, DocumentSessionSliceParams, ExplorerSliceParams, GetSliceSnapshotRequest,
-    GetSliceSnapshotResponse, InspectDocumentBlameRequest, InspectDocumentBlameResponse,
-    InspectDocumentHistoryRequest, InspectDocumentHistoryResponse, ListDocumentAttributionRequest,
-    ListDocumentAttributionResponse, ListSliceRevisionsRequest, ListSliceRevisionsResponse,
-    MigrateSchemaRequest, MigrateSchemaResponse, NullableStringValue, OpenDocumentSessionRequest,
-    OpenDocumentSessionResponse, SaveDocumentRequest, SaveDocumentResponse, SetOrgSyncPauseRequest,
-    SetOrgSyncPauseResponse, SetTextSessionEdit, UpsertContainerRequest, UpsertContainerResponse,
+    GetSliceSnapshotResponse, InspectDocumentHistoryRequest, InspectDocumentHistoryResponse,
+    ListSliceRevisionsRequest, ListSliceRevisionsResponse, MigrateSchemaRequest,
+    MigrateSchemaResponse, NullableStringValue, OpenDocumentSessionRequest,
+    OpenDocumentSessionResponse, SaveDocumentRequest, SetOrgSyncPauseRequest,
+    SetOrgSyncPauseResponse, SetTextSessionEdit, UpsertContainerRequest,
     apply_document_session_edit_request, document_session_edit, get_slice_snapshot_request,
     get_slice_snapshot_response,
 };
 
 use crate::containers::tests_proto_containers::TestRes;
-use crate::host_bridge::HostStoragePort;
+use crate::tests_proto_calls::record_alice_as_writer;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(crate) fn slice_rev_map(h: &mut ProtoHarness) -> TestRes<BTreeMap<String, u64>> {
@@ -49,15 +43,12 @@ pub(crate) fn assert_bumped_only(
 }
 
 pub(crate) fn upsert_slice_folder(h: &mut ProtoHarness) -> TestRes<()> {
-    let _: UpsertContainerResponse = h.call(
-        "tearleads.engine.v1.EngineContainerService/UpsertContainer",
-        &UpsertContainerRequest {
-            id: "ctr-slice-1".to_owned(),
-            organization_id: "org-slice-1".to_owned(),
-            display_name: Some("Slice Folder".to_owned()),
-            ..Default::default()
-        },
-    )?;
+    h.upsert_container(&UpsertContainerRequest {
+        id: "ctr-slice-1".to_owned(),
+        organization_id: "org-slice-1".to_owned(),
+        display_name: Some("Slice Folder".to_owned()),
+        ..Default::default()
+    })?;
     Ok(())
 }
 
@@ -86,10 +77,7 @@ fn save_doc_proto(
     req.runtime_peer_seed = "slice-seed-1".to_owned();
     req.text = text.map(str::to_owned);
     req.fields = fields;
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &req,
-    )?;
+    h.save_document(&req)?;
     Ok(())
 }
 
@@ -238,27 +226,6 @@ fn proto_slice_revisions_isolate_stage_only_session_edits_and_snapshots() -> Tes
     Ok(())
 }
 
-fn seed_alice_note_attribution(h: &ProtoHarness, local_id: &str, peer_id: String) -> TestRes<()> {
-    let mut storage = HostStoragePort::new(&h.host);
-    replace_document_verified_attribution(
-        &mut storage,
-        DOCUMENTS_APP_KIND,
-        local_id,
-        &[IncomingAttributionUpdate {
-            update_id: "upd-attr-1".to_owned(),
-            writer_user_id: "user-alice".to_owned(),
-            writer_device_id: "dev-alice".to_owned(),
-            writer_key_fingerprint: "fp-alice".to_owned(),
-            authority_kind: AttributionAuthorityKind::Direct,
-            signed_at: "2026-04-10T10:00:00Z".to_owned(),
-            server_created_at: "2026-04-10T10:00:01Z".to_owned(),
-            transparency: TransparencyProofCoords::default(),
-            spans: vec![IncomingAttributionSpan::plain(peer_id, 0, 17)],
-        }],
-    )?;
-    Ok(())
-}
-
 fn assert_note_slices_include_alice_attribution(
     h: &mut ProtoHarness,
     local_id: &str,
@@ -356,15 +323,9 @@ fn proto_slices_and_list_document_attribution_read_sqlite_ledger() -> TestRes<()
     };
     assert_eq!(slice_before.attribution_spans.len(), 0);
 
-    seed_alice_note_attribution(&h, "note-attr-1", peer_id.clone())?;
+    record_alice_as_writer(&h.host, "note-attr-1", peer_id.clone(), 17)?;
 
-    let listed: ListDocumentAttributionResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/ListDocumentAttribution",
-        &ListDocumentAttributionRequest {
-            local_id: "note-attr-1".to_owned(),
-            app_kind: None,
-        },
-    )?;
+    let listed = h.list_attribution("note-attr-1")?;
     assert_eq!(listed.local_id, "note-attr-1");
     assert_eq!(listed.spans.len(), 1);
     assert_eq!(listed.spans[0].writer_user_id, "user-alice");
@@ -381,15 +342,7 @@ fn proto_slices_and_list_document_attribution_read_sqlite_ledger() -> TestRes<()
         Some("user-alice")
     );
 
-    let blame: InspectDocumentBlameResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/InspectDocumentBlame",
-        &InspectDocumentBlameRequest {
-            local_id: "note-attr-1".to_owned(),
-            stop_index: None,
-            app_kind: None,
-            max_characters: None,
-        },
-    )?;
+    let blame = h.inspect_blame("note-attr-1")?;
     let report = blame.blame.ok_or("missing blame report")?;
     assert_eq!(report.contributors.len(), 1);
     assert_eq!(report.contributors[0].writer_user_id, "user-alice");

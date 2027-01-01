@@ -9,6 +9,9 @@ export const ORG_MANAGER_BUSY_LABELS = {
     "Generating the group's keys and signing its policy.",
   creatingOrganizationDescription:
     "Generating the organization's keys and setting up its root folder.",
+  deletingGroup: "Deleting group...",
+  deletingGroupDescription:
+    "Signing the group's removal and updating who has access.",
   disablingUser: "Disabling user...",
   disablingUserDescription:
     "Removing the user from every group and rotating the groups' keys.",

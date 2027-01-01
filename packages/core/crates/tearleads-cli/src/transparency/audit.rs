@@ -91,7 +91,6 @@ pub(super) fn run_transparency_audit<K: KeychainBackend, F: HttpPortFactory, I: 
 ) -> Result<(), CliError> {
     let cred = resolve_credential(env, global, io)?;
     let api_origin = resolve_api_origin(env, global).to_owned();
-    let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let mut store = open_sync_account_store(env, global, &cred)?;
     let clock = env.clock;
 
@@ -99,7 +98,7 @@ pub(super) fn run_transparency_audit<K: KeychainBackend, F: HttpPortFactory, I: 
         env,
         &api_origin,
         &cred.derived,
-        expected_uid.as_deref(),
+        cred.user_id(),
         tracer,
         io,
         |client, _auth, _rng| {

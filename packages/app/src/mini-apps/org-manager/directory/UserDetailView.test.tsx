@@ -5,6 +5,7 @@ import {
   WindowMenuProvider,
 } from "@tearleads/windowing";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -263,7 +264,8 @@ test("an edit request starts one edit, and is then done with", async () => {
   expect(startedCount).toBe(1);
 });
 
-test("an administrator requires two-factor of an active member", () => {
+test("an administrator requires two-factor of an active member", async () => {
+  const held = Promise.withResolvers<void>();
   const activeDetail: NamedUserDetail = {
     ...detail,
     user: {
@@ -280,15 +282,23 @@ test("an administrator requires two-factor of an active member", () => {
       mutating: false,
       set: async (userId, required) => {
         requested.push([userId, required]);
+        await held.promise;
       },
     },
   });
 
   expect(view.getByText(ORG_MANAGER_LABELS.twoFactorNotRequired)).toBeTruthy();
-  fireEvent.click(
-    view.getByRole("button", { name: ORG_MANAGER_LABELS.twoFactorRequire }),
-  );
+  const toggle = view.getByRole("button", {
+    name: ORG_MANAGER_LABELS.twoFactorRequire,
+  }) as HTMLButtonElement;
+  fireEvent.click(toggle);
   expect(requested).toEqual([[activeDetail.user.userId, true]]);
+  expect(toggle.getAttribute("aria-busy")).toBe("true");
+  expect(toggle.disabled).toBe(true);
+
+  await act(async () => held.resolve());
+  expect(toggle.getAttribute("aria-busy")).not.toBe("true");
+  expect(toggle.disabled).toBe(false);
 });
 
 test("a member sees the two-factor requirement without a control", () => {

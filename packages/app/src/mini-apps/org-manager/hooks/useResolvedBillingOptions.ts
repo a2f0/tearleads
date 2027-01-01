@@ -8,6 +8,7 @@ import {
 } from "../billing/billingActionScope";
 import {
   type BillingOptionsErrorKind,
+  type BillingOptionsRetry,
   type BillingOptionsState,
   useBillingOptions,
 } from "./useBillingOptions";
@@ -16,8 +17,8 @@ interface ResolvedBillingOptions {
   readonly actionStateMatches: boolean;
   readonly optionsErrorKind: BillingOptionsErrorKind;
   readonly optionsMatch: boolean;
+  readonly optionsRetry: BillingOptionsRetry;
   readonly purchaseCanSubscribe: boolean;
-  readonly retryOptions: () => void;
 }
 
 interface UseResolvedBillingOptionsInput {
@@ -52,7 +53,7 @@ function resolveScopeMatches(input: UseResolvedBillingOptionsInput): {
 export function useResolvedBillingOptions(
   input: UseResolvedBillingOptionsInput,
 ): ResolvedBillingOptions {
-  const retryOptions = useBillingOptions({
+  const optionsRetry = useBillingOptions({
     actionIdle:
       !scopeMatches(input.actionState, input.currentScope) ||
       input.actionState.busy === null,
@@ -73,10 +74,10 @@ export function useResolvedBillingOptions(
   return {
     ...matches,
     optionsErrorKind,
+    optionsRetry,
     purchaseCanSubscribe:
       input.canSubscribe &&
       (optionsErrorKind === null ||
         (optionsErrorKind === "unavailable" && hasLoadedOptions)),
-    retryOptions,
   };
 }

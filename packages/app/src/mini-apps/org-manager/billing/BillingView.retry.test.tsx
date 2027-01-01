@@ -36,6 +36,15 @@ test("billing option failures expose a retry action", () => {
   expect(retries).toBe(1);
 });
 
+test("a running retry shows on its button, which cannot be pressed again", () => {
+  const view = renderRetryView({ retryingOptions: true });
+  const retry = view.getByRole("button", {
+    name: ORG_MANAGER_LABELS.billingRetryOptions,
+  }) as HTMLButtonElement;
+  expect(retry.getAttribute("aria-busy")).toBe("true");
+  expect(retry.disabled).toBe(true);
+});
+
 test("billing options without a retryable failure hide the retry action", () => {
   const view = renderRetryView({ optionsRetryAvailable: false });
 

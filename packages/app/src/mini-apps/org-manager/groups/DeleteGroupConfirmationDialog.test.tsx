@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { ORG_MANAGER_BUSY_LABELS } from "../grants/busyLabels";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { DeleteGroupConfirmationDialog } from "./DeleteGroupConfirmationDialog";
 
@@ -10,6 +11,7 @@ test("disabled deletion blocks form submission but still allows cancellation", (
   let cancelled = false;
   const view = render(
     <DeleteGroupConfirmationDialog
+      deleting={false}
       disabled
       group={{
         createdAt: "2026-05-20T12:00:00.000Z",
@@ -49,6 +51,7 @@ test("escape cancels even when deletion is disabled and restores opener focus", 
     let cancelCount = 0;
     const view = render(
       <DeleteGroupConfirmationDialog
+        deleting={false}
         disabled
         group={{
           createdAt: "2026-05-20T12:00:00.000Z",
@@ -74,6 +77,7 @@ test("escape cancels even when deletion is disabled and restores opener focus", 
 
     view.rerender(
       <DeleteGroupConfirmationDialog
+        deleting={false}
         disabled
         group={null}
         onCancel={() => undefined}
@@ -89,6 +93,7 @@ test("escape cancels even when deletion is disabled and restores opener focus", 
 test("identifies unreadable groups with the same fallback as the group list", () => {
   const view = render(
     <DeleteGroupConfirmationDialog
+      deleting={false}
       disabled={false}
       group={{
         createdAt: "2026-05-20T12:00:00.000Z",
@@ -108,4 +113,35 @@ test("identifies unreadable groups with the same fallback as the group list", ()
       text.includes(ORG_MANAGER_LABELS.unreadableGroupName),
     ),
   ).toBeTruthy();
+});
+
+test("a running deletion covers the dialog and cannot be dismissed", () => {
+  let cancelCount = 0;
+  const view = render(
+    <DeleteGroupConfirmationDialog
+      deleting
+      disabled
+      group={{
+        createdAt: "2026-05-20T12:00:00.000Z",
+        currentState: null,
+        groupId: "group-1",
+        isBuiltin: false,
+        name: "Operators",
+        nameUnreadable: false,
+        organizationId: "organization-1",
+      }}
+      onCancel={() => {
+        cancelCount += 1;
+      }}
+      onConfirm={() => undefined}
+    />,
+  );
+
+  expect(view.getByText(ORG_MANAGER_BUSY_LABELS.deletingGroup)).toBeTruthy();
+  const cancel = view.getByRole("button", {
+    name: ORG_MANAGER_LABELS.cancel,
+  }) as HTMLButtonElement;
+  expect(cancel.disabled).toBe(true);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(cancelCount).toBe(0);
 });

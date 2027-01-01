@@ -3,7 +3,6 @@ use std::sync::atomic::Ordering;
 
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_host::account_store::NativeAccountStore;
-use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
@@ -14,19 +13,13 @@ use crate::error::CliError;
 use crate::io_ctx::{CliEnv, format_bytes, printable};
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{
-    LoopbackHttpFactory, MockAuthServer, MockIo, TempDirGuard, TestIdentity, argv, make_identity,
+    LoopbackHttpFactory, MockAuthServer, MockIo, TempDirGuard, TestIdentity, argv, empty_env,
+    env_with_keys, local_folder, make_identity,
 };
 
 #[test]
 fn help_version_printable_and_format_bytes() -> Result<(), CliError> {
-    let mut env = CliEnv {
-        key_store: RecoveryKeyStore::new(MemoryKeychain::default()),
-        http_factory: NativeHttpFactory,
-        data_dir: None,
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    let mut env = empty_env(NativeHttpFactory, None);
     let mut io = MockIo::new();
     run_cli(&argv(&["--help"]), &mut env, &mut io)?;
     assert!(io.stdout_str().contains("Virtual Filesystem:"));
@@ -68,17 +61,13 @@ fn login_switch_whoami_orgs_ls_storage_and_lock_safe_logout() -> Result<(), CliE
         ],
     )?;
 
-    let mut env = CliEnv {
-        key_store: RecoveryKeyStore::new(MemoryKeychain::default()),
-        http_factory: LoopbackHttpFactory {
+    let mut env = empty_env(
+        LoopbackHttpFactory {
             loopback_origin: server.origin.clone(),
             expected_origin: TargetName::Development.api_origin().to_owned(),
         },
-        data_dir: Some(tmp.path().to_path_buf()),
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+        Some(tmp.path().to_path_buf()),
+    );
 
     let mut login_io = MockIo::with_secret(&alice.phrase);
     run_cli(
@@ -259,55 +248,24 @@ fn seed_two_org_containers(data_dir: &Path, alice: &TestIdentity) -> Result<(), 
     upsert_container(
         store.db_mut(),
         &ContainerRecord {
-            id: "c-root".to_owned(),
-            organization_id: "org-personal".to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
             system_slot: Some("root".to_owned()),
-            display_name: Some("Root".to_owned()),
-            icon: None,
             effective_access_level: "admin".to_owned(),
-            root_lane_member: true,
-            local_created_at: now.to_owned(),
-            local_updated_at: now.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..local_folder("c-root", "org-personal", "Root", now)
         },
     )?;
     upsert_container(
         store.db_mut(),
         &ContainerRecord {
-            id: "c-work".to_owned(),
-            organization_id: "org-other".to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
-            system_slot: None,
-            display_name: Some("Other Org".to_owned()),
-            icon: None,
             effective_access_level: "read".to_owned(),
-            root_lane_member: true,
-            local_created_at: now.to_owned(),
-            local_updated_at: now.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..local_folder("c-work", "org-other", "Other Org", now)
         },
     )?;
     upsert_container(
         store.db_mut(),
         &ContainerRecord {
-            id: "c-orphan".to_owned(),
-            organization_id: "org-personal".to_owned(),
             parent_id: Some("c-missing-parent".to_owned()),
-            metadata_document_id: None,
-            system_slot: None,
-            display_name: Some("Orphan Folder".to_owned()),
-            icon: None,
-            effective_access_level: "write".to_owned(),
             root_lane_member: false,
-            local_created_at: now.to_owned(),
-            local_updated_at: now.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..local_folder("c-orphan", "org-personal", "Orphan Folder", now)
         },
     )?;
     store.close_now();
@@ -326,14 +284,7 @@ fn whoami_key_stdin_with_production_http_factory_uses_no_keychain_or_disk() -> R
             alice.public_key.clone(),
         )],
     )?;
-    let mut env = CliEnv {
-        key_store: RecoveryKeyStore::new(MemoryKeychain::default()),
-        http_factory: NativeHttpFactory,
-        data_dir: None,
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    let mut env = empty_env(NativeHttpFactory, None);
     let mut io = MockIo::with_secret(&alice.phrase);
     run_cli(
         &argv(&["whoami", "--key-stdin", "--api-url", &server.origin]),
@@ -417,14 +368,7 @@ fn archive_regular_file_guard_and_stdin_size_cap_enforce_limits_before_locking()
         },
         &zeroize::Zeroizing::new(id.phrase.clone()),
     )?;
-    let mut env = CliEnv {
-        key_store,
-        http_factory: NativeHttpFactory,
-        data_dir: Some(data_dir.clone()),
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    let mut env = env_with_keys(key_store, NativeHttpFactory, Some(data_dir.clone()));
     let mut held_lock = NativeAccountStore::open_persistent(
         &data_dir,
         TargetName::Production,
