@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import type { ReactNode } from "react";
 import { useIdentityEngineClient } from "../../../src/providers/engine/useIdentityEngineClient";
@@ -8,11 +8,7 @@ import { useTearleads } from "../../../src/providers/sdk/TearleadsProvider";
 import { type PaneSide, usePaneSide } from "../../../src/shell/pane/dual-pane";
 import { settleAppTestRuntimeInAct } from "../appRuntimeIdle";
 import { waitForPersonalBootstrap } from "../identity/waitForPersonalBootstrap";
-import {
-  listProxiedApiRequests,
-  resetMockServer,
-  useTestApiAppHandlers,
-} from "../msw/server";
+import { listProxiedApiRequests, useTestApiAppHandlers } from "../msw/server";
 import { organizationSwitcherOptions } from "../organizationSwitcherOptions";
 import { requestPath } from "../pane/dualPaneRequestSummary";
 import { waitForCondition } from "../waitForCondition";
@@ -41,12 +37,6 @@ interface AuthVerifyPayload {
   userId?: unknown;
 }
 
-export async function resetDualPaneTestEnvironment(): Promise<void> {
-  cleanup();
-  globalThis.localStorage.clear();
-  await resetMockServer();
-}
-
 export function DualPaneSdkProbe({
   engineClients,
   sdks,
@@ -71,6 +61,11 @@ export function settleDualPaneSync(): Promise<boolean> {
   });
 }
 
+/**
+ * Renders and provisions both panes using whatever MSW handlers the caller
+ * already installed (use this when configuring custom `useTestApiAppHandlers`
+ * options such as `holdRequest`).
+ */
 export async function provisionDualPanes(children?: ReactNode): Promise<{
   readonly leftPane: HTMLElement;
   readonly rightPane: HTMLElement;
@@ -83,7 +78,13 @@ export async function provisionDualPanes(children?: ReactNode): Promise<{
   return { leftPane, rightPane };
 }
 
-export function provisionStandardDualPanes(children?: ReactNode): Promise<{
+/**
+ * Installs the default test API MSW handlers (`useTestApiAppHandlers()`), then
+ * renders and provisions both panes.
+ */
+export function provisionDualPanesWithDefaultHandlers(
+  children?: ReactNode,
+): Promise<{
   readonly leftPane: HTMLElement;
   readonly rightPane: HTMLElement;
 }> {
@@ -118,7 +119,6 @@ export async function recoverSecondaryPaneFromPrimary(input: {
   readonly primaryPane: HTMLElement;
   readonly primaryUserId: string;
   readonly secondaryPane: HTMLElement;
-  readonly timeoutMs?: number;
 }): Promise<void> {
   const recoveryKey = await downloadPaneRecoveryKey(input.primaryPane);
   await generatePaneKeyPairFromMenu(input.secondaryPane);
@@ -128,7 +128,7 @@ export async function recoverSecondaryPaneFromPrimary(input: {
   await waitForCondition(
     () => getPaneUserId(input.secondaryPane) === input.primaryUserId,
     input.errorMessage,
-    input.timeoutMs ?? DUAL_PANE_TEST_TIMEOUT_MS,
+    DUAL_PANE_TEST_TIMEOUT_MS,
   );
 }
 
@@ -136,7 +136,6 @@ export async function openOrgManagerAndExpectOrganizationName(input: {
   readonly errorMessage: string;
   readonly organizationName: string;
   readonly pane: HTMLElement;
-  readonly timeoutMs?: number;
 }): Promise<void> {
   await openOrgManager(input.pane);
   await waitForCondition(
@@ -145,10 +144,13 @@ export async function openOrgManagerAndExpectOrganizationName(input: {
         .queryByRole("combobox", { name: "Organizations" })
         ?.textContent?.includes(input.organizationName) === true,
     input.errorMessage,
-    input.timeoutMs ?? DUAL_PANE_TEST_TIMEOUT_MS,
+    DUAL_PANE_TEST_TIMEOUT_MS,
   );
 }
 
+// Explorer renders each foreign org's roots under a level-2 section heading
+// showing the org's decrypted name once resolved, or a generic "Shared with
+// me" heading until then (`<div role="heading" aria-level="2" class="explorer-sidebar-section-label">`).
 export function explorerSectionHeadings(pane: HTMLElement): string[] {
   return Array.from(
     pane.querySelectorAll(".explorer-sidebar-section-label"),

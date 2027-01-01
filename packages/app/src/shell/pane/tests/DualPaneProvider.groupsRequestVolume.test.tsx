@@ -8,10 +8,7 @@ import {
   getPaneUserId,
   POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
-import {
-  provisionStandardDualPanes,
-  resetDualPaneTestEnvironment,
-} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
+import { provisionDualPanesWithDefaultHandlers } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { addPeerToAdminsGroup } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   capturePostShareSyncBaseline,
@@ -21,6 +18,7 @@ import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
 } from "../../../../test/helpers/msw/server";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import {
   expectProxiedApiRequestBudget,
   type ProxiedApiRequestBudget,
@@ -111,7 +109,7 @@ const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
     "POST /containers/:containerId/recite": 2,
   },
 } satisfies ProxiedApiRequestBudget;
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "adding a peer to the Admins group stays within its network request budget",
@@ -119,7 +117,7 @@ test(
     const trees = new Map<PaneSide, ContainerContentsStore>();
     // Provisioning waits for personal bootstrap so neither pane's own-contact
     // upload is counted as an Org Manager request below.
-    const { leftPane, rightPane } = await provisionStandardDualPanes(
+    const { leftPane, rightPane } = await provisionDualPanesWithDefaultHandlers(
       <ContainerTreeProbe trees={trees} />,
     );
     // Login can precede reconciliation of the device-local root into the

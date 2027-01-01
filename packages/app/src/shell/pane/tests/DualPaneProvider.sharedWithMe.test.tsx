@@ -11,8 +11,7 @@ import {
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
 import {
   explorerSectionHeadings,
-  provisionStandardDualPanes,
-  resetDualPaneTestEnvironment,
+  provisionDualPanesWithDefaultHandlers,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   memberOrganizationRow,
@@ -23,19 +22,20 @@ import {
 } from "../../../../test/helpers/dual-pane/dualPaneSharedWithMeKit";
 import { shareContainerWithPeer } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { SHARED_WITH_ME_LABELS } from "../../../mini-apps/shared-with-me/labels";
 
 const SHARED_FOLDER = "Team Folder";
 const LIST_TIMEOUT_MS = 20_000;
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "a Members-only peer discovers the organization and its shared folders",
   async () => {
     const { leftPane: founderPane, rightPane: peerPane } =
-      await provisionStandardDualPanes();
+      await provisionDualPanesWithDefaultHandlers();
 
     await openExplorer(peerPane);
     await openSharedWithMe(peerPane);

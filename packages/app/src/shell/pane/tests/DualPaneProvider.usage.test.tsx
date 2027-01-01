@@ -8,7 +8,6 @@ import {
   renderSinglePane,
   waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
-import { resetDualPaneTestEnvironment } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   listProxiedApiRequests,
@@ -20,6 +19,7 @@ import {
   summarizeProxiedApiRequests,
   truncateText,
 } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { ORG_MANAGER_LABELS } from "../../../mini-apps/org-manager/labels";
 import { DATA_USAGE_LABELS } from "../../../mini-apps/shared/dataUsageLabels";
@@ -29,10 +29,10 @@ const BOOTSTRAP_SYNC_SETTLE_TIMEOUT_MS = 6_000;
 const ORG_MANAGER_RENDER_TIMEOUT_MS = 10_000;
 const NETWORK_IDLE_QUIET_MS = 25;
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 async function openOrgManagerUsage(pane: HTMLElement) {
-  await openOrgManager(pane);
+  await openOrgManager(pane, { timeoutMs: ORG_MANAGER_RENDER_TIMEOUT_MS });
   await interact(() => {
     fireEvent.click(
       within(pane).getByRole("button", { name: ORG_MANAGER_LABELS.usage }),

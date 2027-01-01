@@ -18,8 +18,7 @@ import {
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
 import {
   DualPaneSdkProbe,
-  provisionStandardDualPanes,
-  resetDualPaneTestEnvironment,
+  provisionDualPanesWithDefaultHandlers,
   restoreSameIdentityIntoBrowserPane,
   settleDualPaneSync,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
@@ -40,6 +39,7 @@ import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
 } from "../../../../test/helpers/msw/server";
 import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { SHARED_WITH_ME_LABELS } from "../../../mini-apps/shared-with-me/labels";
 import type { PaneSide } from "../dual-pane";
@@ -49,7 +49,7 @@ const SHARED_NOTE = "Team note";
 const PAUSED_NOTE = "Paused note";
 const SYNC_TIMEOUT_MS = 20_000;
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 interface PeerFolderDocument {
   readonly localId: string;
@@ -118,7 +118,7 @@ test(
     const sdks = new Map<PaneSide, Tearleads>();
     const engineClients = new Map<PaneSide, EngineClient | null>();
     const { leftPane: founderPane, rightPane: peerPane } =
-      await provisionStandardDualPanes(
+      await provisionDualPanesWithDefaultHandlers(
         <>
           <ContainerTreeProbe trees={trees} />
           <DualPaneSdkProbe engineClients={engineClients} sdks={sdks} />
@@ -194,7 +194,7 @@ test(
     const sdks = new Map<PaneSide, Tearleads>();
     const engineClients = new Map<PaneSide, EngineClient | null>();
     const { leftPane: seedSessionPane, rightPane: browserPane } =
-      await provisionStandardDualPanes(
+      await provisionDualPanesWithDefaultHandlers(
         <DualPaneSdkProbe engineClients={engineClients} sdks={sdks} />,
       );
 

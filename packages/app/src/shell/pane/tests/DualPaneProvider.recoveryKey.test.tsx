@@ -25,7 +25,6 @@ import {
 import {
   openOrgManagerAndExpectOrganizationName,
   recoverSecondaryPaneFromPrimary,
-  resetDualPaneTestEnvironment,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
@@ -38,6 +37,7 @@ import {
   summarizeProxiedApiRequests,
   truncateText,
 } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 
 const CUSTOM_CONTACT_NICKNAME = "Recovery Friend";
@@ -46,7 +46,7 @@ const NESTED_NOTE_TITLE = "Recovery nested note";
 const NESTED_ATTACHMENT_NAME = "recovery-nested.png";
 const ROOT_NOTE_TITLE = "Recovery root note";
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 async function selectContainerAndExpectNote(
   pane: HTMLElement,

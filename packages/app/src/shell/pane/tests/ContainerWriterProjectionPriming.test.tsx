@@ -14,7 +14,6 @@ import {
   openExplorer,
   openExplorerContainerInfo,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
-import { resetDualPaneTestEnvironment } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -24,8 +23,9 @@ import {
   requestPath,
   summarizeProxiedApiRequests,
 } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 const CONTAINER_WRITER_PROJECTION_PATTERN =
   /^\/containers\/writer-projections\/query$/u;

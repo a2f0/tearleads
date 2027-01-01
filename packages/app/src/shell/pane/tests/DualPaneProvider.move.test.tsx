@@ -14,7 +14,6 @@ import {
   moveContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
-import { resetDualPaneTestEnvironment } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   capturePostShareSyncBaseline,
   isDocumentWriterProjectionStaleContentBundleFailure,
@@ -26,10 +25,11 @@ import {
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { summarizeProxiedApiRequests } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 
 const MOVED_NOTE_TITLE = "Moved folder note";
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 async function setupMoveFoldersPane(): Promise<HTMLElement> {
   useTestApiAppHandlers();

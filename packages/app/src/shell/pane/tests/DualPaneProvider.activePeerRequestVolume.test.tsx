@@ -15,9 +15,8 @@ import {
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
 import {
   openForeignOrgOption,
-  provisionStandardDualPanes,
+  provisionDualPanesWithDefaultHandlers,
   readVerifiedPaneSession,
-  resetDualPaneTestEnvironment,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   addPeerToAdminsGroup,
@@ -30,6 +29,7 @@ import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
 } from "../../../../test/helpers/msw/server";
 import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import type { PaneSide } from "../dual-pane";
 
@@ -251,7 +251,7 @@ async function addPeerToSelectedGroup(
   );
 }
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "an active peer Org Manager reconciles an ungranted group mutation without container fanout",
@@ -260,7 +260,9 @@ test(
     // Provisioning waits for personal bootstrap so the peer's late upload of
     // its own contact cannot count as a fanout.
     const { leftPane: founderPane, rightPane: peerPane } =
-      await provisionStandardDualPanes(<ContainerTreeProbe trees={trees} />);
+      await provisionDualPanesWithDefaultHandlers(
+        <ContainerTreeProbe trees={trees} />,
+      );
 
     const peerUserId = getPaneUserId(peerPane);
     const founderSession = readVerifiedPaneSession(getPaneUserId(founderPane));

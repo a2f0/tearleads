@@ -20,8 +20,7 @@ import {
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import {
   DualPaneSdkProbe,
-  provisionStandardDualPanes,
-  resetDualPaneTestEnvironment,
+  provisionDualPanesWithDefaultHandlers,
   restoreSameIdentityIntoBrowserPane,
   settleDualPaneSync,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
@@ -38,6 +37,7 @@ import {
   waitForLifecycleConnection,
   waitForLifecycleDisconnect,
 } from "../../../../test/helpers/pane/paneLifecycleTestUtils";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import type { PaneSide } from "../dual-pane";
 
@@ -50,14 +50,14 @@ const ATTACHMENT_BYTES = new TextEncoder().encode(
 );
 const SYNC_TIMEOUT_MS = 20_000;
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 async function setupSameIdentityPanes() {
   const trees = new Map<PaneSide, ContainerContentsStore>();
   const sdks = new Map<PaneSide, Tearleads>();
   const engineClients = new Map<PaneSide, EngineClient | null>();
   const { leftPane: seedPane, rightPane: browserPane } =
-    await provisionStandardDualPanes(
+    await provisionDualPanesWithDefaultHandlers(
       <>
         <ContainerTreeProbe trees={trees} />
         <DualPaneSdkProbe

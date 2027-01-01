@@ -13,7 +13,6 @@ import {
   openForeignOrgOption,
   provisionDualPanes,
   readVerifiedPaneSession,
-  resetDualPaneTestEnvironment,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   addPeerToAdminsGroup,
@@ -31,6 +30,7 @@ import {
   openOrganizationPolicyHistoryTab,
 } from "../../../../test/helpers/org-manager/policyHistoryTable";
 import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 
 async function closeOrgManager(pane: HTMLElement): Promise<void> {
@@ -51,7 +51,7 @@ async function switchOrgManagerToForeignOrg(pane: HTMLElement): Promise<void> {
   });
 }
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "active organization converges read model, custom group names, and policy history in the background while Org Manager is closed (#3424)",

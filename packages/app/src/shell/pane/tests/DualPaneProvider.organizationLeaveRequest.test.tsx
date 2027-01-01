@@ -10,10 +10,7 @@ import {
   refreshUntil,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
-import {
-  provisionStandardDualPanes,
-  resetDualPaneTestEnvironment,
-} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
+import { provisionDualPanesWithDefaultHandlers } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
   clickRowMenuItem,
   memberOrganizationRow,
@@ -23,13 +20,14 @@ import {
   rowShowsStatus,
 } from "../../../../test/helpers/dual-pane/dualPaneSharedWithMeKit";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { ORG_MANAGER_LABELS } from "../../../mini-apps/org-manager/labels";
 import { SHARED_WITH_ME_LABELS } from "../../../mini-apps/shared-with-me/labels";
 
 const SYNC_TIMEOUT_MS = 20_000;
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 /** The founder's roster row showing `status`. */
 function rosterRowWithStatus(
@@ -56,7 +54,7 @@ test(
   "a member's request to leave reaches the founder, who approves it",
   async () => {
     const { leftPane: founderPane, rightPane: peerPane } =
-      await provisionStandardDualPanes();
+      await provisionDualPanesWithDefaultHandlers();
 
     await importPeerIntoRoster(founderPane, getPaneUserId(peerPane));
     await openSharedWithMe(peerPane);

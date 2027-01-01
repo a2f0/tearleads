@@ -17,10 +17,7 @@ import {
   refreshUntil,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
-import {
-  explorerSectionHeadings,
-  resetDualPaneTestEnvironment,
-} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
+import { explorerSectionHeadings } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { addPeerToAdminsGroup } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   capturePostShareSyncBaseline,
@@ -30,10 +27,11 @@ import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 
 const PEER_PERSONAL_MARKER = "Peer Personal Marker";
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 // End-to-end proof that a new roster member decrypts a foreign org's display
 // name. This exercises the whole chain: Admins-group sync of the founder's

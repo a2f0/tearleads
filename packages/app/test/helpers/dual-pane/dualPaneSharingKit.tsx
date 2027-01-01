@@ -35,7 +35,10 @@ async function openExplorerContextMenuInfo() {
   });
 }
 
-export async function openOrgManager(pane: HTMLElement) {
+export async function openOrgManager(
+  pane: HTMLElement,
+  options?: { readonly timeoutMs?: number },
+) {
   await interact(() => {
     fireEvent.contextMenu(pane, {
       clientX: 160,
@@ -49,9 +52,14 @@ export async function openOrgManager(pane: HTMLElement) {
     fireEvent.click(openOrgManagerButton);
   });
 
-  await waitFor(() => {
-    expect(within(pane).getByRole("button", { name: "Groups" })).toBeTruthy();
-  });
+  await waitFor(
+    () => {
+      expect(within(pane).getByRole("button", { name: "Groups" })).toBeTruthy();
+    },
+    options?.timeoutMs !== undefined
+      ? { timeout: options.timeoutMs }
+      : undefined,
+  );
 }
 
 export async function shareContainerWithPeer(pane: HTMLElement, name: string) {

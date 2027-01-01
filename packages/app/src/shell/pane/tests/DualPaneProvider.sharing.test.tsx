@@ -12,10 +12,7 @@ import {
   waitForExplorerNoteVisible,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
-import {
-  provisionStandardDualPanes,
-  resetDualPaneTestEnvironment,
-} from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
+import { provisionDualPanesWithDefaultHandlers } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { shareContainerWithPeer } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   capturePostShareSyncBaseline,
@@ -25,6 +22,7 @@ import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
 } from "../../../../test/helpers/msw/server";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import {
   expectProxiedApiRequestBudget,
   type ProxiedApiRequestBudget,
@@ -79,7 +77,7 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   },
 };
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 async function runProfiledPhase(
   label: string,
@@ -95,7 +93,8 @@ test(
   async () => {
     // Provisioning waits for personal bootstrap so late contact uploads cannot
     // consume the request budget below.
-    const { leftPane, rightPane } = await provisionStandardDualPanes();
+    const { leftPane, rightPane } =
+      await provisionDualPanesWithDefaultHandlers();
     await importPeerIntoRoster(leftPane, getPaneUserId(rightPane));
     const testRequestStartIndex = listProxiedApiRequests().length;
 

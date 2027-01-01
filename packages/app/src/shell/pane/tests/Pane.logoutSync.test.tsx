@@ -17,17 +17,19 @@ import { readPaneExplorerDocumentIdentity } from "../../../../test/helpers/dual-
 import {
   openOrgManagerAndExpectOrganizationName,
   recoverSecondaryPaneFromPrimary,
-  resetDualPaneTestEnvironment,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
-import { flattenPaneStatusText } from "../../../../test/helpers/pane/paneTestUtils";
+import {
+  cleanupPaneTestEnvironment,
+  flattenPaneStatusText,
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 async function expectAppRuntimeSettled(): Promise<void> {
   let settled = false;

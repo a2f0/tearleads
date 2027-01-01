@@ -12,13 +12,13 @@ import {
 import {
   openOrgManagerAndExpectOrganizationName,
   recoverSecondaryPaneFromPrimary,
-  resetDualPaneTestEnvironment,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 
 const RENAMED_ORGANIZATION_NAME = "Renamed Organization";
@@ -59,7 +59,7 @@ async function renameOrganization(pane: HTMLElement, name: string) {
   );
 }
 
-afterEach(resetDualPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "a recovered session resolves the organization name after the profile was opened on the original device",
