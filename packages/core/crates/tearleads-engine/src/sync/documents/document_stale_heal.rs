@@ -2,8 +2,6 @@
 //! `projectionContentKeys.ts` parity) and automatic ancestor KEK repair +
 //! healed document push coordination.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
@@ -97,16 +95,9 @@ pub(crate) struct ResolvedStaleHealMaterial {
     pub response_bundle: Value,
 }
 
-impl fmt::Debug for ResolvedStaleHealMaterial {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ResolvedStaleHealMaterial")
-            .field("document_id", &self.document_id)
-            .field("content_key_epoch", &self.content_key_epoch)
-            .field("content_key_commitment", &self.content_key_commitment)
-            .field("new_dek", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { ResolvedStaleHealMaterial {
+    document_id, content_key_epoch, content_key_commitment, new_dek: "[REDACTED]", ..
+} }
 
 /// Scope and stale-bundle coordinates for [`finish_stale_heal_with_prior_entries`].
 pub(in crate::sync) struct StaleHealTarget<'a> {

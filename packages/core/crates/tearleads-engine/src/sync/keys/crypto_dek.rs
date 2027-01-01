@@ -100,15 +100,9 @@ pub struct OpenedDocumentDekEntry {
     pub key_material: Zeroizing<[u8; 32]>,
 }
 
-impl std::fmt::Debug for OpenedDocumentDekEntry {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OpenedDocumentDekEntry")
-            .field("content_key_epoch", &self.content_key_epoch)
-            .field("content_key_commitment", &self.content_key_commitment)
-            .field("key_material", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { OpenedDocumentDekEntry {
+    content_key_epoch, content_key_commitment, key_material: "[REDACTED]"
+} }
 
 pub(super) fn document_dek_keyring_aad(
     document_id: &str,

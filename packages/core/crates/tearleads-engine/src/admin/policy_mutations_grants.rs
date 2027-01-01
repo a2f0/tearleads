@@ -37,15 +37,10 @@ pub struct OrgDirectorySuccessorInput<'a> {
     pub signed_at: &'a str,
 }
 
-impl std::fmt::Debug for OrgDirectorySuccessorInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OrgDirectorySuccessorInput")
-            .field("organization_id", &self.next_descriptor.organization_id)
-            .field("group_heads_len", &self.next_descriptor.group_heads.len())
-            .field("admin_count", &self.admin_projection.len())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| OrgDirectorySuccessorInput<'_> {
+    organization_id = it.next_descriptor.organization_id,
+    group_heads_len = it.next_descriptor.group_heads.len(), admin_count = it.admin_projection.len()
+} }
 
 /// Adds or updates a container grant on a group without rotating key material.
 ///

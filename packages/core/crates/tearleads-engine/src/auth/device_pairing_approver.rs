@@ -56,27 +56,12 @@ pub struct DevicePairingCandidate {
     pub expires_at: String,
 }
 
-impl std::fmt::Debug for DevicePairingCandidate {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DevicePairingCandidate")
-            .field("pairing_id", &self.pairing_id)
-            .field("pairing_nonce_hex", &"[REDACTED]")
-            .field("commitment_hex", &self.commitment_hex)
-            .field("sas_code", &self.sas_code)
-            .field("device_id", &self.device_id)
-            .field(
-                "signing_public_key",
-                &format!("[{} bytes]", self.signing_public_key.len()),
-            )
-            .field(
-                "encapsulation_public_key",
-                &format!("[{} bytes]", self.encapsulation_public_key.len()),
-            )
-            .field("descriptor", &self.descriptor)
-            .field("expires_at", &self.expires_at)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| DevicePairingCandidate {
+    pairing_id, pairing_nonce_hex: "[REDACTED]", commitment_hex, sas_code, device_id,
+    signing_public_key = format!("[{} bytes]", it.signing_public_key.len()),
+    encapsulation_public_key = format!("[{} bytes]", it.encapsulation_public_key.len()), descriptor,
+    expires_at
+} }
 
 /// Result of [`approve_device_pairing`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,16 +198,9 @@ pub struct ApproveDevicePairingInput<'a> {
     pub now_iso: &'a str,
 }
 
-super::impl_redacted_debug!(
-    ApproveDevicePairingInput<'_>,
-    "ApproveDevicePairingInput",
-    |s| [
-        ("user_id", &s.user_id),
-        ("pairing_id", &s.candidate.pairing_id),
-        ("device_id", &s.candidate.device_id),
-        ("now_iso", &s.now_iso),
-    ]
-);
+tearleads_core::debug_fields! { |it| ApproveDevicePairingInput<'_> {
+    user_id, pairing_id = it.candidate.pairing_id, device_id = it.candidate.device_id, now_iso, ..
+} }
 
 /// Approves a verified [`DevicePairingCandidate`] by enrolling its public keys
 /// into the user's device chain (`PUT /auth/device-state` with 3-attempt `409`

@@ -52,15 +52,9 @@ pub struct AttachmentAccessMaterial {
     pub container_public_keys_by_epoch_id: tearleads_core::canonical::StringMap<FolderPublicKey>,
 }
 
-impl std::fmt::Debug for AttachmentAccessMaterial {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AttachmentAccessMaterial")
-            .field("organization_id", &self.organization_id)
-            .field("document_manifest_hash", &self.document_manifest_hash)
-            .field("target_count", &self.wrap_targets.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| AttachmentAccessMaterial {
+    organization_id, document_manifest_hash, target_count = it.wrap_targets.len(), ..
+} }
 
 /// Verified document version snapshot returned by the caller before each bind attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,23 +83,11 @@ pub struct AttachmentUploadInput<'a> {
     pub now_iso: &'a str,
 }
 
-impl std::fmt::Debug for AttachmentUploadInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AttachmentUploadInput")
-            .field("local_id", &self.pending.local_id)
-            .field("slot_id", &self.pending.slot_id)
-            .field("document_id", &self.document_id)
-            .field("expected_binding_id", &self.expected_binding_id)
-            .field("initial_access", &self.initial_access)
-            .field("signer", &self.signer)
-            .field(
-                "has_carried_document_sync",
-                &self.carried_document_sync.is_some(),
-            )
-            .field("now_iso", &self.now_iso)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| AttachmentUploadInput<'_> {
+    local_id = it.pending.local_id, slot_id = it.pending.slot_id, document_id, expected_binding_id,
+    initial_access, signer, has_carried_document_sync = it.carried_document_sync.is_some(), now_iso,
+    ..
+} }
 
 /// Outcome of [`upload_and_bind_document_attachment`].
 #[derive(Debug, Clone)]

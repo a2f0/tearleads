@@ -45,19 +45,11 @@ pub(crate) struct BackupEncodeInput<'a> {
     pub(crate) password: Option<&'a str>,
 }
 
-impl std::fmt::Debug for BackupEncodeInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BackupEncodeInput")
-            .field("table_count", &self.tables.len())
-            .field("index_count", &self.indexes.len())
-            .field("missing_blob_count", &self.missing_blob_storage_keys.len())
-            .field("source", &self.source)
-            .field("created_at", &self.created_at)
-            .field("has_password", &self.password.is_some())
-            .field("kdf_iterations", &self.kdf_iterations)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| BackupEncodeInput<'_> {
+    table_count = it.tables.len(), index_count = it.indexes.len(),
+    missing_blob_count = it.missing_blob_storage_keys.len(), source, created_at,
+    has_password = it.password.is_some(), kdf_iterations
+} }
 
 /// Streams tables, indexes, and attachment blob byte sources into a `.tbu` v19
 /// binary archive written incrementally to `sink`, returning the committed

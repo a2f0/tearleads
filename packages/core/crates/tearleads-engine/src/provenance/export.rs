@@ -1,8 +1,6 @@
 //! Resumable Sans-I/O step machine exporting a strict-witnessed `.tlproof` v1
 //! provenance bundle for one document (`#4643` Phase 5).
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 use tearleads_core::canonical::StringSet;
@@ -74,13 +72,7 @@ pub struct ExportProvenanceBundleStepMachine {
     phase: ExportPhase,
 }
 
-impl fmt::Debug for ExportProvenanceBundleStepMachine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ExportProvenanceBundleStepMachine")
-            .field("document_id", &self.document_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { ExportProvenanceBundleStepMachine { document_id, .. } }
 
 impl ExportProvenanceBundleStepMachine {
     /// Creates a new `.tlproof` export step machine.

@@ -6,7 +6,7 @@
 //! reads the folder, verifies it like every other read, and shows it only if the
 //! state gives the user access.
 
-use std::{fmt, vec};
+use std::vec;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
@@ -84,14 +84,9 @@ pub struct ContainerRestorationStep {
     outcome: ContainerRestorationOutcome,
 }
 
-impl fmt::Debug for ContainerRestorationStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerRestorationStep")
-            .field("answered", &self.answered.len())
-            .field("outcome", &self.outcome)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| ContainerRestorationStep {
+    answered = it.answered.len(), outcome, ..
+} }
 
 impl ContainerRestorationStep {
     /// Leaves out the folders of `paused_org_ids`, which wait for the resume.

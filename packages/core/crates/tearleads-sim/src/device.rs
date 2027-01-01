@@ -87,15 +87,7 @@ pub struct SimDevice {
     server: Arc<Mutex<SimServer>>,
 }
 
-impl std::fmt::Debug for SimDevice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SimDevice")
-            .field("device_id", &self.device_id)
-            .field("user_id", &self.user_id)
-            .field("engine", &self.engine)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { SimDevice { device_id, user_id, engine, .. } }
 
 /// Configuration for constructing a [`SimDevice`].
 pub struct SimDeviceConfig {
@@ -117,11 +109,7 @@ pub struct SimDeviceConfig {
     pub server: Arc<Mutex<SimServer>>,
 }
 
-impl std::fmt::Debug for SimDeviceConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SimDeviceConfig").finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { SimDeviceConfig { .. } }
 
 impl SimDevice {
     /// Opens a fresh encrypted SQLite database and initializes a [`SyncEngine`].

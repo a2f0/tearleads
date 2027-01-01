@@ -6,7 +6,6 @@
 pub(in crate::sync) mod parse;
 
 use std::collections::VecDeque;
-use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
@@ -130,13 +129,9 @@ pub(in crate::sync) struct GroupPolicyWarmupStep {
     pub(in crate::sync) sub: PolicyWarmupSubPhase,
 }
 
-impl fmt::Debug for GroupPolicyWarmupStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GroupPolicyWarmupStep")
-            .field("remaining_targets", &self.targets.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| GroupPolicyWarmupStep {
+    remaining_targets = it.targets.len(), ..
+} }
 
 impl GroupPolicyWarmupStep {
     #[cfg(test)]

@@ -120,14 +120,7 @@ where
     )
 }
 
-impl std::fmt::Debug for OnlineAttachmentVerifyTarget<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OnlineAttachmentVerifyTarget")
-            .field("document_id", &self.document_id)
-            .field("fixture_key", &self.fixture_key)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { OnlineAttachmentVerifyTarget<'_> { document_id, fixture_key, .. } }
 
 /// Authorization evidence, verification keys, and clock context for online
 /// attachment verification.
@@ -259,13 +252,7 @@ pub(super) fn apply_expected_note_additions(
     expected
 }
 
-impl std::fmt::Debug for OnlineAttachmentVerifyAuth<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OnlineAttachmentVerifyAuth")
-            .field("now_iso", &self.now_iso)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { OnlineAttachmentVerifyAuth<'_> { now_iso, .. } }
 
 pub(super) fn apply_expected_file_additions(
     base: &SeedDocument,

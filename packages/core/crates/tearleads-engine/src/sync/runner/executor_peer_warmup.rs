@@ -3,7 +3,6 @@
 //! for [`crate::sync::runner::executor::DefaultSyncLaneExecutor`].
 
 use std::collections::VecDeque;
-use std::fmt;
 
 #[path = "executor_peer_warmup_pins.rs"]
 mod pins;
@@ -71,13 +70,7 @@ pub(in crate::sync) struct PeerChainWarmupStep {
     phase: PeerWarmupPhase,
 }
 
-impl fmt::Debug for PeerChainWarmupStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PeerChainWarmupStep")
-            .field("remaining", &self.remaining.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| PeerChainWarmupStep { remaining = it.remaining.len(), .. } }
 
 impl PeerChainWarmupStep {
     #[must_use]

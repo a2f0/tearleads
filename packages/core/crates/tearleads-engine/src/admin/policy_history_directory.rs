@@ -152,13 +152,9 @@ pub struct GroupHistoryReadStep {
     unpinned_signers_only: bool,
 }
 
-impl std::fmt::Debug for GroupHistoryReadStep {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GroupHistoryReadStep")
-            .field("principal_id", &self.read.principal_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| GroupHistoryReadStep {
+    principal_id = it.read.principal_id, ..
+} }
 
 impl GroupHistoryReadStep {
     /// Prepares a read of `read`, whose `external_authority` counts for nothing.

@@ -115,14 +115,9 @@ pub struct RosterOnlineMutationState<'a> {
     pub known_keks: &'a mut StringMap<Zeroizing<[u8; 32]>>,
 }
 
-impl std::fmt::Debug for RosterOnlineMutationState<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RosterOnlineMutationState")
-            .field("mutation_ctx", &self.mutation_ctx)
-            .field("container_projections", &self.container_projections.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| RosterOnlineMutationState<'_> {
+    mutation_ctx, container_projections = it.container_projections.len(), ..
+} }
 
 /// Target folder and group grant parameters for
 /// [`grant_folder_group_with_policy_commit_online`].

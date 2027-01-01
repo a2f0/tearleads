@@ -3,7 +3,6 @@
 //! `restoreAttachments.ts`.
 
 use std::collections::VecDeque;
-use std::fmt;
 use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
@@ -148,15 +147,9 @@ pub struct RecoverDetachedAttachmentsStepMachine {
     pub(in crate::sync) phase: RecoverPhase,
 }
 
-impl fmt::Debug for RecoverDetachedAttachmentsStepMachine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RecoverDetachedAttachmentsStepMachine")
-            .field("local_id", &self.local_id)
-            .field("document_id", &self.document_id)
-            .field("target_count", &self.targets.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| RecoverDetachedAttachmentsStepMachine {
+    local_id, document_id, target_count = it.targets.len(), ..
+} }
 
 impl RecoverDetachedAttachmentsStepMachine {
     /// Creates a new resumable detached-attachment recovery machine.

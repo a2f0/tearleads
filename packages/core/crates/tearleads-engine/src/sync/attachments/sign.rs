@@ -30,15 +30,9 @@ pub struct AttachmentEventSigner<'a> {
     pub signer_secret_key: &'a [u8],
 }
 
-impl std::fmt::Debug for AttachmentEventSigner<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AttachmentEventSigner")
-            .field("signer_user_id", &self.signer_user_id)
-            .field("signer_device_id", &self.signer_device_id)
-            .field("signer_secret_key", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { AttachmentEventSigner<'_> {
+    signer_user_id, signer_device_id, signer_secret_key: "[REDACTED]"
+} }
 
 /// Signed `attachment.bind` or `attachment.detach` event + body + canonical `eventHash`.
 #[derive(Debug, Clone)]

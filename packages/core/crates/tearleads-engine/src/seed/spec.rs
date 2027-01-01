@@ -463,21 +463,7 @@ pub struct SeedSpec {
     pub external_shares: Vec<SeedExternalShare>,
 }
 
-impl std::fmt::Debug for SeedSpec {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SeedSpec")
-            .field("schema_version", &self.schema_version)
-            .field("identity_seed_phrase", &"<redacted>")
-            .field("organization_name", &self.organization_name)
-            .field("owner", &self.owner)
-            .field("contacts", &self.contacts)
-            .field("notes", &self.notes)
-            .field("files", &self.files)
-            .field("groups", &self.groups)
-            .field("admins", &self.admins)
-            .field("folders", &self.folders)
-            .field("trash", &self.trash)
-            .field("external_shares", &self.external_shares)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { SeedSpec {
+    schema_version, identity_seed_phrase: "<redacted>", organization_name, owner, contacts, notes,
+    files, groups, admins, folders, trash, external_shares
+} }
