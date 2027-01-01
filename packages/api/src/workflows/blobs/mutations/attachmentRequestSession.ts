@@ -1,18 +1,27 @@
 import type { AccessEvent } from "@tearleads/crypto";
+import type {
+  BlobAttachmentBindRequest,
+  BlobAttachmentDetachRequest,
+} from "@tearleads/validators/request";
 import {
   readBindBodyClaim,
   readBlobEvent,
   readDetachBodyClaim,
 } from "./records";
-import {
-  type BindBlobAttachmentInput,
-  BlobMutationError,
-  type DetachBlobAttachmentInput,
-} from "./types";
+import { BlobMutationError } from "./types";
+
+interface AttachmentRequest {
+  readonly blobId: string;
+  readonly request: Pick<
+    BlobAttachmentBindRequest | BlobAttachmentDetachRequest,
+    "body" | "event"
+  >;
+  readonly userId: string;
+}
 
 /** The request's event, made by this session for this blob and purpose. */
 function readAttachmentEvent(
-  input: BindBlobAttachmentInput | DetachBlobAttachmentInput,
+  input: AttachmentRequest,
   expectedEventType: AccessEvent["eventType"],
 ): AccessEvent {
   const event = readBlobEvent(input.request.event, "Blob event");
@@ -32,7 +41,7 @@ function readAttachmentEvent(
   return event;
 }
 
-export function readBindRequestSession(input: BindBlobAttachmentInput) {
+export function readBindRequestSession(input: AttachmentRequest) {
   const bindBody = readBindBodyClaim(input.request.body);
   const event = readAttachmentEvent(input, "attachment.bind");
   if (bindBody.blobId !== input.blobId) {
@@ -42,7 +51,9 @@ export function readBindRequestSession(input: BindBlobAttachmentInput) {
   return { bindBody, event };
 }
 
-export function readDetachRequestSession(input: DetachBlobAttachmentInput) {
+export function readDetachRequestSession(
+  input: AttachmentRequest & { readonly bindingId: string },
+) {
   const detachBody = readDetachBodyClaim(input.request.body);
   const event = readAttachmentEvent(input, "attachment.detach");
   if (

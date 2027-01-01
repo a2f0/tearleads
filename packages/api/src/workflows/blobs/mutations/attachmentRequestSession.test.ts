@@ -3,10 +3,7 @@ import {
   readBindRequestSession,
   readDetachRequestSession,
 } from "./attachmentRequestSession";
-import type {
-  BindBlobAttachmentInput,
-  DetachBlobAttachmentInput,
-} from "./types";
+import { BlobMutationError } from "./types";
 
 const claims = {
   bindingId: "binding",
@@ -45,7 +42,7 @@ function readBind(changes: Changes = {}) {
       event: { ...event, eventType: "attachment.bind", ...changes.event },
     },
     userId: "user",
-  } as unknown as BindBlobAttachmentInput);
+  });
 }
 
 function readDetach(changes: Changes = {}) {
@@ -57,15 +54,17 @@ function readDetach(changes: Changes = {}) {
       event: { ...event, eventType: "attachment.detach", ...changes.event },
     },
     userId: "user",
-  } as unknown as DetachBlobAttachmentInput);
+  });
 }
 
-function refusal(read: () => unknown) {
+function refusal(read: () => unknown): (number | string)[] | null {
   try {
     read();
   } catch (error) {
-    const { message, status } = error as Error & { readonly status?: number };
-    return [status, message];
+    if (error instanceof BlobMutationError) {
+      return [error.status, error.message];
+    }
+    throw error;
   }
   return null;
 }

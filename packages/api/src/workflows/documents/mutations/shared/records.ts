@@ -17,6 +17,7 @@ import type {
 } from "@tearleads/validators/request";
 import type {
   DocumentContentKeyBundleResponse,
+  DocumentDekLogResponse,
   DocumentKekTargetsResponse,
   DocumentLinkSetMutationResponse,
 } from "@tearleads/validators/response";
@@ -238,11 +239,11 @@ export function assertSyncContentKeyBundleMatchesRequest(
 export function toContentKeyEpochResponse(
   epoch: Omit<
     StoredDocumentContentKeyBundle,
-    "documentId" | "sealedKeyring" | "targets"
+    "bundleHash" | "documentId" | "sealedKeyring" | "targets"
   >,
   targets: readonly StoredDocumentContentKeyTargetEnvelope[],
   recordErrorFactory: (message: string) => Error,
-): Omit<DocumentContentKeyBundleResponse, "documentId" | "sealedKeyring"> {
+): Omit<DocumentDekLogResponse["epochs"][number], "sealedKeyring"> {
   return {
     contentKeyCommitment: epoch.contentKeyCommitment,
     contentKeyEpoch: epoch.contentKeyEpoch,
