@@ -302,16 +302,17 @@ fn a_group_whose_policy_is_refused_does_not_stop_the_others() {
     assert_eq!(incidents[0].object_id.as_deref(), Some(MEMBER_GRP));
 }
 
-/// If a member gets a newer key within ten minutes of a refused look, the cached
-/// chain must be dropped so the triggered look reads the new key instead of
-/// skipping it and swallowing the trigger.
-#[test]
-fn a_newer_known_key_drops_the_kept_chain_after_a_refusal() {
-    let mut rng = TestRng(129);
-    let (mut carol, mut carol_phone) = RosterUser::create_with_device(&mut rng, CAROL);
-    let dave = RosterUser::create(&mut rng, DAVE);
+fn create_carol_dave_org_after_refusal(
+    rng: &mut TestRng,
+) -> (
+    RosterUser,
+    crate::admin::tests::admin_roster_vouching_fixtures::RosterDevice,
+    SharedOrg,
+) {
+    let (carol, carol_phone) = RosterUser::create_with_device(rng, CAROL);
+    let dave = RosterUser::create(rng, DAVE);
     let mut org = SharedOrg::create(
-        &mut rng,
+        rng,
         &[
             Member {
                 user: &carol,
@@ -323,9 +324,19 @@ fn a_newer_known_key_drops_the_kept_chain_after_a_refusal() {
             },
         ],
     );
-    org.renew_founders_key(&mut rng);
-    org.http.show_user(&RosterUser::create(&mut rng, DAVE));
-    let _ = org.rotate_what_is_possible(&mut rng);
+    org.renew_founders_key(rng);
+    org.http.show_user(&RosterUser::create(rng, DAVE));
+    let _ = org.rotate_what_is_possible(rng);
+    (carol, carol_phone, org)
+}
+
+/// If a member gets a newer key within ten minutes of a refused look, the cached
+/// chain must be dropped so the triggered look reads the new key instead of
+/// skipping it and swallowing the trigger.
+#[test]
+fn a_newer_known_key_drops_the_kept_chain_after_a_refusal() {
+    let mut rng = TestRng(129);
+    let (mut carol, mut carol_phone, mut org) = create_carol_dave_org_after_refusal(&mut rng);
     let reads_before = org.http.chain_reads(CAROL);
 
     carol.renew_key(&mut rng, &mut carol_phone);
@@ -356,24 +367,7 @@ fn a_newer_known_key_drops_the_kept_chain_after_a_refusal() {
 #[test]
 fn a_clock_jump_backwards_drops_kept_chains_after_a_refusal() {
     let mut rng = TestRng(131);
-    let carol = RosterUser::create(&mut rng, CAROL);
-    let dave = RosterUser::create(&mut rng, DAVE);
-    let mut org = SharedOrg::create(
-        &mut rng,
-        &[
-            Member {
-                user: &carol,
-                pin: Some(IdentityPinProvenance::Link),
-            },
-            Member {
-                user: &dave,
-                pin: None,
-            },
-        ],
-    );
-    org.renew_founders_key(&mut rng);
-    org.http.show_user(&RosterUser::create(&mut rng, DAVE));
-    let _ = org.rotate_what_is_possible(&mut rng);
+    let (_carol, _carol_phone, mut org) = create_carol_dave_org_after_refusal(&mut rng);
     let reads_before = org.http.chain_reads(CAROL);
 
     org.now_ms = org.now_ms.saturating_sub(60_000);

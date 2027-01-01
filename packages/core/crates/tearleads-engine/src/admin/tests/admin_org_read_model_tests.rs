@@ -6,6 +6,7 @@ use tearleads_client::repos::org_read_model::{
     OrgPresentationProjection, has_org_presentation_denial,
 };
 
+use super::test_admin_client;
 use crate::admin::http::AdminHttpClient;
 use crate::admin::org_read_model::{
     OrgReadModelPageWire, OrgReadModelReconcileOutcome, apply_committed_read_model_delta,
@@ -18,7 +19,6 @@ use crate::admin::org_usage::{
     parse_organization_data_usage, sync_organization_data_usage,
 };
 use crate::sync::SyncError;
-use crate::sync::http::SessionContext;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{
     FixedClock, TempTestDir, open_chacha_db, seed_container, seed_document_stub,
@@ -34,16 +34,7 @@ pub(crate) fn admin_client<'a>(
     http: &'a mut ScriptedHttp,
     clock: &'a FixedClock,
 ) -> AdminHttpClient<'a, ScriptedHttp, FixedClock> {
-    let mut client = AdminHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: USER_ID.to_owned(),
-            token: "tok-admin".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    client
+    test_admin_client(http, clock, USER_ID, "tok-admin")
 }
 
 fn sample_hash(ch: char) -> String {
@@ -161,23 +152,51 @@ pub(crate) fn read_model_snapshot_page(cursor: &str, profile_doc: Option<&str>) 
     })
 }
 
-fn sample_usage_json(org_id: &str) -> Value {
+pub(crate) fn org_usage_json(
+    org_id: &str,
+    blobs: (u64, u64),
+    categories: [(u64, u64, u64); 4],
+) -> Value {
+    let names = [
+        "containerMetadata",
+        "rosterProfiles",
+        "organizationMetadata",
+        "user",
+    ];
+    let breakdown: Vec<Value> = names
+        .into_iter()
+        .zip(categories)
+        .map(|(category, (byte_length, document_count, update_count))| {
+            json!({
+                "category": category,
+                "byteLength": byte_length,
+                "documentCount": document_count,
+                "updateCount": update_count,
+            })
+        })
+        .collect();
+    let doc_bytes: u64 = categories.iter().map(|c| c.0).sum();
+    let doc_count: u64 = categories.iter().map(|c| c.1).sum();
+    let upd_count: u64 = categories.iter().map(|c| c.2).sum();
     json!({
         "organizationId": org_id,
-        "blobs": { "blobCount": 2, "byteLength": 500 },
+        "blobs": { "blobCount": blobs.0, "byteLength": blobs.1 },
         "documents": {
-            "breakdown": [
-                { "category": "containerMetadata", "byteLength": 100, "documentCount": 1, "updateCount": 1 },
-                { "category": "rosterProfiles", "byteLength": 200, "documentCount": 1, "updateCount": 2 },
-                { "category": "organizationMetadata", "byteLength": 50, "documentCount": 1, "updateCount": 1 },
-                { "category": "user", "byteLength": 650, "documentCount": 3, "updateCount": 5 },
-            ],
-            "byteLength": 1000,
-            "documentCount": 6,
-            "updateCount": 9,
+            "breakdown": breakdown,
+            "byteLength": doc_bytes,
+            "documentCount": doc_count,
+            "updateCount": upd_count,
         },
-        "totalByteLength": 1500,
+        "totalByteLength": blobs.1 + doc_bytes,
     })
+}
+
+fn sample_usage_json(org_id: &str) -> Value {
+    org_usage_json(
+        org_id,
+        (2, 500),
+        [(100, 1, 1), (200, 1, 2), (50, 1, 1), (650, 3, 5)],
+    )
 }
 
 #[test]
@@ -213,7 +232,7 @@ fn read_model_v6_reconciles_multipage_and_committed_delta() {
         json_resp(200, &delta_page_1),
         json_resp(200, &delta_page_2),
     ]);
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-admin");
 
     // First sync pulls snapshot cur-1.
     let first =
@@ -307,7 +326,7 @@ fn read_model_cursor_invalid_retries_snapshot_and_denial_purges() {
             &json!({ "code": "organization_presentation_access_denied", "error": "denied" }),
         ),
     ]);
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-admin");
 
     assert!(matches!(
         reconcile_organization_read_model(&mut db, &mut client, ORG_ID, USER_ID, NOW_ISO).unwrap(),
@@ -380,7 +399,7 @@ fn org_data_usage_sync_and_pending_blob_deletions() {
             &json!({ "code": "organization_presentation_access_denied", "error": "gone" }),
         ),
     ]);
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-admin");
     let synced =
         sync_organization_data_usage(&mut db, &mut client, ORG_ID, USER_ID, NOW_ISO).unwrap();
     assert!(matches!(synced, OrgDataUsageSyncOutcome::Synced(u) if u.total_byte_length == 1500));
@@ -425,7 +444,7 @@ fn org_device_data_usage_measures_sql_categories_and_deduped_blobs() {
     let clock = FixedClock(1_765_000_000_000);
     let snap = read_model_snapshot_page("cur-u", Some("doc-org-prof"));
     let mut http = ScriptedHttp::new(vec![json_resp(200, &snap)]);
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-admin");
     reconcile_organization_read_model(&mut db, &mut client, ORG_ID, USER_ID, NOW_ISO).unwrap();
 
     seed_container(&mut db, "ctr-root", ORG_ID, None, true);

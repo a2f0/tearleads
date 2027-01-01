@@ -16,8 +16,7 @@ use super::admin_personal_org_rotation_fixtures::{
     enroll_dev4,
 };
 use super::admin_personal_org_rotation_tests::{
-    DeviceActorMaterial, admin_client, build_user_keys_map, remove_device, run_flush,
-    setup_with_admin_grants,
+    DeviceActorMaterial, build_user_keys_map, remove_device, run_flush, setup_with_admin_grants,
 };
 use crate::admin::member_key_look::UnfinishedKeyLook;
 use crate::admin::personal_org_rotation::{
@@ -75,14 +74,22 @@ fn a_rotation_gives_no_key_to_a_container_older_than_the_one_verified() {
         let actor = mat.actor(&root);
         let mut held = HeldProjectionCitations::default();
         let result = run_flush(&mut db, &mut http, &mut rng, &mut held, &actor);
-        assert_eq!(http.commit_count, commits, "{result:?}");
-        if commits == 0 {
-            assert_refused(
-                "rotation",
-                result.map(drop),
-                KeyingVerificationCode::Rollback,
-            );
-        }
+        assert_flush_commits_or_rollback(commits, http.commit_count, result);
+    }
+}
+
+fn assert_flush_commits_or_rollback<T: std::fmt::Debug>(
+    expected_commits: usize,
+    actual_commits: usize,
+    result: Result<T, SyncError>,
+) {
+    assert_eq!(actual_commits, expected_commits, "{result:?}");
+    if expected_commits == 0 {
+        assert_refused(
+            "rotation",
+            result.map(drop),
+            KeyingVerificationCode::Rollback,
+        );
     }
 }
 
@@ -99,7 +106,7 @@ fn rotate(
         return run_flush(db, http, rng, &mut held, actor).map(drop);
     }
     let clock = FixedClock(NOW_MS);
-    let mut client = admin_client(http, &clock);
+    let mut client = super::test_admin_client(http, &clock, ALICE, "tok");
     let mut held = HeldProjectionCitations::default();
     let mut ports = RotationPorts {
         storage: db,
@@ -195,14 +202,7 @@ fn a_rotation_does_not_start_from_an_older_group_than_the_one_verified() {
             .unwrap();
         }
         let result = run_flush(&mut db, &mut http, &mut rng, &mut held, &actor);
-        assert_eq!(http.commit_count, commits, "{result:?}");
-        if commits == 0 {
-            assert_refused(
-                "rotation",
-                result.map(drop),
-                KeyingVerificationCode::Rollback,
-            );
-        }
+        assert_flush_commits_or_rollback(commits, http.commit_count, result);
     }
 }
 

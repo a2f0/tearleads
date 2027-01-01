@@ -136,36 +136,26 @@ pub(crate) fn setup_with_admin_grants(
         signing_secret_key: &root.signing_secret_key,
         checkpoints: RecipientCheckpoints::none(),
     };
-    let mut rng_a = TestRng(71);
-    let admins_v1 = build_initial_group_policy(
-        &mut rng_a,
-        &root_signer,
-        &InitialGroupPolicyInput {
-            group_id: ADMIN_GRP,
-            payload_ciphertext: "admins",
-            initial_projection: std::slice::from_ref(&alice_admin_proj),
-            initial_member_targets: std::slice::from_ref(&alice_ep1_target),
-            initial_grants,
-            external_authority: None,
-            signed_at: NOW_ISO,
-        },
-    )
-    .unwrap();
-    let mut rng_m = TestRng(72);
-    let members_v1 = build_initial_group_policy(
-        &mut rng_m,
-        &root_signer,
-        &InitialGroupPolicyInput {
-            group_id: MEMBER_GRP,
-            payload_ciphertext: "members",
-            initial_projection: std::slice::from_ref(&alice_admin_proj),
-            initial_member_targets: std::slice::from_ref(&alice_ep1_target),
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: NOW_ISO,
-        },
-    )
-    .unwrap();
+    let initial_group =
+        |seed: u8, group_id: &str, payload_ciphertext: &str, grants: &[PrincipalGrantEntry]| {
+            let mut group_rng = TestRng(seed);
+            build_initial_group_policy(
+                &mut group_rng,
+                &root_signer,
+                &InitialGroupPolicyInput {
+                    group_id,
+                    payload_ciphertext,
+                    initial_projection: std::slice::from_ref(&alice_admin_proj),
+                    initial_member_targets: std::slice::from_ref(&alice_ep1_target),
+                    initial_grants: grants,
+                    external_authority: None,
+                    signed_at: NOW_ISO,
+                },
+            )
+            .unwrap()
+        };
+    let admins_v1 = initial_group(71, ADMIN_GRP, "admins", initial_grants);
+    let members_v1 = initial_group(72, MEMBER_GRP, "members", &[]);
     let mut rng_o = TestRng(73);
     let org_v1 = build_initial_organization_policy(
         &mut rng_o,
@@ -287,16 +277,7 @@ pub(crate) fn admin_client<'a>(
     http: &'a mut StatefulPersonalOrgHttp,
     clock: &'a FixedClock,
 ) -> AdminHttpClient<'a, StatefulPersonalOrgHttp, FixedClock> {
-    let mut client = AdminHttpClient::new(ORIGIN, http, clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: ALICE.to_owned(),
-            token: "tok".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    client
+    super::test_admin_client(http, clock, ALICE, "tok")
 }
 
 pub(crate) fn run_flush(
@@ -307,7 +288,7 @@ pub(crate) fn run_flush(
     actor: &PersonalOrgRotationActor<'_>,
 ) -> Result<PendingPersonalOrgRotationFlushOutcome, crate::sync::SyncError> {
     let clock = FixedClock(NOW_MS);
-    let mut client = admin_client(http, &clock);
+    let mut client = super::test_admin_client(http, &clock, ALICE, "tok");
     let mut ports = RotationPorts {
         storage: db,
         client: &mut client,
@@ -476,7 +457,7 @@ fn admins_commits_then_members_409_skips_re_rotating_admins_even_with_unconditio
 
     // 1st commit (Admins) succeeds, 2nd commit (Members) hits 409, 3rd commit (Members retry) succeeds.
     http.refusals = vec![200, 409];
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = super::test_admin_client(&mut http, &clock, ALICE, "tok");
     let mut ports = RotationPorts {
         storage: &mut db1,
         client: &mut client,

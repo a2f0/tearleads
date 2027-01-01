@@ -15,8 +15,13 @@ use tearleads_core::transparency::{
     TransparencyTrustManifest, TransparencyVerificationPolicy,
 };
 
-use super::admin_policy_tests::TestIdentityKeys;
-use crate::admin::http::AdminHttpClient;
+use super::admin_policy_history_tests::{
+    ALICE, BOB, GROUP_ID as ADMIN_GRP, MEMBER_GRP, NOW_CLOCK_MS, ORG_ID, SIGNED_AT,
+};
+use super::admin_policy_tests::{
+    InitialOrgIds, TestIdentityKeys, founder_initial_group_policy, founder_initial_org_policy,
+};
+use super::test_admin_client;
 use crate::admin::policy_journal::{
     AuthoredPrincipalMutation, JournalReadResult, JournalRecoveryOutcome, JournalSigningKeypair,
     JournalSubmitOutcome, PrincipalMutationJournalScope, UnreadableJournalReason,
@@ -25,12 +30,7 @@ use crate::admin::policy_journal::{
     recover_journaled_principal_mutation, seal_principal_mutation,
     submit_journaled_principal_mutation,
 };
-use crate::admin::policy_mutations_ops::{
-    InitialGroupPolicyInput, InitialOrgPolicyInput, build_initial_group_policy,
-    build_initial_organization_policy,
-};
 use crate::sync::SyncError;
-use crate::sync::http::SessionContext;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 use crate::transparency::transparency_enforce_tests::{
@@ -41,28 +41,46 @@ use crate::transparency::{
     enforce_transparency_proof_and_commit,
 };
 
-const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
-const ADMIN_GRP: &str = "22222222-2222-4222-8222-222222222222";
-const MEMBER_GRP: &str = "33333333-3333-4333-8333-333333333333";
 const CUSTOM_GRP: &str = "44444444-4444-4444-8444-444444444444";
-const ALICE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const BOB: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-const SIGNED_AT: &str = "2026-04-01T12:00:00.000Z";
 
-fn admin_client<'a>(
-    http: &'a mut ScriptedHttp,
-    clock: &'a FixedClock,
-) -> AdminHttpClient<'a, ScriptedHttp, FixedClock> {
-    let mut client = AdminHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: ALICE.to_owned(),
-            token: "tok-pol".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    client
+struct JournalTestEnv {
+    db: tearleads_sqlite::NativeSqliteConnection,
+    clock: FixedClock,
+    rng: TestRng,
+    alice: TestIdentityKeys,
+    bob: TestIdentityKeys,
+    scope: PrincipalMutationJournalScope,
+    create_mut: AuthoredPrincipalMutation,
+    create_resp: serde_json::Value,
+    del_mut: AuthoredPrincipalMutation,
+    del_resp: serde_json::Value,
+    _dir: TempTestDir,
+}
+
+impl JournalTestEnv {
+    fn new(dir_prefix: &str, db_name: &str, db_seed: u8, rng_seed: u8) -> Self {
+        let dir = TempTestDir::new(dir_prefix);
+        let db = open_chacha_db(&dir, db_name, db_seed);
+        let clock = FixedClock(NOW_CLOCK_MS);
+        let mut rng = TestRng(rng_seed);
+        let alice = TestIdentityKeys::generate(&mut rng, ALICE);
+        let bob = TestIdentityKeys::generate(&mut rng, BOB);
+        let (scope, create_mut, create_resp, del_mut, del_resp) =
+            build_journal_fixture(&mut rng, &alice);
+        Self {
+            db,
+            clock,
+            rng,
+            alice,
+            bob,
+            scope,
+            create_mut,
+            create_resp,
+            del_mut,
+            del_resp,
+            _dir: dir,
+        }
+    }
 }
 
 fn build_journal_fixture(
@@ -82,62 +100,20 @@ fn build_journal_fixture(
         signing_fingerprint: alice.dsa_fp.clone(),
         device_signer: None,
     };
-    let g1 = build_initial_group_policy(
+    let g1 = founder_initial_group_policy(rng, alice, CUSTOM_GRP, "ct-1", SIGNED_AT);
+    let adm1 = founder_initial_group_policy(rng, alice, ADMIN_GRP, "ct-adm", SIGNED_AT);
+    let mem1 = founder_initial_group_policy(rng, alice, MEMBER_GRP, "ct-mem", SIGNED_AT);
+    let org1 = founder_initial_org_policy(
         rng,
-        &alice.signer(),
-        &InitialGroupPolicyInput {
-            group_id: CUSTOM_GRP,
-            payload_ciphertext: "ct-1",
-            initial_projection: &[alice.projection("admin")],
-            initial_member_targets: &[alice.target(1)],
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: SIGNED_AT,
+        alice,
+        InitialOrgIds {
+            organization: ORG_ID,
+            admin_group: ADMIN_GRP,
+            member_group: MEMBER_GRP,
         },
-    )
-    .unwrap();
-    let adm1 = build_initial_group_policy(
-        rng,
-        &alice.signer(),
-        &InitialGroupPolicyInput {
-            group_id: ADMIN_GRP,
-            payload_ciphertext: "ct-adm",
-            initial_projection: &[alice.projection("admin")],
-            initial_member_targets: &[alice.target(1)],
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: SIGNED_AT,
-        },
-    )
-    .unwrap();
-    let mem1 = build_initial_group_policy(
-        rng,
-        &alice.signer(),
-        &InitialGroupPolicyInput {
-            group_id: MEMBER_GRP,
-            payload_ciphertext: "ct-mem",
-            initial_projection: &[alice.projection("admin")],
-            initial_member_targets: &[alice.target(1)],
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: SIGNED_AT,
-        },
-    )
-    .unwrap();
-    let org1 = build_initial_organization_policy(
-        rng,
-        &alice.signer(),
-        &InitialOrgPolicyInput {
-            organization_id: ORG_ID,
-            admin_group_id: ADMIN_GRP,
-            member_group_id: MEMBER_GRP,
-            group_heads: &[adm1.head, mem1.head, g1.head.clone()],
-            founder_projection: &alice.projection("admin"),
-            founder_target: &alice.target(1),
-            signed_at: SIGNED_AT,
-        },
-    )
-    .unwrap();
+        &[adm1.head, mem1.head, g1.head.clone()],
+        SIGNED_AT,
+    );
     let create_mut = AuthoredPrincipalMutation::GroupCreate {
         group_id: CUSTOM_GRP.to_owned(),
         request: json!({
@@ -178,24 +154,29 @@ fn build_journal_fixture(
 
 #[test]
 fn durable_policy_journal_seal_submit_and_crash_recovery() {
-    let dir = TempTestDir::new("admin-journal");
-    let mut db = open_chacha_db(&dir, "journal.db", 31);
-    let clock = FixedClock(1_765_000_000_000);
-    let mut rng = TestRng(19);
-    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
-    let bob = TestIdentityKeys::generate(&mut rng, BOB);
-    let (scope, create_mut, create_resp, del_mut, del_resp) =
-        build_journal_fixture(&mut rng, &alice);
+    let mut env = JournalTestEnv::new("admin-journal", "journal.db", 31, 19);
+    let JournalTestEnv {
+        ref mut db,
+        ref clock,
+        ref mut rng,
+        ref alice,
+        ref bob,
+        ref scope,
+        ref create_mut,
+        ref create_resp,
+        ref del_mut,
+        ref del_resp,
+        ..
+    } = env;
 
     // 1. Seal/open round-trip and wrong-key refusal.
     let sealed =
-        seal_principal_mutation(&mut rng, &scope, &create_mut, &alice.dsa_pk, &alice.dsa_sk)
-            .unwrap();
+        seal_principal_mutation(rng, scope, create_mut, &alice.dsa_pk, &alice.dsa_sk).unwrap();
     assert_eq!(
-        open_principal_mutation(&scope, &sealed, &alice.dsa_pk).unwrap(),
-        create_mut
+        open_principal_mutation(scope, &sealed, &alice.dsa_pk).unwrap(),
+        *create_mut
     );
-    assert!(open_principal_mutation(&scope, &sealed, &bob.dsa_pk).is_err());
+    assert!(open_principal_mutation(scope, &sealed, &bob.dsa_pk).is_err());
 
     // 2. Ambiguous 503 during submit RETAINS journal row; subsequent recover retries 202 and clears!
     let mut http = ScriptedHttp::new(vec![
@@ -204,51 +185,50 @@ fn durable_policy_journal_seal_submit_and_crash_recovery() {
             202,
             &json!({ "code": "principal_history_preparation_pending", "committed": false, "progressToken": "p1" }),
         ),
-        json_resp(200, &create_resp),
+        json_resp(200, create_resp),
     ]);
-    let mut client = admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, clock, ALICE, "tok-pol");
     client.set_preparation_wait_hook(Box::new(|_| {}));
     let alice_keys = JournalSigningKeypair {
         public_key: &alice.dsa_pk,
         secret_key: &alice.dsa_sk,
     };
     let sub1 = submit_journaled_principal_mutation(
-        &mut db,
+        db,
         &mut client,
-        &mut rng,
-        &scope,
-        &create_mut,
+        rng,
+        scope,
+        create_mut,
         alice_keys,
         None,
     )
     .unwrap();
     assert!(matches!(sub1, JournalSubmitOutcome::OutcomeUnknown { .. }));
     assert!(matches!(
-        read_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk).unwrap(),
+        read_journaled_principal_mutation(db, scope, &alice.dsa_pk).unwrap(),
         JournalReadResult::Pending(_)
     ));
 
     let rec =
-        recover_journaled_principal_mutation(&mut db, &mut client, &scope, &alice.dsa_pk, None)
-            .unwrap();
+        recover_journaled_principal_mutation(db, &mut client, scope, &alice.dsa_pk, None).unwrap();
     assert!(matches!(rec, JournalRecoveryOutcome::Recovered { .. }));
     assert_eq!(
-        read_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk).unwrap(),
+        read_journaled_principal_mutation(db, scope, &alice.dsa_pk).unwrap(),
         JournalReadResult::Empty
     );
 
     // 3. Initial 409 clears attempt immediately; DELETE group sends JSON body!
     let mut http2 = ScriptedHttp::new(vec![
         json_resp(409, &json!({ "error": "stale head" })),
-        json_resp(200, &del_resp),
+        json_resp(200, del_resp),
     ]);
-    let mut client2 = admin_client(&mut http2, &clock);
+    let mut client2 = test_admin_client(&mut http2, clock, ALICE, "tok-pol");
     let ref_out = submit_journaled_principal_mutation(
-        &mut db,
+        db,
         &mut client2,
-        &mut rng,
-        &scope,
-        &del_mut,
+        rng,
+        scope,
+        del_mut,
         alice_keys,
         None,
     )
@@ -258,11 +238,11 @@ fn durable_policy_journal_seal_submit_and_crash_recovery() {
         JournalSubmitOutcome::InitialRefusal { .. }
     ));
     let del_ok = submit_journaled_principal_mutation(
-        &mut db,
+        db,
         &mut client2,
-        &mut rng,
-        &scope,
-        &del_mut,
+        rng,
+        scope,
+        del_mut,
         alice_keys,
         None,
     )
@@ -275,31 +255,35 @@ fn durable_policy_journal_seal_submit_and_crash_recovery() {
 
 #[test]
 fn durable_policy_journal_recovery_conflict_abandon_and_discard_unreadable() {
-    let dir = TempTestDir::new("admin-journal-2");
-    let mut db = open_chacha_db(&dir, "journal2.db", 32);
-    let clock = FixedClock(1_765_000_000_000);
-    let mut rng = TestRng(23);
-    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
-    let bob = TestIdentityKeys::generate(&mut rng, BOB);
-    let (scope, _, _, del_mut, _) = build_journal_fixture(&mut rng, &alice);
+    let mut env = JournalTestEnv::new("admin-journal-2", "journal2.db", 32, 23);
+    let JournalTestEnv {
+        ref mut db,
+        ref clock,
+        ref mut rng,
+        ref alice,
+        ref bob,
+        ref scope,
+        ref del_mut,
+        ..
+    } = env;
 
     // Recovery refusal (409) retains journal row; explicit abandon clears it.
     let mut http3 = ScriptedHttp::new(vec![
         json_resp(503, &json!({ "error": "transient" })),
         json_resp(409, &json!({ "error": "conflict on recovery" })),
     ]);
-    let mut client3 = admin_client(&mut http3, &clock);
+    let mut client3 = test_admin_client(&mut http3, clock, ALICE, "tok-pol");
     let alice_keys = JournalSigningKeypair {
         public_key: &alice.dsa_pk,
         secret_key: &alice.dsa_sk,
     };
     assert!(matches!(
         submit_journaled_principal_mutation(
-            &mut db,
+            db,
             &mut client3,
-            &mut rng,
-            &scope,
-            &del_mut,
+            rng,
+            scope,
+            del_mut,
             alice_keys,
             None,
         )
@@ -307,45 +291,40 @@ fn durable_policy_journal_recovery_conflict_abandon_and_discard_unreadable() {
         JournalSubmitOutcome::OutcomeUnknown { .. }
     ));
     assert!(matches!(
-        recover_journaled_principal_mutation(&mut db, &mut client3, &scope, &alice.dsa_pk, None)
-            .unwrap(),
+        recover_journaled_principal_mutation(db, &mut client3, scope, &alice.dsa_pk, None).unwrap(),
         JournalRecoveryOutcome::OutcomeUnknown { .. }
     ));
     assert!(
-        abandon_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk, &del_mut, false)
-            .is_err()
+        abandon_journaled_principal_mutation(db, scope, &alice.dsa_pk, del_mut, false).is_err()
     );
-    assert!(
-        abandon_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk, &del_mut, true)
-            .unwrap()
-    );
+    assert!(abandon_journaled_principal_mutation(db, scope, &alice.dsa_pk, del_mut, true).unwrap());
 
     // Wrong caller key MUST NOT mark or discard a valid pending row (SignerMismatch);
     // genuine row corruption IS unreadable under Alice's scope key and discardable by record_id.
     let mut http4 = ScriptedHttp::new(vec![json_resp(503, &json!({ "error": "transient" }))]);
-    let mut client4 = admin_client(&mut http4, &clock);
+    let mut client4 = test_admin_client(&mut http4, clock, ALICE, "tok-pol");
     let _ = submit_journaled_principal_mutation(
-        &mut db,
+        db,
         &mut client4,
-        &mut rng,
-        &scope,
-        &del_mut,
+        rng,
+        scope,
+        del_mut,
         alice_keys,
         None,
     )
     .unwrap();
     assert!(matches!(
-        read_journaled_principal_mutation(&mut db, &scope, &bob.dsa_pk),
+        read_journaled_principal_mutation(db, scope, &bob.dsa_pk),
         Err(SyncError::Keying(ref r))
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::SignerMismatch)
     ));
     assert!(matches!(
-        discard_unreadable_journaled_principal_mutation(&mut db, &scope, &bob.dsa_pk, "any", true),
+        discard_unreadable_journaled_principal_mutation(db, scope, &bob.dsa_pk, "any", true),
         Err(SyncError::Keying(ref r))
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::SignerMismatch)
     ));
     assert!(matches!(
-        read_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk).unwrap(),
+        read_journaled_principal_mutation(db, scope, &alice.dsa_pk).unwrap(),
         JournalReadResult::Pending(_)
     ));
 
@@ -356,15 +335,15 @@ fn durable_policy_journal_recovery_conflict_abandon_and_discard_unreadable() {
     })
     .unwrap();
     let JournalReadResult::Unreadable { record_id, reason } =
-        read_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk).unwrap()
+        read_journaled_principal_mutation(db, scope, &alice.dsa_pk).unwrap()
     else {
         panic!("expected Unreadable for corrupted signature under scope key");
     };
     assert_eq!(reason, UnreadableJournalReason::Authentication);
     assert!(
         discard_unreadable_journaled_principal_mutation(
-            &mut db,
-            &scope,
+            db,
+            scope,
             &alice.dsa_pk,
             &record_id,
             true,
@@ -372,7 +351,7 @@ fn durable_policy_journal_recovery_conflict_abandon_and_discard_unreadable() {
         .unwrap()
     );
     assert_eq!(
-        read_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk).unwrap(),
+        read_journaled_principal_mutation(db, scope, &alice.dsa_pk).unwrap(),
         JournalReadResult::Empty
     );
 }
@@ -391,7 +370,7 @@ fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
         401,
         &json!({ "code": "two_factor_required", "error": "2fa required" }),
     )]);
-    let mut client_2fa = admin_client(&mut http_2fa, &clock);
+    let mut client_2fa = test_admin_client(&mut http_2fa, &clock, ALICE, "tok-pol");
     let outcome = submit_journaled_principal_mutation(
         &mut db,
         &mut client_2fa,
@@ -428,7 +407,7 @@ fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
         value: "999999".to_owned(),
     });
     let mut http_no_hook = ScriptedHttp::new(vec![prep_202.clone()]);
-    let mut client_no_hook = admin_client(&mut http_no_hook, &clock);
+    let mut client_no_hook = test_admin_client(&mut http_no_hook, &clock, ALICE, "tok-pol");
     let no_hook_err = client_no_hook.get_json("/test", true).unwrap_err();
     assert!(matches!(
         no_hook_err,
@@ -441,7 +420,7 @@ fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
         prep_202.clone(),
         json_resp(503, &json!({ "error": "upstream interrupted" })),
     ]);
-    let mut client_amb = admin_client(&mut http_amb, &clock);
+    let mut client_amb = test_admin_client(&mut http_amb, &clock, ALICE, "tok-pol");
     client_amb.set_preparation_wait_hook(|_| {});
     assert!(matches!(
         client_amb.get_json("/test", true),
@@ -450,7 +429,7 @@ fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
 
     // 4. Exhausting max_preparation_attempts with wait hook -> PreparationExhausted { attempts: 2 }.
     let mut http_ex = ScriptedHttp::new(vec![prep_202.clone(), prep_202]);
-    let mut client_ex = admin_client(&mut http_ex, &clock);
+    let mut client_ex = test_admin_client(&mut http_ex, &clock, ALICE, "tok-pol");
     client_ex.set_max_preparation_attempts(2);
     client_ex.set_preparation_wait_hook(|_| {});
     assert!(matches!(
@@ -599,16 +578,7 @@ fn journal_committed_mutation_with_401_or_409_transparency_followup_keeps_journa
             })),
             seen: Vec::new(),
         };
-        let mut client =
-            AdminHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
-        client
-            .set_session(SessionContext {
-                user_id: ALICE.to_owned(),
-                token: "tok-pol".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
-            .unwrap();
+        let mut client = test_admin_client(&mut http, &clock, ALICE, "tok-pol");
         client
             .as_sync_client_mut()
             .set_transparency_manifest(Some(manifest));

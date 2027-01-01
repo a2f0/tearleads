@@ -31,7 +31,7 @@ impl Device {
         let mut http = ScriptedHttp::new(vec![down]);
         let sent = submit_journaled_principal_mutation(
             &mut self.storage,
-            &mut admin_client(&mut http, &self.clock),
+            &mut test_admin_client(&mut http, &self.clock, ALICE, "tok-pol"),
             &mut TestRng(29),
             &self.scope,
             change,
@@ -51,7 +51,7 @@ impl Device {
         let mut http = ScriptedHttp::new(vec![answer]);
         let outcome = recover_journaled_principal_mutation(
             &mut self.storage,
-            &mut admin_client(&mut http, &self.clock),
+            &mut test_admin_client(&mut http, &self.clock, ALICE, "tok-pol"),
             &self.scope,
             &self.alice.dsa_pk,
             None,

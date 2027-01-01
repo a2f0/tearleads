@@ -3,8 +3,9 @@
 use serde_json::{Value, json};
 
 use super::admin_root_tests::{
-    ROOT_TEST_NOW_ISO, ROOT_TEST_ORG_ID, ROOT_TEST_USER_ID, root_admin_client, root_test_fp,
+    ROOT_TEST_NOW_ISO, ROOT_TEST_ORG_ID, ROOT_TEST_USER_ID, root_test_fp,
 };
+use super::test_admin_client;
 use crate::admin::root::{
     RootAdminContext, RootAuditEventsQuery, RootJobRunFilter, RootJobRunsQuery, root_get_job_run,
     root_get_ops_health_report, root_list_audit_events, root_list_job_runs, root_list_jobs,
@@ -149,7 +150,7 @@ fn scripted_root_ops_responses() -> Vec<tearleads_client::ports::HttpResponse> {
 fn root_ops_health_jobs_revenuecat_and_audit_endpoints() {
     let clock = FixedClock(1_765_000_000_000);
     let mut http = ScriptedHttp::new(scripted_root_ops_responses());
-    let mut client = root_admin_client(&mut http, &clock);
+    let mut client = test_admin_client(&mut http, &clock, ROOT_TEST_USER_ID, "tok-root");
     let root = RootAdminContext::new(true);
 
     assert!(
