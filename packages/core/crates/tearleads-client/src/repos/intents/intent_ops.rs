@@ -264,7 +264,12 @@ pub fn wake_two_factor_denied_intents<S: StoragePort + ?Sized>(
            WHERE sync_status = 'denied'
              AND failure_code = 'two_factor_required'
              AND COALESCE(hold_kind, '') <> ?2"#,
-        text_binds(&[now_iso, super::intents::PLACEMENT_RECONCILED_HOLD_KIND, super::intents::CANCELLED_HOLD_KIND, super::intents::WOKEN_REFUSED_MOVE_HOLD_KIND]),
+        text_binds(&[
+            now_iso,
+            super::intents::PLACEMENT_RECONCILED_HOLD_KIND,
+            super::intents::CANCELLED_HOLD_KIND,
+            super::intents::WOKEN_REFUSED_MOVE_HOLD_KIND,
+        ]),
     )?
     .rows_affected)
 }

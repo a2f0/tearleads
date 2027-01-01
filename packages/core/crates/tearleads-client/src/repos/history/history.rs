@@ -406,7 +406,7 @@ pub fn compact_document_history_cas<S: StoragePort + ?Sized>(
         if !settled_row_ids.is_empty() {
             let batch: Vec<Vec<SqlValue>> = settled_row_ids
                 .iter()
-                .map(|id| text_binds(&[(*id), &checkpoint.app_kind, &checkpoint.local_id]))
+                .map(|id| text_binds(&[id, &checkpoint.app_kind, &checkpoint.local_id]))
                 .collect();
             let _ = tx.exec_many(
                 r#"DELETE FROM "document_history_updates"

@@ -93,3 +93,41 @@ pub(crate) fn in_batches<'a, I: AsRef<str>>(
         (in_placeholders(leading.len() + 1, batch.len()), bindings)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::indexing_slicing)]
+
+    use super::{SQLITE_IN_BATCH_SIZE, in_batches, text_binds};
+
+    #[test]
+    fn in_batches_numbers_the_list_after_the_leading_values() {
+        let no_ids: [&str; 0] = [];
+        assert_eq!(in_batches(&["scope"], &no_ids).count(), 0);
+
+        for (leading, placeholders) in [
+            (vec![], "?1, ?2"),
+            (vec!["a"], "?2, ?3"),
+            (vec!["a", "b"], "?3, ?4"),
+        ] {
+            let batches: Vec<_> = in_batches(&leading, &["x", "y"]).collect();
+            let bindings = text_binds(&[leading.as_slice(), &["x", "y"]].concat());
+            assert_eq!(batches, [(placeholders.to_owned(), bindings)]);
+        }
+    }
+
+    #[test]
+    fn in_batches_binds_the_leading_values_again_for_each_batch() {
+        let ids: Vec<String> = (0..=SQLITE_IN_BATCH_SIZE)
+            .map(|n| format!("id-{n}"))
+            .collect();
+        let batches: Vec<_> = in_batches(&["scope"], &ids).collect();
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[0].1.len(), 1 + SQLITE_IN_BATCH_SIZE);
+        assert!(batches[0].0.ends_with("?401"));
+        assert_eq!(
+            batches[1],
+            ("?2".to_owned(), text_binds(&["scope", "id-400"]))
+        );
+    }
+}
