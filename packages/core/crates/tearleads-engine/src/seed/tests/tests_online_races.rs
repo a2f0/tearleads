@@ -26,6 +26,8 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, authed_mock_client, make_root_plan, status_resp,
 };
 
+use crate::test_support::TempTestDir;
+
 use super::deterministic::{derive_stable_document_id, seed_local_id};
 use super::runner::SeedContinuityOnlineReport;
 use super::spec::load_continuity_assets;
@@ -52,6 +54,8 @@ struct PeerFileRaceOutcome {
     report2: SeedContinuityOnlineReport,
     blob_stages: usize,
     bind_posts: usize,
+    // Keep `_dir` last so `db2` closes before `TempTestDir::drop` removes it.
+    _dir: TempTestDir,
 }
 
 fn run_peer_file_race(
@@ -118,6 +122,7 @@ fn run_peer_file_race(
         report2,
         blob_stages,
         bind_posts,
+        _dir: fx.env.dir,
     }
 }
 

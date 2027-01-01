@@ -61,10 +61,10 @@ fn folder_only_source(folder_name: &str) -> MemoryAssetSource {
 #[test]
 fn fresh_db_409_recovers_remote_metadata_without_overwriting_and_persists_locally() {
     let mut fx = OnlineSeedFixture::new("seed-online-409-meta-recovery", 131, [51_u8; 32]);
-    let srv = RefCell::new(DocRecoveryServer::new(
-        BTreeMap::from([("ctr-root".to_owned(), fx.env.root.writer_projection.clone())]),
-        false,
-    ));
+    let srv = RefCell::new(DocRecoveryServer::new(BTreeMap::from([(
+        "ctr-root".to_owned(),
+        fx.env.root.writer_projection.clone(),
+    )])));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_doc_recovery_http(req, &srv));
     let mut sync_client = authed_mock_client(&mut http, &fx.env.clock);
     let (mut src, mut held) = (
@@ -167,10 +167,8 @@ fn preload_tampered_file_server(
             .as_array()
             .unwrap(),
     );
-    let mut srv = DocRecoveryServer::new(
-        BTreeMap::from([("ctr-root".to_owned(), root_proj.clone())]),
-        false,
-    );
+    let mut srv =
+        DocRecoveryServer::new(BTreeMap::from([("ctr-root".to_owned(), root_proj.clone())]));
     srv.doc_projections.insert(stored_id, tampered_proj);
     srv.stored_updates = stored_updates;
     srv.force_409_existing = true;
@@ -245,13 +243,10 @@ fn remote_refusal_note_409_recovers_verified_notes_on_fresh_db() {
     let trash = make_root_plan(&mut rng, "org-owner", "ctr-trash", &owner);
     let signing_key = [67_u8; 32];
 
-    let srv = RefCell::new(DocRecoveryServer::new(
-        BTreeMap::from([
-            ("ctr-root".to_owned(), root.writer_projection.clone()),
-            ("ctr-trash".to_owned(), trash.writer_projection.clone()),
-        ]),
-        false,
-    ));
+    let srv = RefCell::new(DocRecoveryServer::new(BTreeMap::from([
+        ("ctr-root".to_owned(), root.writer_projection.clone()),
+        ("ctr-trash".to_owned(), trash.writer_projection.clone()),
+    ])));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_doc_recovery_http(req, &srv));
     let mut client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();

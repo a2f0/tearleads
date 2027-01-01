@@ -70,7 +70,7 @@ impl OnlineSeedEnv {
         (db, MemoryBlobStore::new())
     }
 
-    pub(super) fn run<'a, 'c, H: HttpPort>(
+    pub(super) fn run<'a, 'c, H: HttpPort + ?Sized>(
         &'a self,
         sync_client: &'a mut SyncHttpClient<'c, H, FixedClock>,
         rng: &'a mut TestRng,
@@ -117,7 +117,11 @@ pub(super) struct OnlineSeedPassOptions<'a, 'r, 'hc, 'rc, HA: HttpPort, M: Membe
     )>,
 }
 
-pub(super) fn run_online_seed_with_options<H: HttpPort, HA: HttpPort, M: MemberRegistrar>(
+pub(super) fn run_online_seed_with_options<
+    H: HttpPort + ?Sized,
+    HA: HttpPort,
+    M: MemberRegistrar,
+>(
     db: &mut dyn StoragePort,
     blobs: &mut MemoryBlobStore,
     run: &mut OnlineSeedRun<'_, '_, H>,
@@ -161,7 +165,7 @@ pub(super) fn run_online_seed_with_options<H: HttpPort, HA: HttpPort, M: MemberR
     )
 }
 
-pub(super) fn run_online_seed_pass<H: HttpPort>(
+pub(super) fn run_online_seed_pass<H: HttpPort + ?Sized>(
     db: &mut dyn StoragePort,
     blobs: &mut MemoryBlobStore,
     run: &mut OnlineSeedRun<'_, '_, H>,
@@ -181,7 +185,7 @@ pub(super) fn run_online_seed_pass<H: HttpPort>(
     )
 }
 
-pub(super) fn run_online_seed_with_signers<H: HttpPort>(
+pub(super) fn run_online_seed_with_signers<H: HttpPort + ?Sized>(
     db: &mut dyn StoragePort,
     blobs: &mut MemoryBlobStore,
     run: &mut OnlineSeedRun<'_, '_, H>,

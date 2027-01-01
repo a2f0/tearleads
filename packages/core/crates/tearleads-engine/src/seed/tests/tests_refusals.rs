@@ -35,6 +35,7 @@ use super::refusals::{
     seed_read_only_collaborator_refusal_share, seed_sync_refusals_local,
 };
 use super::roster::{MemberRegistrar, RegisteredSeedMember};
+use super::tests_online_helpers::{OwnerRefusalsRunSpec, run_owner_refusals_remote};
 use super::tests_online_resume::{doc_create_ack, handle_document_sync_ack};
 
 fn count_rows(db: &mut impl StoragePort, sql: &str) -> i64 {
@@ -291,12 +292,12 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
     let mut client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();
 
-    let owner_res = super::tests_online_helpers::run_owner_refusals_remote(
+    let owner_res = run_owner_refusals_remote(
         &mut db,
         &mut client,
         &mut rng,
         &mut held,
-        &super::tests_online_helpers::OwnerRefusalsRunSpec {
+        &OwnerRefusalsRunSpec {
             owner: &owner,
             root_projection: &root.writer_projection,
             trash_projection: &trash.writer_projection,

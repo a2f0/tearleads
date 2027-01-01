@@ -45,13 +45,13 @@ pub(super) struct DocRecoveryServer {
 }
 
 impl DocRecoveryServer {
-    pub(super) fn new(projections: BTreeMap<String, Value>, fail_first_stage: bool) -> Self {
+    pub(super) fn new(projections: BTreeMap<String, Value>) -> Self {
         Self {
             projections,
             doc_projections: BTreeMap::new(),
             stored_updates: BTreeMap::new(),
             force_409_existing: false,
-            fail_first_stage,
+            fail_first_stage: false,
             doc_posts: 0,
             sync_writes: 0,
             sync_pulls: 0,
@@ -215,10 +215,12 @@ fn assert_pending_stage_cleaned_up(
 #[test]
 fn online_409_recovers_documents_resumes_attachments_and_reruns_cleanly() {
     let mut fx = OnlineSeedFixture::new("seed-online-409-doc-recovery", 151, [61_u8; 32]);
-    let srv = RefCell::new(DocRecoveryServer::new(
-        BTreeMap::from([("ctr-root".to_owned(), fx.env.root.writer_projection.clone())]),
-        true,
-    ));
+    let mut mock = DocRecoveryServer::new(BTreeMap::from([(
+        "ctr-root".to_owned(),
+        fx.env.root.writer_projection.clone(),
+    )]));
+    mock.fail_first_stage = true;
+    let srv = RefCell::new(mock);
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_doc_recovery_http(req, &srv));
     let mut sync_client = authed_mock_client(&mut http, &fx.env.clock);
     let (mut source, mut held) = (

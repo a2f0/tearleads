@@ -154,7 +154,7 @@ impl<'a> OnlineSeedActor<'a> {
     }
 }
 
-fn run_online_pass<H: HttpPort>(
+fn run_online_pass<H: HttpPort + ?Sized>(
     db: &mut impl tearleads_client::ports::StoragePort,
     blobs: &mut MemoryBlobStore,
     run: &mut OnlineSeedRun<'_, '_, H>,
@@ -163,7 +163,7 @@ fn run_online_pass<H: HttpPort>(
     run_online_seed_pass(db, blobs, run, initial_projs)
 }
 
-pub(super) struct OnlineSeedRun<'a, 'c, H: HttpPort> {
+pub(super) struct OnlineSeedRun<'a, 'c, H: HttpPort + ?Sized> {
     pub(super) sync_client: &'a mut crate::sync::http::SyncHttpClient<'c, H, FixedClock>,
     pub(super) rng: &'a mut TestRng,
     pub(super) source: &'a mut super::spec::MemoryAssetSource,
@@ -171,7 +171,7 @@ pub(super) struct OnlineSeedRun<'a, 'c, H: HttpPort> {
     pub(super) actor: OnlineSeedActor<'a>,
 }
 
-impl<'a, 'c, H: HttpPort> OnlineSeedRun<'a, 'c, H> {
+impl<'a, 'c, H: HttpPort + ?Sized> OnlineSeedRun<'a, 'c, H> {
     pub(super) fn new(
         sync_client: &'a mut crate::sync::http::SyncHttpClient<'c, H, FixedClock>,
         rng: &'a mut TestRng,
@@ -189,84 +189,94 @@ impl<'a, 'c, H: HttpPort> OnlineSeedRun<'a, 'c, H> {
     }
 }
 
-fn make_stateful_online_mock(
-    root_proj: Value,
-    fail_first_stage: bool,
-    force_doc_409: bool,
-) -> RefCell<StatefulOnlineMock> {
-    RefCell::new(StatefulOnlineMock {
-        projections: BTreeMap::from([("ctr-root".to_owned(), root_proj)]),
-        fail_first_stage,
-        force_doc_409,
-        doc_posts: 0,
-        container_creates: 0,
-        projection_queries: 0,
-    })
+impl StatefulOnlineMock {
+    fn new(root_proj: Value) -> Self {
+        Self {
+            projections: BTreeMap::from([("ctr-root".to_owned(), root_proj)]),
+            fail_first_stage: false,
+            force_doc_409: false,
+            doc_posts: 0,
+            container_creates: 0,
+            projection_queries: 0,
+        }
+    }
+}
+
+fn with_stateful_mock(
+    fx: &mut OnlineSeedFixture,
+    configure: impl FnOnce(&mut StatefulOnlineMock),
+    body: impl FnOnce(&RefCell<StatefulOnlineMock>, &mut OnlineSeedRun<'_, '_, dyn HttpPort + '_>),
+) {
+    let mut mock = StatefulOnlineMock::new(fx.env.root.writer_projection.clone());
+    configure(&mut mock);
+    let srv = RefCell::new(mock);
+    let mut http = build_stateful_http(&srv);
+    let http_port: &mut dyn HttpPort = &mut http;
+    let mut sync_client = authed_mock_client(http_port, &fx.env.clock);
+    let (mut source, mut held) = (
+        build_mini_online_source(),
+        HeldProjectionCitations::default(),
+    );
+    let mut run = fx
+        .env
+        .run(&mut sync_client, &mut fx.rng, &mut source, &mut held);
+    body(&srv, &mut run);
 }
 
 #[test]
 fn online_seeding_retries_vacant_attachments_and_reruns_with_empty_projections() {
     let mut fx = OnlineSeedFixture::new("seed-online-resume-att", 93, [33_u8; 32]);
     let (mut db, mut blobs) = fx.env.open_seeded_db("resume.db", 91);
-    let srv = make_stateful_online_mock(fx.env.root.writer_projection.clone(), true, false);
-    let mut http = build_stateful_http(&srv);
-    let mut sync_client = authed_mock_client(&mut http, &fx.env.clock);
-    let (mut source, mut held) = (
-        build_mini_online_source(),
-        HeldProjectionCitations::default(),
+    with_stateful_mock(
+        &mut fx,
+        |mock| mock.fail_first_stage = true,
+        |srv, run| {
+            // Run 1 persists contact/0, note/0, and file/0, then fails staging attachment.
+            let err = run_online_pass(&mut db, &mut blobs, run).unwrap_err();
+            assert!(matches!(err, SeedError::Sync(_)));
+            assert_eq!(srv.borrow().doc_posts, 3);
+
+            // Run 2 (with only ctr-root in container_projections) fetches Contacts projection,
+            // retries vacant attachment on file/0, and creates SharedDocs + its note.
+            let run2 = run_online_pass(&mut db, &mut blobs, run).unwrap();
+            assert_eq!(run2.documents_skipped_existing, 3);
+            assert_eq!(run2.documents_created, 1);
+            assert_eq!(run2.attachments_uploaded, 1);
+            assert_eq!(run2.folders_created, 1);
+            assert_eq!(srv.borrow().doc_posts, 4);
+
+            // Run 3 (with only ctr-root in container_projections) fetches both Contacts and
+            // SharedDocs projections from the server and performs zero mutations.
+            let creates_before = srv.borrow().container_creates;
+            let queries_before = srv.borrow().projection_queries;
+            let run3 = run_online_pass(&mut db, &mut blobs, run).unwrap();
+            assert_eq!(run3.folders_existing, 1);
+            assert_eq!(run3.folders_created, 0);
+            assert_eq!(run3.documents_skipped_existing, 4);
+            assert_eq!(run3.documents_created, 0);
+            assert_eq!(run3.attachments_uploaded, 0);
+            assert_eq!(srv.borrow().container_creates, creates_before);
+            assert_eq!(srv.borrow().doc_posts, 4);
+            assert_eq!(srv.borrow().projection_queries, queries_before + 2);
+        },
     );
-    let mut run = fx
-        .env
-        .run(&mut sync_client, &mut fx.rng, &mut source, &mut held);
-
-    // Run 1 persists contact/0, note/0, and file/0, then fails staging attachment.
-    let err = run_online_pass(&mut db, &mut blobs, &mut run).unwrap_err();
-    assert!(matches!(err, SeedError::Sync(_)));
-    assert_eq!(srv.borrow().doc_posts, 3);
-
-    // Run 2 (with only ctr-root in container_projections) fetches Contacts projection,
-    // retries vacant attachment on file/0, and creates SharedDocs + its note.
-    let run2 = run_online_pass(&mut db, &mut blobs, &mut run).unwrap();
-    assert_eq!(run2.documents_skipped_existing, 3);
-    assert_eq!(run2.documents_created, 1);
-    assert_eq!(run2.attachments_uploaded, 1);
-    assert_eq!(run2.folders_created, 1);
-    assert_eq!(srv.borrow().doc_posts, 4);
-
-    // Run 3 (with only ctr-root in container_projections) fetches both Contacts and
-    // SharedDocs projections from the server and performs zero mutations.
-    let creates_before = srv.borrow().container_creates;
-    let queries_before = srv.borrow().projection_queries;
-    let run3 = run_online_pass(&mut db, &mut blobs, &mut run).unwrap();
-    assert_eq!(run3.folders_existing, 1);
-    assert_eq!(run3.folders_created, 0);
-    assert_eq!(run3.documents_skipped_existing, 4);
-    assert_eq!(run3.documents_created, 0);
-    assert_eq!(run3.attachments_uploaded, 0);
-    assert_eq!(srv.borrow().container_creates, creates_before);
-    assert_eq!(srv.borrow().doc_posts, 4);
-    assert_eq!(srv.borrow().projection_queries, queries_before + 2);
 }
 
 #[test]
 fn online_seeding_fails_cleanly_when_409_doc_projection_is_unavailable() {
     let mut fx = OnlineSeedFixture::new("seed-online-409", 97, [35_u8; 32]);
     let (mut db, mut blobs) = fx.env.open_seeded_db("conflict.db", 95);
-    let srv = make_stateful_online_mock(fx.env.root.writer_projection.clone(), false, true);
-    let mut http = build_stateful_http(&srv);
-    let mut sync_client = authed_mock_client(&mut http, &fx.env.clock);
-    let (mut source, mut held) = (
-        build_mini_online_source(),
-        HeldProjectionCitations::default(),
+    with_stateful_mock(
+        &mut fx,
+        |mock| mock.force_doc_409 = true,
+        |_, run| {
+            let err = run_online_pass(&mut db, &mut blobs, run).unwrap_err();
+            assert!(matches!(
+                err,
+                SeedError::Sync(SyncError::HttpStatus(http)) if http.status == 404
+            ));
+        },
     );
-    let mut run = fx
-        .env
-        .run(&mut sync_client, &mut fx.rng, &mut source, &mut held);
-    let err = run_online_pass(&mut db, &mut blobs, &mut run).unwrap_err();
-    assert!(matches!(
-        err,
-        SeedError::Sync(SyncError::HttpStatus(http)) if http.status == 404
-    ));
 }
 
 pub(super) fn handle_document_sync_ack(req: &HttpRequest) -> HttpResponse {

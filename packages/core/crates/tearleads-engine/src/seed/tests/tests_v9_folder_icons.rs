@@ -27,32 +27,48 @@ use super::tests_v9_helpers::{
 };
 use super::tests_v9_owner_merge::{build_owner_rows_source, owner_input, owner_verify};
 
+struct ShowcaseFamilyMomFixture {
+    harness: V9LocalHarness,
+    key: [u8; 32],
+    source: super::spec::MemoryAssetSource,
+    report: super::runner::SeedContinuityLocalReport,
+    family_id: String,
+    mom_id: String,
+}
+
 fn seed_showcase_and_family_mom(
     dir_name: &str,
     db_name: &str,
     db_seed: u8,
     key_byte: u8,
     peer_seed: &str,
-) -> (
-    V9LocalHarness,
-    [u8; 32],
-    super::spec::MemoryAssetSource,
-    super::runner::SeedContinuityLocalReport,
-    String,
-    String,
-) {
-    let (mut h, key) = V9LocalHarness::new(dir_name, db_name, db_seed, key_byte);
+) -> ShowcaseFamilyMomFixture {
+    let (mut harness, key) = V9LocalHarness::new(dir_name, db_name, db_seed, key_byte);
     let mut source = build_v9_showcase_source();
     let input = v9_local_input(&key, peer_seed);
-    let report = h.seed(&mut source, &input);
+    let report = harness.seed(&mut source, &input);
     let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
     let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
-    (h, key, source, report, family_id, mom_id)
+    ShowcaseFamilyMomFixture {
+        harness,
+        key,
+        source,
+        report,
+        family_id,
+        mom_id,
+    }
 }
 
 #[test]
 fn local_seed_preserves_customised_folder_icon_and_primary_document_and_verifies() {
-    let (mut h, key, mut source, report, family_id, mom_id) = seed_showcase_and_family_mom(
+    let ShowcaseFamilyMomFixture {
+        harness: mut h,
+        key,
+        mut source,
+        report,
+        family_id,
+        mom_id,
+    } = seed_showcase_and_family_mom(
         "seed-v9-custom-folder-verify",
         "custom-folder.db",
         84,
@@ -191,7 +207,12 @@ fn local_seed_backfills_synced_v8_folder_icon_via_container_metadata_crdt() {
 
 #[test]
 fn local_seed_folder_icon_survives_rename_and_projection_refresh() {
-    let (mut h, _, _, _, family_id, mom_id) = seed_showcase_and_family_mom(
+    let ShowcaseFamilyMomFixture {
+        harness: mut h,
+        family_id,
+        mom_id,
+        ..
+    } = seed_showcase_and_family_mom(
         "seed-v9-icon-survives-rename",
         "icon-rename.db",
         86,
