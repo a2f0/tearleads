@@ -194,7 +194,7 @@
     "packages/core/crates/tearleads-engine/src/sync/steps/doc": 354,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy": 177,
     "packages/core/crates/tearleads-engine/src/sync/steps/repair": 178,
-    "packages/core/crates/tearleads-engine/src/sync/tests": 3217,
+    "packages/core/crates/tearleads-engine/src/sync/tests": 2465,
     "packages/core/crates/tearleads-engine/src/sync/transport": 234,
     "packages/core/crates/tearleads-engine/src/sync/trust": 401,
     "packages/core/crates/tearleads-engine/src/transparency": 663,

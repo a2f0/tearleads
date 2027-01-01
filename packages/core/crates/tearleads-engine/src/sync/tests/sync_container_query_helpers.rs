@@ -3,15 +3,38 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
 
-use super::sync_container_test_helpers::{SplitMixRng, UserActor, ack_from_mutation_request};
+use super::sync_container_test_helpers::{
+    SplitMixRng, UserActor, ack_from_mutation_request, make_root_plan, signer_keys_for,
+};
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::WriterKeyMap;
+use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::mutations::{
-    AccessEventSignInput, ContainerShareRecipient, MetadataDocumentCreatePlan,
-    build_container_share_plan, derive_document_link_set_manifest_from_state, sign_access_event,
+    AccessEventSignInput, ContainerCreatePlan, ContainerRotationPlan, ContainerShareRecipient,
+    MetadataDocumentCreatePlan, build_container_share_plan, build_metadata_document_create_plan,
+    derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use crate::sync::projections_wire::to_served_access_manifest_bundle;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::test_support::{FixedClock, TestRng};
+
+fn collect_bundle_hashes(
+    items: &[Value],
+    bundles: &mut serde_json::Map<String, Value>,
+) -> Vec<Value> {
+    items
+        .iter()
+        .map(|bundle| {
+            let hash = bundle["manifestHash"].as_str().unwrap().to_owned();
+            bundles.insert(
+                hash.clone(),
+                to_served_access_manifest_bundle(bundle).unwrap(),
+            );
+            Value::String(hash)
+        })
+        .collect()
+}
 
 pub(crate) fn encode_container_query_response(projections: &[&Value]) -> HttpResponse {
     let mut bundles = serde_json::Map::new();
@@ -52,15 +75,7 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
     let wire_doc_hist: Vec<Value> = doc_proj
         .get("documentManifestHistory")
         .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .map(|b| {
-                    let h = b["manifestHash"].as_str().unwrap().to_owned();
-                    bundles.insert(h.clone(), to_served_access_manifest_bundle(b).unwrap());
-                    Value::String(h)
-                })
-                .collect()
-        })
+        .map(|arr| collect_bundle_hashes(arr, &mut bundles))
         .unwrap_or_default();
     let wire_public_paths: Vec<Value> = doc_proj
         .get("linkedContainerPublicPaths")
@@ -68,16 +83,8 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
         .map(|arr| {
             arr.iter()
                 .map(|entry| {
-                    let hashes: Vec<Value> = entry["path"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|b| {
-                            let h = b["manifestHash"].as_str().unwrap().to_owned();
-                            bundles.insert(h.clone(), to_served_access_manifest_bundle(b).unwrap());
-                            Value::String(h)
-                        })
-                        .collect();
+                    let hashes =
+                        collect_bundle_hashes(entry["path"].as_array().unwrap(), &mut bundles);
                     json!({
                         "containerId": entry["containerId"],
                         "containerKeyEpoch": entry["containerKeyEpoch"],
@@ -87,27 +94,22 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
                 .collect()
         })
         .unwrap_or_default();
-    let mut cite = |bundle: &Value| {
-        let hash = bundle["manifestHash"].as_str().unwrap().to_owned();
-        bundles.insert(
-            hash.clone(),
-            to_served_access_manifest_bundle(bundle).unwrap(),
-        );
-        Value::String(hash)
-    };
     let wire_cited_paths: Vec<Value> = doc_proj
         .get("documentManifestContainerPaths")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|path| path.as_array().unwrap().iter().map(&mut cite).collect())
+        .map(|path| {
+            Value::Array(collect_bundle_hashes(
+                path.as_array().unwrap(),
+                &mut bundles,
+            ))
+        })
         .collect();
     let wire_earlier: Vec<Value> = doc_proj["documentContainerManifestHistory"]
         .as_array()
-        .into_iter()
-        .flatten()
-        .map(&mut cite)
-        .collect();
+        .map(|arr| collect_bundle_hashes(arr, &mut bundles))
+        .unwrap_or_default();
     let wire_auth: Vec<Value> = doc_proj["authorizingContainerPaths"]
         .as_array()
         .unwrap()
@@ -143,32 +145,15 @@ fn encode_keying_path_for_query(
     proj: &Value,
     bundles: &mut serde_json::Map<String, Value>,
 ) -> Value {
-    let path_hashes: Vec<Value> = proj["path"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|b| {
-            let mh = b["manifestHash"].as_str().unwrap().to_owned();
-            bundles.insert(mh.clone(), to_served_access_manifest_bundle(b).unwrap());
-            Value::String(mh)
-        })
-        .collect();
+    let path_hashes = collect_bundle_hashes(proj["path"].as_array().unwrap(), bundles);
     let wire_keks: Vec<Value> = proj["containerKeks"]
         .as_array()
         .unwrap()
         .iter()
         .map(|k| {
             let mut copy = k.as_object().unwrap().clone();
-            let h_hashes: Vec<Value> = k["containerManifestHistory"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|hb| {
-                    let mh = hb["manifestHash"].as_str().unwrap().to_owned();
-                    bundles.insert(mh.clone(), to_served_access_manifest_bundle(hb).unwrap());
-                    Value::String(mh)
-                })
-                .collect();
+            let h_hashes =
+                collect_bundle_hashes(k["containerManifestHistory"].as_array().unwrap(), bundles);
             copy.insert(
                 "containerManifestHistory".to_owned(),
                 Value::Array(h_hashes),
@@ -346,4 +331,127 @@ pub(crate) fn sign_second_link(
         "state": derived.state,
     });
     (bundle, derived.manifest_hash)
+}
+
+pub(crate) struct LinkedDocPairFixture {
+    pub(crate) rng: SplitMixRng,
+    pub(crate) alice: UserActor,
+    pub(crate) bob: UserActor,
+    pub(crate) root: ContainerCreatePlan,
+    pub(crate) other: ContainerCreatePlan,
+    pub(crate) signer_keys: WriterKeyMap,
+    pub(crate) known_keks: tearleads_core::canonical::StringMap<zeroize::Zeroizing<[u8; 32]>>,
+    pub(crate) clock: FixedClock,
+    pub(crate) now: &'static str,
+}
+
+impl LinkedDocPairFixture {
+    pub(crate) fn new(key_seed: u8, rng_seed: u64, clock_ms: u64) -> Self {
+        let mut key_rng = TestRng(key_seed);
+        let rng = SplitMixRng(rng_seed);
+        let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
+        let bob = UserActor::new(&mut key_rng, "org-1", "bob", "dev-b");
+        let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
+        let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
+        let signer_keys = signer_keys_for(&[&alice, &bob]);
+        Self {
+            rng,
+            alice,
+            bob,
+            root,
+            other,
+            signer_keys,
+            known_keks: tearleads_core::canonical::StringMap::new(),
+            clock: FixedClock(clock_ms),
+            now: "2026-04-01T00:00:00.000Z",
+        }
+    }
+}
+
+/// Builds a document projection linked into both `root` (shared from `alice` to `bob`)
+/// and `bob`'s `other` (served as a `linkedContainerPublicPaths` entry with `other_key_epoch`).
+pub(crate) fn build_linked_public_path_doc_projection(
+    rng: &mut SplitMixRng,
+    (alice, bob): (&UserActor, &UserActor),
+    (root, other): (&ContainerCreatePlan, &ContainerCreatePlan),
+    other_key_epoch: u32,
+    signed_at: &str,
+) -> (MetadataDocumentCreatePlan, Value) {
+    let doc_plan =
+        build_metadata_document_create_plan(rng, root, &alice.author, signed_at).unwrap();
+    let (root_shared, root_shared_mh) =
+        share_container_with_writer(rng, &root.writer_projection, alice, bob, signed_at);
+    let (doc_v2_manifest, doc_v2_mh) = sign_document_link_manifest(
+        rng,
+        &doc_plan,
+        &root_shared_mh,
+        "ctr-other",
+        &other.head.manifest_hash,
+        bob,
+        signed_at,
+    );
+    let targets = json!([
+        {
+            "containerId": "ctr-other",
+            "containerManifestHash": other.head.manifest_hash,
+            "containerKeyEpochId": other.container_key_epoch_id,
+            "containerKeyEpoch": other_key_epoch,
+        },
+        {
+            "containerId": "ctr-root",
+            "containerManifestHash": root_shared_mh,
+            "containerKeyEpochId": root.container_key_epoch_id,
+            "containerKeyEpoch": 1,
+        },
+    ]);
+    let target_hash = compute_document_content_key_target_hash(&targets).unwrap();
+    let mut stale_ckb = doc_plan.request["contentKeyBundle"].clone();
+    stale_ckb["documentId"] = Value::String(doc_plan.document_id.clone());
+    let proj = json!({
+        "documentId": doc_plan.document_id,
+        "documentManifest": doc_v2_manifest,
+        "documentManifestHistory": [doc_plan.manifest_bundle],
+        "authorizingContainerPaths": [root_shared],
+        "linkedContainerPublicPaths": [{
+            "containerId": "ctr-other",
+            "containerKeyEpoch": other_key_epoch,
+            "path": other.writer_projection["path"],
+        }],
+        "contentKeyBundle": stale_ckb,
+        "documentKekTargets": {
+            "linkSetManifestHash": doc_v2_mh,
+            "documentKeyTargetHash": target_hash,
+            "targets": targets,
+        },
+    });
+    (doc_plan, proj)
+}
+
+/// Builds a document writer projection authorizing a single rotated `ctr-root` epoch.
+pub(crate) fn build_single_root_doc_projection(
+    doc_plan: &MetadataDocumentCreatePlan,
+    root_plan: &ContainerRotationPlan,
+    key_epoch: u32,
+    ckb: &Value,
+    link_set_manifest_hash: &str,
+) -> Value {
+    let targets = json!([{
+        "containerId": "ctr-root",
+        "containerManifestHash": root_plan.head.manifest_hash,
+        "containerKeyEpochId": root_plan.container_key_epoch_id,
+        "containerKeyEpoch": key_epoch,
+    }]);
+    let th = compute_document_content_key_target_hash(&targets).unwrap();
+    json!({
+        "documentId": doc_plan.document_id,
+        "documentManifest": doc_plan.manifest_bundle,
+        "authorizingContainerPaths": [root_plan.writer_projection],
+        "linkedContainerPublicPaths": [],
+        "contentKeyBundle": ckb,
+        "documentKekTargets": {
+            "linkSetManifestHash": link_set_manifest_hash,
+            "documentKeyTargetHash": th,
+            "targets": targets,
+        },
+    })
 }

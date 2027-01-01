@@ -9,8 +9,9 @@ use tearleads_core::canonical::StringMap;
 
 use super::sync_container_query_helpers::encode_container_query_response;
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
-    make_ctx, make_root_plan, signer_keys_for, status_resp,
+    ContainerCtxBundle, ContainerTestDb, DynamicMockHttp, SplitMixRng, UserActor,
+    ack_from_mutation_request, authed_mock_client, make_child_plan, make_root_plan,
+    make_stage_status_json, status_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -25,14 +26,11 @@ use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_INCOMPLETE,
     CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
     CODE_CARRIED_REKEY_STAGE_STALE, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
-    CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, ChildContainerCreateInput,
-    MAX_ROTATION_CONTAINER_REKEYS, MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
-    build_child_container_create_plan, match_acknowledged_mutations_by_container_id,
-    rekey_container,
+    CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, MAX_ROTATION_CONTAINER_REKEYS,
+    MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
+    match_acknowledged_mutations_by_container_id, rekey_container,
 };
-use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::TestRng;
 
 fn conflict_err(code: &str, body: Value) -> SyncError {
     SyncError::HttpStatus(Box::new(HttpStatusError {
@@ -245,11 +243,9 @@ struct ChildTreeFixture {
 fn build_children_under_root(
     rng: &mut SplitMixRng,
     root_proj: &Value,
-    alice: &UserActor,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     count: usize,
 ) -> ChildTreeFixture {
-    let crypto = PureRustBulkCrypto;
     let empty_keks = StringMap::new();
     let mut ids = Vec::with_capacity(count);
     let mut projections = BTreeMap::new();
@@ -257,24 +253,7 @@ fn build_children_under_root(
     for i in 0..count {
         let cid = format!("ctr-c-{i:03}");
         let mid_doc = format!("meta-c-{i:03}");
-        let child = build_child_container_create_plan(
-            &crypto,
-            rng,
-            &ChildContainerCreateInput {
-                container_id: Some(&cid),
-                metadata_document_id: Some(&mid_doc),
-                system_slot: None,
-                parent_projection: root_proj,
-                initial_group_grants: &[],
-                author: &alice.author,
-                caller_keys: ctx.caller_keys,
-                group_policies: ctx.group_policies,
-                known_keks: &empty_keks,
-                signed_at: ctx.now_iso,
-                checkpoints: &RecipientCheckpoints::none(),
-            },
-        )
-        .unwrap();
+        let child = make_child_plan(rng, root_proj, (&cid, &mid_doc), ctx, &empty_keks).unwrap();
         let _ = projections.insert(cid.clone(), child.writer_projection);
         let _ = states.insert(cid.clone(), child.head.state);
         ids.push(cid);
@@ -284,17 +263,6 @@ fn build_children_under_root(
         projections,
         states,
     }
-}
-
-fn stage_257_status(expected: &[String], staged: &[String], missing: &[String]) -> Value {
-    json!({
-        "stageId": "stage-257",
-        "expectedContainerIds": expected,
-        "stagedContainerIds": staged,
-        "missingContainerIds": missing,
-        "staleContainerIds": [],
-        "expiresAt": "2026-12-28T20:15:00.000Z"
-    })
 }
 
 fn make_257_stage_http(
@@ -324,7 +292,10 @@ fn make_257_stage_http(
                 body["expectedContainerIds"].as_array().unwrap().len(),
                 count
             );
-            return json_resp(201, &stage_257_status(&fixture.ids, &[], &fixture.ids));
+            return json_resp(
+                201,
+                &make_stage_status_json("stage-257", &fixture.ids, &[], &fixture.ids),
+            );
         }
         if req.method == HttpMethod::Put
             && req
@@ -345,7 +316,10 @@ fn make_257_stage_http(
                 .filter(|id| !store.contains_key(*id))
                 .cloned()
                 .collect();
-            return json_resp(200, &stage_257_status(&fixture.ids, &staged_ids, &missing));
+            return json_resp(
+                200,
+                &make_stage_status_json("stage-257", &fixture.ids, &staged_ids, &missing),
+            );
         }
         assert!(req.url.ends_with("/containers/ctr-root/rekey"));
         let mut is_first = first_rekey.lock().unwrap();
@@ -384,30 +358,16 @@ fn make_257_stage_http(
 
 #[test]
 fn rekey_container_auto_stages_257_carried_descendants_across_5_chunks() {
-    let dir = TempTestDir::new("ctr-stage-257");
-    let mut db = open_chacha_db(&dir, "client.db", 5);
+    let mut env = ContainerTestDb::new("ctr-stage-257", "client.db", 5, 9_000);
     let crypto = PureRustBulkCrypto;
     let mut actor_rng = TestRng(89);
     let mut rng = SplitMixRng(0x5e71_0257_c0de_cafe);
     let alice = UserActor::new(&mut actor_rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut actor_rng, "org-1", "ctr-root", &alice);
-    let caller_keys = alice.caller_keys();
-    let mut user_targets = StringMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
-    let mut known_keks = StringMap::new();
-    let mut held = HeldProjectionCitations::default();
-    let clock = FixedClock(9_000);
+    let bundle = ContainerCtxBundle::alice_only(alice);
+    let ctx = bundle.ctx();
     let count = MAX_ROTATION_CONTAINER_REKEYS + 1;
-    let fixture = build_children_under_root(&mut rng, &root.writer_projection, &alice, &ctx, count);
+    let fixture = build_children_under_root(&mut rng, &root.writer_projection, &ctx, count);
     let query_batch_sizes = Arc::new(Mutex::new(Vec::new()));
     let chunk_sizes = Arc::new(Mutex::new(Vec::new()));
     let mut http = make_257_stage_http(
@@ -416,20 +376,20 @@ fn rekey_container_auto_stages_257_carried_descendants_across_5_chunks() {
         Arc::clone(&query_batch_sizes),
         Arc::clone(&chunk_sizes),
     );
-    let mut client = authed_mock_client(&mut http, &clock);
+    let mut client = authed_mock_client(&mut http, &env.clock);
 
     let rotated = rekey_container(
         &mut crate::sync::mutations::SyncLanePorts::new(
-            &mut db,
+            &mut env.db,
             &mut client,
             &crypto,
             &mut rng,
-            &mut held,
+            &mut env.held,
         ),
         crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
         None,
         &ctx,
-        &mut known_keks,
+        &mut env.known_keks,
     )
     .unwrap();
     assert_eq!(rotated.ack.carried_rekeys.len(), count);

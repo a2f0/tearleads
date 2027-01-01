@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 
 use super::sync_container_query_helpers::encode_container_query_response;
 use super::sync_container_test_helpers::{
-    ContainerTestEnv, DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client,
-    make_ctx, make_root_plan, signer_keys_for, status_resp,
+    ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor,
+    ack_from_mutation_request, authed_mock_client, make_child_plan, make_root_plan, status_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -22,56 +22,68 @@ use crate::sync::crypto_kek::compute_container_kek_material_id;
 use crate::sync::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use crate::sync::hex_lower;
 use crate::sync::mutations::{
-    ChildContainerCreateInput, ContainerRotationPlanInput, MovedContainerOutcome,
-    build_child_container_create_plan, build_container_move_plan,
+    ContainerRotationPlanInput, MovedContainerOutcome, build_container_move_plan,
     derive_container_manifest_from_state, move_container, recite_container,
     recite_held_descendants, rekey_container, replay_move_container,
 };
 use crate::sync::projections_wire::{
-    HeldProjectionCitations, compute_access_manifest_bundle_digest,
-    to_served_access_manifest_bundle,
+    compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::TestRng;
 
 #[test]
 fn rekey_override_lineage_and_move_replay_depth_guards() {
-    let dir = TempTestDir::new("ctr-rekey-move");
-    let mut db = open_chacha_db(&dir, "client.db", 3);
+    let mut env = ContainerTestDb::new("ctr-rekey-move", "client.db", 3, 3_000);
     let mut rng = TestRng(37);
     let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
     let root_a = make_root_plan(&mut rng, "org-1", "ctr-root-a", &alice);
     let root_b = make_root_plan(&mut rng, "org-1", "ctr-root-b", &alice);
-
-    let caller_keys = alice.caller_keys();
-    let mut user_targets = StringMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
-    let mut known_keks = StringMap::new();
-    let mut held = HeldProjectionCitations::default();
-    let clock = FixedClock(3_000);
+    let bundle = ContainerCtxBundle::alice_only(alice);
+    let ctx = bundle.ctx();
 
     let rk2 = verify_rekey_override_lineage(
-        ContainerTestEnv::new(&mut db, &mut rng, &mut held, &clock),
+        ContainerTestEnv::new(&mut env.db, &mut rng, &mut env.held, &env.clock),
         &root_a,
         &ctx,
-        &mut known_keks,
+        &mut env.known_keks,
     );
     verify_move_replay_and_depth_guard(
-        ContainerTestEnv::new(&mut db, &mut rng, &mut held, &clock),
-        &alice,
+        ContainerTestEnv::new(&mut env.db, &mut rng, &mut env.held, &env.clock),
+        &bundle.alice,
         (&rk2.writer_projection, &root_b.writer_projection),
         &ctx,
-        &mut known_keks,
+        &mut env.known_keks,
     );
+}
+
+fn submit_rekey_ack(
+    env: ContainerTestEnv<'_>,
+    prev_state: Value,
+    projection: &Value,
+    keyring_override: Option<&[ContainerKekKeyringEntryInput]>,
+    ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+) -> crate::sync::mutations::RotatedContainerResult {
+    let (db, rng, held, clock) = env.parts();
+    let crypto = &PureRustBulkCrypto;
+    let mut http = DynamicMockHttp::new(move |req| {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        json_resp(
+            200,
+            &ack_from_mutation_request(&body, Some(&prev_state), None, None, None),
+        )
+    });
+    let mut client = authed_mock_client(&mut http, clock);
+    let mut lane = crate::sync::mutations::SyncLanePorts::new(db, &mut client, crypto, rng, held);
+    rekey_container(
+        &mut lane,
+        crate::sync::mutations::ContainerProjectionWire::from_wire(projection),
+        keyring_override,
+        ctx,
+        known_keks,
+    )
+    .unwrap()
 }
 
 fn verify_rekey_override_lineage(
@@ -82,26 +94,14 @@ fn verify_rekey_override_lineage(
 ) -> crate::sync::mutations::RotatedContainerResult {
     let (db, rng, held, clock) = env.parts();
     let crypto = &PureRustBulkCrypto;
-    let s1 = root_a.head.state.clone();
-    let mut http1 = DynamicMockHttp::new(move |req| {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        json_resp(
-            200,
-            &ack_from_mutation_request(&body, Some(&s1), None, None, None),
-        )
-    });
-    let rk1 = {
-        let mut c1 = authed_mock_client(&mut http1, clock);
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(db, &mut c1, crypto, rng, held);
-        rekey_container(
-            &mut lane,
-            crate::sync::mutations::ContainerProjectionWire::from_wire(&root_a.writer_projection),
-            None,
-            ctx,
-            known_keks,
-        )
-        .unwrap()
-    };
+    let rk1 = submit_rekey_ack(
+        ContainerTestEnv::new(db, rng, held, clock),
+        root_a.head.state.clone(),
+        &root_a.writer_projection,
+        None,
+        ctx,
+        known_keks,
+    );
     assert_eq!(rk1.ack.primary.container_kek.container_key_epoch, 2);
 
     // Stale override omitting epoch 1 -> ContainerKeyringOverrideStale (retryable).
@@ -138,28 +138,17 @@ fn verify_rekey_override_lineage(
 
     // Complete valid override advances epoch 2 -> 3.
     let s2 = rk1.writer_projection["path"][0]["state"].clone();
-    let mut http2 = DynamicMockHttp::new(move |req| {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        json_resp(
-            200,
-            &ack_from_mutation_request(&body, Some(&s2), None, None, None),
-        )
-    });
-    let rk2 = {
-        let mut c2 = authed_mock_client(&mut http2, clock);
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(db, &mut c2, crypto, rng, held);
-        rekey_container(
-            &mut lane,
-            crate::sync::mutations::ContainerProjectionWire::from_wire(&rk1.writer_projection),
-            Some(&[ContainerKekKeyringEntryInput {
-                container_key_epoch_id: root_a.container_key_epoch_id.clone(),
-                key_material: root_a.container_kek.clone(),
-            }]),
-            ctx,
-            known_keks,
-        )
-        .unwrap()
-    };
+    let rk2 = submit_rekey_ack(
+        ContainerTestEnv::new(db, rng, held, clock),
+        s2,
+        &rk1.writer_projection,
+        Some(&[ContainerKekKeyringEntryInput {
+            container_key_epoch_id: root_a.container_key_epoch_id.clone(),
+            key_material: root_a.container_kek.clone(),
+        }]),
+        ctx,
+        known_keks,
+    );
     assert_eq!(rk2.ack.primary.container_kek.container_key_epoch, 3);
     rk2
 }
@@ -202,22 +191,12 @@ fn verify_move_replay_and_depth_guard(
 ) {
     let (db, rng, held, clock) = env.parts();
     let crypto = &PureRustBulkCrypto;
-    let child = build_child_container_create_plan(
-        crypto,
+    let child = make_child_plan(
         rng,
-        &ChildContainerCreateInput {
-            container_id: Some("ctr-movable"),
-            metadata_document_id: Some("meta-movable"),
-            system_slot: None,
-            parent_projection: parent_proj,
-            initial_group_grants: &[],
-            author: &alice.author,
-            caller_keys: ctx.caller_keys,
-            group_policies: ctx.group_policies,
-            known_keks,
-            signed_at: ctx.now_iso,
-            checkpoints: &RecipientCheckpoints::none(),
-        },
+        parent_proj,
+        ("ctr-movable", "meta-movable"),
+        ctx,
+        known_keks,
     )
     .unwrap();
     let mv_prev_state = child.head.state.clone();
@@ -297,31 +276,18 @@ fn verify_move_replay_and_depth_guard(
 
 #[test]
 fn recite_container_pin_race_and_best_effort_descendants() {
-    let dir = TempTestDir::new("ctr-recite");
-    let mut db = open_chacha_db(&dir, "client.db", 7);
+    let mut env = ContainerTestDb::new("ctr-recite", "client.db", 7, 7_000);
     let mut rng = TestRng(71);
     let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
     let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let root_b = make_root_plan(&mut rng, "org-1", "ctr-root-b", &alice);
     let bob_root = make_root_plan(&mut rng, "org-1", "ctr-bob-only", &bob);
     let other_org_root = make_root_plan(&mut rng, "org-other", "ctr-other-org", &alice);
-
-    let caller_keys = alice.caller_keys();
-    let mut user_targets = StringMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice, &bob]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
-    let clock = FixedClock(7_000);
+    let bundle = ContainerCtxBundle::with_extras(alice, &[], &[&bob], StringMap::new());
+    let ctx = bundle.ctx();
 
     let _ = advance_access_manifest_checkpoint(
-        &mut db,
+        &mut env.db,
         &AccessManifestCheckpoint {
             object_kind: "container".to_owned(),
             organization_id: "org-1".to_owned(),
@@ -335,17 +301,17 @@ fn recite_container_pin_race_and_best_effort_descendants() {
 
     let rb_state = root_b.head.state.clone();
     let mut http_rec = DynamicMockHttp::new(move |req| respond_recite_request(&rb_state, req));
-    let mut c_rec = authed_mock_client(&mut http_rec, &clock);
+    let mut c_rec = authed_mock_client(&mut http_rec, &env.clock);
     let rb_wire =
         crate::sync::mutations::ContainerProjectionWire::from_wire(&root_b.writer_projection);
     let (rec_ack, persisted) =
-        recite_container(&mut db, &mut c_rec, &mut rng, rb_wire, &ctx).unwrap();
+        recite_container(&mut env.db, &mut c_rec, &mut rng, rb_wire, &ctx).unwrap();
     assert_eq!(rec_ack.manifest_epoch, 2);
     assert!(persisted);
 
     // Repeating recite against epoch-1 projection sees local pin at epoch 2 -> persisted = false!
     let (_, persisted_stale) =
-        recite_container(&mut db, &mut c_rec, &mut rng, rb_wire, &ctx).unwrap();
+        recite_container(&mut env.db, &mut c_rec, &mut rng, rb_wire, &ctx).unwrap();
     assert!(!persisted_stale);
 
     // Best-effort recite_held_descendants isolates non-admin AND cross-org (Keying(ObjectMismatch))
@@ -356,7 +322,7 @@ fn recite_container_pin_race_and_best_effort_descendants() {
         root_b.writer_projection.clone(),
     ];
     let recited_ids = recite_held_descendants(
-        &mut db,
+        &mut env.db,
         &mut c_rec,
         &mut rng,
         crate::sync::mutations::ContainerProjectionSliceWire::from_slice(&candidates),
@@ -369,7 +335,7 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     tampered["path"][0]["state"]["epoch"] = json!(512);
     assert!(matches!(
         recite_held_descendants(
-            &mut db,
+            &mut env.db,
             &mut c_rec,
             &mut rng,
             crate::sync::mutations::ContainerProjectionSliceWire::from_slice(&[tampered]),
@@ -379,34 +345,23 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     ));
 
     // HTTP 500 and 401 must propagate out of recite_held_descendants (not silently skipped).
-    let mut http_500 = DynamicMockHttp::new(|_| status_resp(500, &json!({ "error": "boom" })));
-    let mut c_500 = authed_mock_client(&mut http_500, &clock);
-    assert!(matches!(
-        recite_held_descendants(
-            &mut db,
-            &mut c_500,
-            &mut rng,
-            crate::sync::mutations::ContainerProjectionSliceWire::from_slice(std::slice::from_ref(
-                &root_b.writer_projection
-            )),
-            &ctx,
-        ),
-        Err(SyncError::HttpStatus(http)) if http.status == 500
-    ));
-    let mut http_401 = DynamicMockHttp::new(|_| status_resp(401, &json!({ "error": "expired" })));
-    let mut c_401 = authed_mock_client(&mut http_401, &clock);
-    assert!(matches!(
-        recite_held_descendants(
-            &mut db,
-            &mut c_401,
-            &mut rng,
-            crate::sync::mutations::ContainerProjectionSliceWire::from_slice(&[
-                root_b.writer_projection
-            ]),
-            &ctx,
-        ),
-        Err(SyncError::HttpStatus(http)) if http.status == 401
-    ));
+    for (status, error_msg) in [(500_u16, "boom"), (401_u16, "expired")] {
+        let mut http_err =
+            DynamicMockHttp::new(move |_| status_resp(status, &json!({ "error": error_msg })));
+        let mut c_err = authed_mock_client(&mut http_err, &env.clock);
+        assert!(matches!(
+            recite_held_descendants(
+                &mut env.db,
+                &mut c_err,
+                &mut rng,
+                crate::sync::mutations::ContainerProjectionSliceWire::from_slice(
+                    std::slice::from_ref(&root_b.writer_projection)
+                ),
+                &ctx,
+            ),
+            Err(SyncError::HttpStatus(http)) if http.status == status
+        ));
+    }
 }
 
 fn respond_recite_request(

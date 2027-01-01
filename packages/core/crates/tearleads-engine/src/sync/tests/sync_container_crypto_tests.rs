@@ -52,6 +52,27 @@ use crate::sync::projections::{
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
+fn seal_test_bridge(
+    rng: &mut TestRng,
+    cid: &str,
+    pred: (u32, &str, &[u8; 32]),
+    succ: (u32, &str, &[u8; 32]),
+) -> Result<crate::sync::crypto_kek_seal::ContainerKekPredecessorBridgeWire, SyncError> {
+    seal_container_kek_predecessor_bridge(
+        &PureRustBulkCrypto,
+        rng,
+        &SealContainerKekBridgeInput {
+            container_id: cid,
+            predecessor_key_epoch: pred.0,
+            predecessor_epoch_id: pred.1,
+            predecessor_kek: pred.2,
+            successor_key_epoch: succ.0,
+            successor_epoch_id: succ.1,
+            successor_kek: succ.2,
+        },
+    )
+}
+
 #[test]
 fn container_kek_keyring_bridge_and_recipient_wrap_roundtrip() {
     let crypto = PureRustBulkCrypto;
@@ -64,20 +85,7 @@ fn container_kek_keyring_bridge_and_recipient_wrap_roundtrip() {
     let ep2 = compute_container_kek_material_id(cid, 2, &kek2).unwrap();
     let ep3 = compute_container_kek_material_id(cid, 3, &kek3).unwrap();
 
-    let bridge12 = seal_container_kek_predecessor_bridge(
-        &crypto,
-        &mut rng,
-        &SealContainerKekBridgeInput {
-            container_id: cid,
-            predecessor_key_epoch: 1,
-            predecessor_epoch_id: &ep1,
-            predecessor_kek: &kek1,
-            successor_key_epoch: 2,
-            successor_epoch_id: &ep2,
-            successor_kek: &kek2,
-        },
-    )
-    .unwrap();
+    let bridge12 = seal_test_bridge(&mut rng, cid, (1, &ep1, &kek1), (2, &ep2, &kek2)).unwrap();
     let opened_pred = open_container_kek_predecessor_bridge(
         &crypto,
         &ContainerKekPredecessorBridgeInput {
@@ -141,7 +149,6 @@ fn container_kek_keyring_bridge_and_recipient_wrap_roundtrip() {
 
 #[test]
 fn container_kek_seal_and_override_lineage_refusals() {
-    let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(7);
     let cid = "ctr-refusal-1";
     let kek1 = Zeroizing::new([0x41_u8; 32]);
@@ -150,20 +157,8 @@ fn container_kek_seal_and_override_lineage_refusals() {
     let ep2 = compute_container_kek_material_id(cid, 2, &kek2).unwrap();
 
     // Key reuse in predecessor bridge MUST be refused with KeyEpochReuse.
-    let reuse_err = seal_container_kek_predecessor_bridge(
-        &crypto,
-        &mut rng,
-        &SealContainerKekBridgeInput {
-            container_id: cid,
-            predecessor_key_epoch: 1,
-            predecessor_epoch_id: &ep1,
-            predecessor_kek: &kek1,
-            successor_key_epoch: 2,
-            successor_epoch_id: &ep1,
-            successor_kek: &kek1,
-        },
-    )
-    .unwrap_err();
+    let reuse_err =
+        seal_test_bridge(&mut rng, cid, (1, &ep1, &kek1), (2, &ep1, &kek1)).unwrap_err();
     assert!(matches!(
         reuse_err,
         SyncError::Keying(r) if matches!(r.kind, KeyingRefusalKind::Verification(KeyingVerificationCode::KeyEpochReuse))

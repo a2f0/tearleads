@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort};
 
-use super::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+use super::sync_container_test_helpers::{
+    DynamicMockHttp, authed_mock_client, make_stage_status_json,
+};
 use super::sync_transport_tests::json_resp;
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -101,6 +103,7 @@ struct StageServerLog {
 }
 
 fn make_stage_http(log: Arc<Mutex<StageServerLog>>) -> impl HttpPort {
+    const IDS: [&str; 2] = ["ctr-a", "ctr-b"];
     DynamicMockHttp::new(move |req| {
         let body: Value = if req.body.is_empty() {
             Value::Null
@@ -110,17 +113,7 @@ fn make_stage_http(log: Arc<Mutex<StageServerLog>>) -> impl HttpPort {
         if req.method == HttpMethod::Post && req.url.ends_with("/containers/carried-rekey-stages") {
             assert_eq!(body["targetKind"], "principal_policy");
             assert_eq!(body["targetPrincipalId"], "grp-1");
-            return json_resp(
-                201,
-                &json!({
-                    "stageId": "stage-pol-1",
-                    "expectedContainerIds": ["ctr-a", "ctr-b"],
-                    "stagedContainerIds": [],
-                    "missingContainerIds": ["ctr-a", "ctr-b"],
-                    "staleContainerIds": [],
-                    "expiresAt": "2026-12-28T20:15:00.000Z"
-                }),
-            );
+            return json_resp(201, &make_stage_status_json("stage-pol-1", &IDS, &[], &IDS));
         }
         if req.method == HttpMethod::Put && req.url.ends_with("/stage-pol-1/chunks") {
             let ids: Vec<String> = body["entries"]
@@ -130,17 +123,7 @@ fn make_stage_http(log: Arc<Mutex<StageServerLog>>) -> impl HttpPort {
                 .map(|e| e["containerId"].as_str().unwrap().to_owned())
                 .collect();
             log.lock().unwrap().uploaded_batches.push(ids);
-            return json_resp(
-                200,
-                &json!({
-                    "stageId": "stage-pol-1",
-                    "expectedContainerIds": ["ctr-a", "ctr-b"],
-                    "stagedContainerIds": ["ctr-a", "ctr-b"],
-                    "missingContainerIds": [],
-                    "staleContainerIds": [],
-                    "expiresAt": "2026-12-28T20:15:00.000Z"
-                }),
-            );
+            return json_resp(200, &make_stage_status_json("stage-pol-1", &IDS, &IDS, &[]));
         }
         if req.method == HttpMethod::Delete && req.url.ends_with("/stage-pol-1") {
             log.lock()

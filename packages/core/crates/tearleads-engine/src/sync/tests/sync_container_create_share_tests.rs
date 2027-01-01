@@ -9,8 +9,9 @@ use tearleads_core::canonical::{
 };
 
 use super::sync_container_test_helpers::{
-    ContainerTestEnv, DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client,
-    make_ctx, make_group_policy, make_root_plan, signer_keys_for,
+    ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor,
+    ack_from_mutation_request, authed_mock_client, make_group_policy, make_rekey_plan,
+    make_root_plan,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -19,9 +20,8 @@ use crate::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use crate::sync::hex_lower;
 use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::{
-    ContainerRotationPlanInput, ContainerShareRecipient, build_container_rekey_plan,
-    build_container_share_plan, create_container, derive_document_link_set_manifest_from_state,
-    revoke_container, share_container,
+    ContainerShareRecipient, build_container_share_plan, create_container,
+    derive_document_link_set_manifest_from_state, revoke_container, share_container,
 };
 use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use crate::sync::projections::{
@@ -30,11 +30,11 @@ use crate::sync::projections::{
     verify_signed_document_content_key_bundle,
 };
 use crate::sync::projections_wire::{
-    HeldProjectionCitations, complete_served_access_manifest_bundle,
-    compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
+    complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
+    to_served_access_manifest_bundle,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::TestRng;
 
 fn path_evidence_for_verify(proj: &Value) -> Value {
     Value::Array(
@@ -49,38 +49,23 @@ fn path_evidence_for_verify(proj: &Value) -> Value {
 
 #[test]
 fn create_container_with_metadata_document_verifies_and_persists_atomically() {
-    let dir = TempTestDir::new("ctr-create");
-    let mut db = open_chacha_db(&dir, "client.db", 1);
+    let mut env = ContainerTestDb::new("ctr-create", "client.db", 1, 1_000);
     let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(11);
     let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-
-    let caller_keys = alice.caller_keys();
-    let mut user_targets = StringMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
-    let mut known_keks = StringMap::new();
-    let mut held = HeldProjectionCitations::default();
+    let bundle = ContainerCtxBundle::alice_only(alice);
+    let ctx = bundle.ctx();
 
     let mut http = DynamicMockHttp::new(respond_create_with_metadata);
-    let clock = FixedClock(1_000);
     let created = {
-        let mut client = authed_mock_client(&mut http, &clock);
+        let mut client = authed_mock_client(&mut http, &env.clock);
         let mut lane = crate::sync::mutations::SyncLanePorts::new(
-            &mut db,
+            &mut env.db,
             &mut client,
             &crypto,
             &mut rng,
-            &mut held,
+            &mut env.held,
         );
         let spec = crate::sync::mutations::CreateContainerSpec {
             container_id: Some("ctr-child"),
@@ -93,15 +78,15 @@ fn create_container_with_metadata_document_verifies_and_persists_atomically() {
             root.writer_projection.clone(),
             &spec,
             &ctx,
-            &mut known_keks,
+            &mut env.known_keks,
         )
         .unwrap()
     };
     assert_eq!(created.ack.container.container_id, "ctr-child");
     assert_eq!(created.ack.metadata_document.id, "doc-meta-child");
     verify_created_container_and_persistence(
-        &mut db,
-        &alice,
+        &mut env.db,
+        &bundle.alice,
         &root.writer_projection,
         &created,
         &http.requests[0].body.clone().unwrap(),
@@ -242,44 +227,28 @@ fn verify_created_container_and_persistence(
 
 #[test]
 fn share_user_and_group_revoke_and_tampered_ack_refusal() {
-    let dir = TempTestDir::new("ctr-share-revoke");
-    let mut db = open_chacha_db(&dir, "client.db", 2);
+    let mut env = ContainerTestDb::new("ctr-share-revoke", "client.db", 2, 2_000);
     let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(23);
     let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
     let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let (grp_pol, grp_sk, grp_ep_id) = make_group_policy(&mut rng, "grp-1", &["bob"]);
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-
-    let caller_keys = alice.caller_keys();
-    let user_targets = StringMap::from([
-        ("alice".to_owned(), alice.target.clone()),
-        ("bob".to_owned(), bob.target.clone()),
-    ]);
-    let group_policies = StringMap::from([("grp-1".to_owned(), grp_pol.clone())]);
-    let signer_keys = signer_keys_for(&[&alice, &bob]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
+    let bundle = ContainerCtxBundle::with_extras(
+        alice,
+        &[&bob],
+        &[&bob],
+        StringMap::from([("grp-1".to_owned(), grp_pol.clone())]),
     );
-    let mut known_keks = StringMap::new();
-    let mut held = HeldProjectionCitations::default();
-    let clock = FixedClock(2_000);
+    let ctx = bundle.ctx();
 
+    let mut tampered_db = env.open_extra_db("tampered.db", 3);
     assert_tampered_share_ack_refused(
-        ContainerTestEnv::new(
-            &mut open_chacha_db(&dir, "tampered.db", 3),
-            &mut rng,
-            &mut held,
-            &clock,
-        ),
+        ContainerTestEnv::new(&mut tampered_db, &mut rng, &mut env.held, &env.clock),
         &root,
         &bob,
         &ctx,
-        &mut known_keks,
+        &mut env.known_keks,
     );
 
     // Honest share with Bob + URL-encoded readModelCursor query parameter.
@@ -292,14 +261,14 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
         )
     });
     let share_ack = {
-        let mut client = authed_mock_client(&mut http, &clock);
+        let mut client = authed_mock_client(&mut http, &env.clock);
         share_container(
             &mut crate::sync::mutations::SyncLanePorts::new(
-                &mut db,
+                &mut env.db,
                 &mut client,
                 &crypto,
                 &mut rng,
-                &mut held,
+                &mut env.held,
             ),
             "ctr-root",
             root.writer_projection.clone(),
@@ -309,7 +278,7 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
             },
             Some("cur&bad=1#frag"),
             &ctx,
-            &mut known_keks,
+            &mut env.known_keks,
         )
         .unwrap()
     };
@@ -339,12 +308,12 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
 
     // Group share plan wraps KEK to group encapsulation key cleanly!
     verify_group_share_and_bob_revoke(
-        ContainerTestEnv::new(&mut db, &mut rng, &mut held, &clock),
+        ContainerTestEnv::new(&mut env.db, &mut rng, &mut env.held, &env.clock),
         &root,
         (&grp_pol, &grp_sk, &grp_ep_id),
         (&share_ack, &sent_share["wraps"]),
         &ctx,
-        &mut known_keks,
+        &mut env.known_keks,
     );
 }
 
@@ -359,22 +328,7 @@ fn assert_tampered_share_ack_refused(
     // Rekey to epoch 2 so the projection carries a real keyring and passes parse_kek_ack,
     // exercising assert_acknowledged_keyring_hash's "replaced its unchanged keyring" refusal.
     let crypto = PureRustBulkCrypto;
-    let root_v2 = build_container_rekey_plan(
-        &crypto,
-        rng,
-        &ContainerRotationPlanInput {
-            projection: &root.writer_projection,
-            keyring_entries_override: None,
-            author: ctx.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
-            known_keks,
-            signed_at: ctx.now_iso,
-            checkpoints: &RecipientCheckpoints::none(),
-        },
-    )
-    .unwrap();
+    let root_v2 = make_rekey_plan(rng, &root.writer_projection, ctx, known_keks);
     let prev_s_bad = root_v2.head.state.clone();
     let mut http_bad = DynamicMockHttp::new(move |req| {
         let body: Value = serde_json::from_slice(&req.body).unwrap();

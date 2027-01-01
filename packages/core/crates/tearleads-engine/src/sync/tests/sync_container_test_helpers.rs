@@ -10,9 +10,11 @@ use tearleads_core::canonical::{
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::SyncError;
 use crate::sync::crypto_kek_wrap::{
     compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
     compute_container_key_epoch_hash, derive_principal_recipient_key_epoch_id,
@@ -22,15 +24,17 @@ use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::{
     CallerUnwrapKeys, ChildContainerCreateInput, ContainerCreatePlan, ContainerMutationAuthor,
-    ContainerMutationContext, GroupPrincipalPolicyRef, UserEncryptionTarget,
-    build_child_container_create_plan, build_root_container_create_plan,
+    ContainerMutationContext, ContainerRotationPlan, ContainerRotationPlanInput,
+    GroupPrincipalPolicyRef, UserEncryptionTarget, build_child_container_create_plan,
+    build_container_rekey_plan, build_root_container_create_plan,
     derive_container_manifest_from_state,
 };
 use crate::sync::projections_wire::{
-    compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
+    HeldProjectionCitations, compute_access_manifest_bundle_digest,
+    to_served_access_manifest_bundle,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::test_support::{FixedClock, TestRng};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 pub(crate) struct SplitMixRng(pub(crate) u64);
 
@@ -517,4 +521,183 @@ pub(crate) fn status_resp(status: u16, body: &Value) -> HttpResponse {
         }],
         body: serde_json::to_vec(body).unwrap(),
     }
+}
+
+pub(crate) struct ContainerCtxBundle {
+    pub(crate) alice: UserActor,
+    pub(crate) caller_keys: CallerUnwrapKeys,
+    pub(crate) user_targets: StringMap<UserEncryptionTarget>,
+    pub(crate) group_policies: StringMap<GroupPrincipalPolicyRef>,
+    pub(crate) signer_keys: crate::sync::WriterKeyMap,
+}
+
+impl ContainerCtxBundle {
+    pub(crate) fn alice_only(alice: UserActor) -> Self {
+        Self::with_extras(alice, &[], &[], StringMap::new())
+    }
+
+    pub(crate) fn with_extras(
+        alice: UserActor,
+        extra_targets: &[&UserActor],
+        extra_signers: &[&UserActor],
+        group_policies: StringMap<GroupPrincipalPolicyRef>,
+    ) -> Self {
+        let caller_keys = alice.caller_keys();
+        let mut user_targets = StringMap::new();
+        user_targets.insert(alice.target.user_id.clone(), alice.target.clone());
+        for actor in extra_targets {
+            user_targets.insert(actor.target.user_id.clone(), actor.target.clone());
+        }
+        let mut signers = Vec::with_capacity(1 + extra_signers.len());
+        signers.push(&alice);
+        signers.extend_from_slice(extra_signers);
+        let signer_keys = signer_keys_for(&signers);
+        Self {
+            alice,
+            caller_keys,
+            user_targets,
+            group_policies,
+            signer_keys,
+        }
+    }
+
+    pub(crate) fn ctx(&self) -> ContainerMutationContext<'_> {
+        make_ctx(
+            &self.alice,
+            &self.caller_keys,
+            &self.user_targets,
+            &self.group_policies,
+            &self.signer_keys,
+        )
+    }
+}
+
+pub(crate) struct ContainerTestDb {
+    pub(crate) db: NativeSqliteConnection,
+    pub(crate) known_keks: StringMap<Zeroizing<[u8; 32]>>,
+    pub(crate) held: HeldProjectionCitations,
+    pub(crate) clock: FixedClock,
+    // Keep last so `db` drops and closes SQLite before `TempTestDir` cleans up.
+    dir: TempTestDir,
+}
+
+impl ContainerTestDb {
+    pub(crate) fn new(dir_prefix: &str, db_name: &str, db_seed: u8, clock_ms: u64) -> Self {
+        let dir = TempTestDir::new(dir_prefix);
+        let db = open_chacha_db(&dir, db_name, db_seed);
+        Self {
+            db,
+            known_keks: StringMap::new(),
+            held: HeldProjectionCitations::default(),
+            clock: FixedClock(clock_ms),
+            dir,
+        }
+    }
+
+    pub(crate) fn open_extra_db(&self, db_name: &str, db_seed: u8) -> NativeSqliteConnection {
+        open_chacha_db(&self.dir, db_name, db_seed)
+    }
+}
+
+pub(crate) fn alice_bob_root(rng: &mut TestRng) -> (UserActor, UserActor, ContainerCreatePlan) {
+    let alice = UserActor::new(rng, "org-1", "alice", "dev-a");
+    let bob = UserActor::new(rng, "org-1", "bob", "dev-b");
+    let root = make_root_plan(rng, "org-1", "ctr-root", &alice);
+    (alice, bob, root)
+}
+
+pub(crate) fn make_child_plan<R: RngPort>(
+    rng: &mut R,
+    parent_projection: &Value,
+    (container_id, metadata_document_id): (&str, &str),
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<ContainerCreatePlan, SyncError> {
+    build_child_container_create_plan(
+        &PureRustBulkCrypto,
+        rng,
+        &ChildContainerCreateInput {
+            container_id: Some(container_id),
+            metadata_document_id: Some(metadata_document_id),
+            system_slot: None,
+            parent_projection,
+            initial_group_grants: &[],
+            author: ctx.author,
+            caller_keys: ctx.caller_keys,
+            group_policies: ctx.group_policies,
+            known_keks,
+            signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
+        },
+    )
+}
+
+pub(crate) fn make_rekey_plan<R: RngPort>(
+    rng: &mut R,
+    projection: &Value,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &StringMap<Zeroizing<[u8; 32]>>,
+) -> ContainerRotationPlan {
+    build_container_rekey_plan(
+        &PureRustBulkCrypto,
+        rng,
+        &ContainerRotationPlanInput {
+            projection,
+            keyring_entries_override: None,
+            author: ctx.author,
+            caller_keys: ctx.caller_keys,
+            user_targets: ctx.user_targets,
+            group_policies: ctx.group_policies,
+            known_keks,
+            signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
+        },
+    )
+    .unwrap()
+}
+
+pub(crate) fn make_mid_leaf_plans<R: RngPort>(
+    rng: &mut R,
+    root_projection: &Value,
+    ctx: &ContainerMutationContext<'_>,
+) -> (ContainerCreatePlan, ContainerCreatePlan) {
+    let empty_keks = StringMap::new();
+    let mid = make_child_plan(
+        rng,
+        root_projection,
+        ("ctr-mid", "meta-mid"),
+        ctx,
+        &empty_keks,
+    )
+    .unwrap();
+    let leaf = make_child_plan(
+        rng,
+        &mid.writer_projection,
+        ("ctr-leaf", "meta-leaf"),
+        ctx,
+        &empty_keks,
+    )
+    .unwrap();
+    (mid, leaf)
+}
+
+pub(crate) fn make_stage_status_json<S: AsRef<str>>(
+    stage_id: &str,
+    expected: &[S],
+    staged: &[S],
+    missing: &[S],
+) -> Value {
+    let to_vals = |ids: &[S]| -> Vec<Value> {
+        ids.iter()
+            .map(|id| Value::String(id.as_ref().to_owned()))
+            .collect()
+    };
+    json!({
+        "stageId": stage_id,
+        "expectedContainerIds": to_vals(expected),
+        "stagedContainerIds": to_vals(staged),
+        "missingContainerIds": to_vals(missing),
+        "staleContainerIds": [],
+        "expiresAt": "2026-12-28T20:15:00.000Z"
+    })
 }
