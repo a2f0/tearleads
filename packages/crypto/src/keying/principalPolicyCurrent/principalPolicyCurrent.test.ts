@@ -3,6 +3,7 @@ import { verifyPrincipalPolicyCheckpoint } from "../principalPolicy/principalPol
 import {
   accepted,
   createPolicySigner,
+  currentArtifacts,
   policyMember,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
@@ -13,6 +14,7 @@ import {
 import {
   historyFixture,
   historyHead,
+  progressProtection,
 } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
 import { verifyPrincipalPolicyCurrent } from "./principalPolicyCurrent";
 
@@ -41,28 +43,13 @@ async function fixture() {
       signerPublicKeys: [signer],
     }),
   );
-  const protection = {
-    localKey: crypto.getRandomValues(new Uint8Array(32)),
-    context: "current-artifacts",
-  };
+  const protection = progressProtection("current-artifacts");
   const saved = accepted(await verifier.exportProgress(protection));
   const restored = accepted(
     await restorePrincipalPolicyHistoryVerifier(input, saved, protection),
   );
   const history = accepted(restored.finish(historyHead(first.state)));
-  const current = {
-    currentState: first.state,
-    currentProjection: first.entry.projection,
-    currentGrants: first.entry.grants,
-    currentPayload: first.payload,
-    currentMemberEnvelopes: {
-      ...input,
-      stateHash: first.state.stateHash,
-      epoch: first.state.keyEpoch,
-      envelopes: first.memberEnvelopes,
-    },
-  };
-  return { current, history };
+  return { current: currentArtifacts(first), history };
 }
 
 test("current keying artifacts verify with resumed multi-member grant history", async () => {

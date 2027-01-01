@@ -203,7 +203,7 @@
     "packages/crypto/src/keying/core": 133,
     "packages/crypto/src/keying/documentAccess": 277,
     "packages/crypto/src/keying/documentContentKey": 177,
-    "packages/crypto/src/keying/principalPolicy": 247,
+    "packages/crypto/src/keying/principalPolicy": 240,
     "packages/crypto/src/keying/userDeviceState": 143,
     "packages/crypto/src/principalState": 274,
     "packages/diagnostics/src/client": 156,

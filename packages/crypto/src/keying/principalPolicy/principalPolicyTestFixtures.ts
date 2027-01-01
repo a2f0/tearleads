@@ -202,22 +202,31 @@ export async function signPolicyState(input: {
   };
 }
 
+type SignedPolicy = Awaited<ReturnType<typeof signPolicyState>>;
+
+/** A signed state and its artifacts, as a policy bundle's current entry. */
+export function currentArtifacts(signed: SignedPolicy) {
+  return {
+    currentState: signed.state,
+    currentProjection: signed.entry.projection,
+    currentGrants: signed.entry.grants,
+    currentPayload: signed.payload,
+    currentMemberEnvelopes: {
+      principalType: signed.state.principalType,
+      principalId: signed.state.principalId,
+      stateHash: signed.state.stateHash,
+      epoch: signed.state.keyEpoch,
+      envelopes: signed.memberEnvelopes,
+    },
+  };
+}
+
 export function createBundle(input: {
-  readonly current: Awaited<ReturnType<typeof signPolicyState>>;
+  readonly current: SignedPolicy;
   readonly previous?: readonly PrincipalPolicyStateChainEntry[];
 }): PrincipalPolicyBundle {
   return {
-    currentState: input.current.state,
-    currentPayload: input.current.payload,
-    currentProjection: input.current.entry.projection,
-    currentGrants: input.current.entry.grants,
-    currentMemberEnvelopes: {
-      principalType: input.current.state.principalType,
-      principalId: input.current.state.principalId,
-      stateHash: input.current.state.stateHash,
-      epoch: input.current.state.keyEpoch,
-      envelopes: input.current.memberEnvelopes,
-    },
+    ...currentArtifacts(input.current),
     previousStates: input.previous ?? [],
   };
 }

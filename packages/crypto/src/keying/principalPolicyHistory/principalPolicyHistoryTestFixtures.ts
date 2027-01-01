@@ -17,6 +17,7 @@ import {
 } from "./principalPolicyHistory";
 import type {
   PrincipalPolicyHistoryInput,
+  PrincipalPolicyHistoryPage,
   PrincipalPolicyHistoryVerifier,
 } from "./principalPolicyHistoryTypes";
 
@@ -54,33 +55,12 @@ export async function historyFixture() {
   return { shared, scope, signer, first, second, third, create };
 }
 
-/** A signed state and its artifacts, as a policy bundle's current entry. */
-export function currentArtifacts(
-  signed: Awaited<ReturnType<typeof signPolicyState>>,
-) {
-  return {
-    currentState: signed.state,
-    currentProjection: signed.entry.projection,
-    currentGrants: signed.entry.grants,
-    currentPayload: signed.payload,
-    currentMemberEnvelopes: {
-      principalType: signed.state.principalType,
-      principalId: signed.state.principalId,
-      stateHash: signed.state.stateHash,
-      epoch: signed.state.keyEpoch,
-      envelopes: signed.memberEnvelopes,
-    },
-  };
-}
-
-type HistoryPage = Parameters<PrincipalPolicyHistoryVerifier["append"]>[0];
-
 /** Expects `verifier` to accept `entries` as its next page. */
 export async function expectPageAccepted(
   verifier: PrincipalPolicyHistoryVerifier,
-  entries: HistoryPage["entries"],
-  signerPublicKeys: HistoryPage["signerPublicKeys"],
-  evidence: Pick<HistoryPage, "externalAuthority"> = {},
+  entries: PrincipalPolicyHistoryPage["entries"],
+  signerPublicKeys: PrincipalPolicyHistoryPage["signerPublicKeys"],
+  evidence: Pick<PrincipalPolicyHistoryPage, "externalAuthority"> = {},
 ): Promise<void> {
   const page = { entries, signerPublicKeys, ...evidence };
   expect((await verifier.append(page)).ok).toBe(true);
@@ -90,9 +70,9 @@ export async function expectPageAccepted(
 export async function expectPageRefused(
   verifier: PrincipalPolicyHistoryVerifier,
   code: KeyingVerificationCode,
-  entries: HistoryPage["entries"],
-  signerPublicKeys: HistoryPage["signerPublicKeys"],
-  evidence: Pick<HistoryPage, "externalAuthority"> = {},
+  entries: PrincipalPolicyHistoryPage["entries"],
+  signerPublicKeys: PrincipalPolicyHistoryPage["signerPublicKeys"],
+  evidence: Pick<PrincipalPolicyHistoryPage, "externalAuthority"> = {},
 ): Promise<void> {
   const page = { entries, signerPublicKeys, ...evidence };
   expectVerificationError(await verifier.append(page), code);

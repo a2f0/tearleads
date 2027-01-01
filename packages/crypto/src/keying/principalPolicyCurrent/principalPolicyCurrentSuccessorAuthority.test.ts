@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import {
   accepted,
   createPolicySigner,
+  currentArtifacts,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
 import { verifyPrincipalPolicyHistoryReferences } from "../principalPolicyHistory/principalPolicyHistoryReferences";
 import {
-  currentArtifacts,
   historyFixture,
   historyHead,
 } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";

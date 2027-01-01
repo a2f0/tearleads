@@ -1,16 +1,14 @@
 import { expect, test } from "bun:test";
 import {
   createPolicySigner,
+  currentArtifacts,
   policyMember,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
 import { verifyPrincipalPolicyBundleAgainstHistory } from "./principalPolicyBundleHistory";
 import { appendPrincipalHistoryIndex } from "./principalPolicyHistoryIndex";
 import { indexedHistoryFixture } from "./principalPolicyHistoryReferenceTestFixtures";
-import {
-  currentArtifacts,
-  historyHead,
-} from "./principalPolicyHistoryTestFixtures";
+import { historyHead } from "./principalPolicyHistoryTestFixtures";
 
 async function fixture() {
   const indexed = await indexedHistoryFixture();
