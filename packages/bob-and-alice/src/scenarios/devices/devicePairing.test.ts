@@ -1,34 +1,30 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Device } from "../../harness/device";
-import { readDocument, readText } from "../../harness/documentReads";
+import { readDocument } from "../../harness/documentReads";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
 import {
   loadBuiltinGroupIds,
   readMemberKeyEpoch,
 } from "../../harness/groupKeyEpochs";
+import { pairNewDevice } from "../../harness/pairing";
 import { registerSeedIdentity } from "../../harness/registration";
 import { until } from "../../harness/until";
-import { World } from "../../harness/world";
+import { useScenarioWorld } from "../scenarioSetup.testUtils";
+import {
+  currentDeviceId,
+  expectDeviceReadsText,
+  expectSeedlessIdentity,
+} from "./deviceScenario.testUtils";
 
-let world: World | null = null;
 const extraDevices: Device[] = [];
-
-afterEach(() => {
+const scenario = useScenarioWorld(() => {
   for (const device of extraDevices.splice(0)) {
     device.dispose();
   }
-  world?.dispose();
-  world = null;
 });
 
-async function currentDeviceId(device: Device): Promise<string | null> {
-  const sessions = await device.sdk.session.listSessions();
-  const current = sessions.find((session) => session.isCurrent);
-  return current?.deviceId ?? null;
-}
-
 test("public-key pairing creates a seedless device that reads, writes, pairs a 3rd device, and loses access when removed", async () => {
-  world = await World.create();
+  const world = await scenario.create();
   const alice = await world.register("alice", { persistent: true });
   const aliceRoot = world.root(alice);
   const laptop = await world.restartDevice(alice);
@@ -85,10 +81,7 @@ test("public-key pairing creates a seedless device that reads, writes, pairs a 3
   world.attachDevice(alice, tablet);
 
   // Tablet is 100% seedless — zero root private keys or seed phrase.
-  expect(tablet.sdk.identity.seedPhrase).toBeNull();
-  expect(tablet.sdk.identity.signingKeyPair).toBeNull();
-  expect(tablet.sdk.identity.encapsulationKeyPair).toBeNull();
-  expect(tablet.sdk.identity.rootIdentity).not.toBeNull();
+  expectSeedlessIdentity(tablet);
   expect(await currentDeviceId(tablet)).toBe(inspected.candidate.deviceId);
 
   // Tablet exports a v2 device-backed key package with no root private keys.
@@ -96,10 +89,11 @@ test("public-key pairing creates a seedless device that reads, writes, pairs a 3
   expect(exported.version).toBe(2);
 
   // Tablet reads Alice's existing document and writes a new update.
-  await until(
-    async () =>
-      (await readText(tablet, world?.documentRef(doc) ?? never())) ===
-      "hello from laptop",
+  await expectDeviceReadsText(
+    tablet,
+    world,
+    doc,
+    "hello from laptop",
     "seedless tablet reads laptop document",
   );
   const tabletDoc = await readDocument(tablet, world.documentRef(doc));
@@ -107,10 +101,11 @@ test("public-key pairing creates a seedless device that reads, writes, pairs a 3
   await tabletDoc.setText("edited by seedless tablet");
   await tablet.idle();
 
-  await until(
-    async () =>
-      (await readText(laptop, world?.documentRef(doc) ?? never())) ===
-      "edited by seedless tablet",
+  await expectDeviceReadsText(
+    laptop,
+    world,
+    doc,
+    "edited by seedless tablet",
     "laptop reads seedless tablet edit",
   );
 
@@ -175,26 +170,26 @@ test("public-key pairing creates a seedless device that reads, writes, pairs a 3
   // Surviving seedless phone restarts after epoch rotation (1 -> 2), unwraps the
   // rotated keyring, stays seedless, and continues reading and writing documents.
   const restartedPhone = await world.restartDevice(alice, phone);
-  expect(restartedPhone.sdk.identity.seedPhrase).toBeNull();
-  expect(restartedPhone.sdk.identity.signingKeyPair).toBeNull();
-  expect(restartedPhone.sdk.identity.encapsulationKeyPair).toBeNull();
+  expectSeedlessIdentity(restartedPhone);
   expect(await currentDeviceId(restartedPhone)).toBe(
     phoneInspect.candidate.deviceId,
   );
-  await until(
-    async () =>
-      (await readText(restartedPhone, world?.documentRef(doc) ?? never())) ===
-      "edited by seedless tablet",
+  await expectDeviceReadsText(
+    restartedPhone,
+    world,
+    doc,
+    "edited by seedless tablet",
     "restarted seedless phone reads doc after epoch rotation",
   );
   const phoneDoc = await readDocument(restartedPhone, world.documentRef(doc));
   if (!phoneDoc) throw new Error("Expected restarted phone document store");
   await phoneDoc.setText("edited by restarted seedless phone at epoch 2");
   await restartedPhone.idle();
-  await until(
-    async () =>
-      (await readText(laptop, world?.documentRef(doc) ?? never())) ===
-      "edited by restarted seedless phone at epoch 2",
+  await expectDeviceReadsText(
+    laptop,
+    world,
+    doc,
+    "edited by restarted seedless phone at epoch 2",
     "laptop reads restarted seedless phone epoch-2 edit",
   );
 
@@ -202,7 +197,7 @@ test("public-key pairing creates a seedless device that reads, writes, pairs a 3
 }, 180_000);
 
 test("explicit cold recovery mints a new device, discards root keys, and optionally removes old devices", async () => {
-  world = await World.create();
+  const world = await scenario.create();
 
   // Register a seed-backed user on device 1.
   const first = await world.openBlankDevice("recovery-first");
@@ -228,10 +223,7 @@ test("explicit cold recovery mints a new device, discards root keys, and optiona
   expect(outcome.deviceId).not.toBe(firstDeviceId);
 
   // Root private keys and seed phrase were immediately discarded!
-  expect(recovered.sdk.identity.seedPhrase).toBeNull();
-  expect(recovered.sdk.identity.signingKeyPair).toBeNull();
-  expect(recovered.sdk.identity.encapsulationKeyPair).toBeNull();
-  expect(recovered.sdk.identity.rootIdentity).not.toBeNull();
+  expectSeedlessIdentity(recovered);
   expect(await currentDeviceId(recovered)).toBe(outcome.deviceId);
 
   // Only the newly recovered device remains active, with its label.
@@ -258,47 +250,23 @@ test("explicit cold recovery mints a new device, discards root keys, and optiona
 }, 180_000);
 
 test("seedless paired devices can create organizations, create groups, share containers with groups, and request to leave organizations", async () => {
-  const activeWorld = await World.create();
-  world = activeWorld;
+  const activeWorld = await scenario.create();
   const alice = await activeWorld.register("alice", { persistent: true });
   const bob = await activeWorld.register("bob", { persistent: true });
   const aliceLaptop = await activeWorld.restartDevice(alice);
   const bobLaptop = await activeWorld.restartDevice(bob);
 
   // Pair seedless devices for both Alice and Bob.
-  async function pairSeedless(
+  const pairSeedless = async (
     user: typeof alice,
     approver: typeof aliceLaptop,
     name: string,
-  ) {
-    const blank = await activeWorld.openBlankDevice(name);
-    extraDevices.push(blank);
-    const started = await blank.sdk.devices.startPairing();
-    if (started.status !== "started") throw new Error("startPairing failed");
-    const inspected = await approver.sdk.devices.inspectPairing(
-      started.pairing.token,
-    );
-    if (inspected.status !== "ready") throw new Error("inspectPairing failed");
-    const approved = await approver.sdk.devices.approvePairing(
-      inspected.candidate,
-      { label: name },
-    );
-    if (approved.status !== "approved") {
-      throw new Error("approvePairing failed");
-    }
-    const polled = await blank.sdk.devices.pollPairing(
-      started.pairing.pairingId,
-    );
-    if (polled.status !== "approved") throw new Error("pollPairing failed");
-    const finished = await blank.sdk.devices.finishPairing(
-      started.pairing.pairingId,
-    );
-    if (finished.status !== "paired") throw new Error("finishPairing failed");
-    activeWorld.attachDevice(user, blank);
-    expect(blank.sdk.identity.signingKeyPair).toBeNull();
-    expect(blank.sdk.identity.encapsulationKeyPair).toBeNull();
-    return blank;
-  }
+  ) => {
+    const paired = await pairNewDevice(activeWorld, user, approver, name);
+    expect(paired.sdk.identity.signingKeyPair).toBeNull();
+    expect(paired.sdk.identity.encapsulationKeyPair).toBeNull();
+    return paired;
+  };
 
   const alicePaired = await pairSeedless(alice, aliceLaptop, "alice-paired");
   const bobPaired = await pairSeedless(bob, bobLaptop, "bob-paired");
@@ -325,16 +293,16 @@ test("seedless paired devices can create organizations, create groups, share con
     createdGroup.directoryAndGroups ??
     (await alicePaired.sdk.organizations.loadDirectoryAndGroups());
   if (!directory?.memberGroupId) throw new Error("expected memberGroupId");
-  await alicePaired.sdk.organizations.addUserToGroup({
-    expectedGroupName: "Members",
-    groupId: directory.memberGroupId,
-    targetUserId: bob.userId,
-  });
-  await alicePaired.sdk.organizations.addUserToGroup({
-    expectedGroupName: "Editors",
-    groupId: createdGroup.groupId,
-    targetUserId: bob.userId,
-  });
+  for (const [expectedGroupName, groupId] of [
+    ["Members", directory.memberGroupId],
+    ["Editors", createdGroup.groupId],
+  ] as const) {
+    await alicePaired.sdk.organizations.addUserToGroup({
+      expectedGroupName,
+      groupId,
+      targetUserId: bob.userId,
+    });
+  }
 
   const tree = await alicePaired.tree();
   const folder = await tree.createChild(
@@ -362,7 +330,3 @@ test("seedless paired devices can create organizations, create groups, share con
   expect(leaveResult).toMatchObject({ status: "updated" });
   expectNoSecurityIncidents(activeWorld);
 }, 180_000);
-
-function never(): never {
-  throw new Error("the world ended");
-}

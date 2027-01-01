@@ -1,6 +1,8 @@
 import { expect } from "bun:test";
+import { purgeOrganizationForTest } from "@tearleads/api/test-runtime";
 import { PurgedOrganizationRecoveryBillingRequiredError } from "@tearleads/client-sdk";
 import type { Device } from "../../harness/device";
+import { readDocument, readText } from "../../harness/documentReads";
 import { until } from "../../harness/until";
 import type { Folder, SharedDocument, User, World } from "../../harness/world";
 
@@ -276,4 +278,148 @@ export async function adoptAndSyncFreshOwnerDevice(input: {
     "fresh owner device to adopt replacement document and merge its history",
   );
   return { beforeWrites, device: reloaded, store };
+}
+
+/**
+ * Registers persistent `alice` plus `memberNames`, creates `"Shared"` with an
+ * initial `"seed\n"` document, shares it with every member, spawns optional
+ * extra persistent Alice devices, and verifies all devices read `"seed\n"`.
+ */
+export async function setupPersistentSharedDocument(
+  world: World,
+  options?: {
+    readonly extraOwnerDevices?: number | undefined;
+    readonly memberNames?: readonly string[] | undefined;
+  },
+): Promise<{
+  readonly alice: User;
+  readonly document: SharedDocument;
+  readonly extraOwnerDevices: readonly Device[];
+  readonly folder: Folder;
+  readonly memberDevices: readonly Device[];
+  readonly members: readonly User[];
+  readonly oldRef: ReturnType<World["documentRef"]>;
+  readonly staleAlice: Device;
+}> {
+  const alice = await world.register("alice", { persistent: true });
+  const members: User[] = [];
+  for (const name of options?.memberNames ?? ["bob"]) {
+    const member = await world.register(name);
+    await world.addToOrganization(alice, member);
+    members.push(member);
+  }
+
+  const folder = await world.createFolder(alice, world.root(alice), "Shared");
+  const document = await world.createDocument(alice, folder, "seed\n");
+  for (const member of members) {
+    await world.shareWithUser(alice, folder, member);
+  }
+
+  const staleAlice = alice.devices[0];
+  if (!staleAlice) throw new Error("Expected Alice's original device");
+  const memberDevices = members.map((member) => {
+    const device = member.devices[0];
+    if (!device) throw new Error(`Expected ${member.name}'s original device`);
+    return device;
+  });
+  const extraOwnerDevices: Device[] = [];
+  for (let i = 0; i < (options?.extraOwnerDevices ?? 0); i += 1) {
+    extraOwnerDevices.push(await world.newDevice(alice, { persistent: true }));
+  }
+
+  const oldRef = world.documentRef(document);
+  for (const device of [staleAlice, ...extraOwnerDevices, ...memberDevices]) {
+    expect(await readText(device, oldRef)).toBe("seed\n");
+  }
+
+  return {
+    alice,
+    document,
+    extraOwnerDevices,
+    folder,
+    memberDevices,
+    members,
+    oldRef,
+    staleAlice,
+  };
+}
+
+export async function requireLocalDocumentId(
+  device: Device,
+  documentId: string,
+): Promise<string> {
+  const localId =
+    await device.sdk.documents.findLocalIdByDocumentId(documentId);
+  if (!localId) {
+    throw new Error(`Expected local doc id on ${device.label}`);
+  }
+  return localId;
+}
+
+export async function purgeAndAssertSingleOrg(orgId: string): Promise<void> {
+  expect(await purgeOrganizationForTest(orgId)).toEqual({
+    claimed: 1,
+    failed: 0,
+    purged: 1,
+  });
+}
+
+export async function waitForDocumentPendingWritesToSettle(
+  device: Device,
+  documentId: string,
+  label: string,
+): Promise<void> {
+  await until(
+    async () =>
+      !(
+        await device.sdk.containerContents.documentQueries().listPendingWrites()
+      ).some((item) => item.remoteId === documentId),
+    label,
+  );
+}
+
+export async function expectFreshDeviceInReplacementReads(
+  world: World,
+  owner: User,
+  recoveredOrgId: string,
+  recoveredDocument: SharedDocument,
+  expectedText: string,
+): Promise<void> {
+  const freshInReplacement = await world.newDevice(owner);
+  freshInReplacement.enterOrganization(recoveredOrgId);
+  expect(
+    await readText(freshInReplacement, world.documentRef(recoveredDocument)),
+  ).toBe(expectedText);
+}
+
+/** Re-invites `member` to the replacement org, re-shares `recoveredFolder`, and opens `recoveredDocument`. */
+export async function reinviteAndOpenRecoveredDocument(
+  world: World,
+  input: {
+    readonly expectedText: string;
+    readonly member: User;
+    readonly memberDevice: Device;
+    readonly owner: User;
+    readonly ownerDevice: Device;
+    readonly recoveredDocument: SharedDocument;
+    readonly recoveredFolder: Folder;
+  },
+) {
+  await world.addToOrganization(input.owner, input.member, input.ownerDevice);
+  await world.shareWithUser(
+    input.owner,
+    input.recoveredFolder,
+    input.member,
+    input.ownerDevice,
+  );
+  await input.memberDevice.holdFolder(input.recoveredFolder.id);
+
+  const recoveredRef = world.documentRef(input.recoveredDocument);
+  const beforeWrites = input.memberDevice.transport.history.length;
+  const store = await readDocument(input.memberDevice, recoveredRef);
+  if (!store) {
+    throw input.memberDevice.failure("cannot open re-shared document");
+  }
+  expect(store.getSnapshot().text).toBe(input.expectedText);
+  return { beforeWrites, recoveredRef, store };
 }

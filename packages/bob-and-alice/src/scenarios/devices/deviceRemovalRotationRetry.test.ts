@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Device } from "../../harness/device";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
@@ -8,30 +8,22 @@ import {
 } from "../../harness/groupKeyEpochs";
 import { pairNewDevice } from "../../harness/pairing";
 import { until } from "../../harness/until";
-import { World } from "../../harness/world";
+import type { World } from "../../harness/world";
 import type { User } from "../../harness/worldTypes";
+import { useScenarioWorld } from "../scenarioSetup.testUtils";
+import { enrollAdditionalDevice } from "./deviceScenario.testUtils";
 
 keepPersistentDeviceBacking(
   "restarts and reloads enrolled devices across retry rounds",
 );
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
-/** Signs `user` in on a new phone, and returns its device ID. */
-async function addPhone(current: World, user: User): Promise<string> {
-  const phone = await current.restartDevice(
-    user,
-    await current.newDevice(user),
-  );
-  const phoneId = (await phone.sdk.session.listSessions()).find(
-    (session) => session.isCurrent,
-  )?.deviceId;
-  if (!phoneId) throw new Error("expected the phone's device");
-  return phoneId;
+async function openFastRotationLaptop() {
+  const world = await scenario.create({ fastKeyRotation: true });
+  const alice = await world.register("alice");
+  const laptop = await world.restartDevice(alice);
+  return { alice, laptop, world };
 }
 
 /**
@@ -45,7 +37,7 @@ async function removePhoneWithoutRotation(
   user: User,
   remover: Device,
 ): Promise<readonly string[]> {
-  const phoneId = await addPhone(current, user);
+  const { deviceId: phoneId } = await enrollAdditionalDevice(current, user);
   const groupIds = await loadBuiltinGroupIds(remover);
 
   let outage = true;
@@ -82,9 +74,7 @@ function untilRotated(
 }
 
 test("the install that removed a device finishes the rotation after a restart", async () => {
-  world = await World.create({ fastKeyRotation: true });
-  const alice = await world.register("alice");
-  const laptop = await world.restartDevice(alice);
+  const { alice, laptop, world } = await openFastRotationLaptop();
   const groupIds = await removePhoneWithoutRotation(world, alice, laptop);
   const restarted = await world.restartDevice(alice, laptop);
   await untilRotated(restarted, alice, groupIds);
@@ -121,9 +111,7 @@ test("the install that removed a device finishes the rotation after a restart", 
 }, 180_000);
 
 test("a paired install without root keys finishes its own removal after a restart", async () => {
-  world = await World.create({ fastKeyRotation: true });
-  const alice = await world.register("alice");
-  const laptop = await world.restartDevice(alice);
+  const { alice, laptop, world } = await openFastRotationLaptop();
   const tablet = await pairNewDevice(world, alice, laptop, "alice-tablet");
   // Nobody else can finish it: online, the laptop would hear of the new key
   // and rotate before the tablet restarts.
@@ -137,9 +125,7 @@ test("a paired install without root keys finishes its own removal after a restar
 }, 180_000);
 
 test("the install that removed a device finishes the rotation after a reload", async () => {
-  world = await World.create({ fastKeyRotation: true });
-  const alice = await world.register("alice");
-  const laptop = await world.restartDevice(alice);
+  const { alice, laptop, world } = await openFastRotationLaptop();
   const groupIds = await removePhoneWithoutRotation(world, alice, laptop);
   const reloaded = await world.reloadDevice(alice, laptop);
   await untilRotated(reloaded, alice, groupIds);
@@ -147,9 +133,7 @@ test("the install that removed a device finishes the rotation after a reload", a
 }, 180_000);
 
 test("a paired install finishes another one's removal when it signs in again", async () => {
-  world = await World.create({ fastKeyRotation: true });
-  const alice = await world.register("alice");
-  const laptop = await world.restartDevice(alice);
+  const { alice, laptop, world } = await openFastRotationLaptop();
   const tablet = await pairNewDevice(world, alice, laptop, "alice-tablet");
   // Online, the tablet would hear of the new key and rotate before it restarts.
   await tablet.idle();
@@ -171,7 +155,7 @@ async function holdPhoneRemoval(
   remover: Device,
   phase: "after-response" | "before-request",
 ) {
-  const phoneId = await addPhone(current, user);
+  const { deviceId: phoneId } = await enrollAdditionalDevice(current, user);
   const groupIds = await loadBuiltinGroupIds(remover);
   for (const groupId of groupIds)
     expect(await readMemberKeyEpoch(remover, groupId, user.userId)).toBe(1);
@@ -193,9 +177,7 @@ async function listsDevice(device: Device, deviceId: string): Promise<boolean> {
 }
 
 test("a removal that the server took unheard is followed up after the app was closed", async () => {
-  world = await World.create({ fastKeyRotation: true });
-  const alice = await world.register("alice");
-  const laptop = await world.restartDevice(alice);
+  const { alice, laptop, world } = await openFastRotationLaptop();
   const { groupIds, held, phoneId } = await holdPhoneRemoval(
     world,
     alice,
@@ -211,9 +193,7 @@ test("a removal that the server took unheard is followed up after the app was cl
 }, 180_000);
 
 test("a removal whose answer is lost is followed up without a restart", async () => {
-  world = await World.create({ fastKeyRotation: true });
-  const alice = await world.register("alice");
-  const laptop = await world.restartDevice(alice);
+  const { alice, laptop, world } = await openFastRotationLaptop();
   const { groupIds, held, phoneId, removal } = await holdPhoneRemoval(
     world,
     alice,
@@ -235,9 +215,7 @@ test("a removal whose answer is lost is followed up without a restart", async ()
 }, 180_000);
 
 test("a removal that never reached the server does no harm and can be repeated", async () => {
-  world = await World.create({ fastKeyRotation: true });
-  const alice = await world.register("alice");
-  const laptop = await world.restartDevice(alice);
+  const { alice, laptop, world } = await openFastRotationLaptop();
   const { groupIds, held, phoneId } = await holdPhoneRemoval(
     world,
     alice,

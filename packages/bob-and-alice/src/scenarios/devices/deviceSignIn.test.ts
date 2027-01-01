@@ -1,29 +1,35 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Device } from "../../harness/device";
-import { readDocument, readText } from "../../harness/documentReads";
+import { readDocument } from "../../harness/documentReads";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../../harness/expectations";
 import { documentWrite, type ObservedRequest } from "../../harness/transport";
 import { until } from "../../harness/until";
-import { World } from "../../harness/world";
+import type { User, World } from "../../harness/world";
+import { createTeamGroup, useScenarioWorld } from "../scenarioSetup.testUtils";
+import {
+  currentSession,
+  enrollAdditionalDevice,
+  expectDeviceReadsText,
+  requireCurrentDeviceId,
+} from "./deviceScenario.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
-async function currentSession(device: Device) {
-  const sessions = await device.sdk.session.listSessions();
-  const current = sessions.find((session) => session.isCurrent);
-  if (!current) throw new Error("the device has no current session");
-  return current;
+async function openPersistentSharedDoc(world: World) {
+  const alice = await world.register("alice", { persistent: true });
+  const bob = await world.register("bob");
+  await world.addToOrganization(alice, bob);
+  const folder = await world.createFolder(alice, world.root(alice), "Shared");
+  const document = await world.createDocument(alice, folder, "base");
+  await world.shareWithUser(alice, folder, bob);
+  return { alice, bob, document, folder };
 }
 
 test("each install signs in with its own device key once it is enrolled", async () => {
-  world = await World.create();
+  const world = await scenario.create();
   const alice = await world.register("alice", { persistent: true });
   const [laptop] = alice.devices;
   if (!laptop) throw new Error("alice has no device");
@@ -50,13 +56,8 @@ test("each install signs in with its own device key once it is enrolled", async 
 }, 180_000);
 
 test("an enrolled install's edits are signed by its device and read by others", async () => {
-  world = await World.create();
-  const alice = await world.register("alice", { persistent: true });
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const document = await world.createDocument(alice, folder, "base");
-  await world.shareWithUser(alice, folder, bob);
+  const world = await scenario.create();
+  const { alice, bob, document } = await openPersistentSharedDoc(world);
   await expectAccess(world, document);
 
   // Alice's install enrolled after its first sign-in; restarted, it signs in
@@ -85,25 +86,23 @@ test("an enrolled install's edits are signed by its device and read by others", 
   // Alice's, which signs with the root key, does too.
   const [bobDevice] = bob.devices;
   if (!bobDevice) throw new Error("bob has no device");
-  await until(
-    async () =>
-      (await readText(bobDevice, world?.documentRef(document) ?? never())) ===
-      "signed by a device",
+  await expectDeviceReadsText(
+    bobDevice,
+    world,
+    document,
+    "signed by a device",
     "bob reads the device-signed edit",
   );
   const phone = await world.newDevice(alice);
-  await until(
-    async () =>
-      (await readText(phone, world?.documentRef(document) ?? never())) ===
-      "signed by a device",
+  await expectDeviceReadsText(
+    phone,
+    world,
+    document,
+    "signed by a device",
     "alice's other install reads the device-signed edit",
   );
   expectNoSecurityIncidents(world);
 }, 240_000);
-
-function never(): never {
-  throw new Error("the world ended");
-}
 
 function outgoingWriterDeviceNames(request: ObservedRequest): string[] {
   const { body } = request;
@@ -133,7 +132,7 @@ function outgoingWriterDeviceNames(request: ObservedRequest): string[] {
 }
 
 test("an enrolled install shares, edits, and revokes like any other", async () => {
-  world = await World.create();
+  const world = await scenario.create();
   const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   const carol = await world.register("carol");
@@ -145,9 +144,7 @@ test("an enrolled install shares, edits, and revokes like any other", async () =
   const laptop = await world.restartDevice(alice);
   expect((await currentSession(laptop)).deviceId).not.toBeNull();
 
-  const group = await world.createGroup(alice, "Readers");
-  await world.addToGroup(alice, group, bob);
-  await world.addToGroup(alice, group, carol);
+  const group = await createTeamGroup(world, alice, [bob, carol], "Readers");
   const folder = await world.createFolder(alice, root, "Shared");
   const document = await world.createDocument(alice, folder, "base");
   await world.shareWithGroup(alice, folder, group, "write");
@@ -167,29 +164,20 @@ test("an enrolled install shares, edits, and revokes like any other", async () =
   expectNoSecurityIncidents(world);
 }, 300_000);
 
-async function openEnrolledPair(
-  currentWorld: World,
-  alice: Awaited<ReturnType<World["register"]>>,
-) {
+async function openEnrolledPair(currentWorld: World, alice: User) {
   const laptop = await currentWorld.restartDevice(alice);
-  const phone = await currentWorld.restartDevice(
+  const laptopId = await requireCurrentDeviceId(laptop);
+  const { device: phone, deviceId: phoneId } = await enrollAdditionalDevice(
+    currentWorld,
     alice,
-    await currentWorld.newDevice(alice, { persistent: true }),
+    { persistent: true },
   );
-  const laptopId = (await currentSession(laptop)).deviceId;
-  const phoneId = (await currentSession(phone)).deviceId;
-  if (!laptopId || !phoneId) throw new Error("expected device sessions");
   return { laptop, laptopId, phone, phoneId };
 }
 
 test("a removed device loses its session and its device key", async () => {
-  world = await World.create();
-  const alice = await world.register("alice", { persistent: true });
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const document = await world.createDocument(alice, folder, "base");
-  await world.shareWithUser(alice, folder, bob);
+  const world = await scenario.create();
+  const { alice, bob, document } = await openPersistentSharedDoc(world);
 
   // Two installs of Alice's, each signed in with its own device key.
   const { laptop, laptopId, phone, phoneId } = await openEnrolledPair(
@@ -218,10 +206,11 @@ test("a removed device loses its session and its device key", async () => {
   await world.editDocument(alice, document, "after the removal", laptop);
   const [bobDevice] = bob.devices;
   if (!bobDevice) throw new Error("bob has no device");
-  await until(
-    async () =>
-      (await readText(bobDevice, world?.documentRef(document) ?? never())) ===
-      "after the removal",
+  await expectDeviceReadsText(
+    bobDevice,
+    world,
+    document,
+    "after the removal",
     "bob reads the laptop's edit",
   );
 
@@ -235,7 +224,7 @@ test("a removed device loses its session and its device key", async () => {
 }, 300_000);
 
 test("a removed install re-enrolls with fresh keys after an explicit root-key sign-in", async () => {
-  world = await World.create();
+  const world = await scenario.create();
   const alice = await world.register("alice", { persistent: true });
   const folder = await world.createFolder(alice, world.root(alice), "Private");
   const document = await world.createDocument(alice, folder, "before removal");
@@ -276,12 +265,11 @@ test("a removed install re-enrolls with fresh keys after an explicit root-key si
   expect((await currentSession(restartedPhone)).deviceId).toBe(
     reEnrolled.deviceId,
   );
-  await until(
-    async () =>
-      (await readText(
-        restartedPhone,
-        world?.documentRef(document) ?? never(),
-      )) === "after rotation",
+  await expectDeviceReadsText(
+    restartedPhone,
+    world,
+    document,
+    "after rotation",
     "re-enrolled install reads post-rotation edit",
   );
   expectNoSecurityIncidents(world);
@@ -310,7 +298,7 @@ function overrideDeviceStatePut(
 
 async function withFailedEnrollmentDevice(
   currentWorld: World,
-  alice: Awaited<ReturnType<World["register"]>>,
+  alice: User,
   input: {
     readonly body: Record<string, string>;
     readonly label: string;
@@ -363,7 +351,7 @@ async function expectDeferredInstallEnrolls(
 }
 
 test("a failed initial enrollment retries in the same session, and a permanent refusal does not", async () => {
-  world = await World.create();
+  const world = await scenario.create();
   const alice = await world.register("alice");
   const [laptop] = alice.devices;
   if (!laptop) throw new Error("alice has no device");
@@ -441,7 +429,7 @@ test("a failed initial enrollment retries in the same session, and a permanent r
 }, 240_000);
 
 test("a blank install with the root key refuses silent login with device_unknown until explicitly added", async () => {
-  world = await World.create();
+  const world = await scenario.create();
   const alice = await world.register("alice");
   const blank = await world.openBlankDevice("alice-wiped");
   try {
