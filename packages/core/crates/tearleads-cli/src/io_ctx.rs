@@ -267,7 +267,7 @@ pub(crate) fn open_account_store<K: KeychainBackend, F: HttpPortFactory>(
     )?)
 }
 
-/// Draws a fresh random CRDT peer id for one command run.
+/// Draws a fresh random CRDT peer id.
 ///
 /// # Errors
 /// Returns [`CliError`] when the random source fails.
