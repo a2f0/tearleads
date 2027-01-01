@@ -93,7 +93,7 @@ export const blobAuditObjects = pgTable(
  * - Cleared for a document when that document is purged (`deleteDocumentRows`).
  * - Cleared for an organization on organization purge
  *   (`deleteOrganizationRemoteRows`).
- * - Pruned rows without provenance (legacy pruned blobs or blobs orphaned by
+ * - Pruned rows without provenance (including blobs orphaned by
  *   `document.purge`) fail closed for non-admin members.
  *
  * Columns:

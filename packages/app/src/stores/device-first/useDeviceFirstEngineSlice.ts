@@ -6,7 +6,7 @@ import {
 
 /**
  * Subscribes to the live SQLite-backed Rust `"runtime"` ViewModel slice when
- * `EngineProvider` has an open `EngineClient`, or returns `null` in legacy mode.
+ * `EngineProvider` has an open `EngineClient`, or returns `null` when closed.
  */
 export function useDeviceFirstEngineSlice(
   options?: OptionalEngineSliceOptions,

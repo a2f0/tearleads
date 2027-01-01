@@ -13,11 +13,11 @@ export interface SeedPhraseAccount {
 }
 
 /**
- * Orchestrates seed-phrase recovery in `rust-engine` mode: installs the
- * derived device-backed public identity so `AppRuntimeLifecycleProvider` opens
- * the target fingerprint's engine database, waits for schema readiness, runs
- * `recoverEngineWithSeedPhrase` without ever falling back to legacy SQLite,
- * and rolls back fresh-install identity state on any refusal or error.
+ * Orchestrates seed-phrase recovery via the Rust engine: installs the derived
+ * device-backed public identity so `AppRuntimeLifecycleProvider` opens the
+ * target fingerprint's engine database, waits for schema readiness, runs
+ * `recoverEngineWithSeedPhrase`, and rolls back fresh-install identity state
+ * on any refusal or error.
  */
 export async function runRustEngineSeedPhraseRecoveryWith(
   recover: (

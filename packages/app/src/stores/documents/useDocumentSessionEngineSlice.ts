@@ -11,7 +11,7 @@ import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 /**
  * Subscribes to the live SQLite-backed Rust `"document-session"` ViewModel
  * slice for `localId` when `EngineProvider` has an open `EngineClient`, or
- * returns `null` in legacy mode.
+ * returns `null` when closed.
  */
 export function useDocumentSessionEngineSlice(
   localId?: string | null,
@@ -57,8 +57,8 @@ function withUnsavedFields(
 
 /**
  * Projects a live Rust `"document-session"` slice snapshot onto the document
- * store snapshot while preserving legacy fallback whenever the slice is absent
- * or has no loaded document yet.
+ * store snapshot while preserving the store snapshot whenever the slice is
+ * absent or has no loaded document yet.
  */
 export function applyDocumentSessionEngineSlice(
   snapshot: DocumentSnapshot,

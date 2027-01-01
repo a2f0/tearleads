@@ -52,29 +52,3 @@ Rebuild of a personal organization, `PaneRestartRequestVolume.test.tsx` pins
 this at 8 requests. In a warm session, evicting those caches means Rebuild also
 re-reads write projections and group policies rather than reusing the pre-clear
 4-request warm-session cache path (not separately pinned in that test).
-
-The retired legacy TypeScript refresh probe ran both actions through the
-pre-Rust SDK on accounts of 10, 100 and 1,000 notes, ten to a folder, with no
-socket, so every remote change arrived as a lost hint would. Historical medians
-of two samples, then one sample after a second client added three notes to a
-folder the view shows. They do not describe the Rust engine, which lists
-documents on a quiet Refresh and batches a Rebuild's reads:
-
-| Notes (folders) | Action | State | Requests | Response bytes | Settled | PostgreSQL statements | Client SQLite statements |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 10 (1) | Refresh | quiet | 1 | 1,513 | 104 ms | 17 | 19 |
-| 10 (1) | Rebuild | quiet | 10 | 11,850 | 381 ms | 212 | 515 |
-| 100 (10) | Refresh | quiet | 1 | 2,338 | 167 ms | 26 | 28 |
-| 100 (10) | Rebuild | quiet | 100 | 49,088 | 1.4 s | 2,298 | 2,930 |
-| 1,000 (100) | Refresh | quiet | 4 | 10,627 | 417 ms | 125 | 131 |
-| 1,000 (100) | Rebuild | quiet | 964 (at most 1,007) | 434,121 | 14.3 s | 22,232 | 26,907 |
-| 1,003 (100) | Refresh | three peer notes | 9 | 125,298 | 905 ms | 227 | 565 |
-| 1,006 (100) | Rebuild | three peer notes | 1,014 | 511,594 | 14.9 s | 23,385 | 27,678 |
-
-Every sample showed the peer's notes afterwards. A quiet Refresh grew with
-folders, not notes: the crawl lists 32 lanes to a request, so 100 folders
-took four requests. Three peer notes added one listing, one batched head read
-and one sync for each note, at any size. A Rebuild sent one read-only sync
-for nearly every document, a few of them batched as pulls, and at 1,000
-notes it cost about 240 times the requests and 180 times the PostgreSQL
-statements of a Refresh.

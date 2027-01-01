@@ -167,7 +167,7 @@ test("turning several apps back on in one event keeps every change", () => {
   ]);
 });
 
-test("opt-in apps respect saved choices alongside legacy disabled ids", () => {
+test("opt-in apps respect saved choices alongside bare disabled ids", () => {
   const definition = {
     ...TRAY,
     apps: {

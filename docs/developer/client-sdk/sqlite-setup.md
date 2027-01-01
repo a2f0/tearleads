@@ -32,7 +32,7 @@ Serve the worker and WASM assets as described in the
 [SDK README](../../../packages/client-sdk/README.md#quick-start).
 See [database
 lifecycle](configuration/options-and-runtime.md#constructor-options) for
-legacy `Tearleads` executor configuration and failure states.
+`Tearleads` executor configuration and failure states.
 
 Callers that operate on an SDK SQLite executor directly should treat a busy
 refusal matched by

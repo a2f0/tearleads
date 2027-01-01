@@ -7,15 +7,15 @@ EXTENDS FiniteSets
 (* active binding -> detach (grace/eligible) -> live-state GC prune        *)
 (* (deletion-pending with transient document provenance) -> physical       *)
 (* object deletion, plus concurrent document purge, organization purge,    *)
-(* legacy pruned blobs with no provenance, container grant/revocation      *)
-(* changes, membership changes, and tampered database read projections.    *)
+(* unprovenanced pruned blobs, container grant/revocation changes,         *)
+(* membership changes, and tampered database read projections.             *)
 (*                                                                         *)
 (* Visibility requires BOTH current verified direct organization           *)
 (* membership AND current verified read access to at least one live        *)
 (* document holding a detached binding (while live/dereferenced) or a      *)
 (* transient provenance row (while pruned and awaiting physical deletion). *)
-(* Organization attribution alone never authorizes a member, and legacy or *)
-(* purge-orphaned pruned blobs fail closed.                                *)
+(* Organization attribution alone never authorizes a member, and           *)
+(* unprovenanced or purge-orphaned pruned blobs fail closed.               *)
 (***************************************************************************)
 
 CONSTANTS Docs,
@@ -135,8 +135,9 @@ Prune ==
   /\ UNCHANGED << activeBindings, purgedDocs, orgMember, docReadable,
                   tamperedProjection >>
 
-(* A legacy blob pruned before provenance retention existed has no rows.   *)
-SeedLegacyPruned ==
+(* A pruned blob without provenance rows (for example, after all source    *)
+(* documents were purged or provenance rows are absent).                   *)
+SeedUnprovenancedPruned ==
   /\ lifecycle = "none"
   /\ lifecycle' = "pruned"
   /\ provenance' = {}
@@ -210,7 +211,7 @@ Idle == UNCHANGED vars
 Next ==
   \/ \E d \in Docs : Bind(d) \/ Detach(d) \/ PurgeDoc(d)
                      \/ ToggleDocRead(d) \/ TamperProjection(d)
-  \/ Prune \/ SeedLegacyPruned \/ DeleteObject \/ OrgPurge
+  \/ Prune \/ SeedUnprovenancedPruned \/ DeleteObject \/ OrgPurge
   \/ ToggleOrgMembership
   \/ Idle
 

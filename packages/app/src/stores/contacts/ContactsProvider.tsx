@@ -323,7 +323,7 @@ export function useContacts(): ContactsContextValue {
   const snapshot = useTearleadsExternalStoreSnapshot(store);
   // In Rust engine write mode, mutations route through the engine-backed
   // ContactsStore so write permission comes directly from the Contacts
-  // container access level rather than waiting on a legacy store.
+  // container access level.
   const effectiveCanWrite =
     engineBacked || engineSlice?.status === "ready"
       ? snapshot.ready && canWrite

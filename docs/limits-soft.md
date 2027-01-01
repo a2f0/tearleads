@@ -200,8 +200,8 @@ Values follow the
   Remaining memory bounds: browser fallback without `showSaveFilePicker` holds
   the multi-part `Blob` chunks until download completes, restore schema/anchor
   validation still holds SQLite table rows in memory, each decompressed chunk
-  and single JSON-encoded SQLite row is capped at 32 MiB, and legacy
-  single-call engine commands remain capped at 256 MiB.
+  and single JSON-encoded SQLite row is capped at 32 MiB, and single-call
+  engine commands remain capped at 256 MiB.
 - **WebView process termination.** Nothing handles the operating system ending
   a WebView's content process under memory pressure.
 - **Durable Object singletons.** One `KeyValueStore` and one `RealtimeHub` serve

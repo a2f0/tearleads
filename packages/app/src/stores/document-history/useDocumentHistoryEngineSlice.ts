@@ -6,8 +6,8 @@ import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 
 /**
  * Subscribes to the live SQLite-backed Rust `"document-history"` ViewModel
- * slice when `EngineProvider` has an open `EngineClient`, or returns `null` in
- * legacy mode.
+ * slice when `EngineProvider` has an open `EngineClient`, or returns `null`
+ * when closed.
  */
 export function useDocumentHistoryEngineSlice(
   params?: EngineSliceParamsMap["document-history"],

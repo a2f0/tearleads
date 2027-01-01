@@ -27,8 +27,7 @@ restore leaves the destination device's own in place.
 ## Inside the file
 
 Both export options produce the binary `.tbu` container (format version 19).
-Pre-v19 backups (including `.tlbackup.json`) are strictly refused without
-legacy conversion.
+Pre-v19 backups are strictly refused.
 
 ### File header (56 bytes, plaintext)
 
@@ -268,7 +267,7 @@ rebuilds and migrates the database inside a SQLite transaction. Restoring a v19
 backup taken before local schema step 25 forward-migrates its local schema
 inside that same transaction: schema step 22 drops the retired pre-C1
 `document_rotation_availability` and `document_staged_baseline_uploads` tables
-and clears legacy `rotation` Loro window markers, schema step 23 adds
+and clears retired `rotation` Loro window markers, schema step 23 adds
 typed refusal columns (`documents.sync_failure_code` and
 `local_intents.failure_code`) that travel with queued work in backups, schema
 step 24 adds the device-local `local_sync_notices` table (excluded from exports

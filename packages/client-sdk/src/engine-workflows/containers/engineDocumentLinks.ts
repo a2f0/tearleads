@@ -300,8 +300,7 @@ function createEngineDocumentLinkMutations(
 
 /**
  * Creates a `ContainerDocumentLinks` facade backed exclusively by the Rust
- * `EngineClient` and `EngineDocumentStore`, without delegating any method to
- * legacy SQLite `execSql`.
+ * `EngineClient` and `EngineDocumentStore`.
  */
 export function createEngineDocumentLinks(
   client: EngineClient,

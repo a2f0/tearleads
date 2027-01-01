@@ -5,6 +5,7 @@ import {
   type MetricDirection,
   type MetricSpec,
 } from "./epochDescriptors";
+import { fieldNum, isRecord } from "./epochMetricHelpers";
 
 export type StepVerdict =
   "improved" | "regressed" | "changed" | "unchanged" | "baseline" | "missing";
@@ -70,10 +71,6 @@ export interface StepDelta {
 
 const EPOCH_DIR_PATTERN = /^epoch-([1-9]\d*)$/u;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function requireString(
   record: Record<string, unknown>,
   key: string,
@@ -96,16 +93,6 @@ function readOptionalString(
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function readOptionalNumber(
-  record: Record<string, unknown>,
-  key: string,
-): number | undefined {
-  const value = record[key];
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
 function readNumberArray(
   record: Record<string, unknown>,
   key: string,
@@ -125,45 +112,47 @@ function parseKind(value: unknown, path: string): EpochCheckpoint["kind"] {
   throw new Error(`Unexpected checkpoint kind at ${path}: ${String(value)}`);
 }
 
-function parseTopRoutes(snapshot: Record<string, unknown>): TopApiRoute[] {
+function readTopCanaryItems<T>(
+  snapshot: Record<string, unknown>,
+  listKey: string,
+  parseItem: (item: Record<string, unknown>) => T | undefined,
+): T[] {
   const { canaries } = snapshot;
   if (!isRecord(canaries)) return [];
-  const { topApiRoutes } = canaries;
-  if (!Array.isArray(topApiRoutes)) return [];
-  const routes: TopApiRoute[] = [];
-  for (const item of topApiRoutes.slice(0, 8)) {
+  const rawList = canaries[listKey];
+  if (!Array.isArray(rawList)) return [];
+  const items: T[] = [];
+  for (const item of rawList.slice(0, 8)) {
     if (!isRecord(item)) continue;
-    const { route } = item;
-    if (typeof route !== "string") continue;
-    routes.push({
-      route,
-      requests: readOptionalNumber(item, "requests") ?? 0,
-      statements: readOptionalNumber(item, "statements") ?? 0,
-      lockHoldStatements: readOptionalNumber(item, "lockHoldStatements") ?? 0,
-    });
+    const parsed = parseItem(item);
+    if (parsed !== undefined) items.push(parsed);
   }
-  return routes;
+  return items;
+}
+
+function parseTopRoutes(snapshot: Record<string, unknown>): TopApiRoute[] {
+  return readTopCanaryItems(snapshot, "topApiRoutes", (item) => {
+    const { route } = item;
+    if (typeof route !== "string") return undefined;
+    return {
+      route,
+      requests: fieldNum(item, "requests") ?? 0,
+      statements: fieldNum(item, "statements") ?? 0,
+      lockHoldStatements: fieldNum(item, "lockHoldStatements") ?? 0,
+    };
+  });
 }
 
 function parseTopQueries(snapshot: Record<string, unknown>): TopClientQuery[] {
-  const { canaries } = snapshot;
-  if (!isRecord(canaries)) return [];
-  const { topClientQueries } = canaries;
-  if (!Array.isArray(topClientQueries)) {
-    return [];
-  }
-  const queries: TopClientQuery[] = [];
-  for (const item of topClientQueries.slice(0, 8)) {
-    if (!isRecord(item)) continue;
+  return readTopCanaryItems(snapshot, "topClientQueries", (item) => {
     const { sql } = item;
-    if (typeof sql !== "string") continue;
-    queries.push({
+    if (typeof sql !== "string") return undefined;
+    return {
       sql,
-      count: readOptionalNumber(item, "count") ?? 0,
-      durationMs: readOptionalNumber(item, "durationMs") ?? 0,
-    });
-  }
-  return queries;
+      count: fieldNum(item, "count") ?? 0,
+      durationMs: fieldNum(item, "durationMs") ?? 0,
+    };
+  });
 }
 
 function shortCheckpointName(epoch: number, id: string): string {
@@ -200,7 +189,7 @@ async function loadCheckpointEntry(
   if (!isRecord(rawSnapshot)) {
     throw new Error(`Invalid snapshot object in ${dir}/${snapshotFile}`);
   }
-  const pr = readOptionalNumber(entry, "pr");
+  const pr = fieldNum(entry, "pr");
   const { notes: rawNotes, kind: rawKind } = entry;
   const notes = typeof rawNotes === "string" ? rawNotes : undefined;
   const agent =
@@ -213,7 +202,7 @@ async function loadCheckpointEntry(
     key: `e${epoch}/${id}`,
     epoch,
     id,
-    seq: readOptionalNumber(entry, "seq") ?? fallbackSeq,
+    seq: fieldNum(entry, "seq") ?? fallbackSeq,
     shortName: shortCheckpointName(epoch, id),
     label: requireString(entry, "label", `epoch-${epoch}/${id}`),
     kind: parseKind(rawKind, `epoch-${epoch}/${id}`),
@@ -351,45 +340,17 @@ export function computeCheckpointDelta(
   afterCp: EpochCheckpoint,
 ): StepDelta {
   const afterVal = afterCp.values[spec.key];
-  if (afterVal === undefined) {
-    return computeStepDelta(
-      undefined,
-      undefined,
-      spec.direction,
-      spec.noiseThresholdPct,
-    );
-  }
+  const step = (before: number | undefined, after: number | undefined) =>
+    computeStepDelta(before, after, spec.direction, spec.noiseThresholdPct);
+  if (afterVal === undefined) return step(undefined, undefined);
   if (!beforeCp || beforeCp.epoch !== afterCp.epoch) {
-    return computeStepDelta(
-      undefined,
-      afterVal,
-      spec.direction,
-      spec.noiseThresholdPct,
-    );
+    return step(undefined, afterVal);
   }
   if (spec.pickPair) {
     const pair = spec.pickPair(beforeCp.rawSnapshot, afterCp.rawSnapshot);
-    if (!pair) {
-      return computeStepDelta(
-        undefined,
-        afterVal,
-        spec.direction,
-        spec.noiseThresholdPct,
-      );
-    }
-    return computeStepDelta(
-      pair[0],
-      pair[1],
-      spec.direction,
-      spec.noiseThresholdPct,
-    );
+    return pair ? step(pair[0], pair[1]) : step(undefined, afterVal);
   }
-  return computeStepDelta(
-    beforeCp.values[spec.key],
-    afterVal,
-    spec.direction,
-    spec.noiseThresholdPct,
-  );
+  return step(beforeCp.values[spec.key], afterVal);
 }
 
 export function summarizeMetricSpan(

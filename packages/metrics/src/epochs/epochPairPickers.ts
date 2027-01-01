@@ -7,22 +7,29 @@
 
 import { field, fieldNum, isRecord } from "./epochMetricHelpers";
 
-function asRecords(value: unknown): Record<string, unknown>[] {
+type SnapshotRow = Record<string, unknown>;
+type NumPair = readonly [number, number];
+
+export type PairPickerByKey = (
+  before: SnapshotRow,
+  after: SnapshotRow,
+  key: string,
+) => NumPair | undefined;
+
+function asRecords(value: unknown): SnapshotRow[] {
   if (!Array.isArray(value)) return [];
   return value.filter(isRecord);
 }
 
 function largestSharedRow(
-  beforeRows: readonly Record<string, unknown>[],
-  afterRows: readonly Record<string, unknown>[],
-  keyOf: (row: Record<string, unknown>) => string,
-  rankOf: (row: Record<string, unknown>) => number,
-): readonly [Record<string, unknown>, Record<string, unknown>] | undefined {
+  beforeRows: readonly SnapshotRow[],
+  afterRows: readonly SnapshotRow[],
+  keyOf: (row: SnapshotRow) => string,
+  rankOf: (row: SnapshotRow) => number,
+): readonly [SnapshotRow, SnapshotRow] | undefined {
   if (beforeRows.length === 0 || afterRows.length === 0) return undefined;
   const afterByKey = new Map(afterRows.map((row) => [keyOf(row), row]));
-  let best:
-    | readonly [Record<string, unknown>, Record<string, unknown>]
-    | undefined;
+  let best: readonly [SnapshotRow, SnapshotRow] | undefined;
   let bestRank = -Infinity;
   for (const b of beforeRows) {
     const a = afterByKey.get(keyOf(b));
@@ -44,12 +51,12 @@ function sameSortedNames(a: readonly string[], b: readonly string[]): boolean {
 }
 
 function collectSharedPairs(
-  beforeEntries: readonly Record<string, unknown>[],
-  afterEntries: readonly Record<string, unknown>[],
+  beforeEntries: readonly SnapshotRow[],
+  afterEntries: readonly SnapshotRow[],
   nameKey: string,
   valueKey: string,
-): readonly (readonly [number, number])[] | undefined {
-  const afterByName = new Map<string, Record<string, unknown>>();
+): readonly NumPair[] | undefined {
+  const afterByName = new Map<string, SnapshotRow>();
   for (const entry of afterEntries) {
     const name = field(entry, nameKey);
     if (typeof name === "string") afterByName.set(name, entry);
@@ -68,12 +75,12 @@ function collectSharedPairs(
 }
 
 function aggregateSharedEntries(
-  beforeEntries: readonly Record<string, unknown>[],
-  afterEntries: readonly Record<string, unknown>[],
+  beforeEntries: readonly SnapshotRow[],
+  afterEntries: readonly SnapshotRow[],
   nameKey: string,
   valueKey: string,
   mode: "sum" | "max",
-): readonly [number, number] | undefined {
+): NumPair | undefined {
   const pairs = collectSharedPairs(
     beforeEntries,
     afterEntries,
@@ -93,153 +100,186 @@ function aggregateSharedEntries(
   ];
 }
 
-function sharedCanaryPair(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
-  totalKey: string,
-  entryKey: string,
+interface SectionAggregateSchema {
+  readonly sectionKey: string;
+  readonly entriesKey: string;
+  readonly itemKey: string;
+  readonly countKey: string;
+}
+
+const CANARY_SECTION: SectionAggregateSchema = {
+  sectionKey: "canaries",
+  entriesKey: "byCanary",
+  itemKey: "canary",
+  countKey: "canaryCount",
+};
+
+const SCENARIO_SECTION: SectionAggregateSchema = {
+  sectionKey: "scenarios",
+  entriesKey: "byScenario",
+  itemKey: "scenario",
+  countKey: "scenarioCount",
+};
+
+function sharedSectionAggregatePair(
+  before: SnapshotRow,
+  after: SnapshotRow,
+  schema: SectionAggregateSchema,
+  key: string,
   mode: "sum" | "max",
-): readonly [number, number] | undefined {
-  const bc = field(before, "canaries");
-  const ac = field(after, "canaries");
-  if (!isRecord(bc) || !isRecord(ac)) return undefined;
-  const bEntries = asRecords(field(bc, "byCanary"));
-  const aEntries = asRecords(field(ac, "byCanary"));
+): NumPair | undefined {
+  const bSection = field(before, schema.sectionKey);
+  const aSection = field(after, schema.sectionKey);
+  if (!isRecord(bSection) || !isRecord(aSection)) return undefined;
+  const bEntries = asRecords(field(bSection, schema.entriesKey));
+  const aEntries = asRecords(field(aSection, schema.entriesKey));
   if (bEntries.length > 0 && aEntries.length > 0) {
-    return aggregateSharedEntries(bEntries, aEntries, "canary", entryKey, mode);
+    return aggregateSharedEntries(
+      bEntries,
+      aEntries,
+      schema.itemKey,
+      key,
+      mode,
+    );
   }
   if (bEntries.length > 0 || aEntries.length > 0) return undefined;
-  if (fieldNum(bc, "canaryCount") !== fieldNum(ac, "canaryCount")) {
+  if (
+    fieldNum(bSection, schema.countKey) !== fieldNum(aSection, schema.countKey)
+  ) {
     return undefined;
   }
-  const bv = fieldNum(bc, totalKey);
-  const av = fieldNum(ac, totalKey);
+  const bv = fieldNum(bSection, key);
+  const av = fieldNum(aSection, key);
   return bv !== undefined && av !== undefined ? [bv, av] : undefined;
 }
 
 export function sharedCanarySumPair(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
+  before: SnapshotRow,
+  after: SnapshotRow,
   key: string,
-): readonly [number, number] | undefined {
-  return sharedCanaryPair(before, after, key, key, "sum");
+): NumPair | undefined {
+  return sharedSectionAggregatePair(before, after, CANARY_SECTION, key, "sum");
 }
 
 export function sharedCanaryMaxPair(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
+  before: SnapshotRow,
+  after: SnapshotRow,
   key: string,
-): readonly [number, number] | undefined {
-  return sharedCanaryPair(before, after, key, key, "max");
+): NumPair | undefined {
+  return sharedSectionAggregatePair(before, after, CANARY_SECTION, key, "max");
 }
 
 export function matchingCanaryAggregatePair(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
+  before: SnapshotRow,
+  after: SnapshotRow,
   key: string,
-): readonly [number, number] | undefined {
+): NumPair | undefined {
   const bc = field(before, "canaries");
   const ac = field(after, "canaries");
   if (!isRecord(bc) || !isRecord(ac)) return undefined;
   if (fieldNum(bc, "canaryCount") !== fieldNum(ac, "canaryCount")) {
     return undefined;
   }
-  const bNames = asRecords(field(bc, "byCanary"))
-    .map((e) => field(e, "canary"))
-    .filter((v): v is string => typeof v === "string");
-  const aNames = asRecords(field(ac, "byCanary"))
-    .map((e) => field(e, "canary"))
-    .filter((v): v is string => typeof v === "string");
-  if (!sameSortedNames(bNames, aNames)) return undefined;
+  const namesOf = (section: SnapshotRow) =>
+    asRecords(field(section, "byCanary"))
+      .map((e) => field(e, "canary"))
+      .filter((v): v is string => typeof v === "string");
+  if (!sameSortedNames(namesOf(bc), namesOf(ac))) return undefined;
   const bv = fieldNum(bc, key);
   const av = fieldNum(ac, key);
   return bv !== undefined && av !== undefined ? [bv, av] : undefined;
 }
 
 export function sharedScenarioSumPair(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
+  before: SnapshotRow,
+  after: SnapshotRow,
   key: string,
-): readonly [number, number] | undefined {
-  const bs = field(before, "scenarios");
-  const asObj = field(after, "scenarios");
-  if (!isRecord(bs) || !isRecord(asObj)) return undefined;
-  const bEntries = asRecords(field(bs, "byScenario"));
-  const aEntries = asRecords(field(asObj, "byScenario"));
-  if (bEntries.length > 0 && aEntries.length > 0) {
-    return aggregateSharedEntries(bEntries, aEntries, "scenario", key, "sum");
-  }
-  if (bEntries.length > 0 || aEntries.length > 0) return undefined;
-  if (fieldNum(bs, "scenarioCount") !== fieldNum(asObj, "scenarioCount")) {
-    return undefined;
-  }
-  const bv = fieldNum(bs, key);
-  const av = fieldNum(asObj, key);
-  return bv !== undefined && av !== undefined ? [bv, av] : undefined;
+): NumPair | undefined {
+  return sharedSectionAggregatePair(
+    before,
+    after,
+    SCENARIO_SECTION,
+    key,
+    "sum",
+  );
 }
 
 function pairNum(
-  pair: readonly [Record<string, unknown>, Record<string, unknown>] | undefined,
+  pair: readonly [SnapshotRow, SnapshotRow] | undefined,
   key: string,
-): readonly [number, number] | undefined {
+): NumPair | undefined {
   if (!pair) return undefined;
   const b = fieldNum(pair[0], key);
   const a = fieldNum(pair[1], key);
   return b !== undefined && a !== undefined ? [b, a] : undefined;
 }
 
-export function sharedSettledReloadPair(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
-  key: string,
-): readonly [number, number] | undefined {
-  const pair = largestSharedRow(
-    asRecords(field(before, "reload")).filter(
-      (r) => field(r, "reload") === "settled",
-    ),
-    asRecords(field(after, "reload")).filter(
-      (r) => field(r, "reload") === "settled",
-    ),
-    (r) => `${fieldNum(r, "documents") ?? 0}:${fieldNum(r, "folders") ?? 0}`,
-    (r) =>
-      (fieldNum(r, "documents") ?? 0) * 1_000_000 +
-      (fieldNum(r, "folders") ?? 0),
+function sharedFilteredRow(
+  before: SnapshotRow,
+  after: SnapshotRow,
+  sectionKey: string,
+  predicate: (row: SnapshotRow) => boolean,
+  keyOf: (row: SnapshotRow) => string,
+  rankOf: (row: SnapshotRow) => number,
+): readonly [SnapshotRow, SnapshotRow] | undefined {
+  return largestSharedRow(
+    asRecords(field(before, sectionKey)).filter(predicate),
+    asRecords(field(after, sectionKey)).filter(predicate),
+    keyOf,
+    rankOf,
   );
-  return pairNum(pair, key);
+}
+
+export function sharedSettledReloadPair(
+  before: SnapshotRow,
+  after: SnapshotRow,
+  key: string,
+): NumPair | undefined {
+  return pairNum(
+    sharedFilteredRow(
+      before,
+      after,
+      "reload",
+      (r) => field(r, "reload") === "settled",
+      (r) => `${fieldNum(r, "documents") ?? 0}:${fieldNum(r, "folders") ?? 0}`,
+      (r) =>
+        (fieldNum(r, "documents") ?? 0) * 1_000_000 +
+        (fieldNum(r, "folders") ?? 0),
+    ),
+    key,
+  );
 }
 
 export function sharedRealtimePair(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
+  before: SnapshotRow,
+  after: SnapshotRow,
   key: string,
-): readonly [number, number] | undefined {
-  const pair = largestSharedRow(
-    asRecords(field(before, "realtime")).filter(
+): NumPair | undefined {
+  return pairNum(
+    sharedFilteredRow(
+      before,
+      after,
+      "realtime",
       (r) => field(r, "pass") === "declaration",
+      (r) => `${fieldNum(r, "size") ?? 0}`,
+      (r) => fieldNum(r, "size") ?? 0,
     ),
-    asRecords(field(after, "realtime")).filter(
-      (r) => field(r, "pass") === "declaration",
-    ),
-    (r) => `${fieldNum(r, "size") ?? 0}`,
-    (r) => fieldNum(r, "size") ?? 0,
+    key,
   );
-  return pairNum(pair, key);
 }
 
 export function sharedRotationPair(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
+  before: SnapshotRow,
+  after: SnapshotRow,
   phase: string,
   key: string,
   skipOneRequestDiff = false,
-): readonly [number, number] | undefined {
-  const pair = largestSharedRow(
-    asRecords(field(before, "rotations")).filter(
-      (r) => field(r, "phase") === phase,
-    ),
-    asRecords(field(after, "rotations")).filter(
-      (r) => field(r, "phase") === phase,
-    ),
+): NumPair | undefined {
+  const pair = sharedFilteredRow(
+    before,
+    after,
+    "rotations",
+    (r) => field(r, "phase") === phase,
     (r) => `${fieldNum(r, "rotations") ?? 0}:${fieldNum(r, "depth") ?? 0}`,
     (r) => (fieldNum(r, "rotations") ?? 0) * 1000 + (fieldNum(r, "depth") ?? 0),
   );
@@ -255,43 +295,44 @@ export function sharedRotationPair(
 }
 
 export function sharedBaselinePair(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
+  before: SnapshotRow,
+  after: SnapshotRow,
   phase: string,
   key: string,
-): readonly [number, number] | undefined {
-  const pair = largestSharedRow(
-    asRecords(field(before, "baselines")).filter(
+): NumPair | undefined {
+  return pairNum(
+    sharedFilteredRow(
+      before,
+      after,
+      "baselines",
       (r) => field(r, "phase") === phase,
+      (r) => `${fieldNum(r, "sizeMiB") ?? 0}:${field(r, "race") === true}`,
+      (r) =>
+        (fieldNum(r, "sizeMiB") ?? 0) * 10 +
+        (field(r, "race") === true ? 1 : 0),
     ),
-    asRecords(field(after, "baselines")).filter(
-      (r) => field(r, "phase") === phase,
-    ),
-    (r) => `${fieldNum(r, "sizeMiB") ?? 0}:${field(r, "race") === true}`,
-    (r) =>
-      (fieldNum(r, "sizeMiB") ?? 0) * 10 + (field(r, "race") === true ? 1 : 0),
+    key,
   );
-  return pairNum(pair, key);
 }
 
 export function sharedHydrationPair(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
+  before: SnapshotRow,
+  after: SnapshotRow,
   key: string,
-): readonly [number, number] | undefined {
-  const pair = largestSharedRow(
-    asRecords(field(before, "hydration")).filter(
+): NumPair | undefined {
+  return pairNum(
+    sharedFilteredRow(
+      before,
+      after,
+      "hydration",
       (r) => (fieldNum(r, "documents") ?? 0) === 0,
+      (r) =>
+        `${fieldNum(r, "folders") ?? 0}:${fieldNum(r, "fanout") ?? 0}:${fieldNum(r, "latencyMs") ?? 0}`,
+      (r) =>
+        (fieldNum(r, "folders") ?? 0) * 100_000_000 +
+        (fieldNum(r, "fanout") ?? 0) * 100_000 +
+        (fieldNum(r, "latencyMs") ?? 0),
     ),
-    asRecords(field(after, "hydration")).filter(
-      (r) => (fieldNum(r, "documents") ?? 0) === 0,
-    ),
-    (r) =>
-      `${fieldNum(r, "folders") ?? 0}:${fieldNum(r, "fanout") ?? 0}:${fieldNum(r, "latencyMs") ?? 0}`,
-    (r) =>
-      (fieldNum(r, "folders") ?? 0) * 100_000_000 +
-      (fieldNum(r, "fanout") ?? 0) * 100_000 +
-      (fieldNum(r, "latencyMs") ?? 0),
+    key,
   );
-  return pairNum(pair, key);
 }

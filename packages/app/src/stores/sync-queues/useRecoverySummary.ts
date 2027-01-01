@@ -89,14 +89,14 @@ export function buildAccessibleOrganizationIds(input: {
 export interface RecoverySummaryReadState {
   /**
    * Live SQLite-backed Rust `"sync-queues"` ViewModel slice when
-   * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
+   * `EngineProvider` has an open `EngineClient`, or `null` when closed.
    */
   readonly engineSlice?: EngineSliceView<"sync-queues"> | null | undefined;
   readonly loaded: boolean;
   /**
-   * True when derived from the Rust `"sync-queues"` slice while legacy SQLite
-   * is disabled (`orphanedDocumentCount` and `retainedFolderCount` are not yet
-   * carried by `"sync-queues"`).
+   * True when derived from the Rust `"sync-queues"` slice alone
+   * (`orphanedDocumentCount` and `retainedFolderCount` are not carried by
+   * `"sync-queues"`).
    */
   readonly partial?: boolean | undefined;
   readonly summary: RecoverySummary;
@@ -344,7 +344,7 @@ export function useRecoverySummary(params: {
       return null;
     }
     // When full engine recovery queries are unsupported (e.g. a slice-only
-    // harness) and legacy SQLite is open, fall through to legacy SQLite counts.
+    // harness) and a mocked database is ready, fall through to documentQueries.
     if (dbReady && fullEngine.support === "unsupported") {
       return null;
     }

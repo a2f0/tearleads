@@ -73,7 +73,7 @@ const IDLE_DOCUMENT_INDEXES_SNAPSHOT: DocumentIndexesSnapshot = {
  * Lightweight zero-Loro, zero-SQLite read-only `DocumentStore` returned by
  * `createEngineRuntimeShell().documents.open()` while `EngineProvider` has not
  * opened yet or after it closes. Keeps mounted React trees crash-free across
- * startup and lock/close transitions without bundling legacy TS CRDT stores.
+ * startup and lock/close transitions.
  */
 export function createIdleDocumentStore(
   input?: OpenDocumentInput | undefined,

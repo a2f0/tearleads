@@ -148,7 +148,7 @@ function useContactsRuntime(
     [contactsContainerId, tearleads],
   );
   // Project Rust-engine dbStatus overlay onto the contacts documents runtime so
-  // ContactsStore initialization and write guards unlock without legacy SQLite.
+  // ContactsStore initialization and write guards unlock on engine readiness.
   const documentsRuntime = useMemo(
     () =>
       engineClient

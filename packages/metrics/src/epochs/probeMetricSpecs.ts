@@ -4,6 +4,7 @@
  */
 
 import {
+  type DimensionName,
   fieldNum,
   largestBaselineRow,
   largestHydrationRow,
@@ -13,6 +14,7 @@ import {
   settledReloadRow,
 } from "./epochMetricHelpers";
 import {
+  type PairPickerByKey,
   sharedBaselinePair,
   sharedHydrationPair,
   sharedRealtimePair,
@@ -20,233 +22,258 @@ import {
   sharedSettledReloadPair,
 } from "./epochPairPickers";
 
+type RowPicker = (
+  snapshot: Record<string, unknown>,
+) => Record<string, unknown> | undefined;
+
+type ProbeFieldRow = readonly [
+  key: string,
+  fieldKey: string,
+  label: string,
+  shortLabel: string,
+  unit: string,
+  noiseThresholdPct: number,
+  headline?: true,
+];
+
+function buildSingleProbeSpec(
+  dimension: DimensionName,
+  pickRow: RowPicker,
+  pickPair: PairPickerByKey,
+  row: ProbeFieldRow,
+): MetricSpec {
+  const [key, fieldKey, label, shortLabel, unit, noiseThresholdPct, headline] =
+    row;
+  return {
+    key,
+    dimension,
+    label,
+    shortLabel,
+    unit,
+    direction: "lower-is-better",
+    noiseThresholdPct,
+    ...(headline ? { headline: true } : {}),
+    pick: (s) => fieldNum(pickRow(s), fieldKey),
+    pickPair: (b, a) => pickPair(b, a, fieldKey),
+  };
+}
+
+function buildProbeFamily(
+  dimension: DimensionName,
+  pickRow: RowPicker,
+  pickPair: PairPickerByKey,
+  rows: readonly ProbeFieldRow[],
+): MetricSpec[] {
+  return rows.map((row) =>
+    buildSingleProbeSpec(dimension, pickRow, pickPair, row),
+  );
+}
+
+type RotationRow = readonly [
+  phase: string,
+  row: ProbeFieldRow,
+  skipOneRequestDiff?: boolean,
+];
+
+const ROTATION_ROWS: readonly RotationRow[] = [
+  [
+    "group-shrink",
+    [
+      "rotations.groupShrink.pgStatements",
+      "medianPgStatements",
+      "Rotation group-shrink PG statements",
+      "Shrink PG SQL",
+      "stmts",
+      0.5,
+    ],
+  ],
+  [
+    "fresh-reader-hydration",
+    [
+      "rotations.freshReader.requests",
+      "medianRequests",
+      "Rotation fresh-reader requests",
+      "Fresh-reader reqs",
+      "reqs",
+      2,
+    ],
+  ],
+  [
+    "fresh-reader-hydration",
+    [
+      "rotations.freshReader.pgBytesReturned",
+      "medianPgBytesReturned",
+      "Rotation fresh-reader PG bytes returned",
+      "Fresh-reader PG B",
+      "B",
+      0.1,
+    ],
+    true,
+  ],
+];
+
+const HYDRATION_ROWS: readonly ProbeFieldRow[] = [
+  [
+    "hydration.coldPull.requests",
+    "medianRequests",
+    "Cold folder pull requests",
+    "Hydration reqs",
+    "reqs",
+    1,
+    true,
+  ],
+  [
+    "hydration.coldPull.serialRequests",
+    "medianSerialRequests",
+    "Cold folder pull serial requests",
+    "Hydration serial",
+    "reqs",
+    2,
+  ],
+  [
+    "hydration.coldPull.totalMs",
+    "medianTotalMs",
+    "Cold folder pull wall time",
+    "Hydration wall ms",
+    "ms",
+    10,
+    true,
+  ],
+  [
+    "hydration.coldPull.responseBytes",
+    "medianResponseBytes",
+    "Cold folder pull HTTP response bytes",
+    "Hydration HTTP B",
+    "B",
+    0.5,
+  ],
+  [
+    "hydration.coldPull.pgStatements",
+    "medianPgStatements",
+    "Cold folder pull PG statements",
+    "Hydration PG SQL",
+    "stmts",
+    0.5,
+  ],
+  [
+    "hydration.coldPull.pgBytesReturned",
+    "medianPgBytesReturned",
+    "Cold folder pull PG bytes returned",
+    "Hydration PG B",
+    "B",
+    0.5,
+  ],
+  [
+    "hydration.coldPull.localStatements",
+    "medianLocalStatements",
+    "Cold folder pull client SQLite",
+    "Hydration SQLite",
+    "stmts",
+    0.5,
+  ],
+];
+
+const RELOAD_ROWS: readonly ProbeFieldRow[] = [
+  [
+    "reload.settled.requests",
+    "medianRequests",
+    "Settled reload requests",
+    "Reload reqs",
+    "reqs",
+    0,
+  ],
+  [
+    "reload.settled.responseBytes",
+    "medianResponseBytes",
+    "Settled reload response bytes",
+    "Reload HTTP B",
+    "B",
+    0.5,
+  ],
+  [
+    "reload.settled.pgBytesReturned",
+    "medianPgBytesReturned",
+    "Settled reload PG bytes returned",
+    "Reload PG B",
+    "B",
+    0.1,
+  ],
+  [
+    "reload.settled.apiStatements",
+    "medianApiStatements",
+    "Settled reload API statements",
+    "Reload API SQL",
+    "stmts",
+    0,
+  ],
+  [
+    "reload.settled.clientStatements",
+    "medianClientStatements",
+    "Settled reload client SQLite",
+    "Reload SQLite",
+    "stmts",
+    0,
+  ],
+];
+
+const REALTIME_ROWS: readonly ProbeFieldRow[] = [
+  [
+    "realtime.declaration.statements",
+    "statements",
+    "Realtime hub auth statements",
+    "Hub auth SQL",
+    "stmts",
+    0,
+  ],
+  [
+    "realtime.declaration.bytesReturned",
+    "bytesReturned",
+    "Realtime hub auth PG bytes",
+    "Hub auth PG B",
+    "B",
+    0.5,
+  ],
+];
+
 export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
-  // Hydration
-  {
-    key: "hydration.coldPull.requests",
-    dimension: "Hydration",
-    label: "Cold folder pull requests",
-    shortLabel: "Hydration reqs",
-    unit: "reqs",
-    direction: "lower-is-better",
-    noiseThresholdPct: 1,
-    headline: true,
-    pick: (s) => fieldNum(largestHydrationRow(s), "medianRequests"),
-    pickPair: (b, a) => sharedHydrationPair(b, a, "medianRequests"),
-  },
-  {
-    key: "hydration.coldPull.serialRequests",
-    dimension: "Hydration",
-    label: "Cold folder pull serial requests",
-    shortLabel: "Hydration serial",
-    unit: "reqs",
-    direction: "lower-is-better",
-    noiseThresholdPct: 2,
-    pick: (s) => fieldNum(largestHydrationRow(s), "medianSerialRequests"),
-    pickPair: (b, a) => sharedHydrationPair(b, a, "medianSerialRequests"),
-  },
-  {
-    key: "hydration.coldPull.totalMs",
-    dimension: "Hydration",
-    label: "Cold folder pull wall time",
-    shortLabel: "Hydration wall ms",
-    unit: "ms",
-    direction: "lower-is-better",
-    noiseThresholdPct: 10,
-    headline: true,
-    pick: (s) => fieldNum(largestHydrationRow(s), "medianTotalMs"),
-    pickPair: (b, a) => sharedHydrationPair(b, a, "medianTotalMs"),
-  },
-  {
-    key: "hydration.coldPull.responseBytes",
-    dimension: "Hydration",
-    label: "Cold folder pull HTTP response bytes",
-    shortLabel: "Hydration HTTP B",
-    unit: "B",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => fieldNum(largestHydrationRow(s), "medianResponseBytes"),
-    pickPair: (b, a) => sharedHydrationPair(b, a, "medianResponseBytes"),
-  },
-  {
-    key: "hydration.coldPull.pgStatements",
-    dimension: "Hydration",
-    label: "Cold folder pull PG statements",
-    shortLabel: "Hydration PG SQL",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => fieldNum(largestHydrationRow(s), "medianPgStatements"),
-    pickPair: (b, a) => sharedHydrationPair(b, a, "medianPgStatements"),
-  },
-  {
-    key: "hydration.coldPull.pgBytesReturned",
-    dimension: "Hydration",
-    label: "Cold folder pull PG bytes returned",
-    shortLabel: "Hydration PG B",
-    unit: "B",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => fieldNum(largestHydrationRow(s), "medianPgBytesReturned"),
-    pickPair: (b, a) => sharedHydrationPair(b, a, "medianPgBytesReturned"),
-  },
-  {
-    key: "hydration.coldPull.localStatements",
-    dimension: "Hydration",
-    label: "Cold folder pull client SQLite",
-    shortLabel: "Hydration SQLite",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => fieldNum(largestHydrationRow(s), "medianLocalStatements"),
-    pickPair: (b, a) => sharedHydrationPair(b, a, "medianLocalStatements"),
-  },
-  // Reload
-  {
-    key: "reload.settled.requests",
-    dimension: "Reload",
-    label: "Settled reload requests",
-    shortLabel: "Reload reqs",
-    unit: "reqs",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => fieldNum(settledReloadRow(s), "medianRequests"),
-    pickPair: (b, a) => sharedSettledReloadPair(b, a, "medianRequests"),
-  },
-  {
-    key: "reload.settled.responseBytes",
-    dimension: "Reload",
-    label: "Settled reload response bytes",
-    shortLabel: "Reload HTTP B",
-    unit: "B",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => fieldNum(settledReloadRow(s), "medianResponseBytes"),
-    pickPair: (b, a) => sharedSettledReloadPair(b, a, "medianResponseBytes"),
-  },
-  {
-    key: "reload.settled.pgBytesReturned",
-    dimension: "Reload",
-    label: "Settled reload PG bytes returned",
-    shortLabel: "Reload PG B",
-    unit: "B",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.1,
-    pick: (s) => fieldNum(settledReloadRow(s), "medianPgBytesReturned"),
-    pickPair: (b, a) => sharedSettledReloadPair(b, a, "medianPgBytesReturned"),
-  },
-  {
-    key: "reload.settled.apiStatements",
-    dimension: "Reload",
-    label: "Settled reload API statements",
-    shortLabel: "Reload API SQL",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => fieldNum(settledReloadRow(s), "medianApiStatements"),
-    pickPair: (b, a) => sharedSettledReloadPair(b, a, "medianApiStatements"),
-  },
-  {
-    key: "reload.settled.clientStatements",
-    dimension: "Reload",
-    label: "Settled reload client SQLite",
-    shortLabel: "Reload SQLite",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => fieldNum(settledReloadRow(s), "medianClientStatements"),
-    pickPair: (b, a) => sharedSettledReloadPair(b, a, "medianClientStatements"),
-  },
+  ...buildProbeFamily(
+    "Hydration",
+    largestHydrationRow,
+    sharedHydrationPair,
+    HYDRATION_ROWS,
+  ),
+  ...buildProbeFamily(
+    "Reload",
+    settledReloadRow,
+    sharedSettledReloadPair,
+    RELOAD_ROWS,
+  ),
   // Rotations
-  {
-    key: "rotations.groupShrink.pgStatements",
-    dimension: "Rotations",
-    label: "Rotation group-shrink PG statements",
-    shortLabel: "Shrink PG SQL",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) =>
-      fieldNum(largestRotationRow(s, "group-shrink"), "medianPgStatements"),
-    pickPair: (b, a) =>
-      sharedRotationPair(b, a, "group-shrink", "medianPgStatements"),
-  },
-  {
-    key: "rotations.freshReader.requests",
-    dimension: "Rotations",
-    label: "Rotation fresh-reader requests",
-    shortLabel: "Fresh-reader reqs",
-    unit: "reqs",
-    direction: "lower-is-better",
-    noiseThresholdPct: 2,
-    pick: (s) =>
-      fieldNum(
-        largestRotationRow(s, "fresh-reader-hydration"),
-        "medianRequests",
-      ),
-    pickPair: (b, a) =>
-      sharedRotationPair(b, a, "fresh-reader-hydration", "medianRequests"),
-  },
-  {
-    key: "rotations.freshReader.pgBytesReturned",
-    dimension: "Rotations",
-    label: "Rotation fresh-reader PG bytes returned",
-    shortLabel: "Fresh-reader PG B",
-    unit: "B",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.1,
-    pick: (s) =>
-      fieldNum(
-        largestRotationRow(s, "fresh-reader-hydration"),
-        "medianPgBytesReturned",
-      ),
-    pickPair: (b, a) =>
-      sharedRotationPair(
-        b,
-        a,
-        "fresh-reader-hydration",
-        "medianPgBytesReturned",
-        true,
-      ),
-  },
-  // Realtime
-  {
-    key: "realtime.declaration.statements",
-    dimension: "Realtime",
-    label: "Realtime hub auth statements",
-    shortLabel: "Hub auth SQL",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => fieldNum(largestRealtimeRow(s), "statements"),
-    pickPair: (b, a) => sharedRealtimePair(b, a, "statements"),
-  },
-  {
-    key: "realtime.declaration.bytesReturned",
-    dimension: "Realtime",
-    label: "Realtime hub auth PG bytes",
-    shortLabel: "Hub auth PG B",
-    unit: "B",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => fieldNum(largestRealtimeRow(s), "bytesReturned"),
-    pickPair: (b, a) => sharedRealtimePair(b, a, "bytesReturned"),
-  },
-  // Baselines
-  {
-    key: "baselines.firstUnlink.pgStatements",
-    dimension: "Baselines",
-    label: "Baseline first-unlink PG statements",
-    shortLabel: "Unlink PG SQL",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 1.5,
-    pick: (s) =>
-      fieldNum(
-        largestBaselineRow(s, "first-unlink-rotate"),
-        "medianPgStatements",
-      ),
-    pickPair: (b, a) =>
-      sharedBaselinePair(b, a, "first-unlink-rotate", "medianPgStatements"),
-  },
+  ...ROTATION_ROWS.map(([phase, row, skipOneRequestDiff]) =>
+    buildSingleProbeSpec(
+      "Rotations",
+      (s) => largestRotationRow(s, phase),
+      (b, a, k) => sharedRotationPair(b, a, phase, k, skipOneRequestDiff),
+      row,
+    ),
+  ),
+  ...buildProbeFamily(
+    "Realtime",
+    largestRealtimeRow,
+    sharedRealtimePair,
+    REALTIME_ROWS,
+  ),
+  buildSingleProbeSpec(
+    "Baselines",
+    (s) => largestBaselineRow(s, "first-unlink-rotate"),
+    (b, a, k) => sharedBaselinePair(b, a, "first-unlink-rotate", k),
+    [
+      "baselines.firstUnlink.pgStatements",
+      "medianPgStatements",
+      "Baseline first-unlink PG statements",
+      "Unlink PG SQL",
+      "stmts",
+      1.5,
+    ],
+  ),
 ];

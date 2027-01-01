@@ -61,9 +61,9 @@ interface EngineInspectedCandidateBinding {
  * pinned scratch entry and never re-fetches keys from the server.
  *
  * This registry ensures an engine-inspected candidate can never be handed to
- * legacy `tearleads.devices.approvePairing` (if `EngineProvider` closes
- * between inspect and approve) or approved against a different `EngineClient`
- * or mutated candidate fields.
+ * `tearleads.devices.approvePairing` (if `EngineProvider` closes between
+ * inspect and approve) or approved against a different `EngineClient` or
+ * mutated candidate fields.
  */
 const engineInspectedCandidates = new WeakMap<
   DevicePairingCandidate,
@@ -239,8 +239,8 @@ export async function inspectEngineDevicePairing(
     // SAS locally and pinned the real public keys and pairing nonce in its
     // scratch map. Keep `signingPublicKey`, `encapsulationPublicKey`, and
     // `pairingNonceHex` empty rather than placing fingerprints into key
-    // fields; `isEnginePairingCandidate` blocks passing this object to legacy
-    // `approvePairing`.
+    // fields; `isEnginePairingCandidate` blocks passing this object to the
+    // shell `approvePairing` facade.
     const candidate: DevicePairingCandidate = {
       commitmentHex,
       deviceId,

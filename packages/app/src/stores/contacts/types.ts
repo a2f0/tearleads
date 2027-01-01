@@ -17,7 +17,7 @@ export interface ContactsContextValue
   canWrite: boolean;
   /**
    * Live SQLite-backed Rust `"contacts"` ViewModel slice when `EngineProvider`
-   * has an open `EngineClient`, or `null` when running in legacy mode.
+   * has an open `EngineClient`, or `null` when closed.
    */
   engineSlice: EngineSliceView<"contacts"> | null;
   entries: ReadonlyArray<ContactEntry>;
