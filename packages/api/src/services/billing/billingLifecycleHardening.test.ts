@@ -282,7 +282,8 @@ test("stripe seat sync fails and alerts when Stripe subscription is canceled", a
     desiredPaidCapacity: 1,
     desiredRenewalQuantity: 1,
     desiredRevision: 1,
-    nextAttemptAt: new Date("2026-08-09T00:00:00.000Z"),
+    // Due before any row another test left: the sweep below takes only one.
+    nextAttemptAt: new Date("1998-01-01T00:00:00.000Z"),
     periodEnd,
     periodStart,
     provider: "revenuecat",
