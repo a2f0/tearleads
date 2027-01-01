@@ -7,8 +7,7 @@ import type {
   InitiateMultipartBlobStageResponse,
   MultipartBlobStageStatusResponse,
 } from "@tearleads/validators/response";
-import type { MiddlewareHandler } from "hono";
-import { Hono } from "hono";
+import { type Context, Hono, type MiddlewareHandler } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import {
   getMultipartBlobStage,
@@ -25,73 +24,66 @@ interface MultipartBlobStageRouteDeps {
   readonly runtime: ApiServiceRuntime;
 }
 
-function registerInitiateRoute(
-  route: Hono<SessionEnv>,
-  { requireAuth, runtime }: MultipartBlobStageRouteDeps,
-): void {
+async function respondMultipartStageJson<T extends object>(
+  c: Context<SessionEnv>,
+  load: (userId: string) => Promise<T>,
+  mapError: (c: Context<SessionEnv>, error: unknown) => Response,
+): Promise<Response> {
+  try {
+    return c.json<T>(await load(c.get("session").userId));
+  } catch (error) {
+    return mapError(c, error);
+  }
+}
+
+export function createMultipartBlobStageRoute({
+  requireAuth,
+  runtime,
+}: MultipartBlobStageRouteDeps) {
+  const route = new Hono<SessionEnv>();
+
   route.on(
     initiateMultipartBlobStageOperation.method,
     operationRoutePath(initiateMultipartBlobStageOperation),
     requireAuth,
     jsonRequestValidator(initiateMultipartBlobStageOperation.body),
-    async (c) => {
-      const session = c.get("session");
-
-      try {
-        return c.json<InitiateMultipartBlobStageResponse>(
-          await initiateMultipartBlobStage(runtime, {
+    (c) =>
+      respondMultipartStageJson<InitiateMultipartBlobStageResponse>(
+        c,
+        (userId) =>
+          initiateMultipartBlobStage(runtime, {
             ...c.req.valid("json"),
-            userId: session.userId,
+            userId,
           }),
-        );
-      } catch (error) {
-        return respondToStatusError(c, error, MultipartBlobStageError);
-      }
-    },
+        (ctx, error) =>
+          respondToStatusError(ctx, error, MultipartBlobStageError),
+      ),
   );
-}
 
-function registerStatusRoute(
-  route: Hono<SessionEnv>,
-  { requireAuth, runtime }: MultipartBlobStageRouteDeps,
-): void {
   route.on(
     getMultipartBlobStageOperation.method,
     operationRoutePath(getMultipartBlobStageOperation),
     requireAuth,
     pathParamsValidator(getMultipartBlobStageOperation.params),
-    async (c) => {
-      const session = c.get("session");
-      const { stageId } = c.req.valid("param");
-
-      try {
-        return c.json<MultipartBlobStageStatusResponse>(
-          await getMultipartBlobStage(runtime, {
-            stageId,
-            userId: session.userId,
+    (c) =>
+      respondMultipartStageJson<MultipartBlobStageStatusResponse>(
+        c,
+        (userId) =>
+          getMultipartBlobStage(runtime, {
+            stageId: c.req.valid("param").stageId,
+            userId,
           }),
-        );
-      } catch (error) {
-        return respondToStatusError(
-          c,
-          error,
-          MultipartBlobStageError,
-          error instanceof MultipartBlobStageError && error.code !== undefined
-            ? { code: error.code, status: error.status }
-            : undefined,
-        );
-      }
-    },
+        (ctx, error) =>
+          respondToStatusError(
+            ctx,
+            error,
+            MultipartBlobStageError,
+            error instanceof MultipartBlobStageError && error.code !== undefined
+              ? { code: error.code, status: error.status }
+              : undefined,
+          ),
+      ),
   );
-}
-
-export function createMultipartBlobStageRoute(
-  deps: MultipartBlobStageRouteDeps,
-) {
-  const route = new Hono<SessionEnv>();
-
-  registerInitiateRoute(route, deps);
-  registerStatusRoute(route, deps);
 
   return route;
 }

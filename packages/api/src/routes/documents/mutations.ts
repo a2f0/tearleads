@@ -58,8 +58,8 @@ import {
 import {
   documentSyncErrorBody,
   handleDocumentMutationError,
-  invalidDocumentIdResponse,
   respondToDocumentMutationFailure,
+  withValidDocumentId,
 } from "./mutationErrorResponses";
 import {
   publishDocumentMutationCreatedEvent,
@@ -67,6 +67,7 @@ import {
   publishDocumentWriteEvents,
 } from "./mutationEvents";
 import { registerDocumentPurgeRoutes } from "./purgeRoutes";
+import { registerDocumentParamBodyRoute } from "./registerDocumentRoute";
 
 export { documentSyncErrorBody } from "./mutationErrorResponses";
 
@@ -168,7 +169,7 @@ async function respondWithDocumentCreate(
   }
 }
 
-async function respondWithDocumentLinkSetMutation(
+function respondWithDocumentLinkSetMutation(
   c: DocumentRouteContext,
   input: {
     readonly documentId: string;
@@ -180,45 +181,43 @@ async function respondWithDocumentLinkSetMutation(
   },
 ) {
   const { documentId } = input;
-  const invalidId = invalidDocumentIdResponse(c, documentId);
-  if (invalidId) return invalidId;
-  const session = c.get("session");
-
-  try {
-    const { containerPaths, containerRekeys, linkedContainerIds, response } =
-      await mutateDocumentLinkSet(input.runtime, {
+  return withValidDocumentId(c, documentId, async (session) => {
+    try {
+      const { containerPaths, containerRekeys, linkedContainerIds, response } =
+        await mutateDocumentLinkSet(input.runtime, {
+          documentId,
+          eventType: input.eventType,
+          fingerprint: session.fingerprint,
+          request: input.request,
+          userId: session.userId,
+        });
+      const origin = { sessionId: session.id, userId: session.userId };
+      await publishDocumentSyncContainerRekeyEvents({
+        containerRekeys,
+        origin,
+        publish: input.publish,
+      });
+      await publishDocumentMutationCreatedEvent({
+        containerPaths,
         documentId,
         eventType: input.eventType,
-        fingerprint: session.fingerprint,
+        linkedContainerIds,
+        origin,
+        publish: input.publish,
         request: input.request,
-        userId: session.userId,
       });
-    const origin = { sessionId: session.id, userId: session.userId };
-    await publishDocumentSyncContainerRekeyEvents({
-      containerRekeys,
-      origin,
-      publish: input.publish,
-    });
-    await publishDocumentMutationCreatedEvent({
-      containerPaths,
-      documentId,
-      eventType: input.eventType,
-      linkedContainerIds,
-      origin,
-      publish: input.publish,
-      request: input.request,
-    });
-    return c.json<DocumentLinkSetMutationResponse>(
-      await attachDocumentManifestMutationProof({
-        containerRekeys,
-        knownCheckpoints: input.knownCheckpoints,
-        response,
-        runtime: input.runtime,
-      }),
-    );
-  } catch (error) {
-    return respondToDocumentMutationFailure(c, error);
-  }
+      return c.json<DocumentLinkSetMutationResponse>(
+        await attachDocumentManifestMutationProof({
+          containerRekeys,
+          knownCheckpoints: input.knownCheckpoints,
+          response,
+          runtime: input.runtime,
+        }),
+      );
+    } catch (error) {
+      return respondToDocumentMutationFailure(c, error);
+    }
+  });
 }
 
 function respondToDocumentSyncError(c: DocumentRouteContext, error: unknown) {
@@ -260,7 +259,7 @@ function respondToDocumentSyncError(c: DocumentRouteContext, error: unknown) {
   return c.json({ error: result.error }, result.status);
 }
 
-async function respondWithDocumentSync(
+function respondWithDocumentSync(
   c: DocumentRouteContext,
   input: {
     readonly documentId: string;
@@ -271,71 +270,69 @@ async function respondWithDocumentSync(
   },
 ) {
   const { documentId } = input;
-  const invalidId = invalidDocumentIdResponse(c, documentId);
-  if (invalidId) return invalidId;
-  const session = c.get("session");
-
-  try {
-    const {
-      containerPaths,
-      containerRekeys,
-      createdContentKeyEpoch,
-      insertedUpdateIds,
-      linkedContainerIds,
-      response,
-    } = await syncDocument(input.runtime, {
-      documentId,
-      fingerprint: session.fingerprint,
-      request: input.request,
-      userId: session.userId,
-    });
-    await publishDocumentWriteEvents({
-      containerPaths,
-      containerRekeys,
-      documentId,
-      insertedUpdateIds,
-      linkedContainerIds,
-      origin: { sessionId: session.id, userId: session.userId },
-      publish: input.publish,
-    });
-
-    const requestedContentKeyEpoch =
-      input.request.contentKeyBundle?.contentKeyEpoch;
-    const hasWrites =
-      input.request.outgoingUpdates.length > 0 ||
-      containerRekeys.length > 0 ||
-      createdContentKeyEpoch !== undefined ||
-      requestedContentKeyEpoch !== undefined;
-    const { leaves, response: enriched } =
-      await enrichDocumentSyncWithContentHeads(
-        input.runtime,
+  return withValidDocumentId(c, documentId, async (session) => {
+    try {
+      const {
+        containerPaths,
+        containerRekeys,
+        createdContentKeyEpoch,
+        insertedUpdateIds,
+        linkedContainerIds,
         response,
-        hasWrites,
+      } = await syncDocument(input.runtime, {
+        documentId,
+        fingerprint: session.fingerprint,
+        request: input.request,
+        userId: session.userId,
+      });
+      await publishDocumentWriteEvents({
+        containerPaths,
+        containerRekeys,
+        documentId,
+        insertedUpdateIds,
+        linkedContainerIds,
+        origin: { sessionId: session.id, userId: session.userId },
+        publish: input.publish,
+      });
+
+      const requestedContentKeyEpoch =
+        input.request.contentKeyBundle?.contentKeyEpoch;
+      const hasWrites =
+        input.request.outgoingUpdates.length > 0 ||
+        containerRekeys.length > 0 ||
+        createdContentKeyEpoch !== undefined ||
+        requestedContentKeyEpoch !== undefined;
+      const { leaves, response: enriched } =
+        await enrichDocumentSyncWithContentHeads(
+          input.runtime,
+          response,
+          hasWrites,
+        );
+      const dekRefs = [
+        createdContentKeyEpoch,
+        requestedContentKeyEpoch,
+        ...response.contentKeyBundles.map((b) => b.contentKeyEpoch),
+      ]
+        .filter((epoch): epoch is number => epoch !== undefined)
+        .map((contentKeyEpoch) => ({ contentKeyEpoch, documentId }));
+      const transparencyProof = await resolveContainerManifestTransparencyProof(
+        input.runtime,
+        {
+          dekRefs,
+          extraLeaves: leaves,
+          priorityManifestHashes: containerRekeys.map(
+            (r) => r.response.manifestHead.manifestHash,
+          ),
+        },
+        { knownCheckpoints: input.knownCheckpoints, postCommit: hasWrites },
       );
-    const dekRefs = [
-      createdContentKeyEpoch,
-      requestedContentKeyEpoch,
-      ...response.contentKeyBundles.map((b) => b.contentKeyEpoch),
-    ]
-      .filter((epoch): epoch is number => epoch !== undefined)
-      .map((contentKeyEpoch) => ({ contentKeyEpoch, documentId }));
-    const transparencyProof = await resolveContainerManifestTransparencyProof(
-      input.runtime,
-      {
-        dekRefs,
-        extraLeaves: leaves,
-        priorityManifestHashes: containerRekeys.map(
-          (r) => r.response.manifestHead.manifestHash,
-        ),
-      },
-      { knownCheckpoints: input.knownCheckpoints, postCommit: hasWrites },
-    );
-    return c.json<DocumentSyncResponse>(
-      transparencyProof ? { ...enriched, transparencyProof } : enriched,
-    );
-  } catch (error) {
-    return respondToDocumentSyncError(c, error);
-  }
+      return c.json<DocumentSyncResponse>(
+        transparencyProof ? { ...enriched, transparencyProof } : enriched,
+      );
+    } catch (error) {
+      return respondToDocumentSyncError(c, error);
+    }
+  });
 }
 
 async function respondWithQueryDocumentPulls(
@@ -439,22 +436,18 @@ export function createDocumentMutationsRoute(deps: DocumentMutationsRouteDeps) {
     [linkDocumentOperation, "document.link"],
     [unlinkDocumentOperation, "document.unlink"],
   ] as const) {
-    route.on(
-      operation.method,
-      operationRoutePath(operation),
+    registerDocumentParamBodyRoute(
+      route,
       requireAuth,
-      headersValidator(operation.headers),
-      pathParamsValidator(operation.params),
+      operation,
       jsonRequestValidator(operation.body),
-      (c) =>
+      (c, { body, documentId, knownCheckpoints }) =>
         respondWithDocumentLinkSetMutation(c, {
-          documentId: c.req.valid("param").documentId,
+          documentId,
           eventType,
-          knownCheckpoints: readKnownTransparencyCheckpoints(
-            c.req.valid("header"),
-          ),
+          knownCheckpoints,
           publish,
-          request: c.req.valid("json"),
+          request: body,
           runtime,
         }),
     );

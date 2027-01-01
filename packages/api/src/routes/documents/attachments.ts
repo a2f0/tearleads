@@ -22,60 +22,58 @@ import {
   listRecoverableDocumentAttachments,
 } from "../../services/documents/listDocumentAttachments";
 import type { ApiServiceRuntime } from "../../services/runtime";
-import { headersValidator } from "../../validators/headers";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { buildBlobBytesHeaders, respondToGetBlobError } from "../blobs/getBlob";
-import { readKnownTransparencyCheckpoints } from "../transparency/checkpointHeader";
 import { respondToDocumentReadError } from "./mutationErrorResponses";
+import {
+  registerDocumentParamQueryRoute,
+  registerDocumentParamRoute,
+} from "./registerDocumentRoute";
 
 interface DocumentAttachmentsRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
 }
 
+async function respondDocumentAttachmentsJson<T extends object>(
+  c: Context<SessionEnv>,
+  load: (userId: string) => Promise<T>,
+): Promise<Response> {
+  try {
+    return c.json<T>(await load(c.get("session").userId));
+  } catch (error) {
+    return respondToDocumentReadError(c, error, ListDocumentAttachmentsError);
+  }
+}
+
 function registerRecoverableListRoute(
   route: Hono<SessionEnv>,
   { requireAuth, runtime }: DocumentAttachmentsRouteDeps,
 ) {
-  route.on(
-    listRecoverableDocumentAttachmentsOperation.method,
-    operationRoutePath(listRecoverableDocumentAttachmentsOperation),
+  registerDocumentParamQueryRoute(
+    route,
     requireAuth,
-    headersValidator(listRecoverableDocumentAttachmentsOperation.headers),
-    pathParamsValidator(
-      listRecoverableDocumentAttachmentsOperation.params,
-      "Invalid documentId",
-    ),
+    listRecoverableDocumentAttachmentsOperation,
     queryParamsValidator(
       listRecoverableDocumentAttachmentsOperation.query,
       "Invalid query",
     ),
-    async (c) => {
-      const { documentId } = c.req.valid("param");
-      const query = c.req.valid("query");
-      try {
-        return c.json<ListRecoverableDocumentAttachmentsResponse>(
-          await listRecoverableDocumentAttachments(runtime, {
+    (c, { documentId, knownCheckpoints, query }) =>
+      respondDocumentAttachmentsJson<ListRecoverableDocumentAttachmentsResponse>(
+        c,
+        (userId) =>
+          listRecoverableDocumentAttachments(runtime, {
             afterBindingId: query.afterBindingId,
             beforeDetachedAt: query.beforeDetachedAt,
             documentId,
-            knownCheckpoints: readKnownTransparencyCheckpoints(
-              c.req.valid("header"),
-            ),
+            knownCheckpoints,
             limit: query.limit === undefined ? undefined : Number(query.limit),
             slotId: query.slotId,
-            userId: c.get("session").userId,
+            userId,
           }),
-        );
-      } catch (error) {
-        return respondToDocumentReadError(
-          c,
-          error,
-          ListDocumentAttachmentsError,
-        );
-      }
-    },
+      ),
+    "Invalid documentId",
   );
 }
 
@@ -153,37 +151,21 @@ export function createDocumentAttachmentsRoute(
   const { requireAuth, runtime } = deps;
   const route = new Hono<SessionEnv>();
 
-  route.on(
-    listDocumentAttachmentsOperation.method,
-    operationRoutePath(listDocumentAttachmentsOperation),
+  registerDocumentParamRoute(
+    route,
     requireAuth,
-    headersValidator(listDocumentAttachmentsOperation.headers),
-    pathParamsValidator(
-      listDocumentAttachmentsOperation.params,
-      "Invalid documentId",
-    ),
-    async (c) => {
-      const { documentId } = c.req.valid("param");
-      const session = c.get("session");
-
-      try {
-        return c.json<ListDocumentAttachmentsResponse>(
-          await listDocumentAttachments(runtime, {
+    listDocumentAttachmentsOperation,
+    (c, { documentId, knownCheckpoints }) =>
+      respondDocumentAttachmentsJson<ListDocumentAttachmentsResponse>(
+        c,
+        (userId) =>
+          listDocumentAttachments(runtime, {
             documentId,
-            knownCheckpoints: readKnownTransparencyCheckpoints(
-              c.req.valid("header"),
-            ),
-            userId: session.userId,
+            knownCheckpoints,
+            userId,
           }),
-        );
-      } catch (error) {
-        return respondToDocumentReadError(
-          c,
-          error,
-          ListDocumentAttachmentsError,
-        );
-      }
-    },
+      ),
+    "Invalid documentId",
   );
 
   registerRecoverableAttachmentRoutes(route, deps);

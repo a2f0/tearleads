@@ -1,6 +1,5 @@
 import {
   getDocumentPurgeProofOperation,
-  operationRoutePath,
   purgeDocumentOperation,
 } from "@tearleads/validators/operation";
 import type {
@@ -20,17 +19,18 @@ import {
 } from "../../services/documents/documentMutations";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { resolveDocumentPurgeWithTransparencyProof } from "../../services/transparency/documentProofAttachment";
-import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
-import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { toPrincipalHistoryPreparationResponse } from "../principals/preparationResponse";
-import { readKnownTransparencyCheckpoints } from "../transparency/checkpointHeader";
 import {
-  invalidDocumentIdResponse,
   respondToDocumentMutationFailure,
+  withValidDocumentId,
 } from "./mutationErrorResponses";
 import { publishDocumentPurgeEvent } from "./mutationEvents";
+import {
+  registerDocumentParamBodyRoute,
+  registerDocumentParamQueryRoute,
+} from "./registerDocumentRoute";
 
 export interface DocumentPurgeRoutesDeps {
   readonly publish: (event: PublishedRealtimeEvent) => Promise<void>;
@@ -38,17 +38,21 @@ export interface DocumentPurgeRoutesDeps {
   readonly runtime: ApiServiceRuntime;
 }
 
-function respondToDocumentPurgeError(
+async function respondDocumentPurgeJson<T extends object>(
   c: Context<SessionEnv>,
-  error: unknown,
-): Response {
-  return (
-    toPrincipalHistoryPreparationResponse(error) ??
-    respondToDocumentMutationFailure(c, error)
-  );
+  load: () => Promise<T>,
+): Promise<Response> {
+  try {
+    return c.json<T>(await load());
+  } catch (error) {
+    return (
+      toPrincipalHistoryPreparationResponse(error) ??
+      respondToDocumentMutationFailure(c, error)
+    );
+  }
 }
 
-async function respondWithDocumentPurge(
+function respondWithDocumentPurge(
   c: Context<SessionEnv>,
   input: {
     readonly documentId: string;
@@ -59,105 +63,72 @@ async function respondWithDocumentPurge(
   },
 ) {
   const { documentId } = input;
-  const invalidId = invalidDocumentIdResponse(c, documentId);
-  if (invalidId) return invalidId;
-  const session = c.get("session");
-
-  try {
-    const { containerIds, containerPaths, response } = await purgeDocument(
-      input.runtime,
-      {
+  return withValidDocumentId(c, documentId, (session) =>
+    respondDocumentPurgeJson<DocumentPurgeResponse>(c, async () => {
+      const { containerIds, containerPaths, response } = await purgeDocument(
+        input.runtime,
+        {
+          documentId,
+          fingerprint: session.fingerprint,
+          request: input.request,
+          userId: session.userId,
+        },
+      );
+      await publishDocumentPurgeEvent({
+        containerIds,
+        containerPaths,
         documentId,
-        fingerprint: session.fingerprint,
-        request: input.request,
-        userId: session.userId,
-      },
-    );
-    await publishDocumentPurgeEvent({
-      containerIds,
-      containerPaths,
-      documentId,
-      origin: { sessionId: session.id, userId: session.userId },
-      publish: input.publish,
-    });
-    const { policyEvidence, transparencyProof } =
-      await resolveDocumentPurgeWithTransparencyProof(input.runtime, response, {
-        knownCheckpoints: input.knownCheckpoints,
-        postCommit: true,
+        origin: { sessionId: session.id, userId: session.userId },
+        publish: input.publish,
       });
-    return c.json<DocumentPurgeResponse>(
-      transparencyProof === undefined
+      const { policyEvidence, transparencyProof } =
+        await resolveDocumentPurgeWithTransparencyProof(
+          input.runtime,
+          response,
+          {
+            knownCheckpoints: input.knownCheckpoints,
+            postCommit: true,
+          },
+        );
+      return transparencyProof === undefined
         ? { ...response, policyEvidence }
-        : { ...response, policyEvidence, transparencyProof },
-    );
-  } catch (error) {
-    return respondToDocumentPurgeError(c, error);
-  }
-}
-
-async function respondWithDocumentPurgeProof(
-  c: Context<SessionEnv>,
-  input: {
-    readonly documentCheckpointManifestHash?: string | undefined;
-    readonly documentId: string;
-    readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
-    readonly runtime: ApiServiceRuntime;
-  },
-) {
-  const session = c.get("session");
-
-  try {
-    return c.json<DocumentPurgeProofResponse>(
-      await getDocumentPurgeProof(input.runtime, {
-        documentCheckpointManifestHash: input.documentCheckpointManifestHash,
-        documentId: input.documentId,
-        knownCheckpoints: input.knownCheckpoints,
-        userId: session.userId,
-      }),
-    );
-  } catch (error) {
-    return respondToDocumentPurgeError(c, error);
-  }
+        : { ...response, policyEvidence, transparencyProof };
+    }),
+  );
 }
 
 export function registerDocumentPurgeRoutes(
   route: Hono<SessionEnv>,
-  input: DocumentPurgeRoutesDeps,
+  { publish, requireAuth, runtime }: DocumentPurgeRoutesDeps,
 ): void {
-  route.on(
-    purgeDocumentOperation.method,
-    operationRoutePath(purgeDocumentOperation),
-    input.requireAuth,
-    headersValidator(purgeDocumentOperation.headers),
-    pathParamsValidator(purgeDocumentOperation.params),
+  registerDocumentParamBodyRoute(
+    route,
+    requireAuth,
+    purgeDocumentOperation,
     jsonRequestValidator(purgeDocumentOperation.body),
-    (c) =>
+    (c, { body, documentId, knownCheckpoints }) =>
       respondWithDocumentPurge(c, {
-        documentId: c.req.valid("param").documentId,
-        knownCheckpoints: readKnownTransparencyCheckpoints(
-          c.req.valid("header"),
-        ),
-        publish: input.publish,
-        request: c.req.valid("json"),
-        runtime: input.runtime,
+        documentId,
+        knownCheckpoints,
+        publish,
+        request: body,
+        runtime,
       }),
   );
-  route.on(
-    getDocumentPurgeProofOperation.method,
-    operationRoutePath(getDocumentPurgeProofOperation),
-    input.requireAuth,
-    headersValidator(getDocumentPurgeProofOperation.headers),
-    pathParamsValidator(getDocumentPurgeProofOperation.params),
+
+  registerDocumentParamQueryRoute(
+    route,
+    requireAuth,
+    getDocumentPurgeProofOperation,
     queryParamsValidator(getDocumentPurgeProofOperation.query),
-    (c) =>
-      respondWithDocumentPurgeProof(c, {
-        documentCheckpointManifestHash:
-          c.req.valid("query").documentCheckpointManifestHash,
-        documentId: c.req.valid("param").documentId,
-        knownCheckpoints: readKnownTransparencyCheckpoints(
-          c.req.valid("header"),
-        ),
-        runtime: input.runtime,
-      }),
+    (c, { documentId, knownCheckpoints, query }) =>
+      respondDocumentPurgeJson<DocumentPurgeProofResponse>(c, () =>
+        getDocumentPurgeProof(runtime, {
+          documentCheckpointManifestHash: query.documentCheckpointManifestHash,
+          documentId,
+          knownCheckpoints,
+          userId: c.get("session").userId,
+        }),
+      ),
   );
 }
