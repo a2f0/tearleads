@@ -296,6 +296,7 @@ fn only_a_persistent_engine_locks_its_file_for_each_statement() {
         drop(instance);
         assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
     }
+    let _ = fs::remove_dir_all(&dir);
 }
 
 pub(crate) fn open_seeded_memory_handle(blob_key: &[u8; 32]) -> u64 {

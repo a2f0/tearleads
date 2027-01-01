@@ -173,6 +173,7 @@ fn sqlite_refuses_bad_inputs_and_leaves_the_handle_alone() {
         exec(handle, raw(br#"{"sql":"SELECT 1"}"#)),
         invalid("SQLite connection handle is closed or invalid.")
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -245,6 +246,7 @@ fn engine_handles_refuse_bad_inputs() {
     );
     let polled = outcome(|p, l| unsafe { tearleads_native_engine_poll_events(0, 3, 0, p, l) });
     assert_eq!(polled, r#"0 {"closed":true,"epoch":3,"events":[]}"#);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
