@@ -1,6 +1,5 @@
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
-import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import {
   MAX_ENVELOPE_REQUIRED_LEAVES,
   type TransparencyDrainGuard,
@@ -13,7 +12,7 @@ import {
   loadMatchedAttachmentBindLeaves,
 } from "./attachmentProofAttachment";
 import {
-  resolveCommittedLeafHashesOrThrow,
+  filterCommittedPreparedLeaves,
   uniqueOrderedStrings,
 } from "./objectLeafLoaders";
 import {
@@ -34,32 +33,17 @@ async function resolveCommittedManifestLeavesByHash(
     uniqueOrderedStrings(manifestHashes),
     { allowMissing: true },
   );
-  const prepared: {
-    readonly leaf: CanonicalTransparencyLeaf;
-    readonly leafHash: string;
-    readonly manifestHash: string;
-  }[] = [];
-  for (const leaf of leaves) {
-    if (leaf.leafKind !== "access_manifest_head") continue;
-    const prep = await prepareCanonicalTransparencyLeaf(leaf);
-    prepared.push({
-      leaf,
-      leafHash: prep.leafHash,
-      manifestHash: leaf.manifestHash,
-    });
-  }
-  if (prepared.length === 0) return new Map();
-  const committedHashes = await resolveCommittedLeafHashesOrThrow(
+  const committed = await filterCommittedPreparedLeaves(
     runtime,
     logId,
-    prepared.map((entry) => entry.leafHash),
+    leaves.flatMap((leaf) =>
+      leaf.leafKind === "access_manifest_head"
+        ? [{ leaf, manifestHash: leaf.manifestHash }]
+        : [],
+    ),
     drainGuard,
   );
-  return new Map(
-    prepared
-      .filter((entry) => committedHashes.has(entry.leafHash))
-      .map((entry) => [entry.manifestHash, entry.leaf]),
-  );
+  return new Map(committed.map((entry) => [entry.manifestHash, entry.leaf]));
 }
 
 /**

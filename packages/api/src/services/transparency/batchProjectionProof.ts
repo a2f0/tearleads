@@ -21,10 +21,13 @@ import { resolveWriterProjectionBatchWithTransparencyProof } from "./objectProof
 import {
   loadAccessManifestLeavesByHash,
   loadPrincipalPolicyLeaves,
-  type PrincipalPolicyTransparencyRef,
   resolveRuntimeActiveTransparencyLogId,
   TransparencyProofServiceError,
 } from "./proofAttachment";
+import {
+  type PrincipalPolicyTransparencyRef,
+  principalRefKey,
+} from "./proofHelpers";
 
 export interface ContainerDeletionProofRef {
   readonly containerId: string;
@@ -56,10 +59,6 @@ interface PreparedLeafEntry {
   readonly leafHash: string;
 }
 
-function policyRefKey(ref: PrincipalPolicyTransparencyRef): string {
-  return `${ref.principalType}:${ref.principalId}:${ref.stateHash}`;
-}
-
 function leafIdentityKey(leaf: CanonicalTransparencyLeaf): string | null {
   switch (leaf.leafKind) {
     case "access_manifest_head":
@@ -67,7 +66,7 @@ function leafIdentityKey(leaf: CanonicalTransparencyLeaf): string | null {
     case "document_content_key_bundle":
       return dekRefKey(leaf);
     case "principal_policy_head":
-      return policyRefKey(leaf);
+      return principalRefKey(leaf);
     case "purge_proof":
       return leaf.objectKind === "container" ? leaf.objectId : null;
     default:
@@ -150,7 +149,7 @@ async function resolveCommittedLeafSets(
         runtime.db,
         [
           ...new Map(
-            input.policyRefs.map((ref) => [policyRefKey(ref), ref]),
+            input.policyRefs.map((ref) => [principalRefKey(ref), ref]),
           ).values(),
         ],
         { allowMissing: true },
@@ -184,12 +183,12 @@ function isOrganizationEvidenceProvable(
   if (!evidence) return true;
   if (
     evidence.organization &&
-    !provablePolicies.has(policyRefKey(evidence.organization.head))
+    !provablePolicies.has(principalRefKey(evidence.organization.head))
   ) {
     return false;
   }
   return evidence.organizationPayloads.every((payload) =>
-    provablePolicies.has(policyRefKey(payload.reference)),
+    provablePolicies.has(principalRefKey(payload.reference)),
   );
 }
 
@@ -210,7 +209,10 @@ function areBundlesAndReferencedGroupsProvable(
   for (const ref of projectionPolicyReferences(bundles, organizationId)) {
     if (ref.principalType !== "group") continue;
     const groupEntry = groupById.get(ref.principalId);
-    if (groupEntry && !provable.policies.has(policyRefKey(groupEntry.head))) {
+    if (
+      groupEntry &&
+      !provable.policies.has(principalRefKey(groupEntry.head))
+    ) {
       return false;
     }
   }
@@ -242,7 +244,7 @@ function prunePolicyEvidence(
     pruned[orgId] = {
       ...evidence,
       groups: evidence.groups.filter((group) =>
-        provablePolicies.has(policyRefKey(group.head)),
+        provablePolicies.has(principalRefKey(group.head)),
       ),
     };
   }

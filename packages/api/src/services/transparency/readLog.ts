@@ -1,15 +1,5 @@
-import type {
-  TransparencyConsistencyProofResponse,
-  TransparencyInclusionProofResponse,
-  TransparencyLogCheckpointResponse,
-  TransparencyMonitorEntriesResponse,
-  TransparencyTileResponse,
-} from "@tearleads/validators/response";
+import type { ApiDatabase } from "@tearleads/api-shared/postgres";
 import {
-  type GetTransparencyConsistencyProofInput,
-  type GetTransparencyInclusionProofInput,
-  type GetTransparencyTileInput,
-  type ListTransparencyEntriesInput,
   runGetTransparencyCheckpointWorkflow,
   runGetTransparencyConsistencyProofWorkflow,
   runGetTransparencyInclusionProofWorkflow,
@@ -21,37 +11,25 @@ import type { ApiServiceRuntime } from "../runtime";
 
 export { TransparencyLogError };
 
-export function getTransparencyCheckpoint(
-  runtime: ApiServiceRuntime,
-  logId: string,
-): Promise<TransparencyLogCheckpointResponse> {
-  return runGetTransparencyCheckpointWorkflow(runtime.db, logId);
+function bindReadLogWorkflow<TInput, TResult>(
+  workflow: (db: ApiDatabase, input: TInput) => Promise<TResult>,
+) {
+  return (runtime: ApiServiceRuntime, input: TInput): Promise<TResult> =>
+    workflow(runtime.db, input);
 }
 
-export function getTransparencyTile(
-  runtime: ApiServiceRuntime,
-  input: GetTransparencyTileInput,
-): Promise<TransparencyTileResponse> {
-  return runGetTransparencyTileWorkflow(runtime.db, input);
-}
-
-export function getTransparencyInclusionProof(
-  runtime: ApiServiceRuntime,
-  input: GetTransparencyInclusionProofInput,
-): Promise<TransparencyInclusionProofResponse> {
-  return runGetTransparencyInclusionProofWorkflow(runtime.db, input);
-}
-
-export function getTransparencyConsistencyProof(
-  runtime: ApiServiceRuntime,
-  input: GetTransparencyConsistencyProofInput,
-): Promise<TransparencyConsistencyProofResponse> {
-  return runGetTransparencyConsistencyProofWorkflow(runtime.db, input);
-}
-
-export function listTransparencyEntries(
-  runtime: ApiServiceRuntime,
-  input: ListTransparencyEntriesInput,
-): Promise<TransparencyMonitorEntriesResponse> {
-  return runListTransparencyEntriesWorkflow(runtime.db, input);
-}
+export const getTransparencyCheckpoint = bindReadLogWorkflow(
+  runGetTransparencyCheckpointWorkflow,
+);
+export const getTransparencyTile = bindReadLogWorkflow(
+  runGetTransparencyTileWorkflow,
+);
+export const getTransparencyInclusionProof = bindReadLogWorkflow(
+  runGetTransparencyInclusionProofWorkflow,
+);
+export const getTransparencyConsistencyProof = bindReadLogWorkflow(
+  runGetTransparencyConsistencyProofWorkflow,
+);
+export const listTransparencyEntries = bindReadLogWorkflow(
+  runListTransparencyEntriesWorkflow,
+);
