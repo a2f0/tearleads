@@ -136,11 +136,14 @@ test("document-info back action returns to the document", async () => {
     selectDocumentProjection: (localId, containerId) => {
       selectedDocuments.push([localId, containerId]);
     },
+    selection: selectDocumentIn("contacts-container", { id: "you-contact" }),
   });
 
-  fireEvent.click(
-    await findButton(view, EXPLORER_LABELS.documentInfoBackAction),
-  );
+  const back = await findButton(view, EXPLORER_LABELS.documentInfoBackAction);
+  // The selected document's toolbar steps aside while its info is open.
+  expectNoButtons(view, EXPLORER_LABELS.documentHistoryAction);
+
+  fireEvent.click(back);
 
   expect(selectedDocuments).toEqual([["you-contact", "contacts-container"]]);
 });
@@ -183,6 +186,7 @@ test("the history route hides the document toolbar and backs out to the document
     selectDocumentProjection: (localId, containerId) => {
       selectedDocuments.push([localId, containerId]);
     },
+    selection: selectDocumentIn("folder-1"),
   });
 
   fireEvent.click(
