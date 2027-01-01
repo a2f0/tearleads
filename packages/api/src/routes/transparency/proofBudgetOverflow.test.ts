@@ -12,6 +12,7 @@ import {
   bootstrapRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { loadDefaultOrganization } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { createTransparencyLogRuntime } from "../../../test/helpers/transparency/transparencyLogFixtures";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
@@ -19,7 +20,6 @@ import {
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import {
   type ListedAttachmentForProof,
   resolveAttachmentListWithTransparencyProof,
@@ -144,13 +144,7 @@ describe("Gate 3 Slice 6a overflow leaf-budget priority", () => {
       logId: provisioned.logId,
     });
 
-    const runtime = {
-      ...getDefaultApiServiceRuntime(),
-      transparencyLogId: provisioned.logId,
-      transparencySigningKeys: new Map([
-        [provisioned.logId, provisioned.signingKey],
-      ]),
-    };
+    const runtime = createTransparencyLogRuntime(provisioned);
     const rootDekRef = {
       contentKeyEpoch: 1,
       documentId: rootManifest.state.metadataDocumentId,
@@ -313,57 +307,63 @@ describe("Gate 3 Slice 6a overflow leaf-budget priority", () => {
       const isPostDetachRebind = i === MAX_ENVELOPE_REQUIRED_LEAVES + 1;
       const priorBindId = isReplacement ? crypto.randomUUID() : null;
       let prevEventHash: string | null = null;
+      const buildAttachmentLeaf = (leaf: {
+        readonly bindingId: string;
+        readonly blobId: string;
+        readonly eventHash: string;
+        readonly eventType: "attachment.bind" | "attachment.detach";
+        readonly prevHash: string | null;
+        readonly previousBindingId: string | null;
+      }) => ({
+        ...leaf,
+        documentId: attDocId,
+        documentManifestHash: attDocMh,
+        leafKind: "attachment_binding_event" as const,
+        organizationId: org.organizationId,
+        slotIdHash,
+      });
       if (isReplacement || isPostDetachRebind) {
         const priorBindEv = digestTag(`ovf-att-prior-bind-${attDocId}-${i}`);
         const priorBindingUuid = priorBindId ?? crypto.randomUUID();
         const priorBlobId = crypto.randomUUID();
-        attLeaves.push({
-          bindingId: priorBindingUuid,
-          blobId: priorBlobId,
-          documentId: attDocId,
-          documentManifestHash: attDocMh,
-          eventHash: priorBindEv,
-          eventType: "attachment.bind" as const,
-          leafKind: "attachment_binding_event" as const,
-          organizationId: org.organizationId,
-          prevHash: null,
-          previousBindingId: null,
-          slotIdHash,
-        });
-        if (isPostDetachRebind) {
-          const detachEv = digestTag(`ovf-att-detach-${attDocId}-${i}`);
-          attLeaves.push({
+        attLeaves.push(
+          buildAttachmentLeaf({
             bindingId: priorBindingUuid,
             blobId: priorBlobId,
-            documentId: attDocId,
-            documentManifestHash: attDocMh,
-            eventHash: detachEv,
-            eventType: "attachment.detach" as const,
-            leafKind: "attachment_binding_event" as const,
-            organizationId: org.organizationId,
-            prevHash: priorBindEv,
+            eventHash: priorBindEv,
+            eventType: "attachment.bind",
+            prevHash: null,
             previousBindingId: null,
-            slotIdHash,
-          });
+          }),
+        );
+        if (isPostDetachRebind) {
+          const detachEv = digestTag(`ovf-att-detach-${attDocId}-${i}`);
+          attLeaves.push(
+            buildAttachmentLeaf({
+              bindingId: priorBindingUuid,
+              blobId: priorBlobId,
+              eventHash: detachEv,
+              eventType: "attachment.detach",
+              prevHash: priorBindEv,
+              previousBindingId: null,
+            }),
+          );
           prevEventHash = detachEv;
         } else {
           prevEventHash = priorBindEv;
         }
       }
       const eventHash = digestTag(`ovf-att-ev-${attDocId}-${i}`);
-      attLeaves.push({
-        bindingId,
-        blobId,
-        documentId: attDocId,
-        documentManifestHash: attDocMh,
-        eventHash,
-        eventType: "attachment.bind" as const,
-        leafKind: "attachment_binding_event" as const,
-        organizationId: org.organizationId,
-        prevHash: prevEventHash,
-        previousBindingId: priorBindId,
-        slotIdHash,
-      });
+      attLeaves.push(
+        buildAttachmentLeaf({
+          bindingId,
+          blobId,
+          eventHash,
+          eventType: "attachment.bind",
+          prevHash: prevEventHash,
+          previousBindingId: priorBindId,
+        }),
+      );
       listedAttachments.push({
         bindingEvent: { body: {}, event: {}, eventHash },
         bindingId,

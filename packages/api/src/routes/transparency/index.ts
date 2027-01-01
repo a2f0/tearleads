@@ -3,6 +3,7 @@ import {
   getTransparencyConsistencyProofOperation,
   getTransparencyInclusionProofOperation,
   getTransparencyTileOperation,
+  type HttpOperation,
   listTransparencyEntriesOperation,
   operationRoutePath,
 } from "@tearleads/validators/operation";
@@ -13,8 +14,12 @@ import type {
   TransparencyMonitorEntriesResponse,
   TransparencyTileResponse,
 } from "@tearleads/validators/response";
-import type { MiddlewareHandler } from "hono";
-import { Hono } from "hono";
+import {
+  type Context,
+  Hono,
+  type MiddlewareHandler,
+  type TypedResponse,
+} from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import {
@@ -34,6 +39,54 @@ interface TransparencyRouterDeps {
   readonly runtime: ApiServiceRuntime;
 }
 
+interface TransparencyRouteOperation extends Pick<HttpOperation, "path"> {
+  readonly method: "GET";
+}
+
+type TransparencyValidatedMiddleware<TOut extends Record<string, unknown>> =
+  MiddlewareHandler<
+    SessionEnv,
+    string,
+    { out: TOut },
+    Response | TypedResponse
+  >;
+
+function optionalNumber(
+  value: number | string | undefined,
+): number | undefined {
+  return value === undefined ? undefined : Number(value);
+}
+
+async function respondTransparencyJson<T extends object>(
+  c: Context<SessionEnv>,
+  load: () => Promise<T>,
+): Promise<Response> {
+  try {
+    return c.json<T>(await load());
+  } catch (error) {
+    return respondToStatusError(c, error, TransparencyLogError);
+  }
+}
+
+function registerPublicQueryRoute<TParams, TQuery, TResponse extends object>(
+  router: Hono<SessionEnv>,
+  operation: TransparencyRouteOperation,
+  paramsValidator: TransparencyValidatedMiddleware<{ param: TParams }>,
+  queryValidator: TransparencyValidatedMiddleware<{ query: TQuery }>,
+  load: (params: TParams, query: TQuery) => Promise<TResponse>,
+): void {
+  router.on(
+    operation.method,
+    operationRoutePath(operation),
+    paramsValidator,
+    queryValidator,
+    (c) =>
+      respondTransparencyJson<TResponse>(c, () =>
+        load(c.req.valid("param"), c.req.valid("query")),
+      ),
+  );
+}
+
 function registerPublicProofRoutes(
   router: Hono<SessionEnv>,
   runtime: ApiServiceRuntime,
@@ -42,84 +95,60 @@ function registerPublicProofRoutes(
     getTransparencyCheckpointOperation.method,
     operationRoutePath(getTransparencyCheckpointOperation),
     pathParamsValidator(getTransparencyCheckpointOperation.params),
-    async (c) => {
-      const { logId } = c.req.valid("param");
-      try {
-        return c.json<TransparencyLogCheckpointResponse>(
-          await getTransparencyCheckpoint(runtime, logId),
-        );
-      } catch (error) {
-        return respondToStatusError(c, error, TransparencyLogError);
-      }
-    },
+    (c) =>
+      respondTransparencyJson<TransparencyLogCheckpointResponse>(c, () =>
+        getTransparencyCheckpoint(runtime, c.req.valid("param").logId),
+      ),
   );
 
-  router.on(
-    getTransparencyTileOperation.method,
-    operationRoutePath(getTransparencyTileOperation),
+  registerPublicQueryRoute(
+    router,
+    getTransparencyTileOperation,
     pathParamsValidator(getTransparencyTileOperation.params),
     queryParamsValidator(getTransparencyTileOperation.query),
-    async (c) => {
-      const { logId, tileIndex, tileLevel } = c.req.valid("param");
-      const { width } = c.req.valid("query");
-      try {
-        return c.json<TransparencyTileResponse>(
-          await getTransparencyTile(runtime, {
-            logId,
-            tileIndex: Number(tileIndex),
-            tileLevel: Number(tileLevel),
-            width: width === undefined ? undefined : Number(width),
-          }),
-        );
-      } catch (error) {
-        return respondToStatusError(c, error, TransparencyLogError);
-      }
-    },
+    (
+      { logId, tileIndex, tileLevel },
+      { width },
+    ): Promise<TransparencyTileResponse> =>
+      getTransparencyTile(runtime, {
+        logId,
+        tileIndex: Number(tileIndex),
+        tileLevel: Number(tileLevel),
+        width: optionalNumber(width),
+      }),
   );
 
-  router.on(
-    getTransparencyInclusionProofOperation.method,
-    operationRoutePath(getTransparencyInclusionProofOperation),
+  registerPublicQueryRoute(
+    router,
+    getTransparencyInclusionProofOperation,
     pathParamsValidator(getTransparencyInclusionProofOperation.params),
     queryParamsValidator(getTransparencyInclusionProofOperation.query),
-    async (c) => {
-      const { logId } = c.req.valid("param");
-      const { leafHash, leafIndex, treeSize } = c.req.valid("query");
-      try {
-        return c.json<TransparencyInclusionProofResponse>(
-          await getTransparencyInclusionProof(runtime, {
-            leafHash,
-            leafIndex: leafIndex === undefined ? undefined : Number(leafIndex),
-            logId,
-            treeSize: Number(treeSize),
-          }),
-        );
-      } catch (error) {
-        return respondToStatusError(c, error, TransparencyLogError);
-      }
-    },
+    (
+      { logId },
+      { leafHash, leafIndex, treeSize },
+    ): Promise<TransparencyInclusionProofResponse> =>
+      getTransparencyInclusionProof(runtime, {
+        leafHash,
+        leafIndex: optionalNumber(leafIndex),
+        logId,
+        treeSize: Number(treeSize),
+      }),
   );
 
-  router.on(
-    getTransparencyConsistencyProofOperation.method,
-    operationRoutePath(getTransparencyConsistencyProofOperation),
+  registerPublicQueryRoute(
+    router,
+    getTransparencyConsistencyProofOperation,
     pathParamsValidator(getTransparencyConsistencyProofOperation.params),
     queryParamsValidator(getTransparencyConsistencyProofOperation.query),
-    async (c) => {
-      const { logId } = c.req.valid("param");
-      const { first, second } = c.req.valid("query");
-      try {
-        return c.json<TransparencyConsistencyProofResponse>(
-          await getTransparencyConsistencyProof(runtime, {
-            first: Number(first),
-            logId,
-            second: Number(second),
-          }),
-        );
-      } catch (error) {
-        return respondToStatusError(c, error, TransparencyLogError);
-      }
-    },
+    (
+      { logId },
+      { first, second },
+    ): Promise<TransparencyConsistencyProofResponse> =>
+      getTransparencyConsistencyProof(runtime, {
+        first: Number(first),
+        logId,
+        second: Number(second),
+      }),
   );
 }
 
@@ -133,22 +162,20 @@ function registerMonitorEntriesRoute(
     requireAuth,
     pathParamsValidator(listTransparencyEntriesOperation.params),
     queryParamsValidator(listTransparencyEntriesOperation.query),
-    async (c) => {
+    (c) => {
       const { logId } = c.req.valid("param");
       const { limit, start } = c.req.valid("query");
-      const session = c.get("session");
-      try {
-        return c.json<TransparencyMonitorEntriesResponse>(
-          await listTransparencyEntries(runtime, {
-            callerUserId: session.userId,
-            limit: limit === undefined ? undefined : Number(limit),
+      const callerUserId = c.get("session").userId;
+      return respondTransparencyJson<TransparencyMonitorEntriesResponse>(
+        c,
+        () =>
+          listTransparencyEntries(runtime, {
+            callerUserId,
+            limit: optionalNumber(limit),
             logId,
-            start: start === undefined ? undefined : Number(start),
+            start: optionalNumber(start),
           }),
-        );
-      } catch (error) {
-        return respondToStatusError(c, error, TransparencyLogError);
-      }
+      );
     },
   );
 }

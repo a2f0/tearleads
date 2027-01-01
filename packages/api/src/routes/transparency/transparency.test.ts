@@ -11,6 +11,12 @@ import {
   TransparencyLogCheckpointResponseSchema,
   TransparencyTileResponseSchema,
 } from "@tearleads/validators/response";
+import {
+  encodedTransparencyLogPath,
+  makeSignedTestCheckpoint,
+  TRANSPARENCY_TEST_ISSUED_AT,
+  TRANSPARENCY_TEST_LOG_KEY_FP,
+} from "../../../test/helpers/transparency/transparencyLogFixtures";
 import { routeApp } from "../../routeApp";
 import { RFC6962_EMPTY_TREE_HASH } from "../../workflows/transparency/tileEngine";
 import {
@@ -20,12 +26,6 @@ import {
   verifyRfc6962ConsistencyProof,
   verifyRfc6962InclusionProof,
 } from "../../workflows/transparency/tileEngine.testFixtures";
-import {
-  encodedTransparencyLogPath,
-  makeSignedTestCheckpoint,
-  TRANSPARENCY_TEST_ISSUED_AT,
-  TRANSPARENCY_TEST_LOG_KEY_FP,
-} from "./transparencyRoute.testFixtures";
 
 describe("transparency log public proof routes", () => {
   test("serves checkpoints, signed-bounded tiles, and verified inclusion/consistency proofs across tile levels", async () => {
@@ -46,6 +46,18 @@ describe("transparency log public proof routes", () => {
       leafHashes.slice(0, witnessedSize),
     );
     const tiles = buildAllHeight8Tiles(leafHashes);
+
+    const buildEmptyLogRow = (logId: string, status: "aborted" | "draft") => ({
+      genesisLogRoot: RFC6962_EMPTY_TREE_HASH,
+      genesisTreeSize: 0,
+      logId,
+      logKeyFingerprint: TRANSPARENCY_TEST_LOG_KEY_FP,
+      sequencedLogRoot: RFC6962_EMPTY_TREE_HASH,
+      sequencedTreeSize: 0,
+      signedTreeSize: 0,
+      status,
+      witnessedTreeSize: 0,
+    });
 
     await db.insert(transparencyLogs).values([
       {
@@ -71,28 +83,8 @@ describe("transparency log public proof routes", () => {
         ),
         witnessedTreeSize: witnessedSize,
       },
-      {
-        genesisLogRoot: RFC6962_EMPTY_TREE_HASH,
-        genesisTreeSize: 0,
-        logId: draftLogId,
-        logKeyFingerprint: TRANSPARENCY_TEST_LOG_KEY_FP,
-        sequencedLogRoot: RFC6962_EMPTY_TREE_HASH,
-        sequencedTreeSize: 0,
-        signedTreeSize: 0,
-        status: "draft",
-        witnessedTreeSize: 0,
-      },
-      {
-        genesisLogRoot: RFC6962_EMPTY_TREE_HASH,
-        genesisTreeSize: 0,
-        logId: abortedLogId,
-        logKeyFingerprint: TRANSPARENCY_TEST_LOG_KEY_FP,
-        sequencedLogRoot: RFC6962_EMPTY_TREE_HASH,
-        sequencedTreeSize: 0,
-        signedTreeSize: 0,
-        status: "aborted",
-        witnessedTreeSize: 0,
-      },
+      buildEmptyLogRow(draftLogId, "draft"),
+      buildEmptyLogRow(abortedLogId, "aborted"),
     ]);
 
     await db.insert(transparencyLogTiles).values(

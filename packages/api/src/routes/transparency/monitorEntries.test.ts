@@ -13,17 +13,17 @@ import { createSharedOrganizationForAccountDeletion } from "../../../test/helper
 import { authenticate } from "../../../test/helpers/authenticate";
 import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import {
+  encodedTransparencyLogPath,
+  makeSignedTestCheckpoint,
+  TRANSPARENCY_TEST_LOG_KEY_FP,
+} from "../../../test/helpers/transparency/transparencyLogFixtures";
 import { routeApp } from "../../routeApp";
 import { RFC6962_EMPTY_TREE_HASH } from "../../workflows/transparency/tileEngine";
 import {
   referenceRfc6962Root,
   rfc6962TestLeafHash,
 } from "../../workflows/transparency/tileEngine.testFixtures";
-import {
-  encodedTransparencyLogPath,
-  makeSignedTestCheckpoint,
-  TRANSPARENCY_TEST_LOG_KEY_FP,
-} from "./transparencyRoute.testFixtures";
 
 describe("transparency monitor entries route", () => {
   test("redacts unauthorized tenant entries and two-factor-gated orgs on GET /entries", async () => {

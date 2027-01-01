@@ -12,14 +12,10 @@ import {
   insertFixtureBlobWriteHeader,
   insertSignedAttachmentBindEvent,
 } from "../../../test/helpers/documents/recoverableAttachmentFixtures";
-import {
-  asVerifiedContainerManifest,
-  bootstrapRoot,
-} from "../../../test/helpers/keyingWriterProjectionKit";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
+import { createTransparencyLogRuntime } from "../../../test/helpers/transparency/transparencyLogFixtures";
 import {
   createWitnessedTransparencyRouteApp,
-  registerActorInTransparencyLog,
   transparencyAuthHeaders,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
@@ -27,9 +23,9 @@ import { resolveCurrentBlobKekTargets } from "../../access/read/blobKekTargets";
 import { createRouteApp } from "../../routeApp";
 import { listRecoverableDocumentAttachments } from "../../services/documents/listDocumentAttachments";
 import {
-  createDocumentViaPost,
   getTransparencyJson,
   postTransparencyJson,
+  setupTransparencyActorWithDocument,
   stageAndBuildAttachmentBind,
 } from "./transparencyRoute.testFixtures";
 
@@ -40,18 +36,16 @@ describe("Gate 3 Slice 6b recoverable attachment transparency isolation", () => 
       0xd3,
     );
     const reportedOmissions: string[] = [];
-    const runtime = {
-      ...createServiceTestRuntime(),
-      reportTransparencyFailure: (error: unknown) => {
-        reportedOmissions.push(
-          error instanceof Error ? error.message : String(error),
-        );
+    const runtime = createTransparencyLogRuntime(provisioned, {
+      baseRuntime: createServiceTestRuntime(),
+      overrides: {
+        reportTransparencyFailure: (error: unknown) => {
+          reportedOmissions.push(
+            error instanceof Error ? error.message : String(error),
+          );
+        },
       },
-      transparencyLogId: provisioned.logId,
-      transparencySigningKeys: new Map([
-        [provisioned.logId, provisioned.signingKey],
-      ]),
-    };
+    });
     const app = createRouteApp({ runtime });
     const noLogApp = createRouteApp({
       runtime: { ...runtime, transparencyLogId: null },
@@ -59,14 +53,7 @@ describe("Gate 3 Slice 6b recoverable attachment transparency isolation", () => 
     const noKeyApp = createRouteApp({
       runtime: { ...runtime, transparencySigningKeys: new Map() },
     });
-    const alice = await registerActorInTransparencyLog(app);
-    const root = await bootstrapRoot(alice);
-    const doc = await createDocumentViaPost({
-      owner: alice,
-      postJson: (path, body) =>
-        postTransparencyJson(app, alice.token, path, body),
-      root,
-    });
+    const { alice, doc, root } = await setupTransparencyActorWithDocument(app);
 
     const bindAndDetach = async (
       targetApp: typeof app,
@@ -165,25 +152,17 @@ describe("Gate 3 Slice 6b recoverable attachment transparency isolation", () => 
       "s6b-rec-chunk",
       0xd5,
     );
-    const runtime = {
-      ...createServiceTestRuntime(),
-      reportTransparencyFailure: () => {},
-      transparencyLogId: provisioned.logId,
-      transparencySigningKeys: new Map([
-        [provisioned.logId, provisioned.signingKey],
-      ]),
-    };
-    const app = createRouteApp({ runtime });
-    const alice = await registerActorInTransparencyLog(app);
-    const root = await bootstrapRoot(alice);
-    const organizationId = asVerifiedContainerManifest(root.bundle).state
-      .organizationId;
-    const doc = await createDocumentViaPost({
-      owner: alice,
-      postJson: (path, body) =>
-        postTransparencyJson(app, alice.token, path, body),
-      root,
+    const runtime = createTransparencyLogRuntime(provisioned, {
+      baseRuntime: createServiceTestRuntime(),
+      overrides: { reportTransparencyFailure: () => {} },
     });
+    const app = createRouteApp({ runtime });
+    const {
+      alice,
+      doc,
+      orgId: organizationId,
+      root,
+    } = await setupTransparencyActorWithDocument(app);
 
     // 1. Seed one honest, logged, detached recoverable binding (oldest).
     const { bind: goodBind, blobId: goodBlobId } =

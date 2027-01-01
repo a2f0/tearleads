@@ -17,14 +17,12 @@ import {
 } from "../../../test/helpers/documents/documentLinkMutation";
 import { buildDocumentPurgeRequest } from "../../../test/helpers/documents/documentPurge";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
+import { preparePurgeProofLeafHash } from "../../../test/helpers/transparency/transparencyLogFixtures";
 import {
   createUnwitnessedTransparencyRouteApp,
   transparencyAuthHeaders,
 } from "../../../test/helpers/transparencyProofFixtures";
-import {
-  computeTransparencyLeafHashFromCanonicalJson,
-  prepareCanonicalTransparencyLeaf,
-} from "../../workflows/transparency/leafValidate";
+import { computeTransparencyLeafHashFromCanonicalJson } from "../../workflows/transparency/leafValidate";
 import {
   buildDocumentPullsQueryBody,
   buildReadOnlySyncPullBody,
@@ -85,55 +83,60 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
       expect(isDocumentSyncResponse(syncRes)).toBe(true);
     }
 
+    const postLinkSetMutation = async (
+      documentId: string,
+      action: "link" | "unlink",
+      request: Parameters<typeof withDocumentMutationArtifacts>[0],
+    ) => {
+      const response = await postJson(
+        `/documents/${documentId}/${action}`,
+        request,
+      );
+      return {
+        mutated: withDocumentMutationArtifacts(request, response),
+        response,
+      };
+    };
+
+    const linkDocument = async (createdDocument: typeof doc1) =>
+      postLinkSetMutation(
+        createdDocument.id,
+        "link",
+        await buildDocumentLinkRequest({
+          child,
+          createdDocument,
+          owner: alice,
+          root,
+        }),
+      );
+
+    const unlinkDocument = async (linkedDocument: typeof doc1) =>
+      postLinkSetMutation(
+        linkedDocument.id,
+        "unlink",
+        await buildDocumentUnlinkRequest({
+          child,
+          linkedDocument,
+          owner: alice,
+          root,
+        }),
+      );
+
     // 2. POST /documents/:documentId/link (same-epoch carry proves immutable
     //    `signedBundle.linkSetManifestHash` DEK leaf + epoch-2 manifest leaf).
-    const linkReq1 = await buildDocumentLinkRequest({
-      child,
-      createdDocument: doc1,
-      owner: alice,
-      root,
-    });
-    const linked1 = await postJson(`/documents/${doc1.id}/link`, linkReq1);
+    const { mutated: linkedDoc1, response: linked1 } = await linkDocument(doc1);
     expect(isDocumentLinkSetMutationResponse(linked1)).toBe(true);
     await verifyAndAdvancePin(linked1.transparencyProof, 2);
-    const linkedDoc1 = withDocumentMutationArtifacts(linkReq1, linked1);
 
     // 3. POST /documents/:documentId/unlink (rotates DEK to epoch 2, manifest epoch 3).
-    const unlinkReq1 = await buildDocumentUnlinkRequest({
-      child,
-      linkedDocument: linkedDoc1,
-      owner: alice,
-      root,
-    });
-    const unlinked1 = await postJson(
-      `/documents/${doc1.id}/unlink`,
-      unlinkReq1,
-    );
+    const { mutated: unlinkedDoc1, response: unlinked1 } =
+      await unlinkDocument(linkedDoc1);
     expect(isDocumentLinkSetMutationResponse(unlinked1)).toBe(true);
     await verifyAndAdvancePin(unlinked1.transparencyProof, 2);
-    const unlinkedDoc1 = withDocumentMutationArtifacts(unlinkReq1, unlinked1);
 
     // Link + unlink doc2 too so doc2 also has an epoch-1 historical DEK bundle.
-    const linkReq2 = await buildDocumentLinkRequest({
-      child,
-      createdDocument: doc2,
-      owner: alice,
-      root,
-    });
-    const linkedDoc2 = withDocumentMutationArtifacts(
-      linkReq2,
-      await postJson(`/documents/${doc2.id}/link`, linkReq2),
-    );
-    const unlinkReq2 = await buildDocumentUnlinkRequest({
-      child,
-      linkedDocument: linkedDoc2,
-      owner: alice,
-      root,
-    });
-    const unlinkedDoc2 = withDocumentMutationArtifacts(
-      unlinkReq2,
-      await postJson(`/documents/${doc2.id}/unlink`, unlinkReq2),
-    );
+    const { mutated: linkedDoc2 } = await linkDocument(doc2);
+    const { mutated: unlinkedDoc2 } = await unlinkDocument(linkedDoc2);
 
     // 4. POST /documents/:documentId/sync (read-only pull at epoch 2 returns
     //    epoch-1 historical `contentKeyBundles` and proves that DEK leaf).
@@ -255,17 +258,15 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
     const purged = await postJson(`/documents/${doc1.id}/purge`, purgeReq);
     expect(isDocumentPurgeResponse(purged)).toBe(true);
     const purgeBundle = await verifyAndAdvancePin(purged.transparencyProof, 4);
-    const expectedPurgeLeaf = await prepareCanonicalTransparencyLeaf({
+    const expectedPurgeLeafHash = await preparePurgeProofLeafHash({
       eventHash: purged.purgeEvent.eventHash,
-      leafKind: "purge_proof",
       objectId: doc1.id,
       objectKind: "document",
       organizationId: orgId,
       prevHash: unlinkedDoc1.manifestHash,
-      sourceContainerId: null,
     });
     expect(purgeBundle.inclusions.map((i) => i.leafHash)).toContain(
-      expectedPurgeLeaf.leafHash,
+      expectedPurgeLeafHash,
     );
 
     const purgeProof = await getJson(`/documents/${doc1.id}/purge`);
@@ -275,7 +276,7 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
       5,
     );
     expect(getPurgeBundle.inclusions.map((i) => i.leafHash)).toContain(
-      expectedPurgeLeaf.leafHash,
+      expectedPurgeLeafHash,
     );
   });
 });

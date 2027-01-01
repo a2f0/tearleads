@@ -8,6 +8,7 @@ import { createGroupRequest } from "../../../test/helpers/organizations/organiza
 import { loadDefaultOrganization } from "../../../test/helpers/principals/compoundPolicyFixtures";
 import { buildOrganizationGroupDeletionRequest } from "../../../test/helpers/principals/principalPolicy";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { createTransparencyLogRuntime } from "../../../test/helpers/transparency/transparencyLogFixtures";
 import {
   buildCustomGroupPolicyCommitBody,
   createWitnessedTransparencyRouteApp,
@@ -17,7 +18,6 @@ import {
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { resolveContainerManifestTransparencyProof } from "../../services/transparency/objectProofAttachment";
 import {
   resolvePrincipalPolicyTransparencyProof,
@@ -128,13 +128,7 @@ describe("Gate 3 Slice 5 mutation proof resilience and leaf-cap bounds", () => {
       tagPrefix: `cap-${org.organizationId}`,
     });
 
-    const runtime = {
-      ...getDefaultApiServiceRuntime(),
-      transparencyLogId: provisioned.logId,
-      transparencySigningKeys: new Map([
-        [provisioned.logId, provisioned.signingKey],
-      ]),
-    };
+    const runtime = createTransparencyLogRuntime(provisioned);
     const envelope = await resolvePrincipalPolicyTransparencyProof(runtime, {
       containerManifestHashes: manifestRows.map((row) => row.manifestHash),
       principalRefs: [
@@ -211,13 +205,7 @@ describe("Gate 3 Slice 5 mutation proof resilience and leaf-cap bounds", () => {
       "s6a-postcommit-wrap",
       0x79,
     );
-    const runtime = {
-      ...getDefaultApiServiceRuntime(),
-      transparencyLogId: provisioned.logId,
-      transparencySigningKeys: new Map([
-        [provisioned.logId, provisioned.signingKey],
-      ]),
-    };
+    const runtime = createTransparencyLogRuntime(provisioned);
 
     // 1. Canonical leaf validation error inside prepareCanonicalTransparencyLeaf
     //    (not a TransparencyLogError) must normalize to 503 under postCommit.
