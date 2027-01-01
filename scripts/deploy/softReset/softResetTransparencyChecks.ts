@@ -90,6 +90,9 @@ export async function rotateTransparencyLog(
   plan: TransparencyLogPlan & { readonly status: "rotate" },
   readIdentity: () => Promise<Identity>,
 ): Promise<void> {
+  console.log(
+    `Rotating .secrets/${run.tier} to a fresh transparency log; originals are kept in ${run.privateDir} until the reset completes.`,
+  );
   await run.exec(
     [
       "scripts/admin/rotateTransparencyLog.sh",

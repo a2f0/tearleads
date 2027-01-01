@@ -272,6 +272,9 @@ test("soft-reset destroys nothing when a rotation leaves the live log configured
     expect(result.stderr.toString()).toContain(
       "did not configure a fresh logId",
     );
+    expect(result.stdout.toString()).toContain(
+      `originals are kept in ${join(f.records().dir, "private")}`,
+    );
     expectLastStep(f, "rotate-transparency-log", "failed");
     expect(hasCalledScript(f, "deployApiMaintenance.sh")).toBe(false);
     expect(existsSync(softResetLockPath(f))).toBe(true);

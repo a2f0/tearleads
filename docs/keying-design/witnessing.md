@@ -226,7 +226,9 @@ with any [external witness](#cutting-over-to-independent-external-c2sp-witnesses
 which must accept the new log first. Until the reset, the live database still
 holds the old log, so do not deploy the API, witness, or apps in between.
 Clients never accept a `logId` their manifest does not pin: rebuild desktop and
-mobile releases that shipped the old one.
+mobile releases that shipped the old one. Windows builds read the manifest from
+the GitHub variable `TRANSPARENCY_TRUST_MANIFEST_STAGING_JSON` or
+`TRANSPARENCY_TRUST_MANIFEST_PRODUCTION_JSON`, so update it first if it is set.
 
 ## Cutting Over To Independent External C2SP Witnesses
 
