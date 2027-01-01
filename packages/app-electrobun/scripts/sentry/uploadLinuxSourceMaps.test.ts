@@ -12,14 +12,10 @@ import {
   runHostileLinuxUpload,
 } from "./uploadLinuxSourceMaps.testUtils";
 
-const withLinuxServers: typeof withSentryServers extends (
-  prefix: string,
-  failing: infer F,
-  run: infer R,
-) => infer Res
-  ? (failing: F, run: R) => Res
-  : never = (failing, run) =>
-  withSentryServers("linux-sourcemap-upload-", failing, run);
+const withLinuxServers = (
+  failing: boolean,
+  run: Parameters<typeof withSentryServers>[2],
+) => withSentryServers("linux-sourcemap-upload-", failing, run);
 
 test("the host uploads the container's staged pairs, byte for byte, under the checkout's release and the released target's dist, only to the intended endpoint", async () => {
   await withLinuxServers(false, async ({ bundlePath, intended, attacker }) => {

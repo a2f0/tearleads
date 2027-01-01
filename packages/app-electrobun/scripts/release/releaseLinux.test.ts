@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import {
   assertNoInheritedBunLaunchVariables,
   expectManifestMismatchRejected,
-} from "./r2Release.testUtils";
+} from "./releaseFixtures.testUtils";
 import { runLinuxNativeBuild, runLinuxRelease } from "./releaseLinux.testUtils";
 
 // Every test runs the release script against a fixture Git repository with

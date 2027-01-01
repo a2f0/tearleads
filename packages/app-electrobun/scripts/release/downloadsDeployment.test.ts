@@ -7,7 +7,7 @@ import {
   readLogLines,
   spawnAndCapture,
   writeExecutables,
-} from "./r2Release.testUtils";
+} from "./releaseFixtures.testUtils";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const wrapper = "terraform/scripts/run-downloads-stack.sh";

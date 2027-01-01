@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   assertNoInheritedBunLaunchVariables,
   expectManifestMismatchRejected,
-} from "./r2Release.testUtils";
+} from "./releaseFixtures.testUtils";
 import { runMacosRelease } from "./releaseMacos.testUtils";
 
 for (const [tier, channel, bucket, api] of [

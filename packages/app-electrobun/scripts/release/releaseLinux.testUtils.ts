@@ -2,17 +2,19 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  r2ReleaseAmbientCredentials,
+  r2ReleaseStorageStub,
+} from "./r2Release.testUtils";
+import {
   awsReleaseStub,
   bunLaunchLeakProbe,
   copyElectrobunScripts,
   fixtureGit,
-  r2ReleaseAmbientCredentials,
-  r2ReleaseStorageStub,
   readLogLines,
   readPublishedFiles,
   spawnAndCapture,
   writeExecutables,
-} from "./r2Release.testUtils";
+} from "./releaseFixtures.testUtils";
 
 const releaseToken = "release-test-token";
 

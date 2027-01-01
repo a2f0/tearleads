@@ -23,14 +23,10 @@ function manifestFiles(bundlePath: string) {
   return files;
 }
 
-const withDesktopServers: typeof withSentryServers extends (
-  prefix: string,
-  failing: infer F,
-  run: infer R,
-) => infer Res
-  ? (failing: F, run: R) => Res
-  : never = (failing, run) =>
-  withSentryServers("desktop-sourcemap-upload-", failing, run);
+const withDesktopServers = (
+  failing: boolean,
+  run: Parameters<typeof withSentryServers>[2],
+) => withSentryServers("desktop-sourcemap-upload-", failing, run);
 
 test("the release uploads exactly the renderer and main-process URLs, only to the intended endpoint and .secrets organization, whatever the ambient Sentry configuration", async () => {
   await withDesktopServers(

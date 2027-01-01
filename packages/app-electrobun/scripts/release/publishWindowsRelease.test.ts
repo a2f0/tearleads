@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { r2ReleaseStorageStub } from "./r2Release.testUtils";
 import {
   copyElectrobunScripts,
   createExecutableWriter,
-  r2ReleaseStorageStub,
   spawnAndCapture,
   writeWindowsReleaseBundle,
-} from "./r2Release.testUtils";
+} from "./releaseFixtures.testUtils";
 
 for (const [tier, failure] of [
   ["staging", ""],

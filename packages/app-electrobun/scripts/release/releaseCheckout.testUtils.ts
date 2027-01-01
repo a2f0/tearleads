@@ -7,7 +7,7 @@ import {
   spawnAndCapture,
   strippedGitEnv,
   writeExecutables,
-} from "./r2Release.testUtils";
+} from "./releaseFixtures.testUtils";
 
 const sourceRoot = resolve(import.meta.dirname, "../../../..");
 const scripts = "packages/app-electrobun/scripts";

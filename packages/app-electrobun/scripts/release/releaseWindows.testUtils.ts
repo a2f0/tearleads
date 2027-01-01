@@ -2,17 +2,19 @@ import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  copyElectrobunScripts,
-  fixtureGit,
   r2ReleaseAmbientCredentials,
   r2ReleaseCredentialProbe,
   r2ReleaseStorageStub,
+} from "./r2Release.testUtils";
+import {
+  copyElectrobunScripts,
+  fixtureGit,
   readLogLines,
   spawnAndCapture,
   strippedGitEnv,
   writeExecutables,
   writeWindowsReleaseBundle,
-} from "./r2Release.testUtils";
+} from "./releaseFixtures.testUtils";
 
 const ghStub = `import { appendFileSync, cpSync, mkdirSync } from "node:fs";
 const args = process.argv.slice(2);

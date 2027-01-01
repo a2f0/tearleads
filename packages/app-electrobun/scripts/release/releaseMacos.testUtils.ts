@@ -2,16 +2,18 @@ import { mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  r2ReleaseAmbientCredentials,
+  r2ReleaseStorageStub,
+} from "./r2Release.testUtils";
+import {
   awsReleaseStub,
   bunLaunchLeakProbe,
   copyElectrobunScripts,
-  r2ReleaseAmbientCredentials,
-  r2ReleaseStorageStub,
   readLogLines,
   readPublishedFiles,
   spawnAndCapture,
   writeExecutables,
-} from "./r2Release.testUtils";
+} from "./releaseFixtures.testUtils";
 
 // The release shell exports every shared.env and app.env name; only the Sentry
 // wrapper may hold the upload token, so no other child may inherit it. No child

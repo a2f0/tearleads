@@ -6,7 +6,7 @@ import {
   assertWindowsRun,
   verifyWindowsDownload,
 } from "../windowsReleaseArtifacts";
-import { writeWindowsReleaseBundle } from "./r2Release.testUtils";
+import { writeWindowsReleaseBundle } from "./releaseFixtures.testUtils";
 
 const commit = "a".repeat(40);
 const run = {
