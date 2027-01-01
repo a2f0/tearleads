@@ -266,6 +266,7 @@ impl<'a> JsonObjReader<'a> {
         self.read(key, req_bool)
     }
 
+    #[cfg(feature = "billing")]
     pub(crate) fn req_u64(&mut self, key: &str) -> u64 {
         self.read(key, req_u64)
     }
@@ -310,11 +311,11 @@ mod tests {
         let mut obj = serde_json::Map::new();
         let _ = obj.insert("ok".to_owned(), json!("hi"));
         let _ = obj.insert("bad_str".to_owned(), json!(123));
-        let _ = obj.insert("bad_u64".to_owned(), json!("nope"));
+        let _ = obj.insert("bad_bool".to_owned(), json!("nope"));
         let mut r = JsonObjReader::new(&obj, "ctx");
         assert_eq!(r.req_str("ok"), "hi");
         assert_eq!(r.req_str("bad_str"), "");
-        assert_eq!(r.req_u64("bad_u64"), 0);
+        assert!(!r.req_bool("bad_bool"));
         let first = r.check();
         assert!(
             first
