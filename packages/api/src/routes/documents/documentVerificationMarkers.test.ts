@@ -2,33 +2,21 @@ import { expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { accessEvents, accessManifests } from "@tearleads/api-shared/schema";
 import * as crypto from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { postDocumentCreate } from "../../../test/helpers/documents/routeFixtures";
 import {
-  bootstrapRoot,
-  createDocument,
   createDocumentRequest,
+  registeredRoot,
+  registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedDocumentProjectionItem,
   queryDocumentWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { routeApp } from "../../routeApp";
 import { clearProcessVerificationMarkers } from "../../workflows/containers/writerProjection/verificationMarkers";
 import * as markStoredDocument from "../../workflows/documents/markStoredDocumentManifest";
 import { deleteDocumentRows } from "../../workflows/documents/mutations/purgeDocumentRows";
 import { StoredDocumentManifestError } from "../../workflows/documents/storedDocumentManifestVerification";
-
-async function setup() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  return { created, owner, root };
-}
 
 async function readMarker(manifestHash: string): Promise<string | null> {
   const [row] = await db
@@ -62,7 +50,7 @@ async function projectionSignatureChecks(
 }
 
 test("a document create marks the manifest it stores", async () => {
-  const { created, owner } = await setup();
+  const { created, owner } = await registeredRootDocument();
   expect(await readMarker(created.manifestHash)).not.toBeNull();
   // The first read writes back markers for the unmarked provisioned root.
   expect(
@@ -75,7 +63,7 @@ test("a document create marks the manifest it stores", async () => {
 });
 
 test("a forged document marker is ignored and replaced", async () => {
-  const { created, owner } = await setup();
+  const { created, owner } = await registeredRootDocument();
   const manifestHash = created.manifestHash;
   const genuine = await readMarker(manifestHash);
   await projectionSignatureChecks(created.id, owner.token);
@@ -94,7 +82,7 @@ test("a forged document marker is ignored and replaced", async () => {
 });
 
 test("a marked document row edited in place is refused", async () => {
-  const { created, owner } = await setup();
+  const { created, owner } = await registeredRootDocument();
   await projectionSignatureChecks(created.id, owner.token);
   await db
     .update(accessEvents)
@@ -106,14 +94,14 @@ test("a marked document row edited in place is refused", async () => {
 });
 
 test("marking refuses a hash that is not a stored document manifest", async () => {
-  const { root } = await setup();
+  const { root } = await registeredRootDocument();
   await expect(
     markStoredDocument.markStoredDocumentManifest(db, root.bundle.manifestHash),
   ).rejects.toMatchObject({ status: 409 });
 });
 
 test("deleting a document's history deletes its markers", async () => {
-  const { created } = await setup();
+  const { created } = await registeredRootDocument();
   const manifestHash = created.manifestHash;
   expect(await readMarker(manifestHash)).not.toBeNull();
   // A signed purge keeps its history for purge proofs; container deletion
@@ -136,23 +124,16 @@ test("deleting a document's history deletes its markers", async () => {
 });
 
 test("a refused write-time document mark rejects the create with a conflict", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const mark = spyOn(
     markStoredDocument,
     "markStoredDocumentManifest",
   ).mockRejectedValue(new StoredDocumentManifestError("test"));
   try {
-    const response = await routeApp.request("/documents", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(await createDocumentRequest({ owner, root })),
-    });
+    const response = await postDocumentCreate(
+      owner.token,
+      await createDocumentRequest({ owner, root }),
+    );
     expect(response.status).toBe(409);
     expect(mark).toHaveBeenCalledTimes(1);
   } finally {

@@ -3,7 +3,7 @@ import {
   queryDocumentWriterProjectionsOperation,
 } from "@tearleads/validators/operation";
 import type { QueryDocumentWriterProjectionsWireResponse } from "@tearleads/validators/response";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import { queryDocumentWriterProjections } from "../../services/documents/writerProjection";
@@ -22,6 +22,28 @@ import {
 interface DocumentWriterProjectionRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
+}
+
+function respondToWriterProjectionError(
+  c: Context<SessionEnv>,
+  error: unknown,
+): Response {
+  const proofResponse = respondToTransparencyProofError(c, error);
+  if (proofResponse) return proofResponse;
+  if (error instanceof PrincipalHistoryContinuation) {
+    return c.json(
+      {
+        code: error.code,
+        committed: false,
+        progressToken: error.progressToken,
+      },
+      202,
+    );
+  }
+  if (error instanceof PrincipalPolicyError && error.status === 503) {
+    return c.json({ error: error.message }, 503);
+  }
+  throw error;
 }
 
 export function createDocumentWriterProjectionRoute({
@@ -50,22 +72,7 @@ export function createDocumentWriterProjectionRoute({
           }),
         );
       } catch (error) {
-        const proofResponse = respondToTransparencyProofError(c, error);
-        if (proofResponse) return proofResponse;
-        if (error instanceof PrincipalHistoryContinuation) {
-          return c.json(
-            {
-              code: error.code,
-              committed: false,
-              progressToken: error.progressToken,
-            },
-            202,
-          );
-        }
-        if (error instanceof PrincipalPolicyError && error.status === 503) {
-          return c.json({ error: error.message }, 503);
-        }
-        throw error;
+        return respondToWriterProjectionError(c, error);
       }
     },
   );

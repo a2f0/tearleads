@@ -14,15 +14,14 @@ import {
   getDocumentDekLog,
 } from "../../services/documents/dekLog";
 import type { ApiServiceRuntime } from "../../services/runtime";
-import { isCanonicalLowercaseUuid } from "../../utils/postgresSql";
 import { headersValidator } from "../../validators/headers";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
-import { respondToStatusError } from "../errorResponse";
+import { readKnownTransparencyCheckpoints } from "../transparency/checkpointHeader";
 import {
-  readKnownTransparencyCheckpoints,
-  respondToTransparencyProofError,
-} from "../transparency/checkpointHeader";
+  invalidDocumentIdResponse,
+  respondToDocumentReadError,
+} from "./mutationErrorResponses";
 
 interface DocumentDekLogRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
@@ -47,9 +46,8 @@ export function createDocumentDekLogRoute({
     queryParamsValidator(getDocumentDekLogOperation.query),
     async (c) => {
       const { documentId } = c.req.valid("param");
-      if (!isCanonicalLowercaseUuid(documentId)) {
-        return c.json({ error: "Invalid documentId" }, 400);
-      }
+      const invalidId = invalidDocumentIdResponse(c, documentId);
+      if (invalidId) return invalidId;
       const session = c.get("session");
       const { afterKeyEpoch, keyringForEpoch } = c.req.valid("query");
 
@@ -66,12 +64,15 @@ export function createDocumentDekLogRoute({
           }),
         );
       } catch (error) {
-        const proofError = respondToTransparencyProofError(c, error);
-        if (proofError) return proofError;
-        return respondToStatusError(c, error, DocumentWriterProjectionError, {
-          code: DOCUMENT_NOT_FOUND_ERROR_CODE,
-          status: 404,
-        });
+        return respondToDocumentReadError(
+          c,
+          error,
+          DocumentWriterProjectionError,
+          {
+            code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+            status: 404,
+          },
+        );
       }
     },
   );

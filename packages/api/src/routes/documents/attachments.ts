@@ -9,7 +9,7 @@ import type {
   ListDocumentAttachmentsResponse,
   ListRecoverableDocumentAttachmentsResponse,
 } from "@tearleads/validators/response";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import {
@@ -26,11 +26,8 @@ import { headersValidator } from "../../validators/headers";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { buildBlobBytesHeaders, respondToGetBlobError } from "../blobs/getBlob";
-import { respondToStatusError } from "../errorResponse";
-import {
-  readKnownTransparencyCheckpoints,
-  respondToTransparencyProofError,
-} from "../transparency/checkpointHeader";
+import { readKnownTransparencyCheckpoints } from "../transparency/checkpointHeader";
+import { respondToDocumentReadError } from "./mutationErrorResponses";
 
 interface DocumentAttachmentsRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
@@ -72,9 +69,11 @@ function registerRecoverableListRoute(
           }),
         );
       } catch (error) {
-        const proofError = respondToTransparencyProofError(c, error);
-        if (proofError) return proofError;
-        return respondToStatusError(c, error, ListDocumentAttachmentsError);
+        return respondToDocumentReadError(
+          c,
+          error,
+          ListDocumentAttachmentsError,
+        );
       }
     },
   );
@@ -87,51 +86,62 @@ function registerRecoverableAttachmentRoutes(
   const { requireAuth, runtime } = deps;
   registerRecoverableListRoute(route, deps);
 
-  route.on(
-    getRecoverableDocumentAttachmentDownloadOperation.method,
-    operationRoutePath(getRecoverableDocumentAttachmentDownloadOperation),
-    requireAuth,
-    pathParamsValidator(
-      getRecoverableDocumentAttachmentDownloadOperation.params,
-    ),
-    async (c) => {
-      c.header("Cache-Control", "no-store");
-      const { blobId, documentId } = c.req.valid("param");
-      try {
+  for (const [operation, respond] of [
+    [
+      getRecoverableDocumentAttachmentDownloadOperation,
+      async (
+        c: Context<SessionEnv>,
+        input: {
+          readonly blobId: string;
+          readonly documentId: string;
+          readonly userId: string;
+        },
+      ) => {
+        c.header("Cache-Control", "no-store");
         return c.json(
-          await getRecoverableDocumentAttachmentDownload(runtime, {
-            blobId,
-            documentId,
-            userId: c.get("session").userId,
-          }),
+          await getRecoverableDocumentAttachmentDownload(runtime, input),
         );
-      } catch (error) {
-        return respondToGetBlobError(c, error);
-      }
-    },
-  );
-
-  route.on(
-    getRecoverableDocumentAttachmentBytesOperation.method,
-    operationRoutePath(getRecoverableDocumentAttachmentBytesOperation),
-    requireAuth,
-    pathParamsValidator(getRecoverableDocumentAttachmentBytesOperation.params),
-    async (c) => {
-      const { blobId, documentId } = c.req.valid("param");
-      try {
-        const blob = await getRecoverableDocumentAttachmentBytes(runtime, {
-          blobId,
-          documentId,
-          userId: c.get("session").userId,
-        });
+      },
+    ],
+    [
+      getRecoverableDocumentAttachmentBytesOperation,
+      async (
+        _c: Context<SessionEnv>,
+        input: {
+          readonly blobId: string;
+          readonly documentId: string;
+          readonly userId: string;
+        },
+      ) => {
+        const blob = await getRecoverableDocumentAttachmentBytes(
+          runtime,
+          input,
+        );
         return new Response(blob.encryptedBytes, {
           headers: buildBlobBytesHeaders(blob),
         });
-      } catch (error) {
-        return respondToGetBlobError(c, error);
-      }
-    },
-  );
+      },
+    ],
+  ] as const) {
+    route.on(
+      operation.method,
+      operationRoutePath(operation),
+      requireAuth,
+      pathParamsValidator(operation.params),
+      async (c) => {
+        const { blobId, documentId } = c.req.valid("param");
+        try {
+          return await respond(c, {
+            blobId,
+            documentId,
+            userId: c.get("session").userId,
+          });
+        } catch (error) {
+          return respondToGetBlobError(c, error);
+        }
+      },
+    );
+  }
 }
 
 export function createDocumentAttachmentsRoute(
@@ -164,9 +174,11 @@ export function createDocumentAttachmentsRoute(
           }),
         );
       } catch (error) {
-        const proofError = respondToTransparencyProofError(c, error);
-        if (proofError) return proofError;
-        return respondToStatusError(c, error, ListDocumentAttachmentsError);
+        return respondToDocumentReadError(
+          c,
+          error,
+          ListDocumentAttachmentsError,
+        );
       }
     },
   );

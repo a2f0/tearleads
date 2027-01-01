@@ -15,6 +15,32 @@ type DocumentMutationOrigin = {
 };
 type Publish = (event: PublishedRealtimeEvent) => Promise<void>;
 
+interface DocumentEventBase {
+  readonly containerPaths?:
+    | Readonly<Record<string, readonly string[]>>
+    | undefined;
+  readonly documentId: string;
+  readonly origin: DocumentMutationOrigin;
+}
+
+type PublishInput<T> = T & { readonly publish: Publish };
+
+interface DocumentMutationCreatedInput extends DocumentEventBase {
+  readonly eventType: DocumentLinkSetEventType;
+  /** The document's KEK target containers after the mutation. */
+  readonly linkedContainerIds: readonly string[];
+  readonly request: DocumentLinkSetMutationRequest;
+}
+
+interface DocumentUpdateCreatedInput extends DocumentEventBase {
+  readonly containerIds: readonly string[];
+  readonly updateIds: readonly string[];
+}
+
+interface DocumentPurgeEventInput extends DocumentEventBase {
+  readonly containerIds: readonly string[];
+}
+
 function toMutableContainerPaths(
   containerPaths: Readonly<Record<string, readonly string[]>> | undefined,
 ): Record<string, string[]> | undefined {
@@ -24,27 +50,16 @@ function toMutableContainerPaths(
   );
 }
 
-export function createDocumentMutationCreatedEvent(input: {
-  readonly containerPaths?:
-    | Readonly<Record<string, readonly string[]>>
-    | undefined;
-  readonly documentId: string;
-  readonly eventType: DocumentLinkSetEventType;
-  /** The document's KEK target containers after the mutation. */
-  readonly linkedContainerIds: readonly string[];
-  readonly origin: DocumentMutationOrigin;
-  readonly request: DocumentLinkSetMutationRequest;
-}): PublishedRealtimeEvent {
-  const mutationTargetContainerId =
-    input.request.targetContainerPathRefs.at(-1)?.containerId;
-  const containerIds = [
-    ...input.linkedContainerIds,
-    ...(mutationTargetContainerId ? [mutationTargetContainerId] : []),
-  ];
+function buildDocumentMutationEvent(
+  input: DocumentEventBase & {
+    readonly containerIds: readonly string[];
+    readonly eventType: DocumentLinkSetEventType | "document.purge";
+  },
+): PublishedRealtimeEvent {
   const containerPaths = toMutableContainerPaths(input.containerPaths);
   return {
     type: "document_mutation_created",
-    containerIds: uniqueSortedStrings(containerIds),
+    containerIds: uniqueSortedStrings(input.containerIds),
     ...(containerPaths === undefined ? {} : { containerPaths }),
     documentId: input.documentId,
     eventType: input.eventType,
@@ -52,17 +67,23 @@ export function createDocumentMutationCreatedEvent(input: {
   };
 }
 
-export async function publishDocumentMutationCreatedEvent(input: {
-  readonly containerPaths?:
-    | Readonly<Record<string, readonly string[]>>
-    | undefined;
-  readonly documentId: string;
-  readonly eventType: DocumentLinkSetEventType;
-  readonly linkedContainerIds: readonly string[];
-  readonly origin: DocumentMutationOrigin;
-  readonly publish: Publish;
-  readonly request: DocumentLinkSetMutationRequest;
-}): Promise<void> {
+export function createDocumentMutationCreatedEvent(
+  input: DocumentMutationCreatedInput,
+): PublishedRealtimeEvent {
+  const mutationTargetContainerId =
+    input.request.targetContainerPathRefs.at(-1)?.containerId;
+  return buildDocumentMutationEvent({
+    ...input,
+    containerIds: [
+      ...input.linkedContainerIds,
+      ...(mutationTargetContainerId ? [mutationTargetContainerId] : []),
+    ],
+  });
+}
+
+export async function publishDocumentMutationCreatedEvent(
+  input: PublishInput<DocumentMutationCreatedInput>,
+): Promise<void> {
   await publishBestEffort(
     input.publish,
     createDocumentMutationCreatedEvent(input),
@@ -70,15 +91,9 @@ export async function publishDocumentMutationCreatedEvent(input: {
   );
 }
 
-export function createDocumentUpdateCreatedEvent(input: {
-  readonly containerIds: readonly string[];
-  readonly containerPaths?:
-    | Readonly<Record<string, readonly string[]>>
-    | undefined;
-  readonly documentId: string;
-  readonly origin: DocumentMutationOrigin;
-  readonly updateIds: readonly string[];
-}): PublishedRealtimeEvent {
+export function createDocumentUpdateCreatedEvent(
+  input: DocumentUpdateCreatedInput,
+): PublishedRealtimeEvent {
   const containerPaths = toMutableContainerPaths(input.containerPaths);
   return {
     type: "document_update_created",
@@ -90,16 +105,9 @@ export function createDocumentUpdateCreatedEvent(input: {
   };
 }
 
-export async function publishDocumentUpdateCreatedEvent(input: {
-  readonly containerIds: readonly string[];
-  readonly containerPaths?:
-    | Readonly<Record<string, readonly string[]>>
-    | undefined;
-  readonly documentId: string;
-  readonly origin: DocumentMutationOrigin;
-  readonly publish: Publish;
-  readonly updateIds: readonly string[];
-}): Promise<void> {
+export async function publishDocumentUpdateCreatedEvent(
+  input: PublishInput<DocumentUpdateCreatedInput>,
+): Promise<void> {
   await publishBestEffort(
     input.publish,
     createDocumentUpdateCreatedEvent(input),
@@ -124,37 +132,54 @@ export async function publishDocumentSyncContainerRekeyEvents(input: {
   });
 }
 
-export function createDocumentPurgeEvent(input: {
-  readonly containerIds: readonly string[];
-  readonly containerPaths?:
-    | Readonly<Record<string, readonly string[]>>
-    | undefined;
-  readonly documentId: string;
-  readonly origin: DocumentMutationOrigin;
-}): PublishedRealtimeEvent {
-  const containerPaths = toMutableContainerPaths(input.containerPaths);
-  return {
-    type: "document_mutation_created",
-    containerIds: uniqueSortedStrings(input.containerIds),
-    ...(containerPaths === undefined ? {} : { containerPaths }),
-    documentId: input.documentId,
+export function createDocumentPurgeEvent(
+  input: DocumentPurgeEventInput,
+): PublishedRealtimeEvent {
+  return buildDocumentMutationEvent({
+    ...input,
     eventType: "document.purge",
-    origin: input.origin,
-  };
+  });
 }
 
-export async function publishDocumentPurgeEvent(input: {
-  readonly containerIds: readonly string[];
-  readonly containerPaths?:
-    | Readonly<Record<string, readonly string[]>>
-    | undefined;
-  readonly documentId: string;
-  readonly origin: DocumentMutationOrigin;
-  readonly publish: Publish;
-}): Promise<void> {
+export async function publishDocumentPurgeEvent(
+  input: PublishInput<DocumentPurgeEventInput>,
+): Promise<void> {
   await publishBestEffort(
     input.publish,
     createDocumentPurgeEvent(input),
     "document purge event",
   );
+}
+
+export async function publishDocumentWriteEvents(input: {
+  readonly containerPaths?:
+    | Readonly<Record<string, readonly string[]>>
+    | undefined;
+  readonly containerRekeys: readonly {
+    readonly ancestorIds?: readonly string[] | undefined;
+    readonly request: ContainerMutationRequest;
+    readonly response: ContainerMutationResponse;
+  }[];
+  readonly documentId: string;
+  readonly insertedUpdateIds: readonly string[];
+  readonly linkedContainerIds: readonly string[];
+  readonly origin: DocumentMutationOrigin;
+  readonly publish: Publish;
+}): Promise<void> {
+  await publishDocumentSyncContainerRekeyEvents({
+    containerRekeys: input.containerRekeys,
+    origin: input.origin,
+    publish: input.publish,
+  });
+  // Broadcast only on newly inserted content; idempotent retries skip peers.
+  if (input.insertedUpdateIds.length > 0) {
+    await publishDocumentUpdateCreatedEvent({
+      containerIds: input.linkedContainerIds,
+      containerPaths: input.containerPaths,
+      documentId: input.documentId,
+      origin: input.origin,
+      publish: input.publish,
+      updateIds: input.insertedUpdateIds,
+    });
+  }
 }
