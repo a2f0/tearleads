@@ -2,17 +2,15 @@
 
 use tearleads_client::ports::{RngPort, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::tombstone_holds::shown_links_sql;
 
 use crate::sync::RecordWriter;
 
-use super::container_metadata_ops::{MetadataEditSpec, persist_container_metadata_edit};
-use super::error::EditingError;
-use super::local_projection_queries::{
-    ProjectionContainerNode, container_node_from_record, query_rows,
+use super::container_metadata_ops::{
+    MetadataEditSpec, edit_container_metadata, writable_container,
 };
-use super::session_types::can_write_effective_access_level;
+use super::error::EditingError;
+use super::local_projection_queries::{ProjectionContainerNode, query_rows};
 
 fn is_hydrated_linked_document<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -124,11 +122,7 @@ pub fn set_container_icon_with_signer<S: StoragePort + ?Sized>(
     claim_signer: Option<&crate::sync::peer_claim::PeerClaimSigner>,
     now_iso: &str,
 ) -> Result<ProjectionContainerNode, EditingError> {
-    let container = get_container(storage, container_id)?
-        .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))?;
-    if !can_write_effective_access_level(&container.effective_access_level) {
-        return Err(EditingError::ReadOnlyAccess(container_id.to_owned()));
-    }
+    let container = writable_container(storage, container_id)?;
     let normalized = super::session_types::normalize_icon_id(icon);
     let current_icon = container.icon.clone();
     let mut mutate = |map: &loro::LoroMap| -> Result<bool, EditingError> {
@@ -157,7 +151,7 @@ pub fn set_container_icon_with_signer<S: StoragePort + ?Sized>(
         }
         Ok(true)
     };
-    let _ = persist_container_metadata_edit(
+    edit_container_metadata(
         storage,
         rng,
         &MetadataEditSpec {
@@ -169,10 +163,7 @@ pub fn set_container_icon_with_signer<S: StoragePort + ?Sized>(
             sync_projection_fields: true,
         },
         &mut mutate,
-    )?;
-    let updated = get_container(storage, container_id)?
-        .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))?;
-    container_node_from_record(storage, &updated)
+    )
 }
 
 /// Sets or clears `primaryDocumentId` inside `container_id`'s encrypted
@@ -217,11 +208,7 @@ pub fn set_container_primary_document_with_signer<S: StoragePort + ?Sized>(
     claim_signer: Option<&crate::sync::peer_claim::PeerClaimSigner>,
     now_iso: &str,
 ) -> Result<ProjectionContainerNode, EditingError> {
-    let container = get_container(storage, container_id)?
-        .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))?;
-    if !can_write_effective_access_level(&container.effective_access_level) {
-        return Err(EditingError::ReadOnlyAccess(container_id.to_owned()));
-    }
+    let container = writable_container(storage, container_id)?;
     if let Some(doc_id) = document_id
         && !is_hydrated_linked_document(storage, container_id, doc_id)?
     {
@@ -246,7 +233,7 @@ pub fn set_container_primary_document_with_signer<S: StoragePort + ?Sized>(
         }
         Ok(true)
     };
-    let _ = persist_container_metadata_edit(
+    edit_container_metadata(
         storage,
         rng,
         &MetadataEditSpec {
@@ -258,9 +245,5 @@ pub fn set_container_primary_document_with_signer<S: StoragePort + ?Sized>(
             sync_projection_fields: false,
         },
         &mut mutate,
-    )?;
-
-    let updated = get_container(storage, container_id)?
-        .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))?;
-    container_node_from_record(storage, &updated)
+    )
 }

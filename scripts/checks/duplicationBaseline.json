@@ -129,7 +129,7 @@
     "packages/core/crates/tearleads-engine/src/backup": 162,
     "packages/core/crates/tearleads-engine/src/backup/tests": 300,
     "packages/core/crates/tearleads-engine/src/blobs": 118,
-    "packages/core/crates/tearleads-engine/src/editing": 566,
+    "packages/core/crates/tearleads-engine/src/editing": 324,
     "packages/core/crates/tearleads-engine/src/editing/tests": 453,
     "packages/core/crates/tearleads-engine/src/keyring": 161,
     "packages/core/crates/tearleads-engine/src/provenance": 237,
