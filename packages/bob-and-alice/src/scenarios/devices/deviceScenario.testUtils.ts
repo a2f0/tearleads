@@ -42,11 +42,31 @@ export async function enrollAdditionalDevice(
   return { device, deviceId };
 }
 
-export async function fetchAuthedJson<T>(
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function readStringField(record: Record<string, unknown>, key: string): string {
+  const value = Reflect.get(record, key);
+  if (typeof value !== "string") {
+    throw new Error(`expected string field '${key}'`);
+  }
+  return value;
+}
+
+function readNumberField(record: Record<string, unknown>, key: string): number {
+  const value = Reflect.get(record, key);
+  if (typeof value !== "number") {
+    throw new Error(`expected number field '${key}'`);
+  }
+  return value;
+}
+
+export async function fetchAuthedJson(
   device: Device,
   path: string,
   init?: { readonly body?: unknown; readonly method?: string },
-): Promise<T> {
+): Promise<unknown> {
   const hasBody = init?.body !== undefined;
   const res = await fetch(`${device.apiOrigin}${path}`, {
     ...(hasBody ? { body: JSON.stringify(init.body) } : {}),
@@ -57,7 +77,7 @@ export async function fetchAuthedJson<T>(
     ...(init?.method ? { method: init.method } : {}),
   });
   expect(res.status).toBe(200);
-  return (await res.json()) as T;
+  return res.json();
 }
 
 export interface ContainerProjectionKekWrap {
@@ -77,23 +97,63 @@ export interface ContainerProjectionKek {
   readonly wraps: readonly ContainerProjectionKekWrap[];
 }
 
+function parseContainerProjectionKek(raw: unknown): ContainerProjectionKek {
+  if (!isRecord(raw)) throw new Error("expected container KEK object");
+  const keyEpochRaw = Reflect.get(raw, "keyEpoch");
+  const wrapsRaw = Reflect.get(raw, "wraps");
+  if (!isRecord(keyEpochRaw) || !Array.isArray(wrapsRaw)) {
+    throw new Error("expected keyEpoch and wraps on container KEK");
+  }
+  const wraps: ContainerProjectionKekWrap[] = wrapsRaw.map((entry) => {
+    if (!isRecord(entry)) throw new Error("expected KEK wrap object");
+    return {
+      kemCipherText: readStringField(entry, "kemCipherText"),
+      recipientId: readStringField(entry, "recipientId"),
+      recipientKeyEpochId: readStringField(entry, "recipientKeyEpochId"),
+      recipientKeyFingerprint: readStringField(
+        entry,
+        "recipientKeyFingerprint",
+      ),
+      recipientKind: readStringField(entry, "recipientKind"),
+      wrappedKey: readStringField(entry, "wrappedKey"),
+    };
+  });
+  return {
+    keyEpoch: {
+      id: readStringField(keyEpochRaw, "id"),
+      keyEpoch: readNumberField(keyEpochRaw, "keyEpoch"),
+    },
+    wraps,
+  };
+}
+
 export async function fetchLatestContainerKek(
   device: Device,
   containerId: string,
 ): Promise<ContainerProjectionKek> {
-  const body = await fetchAuthedJson<{
-    results: Array<{
-      projection?: {
-        containerKeks: ContainerProjectionKek[];
-      };
-    }>;
-  }>(device, "/containers/writer-projections/query", {
-    body: { containerIds: [containerId] },
-    method: "POST",
-  });
-  const latest = body.results[0]?.projection?.containerKeks.at(-1);
-  if (!latest) throw new Error(`missing container KEK for ${containerId}`);
-  return latest;
+  const body = await fetchAuthedJson(
+    device,
+    "/containers/writer-projections/query",
+    {
+      body: { containerIds: [containerId] },
+      method: "POST",
+    },
+  );
+  const results = isRecord(body) ? Reflect.get(body, "results") : undefined;
+  const first = Array.isArray(results) ? results[0] : undefined;
+  const projection = isRecord(first)
+    ? Reflect.get(first, "projection")
+    : undefined;
+  const containerKeks = isRecord(projection)
+    ? Reflect.get(projection, "containerKeks")
+    : undefined;
+  const latest = Array.isArray(containerKeks)
+    ? containerKeks.at(-1)
+    : undefined;
+  if (latest === undefined) {
+    throw new Error(`missing container KEK for ${containerId}`);
+  }
+  return parseContainerProjectionKek(latest);
 }
 
 export async function expectOnlySecretKeyUnwraps(
@@ -139,14 +199,18 @@ export async function expectDeviceSignedPrincipalPolicy(
   principalType: "group" | "organization",
   principalId: string,
 ): Promise<void> {
-  const policyBundle = await fetchAuthedJson<{
-    currentState: { signerDeviceId: string };
-  }>(
+  const policyBundle = await fetchAuthedJson(
     device,
     `/principals/${principalType}/${principalId}/policy?afterVersion=0`,
   );
+  const currentState = isRecord(policyBundle)
+    ? Reflect.get(policyBundle, "currentState")
+    : undefined;
+  if (!isRecord(currentState)) {
+    throw new Error(`expected currentState on ${principalType} policy`);
+  }
   expect(
-    parseArtifactSigner(policyBundle.currentState.signerDeviceId).kind,
+    parseArtifactSigner(readStringField(currentState, "signerDeviceId")).kind,
   ).toBe("device");
 }
 

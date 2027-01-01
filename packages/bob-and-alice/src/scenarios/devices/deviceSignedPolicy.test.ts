@@ -91,11 +91,14 @@ test("enrolled devices sign group policies, leave requests, org-manager revokes,
   const removed = await aliceLaptop.sdk.devices.remove(phoneDeviceId);
   expect(removed.status).toBe("removed");
 
-  const chain = await fetchAuthedJson<{
+  const chain = (await fetchAuthedJson(
+    aliceLaptop,
+    `/auth/device-states/${alice.userId}`,
+  )) as {
     links: Array<{
       state: { signerKind: string; signerDeviceId: string | null };
     }>;
-  }>(aliceLaptop, `/auth/device-states/${alice.userId}`);
+  };
   const latestLink = chain.links.at(-1);
   expect(latestLink?.state.signerKind).toBe("device");
   expect(latestLink?.state.signerDeviceId).not.toBeNull();

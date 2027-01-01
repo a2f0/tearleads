@@ -250,7 +250,10 @@ test("removed device loses access to newly rotated personal root, documents, and
       group.isBuiltin && group.groupId !== aliceDirectory.memberGroupId,
   )?.groupId;
   if (!aliceAdminGroupId) throw new Error("expected alice admin group");
-  const adminPolicy = await fetchAuthedJson<{
+  const adminPolicy = (await fetchAuthedJson(
+    aliceLaptop,
+    `/principals/group/${aliceAdminGroupId}/policy`,
+  )) as {
     currentState: { keyEpoch: number };
     currentMemberEnvelopes: {
       envelopes: Array<{
@@ -261,7 +264,7 @@ test("removed device loses access to newly rotated personal root, documents, and
         wrappedKey: string;
       }>;
     };
-  }>(aliceLaptop, `/principals/group/${aliceAdminGroupId}/policy`);
+  };
   expect(adminPolicy.currentState.keyEpoch).toBeGreaterThanOrEqual(2);
   const aliceAdminEnvelopes =
     adminPolicy.currentMemberEnvelopes.envelopes.filter(

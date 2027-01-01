@@ -146,11 +146,14 @@ test("removed device keeps pre-removal history readable, fails to decrypt post-r
   // epoch-2 user encryption key (different fingerprint from epoch 1), laptop's
   // epoch-2 secret unwraps it, and phone's epoch-1 secret rejects both on
   // recipient-fingerprint check and when ML-KEM decapsulation is forced.
-  const aliceChainBody = await fetchAuthedJson<{
+  const aliceChainBody = (await fetchAuthedJson(
+    bobDevice,
+    `/auth/device-states/${alice.userId}?afterVersion=0`,
+  )) as {
     links: Array<{
       state: { keyEpoch: number; userEncryptionKeyFingerprint: string };
     }>;
-  }>(bobDevice, `/auth/device-states/${alice.userId}?afterVersion=0`);
+  };
   const epoch1Fp = aliceChainBody.links.find((l) => l.state.keyEpoch === 1)
     ?.state.userEncryptionKeyFingerprint;
   const epoch2Fp = aliceChainBody.links.find((l) => l.state.keyEpoch === 2)
