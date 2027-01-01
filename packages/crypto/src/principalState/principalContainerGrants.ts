@@ -5,10 +5,7 @@ import {
 } from "./principalCollectionKeying";
 import type { PrincipalContainerGrant } from "./principalStateTypes";
 
-export const {
-  normalize: normalizePrincipalContainerGrants,
-  root: computePrincipalContainerGrantRoot,
-} = principalCollection<PrincipalContainerGrant>({
+const containerGrants = principalCollection<PrincipalContainerGrant>({
   kind: PrincipalCollectionKind.GRANTS,
   runLength: 2048,
   pick: (grant) => ({
@@ -18,3 +15,6 @@ export const {
   key: (grant) => grant.containerId,
   refuseOversize: refusesOversize("Principal container grants are"),
 });
+
+export const normalizePrincipalContainerGrants = containerGrants.normalize;
+export const computePrincipalContainerGrantRoot = containerGrants.root;

@@ -142,10 +142,7 @@ export function isPrincipalProjectionRole(
 /** Members and projection members are a few dozen characters of JSON each. */
 const SMALL_ITEM_RUN_LENGTH = 2048;
 
-export const {
-  normalize: normalizePrincipalStateMembers,
-  root: computePrincipalMembershipRoot,
-} = principalCollection<PrincipalStateMember>({
+const stateMembers = principalCollection<PrincipalStateMember>({
   kind: PrincipalCollectionKind.MEMBERS,
   runLength: SMALL_ITEM_RUN_LENGTH,
   pick: (member) => ({ userId: member.userId }),
@@ -153,10 +150,10 @@ export const {
   refuseOversize: refusesOversize("Principal state members are"),
 });
 
-export const {
-  normalize: normalizePrincipalProjectionMembers,
-  root: computePrincipalProjectionRoot,
-} = principalCollection<PrincipalProjectionMember>({
+export const normalizePrincipalStateMembers = stateMembers.normalize;
+export const computePrincipalMembershipRoot = stateMembers.root;
+
+const projectionMembers = principalCollection<PrincipalProjectionMember>({
   kind: PrincipalCollectionKind.PROJECTION,
   runLength: SMALL_ITEM_RUN_LENGTH,
   pick: (member) => ({
@@ -167,6 +164,9 @@ export const {
   key: (member) => member.userId,
   refuseOversize: refusesOversize("Principal projection is"),
 });
+
+export const normalizePrincipalProjectionMembers = projectionMembers.normalize;
+export const computePrincipalProjectionRoot = projectionMembers.root;
 
 export function derivePrincipalProjectionMembers(
   members: ReadonlyArray<

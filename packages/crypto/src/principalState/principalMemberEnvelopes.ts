@@ -20,10 +20,7 @@ export class PrincipalMemberEnvelopeValidationError extends PrincipalPolicyValid
  * now that a principal cannot contain another principal. An envelope is about
  * 6.5 KiB of JSON, so 64 of them fit one keying request.
  */
-export const {
-  normalize: normalizePrincipalStateMemberEnvelopes,
-  root: computePrincipalMemberEnvelopesRoot,
-} = principalCollection<PrincipalStateMemberEnvelope>({
+const memberEnvelopes = principalCollection<PrincipalStateMemberEnvelope>({
   kind: PrincipalCollectionKind.MEMBER_ENVELOPES,
   runLength: 64,
   pick: (envelope) => ({
@@ -47,3 +44,6 @@ export const {
       ? new PrincipalMemberEnvelopeValidationError(refusal.message)
       : keyingRefusalToError(refusal),
 });
+
+export const normalizePrincipalStateMemberEnvelopes = memberEnvelopes.normalize;
+export const computePrincipalMemberEnvelopesRoot = memberEnvelopes.root;
