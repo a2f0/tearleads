@@ -44,6 +44,14 @@ function sub(overrides: Record<string, unknown>) {
   };
 }
 
+/** A subscription the store calls `identifier`, managed at `url`. */
+function storeSub(identifier: string, url: string) {
+  return sub({
+    store_subscription_identifier: identifier,
+    management_url: url,
+  });
+}
+
 test("returns null when unconfigured, without calling the API", async () => {
   const { fetchImpl, calls } = fakeFetch([{ body: {} }]);
   expect(
@@ -107,14 +115,8 @@ test("matches this org's subscription by store identifier among several", async 
   const { result } = managementUrlWith(
     [
       page([
-        sub({
-          store_subscription_identifier: "other",
-          management_url: "https://other",
-        }),
-        sub({
-          store_subscription_identifier: "txn-9",
-          management_url: "https://ours",
-        }),
+        storeSub("other", "https://other"),
+        storeSub("txn-9", "https://ours"),
       ]),
     ],
     TXN_9_REF,
@@ -126,15 +128,8 @@ test("returns the org's lapsed subscription over another customer's active one",
   const { result } = managementUrlWith(
     [
       page([
-        sub({
-          gives_access: false,
-          store_subscription_identifier: "txn-9",
-          management_url: "https://ours",
-        }),
-        sub({
-          store_subscription_identifier: "other",
-          management_url: "https://other",
-        }),
+        { ...storeSub("txn-9", "https://ours"), gives_access: false },
+        storeSub("other", "https://other"),
       ]),
     ],
     TXN_9_REF,
@@ -144,14 +139,7 @@ test("returns the org's lapsed subscription over another customer's active one",
 
 test("returns null when the stored id is absent, never falling back", async () => {
   const { result } = managementUrlWith(
-    [
-      page([
-        sub({
-          store_subscription_identifier: "other",
-          management_url: "https://other",
-        }),
-      ]),
-    ],
+    [page([storeSub("other", "https://other")])],
     TXN_9_REF,
   );
   expect(await result).toBeNull();
@@ -159,16 +147,7 @@ test("returns null when the stored id is absent, never falling back", async () =
 
 test("returns null when multiple subscriptions are ambiguous (no id match)", async () => {
   const { result } = managementUrlWith([
-    page([
-      sub({
-        store_subscription_identifier: "a",
-        management_url: "https://a",
-      }),
-      sub({
-        store_subscription_identifier: "b",
-        management_url: "https://b",
-      }),
-    ]),
+    page([storeSub("a", "https://a"), storeSub("b", "https://b")]),
   ]);
   expect(await result).toBeNull();
 });
@@ -176,21 +155,8 @@ test("returns null when multiple subscriptions are ambiguous (no id match)", asy
 test("follows pagination to find the matching subscription", async () => {
   const { calls, result } = managementUrlWith(
     [
-      page(
-        [
-          sub({
-            store_subscription_identifier: "a",
-            management_url: "https://a",
-          }),
-        ],
-        NEXT_PAGE,
-      ),
-      page([
-        sub({
-          store_subscription_identifier: "txn-9",
-          management_url: "https://ours",
-        }),
-      ]),
+      page([storeSub("a", "https://a")], NEXT_PAGE),
+      page([storeSub("txn-9", "https://ours")]),
     ],
     TXN_9_REF,
   );
@@ -208,15 +174,7 @@ test("returns null when nothing gives access or exposes a URL", async () => {
 
 test("does not fall back to a sole subscription from an incomplete list", async () => {
   const { result } = managementUrlWith([
-    page(
-      [
-        sub({
-          store_subscription_identifier: "a",
-          management_url: "https://a",
-        }),
-      ],
-      NEXT_PAGE,
-    ),
+    page([storeSub("a", "https://a")], NEXT_PAGE),
     { body: {}, status: 500 },
   ]);
   expect(await result).toBeNull();
@@ -224,15 +182,7 @@ test("does not fall back to a sole subscription from an incomplete list", async 
 
 test("treats a later-page 404 as incomplete, not a complete empty list", async () => {
   const { result } = managementUrlWith([
-    page(
-      [
-        sub({
-          store_subscription_identifier: "a",
-          management_url: "https://a",
-        }),
-      ],
-      NEXT_PAGE,
-    ),
+    page([storeSub("a", "https://a")], NEXT_PAGE),
     { body: { message: "gone" }, status: 404 },
   ]);
   expect(await result).toBeNull();

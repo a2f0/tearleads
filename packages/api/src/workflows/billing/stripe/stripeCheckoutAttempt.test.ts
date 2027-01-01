@@ -26,21 +26,36 @@ async function addMember(admin: TestUser, organizationId: string) {
   });
 }
 
-test("another buyer's checkout conflicts, and one of two racing buyers wins", async () => {
+type AttemptInput = Parameters<typeof acquireStripeCheckoutAttempt>[0];
+
+/** A new organization's admin, whose checkout attempts `acquire` starts. */
+async function registerBuyer() {
   const { organizationId, user: admin } = await registerBillingOrg();
+  const acquire = (
+    mode: AttemptInput["mode"],
+    plan: AttemptInput["plan"],
+    token: string,
+    now = START,
+  ) =>
+    acquireStripeCheckoutAttempt({
+      mode,
+      now,
+      organizationId,
+      plan,
+      token,
+      userId: admin.userId,
+    });
+  return { acquire, admin, organizationId };
+}
+
+test("another buyer's checkout conflicts, and one of two racing buyers wins", async () => {
+  const { acquire, admin, organizationId } = await registerBuyer();
   const peer = createTestUser();
   await registerUser(peer);
   // Admins are Members too, so the roster is two.
   await addUserToAdminGroup({ actor: admin, member: peer, organizationId });
   const attempts = await Promise.allSettled([
-    acquireStripeCheckoutAttempt({
-      mode: "inline",
-      now: START,
-      organizationId,
-      plan: TEAM_5,
-      token: "inline-token",
-      userId: admin.userId,
-    }),
+    acquire("inline", TEAM_5, "inline-token"),
     acquireStripeCheckoutAttempt({
       mode: "hosted",
       now: START,
@@ -61,42 +76,24 @@ test("another buyer's checkout conflicts, and one of two racing buyers wins", as
 });
 
 test("the same buyer's other way to pay rotates the attempt", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-  const acquire = (mode: "hosted" | "inline", token: string) =>
-    acquireStripeCheckoutAttempt({
-      mode,
-      now: START,
-      organizationId,
-      plan: SOLO,
-      token,
-      userId: admin.userId,
-    });
-
+  const { acquire } = await registerBuyer();
   // The buyer leaves the form for Stripe's page, then comes back to it.
-  expect((await acquire("inline", "inline-1")).attemptId).toBe("inline-1");
-  expect((await acquire("hosted", "hosted-1")).attemptId).toBe("hosted-1");
-  expect((await acquire("inline", "inline-2")).attemptId).toBe("inline-2");
+  expect((await acquire("inline", SOLO, "inline-1")).attemptId).toBe(
+    "inline-1",
+  );
+  expect((await acquire("hosted", SOLO, "hosted-1")).attemptId).toBe(
+    "hosted-1",
+  );
+  expect((await acquire("inline", SOLO, "inline-2")).attemptId).toBe(
+    "inline-2",
+  );
 });
 
 test("same-mode concurrent retries reuse one durable token", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
+  const { acquire } = await registerBuyer();
   const [first, second] = await Promise.all([
-    acquireStripeCheckoutAttempt({
-      mode: "inline",
-      now: START,
-      organizationId,
-      plan: SOLO,
-      token: "first-token",
-      userId: admin.userId,
-    }),
-    acquireStripeCheckoutAttempt({
-      mode: "inline",
-      now: START,
-      organizationId,
-      plan: SOLO,
-      token: "second-token",
-      userId: admin.userId,
-    }),
+    acquire("inline", SOLO, "first-token"),
+    acquire("inline", SOLO, "second-token"),
   ]);
   expect(first.attemptId).toBe(second.attemptId);
   expect(first.seatQuantity).toBe(1);
@@ -104,29 +101,13 @@ test("same-mode concurrent retries reuse one durable token", async () => {
 });
 
 test("choosing another plan rotates the buyer's inline attempt once", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-  const first = await acquireStripeCheckoutAttempt({
-    mode: "inline",
-    now: START,
-    organizationId,
-    plan: SOLO,
-    token: "solo-token",
-    userId: admin.userId,
-  });
-  const acquire = (token: string) =>
-    acquireStripeCheckoutAttempt({
-      mode: "inline",
-      now: ONE_MINUTE_LATER,
-      organizationId,
-      plan: TEAM_5,
-      token,
-      userId: admin.userId,
-    });
+  const { acquire } = await registerBuyer();
+  const first = await acquire("inline", SOLO, "solo-token");
 
   expect(first.seatQuantity).toBe(1);
   const [left, right] = await Promise.all([
-    acquire("left-token"),
-    acquire("right-token"),
+    acquire("inline", TEAM_5, "left-token", ONE_MINUTE_LATER),
+    acquire("inline", TEAM_5, "right-token", ONE_MINUTE_LATER),
   ]);
   expect(left).toEqual(right);
   expect(left.seatQuantity).toBe(5);
@@ -134,64 +115,32 @@ test("choosing another plan rotates the buyer's inline attempt once", async () =
 });
 
 test("a roster that grows within the chosen plan keeps the attempt", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-  const first = await acquireStripeCheckoutAttempt({
-    mode: "hosted",
-    now: START,
-    organizationId,
-    plan: TEAM_5,
-    token: "team-token",
-    userId: admin.userId,
-  });
+  const { acquire, admin, organizationId } = await registerBuyer();
+  const first = await acquire("hosted", TEAM_5, "team-token");
   await addMember(admin, organizationId);
 
-  const retry = await acquireStripeCheckoutAttempt({
-    mode: "hosted",
-    now: ONE_MINUTE_LATER,
-    organizationId,
-    plan: TEAM_5,
-    token: "unused",
-    userId: admin.userId,
-  });
+  const retry = await acquire("hosted", TEAM_5, "unused", ONE_MINUTE_LATER);
   expect(retry.attemptId).toBe(first.attemptId);
 });
 
 test("a hosted attempt for another plan rotates", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-  await acquireStripeCheckoutAttempt({
-    mode: "hosted",
-    now: START,
-    organizationId,
-    plan: SOLO,
-    token: "hosted-solo",
-    userId: admin.userId,
-  });
+  const { acquire } = await registerBuyer();
+  await acquire("hosted", SOLO, "hosted-solo");
 
-  const rotated = await acquireStripeCheckoutAttempt({
-    mode: "hosted",
-    now: ONE_MINUTE_LATER,
-    organizationId,
-    plan: TEAM_5,
-    token: "hosted-team",
-    userId: admin.userId,
-  });
+  const rotated = await acquire(
+    "hosted",
+    TEAM_5,
+    "hosted-team",
+    ONE_MINUTE_LATER,
+  );
   expect(rotated).toMatchObject({ attemptId: "hosted-team", seatQuantity: 5 });
 });
 
 test("a plan the roster has outgrown is refused and reserves nothing", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
+  const { acquire, admin, organizationId } = await registerBuyer();
   await addMember(admin, organizationId);
 
-  await expect(
-    acquireStripeCheckoutAttempt({
-      mode: "inline",
-      now: START,
-      organizationId,
-      plan: SOLO,
-      token: "unused",
-      userId: admin.userId,
-    }),
-  ).rejects.toMatchObject({
+  await expect(acquire("inline", SOLO, "unused")).rejects.toMatchObject({
     code: "billing_checkout_plan_unavailable",
     status: 409,
   });
@@ -201,7 +150,7 @@ test("a plan the roster has outgrown is refused and reserves nothing", async () 
 });
 
 test("checkout rejects an effective roster above the largest tier", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
+  const { acquire, admin, organizationId } = await registerBuyer();
   await addSyntheticEffectiveOrganizationMembers({
     actor: admin,
     count: 10,
@@ -209,14 +158,7 @@ test("checkout rejects an effective roster above the largest tier", async () => 
   });
 
   await expect(
-    acquireStripeCheckoutAttempt({
-      mode: "inline",
-      now: START,
-      organizationId,
-      plan: SOLO,
-      token: "oversized-roster-token",
-      userId: admin.userId,
-    }),
+    acquire("inline", SOLO, "oversized-roster-token"),
   ).rejects.toMatchObject({
     code: "billing_roster_over_capacity",
     message:
@@ -226,35 +168,24 @@ test("checkout rejects an effective roster above the largest tier", async () => 
 });
 
 test("hosted retries reuse the Session until Stripe's minimum expiry, then rotate", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-  const first = await acquireStripeCheckoutAttempt({
-    mode: "hosted",
-    now: START,
-    organizationId,
-    plan: SOLO,
-    token: "hosted-first",
-    userId: admin.userId,
-  });
-  const retry = await acquireStripeCheckoutAttempt({
-    mode: "hosted",
-    now: new Date("2030-01-01T00:13:59.000Z"),
-    organizationId,
-    plan: SOLO,
-    token: "unused",
-    userId: admin.userId,
-  });
+  const { acquire } = await registerBuyer();
+  const first = await acquire("hosted", SOLO, "hosted-first");
+  const retry = await acquire(
+    "hosted",
+    SOLO,
+    "unused",
+    new Date("2030-01-01T00:13:59.000Z"),
+  );
   expect(retry.attemptId).toBe(first.attemptId);
   expect(retry.providerExpiresAt).toEqual(new Date("2030-01-01T00:45:00.000Z"));
 
   // Too little of the Session is left (inside the 31m safety margin) to finish paying on: a new one.
-  const rotated = await acquireStripeCheckoutAttempt({
-    mode: "hosted",
-    now: new Date("2030-01-01T00:14:00.000Z"),
-    organizationId,
-    plan: SOLO,
-    token: "hosted-next",
-    userId: admin.userId,
-  });
+  const rotated = await acquire(
+    "hosted",
+    SOLO,
+    "hosted-next",
+    new Date("2030-01-01T00:14:00.000Z"),
+  );
   expect(rotated.attemptId).toBe("hosted-next");
   expect(rotated.providerExpiresAt).toEqual(
     new Date("2030-01-01T00:59:00.000Z"),

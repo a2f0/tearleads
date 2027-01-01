@@ -36,33 +36,33 @@ test("createCheckoutSession stamps org metadata onto the subscription", async ()
     id: "cs_1",
     url: "https://checkout.stripe.com/pay/cs_1",
   });
-  const body = requests[1]?.body ?? "";
   expect(requests[1]?.url).toContain("/v1/checkout/sessions");
   // Purely org-scoped: an org's attempts collapse onto one session.
   expect(requests[1]?.headers.get("Idempotency-Key")).toBe(
     "checkout-session:org-1:attempt-hosted-1",
   );
-  // The return URL is canonicalized (query dropped) so the stable success_url
-  // params match the reused org key.
-  expect(body).toContain(
-    `success_url=${encodeURIComponent("https://app.example/billing")}`,
-  );
-  expect(body).not.toContain("tab%3Devents");
-  expect(body).toContain("mode=subscription");
-  expect(body).toContain("customer=cus_1");
-  // The subscription MUST carry orgId/userId so the webhook can associate it
-  // and findLiveOrgSubscription can later resolve it for cancel/portal.
-  expect(body).toContain(
-    `${encodeURIComponent("subscription_data[metadata][orgId]")}=org-1`,
-  );
-  expect(body).toContain(
-    `${encodeURIComponent("subscription_data[metadata][userId]")}=user-1`,
-  );
-  // The Session itself names its attempt, so a later attempt can tell which
-  // Sessions it must expire.
-  expect(body).toContain(
-    `${encodeURIComponent("metadata[checkoutAttemptId]")}=attempt-hosted-1`,
-  );
+  expect(
+    Object.fromEntries(new URLSearchParams(requests[1]?.body ?? "")),
+  ).toEqual({
+    // The return URL is canonicalized (query dropped) so the stable success_url
+    // params match the reused org key.
+    cancel_url: "https://app.example/billing",
+    customer: "cus_1",
+    expires_at: String(Date.parse("2030-01-01T00:45:00.000Z") / 1_000),
+    "line_items[0][price]": "price_sync",
+    "line_items[0][quantity]": "1",
+    // The Session itself names its attempt, so a later attempt can tell which
+    // Sessions it must expire.
+    "metadata[checkoutAttemptId]": "attempt-hosted-1",
+    mode: "subscription",
+    "subscription_data[metadata][billingTier]": "team_5",
+    "subscription_data[metadata][checkoutAttemptId]": "attempt-hosted-1",
+    // The subscription MUST carry orgId/userId so the webhook can associate it
+    // and findLiveOrgSubscription can later resolve it for cancel/portal.
+    "subscription_data[metadata][orgId]": "org-1",
+    "subscription_data[metadata][userId]": "user-1",
+    success_url: "https://app.example/billing",
+  });
 });
 
 test("createCheckoutSession is null without price/secret config", async () => {
