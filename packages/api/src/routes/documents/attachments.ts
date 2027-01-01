@@ -79,6 +79,42 @@ function registerRecoverableListRoute(
   );
 }
 
+interface RecoverableBlobRequest {
+  readonly blobId: string;
+  readonly documentId: string;
+  readonly userId: string;
+}
+
+function registerRecoverableBlobOperation(
+  route: Hono<SessionEnv>,
+  requireAuth: MiddlewareHandler<SessionEnv>,
+  operation:
+    | typeof getRecoverableDocumentAttachmentDownloadOperation
+    | typeof getRecoverableDocumentAttachmentBytesOperation,
+  handle: (
+    input: RecoverableBlobRequest,
+    c: Context<SessionEnv>,
+  ) => Promise<Response>,
+) {
+  route.on(
+    operation.method,
+    operationRoutePath(operation),
+    requireAuth,
+    pathParamsValidator(operation.params),
+    async (c) => {
+      const { blobId, documentId } = c.req.valid("param");
+      try {
+        return await handle(
+          { blobId, documentId, userId: c.get("session").userId },
+          c,
+        );
+      } catch (error) {
+        return respondToGetBlobError(c, error);
+      }
+    },
+  );
+}
+
 function registerRecoverableAttachmentRoutes(
   route: Hono<SessionEnv>,
   deps: DocumentAttachmentsRouteDeps,
@@ -86,62 +122,29 @@ function registerRecoverableAttachmentRoutes(
   const { requireAuth, runtime } = deps;
   registerRecoverableListRoute(route, deps);
 
-  for (const [operation, respond] of [
-    [
-      getRecoverableDocumentAttachmentDownloadOperation,
-      async (
-        c: Context<SessionEnv>,
-        input: {
-          readonly blobId: string;
-          readonly documentId: string;
-          readonly userId: string;
-        },
-      ) => {
-        c.header("Cache-Control", "no-store");
-        return c.json(
-          await getRecoverableDocumentAttachmentDownload(runtime, input),
-        );
-      },
-    ],
-    [
-      getRecoverableDocumentAttachmentBytesOperation,
-      async (
-        _c: Context<SessionEnv>,
-        input: {
-          readonly blobId: string;
-          readonly documentId: string;
-          readonly userId: string;
-        },
-      ) => {
-        const blob = await getRecoverableDocumentAttachmentBytes(
-          runtime,
-          input,
-        );
-        return new Response(blob.encryptedBytes, {
-          headers: buildBlobBytesHeaders(blob),
-        });
-      },
-    ],
-  ] as const) {
-    route.on(
-      operation.method,
-      operationRoutePath(operation),
-      requireAuth,
-      pathParamsValidator(operation.params),
-      async (c) => {
-        const { blobId, documentId } = c.req.valid("param");
-        try {
-          return await respond(c, {
-            blobId,
-            documentId,
-            userId: c.get("session").userId,
-          });
-        } catch (error) {
-          return respondToGetBlobError(c, error);
-        }
-      },
-    );
-  }
+  registerRecoverableBlobOperation(
+    route,
+    requireAuth,
+    getRecoverableDocumentAttachmentDownloadOperation,
+    async (input, c) => {
+      c.header("Cache-Control", "no-store");
+      return c.json(
+        await getRecoverableDocumentAttachmentDownload(runtime, input),
+      );
+    },
+  );
+
+  registerRecoverableBlobOperation(
+    route,
+    requireAuth,
+    getRecoverableDocumentAttachmentBytesOperation,
+    async (input) => {
+      const blob = await getRecoverableDocumentAttachmentBytes(runtime, input);
+      return new Response(blob.encryptedBytes, {
+        headers: buildBlobBytesHeaders(blob),
+      });
+    },
+  );
 }
 
 export function createDocumentAttachmentsRoute(

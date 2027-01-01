@@ -255,8 +255,6 @@ export async function enrollSiblingDeviceSigners(
     );
     return {
       deviceASigner: buildDeviceSigner(deviceA, stateHash2, deviceAFingerprint),
-      deviceB,
-      deviceBFingerprint,
       deviceBSigner: buildDeviceSigner(deviceB, stateHash2, deviceBFingerprint),
       stateHash2,
     };

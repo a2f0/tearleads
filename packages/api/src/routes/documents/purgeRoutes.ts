@@ -25,10 +25,7 @@ import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { toPrincipalHistoryPreparationResponse } from "../principals/preparationResponse";
-import {
-  readKnownTransparencyCheckpoints,
-  respondToTransparencyProofError,
-} from "../transparency/checkpointHeader";
+import { readKnownTransparencyCheckpoints } from "../transparency/checkpointHeader";
 import {
   invalidDocumentIdResponse,
   respondToDocumentMutationFailure,
@@ -45,8 +42,6 @@ function respondToDocumentPurgeError(
   c: Context<SessionEnv>,
   error: unknown,
 ): Response {
-  const proofError = respondToTransparencyProofError(c, error);
-  if (proofError) return proofError;
   return (
     toPrincipalHistoryPreparationResponse(error) ??
     respondToDocumentMutationFailure(c, error)

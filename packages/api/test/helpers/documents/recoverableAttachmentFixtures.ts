@@ -264,6 +264,7 @@ export async function seedBulkDetachedRecoverableBindings(input: {
       slotId: "slot-target",
     });
 
+  // Insert active binding briefly to derive valid blob KEK targets, then detach.
   await db.insert(attachmentBindings).values({
     attachmentEventHash: eventHash,
     blobId: blob.id,
@@ -296,6 +297,7 @@ export async function seedBulkDetachedRecoverableBindings(input: {
       slotId: "slot-flood",
     })),
   );
+  // Make the target binding the oldest detachment (#noiseCount + 1).
   await db
     .update(attachmentBindings)
     .set({ detachedAt: new Date(input.baseMs - (input.noiseCount + 1) * 1000) })
