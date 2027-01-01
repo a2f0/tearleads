@@ -7,6 +7,7 @@ import {
   UNKNOWN_WRITER,
   UNPROVEN_WRITER,
 } from "../../../../test/helpers/rowWriters";
+import { makeReading } from "../../../../test/helpers/trackers/trackerRowFixtures";
 import type { RowWriterResolver } from "../../../stores/documents/useDocumentRowWriters";
 import { BloodPressureFields } from "../../blood-pressure/BloodPressure";
 import type { BloodPressureReadingRow } from "../../blood-pressure/bloodPressureReadings";
@@ -27,26 +28,6 @@ afterEach(() => {
   // would otherwise be the next test's starting state.
   globalThis.localStorage.clear();
 });
-
-function makeReading(
-  overrides: Partial<BloodPressureReadingRow> & { id: string },
-): BloodPressureReadingRow {
-  return {
-    createdAt: "",
-    createdBy: "",
-    createdByPeer: null,
-    diastolic: "",
-    fieldEditors: {},
-    measuredAt: "",
-    notes: "",
-    pulse: "",
-    systolic: "",
-    updatedAt: "",
-    updatedBy: "",
-    updatedByPeer: null,
-    ...overrides,
-  };
-}
 
 const readings: BloodPressureReadingRow[] = [
   makeReading({
