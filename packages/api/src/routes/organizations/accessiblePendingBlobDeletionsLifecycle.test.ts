@@ -4,13 +4,8 @@ import {
   accessManifestContainerGrantProjection,
   attachmentBindings,
 } from "@tearleads/api-shared/schema";
-import { toFingerprint } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { isRegistrationResponse } from "@tearleads/validators/response";
 import { and, eq, isNull } from "drizzle-orm";
-import invariant from "invariant";
-import { submitRegistration } from "../../../test/helpers/api";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   accessiblePendingDeletionPath,
   authHeaders,
@@ -27,28 +22,30 @@ import {
   addMemberGroupUser,
   removeMemberGroupUser,
 } from "../../../test/helpers/organizations/organizationMember";
-import { registeredUser } from "../../../test/helpers/registerUser";
+import {
+  registerAndAuthenticateWithRosterProfile,
+  registeredUser,
+} from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { runListAccessiblePendingBlobDeletionsWorkflow } from "../../workflows/blobs/accessiblePendingDeletions";
 
 test("revocation, new grants and organization departure take effect immediately on subsequent pages", async () => {
   const f = await setupSharedPendingDeletionOrgFixture();
-  const blob1 = await seedDetachedBlobForDocument({
-    blobId: "10000000-0000-4000-8000-000000000001",
-    documentId: f.docA.documentId,
-    organizationId: f.organizationId,
-  });
-  const blob2 = await seedDetachedBlobForDocument({
-    blobId: "10000000-0000-4000-8000-000000000002",
-    documentId: f.docA.documentId,
-    organizationId: f.organizationId,
-  });
-  const blob3 = await seedDetachedBlobForDocument({
-    blobId: "10000000-0000-4000-8000-000000000003",
-    documentId: f.docA.documentId,
-    organizationId: f.organizationId,
-  });
+  const [blob1, blob2, blob3] = await Promise.all(
+    [
+      "10000000-0000-4000-8000-000000000001",
+      "10000000-0000-4000-8000-000000000002",
+      "10000000-0000-4000-8000-000000000003",
+    ].map((blobId) =>
+      seedDetachedBlobForDocument({
+        blobId,
+        documentId: f.docA.documentId,
+        organizationId: f.organizationId,
+      }),
+    ),
+  );
+  if (!blob1 || !blob2 || !blob3) throw new Error("Expected seeded blobs");
 
   const page1 = await fetchAccessiblePendingDeletionsPage(
     f.organizationId,
@@ -251,55 +248,31 @@ test("pagination skips rejected candidates and resumes cleanly across a scan-cap
 
 test("ordinary organization members see pending deletions for peer roster-profile blobs", async () => {
   const owner = createTestUser();
-  owner.fingerprint = await toFingerprint(owner.signing.signingPublicKey);
-  const regRes = await submitRegistration(
-    owner.signing.signingPublicKey,
-    owner.signing.signingPrivateKey,
-    owner.kem.publicKey,
-    {
-      device: owner.device,
-      includeRosterProfileDocument: true,
-      onGenesisStateHash: (stateHash) => {
-        owner.userDeviceStateHash = stateHash;
-        owner.userKeyEpoch = 1;
-      },
-      userKeyEpochSecret: owner.userKeyEpochSecret,
-    },
-  );
-  expect(regRes.status, await regRes.clone().text()).toBe(200);
-  const registered = await regRes.json();
-  invariant(
-    isRegistrationResponse(registered),
-    "expected registration response",
-  );
-  owner.userId = registered.userId;
-  owner.rootContainerId = registered.rootContainerId;
-  await authenticate(owner);
+  const { organizationId, rosterProfileDocumentId: ownerProfileDocId } =
+    await registerAndAuthenticateWithRosterProfile(owner);
 
   const member = await registeredUser();
   const outsider = await registeredUser();
   await addMemberGroupUser({
     actor: owner,
     memberUserId: member.userId,
-    organizationId: registered.organizationId,
+    organizationId,
   });
 
-  const ownerProfileDocId = registered.rosterProfileDocumentId;
-  invariant(ownerProfileDocId, "expected provisioned roster profile document");
   const rosterBlob = await seedDetachedBlobForDocument({
     documentId: ownerProfileDocId,
-    organizationId: registered.organizationId,
+    organizationId,
     slotId: "avatar",
   });
 
   const memberPage = await fetchAccessiblePendingDeletionsPage(
-    registered.organizationId,
+    organizationId,
     member,
   );
   expect(memberPage.blobs.map((b) => b.blobId)).toEqual([rosterBlob.blobId]);
 
   const outsiderRes = await routeApp.request(
-    accessiblePendingDeletionPath(registered.organizationId),
+    accessiblePendingDeletionPath(organizationId),
     { headers: authHeaders(outsider) },
   );
   expect(outsiderRes.status).toBe(403);

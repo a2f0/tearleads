@@ -165,20 +165,36 @@ test("lifting a requirement keeps sessions that passed a second factor", async (
   );
 });
 
-test("disabled roster members are excluded from two-factor standing and cannot be toggled", async () => {
-  const { actor, member, memberOrganizationId, organizationId } =
-    await organizationWithMember();
-
+async function organizationWithTwoFactorRequiredMember() {
+  const fixture = await organizationWithMember();
   expect(
     (
       await setRequirement({
-        organizationId,
+        organizationId: fixture.organizationId,
         required: true,
-        token: actor.token,
-        userId: member.userId,
+        token: fixture.actor.token,
+        userId: fixture.member.userId,
       })
     ).status,
   ).toBe(200);
+  return fixture;
+}
+
+async function expectNoTwoFactorRequirement(
+  token: string,
+  memberOrganizationId: string,
+) {
+  expect(await (await twoFactorRequest(token, "")).json()).toMatchObject({
+    enabled: false,
+    requiredByOrganizationIds: [],
+    sessionVerified: false,
+  });
+  expect((await readModel(memberOrganizationId, token)).status).toBe(200);
+}
+
+test("disabled roster members are excluded from two-factor standing and cannot be toggled", async () => {
+  const { actor, member, memberOrganizationId, organizationId } =
+    await organizationWithTwoFactorRequiredMember();
   // Simulate a legacy disabled row that still carries twoFactorRequired=true.
   await db
     .update(organizationRosterEntries)
@@ -195,16 +211,7 @@ test("disabled roster members are excluded from two-factor standing and cannot b
     );
 
   await authenticate(member);
-  expect(await (await twoFactorRequest(member.token, "")).json()).toMatchObject(
-    {
-      enabled: false,
-      requiredByOrganizationIds: [],
-      sessionVerified: false,
-    },
-  );
-  expect((await readModel(memberOrganizationId, member.token)).status).toBe(
-    200,
-  );
+  await expectNoTwoFactorRequirement(member.token, memberOrganizationId);
 
   // Org admin cannot toggle twoFactorRequired or revoke a disabled user's session.
   for (const required of [true, false]) {
@@ -226,17 +233,7 @@ test("disabled roster members are excluded from two-factor standing and cannot b
 
 test("disabling suspends two-factor standing and re-activating revokes unverified sessions immediately", async () => {
   const { actor, member, memberOrganizationId, organizationId } =
-    await organizationWithMember();
-  expect(
-    (
-      await setRequirement({
-        organizationId,
-        required: true,
-        token: actor.token,
-        userId: member.userId,
-      })
-    ).status,
-  ).toBe(200);
+    await organizationWithTwoFactorRequiredMember();
 
   // Remove member via policy-commit so the roster entry transitions to disabled.
   await removeMemberGroupUser({
@@ -248,16 +245,10 @@ test("disabling suspends two-factor standing and re-activating revokes unverifie
   // Member opens an unverified session while disabled; org requirement is absent.
   await authenticate(member);
   const preReactivationToken = member.token;
-  expect(
-    await (await twoFactorRequest(preReactivationToken, "")).json(),
-  ).toMatchObject({
-    enabled: false,
-    requiredByOrganizationIds: [],
-    sessionVerified: false,
-  });
-  expect(
-    (await readModel(memberOrganizationId, preReactivationToken)).status,
-  ).toBe(200);
+  await expectNoTwoFactorRequirement(
+    preReactivationToken,
+    memberOrganizationId,
+  );
 
   // Re-activating the member preserves twoFactorRequired and revokes the
   // pre-reactivation unverified session immediately (no activity-throttle gap).

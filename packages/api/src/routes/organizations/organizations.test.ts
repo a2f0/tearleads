@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationRosterEntries,
-  organizations,
-} from "@tearleads/api-shared/schema";
+import { organizationRosterEntries } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import {
   isOrganizationDataUsageResponse,
@@ -17,6 +14,7 @@ import { seedOrganizationDataUsage } from "../../../test/helpers/organizations/o
 import { loadOrganizationMetadataContainerId } from "../../../test/helpers/organizations/organizationMetadataContainer";
 import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizations/organizationReadModel";
 import { putRosterProfile } from "../../../test/helpers/organizations/organizationRosterProfile";
+import { loadOrganizationGroups } from "../../../test/helpers/principals/principalPolicyFixture";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import { upsertActiveOrganizationRosterEntries } from "../../workflows/organizations/roster";
@@ -222,15 +220,7 @@ test("org manager routes let admins bind an encrypted organization profile docum
 test("organization read model includes the bootstrap Admins group", async () => {
   const actor = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(actor);
-  const [organization] = await db
-    .select({
-      adminGroupId: organizations.adminGroupId,
-      memberGroupId: organizations.memberGroupId,
-    })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
-  invariant(organization, "expected organization row");
+  const organization = await loadOrganizationGroups(organizationId);
 
   const listBody = (
     await loadOrganizationReadModelSnapshot(actor, organizationId)

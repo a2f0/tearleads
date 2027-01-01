@@ -13,15 +13,15 @@ import {
   PrincipalPolicySnapshotPageResponseSchema,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import {
-  createGroupRequest,
-  deleteGroupRequest,
-} from "../../../test/helpers/organizations/organizationGroup";
+import { createOrganizationGroupAndAssert as createOrganizationGroup } from "../../../test/helpers/organizations/groupRouteFixtures";
+import { deleteGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
 import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
+import { createOrganizationWithMember } from "../../../test/helpers/organizations/organizationRosterProfile";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { seedLongPrincipalHistory } from "../../../test/helpers/principals/longPrincipalHistory";
 import { requestAfterPrincipalPreparation } from "../../../test/helpers/principals/principalPreparationRequest";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
 import { requireDirectOrganizationAccess } from "../../workflows/organizations/access";
@@ -37,34 +37,6 @@ function getHistory(
     `/organizations/${organizationId}/policy-history?${new URLSearchParams({ stateHash, ...extra })}`,
     { headers: { Authorization: `Bearer ${actor.token}` } },
   );
-}
-
-async function createOrganizationGroup(input: {
-  actor: TestUser;
-  groupId: string;
-  includeActorAsAdmin?: boolean;
-  name: string;
-  organizationId: string;
-}) {
-  const response = await requestAfterPrincipalPreparation(
-    `/organizations/${input.organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.actor.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(
-        await createGroupRequest({
-          actor: input.actor,
-          groupId: input.groupId,
-          includeActorAsAdmin: input.includeActorAsAdmin,
-          name: input.name,
-        }),
-      ),
-    },
-  );
-  expect(response.status, await response.clone().text()).toBe(200);
 }
 
 /** Statements that reading a page costs beyond its access check. */
@@ -211,16 +183,12 @@ test("a history page's statements do not grow with the groups it cites", async (
 });
 
 test("organization members may read history while outsiders and unauthenticated requests are refused", async () => {
-  const owner = createTestUser();
-  const member = createTestUser();
-  const outsider = createTestUser();
-  await registerAndAuthenticateUsers(owner, member, outsider);
-  const organizationId = await getDefaultOrganizationId(owner.userId);
-  await addMemberGroupUser({
+  const {
     actor: owner,
-    memberUserId: member.userId,
+    member,
     organizationId,
-  });
+  } = await createOrganizationWithMember();
+  const outsider = await registeredUser();
   const state = await getCurrentPrincipalState(
     "organization",
     organizationId,

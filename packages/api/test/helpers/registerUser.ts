@@ -10,12 +10,13 @@ import { authenticate } from "./authenticate";
 
 export interface RegisterUserOptions {
   readonly identityTrustDomain?: string | undefined;
+  readonly includeRosterProfileDocument?: boolean | undefined;
 }
 
-export async function registerUser(
+async function submitUserRegistration(
   user: TestUser,
   options: RegisterUserOptions = {},
-): Promise<string> {
+) {
   user.fingerprint = await toFingerprint(user.signing.signingPublicKey);
 
   const res = await submitRegistration(
@@ -27,6 +28,9 @@ export async function registerUser(
       ...(options.identityTrustDomain === undefined
         ? {}
         : { identityTrustDomain: options.identityTrustDomain }),
+      ...(options.includeRosterProfileDocument
+        ? { includeRosterProfileDocument: true }
+        : {}),
       onGenesisStateHash: (stateHash) => {
         user.userDeviceStateHash = stateHash;
         user.userKeyEpoch = 1;
@@ -44,7 +48,34 @@ export async function registerUser(
   invariant(isRegistrationResponse(body), "expected register response");
   user.userId = body.userId;
   user.rootContainerId = body.rootContainerId;
-  return body.challenge;
+  return body;
+}
+
+export async function registerUser(
+  user: TestUser,
+  options: RegisterUserOptions = {},
+): Promise<string> {
+  return (await submitUserRegistration(user, options)).challenge;
+}
+
+export async function registerAndAuthenticateWithRosterProfile(
+  user: TestUser,
+): Promise<{
+  readonly organizationId: string;
+  readonly rosterProfileDocumentId: string;
+}> {
+  const registered = await submitUserRegistration(user, {
+    includeRosterProfileDocument: true,
+  });
+  await authenticate(user);
+  invariant(
+    registered.rosterProfileDocumentId,
+    "expected provisioned roster profile document",
+  );
+  return {
+    organizationId: registered.organizationId,
+    rosterProfileDocumentId: registered.rosterProfileDocumentId,
+  };
 }
 
 export async function registerAndAuthenticate(

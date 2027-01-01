@@ -8,8 +8,9 @@ async function loadOrganizationReadModel(
   actor: TestUser,
   organizationId: string,
   query: string,
+  app: Pick<typeof routeApp, "request"> = routeApp,
 ) {
-  const response = await routeApp.request(
+  const response = await app.request(
     `/organizations/${organizationId}/read-model${query}`,
     { headers: { Authorization: `Bearer ${actor.token}` } },
   );
@@ -25,8 +26,9 @@ async function loadOrganizationReadModel(
 export async function loadOrganizationReadModelSnapshot(
   actor: TestUser,
   organizationId: string,
+  app: Pick<typeof routeApp, "request"> = routeApp,
 ) {
-  const body = await loadOrganizationReadModel(actor, organizationId, "");
+  const body = await loadOrganizationReadModel(actor, organizationId, "", app);
   invariant(body.mode === "snapshot", "expected a read-model snapshot");
   return body;
 }
@@ -36,12 +38,14 @@ export async function loadOrganizationReadModelDelta(
   actor: TestUser,
   organizationId: string,
   cursor: string,
+  app: Pick<typeof routeApp, "request"> = routeApp,
 ) {
   const query = new URLSearchParams({ cursor }).toString();
   const body = await loadOrganizationReadModel(
     actor,
     organizationId,
     `?${query}`,
+    app,
   );
   invariant(body.mode === "delta", "expected a read-model delta");
   return body;
