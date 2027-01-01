@@ -1,340 +1,112 @@
+import { modelNegativeControls } from "./protocolNegativeControlConfig";
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
 export const ATTACHMENT_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
-  {
-    id: "bind-skips-document-version",
-    module: "formal/tla/blob-attachments/AttachmentBindDocumentVersion.tla",
-    config: "formal/tla/blob-attachments/AttachmentBindDocumentVersion.cfg",
-    constants: { CheckDocumentVersion: "FALSE" },
-    expect: { kind: "invariant", name: "FixtureBindingWasRequested" },
-    why: "A bind checked against an older document must not commit after another device removed its slot.",
-  },
-  {
-    id: "bind-refresh-skips-slot-check",
-    module: "formal/tla/blob-attachments/AttachmentBindDocumentVersion.tla",
-    config: "formal/tla/blob-attachments/AttachmentBindDocumentVersion.cfg",
-    constants: { RecheckOnRefresh: "FALSE" },
-    expect: { kind: "invariant", name: "FixtureBindingWasRequested" },
-    why: "A refused bind may adopt a newer document version only after checking that the slot still asks for its bytes.",
-  },
-  {
-    id: "bind-retries-stale-document-version",
-    module: "formal/tla/blob-attachments/AttachmentBindDocumentVersion.tla",
-    config: "formal/tla/blob-attachments/AttachmentBindDocumentVersion.cfg",
-    constants: { PullOnRefusal: "FALSE", RecheckOnRefresh: "FALSE" },
-    expect: { kind: "liveness", name: "UploadSettles" },
-    why: "An uploader that retries a refused bind without pulling never converges once another device has edited.",
-  },
-  {
-    id: "bind-ignores-cursor",
-    module: "formal/tla/blob-attachments/AttachmentBindDocumentVersion.tla",
-    config: "formal/tla/blob-attachments/AttachmentBindDocumentVersion.cfg",
-    constants: { BindIgnoresCursor: "TRUE" },
-    expect: { kind: "liveness", name: "UploadSettles" },
-    why: "A bind that weighs updates its uploader already voided is refused forever once a writer overclaims a span.",
-  },
-  {
-    id: "bind-cursor-ahead-of-version",
-    module: "formal/tla/blob-attachments/AttachmentBindDocumentVersion.tla",
-    config: "formal/tla/blob-attachments/AttachmentBindDocumentVersion.cfg",
-    constants: { CursorAheadOfVersion: "TRUE" },
-    expect: { kind: "invariant", name: "FixtureBindingWasRequested" },
-    why: "A bind may skip only updates its version holds or its uploader voided, never an edit pulled after the slot check.",
-  },
-  {
-    id: "removed-slot-detach-skips-document-version",
-    module: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla",
-    config: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg",
-    constants: { CheckDocumentVersion: "FALSE" },
-    expect: { kind: "invariant", name: "DetachOnlyRemovedSlot" },
-    why: "A detach read at an older document must not land after another device committed a restore of its slot.",
-  },
-  {
-    id: "removed-slot-detach-skips-bind-version",
-    module: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla",
-    config: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg",
-    constants: { WaitForBindVersion: "FALSE" },
-    expect: { kind: "action", name: "RestoreKeepsBinding" },
-    why: "A restore bound before its content update commits must keep its binding until that update commits.",
-  },
-  {
-    id: "removed-slot-detach-covers-bind-version",
-    module: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla",
-    config: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg",
-    constants: { CoverBindVersion: "TRUE" },
-    expect: { kind: "liveness", name: "RemovedSlotEventuallyUnbound" },
-    why: "A detach whose own version must cover the bind version is refused forever once that version names an op every reader voided.",
-  },
-  {
-    id: "removed-slot-detach-without-peer-ownership",
-    module: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla",
-    config: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg",
-    constants: { PeerOwnership: "FALSE" },
-    expect: { kind: "action", name: "RestoreKeepsBinding" },
-    why: "Without peer ownership, an overclaim on the restorer's peer puts its unsent re-add inside the committed frontier, so a detach lands before that re-add commits.",
-  },
-  {
-    id: "removed-slot-detach-from-unsent-removal",
-    module: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla",
-    config: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg",
-    constants: { DetachFromSyncedView: "FALSE" },
-    expect: { kind: "invariant", name: "DetachOnlyRemovedSlot" },
-    why: "A detach must not cite the remover's own unsent removal, which may never reach the server.",
-  },
-  {
-    id: "removed-slot-detach-only-from-held-copies",
-    module: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla",
-    config: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg",
-    constants: { DetachUnheldSlots: "FALSE" },
-    expect: { kind: "liveness", name: "RemovedSlotEventuallyUnbound" },
-    why: "A removal that reached its device before the slot's bind must still remove that binding once both settle.",
-  },
-  {
-    id: "removed-slot-detach-ignores-cursor",
-    module: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla",
-    config: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg",
-    constants: { DetachIgnoresCursor: "TRUE" },
-    expect: { kind: "liveness", name: "RemovedSlotEventuallyUnbound" },
-    why: "A detach that weighs updates its client already voided is refused forever once a writer overclaims a span.",
-  },
-  {
-    id: "removed-slot-detach-cursor-ahead-of-version",
-    module: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla",
-    config: "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg",
-    constants: { CursorAheadOfVersion: "TRUE" },
-    expect: { kind: "invariant", name: "DetachOnlyRemovedSlot" },
-    why: "A detach may skip only updates its view holds or its client voided, never a restore committed after the read.",
-  },
-  {
-    id: "pending-removal-loses-detach-marker",
-    module: "formal/tla/blob-attachments/PendingAttachmentDetach.tla",
-    config: "formal/tla/blob-attachments/PendingAttachmentDetach.cfg",
-    constants: { KeepPendingMarker: "FALSE" },
-    expect: { kind: "invariant", name: "RemovedBindingHasMarker" },
-    why: "A lost bind response must leave a durable detach marker when its pending-only slot is removed.",
-  },
-  {
-    id: "pending-removal-unmapped-in-open-store",
-    module: "formal/tla/blob-attachments/PendingAttachmentDetach.tla",
-    config: "formal/tla/blob-attachments/PendingAttachmentDetach.cfg",
-    constants: { InstallPendingMarker: "FALSE" },
-    expect: { kind: "invariant", name: "OpenRemovalIsMapped" },
-    why: "The open store must discover a new detach marker without requiring a restart.",
-  },
-  {
-    id: "readd-detaches-foreign-binding",
-    module: "formal/tla/blob-attachments/AttachmentReaddReconcile.tla",
-    config: "formal/tla/blob-attachments/AttachmentReaddReconcile.cfg",
-    constants: { OwnBindingOnly: "FALSE" },
-    expect: { kind: "invariant", name: "ReaddedSameStaysBound" },
-    why: "A detach pass must detach only its own copy's binding: another device binds its re-add before the content update that records it arrives, and detaching that binding leaves the re-add unbound.",
-  },
-  {
-    id: "readd-sighted-binding-kept",
-    module: "formal/tla/blob-attachments/AttachmentReaddReconcile.tla",
-    config: "formal/tla/blob-attachments/AttachmentReaddReconcile.cfg",
-    constants: { DetachSighted: "FALSE" },
-    expect: { kind: "liveness", name: "RemovalEventuallyCleaned" },
-    why: "A binding of another blob still listed after a pull belongs to the removed slot (the copy a replace superseded, or a download the removal overtook) and must be detached, or the removal leaks it.",
-  },
-  {
-    id: "readd-restart-revives-unbound",
-    module: "formal/tla/blob-attachments/AttachmentReaddReconcile.tla",
-    config: "formal/tla/blob-attachments/AttachmentReaddReconcile.cfg",
-    constants: { RestartRebinds: "FALSE" },
-    expect: { kind: "liveness", name: "ReaddedCopyEventuallyBound" },
-    why: "Startup cannot tell whether a detach landed before it stopped, so a same copy committed again must be queued to bind, never revived as held.",
-  },
-  {
-    id: "readd-during-detach-dropped",
-    module: "formal/tla/blob-attachments/AttachmentReaddReconcile.tla",
-    config: "formal/tla/blob-attachments/AttachmentReaddReconcile.cfg",
-    constants: { RecheckAfterDetach: "FALSE" },
-    expect: { kind: "invariant", name: "ReaddedCopyKept" },
-    why: "A copy committed again while its old binding was being detached must be rechecked after the detach lands instead of reclaimed.",
-  },
-  {
-    id: "readd-settled-on-staged-document",
-    module: "formal/tla/blob-attachments/AttachmentReaddReconcile.tla",
-    config: "formal/tla/blob-attachments/AttachmentReaddReconcile.cfg",
-    constants: { SettleOnCommitted: "FALSE" },
-    expect: { kind: "invariant", name: "RebindOnlyCommitted" },
-    why: "A marker settled on a live document that holds a staged re-add queues an upload for a slot whose re-add can still roll back.",
-  },
-  {
-    id: "bind-overwrites-foreign-envelopes",
-    module: "formal/tla/document-sync/blobs/BlobEnvelopeAuthority.tla",
-    config: "formal/tla/document-sync/blobs/BlobEnvelopeAuthority.cfg",
-    constants: { ScopeBindingWrites: "FALSE" },
-    expect: { kind: "invariant", name: "ForeignEnvelopesUnchanged" },
-    why: "Reading one document cannot authorize replacing its envelopes while binding a blob to another document.",
-  },
-  {
-    id: "relink-wraps-fresh-key-to-retired-epoch",
-    module: "formal/tla/document-sync/blobs/BlobEnvelopeAuthority.tla",
-    config: "formal/tla/document-sync/blobs/BlobEnvelopeAuthority.cfg",
-    constants: { VerifyFreshDestination: "FALSE" },
-    expect: { kind: "invariant", name: "FreshKeysUseCurrentEpoch" },
-    why: "Historical keys used for source authentication must not become fresh envelope destinations selected by unsigned server targets.",
-  },
-  {
-    id: "move-reuses-stale-attachment-cache",
-    module: "formal/tla/document-sync/AttachmentKeyReachability.tla",
-    config: "formal/tla/document-sync/AttachmentKeyReachability.cfg",
-    constants: { InvalidateAttachmentCache: "FALSE" },
-    expect: { kind: "invariant", name: "MovePreservesCommittedEnvelopes" },
-    why: "A cached pre-link attachment list regenerates a destination envelope already committed by link, so unlink conflicts on a fresh single-device move.",
-  },
-  {
-    id: "hydration-overwrites-newer-document-intent",
-    module: "formal/tla/document-sync/blobs/AttachmentContentIdentity.tla",
-    config: "formal/tla/document-sync/blobs/AttachmentContentIdentity.cfg",
-    constants: { CheckStoredIntent: "FALSE" },
-    expect: { kind: "action", name: "HeldCopyNeverRegresses" },
-    why: "Reloading a winning slot must not allow an older document view to overwrite the winner on its next hydration attempt.",
-  },
-  {
-    id: "unlink-requires-unavailable-ciphertext",
-    module: "formal/tla/document-sync/AttachmentKeyReachability.tla",
-    config: "formal/tla/document-sync/AttachmentKeyReachability.cfg",
-    constants: { RetainedTargetsNeedCiphertext: "TRUE" },
-    expect: { kind: "liveness", name: "LinkedDocumentCanUnlink" },
-    why: "Removing a retained target must remain possible when attachment ciphertext is unavailable.",
-  },
-  {
-    id: "hydration-keeps-refused-copy",
-    module: "formal/tla/document-sync/blobs/AttachmentContentIdentity.tla",
-    config: "formal/tla/document-sync/blobs/AttachmentContentIdentity.cfg",
-    constants: { RefreshRefusedCopy: "FALSE" },
-    expect: { kind: "action", name: "RefusedCopyReloaded" },
-    why: "After a competing facade wins, a refused hydration must reload its durable slot before the next attempt.",
-  },
-  {
-    id: "link-rejects-retained-wrap",
-    module: "formal/tla/document-sync/AttachmentKeyReachability.tla",
-    config: "formal/tla/document-sync/AttachmentKeyReachability.cfg",
-    constants: { ReuseRetiredWraps: "FALSE" },
-    expect: { kind: "invariant", name: "ReenteredTargetsRemainWritable" },
-    why: "Returning to a retired destination must reuse its retained envelope instead of conflicting with a freshly randomized wrap.",
-  },
-  {
-    id: "link-misses-concurrent-attachment",
-    module: "formal/tla/document-sync/AttachmentKeyReachability.tla",
-    config: "formal/tla/document-sync/AttachmentKeyReachability.cfg",
-    constants: { CheckBindingFrontier: "FALSE" },
-    expect: { kind: "invariant", name: "CurrentReadersCanOpen" },
-    why: "A concurrent binding must be covered before a new destination becomes visible.",
-  },
-  {
-    id: "link-drops-prior-blob-wraps",
-    module: "formal/tla/document-sync/AttachmentKeyReachability.tla",
-    config: "formal/tla/document-sync/AttachmentKeyReachability.cfg",
-    constants: { RetainPriorWraps: "FALSE" },
-    expect: { kind: "invariant", name: "PriorWrapsRetained" },
-    why: "Rewrapping and unlinking must retain earlier encrypted key packages.",
-  },
-  {
-    id: "blob-requires-current-wrap",
-    module: "formal/tla/document-sync/AttachmentKeyReachability.tla",
-    config: "formal/tla/document-sync/AttachmentKeyReachability.cfg",
-    constants: { UseHistoricalKeys: "FALSE" },
-    expect: { kind: "invariant", name: "CurrentReadersCanOpen" },
-    why: "A container rotation must remain readable through its verified historical keyring.",
-  },
-  {
-    id: "attachment-failure-poisons-peers",
-    module: "formal/tla/document-sync/AttachmentKeyReachability.tla",
-    config: "formal/tla/document-sync/AttachmentKeyReachability.cfg",
-    constants: { IsolateHydration: "FALSE" },
-    expect: { kind: "invariant", name: "IndependentHydrationProgress" },
-    why: "One unavailable attachment must not discard independent hydration successes.",
-  },
-  {
-    id: "attachment-accepts-old-content",
-    module: "formal/tla/document-sync/blobs/AttachmentContentIdentity.tla",
-    config: "formal/tla/document-sync/blobs/AttachmentContentIdentity.cfg",
-    constants: { CheckContentDigest: "FALSE" },
-    expect: { kind: "invariant", name: "InstalledBytesMatchIntent" },
-    why: "A valid historical binding can supply bytes different from the current signed document intent.",
-  },
-  {
-    id: "attachment-commits-stale-intent",
-    module: "formal/tla/document-sync/blobs/AttachmentContentIdentity.tla",
-    config: "formal/tla/document-sync/blobs/AttachmentContentIdentity.cfg",
-    constants: { CheckLiveIntent: "FALSE" },
-    expect: { kind: "invariant", name: "InstalledBytesMatchIntent" },
-    why: "The document can replace its attachment while hydration is in flight.",
-  },
-  {
-    id: "attachment-overwrites-competing-copy",
-    module: "formal/tla/document-sync/blobs/AttachmentContentIdentity.tla",
-    config: "formal/tla/document-sync/blobs/AttachmentContentIdentity.cfg",
-    constants: { CompareStoredCopy: "FALSE" },
-    expect: { kind: "action", name: "StaleCopyCannotReplaceWinner" },
-    why: "Another facade can install newer bytes while an older view is still hydrating.",
-  },
-  {
-    id: "reclaim-deletes-held-shared-copy",
-    module: "formal/tla/document-sync/sharing/SharedCopyReclaim.tla",
-    config: "formal/tla/document-sync/sharing/SharedCopyReclaim.cfg",
-    constants: { CheckReferences: "FALSE" },
-    expect: { kind: "invariant", name: "HeldCopyPresent" },
-    why: "Deleting one slot's row must not delete a hydrated copy another slot still holds (#2365 finding 18).",
-  },
-  {
-    id: "reclaim-races-rehydration",
-    module: "formal/tla/document-sync/sharing/SharedCopyReclaim.tla",
-    config: "formal/tla/document-sync/sharing/SharedCopyReclaim.cfg",
-    constants: { LockReclaim: "FALSE" },
-    expect: { kind: "invariant", name: "HeldCopyPresent" },
-    why: "A slot re-hydrated between the reclaim's reference check and its delete must keep its bytes.",
-  },
-  {
-    id: "local-removal-deletes-reset-shared-copy",
-    module: "formal/tla/document-sync/sharing/SharedCopyReclaim.tla",
-    config: "formal/tla/document-sync/sharing/SharedCopyReclaim.cfg",
-    constants: { QueueLocalRemoval: "FALSE" },
-    expect: { kind: "invariant", name: "HeldCopyPresent" },
-    why: "An open store can remove a shared reset upload source in local-only mode while another document still references it (#2485 finding 2).",
-  },
-  {
-    id: "reclaim-ignores-pending-shared-copy",
-    module: "formal/tla/document-sync/sharing/SharedCopyReclaim.tla",
-    config: "formal/tla/document-sync/sharing/SharedCopyReclaim.cfg",
-    constants: { CheckPendingReferences: "FALSE" },
-    expect: { kind: "invariant", name: "HeldCopyPresent" },
-    why: "Reset pending uploads retain the same storage key and must prevent reclamation after the held row is removed.",
-  },
-  {
-    id: "cold-removal-keeps-reset-upload",
-    module: "formal/tla/document-sync/sharing/SharedCopyReclaim.tla",
-    config: "formal/tla/document-sync/sharing/SharedCopyReclaim.cfg",
-    constants: { ResolvePendingRemoval: "FALSE" },
-    expect: { kind: "action", name: "RemovalIsDurable" },
-    why: "A store opened after reset must remove a slot held only as a pending upload, or startup recovery restores it (#2485 finding 2).",
-  },
-  {
-    id: "dropped-upload-leaks-copy",
-    module: "formal/tla/document-sync/sharing/SharedCopyReclaim.tla",
-    config: "formal/tla/document-sync/sharing/SharedCopyReclaim.cfg",
-    constants: { QueueDroppedPending: "FALSE" },
-    expect: { kind: "invariant", name: "UnheldCopyQueued" },
-    why: "Dropping a pending upload can remove a copy's last reference, so it must queue the copy for reclaim (#2485 finding 2).",
-  },
-  {
-    id: "blob-bind-without-source-authority",
-    module: "formal/tla/blob-attachments/BlobSourceAuthority.tla",
-    config: "formal/tla/blob-attachments/BlobSourceAuthority.cfg",
-    constants: { CheckSourceAuthority: "FALSE" },
-    expect: { kind: "invariant", name: "BoundBytesHaveSourceAuthority" },
-    why: "Destination write authority alone cannot authorize reuse of a private existing blob (#2266).",
-  },
-  {
-    id: "blob-bind-without-destination-write",
-    module: "formal/tla/blob-attachments/BlobSourceAuthority.tla",
-    config: "formal/tla/blob-attachments/BlobSourceAuthority.cfg",
-    constants: { CheckDestinationWrite: "FALSE" },
-    expect: { kind: "invariant", name: "DestinationWriteIsRequired" },
-    why: "Binding a blob into a document needs write authority on that destination, whatever the source authority.",
-  },
+  ...modelNegativeControls(
+    "formal/tla/blob-attachments/AttachmentBindDocumentVersion",
+    `
+    bind-skips-document-version | CheckDocumentVersion=FALSE | FixtureBindingWasRequested | A bind checked against an older document must not commit after another device removed its slot.
+    bind-refresh-skips-slot-check | RecheckOnRefresh=FALSE | FixtureBindingWasRequested | A refused bind may adopt a newer document version only after checking that the slot still asks for its bytes.
+    bind-retries-stale-document-version | PullOnRefusal=FALSE, RecheckOnRefresh=FALSE | liveness:UploadSettles | An uploader that retries a refused bind without pulling never converges once another device has edited.
+    bind-ignores-cursor | BindIgnoresCursor=TRUE | liveness:UploadSettles | A bind that weighs updates its uploader already voided is refused forever once a writer overclaims a span.
+    bind-cursor-ahead-of-version | CursorAheadOfVersion=TRUE | FixtureBindingWasRequested | A bind may skip only updates its version holds or its uploader voided, never an edit pulled after the slot check.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/blob-attachments/AttachmentRemovedSlotDetach",
+    `
+    removed-slot-detach-skips-document-version | CheckDocumentVersion=FALSE | DetachOnlyRemovedSlot | A detach read at an older document must not land after another device committed a restore of its slot.
+    removed-slot-detach-skips-bind-version | WaitForBindVersion=FALSE | action:RestoreKeepsBinding | A restore bound before its content update commits must keep its binding until that update commits.
+    removed-slot-detach-covers-bind-version | CoverBindVersion=TRUE | liveness:RemovedSlotEventuallyUnbound | A detach whose own version must cover the bind version is refused forever once that version names an op every reader voided.
+    removed-slot-detach-without-peer-ownership | PeerOwnership=FALSE | action:RestoreKeepsBinding | Without peer ownership, an overclaim on the restorer's peer puts its unsent re-add inside the committed frontier, so a detach lands before that re-add commits.
+    removed-slot-detach-from-unsent-removal | DetachFromSyncedView=FALSE | DetachOnlyRemovedSlot | A detach must not cite the remover's own unsent removal, which may never reach the server.
+    removed-slot-detach-only-from-held-copies | DetachUnheldSlots=FALSE | liveness:RemovedSlotEventuallyUnbound | A removal that reached its device before the slot's bind must still remove that binding once both settle.
+    removed-slot-detach-ignores-cursor | DetachIgnoresCursor=TRUE | liveness:RemovedSlotEventuallyUnbound | A detach that weighs updates its client already voided is refused forever once a writer overclaims a span.
+    removed-slot-detach-cursor-ahead-of-version | CursorAheadOfVersion=TRUE | DetachOnlyRemovedSlot | A detach may skip only updates its view holds or its client voided, never a restore committed after the read.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/blob-attachments/PendingAttachmentDetach",
+    `
+    pending-removal-loses-detach-marker | KeepPendingMarker=FALSE | RemovedBindingHasMarker | A lost bind response must leave a durable detach marker when its pending-only slot is removed.
+    pending-removal-unmapped-in-open-store | InstallPendingMarker=FALSE | OpenRemovalIsMapped | The open store must discover a new detach marker without requiring a restart.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/blob-attachments/AttachmentReaddReconcile",
+    `
+    readd-detaches-foreign-binding | OwnBindingOnly=FALSE | ReaddedSameStaysBound | A detach pass must detach only its own copy's binding: another device binds its re-add before the content update that records it arrives, and detaching that binding leaves the re-add unbound.
+    readd-sighted-binding-kept | DetachSighted=FALSE | liveness:RemovalEventuallyCleaned | A binding of another blob still listed after a pull belongs to the removed slot (the copy a replace superseded, or a download the removal overtook) and must be detached, or the removal leaks it.
+    readd-restart-revives-unbound | RestartRebinds=FALSE | liveness:ReaddedCopyEventuallyBound | Startup cannot tell whether a detach landed before it stopped, so a same copy committed again must be queued to bind, never revived as held.
+    readd-during-detach-dropped | RecheckAfterDetach=FALSE | ReaddedCopyKept | A copy committed again while its old binding was being detached must be rechecked after the detach lands instead of reclaimed.
+    readd-settled-on-staged-document | SettleOnCommitted=FALSE | RebindOnlyCommitted | A marker settled on a live document that holds a staged re-add queues an upload for a slot whose re-add can still roll back.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/document-sync/blobs/BlobEnvelopeAuthority",
+    `
+    bind-overwrites-foreign-envelopes | ScopeBindingWrites=FALSE | ForeignEnvelopesUnchanged | Reading one document cannot authorize replacing its envelopes while binding a blob to another document.
+    relink-wraps-fresh-key-to-retired-epoch | VerifyFreshDestination=FALSE | FreshKeysUseCurrentEpoch | Historical keys used for source authentication must not become fresh envelope destinations selected by unsigned server targets.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/document-sync/AttachmentKeyReachability",
+    `
+    move-reuses-stale-attachment-cache | InvalidateAttachmentCache=FALSE | MovePreservesCommittedEnvelopes | A cached pre-link attachment list regenerates a destination envelope already committed by link, so unlink conflicts on a fresh single-device move.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/document-sync/blobs/AttachmentContentIdentity",
+    `
+    hydration-overwrites-newer-document-intent | CheckStoredIntent=FALSE | action:HeldCopyNeverRegresses | Reloading a winning slot must not allow an older document view to overwrite the winner on its next hydration attempt.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/document-sync/AttachmentKeyReachability",
+    `
+    unlink-requires-unavailable-ciphertext | RetainedTargetsNeedCiphertext=TRUE | liveness:LinkedDocumentCanUnlink | Removing a retained target must remain possible when attachment ciphertext is unavailable.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/document-sync/blobs/AttachmentContentIdentity",
+    `
+    hydration-keeps-refused-copy | RefreshRefusedCopy=FALSE | action:RefusedCopyReloaded | After a competing facade wins, a refused hydration must reload its durable slot before the next attempt.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/document-sync/AttachmentKeyReachability",
+    `
+    link-rejects-retained-wrap | ReuseRetiredWraps=FALSE | ReenteredTargetsRemainWritable | Returning to a retired destination must reuse its retained envelope instead of conflicting with a freshly randomized wrap.
+    link-misses-concurrent-attachment | CheckBindingFrontier=FALSE | CurrentReadersCanOpen | A concurrent binding must be covered before a new destination becomes visible.
+    link-drops-prior-blob-wraps | RetainPriorWraps=FALSE | PriorWrapsRetained | Rewrapping and unlinking must retain earlier encrypted key packages.
+    blob-requires-current-wrap | UseHistoricalKeys=FALSE | CurrentReadersCanOpen | A container rotation must remain readable through its verified historical keyring.
+    attachment-failure-poisons-peers | IsolateHydration=FALSE | IndependentHydrationProgress | One unavailable attachment must not discard independent hydration successes.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/document-sync/blobs/AttachmentContentIdentity",
+    `
+    attachment-accepts-old-content | CheckContentDigest=FALSE | InstalledBytesMatchIntent | A valid historical binding can supply bytes different from the current signed document intent.
+    attachment-commits-stale-intent | CheckLiveIntent=FALSE | InstalledBytesMatchIntent | The document can replace its attachment while hydration is in flight.
+    attachment-overwrites-competing-copy | CompareStoredCopy=FALSE | action:StaleCopyCannotReplaceWinner | Another facade can install newer bytes while an older view is still hydrating.
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/document-sync/sharing/SharedCopyReclaim",
+    `
+    reclaim-deletes-held-shared-copy | CheckReferences=FALSE | HeldCopyPresent | Deleting one slot's row must not delete a hydrated copy another slot still holds (#2365 finding 18).
+    reclaim-races-rehydration | LockReclaim=FALSE | HeldCopyPresent | A slot re-hydrated between the reclaim's reference check and its delete must keep its bytes.
+    local-removal-deletes-reset-shared-copy | QueueLocalRemoval=FALSE | HeldCopyPresent | An open store can remove a shared reset upload source in local-only mode while another document still references it (#2485 finding 2).
+    reclaim-ignores-pending-shared-copy | CheckPendingReferences=FALSE | HeldCopyPresent | Reset pending uploads retain the same storage key and must prevent reclamation after the held row is removed.
+    cold-removal-keeps-reset-upload | ResolvePendingRemoval=FALSE | action:RemovalIsDurable | A store opened after reset must remove a slot held only as a pending upload, or startup recovery restores it (#2485 finding 2).
+    dropped-upload-leaks-copy | QueueDroppedPending=FALSE | UnheldCopyQueued | Dropping a pending upload can remove a copy's last reference, so it must queue the copy for reclaim (#2485 finding 2).
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/blob-attachments/BlobSourceAuthority",
+    `
+    blob-bind-without-source-authority | CheckSourceAuthority=FALSE | BoundBytesHaveSourceAuthority | Destination write authority alone cannot authorize reuse of a private existing blob (#2266).
+    blob-bind-without-destination-write | CheckDestinationWrite=FALSE | DestinationWriteIsRequired | Binding a blob into a document needs write authority on that destination, whatever the source authority.
+    `,
+  ),
 ];
