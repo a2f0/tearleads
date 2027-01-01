@@ -9,6 +9,7 @@ import {
   type SetStateAction,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -111,20 +112,42 @@ function retryPendingIdentity(
   if (pendingIdentityError) retry(pendingIdentityError);
 }
 
-export function useBillingOptions(input: UseBillingOptionsInput): () => void {
-  // A hook instance uses one schedule; production uses the fixed module value.
-  const retryDelaysRef = useRef(input.retryDelaysMs ?? OPTIONS_RETRY_DELAYS_MS);
-  const retryBudgetRef = useRef<OptionsRetryBudget>(null);
+export interface BillingOptionsRetry {
+  readonly retryOptions: () => void;
+  /** A retry the user asked for has not finished loading. */
+  readonly retryingOptions: boolean;
+}
+
+/** Counts the loads asked for, and remembers the last one that finished. */
+function useOptionsLoadGeneration() {
   const [loadGeneration, setLoadGeneration] = useState(0);
+  const [settledGeneration, setSettledGeneration] = useState(0);
   const retryOptions = useCallback(() => {
     setLoadGeneration((current) => current + 1);
   }, []);
+  const retryingOptions = settledGeneration !== loadGeneration;
+  const optionsRetry: BillingOptionsRetry = useMemo(
+    () => ({ retryingOptions, retryOptions }),
+    [retryingOptions, retryOptions],
+  );
+  return { loadGeneration, optionsRetry, setSettledGeneration };
+}
+
+export function useBillingOptions(
+  input: UseBillingOptionsInput,
+): BillingOptionsRetry {
+  // A hook instance uses one schedule; production uses the fixed module value.
+  const retryDelaysRef = useRef(input.retryDelaysMs ?? OPTIONS_RETRY_DELAYS_MS);
+  const retryBudgetRef = useRef<OptionsRetryBudget>(null);
+  const { loadGeneration, optionsRetry, setSettledGeneration } =
+    useOptionsLoadGeneration();
   useEffect(() => {
     const scope = input.currentScope;
     const userId = input.userId;
     if (!scopeMatches(input.scopeRef.current, scope)) return;
     if (!input.canSubscribe || userId === null) {
       input.setOptionsState(emptyOptionsState(scope));
+      setSettledGeneration(loadGeneration);
       return;
     }
     if (!input.actionIdle) return;
@@ -168,6 +191,7 @@ export function useBillingOptions(input: UseBillingOptionsInput): () => void {
           errorKind: optionsErrorKind(pendingIdentityError),
           options: next,
         });
+        setSettledGeneration(loadGeneration);
         retryPendingIdentity(pendingIdentityError, retry);
       } catch (error) {
         if (!isCurrent()) return;
@@ -180,6 +204,7 @@ export function useBillingOptions(input: UseBillingOptionsInput): () => void {
             errorKind: optionsErrorKind(error),
           };
         });
+        setSettledGeneration(loadGeneration);
         retry(error);
       }
     };
@@ -197,6 +222,7 @@ export function useBillingOptions(input: UseBillingOptionsInput): () => void {
     input.setOptionsState,
     input.userId,
     loadGeneration,
+    setSettledGeneration,
   ]);
-  return retryOptions;
+  return optionsRetry;
 }

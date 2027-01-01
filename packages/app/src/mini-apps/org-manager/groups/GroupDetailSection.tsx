@@ -33,6 +33,7 @@ import { PolicyHistorySection } from "../policy-history/PolicyHistory";
 import type { OrgManagerGrantRouteRef, OrgManagerGroupTab } from "../routes";
 import { GroupAddMemberToolbar } from "./GroupAddMemberToolbar";
 import { GroupMembers } from "./GroupMembers";
+import { GROUP_LABELS } from "./groupLabels";
 import { useGroupMemberAction } from "./useGroupMemberAction";
 
 const GROUP_DETAIL_TABS: ReadonlyArray<
@@ -253,25 +254,29 @@ export function GroupDetailSection({
               <MiniAppSectionHeading>
                 {ORG_MANAGER_LABELS.members}
               </MiniAppSectionHeading>
-              <GroupMembers
-                canMutateGroup={canMutateSelectedGroup}
-                // Per group, so an open member menu never carries over to
-                // another group that holds the same user.
-                key={selectedGroup.groupId}
-                members={members?.members ?? []}
-                mutating={mutating}
-                openRosterUser={openRosterUser}
-                profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-                protectedUserId={getProtectedUserId(selectedGroup, directory)}
-                protectSelf={selectedGroup.isBuiltin}
-                removeMember={(removedUserId) =>
-                  void memberAction.remove(removedUserId, () =>
-                    removeMember(removedUserId),
-                  )
-                }
-                removingUserId={memberAction.removingUserId}
-                userId={userId}
-              />
+              {!members && pending ? (
+                <MiniAppStatePanel busy title={GROUP_LABELS.loadingMembers} />
+              ) : (
+                <GroupMembers
+                  canMutateGroup={canMutateSelectedGroup}
+                  // Per group, so an open member menu never carries over to
+                  // another group that holds the same user.
+                  key={selectedGroup.groupId}
+                  members={members?.members ?? []}
+                  mutating={mutating}
+                  openRosterUser={openRosterUser}
+                  profileDisplayNamesByUserId={profileDisplayNamesByUserId}
+                  protectedUserId={getProtectedUserId(selectedGroup, directory)}
+                  protectSelf={selectedGroup.isBuiltin}
+                  removeMember={(removedUserId) =>
+                    void memberAction.remove(removedUserId, () =>
+                      removeMember(removedUserId),
+                    )
+                  }
+                  removingUserId={memberAction.removingUserId}
+                  userId={userId}
+                />
+              )}
             </MiniAppSection>
           </>
         ) : null}
