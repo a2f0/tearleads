@@ -5,6 +5,11 @@ import {
   documentUpdates,
 } from "@tearleads/api-shared/schema";
 import {
+  deviceSignerName,
+  generateUserDeviceKeys,
+  toFingerprint,
+} from "@tearleads/crypto";
+import {
   emptyVersionVector,
   encodeVersionVectorCounters,
 } from "@tearleads/loro";
@@ -13,6 +18,7 @@ import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import { isContainerMutationResponse } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import { routeApp } from "../../../src/routeApp";
+import { commitDeviceChange } from "../auth/userDeviceChain";
 import { authenticate } from "../authenticate";
 import { postDocumentSync } from "../blobs/staleBundleHealKit";
 import { withStoredContainerMutation } from "../containers/storedContainerMutation";
@@ -209,4 +215,55 @@ export async function committedUpdateIds(
     .from(documentUpdates)
     .where(inArray(documentUpdates.id, [...updateIds]));
   return rows.map((row) => row.id);
+}
+
+function buildDeviceSigner(
+  device: TestUser["device"],
+  stateHash: string,
+  keyFingerprint: string,
+): DocumentUpdateSignerOverride {
+  return {
+    deviceName: deviceSignerName({ deviceId: device.deviceId, stateHash }),
+    keyFingerprint,
+    signingPrivateKey: device.signingKeyPair.signingPrivateKey,
+  };
+}
+
+export async function enrollSiblingDeviceSigners(
+  user: TestUser,
+  signedAt = "2026-04-28T12:00:00.000Z",
+) {
+  const deviceA = user.device;
+  const stateHash1 = user.userDeviceStateHash;
+  if (!stateHash1) throw new Error("Expected genesis userDeviceStateHash");
+  const deviceAFingerprint = await toFingerprint(
+    deviceA.signingKeyPair.signingPublicKey,
+  );
+  const deviceASignerBefore = buildDeviceSigner(
+    deviceA,
+    stateHash1,
+    deviceAFingerprint,
+  );
+  const enrollSibling = async () => {
+    const deviceB = generateUserDeviceKeys();
+    const { stateHash: stateHash2 } = await commitDeviceChange(user, {
+      add: deviceB,
+      signedAt,
+    });
+    const deviceBFingerprint = await toFingerprint(
+      deviceB.signingKeyPair.signingPublicKey,
+    );
+    return {
+      deviceASigner: buildDeviceSigner(deviceA, stateHash2, deviceAFingerprint),
+      deviceBSigner: buildDeviceSigner(deviceB, stateHash2, deviceBFingerprint),
+      stateHash2,
+    };
+  };
+  return {
+    deviceA,
+    deviceAFingerprint,
+    deviceASignerBefore,
+    enrollSibling,
+    stateHash1,
+  };
 }

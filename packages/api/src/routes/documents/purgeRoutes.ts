@@ -8,7 +8,6 @@ import type {
   KnownTransparencyCheckpoints,
 } from "@tearleads/validators/request";
 import type {
-  DocumentMutationFailureResponse,
   DocumentPurgeProofResponse,
   DocumentPurgeResponse,
 } from "@tearleads/validators/response";
@@ -21,19 +20,15 @@ import {
 } from "../../services/documents/documentMutations";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { resolveDocumentPurgeWithTransparencyProof } from "../../services/transparency/documentProofAttachment";
-import { isCanonicalLowercaseUuid } from "../../utils/postgresSql";
 import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { toPrincipalHistoryPreparationResponse } from "../principals/preparationResponse";
+import { readKnownTransparencyCheckpoints } from "../transparency/checkpointHeader";
 import {
-  readKnownTransparencyCheckpoints,
-  respondToTransparencyProofError,
-} from "../transparency/checkpointHeader";
-import {
-  documentMutationErrorBody,
-  handleDocumentMutationError,
+  invalidDocumentIdResponse,
+  respondToDocumentMutationFailure,
 } from "./mutationErrorResponses";
 import { publishDocumentPurgeEvent } from "./mutationEvents";
 
@@ -41,6 +36,16 @@ export interface DocumentPurgeRoutesDeps {
   readonly publish: (event: PublishedRealtimeEvent) => Promise<void>;
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
+}
+
+function respondToDocumentPurgeError(
+  c: Context<SessionEnv>,
+  error: unknown,
+): Response {
+  return (
+    toPrincipalHistoryPreparationResponse(error) ??
+    respondToDocumentMutationFailure(c, error)
+  );
 }
 
 async function respondWithDocumentPurge(
@@ -54,9 +59,8 @@ async function respondWithDocumentPurge(
   },
 ) {
   const { documentId } = input;
-  if (!isCanonicalLowercaseUuid(documentId)) {
-    return c.json({ error: "Invalid documentId" }, 400);
-  }
+  const invalidId = invalidDocumentIdResponse(c, documentId);
+  if (invalidId) return invalidId;
   const session = c.get("session");
 
   try {
@@ -87,15 +91,7 @@ async function respondWithDocumentPurge(
         : { ...response, policyEvidence, transparencyProof },
     );
   } catch (error) {
-    const proofError = respondToTransparencyProofError(c, error);
-    if (proofError) return proofError;
-    const preparation = toPrincipalHistoryPreparationResponse(error);
-    if (preparation) return preparation;
-    const result = handleDocumentMutationError(error);
-    return c.json<DocumentMutationFailureResponse>(
-      documentMutationErrorBody(result),
-      result.status,
-    );
+    return respondToDocumentPurgeError(c, error);
   }
 }
 
@@ -120,15 +116,7 @@ async function respondWithDocumentPurgeProof(
       }),
     );
   } catch (error) {
-    const proofError = respondToTransparencyProofError(c, error);
-    if (proofError) return proofError;
-    const preparation = toPrincipalHistoryPreparationResponse(error);
-    if (preparation) return preparation;
-    const result = handleDocumentMutationError(error);
-    return c.json<DocumentMutationFailureResponse>(
-      documentMutationErrorBody(result),
-      result.status,
-    );
+    return respondToDocumentPurgeError(c, error);
   }
 }
 

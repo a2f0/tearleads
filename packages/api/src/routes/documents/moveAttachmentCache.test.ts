@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   buildChildBlobWrapTarget,
@@ -12,8 +11,8 @@ import {
   buildDocumentUnlinkRequest,
   rootDocumentWithChild,
 } from "../../../test/helpers/documents/documentLinkMutation";
+import { withRouteApiClient } from "../../../test/helpers/documents/routeFixtures";
 import { kekStateFromContainerResponse } from "../../../test/helpers/keyingWriterProjectionKit";
-import { routeApp } from "../../routeApp";
 
 test("a warm client moves an uploaded attachment on its first attempt", async () => {
   const {
@@ -27,14 +26,7 @@ test("a warm client moves an uploaded attachment on its first attempt", async ()
     owner,
     root,
   });
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => routeApp.fetch(request),
-  });
-  const client = new ApiClient(server.url.origin);
-  client.setAuthToken(owner.token);
-  try {
+  await withRouteApiClient(owner.token, async (client) => {
     const original = (await client.listDocumentAttachments(document.id))
       ?.attachments[0];
     const sourceTarget = original?.contentKeyBundle.targets[0];
@@ -127,7 +119,5 @@ test("a warm client moves an uploaded attachment on its first attempt", async ()
       linkedContainerIds: [child.containerId],
     });
     expect(projection?.contentKeyBundleStale).toBeUndefined();
-  } finally {
-    await server.stop(true);
-  }
+  });
 }, 20_000);
