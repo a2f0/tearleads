@@ -1,12 +1,12 @@
 //! Which folders go with those that the server says are removed.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::containers::get_container_tombstone;
 use super::intents::CANCELLED_HOLD_KIND;
 use super::listed_places::list_listed_places;
-use super::{RepoError, exec_sql, opt_text, req_text};
+use super::{RepoError, exec_sql, opt_text, req_text, text_binds};
 
 /// Maps each container with an unsynced `container.move` intent to its
 /// server-known origin parent so quarantining an optimistic move destination
@@ -32,7 +32,7 @@ fn load_unsynced_move_origin_parents<S: StoragePort + ?Sized>(
                OR (hold_kind = ?1 AND target_container_id <> '')
              )
            ORDER BY created_at ASC, id ASC"#,
-        vec![SqlValue::Text(CANCELLED_HOLD_KIND.to_owned())],
+        text_binds(&[CANCELLED_HOLD_KIND]),
     )?;
     let mut origins = StringMap::new();
     for row in &res.rows {
@@ -91,7 +91,7 @@ pub(super) fn collect_quarantine_entries<'a, S: StoragePort + ?Sized>(
                      ON t.container_id = c.parent_id AND t.cleared = 0
                )
                SELECT id, fenced_by FROM subtree"#,
-            vec![SqlValue::Text(root_id.to_owned())],
+            text_binds(&[root_id]),
         )?;
         for row in &res.rows {
             if let Some(parent) = opt_text(row, "containers", "fenced_by")? {

@@ -5,7 +5,7 @@
 //! false. The rows alone do not tell which, since a server can have planted either.
 
 use super::watermarks::FULL_RESCAN_REVALIDATION_PREFIX;
-use super::{RepoError, exec_sql, req_text};
+use super::{RepoError, exec_sql, req_text, run_sql, text_binds};
 use crate::ports::{SqlValue, StoragePort};
 
 /// A document that was recorded as deleted in another organization than the one
@@ -95,7 +95,7 @@ pub fn settle_contradicted_deletions<S: StoragePort + ?Sized>(
     found.retain(|it| it.known_organization_id == known_organization_id);
     let now = || SqlValue::Text(now_iso.to_owned());
     for it in &found {
-        let document = || vec![SqlValue::Text(it.document_id.clone())];
+        let document = || text_binds(&[&it.document_id]);
         if is_false {
             for sql in [
                 r#"DELETE FROM "document_purge_checkpoints" WHERE document_id = ?1"#,
@@ -103,23 +103,20 @@ pub fn settle_contradicted_deletions<S: StoragePort + ?Sized>(
                      sync_failure_message = NULL, sync_failure_attempted_at = NULL
                    WHERE document_id = ?1 AND sync_failure_code = 'remotely_purged'"#,
             ] {
-                let _ = exec_sql(storage, sql, document())?;
+                run_sql(storage, sql, document())?;
             }
             // Drop every foreign document checkpoint (named or third-party planted)
             // while keeping the verified checkpoint in `known_organization_id`.
-            let _ = exec_sql(
+            run_sql(
                 storage,
                 r#"DELETE FROM "access_manifest_checkpoints"
                    WHERE object_kind = 'document'
                      AND object_id = ?1
                      AND organization_id <> ?2"#,
-                vec![
-                    SqlValue::Text(it.document_id.clone()),
-                    SqlValue::Text(known_organization_id.to_owned()),
-                ],
+                text_binds(&[&it.document_id, known_organization_id]),
             )?;
         }
-        let _ = exec_sql(
+        run_sql(
             storage,
             r#"INSERT OR IGNORE INTO "local_repairs" (name, repaired_at)
                VALUES (?1, unixepoch(?2) * 1000)"#,
@@ -128,7 +125,7 @@ pub fn settle_contradicted_deletions<S: StoragePort + ?Sized>(
     }
     if let Some(last) = found.last().filter(|_| is_false) {
         let revision = format!("{FULL_RESCAN_REVALIDATION_PREFIX}{}", last.marker());
-        let _ = exec_sql(
+        run_sql(
             storage,
             r#"INSERT INTO "document_lane_revalidations" (container_id, revision, requested_at)
                SELECT f.id, ?2, ?3 FROM "containers" f

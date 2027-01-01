@@ -3,7 +3,10 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_changed, exec_sql, opt_text, opt_text_bind, query_all, query_first, req_text,
+    run_in_savepoint, run_sql, text_binds,
+};
 
 /// Sync lane key stored in `container_sync_watermarks`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -117,7 +120,7 @@ pub fn save_container_sync_watermark<S: StoragePort + ?Sized>(
                  checked_at = COALESCE(excluded.checked_at, container_sync_watermarks.checked_at)"#
         }
     };
-    let res = exec_sql(
+    exec_changed(
         storage,
         sql,
         vec![
@@ -128,8 +131,7 @@ pub fn save_container_sync_watermark<S: StoragePort + ?Sized>(
             SqlValue::Text(watermark.updated_at.clone()),
             opt_text_bind(checked_at),
         ],
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// Records `checked_at` for `lane` when a completed listing pass returns no
@@ -163,7 +165,7 @@ pub fn touch_container_sync_watermark_checked_at<S: StoragePort + ?Sized>(
                  checked_at = excluded.checked_at"#
         }
     };
-    let res = exec_sql(
+    exec_changed(
         storage,
         sql,
         vec![
@@ -171,8 +173,7 @@ pub fn touch_container_sync_watermark_checked_at<S: StoragePort + ?Sized>(
             SqlValue::Text(lane_id),
             SqlValue::Text(checked_at.to_owned()),
         ],
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// Deletes the saved `container_sync_watermarks` row for `lane`, if present.
@@ -184,7 +185,7 @@ pub fn delete_container_sync_watermark<S: StoragePort + ?Sized>(
     lane: &ContainerSyncLane,
 ) -> Result<bool, RepoError> {
     let (lane_kind, lane_id) = lane.to_key_parts();
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "container_sync_watermarks"
            WHERE lane_kind = ?1 AND lane_id = ?2"#,
@@ -192,8 +193,7 @@ pub fn delete_container_sync_watermark<S: StoragePort + ?Sized>(
             SqlValue::Text(lane_kind.to_owned()),
             SqlValue::Text(lane_id),
         ],
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// Revision prefix for durable document-lane revalidations that must rescan
@@ -238,13 +238,7 @@ pub fn request_document_lane_revalidations<S: StoragePort + ?Sized>(
     }
     let batch: Vec<Vec<SqlValue>> = requests
         .iter()
-        .map(|req| {
-            vec![
-                SqlValue::Text(req.container_id.clone()),
-                SqlValue::Text(req.revision.clone()),
-                SqlValue::Text(req.requested_at.clone()),
-            ]
-        })
+        .map(|req| text_binds(&[&req.container_id, &req.revision, &req.requested_at]))
         .collect();
     let sql = format!(
         r#"INSERT INTO "document_lane_revalidations" (container_id, revision, requested_at)
@@ -271,15 +265,12 @@ pub fn request_document_lane_revalidations<S: StoragePort + ?Sized>(
 pub fn list_owed_document_lane_containers<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<String>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT container_id FROM "document_lane_revalidations" ORDER BY container_id ASC"#,
         Vec::new(),
-    )?;
-    res.rows
-        .iter()
-        .map(|row| req_text(row, "document_lane_revalidations", "container_id"))
-        .collect()
+        |row| req_text(row, "document_lane_revalidations", "container_id"),
+    )
 }
 
 /// Fetches the current `document_lane_revalidations` row for `container_id`, if any.
@@ -290,23 +281,20 @@ pub fn get_document_lane_revalidation<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Option<DocumentLaneRevalidation>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT container_id, revision, requested_at
            FROM "document_lane_revalidations"
            WHERE container_id = ?1"#,
-        vec![SqlValue::Text(container_id.to_owned())],
-    )?;
-    res.rows
-        .first()
-        .map(|row| {
+        text_binds(&[container_id]),
+        |row| {
             Ok(DocumentLaneRevalidation {
                 container_id: req_text(row, "document_lane_revalidations", "container_id")?,
                 revision: req_text(row, "document_lane_revalidations", "revision")?,
                 requested_at: req_text(row, "document_lane_revalidations", "requested_at")?,
             })
-        })
-        .transpose()
+        },
+    )
 }
 
 /// Settles one `document_lane_revalidations` row only if its `revision` still
@@ -319,16 +307,12 @@ pub fn settle_document_lane_revalidation<S: StoragePort + ?Sized>(
     container_id: &str,
     expected_revision: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "document_lane_revalidations"
            WHERE container_id = ?1 AND revision = ?2"#,
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(expected_revision.to_owned()),
-        ],
-    )?;
-    Ok(res.rows_affected > 0)
+        text_binds(&[container_id, expected_revision]),
+    )
 }
 
 /// Forgets how far every folder and document listing was read, so that the server sends
@@ -337,13 +321,12 @@ pub fn settle_document_lane_revalidation<S: StoragePort + ?Sized>(
 /// # Errors
 /// Returns [`RepoError::Storage`].
 pub fn forget_all_listing_marks<S: StoragePort + ?Sized>(storage: &mut S) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"DELETE FROM "container_sync_watermarks"
            WHERE lane_kind IN ('container_parent', 'container_documents')"#,
         Vec::new(),
-    )?;
-    Ok(())
+    )
 }
 
 /// Drops document-lane watermarks and revalidation requests whose container is
@@ -355,7 +338,7 @@ pub fn forget_unheld_document_lanes<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "forget_unheld_lanes", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "container_sync_watermarks"
                WHERE lane_kind = 'container_documents'
@@ -364,14 +347,13 @@ pub fn forget_unheld_document_lanes<S: StoragePort + ?Sized>(
                  )"#,
             Vec::new(),
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_lane_revalidations"
                WHERE NOT EXISTS (
                  SELECT 1 FROM "containers" WHERE containers.id = document_lane_revalidations.container_id
                )"#,
             Vec::new(),
-        )?;
-        Ok(())
+        )
     })
 }

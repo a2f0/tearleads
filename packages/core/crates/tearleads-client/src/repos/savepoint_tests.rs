@@ -1,6 +1,7 @@
 //! Tests for SQLite savepoint error handling in [`super::run_in_savepoint`].
 
 use super::*;
+use crate::ports::SqlQueryResult;
 
 struct ScriptedSavepointStorage {
     sqls: Vec<String>,

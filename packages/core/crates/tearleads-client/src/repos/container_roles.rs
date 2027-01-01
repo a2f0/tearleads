@@ -8,7 +8,10 @@ use super::containers_removal::{
 };
 use super::documents::get_document;
 use super::refuted_container_roles::{is_slot_seeking_signed_owner, record_refuted_listed_role};
-use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_sql, opt_text_bind, query_all, req_text, row_exists, run_in_savepoint, run_sql,
+    text_binds,
+};
 use crate::ports::{SqlValue, StoragePort};
 
 /// What a folder's verified signed head says about its identity.
@@ -90,7 +93,7 @@ pub fn find_container_role_claim<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"SELECT system_slot FROM "container_role_claims" WHERE container_id = ?1"#,
-        vec![SqlValue::Text(container_id.to_owned())],
+        text_binds(&[container_id]),
     )?;
     let slot = |row| req_text(row, "container_role_claims", "system_slot");
     res.rows.first().map(slot).transpose()
@@ -157,19 +160,14 @@ pub fn is_container_role_claimed<S: StoragePort + ?Sized>(
     parent_id: &str,
     system_slot: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    row_exists(
         storage,
         r#"SELECT 1 FROM "container_role_claims" r
            INNER JOIN "containers" c ON c.id = r.container_id
            WHERE r.system_slot = ?1 AND c.organization_id = ?2
              AND (c.parent_id IS NULL OR c.parent_id = ?3) LIMIT 1"#,
-        vec![
-            SqlValue::Text(system_slot.to_owned()),
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(parent_id.to_owned()),
-        ],
-    )?;
-    Ok(!res.rows.is_empty())
+        text_binds(&[system_slot, organization_id, parent_id]),
+    )
 }
 
 /// Lists the folders of an organization that have the role `system_slot`, or that a listing
@@ -189,10 +187,7 @@ pub fn list_folders_with_role<S: StoragePort + ?Sized>(
            LEFT JOIN "container_role_claims" r ON r.container_id = c.id
            WHERE c.organization_id = ?1 AND (c.system_slot = ?2 OR r.system_slot = ?2)
            ORDER BY c.system_slot IS NOT ?2, c.id"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(system_slot.to_owned()),
-        ],
+        text_binds(&[organization_id, system_slot]),
     )?;
     let id = |row| req_text(row, "containers", "id");
     res.rows.iter().map(id).collect()
@@ -205,21 +200,18 @@ pub fn list_folders_with_role<S: StoragePort + ?Sized>(
 pub fn list_container_role_claims<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<(String, String)>, RepoError> {
-    let table = "container_role_claims";
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT container_id, system_slot FROM "container_role_claims""#,
         Vec::new(),
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
+        |row| {
+            let table = "container_role_claims";
             Ok((
                 req_text(row, table, "container_id")?,
                 req_text(row, table, "system_slot")?,
             ))
-        })
-        .collect()
+        },
+    )
 }
 
 /// Takes a folder's place, role and name document from its verified signed head,
@@ -275,7 +267,7 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
     let slot = signed
         .system_slot
         .filter(|_| is_in_signed_org && parent_id == signed.parent_id);
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"UPDATE "containers" SET parent_id = ?2, metadata_document_id = ?3, system_slot = ?4
            WHERE id = ?1 AND server_created_at IS NOT NULL
@@ -296,11 +288,11 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
            WHERE app_kind = ?2 AND local_id = ?1 AND document_id IS NOT ?3
              AND EXISTS (SELECT 1 FROM "containers" c
                          WHERE c.id = ?1 AND c.server_created_at IS NOT NULL)"#,
-        vec![
-            SqlValue::Text(signed.container_id.to_owned()),
-            SqlValue::Text(CONTAINER_METADATA_APP_KIND.to_owned()),
-            SqlValue::Text(signed.metadata_document_id.to_owned()),
-        ],
+        text_binds(&[
+            signed.container_id,
+            CONTAINER_METADATA_APP_KIND,
+            signed.metadata_document_id,
+        ]),
     )?;
     if rebound.rows_affected > 0 {
         let _ = super::document_attribution::delete_document_verified_attribution(
@@ -311,15 +303,15 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
         // Also drop any stale sync progress bound to the old metadata document
         // so a subsequent push-then-pull on the new document does not trigger
         // a late progress-rebind wipe of freshly pushed attribution rows.
-        let _ = exec_sql(
+        run_sql(
             storage,
             r#"DELETE FROM "document_sync_progress"
                WHERE app_kind = ?1 AND local_id = ?2 AND document_id <> ?3"#,
-            vec![
-                SqlValue::Text(CONTAINER_METADATA_APP_KIND.to_owned()),
-                SqlValue::Text(signed.container_id.to_owned()),
-                SqlValue::Text(signed.metadata_document_id.to_owned()),
-            ],
+            text_binds(&[
+                CONTAINER_METADATA_APP_KIND,
+                signed.container_id,
+                signed.metadata_document_id,
+            ]),
         )?;
     }
     save_container_role_claim(storage, signed.container_id, None)?;

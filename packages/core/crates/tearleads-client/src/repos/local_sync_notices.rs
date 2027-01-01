@@ -2,7 +2,10 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, RowReader, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
+use super::{
+    RepoError, RowReader, exec_changed, exec_sql, opt_text, opt_text_bind, req_text,
+    run_in_savepoint, run_sql, text_binds,
+};
 
 /// Maximum `local_sync_notices` rows retained locally.
 pub const MAX_LOCAL_SYNC_NOTICES: usize = 200;
@@ -44,7 +47,7 @@ pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
     notice: &LocalSyncNoticeRecord,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "record_sync_notice", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "local_sync_notices"
                  (id, kind, organization_id, object_id, refusal_code, message, created_at)
@@ -59,7 +62,7 @@ pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
                 SqlValue::Text(notice.created_at.clone()),
             ],
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "local_sync_notices"
                WHERE id IN (
@@ -70,8 +73,7 @@ pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
             vec![SqlValue::Integer(
                 i64::try_from(MAX_LOCAL_SYNC_NOTICES).unwrap_or(200),
             )],
-        )?;
-        Ok(())
+        )
     })
 }
 
@@ -128,7 +130,7 @@ pub fn delete_local_sync_notice<S: StoragePort + ?Sized>(
         ),
         None => (r#"DELETE FROM "local_sync_notices" WHERE id = ?1"#, id),
     };
-    Ok(exec_sql(storage, sql, vec![SqlValue::Text(key.to_owned())])?.rows_affected > 0)
+    exec_changed(storage, sql, text_binds(&[key]))
 }
 
 /// Keeps the names of folders that the server lists as deleted, for the notice if a key
@@ -142,17 +144,14 @@ pub fn keep_names_of_deleted_folders<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), RepoError> {
     for id in container_ids {
-        let _ = exec_sql(
+        run_sql(
             storage,
             r#"INSERT INTO "folders_left_out"
                  (container_id, organization_id, name, state, recorded_at)
                SELECT id, organization_id, display_name, 'name_kept', ?2 FROM "containers"
                WHERE id = ?1 AND display_name IS NOT NULL
                ON CONFLICT (container_id) DO NOTHING"#,
-            vec![
-                SqlValue::Text((*id).to_owned()),
-                SqlValue::Text(now_iso.to_owned()),
-            ],
+            text_binds(&[id, now_iso]),
         )?;
     }
     Ok(())
@@ -164,8 +163,7 @@ pub fn keep_names_of_deleted_folders<S: StoragePort + ?Sized>(
 /// Returns [`RepoError::Storage`].
 pub fn forget_kept_folder_names<S: StoragePort + ?Sized>(storage: &mut S) -> Result<(), RepoError> {
     let sql = r#"DELETE FROM "folders_left_out" WHERE state = 'name_kept'"#;
-    let _ = exec_sql(storage, sql, Vec::new())?;
-    Ok(())
+    run_sql(storage, sql, Vec::new())
 }
 
 /// Records folders that got no new key when their group did, because an admin of theirs
@@ -187,7 +185,7 @@ pub fn record_folders_left_out<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), RepoError> {
     for id in container_ids {
-        let _ = exec_sql(
+        run_sql(
             storage,
             r#"INSERT INTO "folders_left_out"
                  (container_id, organization_id, name, state, recorded_at)
@@ -203,14 +201,10 @@ pub fn record_folders_left_out<S: StoragePort + ?Sized>(
                  recorded_at = excluded.recorded_at,
                  name = coalesce(excluded.name, folders_left_out.name)
                WHERE folders_left_out.state = 'name_kept'"#,
-            vec![
-                SqlValue::Text((*id).to_owned()),
-                SqlValue::Text(organization_id.to_owned()),
-                SqlValue::Text(now_iso.to_owned()),
-            ],
+            text_binds(&[id, organization_id, now_iso]),
         )?;
     }
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"DELETE FROM "folders_left_out"
            WHERE organization_id = ?1 AND state = 'name_kept' AND NOT EXISTS (
@@ -219,9 +213,8 @@ pub fn record_folders_left_out<S: StoragePort + ?Sized>(
              WHERE held.is_current = 1
                AND json_extract(granted.value, '$.containerId') = folders_left_out.container_id
            )"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
-    )?;
-    Ok(())
+        text_binds(&[organization_id]),
+    )
 }
 
 /// Forgets that a folder was left out, as it has a new key now.
@@ -233,8 +226,7 @@ pub fn forget_folder_left_out<S: StoragePort + ?Sized>(
     container_id: &str,
 ) -> Result<(), RepoError> {
     let sql = r#"DELETE FROM "folders_left_out" WHERE container_id = ?1"#;
-    let _ = exec_sql(storage, sql, vec![SqlValue::Text(container_id.to_owned())])?;
-    Ok(())
+    run_sql(storage, sql, text_binds(&[container_id]))
 }
 
 fn list_folders_left_out<S: StoragePort + ?Sized>(

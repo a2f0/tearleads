@@ -20,7 +20,9 @@ use super::container_organization::remember_container_organizations;
 use super::containers::{TombstoneReason, record_container_tombstone};
 use super::containers_removal_walk::collect_quarantine_entries;
 use super::tombstone_holds::shown_links_sql;
-use super::{RepoError, exec_sql, run_in_savepoint};
+use super::{
+    RepoError, exec_changed, exec_sql, query_first, row_exists, run_in_savepoint, text_binds,
+};
 
 /// Result of a discovery-quarantine savepoint (`quarantine_containers_discovery_preserving`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -82,10 +84,7 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
         }
         let quarantined_refs: Vec<&str> = quarantined.iter().map(String::as_str).collect();
         let affected_doc_ids = list_document_ids_linked_to_containers(tx, &quarantined_refs)?;
-        let id_rows: Vec<Vec<SqlValue>> = quarantined
-            .iter()
-            .map(|id| vec![SqlValue::Text(id.clone())])
-            .collect();
+        let id_rows: Vec<Vec<SqlValue>> = quarantined.iter().map(|id| text_binds(&[id])).collect();
         let parent_rows: Vec<Vec<SqlValue>> = quarantined
             .iter()
             .map(|id| vec![SqlValue::Text(format!("parent:{id}"))])
@@ -101,14 +100,7 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
                WHERE lane_kind = 'container_documents' AND lane_id = ?1"#,
             &id_rows,
         )?;
-        let _ = tx.exec_many(
-            r#"DELETE FROM "document_lane_revalidations" WHERE container_id = ?1"#,
-            &id_rows,
-        )?;
-        let _ = tx.exec_many(
-            r#"DELETE FROM "document_container_projection" WHERE container_id = ?1"#,
-            &id_rows,
-        )?;
+        delete_document_placements(tx, &id_rows)?;
         let affected_doc_refs: Vec<&str> = affected_doc_ids.iter().map(String::as_str).collect();
         let updated_document_count =
             recompute_documents_effective_access_for_server_ids(tx, &affected_doc_refs)?;
@@ -117,6 +109,22 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
             updated_document_count,
         })
     })
+}
+
+/// Forgets which documents the folders hold, and the reads owed for their lists.
+fn delete_document_placements<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    id_rows: &[Vec<SqlValue>],
+) -> Result<(), RepoError> {
+    let _ = tx.exec_many(
+        r#"DELETE FROM "document_lane_revalidations" WHERE container_id = ?1"#,
+        id_rows,
+    )?;
+    let _ = tx.exec_many(
+        r#"DELETE FROM "document_container_projection" WHERE container_id = ?1"#,
+        id_rows,
+    )?;
+    Ok(())
 }
 
 fn delete_container_rows_and_roles<S: StoragePort + ?Sized>(
@@ -162,10 +170,8 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "delete_containers_cascade", |tx| {
         let affected_doc_ids = list_document_ids_linked_to_containers(tx, container_ids)?;
-        let id_rows: Vec<Vec<SqlValue>> = container_ids
-            .iter()
-            .map(|id| vec![SqlValue::Text((*id).to_owned())])
-            .collect();
+        let id_rows: Vec<Vec<SqlValue>> =
+            container_ids.iter().map(|id| text_binds(&[id])).collect();
         let parent_rows: Vec<Vec<SqlValue>> = container_ids
             .iter()
             .map(|id| vec![SqlValue::Text(format!("parent:{id}"))])
@@ -192,14 +198,7 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
             r#"DELETE FROM "container_restorations" WHERE container_id = ?1"#,
             &id_rows,
         )?;
-        let _ = tx.exec_many(
-            r#"DELETE FROM "document_lane_revalidations" WHERE container_id = ?1"#,
-            &id_rows,
-        )?;
-        let _ = tx.exec_many(
-            r#"DELETE FROM "document_container_projection" WHERE container_id = ?1"#,
-            &id_rows,
-        )?;
+        delete_document_placements(tx, &id_rows)?;
         for table in ["document_projection", "contact_projection"] {
             let _ = tx.exec_many(
                 &format!(
@@ -231,7 +230,7 @@ pub fn count_pending_container_intents<S: StoragePort + ?Sized>(
         r#"SELECT COUNT(*) AS cnt FROM "local_intents"
            WHERE sync_status = 'pending'
              AND (subject_id = ?1 OR target_container_id = ?1 OR (lane <> 'container.create' AND source_container_id = ?1))"#,
-        vec![SqlValue::Text(container_id.to_owned())],
+        text_binds(&[container_id]),
     )?;
     let count = res
         .rows
@@ -252,16 +251,15 @@ pub fn has_unsynced_container_structural_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    row_exists(
         storage,
         r#"SELECT 1 FROM "local_intents"
            WHERE subject_id = ?1
              AND lane IN ('container.create', 'container.move')
              AND sync_status <> 'synced'
            LIMIT 1"#,
-        vec![SqlValue::Text(container_id.to_owned())],
-    )?;
-    Ok(!res.rows.is_empty())
+        text_binds(&[container_id]),
+    )
 }
 
 /// Returns `Some(source_container_id)` when `container_id` owns an unsynced
@@ -273,23 +271,16 @@ pub fn get_unsynced_container_move_source<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Option<Option<String>>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT source_container_id FROM "local_intents"
            WHERE lane = 'container.move'
              AND subject_id = ?1
              AND sync_status <> 'synced'
            LIMIT 1"#,
-        vec![SqlValue::Text(container_id.to_owned())],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(super::opt_text(
-        row,
-        "local_intents",
-        "source_container_id",
-    )?))
+        text_binds(&[container_id]),
+        |row| super::opt_text(row, "local_intents", "source_container_id"),
+    )
 }
 
 /// Updates `source_container_id` on an unsynced `container.move` intent for
@@ -303,7 +294,7 @@ pub fn update_unsynced_container_move_source<S: StoragePort + ?Sized>(
     container_id: &str,
     server_parent_id: Option<&str>,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"UPDATE "local_intents"
            SET source_container_id = ?2
@@ -318,8 +309,7 @@ pub fn update_unsynced_container_move_source<S: StoragePort + ?Sized>(
             super::opt_text_bind(server_parent_id),
             SqlValue::Text(super::intents::WOKEN_REFUSED_MOVE_HOLD_KIND.to_owned()),
         ],
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// Lists `(subject_id, source_container_id)` for every unsynced `container.move`

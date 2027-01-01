@@ -8,7 +8,10 @@ use tearleads_core::canonical::{CanonicalJson, CanonicalObject, StringMap};
 pub use crate::backup::anchors_terminal::derive_security_incident_id;
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{RepoError, RowReader, exec_sql, opt_text_bind, run_in_savepoint};
+use super::{
+    RepoError, RowReader, opt_text_bind, query_all, query_first, row_exists, run_in_savepoint,
+    run_sql,
+};
 
 /// Maximum `security_incidents` rows retained per trust domain.
 pub const MAX_SECURITY_INCIDENTS_PER_DOMAIN: usize = 1_000;
@@ -129,7 +132,7 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
         &evidence_hashes_json,
     );
     run_in_savepoint(storage, "append_sec_incident", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "security_incidents" (
                  id, trust_domain, code, operation, object_kind, object_id,
@@ -158,7 +161,7 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
             ],
         )?;
         let limit = i64::try_from(MAX_SECURITY_INCIDENTS_PER_DOMAIN).unwrap_or(1_000);
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "security_incidents"
                WHERE id IN (
@@ -172,17 +175,14 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
                 SqlValue::Integer(limit),
             ],
         )?;
-        let res = exec_sql(
+        query_first(
             tx,
             r#"SELECT id, trust_domain, code, operation, object_kind, object_id,
                       organization_id, evidence_hashes, detected_at, last_detected_at, occurrence_count
                FROM "security_incidents" WHERE id = ?1"#,
             vec![SqlValue::Text(id)],
-        )?;
-        let Some(row) = res.rows.first() else {
-            return Ok(None);
-        };
-        Ok(Some(decode_incident_row(row)?))
+            decode_incident_row,
+        )
     })
 }
 
@@ -216,7 +216,7 @@ pub fn list_security_incidents<S: StoragePort + ?Sized>(
         return Ok(Vec::new());
     }
     let lim = i64::try_from(limit).unwrap_or(i64::MAX);
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT id, trust_domain, code, operation, object_kind, object_id,
                   organization_id, evidence_hashes, detected_at, last_detected_at, occurrence_count
@@ -224,8 +224,8 @@ pub fn list_security_incidents<S: StoragePort + ?Sized>(
            ORDER BY last_detected_at DESC, id DESC
            LIMIT ?1"#,
         vec![SqlValue::Integer(lim)],
-    )?;
-    res.rows.iter().map(decode_incident_row).collect()
+        decode_incident_row,
+    )
 }
 
 /// Whether an incident of `operation` about `object_id` is on record already,
@@ -240,7 +240,7 @@ pub fn has_security_incident<S: StoragePort + ?Sized>(
     object_id: &str,
     organization_id: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    row_exists(
         storage,
         r#"SELECT 1 AS found FROM "security_incidents"
            WHERE trust_domain = ?1 AND operation = ?2 AND object_id = ?3
@@ -249,8 +249,7 @@ pub fn has_security_incident<S: StoragePort + ?Sized>(
         [trust_domain, operation, object_id, organization_id]
             .map(|value| SqlValue::Text(value.to_owned()))
             .to_vec(),
-    )?;
-    Ok(!res.rows.is_empty())
+    )
 }
 
 #[cfg(test)]

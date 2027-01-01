@@ -8,7 +8,10 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::container_access::normalize_effective_access_level;
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text};
+use super::{
+    RepoError, exec_sql, opt_text, opt_text_bind, query_all, query_first, req_text, run_sql,
+    text_binds,
+};
 
 const LISTED: &str = "container_listed_places";
 const SIGNED: &str = "container_signed_places";
@@ -32,7 +35,7 @@ pub fn compare_listed_place<S: StoragePort + ?Sized>(
         forget_listed_place(storage, container_id, listed_parent_id, true)?;
         return Ok(None);
     }
-    let _ = exec_sql(
+    run_sql(
         storage,
         "INSERT OR REPLACE INTO container_listed_places(id,parent_id) VALUES(?1,?2)",
         vec![
@@ -170,20 +173,19 @@ fn read_signed_access_row<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Option<SignedAccessRow>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT effective_access_level, listed_access_level
            FROM "container_signed_places" WHERE id = ?1"#,
-        vec![SqlValue::Text(container_id.to_owned())],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let signed = opt_text(row, SIGNED, "effective_access_level")?
-        .map(|s| normalize_effective_access_level(&s));
-    let listed =
-        opt_text(row, SIGNED, "listed_access_level")?.map(|s| normalize_effective_access_level(&s));
-    Ok(Some(SignedAccessRow { signed, listed }))
+        text_binds(&[container_id]),
+        |row| {
+            let signed = opt_text(row, SIGNED, "effective_access_level")?
+                .map(|s| normalize_effective_access_level(&s));
+            let listed = opt_text(row, SIGNED, "listed_access_level")?
+                .map(|s| normalize_effective_access_level(&s));
+            Ok(SignedAccessRow { signed, listed })
+        },
+    )
 }
 
 /// Records the caller's cryptographically verified `effective_access_level`
@@ -203,7 +205,7 @@ pub fn record_signed_access_level<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     let level = normalize_effective_access_level(effective_access_level);
     let direct_val = direct_access.to_sql_value();
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"UPDATE "container_signed_places"
            SET effective_access_level = ?2,
@@ -221,8 +223,7 @@ pub fn record_signed_access_level<S: StoragePort + ?Sized>(
             SqlValue::Text(level.to_owned()),
             direct_val,
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Compares a listing's `effectiveAccessLevel` with the folder's verified
@@ -247,22 +248,19 @@ pub fn compare_listed_access<S: StoragePort + ?Sized>(
     let listed = normalize_effective_access_level(listed_access_level);
     if signed == listed {
         if prev_listed.is_some() {
-            let _ = exec_sql(
+            run_sql(
                 storage,
                 r#"UPDATE "container_signed_places" SET listed_access_level = NULL WHERE id = ?1"#,
-                vec![SqlValue::Text(container_id.to_owned())],
+                text_binds(&[container_id]),
             )?;
         }
         return Ok(None);
     }
     if prev_listed != Some(listed) {
-        let _ = exec_sql(
+        run_sql(
             storage,
             r#"UPDATE "container_signed_places" SET listed_access_level = ?2 WHERE id = ?1"#,
-            vec![
-                SqlValue::Text(container_id.to_owned()),
-                SqlValue::Text(listed.to_owned()),
-            ],
+            text_binds(&[container_id, listed]),
         )?;
     }
     Ok(Some(signed))
@@ -325,7 +323,7 @@ pub fn list_containers_with_listed_access<S: StoragePort + ?Sized>(
     parent_id: Option<&str>,
     organization_id: Option<&str>,
 ) -> Result<Vec<(String, String, String)>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT c.id, c.metadata_document_id, c.organization_id
            FROM "container_signed_places" s
@@ -338,17 +336,14 @@ pub fn list_containers_with_listed_access<S: StoragePort + ?Sized>(
              AND (?2 IS NULL OR c.organization_id = ?2)
            ORDER BY c.id ASC"#,
         vec![opt_text_bind(parent_id), opt_text_bind(organization_id)],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
+        |row| {
             Ok((
                 req_text(row, "containers", "id")?,
                 req_text(row, "containers", "metadata_document_id")?,
                 req_text(row, "containers", "organization_id")?,
             ))
-        })
-        .collect()
+        },
+    )
 }
 
 /// Lists every verified signed place and access entry keyed by container ID.

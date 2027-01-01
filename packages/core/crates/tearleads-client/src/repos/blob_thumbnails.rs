@@ -5,7 +5,10 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::row_reader::RowReader;
-use super::{RepoError, exec_sql, opt_i64_bind, opt_text_bind, req_i64, req_text};
+use super::{
+    RepoError, exec_changed, exec_sql, opt_i64_bind, opt_text_bind, query_all, query_first,
+    req_i64, req_text, text_binds,
+};
 
 const TABLE: &str = "blob_thumbnails";
 
@@ -227,36 +230,34 @@ pub fn get_blob_thumbnail<S: StoragePort + ?Sized>(
     storage: &mut S,
     storage_key: &str,
 ) -> Result<Option<BlobThumbnailRecord>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT storage_key, status, mime_type, renderer_version, attempt_count, next_retry_at_ms
            FROM "blob_thumbnails"
            WHERE storage_key = ?1"#,
-        vec![SqlValue::Text(storage_key.to_owned())],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let mut r = RowReader::new(row, TABLE);
-    let storage_key = r.req_text("storage_key");
-    let status_text = r.req_text("status");
-    let status = r.take_or(
-        || BlobThumbnailStatus::parse(&status_text),
-        BlobThumbnailStatus::Ready,
-    );
-    let mime_type = r.opt_text("mime_type");
-    let renderer_version = r.take_or(|| req_u32(row, "renderer_version"), 0);
-    let attempt_count = r.take_or(|| req_u32(row, "attempt_count"), 0);
-    let next_retry_at_ms = r.opt_i64("next_retry_at_ms");
-    r.finish(BlobThumbnailRecord {
-        storage_key,
-        status,
-        mime_type,
-        renderer_version,
-        attempt_count,
-        next_retry_at_ms,
-    })
-    .map(Some)
+        text_binds(&[storage_key]),
+        |row| {
+            let mut r = RowReader::new(row, TABLE);
+            let storage_key = r.req_text("storage_key");
+            let status_text = r.req_text("status");
+            let status = r.take_or(
+                || BlobThumbnailStatus::parse(&status_text),
+                BlobThumbnailStatus::Ready,
+            );
+            let mime_type = r.opt_text("mime_type");
+            let renderer_version = r.take_or(|| req_u32(row, "renderer_version"), 0);
+            let attempt_count = r.take_or(|| req_u32(row, "attempt_count"), 0);
+            let next_retry_at_ms = r.opt_i64("next_retry_at_ms");
+            r.finish(BlobThumbnailRecord {
+                storage_key,
+                status,
+                mime_type,
+                renderer_version,
+                attempt_count,
+                next_retry_at_ms,
+            })
+        },
+    )
 }
 
 /// Marks a `ready` row non-ready (`retryable`, immediately due) before its
@@ -270,14 +271,13 @@ pub fn mark_blob_thumbnail_non_ready<S: StoragePort + ?Sized>(
     storage: &mut S,
     storage_key: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"UPDATE "blob_thumbnails"
            SET status = 'retryable', mime_type = NULL, next_retry_at_ms = NULL
            WHERE storage_key = ?1 AND status = 'ready'"#,
-        vec![SqlValue::Text(storage_key.to_owned())],
-    )?;
-    Ok(res.rows_affected > 0)
+        text_binds(&[storage_key]),
+    )
 }
 
 /// Forgets a source's thumbnail outcome; returns whether a row was removed.
@@ -288,12 +288,11 @@ pub fn delete_blob_thumbnail<S: StoragePort + ?Sized>(
     storage: &mut S,
     storage_key: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "blob_thumbnails" WHERE storage_key = ?1"#,
-        vec![SqlValue::Text(storage_key.to_owned())],
-    )?;
-    Ok(res.rows_affected > 0)
+        text_binds(&[storage_key]),
+    )
 }
 
 /// Lists every `storage_key` currently tracked in `blob_thumbnails` in
@@ -312,15 +311,12 @@ pub fn list_blob_thumbnail_keys<S: StoragePort + ?Sized>(
     if table.rows.is_empty() {
         return Ok(Vec::new());
     }
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT storage_key FROM "blob_thumbnails" ORDER BY storage_key ASC"#,
         Vec::new(),
-    )?;
-    res.rows
-        .iter()
-        .map(|row| req_text(row, TABLE, "storage_key"))
-        .collect()
+        |row| req_text(row, TABLE, "storage_key"),
+    )
 }
 
 /// Removes every row from `blob_thumbnails`; returns the number of rows removed.
@@ -420,7 +416,7 @@ pub fn list_blobs_needing_thumbnails<S: StoragePort + ?Sized>(
          ORDER BY source.storage_key ASC \
          LIMIT ?4"
     );
-    let res = exec_sql(
+    query_all(
         storage,
         &sql,
         vec![
@@ -429,16 +425,13 @@ pub fn list_blobs_needing_thumbnails<S: StoragePort + ?Sized>(
             SqlValue::Text(after.unwrap_or_default().to_owned()),
             SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
         ],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
+        |row| {
             let byte_length = req_i64(row, TABLE, "byte_length")?;
             Ok(BlobThumbnailCandidate {
                 storage_key: req_text(row, TABLE, "storage_key")?,
                 mime_type: req_text(row, TABLE, "mime_type")?,
                 byte_length: u64::try_from(byte_length).unwrap_or(0),
             })
-        })
-        .collect()
+        },
+    )
 }

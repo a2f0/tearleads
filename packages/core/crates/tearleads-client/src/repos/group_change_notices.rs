@@ -1,9 +1,9 @@
 //! The notice that a saved change of a group was not made.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::local_sync_notices::{LocalSyncNoticeRecord, record_local_sync_notice};
-use super::{RepoError, exec_sql, opt_text};
+use super::{RepoError, exec_sql, opt_text, text_binds};
 
 /// Kind of the notice, and the start of its ID.
 const GROUP_CHANGE_NOT_MADE: &str = "group_change_not_made";
@@ -70,11 +70,7 @@ pub fn record_group_change_not_made<S: StoragePort + ?Sized>(
               ORDER BY p.document_id IS u.profile_document_id DESC, p.local_id
               LIMIT 1) AS person_name,
              (SELECT display_name FROM "containers" WHERE id = ?3) AS folder_name"#,
-        vec![
-            SqlValue::Text(change.organization_id.to_owned()),
-            SqlValue::Text(change.group_id.to_owned()),
-            SqlValue::Text(change.object_id.to_owned()),
-        ],
+        text_binds(&[change.organization_id, change.group_id, change.object_id]),
     )?;
     let name = |column, unnamed: &str| {
         let row = names.rows.first();

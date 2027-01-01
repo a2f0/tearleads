@@ -16,7 +16,7 @@ pub use super::principal_policy_checkpoints::{
 };
 use super::restored_checkpoints::{ShownAt, VerifiedState, compare_with_restored_checkpoints};
 use super::row_reader::RowReader;
-use super::{RepoError, exec_sql, run_in_savepoint};
+use super::{RepoError, query_all, query_first, run_in_savepoint, run_sql, text_binds};
 
 /// Monotonic anti-rollback pin in `access_manifest_checkpoints`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,21 +45,14 @@ pub fn get_access_manifest_checkpoint<S: StoragePort + ?Sized>(
     organization_id: &str,
     object_id: &str,
 ) -> Result<Option<AccessManifestCheckpoint>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT object_kind, organization_id, object_id, epoch, manifest_hash, updated_at
            FROM "access_manifest_checkpoints"
            WHERE object_kind = ?1 AND organization_id = ?2 AND object_id = ?3"#,
-        vec![
-            SqlValue::Text(object_kind.to_owned()),
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(object_id.to_owned()),
-        ],
-    )?;
-    res.rows
-        .first()
-        .map(decode_access_manifest_checkpoint)
-        .transpose()
+        text_binds(&[object_kind, organization_id, object_id]),
+        decode_access_manifest_checkpoint,
+    )
 }
 
 fn decode_access_manifest_checkpoint(row: &SqlRow) -> Result<AccessManifestCheckpoint, RepoError> {
@@ -89,7 +82,7 @@ pub fn list_access_manifest_checkpoints_of_object<S: StoragePort + ?Sized>(
     object_kind: &str,
     object_id: &str,
 ) -> Result<Vec<AccessManifestCheckpoint>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"WITH RECURSIVE orgs(id) AS (
              SELECT min(organization_id) FROM "access_manifest_checkpoints"
@@ -104,15 +97,9 @@ pub fn list_access_manifest_checkpoints_of_object<S: StoragePort + ?Sized>(
            FROM orgs CROSS JOIN "access_manifest_checkpoints" c
              ON c.object_kind = ?1 AND c.organization_id = orgs.id AND c.object_id = ?2
            ORDER BY c.rowid"#,
-        vec![
-            SqlValue::Text(object_kind.to_owned()),
-            SqlValue::Text(object_id.to_owned()),
-        ],
-    )?;
-    res.rows
-        .iter()
-        .map(decode_access_manifest_checkpoint)
-        .collect()
+        text_binds(&[object_kind, object_id]),
+        decode_access_manifest_checkpoint,
+    )
 }
 
 /// Removes a checkpoint that turned out to be false.
@@ -125,17 +112,12 @@ pub fn delete_access_manifest_checkpoint<S: StoragePort + ?Sized>(
     organization_id: &str,
     object_id: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"DELETE FROM "access_manifest_checkpoints"
            WHERE object_kind = ?1 AND organization_id = ?2 AND object_id = ?3"#,
-        vec![
-            SqlValue::Text(object_kind.to_owned()),
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(object_id.to_owned()),
-        ],
-    )?;
-    Ok(())
+        text_binds(&[object_kind, organization_id, object_id]),
+    )
 }
 
 /// [`advance_access_manifest_checkpoint_along`] for a state without its history.
@@ -236,7 +218,7 @@ pub fn advance_access_manifest_checkpoint_along<S: StoragePort + ?Sized>(
                 )
             });
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "access_manifest_checkpoints"
                  (object_kind, organization_id, object_id, epoch, manifest_hash, updated_at)
@@ -281,24 +263,23 @@ pub fn get_document_purge_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
 ) -> Result<Option<DocumentPurgeCheckpoint>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT document_id, organization_id, document_manifest_hash, purge_event_hash, updated_at
            FROM "document_purge_checkpoints" WHERE document_id = ?1"#,
-        vec![SqlValue::Text(document_id.to_owned())],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let mut r = RowReader::new(row, "document_purge_checkpoints");
-    let cp = DocumentPurgeCheckpoint {
-        document_id: r.req_text("document_id"),
-        organization_id: r.req_text("organization_id"),
-        document_manifest_hash: r.req_text("document_manifest_hash"),
-        purge_event_hash: r.req_text("purge_event_hash"),
-        updated_at: r.req_text("updated_at"),
-    };
-    r.finish(cp).map(Some)
+        text_binds(&[document_id]),
+        |row| {
+            let mut r = RowReader::new(row, "document_purge_checkpoints");
+            let cp = DocumentPurgeCheckpoint {
+                document_id: r.req_text("document_id"),
+                organization_id: r.req_text("organization_id"),
+                document_manifest_hash: r.req_text("document_manifest_hash"),
+                purge_event_hash: r.req_text("purge_event_hash"),
+                updated_at: r.req_text("updated_at"),
+            };
+            r.finish(cp)
+        },
+    )
 }
 
 /// Records a terminal `document_purge_checkpoints` pin. Identical repeats are
@@ -343,18 +324,18 @@ pub fn record_document_purge_checkpoint<S: StoragePort + ?Sized>(
             }
             DocumentPurgeCheckpointDecision::Record => {}
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "document_purge_checkpoints"
                  (document_id, organization_id, document_manifest_hash, purge_event_hash, updated_at)
                VALUES (?1, ?2, ?3, ?4, ?5)"#,
-            vec![
-                SqlValue::Text(pin.document_id.clone()),
-                SqlValue::Text(pin.organization_id.clone()),
-                SqlValue::Text(pin.document_manifest_hash.clone()),
-                SqlValue::Text(pin.purge_event_hash.clone()),
-                SqlValue::Text(pin.updated_at.clone()),
-            ],
+            text_binds(&[
+                &pin.document_id,
+                &pin.organization_id,
+                &pin.document_manifest_hash,
+                &pin.purge_event_hash,
+                &pin.updated_at,
+            ]),
         )?;
         Ok(pin.clone())
     })

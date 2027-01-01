@@ -1,7 +1,7 @@
 //! Repository for `organization_group_names`: the names that this device has
 //! read out of the signed policies of an organization's custom groups.
 
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text};
+use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_sql, text_binds};
 use crate::ports::{SqlValue, StoragePort};
 
 const TABLE: &str = "organization_group_names";
@@ -38,7 +38,7 @@ pub fn list_group_names<S: StoragePort + ?Sized>(
         storage,
         r#"SELECT group_id, state_hash, name FROM "organization_group_names"
            WHERE organization_id = ?1 ORDER BY group_id ASC"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
+        text_binds(&[organization_id]),
     )?;
     let stored = res.rows.iter().map(|row| {
         Ok(StoredGroupName {
@@ -68,7 +68,7 @@ pub fn list_unread_group_names<S: StoragePort + ?Sized>(
                WHERE n.organization_id = g.organization_id AND n.group_id = g.group_id
                  AND n.state_hash = g.state_hash)
            ORDER BY g.sort_order ASC, g.group_id ASC"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
+        text_binds(&[organization_id]),
     )?;
     let table = "organization_read_model_groups";
     let unread = res.rows.iter().map(|row| {
@@ -90,7 +90,7 @@ pub fn save_group_name<S: StoragePort + ?Sized>(
     group: &UnreadGroupName,
     name: Option<&str>,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "organization_group_names" (organization_id, group_id, state_hash, name)
            VALUES (?1, ?2, ?3, ?4)
@@ -102,8 +102,7 @@ pub fn save_group_name<S: StoragePort + ?Sized>(
             SqlValue::Text(group.state_hash.clone()),
             opt_text_bind(name),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Forgets the names of groups that `organization_id`'s group list no longer has.
@@ -111,12 +110,11 @@ pub(super) fn forget_names_of_gone_groups<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"DELETE FROM "organization_group_names"
            WHERE organization_id = ?1 AND group_id NOT IN (
              SELECT group_id FROM "organization_read_model_groups" WHERE organization_id = ?1)"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
-    )?;
-    Ok(())
+        text_binds(&[organization_id]),
+    )
 }

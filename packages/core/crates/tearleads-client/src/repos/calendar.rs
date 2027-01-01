@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::row_reader::RowReader;
-use super::{RepoError, exec_sql, opt_text_bind, req_i64, run_in_savepoint};
+use super::{
+    RepoError, exec_sql, opt_text_bind, query_all, req_i64, run_in_savepoint, run_sql, text_binds,
+};
 
 /// Calendar index ledger row in `document_calendar_index`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +177,7 @@ fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
         batch,
     )?;
     for table in FTS_TABLES {
-        let _ = exec_sql(
+        run_sql(
             tx,
             &format!(
                 r#"INSERT INTO "{table}" (rowid, title, location, notes)
@@ -245,16 +247,12 @@ fn remove_stale_calendar_items<S: StoragePort + ?Sized>(
                   repeat, repeat_interval, repeat_until, exdates, row_id
            FROM "document_calendar_items" WHERE local_id = ?1"#
     };
-    let stored = exec_sql(tx, sql, vec![SqlValue::Text(local_id.to_owned())])?;
+    let stored = exec_sql(tx, sql, text_binds(&[local_id]))?;
     let (kept, taken) = match_stored_items(&stored.rows, &wanted);
     if !kept.contains(&true) {
         // Nothing is kept: three statements remove them all.
         if !kept.is_empty() {
-            delete_calendar_items_where(
-                tx,
-                "local_id",
-                &[vec![SqlValue::Text(local_id.to_owned())]],
-            )?;
+            delete_calendar_items_where(tx, "local_id", &[text_binds(&[local_id])])?;
         }
     } else if kept.contains(&false) {
         let stale = stored
@@ -290,12 +288,11 @@ pub fn delete_document_calendar<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "delete_doc_calendar", |tx| {
         let _ = remove_stale_calendar_items(tx, local_id, Vec::new())?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_calendar_index" WHERE local_id = ?1"#,
-            vec![SqlValue::Text(local_id.to_owned())],
-        )?;
-        Ok(())
+            text_binds(&[local_id]),
+        )
     })
 }
 
@@ -324,7 +321,7 @@ pub fn replace_document_calendar<S: StoragePort + ?Sized>(
         .collect();
     run_in_savepoint(storage, "replace_doc_calendar", |tx| {
         let missing = remove_stale_calendar_items(tx, &index.local_id, wanted)?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "document_calendar_index"
                  (local_id, index_version, snapshot_end_version, is_calendar_source,
@@ -362,7 +359,7 @@ pub fn query_calendar_items_overlapping<S: StoragePort + ?Sized>(
     start_date: &str,
     end_date: &str,
 ) -> Result<Vec<DocumentCalendarItem>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT local_id, item_key, category, title, all_day, start_date, start_time,
                   end_date, end_time, time_zone, location, notes, repeat, repeat_interval,
@@ -371,14 +368,8 @@ pub fn query_calendar_items_overlapping<S: StoragePort + ?Sized>(
            WHERE (repeat = '' AND start_date <= ?2 AND end_date >= ?1)
               OR (repeat <> '' AND start_date <= ?2 AND (repeat_until IS NULL OR repeat_until >= ?1))
            ORDER BY start_date ASC, local_id ASC, item_key ASC"#,
-        vec![
-            SqlValue::Text(start_date.to_owned()),
-            SqlValue::Text(end_date.to_owned()),
-        ],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
+        text_binds(&[start_date, end_date]),
+        |row| {
             let mut r = RowReader::new(row, "document_calendar_items");
             let item = DocumentCalendarItem {
                 local_id: r.req_text("local_id"),
@@ -400,6 +391,6 @@ pub fn query_calendar_items_overlapping<S: StoragePort + ?Sized>(
                 row_id: r.opt_text("row_id"),
             };
             r.finish(item)
-        })
-        .collect()
+        },
+    )
 }

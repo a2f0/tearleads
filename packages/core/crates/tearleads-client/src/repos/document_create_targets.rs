@@ -7,15 +7,12 @@ use tearleads_core::canonical::{CanonicalJson, parse_canonical_json};
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text};
+use super::{RepoError, exec_sql, opt_text, run_sql, text_binds};
 
 const MAX_RECORDED_CREATE_TARGETS: usize = 32;
 
 fn scope_bindings(app_kind: &str, local_id: &str) -> Vec<SqlValue> {
-    vec![
-        SqlValue::Text(app_kind.to_owned()),
-        SqlValue::Text(local_id.to_owned()),
-    ]
+    text_binds(&[app_kind, local_id])
 }
 
 fn read_doc_row<S: StoragePort + ?Sized>(
@@ -124,14 +121,13 @@ pub fn record_document_create_target<S: StoragePort + ?Sized>(
     .to_canonical_string();
     let mut bindings = scope_bindings(app_kind, local_id);
     bindings.push(SqlValue::Text(encoded));
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"UPDATE "documents"
            SET create_target_container_ids = ?3
            WHERE app_kind = ?1 AND local_id = ?2 AND document_id IS NULL"#,
         bindings,
-    )?;
-    Ok(())
+    )
 }
 
 /// Clears `documents.create_target_container_ids` once a local-only document
@@ -144,13 +140,12 @@ pub fn clear_document_create_targets<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"UPDATE "documents"
            SET create_target_container_ids = NULL
            WHERE app_kind = ?1 AND local_id = ?2
              AND create_target_container_ids IS NOT NULL"#,
         scope_bindings(app_kind, local_id),
-    )?;
-    Ok(())
+    )
 }

@@ -12,7 +12,10 @@ pub use super::containers_removal::{
     list_unsynced_container_move_sources, quarantine_containers_discovery,
     quarantine_containers_discovery_preserving, update_unsynced_container_move_source,
 };
-use super::{RepoError, exec_sql, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_changed, exec_sql, opt_text_bind, query_all, query_first, req_bool, req_i64,
+    req_text, run_in_savepoint, run_sql, text_binds,
+};
 
 /// Materialized local container row from `containers`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +89,7 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
         let existing = exec_sql(
             tx,
             r#"SELECT organization_id FROM "containers" WHERE id = ?1"#,
-            vec![SqlValue::Text(record.id.clone())],
+            text_binds(&[&record.id]),
         )?;
         let stored_org = match existing.rows.first() {
             Some(row) => req_text(row, "containers", "organization_id")?,
@@ -113,7 +116,7 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
                 ));
             }
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "containers" (
                  id, organization_id, parent_id, metadata_document_id, system_slot,
@@ -150,8 +153,7 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
                 opt_text_bind(record.server_created_at.as_deref()),
                 opt_text_bind(record.server_updated_at.as_deref()),
             ],
-        )?;
-        Ok(())
+        )
     })
 }
 
@@ -163,12 +165,12 @@ pub fn get_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Option<ContainerRecord>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         &format!(r#"SELECT {SELECT_CONTAINER_COLS} FROM "containers" WHERE id = ?1"#),
-        vec![SqlValue::Text(container_id.to_owned())],
-    )?;
-    res.rows.first().map(decode_container).transpose()
+        text_binds(&[container_id]),
+        decode_container,
+    )
 }
 
 /// Lists child containers under `parent_id` (using `containers_parent_idx`).
@@ -179,15 +181,15 @@ pub fn list_child_containers<S: StoragePort + ?Sized>(
     storage: &mut S,
     parent_id: &str,
 ) -> Result<Vec<ContainerRecord>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         &format!(
             r#"SELECT {SELECT_CONTAINER_COLS} FROM "containers"
                WHERE parent_id = ?1 ORDER BY local_created_at ASC, id ASC"#
         ),
-        vec![SqlValue::Text(parent_id.to_owned())],
-    )?;
-    res.rows.iter().map(decode_container).collect()
+        text_binds(&[parent_id]),
+        decode_container,
+    )
 }
 
 /// Lists the synced containers that this device last saw anywhere below `ids`.
@@ -209,7 +211,7 @@ pub fn list_synced_containers_below<S: StoragePort + ?Sized>(
                  FROM "containers" c JOIN below b ON c.parent_id = b.id
                )
                SELECT id FROM below WHERE synced IS NOT NULL"#,
-            vec![SqlValue::Text(id.clone())],
+            text_binds(&[id]),
         )?;
         for row in &res.rows {
             let _ = below.insert(req_text(row, "containers", "id")?);
@@ -226,16 +228,16 @@ pub fn list_root_lane_containers<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Vec<ContainerRecord>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         &format!(
             r#"SELECT {SELECT_CONTAINER_COLS} FROM "containers"
                WHERE organization_id = ?1 AND root_lane_member = 1
                ORDER BY id ASC"#
         ),
-        vec![SqlValue::Text(organization_id.to_owned())],
-    )?;
-    res.rows.iter().map(decode_container).collect()
+        text_binds(&[organization_id]),
+        decode_container,
+    )
 }
 
 /// Lists every cached container row across all organizations ordered by `id ASC`.
@@ -245,12 +247,12 @@ pub fn list_root_lane_containers<S: StoragePort + ?Sized>(
 pub fn list_all_containers<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<ContainerRecord>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         &format!(r#"SELECT {SELECT_CONTAINER_COLS} FROM "containers" ORDER BY id ASC"#),
         Vec::new(),
-    )?;
-    res.rows.iter().map(decode_container).collect()
+        decode_container,
+    )
 }
 
 /// Reason recorded on a `container_hydration_tombstones` row.
@@ -312,7 +314,7 @@ pub fn record_container_tombstone<S: StoragePort + ?Sized>(
     updated_at: &str,
 ) -> Result<ContainerHydrationTombstone, RepoError> {
     run_in_savepoint(storage, "record_container_tombstone", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "container_hydration_tombstones"
                  (container_id, generation, cleared, reason, updated_at)
@@ -325,16 +327,12 @@ pub fn record_container_tombstone<S: StoragePort + ?Sized>(
                    ELSE excluded.reason
                  END,
                  updated_at = max(container_hydration_tombstones.updated_at, excluded.updated_at)"#,
-            vec![
-                SqlValue::Text(container_id.to_owned()),
-                SqlValue::Text(reason.as_str().to_owned()),
-                SqlValue::Text(updated_at.to_owned()),
-            ],
+            text_binds(&[container_id, reason.as_str(), updated_at]),
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "container_restorations" WHERE container_id = ?1"#,
-            vec![SqlValue::Text(container_id.to_owned())],
+            text_binds(&[container_id]),
         )?;
         get_container_tombstone(tx, container_id)?.ok_or_else(|| {
             RepoError::corrupt_row(
@@ -354,30 +352,29 @@ pub fn get_container_tombstone<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Option<ContainerHydrationTombstone>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT container_id, generation, cleared, reason, updated_at
            FROM "container_hydration_tombstones" WHERE container_id = ?1"#,
-        vec![SqlValue::Text(container_id.to_owned())],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let raw_reason = req_text(row, "container_hydration_tombstones", "reason")?;
-    let reason = TombstoneReason::parse(&raw_reason).ok_or_else(|| {
-        RepoError::corrupt_row(
-            "container_hydration_tombstones",
-            "reason",
-            format!("unknown reason {raw_reason}"),
-        )
-    })?;
-    Ok(Some(ContainerHydrationTombstone {
-        container_id: req_text(row, "container_hydration_tombstones", "container_id")?,
-        generation: req_i64(row, "container_hydration_tombstones", "generation")?,
-        cleared: req_bool(row, "container_hydration_tombstones", "cleared")?,
-        reason,
-        updated_at: req_text(row, "container_hydration_tombstones", "updated_at")?,
-    }))
+        text_binds(&[container_id]),
+        |row| {
+            let raw_reason = req_text(row, "container_hydration_tombstones", "reason")?;
+            let reason = TombstoneReason::parse(&raw_reason).ok_or_else(|| {
+                RepoError::corrupt_row(
+                    "container_hydration_tombstones",
+                    "reason",
+                    format!("unknown reason {raw_reason}"),
+                )
+            })?;
+            Ok(ContainerHydrationTombstone {
+                container_id: req_text(row, "container_hydration_tombstones", "container_id")?,
+                generation: req_i64(row, "container_hydration_tombstones", "generation")?,
+                cleared: req_bool(row, "container_hydration_tombstones", "cleared")?,
+                reason,
+                updated_at: req_text(row, "container_hydration_tombstones", "updated_at")?,
+            })
+        },
+    )
 }
 
 /// Clears a tombstone only when its current `generation` matches
@@ -391,7 +388,7 @@ pub fn clear_container_tombstone_if_generation<S: StoragePort + ?Sized>(
     container_id: &str,
     expected_generation: i64,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"UPDATE "container_hydration_tombstones"
            SET cleared = 1
@@ -400,8 +397,7 @@ pub fn clear_container_tombstone_if_generation<S: StoragePort + ?Sized>(
             SqlValue::Text(container_id.to_owned()),
             SqlValue::Integer(expected_generation),
         ],
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 pub use super::containers_session_roots::{

@@ -11,7 +11,7 @@ use tearleads_core::keying::KeyingVerificationCode;
 use crate::ports::{SqlValue, StoragePort};
 
 use super::incidents::{SecurityIncidentWrite, append_security_incident};
-use super::{RepoError, exec_sql, req_i64, req_text};
+use super::{RepoError, exec_sql, req_i64, req_text, run_sql, text_binds};
 
 const TABLE: &str = "restored_checkpoints";
 
@@ -106,9 +106,9 @@ pub fn replace_restored_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     checkpoints: &[RestoredCheckpoint],
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(storage, r#"DELETE FROM "restored_checkpoints""#, Vec::new())?;
+    run_sql(storage, r#"DELETE FROM "restored_checkpoints""#, Vec::new())?;
     for it in checkpoints {
-        let _ = exec_sql(
+        run_sql(
             storage,
             r#"INSERT INTO "restored_checkpoints"
                  (object_kind, object_id, organization_id, position, hash)
@@ -138,10 +138,7 @@ pub fn list_restored_checkpoints<S: StoragePort + ?Sized>(
         storage,
         r#"SELECT object_kind, object_id, organization_id, position, hash
            FROM "restored_checkpoints" WHERE object_kind = ?1 AND object_id = ?2"#,
-        vec![
-            SqlValue::Text(object_kind.to_owned()),
-            SqlValue::Text(object_id.to_owned()),
-        ],
+        text_binds(&[object_kind, object_id]),
     )?;
     let read = |row| {
         Ok(RestoredCheckpoint {
@@ -189,7 +186,7 @@ pub fn compare_with_restored_checkpoints<S: StoragePort + ?Sized>(
                 )?;
             }
         }
-        let _ = exec_sql(
+        run_sql(
             storage,
             r#"DELETE FROM "restored_checkpoints"
                WHERE object_kind = ?1 AND object_id = ?2 AND organization_id = ?3"#,

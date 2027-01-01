@@ -4,7 +4,9 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_sql, opt_text_bind, query_all, req_text, run_in_savepoint, run_sql, text_binds,
+};
 
 /// Where a folder was listed, and when this device first saw it there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +66,7 @@ pub fn get_listed_container_organization<S: StoragePort + ?Sized>(
            SELECT 1, watermark_id, watermark_updated_at FROM "container_sync_watermarks"
            WHERE lane_kind = 'container_organization' AND lane_id = ?1
            ORDER BY remembered LIMIT 1"#,
-        vec![SqlValue::Text(container_id.to_owned())],
+        text_binds(&[container_id]),
     )?;
     let decode = |row| {
         Ok(ListedContainerOrganization {
@@ -84,7 +86,7 @@ pub fn list_document_organizations<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
 ) -> Result<Vec<String>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT organization_id FROM "document_projection"
            WHERE document_id = ?1 AND organization_id <> ''
@@ -102,12 +104,9 @@ pub fn list_document_organizations<S: StoragePort + ?Sized>(
              WHERE app_kind = 'container-metadata' AND document_id = ?1
              UNION ALL
              SELECT container_id FROM "document_projection" WHERE document_id = ?1)"#,
-        vec![SqlValue::Text(document_id.to_owned())],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| req_text(row, "containers", "organization_id"))
-        .collect()
+        text_binds(&[document_id]),
+        |row| req_text(row, "containers", "organization_id"),
+    )
 }
 
 /// Puts a folder back where its signed manifest has it, after a false listing had
@@ -121,7 +120,7 @@ pub fn return_container_to_signed_place<S: StoragePort + ?Sized>(
     place: &SignedContainerPlace,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "return_container", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"UPDATE "containers" SET
                  organization_id = ?2, parent_id = ?3, metadata_document_id = ?4, system_slot = ?5,
@@ -135,15 +134,11 @@ pub fn return_container_to_signed_place<S: StoragePort + ?Sized>(
                 opt_text_bind(place.system_slot.as_deref()),
             ],
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"UPDATE "container_sync_watermarks" SET watermark_id = ?2
                WHERE lane_kind = 'container_organization' AND lane_id = ?1"#,
-            vec![
-                SqlValue::Text(container_id.to_owned()),
-                SqlValue::Text(place.organization_id.clone()),
-            ],
-        )?;
-        Ok(())
+            text_binds(&[container_id, &place.organization_id]),
+        )
     })
 }

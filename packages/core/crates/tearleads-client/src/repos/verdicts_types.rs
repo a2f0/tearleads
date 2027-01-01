@@ -6,7 +6,7 @@ use crate::ports::{SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
 
 use super::document_attribution::clear_attribution_if_progress_rebound;
-use super::{RepoError, exec_sql, opt_i64_bind, opt_text, opt_text_bind};
+use super::{RepoError, exec_sql, opt_i64_bind, opt_text, opt_text_bind, run_sql, text_binds};
 
 /// Maximum process lifetimes that may fail an update with a Loro runtime
 /// trap/OOM before it becomes a final void (`MAX_LORO_RUNTIME_ATTEMPTS`).
@@ -269,15 +269,11 @@ pub(super) fn apply_advanced_transition<S: StoragePort + ?Sized>(
     through: Option<(String, i64, String)>,
 ) -> Result<(), RepoError> {
     if drops_other_judges {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_void_updates"
                WHERE app_kind = ?1 AND local_id = ?2 AND judge <> ?3"#,
-            vec![
-                SqlValue::Text(input.app_kind.to_owned()),
-                SqlValue::Text(input.local_id.to_owned()),
-                SqlValue::Text(input.judge.to_owned()),
-            ],
+            text_binds(&[input.app_kind, input.local_id, input.judge]),
         )?;
     }
     let _ = clear_attribution_if_progress_rebound(
@@ -290,7 +286,7 @@ pub(super) fn apply_advanced_transition<S: StoragePort + ?Sized>(
         Some((u, c, v)) => (Some(u), Some(c), Some(v), Some(input.judge)),
         None => (None, None, None, None),
     };
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"INSERT INTO "document_sync_progress" (
              app_kind, local_id, document_id, through_update_id,
@@ -316,8 +312,7 @@ pub(super) fn apply_advanced_transition<S: StoragePort + ?Sized>(
             opt_text_bind(ver.as_deref()),
             opt_text_bind(judge_val),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 pub(super) fn parse_own_peer_ids(raw: &str) -> Vec<String> {
@@ -346,7 +341,7 @@ fn upsert_progress_column<S: StoragePort + ?Sized>(
                ELSE document_sync_progress.{column}
              END"#
     );
-    let _ = exec_sql(
+    run_sql(
         storage,
         &sql,
         vec![
@@ -355,8 +350,7 @@ fn upsert_progress_column<S: StoragePort + ?Sized>(
             SqlValue::Text(document_id.to_owned()),
             value,
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Durably merges `peer_ids` into `document_sync_progress.own_peer_ids` for
@@ -385,11 +379,7 @@ pub fn record_document_own_peers<S: StoragePort + ?Sized>(
         storage,
         r#"SELECT own_peer_ids FROM "document_sync_progress"
            WHERE app_kind = ?1 AND local_id = ?2 AND document_id = ?3"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(document_id.to_owned()),
-        ],
+        text_binds(&[app_kind, local_id, document_id]),
     )?;
     if let Some(row) = existing.rows.first()
         && let Some(raw) = opt_text(row, "document_sync_progress", "own_peer_ids")?

@@ -10,7 +10,7 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
 use super::row_reader::RowReader;
-use super::{RepoError, exec_sql, req_text};
+use super::{RepoError, exec_sql, query_all, req_text, run_sql, text_binds};
 
 /// Base retry delay (`15 min`) for held container-document tombstones.
 pub const HELD_TOMBSTONE_RETRY_INTERVAL_MS: i64 = 15 * 60 * 1000;
@@ -112,19 +112,16 @@ pub fn list_shown_document_container_links<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
 ) -> Result<Vec<String>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         &format!(
             "SELECT shown.container_id FROM {} shown
              WHERE shown.document_id = ?1 ORDER BY shown.container_id",
             shown_links_sql()
         ),
-        vec![SqlValue::Text(document_id.to_owned())],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| req_text(row, "document_container_projection", "container_id"))
-        .collect()
+        text_binds(&[document_id]),
+        |row| req_text(row, "document_container_projection", "container_id"),
+    )
 }
 
 fn list_holds<S: StoragePort + ?Sized>(
@@ -132,15 +129,15 @@ fn list_holds<S: StoragePort + ?Sized>(
     condition: &str,
     bindings: Vec<SqlValue>,
 ) -> Result<Vec<ContainerDocumentTombstoneHold>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         &format!(
             r#"SELECT {COLUMNS} FROM "{TABLE}" WHERE {condition}
                ORDER BY attempts, document_id, container_id"#
         ),
         bindings,
-    )?;
-    res.rows.iter().map(parse_hold_row).collect()
+        parse_hold_row,
+    )
 }
 
 /// Lists the holds of one document.
@@ -151,11 +148,7 @@ pub fn list_tombstone_holds_of_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
 ) -> Result<Vec<ContainerDocumentTombstoneHold>, RepoError> {
-    list_holds(
-        storage,
-        "document_id = ?1",
-        vec![SqlValue::Text(document_id.to_owned())],
-    )
+    list_holds(storage, "document_id = ?1", text_binds(&[document_id]))
 }
 
 /// Lists the holds with fewer than `max_attempts` attempts, those with the
@@ -182,7 +175,7 @@ pub fn save_tombstone_hold<S: StoragePort + ?Sized>(
     storage: &mut S,
     hold: &ContainerDocumentTombstoneHold,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         &format!(
             r#"INSERT OR REPLACE INTO "{TABLE}" ({COLUMNS})
@@ -196,8 +189,7 @@ pub fn save_tombstone_hold<S: StoragePort + ?Sized>(
             SqlValue::Integer(i64::from(hold.hidden)),
             SqlValue::Text(hold.updated_at.clone()),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Deletes the hold of one placement, if there is one.
@@ -209,15 +201,11 @@ pub fn delete_tombstone_hold<S: StoragePort + ?Sized>(
     document_id: &str,
     container_id: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         &format!(r#"DELETE FROM "{TABLE}" WHERE document_id = ?1 AND container_id = ?2"#),
-        vec![
-            SqlValue::Text(document_id.to_owned()),
-            SqlValue::Text(container_id.to_owned()),
-        ],
-    )?;
-    Ok(())
+        text_binds(&[document_id, container_id]),
+    )
 }
 
 /// Deletes every hold of `document_id`.
@@ -228,12 +216,11 @@ pub fn delete_tombstone_holds_of_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         &format!(r#"DELETE FROM "{TABLE}" WHERE document_id = ?1"#),
-        vec![SqlValue::Text(document_id.to_owned())],
-    )?;
-    Ok(())
+        text_binds(&[document_id]),
+    )
 }
 
 /// Deletes the holds of placements that are gone, for example because the

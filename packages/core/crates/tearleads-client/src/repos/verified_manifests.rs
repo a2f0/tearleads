@@ -6,8 +6,8 @@ use tearleads_core::canonical::StringMap;
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::{
-    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text,
-    run_in_savepoint,
+    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, query_all, req_i64,
+    req_text, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Maximum number of retained verified manifest bundles before LRU eviction.
@@ -68,7 +68,7 @@ pub fn list_object_manifest_bundles<S: StoragePort + ?Sized>(
     if limit <= 0 {
         return Ok(Vec::new());
     }
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT manifest_hash, organization_id, object_kind, object_id,
                   epoch, bundle_json, bundle_digest, verified_at
@@ -82,8 +82,8 @@ pub fn list_object_manifest_bundles<S: StoragePort + ?Sized>(
             SqlValue::Text(object_id.to_owned()),
             SqlValue::Integer(limit),
         ],
-    )?;
-    res.rows.iter().map(parse_bundle_row).collect()
+        parse_bundle_row,
+    )
 }
 
 /// Touch-first upserts verified manifest bundles into `verified_access_manifest_bundles`,
@@ -151,7 +151,7 @@ fn evict_excess_verified_manifests<S: StoragePort + ?Sized>(
     let cap_i64 = i64::try_from(max_bundles).unwrap_or(i64::MAX);
     if total > cap_i64 {
         let excess = total - cap_i64;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "verified_access_manifest_bundles"
                WHERE manifest_hash IN (
@@ -237,22 +237,19 @@ pub fn write_verified_manifest_bundles_with_cap<S: StoragePort + ?Sized>(
             match existing_digests.get(hash.as_str()) {
                 Some(stored_digest) if stored_digest == &bundle.bundle_digest => {
                     // Touch-first: keep existing JSON payload untouched, only bump verified_at.
-                    let _ = exec_sql(
+                    run_sql(
                         tx,
                         r#"UPDATE "verified_access_manifest_bundles"
                            SET verified_at = ?1
                            WHERE manifest_hash = ?2"#,
-                        vec![
-                            SqlValue::Text(verified_at.to_owned()),
-                            SqlValue::Text(hash.clone()),
-                        ],
+                        text_binds(&[verified_at, hash]),
                     )?;
                 }
                 existing_opt => {
                     if existing_opt.is_none() {
                         inserted_any = true;
                     }
-                    let _ = exec_sql(
+                    run_sql(
                         tx,
                         r#"INSERT INTO "verified_access_manifest_bundles"
                              (manifest_hash, organization_id, object_kind, object_id,
@@ -287,17 +284,13 @@ pub fn write_verified_manifest_bundles_with_cap<S: StoragePort + ?Sized>(
 
         // At most one KEK-level citation per container object_id.
         for (object_id, keep_hash) in superseded_kek_levels {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"DELETE FROM "verified_access_manifest_bundles"
                    WHERE object_kind = ?1
                      AND object_id = ?2
                      AND manifest_hash != ?3"#,
-                vec![
-                    SqlValue::Text(KEK_LEVEL_OBJECT_KIND.to_owned()),
-                    SqlValue::Text(object_id.to_owned()),
-                    SqlValue::Text(keep_hash.to_owned()),
-                ],
+                text_binds(&[KEK_LEVEL_OBJECT_KIND, object_id, keep_hash]),
             )?;
         }
 

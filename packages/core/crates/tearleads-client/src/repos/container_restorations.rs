@@ -4,7 +4,7 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, req_bool, req_i64, req_text};
+use super::{RepoError, exec_changed, exec_sql, query_all, req_bool, req_i64, req_text, run_sql};
 
 const TABLE: &str = "container_restorations";
 
@@ -57,7 +57,7 @@ pub fn owe_container_restoration<S: StoragePort + ?Sized>(
     storage: &mut S,
     owed: &ContainerRestoration,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "container_restorations" AS held
              (container_id, generation, listed_row, listed_at, root_lane)
@@ -76,8 +76,7 @@ pub fn owe_container_restoration<S: StoragePort + ?Sized>(
             SqlValue::Integer(i64::from(owed.root_lane)),
             SqlValue::Integer(MAX_RESTORATION_TRIES - 1),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Lists the folders that may be read now. One that was read less often comes
@@ -88,13 +87,13 @@ pub fn owe_container_restoration<S: StoragePort + ?Sized>(
 pub fn list_owed_container_restorations<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<ContainerRestoration>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT container_id, generation, listed_row, listed_at, root_lane
              FROM "container_restorations" WHERE tries < ?1 ORDER BY tries, container_id"#,
         vec![SqlValue::Integer(MAX_RESTORATION_TRIES)],
-    )?;
-    res.rows.iter().map(parse_restoration).collect()
+        parse_restoration,
+    )
 }
 
 fn parse_restoration(row: &SqlRow) -> Result<ContainerRestoration, RepoError> {
@@ -116,7 +115,7 @@ pub fn settle_container_restoration<S: StoragePort + ?Sized>(
     storage: &mut S,
     owed: &ContainerRestoration,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "container_restorations"
            WHERE container_id = ?1 AND generation = ?2 AND listed_row = ?3 AND root_lane = ?4"#,
@@ -126,8 +125,7 @@ pub fn settle_container_restoration<S: StoragePort + ?Sized>(
             SqlValue::Text(owed.listed_row.clone()),
             SqlValue::Integer(i64::from(owed.root_lane)),
         ],
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// Counts a read that settled nothing.
@@ -138,7 +136,7 @@ pub fn count_container_restoration_try<S: StoragePort + ?Sized>(
     storage: &mut S,
     owed: &ContainerRestoration,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"UPDATE "container_restorations" SET tries = tries + 1
            WHERE container_id = ?1 AND generation = ?2"#,
@@ -146,8 +144,7 @@ pub fn count_container_restoration_try<S: StoragePort + ?Sized>(
             SqlValue::Text(owed.container_id.clone()),
             SqlValue::Integer(owed.generation),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Lets every waiting folder be read again, as a new session does, and returns
@@ -158,10 +155,9 @@ pub fn count_container_restoration_try<S: StoragePort + ?Sized>(
 pub fn renew_container_restoration_tries<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"UPDATE "container_restorations" SET tries = 0"#,
         Vec::new(),
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }

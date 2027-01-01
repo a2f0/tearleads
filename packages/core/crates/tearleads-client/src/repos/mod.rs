@@ -166,6 +166,7 @@ pub mod restored_places;
 mod row_reader;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;
+mod sql;
 /// Placements that a listing says are gone, until a verified head decides.
 pub mod tombstone_holds;
 #[path = "transparency/transparency_pin_codec.rs"]
@@ -195,21 +196,10 @@ pub use self::error::{
     RepoError, RollbackDetectedError, SavepointRollbackFailedError,
 };
 pub(crate) use self::row_reader::RowReader;
-use crate::ports::{
-    PortError, SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort, StorageRef,
+pub(crate) use self::sql::{
+    exec_changed, exec_sql, query_all, query_first, row_exists, run_sql, text_binds,
 };
-
-#[inline(never)]
-pub(crate) fn exec_sql<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    sql: &str,
-    bindings: Vec<SqlValue>,
-) -> Result<SqlQueryResult, RepoError> {
-    Ok(storage.exec(&SqlQuery {
-        sql: sql.to_owned(),
-        bindings,
-    })?)
-}
+use crate::ports::{PortError, SqlQuery, SqlRow, SqlValue, StoragePort, StorageRef};
 
 #[inline(never)]
 fn rollback_and_release_repo_savepoint(

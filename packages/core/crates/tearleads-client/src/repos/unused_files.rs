@@ -11,7 +11,9 @@ use crate::ports::{SqlValue, StoragePort};
 use super::documents::{
     delete_document_local_records, is_storage_key_referenced_by_any_attachment,
 };
-use super::{RepoError, exec_sql, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_changed, exec_sql, query_all, req_text, run_in_savepoint, run_sql, text_binds,
+};
 
 const QUEUE: &str = "document_orphan_blob_reclaims";
 
@@ -31,10 +33,10 @@ pub fn queue_orphan_blob_reclaims<S: StoragePort + ?Sized>(
             if key.is_empty() {
                 continue;
             }
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT OR IGNORE INTO "document_orphan_blob_reclaims" (storage_key) VALUES (?1)"#,
-                vec![SqlValue::Text(key.clone())],
+                text_binds(&[key]),
             )?;
         }
         Ok(())
@@ -51,7 +53,7 @@ pub fn list_orphan_blob_reclaims<S: StoragePort + ?Sized>(
     after: Option<&str>,
     limit: usize,
 ) -> Result<Vec<String>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT storage_key FROM "document_orphan_blob_reclaims"
            WHERE storage_key > ?1 ORDER BY storage_key ASC LIMIT ?2"#,
@@ -59,11 +61,8 @@ pub fn list_orphan_blob_reclaims<S: StoragePort + ?Sized>(
             SqlValue::Text(after.unwrap_or_default().to_owned()),
             SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
         ],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| req_text(row, QUEUE, "storage_key"))
-        .collect()
+        |row| req_text(row, QUEUE, "storage_key"),
+    )
 }
 
 /// Acknowledges (deletes) one reclaimed `storage_key` from `document_orphan_blob_reclaims`.
@@ -74,12 +73,11 @@ pub fn acknowledge_orphan_blob_reclaim<S: StoragePort + ?Sized>(
     storage: &mut S,
     storage_key: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "document_orphan_blob_reclaims" WHERE storage_key = ?1"#,
-        vec![SqlValue::Text(storage_key.to_owned())],
-    )?;
-    Ok(res.rows_affected > 0)
+        text_binds(&[storage_key]),
+    )
 }
 
 /// Runs the statement that writes a row naming the file `storage_key`, and takes the
@@ -95,8 +93,7 @@ pub fn write_row_naming_file<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "write_row_naming_file", |tx| {
         let _ = acknowledge_orphan_blob_reclaim(tx, storage_key)?;
-        let _ = exec_sql(tx, sql, bindings)?;
-        Ok(())
+        run_sql(tx, sql, bindings)
     })
 }
 
@@ -122,7 +119,7 @@ pub fn delete_synced_document_records<S: StoragePort + ?Sized>(
             r#"SELECT DISTINCT storage_key FROM "document_attachment_blob_projection"
                WHERE local_id = ?1 AND storage_key = 'blob-' || blob_id
                  AND storage_key NOT LIKE 'blob-local-%'"#,
-            vec![SqlValue::Text(local_id.to_owned())],
+            text_binds(&[local_id]),
         )?;
         let existed = delete_document_local_records(tx, app_kind, local_id)?;
         let mut unused = Vec::new();

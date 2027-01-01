@@ -2,8 +2,8 @@
 
 use super::intents::CANCELLED_HOLD_KIND;
 use super::tombstone_holds::shown_links_sql;
-use super::{RepoError, exec_sql, opt_text, req_bool, req_i64, req_text};
-use crate::ports::{SqlValue, StoragePort};
+use super::{RepoError, exec_sql, opt_text, req_bool, req_i64, req_text, text_binds};
+use crate::ports::StoragePort;
 use tearleads_core::canonical::StringSet;
 
 /// What this device has taken out of a folder, while the server still has it in there.
@@ -53,7 +53,7 @@ pub fn moved_item<S: StoragePort + ?Sized>(
                  LEFT JOIN "document_projection" p ON i.lane = 'document.placement'
                    AND p.local_id = i.local_id
                  WHERE i.id = ?1 LIMIT 1"#;
-    let found = exec_sql(storage, sql, vec![SqlValue::Text(intent_id.to_owned())])?;
+    let found = exec_sql(storage, sql, text_binds(&[intent_id]))?;
     let row = found.rows.first();
     row.map(|row| {
         Ok(MovedItem {
@@ -78,7 +78,7 @@ pub fn folder_and_above<S: StoragePort + ?Sized>(
                    SELECT c.parent_id FROM "containers" c JOIN above a ON c.id = a.id
                  )
                  SELECT id FROM above WHERE id IS NOT NULL"#;
-    let found = exec_sql(storage, sql, vec![SqlValue::Text(container_id.to_owned())])?;
+    let found = exec_sql(storage, sql, text_binds(&[container_id]))?;
     let rows = found.rows.iter();
     rows.map(|row| req_text(row, "containers", "id")).collect()
 }
@@ -166,7 +166,7 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
              WHERE h.id IS NULL AND t.id IN (SELECT id FROM moves))
            GROUP BY left_folder, folder, targets"#
     );
-    let found = exec_sql(storage, &sql, vec![SqlValue::Text(app_kind.to_owned())])?;
+    let found = exec_sql(storage, &sql, text_binds(&[app_kind]))?;
     let rows = found.rows.iter();
     rows.map(|row| {
         let leaver = if let Some(folder) = opt_text(row, "local_intents", "folder")? {

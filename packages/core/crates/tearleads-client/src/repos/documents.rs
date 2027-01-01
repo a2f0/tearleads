@@ -3,7 +3,10 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_changed, exec_sql, opt_text, opt_text_bind, query_all, query_first, req_text,
+    run_in_savepoint, run_sql, text_binds,
+};
 
 pub use super::document_avatar_projection::save_document_avatar_projection;
 pub use super::document_create_targets::{
@@ -238,18 +241,15 @@ pub fn get_document<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<Option<DocumentRecord>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         &format!(
             r#"SELECT {SELECT_DOCUMENT_COLS} FROM "documents"
                WHERE app_kind = ?1 AND local_id = ?2"#
         ),
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
-    )?;
-    res.rows.first().map(decode_document).transpose()
+        text_binds(&[app_kind, local_id]),
+        decode_document,
+    )
 }
 
 /// Finds a `documents` row by `(app_kind, document_id)` using
@@ -262,19 +262,16 @@ pub fn find_document_by_server_id<S: StoragePort + ?Sized>(
     app_kind: &str,
     document_id: &str,
 ) -> Result<Option<DocumentRecord>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         &format!(
             r#"SELECT {SELECT_DOCUMENT_COLS} FROM "documents"
                WHERE app_kind = ?1 AND document_id = ?2
                ORDER BY local_id ASC LIMIT 1"#
         ),
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(document_id.to_owned()),
-        ],
-    )?;
-    res.rows.first().map(decode_document).transpose()
+        text_binds(&[app_kind, document_id]),
+        decode_document,
+    )
 }
 
 /// A local document whose first edits are held back from sync.
@@ -300,7 +297,7 @@ pub fn list_held_births<S: StoragePort + ?Sized>(
     app_kind: &str,
     nothing_sent: &str,
 ) -> Result<Vec<HeldBirth>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT d.local_id, MIN(u.created_at) AS held_since FROM "documents" d
            JOIN "document_history_updates" u
@@ -314,20 +311,14 @@ pub fn list_held_births<S: StoragePort + ?Sized>(
            GROUP BY d.local_id
            HAVING COUNT(u.update_id) = 0
            ORDER BY held_since ASC, d.local_id ASC"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(nothing_sent.to_owned()),
-        ],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
+        text_binds(&[app_kind, nothing_sent]),
+        |row| {
             Ok(HeldBirth {
                 local_id: req_text(row, "documents", "local_id")?,
                 held_since: req_text(row, "document_history_updates", "held_since")?,
             })
-        })
-        .collect()
+        },
+    )
 }
 
 /// Transitions the `sync_failure` state on `(app_kind, local_id)` (recording
@@ -345,7 +336,7 @@ pub fn set_document_sync_failure<S: StoragePort + ?Sized>(
     updated_at: &str,
 ) -> Result<bool, RepoError> {
     let encoded = failure.encode()?;
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"UPDATE "documents"
            SET sync_failure_code = ?3,
@@ -363,8 +354,7 @@ pub fn set_document_sync_failure<S: StoragePort + ?Sized>(
             SqlValue::Text(updated_at.to_owned()),
             SqlValue::Text(REMOTELY_PURGED_REFUSAL_CODE.to_owned()),
         ],
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// Deletes local document state, CRDT history, container links, attachment
@@ -382,10 +372,7 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
     local_id: &str,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "delete_doc_local", |tx| {
-        let scoped = vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ];
+        let scoped = text_binds(&[app_kind, local_id]);
         for sql in [
             r#"DELETE FROM "document_history_updates" WHERE app_kind = ?1 AND local_id = ?2"#,
             r#"DELETE FROM "document_history_checkpoints" WHERE app_kind = ?1 AND local_id = ?2"#,
@@ -398,11 +385,11 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
             r#"DELETE FROM "document_loro_windows" WHERE app_kind = ?1 AND local_id = ?2"#,
             r#"DELETE FROM "document_typed_places" WHERE app_kind = ?1 AND local_id = ?2"#,
         ] {
-            let _ = exec_sql(tx, sql, scoped.clone())?;
+            run_sql(tx, sql, scoped.clone())?;
         }
         let existing_server_id =
             get_document(tx, app_kind, local_id)?.and_then(|doc| doc.document_id);
-        let by_local = vec![SqlValue::Text(local_id.to_owned())];
+        let by_local = text_binds(&[local_id]);
         for sql in [
             r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
             r#"DELETE FROM "document_attachment_blob_projection" WHERE local_id = ?1"#,
@@ -411,7 +398,7 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
             r#"DELETE FROM "document_discovery_heads" WHERE document_id = ?1"#,
             r#"DELETE FROM "local_intents" WHERE local_id = ?1 OR subject_id = ?1"#,
         ] {
-            let _ = exec_sql(tx, sql, by_local.clone())?;
+            run_sql(tx, sql, by_local.clone())?;
         }
         if let Some(server_id) = existing_server_id
             && server_id != local_id
@@ -423,15 +410,14 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
                 r#"DELETE FROM "document_discovery_heads" WHERE document_id = ?1"#,
                 r#"DELETE FROM "local_intents" WHERE subject_id = ?1"#,
             ] {
-                let _ = exec_sql(tx, sql, by_server.clone())?;
+                run_sql(tx, sql, by_server.clone())?;
             }
         }
-        let doc_del = exec_sql(
+        exec_changed(
             tx,
             r#"DELETE FROM "documents" WHERE app_kind = ?1 AND local_id = ?2"#,
             scoped,
-        )?;
-        Ok(doc_del.rows_affected > 0)
+        )
     })
 }
 
@@ -444,7 +430,7 @@ pub fn is_storage_key_referenced_by_any_attachment<S: StoragePort + ?Sized>(
     storage: &mut S,
     storage_key: &str,
 ) -> Result<bool, RepoError> {
-    let binds = vec![SqlValue::Text(storage_key.to_owned())];
+    let binds = text_binds(&[storage_key]);
     for sql in [
         r#"SELECT 1 FROM "document_attachment_blob_projection" WHERE storage_key = ?1 LIMIT 1"#,
         r#"SELECT 1 FROM "document_pending_attachments" WHERE storage_key = ?1 LIMIT 1"#,

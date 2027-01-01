@@ -28,7 +28,7 @@ use super::containers::{
     ContainerRecord, list_all_containers, list_unsynced_container_move_sources,
 };
 use super::listed_places::{SignedAccessInfo, list_listed_places, list_signed_access_info};
-use super::{RepoError, run_in_savepoint};
+use super::{RepoError, run_in_savepoint, text_binds};
 
 /// Defensive cycle/depth cap aligned with `MAX_CONTAINER_PATH_DEPTH` in `tearleads-engine`.
 const MAX_CONTAINER_PATH_DEPTH: usize = 100;
@@ -360,18 +360,11 @@ fn collect_descendant_access_updates<'a>(
                     .get(child.id.as_str())
                     .is_some_and(|info| info.effective != child_new);
             if signed_changed {
-                signed_updates.push(vec![
-                    SqlValue::Text(child.id.clone()),
-                    SqlValue::Text(child_new.to_owned()),
-                ]);
+                signed_updates.push(text_binds(&[&child.id, child_new]));
             }
             let container_changed = child_new != child.effective_access_level;
             if container_changed {
-                descendant_updates.push(vec![
-                    SqlValue::Text(child_new.to_owned()),
-                    SqlValue::Text(ctx.now_iso.to_owned()),
-                    SqlValue::Text(child.id.clone()),
-                ]);
+                descendant_updates.push(text_binds(&[child_new, ctx.now_iso, &child.id]));
                 outcome.updated_container_ids.push(child.id.clone());
                 if let Some(slot) = changed_level_by_idx.get_mut(child_idx) {
                     *slot = Some(child_new);

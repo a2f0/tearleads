@@ -5,7 +5,10 @@
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
 use super::tombstone_holds::first_folder_sql;
-use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_sql, opt_text_bind, query_all, query_first, req_text, run_in_savepoint,
+    run_sql, text_binds,
+};
 
 /// Summary projection row in `document_projection`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,21 +43,15 @@ pub fn replace_document_container_links<S: StoragePort + ?Sized>(
     updated_at: &str,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "replace_doc_links", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
-            vec![SqlValue::Text(document_id.to_owned())],
+            text_binds(&[document_id]),
         )?;
         if !container_ids.is_empty() {
             let batch: Vec<Vec<SqlValue>> = container_ids
                 .iter()
-                .map(|cid| {
-                    vec![
-                        SqlValue::Text(document_id.to_owned()),
-                        SqlValue::Text((*cid).to_owned()),
-                        SqlValue::Text(updated_at.to_owned()),
-                    ]
-                })
+                .map(|cid| text_binds(&[document_id, cid, updated_at]))
                 .collect();
             let _ = tx.exec_many(
                 r#"INSERT OR IGNORE INTO "document_container_projection"
@@ -76,17 +73,14 @@ pub fn list_document_container_links<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
 ) -> Result<Vec<String>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT container_id FROM "document_container_projection"
            WHERE document_id = ?1
            ORDER BY container_id ASC"#,
-        vec![SqlValue::Text(document_id.to_owned())],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| req_text(row, "document_container_projection", "container_id"))
-        .collect()
+        text_binds(&[document_id]),
+        |row| req_text(row, "document_container_projection", "container_id"),
+    )
 }
 
 /// Upserts `document_projection` and `document_projection_text` atomically.
@@ -139,7 +133,7 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
             );
             let _ = tx.exec(&write)?;
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "document_projection_text" (local_id, text, attachment_names)
                VALUES (?1, ?2, ?3)
@@ -151,8 +145,7 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
                 SqlValue::Text(plain_text.to_owned()),
                 opt_text_bind(attachment_names_json),
             ],
-        )?;
-        Ok(())
+        )
     })
 }
 
@@ -193,22 +186,21 @@ pub fn delete_document_projection<S: StoragePort + ?Sized>(
     local_id: &str,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "delete_doc_projection", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_projection_text" WHERE local_id = ?1"#,
-            vec![SqlValue::Text(local_id.to_owned())],
+            text_binds(&[local_id]),
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_avatar_projection" WHERE local_id = ?1"#,
-            vec![SqlValue::Text(local_id.to_owned())],
+            text_binds(&[local_id]),
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_projection" WHERE local_id = ?1"#,
-            vec![SqlValue::Text(local_id.to_owned())],
-        )?;
-        Ok(())
+            text_binds(&[local_id]),
+        )
     })
 }
 
@@ -222,7 +214,7 @@ pub fn upsert_contact_projection<S: StoragePort + ?Sized>(
     row: &ContactProjectionRecord,
 ) -> Result<(), RepoError> {
     let folder = first_folder_sql("?2", "?3");
-    let _ = exec_sql(
+    run_sql(
         storage,
         &format!(
             r#"INSERT INTO "contact_projection" (
@@ -254,8 +246,7 @@ pub fn upsert_contact_projection<S: StoragePort + ?Sized>(
             SqlValue::Integer(i64::from(row.is_self)),
             SqlValue::Text(row.updated_at.clone()),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Deletes a `contact_projection` row by `local_id`.
@@ -266,12 +257,11 @@ pub fn delete_contact_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"DELETE FROM "contact_projection" WHERE local_id = ?1"#,
-        vec![SqlValue::Text(local_id.to_owned())],
-    )?;
-    Ok(())
+        text_binds(&[local_id]),
+    )
 }
 
 fn decode_contact_row(row: &crate::ports::SqlRow) -> Result<ContactProjectionRecord, RepoError> {
@@ -307,7 +297,7 @@ pub fn has_secondary_document_projections<S: StoragePort + ?Sized>(
             EXISTS(SELECT 1 FROM "contact_projection" WHERE local_id = ?1) AS had_contact,
             (EXISTS(SELECT 1 FROM "document_calendar_items" WHERE local_id = ?1)
                 OR EXISTS(SELECT 1 FROM "document_calendar_index" WHERE local_id = ?1 AND is_calendar_source = 1)) AS had_calendar"#,
-        vec![SqlValue::Text(local_id.to_owned())],
+        text_binds(&[local_id]),
     )?;
     let Some(row) = res.rows.first() else {
         return Ok((false, false));
@@ -331,14 +321,14 @@ pub fn get_contact_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<Option<ContactProjectionRecord>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT local_id, document_id, container_id, first_name, last_name,
                   nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
            FROM "contact_projection" WHERE local_id = ?1"#,
-        vec![SqlValue::Text(local_id.to_owned())],
-    )?;
-    res.rows.first().map(decode_contact_row).transpose()
+        text_binds(&[local_id]),
+        decode_contact_row,
+    )
 }
 
 /// Lists `contact_projection` rows (optionally filtered by `container_id`),
@@ -391,7 +381,7 @@ pub fn update_document_projection_container<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     for table in ["document_projection", "contact_projection"] {
         let folder = first_folder_sql(&format!("{table}.document_id"), "?2");
-        let _ = exec_sql(
+        run_sql(
             storage,
             &format!(
                 "UPDATE {table} SET container_id = {folder}, updated_at = ?3 WHERE local_id = ?1"
@@ -436,18 +426,15 @@ pub fn get_document_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<Option<DocumentProjectionRecord>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT local_id, document_id, container_id, organization_id,
                   document_kind, icon, title, updated_at
            FROM "document_projection"
            WHERE local_id = ?1"#,
-        vec![SqlValue::Text(local_id.to_owned())],
-    )?;
-    res.rows
-        .first()
-        .map(decode_document_projection_row)
-        .transpose()
+        text_binds(&[local_id]),
+        decode_document_projection_row,
+    )
 }
 
 /// Lists `document_projection` summaries in a container ordered newest-first
@@ -459,17 +446,14 @@ pub fn list_document_projections_in_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Vec<DocumentProjectionRecord>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT local_id, document_id, container_id, organization_id,
                   document_kind, icon, title, updated_at
            FROM "document_projection"
            WHERE container_id = ?1
            ORDER BY updated_at DESC, local_id ASC"#,
-        vec![SqlValue::Text(container_id.to_owned())],
-    )?;
-    res.rows
-        .iter()
-        .map(decode_document_projection_row)
-        .collect()
+        text_binds(&[container_id]),
+        decode_document_projection_row,
+    )
 }

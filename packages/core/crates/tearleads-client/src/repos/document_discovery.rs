@@ -12,8 +12,8 @@ pub use super::document_discovery_heads::{
 };
 use super::tombstone_holds::held_tombstone_retry_delay_ms;
 use super::{
-    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, req_i64,
-    req_text, run_in_savepoint,
+    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_changed, exec_sql, in_placeholders, opt_i64,
+    req_i64, req_text, run_in_savepoint, run_sql, text_binds,
 };
 
 const DISCOVERY_SEQUENCE_ID: &str = "requests";
@@ -35,7 +35,7 @@ pub fn begin_discovery_generation<S: StoragePort + ?Sized>(
            ON CONFLICT (id) DO UPDATE SET
              generation = document_discovery_sequence.generation + 1
            RETURNING generation"#,
-        vec![SqlValue::Text(DISCOVERY_SEQUENCE_ID.to_owned())],
+        text_binds(&[DISCOVERY_SEQUENCE_ID]),
     )?;
     let row = res.rows.first().ok_or_else(|| {
         RepoError::corrupt_row(
@@ -59,7 +59,7 @@ pub fn read_discovery_eviction_mark<S: StoragePort + ?Sized>(
         r#"SELECT invalidated_through
            FROM "document_discovery_sequence"
            WHERE id = ?1"#,
-        vec![SqlValue::Text(DISCOVERY_SEQUENCE_ID.to_owned())],
+        text_binds(&[DISCOVERY_SEQUENCE_ID]),
     )?;
     let Some(row) = res.rows.first() else {
         return Ok(0);
@@ -90,15 +90,15 @@ pub fn clear_discovery_evidence_on_remote_reset<S: StoragePort + ?Sized>(
     document_ids: &[String],
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "clear_discovery_reset", |tx| {
-        let _ = exec_sql(tx, r#"DELETE FROM "document_discovery_heads""#, Vec::new())?;
-        let _ = exec_sql(
+        run_sql(tx, r#"DELETE FROM "document_discovery_heads""#, Vec::new())?;
+        run_sql(
             tx,
             r#"INSERT INTO "document_discovery_sequence" (id, generation, invalidated_through)
                VALUES (?1, 1, 1)
                ON CONFLICT (id) DO UPDATE SET
                  generation = document_discovery_sequence.generation + 1,
                  invalidated_through = document_discovery_sequence.generation + 1"#,
-            vec![SqlValue::Text(DISCOVERY_SEQUENCE_ID.to_owned())],
+            text_binds(&[DISCOVERY_SEQUENCE_ID]),
         )?;
         for (col, ids) in [
             ("container_id", container_ids),
@@ -106,7 +106,7 @@ pub fn clear_discovery_evidence_on_remote_reset<S: StoragePort + ?Sized>(
         ] {
             for chunk in ids.chunks(SQLITE_IN_BATCH_SIZE) {
                 let ph = in_placeholders(1, chunk.len());
-                let _ = exec_sql(
+                run_sql(
                     tx,
                     &format!(r#"DELETE FROM "pending_document_discoveries" WHERE {col} IN ({ph})"#),
                     chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
@@ -167,7 +167,7 @@ fn assert_valid_json<S: StoragePort + ?Sized>(tx: &mut S, raw_json: &str) -> Res
     let res = exec_sql(
         tx,
         "SELECT json_valid(?1) AS valid",
-        vec![SqlValue::Text(raw_json.to_owned())],
+        text_binds(&[raw_json]),
     )?;
     let valid = res
         .rows
@@ -201,10 +201,7 @@ fn resolve_sticky_discovery_input<S: StoragePort + ?Sized>(
           SELECT merged,
                  CASE WHEN json_valid(?1) AND json(?1) = json(merged) THEN 1 ELSE 0 END AS unchanged
           FROM merged_cte",
-        vec![
-            SqlValue::Text(stored_json.to_owned()),
-            SqlValue::Text(incoming_json.to_owned()),
-        ],
+        text_binds(&[stored_json, incoming_json]),
     )?;
     let row = res.rows.first().ok_or_else(|| {
         RepoError::corrupt_row(
@@ -246,10 +243,7 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
                 r#"SELECT generation, input_json, retry_at, attempts
                    FROM "pending_document_discoveries"
                    WHERE container_id = ?1 AND document_id = ?2"#,
-                vec![
-                    SqlValue::Text(entry.container_id.clone()),
-                    SqlValue::Text(entry.document_id.clone()),
-                ],
+                text_binds(&[&entry.container_id, &entry.document_id]),
             )?;
             let (effective_json, retry_at, attempts) = if let Some(row) = existing.rows.first() {
                 let stored_gen = req_i64(row, "pending_document_discoveries", "generation")?;
@@ -270,7 +264,7 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
                 assert_valid_json(tx, &entry.input_json)?;
                 (entry.input_json.clone(), 0, 0)
             };
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "pending_document_discoveries"
                      (container_id, document_id, access_epoch, generation, input_json, retry_at, attempts)
@@ -294,7 +288,7 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
         }
         for doc_id in conflicting_doc_ids {
             // Preserve retry_at and attempts backoff across conflict flags (matches TS).
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"UPDATE "pending_document_discoveries"
                    SET input_json = json_set(input_json, '$.requiresCurrentHead', json('true'))
@@ -308,7 +302,7 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
             )?;
         }
         for (container_id, document_id) in removed_pairs {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"DELETE FROM "pending_document_discoveries"
                    WHERE container_id = ?1 AND document_id = ?2 AND generation <= ?3"#,
@@ -396,11 +390,7 @@ pub fn defer_pending_discovery<S: StoragePort + ?Sized>(
             tx,
             r#"SELECT attempts FROM "pending_document_discoveries"
                WHERE container_id = ?1 AND document_id = ?2 AND input_json = ?3"#,
-            vec![
-                SqlValue::Text(container_id.to_owned()),
-                SqlValue::Text(document_id.to_owned()),
-                SqlValue::Text(expected_input_json.to_owned()),
-            ],
+            text_binds(&[container_id, document_id, expected_input_json]),
         )?;
         let Some(row) = cur.rows.first() else {
             return Ok(false);
@@ -409,7 +399,7 @@ pub fn defer_pending_discovery<S: StoragePort + ?Sized>(
             .saturating_add(1)
             .min(MAX_PENDING_DISCOVERY_ATTEMPTS);
         let next_retry = now_ms.saturating_add(held_tombstone_retry_delay_ms(next_attempts));
-        let res = exec_sql(
+        exec_changed(
             tx,
             r#"UPDATE "pending_document_discoveries"
                SET attempts = ?4, retry_at = ?5
@@ -421,8 +411,7 @@ pub fn defer_pending_discovery<S: StoragePort + ?Sized>(
                 SqlValue::Integer(next_attempts),
                 SqlValue::Integer(next_retry),
             ],
-        )?;
-        Ok(res.rows_affected > 0)
+        )
     })
 }
 
@@ -449,11 +438,7 @@ pub fn acknowledge_pending_discoveries<S: StoragePort + ?Sized>(
                 tx,
                 r#"DELETE FROM "pending_document_discoveries"
                    WHERE container_id = ?1 AND document_id = ?2 AND input_json = ?3"#,
-                vec![
-                    SqlValue::Text(container_id.clone()),
-                    SqlValue::Text(document_id.clone()),
-                    SqlValue::Text(input_json.clone()),
-                ],
+                text_binds(&[container_id, document_id, input_json]),
             )?;
             deleted = deleted.saturating_add(res.rows_affected);
         }
