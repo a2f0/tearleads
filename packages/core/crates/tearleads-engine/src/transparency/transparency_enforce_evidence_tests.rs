@@ -74,7 +74,7 @@ fn signed_size_two_bundle(
     bundle
 }
 
-fn enforce_expect_equivocation(
+fn enforce_expect_violation(
     db: &mut NativeSqliteConnection,
     manifest: &TransparencyTrustManifest,
     captured: &CapturedTransparencyPins,
@@ -91,12 +91,21 @@ fn enforce_expect_equivocation(
         NOW_SEC,
     );
     match enforce_transparency_proof_and_commit(db, &ctx).unwrap_err() {
-        TransparencyEnforcementError::SecurityViolation { incident, .. } => {
-            assert_eq!(incident.code, KeyingVerificationCode::Equivocation);
-            incident
-        }
+        TransparencyEnforcementError::SecurityViolation { incident, .. } => incident,
         other => panic!("expected SecurityViolation, got {other:?}"),
     }
+}
+
+fn enforce_expect_equivocation(
+    db: &mut NativeSqliteConnection,
+    manifest: &TransparencyTrustManifest,
+    captured: &CapturedTransparencyPins,
+    bundles: Vec<LogProofBundle>,
+    leaf: &TransparencyLeaf,
+) -> Box<TransparencyIncidentReport> {
+    let incident = enforce_expect_violation(db, manifest, captured, bundles, leaf);
+    assert_eq!(incident.code, KeyingVerificationCode::Equivocation);
+    incident
 }
 
 #[test]
@@ -334,38 +343,17 @@ fn assert_uncaptured_shard_violation(
     expected: (KeyingVerificationCode, bool),
 ) {
     let (expected_code, expect_witnessed_sig) = expected;
-    let env = TransparencyProofEnvelope {
-        logs: vec![good_global, bad_shard],
-    };
-    let ctx = make_ctx(
-        manifest,
-        cap_global,
-        &env,
-        std::slice::from_ref(global_leaf),
-        TransparencyVerificationPolicy::default(),
-        NOW_SEC,
+    let bundles = vec![good_global, bad_shard];
+    let incident = enforce_expect_violation(db, manifest, cap_global, bundles, global_leaf);
+    assert_eq!(
+        incident.log_id,
+        super::transparency_enforce_tests::SHARD_LOG
     );
-    match enforce_transparency_proof_and_commit(db, &ctx).unwrap_err() {
-        TransparencyEnforcementError::SecurityViolation { incident, .. } => {
-            assert_eq!(
-                incident.log_id,
-                super::transparency_enforce_tests::SHARD_LOG
-            );
-            assert_eq!(incident.code, expected_code);
-            assert!(
-                incident
-                    .evidence_hashes
-                    .contains_key("candidateSeenSignatureSha256")
-            );
-            if expect_witnessed_sig {
-                assert!(
-                    incident
-                        .evidence_hashes
-                        .contains_key("candidateWitnessedSignatureSha256")
-                );
-            }
-        }
-        other => panic!("expected {expected_code:?} SecurityViolation, got {other:?}"),
+    assert_eq!(incident.code, expected_code);
+    let evidence = &incident.evidence_hashes;
+    assert!(evidence.contains_key("candidateSeenSignatureSha256"));
+    if expect_witnessed_sig {
+        assert!(evidence.contains_key("candidateWitnessedSignatureSha256"));
     }
 }
 

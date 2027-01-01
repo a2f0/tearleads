@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpMethod, HttpRequest};
+use tearleads_client::ports::HttpMethod;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
 use tearleads_core::transparency::{
@@ -17,15 +17,14 @@ use tearleads_core::transparency::{
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, envelope_to_json, make_ctx, make_manifest, open_db,
+    EngineLogFixture, GLOBAL_LOG, bundle_proof, make_ctx, open_db,
 };
 use super::transparency_wire_tests::{
-    API_ORIGIN, NOW_ISO, NOW_UNIX, build_user_identity_payload, json_resp,
+    NOW_UNIX, build_user_identity_payload, json_resp, prepare_request, wire_meta,
 };
 use crate::sync::SyncError;
 use crate::transparency::{
-    WireVerifyMeta, WireVerifyStep, capture_all_manifest_transparency_pins,
-    enforce_transparency_proof_and_commit, prepare_transparency_request_dyn,
+    WireVerifyStep, capture_all_manifest_transparency_pins, enforce_transparency_proof_and_commit,
     start_transparency_response_verify_dyn,
 };
 
@@ -37,7 +36,8 @@ struct MixedBridgeCase {
     label: &'static str,
 }
 
-fn seed_pin_pair(
+/// Pins `sizes`, the newest and the witnessed size, after `prev`.
+pub(super) fn seed_pin_pair(
     db: &mut NativeSqliteConnection,
     fx: &EngineLogFixture,
     manifest: &TransparencyTrustManifest,
@@ -83,22 +83,9 @@ fn drive_consistency_bridges(
     resp_body: &Value,
     advance_pin: impl FnOnce(&mut NativeSqliteConnection),
 ) -> Result<Vec<(usize, usize)>, SyncError> {
-    let mut req = HttpRequest {
-        method: HttpMethod::Get,
-        url: format!("{API_ORIGIN}{path}"),
-        headers: Vec::new(),
-        body: Vec::new(),
-    };
-    let flight = prepare_transparency_request_dyn(db, manifest, &mut req, path, None)
-        .unwrap()
-        .unwrap();
+    let flight = prepare_request(db, manifest, HttpMethod::Get, path, Vec::new());
     advance_pin(db);
-    let meta = WireVerifyMeta {
-        api_origin: API_ORIGIN.to_owned(),
-        bearer_token: Some("tok-bridge".to_owned()),
-        now_unix_seconds: NOW_UNIX,
-        now_iso: NOW_ISO.to_owned(),
-    };
+    let meta = wire_meta("tok-bridge");
     let mut step =
         start_transparency_response_verify_dyn(db, Arc::clone(manifest), flight, resp_body, meta)?;
     let mut fetched = Vec::new();
@@ -112,20 +99,27 @@ fn drive_consistency_bridges(
     Ok(fetched)
 }
 
+/// What the server returns for a user, and the user's leaf with its index in the log.
+type LoggedUser = (Value, TransparencyLeaf, usize);
+
+/// A log of six users, and a database that pins its first leaf.
 fn build_six_leaf_fixture() -> (
+    NativeSqliteConnection,
     EngineLogFixture,
     Arc<TransparencyTrustManifest>,
-    Vec<(Value, TransparencyLeaf, usize)>,
+    Vec<LoggedUser>,
 ) {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0xa1; 32], "wit-1", [0xa2; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0xa1, 0xa2);
     let mut items = Vec::new();
     for i in 1_u8..=6 {
         let (body, leaf) = build_user_identity_payload(&format!("u-mix-{i}"), [0xb0 + i; 32]);
         let idx = fx.append(&leaf);
         items.push((body, leaf, idx));
     }
-    (fx, manifest, items)
+    let mut db = open_db();
+    let (_, leaf, idx) = &items[0];
+    seed_pin_pair(&mut db, &fx, &manifest, (1, 1), (0, 0), leaf, *idx);
+    (db, fx, manifest, items)
 }
 
 fn durable_sizes(db: &mut NativeSqliteConnection) -> (u64, u64) {
@@ -141,30 +135,18 @@ fn durable_sizes(db: &mut NativeSqliteConnection) -> (u64, u64) {
 }
 
 fn run_honest_mixed_case(case: &MixedBridgeCase) {
-    let (fx, manifest, mut items) = build_six_leaf_fixture();
-    let mut db = open_db();
-    seed_pin_pair(
-        &mut db,
-        &fx,
-        &manifest,
-        (1, 1),
-        (0, 0),
-        &items[0].1,
-        items[0].2,
-    );
+    let (mut db, fx, manifest, mut items) = build_six_leaf_fixture();
     let resp_slot = case.resp_sizes.0 - 1;
     let pin_slot = case.pin_sizes.0 - 1;
     let resp_idx = items[resp_slot].2;
     let path = format!("/auth/user-identity/u-mix-{}", case.resp_sizes.0);
-    items[resp_slot].0["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle(
-            case.resp_sizes,
-            (1, 1),
-            NOW_UNIX - 5,
-            &[resp_idx],
-            case.resp_sizes.0,
-        )],
-    });
+    items[resp_slot].0["transparencyProof"] = bundle_proof(fx.bundle(
+        case.resp_sizes,
+        (1, 1),
+        NOW_UNIX - 5,
+        &[resp_idx],
+        case.resp_sizes.0,
+    ));
     let (pin_leaf, pin_idx) = (items[pin_slot].1.clone(), items[pin_slot].2);
     let mut fetched =
         drive_consistency_bridges(&mut db, &fx, &manifest, &path, &items[resp_slot].0, |db| {
@@ -241,23 +223,12 @@ fn mixed_axis_concurrent_pin_advances_reconcile_without_false_refusal() {
 
 #[test]
 fn equal_size_witness_equivocation_on_advancing_seen_records_security_violation() {
-    let (fx, manifest, mut items) = build_six_leaf_fixture();
-    let mut db = open_db();
-    seed_pin_pair(
-        &mut db,
-        &fx,
-        &manifest,
-        (1, 1),
-        (0, 0),
-        &items[0].1,
-        items[0].2,
-    );
+    let (mut db, fx, manifest, mut items) = build_six_leaf_fixture();
     let idx4 = items[3].2;
     let mut bundle = fx.bundle((4, 2), (1, 1), NOW_UNIX - 5, &[idx4], 4);
     // Signed equivocating witnessed checkpoint at treeSize=2 with differing mapRoot.
     bundle.witnessed_checkpoint = fx.checkpoint(2, Some("f".repeat(64)), Some(NOW_UNIX - 5));
-    items[3].0["transparencyProof"] =
-        envelope_to_json(&TransparencyProofEnvelope { logs: vec![bundle] });
+    items[3].0["transparencyProof"] = bundle_proof(bundle);
     let (leaf3, idx3) = (items[2].1.clone(), items[2].2);
     let err = drive_consistency_bridges(
         &mut db,
@@ -278,22 +249,11 @@ fn equal_size_witness_equivocation_on_advancing_seen_records_security_violation(
 
 #[test]
 fn dominated_log_with_stale_witness_returns_transient_freshness_expired() {
-    let (fx, manifest, mut items) = build_six_leaf_fixture();
-    let mut db = open_db();
-    seed_pin_pair(
-        &mut db,
-        &fx,
-        &manifest,
-        (1, 1),
-        (0, 0),
-        &items[0].1,
-        items[0].2,
-    );
+    let (mut db, fx, manifest, mut items) = build_six_leaf_fixture();
     let idx2 = items[1].2;
     // Dominated response (2, 2) whose witness cosignature is >24h stale (90,000s old).
-    items[1].0["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((2, 2), (1, 1), NOW_UNIX - 90_000, &[idx2], 2)],
-    });
+    items[1].0["transparencyProof"] =
+        bundle_proof(fx.bundle((2, 2), (1, 1), NOW_UNIX - 90_000, &[idx2], 2));
     let (leaf3, idx3) = (items[2].1.clone(), items[2].2);
     let err = drive_consistency_bridges(
         &mut db,
@@ -326,8 +286,7 @@ fn build_adopted_replacement_fixture() -> (
     use tearleads_core::keying::enums::ManagedPrincipalKind;
     use tearleads_core::transparency::TransparencyManifestObjectKind;
 
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0xc1; 32], "wit-1", [0xc2; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0xc1, 0xc2);
     let (win_org, win_root, win_adm, win_mem) =
         ("org-winner", "ctr-winner", "grp-win-a", "grp-win-m");
     let (win_org_sh, win_adm_sh, win_mem_sh) = (h("win-org-sh"), h("win-adm-sh"), h("win-mem-sh"));
@@ -485,8 +444,7 @@ fn group_create_missing_summary_fails_closed() {
     };
     use tearleads_core::keying::enums::ManagedPrincipalKind;
 
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0xc5; 32], "wit-1", [0xc6; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0xc5, 0xc6);
     let org_sh = h("grp-missing-org-sh");
     let i_org = fx.append(&make_policy_leaf(
         "org-1",

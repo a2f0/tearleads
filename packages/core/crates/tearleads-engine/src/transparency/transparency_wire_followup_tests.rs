@@ -14,31 +14,30 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode, read_art
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, DocumentContentKeyBundleLeaf, MAX_ENVELOPE_INCLUSIONS,
     PrincipalPolicyHeadLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
-    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
-    UserDeviceStateHeadLeaf,
+    TransparencyProofEnvelope, TransparencyTrustManifest, UserDeviceStateHeadLeaf,
 };
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, SHARD_LOG, envelope_to_json, make_ctx, make_manifest, open_db,
+    EngineLogFixture, GLOBAL_LOG, SHARD_LOG, bundle_proof, envelope_to_json, make_manifest,
+    open_db, pinned_size,
 };
+use super::transparency_wire_bridge_tests::seed_pin_pair;
 use super::transparency_wire_matrix_tests::{make_genesis_policy_state, make_signed_device_state};
 use super::transparency_wire_routes_tests::h;
 use super::transparency_wire_tests::{
     API_ORIGIN, FixedClock, NOW_ISO, NOW_MS, NOW_UNIX, ScriptedHttp, build_user_identity_payload,
-    json_resp, make_authed_client,
+    json_resp, make_authed_client, prepare_request, wire_meta,
 };
 use crate::sync::SyncError;
 use crate::transparency::{
-    WireVerifyMeta, WireVerifyStep, capture_all_manifest_transparency_pins,
-    enforce_transparency_proof_and_commit, percent_encode_log_id, prepare_transparency_request_dyn,
+    WireVerifyMeta, WireVerifyStep, percent_encode_log_id, prepare_transparency_request_dyn,
     start_transparency_response_verify_dyn,
 };
 
 #[test]
 fn overflow_inclusion_followup_passes_honest_and_refuses_tampered() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x71; 32], "wit-1", [0x72; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x71, 0x72);
     let clock = FixedClock(NOW_MS);
 
     let total = MAX_ENVELOPE_INCLUSIONS + 2;
@@ -77,9 +76,7 @@ fn overflow_inclusion_followup_passes_honest_and_refuses_tampered() {
     let inline_bundle = fx.bundle((total, total), (0, 0), NOW_UNIX - 5, &inline_indices, total);
     let main_resp = json!({
         "previousStates": prev_states,
-        "transparencyProof": envelope_to_json(&TransparencyProofEnvelope {
-            logs: vec![inline_bundle],
-        }),
+        "transparencyProof": bundle_proof(inline_bundle),
     });
 
     let (h_last, idx_last, path_last) = fx.inclusion_proof_hex(total, total - 1);
@@ -109,12 +106,7 @@ fn overflow_inclusion_followup_passes_honest_and_refuses_tampered() {
             .contains(&format!("/transparency/logs/{enc_log}/proofs/inclusion"))
     );
     assert_eq!(
-        get_transparency_log_pin(&mut db, GLOBAL_LOG)
-            .unwrap()
-            .unwrap()
-            .latest_seen_checkpoint
-            .unsigned
-            .tree_size,
+        pinned_size(&mut db, GLOBAL_LOG),
         u64::try_from(total).unwrap()
     );
 
@@ -143,28 +135,11 @@ fn seed_pin(
     leaf: &TransparencyLeaf,
     idx: usize,
 ) {
-    let cap = capture_all_manifest_transparency_pins(db, manifest).unwrap();
-    let env = TransparencyProofEnvelope {
-        logs: vec![fx.bundle((size, size), (prev, prev), NOW_UNIX - 30, &[idx], size)],
-    };
-    let ctx = make_ctx(
-        manifest,
-        &cap,
-        &env,
-        std::slice::from_ref(leaf),
-        TransparencyVerificationPolicy::default(),
-        NOW_UNIX,
-    );
-    let _ = enforce_transparency_proof_and_commit(db, &ctx).unwrap();
+    seed_pin_pair(db, fx, manifest, (size, size), (prev, prev), leaf, idx);
 }
 
 fn test_meta() -> WireVerifyMeta {
-    WireVerifyMeta {
-        api_origin: API_ORIGIN.to_owned(),
-        bearer_token: Some("tok-1".to_owned()),
-        now_unix_seconds: NOW_UNIX,
-        now_iso: NOW_ISO.to_owned(),
-    }
+    wire_meta("tok-1")
 }
 
 fn drive_bridge(
@@ -175,15 +150,7 @@ fn drive_bridge(
     bridge_body: &Value,
     advance_pin: impl FnOnce(&mut NativeSqliteConnection),
 ) -> usize {
-    let mut req = HttpRequest {
-        method: HttpMethod::Get,
-        url: format!("{API_ORIGIN}{path}"),
-        headers: Vec::new(),
-        body: Vec::new(),
-    };
-    let flight = prepare_transparency_request_dyn(db, manifest, &mut req, path, None)
-        .unwrap()
-        .unwrap();
+    let flight = prepare_request(db, manifest, HttpMethod::Get, path, Vec::new());
     advance_pin(db);
     let mut step = start_transparency_response_verify_dyn(
         db,
@@ -205,8 +172,7 @@ fn drive_bridge(
 
 #[test]
 fn concurrent_pin_advance_bridge_case_a_and_case_b() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x81; 32], "wit-1", [0x82; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x81, 0x82);
 
     let (_, l1) = build_user_identity_payload("u1", [0x91; 32]);
     let (mut u2_body, l2) = build_user_identity_payload("u2", [0x92; 32]);
@@ -215,9 +181,8 @@ fn concurrent_pin_advance_bridge_case_a_and_case_b() {
     let bridge_2_3 = json!({ "nodeHashes": fx.consistency_proof_hex(2, 3) });
 
     // Case A: captured=1, concurrent pin -> 2, response -> 3 (advances durable pin to 3).
-    u3_body["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[idx2], 3)],
-    });
+    u3_body["transparencyProof"] =
+        bundle_proof(fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[idx2], 3));
     let mut db_a = open_db();
     seed_pin(&mut db_a, &fx, &manifest, 1, 0, &l1, idx0);
     let calls_a = drive_bridge(
@@ -229,20 +194,11 @@ fn concurrent_pin_advance_bridge_case_a_and_case_b() {
         |db| seed_pin(db, &fx, &manifest, 2, 1, &l2, idx1),
     );
     assert!(calls_a >= 1);
-    assert_eq!(
-        get_transparency_log_pin(&mut db_a, GLOBAL_LOG)
-            .unwrap()
-            .unwrap()
-            .latest_seen_checkpoint
-            .unsigned
-            .tree_size,
-        3
-    );
+    assert_eq!(pinned_size(&mut db_a, GLOBAL_LOG), 3);
 
     // Case B: captured=1, concurrent pin -> 3, response -> 2 (accepts consistent prefix, keeps pin at 3).
-    u2_body["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((2, 2), (1, 1), NOW_UNIX - 5, &[idx1], 2)],
-    });
+    u2_body["transparencyProof"] =
+        bundle_proof(fx.bundle((2, 2), (1, 1), NOW_UNIX - 5, &[idx1], 2));
     let mut db_b = open_db();
     seed_pin(&mut db_b, &fx, &manifest, 1, 0, &l1, idx0);
     let calls_b = drive_bridge(
@@ -254,47 +210,29 @@ fn concurrent_pin_advance_bridge_case_a_and_case_b() {
         |db| seed_pin(db, &fx, &manifest, 3, 1, &l3, idx2),
     );
     assert!(calls_b >= 1);
-    assert_eq!(
-        get_transparency_log_pin(&mut db_b, GLOBAL_LOG)
-            .unwrap()
-            .unwrap()
-            .latest_seen_checkpoint
-            .unsigned
-            .tree_size,
-        3
-    );
+    assert_eq!(pinned_size(&mut db_b, GLOBAL_LOG), 3);
 }
 
 #[test]
 fn concurrent_pin_advance_tampered_bridge_records_security_incident() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x81; 32], "wit-1", [0x82; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x81, 0x82);
 
     let (_, l1) = build_user_identity_payload("u1", [0x91; 32]);
     let (_, l2) = build_user_identity_payload("u2", [0x92; 32]);
     let (mut u3_body, l3) = build_user_identity_payload("u3", [0x93; 32]);
     let (idx0, idx1, idx2) = (fx.append(&l1), fx.append(&l2), fx.append(&l3));
-    u3_body["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[idx2], 3)],
-    });
+    u3_body["transparencyProof"] =
+        bundle_proof(fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[idx2], 3));
 
     let mut db = open_db();
     seed_pin(&mut db, &fx, &manifest, 1, 0, &l1, idx0);
-    let mut req = HttpRequest {
-        method: HttpMethod::Get,
-        url: format!("{API_ORIGIN}/auth/user-identity/u3"),
-        headers: Vec::new(),
-        body: Vec::new(),
-    };
-    let flight = prepare_transparency_request_dyn(
+    let flight = prepare_request(
         &mut db,
         &manifest,
-        &mut req,
+        HttpMethod::Get,
         "/auth/user-identity/u3",
-        None,
-    )
-    .unwrap()
-    .unwrap();
+        Vec::new(),
+    );
     seed_pin(&mut db, &fx, &manifest, 2, 1, &l2, idx1);
     let step = start_transparency_response_verify_dyn(
         &mut db,
@@ -321,15 +259,7 @@ fn concurrent_pin_advance_tampered_bridge_records_security_incident() {
             .iter()
             .any(|i| i.code == "equivocation" || i.code == "hash_mismatch")
     );
-    assert_eq!(
-        get_transparency_log_pin(&mut db, GLOBAL_LOG)
-            .unwrap()
-            .unwrap()
-            .latest_seen_checkpoint
-            .unsigned
-            .tree_size,
-        2
-    );
+    assert_eq!(pinned_size(&mut db, GLOBAL_LOG), 2);
 }
 
 #[test]
@@ -353,21 +283,13 @@ fn compact_obligation_refuses_relabelled_wrong_log_and_padded_1024_envelopes() {
 
     let run_link = |env_json: Value| -> KeyingVerificationCode {
         let mut db = open_db();
-        let mut req = HttpRequest {
-            method: HttpMethod::Post,
-            url: format!("{API_ORIGIN}/documents/doc-1/link"),
-            headers: Vec::new(),
-            body: br#"{"event":{"organizationId":"org-alpha"}}"#.to_vec(),
-        };
-        let fl = prepare_transparency_request_dyn(
+        let fl = prepare_request(
             &mut db,
             &manifest,
-            &mut req,
+            HttpMethod::Post,
             "/documents/doc-1/link",
-            None,
-        )
-        .unwrap()
-        .unwrap();
+            br#"{"event":{"organizationId":"org-alpha"}}"#.to_vec(),
+        );
         let resp = json!({ "id": "doc-1", "manifestHash": mh, "transparencyProof": env_json });
         match start_transparency_response_verify_dyn(
             &mut db,
@@ -390,27 +312,21 @@ fn compact_obligation_refuses_relabelled_wrong_log_and_padded_1024_envelopes() {
     let mut forged = global_fx.bundle((2, 2), (0, 0), NOW_UNIX - 5, &[pop_idx], 2);
     forged.inclusions[0].canonical_leaf_json = Some(doc_canonical);
     assert_eq!(
-        run_link(envelope_to_json(&TransparencyProofEnvelope {
-            logs: vec![forged]
-        })),
+        run_link(bundle_proof(forged)),
         KeyingVerificationCode::HashMismatch
     );
 
     // 2. Genuine canonicalLeafJson of wrong kind/object -> MissingDependency.
     let wrong_kind = global_fx.bundle((2, 2), (0, 0), NOW_UNIX - 5, &[pop_idx], 2);
     assert_eq!(
-        run_link(envelope_to_json(&TransparencyProofEnvelope {
-            logs: vec![wrong_kind]
-        })),
+        run_link(bundle_proof(wrong_kind)),
         KeyingVerificationCode::MissingDependency
     );
 
     // 3. Matching org-alpha leaf under non-authoritative global log -> ObjectMismatch.
     let wrong_log = global_fx.bundle((2, 2), (0, 0), NOW_UNIX - 5, &[doc_in_global_idx], 2);
     assert_eq!(
-        run_link(envelope_to_json(&TransparencyProofEnvelope {
-            logs: vec![wrong_log]
-        })),
+        run_link(bundle_proof(wrong_log)),
         KeyingVerificationCode::ObjectMismatch
     );
 
@@ -437,9 +353,7 @@ fn compact_obligation_refuses_relabelled_wrong_log_and_padded_1024_envelopes() {
         MAX_ENVELOPE_INCLUSIONS,
     );
     assert_eq!(
-        run_link(envelope_to_json(&TransparencyProofEnvelope {
-            logs: vec![padded]
-        })),
+        run_link(bundle_proof(padded)),
         KeyingVerificationCode::MissingDependency
     );
 }
@@ -464,15 +378,6 @@ fn mk_genesis_dev_leaf(user_id: &str, state_hash: String) -> TransparencyLeaf {
         key_epoch: 1,
         user_encryption_key_fingerprint: h("uek-1"),
     })
-}
-
-fn pin_seen_tree_size(db: &mut NativeSqliteConnection, log_id: &str) -> u64 {
-    get_transparency_log_pin(db, log_id)
-        .unwrap()
-        .unwrap()
-        .latest_seen_checkpoint
-        .unsigned
-        .tree_size
 }
 
 fn append_shard_genesis_policies(
@@ -596,8 +501,8 @@ fn mixed_global_dominated_and_shard_advancing_concurrency_has_zero_false_inciden
     assert_eq!(list_security_incidents(&mut db, 50).unwrap().len(), 0);
     assert_eq!(
         (
-            pin_seen_tree_size(&mut db, GLOBAL_LOG),
-            pin_seen_tree_size(&mut db, SHARD_LOG)
+            pinned_size(&mut db, GLOBAL_LOG),
+            pinned_size(&mut db, SHARD_LOG)
         ),
         (4, 6)
     );
@@ -655,34 +560,23 @@ fn build_dek_overflow_fixture(fx: &mut EngineLogFixture, doc_id: &str, total: us
 
 #[test]
 fn dek_pull_overflow_resolves_prev_hash_and_verifies_via_inclusion_followup() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0xc1; 32], "wit-1", [0xc2; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0xc1, 0xc2);
     let total = MAX_ENVELOPE_INCLUSIONS + 2;
     let doc_id = "doc-dek-ov";
     let bundles_json = build_dek_overflow_fixture(&mut fx, doc_id, total);
     let inline_idxs: Vec<usize> = (0..MAX_ENVELOPE_INCLUSIONS).collect();
     let resp = json!({
         "results": [{ "documentId": doc_id, "sync": { "contentKeyBundles": bundles_json } }],
-        "transparencyProof": envelope_to_json(&TransparencyProofEnvelope {
-            logs: vec![fx.bundle((total, total), (0, 0), NOW_UNIX - 5, &inline_idxs, total)],
-        }),
+        "transparencyProof": bundle_proof(fx.bundle((total, total), (0, 0), NOW_UNIX - 5, &inline_idxs, total)),
     });
     let mut db = open_db();
-    let mut req = HttpRequest {
-        method: HttpMethod::Post,
-        url: format!("{API_ORIGIN}/documents/pulls/query"),
-        headers: Vec::new(),
-        body: Vec::new(),
-    };
-    let flight = prepare_transparency_request_dyn(
+    let flight = prepare_request(
         &mut db,
         &manifest,
-        &mut req,
+        HttpMethod::Post,
         "/documents/pulls/query",
-        None,
-    )
-    .unwrap()
-    .unwrap();
+        Vec::new(),
+    );
     let mut step = start_transparency_response_verify_dyn(
         &mut db,
         Arc::clone(&manifest),
@@ -722,8 +616,7 @@ fn dek_pull_overflow_resolves_prev_hash_and_verifies_via_inclusion_followup() {
 
 #[test]
 fn empty_2xx_and_unverified_helper_on_wired_routes_fail_closed() {
-    let fx = EngineLogFixture::new(GLOBAL_LOG, [0xd1; 32], "wit-1", [0xd2; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (_, manifest) = EngineLogFixture::trusted(0xd1, 0xd2);
     let clock = FixedClock(NOW_MS);
     let mut db = open_db();
 
@@ -755,28 +648,22 @@ fn empty_2xx_and_unverified_helper_on_wired_routes_fail_closed() {
 
 #[test]
 fn truncated_2xx_followup_body_is_wrapped_as_transient_followup_failure() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0xd1; 32], "wit-1", [0xd2; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0xd1, 0xd2);
     let (_, l1) = build_user_identity_payload("u-t1", [0xd3; 32]);
     let (_, l2) = build_user_identity_payload("u-t2", [0xd4; 32]);
     let (mut resp, l3) = build_user_identity_payload("u-t3", [0xd5; 32]);
     let (i1, i2, i3) = (fx.append(&l1), fx.append(&l2), fx.append(&l3));
     let mut db = open_db();
     seed_pin(&mut db, &fx, &manifest, 1, 0, &l1, i1);
-    let mut req = HttpRequest {
-        method: HttpMethod::Get,
-        url: format!("{API_ORIGIN}/auth/user-identity/u-t3"),
-        headers: Vec::new(),
-        body: Vec::new(),
-    };
-    let path = "/auth/user-identity/u-t3";
-    let flight = prepare_transparency_request_dyn(&mut db, &manifest, &mut req, path, None)
-        .unwrap()
-        .unwrap();
+    let flight = prepare_request(
+        &mut db,
+        &manifest,
+        HttpMethod::Get,
+        "/auth/user-identity/u-t3",
+        Vec::new(),
+    );
     seed_pin(&mut db, &fx, &manifest, 2, 1, &l2, i2);
-    resp["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[i3], 3)],
-    });
+    resp["transparencyProof"] = bundle_proof(fx.bundle((3, 3), (1, 1), NOW_UNIX - 5, &[i3], 3));
     let WireVerifyStep::NeedFollowup { machine, .. } =
         start_transparency_response_verify_dyn(&mut db, manifest, flight, &resp, test_meta())
             .unwrap()

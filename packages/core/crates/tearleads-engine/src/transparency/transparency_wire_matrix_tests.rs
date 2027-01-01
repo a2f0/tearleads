@@ -15,7 +15,7 @@ use tearleads_core::transparency::{
     TransparencyTrustManifest, UserDeviceStateHeadLeaf, compute_attachment_slot_id_hash,
 };
 
-use super::transparency_enforce_tests::{EngineLogFixture, GLOBAL_LOG, make_manifest};
+use super::transparency_enforce_tests::EngineLogFixture;
 use super::transparency_wire_routes_tests::{
     h, make_manifest_leaf, make_policy_leaf, make_signed_access_event, make_signed_dek_bundle,
     proof_json, verify_single_response,
@@ -249,8 +249,7 @@ fn append_attachment_leaves(
 }
 
 fn build_all_routes_fixture() -> AllRoutesFixture {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x51; 32], "wit-1", [0x52; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x51, 0x52);
     let (id_resp, pop_leaf) = build_user_identity_payload("alice", [0x53; 32]);
     let dev_user_id = "22222222-2222-4222-8222-222222222222".to_owned();
     let (dev_state, dev_sh) = make_signed_device_state(&dev_user_id);
@@ -629,8 +628,7 @@ fn build_full_provisioning_fixture() -> (
     Value,
     Value,
 ) {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x21; 32], "wit-1", [0x22; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x21, 0x22);
     let uid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let (id_body, pop_leaf) = build_user_identity_payload(uid, [0x23; 32]);
     let (dev_state, dev_sh) = make_signed_device_state(uid);

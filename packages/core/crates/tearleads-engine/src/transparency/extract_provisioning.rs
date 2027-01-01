@@ -10,9 +10,10 @@ use tearleads_core::transparency::{
 };
 
 use super::extract::{
-    CompactLeafObligation, ExtractedObligation, compute_user_device_state_hash_from_value, opt_str,
-    proof_refusal, push_dek_bundle_leaf, push_device_state_leaf_from_state,
-    push_root_identity_pop_leaf, req_str, req_u64, shape_refusal,
+    CompactLeafObligation, ExtractedObligation, compute_user_device_state_hash_from_value,
+    document_signed_bundle, opt_str, proof_refusal, push_dek_bundle_leaf,
+    push_device_state_leaf_from_state, push_root_identity_pop_leaf, req_str, req_u64,
+    shape_refusal,
 };
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
@@ -326,24 +327,16 @@ fn push_provisioning_req_deks(
         "initialOrganizationProfileDocument",
         "initialRosterProfileDocument",
     ] {
-        if let Some(sb) = req
-            .get(key)
-            .and_then(|d| d.get("contentKeyBundle"))
-            .and_then(|c| c.get("signedBundle"))
-        {
+        if let Some(sb) = document_signed_bundle(req, key) {
             let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
         }
     }
     let push_ctr_dek = |out: &mut ExtractedObligation, entry: &Value| -> Result<(), SyncError> {
-        let sb = entry
-            .get("metadataDocument")
-            .and_then(|m| m.get("contentKeyBundle"))
-            .and_then(|c| c.get("signedBundle"))
-            .ok_or_else(|| {
-                shape_refusal(
-                    "provisioning container missing metadataDocument.contentKeyBundle.signedBundle",
-                )
-            })?;
+        let sb = document_signed_bundle(entry, "metadataDocument").ok_or_else(|| {
+            shape_refusal(
+                "provisioning container missing metadataDocument.contentKeyBundle.signedBundle",
+            )
+        })?;
         let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
         Ok(())
     };
