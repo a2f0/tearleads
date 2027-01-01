@@ -6,8 +6,7 @@ import type {
 import { z } from "zod";
 import { ContainerMutationError } from "../errors";
 import {
-  assertOrganizationMetadataRoot,
-  assertOrganizationRosterProfileContainer,
+  assertIndependentSystemRoot,
   isOrganizationMetadataRootState,
   isOrganizationRosterProfileContainerState,
   loadOrganizationBuiltinGrantSubjects,
@@ -133,9 +132,13 @@ export async function assertContainerBuiltinGrantPolicyPreserved(input: {
     input.organizationBuiltinGrantSubjectsById,
   );
   if (isMetadataRoot) {
-    assertOrganizationMetadataRoot(organization, state);
+    assertIndependentSystemRoot(organization, state, "Organization metadata");
   } else if (isRosterProfileContainer) {
-    assertOrganizationRosterProfileContainer(organization, state);
+    assertIndependentSystemRoot(
+      organization,
+      state,
+      "Organization roster profiles",
+    );
   }
   if (!mutation || !organization) {
     return;
