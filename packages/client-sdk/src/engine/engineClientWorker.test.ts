@@ -24,6 +24,7 @@ import {
 } from "../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
 import { postedCopy } from "../sqlite/engine-worker/tests/coLocatedRustEngine.testUtils";
 import { createEngineClient, createWorkerEngineTransport } from ".";
+import { EMPTY_ROOT_LANE, jsonResponse } from "./engineClient.testUtils";
 import {
   decodeRpcMethod,
   decodeRpcPayloadTag,
@@ -192,35 +193,10 @@ describe("createEngineClient with multi-tab WorkerEngineTransport", () => {
     const leaderWorkers: InProcessWorker[] = [];
     const mockFetch = (url: string): Promise<Response> => {
       if (url.endsWith("/auth/ws-ticket")) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ ticket: "xtab-ticket-1" }), {
-            headers: { "content-type": "application/json" },
-            status: 200,
-          }),
-        );
+        return Promise.resolve(jsonResponse({ ticket: "xtab-ticket-1" }));
       }
       if (url.endsWith("/containers/parent-lanes/query")) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              results: [
-                {
-                  laneId: "root",
-                  page: {
-                    hasMore: false,
-                    items: [],
-                    nextWatermark: null,
-                    tombstones: [],
-                  },
-                },
-              ],
-            }),
-            {
-              headers: { "content-type": "application/json" },
-              status: 200,
-            },
-          ),
-        );
+        return Promise.resolve(jsonResponse(EMPTY_ROOT_LANE));
       }
       return Promise.resolve(new Response("{}", { status: 200 }));
     };

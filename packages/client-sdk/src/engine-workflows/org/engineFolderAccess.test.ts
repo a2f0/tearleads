@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  beginAccessRead,
-  createAccessReadTestEngine,
+  answeredAccessRead,
   registerAccessReadCredentialTests,
 } from "./engineAccessRead.testFixtures";
 import { runEngineReadFolderAccess } from "./engineFolderAccess";
@@ -40,8 +39,6 @@ const READ = { grants: [GRANT], levels: [LEVEL], status: "read" };
 
 describe("runEngineReadFolderAccess", () => {
   test("gives what the engine has checked, in the engine's order", async () => {
-    const engine = createAccessReadTestEngine(OPERATION);
-    const { read } = await beginAccessRead(engine, invoke);
     const above = { ...LEVEL, containerId: "above-1" };
     const inherited = { ...GRANT, inherited: true, subjectId: "user-1" };
     const answer = {
@@ -49,14 +46,14 @@ describe("runEngineReadFolderAccess", () => {
       levels: [above, LEVEL],
       status: "read",
     };
-    engine.answer(answer);
+    const read = answeredAccessRead(OPERATION, invoke, answer);
     expect(await read).toEqual(answer as Awaited<typeof read>);
   });
 
   test("tells a folder that is not handed out from one nobody can open", async () => {
-    const engine = createAccessReadTestEngine(OPERATION);
-    const { read } = await beginAccessRead(engine, invoke);
-    engine.answer({ status: "unavailable" });
+    const read = answeredAccessRead(OPERATION, invoke, {
+      status: "unavailable",
+    });
     expect(await read).toEqual({ status: "unavailable" });
   });
 
@@ -77,9 +74,7 @@ describe("runEngineReadFolderAccess", () => {
       { ...READ, levels: [{ ...LEVEL, containerKeyEpoch: null }] },
     ],
   ])("shows nothing of an answer with %s", async (_name, answer) => {
-    const engine = createAccessReadTestEngine(OPERATION);
-    const { read } = await beginAccessRead(engine, invoke);
-    engine.answer(answer);
+    const read = answeredAccessRead(OPERATION, invoke, answer);
     await expect(read).rejects.toThrow();
   });
 

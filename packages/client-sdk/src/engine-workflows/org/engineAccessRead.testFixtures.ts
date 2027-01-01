@@ -36,7 +36,7 @@ export type AccessReadTestEngine = ReturnType<
   typeof createAccessReadTestEngine
 >;
 
-export async function beginAccessRead<T>(
+async function beginAccessRead<T>(
   engine: AccessReadTestEngine,
   invoke: (client: EngineClient, signal?: AbortSignal) => Promise<T>,
   signal?: AbortSignal,
@@ -45,6 +45,18 @@ export async function beginAccessRead<T>(
   read.catch(() => undefined);
   await Bun.sleep(5);
   return { read };
+}
+
+/** What a read makes of the engine's `answer`. */
+export async function answeredAccessRead<T>(
+  operation: string,
+  invoke: (client: EngineClient, signal?: AbortSignal) => Promise<T>,
+  answer: Readonly<Record<string, unknown>>,
+): Promise<T> {
+  const engine = createAccessReadTestEngine(operation);
+  const { read } = await beginAccessRead(engine, invoke);
+  engine.answer(answer);
+  return read;
 }
 
 /** Shared credential-wait, abort, and non-retryable-error assertions. */

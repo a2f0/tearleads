@@ -18,13 +18,13 @@ import type {
 } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
   readRecordField,
   runEngineRemoteBillingWorkflow,
 } from "../engineRemoteWorkflow";
+import { signInForRequest } from "./engineOrgRequestSession";
 
 export interface EngineBillingSessionContext {
   readonly apiBaseUrl?: string | undefined;
@@ -53,87 +53,91 @@ function rethrowBillingError(error: unknown): never {
 async function runBillingWorkflow<T>(
   client: EngineClient,
   input: EngineRemoteBillingWorkflowInput,
-  parse: (data: Readonly<Record<string, unknown>>) => T,
+  parse: (data: WorkflowData) => T,
   session?: EngineBillingSessionContext,
 ): Promise<T> {
   try {
-    if (session?.apiBaseUrl) {
-      await ensureAuthenticatedEngineSyncSession(
-        client,
-        session.apiBaseUrl,
-        session.tearleads,
-      );
-    }
+    const signIn = signInForRequest(client, session);
+    if (signIn) await signIn;
     return parse(await runEngineRemoteBillingWorkflow(client, input));
   } catch (error: unknown) {
     rethrowBillingError(error);
   }
 }
 
-function parseBillingStatusPayload(
-  data: Readonly<Record<string, unknown>>,
-): OrganizationBilling | null {
-  const parsed = OrganizationBillingResponseSchema.safeParse(
-    readRecordField(data, "billing"),
-  );
+type WorkflowData = Readonly<Record<string, unknown>>;
+
+/** What `value` is as `schema` has it, or null if it is not that. */
+function parsedOrNull<T>(
+  schema: {
+    safeParse(
+      value: unknown,
+    ):
+      | { readonly data: T; readonly success: true }
+      | { readonly success: false };
+  },
+  value: unknown,
+): T | null {
+  const parsed = schema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
 
-export function loadEngineBilling(
-  client: EngineClient,
-  organizationId: string,
-  session?: EngineBillingSessionContext,
-): Promise<OrganizationBilling | null> {
-  return runBillingWorkflow(
-    client,
-    { action: "getStatus", organizationId },
-    parseBillingStatusPayload,
-    session,
+function parseBillingStatusPayload(
+  data: WorkflowData,
+): OrganizationBilling | null {
+  return parsedOrNull(
+    OrganizationBillingResponseSchema,
+    readRecordField(data, "billing"),
   );
 }
 
-export function startEngineTrial(
-  client: EngineClient,
-  organizationId: string,
-  session?: EngineBillingSessionContext,
-): Promise<OrganizationBilling | null> {
-  return runBillingWorkflow(
-    client,
-    { action: "startTrial", organizationId },
-    parseBillingStatusPayload,
-    session,
-  );
-}
+/** Has the engine do `action` for an organization, and reads its billing status. */
+const billingStatusAfter =
+  (action: "getStatus" | "startTrial") =>
+  (
+    client: EngineClient,
+    organizationId: string,
+    session?: EngineBillingSessionContext,
+  ): Promise<OrganizationBilling | null> =>
+    runBillingWorkflow(
+      client,
+      { action, organizationId },
+      parseBillingStatusPayload,
+      session,
+    );
 
-export function loadEngineBillingHistory(
-  client: EngineClient,
-  organizationId: string,
-): Promise<OrganizationBillingHistory | null> {
-  return runBillingWorkflow(
-    client,
-    { action: "getHistory", organizationId },
-    (data) => {
-      const parsed = OrganizationBillingHistoryResponseSchema.safeParse(data);
-      return parsed.success ? parsed.data : null;
-    },
-  );
-}
+/** Has the engine do `action` for an organization, and reads the answer. */
+const billingAnswerTo =
+  <T>(
+    action:
+      | "cancelStripeSubscription"
+      | "getHistory"
+      | "getManagementUrl"
+      | "getStripeOptions",
+    parse: (data: WorkflowData) => T,
+  ) =>
+  (client: EngineClient, organizationId: string): Promise<T> =>
+    runBillingWorkflow(client, { action, organizationId }, parse);
 
-export function loadEngineBillingManagementUrl(
-  client: EngineClient,
-  organizationId: string,
-): Promise<OrganizationBillingManagementUrl | null> {
-  return runBillingWorkflow(
-    client,
-    { action: "getManagementUrl", organizationId },
-    (data) => {
-      const managementUrl = readRecordField(data, "managementUrl");
-      return {
-        managementUrl: typeof managementUrl === "string" ? managementUrl : null,
-      };
-    },
-  );
-}
+export const loadEngineBilling = billingStatusAfter("getStatus");
+
+export const startEngineTrial = billingStatusAfter("startTrial");
+
+export const loadEngineBillingHistory = billingAnswerTo(
+  "getHistory",
+  (data): OrganizationBillingHistory | null =>
+    parsedOrNull(OrganizationBillingHistoryResponseSchema, data),
+);
+
+export const loadEngineBillingManagementUrl = billingAnswerTo(
+  "getManagementUrl",
+  (data): OrganizationBillingManagementUrl | null => {
+    const managementUrl = readRecordField(data, "managementUrl");
+    return {
+      managementUrl: typeof managementUrl === "string" ? managementUrl : null,
+    };
+  },
+);
 
 export function checkEngineNativePurchaseEligibility(
   client: EngineClient,
@@ -154,11 +158,10 @@ export function checkEngineNativePurchaseEligibility(
         readRecordField(data, "reason") === undefined
           ? { ...data, reason: null }
           : data;
-      const parsed =
-        OrganizationNativePurchaseEligibilityResponseSchema.safeParse(
-          normalized,
-        );
-      return parsed.success ? parsed.data : null;
+      return parsedOrNull(
+        OrganizationNativePurchaseEligibilityResponseSchema,
+        normalized,
+      );
     },
     session,
   );
@@ -182,19 +185,11 @@ export function claimEngineNativeSubscription(
   );
 }
 
-export function loadEngineStripeCheckoutOptions(
-  client: EngineClient,
-  organizationId: string,
-): Promise<StripeCheckoutOptionsResponse | null> {
-  return runBillingWorkflow(
-    client,
-    { action: "getStripeOptions", organizationId },
-    (data) => {
-      const parsed = StripeCheckoutOptionsResponseSchema.safeParse(data);
-      return parsed.success ? parsed.data : null;
-    },
-  );
-}
+export const loadEngineStripeCheckoutOptions = billingAnswerTo(
+  "getStripeOptions",
+  (data): StripeCheckoutOptionsResponse | null =>
+    parsedOrNull(StripeCheckoutOptionsResponseSchema, data),
+);
 
 export function createEngineStripeCheckout(
   client: EngineClient,
@@ -247,22 +242,13 @@ export function createEngineStripeCheckoutSession(
   );
 }
 
-export function cancelEngineStripeSubscription(
-  client: EngineClient,
-  organizationId: string,
-): Promise<StripeCancelResponse | null> {
-  return runBillingWorkflow(
-    client,
-    {
-      action: "cancelStripeSubscription",
-      organizationId,
-    },
-    (data) => {
-      const cancelAt = readRecordField(data, "cancelAt");
-      return { cancelAt: typeof cancelAt === "number" ? cancelAt : null };
-    },
-  );
-}
+export const cancelEngineStripeSubscription = billingAnswerTo(
+  "cancelStripeSubscription",
+  (data): StripeCancelResponse | null => {
+    const cancelAt = readRecordField(data, "cancelAt");
+    return { cancelAt: typeof cancelAt === "number" ? cancelAt : null };
+  },
+);
 
 export async function changeEngineStripePlan(
   client: EngineClient,
