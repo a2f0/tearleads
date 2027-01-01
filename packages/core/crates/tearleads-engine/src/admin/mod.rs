@@ -119,9 +119,10 @@ pub mod policy_journal;
 mod policy_journal_codec;
 /// Settles a saved group change that the server refused when it was sent again.
 pub mod policy_journal_settlement;
-/// Which members' keys have changed since a group's key was wrapped.
+/// A principal's ML-KEM-1024 key, wrapped for its members, and which of them have a newer
+/// key since.
 pub(crate) mod policy_member_keys;
-/// Core principal policy authoring, ML-KEM-1024 envelope wrapping, and ML-DSA-87 signing.
+/// Core principal policy authoring and ML-DSA-87 signing.
 pub mod policy_mutations;
 /// Group container-grant policy mutations and organization directory successor builders.
 pub(crate) mod policy_mutations_grants;

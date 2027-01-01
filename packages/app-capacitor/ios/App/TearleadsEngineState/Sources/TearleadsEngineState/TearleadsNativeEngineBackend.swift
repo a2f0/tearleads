@@ -96,7 +96,7 @@ func deriveNativeSqliteKey(_ rawKey: String) throws -> [UInt8] {
     )
 }
 
-/// Extracts `"message"` from Rust's `write_error_json` payload if present.
+/// Extracts `"message"` from Rust's `AbiError` payload if present.
 func extractNativeErrorMessage(_ data: Data, fallback: String) -> String {
     if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
        let message = obj["message"] as? String,

@@ -564,6 +564,7 @@ fn a_founding_policy_without_one_of_its_parts_is_not_stored() {
             .map(|part| (part.to_owned(), json!({})))
             .collect();
         let policy = built_policy(Value::Object(request));
+        let (kind, id) = (&policy.head.principal_type, &policy.head.principal_id);
         let refused = persist_founding_principal_policies(
             &mut db,
             "99999999-8888-4777-8666-555555555555",
@@ -573,5 +574,9 @@ fn a_founding_policy_without_one_of_its_parts_is_not_stored() {
         .unwrap_err()
         .to_string();
         assert!(refused.contains(&format!("has no {missing}")), "{refused}");
+        let checkpoint = get_principal_policy_checkpoint(&mut db, kind, id).unwrap();
+        assert!(checkpoint.is_none(), "{missing}: {checkpoint:?}");
+        let bundle = get_current_principal_policy_bundle(&mut db, kind, id).unwrap();
+        assert!(bundle.is_none(), "{missing}: {bundle:?}");
     }
 }
