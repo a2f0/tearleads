@@ -6,10 +6,12 @@ import {
 } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
-import { createMiddleware } from "hono/factory";
 import * as api from "../../../test/helpers/api";
+import {
+  createTestSessionAuthMiddleware,
+  updateOrganizationBillingRow,
+} from "../../../test/helpers/billing/billingRouteFixtures";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import type { SessionEnv } from "../../middleware/session";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { createOrganizationBillingRoute } from "./organizationBilling";
 
@@ -34,21 +36,7 @@ function nativeClaimRoute(
   },
 ) {
   return createOrganizationBillingRoute({
-    requireAuth: createMiddleware<SessionEnv>(async (c, next) => {
-      c.set("session", {
-        createdAt: Date.now(),
-        deviceId: null,
-        fingerprint: "test-fingerprint",
-        id: "test-session",
-        ipAddresses: [],
-        lastActiveAt: Date.now(),
-        lastActiveIp: null,
-        twoFactorRequiredOrganizationIds: [],
-        twoFactorVerified: false,
-        userId,
-      });
-      return next();
-    }),
+    requireAuth: createTestSessionAuthMiddleware(userId),
     revenueCat,
     runtime: getDefaultApiServiceRuntime(),
   });
@@ -83,17 +71,14 @@ test("native claim moves verified billing and records both sides of the transfer
   const destination = createTestUser();
   const destinationOrganizationId =
     await registerNativeRestoreOrganization(destination);
-  await db
-    .update(organizationBilling)
-    .set({
-      provider: "revenuecat",
-      providerCustomerId: previous.userId,
-      providerProductId: "sync_solo_monthly:monthly",
-      providerSubscriptionId: "GPA.route-claim",
-      seatCount: 1,
-      status: "active",
-    })
-    .where(eq(organizationBilling.organizationId, previousOrganizationId));
+  await updateOrganizationBillingRow(previousOrganizationId, {
+    provider: "revenuecat",
+    providerCustomerId: previous.userId,
+    providerProductId: "sync_solo_monthly:monthly",
+    providerSubscriptionId: "GPA.route-claim",
+    seatCount: 1,
+    status: "active",
+  });
   const app = nativeClaimRoute(destination.userId, {
     env: {
       REVENUECAT_PROJECT_ID: "proj_1",

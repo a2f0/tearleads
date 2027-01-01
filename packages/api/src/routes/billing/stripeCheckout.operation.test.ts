@@ -4,9 +4,9 @@ import {
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
   getStripeCheckoutOptionsOperation,
-  operationRoutePath,
 } from "@tearleads/validators/operation";
 import type { MiddlewareHandler } from "hono";
+import { expectRoutesRegisterOperations } from "../../../test/helpers/routes/operationRouteFixtures";
 import type { SessionEnv } from "../../middleware/session";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { createStripeCheckoutRoute } from "./stripeCheckout";
@@ -29,14 +29,9 @@ function createTestRoute(requireAuth: MiddlewareHandler<SessionEnv>) {
 
 test("Stripe checkout routes register from shared operations", () => {
   const route = createTestRoute((_c, next) => next());
-  for (const operation of operations) {
-    expect(
-      route.routes.some(
-        ({ method, path }) =>
-          method === operation.method && path === operationRoutePath(operation),
-      ),
-    ).toBe(true);
-  }
+  expectRoutesRegisterOperations(
+    operations.map((operation) => ({ operation, route })),
+  );
 });
 
 test("Stripe checkout routes authenticate before boundary validation", async () => {

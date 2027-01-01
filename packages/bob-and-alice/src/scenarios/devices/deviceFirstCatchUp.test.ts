@@ -1,58 +1,40 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Device } from "../../harness/device";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
 import { until } from "../../harness/until";
-import { World } from "../../harness/world";
+import {
+  openSharedDocumentForBob,
+  registerOrgMembers,
+  useScenarioWorld,
+} from "../scenarioSetup.testUtils";
+import {
+  localDocumentText,
+  settleQuiet,
+  startAcknowledgedDeviceFirst,
+} from "./deviceScenario.testUtils";
 
 keepPersistentDeviceBacking(
   "reloads and restarts devices across catch-up checks",
 );
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
-/** Waits until the device is idle and stops making HTTP requests for `quietMs`. */
-async function settleQuiet(device: Device, quietMs = 200): Promise<void> {
-  await device.idle();
-  let lastCount = device.transport.history.length;
-  let quietSince = Date.now();
-  await until(async () => {
-    await device.idle();
-    const count = device.transport.history.length;
-    if (count !== lastCount) {
-      lastCount = count;
-      quietSince = Date.now();
-      return false;
-    }
-    return Date.now() - quietSince >= quietMs;
-  }, `${device.label} quiet window`);
-}
-
-/** Opens device-first over an existing database and acknowledges realtime. */
-async function startAcknowledgedDeviceFirst(device: Device) {
-  const handle = await device.openDeviceFirst();
-  device.sdk.events.setConnected(true);
-  handle.view.updateRuntime(device.sdk.containerContents.workflowRuntime());
-  return handle;
-}
-
-async function localDocumentText(
-  device: Device,
-  documentId: string,
-): Promise<string | null> {
-  const localId =
-    await device.sdk.documents.findLocalIdByDocumentId(documentId);
-  if (!localId) return null;
-  const store = device.sdk.documents.open(
-    { documentId, localId },
-    { createIfMissing: false, remoteSyncMode: "on-demand" },
+async function hydrateSingleSharedDocOnDeviceFirst(
+  initialText: string,
+  hydrationLabel: string,
+) {
+  const world = await scenario.create();
+  const { alice, bob, bobDevice, document, folder } =
+    await openSharedDocumentForBob(world, initialText);
+  await startAcknowledgedDeviceFirst(bobDevice);
+  await until(
+    async () =>
+      (await localDocumentText(bobDevice, document.documentId)) === initialText,
+    hydrationLabel,
   );
-  if (!(await store.ensureInitialized())) return null;
-  return store.getSnapshot().text;
+  await settleQuiet(bobDevice);
+  return { alice, bob, bobDevice, document, folder, world };
 }
 
 // Mirrors `packages/performance`'s document reload probe in a multi-party
@@ -61,29 +43,17 @@ async function localDocumentText(
 // After another member edits a note in one folder, the next reload lists only
 // the moved folder and pulls only the edited note.
 test("a settled reload skips untouched notes and catches up only the note a peer edited", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
+  const world = await scenario.create();
+  const [alice, bob] = await registerOrgMembers(world, "alice", ["bob"]);
 
-  const quietFolder = await world.createFolder(
-    alice,
-    world.root(alice),
-    "Quiet",
-  );
-  const activeFolder = await world.createFolder(
-    alice,
-    world.root(alice),
-    "Active",
-  );
-  const quietDoc = await world.createDocument(alice, quietFolder, "quiet v1");
-  const activeDoc = await world.createDocument(
-    alice,
-    activeFolder,
-    "active v1",
-  );
-  await world.shareWithUser(alice, quietFolder, bob);
-  await world.shareWithUser(alice, activeFolder, bob);
+  const createShared = async (name: string, text: string) => {
+    const folder = await world.createFolder(alice, world.root(alice), name);
+    const doc = await world.createDocument(alice, folder, text);
+    await world.shareWithUser(alice, folder, bob);
+    return doc;
+  };
+  const quietDoc = await createShared("Quiet", "quiet v1");
+  const activeDoc = await createShared("Active", "active v1");
 
   const initialBob = bob.devices[0];
   if (!initialBob) throw new Error("Expected Bob's original device");
@@ -175,13 +145,12 @@ test("a settled reload skips untouched notes and catches up only the note a peer
 // durably owed. Reloading without an acknowledged realtime connection still
 // lists the owed lane and hydrates the peer's document.
 test("a cut-short boot leaves an owed shared folder lane that converges after reload without realtime", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const doc = await world.createDocument(alice, folder, "from alice");
-  await world.shareWithUser(alice, folder, bob);
+  const world = await scenario.create();
+  const {
+    bob,
+    document: doc,
+    folder,
+  } = await openSharedDocumentForBob(world, "from alice");
 
   const fresh = await world.newDevice(bob);
   let blockDocumentListings = true;
@@ -231,24 +200,17 @@ test("a cut-short boot leaves an owed shared folder lane that converges after re
 // watermark so a settled folder whose server row moved owes a listing,
 // discovering peer additions and edits while leaving untouched folders quiet.
 test("#3291: a settled shared folder discovers a peer's new document without an acknowledged connection", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const seed = await world.createDocument(alice, folder, "seed");
-  await world.shareWithUser(alice, folder, bob);
-
-  const initialBob = bob.devices[0];
-  if (!initialBob) throw new Error("Expected Bob's device");
-  let bobDevice: Device = initialBob;
-  await startAcknowledgedDeviceFirst(bobDevice);
-  await until(
-    async () =>
-      (await localDocumentText(bobDevice, seed.documentId)) === "seed",
+  const {
+    alice,
+    bob,
+    bobDevice: initialBob,
+    folder,
+    world,
+  } = await hydrateSingleSharedDocOnDeviceFirst(
+    "seed",
     "Bob to settle the shared folder",
   );
-  await settleQuiet(bobDevice);
+  let bobDevice = initialBob;
 
   // Alice adds a new document while Bob restarts without realtime. His old
   // session is offline, so only the restart can discover it.
@@ -276,23 +238,17 @@ test("#3291: a settled shared folder discovers a peer's new document without an 
 }, 180_000);
 
 test("#3291: a quiet settled folder sends no document listing on an unacknowledged restart, and pulls a peer edit", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const doc = await world.createDocument(alice, folder, "v1");
-  await world.shareWithUser(alice, folder, bob);
-
-  const initialBob = bob.devices[0];
-  if (!initialBob) throw new Error("Expected Bob's device");
-  let bobDevice: Device = initialBob;
-  await startAcknowledgedDeviceFirst(bobDevice);
-  await until(
-    async () => (await localDocumentText(bobDevice, doc.documentId)) === "v1",
+  const {
+    alice,
+    bob,
+    bobDevice: initialBob,
+    document: doc,
+    world,
+  } = await hydrateSingleSharedDocOnDeviceFirst(
+    "v1",
     "Bob to hydrate initial shared document",
   );
-  await settleQuiet(bobDevice);
+  let bobDevice = initialBob;
 
   // One warmup reload settles every lane watermark left by the initial boot.
   bobDevice = await world.reloadDevice(bob, bobDevice);

@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { organizationBilling } from "@tearleads/api-shared/schema";
 import {
   CONTENT_RECORD_ENCRYPTION_SUITE,
   computeContentRecordNonceDomainHash,
@@ -20,8 +18,11 @@ import {
   isDocumentSyncResponse,
   isOrganizationReadModelResponse,
 } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
+import {
+  requestBillingRoute,
+  updateOrganizationBillingRow,
+} from "../../../test/helpers/billing/billingRouteFixtures";
 import { signWithDocumentEnvelope } from "../../../test/helpers/documents/documentEnvelopeFixture";
 import {
   asVerifiedContainerManifest,
@@ -35,6 +36,34 @@ import {
   registerUser,
 } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
+
+async function expectBillingInactive(
+  response: Response,
+  organizationId: string,
+) {
+  expect(response.status).toBe(402);
+  expect(await response.json()).toEqual({
+    error: "Organization sync is not active",
+    organizationId,
+    reason: "billing_inactive",
+  });
+}
+
+async function createSyncedDocumentFixture() {
+  const owner = createTestUser();
+  await registerUser(owner);
+  await authenticate(owner);
+  const root = await bootstrapRoot(owner);
+  const created = await createDocument({ owner, root });
+  const request = await createSignedDocumentSyncRequest({
+    created,
+    owner,
+    root,
+  });
+  const organizationId = asVerifiedContainerManifest(root.bundle).state
+    .organizationId;
+  return { created, organizationId, owner, request };
+}
 
 async function createSignedDocumentSyncRequest(input: {
   readonly created: DocumentCreateResponse;
@@ -122,12 +151,10 @@ test("lapsed organizations can read organization data but cannot change org prof
   const organizationId = await registerAndAuthenticateWithOrganization(actor);
   await setTestOrganizationBillingLocal(organizationId);
 
-  const readResponse = await routeApp.request(
+  const readResponse = await requestBillingRoute(
+    routeApp,
     `/organizations/${organizationId}/read-model`,
-    {
-      method: "GET",
-      headers: { Authorization: `Bearer ${actor.token}` },
-    },
+    { method: "GET", user: actor },
   );
 
   expect(readResponse.status).toBe(200);
@@ -138,115 +165,61 @@ test("lapsed organizations can read organization data but cannot change org prof
       readBody.lanes.directory.organizationId === organizationId,
   ).toBe(true);
 
-  const writeResponse = await routeApp.request(
+  const writeResponse = await requestBillingRoute(
+    routeApp,
     `/organizations/${organizationId}/profile`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify({ profileDocumentId: null }),
-    },
+    { body: { profileDocumentId: null }, method: "PUT", user: actor },
   );
-
-  expect(writeResponse.status).toBe(402);
-  expect(await writeResponse.json()).toEqual({
-    error: "Organization sync is not active",
-    organizationId,
-    reason: "billing_inactive",
-  });
+  await expectBillingInactive(writeResponse, organizationId);
 });
 
 test("lapsed organizations can pull document sync but cannot push updates", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const request = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
-  });
-  const organizationId = asVerifiedContainerManifest(root.bundle).state
-    .organizationId;
+  const { created, organizationId, owner, request } =
+    await createSyncedDocumentFixture();
   await setTestOrganizationBillingLocal(organizationId);
 
-  const readOnlyResponse = await routeApp.request(
+  const readOnlyResponse = await requestBillingRoute(
+    routeApp,
     `/documents/${created.id}/sync`,
     {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+      body: {
         contentKeyEpoch: created.contentKeyEpoch,
         expectedLinkSetManifestHash: created.manifestHash,
         expectedTargetHash: created.targetHash,
         localVersionVector: null,
         outgoingUpdates: [],
         supportsPullPagination: true,
-      } satisfies DocumentSyncRequest),
+      } satisfies DocumentSyncRequest,
+      method: "POST",
+      user: owner,
     },
   );
 
   expect(readOnlyResponse.status).toBe(200);
   expect(isDocumentSyncResponse(await readOnlyResponse.json())).toBe(true);
 
-  const writeResponse = await routeApp.request(
+  const writeResponse = await requestBillingRoute(
+    routeApp,
     `/documents/${created.id}/sync`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    },
+    { body: request, method: "POST", user: owner },
   );
-
-  expect(writeResponse.status).toBe(402);
-  expect(await writeResponse.json()).toEqual({
-    error: "Organization sync is not active",
-    organizationId,
-    reason: "billing_inactive",
-  });
+  await expectBillingInactive(writeResponse, organizationId);
 }, 10_000);
 
 test("document sync rejects pulls and pushes while organization deletion is in progress", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const request = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
+  const { created, organizationId, owner, request } =
+    await createSyncedDocumentFixture();
+  await updateOrganizationBillingRow(organizationId, {
+    purgeStartedAt: new Date(),
+    status: "deleting",
   });
-  const organizationId = asVerifiedContainerManifest(root.bundle).state
-    .organizationId;
-  await db
-    .update(organizationBilling)
-    .set({ purgeStartedAt: new Date(), status: "deleting" })
-    .where(eq(organizationBilling.organizationId, organizationId));
 
   for (const outgoingUpdates of [[], request.outgoingUpdates]) {
-    const response = await routeApp.request(`/documents/${created.id}/sync`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ ...request, outgoingUpdates }),
-    });
-    expect(response.status).toBe(402);
-    expect(await response.json()).toEqual({
-      error: "Organization sync is not active",
-      organizationId,
-      reason: "billing_inactive",
-    });
+    const response = await requestBillingRoute(
+      routeApp,
+      `/documents/${created.id}/sync`,
+      { body: { ...request, outgoingUpdates }, method: "POST", user: owner },
+    );
+    await expectBillingInactive(response, organizationId);
   }
 }, 10_000);

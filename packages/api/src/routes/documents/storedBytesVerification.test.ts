@@ -37,9 +37,9 @@ import {
   linkPureApiDocument,
   syncPureApiDocument,
 } from "../../../test/helpers/documents/pureApiDocumentOps";
+import { withRouteApiClient } from "../../../test/helpers/documents/routeFixtures";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import { routeApp } from "../../routeApp";
 import { sha256Hex } from "../../utils/sha256";
 
 const SLOT_ID = "stored-bytes";
@@ -58,15 +58,8 @@ test("a cold device verifies every hash-acknowledged write from its stored bytes
   const root = await bootstrapRoot(owner);
   const organizationId = asVerifiedContainerManifest(root.bundle).state
     .organizationId;
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => routeApp.fetch(request),
-  });
-  const client = new ApiClient(server.url.origin);
-  client.setAuthToken(owner.token);
 
-  try {
+  await withRouteApiClient(owner.token, async (client, origin) => {
     // 1. Container mutations: child create + rekey.
     const childId = await createPureApiChild(owner, root.kekState.containerId);
     const rekeyed = await rekeyPureApiContainer(owner, childId);
@@ -108,7 +101,7 @@ test("a cold device verifies every hash-acknowledged write from its stored bytes
     if (!bound) throw new Error("Expected bound attachment");
 
     // 4. Cold client reads every projection and cryptographically verifies it.
-    const fresh = new ApiClient(server.url.origin);
+    const fresh = new ApiClient(origin);
     fresh.setAuthToken(owner.token);
 
     const servedChild = await fresh.getContainerWriterProjection(childId);
@@ -202,7 +195,5 @@ test("a cold device verifies every hash-acknowledged write from its stored bytes
       await new Response(encrypted.encryptedBytes).arrayBuffer(),
     );
     expect(sha256Hex(downloadedBytes)).toBe(staged.sha256);
-  } finally {
-    await server.stop(true);
-  }
+  });
 }, 120_000);

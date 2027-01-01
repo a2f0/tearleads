@@ -7,18 +7,13 @@ import {
   users,
 } from "@tearleads/api-shared/schema";
 import {
-  deviceSignerName,
-  generateUserDeviceKeys,
-  toFingerprint,
-} from "@tearleads/crypto";
-import {
   DOCUMENT_SYNC_ERROR_CODES,
   isDocumentSyncErrorResponse,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { commitDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
 import {
   committedUpdateIds,
+  enrollSiblingDeviceSigners,
   peerOwner,
   peerOwnerRecord,
   peerSpan,
@@ -30,6 +25,55 @@ import { sharedWriterWithCommittedOwnerPeer } from "../../../test/helpers/docume
 const ownerPeer = "900";
 const otherOwnerPeer = "1000";
 const freshPeer = "777";
+
+async function expectPeerOwnedRefusal(
+  response: Response,
+  peerFrontiers: readonly {
+    readonly committedEndCounter: number;
+    readonly peerId: string;
+  }[],
+) {
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({
+    code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
+    peerFrontiers: [...peerFrontiers],
+  });
+}
+
+async function expectClaimedPeerOwner(
+  response: Response,
+  documentId: string,
+  peerId: string,
+  expected: {
+    readonly ownerDeviceId: string;
+    readonly ownerKeyFingerprint: string;
+    readonly ownerUserId: string;
+  },
+) {
+  expect(response.status).toBe(200);
+  expect(await peerOwnerRecord(documentId, peerId)).toEqual(expected);
+}
+
+async function expectSeededOwnerRefusesFromZero(
+  ownerRow: {
+    readonly ownerDeviceId: string;
+    readonly ownerKeyFingerprint: string;
+    readonly ownerUserId: string;
+  },
+  fixture: Awaited<ReturnType<typeof sharedWriterDocument>>,
+) {
+  await db.insert(documentPeerOwners).values({
+    documentId: fixture.created.id,
+    ...ownerRow,
+    peerId: ownerPeer,
+  });
+  const refused = await syncPeerSpans(fixture, fixture.writer, [
+    peerSpan(ownerPeer, 0, 1),
+  ]);
+  await expectPeerOwnedRefusal(refused.response, [
+    { committedEndCounter: 0, peerId: ownerPeer },
+  ]);
+}
 
 test("another user may re-assert a peer's committed counters", async () => {
   const fixture = await sharedWriterWithCommittedOwnerPeer(ownerPeer, 5);
@@ -139,76 +183,48 @@ test("a peer with spans but no owner row is never claimed by a re-assertion", as
 
 test("an owned peer with no committed spans refuses another user from counter 0", async () => {
   const fixture = await sharedWriterDocument();
-  const { owner, writer } = fixture;
-  await db.insert(documentPeerOwners).values({
-    documentId: fixture.created.id,
-    ownerDeviceId: "root",
-    ownerKeyFingerprint: owner.fingerprint,
-    ownerUserId: owner.userId,
-    peerId: ownerPeer,
-  });
-
-  const refused = await syncPeerSpans(fixture, writer, [
-    peerSpan(ownerPeer, 0, 1),
-  ]);
-
-  expect(refused.response.status).toBe(409);
-  expect(await refused.response.json()).toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
-    peerFrontiers: [{ committedEndCounter: 0, peerId: ownerPeer }],
-  });
+  const { owner } = fixture;
+  await expectSeededOwnerRefusesFromZero(
+    {
+      ownerDeviceId: "root",
+      ownerKeyFingerprint: owner.fingerprint,
+      ownerUserId: owner.userId,
+    },
+    fixture,
+  );
 }, 30_000);
 
 test("peer ownership is per device: state-hash rotation passes while sibling device and root key are refused", async () => {
   const fixture = await sharedWriterDocument();
   const { writer } = fixture;
-  const deviceA = writer.device;
-  const stateHash1 = writer.userDeviceStateHash;
-  if (!stateHash1) throw new Error("Expected genesis userDeviceStateHash");
-  const deviceAFingerprint = await toFingerprint(
-    deviceA.signingKeyPair.signingPublicKey,
-  );
-  const signerFor = (
-    device: typeof deviceA,
-    stateHash: string,
-    keyFingerprint: string,
-  ) => ({
-    deviceName: deviceSignerName({ deviceId: device.deviceId, stateHash }),
-    keyFingerprint,
-    signingPrivateKey: device.signingKeyPair.signingPrivateKey,
-  });
+  const {
+    deviceA,
+    deviceAFingerprint,
+    deviceASignerBefore,
+    enrollSibling,
+    stateHash1,
+  } = await enrollSiblingDeviceSigners(writer);
 
   // Device A claims freshPeer; owner_device_id stores canonical UUID without stateHash.
   const claim = await syncPeerSpans(
     fixture,
     writer,
     [peerSpan(freshPeer, 0, 3)],
-    signerFor(deviceA, stateHash1, deviceAFingerprint),
+    deviceASignerBefore,
   );
-  expect(claim.response.status).toBe(200);
-  expect(await peerOwnerRecord(fixture.created.id, freshPeer)).toEqual({
+  await expectClaimedPeerOwner(claim.response, fixture.created.id, freshPeer, {
     ownerDeviceId: deviceA.deviceId,
     ownerKeyFingerprint: deviceAFingerprint,
     ownerUserId: writer.userId,
   });
 
   // Enroll sibling Device B on the SAME user, rotating the UserDeviceState chain.
-  const deviceB = generateUserDeviceKeys();
-  const { stateHash: stateHash2 } = await commitDeviceChange(writer, {
-    add: deviceB,
-    signedAt: "2026-04-28T12:00:00.000Z",
-  });
-  const deviceBFingerprint = await toFingerprint(
-    deviceB.signingKeyPair.signingPublicKey,
-  );
-  expect(stateHash2).not.toBe(stateHash1);
-
-  const deviceASignerRotated = signerFor(
-    deviceA,
+  const {
+    deviceASigner: deviceASignerRotated,
+    deviceBSigner,
     stateHash2,
-    deviceAFingerprint,
-  );
-  const deviceBSigner = signerFor(deviceB, stateHash2, deviceBFingerprint);
+  } = await enrollSibling();
+  expect(stateHash2).not.toBe(stateHash1);
 
   // Device A keeps owning freshPeer across state-hash rotation.
   const deviceAExt = await syncPeerSpans(
@@ -237,11 +253,9 @@ test("peer ownership is per device: state-hash rotation passes while sibling dev
   const rootRefused = await syncPeerSpans(fixture, writer, [
     peerSpan(freshPeer, 6, 8),
   ]);
-  expect(rootRefused.response.status).toBe(409);
-  expect(await rootRefused.response.json()).toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
-    peerFrontiers: [{ committedEndCounter: 6, peerId: freshPeer }],
-  });
+  await expectPeerOwnedRefusal(rootRefused.response, [
+    { committedEndCounter: 6, peerId: freshPeer },
+  ]);
 
   // Sibling Device B MAY still re-assert counters within Device A's frontier.
   const siblingReassert = await syncPeerSpans(
@@ -255,23 +269,14 @@ test("peer ownership is per device: state-hash rotation passes while sibling dev
 
 test("fail-closed migrated owner row refuses even the same user's root key", async () => {
   const fixture = await sharedWriterDocument();
-  const { writer } = fixture;
-  await db.insert(documentPeerOwners).values({
-    documentId: fixture.created.id,
-    ownerDeviceId: "",
-    ownerKeyFingerprint: "",
-    ownerUserId: writer.userId,
-    peerId: ownerPeer,
-  });
-
-  const refused = await syncPeerSpans(fixture, writer, [
-    peerSpan(ownerPeer, 0, 1),
-  ]);
-  expect(refused.response.status).toBe(409);
-  expect(await refused.response.json()).toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
-    peerFrontiers: [{ committedEndCounter: 0, peerId: ownerPeer }],
-  });
+  await expectSeededOwnerRefusesFromZero(
+    {
+      ownerDeviceId: "",
+      ownerKeyFingerprint: "",
+      ownerUserId: fixture.writer.userId,
+    },
+    fixture,
+  );
 }, 30_000);
 
 test("recoveryRepublish requires a billing-purge replacement owner, shares pre-purge peers across owner devices, and never overrides live device peers", async () => {
@@ -338,36 +343,9 @@ test("recoveryRepublish requires a billing-purge replacement owner, shares pre-p
   );
   expect(deniedCollaborator.response.status).toBe(403);
 
-  const deviceA = owner.device;
-  const stateHash1 = owner.userDeviceStateHash;
-  if (!stateHash1) throw new Error("Expected genesis userDeviceStateHash");
-  const deviceAFingerprint = await toFingerprint(
-    deviceA.signingKeyPair.signingPublicKey,
-  );
-  const deviceB = generateUserDeviceKeys();
-  const { stateHash: stateHash2 } = await commitDeviceChange(owner, {
-    add: deviceB,
-    signedAt: "2026-04-28T12:00:00.000Z",
-  });
-  const deviceBFingerprint = await toFingerprint(
-    deviceB.signingKeyPair.signingPublicKey,
-  );
-  const deviceASigner = {
-    deviceName: deviceSignerName({
-      deviceId: deviceA.deviceId,
-      stateHash: stateHash2,
-    }),
-    keyFingerprint: deviceAFingerprint,
-    signingPrivateKey: deviceA.signingKeyPair.signingPrivateKey,
-  };
-  const deviceBSigner = {
-    deviceName: deviceSignerName({
-      deviceId: deviceB.deviceId,
-      stateHash: stateHash2,
-    }),
-    keyFingerprint: deviceBFingerprint,
-    signingPrivateKey: deviceB.signingKeyPair.signingPrivateKey,
-  };
+  const { deviceA, deviceAFingerprint, enrollSibling } =
+    await enrollSiblingDeviceSigners(owner);
+  const { deviceASigner, deviceBSigner } = await enrollSibling();
 
   // Device A republishes a pre-purge peer (`ownerPeer`) with recoveryRepublish: true.
   const recoveredClaim = await syncPeerSpans(
@@ -407,12 +385,16 @@ test("recoveryRepublish requires a billing-purge replacement owner, shares pre-p
     [peerSpan(freshPeer, 0, 3)],
     deviceASigner,
   );
-  expect(liveClaim.response.status).toBe(200);
-  expect(await peerOwnerRecord(fixture.created.id, freshPeer)).toEqual({
-    ownerDeviceId: deviceA.deviceId,
-    ownerKeyFingerprint: deviceAFingerprint,
-    ownerUserId: owner.userId,
-  });
+  await expectClaimedPeerOwner(
+    liveClaim.response,
+    fixture.created.id,
+    freshPeer,
+    {
+      ownerDeviceId: deviceA.deviceId,
+      ownerKeyFingerprint: deviceAFingerprint,
+      ownerUserId: owner.userId,
+    },
+  );
 
   // Sibling Device B is STILL refused on Device A's live peer even with recoveryRepublish: true.
   const livePeerRefused = await syncPeerSpans(
@@ -422,9 +404,7 @@ test("recoveryRepublish requires a billing-purge replacement owner, shares pre-p
     deviceBSigner,
     { recoveryRepublish: true },
   );
-  expect(livePeerRefused.response.status).toBe(409);
-  expect(await livePeerRefused.response.json()).toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
-    peerFrontiers: [{ committedEndCounter: 3, peerId: freshPeer }],
-  });
+  await expectPeerOwnedRefusal(livePeerRefused.response, [
+    { committedEndCounter: 3, peerId: freshPeer },
+  ]);
 }, 30_000);
