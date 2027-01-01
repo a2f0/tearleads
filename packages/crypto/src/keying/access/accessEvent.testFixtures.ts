@@ -23,6 +23,7 @@ import {
   verifySignedAccessEvent,
 } from "../index";
 import { computeAccessEventHash } from "./accessEvent";
+import type { AccessEventType, AccessObjectKind } from "./accessEventTypes";
 
 export async function createSignedContainerEvent(input: {
   readonly body?: { readonly [key: string]: string };
@@ -175,21 +176,27 @@ async function trustFixtureSignature(
   });
 }
 
-export async function createVerifiedContainerAccessEvent(input: {
-  readonly body: ContainerAccessEventBody | ContainerDeleteAccessEventBody;
+interface ObjectEventInput<Body> {
+  readonly body: Body;
   readonly dependencyManifestHashes?: readonly string[];
   readonly objectId: string;
   readonly organizationId: string;
   readonly previousManifestHash: string | null;
   readonly signer: ReturnType<typeof generateSigningSeedAndKeyPair>;
   readonly signerUserId: string;
-}) {
-  const event = await signAccessEvent(
+}
+
+/** Signs an event about an object, from its signer's first device. */
+export async function signObjectAccessEvent(
+  objectKind: AccessObjectKind,
+  input: ObjectEventInput<{ readonly eventType: AccessEventType }>,
+) {
+  return signAccessEvent(
     {
       version: 1,
       eventId: crypto.randomUUID(),
       eventType: input.body.eventType,
-      objectKind: "container",
+      objectKind,
       objectId: input.objectId,
       organizationId: input.organizationId,
       previousManifestHash: input.previousManifestHash,
@@ -204,37 +211,22 @@ export async function createVerifiedContainerAccessEvent(input: {
     },
     input.signer.signingPrivateKey,
   );
+}
+
+export async function createVerifiedContainerAccessEvent(
+  input: ObjectEventInput<
+    ContainerAccessEventBody | ContainerDeleteAccessEventBody
+  >,
+) {
+  const event = await signObjectAccessEvent("container", input);
   return trustFixtureSignature(input.body, event);
 }
 
-export async function createVerifiedDocumentAccessEvent(input: {
-  readonly body: DocumentAccessEventBody | DocumentPurgeAccessEventBody;
-  readonly dependencyManifestHashes?: readonly string[];
-  readonly objectId: string;
-  readonly organizationId: string;
-  readonly previousManifestHash: string | null;
-  readonly signer: ReturnType<typeof generateSigningSeedAndKeyPair>;
-  readonly signerUserId: string;
-}) {
-  const event = await signAccessEvent(
-    {
-      version: 1,
-      eventId: crypto.randomUUID(),
-      eventType: input.body.eventType,
-      objectKind: "document",
-      objectId: input.objectId,
-      organizationId: input.organizationId,
-      previousManifestHash: input.previousManifestHash,
-      dependencyManifestHashes: [...(input.dependencyManifestHashes ?? [])],
-      bodyHash: await computeAccessEventBodyHash(
-        input.body as unknown as KeyingCanonicalJson,
-      ),
-      signerUserId: input.signerUserId,
-      signerDeviceId: "device-1",
-      signerKeyFingerprint: await toFingerprint(input.signer.signingPublicKey),
-      signedAt: "2026-04-25T12:00:00.000Z",
-    },
-    input.signer.signingPrivateKey,
-  );
+export async function createVerifiedDocumentAccessEvent(
+  input: ObjectEventInput<
+    DocumentAccessEventBody | DocumentPurgeAccessEventBody
+  >,
+) {
+  const event = await signObjectAccessEvent("document", input);
   return trustFixtureSignature(input.body, event);
 }

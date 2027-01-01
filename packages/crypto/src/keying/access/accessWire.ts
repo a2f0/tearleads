@@ -129,12 +129,21 @@ export function crossingLength({ json, notes }: ArtifactJson): number {
   return length;
 }
 
+/** Whether artifacts are together no longer than `maxLength`. */
+export function fitWithin(
+  maxLength: number,
+  artifacts: readonly (ArtifactJson | undefined)[],
+): boolean {
+  let length = 0;
+  for (const artifact of artifacts) {
+    if (artifact) length += crossingLength(artifact);
+  }
+  return length <= maxLength;
+}
+
 /** Whether two artifacts of one request are together no longer than one. */
 export function fitTogether(left: ArtifactJson, right: ArtifactJson): boolean {
-  return (
-    crossingLength(left) + crossingLength(right) <=
-    MAX_KEYING_ARTIFACT_JSON_LENGTH
-  );
+  return fitWithin(MAX_KEYING_ARTIFACT_JSON_LENGTH, [left, right]);
 }
 
 /**

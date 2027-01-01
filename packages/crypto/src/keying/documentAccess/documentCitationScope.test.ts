@@ -1,11 +1,7 @@
 import { expect, test } from "bun:test";
 import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
 import type { VerifiedContainerAccessManifest } from "../containerAccess/containerAccessTypes";
-import {
-  createVerifiedContainerKekStateFixture,
-  deriveRequiredBlobKekTargets,
-  deriveRequiredDocumentKekTargets,
-} from "../containerKek/containerKek.testFixtures";
+import { createVerifiedContainerKekStateFixture } from "../containerKek/containerKek.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import {
   verifyAttachmentBindingEvent,
@@ -13,14 +9,13 @@ import {
   verifyDocumentLinkSetManifest,
   verifyWriteHeader,
 } from "../index";
-import { createWriteHeaderFixture } from "../writeHeader/writeHeader.testFixtures";
-import {
-  createSignedAttachmentEvent,
-  createVerifiedAttachmentBinding,
-} from "./attachmentAccessEvent.testFixtures";
+import { createSignedAttachmentEvent } from "./attachmentAccessEvent.testFixtures";
 import type { AttachmentAccessEventBody } from "./attachmentAccessTypes";
 import type { VerifiedDocumentLinkSetManifest } from "./documentAccessTypes";
-import { citationScopeFixture } from "./documentCitationScope.testFixtures";
+import {
+  citationScopeFixture,
+  citedWriteFixture,
+} from "./documentCitationScope.testFixtures";
 
 test.each(["unrelated", "foreign"] as const)(
   "link-set transitions reject %s citations in either order",
@@ -141,70 +136,29 @@ test.each(["unrelated", "foreign"] as const)(
       manifest: first,
       recipientUserId: signerUserId,
     });
-    const documentKekTargets = await deriveRequiredDocumentKekTargets({
-      documentManifest: document,
-      linkedContainerManifests: [first],
-      containerKekStates: [kek],
-    });
-    const binding = await createVerifiedAttachmentBinding({
-      bindingId: "binding",
-      blobId: "blob",
-      documentManifest: document,
+    const write = await citedWriteFixture({
+      container: first,
+      document,
+      kek,
+      organizationId,
       signer,
       signerUserId,
-      slotId: "slot",
       writePath: [first],
-    });
-    const blobKekTargets = await deriveRequiredBlobKekTargets({
-      activeBindings: [binding],
-      blobId: "blob",
-      containerKekStates: [kek],
-      documentManifests: [document],
-      linkedContainerManifests: [first],
     });
     for (const paths of [
       [[first], [fixture[kind]]],
       [[fixture[kind]], [first]],
     ]) {
       for (const objectKind of ["document", "blob"] as const) {
-        const header = await createWriteHeaderFixture({
-          dependencyManifestHashes: paths
-            .flat()
-            .map((head) => head.manifestHash),
-          accessManifestHash:
-            objectKind === "document"
-              ? document.manifestHash
-              : blobKekTargets.blobAccessManifestHash,
-          objectId: objectKind,
+        const header = await write.headerCiting(
           objectKind,
-          organizationId,
-          signing: signer,
-          targetHash:
-            objectKind === "document"
-              ? documentKekTargets.documentKeyTargetHash
-              : blobKekTargets.blobKeyTargetHash,
-          writerUserId: signerUserId,
-        });
-        const authorization =
-          objectKind === "document"
-            ? {
-                documentAuthorization: {
-                  documentManifest: document,
-                  documentKekTargets,
-                  authorizingContainerPaths: paths,
-                },
-              }
-            : {
-                blobAuthorization: {
-                  blobKekTargets,
-                  authorizingContainerPaths: paths,
-                },
-              };
+          paths.flat().map((head) => head.manifestHash),
+        );
         expectVerificationError(
           await verifyWriteHeader({
             header,
             writerPublicKey: signer.signingPublicKey,
-            ...authorization,
+            ...write.authorizedThrough(objectKind, paths),
           }),
           "object_mismatch",
         );

@@ -18,23 +18,26 @@ const rawCheckpointEvidenceIsVerified: RawAccessManifestCheckpointEvidence exten
   ? true
   : false = false;
 
+async function identityHead(
+  version: number,
+  label: string,
+  previous?: IdentityStateHead,
+): Promise<IdentityStateHead> {
+  return {
+    identityId: "user-1",
+    version,
+    stateHash: await fixtureHash(label),
+    previousStateHash: previous?.stateHash ?? null,
+  };
+}
+
 test("access manifest checkpoint evidence requires a verification brand", () => {
   expect(rawCheckpointEvidenceIsVerified).toBe(false);
 });
 
 test("verifyIdentityStateCheckpoint rejects rollback and equivocation against local checkpoints", async () => {
-  const first: IdentityStateHead = {
-    identityId: "user-1",
-    version: 1,
-    stateHash: await fixtureHash("identity-state-1"),
-    previousStateHash: null,
-  };
-  const second: IdentityStateHead = {
-    identityId: "user-1",
-    version: 2,
-    stateHash: await fixtureHash("identity-state-2"),
-    previousStateHash: first.stateHash,
-  };
+  const first = await identityHead(1, "identity-state-1");
+  const second = await identityHead(2, "identity-state-2", first);
   const verifiedSecond = await verifyIdentityStateCheckpoint({ head: second });
 
   if (!verifiedSecond.ok) {
@@ -62,24 +65,9 @@ test("verifyIdentityStateCheckpoint rejects rollback and equivocation against lo
 });
 
 test("verifyIdentityStateCheckpoint requires a predecessor chain to advance past a checkpoint gap", async () => {
-  const first: IdentityStateHead = {
-    identityId: "user-1",
-    version: 1,
-    stateHash: await fixtureHash("identity-state-gap-1"),
-    previousStateHash: null,
-  };
-  const second: IdentityStateHead = {
-    identityId: "user-1",
-    version: 2,
-    stateHash: await fixtureHash("identity-state-gap-2"),
-    previousStateHash: first.stateHash,
-  };
-  const third: IdentityStateHead = {
-    identityId: "user-1",
-    version: 3,
-    stateHash: await fixtureHash("identity-state-gap-3"),
-    previousStateHash: second.stateHash,
-  };
+  const first = await identityHead(1, "identity-state-gap-1");
+  const second = await identityHead(2, "identity-state-gap-2", first);
+  const third = await identityHead(3, "identity-state-gap-3", second);
   const checkpoint = {
     identityId: first.identityId,
     version: first.version,

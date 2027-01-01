@@ -21,10 +21,7 @@ import {
   SECOND,
   THIRD,
 } from "./documentAccessVectors.testFixtures";
-import {
-  type VerifyDocumentPurgeEventInput,
-  verifyDocumentPurgeEvent,
-} from "./documentPurge";
+import { verifyDocumentPurgeEvent } from "./documentPurge";
 
 const OP = "verifyDocumentPurgeEvent";
 
@@ -280,7 +277,7 @@ const SCENES: readonly (readonly [string, Scene])[] = [
 ];
 
 test("document purge events answer as their recorded vectors say", async () => {
-  await expectVerifierVectorFile<VerifyDocumentPurgeEventInput>(
+  await expectVerifierVectorFile(
     "document/document_purge.jsonl",
     [
       "verifyDocumentPurgeEvent, which answers true for an event it accepts.",

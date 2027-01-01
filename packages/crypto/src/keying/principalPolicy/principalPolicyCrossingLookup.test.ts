@@ -3,13 +3,16 @@ import { defaultCoreTransport } from "@tearleads/core/wasm";
 import type { VerifyContainerAccessManifestInput } from "../access/accessManifestVerificationTypes";
 import { verifyContainerAccessManifest } from "../containerAccess/containerAccess";
 import {
+  created,
   EVENT_HASH,
   eventOf,
   expecting,
   GROUP,
   GROUP_ROOT,
   key1,
+  rootBody,
   type Scene,
+  stateOf,
 } from "../containerAccess/containerAccessManifestVectorScenes.testFixtures";
 import {
   grant,
@@ -45,43 +48,25 @@ const verifyContainer = (scene: Scene) =>
   );
 
 const createBody = (directGrants: unknown[], heads: unknown[]) => ({
-  eventType: "container.create",
-  parentContainerId: null,
-  parentManifestHash: null,
-  metadataDocumentId: "document-new",
-  systemSlot: null,
-  ...key1,
+  ...rootBody,
   directGrants,
   referencedPrincipalHeads: heads,
   referencedUserDeviceHeads: [],
 });
 
-const createScene = async (
+const createScene = (
   body: Record<string, unknown>,
   principalPolicies: readonly unknown[],
   authorizationMembership?: "current" | "referenced",
-) => {
-  const { eventType: _, ...fields } = body;
-  return expecting(
+) =>
+  expecting(
     {
-      event: eventOf(body, {
-        objectId: "container-new",
-        previousManifestHash: null,
-      }),
+      ...created(body),
       principalPolicies,
       ...(authorizationMembership ? { authorizationMembership } : {}),
     },
-    {
-      version: 1,
-      containerId: "container-new",
-      organizationId: ORGANIZATION,
-      epoch: 1,
-      previousManifestHash: null,
-      eventHash: EVENT_HASH,
-      ...fields,
-    },
+    stateOf(body),
   );
-};
 
 test("root container.create with group admin policy crosses in one core call", async () => {
   const body = createBody([grant("group", "group-1", "admin")], [GROUP]);

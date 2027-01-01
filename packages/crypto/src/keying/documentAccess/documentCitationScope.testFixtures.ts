@@ -2,9 +2,97 @@ import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { createVerifiedDocumentAccessEvent } from "../access/accessEvent.testFixtures";
 import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
 import type { VerifiedContainerAccessManifest } from "../containerAccess/containerAccessTypes";
+import {
+  type createVerifiedContainerKekStateFixture,
+  deriveRequiredBlobKekTargets,
+  deriveRequiredDocumentKekTargets,
+} from "../containerKek/containerKek.testFixtures";
 import { fixtureContainerKekMaterialId } from "../containerKek/containerKekMaterial.testFixtures";
+import { createWriteHeaderFixture } from "../writeHeader/writeHeader.testFixtures";
+import { createVerifiedAttachmentBinding } from "./attachmentAccessEvent.testFixtures";
 import type { VerifiedDocumentLinkSetManifest } from "./documentAccessTypes";
 import { createDocumentLinkSetManifestFixture } from "./documentLinkSetManifest.testFixtures";
+
+type KekState = Awaited<
+  ReturnType<typeof createVerifiedContainerKekStateFixture>
+>;
+
+/**
+ * A write of `document`'s content, or of its attachment's, by the signer of a
+ * citation fixture. The document is linked into `container`, which the signer
+ * reaches through `writePath`.
+ */
+export async function citedWriteFixture(input: {
+  readonly container: VerifiedContainerAccessManifest;
+  readonly document: VerifiedDocumentLinkSetManifest;
+  readonly kek: KekState;
+  readonly organizationId: string;
+  readonly signer: ReturnType<typeof generateSigningSeedAndKeyPair>;
+  readonly signerUserId: string;
+  readonly writePath: readonly VerifiedContainerAccessManifest[];
+}) {
+  const { container, document, kek, signer, signerUserId } = input;
+  const documentKekTargets = await deriveRequiredDocumentKekTargets({
+    documentManifest: document,
+    linkedContainerManifests: [container],
+    containerKekStates: [kek],
+  });
+  const binding = await createVerifiedAttachmentBinding({
+    bindingId: "binding",
+    blobId: "blob",
+    documentManifest: document,
+    signer,
+    signerUserId,
+    slotId: "slot",
+    writePath: input.writePath,
+  });
+  const blobKekTargets = await deriveRequiredBlobKekTargets({
+    activeBindings: [binding],
+    blobId: "blob",
+    containerKekStates: [kek],
+    documentManifests: [document],
+    linkedContainerManifests: [container],
+  });
+  return {
+    /** The header of a write that cites these manifests. */
+    headerCiting: (
+      objectKind: "blob" | "document",
+      dependencyManifestHashes: string[],
+    ) =>
+      createWriteHeaderFixture({
+        dependencyManifestHashes,
+        accessManifestHash:
+          objectKind === "document"
+            ? document.manifestHash
+            : blobKekTargets.blobAccessManifestHash,
+        objectId: objectKind,
+        objectKind,
+        organizationId: input.organizationId,
+        signing: signer,
+        targetHash:
+          objectKind === "document"
+            ? documentKekTargets.documentKeyTargetHash
+            : blobKekTargets.blobKeyTargetHash,
+        writerUserId: signerUserId,
+      }),
+    /** What authorizes that write through `authorizingContainerPaths`. */
+    authorizedThrough: (
+      objectKind: "blob" | "document",
+      authorizingContainerPaths: VerifiedContainerAccessManifest[][],
+    ) =>
+      objectKind === "document"
+        ? {
+            documentAuthorization: {
+              documentManifest: document,
+              documentKekTargets,
+              authorizingContainerPaths,
+            },
+          }
+        : {
+            blobAuthorization: { blobKekTargets, authorizingContainerPaths },
+          },
+  };
+}
 
 export async function citationScopeFixture() {
   const signer = generateSigningSeedAndKeyPair();

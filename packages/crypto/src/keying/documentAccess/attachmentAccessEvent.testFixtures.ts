@@ -1,5 +1,5 @@
-import { toFingerprint } from "../../primitives/fingerprint";
 import type { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
+import { signObjectAccessEvent } from "../access/accessEvent.testFixtures";
 import type {
   AttachmentAccessEventBody,
   AttachmentBindAccessEventBody,
@@ -7,11 +7,7 @@ import type {
   VerifiedContainerAccessManifest,
   VerifiedDocumentLinkSetManifest,
 } from "../index";
-import {
-  computeAccessEventBodyHash,
-  signAccessEvent,
-  verifyAttachmentBindingEvent,
-} from "../index";
+import { verifyAttachmentBindingEvent } from "../index";
 
 export async function createSignedAttachmentEvent(input: {
   readonly body: AttachmentAccessEventBody;
@@ -21,26 +17,10 @@ export async function createSignedAttachmentEvent(input: {
   readonly signer: ReturnType<typeof generateSigningSeedAndKeyPair>;
   readonly signerUserId: string;
 }) {
-  return signAccessEvent(
-    {
-      version: 1,
-      eventId: crypto.randomUUID(),
-      eventType: input.body.eventType,
-      objectKind: "blob",
-      objectId: input.objectId,
-      organizationId: input.organizationId,
-      previousManifestHash: null,
-      dependencyManifestHashes: [...input.dependencyManifestHashes],
-      bodyHash: await computeAccessEventBodyHash(
-        input.body as unknown as KeyingCanonicalJson,
-      ),
-      signerUserId: input.signerUserId,
-      signerDeviceId: "device-1",
-      signerKeyFingerprint: await toFingerprint(input.signer.signingPublicKey),
-      signedAt: "2026-04-25T12:00:00.000Z",
-    },
-    input.signer.signingPrivateKey,
-  );
+  return signObjectAccessEvent("blob", {
+    ...input,
+    previousManifestHash: null,
+  });
 }
 
 export async function createVerifiedAttachmentBinding(input: {

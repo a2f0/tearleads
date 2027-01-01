@@ -12,18 +12,19 @@ import { containerKeyingClient } from "../core/containerKeyingClient";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { verifyContainerAccessManifest } from "./containerAccess";
 import { containerAccessManifestEvidence } from "./containerAccessEvidence";
+import { rekey } from "./containerAccessManifestVectorChangeBodies.testFixtures";
 import {
-  EVENT_HASH,
+  created,
   eventOf,
   expecting,
-  key1,
   key2,
   manifestOf,
   onRoot,
   ROOT,
   rootAfter,
-  rotation,
+  rootBody,
   type Scene,
+  stateOf,
 } from "./containerAccessManifestVectorScenes.testFixtures";
 import {
   grant,
@@ -49,47 +50,6 @@ const verify = (scene: Scene) =>
   verifyContainerAccessManifest(
     scene as unknown as VerifyContainerAccessManifestInput,
   );
-
-const rootBody = {
-  eventType: "container.create",
-  parentContainerId: null,
-  parentManifestHash: null,
-  metadataDocumentId: "document-new",
-  systemSlot: null,
-  ...key1,
-  directGrants: [grant("user", "alice")],
-  referencedPrincipalHeads: [],
-  referencedUserDeviceHeads: [userHead("alice")],
-};
-
-const created = (body: Scene): Scene => ({
-  event: eventOf(body, {
-    objectId: "container-new",
-    previousManifestHash: null,
-  }),
-});
-
-const stateOf = (body: Scene): Scene => {
-  const { eventType: _, ...fields } = body;
-  return {
-    version: 1,
-    containerId: "container-new",
-    organizationId: ORGANIZATION,
-    epoch: 1,
-    previousManifestHash: null,
-    eventHash: EVENT_HASH,
-    ...fields,
-  };
-};
-
-const rekey = {
-  eventType: "container.rekey",
-  parentManifestHash: null,
-  ...key2,
-  ...rotation,
-  referencedPrincipalHeads: [],
-  referencedUserDeviceHeads: [userHead("alice")],
-};
 
 test("a container access manifest is verified in one call into the core", async () => {
   const scene = await expecting(created(rootBody), stateOf(rootBody));
@@ -404,6 +364,26 @@ test("a manifest that does not fit beside the rest is read after the call, whate
   const over = await verify(await sceneNearTheBound(-1000));
   expect(over.ok ? "" : over.error.message).toBe(
     "container access verification is larger than a keying request carries",
+  );
+});
+
+test("the derived manifest is accepted when it is read after the call", async () => {
+  const scene = await sceneNearTheBound(0);
+  const manifest = await manifestOf(stateOf(rootBody));
+  const apart = spyOn(containerKeyingClient, "verifyAccessManifest");
+  expect((await verify({ ...scene, manifest })).ok).toBe(true);
+  expect(apart).toHaveBeenCalledTimes(1);
+  // It is still held to the checkpoint, which did not cross either.
+  const localCheckpoint = {
+    objectKind: "container",
+    objectId: "container-new",
+    organizationId: ORGANIZATION,
+    epoch: 1,
+    manifestHash: hash("00"),
+  };
+  expectVerificationError(
+    await verify({ ...scene, manifest, localCheckpoint }),
+    "equivocation",
   );
 });
 

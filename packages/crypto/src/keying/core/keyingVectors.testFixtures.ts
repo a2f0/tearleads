@@ -245,15 +245,17 @@ export async function expectKeyingVectorFile(
 
 /**
  * Holds the vector file at `file` to what `verify` answers for each of `scenes`:
- * true for one it accepts. `crossing` is what of a scene the core reads.
+ * `answer` of the value of one it accepts, which is true unless a file records
+ * more. `crossing` is what of a scene the core reads.
  */
-export async function expectVerifierVectorFile<Input>(
+export async function expectVerifierVectorFile<Input, Value>(
   file: string,
   header: readonly string[],
   op: string,
   scenes: readonly (readonly [name: string, scene: object])[],
   crossing: (input: Input) => unknown,
-  verify: (input: Input) => Promise<KeyingVerificationResult<unknown>>,
+  verify: (input: Input) => Promise<KeyingVerificationResult<Value>>,
+  answer: (value: Value) => unknown = () => true,
 ): Promise<void> {
   await expectKeyingVectorFile(
     file,
@@ -267,7 +269,7 @@ export async function expectVerifierVectorFile<Input>(
       [op]: async ({ input }: { input: Input }) => {
         const result = await verify(input);
         if (!result.ok) throw result.error;
-        return true;
+        return answer(result.value);
       },
     },
     { ignoreCrossing: true },

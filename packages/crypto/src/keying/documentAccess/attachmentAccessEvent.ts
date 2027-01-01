@@ -122,6 +122,17 @@ async function verifyAttachmentEvent(
   };
 }
 
+/** The attachment a bind or detach is about. */
+function attachmentOf(body: AttachmentAccessEventBody) {
+  return {
+    bindingId: body.bindingId,
+    blobId: body.blobId,
+    documentId: body.documentId,
+    slotId: body.slotId,
+    documentManifestHash: body.documentManifestHash,
+  };
+}
+
 export async function verifyAttachmentBindingEvent(
   input: VerifyAttachmentBindingEventInput,
 ): Promise<KeyingVerificationResult<VerifiedAttachmentBinding>> {
@@ -134,11 +145,7 @@ export async function verifyAttachmentBindingEvent(
       throw new Error("@tearleads/core accepted a detach as a binding");
     }
     return makeVerifiedAttachmentBinding({
-      bindingId: body.bindingId,
-      blobId: body.blobId,
-      documentId: body.documentId,
-      slotId: body.slotId,
-      documentManifestHash: body.documentManifestHash,
+      ...attachmentOf(body),
       event,
       body,
     });
@@ -157,11 +164,7 @@ export async function verifyAttachmentDetachEvent(
       throw new Error("@tearleads/core accepted a binding as a detach");
     }
     return makeVerifiedAttachmentDetach({
-      bindingId: body.bindingId,
-      blobId: body.blobId,
-      documentId: body.documentId,
-      slotId: body.slotId,
-      documentManifestHash: body.documentManifestHash,
+      ...attachmentOf(body),
       event,
       body,
     });
