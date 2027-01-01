@@ -11,11 +11,11 @@ import {
   ErrorCode,
   KeyingVerificationCode,
   type PqcServiceClient,
-  TearleadsCoreError,
   TransparencyHashScheme,
   TransparencyRefusalCode,
   type TransparencyServiceClient,
 } from "./index";
+import { captureCoreError } from "./rpcTransport.testUtils";
 
 const DIGEST_BYTES = 32;
 const LOG_ID = "binding-test-log";
@@ -65,16 +65,9 @@ function refusalCode(
 }
 
 function invalidArgument(run: () => unknown, message: string): void {
-  let caught: unknown;
-  try {
-    run();
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught).toBeInstanceOf(TearleadsCoreError);
-  if (!(caught instanceof TearleadsCoreError)) return;
-  expect(caught.code).toBe(ErrorCode.INVALID_ARGUMENT);
-  expect(caught.message).toContain(message);
+  const error = captureCoreError(run);
+  expect(error.code).toBe(ErrorCode.INVALID_ARGUMENT);
+  expect(error.message).toContain(message);
 }
 
 describe("Hardened TransparencyServiceClient over Rust WASM", () => {

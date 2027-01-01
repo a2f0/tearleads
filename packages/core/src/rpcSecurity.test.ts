@@ -9,6 +9,7 @@ import {
 } from "../scripts/wasmRuntimeState";
 import { loadLocalWasmTransport } from "./bunLoader";
 import { createPqcClient } from "./pqcClient";
+import { recordingTransport } from "./rpcTransport.testUtils";
 import type { CoreWasmTransport } from "./transport";
 import type * as SyncGlueContract from "./wasmBindgen";
 
@@ -133,6 +134,32 @@ function buildFaultModule(
   );
 }
 
+/** Keeps the linear memory of each WebAssembly instance made until `restore`. */
+function watchInstanceMemories() {
+  const OriginalInstance = WebAssembly.Instance;
+  const memories: WebAssembly.Memory[] = [];
+  WebAssembly.Instance = new Proxy(OriginalInstance, {
+    construct(target, args, newTarget) {
+      const instance: WebAssembly.Instance = Reflect.construct(
+        target,
+        args,
+        newTarget,
+      );
+      const memory: unknown = Reflect.get(instance.exports, "memory");
+      if (memory instanceof WebAssembly.Memory) {
+        memories.push(memory);
+      }
+      return instance;
+    },
+  });
+  return {
+    memories,
+    restore() {
+      WebAssembly.Instance = OriginalInstance;
+    },
+  };
+}
+
 describe("@tearleads/core RPC secret isolation and sync glue", () => {
   test("wasmRuntime matches the published src/wasmBindgen.d.ts contract and transitions explicitly", () => {
     const contract: typeof SyncGlueContract = wasmRuntime;
@@ -157,17 +184,11 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
 
   test("isolates keypair and encapsulation output ArrayBuffers and wipes wire buffers", async () => {
     const inner = await loadLocalWasmTransport();
-    const capturedEnvelopes: Uint8Array[] = [];
-    const capturedResponses: Uint8Array[] = [];
-    const spyTransport: CoreWasmTransport = {
-      coreVersion: () => inner.coreVersion(),
-      dispatch(requestBytes) {
-        capturedEnvelopes.push(requestBytes);
-        const responseBytes = inner.dispatch(requestBytes);
-        capturedResponses.push(responseBytes);
-        return responseBytes;
-      },
-    };
+    const {
+      requests: capturedEnvelopes,
+      responses: capturedResponses,
+      transport: spyTransport,
+    } = recordingTransport(inner);
 
     const pqc = createPqcClient(spyTransport);
 
@@ -249,22 +270,7 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
     )) as typeof SyncGlueContract;
     resetSync();
 
-    const OriginalInstance = WebAssembly.Instance;
-    let liveMemory: WebAssembly.Memory | undefined;
-    WebAssembly.Instance = new Proxy(OriginalInstance, {
-      construct(target, args, newTarget) {
-        const instance: WebAssembly.Instance = Reflect.construct(
-          target,
-          args,
-          newTarget,
-        );
-        const memory: unknown = Reflect.get(instance.exports, "memory");
-        if (memory instanceof WebAssembly.Memory) {
-          liveMemory = memory;
-        }
-        return instance;
-      },
-    });
+    const instances = watchInstanceMemories();
     const containsBytes = (haystack: Uint8Array, needle: Uint8Array) => {
       for (let i = 0; i + needle.length <= haystack.length; i += 1) {
         let match = true;
@@ -287,6 +293,7 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
       );
       const { secretKey } = createPqcClient(transport).mlDsa87Keygen({ seed });
       expect(secretKey.byteLength).toBe(4896);
+      const liveMemory = instances.memories.at(-1);
       expect(liveMemory).toBeDefined();
 
       // Search for interior slices well past dlmalloc's 8-byte free-list header
@@ -302,7 +309,7 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
         expect(containsBytes(haystack, slice)).toBe(false);
       }
     } finally {
-      WebAssembly.Instance = OriginalInstance;
+      instances.restore();
       resetSync();
     }
   });
@@ -336,32 +343,16 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
       const transportB = createWasmTransport(getModule);
 
       // Capture the faulting instance's linear memory when instantiation succeeds.
-      const OriginalInstance = WebAssembly.Instance;
-      let faultMemory: WebAssembly.Memory | undefined;
-      WebAssembly.Instance = new Proxy(OriginalInstance, {
-        construct(target, args, newTarget) {
-          const instance: WebAssembly.Instance = Reflect.construct(
-            target,
-            args,
-            newTarget,
-          );
-          if (faultMemory === undefined) {
-            const memory: unknown = Reflect.get(instance.exports, "memory");
-            if (memory instanceof WebAssembly.Memory) {
-              faultMemory = memory;
-            }
-          }
-          return instance;
-        },
-      });
+      const instances = watchInstanceMemories();
       let caught: unknown;
       try {
         transportA.coreVersion();
       } catch (error) {
         caught = error;
       } finally {
-        WebAssembly.Instance = OriginalInstance;
+        instances.restore();
       }
+      const faultMemory = instances.memories[0];
 
       if (mode === "stack-overflow") {
         expect(caught).toBeInstanceOf(RangeError);

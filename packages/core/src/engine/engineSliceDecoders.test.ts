@@ -20,6 +20,7 @@ import {
   dirtyEngineSlicesForMethod,
   expandEngineSliceInvalidationKeys,
   indexEngineSliceRevisions,
+  narrowEngineSliceSnapshot,
 } from "./engineSliceHelpers";
 
 describe("@tearleads/core live ViewModel slices", () => {
@@ -132,6 +133,21 @@ describe("@tearleads/core live ViewModel slices", () => {
         }),
       ),
     ).toThrow(/Slice snapshot mismatch/);
+  });
+
+  test("narrows a snapshot to its own slice and to no other", () => {
+    const engine = openNativeMemoryEngine();
+    try {
+      engine.migrateSchema();
+      const snapshot = engine.getSliceSnapshot("explorer");
+      for (const slice of ENGINE_SLICE_IDS) {
+        expect(narrowEngineSliceSnapshot(slice, snapshot)).toBe(
+          slice === "explorer" ? snapshot : null,
+        );
+      }
+    } finally {
+      engine.close();
+    }
   });
 
   test("rejects unknown lanes and statuses of waiting changes", () => {

@@ -1,4 +1,4 @@
-import { FFIType, JSCallback, ptr } from "bun:ffi";
+import { ptr } from "bun:ffi";
 import { fromBinary } from "@bufbuild/protobuf";
 import type { EngineDomainMethods } from "../engine/engineCommandTypes";
 import type { EngineSliceMethods } from "../engine/engineSliceTypes";
@@ -15,12 +15,19 @@ import {
   decodeNativeUtf8,
   loadNativeLibrary,
   type NativeLibrary,
-  nativeSlicePtr,
   parseNativeErrorEnvelope,
-  takeNativeOutputBytes,
 } from "../nativeLibrary";
 import { tryUnwrapRpcPayload } from "../rpcWire";
 import type { CoreWasmTransport } from "../transport";
+import {
+  callNativeOutput,
+  createNativeOutputSlots,
+  createNativeWriteGuard,
+  type NativeOutputSlots,
+  type NativeWriteGuard,
+  nativeSliceArgs,
+  openNativeHandle,
+} from "./nativeCall";
 import {
   createNativeSyncMethods,
   type NativeSyncDriverConfig,
@@ -93,64 +100,12 @@ export interface NativeEngineHost
   close(): void;
 }
 
-interface GuardHandle {
-  readonly addr: bigint;
-  clearError(): void;
-  close(): void;
-  takeError(): unknown;
-}
-
-function createGuardHandle(
-  assertWritable: (() => void) | undefined,
-): GuardHandle | undefined {
-  if (!assertWritable) return undefined;
-  let capturedError: unknown;
-  const callback = new JSCallback(
-    () => {
-      try {
-        assertWritable();
-        return 0;
-      } catch (error) {
-        capturedError ??= error;
-        return 1;
-      }
-    },
-    { args: [], returns: FFIType.i32 },
-  );
-  if (callback.ptr === null) {
-    callback.close();
-    throw new NativeEngineError(
-      "invalid",
-      "Failed to allocate native engine write-guard callback.",
-    );
-  }
-  const addr = BigInt(callback.ptr);
-  return {
-    addr,
-    clearError() {
-      capturedError = undefined;
-    },
-    close() {
-      capturedError = undefined;
-      callback.close();
-    },
-    takeError() {
-      const error = capturedError;
-      capturedError = undefined;
-      return error;
-    },
-  };
-}
-
 function toNativeError(
-  library: NativeLibrary,
-  errPtr: bigint,
-  errLen: bigint,
+  envelopeBytes: Uint8Array,
   fallbackMessage: string,
-  guard: GuardHandle | undefined,
+  guard: NativeWriteGuard | undefined,
 ): Error {
-  const bytes = takeNativeOutputBytes(library, errPtr, errLen);
-  const envelope = parseNativeErrorEnvelope(bytes, fallbackMessage);
+  const envelope = parseNativeErrorEnvelope(envelopeBytes, fallbackMessage);
   const nativeError = new NativeEngineError(
     envelope.kind,
     envelope.message,
@@ -199,9 +154,8 @@ function invokeNativeEngineProtoCall(
   library: NativeLibrary,
   handle: bigint,
   reqBytes: Uint8Array,
-  guard: GuardHandle | undefined,
-  outPtr: BigUint64Array,
-  outLen: BigUint64Array,
+  guard: NativeWriteGuard | undefined,
+  slots: NativeOutputSlots,
 ): Uint8Array {
   if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_BYTES) {
     throw new NativeEngineError(
@@ -209,65 +163,45 @@ function invokeNativeEngineProtoCall(
       `Engine request exceeds ${MAX_ENGINE_WASM_REQUEST_BYTES} bytes.`,
     );
   }
-  outPtr[0] = 0n;
-  outLen[0] = 0n;
   guard?.clearError();
-  const status = library.symbols.tearleads_native_engine_proto_call(
-    handle,
-    nativeSlicePtr(reqBytes),
-    BigInt(reqBytes.byteLength),
-    ptr(outPtr),
-    ptr(outLen),
-  );
-  if (status !== 0) {
-    throw toNativeError(
-      library,
-      outPtr[0] ?? 0n,
-      outLen[0] ?? 0n,
-      "Native engine proto RPC failed.",
-      guard,
-    );
-  }
-  return takeNativeOutputBytes(library, outPtr[0] ?? 0n, outLen[0] ?? 0n);
+  return callNativeOutput({
+    invoke: (outPtr, outLen) =>
+      library.symbols.tearleads_native_engine_proto_call(
+        handle,
+        ...nativeSliceArgs(reqBytes),
+        outPtr,
+        outLen,
+      ),
+    library,
+    slots,
+    toError: (bytes) =>
+      toNativeError(bytes, "Native engine proto RPC failed.", guard),
+  });
 }
 
 function readNativeCoreVersion(
   library: NativeLibrary,
-  outPtr: BigUint64Array,
-  outLen: BigUint64Array,
+  slots: NativeOutputSlots,
 ): string {
-  outPtr[0] = 0n;
-  outLen[0] = 0n;
-  const status = library.symbols.tearleads_native_core_version(
-    ptr(outPtr),
-    ptr(outLen),
-  );
-  if (status !== 0) {
-    throw toNativeError(
-      library,
-      outPtr[0] ?? 0n,
-      outLen[0] ?? 0n,
-      "Failed to read native core version.",
-      undefined,
-    );
-  }
-  const bytes = takeNativeOutputBytes(
+  const bytes = callNativeOutput({
+    invoke: (outPtr, outLen) =>
+      library.symbols.tearleads_native_core_version(outPtr, outLen),
     library,
-    outPtr[0] ?? 0n,
-    outLen[0] ?? 0n,
-  );
+    slots,
+    toError: (envelope) =>
+      toNativeError(envelope, "Failed to read native core version.", undefined),
+  });
   return decodeNativeUtf8(bytes);
 }
 
 function wrapEngineHandle(
   library: NativeLibrary,
   handle: bigint,
-  guard: GuardHandle | undefined,
+  guard: NativeWriteGuard | undefined,
   options: NativeEngineOpenOptions,
 ): NativeEngineHost {
   let closed = false;
-  const outPtr = new BigUint64Array(1);
-  const outLen = new BigUint64Array(1);
+  const slots = createNativeOutputSlots();
   const runtimePeerSeed =
     options.runtimePeerSeed && options.runtimePeerSeed.length > 0
       ? options.runtimePeerSeed
@@ -286,8 +220,7 @@ function wrapEngineHandle(
       handle,
       requestBytes,
       guard,
-      outPtr,
-      outLen,
+      slots,
     );
     const captured = guard?.takeError();
     if (captured instanceof Error && isRpcErrorResponse(respBytes)) {
@@ -305,14 +238,13 @@ function wrapEngineHandle(
     library,
     makeError: (kind, message, sqliteMessage) =>
       new NativeEngineError(kind, message, sqliteMessage),
-    outLen,
-    outPtr,
+    slots,
   });
 
   const protoTransport = (): CoreWasmTransport => ({
     coreVersion: () => {
       assertOpen();
-      return readNativeCoreVersion(library, outPtr, outLen);
+      return readNativeCoreVersion(library, slots);
     },
     dispatch: callRawProto,
   });
@@ -348,24 +280,13 @@ export function openNativeMemoryEngine(
   options: NativeEngineOpenOptions = {},
 ): NativeEngineHost {
   const library = loadNativeLibrary();
-  const outHandle = new BigUint64Array(1);
-  const outErrPtr = new BigUint64Array(1);
-  const outErrLen = new BigUint64Array(1);
-  const status = library.symbols.tearleads_native_engine_open_memory(
-    ptr(outHandle),
-    ptr(outErrPtr),
-    ptr(outErrLen),
-  );
-  if (status !== 0) {
-    throw toNativeError(
-      library,
-      outErrPtr[0] ?? 0n,
-      outErrLen[0] ?? 0n,
-      "Failed to open native memory engine.",
-      undefined,
-    );
-  }
-  return wrapEngineHandle(library, outHandle[0] ?? 0n, undefined, options);
+  const handle = openNativeHandle({
+    invoke: library.symbols.tearleads_native_engine_open_memory,
+    library,
+    toError: (bytes) =>
+      toNativeError(bytes, "Failed to open native memory engine.", undefined),
+  });
+  return wrapEngineHandle(library, handle, undefined, options);
 }
 
 /**
@@ -391,35 +312,41 @@ export function openNativePersistentEngine(
   const pathBytes = UTF8_ENCODER.encode(databaseFile);
   const blobDirBytes = UTF8_ENCODER.encode(blobDirectory);
   const keyCopy = new Uint8Array(key);
-  const guard = createGuardHandle(options.assertWritable);
-  const outHandle = new BigUint64Array(1);
-  const outErrPtr = new BigUint64Array(1);
-  const outErrLen = new BigUint64Array(1);
+  const guard = createNativeWriteGuard(
+    options.assertWritable,
+    () =>
+      new NativeEngineError(
+        "invalid",
+        "Failed to allocate native engine write-guard callback.",
+      ),
+  );
   try {
-    const status = library.symbols.tearleads_native_engine_open_persistent(
-      ptr(pathBytes),
-      BigInt(pathBytes.byteLength),
-      ptr(keyCopy),
-      BigInt(keyCopy.byteLength),
-      ptr(blobDirBytes),
-      BigInt(blobDirBytes.byteLength),
-      guard?.addr ?? 0n,
-      ptr(outHandle),
-      ptr(outErrPtr),
-      ptr(outErrLen),
-    );
-    if (status !== 0) {
-      const error = toNativeError(
-        library,
-        outErrPtr[0] ?? 0n,
-        outErrLen[0] ?? 0n,
-        "Failed to open native persistent engine.",
-        guard,
-      );
-      guard?.close();
-      throw error;
-    }
-    return wrapEngineHandle(library, outHandle[0] ?? 0n, guard, options);
+    const handle = openNativeHandle({
+      invoke: (outHandle, outErrPtr, outErrLen) =>
+        library.symbols.tearleads_native_engine_open_persistent(
+          ptr(pathBytes),
+          BigInt(pathBytes.byteLength),
+          ptr(keyCopy),
+          BigInt(keyCopy.byteLength),
+          ptr(blobDirBytes),
+          BigInt(blobDirBytes.byteLength),
+          guard?.addr ?? 0n,
+          outHandle,
+          outErrPtr,
+          outErrLen,
+        ),
+      library,
+      toError: (bytes) => {
+        const error = toNativeError(
+          bytes,
+          "Failed to open native persistent engine.",
+          guard,
+        );
+        guard?.close();
+        return error;
+      },
+    });
+    return wrapEngineHandle(library, handle, guard, options);
   } finally {
     keyCopy.fill(0);
   }

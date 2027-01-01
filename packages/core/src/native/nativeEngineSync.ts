@@ -1,11 +1,15 @@
-import { ptr } from "bun:ffi";
+import type { Pointer } from "bun:ffi";
 import {
   decodeNativeUtf8,
   type NativeLibrary,
-  nativeSlicePtr,
   parseNativeErrorEnvelope,
-  takeNativeOutputBytes,
 } from "../nativeLibrary";
+import {
+  callNativeOutput,
+  createNativeOutputSlots,
+  type NativeOutputSlots,
+  nativeSliceArgs,
+} from "./nativeCall";
 
 const UTF8_ENCODER = new TextEncoder();
 const MAX_NATIVE_SYNC_POLL_TIMEOUT_MS = 30_000;
@@ -30,29 +34,26 @@ type MakeNativeEngineError = (
 
 function invokeSyncUtf8Call(input: {
   readonly fallbackMessage: string;
+  readonly invoke: (outPtr: Pointer, outLen: Pointer) => number;
   readonly library: NativeLibrary;
   readonly makeError: MakeNativeEngineError;
-  readonly outLen: BigUint64Array;
-  readonly outPtr: BigUint64Array;
-  readonly run: () => number;
+  readonly slots: NativeOutputSlots;
 }): string {
-  input.outPtr[0] = 0n;
-  input.outLen[0] = 0n;
-  const status = input.run();
-  const bytes = takeNativeOutputBytes(
-    input.library,
-    input.outPtr[0] ?? 0n,
-    input.outLen[0] ?? 0n,
+  return decodeNativeUtf8(
+    callNativeOutput({
+      invoke: input.invoke,
+      library: input.library,
+      slots: input.slots,
+      toError: (bytes) => {
+        const envelope = parseNativeErrorEnvelope(bytes, input.fallbackMessage);
+        return input.makeError(
+          envelope.kind,
+          envelope.message,
+          envelope.sqliteMessage,
+        );
+      },
+    }),
   );
-  if (status !== 0) {
-    const envelope = parseNativeErrorEnvelope(bytes, input.fallbackMessage);
-    throw input.makeError(
-      envelope.kind,
-      envelope.message,
-      envelope.sqliteMessage,
-    );
-  }
-  return decodeNativeUtf8(bytes);
 }
 
 function parseEnableEpochResponse(
@@ -94,8 +95,7 @@ export function createNativeSyncMethods(input: {
   readonly isClosed: () => boolean;
   readonly library: NativeLibrary;
   readonly makeError: MakeNativeEngineError;
-  readonly outLen: BigUint64Array;
-  readonly outPtr: BigUint64Array;
+  readonly slots: NativeOutputSlots;
 }): {
   readonly enableNativeSync: (
     config: NativeSyncDriverConfig,
@@ -105,8 +105,7 @@ export function createNativeSyncMethods(input: {
     timeoutMs?: number,
   ) => string;
 } {
-  const pollOutPtr = new BigUint64Array(1);
-  const pollOutLen = new BigUint64Array(1);
+  const pollSlots = createNativeOutputSlots();
 
   return {
     enableNativeSync(config) {
@@ -120,18 +119,16 @@ export function createNativeSyncMethods(input: {
       const payload = UTF8_ENCODER.encode(JSON.stringify(config));
       const raw = invokeSyncUtf8Call({
         fallbackMessage: "Failed to configure native sync driver.",
-        library: input.library,
-        makeError: input.makeError,
-        outLen: input.outLen,
-        outPtr: input.outPtr,
-        run: () =>
+        invoke: (outPtr, outLen) =>
           input.library.symbols.tearleads_native_engine_enable_native_sync(
             input.handle,
-            nativeSlicePtr(payload),
-            BigInt(payload.byteLength),
-            ptr(input.outPtr),
-            ptr(input.outLen),
+            ...nativeSliceArgs(payload),
+            outPtr,
+            outLen,
           ),
+        library: input.library,
+        makeError: input.makeError,
+        slots: input.slots,
       });
       return parseEnableEpochResponse(raw, input.makeError);
     },
@@ -161,18 +158,17 @@ export function createNativeSyncMethods(input: {
       );
       return invokeSyncUtf8Call({
         fallbackMessage: "Failed to poll native sync events.",
-        library: input.library,
-        makeError: input.makeError,
-        outLen: pollOutLen,
-        outPtr: pollOutPtr,
-        run: () =>
+        invoke: (outPtr, outLen) =>
           input.library.symbols.tearleads_native_engine_poll_events(
             input.handle,
             BigInt(expectedEpoch),
             clampedTimeout,
-            ptr(pollOutPtr),
-            ptr(pollOutLen),
+            outPtr,
+            outLen,
           ),
+        library: input.library,
+        makeError: input.makeError,
+        slots: pollSlots,
       });
     },
   };

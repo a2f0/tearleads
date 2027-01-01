@@ -5,8 +5,8 @@ import {
   createHashServiceClient,
   ErrorCode,
   type HashServiceClient,
-  TearleadsCoreError,
 } from "./index";
+import { captureCoreError } from "./rpcTransport.testUtils";
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
 const utf8 = (text: string) => new TextEncoder().encode(text);
@@ -16,16 +16,9 @@ function patternBytes(length: number): Uint8Array {
 }
 
 function invalidArgument(run: () => unknown, message: string): void {
-  let caught: unknown;
-  try {
-    run();
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught).toBeInstanceOf(TearleadsCoreError);
-  if (!(caught instanceof TearleadsCoreError)) return;
-  expect(caught.code).toBe(ErrorCode.INVALID_ARGUMENT);
-  expect(caught.message).toContain(message);
+  const error = captureCoreError(run);
+  expect(error.code).toBe(ErrorCode.INVALID_ARGUMENT);
+  expect(error.message).toContain(message);
 }
 
 describe("Generated HashServiceClient over Rust WASM", () => {

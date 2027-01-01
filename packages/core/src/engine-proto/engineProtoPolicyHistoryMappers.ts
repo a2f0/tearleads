@@ -10,6 +10,7 @@ import {
   PolicyHistoryPrincipalType,
 } from "../generated/tearleads/engine/v1/org_policy_history_pb";
 import { TearleadsCoreError } from "../rpc";
+import { optNum } from "./engineProtoCodec";
 
 export type EngineLocalPolicyHistoryPrincipalType = "organization" | "group";
 
@@ -154,10 +155,8 @@ function mapGroupChange(
     groupDetailsStatus: decodeGroupDetailsStatus(c.groupDetailsStatus),
     groupId: c.groupId,
     keyEpoch: Number(c.keyEpoch),
-    previousKeyEpoch:
-      c.previousKeyEpoch !== undefined ? Number(c.previousKeyEpoch) : null,
-    previousVersion:
-      c.previousVersion !== undefined ? Number(c.previousVersion) : null,
+    previousKeyEpoch: optNum(c.previousKeyEpoch),
+    previousVersion: optNum(c.previousVersion),
     version: Number(c.version),
   };
 }
@@ -183,10 +182,7 @@ function mapLocalPolicyHistoryPage(
   return {
     entries: page.entries.map(mapEntry),
     isComplete: page.isComplete,
-    nextBeforeVersion:
-      page.nextBeforeVersion !== undefined
-        ? Number(page.nextBeforeVersion)
-        : null,
+    nextBeforeVersion: optNum(page.nextBeforeVersion),
     principalId: page.principalId,
     principalType: decodePrincipalType(page.principalType),
   };

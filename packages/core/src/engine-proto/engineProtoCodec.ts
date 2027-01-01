@@ -38,6 +38,11 @@ export function createOptionalEnumEncoder<K extends string, V>(
   return (value) => (value === undefined ? fallback : encode(value));
 }
 
+/** An optional 64-bit count as a number, or null without it. */
+export function optNum(value: bigint | undefined): number | null {
+  return value !== undefined ? Number(value) : null;
+}
+
 export function copyOptStringFields<K extends string>(
   target: { [P in K]?: string | undefined },
   source: { readonly [P in K]?: string | null | undefined } | undefined,
@@ -52,17 +57,29 @@ export function copyOptStringFields<K extends string>(
   }
 }
 
-export function copyOptWfStringFields<K extends string>(
-  target: { [P in K]?: string | undefined },
+/** The strings that `source` has under `keys`, without the absent ones. */
+export function optStrings<K extends string>(
+  source: { readonly [P in K]?: string | null | undefined } | undefined,
+  keys: ReadonlyArray<K>,
+): { [P in K]?: string } {
+  const fields: { [P in K]?: string } = {};
+  copyOptStringFields(fields, source, keys);
+  return fields;
+}
+
+/** As {@link optStrings}, and refuses a string with a lone surrogate. */
+export function optWfStrings<K extends string>(
   source: { readonly [P in K]?: string | undefined } | undefined,
   keys: ReadonlyArray<K>,
-): void {
-  if (!source) return;
+): { [P in K]?: string } {
+  const fields: { [P in K]?: string } = {};
+  if (!source) return fields;
   for (const key of keys) {
     const val = source[key];
     if (val !== undefined) {
       assertWellFormedString(key, val);
-      target[key] = val;
+      fields[key] = val;
     }
   }
+  return fields;
 }

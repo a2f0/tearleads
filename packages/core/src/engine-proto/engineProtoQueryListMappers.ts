@@ -43,7 +43,7 @@ import {
   PendingWriteStatus,
 } from "../generated/tearleads/engine/v1/queries_types_pb";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
-import { copyOptStringFields, createEnumDecoder } from "./engineProtoCodec";
+import { createEnumDecoder, optStrings } from "./engineProtoCodec";
 import { mapDocumentAvatarSummary } from "./engineProtoDocumentShared";
 
 function mapPendingLeaver(
@@ -206,18 +206,12 @@ export function buildListContactIdentityCandidatesRequest(
   options?: EngineListContactIdentityCandidatesOptions,
 ) {
   const localIds = encodeStringListFilter(options?.localIds);
-  const req: {
-    alias?: string;
-    documentId?: string;
-    limit?: number;
-    localIds?: { values: string[] };
-    userId?: string;
-  } = {};
-  copyOptStringFields(req, options, ["alias", "documentId", "userId"]);
   const limit = toOptionalUint32(options?.limit, "limit");
-  if (limit !== undefined) req.limit = limit;
-  if (localIds !== undefined) req.localIds = localIds;
-  return req;
+  return {
+    ...optStrings(options, ["alias", "documentId", "userId"]),
+    ...(limit !== undefined ? { limit } : {}),
+    ...(localIds !== undefined ? { localIds } : {}),
+  };
 }
 
 export function buildListPendingWritesRequest(

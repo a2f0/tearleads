@@ -33,6 +33,7 @@ import {
   createEnumDecoder,
   createEnumEncoder,
   createOptionalEnumEncoder,
+  optNum,
 } from "./engineProtoCodec";
 import {
   encodeNullableStringMap,
@@ -430,14 +431,13 @@ export function mapInspectDocumentHistoryResponse(
     localId: res.localId,
     stopCount: Number(res.stopCount),
     stops: res.stops.map((stop) => ({
-      committedAtMs:
-        stop.committedAtMs !== undefined ? Number(stop.committedAtMs) : null,
+      committedAtMs: optNum(stop.committedAtMs),
       endCounter: stop.endCounter,
       index: Number(stop.index),
       lamport: stop.lamport,
       peerId: stop.peerId,
       startCounter: stop.startCounter,
-      timestamp: stop.timestamp !== undefined ? Number(stop.timestamp) : null,
+      timestamp: optNum(stop.timestamp),
     })),
     view: res.view ? mapHistoryView(res.view) : null,
   };
