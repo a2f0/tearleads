@@ -208,23 +208,87 @@ fn multipart_upload_parts_layout_matches_typescript_repartitioning_kat() {
     assert!(layout.assemble_part(2, |_| Ok(Vec::new())).is_err());
 }
 
+fn kat_signer_keys(rng: &mut TestRng) -> (Vec<u8>, Vec<u8>) {
+    let mut seed = [0_u8; 32];
+    rng.fill_bytes(&mut seed).unwrap();
+    ml_dsa87_keygen(&seed).unwrap()
+}
+
+fn kat_signer<'a>(verify_pk: &'a [u8], sign_sk: &'a [u8]) -> AttachmentEventSigner<'a> {
+    AttachmentEventSigner {
+        signer_user_id: "user-kat-1",
+        signer_device_id: "dev-kat-1",
+        signer_public_key: verify_pk,
+        signer_secret_key: sign_sk,
+    }
+}
+
+fn kat_target_ref(
+    container_id: &str,
+    ctr_manifest_hash: &str,
+    key_epoch_id: &str,
+) -> BlobContentKeyTargetRef {
+    BlobContentKeyTargetRef {
+        binding_id: TS_KAT_BINDING_ID.to_owned(),
+        document_id: TS_KAT_DOC_ID.to_owned(),
+        container_id: container_id.to_owned(),
+        container_manifest_hash: ctr_manifest_hash.to_owned(),
+        container_key_epoch_id: key_epoch_id.to_owned(),
+        container_key_epoch: 1,
+    }
+}
+
+fn kat_event_sign_input<'a>(
+    event_id: &'a str,
+    doc_manifest_hash: &'a str,
+    ctr_manifest_hashes: &'a [String],
+) -> AttachmentEventSignInput<'a> {
+    AttachmentEventSignInput {
+        event_id,
+        organization_id: TS_KAT_ORG_ID,
+        binding_id: TS_KAT_BINDING_ID,
+        blob_id: TS_KAT_BLOB_ID,
+        document_id: TS_KAT_DOC_ID,
+        slot_id: TS_KAT_SLOT_ID,
+        document_manifest_hash: doc_manifest_hash,
+        authorizing_container_manifest_hashes: ctr_manifest_hashes,
+        signed_at: "2026-04-01T00:00:00.000Z",
+    }
+}
+
+fn kat_write_auth_json(
+    doc_manifest_hash: &str,
+    ctr_manifest_hash: &str,
+    key_epoch_id: &str,
+    targets: &[BlobContentKeyTargetRef],
+    target_hash: &str,
+    blob_manifest_hash: &str,
+) -> Value {
+    json!({
+        "blobId": TS_KAT_BLOB_ID,
+        "organizationId": TS_KAT_ORG_ID,
+        "activeBindingIds": [TS_KAT_BINDING_ID],
+        "documentManifestHashes": [doc_manifest_hash],
+        "linkedContainerManifestHashes": [ctr_manifest_hash],
+        "linkedContainerKeyEpochIds": [key_epoch_id],
+        "targets": targets.iter().map(BlobContentKeyTargetRef::to_json).collect::<Vec<_>>(),
+        "blobKeyTargetHash": target_hash,
+        "blobAccessManifestHash": blob_manifest_hash,
+    })
+}
+
 #[test]
 fn attachment_target_manifest_and_event_hashes_match_live_typescript_kats() {
     let mut rng = TestRng(0x41);
-    let mut seed = [0_u8; 32];
-    rng.fill_bytes(&mut seed).unwrap();
-    let (verify_pk, sign_sk) = ml_dsa87_keygen(&seed).unwrap();
+    let (verify_pk, sign_sk) = kat_signer_keys(&mut rng);
 
     let doc_manifest_hash = "a".repeat(64);
     let ctr_manifest_hash = "b".repeat(64);
-    let targets = vec![BlobContentKeyTargetRef {
-        binding_id: TS_KAT_BINDING_ID.to_owned(),
-        document_id: TS_KAT_DOC_ID.to_owned(),
-        container_id: TS_KAT_CONTAINER_ID.to_owned(),
-        container_manifest_hash: ctr_manifest_hash.clone(),
-        container_key_epoch_id: TS_KAT_KEY_EPOCH_ID.to_owned(),
-        container_key_epoch: 1,
-    }];
+    let targets = vec![kat_target_ref(
+        TS_KAT_CONTAINER_ID,
+        &ctr_manifest_hash,
+        TS_KAT_KEY_EPOCH_ID,
+    )];
     let target_hash = compute_blob_target_hash(&targets).unwrap();
     assert_eq!(target_hash, TS_KAT_TARGET_HASH);
 
@@ -236,23 +300,9 @@ fn attachment_target_manifest_and_event_hashes_match_live_typescript_kats() {
     );
     assert_eq!(blob_manifest_hash, TS_KAT_BLOB_ACCESS_MANIFEST_HASH);
 
-    let signer = AttachmentEventSigner {
-        signer_user_id: "user-kat-1",
-        signer_device_id: "dev-kat-1",
-        signer_public_key: &verify_pk,
-        signer_secret_key: &sign_sk,
-    };
-    let sign_in = AttachmentEventSignInput {
-        event_id: "ev-kat-1",
-        organization_id: TS_KAT_ORG_ID,
-        binding_id: TS_KAT_BINDING_ID,
-        blob_id: TS_KAT_BLOB_ID,
-        document_id: TS_KAT_DOC_ID,
-        slot_id: TS_KAT_SLOT_ID,
-        document_manifest_hash: &doc_manifest_hash,
-        authorizing_container_manifest_hashes: std::slice::from_ref(&ctr_manifest_hash),
-        signed_at: "2026-04-01T00:00:00.000Z",
-    };
+    let signer = kat_signer(&verify_pk, &sign_sk);
+    let ctr_hashes = std::slice::from_ref(&ctr_manifest_hash);
+    let sign_in = kat_event_sign_input("ev-kat-1", &doc_manifest_hash, ctr_hashes);
     let bind_ev = sign_blob_attachment_bind_event(&mut rng, &signer, &sign_in, None).unwrap();
     assert_eq!(
         bind_ev.event_json.get("bodyHash").and_then(Value::as_str),
@@ -317,27 +367,81 @@ fn attachment_target_manifest_and_event_hashes_match_live_typescript_kats() {
     );
 }
 
+fn sign_kat_write_header(
+    rng: &mut TestRng,
+    signer: &AttachmentEventSigner<'_>,
+    bmh: &str,
+    th: &str,
+    ctrs: &[String],
+) -> Value {
+    sign_blob_attachment_write_header(
+        rng,
+        signer,
+        &BlobWriteHeaderSignInput {
+            organization_id: TS_KAT_ORG_ID,
+            blob_id: TS_KAT_BLOB_ID,
+            blob_access_manifest_hash: bmh,
+            content_key_epoch: 2,
+            target_hash: th,
+            nonce_domain_hash: TS_KAT_NONCE_DOMAIN_HASH,
+            metadata_hash: TS_KAT_METADATA_HASH,
+            encrypted_sha256: TS_KAT_ENCRYPTED_SHA256,
+            authorizing_container_manifest_hashes: ctrs,
+            signed_at: "2026-04-01T00:00:00.000Z",
+        },
+    )
+    .unwrap()
+    .header_json
+}
+
+fn build_rogue_write_auth(
+    rng: &mut TestRng,
+    signer: &AttachmentEventSigner<'_>,
+    doc_manifest_hash: &str,
+    rogue_ctr_manifest_hash: &str,
+) -> (Value, Value) {
+    let rogue_targets = vec![kat_target_ref(
+        "ctr-rogue-same-org",
+        rogue_ctr_manifest_hash,
+        "cke-rogue-1",
+    )];
+    let rogue_th = compute_blob_target_hash(&rogue_targets).unwrap();
+    let rogue_bmh = kat_blob_manifest_hash(
+        doc_manifest_hash,
+        rogue_ctr_manifest_hash,
+        "cke-rogue-1",
+        &rogue_th,
+    );
+    let rogue_hdr = sign_kat_write_header(
+        rng,
+        signer,
+        &rogue_bmh,
+        &rogue_th,
+        &[rogue_ctr_manifest_hash.to_owned()],
+    );
+    let rogue_write_auth = kat_write_auth_json(
+        doc_manifest_hash,
+        rogue_ctr_manifest_hash,
+        "cke-rogue-1",
+        &rogue_targets,
+        &rogue_th,
+        &rogue_bmh,
+    );
+    (rogue_hdr, rogue_write_auth)
+}
+
 #[test]
-#[allow(clippy::too_many_lines)]
 fn verify_attachment_binding_enforces_write_authorization_anchor_and_signatures() {
     let mut rng = TestRng(0x63);
-    let mut seed = [0_u8; 32];
-    rng.fill_bytes(&mut seed).unwrap();
-    let (verify_pk, sign_sk) = ml_dsa87_keygen(&seed).unwrap();
+    let (verify_pk, sign_sk) = kat_signer_keys(&mut rng);
+    let (doc_manifest_hash, doc_target_hash) = ("a".repeat(64), "c".repeat(64));
+    let (ctr_manifest_hash, rogue_ctr_manifest_hash) = ("b".repeat(64), "d".repeat(64));
 
-    let doc_manifest_hash = "a".repeat(64);
-    let doc_target_hash = "c".repeat(64);
-    let ctr_manifest_hash = "b".repeat(64);
-    let rogue_ctr_manifest_hash = "d".repeat(64);
-
-    let targets = vec![BlobContentKeyTargetRef {
-        binding_id: TS_KAT_BINDING_ID.to_owned(),
-        document_id: TS_KAT_DOC_ID.to_owned(),
-        container_id: TS_KAT_CONTAINER_ID.to_owned(),
-        container_manifest_hash: ctr_manifest_hash.clone(),
-        container_key_epoch_id: TS_KAT_KEY_EPOCH_ID.to_owned(),
-        container_key_epoch: 1,
-    }];
+    let targets = vec![kat_target_ref(
+        TS_KAT_CONTAINER_ID,
+        &ctr_manifest_hash,
+        TS_KAT_KEY_EPOCH_ID,
+    )];
     let target_hash = compute_blob_target_hash(&targets).unwrap();
     let blob_manifest_hash = kat_blob_manifest_hash(
         &doc_manifest_hash,
@@ -346,58 +450,31 @@ fn verify_attachment_binding_enforces_write_authorization_anchor_and_signatures(
         &target_hash,
     );
 
-    let signer = AttachmentEventSigner {
-        signer_user_id: "user-kat-1",
-        signer_device_id: "dev-kat-1",
-        signer_public_key: &verify_pk,
-        signer_secret_key: &sign_sk,
-    };
+    let signer = kat_signer(&verify_pk, &sign_sk);
+    let ctr_hashes = std::slice::from_ref(&ctr_manifest_hash);
     let bind_ev = sign_blob_attachment_bind_event(
         &mut rng,
         &signer,
-        &AttachmentEventSignInput {
-            event_id: "ev-verify-1",
-            organization_id: TS_KAT_ORG_ID,
-            binding_id: TS_KAT_BINDING_ID,
-            blob_id: TS_KAT_BLOB_ID,
-            document_id: TS_KAT_DOC_ID,
-            slot_id: TS_KAT_SLOT_ID,
-            document_manifest_hash: &doc_manifest_hash,
-            authorizing_container_manifest_hashes: std::slice::from_ref(&ctr_manifest_hash),
-            signed_at: "2026-04-01T00:00:00.000Z",
-        },
+        &kat_event_sign_input("ev-verify-1", &doc_manifest_hash, ctr_hashes),
         None,
     )
     .unwrap();
-    let hdr = sign_blob_attachment_write_header(
+    let hdr_json = sign_kat_write_header(
         &mut rng,
         &signer,
-        &BlobWriteHeaderSignInput {
-            organization_id: TS_KAT_ORG_ID,
-            blob_id: TS_KAT_BLOB_ID,
-            blob_access_manifest_hash: &blob_manifest_hash,
-            content_key_epoch: 2,
-            target_hash: &target_hash,
-            nonce_domain_hash: TS_KAT_NONCE_DOMAIN_HASH,
-            metadata_hash: TS_KAT_METADATA_HASH,
-            encrypted_sha256: TS_KAT_ENCRYPTED_SHA256,
-            authorizing_container_manifest_hashes: std::slice::from_ref(&ctr_manifest_hash),
-            signed_at: "2026-04-01T00:00:00.000Z",
-        },
-    )
-    .unwrap();
+        &blob_manifest_hash,
+        &target_hash,
+        ctr_hashes,
+    );
 
-    let blob_kek_targets = json!({
-        "blobId": TS_KAT_BLOB_ID,
-        "organizationId": TS_KAT_ORG_ID,
-        "activeBindingIds": [TS_KAT_BINDING_ID],
-        "documentManifestHashes": [doc_manifest_hash],
-        "linkedContainerManifestHashes": [ctr_manifest_hash],
-        "linkedContainerKeyEpochIds": [TS_KAT_KEY_EPOCH_ID],
-        "targets": targets.iter().map(BlobContentKeyTargetRef::to_json).collect::<Vec<_>>(),
-        "blobKeyTargetHash": target_hash,
-        "blobAccessManifestHash": blob_manifest_hash,
-    });
+    let blob_kek_targets = kat_write_auth_json(
+        &doc_manifest_hash,
+        &ctr_manifest_hash,
+        TS_KAT_KEY_EPOCH_ID,
+        &targets,
+        &target_hash,
+        &blob_manifest_hash,
+    );
     let binding_bundle = json!({
         "event": bind_ev.event_json,
         "body": bind_ev.body_json,
@@ -413,12 +490,11 @@ fn verify_attachment_binding_enforces_write_authorization_anchor_and_signatures(
         "user-kat-1",
     );
     let mut pub_keys = WriterKeyMap::new();
-    let fp = hex_lower(&sha256_bytes(&verify_pk));
     pub_keys.insert(
         WriterKeyIdentity {
             writer_user_id: "user-kat-1".to_owned(),
             writer_device_id: "dev-kat-1".to_owned(),
-            writer_key_fingerprint: fp,
+            writer_key_fingerprint: hex_lower(&sha256_bytes(&verify_pk)),
         },
         verify_pk.clone(),
     );
@@ -443,61 +519,24 @@ fn verify_attachment_binding_enforces_write_authorization_anchor_and_signatures(
     };
 
     // 1. Happy path succeeds.
-    let verified = run_verify(&hdr.header_json, &blob_kek_targets).unwrap();
+    let verified = run_verify(&hdr_json, &blob_kek_targets).unwrap();
     assert_eq!(verified.blob_key_target_hash, TS_KAT_TARGET_HASH);
 
     // 2. SECURITY: Unanchored same-org container in writeAuthorization MUST be rejected!
-    let rogue_targets = vec![BlobContentKeyTargetRef {
-        binding_id: TS_KAT_BINDING_ID.to_owned(),
-        document_id: TS_KAT_DOC_ID.to_owned(),
-        container_id: "ctr-rogue-same-org".to_owned(),
-        container_manifest_hash: rogue_ctr_manifest_hash.clone(),
-        container_key_epoch_id: "cke-rogue-1".to_owned(),
-        container_key_epoch: 1,
-    }];
-    let rogue_th = compute_blob_target_hash(&rogue_targets).unwrap();
-    let rogue_bmh = kat_blob_manifest_hash(
-        &doc_manifest_hash,
-        &rogue_ctr_manifest_hash,
-        "cke-rogue-1",
-        &rogue_th,
-    );
-    let rogue_hdr = sign_blob_attachment_write_header(
+    let (rogue_hdr, rogue_write_auth) = build_rogue_write_auth(
         &mut rng,
         &signer,
-        &BlobWriteHeaderSignInput {
-            organization_id: TS_KAT_ORG_ID,
-            blob_id: TS_KAT_BLOB_ID,
-            blob_access_manifest_hash: &rogue_bmh,
-            content_key_epoch: 2,
-            target_hash: &rogue_th,
-            nonce_domain_hash: TS_KAT_NONCE_DOMAIN_HASH,
-            metadata_hash: TS_KAT_METADATA_HASH,
-            encrypted_sha256: TS_KAT_ENCRYPTED_SHA256,
-            authorizing_container_manifest_hashes: std::slice::from_ref(&rogue_ctr_manifest_hash),
-            signed_at: "2026-04-01T00:00:00.000Z",
-        },
-    )
-    .unwrap();
-    let rogue_write_auth = json!({
-        "blobId": TS_KAT_BLOB_ID,
-        "organizationId": TS_KAT_ORG_ID,
-        "activeBindingIds": [TS_KAT_BINDING_ID],
-        "documentManifestHashes": [doc_manifest_hash],
-        "linkedContainerManifestHashes": [rogue_ctr_manifest_hash],
-        "linkedContainerKeyEpochIds": ["cke-rogue-1"],
-        "targets": rogue_targets.iter().map(BlobContentKeyTargetRef::to_json).collect::<Vec<_>>(),
-        "blobKeyTargetHash": rogue_th,
-        "blobAccessManifestHash": rogue_bmh,
-    });
-    let err = run_verify(&rogue_hdr.header_json, &rogue_write_auth).unwrap_err();
+        &doc_manifest_hash,
+        &rogue_ctr_manifest_hash,
+    );
+    let err = run_verify(&rogue_hdr, &rogue_write_auth).unwrap_err();
     assert!(
         matches!(err, SyncError::Crypto(ref m) if m.contains("anchored")),
         "expected anchor refusal, got {err:?}"
     );
 
     // 3. Tampered WriteHeader ciphertextHash MUST be rejected.
-    let mut bad_hdr = hdr.header_json.clone();
+    let mut bad_hdr = hdr_json;
     bad_hdr["ciphertextHash"] = json!("f".repeat(64));
     assert!(run_verify(&bad_hdr, &blob_kek_targets).is_err());
 }

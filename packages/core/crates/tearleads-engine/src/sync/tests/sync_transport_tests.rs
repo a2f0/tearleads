@@ -60,10 +60,10 @@ pub(crate) fn json_resp(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
-pub(crate) fn authed_client<'a>(
-    http: &'a mut ScriptedHttp,
+pub(crate) fn authed_client<'a, H: HttpPort + ?Sized>(
+    http: &'a mut H,
     clock: &'a FixedClock,
-) -> SyncHttpClient<'a, ScriptedHttp, FixedClock> {
+) -> SyncHttpClient<'a, H, FixedClock> {
     let mut client = SyncHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
     client
         .set_session(SessionContext {

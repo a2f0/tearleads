@@ -1,89 +1,44 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
+use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, delete_pending_attachment, list_attachment_blob_projections,
     list_pending_attachments, upsert_pending_attachment,
 };
 
+use super::sync_attachments_upload_tests::{
+    AttachmentTestEnv, bind_ack_from_http_request, completed_stage_json, default_upload_input,
+    multipart_init_stage_json, prepare_test_blob_plan,
+};
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
+use crate::blobs::{BlobStorePort, PureRustBulkCrypto};
 use crate::sync::attachments::{
-    AttachmentUploadInput, AttachmentUploadOutcome, AttachmentUploadPorts,
-    VerifiedDocumentBindVersion, prepare_blob_encryption, upload_and_bind_document_attachment,
+    AttachmentUploadOutcome, AttachmentUploadPorts, VerifiedDocumentBindVersion,
+    upload_and_bind_document_attachment,
 };
-use crate::test_support::{
-    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, make_bind_ack_from_request,
-    open_chacha_db, staged_pending_attachment,
-};
-
-fn upload_input<'a>(
-    pending: PendingAttachmentRecord,
-    document_id: &'a str,
-    fx: &'a AttachmentTestFixture,
-) -> AttachmentUploadInput<'a> {
-    AttachmentUploadInput {
-        pending,
-        document_id,
-        expected_binding_id: None,
-        initial_access: fx.access(&"1".repeat(64), &"a".repeat(64)),
-        signer: fx.signer(),
-        carried_document_sync: None,
-        now_iso: "2026-04-01T00:00:05.000Z",
-    }
-}
+use crate::test_support::staged_pending_attachment;
 
 #[test]
 fn upload_exhausts_after_max_document_changed_conflicts() {
-    let dir = TempTestDir::new("att-doc-changed-exhausted");
-    let mut db = open_chacha_db(&dir, "att.db", 0x52);
-    let mut rng = TestRng(0x82);
-    let fx = AttachmentTestFixture::new(&mut rng);
+    let mut env = AttachmentTestEnv::new("att-doc-changed-exhausted", 0x52, 0x82);
     let crypto = PureRustBulkCrypto;
-    let clock = FixedClock(1_765_000_000_000);
-
     let payload = b"exhausted document version retries";
     let blob_id = "99999999-9999-4999-8999-999999999999";
-    let mut store = MemoryBlobStore::new();
-    store.write_blob("blob/ex-1", payload).unwrap();
-    let pending = staged_pending_attachment(
-        "loc-ex",
-        "slot-ex",
-        "blob/ex-1",
+    let pending = env.stage_pending(
+        ("loc-ex", "slot-ex", "blob/ex-1"),
         payload,
-        blob_id,
-        "stage-ex-1",
+        (blob_id, "stage-ex-1"),
     );
-    upsert_pending_attachment(&mut db, &pending).unwrap();
 
-    let plan = prepare_blob_encryption(
-        &crypto,
-        "org-1",
-        blob_id,
-        1,
-        &[0x77_u8; 32],
-        &[0x33_u8; 12],
-        &SliceBlobSource(payload),
-    )
-    .unwrap();
-    let mut responses = vec![json_resp(
-        200,
-        &json!({
-            "stageId": "stage-ex-1",
-            "uploadId": "up-ex-1",
-            "organizationId": "org-1",
-            "byteLength": plan.encrypted_byte_length,
-            "sha256": plan.encrypted_sha256,
-            "completed": true,
-            "expiresAt": "2026-04-02T00:00:00.000Z",
-            "uploadedParts": [{
-                "partNumber": 1,
-                "byteLength": plan.encrypted_byte_length,
-                "etag": "\"etag-1\"",
-            }],
-        }),
-    )];
+    let plan = prepare_test_blob_plan(blob_id, payload);
+    let stage_ok = completed_stage_json(
+        "stage-ex-1",
+        "up-ex-1",
+        plan.encrypted_byte_length,
+        &plan.encrypted_sha256,
+    );
+    let mut responses = vec![json_resp(200, &stage_ok)];
     for _ in 0..4 {
         responses.push(json_resp(
             409,
@@ -91,11 +46,17 @@ fn upload_exhausts_after_max_document_changed_conflicts() {
         ));
     }
     let mut http = ScriptedHttp::new(responses);
-    let mut client = authed_client(&mut http, &clock);
+    let mut client = authed_client(&mut http, &env.clock);
     let mut ver_calls = 0_u32;
     let outcome = upload_and_bind_document_attachment(
-        AttachmentUploadPorts::new(&mut db, &mut client, &mut store, &crypto, &mut rng),
-        upload_input(pending, "doc-ex", &fx),
+        AttachmentUploadPorts::new(
+            &mut env.db,
+            &mut client,
+            &mut env.store,
+            &crypto,
+            &mut env.rng,
+        ),
+        default_upload_input(pending, "doc-ex", &env.fx),
         |_c| unreachable!(),
         |_c, _| {
             ver_calls += 1;
@@ -112,44 +73,32 @@ fn upload_exhausts_after_max_document_changed_conflicts() {
     ));
     assert_eq!(ver_calls, 4);
     assert_eq!(
-        list_pending_attachments(&mut db, "loc-ex").unwrap().len(),
+        list_pending_attachments(&mut env.db, "loc-ex")
+            .unwrap()
+            .len(),
         1
     );
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn expired_initial_part_grant_falls_back_to_fresh_grant_request() {
     struct ExpiredGrantHttp(u32);
-    impl tearleads_client::ports::HttpPort for ExpiredGrantHttp {
+    impl HttpPort for ExpiredGrantHttp {
         fn send(
             &mut self,
-            req: &tearleads_client::ports::HttpRequest,
+            req: &HttpRequest,
         ) -> Result<HttpResponse, tearleads_client::ports::PortError> {
             if req.method == HttpMethod::Post && req.url.ends_with("/blobs/stages/multipart") {
                 let p: Value = serde_json::from_slice(&req.body).unwrap();
-                let fp0 = &p["firstParts"][0];
                 return Ok(json_resp(
                     201,
-                    &json!({
-                        "stageId": "stage-exp-1",
-                        "uploadId": "up-exp-1",
-                        "organizationId": p["organizationId"],
-                        "byteLength": p["byteLength"],
-                        "sha256": p["sha256"],
-                        "expiresAt": "2026-04-02T00:00:00.000Z",
-                        "uploadedParts": [],
-                        "partUploads": [{
-                            "partNumber": 1,
-                            "byteLength": fp0["byteLength"],
-                            "contentMd5": fp0["contentMd5"],
-                            "source": {
-                                "kind": "signed-url",
-                                "url": "https://r2-expired.example/part-1",
-                                "expiresAt": "2025-01-01T00:00:00.000Z",
-                            },
-                        }],
-                    }),
+                    &multipart_init_stage_json(
+                        "stage-exp-1",
+                        "up-exp-1",
+                        &p,
+                        "https://r2-expired.example/part-1",
+                        "2025-01-01T00:00:00.000Z",
+                    ),
                 ));
             }
             if req.method == HttpMethod::Post && req.url.ends_with("/parts/1/upload") {
@@ -182,49 +131,31 @@ fn expired_initial_part_grant_falls_back_to_fresh_grant_request() {
                 });
             }
             if req.method == HttpMethod::Post && req.url.ends_with("/attachment-bindings") {
-                let parsed: Value = serde_json::from_slice(&req.body).unwrap();
-                let bid = req
-                    .url
-                    .split("/blobs/")
-                    .nth(1)
-                    .unwrap()
-                    .split('/')
-                    .next()
-                    .unwrap();
-                return Ok(json_resp(201, &make_bind_ack_from_request(&parsed, bid)));
+                return Ok(bind_ack_from_http_request(req));
             }
             panic!("unexpected request: {:?} {}", req.method, req.url);
         }
     }
 
-    let dir = TempTestDir::new("att-expired-grant");
-    let mut db = open_chacha_db(&dir, "att.db", 0x55);
-    let mut rng = TestRng(0x86);
-    let fx = AttachmentTestFixture::new(&mut rng);
+    let mut env = AttachmentTestEnv::new("att-expired-grant", 0x55, 0x86);
     let crypto = PureRustBulkCrypto;
-    let clock = FixedClock(1_765_000_000_000);
     let payload = b"fresh grant fallback bytes";
-    let mut store = MemoryBlobStore::new();
-    store.write_blob("blob/exp-1", payload).unwrap();
+    env.store.write_blob("blob/exp-1", payload).unwrap();
     let mut pending = staged_pending_attachment("loc-e", "slot-e", "blob/exp-1", payload, "x", "s");
     pending.upload = None;
-    upsert_pending_attachment(&mut db, &pending).unwrap();
+    upsert_pending_attachment(&mut env.db, &pending).unwrap();
 
     let mut http = ExpiredGrantHttp(0);
-    let mut client =
-        crate::sync::http::SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock)
-            .unwrap();
-    client
-        .set_session(crate::sync::http::SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-secret".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
+    let mut client = authed_client(&mut http, &env.clock);
     let out = upload_and_bind_document_attachment(
-        AttachmentUploadPorts::new(&mut db, &mut client, &mut store, &crypto, &mut rng),
-        upload_input(pending, "doc-exp", &fx),
+        AttachmentUploadPorts::new(
+            &mut env.db,
+            &mut client,
+            &mut env.store,
+            &crypto,
+            &mut env.rng,
+        ),
+        default_upload_input(pending, "doc-exp", &env.fx),
         |_c| unreachable!(),
         |_c, _| {
             Ok(Some(VerifiedDocumentBindVersion {
@@ -238,162 +169,116 @@ fn expired_initial_part_grant_falls_back_to_fresh_grant_request() {
     assert_eq!(http.0, 1);
 }
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_slot() {
-    struct ReplaceBindHttp {
-        plan_len: u64,
-        plan_sha: String,
-    }
-    impl tearleads_client::ports::HttpPort for ReplaceBindHttp {
-        fn send(
-            &mut self,
-            req: &tearleads_client::ports::HttpRequest,
-        ) -> Result<HttpResponse, tearleads_client::ports::PortError> {
-            if req.method == HttpMethod::Get && req.url.contains("/blobs/stages/multipart/") {
-                return Ok(json_resp(
-                    200,
-                    &json!({
-                        "stageId": "stage-rep-1",
-                        "uploadId": "up-rep-1",
-                        "organizationId": "org-1",
-                        "byteLength": self.plan_len,
-                        "sha256": self.plan_sha,
-                        "completed": true,
-                        "expiresAt": "2026-04-02T00:00:00.000Z",
-                        "uploadedParts": [{
-                            "partNumber": 1,
-                            "byteLength": self.plan_len,
-                            "etag": "\"etag-1\"",
-                        }],
-                    }),
-                ));
-            }
-            if req.method == HttpMethod::Post && req.url.ends_with("/attachment-bindings") {
-                let parsed: Value = serde_json::from_slice(&req.body).unwrap();
-                let bid = req
-                    .url
-                    .split("/blobs/")
-                    .nth(1)
-                    .unwrap()
-                    .split('/')
-                    .next()
-                    .unwrap();
-                return Ok(json_resp(201, &make_bind_ack_from_request(&parsed, bid)));
-            }
-            panic!("unexpected request: {:?} {}", req.method, req.url);
-        }
-    }
+struct ReplaceBindHttp {
+    plan_len: u64,
+    plan_sha: String,
+}
 
-    struct NoHttpExpected;
-    impl tearleads_client::ports::HttpPort for NoHttpExpected {
-        fn send(
-            &mut self,
-            req: &tearleads_client::ports::HttpRequest,
-        ) -> Result<HttpResponse, tearleads_client::ports::PortError> {
-            panic!(
-                "deleted pending slot must short-circuit BEFORE any HTTP call: {:?} {}",
-                req.method, req.url
-            );
+impl HttpPort for ReplaceBindHttp {
+    fn send(
+        &mut self,
+        req: &HttpRequest,
+    ) -> Result<HttpResponse, tearleads_client::ports::PortError> {
+        if req.method == HttpMethod::Get && req.url.contains("/blobs/stages/multipart/") {
+            let body =
+                completed_stage_json("stage-rep-1", "up-rep-1", self.plan_len, &self.plan_sha);
+            return Ok(json_resp(200, &body));
         }
+        if req.method == HttpMethod::Post && req.url.ends_with("/attachment-bindings") {
+            return Ok(bind_ack_from_http_request(req));
+        }
+        panic!("unexpected request: {:?} {}", req.method, req.url);
     }
+}
 
-    let dir = TempTestDir::new("att-replace-superseded");
-    let mut db = open_chacha_db(&dir, "att.db", 0x56);
-    let mut rng = TestRng(0x87);
-    let fx = AttachmentTestFixture::new(&mut rng);
+fn run_replace_bind(
+    env: &mut AttachmentTestEnv,
+    plan_len: u64,
+    plan_sha: &str,
+    pending: PendingAttachmentRecord,
+    expected_binding_id: Option<&str>,
+    version_vector: &str,
+) -> AttachmentUploadOutcome {
     let crypto = PureRustBulkCrypto;
-    let clock = FixedClock(1_765_000_000_000);
-
-    let payload = b"replacement attachment payload";
-    let blob_id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-    let mut store = MemoryBlobStore::new();
-    store.write_blob("blob/rep-1", payload).unwrap();
-    let pending = staged_pending_attachment(
-        "loc-rep",
-        "slot-rep",
-        "blob/rep-1",
-        payload,
-        blob_id,
-        "stage-rep-1",
-    );
-    upsert_pending_attachment(&mut db, &pending).unwrap();
-
-    let plan = prepare_blob_encryption(
-        &crypto,
-        "org-1",
-        blob_id,
-        1,
-        &[0x77_u8; 32],
-        &[0x33_u8; 12],
-        &SliceBlobSource(payload),
-    )
-    .unwrap();
-
-    // 1. Replacement bind with expected_binding_id = Some("bind-prev-1") verifies ack.previous_binding_id!
-    let mut http1 = ReplaceBindHttp {
-        plan_len: plan.encrypted_byte_length,
-        plan_sha: plan.encrypted_sha256.clone(),
+    let mut http = ReplaceBindHttp {
+        plan_len,
+        plan_sha: plan_sha.to_owned(),
     };
-    let mut client1 =
-        crate::sync::http::SyncHttpClient::new("https://api.tearleads.test", &mut http1, &clock)
-            .unwrap();
-    client1
-        .set_session(crate::sync::http::SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-secret".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    let mut in1 = upload_input(pending.clone(), "doc-rep", &fx);
-    in1.expected_binding_id = Some("bind-prev-1");
-    let out1 = upload_and_bind_document_attachment(
-        AttachmentUploadPorts::new(&mut db, &mut client1, &mut store, &crypto, &mut rng),
-        in1,
+    let mut client = authed_client(&mut http, &env.clock);
+    let mut input = default_upload_input(pending, "doc-rep", &env.fx);
+    input.expected_binding_id = expected_binding_id;
+    let vv = version_vector.to_owned();
+    upload_and_bind_document_attachment(
+        AttachmentUploadPorts::new(
+            &mut env.db,
+            &mut client,
+            &mut env.store,
+            &crypto,
+            &mut env.rng,
+        ),
+        input,
         |_c| unreachable!(),
         |_c, _| {
             Ok(Some(VerifiedDocumentBindVersion {
-                document_version_vector: "vv-rep".to_owned(),
+                document_version_vector: vv.clone(),
                 processed_through_update_id: None,
             }))
         },
     )
-    .unwrap();
+    .unwrap()
+}
+
+struct NoHttpExpected;
+impl HttpPort for NoHttpExpected {
+    fn send(
+        &mut self,
+        req: &HttpRequest,
+    ) -> Result<HttpResponse, tearleads_client::ports::PortError> {
+        panic!(
+            "deleted pending slot must short-circuit BEFORE any HTTP call: {:?} {}",
+            req.method, req.url
+        );
+    }
+}
+
+#[test]
+fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_slot() {
+    let mut env = AttachmentTestEnv::new("att-replace-superseded", 0x56, 0x87);
+    let crypto = PureRustBulkCrypto;
+    let payload = b"replacement attachment payload";
+    let blob_id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    let pending = env.stage_pending(
+        ("loc-rep", "slot-rep", "blob/rep-1"),
+        payload,
+        (blob_id, "stage-rep-1"),
+    );
+
+    let plan = prepare_test_blob_plan(blob_id, payload);
+
+    // 1. Replacement bind with expected_binding_id = Some("bind-prev-1") verifies ack.previous_binding_id!
+    let out1 = run_replace_bind(
+        &mut env,
+        plan.encrypted_byte_length,
+        &plan.encrypted_sha256,
+        pending.clone(),
+        Some("bind-prev-1"),
+        "vv-rep",
+    );
     let AttachmentUploadOutcome::Bound { ack, .. } = out1 else {
         panic!("expected Bound, got {out1:?}");
     };
     assert_eq!(ack.previous_binding_id.as_deref(), Some("bind-prev-1"));
 
     // 2. If pending row is absent at commit time, caller receives SupersededLocalSlot explicitly!
-    let _ = delete_pending_attachment(&mut db, "loc-rep", "slot-rep").unwrap();
-    let mut http2 = ReplaceBindHttp {
-        plan_len: plan.encrypted_byte_length,
-        plan_sha: plan.encrypted_sha256,
-    };
-    let mut client2 =
-        crate::sync::http::SyncHttpClient::new("https://api.tearleads.test", &mut http2, &clock)
-            .unwrap();
-    client2
-        .set_session(crate::sync::http::SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-secret".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    let out2 = upload_and_bind_document_attachment(
-        AttachmentUploadPorts::new(&mut db, &mut client2, &mut store, &crypto, &mut rng),
-        upload_input(pending, "doc-rep", &fx),
-        |_c| unreachable!(),
-        |_c, _| {
-            Ok(Some(VerifiedDocumentBindVersion {
-                document_version_vector: "vv-rep-2".to_owned(),
-                processed_through_update_id: None,
-            }))
-        },
-    )
-    .unwrap();
+    let _ = delete_pending_attachment(&mut env.db, "loc-rep", "slot-rep").unwrap();
+    let out2 = run_replace_bind(
+        &mut env,
+        plan.encrypted_byte_length,
+        &plan.encrypted_sha256,
+        pending,
+        None,
+        "vv-rep-2",
+    );
     assert!(matches!(
         out2,
         AttachmentUploadOutcome::SupersededLocalSlot {
@@ -402,7 +287,7 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
         } if bid == "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
     ));
     assert_eq!(
-        list_attachment_blob_projections(&mut db, "loc-rep")
+        list_attachment_blob_projections(&mut env.db, "loc-rep")
             .unwrap()
             .len(),
         1
@@ -420,20 +305,16 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
     );
     fresh_pending.upload.as_mut().unwrap().multipart = None;
     let mut http3 = NoHttpExpected;
-    let mut client3 =
-        crate::sync::http::SyncHttpClient::new("https://api.tearleads.test", &mut http3, &clock)
-            .unwrap();
-    client3
-        .set_session(crate::sync::http::SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-secret".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
+    let mut client3 = authed_client(&mut http3, &env.clock);
     let out3 = upload_and_bind_document_attachment(
-        AttachmentUploadPorts::new(&mut db, &mut client3, &mut store, &crypto, &mut rng),
-        upload_input(fresh_pending, "doc-ghost", &fx),
+        AttachmentUploadPorts::new(
+            &mut env.db,
+            &mut client3,
+            &mut env.store,
+            &crypto,
+            &mut env.rng,
+        ),
+        default_upload_input(fresh_pending, "doc-ghost", &env.fx),
         |_c| unreachable!(),
         |_c, _| unreachable!(),
     )
@@ -446,13 +327,13 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
         } if bid == "ffffffff-ffff-4fff-8fff-ffffffffffff"
     ));
     assert_eq!(
-        list_pending_attachments(&mut db, "loc-ghost")
+        list_pending_attachments(&mut env.db, "loc-ghost")
             .unwrap()
             .len(),
         0
     );
     assert_eq!(
-        list_attachment_blob_projections(&mut db, "loc-ghost")
+        list_attachment_blob_projections(&mut env.db, "loc-ghost")
             .unwrap()
             .len(),
         0
