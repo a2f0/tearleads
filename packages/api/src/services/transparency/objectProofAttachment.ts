@@ -19,12 +19,12 @@ import {
 import {
   loadAccessManifestLeavesByHash,
   loadPrincipalPolicyLeaves,
-  type PrincipalPolicyTransparencyRef,
+  resolveActiveServiceTransparencyProof,
   resolveRuntimeActiveTransparencyLogId,
   resolveServiceTransparencyProof,
   type TransparencyProofResolutionOptions,
-  wrapPostCommitProofError,
 } from "./proofAttachment";
+import { collectOrderedPolicyRefs, createLeafBudget } from "./proofHelpers";
 
 export type { DocumentContentKeyEpochRef };
 
@@ -76,11 +76,7 @@ export async function resolveProvisioningTransparencyProof(
   },
   options: TransparencyProofResolutionOptions = {},
 ): Promise<TransparencyProofEnvelope | undefined> {
-  if (resolveRuntimeActiveTransparencyLogId(runtime) === null) {
-    return undefined;
-  }
-  const postCommit = options.postCommit ?? false;
-  try {
+  return resolveActiveServiceTransparencyProof(runtime, options, async () => {
     const { dekRefs, manifestHashes } = collectProvisioningManifestAndDekRefs(
       input.response,
     );
@@ -96,17 +92,8 @@ export async function resolveProvisioningTransparencyProof(
         loadAccessManifestLeavesByHash(runtime.db, manifestHashes),
         loadDocumentContentKeyBundleLeaves(runtime.db, dekRefs),
       ]);
-    return await resolveServiceTransparencyProof(
-      runtime,
-      [...userLeaves, ...policyLeaves, ...manifestLeaves, ...dekLeaves],
-      options,
-    );
-  } catch (error) {
-    if (postCommit) {
-      throw wrapPostCommitProofError(error);
-    }
-    throw error;
-  }
+    return [...userLeaves, ...policyLeaves, ...manifestLeaves, ...dekLeaves];
+  });
 }
 
 /**
@@ -126,11 +113,7 @@ export async function resolveContainerManifestTransparencyProof(
   },
   options: TransparencyProofResolutionOptions = {},
 ): Promise<TransparencyProofEnvelope | undefined> {
-  if (resolveRuntimeActiveTransparencyLogId(runtime) === null) {
-    return undefined;
-  }
-  const postCommit = options.postCommit ?? false;
-  try {
+  return resolveActiveServiceTransparencyProof(runtime, options, async () => {
     const purgeLeaves = input.purgeLeaves ?? [];
     const uniqueDeks = [
       ...new Map(
@@ -156,57 +139,19 @@ export async function resolveContainerManifestTransparencyProof(
       orderedManifestHashes.length === 0 &&
       budgetedExtraLeaves.length === 0
     ) {
-      return undefined;
+      return null;
     }
     const [dekLeaves, manifestLeaves] = await Promise.all([
       loadDocumentContentKeyBundleLeaves(runtime.db, uniqueDeks),
       loadAccessManifestLeavesByHash(runtime.db, orderedManifestHashes),
     ]);
-    return await resolveServiceTransparencyProof(
-      runtime,
-      [...purgeLeaves, ...dekLeaves, ...manifestLeaves, ...budgetedExtraLeaves],
-      options,
-    );
-  } catch (error) {
-    if (postCommit) {
-      throw wrapPostCommitProofError(error);
-    }
-    throw error;
-  }
-}
-
-function collectOrderedPolicyRefs(
-  byOrg: Readonly<Record<string, ProjectionPolicyEvidenceWireResponse>>,
-): {
-  readonly historicalPolicyRefs: PrincipalPolicyTransparencyRef[];
-  readonly primaryPolicyRefs: PrincipalPolicyTransparencyRef[];
-} {
-  const seen = new Set<string>();
-  const primaryPolicyRefs: PrincipalPolicyTransparencyRef[] = [];
-  const historicalPolicyRefs: PrincipalPolicyTransparencyRef[] = [];
-  const add = (
-    target: PrincipalPolicyTransparencyRef[],
-    ref: PrincipalPolicyTransparencyRef,
-  ) => {
-    const key = `${ref.principalType}:${ref.principalId}:${ref.stateHash}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    target.push(ref);
-  };
-  for (const evidence of Object.values(byOrg)) {
-    if (evidence.organization) {
-      add(primaryPolicyRefs, evidence.organization.head);
-    }
-    for (const group of evidence.groups) {
-      add(primaryPolicyRefs, group.head);
-    }
-  }
-  for (const evidence of Object.values(byOrg)) {
-    for (const payload of evidence.organizationPayloads) {
-      add(historicalPolicyRefs, payload.reference);
-    }
-  }
-  return { historicalPolicyRefs, primaryPolicyRefs };
+    return [
+      ...purgeLeaves,
+      ...dekLeaves,
+      ...manifestLeaves,
+      ...budgetedExtraLeaves,
+    ];
+  });
 }
 
 /**
@@ -258,7 +203,7 @@ export async function resolveWriterProjectionBatchWithTransparencyProof(
     (hash) => !primaryManifestSet.has(hash),
   );
   const { historicalPolicyRefs, primaryPolicyRefs } = collectOrderedPolicyRefs(
-    input.policyEvidenceByOrganization,
+    Object.values(input.policyEvidenceByOrganization),
   );
   if (
     deletions.length === 0 &&
@@ -273,12 +218,7 @@ export async function resolveWriterProjectionBatchWithTransparencyProof(
     };
   }
 
-  let budget = MAX_ENVELOPE_REQUIRED_LEAVES;
-  const take = <T>(items: readonly T[]): readonly T[] => {
-    const taken = items.slice(0, budget);
-    budget -= taken.length;
-    return taken;
-  };
+  const take = createLeafBudget(MAX_ENVELOPE_REQUIRED_LEAVES);
   const budgetedDeletions = take(deletions);
   const budgetedDeks = take(uniqueDeks);
   const budgetedPrimaryManifests = take(primaryManifests);

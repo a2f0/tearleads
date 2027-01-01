@@ -17,7 +17,6 @@ import {
   resolveTransparencySigningKey,
   type TransparencyDrainGuard,
 } from "../../workflows/transparency/proofEnvelope";
-import { TransparencyLogError } from "../../workflows/transparency/readLog";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   type DocumentContentKeyEpochRef,
@@ -28,6 +27,7 @@ import {
   loadAccessManifestLeavesByHash,
   resolveRuntimeActiveTransparencyLogId,
   resolveServiceTransparencyProof,
+  rethrowTransparencyLogError,
   type TransparencyProofResolutionOptions,
   TransparencyProofServiceError,
   wrapPostCommitProofError,
@@ -78,33 +78,43 @@ function parseMatchingAttachmentBindLeaf(
   }
   const field = (name: string): unknown => Reflect.get(parsed, name);
   const prevHash = field("prevHash");
+  const {
+    bindingId,
+    blobId,
+    documentId,
+    documentManifestHash,
+    eventHash,
+    organizationId,
+    previousBindingId,
+    slotIdHash,
+  } = expected;
   if (
     field("leafKind") !== "attachment_binding_event" ||
     field("eventType") !== "attachment.bind" ||
-    field("organizationId") !== expected.organizationId ||
-    field("documentId") !== expected.documentId ||
-    field("slotIdHash") !== expected.slotIdHash ||
-    field("blobId") !== expected.blobId ||
-    field("bindingId") !== expected.bindingId ||
-    field("previousBindingId") !== expected.previousBindingId ||
-    field("eventHash") !== expected.eventHash ||
-    field("documentManifestHash") !== expected.documentManifestHash ||
+    field("organizationId") !== organizationId ||
+    field("documentId") !== documentId ||
+    field("slotIdHash") !== slotIdHash ||
+    field("blobId") !== blobId ||
+    field("bindingId") !== bindingId ||
+    field("previousBindingId") !== previousBindingId ||
+    field("eventHash") !== eventHash ||
+    field("documentManifestHash") !== documentManifestHash ||
     (prevHash !== null && typeof prevHash !== "string")
   ) {
     return null;
   }
   return {
-    bindingId: expected.bindingId,
-    blobId: expected.blobId,
-    documentId: expected.documentId,
-    documentManifestHash: expected.documentManifestHash,
-    eventHash: expected.eventHash,
+    bindingId,
+    blobId,
+    documentId,
+    documentManifestHash,
+    eventHash,
     eventType: "attachment.bind",
     leafKind: "attachment_binding_event",
-    organizationId: expected.organizationId,
+    organizationId,
     prevHash,
-    previousBindingId: expected.previousBindingId,
-    slotIdHash: expected.slotIdHash,
+    previousBindingId,
+    slotIdHash,
   };
 }
 
@@ -173,14 +183,7 @@ async function drainActiveLogForAttachmentRead(
       logId,
     );
   } catch (error) {
-    if (error instanceof TransparencyLogError) {
-      throw new TransparencyProofServiceError(
-        error.message,
-        error.status === 404 ? 503 : error.status,
-        { cause: error },
-      );
-    }
-    throw error;
+    rethrowTransparencyLogError(error);
   }
 }
 
@@ -357,6 +360,19 @@ export async function resolveAttachmentMutationTransparencyProof(
   }
 }
 
+function collectUniqueExpectedAttachmentBindLeaves(
+  documentId: string,
+  attachments: readonly ListedAttachmentForProof[],
+): ExpectedAttachmentBindLeaf[] {
+  const expectedByKey = new Map<string, ExpectedAttachmentBindLeaf>();
+  for (const attachment of attachments) {
+    const expected = buildExpectedAttachmentBindLeaf(documentId, attachment);
+    const key = expectedAttachmentKey(expected.objectKey, expected.eventHash);
+    if (!expectedByKey.has(key)) expectedByKey.set(key, expected);
+  }
+  return [...expectedByKey.values()];
+}
+
 async function enrichOverflowAttachmentsWithPrevEventHash<
   T extends ListedAttachmentForProof,
 >(
@@ -366,16 +382,10 @@ async function enrichOverflowAttachmentsWithPrevEventHash<
   overflowSlice: readonly T[],
   drainGuard: TransparencyDrainGuard,
 ): Promise<T[]> {
-  const expectedByKey = new Map<string, ExpectedAttachmentBindLeaf>();
-  for (const attachment of overflowSlice) {
-    const expected = buildExpectedAttachmentBindLeaf(documentId, attachment);
-    const key = expectedAttachmentKey(expected.objectKey, expected.eventHash);
-    if (!expectedByKey.has(key)) expectedByKey.set(key, expected);
-  }
   const matched = await loadMatchedAttachmentBindLeaves(
     runtime,
     activeLogId,
-    [...expectedByKey.values()],
+    collectUniqueExpectedAttachmentBindLeaves(documentId, overflowSlice),
     false,
     drainGuard,
   );
@@ -420,16 +430,10 @@ export async function resolveAttachmentListWithTransparencyProof<
     0,
     MAX_ENVELOPE_REQUIRED_LEAVES,
   );
-  const expectedByKey = new Map<string, ExpectedAttachmentBindLeaf>();
-  for (const attachment of budgetedAttachments) {
-    const expected = buildExpectedAttachmentBindLeaf(
-      input.documentId,
-      attachment,
-    );
-    const key = expectedAttachmentKey(expected.objectKey, expected.eventHash);
-    if (!expectedByKey.has(key)) expectedByKey.set(key, expected);
-  }
-  const expectedBindings = [...expectedByKey.values()];
+  const expectedBindings = collectUniqueExpectedAttachmentBindLeaves(
+    input.documentId,
+    budgetedAttachments,
+  );
   const manifestBudget = Math.max(
     0,
     MAX_ENVELOPE_REQUIRED_LEAVES - expectedBindings.length,

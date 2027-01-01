@@ -16,18 +16,17 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { DocumentContentHeadLeaf } from "../../workflows/transparency/contentHeadLeaf";
 import { parseCanonicalTransparencyLeaf } from "../../workflows/transparency/leafParser";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
-import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 
 export type { CanonicalTransparencyLeaf, DocumentContentHeadLeaf };
 
 import type { ApiServiceRuntime } from "../runtime";
 import {
-  resolveCommittedLeafHashesOrThrow,
+  filterCommittedPreparedLeaves,
   uniqueOrderedStrings,
 } from "./objectLeafLoaders";
 import {
   resolveRuntimeActiveTransparencyLogId,
-  wrapPostCommitProofError,
+  runWithPostCommitProofError,
 } from "./proofAttachment";
 
 export interface LoadedDocumentContentHeads {
@@ -141,44 +140,29 @@ async function queryContentHeadLeafRows(
     objectKeys,
     headerHashes,
   );
+  const rows: { readonly canonicalLeafJson: string }[] = [...committedRows];
   const foundHashes = new Set(committedRows.map((row) => row.lineageHash));
-  const missingAfterCommitted = headerHashes.filter(
-    (hash) => !foundHashes.has(hash),
-  );
-  if (missingAfterCommitted.length === 0) {
-    return committedRows;
+  let missingHashes = headerHashes.filter((hash) => !foundHashes.has(hash));
+  if (missingHashes.length === 0) {
+    return rows;
   }
 
   // Query pending and quarantined separately so PostgreSQL uses the partial
   // (log_id, object_key, pending_seq) indexes without scanning sequenced rows.
-  const pendingRows = await queryPendingQueueContentHeadRows(
-    db,
-    logId,
-    "pending",
-    objectKeys,
-    missingAfterCommitted,
-  );
-  recordFoundContentHeadHashes(pendingRows, foundHashes);
-  const missingAfterPending = missingAfterCommitted.filter(
-    (hash) => !foundHashes.has(hash),
-  );
-  if (missingAfterPending.length === 0) {
-    return [...committedRows, ...pendingRows];
-  }
-
-  const quarantinedRows = await queryPendingQueueContentHeadRows(
-    db,
-    logId,
-    "quarantined",
-    objectKeys,
-    missingAfterPending,
-  );
-  recordFoundContentHeadHashes(quarantinedRows, foundHashes);
-  const stillMissing = missingAfterPending.filter(
-    (hash) => !foundHashes.has(hash),
-  );
-  if (stillMissing.length === 0) {
-    return [...committedRows, ...pendingRows, ...quarantinedRows];
+  for (const status of ["pending", "quarantined"] as const) {
+    const queueRows = await queryPendingQueueContentHeadRows(
+      db,
+      logId,
+      status,
+      objectKeys,
+      missingHashes,
+    );
+    rows.push(...queueRows);
+    recordFoundContentHeadHashes(queueRows, foundHashes);
+    missingHashes = missingHashes.filter((hash) => !foundHashes.has(hash));
+    if (missingHashes.length === 0) {
+      return rows;
+    }
   }
 
   // Close the concurrent sequencing race: if a leaf transitioned from
@@ -188,14 +172,10 @@ async function queryContentHeadLeafRows(
     db,
     logId,
     objectKeys,
-    stillMissing,
+    missingHashes,
   );
-  return [
-    ...committedRows,
-    ...pendingRows,
-    ...quarantinedRows,
-    ...recheckedCommitted,
-  ];
+  rows.push(...recheckedCommitted);
+  return rows;
 }
 
 /**
@@ -325,7 +305,7 @@ export async function enrichDocumentSeedWithContentHeads(
   if (activeLogId === null) {
     return { leaves: [], seed };
   }
-  try {
+  return runWithPostCommitProofError(options?.postCommit, async () => {
     const seedHeads = await loadContentHeadsByUpdateIds(
       runtime.db,
       activeLogId,
@@ -341,12 +321,7 @@ export async function enrichDocumentSeedWithContentHeads(
         ? { ...seed, acceptedOutgoingContentHeads }
         : seed,
     };
-  } catch (error) {
-    if (options?.postCommit) {
-      throw wrapPostCommitProofError(error);
-    }
-    throw error;
-  }
+  });
 }
 
 export async function enrichDocumentCreateWithContentHeads(
@@ -382,7 +357,7 @@ export async function enrichDocumentSyncWithContentHeads(
   if (activeLogId === null) {
     return { leaves: [], response };
   }
-  try {
+  return runWithPostCommitProofError(postCommit, async () => {
     const contentHeads = await loadContentHeadsByUpdateIds(
       runtime.db,
       activeLogId,
@@ -408,12 +383,7 @@ export async function enrichDocumentSyncWithContentHeads(
         ),
       },
     };
-  } catch (error) {
-    if (postCommit) {
-      throw wrapPostCommitProofError(error);
-    }
-    throw error;
-  }
+  });
 }
 
 export async function resolveCommittedContentHeadHashes(
@@ -421,25 +391,12 @@ export async function resolveCommittedContentHeadHashes(
   activeLogId: string,
   leaves: readonly DocumentContentHeadLeaf[],
 ): Promise<ReadonlySet<string>> {
-  if (leaves.length === 0) {
-    return new Set<string>();
-  }
-  const prepared = await Promise.all(
-    leaves.map(async (leaf) => ({
-      headerHash: leaf.writeHeaderHash,
-      leafHash: (await prepareCanonicalTransparencyLeaf(leaf)).leafHash,
-    })),
-  );
-  const committed = await resolveCommittedLeafHashesOrThrow(
+  const committed = await filterCommittedPreparedLeaves(
     runtime,
     activeLogId,
-    prepared.map((entry) => entry.leafHash),
+    leaves.map((leaf) => ({ headerHash: leaf.writeHeaderHash, leaf })),
   );
-  return new Set(
-    prepared
-      .filter((entry) => committed.has(entry.leafHash))
-      .map((entry) => entry.headerHash),
-  );
+  return new Set(committed.map((entry) => entry.headerHash));
 }
 
 export function collectKeptContentHeadLeaves(
