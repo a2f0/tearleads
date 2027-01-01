@@ -1,5 +1,5 @@
-//! Primary-document and dormant recovery-folder Protobuf handler helpers for
-//! `EngineContainerService`.
+//! Recovery-folder handlers of `EngineContainerService`, and what its handlers share: the
+//! encoding of a folder and the refresh of open documents.
 
 use tearleads_engine::editing::{
     ProjectionContainerNode as EngineProjectionNode, discard_recovery_folder, list_recovery_folders,
