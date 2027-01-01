@@ -3,36 +3,26 @@ import { db } from "@tearleads/api-shared/postgres";
 import { transparencyLogPendingLeaves } from "@tearleads/api-shared/schema";
 import { isQueryContainerWriterProjectionsWireResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import {
-  buildCreateRequest,
-  withMetadataDocumentForCreate,
-} from "../../../test/helpers/containers/containerCreateRequests";
 import { buildContainerDeleteRequest } from "../../../test/helpers/containers/containerDelete";
-import {
-  buildRekeyRequest,
-  loadPrincipalPoliciesForContainerPaths,
-} from "../../../test/helpers/containers/containerMutationRotations";
+import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
   bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
-import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
-import {
-  buildManagedGroupGrantMutation,
-  signGroupSuccessor,
-  submitSuccessor,
-} from "../../../test/helpers/principals/rotatedReadGroupGrant";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
-  transparencyAuthHeaders,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
+import {
+  createChildContainerWithMetadata,
+  grantReadGroupToContainer,
+  postTransparencyJson,
+} from "./transparencyRoute.testFixtures";
 
 describe("Gate 3 Slice 6a R3 polish: writer projection batch isolation", () => {
   test("isolates genuinely sequencer-quarantined leaves and preserves 404 container_not_found when deletion proof is unprovable", async () => {
@@ -45,34 +35,29 @@ describe("Gate 3 Slice 6a R3 polish: writer projection batch isolation", () => {
     const root = await bootstrapRoot(alice);
     const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
 
-    const createChild = async (targetApp: typeof app) => {
-      const containerId = crypto.randomUUID();
-      const res = await targetApp.request(
-        "/containers/with-metadata-document",
-        {
-          body: JSON.stringify(
-            await withMetadataDocumentForCreate({
-              container: await buildCreateRequest({
-                containerId,
-                parent: root.bundle,
-                parentKekState: root.kekState,
-                signer: alice,
-              }),
-              parent: root.bundle,
-              signer: alice,
-            }),
+    const createChild = (targetApp: typeof app) =>
+      createChildContainerWithMetadata({
+        actor: alice,
+        postJson: (path, body) =>
+          postTransparencyJson(targetApp, alice.token, path, body),
+        root,
+      });
+
+    const expectQuarantinedContainerLeaf = async (containerId: string) => {
+      const [row] = await db
+        .select({ status: transparencyLogPendingLeaves.status })
+        .from(transparencyLogPendingLeaves)
+        .where(
+          and(
+            eq(transparencyLogPendingLeaves.logId, provisioned.logId),
+            eq(
+              transparencyLogPendingLeaves.objectKey,
+              `manifest:container:${orgId}:${containerId}`,
+            ),
+            eq(transparencyLogPendingLeaves.status, "quarantined"),
           ),
-          headers: transparencyAuthHeaders(alice.token, undefined, true),
-          method: "POST",
-        },
-      );
-      expect(res.status, await res.clone().text()).toBe(200);
-      const created = await res.json();
-      return {
-        bundle: await accessManifestFromContainerResponse(created.container),
-        containerId,
-        kek: await kekStateFromContainerResponse(created.container),
-      };
+        );
+      expect(row?.status).toBe("quarantined");
     };
 
     const healthy = await createChild(app);
@@ -80,37 +65,20 @@ describe("Gate 3 Slice 6a R3 polish: writer projection batch isolation", () => {
     // 1. Genuine sequencer quarantine (zero manual DB surgery): create a child
     //    outside the active log, then rekey it to epoch 2 through `app`.
     const quarantinedTarget = await createChild(noLogApp);
-    const rekeyRes = await app.request(
+    await postTransparencyJson(
+      app,
+      alice.token,
       `/containers/${quarantinedTarget.containerId}/rekey`,
-      {
-        body: JSON.stringify(
-          await buildRekeyRequest({
-            parentKekState: root.kekState,
-            previous: quarantinedTarget.bundle,
-            previousContainerPath: [root.bundle, quarantinedTarget.bundle],
-            previousKekState: quarantinedTarget.kek,
-            signer: alice,
-          }),
-        ),
-        headers: transparencyAuthHeaders(alice.token, undefined, true),
-        method: "POST",
-      },
+      await buildRekeyRequest({
+        parentKekState: root.kekState,
+        previous: quarantinedTarget.bundle,
+        previousContainerPath: [root.bundle, quarantinedTarget.bundle],
+        previousKekState: quarantinedTarget.kek,
+        signer: alice,
+      }),
+      503,
     );
-    expect(rekeyRes.status, await rekeyRes.clone().text()).toBe(503);
-    const [quarantinedManifestRow] = await db
-      .select({ status: transparencyLogPendingLeaves.status })
-      .from(transparencyLogPendingLeaves)
-      .where(
-        and(
-          eq(transparencyLogPendingLeaves.logId, provisioned.logId),
-          eq(
-            transparencyLogPendingLeaves.objectKey,
-            `manifest:container:${orgId}:${quarantinedTarget.containerId}`,
-          ),
-          eq(transparencyLogPendingLeaves.status, "quarantined"),
-        ),
-      );
-    expect(quarantinedManifestRow?.status).toBe("quarantined");
+    await expectQuarantinedContainerLeaf(quarantinedTarget.containerId);
 
     // 2. Deleted group-shared container with genuinely quarantined `purge_proof`:
     //    create & share `doomed` cleanly through `app` (keeping org/group
@@ -119,139 +87,69 @@ describe("Gate 3 Slice 6a R3 polish: writer projection batch isolation", () => {
     //    (`stale_predecessor`) while `loadContainerDeletionProof` still emits
     //    a deletion proof alongside `404 container_not_found`.
     const doomed = await createChild(app);
-    const readGroupId = crypto.randomUUID();
-    const grpRes = await app.request(`/organizations/${orgId}/groups`, {
-      body: JSON.stringify(
-        await createGroupRequest({
-          actor: alice,
-          groupId: readGroupId,
-          includeActorAsAdmin: true,
-          name: "R3DeletionGroup",
-        }),
-      ),
-      headers: transparencyAuthHeaders(alice.token, undefined, true),
-      method: "POST",
-    });
-    expect(grpRes.status).toBe(200);
-    const groupPolicy = await loadVerifiedPrincipalPolicy(
-      db,
-      "group",
-      readGroupId,
-    );
-    const grantedGroup = await signGroupSuccessor({
+    const { mutationResponse: sharedDoomed } = await grantReadGroupToContainer({
       actor: alice,
-      current: groupPolicy,
-      grants: [{ accessLevel: "read", containerId: doomed.containerId }],
-    });
-    const prevPath = [root.bundle, doomed.bundle];
-    const sharedDoomed = await submitSuccessor({
-      actor: alice,
-      containerMutation: await buildManagedGroupGrantMutation({
-        accessLevel: "read",
-        actor: alice,
-        container: {
-          bundle: doomed.bundle,
-          kekState: doomed.kek,
-          plaintextKek: new Uint8Array(32).fill(5),
-        },
-        parentKekState: root.kekState,
-        policy: grantedGroup.policy,
-        previousContainerPath: prevPath,
-        principalPolicies: await loadPrincipalPoliciesForContainerPaths([
-          prevPath,
-        ]),
-      }),
-      groupId: readGroupId,
+      app,
+      container: doomed,
+      groupName: "R3DeletionGroup",
       organizationId: orgId,
-      request: (path, init) => app.request(path, init),
-      successor: grantedGroup,
+      parentKekState: root.kekState,
+      plaintextKekFill: 5,
+      previousContainerPath: [root.bundle, doomed.bundle],
     });
     const sharedBundle =
       await accessManifestFromContainerResponse(sharedDoomed);
     const sharedKek = await kekStateFromContainerResponse(sharedDoomed);
-    const unloggedRekeyRes = await noLogApp.request(
+    const unloggedRekeyJson = await postTransparencyJson(
+      noLogApp,
+      alice.token,
       `/containers/${doomed.containerId}/rekey`,
-      {
-        body: JSON.stringify(
-          await buildRekeyRequest({
-            parentKekState: root.kekState,
-            previous: sharedBundle,
-            previousContainerPath: [root.bundle, sharedBundle],
-            previousKekState: sharedKek,
-            signer: alice,
-          }),
-        ),
-        headers: transparencyAuthHeaders(alice.token, undefined, true),
-        method: "POST",
-      },
+      await buildRekeyRequest({
+        parentKekState: root.kekState,
+        previous: sharedBundle,
+        previousContainerPath: [root.bundle, sharedBundle],
+        previousKekState: sharedKek,
+        signer: alice,
+      }),
     );
-    expect(unloggedRekeyRes.status, await unloggedRekeyRes.clone().text()).toBe(
-      200,
-    );
-    const doomedBundle = await accessManifestFromContainerResponse(
-      await unloggedRekeyRes.json(),
-    );
-    const delRes = await app.request(
+    const doomedBundle =
+      await accessManifestFromContainerResponse(unloggedRekeyJson);
+    await postTransparencyJson(
+      app,
+      alice.token,
       `/containers/${doomed.containerId}/delete`,
-      {
-        body: JSON.stringify(
-          await buildContainerDeleteRequest({
-            path: [root.bundle, doomedBundle],
-            signer: alice,
-          }),
-        ),
-        headers: transparencyAuthHeaders(alice.token, undefined, true),
-        method: "POST",
-      },
+      await buildContainerDeleteRequest({
+        path: [root.bundle, doomedBundle],
+        signer: alice,
+      }),
+      503,
     );
-    expect(delRes.status, await delRes.clone().text()).toBe(503);
-    const [quarantinedPurgeRow] = await db
-      .select({ status: transparencyLogPendingLeaves.status })
-      .from(transparencyLogPendingLeaves)
-      .where(
-        and(
-          eq(transparencyLogPendingLeaves.logId, provisioned.logId),
-          eq(
-            transparencyLogPendingLeaves.objectKey,
-            `manifest:container:${orgId}:${doomed.containerId}`,
-          ),
-          eq(transparencyLogPendingLeaves.status, "quarantined"),
-        ),
-      );
-    expect(quarantinedPurgeRow?.status).toBe("quarantined");
+    await expectQuarantinedContainerLeaf(doomed.containerId);
 
     // Sanity check: without transparency active, `doomed` DOES carry `deletion`
     // alongside `404 container_not_found`, proving transparency isolation is
     // what stripped `deletion` while preserving `404 container_not_found`.
-    const noLogQueryRes = await noLogApp.request(
+    const noLogWire = await postTransparencyJson(
+      noLogApp,
+      alice.token,
       "/containers/writer-projections/query",
-      {
-        body: JSON.stringify({
-          containerIds: [doomed.containerId],
-          includeDeletionProofs: true,
-        }),
-        headers: transparencyAuthHeaders(alice.token, undefined, true),
-        method: "POST",
-      },
+      { containerIds: [doomed.containerId], includeDeletionProofs: true },
     );
-    expect(noLogQueryRes.status).toBe(200);
-    const noLogWire = await noLogQueryRes.json();
     expect(noLogWire.results[0]?.deletion).toBeDefined();
 
-    const queryRes = await app.request("/containers/writer-projections/query", {
-      body: JSON.stringify({
+    const wire = await postTransparencyJson(
+      app,
+      alice.token,
+      "/containers/writer-projections/query",
+      {
         containerIds: [
           healthy.containerId,
           quarantinedTarget.containerId,
           doomed.containerId,
         ],
         includeDeletionProofs: true,
-      }),
-      headers: transparencyAuthHeaders(alice.token, undefined, true),
-      method: "POST",
-    });
-    expect(queryRes.status, await queryRes.clone().text()).toBe(200);
-    const wire = await queryRes.json();
+      },
+    );
     expect(isQueryContainerWriterProjectionsWireResponse(wire)).toBe(true);
     const healthyItem = wire.results.find(
       (r: { containerId: string }) => r.containerId === healthy.containerId,

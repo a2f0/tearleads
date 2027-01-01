@@ -1,13 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import {
-  transparencyLogEntries,
-  transparencyLogPendingLeaves,
-} from "@tearleads/api-shared/schema";
 import { computeDocumentContentKeyBundleHash } from "@tearleads/crypto";
 import {
   DOCUMENT_SYNC_ERROR_CODES,
-  isDocumentCreateResponse,
   isDocumentDekLogResponse,
   isDocumentLinkSetMutationResponse,
   isDocumentPurgeProofResponse,
@@ -15,11 +9,6 @@ import {
   isDocumentSyncResponse,
   isQueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
-import { and, eq } from "drizzle-orm";
-import {
-  buildCreateRequest,
-  withMetadataDocumentForCreate,
-} from "../../../test/helpers/containers/containerCreateRequests";
 import { withStoredContainerMutation } from "../../../test/helpers/containers/storedContainerMutation";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
@@ -29,127 +18,57 @@ import {
 import { buildDocumentPurgeRequest } from "../../../test/helpers/documents/documentPurge";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
-  asVerifiedContainerManifest,
-  bootstrapRoot,
-  createDocumentRequest,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import {
-  createWitnessedTransparencyRouteApp,
-  registerActorInTransparencyLog,
+  createUnwitnessedTransparencyRouteApp,
   transparencyAuthHeaders,
-  verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
-import { createRouteApp } from "../../routeApp";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import {
   computeTransparencyLeafHashFromCanonicalJson,
   prepareCanonicalTransparencyLeaf,
 } from "../../workflows/transparency/leafValidate";
-import { provisionTestTransparencyLog } from "../../workflows/transparency/sequencerWitness.testFixtures";
-
-type PinnedCheckpoint = { readonly root: string; readonly size: number };
-
-async function deleteLoggedObjectKey(logId: string, objectKey: string) {
-  await db
-    .delete(transparencyLogEntries)
-    .where(
-      and(
-        eq(transparencyLogEntries.logId, logId),
-        eq(transparencyLogEntries.objectKey, objectKey),
-      ),
-    );
-  await db
-    .delete(transparencyLogPendingLeaves)
-    .where(
-      and(
-        eq(transparencyLogPendingLeaves.logId, logId),
-        eq(transparencyLogPendingLeaves.objectKey, objectKey),
-      ),
-    );
-}
+import {
+  buildDocumentPullsQueryBody,
+  buildReadOnlySyncPullBody,
+  createChildContainerWithMetadata,
+  createDocumentViaPost,
+  deleteLoggedObjectKey,
+  setupPinnedTransparencyActor,
+} from "./transparencyRoute.testFixtures";
 
 describe("Gate 3 Slice 6b document proof envelopes", () => {
   test("all 8 document routes serve Rust-verified proofs with advancing pins and batch pull 409 isolation", async () => {
-    const { app, provisioned, witness } =
-      await createWitnessedTransparencyRouteApp("s6b-docs", 0xa1);
-    const alice = await registerActorInTransparencyLog(app);
-    const root = await bootstrapRoot(alice);
-    const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
-
-    let pinnedSeen: PinnedCheckpoint | undefined;
-    let pinnedWitnessed: PinnedCheckpoint | undefined;
-    const pinnedHeaders = (jsonBody: boolean) =>
-      transparencyAuthHeaders(
-        alice.token,
-        pinnedSeen && pinnedWitnessed
-          ? {
-              [provisioned.logId]: {
-                seenTreeSize: pinnedSeen.size,
-                witnessedTreeSize: pinnedWitnessed.size,
-              },
-            }
-          : undefined,
-        jsonBody,
-      );
-    const postJson = async (path: string, body: unknown) => {
-      const res = await app.request(path, {
-        body: JSON.stringify(body),
-        headers: pinnedHeaders(true),
-        method: "POST",
-      });
-      expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
-      return res.json();
-    };
-    const verifyAndAdvancePin = async (
-      envelope: unknown,
-      minInclusions: number,
-    ) => {
-      const bundle = await verifyProofEnvelopeInRust({
-        envelope,
-        minInclusions,
-        pinnedSeen,
-        pinnedWitnessed,
-        provisioned,
-        witness,
-      });
-      pinnedSeen = {
-        root: bundle.currentCheckpoint.logRoot,
-        size: bundle.currentCheckpoint.treeSize,
-      };
-      pinnedWitnessed = {
-        root: bundle.witnessedCheckpoint.logRoot,
-        size: bundle.witnessedCheckpoint.treeSize,
-      };
-      return bundle;
-    };
+    const {
+      alice,
+      getJson,
+      orgId,
+      postJson,
+      provisioned,
+      root,
+      verifyAndAdvancePin,
+    } = await setupPinnedTransparencyActor("s6b-docs", 0xa1);
 
     // Create a child container inside `app` so link/unlink mutations log cleanly.
-    const childId = crypto.randomUUID();
-    const childCreated = await postJson(
-      "/containers/with-metadata-document",
-      await withMetadataDocumentForCreate({
-        container: await buildCreateRequest({
-          containerId: childId,
-          parent: root.bundle,
-          parentKekState: root.kekState,
-          signer: alice,
-        }),
-        parent: root.bundle,
-        signer: alice,
-      }),
+    const childCreated = await createChildContainerWithMetadata({
+      actor: alice,
+      postJson,
+      root,
+    });
+    const child = await withStoredContainerMutation(
+      childCreated.created.container,
     );
-    const child = await withStoredContainerMutation(childCreated.container);
-    const createLoggedDoc = async () => {
-      const req = await createDocumentRequest({ owner: alice, root });
-      const created = await postJson("/documents", req);
-      expect(isDocumentCreateResponse(created)).toBe(true);
-      await verifyAndAdvancePin(created.transparencyProof, 2);
-      return withDocumentMutationArtifacts(req, created);
-    };
 
     // 1. POST /documents (doc1 + sibling doc2 for batch pull tests)
-    const doc1 = await createLoggedDoc();
-    const doc2 = await createLoggedDoc();
+    const doc1 = await createDocumentViaPost({
+      owner: alice,
+      postJson,
+      root,
+      verifyAndAdvancePin,
+    });
+    const doc2 = await createDocumentViaPost({
+      owner: alice,
+      postJson,
+      root,
+      verifyAndAdvancePin,
+    });
 
     // Write an epoch-1 update to BOTH docs so later pulls after DEK rotation
     // return historical `contentKeyBundles` for epoch 1.
@@ -218,41 +137,26 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
 
     // 4. POST /documents/:documentId/sync (read-only pull at epoch 2 returns
     //    epoch-1 historical `contentKeyBundles` and proves that DEK leaf).
-    const syncPull = await postJson(`/documents/${doc1.id}/sync`, {
-      contentKeyEpoch: unlinkedDoc1.contentKeyEpoch,
-      expectedLinkSetManifestHash: unlinkedDoc1.manifestHash,
-      expectedTargetHash: unlinkedDoc1.targetHash,
-      localVersionVector: null,
-      outgoingUpdates: [],
-      supportsPullPagination: true,
-    });
+    const syncPull = await postJson(
+      `/documents/${doc1.id}/sync`,
+      buildReadOnlySyncPullBody(unlinkedDoc1),
+    );
     expect(isDocumentSyncResponse(syncPull)).toBe(true);
     expect(syncPull.contentKeyBundles).toHaveLength(1);
     await verifyAndAdvancePin(syncPull.transparencyProof, 1);
 
     // 5. POST /documents/pulls/query (healthy batch proves both docs' epoch-1 DEKs).
-    const pullQueryBody = {
-      items: [unlinkedDoc1, unlinkedDoc2].map((doc) => ({
-        contentKeyEpoch: doc.contentKeyEpoch,
-        documentId: doc.id,
-        expectedLinkSetManifestHash: doc.manifestHash,
-        expectedTargetHash: doc.targetHash,
-        localVersionVector: null,
-        supportsPullPagination: true as const,
-      })),
-    };
+    const pullQueryBody = buildDocumentPullsQueryBody([
+      unlinkedDoc1,
+      unlinkedDoc2,
+    ]);
     const pullBatch = await postJson("/documents/pulls/query", pullQueryBody);
     expect(isQueryDocumentPullsResponse(pullBatch)).toBe(true);
     await verifyAndAdvancePin(pullBatch.transparencyProof, 2);
 
     // 6. GET /documents/:documentId/dek-log (proves both epochs + their opening manifests,
     //    and attaches cryptographically verifiable canonicalLeafJson preimages).
-    const dekLogRes = await app.request(`/documents/${doc1.id}/dek-log`, {
-      headers: pinnedHeaders(false),
-      method: "GET",
-    });
-    expect(dekLogRes.status, await dekLogRes.clone().text()).toBe(200);
-    const dekLog = await dekLogRes.json();
+    const dekLog = await getJson(`/documents/${doc1.id}/dek-log`);
     expect(isDocumentDekLogResponse(dekLog)).toBe(true);
     expect(dekLog.epochs).toHaveLength(2);
     const dekLogBundle = await verifyAndAdvancePin(dekLog.transparencyProof, 4);
@@ -330,19 +234,10 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
     await verifyAndAdvancePin(mixedBatch.transparencyProof, 1);
 
     // Unwitnessed log returns 503 for the entire batch pull (never per-item 409).
-    const unwitLog = await provisionTestTransparencyLog({
-      c2spFillByte: 0xa5,
-      prefix: "s6b-pulls-503",
-    });
-    const unwitApp = createRouteApp({
-      runtime: {
-        ...getDefaultApiServiceRuntime(),
-        transparencyLogId: unwitLog.logId,
-        transparencySigningKeys: new Map([
-          [unwitLog.logId, unwitLog.signingKey],
-        ]),
-      },
-    });
+    const { app: unwitApp } = await createUnwitnessedTransparencyRouteApp(
+      "s6b-pulls-503",
+      0xa5,
+    );
     const unwitPullRes = await unwitApp.request("/documents/pulls/query", {
       body: JSON.stringify(pullQueryBody),
       headers: transparencyAuthHeaders(alice.token, undefined, true),
@@ -373,12 +268,7 @@ describe("Gate 3 Slice 6b document proof envelopes", () => {
       expectedPurgeLeaf.leafHash,
     );
 
-    const purgeProofRes = await app.request(`/documents/${doc1.id}/purge`, {
-      headers: pinnedHeaders(false),
-      method: "GET",
-    });
-    expect(purgeProofRes.status, await purgeProofRes.clone().text()).toBe(200);
-    const purgeProof = await purgeProofRes.json();
+    const purgeProof = await getJson(`/documents/${doc1.id}/purge`);
     expect(isDocumentPurgeProofResponse(purgeProof)).toBe(true);
     const getPurgeBundle = await verifyAndAdvancePin(
       purgeProof.transparencyProof,

@@ -15,15 +15,11 @@ import {
   isQueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
 import { and, eq, sql } from "drizzle-orm";
-import { buildBind } from "../../../test/helpers/blobs/blobAttachmentKit";
-import { stageBlobEnvelopeFixture } from "../../../test/helpers/blobs/stagedBlobEnvelope";
 import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
-  createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import {
@@ -37,146 +33,82 @@ import { createRouteApp } from "../../routeApp";
 import * as contentHeadLeaves from "../../services/transparency/contentHeadLeaves";
 import { loadContentHeadsByUpdateIds } from "../../services/transparency/contentHeadLeaves";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
-
-type PinnedCheckpoint = { readonly root: string; readonly size: number };
+import {
+  buildDocumentPullsQueryBody,
+  buildReadOnlySyncPullBody,
+  createDocumentViaPost,
+  postTransparencyJson,
+  setupPinnedTransparencyActor,
+  stageAndBuildAttachmentBind,
+} from "./transparencyRoute.testFixtures";
 
 describe("Phase 5 document_content_head transparency logging & proofs", () => {
   test("sync writes, pulls, and batch pulls chain document_content_head leaves and verify in Rust", async () => {
-    const { app, provisioned, witness } =
-      await createWitnessedTransparencyRouteApp("p5-content-head", 0xb3);
-    const alice = await registerActorInTransparencyLog(app);
-    const root = await bootstrapRoot(alice);
-    const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
+    const { alice, orgId, postJson, provisioned, root, verifyAndAdvancePin } =
+      await setupPinnedTransparencyActor("p5-content-head", 0xb3);
 
-    let pinnedSeen: PinnedCheckpoint | undefined;
-    let pinnedWitnessed: PinnedCheckpoint | undefined;
-    const postJson = async (path: string, body: unknown) => {
-      const res = await app.request(path, {
-        body: JSON.stringify(body),
-        headers: transparencyAuthHeaders(
-          alice.token,
-          pinnedSeen && pinnedWitnessed
-            ? {
-                [provisioned.logId]: {
-                  seenTreeSize: pinnedSeen.size,
-                  witnessedTreeSize: pinnedWitnessed.size,
-                },
-              }
-            : undefined,
-          true,
-        ),
-        method: "POST",
-      });
-      expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
-      return res.json();
-    };
-    const verifyAndAdvance = async (
-      envelope: unknown,
-      minInclusions: number,
+    const doc1 = await createDocumentViaPost({
+      owner: alice,
+      postJson,
+      root,
+      verifyAndAdvancePin,
+    });
+    const doc2 = await createDocumentViaPost({
+      owner: alice,
+      postJson,
+      root,
+      verifyAndAdvancePin,
+    });
+
+    const writeAndVerifyContentHead = async (
+      doc: typeof doc1,
+      expectedPrevHash: string | null,
+      prevSequence: number,
     ) => {
-      const bundle = await verifyProofEnvelopeInRust({
-        envelope,
-        minInclusions,
-        pinnedSeen,
-        pinnedWitnessed,
-        provisioned,
-        witness,
+      const syncReq = await createSignedDocumentSyncRequest({
+        created: doc,
+        owner: alice,
+        root,
       });
-      pinnedSeen = {
-        root: bundle.currentCheckpoint.logRoot,
-        size: bundle.currentCheckpoint.treeSize,
-      };
-      pinnedWitnessed = {
-        root: bundle.witnessedCheckpoint.logRoot,
-        size: bundle.witnessedCheckpoint.treeSize,
-      };
-      return bundle;
+      const syncRes = await postJson(
+        `/documents/${doc.id}/sync`,
+        syncReq.request,
+      );
+      expect(isDocumentSyncResponse(syncRes)).toBe(true);
+      const update = syncReq.request.outgoingUpdates[0];
+      expect(update).toBeDefined();
+      if (!update) throw new Error("Expected outgoing update");
+      const head = syncRes.acceptedOutgoingContentHeads?.[update.id];
+      expect(head).toBeDefined();
+      expect(head?.prevHash).toBe(expectedPrevHash);
+      expect(head?.sequence).toBeGreaterThan(prevSequence);
+      const headerHash = await computeKeyingDomainHash(
+        "tearleads.keying.write-header",
+        readKeyingCanonicalJson(update.writeHeader, "writeHeader"),
+      );
+      const leaf = await prepareCanonicalTransparencyLeaf({
+        committedVersionVectorHash: head?.committedVersionVectorHash ?? "",
+        documentId: doc.id,
+        leafKind: "document_content_head",
+        organizationId: orgId,
+        prevHash: expectedPrevHash,
+        sequence: head?.sequence ?? prevSequence + 1,
+        writeHeaderHash: headerHash,
+      });
+      const bundle = await verifyAndAdvancePin(syncRes.transparencyProof, 1);
+      expect(bundle.inclusions.map((i) => i.leafHash)).toContain(leaf.leafHash);
+      return { head, headerHash, leaf };
     };
 
-    const createDoc = async () => {
-      const req = await createDocumentRequest({ owner: alice, root });
-      const created = await postJson("/documents", req);
-      expect(isDocumentCreateResponse(created)).toBe(true);
-      await verifyAndAdvance(created.transparencyProof, 2);
-      return withDocumentMutationArtifacts(req, created);
-    };
-
-    const doc1 = await createDoc();
-    const doc2 = await createDoc();
-
-    // Write update 1 to doc1 -> logs genesis document_content_head (prevHash: null).
-    const sync1Req = await createSignedDocumentSyncRequest({
-      created: doc1,
-      owner: alice,
-      root,
-    });
-    const sync1Res = await postJson(
-      `/documents/${doc1.id}/sync`,
-      sync1Req.request,
+    // Write update 1 -> genesis (prevHash: null); update 2 -> chains off u1HeaderHash.
+    const u1 = await writeAndVerifyContentHead(doc1, null, 0);
+    const u2 = await writeAndVerifyContentHead(
+      doc1,
+      u1.headerHash,
+      u1.head?.sequence ?? 0,
     );
-    expect(isDocumentSyncResponse(sync1Res)).toBe(true);
-    const u1 = sync1Req.request.outgoingUpdates[0];
-    expect(u1).toBeDefined();
-    if (!u1) return;
-    const u1Head = sync1Res.acceptedOutgoingContentHeads?.[u1.id];
-    expect(u1Head).toBeDefined();
-    expect(u1Head?.prevHash).toBeNull();
-    expect(u1Head?.sequence).toBeGreaterThanOrEqual(1);
-    const u1HeaderHash = await computeKeyingDomainHash(
-      "tearleads.keying.write-header",
-      readKeyingCanonicalJson(u1.writeHeader, "writeHeader"),
-    );
-    const u1Leaf = await prepareCanonicalTransparencyLeaf({
-      committedVersionVectorHash: u1Head?.committedVersionVectorHash ?? "",
-      documentId: doc1.id,
-      leafKind: "document_content_head",
-      organizationId: orgId,
-      prevHash: null,
-      sequence: u1Head?.sequence ?? 1,
-      writeHeaderHash: u1HeaderHash,
-    });
-    const sync1Bundle = await verifyAndAdvance(sync1Res.transparencyProof, 1);
-    expect(sync1Bundle.inclusions.map((i) => i.leafHash)).toContain(
-      u1Leaf.leafHash,
-    );
-
-    // Write update 2 to doc1 -> chains prevHash == u1HeaderHash and advances sequence.
-    const sync2Req = await createSignedDocumentSyncRequest({
-      created: doc1,
-      owner: alice,
-      root,
-    });
-    const sync2Res = await postJson(
-      `/documents/${doc1.id}/sync`,
-      sync2Req.request,
-    );
-    expect(isDocumentSyncResponse(sync2Res)).toBe(true);
-    const u2 = sync2Req.request.outgoingUpdates[0];
-    expect(u2).toBeDefined();
-    if (!u2) return;
-    const u2Head = sync2Res.acceptedOutgoingContentHeads?.[u2.id];
-    expect(u2Head).toBeDefined();
-    expect(u2Head?.prevHash).toBe(u1HeaderHash);
-    expect(u2Head?.sequence).toBeGreaterThan(u1Head?.sequence ?? 0);
-    expect(u2Head?.committedVersionVectorHash).not.toBe(
-      u1Head?.committedVersionVectorHash,
-    );
-    const u2HeaderHash = await computeKeyingDomainHash(
-      "tearleads.keying.write-header",
-      readKeyingCanonicalJson(u2.writeHeader, "writeHeader"),
-    );
-    const u2Leaf = await prepareCanonicalTransparencyLeaf({
-      committedVersionVectorHash: u2Head?.committedVersionVectorHash ?? "",
-      documentId: doc1.id,
-      leafKind: "document_content_head",
-      organizationId: orgId,
-      prevHash: u1HeaderHash,
-      sequence: u2Head?.sequence ?? 2,
-      writeHeaderHash: u2HeaderHash,
-    });
-    const sync2Bundle = await verifyAndAdvance(sync2Res.transparencyProof, 1);
-    expect(sync2Bundle.inclusions.map((i) => i.leafHash)).toContain(
-      u2Leaf.leafHash,
+    expect(u2.head?.committedVersionVectorHash).not.toBe(
+      u1.head?.committedVersionVectorHash,
     );
 
     // Also write update 1 to doc2 for batch pull verification.
@@ -190,46 +122,36 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
       doc2SyncReq.request,
     );
     expect(isDocumentSyncResponse(doc2SyncRes)).toBe(true);
-    await verifyAndAdvance(doc2SyncRes.transparencyProof, 1);
+    await verifyAndAdvancePin(doc2SyncRes.transparencyProof, 1);
 
     // Read-only sync pull on doc1 attaches contentHead on both pulled updates
     // and proves both document_content_head leaves in transparencyProof.
-    const pullRes = await postJson(`/documents/${doc1.id}/sync`, {
-      contentKeyEpoch: doc1.contentKeyEpoch,
-      expectedLinkSetManifestHash: doc1.manifestHash,
-      expectedTargetHash: doc1.targetHash,
-      localVersionVector: null,
-      outgoingUpdates: [],
-      supportsPullPagination: true,
-    });
+    const pullRes = await postJson(
+      `/documents/${doc1.id}/sync`,
+      buildReadOnlySyncPullBody(doc1),
+    );
     expect(isDocumentSyncResponse(pullRes)).toBe(true);
     expect(pullRes.updates).toHaveLength(2);
-    expect(pullRes.updates[0]?.contentHead).toEqual(u1Head);
-    expect(pullRes.updates[1]?.contentHead).toEqual(u2Head);
-    const pullBundle = await verifyAndAdvance(pullRes.transparencyProof, 2);
+    expect(pullRes.updates[0]?.contentHead).toEqual(u1.head);
+    expect(pullRes.updates[1]?.contentHead).toEqual(u2.head);
+    const pullBundle = await verifyAndAdvancePin(pullRes.transparencyProof, 2);
     const pullHashes = pullBundle.inclusions.map((i) => i.leafHash);
-    expect(pullHashes).toContain(u1Leaf.leafHash);
-    expect(pullHashes).toContain(u2Leaf.leafHash);
+    expect(pullHashes).toContain(u1.leaf.leafHash);
+    expect(pullHashes).toContain(u2.leaf.leafHash);
 
     // Batch pull proves content heads across both documents.
-    const batchReq = {
-      items: [doc1, doc2].map((doc) => ({
-        contentKeyEpoch: doc.contentKeyEpoch,
-        documentId: doc.id,
-        expectedLinkSetManifestHash: doc.manifestHash,
-        expectedTargetHash: doc.targetHash,
-        localVersionVector: null,
-        supportsPullPagination: true as const,
-      })),
-    };
+    const batchReq = buildDocumentPullsQueryBody([doc1, doc2]);
     const batchRes = await postJson("/documents/pulls/query", batchReq);
     expect(isQueryDocumentPullsResponse(batchRes)).toBe(true);
-    const batchBundle = await verifyAndAdvance(batchRes.transparencyProof, 3);
-    expect(batchBundle.inclusions.map((i) => i.leafHash)).toContain(
-      u1Leaf.leafHash,
+    const batchBundle = await verifyAndAdvancePin(
+      batchRes.transparencyProof,
+      3,
     );
     expect(batchBundle.inclusions.map((i) => i.leafHash)).toContain(
-      u2Leaf.leafHash,
+      u1.leaf.leafHash,
+    );
+    expect(batchBundle.inclusions.map((i) => i.leafHash)).toContain(
+      u2.leaf.leafHash,
     );
 
     // Quarantining doc2's content-head leaf (removed from committed
@@ -268,7 +190,7 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
     );
     expect(item1 && "sync" in item1).toBe(true);
     if (item1 && "sync" in item1) {
-      expect(item1.sync.updates[0]?.contentHead).toEqual(u1Head);
+      expect(item1.sync.updates[0]?.contentHead).toEqual(u1.head);
     }
     expect(item2 && "failure" in item2).toBe(true);
     if (item2 && "failure" in item2) {
@@ -290,13 +212,12 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
         root,
       },
     );
-    const res = await app.request("/documents", {
-      body: JSON.stringify(request),
-      headers: transparencyAuthHeaders(alice.token, undefined, true),
-      method: "POST",
-    });
-    expect(res.status, await res.clone().text()).toBe(200);
-    const created = await res.json();
+    const created = await postTransparencyJson(
+      app,
+      alice.token,
+      "/documents",
+      request,
+    );
     expect(isDocumentCreateResponse(created)).toBe(true);
     expect(created.id).toBe(documentId);
     const seedHead =
@@ -428,14 +349,12 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
     );
     const alice = await registerActorInTransparencyLog(app);
     const root = await bootstrapRoot(alice);
-    const docReq = await createDocumentRequest({ owner: alice, root });
-    const createRes = await app.request("/documents", {
-      body: JSON.stringify(docReq),
-      headers: transparencyAuthHeaders(alice.token, undefined, true),
-      method: "POST",
+    const doc = await createDocumentViaPost({
+      owner: alice,
+      postJson: (path, body) =>
+        postTransparencyJson(app, alice.token, path, body),
+      root,
     });
-    expect(createRes.status).toBe(200);
-    const doc = withDocumentMutationArtifacts(docReq, await createRes.json());
 
     const published: PublishedRealtimeEvent[] = [];
     const runtime = {
@@ -450,23 +369,17 @@ describe("Phase 5 document_content_head transparency logging & proofs", () => {
         [provisioned.logId, provisioned.signingKey],
       ]),
     };
-    const blobId = crypto.randomUUID();
-    const staged = await stageBlobEnvelopeFixture(runtime, {
-      blobId,
-      owner: alice,
-    });
     const sync = await createSignedDocumentSyncRequest({
       created: doc,
       owner: alice,
       root,
     });
-    const bind = await buildBind({
-      blobId,
+    const { bind, blobId } = await stageAndBuildAttachmentBind({
       document: doc,
       owner: alice,
       root,
+      runtime,
       slotId: "bind-enrich-fail-slot",
-      stagedBlob: { sha256: staged.sha256, stageId: staged.stageId },
     });
     const enrichSpy = spyOn(
       contentHeadLeaves,

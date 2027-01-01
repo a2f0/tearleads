@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   accessEvents,
-  accessManifests,
   documentContentKeyEpochs,
   principalStates,
 } from "@tearleads/api-shared/schema";
@@ -16,6 +15,7 @@ import { loadDefaultOrganization } from "../../../test/helpers/principals/compou
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
+  seedOverflowContainerManifests,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
@@ -68,23 +68,12 @@ describe("Gate 3 Slice 6a overflow leaf-budget priority", () => {
     invariant(orgStateRow, "expected seeded org policy row");
 
     const overflowCount = MAX_ENVELOPE_REQUIRED_LEAVES + 4;
-    const manifestRows = Array.from({ length: overflowCount }, (_, index) => ({
-      epoch: 1,
-      eventHash: digestTag(`s6a-ovf-ev-${org.organizationId}-${index}`),
-      grantRoot: "a".repeat(64),
-      keyTargetHash: "b".repeat(64),
-      manifestHash: digestTag(`s6a-ovf-mf-${org.organizationId}-${index}`),
-      objectId: crypto.randomUUID(),
-      objectKind: "container" as const,
+    const manifestRows = await seedOverflowContainerManifests({
+      count: overflowCount,
+      logId: provisioned.logId,
       organizationId: org.organizationId,
-      previousManifestHash: null,
-      referencedPrincipalHeads: [],
-      referencedUserDeviceHeads: [],
-      state: {},
-      structuralHash: "c".repeat(64),
-      version: 1,
-    }));
-    await db.insert(accessManifests).values(manifestRows);
+      tagPrefix: `s6a-ovf-${org.organizationId}`,
+    });
 
     const historicalPolicyRows: (typeof principalStates.$inferInsert)[] = [];
     let prevPolicyHash = orgState.stateHash;
@@ -139,15 +128,6 @@ describe("Gate 3 Slice 6a overflow leaf-budget priority", () => {
 
     await enqueuePendingTransparencyLeaves(db, {
       leaves: [
-        ...manifestRows.map((row) => ({
-          epoch: row.epoch,
-          leafKind: "access_manifest_head" as const,
-          manifestHash: row.manifestHash,
-          objectId: row.objectId,
-          objectKind: "container" as const,
-          organizationId: row.organizationId,
-          prevHash: null,
-        })),
         purgeLeaf,
         ...historicalPolicyRows.map((row) => ({
           keyEpoch: row.keyEpoch,
