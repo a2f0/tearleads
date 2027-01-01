@@ -12,13 +12,12 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::watermarks::get_document_lane_revalidation;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::sync::containers::crawl_container_document_lane;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_host::account_store::NativeAccountStore;
 
 use crate::error::CliError;
-use crate::io_ctx::DerivedIdentity;
+use crate::io_ctx::{DerivedIdentity, random_peer_id};
 use crate::online_sync_containers::crawl_target_container_tree_with_refusals;
 use crate::online_sync_doc_lanes::{CliStorePorts, DocumentBatchRun};
 use crate::online_sync_keys::{BootstrapSessionParams, CliSyncSession, DOCUMENTS_APP_KIND};
@@ -152,10 +151,7 @@ where
         });
     }
 
-    let mut peer_seed = [0_u8; 32];
-    rng.fill_bytes(&mut peer_seed)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let own_peer_id = derive_peer_id(&peer_seed);
+    let own_peer_id = random_peer_id(rng)?;
 
     let continue_on_refusal = params.mode.continue_on_refusal();
     let mut bootstrap = sync_bootstrap_and_containers(

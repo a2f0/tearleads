@@ -6,7 +6,6 @@ use tearleads_client::repos::documents::{
     DocumentRecord, find_document_by_server_id, get_document,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
@@ -16,7 +15,7 @@ use tearleads_host::vfs::{VfsEntryKind, vfs_stat};
 use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_api_origin,
+    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, random_peer_id, resolve_api_origin,
     resolve_credential, with_authenticated_session,
 };
 use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
@@ -138,10 +137,7 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut peer_seed = [0_u8; 32];
-    rng.fill_bytes(&mut peer_seed)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let own_peer_id = derive_peer_id(&peer_seed);
+    let own_peer_id = random_peer_id(rng)?;
     let mut session = tracer.span("sync device chain", || {
         CliSyncSession::bootstrap(
             store.db_mut(),

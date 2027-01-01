@@ -10,7 +10,7 @@ use tearleads_engine::crdt::document_shape::{
     read_raw_structured_fields, to_projector_rows, upsert_document_row, write_structured_fields,
 };
 use tearleads_engine::crdt::{
-    create_document_with_peer_id, derive_peer_id, export_all_updates, get_import_blob_metadata,
+    create_document_with_peer_id, export_all_updates, get_import_blob_metadata,
 };
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::crypto_dek::derive_document_content_key_commitment;
@@ -41,6 +41,7 @@ use tearleads_host::account_store::NativeAccountStore;
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
+use crate::io_ctx::random_peer_id;
 use crate::secrets::documents::RestoreDocumentSpec;
 use crate::sync_transfer::{PersonalAccountContext, extract_path_refs_and_hashes};
 use crate::sync_transfer_folders::derive_restore_document_id;
@@ -405,10 +406,7 @@ fn build_validated_seed_loro<R: RngPort + ?Sized>(
     spec: &RestoreDocumentSpec,
     now_iso: &str,
 ) -> Result<Vec<u8>, CliError> {
-    let mut peer_seed = [0_u8; 32];
-    rng.fill_bytes(&mut peer_seed)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let peer_id = derive_peer_id(&peer_seed);
+    let peer_id = random_peer_id(rng)?;
     let doc =
         create_document_with_peer_id(peer_id).map_err(|e| CliError::Runtime(e.to_string()))?;
     initialize_document_kind(&doc, &spec.kind).map_err(|e| CliError::Runtime(e.to_string()))?;

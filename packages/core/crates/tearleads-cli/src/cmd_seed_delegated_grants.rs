@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
+use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
@@ -10,7 +10,6 @@ use tearleads_engine::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, OrganizationAuthorityDescriptor,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::seed::deterministic::derive_member_recovery_key;
 use tearleads_engine::seed::documents::ContinuityFolder;
 use tearleads_engine::seed::roster::{
@@ -26,7 +25,9 @@ use tearleads_host::targets::TargetName;
 use crate::cmd_seed::{OnlineSeedOutput, SeedSessionParams};
 use crate::cmd_seed_delegated_session::{CoAdminSessionInput, execute_co_admin_session};
 use crate::error::CliError;
-use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
+use crate::io_ctx::{
+    CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase, random_peer_id,
+};
 use crate::online_sync_keys::{BootstrapSessionParams, CliSyncSession, SignerKeyQuery};
 use crate::online_sync_orgs::sync_principal_and_unwrap;
 use crate::recovery::pin_registered_member_identities;
@@ -330,9 +331,7 @@ pub(crate) fn bootstrap_co_admin_session<H: HttpPort + ?Sized, K: ClockPort + ?S
     now_iso: &str,
 ) -> Result<CliSyncSession, CliError> {
     let crypto = PureRustBulkCrypto;
-    let mut peer_seed = [0_u8; 32];
-    rng.fill_bytes(&mut peer_seed)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let own_peer_id = random_peer_id(rng)?;
     let org_id = scope.owner.org_id;
     let mut session = CliSyncSession::bootstrap(
         store.db_mut(),
@@ -342,7 +341,7 @@ pub(crate) fn bootstrap_co_admin_session<H: HttpPort + ?Sized, K: ClockPort + ?S
             derived: admin.derived,
             own_user_id: admin.user_id,
             organization_id: org_id,
-            own_peer_id: derive_peer_id(&peer_seed),
+            own_peer_id,
             now_iso,
         },
     )?;
