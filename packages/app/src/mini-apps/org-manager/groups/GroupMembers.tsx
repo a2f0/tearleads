@@ -18,7 +18,7 @@ import {
 } from "../../../components/mini-app/MiniAppTable";
 import {
   getMiniAppVirtualFrameStyle,
-  MiniAppVirtualTableSpacerRow,
+  MiniAppVirtualTableRows,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { getRosterUserLabel } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
@@ -278,31 +278,29 @@ export function GroupMembers(props: GroupMembersProps) {
         columns={columns}
         ref={keyboard.setContainerNode}
       >
-        <MiniAppVirtualTableSpacerRow
+        <MiniAppVirtualTableRows
+          bottomPadding={virtualMembers.bottomPadding}
           colSpan={columns.length}
-          height={virtualMembers.topPadding}
-        />
-        {virtualMembers.rows.map((member, localIndex) => (
-          <GroupMemberRow
-            {...getGroupMemberCellParams(member, props)}
-            compact={compact}
-            key={member.userId}
-            keyboardProps={keyboard.getItemProps({
-              index: virtualMembers.offset + localIndex,
-              key: member.userId,
-              onActivate: () => openRosterUser(member.userId),
-            })}
-            menuOpen={memberMenu.open?.member.userId === member.userId}
-            openMemberContextMenu={openMemberContextMenu}
-            openRosterUser={openRosterUser}
-            showActions={showActions}
-            visibleColumnIds={visibleColumnIds}
-          />
-        ))}
-        <MiniAppVirtualTableSpacerRow
-          colSpan={columns.length}
-          height={virtualMembers.bottomPadding}
-        />
+          topPadding={virtualMembers.topPadding}
+        >
+          {virtualMembers.rows.map((member, localIndex) => (
+            <GroupMemberRow
+              {...getGroupMemberCellParams(member, props)}
+              compact={compact}
+              key={member.userId}
+              keyboardProps={keyboard.getItemProps({
+                index: virtualMembers.offset + localIndex,
+                key: member.userId,
+                onActivate: () => openRosterUser(member.userId),
+              })}
+              menuOpen={memberMenu.open?.member.userId === member.userId}
+              openMemberContextMenu={openMemberContextMenu}
+              openRosterUser={openRosterUser}
+              showActions={showActions}
+              visibleColumnIds={visibleColumnIds}
+            />
+          ))}
+        </MiniAppVirtualTableRows>
       </MiniAppTable>
       {memberMenu.open ? (
         <GroupMemberMenu

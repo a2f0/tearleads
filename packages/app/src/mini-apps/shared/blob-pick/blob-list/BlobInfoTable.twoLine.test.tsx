@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import { colWidths } from "../../../../../test/helpers/columnResize";
+import { makeBlobInfoTableProps } from "../../../../../test/helpers/explorer/blobListFixtures";
 import { FileTextIcon } from "../../../../components/icons/themedIcons";
 import { BlobInfoTable } from "./BlobInfoTable";
 import { BLOB_LIST_LABELS } from "./blobListLabels";
@@ -22,51 +23,15 @@ afterEach(() => {
   globalThis.localStorage.clear();
 });
 
-const BLOB_STORE: BlobStore = {
-  deleteBytes: async () => undefined,
-  openByteSource: async () => null,
-  readBytes: async () => null,
-  writeByteSource: async () => undefined,
-  writeBytes: async () => undefined,
-};
-
-const BLOB: BlobInfo = {
-  blobId: "blob-1",
-  byteLength: 12,
-  createdAt: null,
-  documentCount: 1,
-  key: "blob:blob-1",
-  mimeType: "text/plain",
-  name: "example.txt",
-  organizationId: null,
-  referenceCount: 1,
-  references: [],
-  storageKey: "storage-1",
-  updatedAt: "2026-05-17T00:00:00.000Z",
-};
-
 type BlobInfoTableProps = ComponentProps<typeof BlobInfoTable>;
 
 function renderBlobInfoTable(overrides: Partial<BlobInfoTableProps> = {}) {
   return render(
     <BlobInfoTable
-      activeBlob={null}
-      blobStore={BLOB_STORE}
-      compact={false}
-      error={null}
-      frameRef={() => undefined}
-      isLoading={false}
-      largeRows={false}
-      online
-      onSelectBlob={() => undefined}
-      onSort={() => undefined}
-      renderSyncCell={() => <span data-testid="sync-cell">Synced</span>}
-      rowHeight={36}
-      rowOffset={0}
-      rows={[BLOB]}
-      sort={{ direction: "desc", key: "updated" }}
-      totalCount={1}
-      {...overrides}
+      {...makeBlobInfoTableProps({
+        renderSyncCell: () => <span data-testid="sync-cell">Synced</span>,
+        ...overrides,
+      })}
     />,
   );
 }
@@ -330,9 +295,7 @@ test("unfolded blob list reserves its columns' widths and lets its fields be res
   // The last field takes the spare width, down to its declared width: the
   // table's floor is every visible column's width, as it was when the list
   // computed it itself.
-  expect(
-    [...view.container.querySelectorAll("col")].map((col) => col.style.width),
-  ).toEqual([
+  expect(colWidths(view.container)).toEqual([
     "var(--mini-app-item-thumb-column-width, 4rem)",
     "12rem",
     "10rem",

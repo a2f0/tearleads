@@ -30,63 +30,6 @@ import {
   transitionSearchQueryState,
 } from "./searchQueryMachine";
 
-interface SearchQueryFilterInput {
-  readonly currentOrganizationId: string | null;
-  readonly documentKinds: ReadonlyArray<StoredDocumentKind> | undefined;
-  readonly itemKinds: ReadonlyArray<DocumentSearchItemKind> | undefined;
-  readonly scope: DocumentSearchScope;
-  readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
-  readonly visibleSystemSlots: ReadonlyArray<string>;
-}
-
-function dispatchDocumentSearch(
-  engineClient: EngineClient | null,
-  containerContents: ReturnType<typeof useTearleads>["containerContents"],
-  searchInput: Parameters<
-    ReturnType<typeof useTearleads>["containerContents"]["searchDocuments"]
-  >[0],
-) {
-  return engineClient
-    ? searchEngineDocuments(engineClient, searchInput)
-    : containerContents.searchDocuments(searchInput);
-}
-
-function startEmptySearchRefresh(params: {
-  readonly containerContents: ReturnType<
-    typeof useTearleads
-  >["containerContents"];
-  readonly dispatchQuery: (event: {
-    readonly type: "clear";
-    readonly unhydratedDocumentCount?: number;
-  }) => void;
-  readonly engineClient: EngineClient | null;
-  readonly isCurrent: () => boolean;
-  readonly queryInput: SearchQueryFilterInput;
-}): void {
-  // Clear synchronously so any superseded in-flight search cannot land stale
-  // rows or errors while the empty-query count refreshes.
-  params.dispatchQuery({ type: "clear" });
-  void dispatchDocumentSearch(params.engineClient, params.containerContents, {
-    ...params.queryInput,
-    limit: 0,
-    offset: 0,
-    query: "",
-  })
-    .then((result) => {
-      if (params.isCurrent()) {
-        params.dispatchQuery({
-          type: "clear",
-          unhydratedDocumentCount: result.unhydratedDocumentCount,
-        });
-      }
-    })
-    .catch(() => {
-      if (params.isCurrent()) {
-        params.dispatchQuery({ type: "clear", unhydratedDocumentCount: 0 });
-      }
-    });
-}
-
 export interface DocumentSearchQueryParams {
   readonly allowEmptyQuery?: boolean | undefined;
   readonly containersReady: boolean;
@@ -110,61 +53,97 @@ export interface DocumentSearchQueryParams {
   readonly visibleSystemSlots: ReadonlyArray<string>;
 }
 
-interface SearchQueryInputs {
+/** The parameters a query is made from, settled and resolved for one request. */
+interface SearchQueryInputs
+  extends Omit<
+    DocumentSearchQueryParams,
+    "allowEmptyQuery" | "createInitialState" | "limit" | "offset"
+  > {
   readonly allowEmptyQuery: boolean;
-  readonly containersReady: boolean;
-  readonly currentOrganizationId: string | null;
-  readonly documentKindsFilterList:
-    | ReadonlyArray<StoredDocumentKind>
-    | undefined;
-  readonly effectiveQuery: string;
   readonly engineClient: EngineClient | null;
   readonly hasActiveQuery: boolean;
-  readonly itemKindsFilterList:
-    | ReadonlyArray<DocumentSearchItemKind>
-    | undefined;
-  readonly progressRefreshRevision: number;
   readonly queryToken: SearchQueryToken;
-  readonly refreshRevision: number;
-  readonly searchScope: DocumentSearchScope;
-  readonly sort: DocumentSearchSort;
   readonly tearleads: ReturnType<typeof useTearleads>;
-  readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
-  readonly visibleSystemSlots: ReadonlyArray<string>;
 }
 
-function startActiveSearchRequest(params: {
-  readonly allowEmptyQuery: boolean;
-  readonly containerContents: ReturnType<
-    typeof useTearleads
-  >["containerContents"];
+/** One request for the window of matches at `offset`, and where it settles. */
+interface SearchQueryRequest {
+  readonly currentInputs: SearchQueryInputs;
   readonly dispatchQuery: Dispatch<SearchQueryEvent>;
-  readonly engineClient: EngineClient | null;
   readonly isCurrent: () => boolean;
   readonly limit: number;
   readonly logError: (message: string, error: unknown) => void;
   readonly offset: number;
-  readonly query: string;
-  readonly queryInput: SearchQueryFilterInput;
-  readonly queryToken: SearchQueryToken;
   readonly requestId: number;
-  readonly sort: DocumentSearchSort;
-}): void {
-  params.dispatchQuery({ requestId: params.requestId, type: "start" });
-  void dispatchDocumentSearch(params.engineClient, params.containerContents, {
-    ...params.queryInput,
-    ...(params.allowEmptyQuery ? { allowEmptyQuery: true } : {}),
-    limit: params.limit,
-    offset: params.offset,
-    query: params.query,
-    sort: params.sort,
+}
+
+type DocumentSearchInput = Parameters<
+  ReturnType<typeof useTearleads>["containerContents"]["searchDocuments"]
+>[0];
+
+function dispatchDocumentSearch(
+  inputs: SearchQueryInputs,
+  window: Pick<
+    DocumentSearchInput,
+    "allowEmptyQuery" | "limit" | "offset" | "query" | "sort"
+  >,
+) {
+  const searchInput: DocumentSearchInput = {
+    currentOrganizationId: inputs.currentOrganizationId,
+    documentKinds: inputs.documentKindsFilterList,
+    itemKinds: inputs.itemKindsFilterList,
+    scope: inputs.searchScope,
+    visibleForeignSystemContainerNames:
+      inputs.visibleForeignSystemContainerNames,
+    visibleSystemSlots: inputs.visibleSystemSlots,
+    ...window,
+  };
+  return inputs.engineClient
+    ? searchEngineDocuments(inputs.engineClient, searchInput)
+    : inputs.tearleads.containerContents.searchDocuments(searchInput);
+}
+
+function startEmptySearchRefresh({
+  currentInputs,
+  dispatchQuery,
+  isCurrent,
+}: SearchQueryRequest): void {
+  // Clear synchronously so any superseded in-flight search cannot land stale
+  // rows or errors while the empty-query count refreshes.
+  dispatchQuery({ type: "clear" });
+  void dispatchDocumentSearch(currentInputs, { limit: 0, offset: 0, query: "" })
+    .then((result) => {
+      if (isCurrent()) {
+        dispatchQuery({
+          type: "clear",
+          unhydratedDocumentCount: result.unhydratedDocumentCount,
+        });
+      }
+    })
+    .catch(() => {
+      if (isCurrent()) {
+        dispatchQuery({ type: "clear", unhydratedDocumentCount: 0 });
+      }
+    });
+}
+
+function startActiveSearchRequest(request: SearchQueryRequest): void {
+  const { currentInputs, dispatchQuery, isCurrent, limit, offset, requestId } =
+    request;
+  dispatchQuery({ requestId, type: "start" });
+  void dispatchDocumentSearch(currentInputs, {
+    ...(currentInputs.allowEmptyQuery ? { allowEmptyQuery: true } : {}),
+    limit,
+    offset,
+    query: currentInputs.effectiveQuery,
+    sort: currentInputs.sort,
   })
     .then((result) => {
-      if (params.isCurrent()) {
-        params.dispatchQuery({
-          offset: params.offset,
-          queryToken: params.queryToken,
-          requestId: params.requestId,
+      if (isCurrent()) {
+        dispatchQuery({
+          offset,
+          queryToken: currentInputs.queryToken,
+          requestId,
           rows: result.rows,
           totalCount: result.totalCount,
           type: "resolve",
@@ -173,11 +152,11 @@ function startActiveSearchRequest(params: {
       }
     })
     .catch((error) => {
-      if (params.isCurrent()) {
-        params.logError("Search: local document search failed.", error);
-        params.dispatchQuery({
+      if (isCurrent()) {
+        request.logError("Search: local document search failed.", error);
+        dispatchQuery({
           message: unknownErrorMessage(error),
-          requestId: params.requestId,
+          requestId,
           type: "fail",
         });
       }
@@ -195,55 +174,6 @@ function isSearchScopeReady(
       (searchScope.kind === "folder" &&
         searchScope.includeSubfolders === false))
   );
-}
-
-function runSearchQueryEffect(params: {
-  readonly currentInputs: SearchQueryInputs;
-  readonly dispatchQuery: Dispatch<SearchQueryEvent>;
-  readonly engineClient: EngineClient | null;
-  readonly isCurrent: () => boolean;
-  readonly limit: number;
-  readonly logError: (message: string, error: unknown) => void;
-  readonly offset: number;
-  readonly requestId: number;
-}): void {
-  const { currentInputs, dispatchQuery, isCurrent } = params;
-  const baseInput = {
-    currentOrganizationId: currentInputs.currentOrganizationId,
-    documentKinds: currentInputs.documentKindsFilterList,
-    itemKinds: currentInputs.itemKindsFilterList,
-    scope: currentInputs.searchScope,
-    visibleForeignSystemContainerNames:
-      currentInputs.visibleForeignSystemContainerNames,
-    visibleSystemSlots: currentInputs.visibleSystemSlots,
-  };
-
-  if (!currentInputs.hasActiveQuery) {
-    startEmptySearchRefresh({
-      containerContents: currentInputs.tearleads.containerContents,
-      dispatchQuery,
-      engineClient: currentInputs.engineClient,
-      isCurrent,
-      queryInput: baseInput,
-    });
-    return;
-  }
-
-  startActiveSearchRequest({
-    allowEmptyQuery: currentInputs.allowEmptyQuery,
-    containerContents: currentInputs.tearleads.containerContents,
-    dispatchQuery,
-    engineClient: currentInputs.engineClient,
-    isCurrent,
-    limit: params.limit,
-    logError: params.logError,
-    offset: params.offset,
-    query: currentInputs.effectiveQuery,
-    queryInput: baseInput,
-    queryToken: currentInputs.queryToken,
-    requestId: params.requestId,
-    sort: currentInputs.sort,
-  });
 }
 
 function useSearchQueryInputs(
@@ -383,16 +313,20 @@ export function useDocumentSearchQuery(
     let cancelled = false;
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
-    runSearchQueryEffect({
+    const request: SearchQueryRequest = {
       currentInputs,
       dispatchQuery,
-      engineClient,
       isCurrent: () => !cancelled && requestIdRef.current === requestId,
       limit,
       logError: (message, error) => appData.util.logError(message, error),
       offset,
       requestId,
-    });
+    };
+    if (currentInputs.hasActiveQuery) {
+      startActiveSearchRequest(request);
+    } else {
+      startEmptySearchRefresh(request);
+    }
 
     return () => {
       cancelled = true;
@@ -401,7 +335,6 @@ export function useDocumentSearchQuery(
     appData.infra.dbStatus,
     appData.util.logError,
     currentInputs,
-    engineClient,
     limit,
     offset,
   ]);

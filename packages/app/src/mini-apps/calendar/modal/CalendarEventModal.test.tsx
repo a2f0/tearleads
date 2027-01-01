@@ -9,6 +9,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useEffect } from "react";
+import {
+  makeCalendarItem,
+  makeCalendarSource,
+} from "../../../../test/helpers/calendar/calendarRows";
 import * as CalendarDocModule from "../../../document-types/calendar/useCalendarDocument";
 import { LogProvider } from "../../../providers/logging/LogProvider";
 import * as DocumentsProviderModule from "../../../stores/documents/DocumentsProvider";
@@ -35,48 +39,20 @@ function makeSource(
   title: string,
   canWrite = true,
 ): CalendarSourceRow {
-  return {
+  return makeCalendarSource({
     canWrite,
-    color: "blue",
-    containerId: "root-1",
-    containerName: "/",
-    description: null,
     documentId: `doc-${localId}`,
-    linkedContainerCount: 1,
     localId,
-    organizationId: "org-1",
-    timeZone: null,
     title,
-    updatedAt: "2026-06-01T00:00:00.000Z",
-  };
+  });
 }
 
-const SAMPLE_ITEM: CalendarItemRow = {
-  allDay: true,
-  calendarColor: "blue",
-  canWrite: true,
-  category: "event",
-  containerId: "root-1",
+const SAMPLE_ITEM = makeCalendarItem({
   documentId: "doc-cal-1",
-  documentKind: "calendar",
-  documentTitle: "Personal",
-  endDate: "2026-06-10",
-  endTime: null,
-  exdates: [],
   itemKey: "event:r1",
-  localId: "cal-1",
-  location: "",
-  notes: "",
-  repeat: "",
-  repeatInterval: 1,
-  repeatUntil: null,
   rowId: "r1",
-  startDate: "2026-06-10",
-  startTime: null,
-  timeZone: null,
   title: "Standup",
-  updatedAt: "2026-06-01T00:00:00.000Z",
-};
+});
 
 describe("CalendarEventModal hardening", () => {
   test("CalendarCreateEventModal does not silently fall back when the selected calendar disappears mid-draft", async () => {

@@ -12,12 +12,12 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import { EMPTY_BLOB_STORE } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
 import {
   createTestBlobReference,
   createTestBlobRow,
-  RoutedBlobBrowser,
-} from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
+  EMPTY_BLOB_STORE,
+} from "../../../../../test/helpers/explorer/blobBrowserFixtures";
+import { RoutedBlobBrowser } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 import type { ExplorerBlobInfoLoader } from "../../../../stores/explorer/blobInfo";
 import { BLOB_LIST_LABELS } from "../../../shared/blob-pick/blob-list/blobListLabels";
 import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";

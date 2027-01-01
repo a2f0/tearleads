@@ -14,7 +14,8 @@ import {
 } from "../../../../components/mini-app/MiniAppTable";
 import {
   getMiniAppVirtualFrameStyle,
-  MiniAppVirtualTableSpacerRow,
+  getMiniAppVirtualPadding,
+  MiniAppVirtualTableRows,
 } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../../components/shared/classNames";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
@@ -122,18 +123,12 @@ function ExplorerContainerItemTableBody(
     ...rowContext
   } = params;
   const status = getExplorerItemListStatus(params);
-  const topPadding = rowOffset * rowHeight;
-  const bottomPadding =
-    Math.max(0, totalCount - rowOffset - rows.length) * rowHeight;
 
   return (
-    <>
-      {topPadding > 0 ? (
-        <MiniAppVirtualTableSpacerRow
-          colSpan={columns.length}
-          height={topPadding}
-        />
-      ) : null}
+    <MiniAppVirtualTableRows
+      {...getMiniAppVirtualPadding(params)}
+      colSpan={columns.length}
+    >
       {rows.length > 0 ? (
         rows.map((row, localIndex) => (
           <ExplorerContainerItemTableRow
@@ -149,13 +144,7 @@ function ExplorerContainerItemTableBody(
           {status}
         </MiniAppTableEmptyRow>
       ) : null}
-      {bottomPadding > 0 ? (
-        <MiniAppVirtualTableSpacerRow
-          colSpan={columns.length}
-          height={bottomPadding}
-        />
-      ) : null}
-    </>
+    </MiniAppVirtualTableRows>
   );
 }
 

@@ -1,19 +1,12 @@
-import type {
-  ContainerNode,
-  DocumentIndexState,
-  DocumentSearchDocumentRow,
-  DocumentSearchResultRow,
-  DocumentSearchSort,
-  DocumentSearchSortKey,
-} from "@tearleads/client-sdk";
-import type { MouseEvent, ReactNode } from "react";
+import type { ContainerNode, DocumentIndexState } from "@tearleads/client-sdk";
+import type { ReactNode } from "react";
 import { MagnifyingGlassIcon } from "../../../components/icons/themedIcons";
 import { MiniAppStatePanel } from "../../../components/mini-app/MiniAppLayout";
-import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { SearchResultGrid } from "./SearchResultGrid";
 import { SearchResultTable } from "./SearchResultTable";
 import type { DisplayedSearchResults } from "./searchQueryMachine";
 import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
+import type { SearchResultHostProps } from "./searchResultViewProps";
 import type { SearchResultsViewport } from "./useSearchResultsViewport";
 
 export const SEARCH_EMPTY_ICON = (
@@ -24,31 +17,21 @@ export const SEARCH_EMPTY_ICON = (
  * The results area under a search box: the host's prompt until a query has
  * settled, a no-matches panel, or the matches in the chosen item view.
  */
-export function SearchResultsBody(props: {
-  readonly avatarUrlByLocalId: AvatarUrlById;
-  readonly backfillState: DocumentIndexState;
-  readonly contextRowKey: string | null;
-  readonly hasQuery: boolean;
-  readonly isSearching: boolean;
-  readonly noMatchesDescription: string;
-  readonly nodesById: ReadonlyMap<string, ContainerNode>;
-  readonly onFocusSearch?: (() => boolean) | undefined;
-  readonly onOpenContainer: (containerId: string) => void;
-  readonly onOpenDocument: (row: DocumentSearchDocumentRow) => void;
-  readonly onRowContextMenu: (
-    event: MouseEvent<HTMLElement>,
-    row: DocumentSearchResultRow,
-  ) => void;
-  readonly onSort: (key: DocumentSearchSortKey) => void;
-  readonly online: boolean;
-  /** Drawn before any query has settled. */
-  readonly prompt: ReactNode;
-  readonly results: DisplayedSearchResults;
-  /** Count the matches in the sort header, for a host with no count of its own. */
-  readonly showMatchCount?: boolean | undefined;
-  readonly sort: DocumentSearchSort;
-  readonly viewport: SearchResultsViewport;
-}) {
+export function SearchResultsBody(
+  props: SearchResultHostProps & {
+    readonly backfillState: DocumentIndexState;
+    readonly hasQuery: boolean;
+    readonly noMatchesDescription: string;
+    readonly nodesById: ReadonlyMap<string, ContainerNode>;
+    readonly online: boolean;
+    /** Drawn before any query has settled. */
+    readonly prompt: ReactNode;
+    readonly results: DisplayedSearchResults;
+    /** Count the matches in the sort header, for a host with no count of its own. */
+    readonly showMatchCount?: boolean | undefined;
+    readonly viewport: SearchResultsViewport;
+  },
+) {
   const { results, viewport } = props;
   // Keep the previously settled surface mounted while a fast local search is
   // in flight so typing or backspacing never swaps out the empty panel for a

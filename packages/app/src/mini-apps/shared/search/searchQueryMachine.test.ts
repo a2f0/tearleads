@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { DocumentSearchResultRow } from "@tearleads/client-sdk";
+import type { DocumentSearchSortKey } from "@tearleads/client-sdk";
+import { makeSearchDocumentRow } from "../../../../test/helpers/search/searchResultFixtures";
 import {
   getNextSearchSort,
   INITIAL_SEARCH_QUERY_STATE,
@@ -8,28 +9,12 @@ import {
   transitionSearchQueryState,
 } from "./searchQueryMachine";
 
-const SAMPLE_ROW: DocumentSearchResultRow = {
-  containerId: "folder-1",
-  documentId: null,
-  documentKind: "note",
-  itemKind: "document",
-  linkedContainerCount: 1,
-  localId: "doc-1",
-  matchSource: "word",
-  snippet: null,
-  syncState: {
-    category: null,
-    lastError: null,
-    pendingAttachmentBytes: 0,
-    pendingAttachmentCount: 0,
-    pendingUpdateCount: 0,
-    refusalCode: null,
-    status: "synced",
-  },
-  title: "Q4 Budget",
-  titleSegments: [{ highlighted: true, text: "Q4 Budget" }],
-  updatedAt: "2026-01-01T00:00:00.000Z",
-};
+const SAMPLE_ROW = makeSearchDocumentRow();
+
+const asc = (key: DocumentSearchSortKey) =>
+  ({ direction: "asc", key }) as const;
+const desc = (key: DocumentSearchSortKey) =>
+  ({ direction: "desc", key }) as const;
 
 describe("searchQueryMachine", () => {
   test("ignores stale resolve/fail events from superseded requests", () => {
@@ -118,24 +103,15 @@ describe("searchQueryMachine", () => {
   });
 
   test("toggles sort direction appropriately per sort key", () => {
-    expect(
-      getNextSearchSort({ direction: "asc", key: "relevance" }, "modified"),
-    ).toEqual({
-      direction: "desc",
-      key: "modified",
-    });
-    expect(
-      getNextSearchSort({ direction: "desc", key: "modified" }, "modified"),
-    ).toEqual({
-      direction: "asc",
-      key: "modified",
-    });
-    expect(
-      getNextSearchSort({ direction: "asc", key: "name" }, "relevance"),
-    ).toEqual({
-      direction: "asc",
-      key: "relevance",
-    });
+    expect(getNextSearchSort(asc("relevance"), "modified")).toEqual(
+      desc("modified"),
+    );
+    expect(getNextSearchSort(desc("modified"), "modified")).toEqual(
+      asc("modified"),
+    );
+    expect(getNextSearchSort(asc("name"), "relevance")).toEqual(
+      asc("relevance"),
+    );
   });
 
   test("checks window coverage strictly against the ready state and matching query token", () => {

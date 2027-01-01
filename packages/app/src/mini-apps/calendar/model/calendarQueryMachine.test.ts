@@ -1,51 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
+import {
+  makeCalendarItem,
+  makeCalendarSource,
+} from "../../../../test/helpers/calendar/calendarRows";
 import {
   INITIAL_CALENDAR_QUERY_STATE,
   transitionCalendarQueryState,
 } from "./calendarQueryMachine";
 
-const SAMPLE_SOURCE: CalendarSourceRow = {
-  canWrite: true,
-  color: "blue",
-  containerId: "root-1",
-  containerName: "/",
-  description: null,
-  documentId: null,
-  linkedContainerCount: 1,
-  localId: "cal-1",
-  organizationId: "org-1",
-  timeZone: null,
-  title: "Personal",
-  updatedAt: "2026-06-01T00:00:00.000Z",
-};
+const SAMPLE_SOURCE = makeCalendarSource();
 
-const SAMPLE_ITEM: CalendarItemRow = {
-  allDay: true,
-  calendarColor: "blue",
-  canWrite: true,
-  category: "event",
-  containerId: "root-1",
-  documentId: null,
-  documentKind: "calendar",
-  documentTitle: "Personal",
-  endDate: "2026-06-10",
-  endTime: null,
-  exdates: [],
+const SAMPLE_ITEM = makeCalendarItem({
   itemKey: "event:r1",
-  localId: "cal-1",
-  location: "",
-  notes: "",
-  repeat: "",
-  repeatInterval: 1,
-  repeatUntil: null,
   rowId: "r1",
-  startDate: "2026-06-10",
-  startTime: null,
-  timeZone: null,
   title: "Standup",
-  updatedAt: "2026-06-01T00:00:00.000Z",
-};
+});
 
 describe("calendarQueryMachine", () => {
   test("rejects stale query completions by requestId and clears data on reset", () => {

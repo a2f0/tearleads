@@ -2,6 +2,7 @@ import type {
   CompletedDownloadItem,
   DomainDownloadHistorySnapshot,
 } from "@tearleads/client-sdk";
+import { sameItems } from "../../utils/equality";
 
 export const EMPTY_DOWNLOAD_HISTORY_SNAPSHOT: DomainDownloadHistorySnapshot = {
   completed: [],
@@ -104,19 +105,6 @@ function areCompletedDownloadItemsEqual(
   }
 }
 
-function areCompletedDownloadListsEqual(
-  left: ReadonlyArray<CompletedDownloadItem>,
-  right: ReadonlyArray<CompletedDownloadItem>,
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((item, index) => {
-      const other = right[index];
-      return other !== undefined && areCompletedDownloadItemsEqual(item, other);
-    })
-  );
-}
-
 function resolveLoadedSnapshot(
   current: DomainDownloadHistorySnapshot,
   items: ReadonlyArray<CompletedDownloadItem>,
@@ -126,7 +114,7 @@ function resolveLoadedSnapshot(
       ? current
       : EMPTY_DOWNLOAD_HISTORY_SNAPSHOT;
   }
-  if (areCompletedDownloadListsEqual(current.completed, items)) {
+  if (sameItems(current.completed, items, areCompletedDownloadItemsEqual)) {
     return current;
   }
   return { completed: [...items] };
