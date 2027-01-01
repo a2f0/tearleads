@@ -71,6 +71,7 @@ function ContactsDetailRoute({
       entries={model.entries}
       importDraftContact={model.importDraftContact}
       importError={model.importError}
+      importing={model.isSubmitting}
       isAuthenticated={model.isAuthenticated}
       signInAction={<IdentityLinkSignIn />}
       onAreaContextMenu={model.contextMenuState.handleAreaContextMenu}

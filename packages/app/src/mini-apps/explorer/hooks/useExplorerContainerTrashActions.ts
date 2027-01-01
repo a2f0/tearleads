@@ -7,7 +7,7 @@ import type {
   PurgeDocumentResult,
 } from "@tearleads/client-sdk";
 import { ContainerPathTooDeepError } from "@tearleads/client-sdk";
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import {
   resolveDeleteToTrashTarget,
@@ -327,7 +327,8 @@ function useExplorerPurgeDocument(
     purgeDocument: purgeDocumentMutation,
     reportBackgroundError,
   } = params;
-  return useCallback(
+  const [purgingDocument, setPurgingDocument] = useState(false);
+  const purgeDocument = useCallback(
     async (documentId: string, currentContainerId: string) => {
       const selectSource = beginSelectionFollowUp();
       try {
@@ -349,6 +350,7 @@ function useExplorerPurgeDocument(
         }
 
         reportBackgroundError(null);
+        setPurgingDocument(true);
         const purgedDocument = await purgeDocumentMutation(
           documentId,
           currentContainerId,
@@ -368,6 +370,8 @@ function useExplorerPurgeDocument(
         appData.util.logError("Failed to purge explorer document", error);
         reportBackgroundError(EXPLORER_LABELS.purgeProgressPartialFailure);
         return null;
+      } finally {
+        setPurgingDocument(false);
       }
     },
     [
@@ -382,6 +386,7 @@ function useExplorerPurgeDocument(
       purgeDocumentMutation,
     ],
   );
+  return { purgeDocument, purgingDocument };
 }
 
 export function useExplorerDocumentTrashActions(
@@ -389,6 +394,6 @@ export function useExplorerDocumentTrashActions(
 ) {
   return {
     deleteDocument: useExplorerDeleteDocument(params),
-    purgeDocument: useExplorerPurgeDocument(params),
+    ...useExplorerPurgeDocument(params),
   };
 }

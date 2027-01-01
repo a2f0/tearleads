@@ -15,6 +15,7 @@ export function AttachmentActionButton({
   children,
   disabled = false,
   label,
+  loading = false,
   onClick,
   title,
 }: {
@@ -22,6 +23,7 @@ export function AttachmentActionButton({
   children?: ReactNode;
   disabled?: boolean;
   label: string;
+  loading?: boolean | undefined;
   onClick: () => void;
   title?: string | undefined;
 }) {
@@ -30,6 +32,7 @@ export function AttachmentActionButton({
       className="attachment-action-button"
       withIcon
       disabled={disabled}
+      loading={loading}
       onClick={onClick}
       aria-label={ariaLabel}
       title={title}

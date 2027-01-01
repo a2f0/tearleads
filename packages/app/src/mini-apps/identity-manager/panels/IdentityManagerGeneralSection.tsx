@@ -75,15 +75,32 @@ function IdentityDeveloperDetails({ model }: { model: IdentityManagerModel }) {
   );
 }
 
+/** Generates this device's keys, and says so while it runs. */
+function useGenerateKeyAction({
+  backupPrompt,
+  identity,
+}: IdentityManagerModel) {
+  const [generating, setGenerating] = useState(false);
+  const generateKey = async () => {
+    setGenerating(true);
+    try {
+      if (await identity.generateKey()) backupPrompt.identityCreated();
+    } finally {
+      setGenerating(false);
+    }
+  };
+  return { generateKey: () => void generateKey(), generating };
+}
+
 function getIdentitySectionActions(
   {
-    backupPrompt,
     canAuthenticate,
     identity,
     identityMutations,
     localKeyringLocked,
     registration,
   }: IdentityManagerModel,
+  { generateKey, generating }: ReturnType<typeof useGenerateKeyAction>,
   locked: boolean,
 ): IdentityActionToolbarProps {
   return {
@@ -91,10 +108,7 @@ function getIdentitySectionActions(
     canAuthenticate,
     canGenerateKey: !localKeyringLocked,
     canRegisterCurrentIdentity: registration.canRegisterCurrentIdentity,
-    generateKey: () =>
-      void identity.generateKey().then((created) => {
-        if (created) backupPrompt.identityCreated();
-      }),
+    generateKey,
     handleAuthenticate: async () => {
       await identityMutations.authenticate();
     },
@@ -104,7 +118,9 @@ function getIdentitySectionActions(
     identityBusy:
       locked || identity.identityTransitionInFlight
         ? "transition"
-        : identityMutations.identityBusy,
+        : generating
+          ? "generate"
+          : identityMutations.identityBusy,
   };
 }
 
@@ -119,12 +135,13 @@ export function IdentityManagerGeneralSection({
     model;
   const { isDeveloperMode } = useDeveloperMode();
   const progress = useAccountBootstrapProgress();
+  const generateKeyAction = useGenerateKeyAction(model);
   const { agree } = useLegalTermsAgreement();
   // Registering records agreement to the legal terms, so a Register that has
   // none yet shows them first, for the identity it was pressed for.
   const [agreeingFor, setAgreeingFor] = useState<string | null>(null);
   const actions = {
-    ...getIdentitySectionActions(model, locked),
+    ...getIdentitySectionActions(model, generateKeyAction, locked),
     handleRegisterIdentity: registration.legalTermsRequired
       ? async () => setAgreeingFor(identity.signingFingerprint)
       : identityMutations.handleRegisterIdentity,
