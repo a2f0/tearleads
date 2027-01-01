@@ -34,18 +34,16 @@ import {
 } from "./writerProjectionBatchCoalescer";
 
 interface ProjectionSlots<T> {
-  readonly cache: BoundedCache<Promise<T | null>>;
-  readonly inFlightResults: Map<string, InFlightWriterProjectionResult<T>>;
-}
-
-interface ProjectionRead<T> {
   readonly batchPath: string;
-  readonly cacheKey: string;
+  readonly cache: BoundedCache<Promise<T | null>>;
   readonly coalesce: (
+    id: string,
     stillCurrent: () => boolean,
     fallbackSingle: () => Promise<RequestResult<T>>,
   ) => Promise<RequestResult<T>>;
+  readonly inFlightResults: Map<string, InFlightWriterProjectionResult<T>>;
   readonly singleRead: (
+    id: string,
     options: RequestResultOptions,
   ) => Promise<RequestResult<T>>;
 }
@@ -68,14 +66,24 @@ export class WriterProjectionArea {
     this.noteDocumentBatchSlotParked =
       this.batchCoalescer.noteSiblingDocumentSlotParked;
     this.containers = {
+      batchPath: containerWriterProjectionsBatch.path,
       cache: context.containerWriterProjectionRequestsByContainerId,
+      coalesce: (id, stillCurrent, fallbackSingle) =>
+        this.batchCoalescer.readContainer(id, stillCurrent, fallbackSingle),
       inFlightResults:
         context.containerWriterProjectionResultsInFlightByContainerId,
+      singleRead: (id, readOptions) =>
+        singleContainerProjectionRead(context.runtime, { id }, readOptions),
     };
     this.documents = {
+      batchPath: documentWriterProjectionsBatch.path,
       cache: context.documentWriterProjectionRequestsByDocumentId,
+      coalesce: (id, stillCurrent, fallbackSingle) =>
+        this.batchCoalescer.readDocument(id, stillCurrent, fallbackSingle),
       inFlightResults:
         context.documentWriterProjectionResultsInFlightByDocumentId,
+      singleRead: (id, readOptions) =>
+        singleDocumentProjectionRead(context.runtime, id, readOptions),
     };
   }
 
@@ -84,11 +92,11 @@ export class WriterProjectionArea {
   // result otherwise, and reconcile the cache without ever clobbering an entry
   // that changed while the fetch was in flight.
   private writerProjectionResult<T>(
-    { cache, inFlightResults }: ProjectionSlots<T>,
-    read: ProjectionRead<T>,
+    slots: ProjectionSlots<T>,
+    cacheKey: string,
     options: RequestResultOptions,
   ): Promise<RequestResult<T>> {
-    const { batchPath, cacheKey, singleRead } = read;
+    const { batchPath, cache, inFlightResults, singleRead } = slots;
     // Request-affecting options make the response caller-specific: run the
     // request directly with the caller's options, join no shared fetch, and
     // never publish the outcome to the shared caches. Reporting-only and
@@ -99,6 +107,7 @@ export class WriterProjectionArea {
       options.retryOnSessionExpired !== undefined
     ) {
       return singleRead(
+        cacheKey,
         options.signal ? { ...options, [privateRead]: true } : options,
       );
     }
@@ -141,8 +150,8 @@ export class WriterProjectionArea {
         callers,
         invalidationStamp,
         resultPromise: this.fetchWriterProjectionResult(
-          cache,
-          read,
+          slots,
+          cacheKey,
           callers.current,
         ).finally(() => {
           if (inFlightResults.get(cacheKey) === entry) {
@@ -170,8 +179,8 @@ export class WriterProjectionArea {
   // so a projection an eviction (e.g. after a revoke) meant to drop is never
   // re-cached.
   private async fetchWriterProjectionResult<T>(
-    cache: BoundedCache<Promise<T | null>>,
-    { batchPath, cacheKey, coalesce, singleRead }: ProjectionRead<T>,
+    { batchPath, cache, coalesce, singleRead }: ProjectionSlots<T>,
+    cacheKey: string,
     stillCurrent: () => boolean,
   ): Promise<RequestResult<T>> {
     const session = this.context.runtime.responseRequest.sessionSignal?.();
@@ -200,8 +209,8 @@ export class WriterProjectionArea {
     // and taking only the joined scope is what guarantees nothing
     // request-affecting can be smuggled into the shared fetch.
     const invalidationStamp = cache.invalidationStamp(cacheKey);
-    const result = await coalesce(stillCurrent, () =>
-      singleRead({ reportErrors: false, stillCurrent }),
+    const result = await coalesce(cacheKey, stillCurrent, () =>
+      singleRead(cacheKey, { reportErrors: false, stillCurrent }),
     );
 
     // A retired fetch confirmed nothing, so it leaves the cache as it was.
@@ -248,30 +257,28 @@ export class WriterProjectionArea {
     });
   }
 
+  private primeProjection<T>(
+    slots: ProjectionSlots<T>,
+    describes: (value: unknown) => value is T,
+    label: string,
+    id: string,
+    projection: T,
+  ): void {
+    primeWriterProjectionSlot({
+      cache: slots.cache,
+      describes,
+      id,
+      inFlightResults: slots.inFlightResults,
+      label,
+      projection,
+    });
+  }
+
   getContainerWriterProjectionResult(
     containerId: string,
     options: RequestResultOptions = {},
   ): Promise<RequestResult<ContainerWriterProjectionResponse>> {
-    return this.writerProjectionResult(
-      this.containers,
-      {
-        batchPath: containerWriterProjectionsBatch.path,
-        cacheKey: containerId,
-        coalesce: (stillCurrent, fallbackSingle) =>
-          this.batchCoalescer.readContainer(
-            containerId,
-            stillCurrent,
-            fallbackSingle,
-          ),
-        singleRead: (readOptions) =>
-          singleContainerProjectionRead(
-            this.context.runtime,
-            { id: containerId },
-            readOptions,
-          ),
-      },
-      options,
-    );
+    return this.writerProjectionResult(this.containers, containerId, options);
   }
 
   queryContainerWriterProjections(
@@ -320,26 +327,7 @@ export class WriterProjectionArea {
     documentId: string,
     options: RequestResultOptions = {},
   ): Promise<RequestResult<DocumentWriterProjectionResponse>> {
-    return this.writerProjectionResult(
-      this.documents,
-      {
-        batchPath: documentWriterProjectionsBatch.path,
-        cacheKey: documentId,
-        coalesce: (stillCurrent, fallbackSingle) =>
-          this.batchCoalescer.readDocument(
-            documentId,
-            stillCurrent,
-            fallbackSingle,
-          ),
-        singleRead: (readOptions) =>
-          singleDocumentProjectionRead(
-            this.context.runtime,
-            documentId,
-            readOptions,
-          ),
-      },
-      options,
-    );
+    return this.writerProjectionResult(this.documents, documentId, options);
   }
 
   /**
@@ -357,14 +345,13 @@ export class WriterProjectionArea {
     documentId: string,
     projection: DocumentWriterProjectionResponse,
   ): void {
-    primeWriterProjectionSlot({
-      cache: this.documents.cache,
-      describes: documentWriterProjection.isResponseFor(documentId),
-      id: documentId,
-      inFlightResults: this.documents.inFlightResults,
-      label: "Document",
+    this.primeProjection(
+      this.documents,
+      documentWriterProjection.isResponseFor(documentId),
+      "Document",
+      documentId,
       projection,
-    });
+    );
   }
 
   /**
@@ -385,13 +372,12 @@ export class WriterProjectionArea {
     containerId: string,
     projection: ContainerWriterProjectionResponse,
   ): void {
-    primeWriterProjectionSlot({
-      cache: this.containers.cache,
-      describes: containerWriterProjection.isResponseFor(containerId),
-      id: containerId,
-      inFlightResults: this.containers.inFlightResults,
-      label: "Container",
+    this.primeProjection(
+      this.containers,
+      containerWriterProjection.isResponseFor(containerId),
+      "Container",
+      containerId,
       projection,
-    });
+    );
   }
 }

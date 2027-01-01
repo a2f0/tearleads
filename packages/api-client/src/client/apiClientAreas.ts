@@ -9,11 +9,14 @@ import { DocumentArea } from "./documents";
 import { IdentityArea } from "./identities";
 import { OrganizationArea } from "./organizations";
 import { PrincipalPolicyArea } from "./principalPolicies";
-import { RootAdminArea } from "./rootAdmin";
+import { createRootAdminArea, type RootAdminArea } from "./rootAdmin";
 import { SessionArea } from "./session";
-import { TransparencyArea } from "./transparency";
+import { createTransparencyArea, type TransparencyArea } from "./transparency";
 import { TwoFactorArea } from "./twoFactor";
-import { UserDeviceStateArea } from "./userDeviceStates";
+import {
+  createUserDeviceStateArea,
+  type UserDeviceStateArea,
+} from "./userDeviceStates";
 import { WriterProjectionArea } from "./writerProjections";
 
 /**
@@ -54,12 +57,12 @@ export abstract class ApiClientAreas implements ApiClientSelf {
     this.context = context;
     this.session = new SessionArea(context);
     this.twoFactor = new TwoFactorArea(context);
-    this.userDeviceStates = new UserDeviceStateArea(context);
+    this.userDeviceStates = createUserDeviceStateArea(context);
     this.identities = new IdentityArea(context, this);
     this.policies = new PrincipalPolicyArea(context, this);
     this.organizations = new OrganizationArea(context);
     this.billing = new BillingArea(context);
-    this.root = new RootAdminArea(context);
+    this.root = createRootAdminArea(context);
     this.containerWrites = new ContainerMutationArea(context, this);
     this.containerReads = new ContainerReadArea(context);
     this.projections = new WriterProjectionArea(context);
@@ -69,6 +72,6 @@ export abstract class ApiClientAreas implements ApiClientSelf {
       this.projections.noteDocumentBatchSlotParked,
     );
     this.blobs = new BlobArea(context);
-    this.transparency = new TransparencyArea(context);
+    this.transparency = createTransparencyArea(context);
   }
 }

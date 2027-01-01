@@ -57,9 +57,11 @@ type BatchItem<T> =
     };
 
 export class WriterProjectionBatchCoalescer {
-  private containerQueue: QueuedRead<ContainerWriterProjectionResponse>[] = [];
+  private readonly containerQueue: QueuedRead<ContainerWriterProjectionResponse>[] =
+    [];
   private containerFlushScheduled = false;
-  private documentQueue: QueuedRead<DocumentWriterProjectionResponse>[] = [];
+  private readonly documentQueue: QueuedRead<DocumentWriterProjectionResponse>[] =
+    [];
   private readonly documentFlusher = new SlotGatedBatchFlusher({
     getQueueLength: () => this.documentQueue.length,
     maxBatchItems: MAX_WRITER_PROJECTION_BATCH_ITEMS,
@@ -74,63 +76,64 @@ export class WriterProjectionBatchCoalescer {
 
   constructor(private readonly context: ApiClientContext) {}
 
-  /**
-   * Coalesce status-bearing `getContainerWriterProjectionResult` reads.
-   */
-  readContainer(
-    containerId: string,
+  private createQueuedReader<T>(
+    queue: QueuedRead<T>[],
+    batchOperation: Pick<HttpOperation, "method" | "path">,
+    batchPath: string,
+    schedule: () => void,
+  ): (
+    id: string,
     stillCurrent: () => boolean,
-    fallbackSingle: () => Promise<
-      RequestResult<ContainerWriterProjectionResponse>
-    >,
-  ): Promise<RequestResult<ContainerWriterProjectionResponse>> {
-    return new Promise((resolve) => {
-      this.containerQueue.push({
-        batchOperation: queryContainerWriterProjectionsOperation,
-        batchPath: containerWriterProjectionsBatch.path,
-        fallbackSingle,
-        id: containerId,
-        resolve,
-        stillCurrent,
-      });
-      if (!this.containerFlushScheduled) {
-        this.containerFlushScheduled = true;
-        queueMicrotask(() => {
-          this.containerFlushScheduled = false;
-          void this.flushQueue(
-            this.containerQueue.splice(0),
-            (ids, stillCurrentScope) =>
-              containerProjectionBatchRead(
-                this.context.runtime,
-                { targets: ids.map((id) => ({ id })) },
-                { reportErrors: false, stillCurrent: stillCurrentScope },
-              ),
-            (item) => item.containerId,
-          );
+    fallbackSingle: () => Promise<RequestResult<T>>,
+  ) => Promise<RequestResult<T>> {
+    return (id, stillCurrent, fallbackSingle) =>
+      new Promise((resolve) => {
+        queue.push({
+          batchOperation,
+          batchPath,
+          fallbackSingle,
+          id,
+          resolve,
+          stillCurrent,
         });
-      }
+        schedule();
+      });
+  }
+
+  private scheduleContainerFlush(): void {
+    if (this.containerFlushScheduled) return;
+    this.containerFlushScheduled = true;
+    queueMicrotask(() => {
+      this.containerFlushScheduled = false;
+      void this.flushQueue(
+        this.containerQueue.splice(0),
+        (ids, stillCurrentScope) =>
+          containerProjectionBatchRead(
+            this.context.runtime,
+            { targets: ids.map((id) => ({ id })) },
+            { reportErrors: false, stillCurrent: stillCurrentScope },
+          ),
+        (item) => item.containerId,
+      );
     });
   }
 
-  readDocument(
-    documentId: string,
-    stillCurrent: () => boolean,
-    fallbackSingle: () => Promise<
-      RequestResult<DocumentWriterProjectionResponse>
-    >,
-  ): Promise<RequestResult<DocumentWriterProjectionResponse>> {
-    return new Promise((resolve) => {
-      this.documentQueue.push({
-        batchOperation: queryDocumentWriterProjectionsOperation,
-        batchPath: documentWriterProjectionsBatch.path,
-        fallbackSingle,
-        id: documentId,
-        resolve,
-        stillCurrent,
-      });
-      this.documentFlusher.scheduleIfReady();
-    });
-  }
+  /**
+   * Coalesce status-bearing `getContainerWriterProjectionResult` reads.
+   */
+  readonly readContainer = this.createQueuedReader(
+    this.containerQueue,
+    queryContainerWriterProjectionsOperation,
+    containerWriterProjectionsBatch.path,
+    () => this.scheduleContainerFlush(),
+  );
+
+  readonly readDocument = this.createQueuedReader(
+    this.documentQueue,
+    queryDocumentWriterProjectionsOperation,
+    documentWriterProjectionsBatch.path,
+    () => this.documentFlusher.scheduleIfReady(),
+  );
 
   private drainAndFlushDocuments(): void {
     if (this.documentQueue.length === 0) return;
