@@ -33,6 +33,8 @@ function stripeDeps(routes: Readonly<Record<string, RouteSpec>>) {
   return { env: STRIPE_ENV, fetchImpl };
 }
 
+const EMPTY_LIST = { body: { data: [], has_more: false } } as const;
+
 function runRetire(routes: Readonly<Record<string, RouteSpec>>) {
   return retireCustomerCheckoutsAndCancelOrgSubscriptions(
     { customerId: CUSTOMER_ID, now: NOW, organizationId: ORG_ID },
@@ -40,11 +42,34 @@ function runRetire(routes: Readonly<Record<string, RouteSpec>>) {
   );
 }
 
+function runDirectCancel(
+  subscriptionId: string,
+  routes: Readonly<Record<string, RouteSpec>>,
+) {
+  return cancelDirectStoredSubscription(
+    { organizationId: ORG_ID, subscriptionId },
+    stripeDeps(routes),
+  );
+}
+
+function cancelRoute(
+  subscriptionId: string,
+  recorded: string[],
+): [string, RouteSpec] {
+  return [
+    `POST /v1/subscriptions/${subscriptionId}`,
+    () => {
+      recorded.push(subscriptionId);
+      return { body: { cancel_at: 1800000000, id: subscriptionId } };
+    },
+  ];
+}
+
 test("voids incomplete inline subscription invoice and skips foreign org subscriptions", async () => {
   const voidedInvoices: string[] = [];
   const cancelledSubs: string[] = [];
   const result = await runRetire({
-    "GET /v1/checkout/sessions": { body: { data: [], has_more: false } },
+    "GET /v1/checkout/sessions": EMPTY_LIST,
     "GET /v1/subscriptions": {
       body: {
         data: [
@@ -67,10 +92,7 @@ test("voids incomplete inline subscription invoice and skips foreign org subscri
       voidedInvoices.push("in_unpaid_1");
       return { body: { id: "in_unpaid_1", status: "void" } };
     },
-    "POST /v1/subscriptions/sub_foreign": () => {
-      cancelledSubs.push("sub_foreign");
-      return { body: { cancel_at: 1800000000, id: "sub_foreign" } };
-    },
+    ...Object.fromEntries([cancelRoute("sub_foreign", cancelledSubs)]),
   });
   expect(result).toEqual({ cancelledSubscription: false });
   expect(voidedInvoices).toEqual(["in_unpaid_1"]);
@@ -80,7 +102,7 @@ test("voids incomplete inline subscription invoice and skips foreign org subscri
 test("cancels at period end when payment wins the invoice-void race", async () => {
   const cancelledSubs: string[] = [];
   const result = await runRetire({
-    "GET /v1/checkout/sessions": { body: { data: [], has_more: false } },
+    "GET /v1/checkout/sessions": EMPTY_LIST,
     "GET /v1/invoices/in_paid_race": {
       body: { id: "in_paid_race", status: "paid" },
     },
@@ -108,10 +130,7 @@ test("cancels at period end when payment wins the invoice-void race", async () =
       body: { error: { message: "invoice paid" } },
       status: 400,
     },
-    "POST /v1/subscriptions/sub_raced_inline": () => {
-      cancelledSubs.push("sub_raced_inline");
-      return { body: { cancel_at: 1800000000, id: "sub_raced_inline" } };
-    },
+    ...Object.fromEntries([cancelRoute("sub_raced_inline", cancelledSubs)]),
   });
   expect(result).toEqual({ cancelledSubscription: true });
   expect(cancelledSubs).toEqual(["sub_raced_inline"]);
@@ -152,10 +171,7 @@ test("cancels at period end when payment wins the checkout-session-expire race",
       body: { error: { message: "already complete" } },
       status: 400,
     },
-    "POST /v1/subscriptions/sub_from_raced_cs": () => {
-      cancelledSubs.push("sub_from_raced_cs");
-      return { body: { cancel_at: 1800000000, id: "sub_from_raced_cs" } };
-    },
+    ...Object.fromEntries([cancelRoute("sub_from_raced_cs", cancelledSubs)]),
   });
   expect(result).toEqual({ cancelledSubscription: true });
   expect(cancelledSubs).toEqual(["sub_from_raced_cs"]);
@@ -177,7 +193,7 @@ test("fails closed with 502 when a completed Checkout Session is still settling 
           has_more: false,
         },
       },
-      "GET /v1/subscriptions": { body: { data: [], has_more: false } },
+      "GET /v1/subscriptions": EMPTY_LIST,
     }),
   ).rejects.toThrow(StripeApiError);
 });
@@ -199,30 +215,24 @@ test("fails closed with 502 when a completed Checkout Session subscription is mi
           has_more: false,
         },
       },
-      "GET /v1/subscriptions": { body: { data: [], has_more: false } },
+      "GET /v1/subscriptions": EMPTY_LIST,
     }),
   ).rejects.toThrow(StripeApiError);
 });
 
 test("cancelDirectStoredSubscription handles live cancellation, already-canceled terminal state, and foreign org isolation", async () => {
   const cancelled: string[] = [];
-  const live = await cancelDirectStoredSubscription(
-    { organizationId: ORG_ID, subscriptionId: "sub_direct_live" },
-    stripeDeps({
-      "GET /v1/subscriptions/sub_direct_live": {
-        body: {
-          customer: CUSTOMER_ID,
-          id: "sub_direct_live",
-          metadata: { orgId: ORG_ID },
-          status: "active",
-        },
-      },
-      "POST /v1/subscriptions/sub_direct_live": () => {
-        cancelled.push("sub_direct_live");
-        return { body: { cancel_at: 1800000000, id: "sub_direct_live" } };
-      },
-    }),
-  );
+  const subBody = (id: string, status: string, orgId = ORG_ID) => ({
+    body: { customer: CUSTOMER_ID, id, metadata: { orgId }, status },
+  });
+
+  const live = await runDirectCancel("sub_direct_live", {
+    "GET /v1/subscriptions/sub_direct_live": subBody(
+      "sub_direct_live",
+      "active",
+    ),
+    ...Object.fromEntries([cancelRoute("sub_direct_live", cancelled)]),
+  });
   expect(live).toEqual({
     cancelled: true,
     customerId: CUSTOMER_ID,
@@ -230,39 +240,28 @@ test("cancelDirectStoredSubscription handles live cancellation, already-canceled
   });
   expect(cancelled).toEqual(["sub_direct_live"]);
 
-  const terminal = await cancelDirectStoredSubscription(
-    { organizationId: ORG_ID, subscriptionId: "sub_direct_done" },
-    stripeDeps({
-      "GET /v1/subscriptions/sub_direct_done": {
-        body: {
-          customer: CUSTOMER_ID,
-          id: "sub_direct_done",
-          metadata: { orgId: ORG_ID },
-          status: "canceled",
-        },
-      },
+  expect(
+    await runDirectCancel("sub_direct_done", {
+      "GET /v1/subscriptions/sub_direct_done": subBody(
+        "sub_direct_done",
+        "canceled",
+      ),
     }),
-  );
-  expect(terminal).toEqual({
+  ).toEqual({
     cancelled: false,
     customerId: CUSTOMER_ID,
     verifiedTerminal: true,
   });
 
-  const foreign = await cancelDirectStoredSubscription(
-    { organizationId: ORG_ID, subscriptionId: "sub_foreign_direct" },
-    stripeDeps({
-      "GET /v1/subscriptions/sub_foreign_direct": {
-        body: {
-          customer: CUSTOMER_ID,
-          id: "sub_foreign_direct",
-          metadata: { orgId: OTHER_ORG_ID },
-          status: "active",
-        },
-      },
+  expect(
+    await runDirectCancel("sub_foreign_direct", {
+      "GET /v1/subscriptions/sub_foreign_direct": subBody(
+        "sub_foreign_direct",
+        "active",
+        OTHER_ORG_ID,
+      ),
     }),
-  );
-  expect(foreign).toEqual({
+  ).toEqual({
     cancelled: false,
     customerId: null,
     verifiedTerminal: false,
@@ -272,16 +271,10 @@ test("cancelDirectStoredSubscription handles live cancellation, already-canceled
 test("fails closed with 502 when a live subscription on the customer has missing or empty orgId metadata", async () => {
   await expect(
     runRetire({
-      "GET /v1/checkout/sessions": { body: { data: [], has_more: false } },
+      "GET /v1/checkout/sessions": EMPTY_LIST,
       "GET /v1/subscriptions": {
         body: {
-          data: [
-            {
-              id: "sub_missing_org_id",
-              metadata: {},
-              status: "active",
-            },
-          ],
+          data: [{ id: "sub_missing_org_id", metadata: {}, status: "active" }],
           has_more: false,
         },
       },
@@ -289,18 +282,15 @@ test("fails closed with 502 when a live subscription on the customer has missing
   ).rejects.toThrow(StripeApiError);
 
   await expect(
-    cancelDirectStoredSubscription(
-      { organizationId: ORG_ID, subscriptionId: "sub_empty_org_id" },
-      stripeDeps({
-        "GET /v1/subscriptions/sub_empty_org_id": {
-          body: {
-            customer: CUSTOMER_ID,
-            id: "sub_empty_org_id",
-            metadata: { orgId: "" },
-            status: "active",
-          },
+    runDirectCancel("sub_empty_org_id", {
+      "GET /v1/subscriptions/sub_empty_org_id": {
+        body: {
+          customer: CUSTOMER_ID,
+          id: "sub_empty_org_id",
+          metadata: { orgId: "" },
+          status: "active",
         },
-      }),
-    ),
+      },
+    }),
   ).rejects.toThrow(StripeApiError);
 });

@@ -144,25 +144,24 @@ type PlayReplacementVerificationResult =
   | { readonly kind: "not_found" }
   | { readonly kind: "unavailable" };
 
-async function searchSubscriptionsByStoreIdentifier(input: {
-  readonly fetchImpl: typeof fetch;
-  readonly identifier: string;
-  readonly projectId: string;
-  readonly secretKey: string;
-}): Promise<{
+interface PagedSubscriptionFetchResult {
   readonly complete: boolean;
   readonly items: ResolvedSubscription[];
-}> {
+  readonly notFoundOnFirstPage: boolean;
+}
+
+async function fetchBoundedSubscriptionPages(
+  initialPath: string,
+  secretKey: string,
+  fetchImpl: typeof fetch,
+  logLabel: string,
+): Promise<PagedSubscriptionFetchResult> {
   const headers = {
-    Authorization: `Bearer ${input.secretKey}`,
+    Authorization: `Bearer ${secretKey}`,
     Accept: "application/json",
   };
-  let path =
-    `/v2/projects/${encodeURIComponent(input.projectId)}/subscriptions` +
-    `?store_subscription_identifier=${encodeURIComponent(input.identifier)}` +
-    "&include_scheduled=true";
+  let path = initialPath;
   const items: ResolvedSubscription[] = [];
-  const { fetchImpl } = input;
   for (let page = 0; page < MAX_SUBSCRIPTION_PAGES; page++) {
     const response = await fetchImpl(`${REVENUECAT_API_ORIGIN}${path}`, {
       headers,
@@ -170,19 +169,38 @@ async function searchSubscriptionsByStoreIdentifier(input: {
     });
     if (!response.ok) {
       if (response.status !== 404) {
-        console.error(
-          `RevenueCat subscription identifier lookup failed with status ${response.status}`,
-        );
+        console.error(`${logLabel} failed with status ${response.status}`);
       }
-      return { complete: response.status === 404 && page === 0, items };
+      const notFoundOnFirstPage = response.status === 404 && page === 0;
+      return { complete: notFoundOnFirstPage, items, notFoundOnFirstPage };
     }
     const parsed = parseSubscriptionPage(await response.json());
     items.push(...parsed.subscriptions);
-    if (parsed.nextPage.kind === "invalid") return { complete: false, items };
-    if (parsed.nextPage.kind === "done") return { complete: true, items };
+    if (parsed.nextPage.kind === "invalid") {
+      return { complete: false, items, notFoundOnFirstPage: false };
+    }
+    if (parsed.nextPage.kind === "done") {
+      return { complete: true, items, notFoundOnFirstPage: false };
+    }
     path = parsed.nextPage.path;
   }
-  return { complete: false, items };
+  return { complete: false, items, notFoundOnFirstPage: false };
+}
+
+function searchSubscriptionsByStoreIdentifier(
+  projectId: string,
+  secretKey: string,
+  identifier: string,
+  fetchImpl: typeof fetch,
+): Promise<PagedSubscriptionFetchResult> {
+  return fetchBoundedSubscriptionPages(
+    `/v2/projects/${encodeURIComponent(projectId)}/subscriptions` +
+      `?store_subscription_identifier=${encodeURIComponent(identifier)}` +
+      "&include_scheduled=true",
+    secretKey,
+    fetchImpl,
+    "RevenueCat subscription identifier lookup",
+  );
 }
 
 /** Confirms that two Play order identifiers belong to one RevenueCat subscription. */
@@ -201,16 +219,18 @@ export async function verifyRevenueCatPlaySubscriptionReplacement(
   const fetchImpl = deps.fetchImpl ?? fetch;
   try {
     const [predecessor, replacement] = await Promise.all([
-      searchSubscriptionsByStoreIdentifier({
+      searchSubscriptionsByStoreIdentifier(
+        credentials.projectId,
+        credentials.secretKey,
+        input.predecessorSubscriptionId,
         fetchImpl,
-        identifier: input.predecessorSubscriptionId,
-        ...credentials,
-      }),
-      searchSubscriptionsByStoreIdentifier({
+      ),
+      searchSubscriptionsByStoreIdentifier(
+        credentials.projectId,
+        credentials.secretKey,
+        input.replacementSubscriptionId,
         fetchImpl,
-        identifier: input.replacementSubscriptionId,
-        ...credentials,
-      }),
+      ),
     ]);
     if (!predecessor.complete || !replacement.complete) {
       return { kind: "unavailable" };
@@ -350,43 +370,19 @@ async function fetchCustomerSubscriptions(
   secretKey: string,
   fetchImpl: typeof fetch,
 ): Promise<CustomerSubscriptionsResult> {
-  const headers = {
-    Authorization: `Bearer ${secretKey}`,
-    Accept: "application/json",
+  const { complete, items, notFoundOnFirstPage } =
+    await fetchBoundedSubscriptionPages(
+      `/v2/projects/${encodeURIComponent(projectId)}` +
+        `/customers/${encodeURIComponent(appUserId)}/subscriptions`,
+      secretKey,
+      fetchImpl,
+      "RevenueCat customer subscription lookup",
+    );
+  return {
+    subscriptions: items,
+    complete,
+    customerMissing: notFoundOnFirstPage,
   };
-  let path =
-    `/v2/projects/${encodeURIComponent(projectId)}` +
-    `/customers/${encodeURIComponent(appUserId)}/subscriptions`;
-  const subscriptions: ResolvedSubscription[] = [];
-
-  for (let page = 0; page < MAX_SUBSCRIPTION_PAGES; page++) {
-    const response = await fetchImpl(`${REVENUECAT_API_ORIGIN}${path}`, {
-      headers,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      if (response.status !== 404) {
-        console.error(
-          `RevenueCat customer subscription lookup failed with status ${response.status}`,
-        );
-      }
-      return {
-        subscriptions,
-        complete: response.status === 404 && page === 0,
-        customerMissing: response.status === 404 && page === 0,
-      };
-    }
-    const parsed = parseSubscriptionPage(await response.json());
-    subscriptions.push(...parsed.subscriptions);
-    if (parsed.nextPage.kind === "invalid") {
-      return { subscriptions, complete: false, customerMissing: false };
-    }
-    if (parsed.nextPage.kind === "done") {
-      return { subscriptions, complete: true, customerMissing: false };
-    }
-    path = parsed.nextPage.path;
-  }
-  return { subscriptions, complete: false, customerMissing: false };
 }
 
 /** Fetches the org's RevenueCat management URL, degrading softly to null. */

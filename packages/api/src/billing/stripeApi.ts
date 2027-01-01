@@ -6,7 +6,6 @@
  * receipt association. HTTP plumbing is in stripeHttp.ts.
  */
 
-import { getSyncBillingTierForSeatCount } from "@tearleads/validators/billing";
 import {
   initialOrgSubscriptionScan,
   type OrgSubscriptionScan,
@@ -28,7 +27,10 @@ import {
   StripeApiError,
   stripeRequest,
 } from "./stripeHttp";
-import { getStripeSyncOption } from "./stripePrice";
+import {
+  getStripeSyncOption,
+  resolveConfiguredCheckoutTier,
+} from "./stripePrice";
 import { findInStripeSubscriptionSearch } from "./stripeSubscriptionSearch";
 
 export {
@@ -239,19 +241,14 @@ export async function createSyncSubscription(
   input: StripeSubscriptionCheckoutInput,
   deps: StripeApiDeps = {},
 ): Promise<StripeCheckoutOutcome | null> {
-  const tier = getSyncBillingTierForSeatCount(input.seatQuantity);
-  if (!tier) {
-    throw new RangeError("Stripe checkout seat count has no available tier");
-  }
-  const option = await getStripeSyncOption(tier.id, deps);
-  if (!option) {
+  const resolved = await resolveConfiguredCheckoutTier(
+    input.seatQuantity,
+    deps,
+  );
+  if (!resolved) {
     return null;
   }
-  const syncPriceId = option.priceId;
-  const { fetchImpl, secretKey } = resolveDeps(deps);
-  if (!secretKey) {
-    return null;
-  }
+  const { fetchImpl, secretKey, syncPriceId, tier } = resolved;
 
   const scan = await findOrgSubscription(
     input.organizationId,

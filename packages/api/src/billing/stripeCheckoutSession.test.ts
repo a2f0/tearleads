@@ -7,6 +7,16 @@ import {
 } from "../../test/helpers/billing/stripePayloadFetch";
 import { createCheckoutSession } from "./stripeCheckoutSession";
 
+const BASE_CHECKOUT = {
+  checkoutAttemptId: "attempt-hosted-1",
+  customerId: "cus_1",
+  expiresAt: new Date("2030-01-01T00:45:00.000Z"),
+  userId: "user-1",
+  organizationId: "org-1",
+  returnUrl: "https://app.example/billing",
+  seatQuantity: 1,
+};
+
 test("createCheckoutSession stamps org metadata onto the subscription", async () => {
   const { fetchImpl, requests } = fakeFetch([
     { body: VALID_TEAM_5_PRICE },
@@ -15,11 +25,7 @@ test("createCheckoutSession stamps org metadata onto the subscription", async ()
 
   const session = await createCheckoutSession(
     {
-      checkoutAttemptId: "attempt-hosted-1",
-      customerId: "cus_1",
-      expiresAt: new Date("2030-01-01T00:45:00.000Z"),
-      userId: "user-1",
-      organizationId: "org-1",
+      ...BASE_CHECKOUT,
       returnUrl: "https://app.example/billing?tab=events",
       seatQuantity: 2,
     },
@@ -63,18 +69,7 @@ test("createCheckoutSession is null without price/secret config", async () => {
   const { fetchImpl, requests } = fakeFetch([]);
 
   expect(
-    await createCheckoutSession(
-      {
-        checkoutAttemptId: "attempt-hosted-1",
-        customerId: "cus_1",
-        expiresAt: new Date("2030-01-01T00:45:00.000Z"),
-        userId: "user-1",
-        organizationId: "org-1",
-        returnUrl: "https://app.example/billing",
-        seatQuantity: 1,
-      },
-      { env: {}, fetchImpl },
-    ),
+    await createCheckoutSession(BASE_CHECKOUT, { env: {}, fetchImpl }),
   ).toBeNull();
   expect(requests).toHaveLength(0);
 });
@@ -86,13 +81,9 @@ test("createCheckoutSession passes an unparseable return url through unchanged",
   ]);
   await createCheckoutSession(
     {
+      ...BASE_CHECKOUT,
       checkoutAttemptId: "attempt-hosted-2",
-      customerId: "cus_1",
-      expiresAt: new Date("2030-01-01T00:45:00.000Z"),
-      userId: "user-1",
-      organizationId: "org-1",
       returnUrl: "not a url",
-      seatQuantity: 1,
     },
     { env: ENV, fetchImpl },
   );

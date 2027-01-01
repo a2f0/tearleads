@@ -27,22 +27,35 @@ const EXPIRED = {
   latest_invoice: "in_expired",
 };
 
+function runWithListedItems<T>(
+  items: unknown[],
+  extra: Array<{ status?: number; body: unknown }>,
+  run: (fetchImpl: typeof fetch) => Promise<T>,
+) {
+  const { fetchImpl, requests } = recordingStripeFetch([
+    { body: { data: items, has_more: false } },
+    ...extra,
+  ]);
+  return { result: run(fetchImpl), requests };
+}
+
 function voidWith(
   subscriptions: unknown[],
   extra: Array<{ status?: number; body: unknown }> = [],
   stillReserved = true,
 ) {
-  const { fetchImpl, requests } = recordingStripeFetch([
-    { body: { data: subscriptions, has_more: false } },
-    ...extra,
-  ]);
-  const voided = voidStaleInlineCheckouts(
-    {
-      customerId: "cus_1",
-      currentAttemptId: "attempt-current",
-      stillReserved: async () => stillReserved,
-    },
-    { env: ENV, fetchImpl },
+  const { result: voided, requests } = runWithListedItems(
+    subscriptions,
+    extra,
+    (fetchImpl) =>
+      voidStaleInlineCheckouts(
+        {
+          customerId: "cus_1",
+          currentAttemptId: "attempt-current",
+          stillReserved: async () => stillReserved,
+        },
+        { env: ENV, fetchImpl },
+      ),
   );
   return { requests, voided };
 }
@@ -152,18 +165,19 @@ function expireWith(
   extra: Array<{ status?: number; body: unknown }> = [],
   stillReserved = true,
 ) {
-  const { fetchImpl, requests } = recordingStripeFetch([
-    { body: { data: sessions, has_more: false } },
-    ...extra,
-  ]);
-  const expired = expireStaleCheckoutSessions(
-    {
-      customerId: "cus_1",
-      currentAttemptId: "attempt-current",
-      now: NOW,
-      stillReserved: async () => stillReserved,
-    },
-    { env: ENV, fetchImpl },
+  const { result: expired, requests } = runWithListedItems(
+    sessions,
+    extra,
+    (fetchImpl) =>
+      expireStaleCheckoutSessions(
+        {
+          customerId: "cus_1",
+          currentAttemptId: "attempt-current",
+          now: NOW,
+          stillReserved: async () => stillReserved,
+        },
+        { env: ENV, fetchImpl },
+      ),
   );
   return { expired, requests };
 }

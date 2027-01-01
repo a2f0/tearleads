@@ -36,25 +36,28 @@ test("a cancellation without a resolved date still reports success", async () =>
   ).toEqual({ cancelAt: null });
 });
 
+function findLiveWith(items: unknown[]) {
+  const { fetchImpl, requests } = fakeFetch([{ body: { data: items } }]);
+  return {
+    found: findLiveOrgSubscription("org-1", { env: ENV, fetchImpl }),
+    requests,
+  };
+}
+
 test("findLiveOrgSubscription returns the live sub_ and its customer", async () => {
-  const { fetchImpl, requests } = fakeFetch([
+  const { found, requests } = findLiveWith([
     {
-      body: {
-        data: [
-          {
-            id: "sub_live",
-            status: "active",
-            customer: "cus_1",
-            metadata: { orgId: "org-1", userId: "user-1" },
-          },
-        ],
-      },
+      id: "sub_live",
+      status: "active",
+      customer: "cus_1",
+      metadata: { orgId: "org-1", userId: "user-1" },
     },
   ]);
 
-  const found = await findLiveOrgSubscription("org-1", { env: ENV, fetchImpl });
-
-  expect(found).toEqual({ subscriptionId: "sub_live", customerId: "cus_1" });
+  expect(await found).toEqual({
+    subscriptionId: "sub_live",
+    customerId: "cus_1",
+  });
   // Resolved by searching on our own orgId metadata, not a stored id.
   expect(requests[0]?.url).toContain("/v1/subscriptions/search");
   expect(requests[0]?.url).toContain(encodeURIComponent("metadata['orgId']"));
@@ -62,47 +65,31 @@ test("findLiveOrgSubscription returns the live sub_ and its customer", async () 
 
 test("findLiveOrgSubscription ignores an incomplete-only result", async () => {
   // An abandoned checkout: nothing is billing, so there is nothing to manage.
-  const { fetchImpl } = fakeFetch([
+  const { found } = findLiveWith([
     {
-      body: {
-        data: [
-          {
-            id: "sub_incomplete",
-            status: "incomplete",
-            customer: "cus_1",
-            metadata: { orgId: "org-1" },
-          },
-        ],
-      },
+      id: "sub_incomplete",
+      status: "incomplete",
+      customer: "cus_1",
+      metadata: { orgId: "org-1" },
     },
   ]);
 
-  expect(
-    await findLiveOrgSubscription("org-1", { env: ENV, fetchImpl }),
-  ).toBeNull();
+  expect(await found).toBeNull();
 });
 
 test("findLiveOrgSubscription rejects a result whose metadata names another org", async () => {
   // Defense-in-depth over the metadata search: never hand back a customer
   // whose Billing Portal would expose an unrelated org's subscriptions.
-  const { fetchImpl } = fakeFetch([
+  const { found } = findLiveWith([
     {
-      body: {
-        data: [
-          {
-            id: "sub_other",
-            status: "active",
-            customer: "cus_other",
-            metadata: { orgId: "org-2" },
-          },
-        ],
-      },
+      id: "sub_other",
+      status: "active",
+      customer: "cus_other",
+      metadata: { orgId: "org-2" },
     },
   ]);
 
-  expect(
-    await findLiveOrgSubscription("org-1", { env: ENV, fetchImpl }),
-  ).toBeNull();
+  expect(await found).toBeNull();
 });
 
 test("findLiveOrgSubscription is null without a secret key", async () => {

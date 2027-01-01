@@ -1,15 +1,19 @@
 import {
   getSyncBillingTier,
+  getSyncBillingTierForSeatCount,
+  type SyncBillingTier,
   type SyncBillingTierId,
 } from "@tearleads/validators/billing";
 import { z } from "zod";
 import {
   positiveIntegerSchema,
+  priceFieldsBaseSchema,
   providerFieldSchema,
   providerResponseSchema,
   providerStringSchema,
   readProviderField,
   readProviderObject,
+  recurringFieldsSchema,
 } from "./providerPayloadSchema";
 import { resolveDeps, type StripeApiDeps, stripeRequest } from "./stripeHttp";
 
@@ -29,18 +33,9 @@ export interface StripeSyncOption {
 }
 
 /** Price fields are read one by one so a mismatch log shows each readable one. */
-const priceFieldsSchema = z.looseObject({
+const priceFieldsSchema = priceFieldsBaseSchema.extend({
   active: providerFieldSchema,
-  currency: providerFieldSchema,
-  id: providerFieldSchema,
   product: providerFieldSchema,
-  recurring: providerFieldSchema,
-  unit_amount: providerFieldSchema,
-});
-
-const recurringFieldsSchema = z.looseObject({
-  interval: providerFieldSchema,
-  interval_count: providerFieldSchema,
 });
 
 const expandedProductSchema = z.looseObject({
@@ -152,4 +147,32 @@ export async function getStripeSyncOption(
     interval,
     intervalCount,
   };
+}
+
+/**
+ * Resolves the billing tier, validated Stripe Price ID, and Stripe HTTP config
+ * for a checkout seat quantity, or returns null when Stripe is unconfigured.
+ */
+export async function resolveConfiguredCheckoutTier(
+  seatQuantity: number,
+  deps: StripeApiDeps,
+): Promise<{
+  readonly fetchImpl: typeof fetch;
+  readonly secretKey: string;
+  readonly syncPriceId: string;
+  readonly tier: SyncBillingTier;
+} | null> {
+  const tier = getSyncBillingTierForSeatCount(seatQuantity);
+  if (!tier) {
+    throw new RangeError("Stripe checkout seat count has no available tier");
+  }
+  const option = await getStripeSyncOption(tier.id, deps);
+  if (!option) {
+    return null;
+  }
+  const { fetchImpl, secretKey } = resolveDeps(deps);
+  if (!secretKey) {
+    return null;
+  }
+  return { fetchImpl, secretKey, syncPriceId: option.priceId, tier };
 }
