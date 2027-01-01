@@ -16,7 +16,7 @@ import {
   servesEnvelopeTo,
   wrapField,
 } from "../../../test/helpers/containers/containerKekLog";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "../../../test/helpers/keyingWriterProjectionRevoke";
 import { registeredUser } from "../../../test/helpers/registerUser";

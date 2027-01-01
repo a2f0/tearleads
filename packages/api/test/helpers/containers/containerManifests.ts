@@ -7,10 +7,10 @@ import {
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import type { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import invariant from "invariant";
 import { storeVerifiedAccessManifest } from "../../../src/access/write/accessManifestStore";
 import {
   asVerifiedContainerManifest,
+  createdContainerState,
   createManifestBundle,
   signAccessEventForTest,
 } from "./containerEventWire";
@@ -62,7 +62,7 @@ export async function storeChildContainerAccessManifest(input: {
     referencedPrincipalHeads,
     referencedUserDeviceHeads,
   };
-  const verifiedEvent = await signAccessEventForTest({
+  const event = await signAccessEventForTest({
     body,
     dependencyManifestHashes: input.dependencyManifestHashes,
     objectId: input.childContainerId,
@@ -73,26 +73,13 @@ export async function storeChildContainerAccessManifest(input: {
     signer: input.owner,
     signerDeviceId: `signing-key:${input.owner.fingerprint}`,
   });
-  invariant(verifiedEvent.ok, "expected valid signed child container event");
   const bundle = await createManifestBundle(
-    {
-      containerKeyPublicKey,
-      systemSlot: input.systemSlot ?? null,
-      version: 1,
+    createdContainerState(body, {
       containerId: input.childContainerId,
+      eventHash: event.eventHash,
       organizationId: input.organizationId,
-      epoch: 1,
-      previousManifestHash: null,
-      eventHash: verifiedEvent.value.eventHash,
-      parentContainerId: input.parentContainerId,
-      parentManifestHash: input.parentManifestHash,
-      metadataDocumentId: input.metadataDocumentId,
-      containerKeyEpochId,
-      directGrants,
-      referencedPrincipalHeads,
-      referencedUserDeviceHeads,
-    },
-    verifiedEvent.value,
+    }),
+    event,
   );
 
   await storeVerifiedAccessManifest(

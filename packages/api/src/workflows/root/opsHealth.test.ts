@@ -271,12 +271,19 @@ test("upcoming sections cover the next seven days, soonest first", async () => {
     purgeAfter: at(8 * DAY),
     status: "disabled",
   });
+  // The dates of an earlier trial or lapse do not count once it is active.
+  const paying = await organization({
+    purgeAfter: at(DAY),
+    status: "active",
+    trialEndsAt: at(DAY),
+  });
 
   const { purgesDue, trialsEnding } = await loadRootOpsHealthReport(db, NOW);
   const trials = ids(trialsEnding.rows);
   expect(trials).toEqual(expect.arrayContaining([trialSooner, trialSoon]));
   expect(trials.indexOf(trialSooner)).toBeLessThan(trials.indexOf(trialSoon));
   expect(trials).not.toContain(trialLater);
+  expect(trials).not.toContain(paying);
   expect(
     purgesDue.rows.find((row) => row.organizationId === purgeSoon),
   ).toEqual({
@@ -285,6 +292,7 @@ test("upcoming sections cover the next seven days, soonest first", async () => {
     purgeAfter: at(6 * DAY).toISOString(),
   });
   expect(ids(purgesDue.rows)).not.toContain(purgeLater);
+  expect(ids(purgesDue.rows)).not.toContain(paying);
 });
 
 test("each section stops at its limit and says so", async () => {

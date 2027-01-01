@@ -4,8 +4,6 @@ import {
   authorUserDeviceState,
   generateUserDeviceKeys,
   type UserDeviceKeys,
-  type UserDeviceStateLink,
-  verifyUserDeviceChain,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
@@ -24,7 +22,7 @@ import {
   witnessCurrentFrontierForTest,
 } from "../../src/workflows/transparency/sequencerWitness.testFixtures";
 import { RFC6962_EMPTY_TREE_HASH } from "../../src/workflows/transparency/tileEngine";
-import { fetchUserDeviceChain } from "./api";
+import { servedDeviceChain } from "./auth/servedDeviceChain";
 import { submitAddOrganizationMember } from "./organizations/organizationGroupPolicyCommit";
 import { registerAndAuthenticateWithOrganization } from "./registerUser";
 
@@ -95,25 +93,8 @@ async function enrollSecondaryDevice(
   device2: UserDeviceKeys,
   apiOrigin: string,
 ): Promise<void> {
-  const chainRes = await fetchUserDeviceChain(user.userId, user.token);
-  invariant(
-    chainRes.status === 200,
-    `device chain fetch failed: ${chainRes.status}`,
-  );
-  const served = (await chainRes.json()) as { links: UserDeviceStateLink[] };
-  const identity = {
-    userId: user.userId,
-    rootSigningPublicKey: user.signing.signingPublicKey,
-    rootRecoveryPublicKey: user.kem.publicKey,
-  };
-  const verified = await verifyUserDeviceChain({
-    identity,
-    links: served.links,
-  });
-  invariant(verified.ok, "expected valid genesis device chain");
   const authored = await authorUserDeviceState({
-    identity,
-    progress: verified.value,
+    ...(await servedDeviceChain(user)),
     addDevices: [
       {
         deviceId: device2.deviceId,

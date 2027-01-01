@@ -1,6 +1,7 @@
 import type {
   ContainerAccessEventBody,
   ContainerAccessManifestState,
+  ContainerCreateAccessEventBody,
   ContainerGrantPrincipalHead,
   ContainerKekKeyring,
   ContainerKekPredecessorBridge,
@@ -20,6 +21,7 @@ import { principalPolicyRefs } from "../principals/principalPolicyRefs";
 import {
   asVerifiedContainerManifest,
   type ContainerEventSigner,
+  createdContainerState,
   createManifestBundle,
   loadPrincipalPoliciesForContainerPaths,
   uniqueManifestHashes,
@@ -49,25 +51,19 @@ export async function assembleContainerCreateRequest(input: {
   readonly userRecipientKeys?: readonly ContainerUserRecipientKey[];
 }): Promise<ContainerMutationRequest> {
   const parent = asVerifiedContainerManifest(input.parent);
-  const parentManifestHash =
-    input.parentManifestHash ?? input.parent.manifestHash;
-  const directGrants = input.directGrants ?? [];
-  const referencedUserDeviceHeads = input.referencedUserDeviceHeads ?? [];
-  const containerKeyPublicKey = containerWrappingPublicKeyForTest(
-    input.containerKeyEpochId,
-  );
-  const systemSlot = input.systemSlot ?? null;
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey,
-    systemSlot,
+  const body: ContainerCreateAccessEventBody = {
+    containerKeyPublicKey: containerWrappingPublicKeyForTest(
+      input.containerKeyEpochId,
+    ),
+    systemSlot: input.systemSlot ?? null,
     eventType: "container.create",
     parentContainerId: parent.state.containerId,
-    parentManifestHash,
+    parentManifestHash: input.parentManifestHash ?? input.parent.manifestHash,
     metadataDocumentId: input.metadataDocumentId,
     containerKeyEpochId: input.containerKeyEpochId,
-    directGrants,
+    directGrants: input.directGrants ?? [],
     referencedPrincipalHeads: [],
-    referencedUserDeviceHeads,
+    referencedUserDeviceHeads: input.referencedUserDeviceHeads ?? [],
   };
   const event = await input.signEvent({
     body,
@@ -78,23 +74,11 @@ export async function assembleContainerCreateRequest(input: {
     signer: input.signer,
   });
   const bundle = await createManifestBundle(
-    {
-      containerKeyPublicKey,
-      systemSlot,
-      version: 1,
+    createdContainerState(body, {
       containerId: input.containerId,
-      organizationId: parent.state.organizationId,
-      epoch: 1,
-      previousManifestHash: null,
       eventHash: event.eventHash,
-      parentContainerId: parent.state.containerId,
-      parentManifestHash,
-      metadataDocumentId: input.metadataDocumentId,
-      containerKeyEpochId: input.containerKeyEpochId,
-      directGrants,
-      referencedPrincipalHeads: [],
-      referencedUserDeviceHeads,
-    },
+      organizationId: parent.state.organizationId,
+    }),
     event,
   );
   const keyEpoch = createContainerKeyEpoch({
@@ -124,60 +108,100 @@ export async function assembleContainerCreateRequest(input: {
   };
 }
 
-export async function assembleContainerGrantRequest(input: {
+/** The committed head a mutation signs over, and who signs it. */
+interface SignedHead {
+  readonly dependencyManifestHashes?: readonly string[];
+  readonly previous: AccessManifestBundleWire;
+  readonly previousContainerPath: readonly AccessManifestBundleWire[];
+  readonly previousKekState: VerifiedContainerKekState;
+  readonly principalPolicies: readonly VerifiedPrincipalPolicy[];
+  readonly signEvent: ContainerEventSigner;
+  readonly signer: TestUser;
+  readonly userRecipientKeys: readonly ContainerUserRecipientKey[];
+}
+
+/** Signs `body` over the head, which leaves its state with `changes`. */
+async function signNextHead(
+  input: SignedHead,
+  body: ContainerAccessEventBody,
+  dependencyPath: readonly AccessManifestBundleWire[],
+  changes: Partial<ContainerAccessManifestState>,
+) {
+  const { state } = asVerifiedContainerManifest(input.previous);
+  const previousManifestHash = input.previous.manifestHash;
+  const event = await input.signEvent({
+    body,
+    dependencyManifestHashes:
+      input.dependencyManifestHashes ?? uniqueManifestHashes(dependencyPath),
+    objectId: state.containerId,
+    organizationId: state.organizationId,
+    previousManifestHash,
+    signer: input.signer,
+  });
+  const bundle = await createManifestBundle(
+    {
+      ...state,
+      ...changes,
+      epoch: state.epoch + 1,
+      previousManifestHash,
+      eventHash: event.eventHash,
+    },
+    event,
+  );
+  return {
+    bundle,
+    signedRequest: {
+      event: event.event as unknown as WireRecord,
+      body: body as unknown,
+      expectedManifestHash: bundle.manifestHash,
+      previousManifestRef: containerManifestRef(input.previous),
+      previousContainerPathRefs: containerManifestRefs(
+        input.previousContainerPath,
+      ),
+      principalPolicyRefs: principalPolicyRefs(input.principalPolicies),
+      userRecipientKeys: input.userRecipientKeys as unknown as WireRecord[],
+    },
+  };
+}
+
+interface ContainerGrantRequestInput extends SignedHead {
   readonly buildWraps: (
     manifestHash: string,
   ) => readonly ContainerKeyWrap[] | Promise<readonly ContainerKeyWrap[]>;
   readonly containerManifestHistory?: readonly AccessManifestBundleWire[];
-  readonly dependencyManifestHashes?: readonly string[];
   readonly directGrants?: ContainerAccessManifestState["directGrants"];
   readonly grant: Extract<
     ContainerAccessEventBody,
     { eventType: "container.grant" }
   >["grant"];
   readonly parentKekState: VerifiedContainerKekState | null;
-  readonly previous: AccessManifestBundleWire;
-  readonly previousContainerPath: readonly AccessManifestBundleWire[];
-  readonly previousKekState: VerifiedContainerKekState;
-  readonly principalPolicies: readonly VerifiedPrincipalPolicy[];
   readonly referencedPrincipalHead: ContainerGrantPrincipalHead | null;
   readonly referencedPrincipalHeads?: ContainerAccessManifestState["referencedPrincipalHeads"];
   readonly referencedUserDeviceHead:
     | ContainerAccessManifestState["referencedUserDeviceHeads"][number]
     | null;
   readonly referencedUserDeviceHeads?: ContainerAccessManifestState["referencedUserDeviceHeads"];
-  readonly signEvent: ContainerEventSigner;
-  readonly signer: TestUser;
-  readonly userRecipientKeys: readonly ContainerUserRecipientKey[];
-}): Promise<{
+}
+
+export async function assembleContainerGrantRequest(
+  input: ContainerGrantRequestInput,
+): Promise<{
   readonly bundle: AccessManifestBundleWire;
   readonly request: ContainerMutationRequest;
 }> {
-  const previous = asVerifiedContainerManifest(input.previous);
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey: previous.state.containerKeyPublicKey,
-    eventType: "container.grant",
-    containerKeyEpochId: previous.state.containerKeyEpochId,
-    grant: input.grant,
-    referencedPrincipalHead: input.referencedPrincipalHead,
-    referencedUserDeviceHead: input.referencedUserDeviceHead,
-  };
-  const event = await input.signEvent({
-    body,
-    dependencyManifestHashes:
-      input.dependencyManifestHashes ??
-      uniqueManifestHashes(input.previousContainerPath),
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: input.previous.manifestHash,
-    signer: input.signer,
-  });
-  const bundle = await createManifestBundle(
+  const { state } = asVerifiedContainerManifest(input.previous);
+  const { bundle, signedRequest } = await signNextHead(
+    input,
     {
-      ...previous.state,
-      epoch: previous.state.epoch + 1,
-      previousManifestHash: input.previous.manifestHash,
-      eventHash: event.eventHash,
+      containerKeyPublicKey: state.containerKeyPublicKey,
+      eventType: "container.grant",
+      containerKeyEpochId: state.containerKeyEpochId,
+      grant: input.grant,
+      referencedPrincipalHead: input.referencedPrincipalHead,
+      referencedUserDeviceHead: input.referencedUserDeviceHead,
+    },
+    input.previousContainerPath,
+    {
       ...(input.directGrants ? { directGrants: input.directGrants } : {}),
       ...(input.referencedPrincipalHeads
         ? { referencedPrincipalHeads: input.referencedPrincipalHeads }
@@ -186,35 +210,26 @@ export async function assembleContainerGrantRequest(input: {
         ? { referencedUserDeviceHeads: input.referencedUserDeviceHeads }
         : {}),
     },
-    event,
   );
   const wraps = await input.buildWraps(bundle.manifestHash);
 
   return {
     bundle,
     request: {
-      event: event.event as unknown as WireRecord,
-      body: body as unknown,
-      expectedManifestHash: bundle.manifestHash,
-      previousManifestRef: containerManifestRef(input.previous),
-      previousContainerPathRefs: containerManifestRefs(
-        input.previousContainerPath,
-      ),
+      ...signedRequest,
       containerManifestHistoryRefs: containerManifestRefs(
         input.containerManifestHistory ?? [input.previous],
       ),
-      principalPolicyRefs: principalPolicyRefs(input.principalPolicies),
       keyEpoch: input.previousKekState.keyEpoch as unknown as WireRecord,
       keyring: null,
       predecessorBridge: null,
       wraps: wraps as unknown as WireRecord[],
       parentKekRef: parentKekRef(input.parentKekState),
-      userRecipientKeys: input.userRecipientKeys as unknown as WireRecord[],
     },
   };
 }
 
-export async function assembleContainerRotationRequest(input: {
+interface ContainerRotationRequestInput extends SignedHead {
   readonly body: Extract<
     ContainerAccessEventBody,
     { eventType: "container.move" | "container.rekey" | "container.revoke" }
@@ -227,52 +242,30 @@ export async function assembleContainerRotationRequest(input: {
     keyEpoch: ContainerKeyEpoch,
   ) => readonly ContainerKeyWrap[] | Promise<readonly ContainerKeyWrap[]>;
   readonly containerManifestHistory?: readonly AccessManifestBundleWire[];
-  readonly dependencyManifestHashes?: readonly string[];
   readonly destinationParentPath?: readonly AccessManifestBundleWire[];
   readonly keyring: ContainerKekKeyring;
   readonly nextStatePatch?: Partial<ContainerAccessManifestState>;
   readonly parentKekState?: VerifiedContainerKekState | null | undefined;
   readonly predecessorBridge: ContainerKekPredecessorBridge;
-  readonly previous: AccessManifestBundleWire;
-  readonly previousContainerPath: readonly AccessManifestBundleWire[];
-  readonly previousKekState: VerifiedContainerKekState;
-  readonly principalPolicies: readonly VerifiedPrincipalPolicy[];
-  readonly signEvent: ContainerEventSigner;
-  readonly signer: TestUser;
-  readonly userRecipientKeys: readonly ContainerUserRecipientKey[];
-}): Promise<{
+}
+
+export async function assembleContainerRotationRequest(
+  input: ContainerRotationRequestInput,
+): Promise<{
   readonly bundle: AccessManifestBundleWire;
   readonly keyEpoch: ContainerKeyEpoch;
   readonly request: ContainerMutationRequest;
   readonly wraps: readonly ContainerKeyWrap[];
 }> {
-  const previous = asVerifiedContainerManifest(input.previous);
-  const dependencyPaths = input.destinationParentPath
-    ? [...input.previousContainerPath, ...input.destinationParentPath]
-    : input.previousContainerPath;
-  const event = await input.signEvent({
-    body: input.body,
-    dependencyManifestHashes:
-      input.dependencyManifestHashes ?? uniqueManifestHashes(dependencyPaths),
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: input.previous.manifestHash,
-    signer: input.signer,
-  });
-  const bundle = await createManifestBundle(
-    {
-      ...previous.state,
-      ...input.nextStatePatch,
-      containerKeyPublicKey: input.body.containerKeyPublicKey,
-      epoch: previous.state.epoch + 1,
-      previousManifestHash: input.previous.manifestHash,
-      eventHash: event.eventHash,
-      containerKeyEpochId: input.body.containerKeyEpochId,
-    },
-    event,
+  const { containerKeyEpochId, containerKeyPublicKey } = input.body;
+  const { bundle, signedRequest } = await signNextHead(
+    input,
+    input.body,
+    [...input.previousContainerPath, ...(input.destinationParentPath ?? [])],
+    { ...input.nextStatePatch, containerKeyEpochId, containerKeyPublicKey },
   );
   const keyEpoch = createContainerKeyEpoch({
-    containerKeyEpochId: input.body.containerKeyEpochId,
+    containerKeyEpochId,
     keyEpoch: input.previousKekState.containerKeyEpoch + 1,
     manifest: bundle,
     parentKekState: input.parentKekState ?? null,
@@ -284,13 +277,7 @@ export async function assembleContainerRotationRequest(input: {
     keyEpoch,
     wraps,
     request: {
-      event: event.event as unknown as WireRecord,
-      body: input.body as unknown,
-      expectedManifestHash: bundle.manifestHash,
-      previousManifestRef: containerManifestRef(input.previous),
-      previousContainerPathRefs: containerManifestRefs(
-        input.previousContainerPath,
-      ),
+      ...signedRequest,
       ...(input.destinationParentPath
         ? {
             destinationParentContainerPathRefs: containerManifestRefs(
@@ -305,7 +292,6 @@ export async function assembleContainerRotationRequest(input: {
             ),
           }
         : {}),
-      principalPolicyRefs: principalPolicyRefs(input.principalPolicies),
       keyEpoch: keyEpoch as unknown as WireRecord,
       keyring: input.keyring as unknown as WireRecord,
       predecessorBridge: input.predecessorBridge as unknown as WireRecord,
@@ -313,7 +299,6 @@ export async function assembleContainerRotationRequest(input: {
       ...(input.parentKekState !== undefined
         ? { parentKekRef: parentKekRef(input.parentKekState) }
         : {}),
-      userRecipientKeys: input.userRecipientKeys as unknown as WireRecord[],
     },
   };
 }

@@ -8,7 +8,7 @@ import {
   containerManifestRef,
   containerManifestRefs,
 } from "../../../test/helpers/containers/containerManifestRefs";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,

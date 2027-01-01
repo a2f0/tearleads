@@ -85,6 +85,25 @@ async function createVerifiedEvent(input: {
   return verifiedEvent.value;
 }
 
+/** `manifest` verified as the one `event` authorizes for its own object. */
+async function verifiedManifestOf(
+  event: VerifiedAccessEvent,
+  manifest: AccessManifest,
+) {
+  const { objectId, objectKind, previousManifestHash } = event.event;
+  const verified = await verifyAccessManifest({
+    event,
+    expectedManifestHash: await computeAccessManifestHash(manifest),
+    expectedObject: { objectKind, objectId },
+    expectedPreviousManifestHash: previousManifestHash,
+    manifest,
+  });
+  if (!verified.ok) {
+    throw verified.error;
+  }
+  return verified.value;
+}
+
 // Production container.grant, .move, and .rekey bodies (crypto's
 // containerAccessBodies.ts) all carry the epoch's KEK public key next to its
 // id. Move and rekey also carry the rotation's keyring and predecessor bridge
@@ -191,20 +210,9 @@ export async function createVerifiedContainerManifest(input: {
     referencedUserDeviceHeads: [],
     keyTargetHash: await hashOf(`${input.salt}:key-target`),
   };
-  const verifiedManifest = await verifyAccessManifest({
-    event,
-    expectedManifestHash: await computeAccessManifestHash(manifest),
-    expectedObject: { objectKind: "container", objectId: input.containerId },
-    expectedPreviousManifestHash: input.previousManifestHash ?? null,
-    manifest,
-  });
-
-  if (!verifiedManifest.ok) {
-    throw verifiedManifest.error;
-  }
 
   return {
-    ...verifiedManifest.value,
+    ...(await verifiedManifestOf(event, manifest)),
     state: {
       containerKeyPublicKey: body.containerKeyPublicKey,
       systemSlot: null,
@@ -264,20 +272,9 @@ export async function createVerifiedDocumentLinkSetManifest(input: {
     linkedContainerIds: [...input.linkedContainerIds].sort(),
   };
   const manifest = await deriveDocumentLinkSetManifest(state);
-  const verifiedManifest = await verifyAccessManifest({
-    event,
-    expectedManifestHash: await computeAccessManifestHash(manifest),
-    expectedObject: { objectKind: "document", objectId: input.documentId },
-    expectedPreviousManifestHash: input.previousManifestHash ?? null,
-    manifest,
-  });
-
-  if (!verifiedManifest.ok) {
-    throw verifiedManifest.error;
-  }
 
   return {
-    ...verifiedManifest.value,
+    ...(await verifiedManifestOf(event, manifest)),
     state,
   } as unknown as VerifiedDocumentLinkSetManifest;
 }

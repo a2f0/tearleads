@@ -11,7 +11,7 @@ import {
   type QueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { postJson } from "../../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../../test/helpers/containers/postJson";
 import { withDocumentMutationArtifacts } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,

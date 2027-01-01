@@ -87,8 +87,31 @@ export async function buildSignedDocumentContentKeyBundleArtifacts(input: {
       input.authorizingManifestHashes ?? openingContainerManifestHashes,
     ),
   ].sort(compareCanonicalStrings);
-  const signedAt = input.signedAt ?? "2026-12-04T12:00:00.000Z";
-  const signerDeviceId = input.signerDeviceId ?? "test-device";
+  const signBundle = (
+    fields: Pick<
+      Parameters<typeof signDocumentContentKeyBundle>[0],
+      "contentKeyCommitment" | "predecessorBridgeHash" | "sealedKeyringHash"
+    >,
+  ) =>
+    toWireSignedBundle(
+      signDocumentContentKeyBundle(
+        {
+          ...fields,
+          version: 1,
+          documentId: input.documentId,
+          organizationId: input.organizationId,
+          linkSetManifestHash: input.linkSetManifestHash,
+          openingContainerManifestHashes,
+          authorizingManifestHashes,
+          contentKeyEpoch: input.contentKeyEpoch,
+          signerUserId: input.signer.userId,
+          signerDeviceId: input.signerDeviceId ?? "test-device",
+          signerKeyFingerprint: input.signer.fingerprint,
+          signedAt: input.signedAt ?? "2026-12-04T12:00:00.000Z",
+        },
+        input.signer.signing.signingPrivateKey,
+      ),
+    );
 
   if (input.contentKeyEpoch === 1) {
     const contentKeyCommitment =
@@ -98,30 +121,15 @@ export async function buildSignedDocumentContentKeyBundleArtifacts(input: {
         1,
         input.seedSuffix,
       ));
-    const signedBundle = signDocumentContentKeyBundle(
-      {
-        version: 1,
-        documentId: input.documentId,
-        organizationId: input.organizationId,
-        linkSetManifestHash: input.linkSetManifestHash,
-        openingContainerManifestHashes,
-        authorizingManifestHashes,
-        contentKeyEpoch: 1,
-        contentKeyCommitment,
-        predecessorBridgeHash: null,
-        sealedKeyringHash: null,
-        signerUserId: input.signer.userId,
-        signerDeviceId,
-        signerKeyFingerprint: input.signer.fingerprint,
-        signedAt,
-      },
-      input.signer.signing.signingPrivateKey,
-    );
     return {
       contentKeyCommitment,
       predecessorBridge: null,
       sealedKeyring: null,
-      signedBundle: toWireSignedBundle(signedBundle),
+      signedBundle: signBundle({
+        contentKeyCommitment,
+        predecessorBridgeHash: null,
+        sealedKeyringHash: null,
+      }),
     };
   }
 
@@ -182,32 +190,17 @@ export async function buildSignedDocumentContentKeyBundleArtifacts(input: {
     successorContentKey: successorKey,
     successorContentKeyCommitment: contentKeyCommitment,
   });
-  const signedBundle = signDocumentContentKeyBundle(
-    {
-      version: 1,
-      documentId: input.documentId,
-      organizationId: input.organizationId,
-      linkSetManifestHash: input.linkSetManifestHash,
-      openingContainerManifestHashes,
-      authorizingManifestHashes,
-      contentKeyEpoch: input.contentKeyEpoch,
+  return {
+    contentKeyCommitment,
+    predecessorBridge,
+    sealedKeyring,
+    signedBundle: signBundle({
       contentKeyCommitment,
       predecessorBridgeHash:
         await computeDocumentContentKeyPredecessorBridgeHash(predecessorBridge),
       sealedKeyringHash:
         await computeDocumentContentKeyKeyringHash(sealedKeyring),
-      signerUserId: input.signer.userId,
-      signerDeviceId,
-      signerKeyFingerprint: input.signer.fingerprint,
-      signedAt,
-    },
-    input.signer.signing.signingPrivateKey,
-  );
-  return {
-    contentKeyCommitment,
-    predecessorBridge,
-    sealedKeyring,
-    signedBundle: toWireSignedBundle(signedBundle),
+    }),
   };
 }
 

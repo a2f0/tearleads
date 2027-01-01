@@ -27,7 +27,7 @@ import { routeApp } from "../../../src/routeApp";
 import type { ApiServiceRuntime } from "../../../src/services/runtime";
 import { withMetadataDocumentForCreate } from "../containers/containerCreateRequests";
 import { buildChildCreateRequest } from "../containers/containerMutationArtifactKit";
-import { postJson } from "../containers/containerMutationRoutes";
+import { postJson } from "../containers/postJson";
 import type { StoredRootFixture } from "../keyingWriterProjectionKit";
 
 export type ContainerRouteOperation = "rekey" | "revoke" | "share";

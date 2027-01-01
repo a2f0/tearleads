@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { buildBind } from "../../../test/helpers/blobs/blobAttachmentKit";
 import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { withStoredContainerMutation } from "../../../test/helpers/containers/storedContainerMutation";
 import {
   buildChildBlobWrapTarget,

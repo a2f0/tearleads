@@ -1,4 +1,3 @@
-import { toFingerprint } from "@tearleads/crypto";
 import type {
   ContainerMutationRequest,
   CreateOrganizationGroupRequest,
@@ -25,17 +24,11 @@ import {
 } from "./metadataRoot";
 import { createRootContainerArtifacts } from "./rootContainer";
 import { rootContainerProjectionFromArtifacts } from "./rootProjection";
-import { createSignerDeviceId } from "./signing";
+import { type ArtifactSigner, registrationSigner } from "./signing";
 
 interface RegistrationBootstrapInput {
   adminGroup?: CreateOrganizationGroupRequest | undefined;
-  artifactSigner?:
-    | {
-        readonly signerDeviceId: string;
-        readonly signingPrivateKey: Uint8Array;
-        readonly signingPublicKey: Uint8Array;
-      }
-    | undefined;
+  artifactSigner?: ArtifactSigner | undefined;
   encapsulationPublicKey: Uint8Array;
   includeTrashSystemContainer?: boolean | undefined;
   // Gives org metadata a Members read grant.
@@ -66,31 +59,14 @@ export async function createRegistrationBootstrap(
   input: RegistrationBootstrapInput,
 ): Promise<RegistrationBootstrap> {
   const rootMetadataDocumentId = crypto.randomUUID();
-  const signerPublicKey =
-    input.artifactSigner?.signingPublicKey ?? input.signingPublicKey;
-  const signerPrivateKey =
-    input.artifactSigner?.signingPrivateKey ?? input.signingPrivateKey;
-  const signerKeyFingerprint = await toFingerprint(signerPublicKey);
-  const signerDeviceId =
-    input.artifactSigner?.signerDeviceId ??
-    createSignerDeviceId(signerKeyFingerprint);
-  const documentAuthor = {
-    organizationId: input.organizationId,
-    signerDeviceId,
-    signerKeyFingerprint,
-    signingPrivateKey: signerPrivateKey,
-    userId: input.userId,
-  };
+  const signer = await registrationSigner(input);
+  const documentAuthor = { organizationId: input.organizationId, ...signer };
   const rootContainer = await createRootContainerArtifacts({
+    ...documentAuthor,
     adminGroup: input.adminGroup,
     encapsulationPublicKey: input.encapsulationPublicKey,
-    organizationId: input.organizationId,
     rootContainerId: input.rootContainerId,
     rootMetadataDocumentId,
-    signerDeviceId,
-    signerKeyFingerprint,
-    signingPrivateKey: signerPrivateKey,
-    userId: input.userId,
   });
   const rootContainerProjection =
     rootContainerProjectionFromArtifacts(rootContainer);
@@ -110,14 +86,11 @@ export async function createRegistrationBootstrap(
   });
   async function provisionChildWithMetadata(systemSlot: string) {
     const child = await createChildContainerArtifacts({
+      ...signer,
       metadataDocumentId: crypto.randomUUID(),
       parent: rootContainer,
       parentProjection: rootContainerProjection,
-      signerDeviceId,
-      signerKeyFingerprint,
-      signingPrivateKey: signerPrivateKey,
       systemSlot,
-      userId: input.userId,
     });
     const projection = childContainerProjectionFromArtifacts({
       child,
@@ -152,9 +125,7 @@ export async function createRegistrationBootstrap(
     ? await (async () => {
         const root = await createRegistrationRosterProfileRoot({
           ...input,
-          signerDeviceId,
-          signerKeyFingerprint,
-          signingPrivateKey: signerPrivateKey,
+          ...signer,
         });
         const metadataDocument = await createRootMetadataDocumentRequest({
           ...documentAuthor,
@@ -203,9 +174,7 @@ export async function createRegistrationBootstrap(
     });
   const organizationMetadataContainer = await createRegistrationMetadataRoot({
     ...input,
-    signerDeviceId,
-    signerKeyFingerprint,
-    signingPrivateKey: signerPrivateKey,
+    ...signer,
   });
   const organizationMetadataContainerProjection =
     organizationMetadataContainer.projection;

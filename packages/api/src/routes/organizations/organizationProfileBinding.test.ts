@@ -9,7 +9,7 @@ import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
 import { currentDocumentLinkRows } from "../../../test/helpers/documents/currentDocumentLinks";
 import { buildDocumentLinkRequest } from "../../../test/helpers/documents/documentLinkMutation";
