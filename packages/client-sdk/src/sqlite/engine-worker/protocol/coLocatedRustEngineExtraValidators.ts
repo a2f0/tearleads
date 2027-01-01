@@ -3,6 +3,11 @@ import {
   isEngineLocalIntentStatus,
   isEngineSliceId,
 } from "@tearleads/core/engine-wasm";
+import type {
+  DocumentCommand,
+  OrgCommand,
+  SessionCommand,
+} from "./coLocatedRustEngineExtraProtocol";
 import {
   DEVICE_FIRST_ENGINE_METHODS,
   hasValidMutationMethodPayload,
@@ -15,360 +20,241 @@ import {
   hasValidWorkflowMethodPayload,
   WORKFLOW_ENGINE_METHODS,
 } from "./coLocatedRustEngineWorkflowValidators";
+import {
+  each,
+  isAbsent,
+  isBoolean,
+  isListOf,
+  isMapOf,
+  isNonEmptyString,
+  isOneOf,
+  isOptional,
+  isOptionalBoolean,
+  isOptionalNonEmptyString,
+  isOptionalNullableNonEmptyString,
+  isOptionalPositiveInt,
+  isPlainRecord,
+  isRecord,
+  isSafeIntFrom,
+  isString,
+  passesPayloadChecks,
+  payloadChecks,
+  prop,
+  within,
+} from "./payloadChecks";
 
-export const EXTRA_ENGINE_METHODS = new Set<string>([
-  "getContainer",
-  "deleteDocument",
-  "checkDocumentFiles",
-  "listDocumentContainerLinks",
-  "listDocumentHistory",
-  "listContacts",
-  "openDocumentSession",
-  "applyDocumentSessionEdit",
-  "closeDocumentSession",
-  "inspectDocumentHistory",
-  "runIndexBackfillBatch",
-  "getOrgReadModel",
-  "resolveDisplayIdentities",
-  "getLocalPolicyHistoryPage",
-  "listOrgSyncPauses",
-  "setOrgSyncPause",
-  "listLocalIntents",
-  "listLocalSyncNotices",
-  "listSecurityIncidents",
-  "recordSecurityIncident",
-  "getDeviceEnrollment",
-  "listSliceRevisions",
-  "getSliceSnapshot",
-  ...DEVICE_FIRST_ENGINE_METHODS,
-  ...QUERY_AND_SYNC_EXTRA_METHODS,
-  ...WORKFLOW_ENGINE_METHODS,
-]);
-
-function prop(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-function isOptStr(value: unknown): boolean {
-  return value === undefined || isNonEmptyString(value);
-}
-
-function isOptLocalCopyCondition(value: unknown): boolean {
-  return (
-    value === undefined || value === "never-sent" || value === "without-folder"
-  );
-}
-
-function isOptBool(value: unknown): boolean {
-  return value === undefined || typeof value === "boolean";
-}
-
-function isOptPosInt(value: unknown): boolean {
-  return (
-    value === undefined ||
-    (typeof value === "number" && Number.isInteger(value) && value > 0)
-  );
-}
-
-function isOptNullableStr(value: unknown): boolean {
-  return value === undefined || value === null || isNonEmptyString(value);
-}
-
-function isValidStopIndex(value: unknown): boolean {
-  return (
-    value === undefined ||
-    (typeof value === "number" && Number.isSafeInteger(value) && value >= -1)
-  );
-}
-
-const SESSION_ACTIONS = new Set<string>([
+const isSessionAction = isOneOf(
   "flush",
   "settleDeferredInitialUpdate",
   "markRelinkedElsewhere",
-]);
-const SESSION_COMMIT_MODES = new Set<string>([
-  "immediate",
-  "deferRemoteSync",
-  "stageOnly",
-]);
-const SESSION_EDIT_KINDS = new Set<string>([
-  "setText",
-  "spliceText",
-  "setField",
-  "patchFields",
-  "setIcon",
-  "upsertRow",
-  "deleteRow",
-  "addAttachments",
-  "replaceAttachment",
-  "removeAttachments",
-  "batch",
-]);
+);
 
-function isValidOpenSessionParams(params: unknown): boolean {
-  if (!isPlainRecord(params)) return false;
-  if (prop(params, "runtimePeerSeed") !== undefined) return false;
-  const initialText = prop(params, "initialText");
-  const initialFields = prop(params, "initialFields");
-  const validInitialFields =
-    initialFields === undefined ||
-    (isPlainRecord(initialFields) &&
-      Object.values(initialFields).every((val) => typeof val === "string"));
+const isSessionEdit = isRecord(
+  each(
+    isOneOf(
+      "setText",
+      "spliceText",
+      "setField",
+      "patchFields",
+      "setIcon",
+      "upsertRow",
+      "deleteRow",
+      "addAttachments",
+      "replaceAttachment",
+      "removeAttachments",
+      "batch",
+    ),
+    "kind",
+  ),
+);
+
+const isEditedSession = isRecord(
+  each(isSessionEdit, "edit"),
+  each(
+    isOptional(isOneOf("immediate", "deferRemoteSync", "stageOnly")),
+    "commitMode",
+  ),
+  each(
+    isOptionalNonEmptyString,
+    "baseVersion",
+    "userId",
+    "blobKeyBase64",
+    "blobNamespace",
+  ),
+);
+
+const isOptionalStringList = isOptional(isListOf(isString));
+
+function isHashesByName(value: unknown): boolean {
   return (
-    isNonEmptyString(prop(params, "localId")) &&
-    isOptStr(prop(params, "userId")) &&
-    isOptStr(prop(params, "appKind")) &&
-    isOptNullableStr(prop(params, "documentId")) &&
-    isOptNullableStr(prop(params, "containerId")) &&
-    isOptNullableStr(prop(params, "organizationId")) &&
-    isOptStr(prop(params, "documentKind")) &&
-    isOptStr(prop(params, "effectiveAccessLevel")) &&
-    isOptBool(prop(params, "createIfMissing")) &&
-    isOptBool(prop(params, "deferInitialUpdate")) &&
-    (initialText === undefined || typeof initialText === "string") &&
-    validInitialFields &&
-    isOptNullableStr(prop(params, "initialIcon")) &&
-    isOptNullableStr(prop(params, "initialSeedTag"))
+    isPlainRecord(value) &&
+    Object.entries(value).every(
+      ([name, hash]) => name.length > 0 && isString(hash),
+    )
   );
 }
 
-function isValidApplySessionEditParams(params: unknown): boolean {
-  if (!isPlainRecord(params) || !isNonEmptyString(prop(params, "localId"))) {
-    return false;
-  }
-  const action = prop(params, "action");
-  const edit = prop(params, "edit");
-  if (action !== undefined) {
-    return (
-      typeof action === "string" &&
-      SESSION_ACTIONS.has(action) &&
-      edit === undefined
-    );
-  }
-  if (!isPlainRecord(edit)) return false;
-  const kind = prop(edit, "kind");
-  if (typeof kind !== "string" || !SESSION_EDIT_KINDS.has(kind)) return false;
-  const commitMode = prop(params, "commitMode");
-  const validMode =
-    commitMode === undefined ||
-    (typeof commitMode === "string" && SESSION_COMMIT_MODES.has(commitMode));
-  return (
-    validMode &&
-    isOptStr(prop(params, "baseVersion")) &&
-    isOptStr(prop(params, "userId")) &&
-    isOptStr(prop(params, "blobKeyBase64")) &&
-    isOptStr(prop(params, "blobNamespace"))
-  );
-}
+const EXTRA_PAYLOAD_CHECKS = payloadChecks<
+  (DocumentCommand | OrgCommand | SessionCommand)["method"]
+>({
+  getContainer: [each(isNonEmptyString, "containerId")],
+  deleteDocument: [
+    each(isNonEmptyString, "localId"),
+    each(isOptionalBoolean, "force", "purgeBlobs"),
+    each(isOptional(isOneOf("never-sent", "without-folder")), "onlyIf"),
+  ],
+  checkDocumentFiles: [
+    each(isNonEmptyString, "localId"),
+    each(
+      isListOf(isRecord(each(isNonEmptyString, "slotId", "contentSha256"))),
+      "files",
+    ),
+  ],
+  listDocumentContainerLinks: [each(isNonEmptyString, "localId")],
+  listDocumentHistory: [
+    each(isNonEmptyString, "localId"),
+    each(isOptionalBoolean, "includePayloads"),
+    each(isOptionalPositiveInt, "limit"),
+  ],
+  listContacts: [
+    each(isOptionalNonEmptyString, "containerId"),
+    each(isOptionalPositiveInt, "limit"),
+  ],
+  openDocumentSession: [
+    within(
+      "params",
+      each(isAbsent, "runtimePeerSeed"),
+      each(isNonEmptyString, "localId"),
+      each(
+        isOptionalNonEmptyString,
+        "userId",
+        "appKind",
+        "documentKind",
+        "effectiveAccessLevel",
+      ),
+      each(
+        isOptionalNullableNonEmptyString,
+        "documentId",
+        "containerId",
+        "organizationId",
+        "initialIcon",
+        "initialSeedTag",
+      ),
+      each(isOptionalBoolean, "createIfMissing", "deferInitialUpdate"),
+      each(isOptional(isString), "initialText"),
+      each(isOptional(isMapOf(isString)), "initialFields"),
+    ),
+  ],
+  applyDocumentSessionEdit: [
+    within("params", each(isNonEmptyString, "localId"), (params) =>
+      prop(params, "action") === undefined
+        ? isEditedSession(params)
+        : isSessionAction(prop(params, "action")) &&
+          prop(params, "edit") === undefined,
+    ),
+  ],
+  closeDocumentSession: [
+    each(isNonEmptyString, "localId"),
+    each(isOptionalBoolean, "discardUnsaved"),
+  ],
+  inspectDocumentHistory: [
+    within(
+      "params",
+      each(isNonEmptyString, "localId"),
+      each(isOptionalNonEmptyString, "appKind"),
+      each(isOptional(isString), "snapshotBase64"),
+      each(isOptional(isSafeIntFrom(-1)), "stopIndex"),
+      each(
+        isOptionalBoolean,
+        "includeDiff",
+        "includeFoundingUpdate",
+        "includeBlame",
+      ),
+    ),
+  ],
+  runIndexBackfillBatch: [
+    each(isOptionalPositiveInt, "batchLimit"),
+    each(isOptionalBoolean, "readOnly"),
+    each(isOptionalNonEmptyString, "afterDocumentLocalId"),
+  ],
+  getOrgReadModel: [
+    each(isNonEmptyString, "organizationId"),
+    each(isOptionalNonEmptyString, "requesterUserId"),
+  ],
+  resolveDisplayIdentities: [
+    within(
+      "input",
+      each(
+        isOptionalNullableNonEmptyString,
+        "organizationId",
+        "identityTrustDomain",
+        "requesterUserId",
+      ),
+      each(isOptionalStringList, "userIds", "deviceIds"),
+    ),
+  ],
+  getLocalPolicyHistoryPage: [
+    within(
+      "input",
+      each(
+        isNonEmptyString,
+        "organizationId",
+        "principalId",
+        "pinnedStateHash",
+      ),
+      each(isOneOf("organization", "group"), "principalType"),
+      each(isOptional(isSafeIntFrom(2)), "beforeVersion"),
+    ),
+  ],
+  listOrgSyncPauses: [],
+  setOrgSyncPause: [
+    each(isNonEmptyString, "organizationId"),
+    each(isBoolean, "paused"),
+    each(isOptionalNonEmptyString, "resumeNonce"),
+  ],
+  listLocalIntents: [
+    each(isOptionalPositiveInt, "limit"),
+    // A lane and a status come together or not at all.
+    (options) =>
+      prop(options, "lane") === undefined
+        ? prop(options, "status") === undefined
+        : isEngineLocalIntentLane(prop(options, "lane")) &&
+          isEngineLocalIntentStatus(prop(options, "status")),
+  ],
+  listLocalSyncNotices: [],
+  listSecurityIncidents: [each(isOptionalPositiveInt, "limit")],
+  recordSecurityIncident: [
+    within(
+      "input",
+      each(isNonEmptyString, "code", "operation", "objectKind"),
+      each(
+        isOptionalNullableNonEmptyString,
+        "objectId",
+        "organizationId",
+        "trustDomain",
+      ),
+      each(isOptionalNonEmptyString, "detectedAt", "lastDetectedAt"),
+      each(isOptionalPositiveInt, "occurrenceCount"),
+      each(isOptional(isHashesByName), "evidenceHashes"),
+    ),
+  ],
+  getDeviceEnrollment: [
+    each(isNonEmptyString, "identityTrustDomain"),
+    // Rust accepts an empty userId to read this identity's enrolled device.
+    each(isString, "userId"),
+  ],
+  listSliceRevisions: [],
+  getSliceSnapshot: [
+    each(isEngineSliceId, "slice"),
+    each(isOptional(isPlainRecord), "params"),
+  ],
+});
 
-function isValidInspectHistoryParams(params: unknown): boolean {
-  if (!isPlainRecord(params) || !isNonEmptyString(prop(params, "localId"))) {
-    return false;
-  }
-  const snapshotBase64 = prop(params, "snapshotBase64");
-  const validSnapshot =
-    snapshotBase64 === undefined || typeof snapshotBase64 === "string";
-  return (
-    isOptStr(prop(params, "appKind")) &&
-    validSnapshot &&
-    isValidStopIndex(prop(params, "stopIndex")) &&
-    isOptBool(prop(params, "includeDiff")) &&
-    isOptBool(prop(params, "includeFoundingUpdate")) &&
-    isOptBool(prop(params, "includeBlame"))
-  );
-}
-
-const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
-  string,
-  (obj: Record<string, unknown>) => boolean
-> = new Map<string, (obj: Record<string, unknown>) => boolean>([
-  [
-    "applyDocumentSessionEdit",
-    (obj) => isValidApplySessionEditParams(prop(obj, "params")),
-  ],
-  [
-    "checkDocumentFiles",
-    (obj) => {
-      const files = prop(obj, "files");
-      return (
-        isNonEmptyString(prop(obj, "localId")) &&
-        Array.isArray(files) &&
-        files.every(
-          (file) =>
-            isPlainRecord(file) &&
-            isNonEmptyString(prop(file, "slotId")) &&
-            isNonEmptyString(prop(file, "contentSha256")),
-        )
-      );
-    },
-  ],
-  [
-    "closeDocumentSession",
-    (obj) =>
-      isNonEmptyString(prop(obj, "localId")) &&
-      isOptBool(prop(obj, "discardUnsaved")),
-  ],
-  [
-    "deleteDocument",
-    (obj) =>
-      isNonEmptyString(prop(obj, "localId")) &&
-      isOptBool(prop(obj, "force")) &&
-      isOptLocalCopyCondition(prop(obj, "onlyIf")) &&
-      isOptBool(prop(obj, "purgeBlobs")),
-  ],
-  ["getContainer", (obj) => isNonEmptyString(prop(obj, "containerId"))],
-  [
-    "getDeviceEnrollment",
-    (obj) =>
-      isNonEmptyString(prop(obj, "identityTrustDomain")) &&
-      // Rust accepts an empty userId to read this identity's enrolled device.
-      typeof prop(obj, "userId") === "string",
-  ],
-  [
-    "getOrgReadModel",
-    (obj) =>
-      isNonEmptyString(prop(obj, "organizationId")) &&
-      isOptStr(prop(obj, "requesterUserId")),
-  ],
-  [
-    "resolveDisplayIdentities",
-    (obj) => {
-      const input = prop(obj, "input");
-      if (!isPlainRecord(input)) return false;
-      const userIds = prop(input, "userIds");
-      const deviceIds = prop(input, "deviceIds");
-      const isOptStrArr = (v: unknown) =>
-        v === undefined ||
-        (Array.isArray(v) && v.every((item) => typeof item === "string"));
-      return (
-        isOptNullableStr(prop(input, "organizationId")) &&
-        isOptNullableStr(prop(input, "identityTrustDomain")) &&
-        isOptNullableStr(prop(input, "requesterUserId")) &&
-        isOptStrArr(userIds) &&
-        isOptStrArr(deviceIds)
-      );
-    },
-  ],
-  [
-    "getLocalPolicyHistoryPage",
-    (obj) => {
-      const input = prop(obj, "input");
-      if (!isPlainRecord(input)) return false;
-      const principalType = prop(input, "principalType");
-      const beforeVersion = prop(input, "beforeVersion");
-      return (
-        isNonEmptyString(prop(input, "organizationId")) &&
-        (principalType === "organization" || principalType === "group") &&
-        isNonEmptyString(prop(input, "principalId")) &&
-        isNonEmptyString(prop(input, "pinnedStateHash")) &&
-        (beforeVersion === undefined ||
-          (typeof beforeVersion === "number" &&
-            Number.isSafeInteger(beforeVersion) &&
-            beforeVersion >= 2))
-      );
-    },
-  ],
-  [
-    "getSliceSnapshot",
-    (obj) => {
-      const params = prop(obj, "params");
-      return (
-        isEngineSliceId(prop(obj, "slice")) &&
-        (params === undefined || isPlainRecord(params))
-      );
-    },
-  ],
-  [
-    "inspectDocumentHistory",
-    (obj) => isValidInspectHistoryParams(prop(obj, "params")),
-  ],
-  [
-    "listContacts",
-    (obj) =>
-      isOptStr(prop(obj, "containerId")) && isOptPosInt(prop(obj, "limit")),
-  ],
-  [
-    "listDocumentContainerLinks",
-    (obj) => isNonEmptyString(prop(obj, "localId")),
-  ],
-  [
-    "listDocumentHistory",
-    (obj) =>
-      isNonEmptyString(prop(obj, "localId")) &&
-      isOptBool(prop(obj, "includePayloads")) &&
-      isOptPosInt(prop(obj, "limit")),
-  ],
-  [
-    "listLocalIntents",
-    (obj) => {
-      const lane = prop(obj, "lane");
-      const status = prop(obj, "status");
-      return (
-        isOptPosInt(prop(obj, "limit")) &&
-        (lane === undefined
-          ? status === undefined
-          : isEngineLocalIntentLane(lane) && isEngineLocalIntentStatus(status))
-      );
-    },
-  ],
-  ["listLocalSyncNotices", () => true],
-  ["listOrgSyncPauses", () => true],
-  ["listSecurityIncidents", (obj) => isOptPosInt(prop(obj, "limit"))],
-  [
-    "recordSecurityIncident",
-    (obj) => {
-      const input = prop(obj, "input");
-      if (!isPlainRecord(input)) return false;
-      const optNullableStr = (v: unknown) =>
-        v === undefined || v === null || isNonEmptyString(v);
-      const hashes = prop(input, "evidenceHashes");
-      const hashesOk =
-        hashes === undefined ||
-        (isPlainRecord(hashes) &&
-          Object.entries(hashes).every(
-            ([k, v]) => k.length > 0 && typeof v === "string",
-          ));
-      return (
-        isNonEmptyString(prop(input, "code")) &&
-        isNonEmptyString(prop(input, "operation")) &&
-        isNonEmptyString(prop(input, "objectKind")) &&
-        optNullableStr(prop(input, "objectId")) &&
-        optNullableStr(prop(input, "organizationId")) &&
-        optNullableStr(prop(input, "trustDomain")) &&
-        isOptStr(prop(input, "detectedAt")) &&
-        isOptStr(prop(input, "lastDetectedAt")) &&
-        isOptPosInt(prop(input, "occurrenceCount")) &&
-        hashesOk
-      );
-    },
-  ],
-  ["listSliceRevisions", () => true],
-  [
-    "openDocumentSession",
-    (obj) => isValidOpenSessionParams(prop(obj, "params")),
-  ],
-  [
-    "runIndexBackfillBatch",
-    (obj) =>
-      isOptPosInt(prop(obj, "batchLimit")) &&
-      isOptBool(prop(obj, "readOnly")) &&
-      isOptStr(prop(obj, "afterDocumentLocalId")),
-  ],
-  [
-    "setOrgSyncPause",
-    (obj) =>
-      isNonEmptyString(prop(obj, "organizationId")) &&
-      typeof prop(obj, "paused") === "boolean" &&
-      isOptStr(prop(obj, "resumeNonce")),
-  ],
+export const EXTRA_ENGINE_METHODS: ReadonlySet<string> = new Set([
+  ...EXTRA_PAYLOAD_CHECKS.keys(),
+  ...DEVICE_FIRST_ENGINE_METHODS,
+  ...QUERY_AND_SYNC_EXTRA_METHODS,
+  ...WORKFLOW_ENGINE_METHODS,
 ]);
 
 export function hasValidExtraMethodPayload(
@@ -384,6 +270,5 @@ export function hasValidExtraMethodPayload(
   if (QUERY_AND_SYNC_EXTRA_METHODS.has(method)) {
     return hasValidQueryOrSyncExtraPayload(obj, method);
   }
-  const validator = EXTRA_METHOD_VALIDATORS.get(method);
-  return validator ? validator(obj) === true : false;
+  return passesPayloadChecks(EXTRA_PAYLOAD_CHECKS, obj, method);
 }

@@ -18,6 +18,7 @@ import {
 import {
   type ClearableEngineBlobStore,
   type ClosableEngineBlobStore,
+  type CoLocatedRustEngineWorkerEvent,
   type CoLocatedRustEngineWorkerState,
   INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
   transitionCoLocatedRustEngineWorkerState,
@@ -178,14 +179,18 @@ class CoLocatedRustEngineWorkerHostImpl
       previous.engine.dispose();
       previous.ownedBlobs?.clear();
     }
-    this.workerState = transitionCoLocatedRustEngineWorkerState(
-      this.workerState,
-      { type: "DISPOSED" },
-    );
+    this.transition({ type: "DISPOSED" });
     if (previous) {
       void closeBlobsBestEffort(previous.blobs);
       void closeDatabaseBestEffort(this.options.backend, previous.db);
     }
+  }
+
+  private transition(event: CoLocatedRustEngineWorkerEvent): void {
+    this.workerState = transitionCoLocatedRustEngineWorkerState(
+      this.workerState,
+      event,
+    );
   }
 
   private assertNotStale(generation: number): void {
@@ -213,10 +218,7 @@ class CoLocatedRustEngineWorkerHostImpl
     const previous = this.workerState;
     previous.engine.dispose();
     previous.ownedBlobs?.clear();
-    this.workerState = transitionCoLocatedRustEngineWorkerState(
-      this.workerState,
-      { type: "CLOSED" },
-    );
+    this.transition({ type: "CLOSED" });
     await closeBlobsBestEffort(previous.blobs);
     await closeDatabaseBestEffort(this.options.backend, previous.db);
     this.assertNotStale(generation);
@@ -277,19 +279,16 @@ class CoLocatedRustEngineWorkerHostImpl
       const pinStaticScope =
         this.options.blobs !== undefined &&
         typeof this.options.blobs !== "function";
-      this.workerState = transitionCoLocatedRustEngineWorkerState(
-        this.workerState,
-        {
-          blobs: resolvedBlobs.blobs,
-          db: openedDb,
-          engine,
-          openOptions: sanitizedOptions,
-          ownedBlobs,
-          pinStaticScope,
-          scopeKey: openOptions.scopeKey,
-          type: "OPENED",
-        },
-      );
+      this.transition({
+        blobs: resolvedBlobs.blobs,
+        db: openedDb,
+        engine,
+        openOptions: sanitizedOptions,
+        ownedBlobs,
+        pinStaticScope,
+        scopeKey: openOptions.scopeKey,
+        type: "OPENED",
+      });
       return { kind: "opened", version };
     } catch (error) {
       engine?.dispose();
@@ -298,10 +297,10 @@ class CoLocatedRustEngineWorkerHostImpl
       if (db !== null) {
         await closeDatabaseBestEffort(this.options.backend, db);
       }
-      this.workerState = transitionCoLocatedRustEngineWorkerState(
-        this.workerState,
-        { attemptedOptions: sanitizedOptions, type: "OPEN_FAILED" },
-      );
+      this.transition({
+        attemptedOptions: sanitizedOptions,
+        type: "OPEN_FAILED",
+      });
       throw error;
     } finally {
       derivedBlobKey?.fill(0);
@@ -316,10 +315,7 @@ class CoLocatedRustEngineWorkerHostImpl
       previous.engine.dispose();
       previous.ownedBlobs?.clear();
     }
-    this.workerState = transitionCoLocatedRustEngineWorkerState(
-      this.workerState,
-      { type: "CLOSED" },
-    );
+    this.transition({ type: "CLOSED" });
     if (previous.status === "open") {
       await closeBlobsBestEffort(previous.blobs);
     }
@@ -341,10 +337,7 @@ class CoLocatedRustEngineWorkerHostImpl
     if (previous.status === "open") {
       previous.engine.dispose();
       previous.ownedBlobs?.clear();
-      this.workerState = transitionCoLocatedRustEngineWorkerState(
-        this.workerState,
-        { type: "CLOSED" },
-      );
+      this.transition({ type: "CLOSED" });
       await closeBlobsBestEffort(previous.blobs);
       await this.options.backend.delete(previous.db, targetOptions);
     } else {
@@ -357,8 +350,7 @@ class CoLocatedRustEngineWorkerHostImpl
       pinnedStaticScopeKey,
       scopeKey: targetOptions.scopeKey,
     });
-    this.workerState = transitionCoLocatedRustEngineWorkerState(
-      this.workerState,
+    this.transition(
       buildDeletedTransition({
         blobs: this.options.blobs,
         pinnedStaticScopeKey,
@@ -434,15 +426,12 @@ class CoLocatedRustEngineWorkerHostImpl
     this.openGeneration += 1;
     this.syncRunner.stop();
     openState.ownedBlobs?.clear();
-    this.workerState = transitionCoLocatedRustEngineWorkerState(
-      this.workerState,
-      {
-        openOptions: openState.openOptions,
-        reason: message,
-        scopeKey: openState.scopeKey,
-        type: "ENGINE_FAILED",
-      },
-    );
+    this.transition({
+      openOptions: openState.openOptions,
+      reason: message,
+      scopeKey: openState.scopeKey,
+      type: "ENGINE_FAILED",
+    });
     await closeBlobsBestEffort(openState.blobs);
     await closeDatabaseBestEffort(this.options.backend, openState.db);
   }

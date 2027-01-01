@@ -29,11 +29,14 @@ import type {
 } from "./coLocatedRustEngineExtraProtocol";
 import {
   hasValidMethodPayload,
-  isPlainRecord,
   KNOWN_ENGINE_METHODS,
-  prop,
 } from "./coLocatedRustEngineValidators";
-import { isNonEmptyString } from "./coLocatedRustWorkerValidators";
+import type {
+  EngineCommandOf,
+  EngineRequestOf,
+  EngineResultOf,
+} from "./engineMessageTypes";
+import { isNonEmptyString, isPlainRecord, prop } from "./payloadChecks";
 
 export {
   type ClearableEngineBlobStore,
@@ -44,189 +47,115 @@ export {
   transitionCoLocatedRustEngineWorkerState,
 } from "../coLocatedRustEngineWorkerMachine";
 
+/** The database itself. */
+interface LifecycleFields {
+  readonly open: { readonly options: CoLocatedEngineOpenOptions };
+  readonly close: unknown;
+  readonly delete: {
+    /** Optional explicit scope/DB options for deleting an unopened or failed-open database. */
+    readonly options?: CoLocatedEngineOpenOptions;
+  };
+}
+
+interface StoreFields {
+  readonly version: unknown;
+  readonly migrateSchema: unknown;
+  readonly upsertContainer: { readonly params: EngineWasmContainerInput };
+  readonly listContainers: { readonly organizationId?: string };
+  readonly saveDocument: {
+    readonly params: Omit<EngineWasmSaveDocumentInput, "runtimePeerSeed">;
+  };
+  readonly readDocument: { readonly localId: string };
+  readonly listDocuments: { readonly containerId: string };
+  readonly searchDocuments: { readonly query: string; readonly limit?: number };
+  readonly queryCalendar: {
+    readonly startDate: string;
+    readonly endDate: string;
+  };
+  readonly writeBlob: {
+    readonly storageKey: string;
+    readonly bytes: Uint8Array;
+  };
+  readonly readBlob: { readonly storageKey: string };
+  readonly deleteBlob: { readonly storageKey: string };
+  readonly exportBackup: { readonly options: EngineWasmBackupExportOptions };
+  readonly inspectBackup: {
+    readonly archiveBytes: Uint8Array;
+    readonly password?: string;
+  };
+  readonly restoreBackup: {
+    readonly archiveBytes: Uint8Array;
+    readonly options?: EngineWasmBackupRestoreOptions;
+  };
+}
+
+/** Sync, which a host with its own runner handles itself. */
+interface SyncControlFields {
+  readonly syncStart: {
+    readonly config: EngineWasmSyncConfig;
+    readonly session?: EngineWasmSyncSessionInput;
+    readonly initialCrawl?: boolean;
+    /**
+     * Whether sync may use the network, as `syncSetOnline` says it later. It counts
+     * before the session does. Without it, a new sync is online.
+     */
+    readonly online?: boolean;
+  };
+  readonly syncSetSession: { readonly session: EngineWasmSyncSessionInput };
+  readonly syncInstallCredentials: {
+    readonly credentials: Omit<
+      EngineWasmSyncCredentialsInput,
+      "runtimePeerSeed"
+    >;
+  };
+  readonly syncNow: {
+    readonly parentId?: string;
+    readonly containerId?: string;
+    readonly resetBackoff?: boolean;
+    /** The queued item to retry: sends its refused folder move once more. */
+    readonly retryItemId?: string;
+  };
+  readonly syncStatus: unknown;
+  readonly syncLogout: { readonly revokeSession?: boolean };
+  readonly syncSetOnline: { readonly online: boolean };
+}
+
 export type CoLocatedRustEngineRequest =
-  | {
-      readonly id: number;
-      readonly method: "open";
-      readonly options: CoLocatedEngineOpenOptions;
-    }
-  | { readonly id: number; readonly method: "version" }
-  | { readonly id: number; readonly method: "migrateSchema" }
-  | {
-      readonly id: number;
-      readonly method: "upsertContainer";
-      readonly params: EngineWasmContainerInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "listContainers";
-      readonly organizationId?: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "saveDocument";
-      readonly params: Omit<EngineWasmSaveDocumentInput, "runtimePeerSeed">;
-    }
-  | {
-      readonly id: number;
-      readonly method: "readDocument";
-      readonly localId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "listDocuments";
-      readonly containerId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "searchDocuments";
-      readonly query: string;
-      readonly limit?: number;
-    }
-  | {
-      readonly id: number;
-      readonly method: "queryCalendar";
-      readonly startDate: string;
-      readonly endDate: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "writeBlob";
-      readonly storageKey: string;
-      readonly bytes: Uint8Array;
-    }
-  | {
-      readonly id: number;
-      readonly method: "readBlob";
-      readonly storageKey: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "deleteBlob";
-      readonly storageKey: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "exportBackup";
-      readonly options: EngineWasmBackupExportOptions;
-    }
-  | {
-      readonly id: number;
-      readonly method: "inspectBackup";
-      readonly archiveBytes: Uint8Array;
-      readonly password?: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "restoreBackup";
-      readonly archiveBytes: Uint8Array;
-      readonly options?: EngineWasmBackupRestoreOptions;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncStart";
-      readonly config: EngineWasmSyncConfig;
-      readonly session?: EngineWasmSyncSessionInput;
-      readonly initialCrawl?: boolean;
-      /**
-       * Whether sync may use the network, as `syncSetOnline` says it later. It counts
-       * before the session does. Without it, a new sync is online.
-       */
-      readonly online?: boolean;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncSetSession";
-      readonly session: EngineWasmSyncSessionInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncInstallCredentials";
-      readonly credentials: Omit<
-        EngineWasmSyncCredentialsInput,
-        "runtimePeerSeed"
-      >;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncNow";
-      readonly parentId?: string;
-      readonly containerId?: string;
-      readonly resetBackoff?: boolean;
-      /** The queued item to retry: sends its refused folder move once more. */
-      readonly retryItemId?: string;
-    }
-  | { readonly id: number; readonly method: "syncStatus" }
-  | {
-      readonly id: number;
-      readonly method: "syncLogout";
-      readonly revokeSession?: boolean;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncSetOnline";
-      readonly online: boolean;
-    }
-  | CoLocatedRustEngineExtraRequest
-  | { readonly id: number; readonly method: "close" }
-  | {
-      readonly id: number;
-      readonly method: "delete";
-      /** Optional explicit scope/DB options for deleting an unopened or failed-open database. */
-      readonly options?: CoLocatedEngineOpenOptions;
-    };
+  | EngineRequestOf<LifecycleFields>
+  | EngineRequestOf<StoreFields>
+  | EngineRequestOf<SyncControlFields>
+  | CoLocatedRustEngineExtraRequest;
+
+interface CoreResultFields {
+  readonly opened: { readonly version: EngineWasmVersionInfo };
+  readonly version: { readonly version: EngineWasmVersionInfo };
+  readonly migrated: { readonly result: EngineWasmMigrateResult };
+  readonly containerUpserted: { readonly id: string };
+  readonly containers: {
+    readonly containers: ReadonlyArray<EngineWasmContainerSummary>;
+  };
+  readonly documentSaved: { readonly result: EngineWasmSaveDocumentResult };
+  readonly documentRead: { readonly document: EngineWasmReadDocumentResult };
+  readonly documents: {
+    readonly documents: ReadonlyArray<EngineWasmDocumentSummary>;
+  };
+  readonly searchResults: { readonly localIds: ReadonlyArray<string> };
+  readonly calendarItems: {
+    readonly items: ReadonlyArray<EngineWasmCalendarItem>;
+  };
+  readonly blobWritten: { readonly byteLength: number };
+  readonly blobRead: { readonly bytes: Uint8Array | null };
+  readonly blobDeleted: unknown;
+  readonly backupExported: { readonly result: EngineWasmBackupExportResult };
+  readonly backupInspected: { readonly result: EngineWasmBackupInspectResult };
+  readonly backupRestored: { readonly result: EngineWasmBackupRestoreResult };
+  readonly syncStatus: { readonly status: EngineWasmSyncStatus };
+  readonly closed: unknown;
+  readonly deleted: unknown;
+}
 
 export type CoLocatedRustEngineResultPayload =
-  | { readonly kind: "opened"; readonly version: EngineWasmVersionInfo }
-  | { readonly kind: "version"; readonly version: EngineWasmVersionInfo }
-  | { readonly kind: "migrated"; readonly result: EngineWasmMigrateResult }
-  | { readonly kind: "containerUpserted"; readonly id: string }
-  | {
-      readonly kind: "containers";
-      readonly containers: ReadonlyArray<EngineWasmContainerSummary>;
-    }
-  | {
-      readonly kind: "documentSaved";
-      readonly result: EngineWasmSaveDocumentResult;
-    }
-  | {
-      readonly kind: "documentRead";
-      readonly document: EngineWasmReadDocumentResult;
-    }
-  | {
-      readonly kind: "documents";
-      readonly documents: ReadonlyArray<EngineWasmDocumentSummary>;
-    }
-  | {
-      readonly kind: "searchResults";
-      readonly localIds: ReadonlyArray<string>;
-    }
-  | {
-      readonly kind: "calendarItems";
-      readonly items: ReadonlyArray<EngineWasmCalendarItem>;
-    }
-  | { readonly kind: "blobWritten"; readonly byteLength: number }
-  | { readonly kind: "blobRead"; readonly bytes: Uint8Array | null }
-  | { readonly kind: "blobDeleted" }
-  | {
-      readonly kind: "backupExported";
-      readonly result: EngineWasmBackupExportResult;
-    }
-  | {
-      readonly kind: "backupInspected";
-      readonly result: EngineWasmBackupInspectResult;
-    }
-  | {
-      readonly kind: "backupRestored";
-      readonly result: EngineWasmBackupRestoreResult;
-    }
-  | {
-      readonly kind: "syncStatus";
-      readonly status: EngineWasmSyncStatus;
-    }
-  | CoLocatedRustEngineExtraResultPayload
-  | { readonly kind: "closed" }
-  | { readonly kind: "deleted" };
+  EngineResultOf<CoreResultFields> | CoLocatedRustEngineExtraResultPayload;
 
 export type CoLocatedRustEngineResponse =
   | {
@@ -345,3 +274,6 @@ export function extractMalformedRequestId(data: unknown): number | null {
   }
   return null;
 }
+
+export type StoreCommand = EngineCommandOf<StoreFields>;
+export type SyncControlCommand = EngineCommandOf<SyncControlFields>;

@@ -18,12 +18,12 @@ import { EngineLostError } from "./engineLostError";
 import type { CoLocatedRustEngineCommand } from "./protocol/coLocatedRustCommandTypes";
 import type { CoLocatedRustEngineResultPayload } from "./protocol/coLocatedRustEngineProtocol";
 import { describeWorkerError } from "./protocol/coLocatedRustWorkerResponses";
+import type { WithoutRequestId } from "./protocol/engineMessageTypes";
 import { isBulkRustCommand } from "./rustCommandTimeout";
 
-type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
-
 /** A worker request before the client numbers it. */
-export type CoLocatedRustWorkerRequestBody = OmitId<CoLocatedRustWorkerRequest>;
+export type CoLocatedRustWorkerRequestBody =
+  WithoutRequestId<CoLocatedRustWorkerRequest>;
 
 /** The worker did not answer one request in time. */
 export class CoLocatedRustWorkerRequestTimeout extends Error {

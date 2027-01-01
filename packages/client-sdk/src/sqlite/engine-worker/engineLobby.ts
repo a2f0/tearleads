@@ -2,7 +2,7 @@ import type {
   CoLocatedRustBroadcastChannel,
   OtherEngineLeader,
 } from "./coLocatedRustCrossTabMessages";
-import { isPlainRecord, prop } from "./protocol/coLocatedRustEngineValidators";
+import { isPlainRecord, prop } from "./protocol/payloadChecks";
 
 interface EngineLobbyOptions {
   readonly createChannel: (name: string) => CoLocatedRustBroadcastChannel;

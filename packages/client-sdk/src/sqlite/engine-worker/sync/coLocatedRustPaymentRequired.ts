@@ -1,4 +1,4 @@
-import { isPlainRecord, prop } from "../protocol/coLocatedRustWorkerValidators";
+import { isPlainRecord, prop } from "../protocol/payloadChecks";
 
 const PULL_BATCH_PATH = "/documents/pulls/query";
 /**

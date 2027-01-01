@@ -1,22 +1,11 @@
 import type { EngineDomainMethods } from "@tearleads/core/engine-wasm";
-import type { CoLocatedRustEngineCommand as EngineClientCommand } from "../protocol/coLocatedRustCommandTypes";
+import type { SessionCommand } from "../protocol/coLocatedRustEngineExtraProtocol";
 import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "../protocol/coLocatedRustEngineProtocol";
 import type {
   DispatchEngineHost,
   EngineDispatchSync,
 } from "./coLocatedRustDispatchSync";
-
-export type AsyncSessionBackfillCommand = Extract<
-  EngineClientCommand,
-  {
-    readonly method:
-      | "openDocumentSession"
-      | "applyDocumentSessionEdit"
-      | "closeDocumentSession"
-      | "inspectDocumentHistory"
-      | "runIndexBackfillBatch";
-  }
->;
+import { answer, pickDefined } from "./commandAnswers";
 
 export function shouldKickSyncAfterSessionEdit(
   params: Parameters<EngineDomainMethods["applyDocumentSessionEdit"]>[0],
@@ -53,25 +42,9 @@ export function shouldKickSyncAfterSessionOpen(
   );
 }
 
-function buildIndexBackfillParams(request: {
-  readonly batchLimit?: number | undefined;
-  readonly readOnly?: boolean | undefined;
-  readonly afterDocumentLocalId?: string | undefined;
-}): NonNullable<Parameters<EngineDomainMethods["runIndexBackfillBatch"]>[0]> {
-  return {
-    ...(request.batchLimit !== undefined
-      ? { batchLimit: request.batchLimit }
-      : {}),
-    ...(request.readOnly !== undefined ? { readOnly: request.readOnly } : {}),
-    ...(request.afterDocumentLocalId !== undefined
-      ? { afterDocumentLocalId: request.afterDocumentLocalId }
-      : {}),
-  };
-}
-
 export async function dispatchAsyncSessionCommand(
   engine: DispatchEngineHost,
-  command: AsyncSessionBackfillCommand,
+  command: SessionCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
@@ -80,10 +53,7 @@ export async function dispatchAsyncSessionCommand(
       if (shouldKickSyncAfterSessionOpen(command.params, snapshot)) {
         await sync.kickAfterWrite();
       }
-      return {
-        kind: "documentSessionSnapshot",
-        snapshot,
-      };
+      return { kind: "documentSessionSnapshot", snapshot };
     }
     case "applyDocumentSessionEdit": {
       const snapshot = await engine.applyDocumentSessionEdit(command.params);
@@ -93,26 +63,31 @@ export async function dispatchAsyncSessionCommand(
       return { kind: "documentSessionSnapshot", snapshot };
     }
     case "closeDocumentSession":
-      return {
-        kind: "documentSessionClosed",
-        result: await engine.closeDocumentSession(
+      return answer(
+        "documentSessionClosed",
+        await engine.closeDocumentSession(
           command.localId,
           command.discardUnsaved !== undefined
             ? { discardUnsaved: command.discardUnsaved }
             : undefined,
         ),
-      };
+      );
     case "inspectDocumentHistory":
-      return {
-        kind: "documentHistoryInspected",
-        result: await engine.inspectDocumentHistory(command.params),
-      };
+      return answer(
+        "documentHistoryInspected",
+        await engine.inspectDocumentHistory(command.params),
+      );
     case "runIndexBackfillBatch":
-      return {
-        kind: "indexBackfillBatch",
-        result: await engine.runIndexBackfillBatch(
-          buildIndexBackfillParams(command),
+      return answer(
+        "indexBackfillBatch",
+        await engine.runIndexBackfillBatch(
+          pickDefined(
+            command,
+            "batchLimit",
+            "readOnly",
+            "afterDocumentLocalId",
+          ),
         ),
-      };
+      );
   }
 }

@@ -49,6 +49,12 @@ interface ActiveWorkerBinding {
   readonly errorListener: (event: Event) => void;
 }
 
+function bindingOf(state: ActiveWorkerBinding): ActiveWorkerBinding {
+  const { commands, errorListener, generation, messageListener, worker } =
+    state;
+  return { commands, errorListener, generation, messageListener, worker };
+}
+
 type WorkerClientState =
   | { readonly status: "idle" }
   | { readonly status: "loading"; readonly loader: EngineWorkerLoader }
@@ -230,13 +236,7 @@ export class CoLocatedRustWorkerClient {
     }
     // Transition out of `opening` before sending `delete` so an in-flight
     // `openAndMigrate` skips `migrateSchema` once `open` settles.
-    const binding: ActiveWorkerBinding = {
-      commands: this.state.commands,
-      errorListener: this.state.errorListener,
-      generation: this.state.generation,
-      messageListener: this.state.messageListener,
-      worker: this.state.worker,
-    };
+    const binding = bindingOf(this.state);
     this.state = { ...binding, status: "deleting" };
     const id = this.nextRequestId;
     this.nextRequestId += 1;
@@ -265,13 +265,7 @@ export class CoLocatedRustWorkerClient {
       return Promise.resolve();
     }
     if (this.state.status === "stopping") return this.state.stopPromise;
-    const binding: ActiveWorkerBinding = {
-      commands: this.state.commands,
-      errorListener: this.state.errorListener,
-      generation: this.state.generation,
-      messageListener: this.state.messageListener,
-      worker: this.state.worker,
-    };
+    const binding = bindingOf(this.state);
     const stopPromise = this.performGracefulStop(binding);
     this.state = { ...binding, status: "stopping", stopPromise };
     return stopPromise;
