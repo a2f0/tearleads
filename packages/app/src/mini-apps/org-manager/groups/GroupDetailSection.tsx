@@ -254,7 +254,10 @@ export function GroupDetailSection({
                 {ORG_MANAGER_LABELS.members}
               </MiniAppSectionHeading>
               {!members && pending ? (
-                <MiniAppStatePanel busy title={ORG_MANAGER_LABELS.loadingGroupMembers} />
+                <MiniAppStatePanel
+                  busy
+                  title={ORG_MANAGER_LABELS.loadingGroupMembers}
+                />
               ) : (
                 <GroupMembers
                   canMutateGroup={canMutateSelectedGroup}
