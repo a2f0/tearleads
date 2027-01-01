@@ -686,8 +686,7 @@ fn stored_and_authored_device_keys_redact_debug_output() {
 }
 
 #[test]
-fn backup_billing_and_transparency_inputs_redact_debug_output() {
-    use crate::admin::org_billing_types::StripeCheckoutIntent;
+fn backup_and_transparency_inputs_redact_debug_output() {
     use crate::backup::{
         BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions,
     };
@@ -710,23 +709,28 @@ fn backup_billing_and_transparency_inputs_redact_debug_output() {
         trust_domain: None,
         now_iso: now,
     };
-    let checkout = StripeCheckoutIntent {
-        subscription_id: "sub-1".to_owned(),
-        client_secret: "SECRET_CLIENT_3".to_owned(),
-    };
     let meta = WireVerifyMeta {
         api_origin: "https://api.tearleads.test".to_owned(),
-        bearer_token: Some("SECRET_BEARER_4".to_owned()),
+        bearer_token: Some("SECRET_BEARER_3".to_owned()),
         now_unix_seconds: 1,
         now_iso: now.to_owned(),
     };
-    let out = format!("{export:?}\n{restore:?}\n{checkout:?}\n{meta:?}");
-    let secrets = [
-        "SECRET_PASSWORD_1",
-        "SECRET_PASSWORD_2",
-        "SECRET_CLIENT_3",
-        "SECRET_BEARER_4",
-    ];
+    let out = format!("{export:?}\n{restore:?}\n{meta:?}");
+    let secrets = ["SECRET_PASSWORD_1", "SECRET_PASSWORD_2", "SECRET_BEARER_3"];
     assert_debug_redacts(&out, &secrets, "[REDACTED]");
-    assert!(out.contains("database-1") && out.contains("sub-1"), "{out}");
+    assert!(out.contains("database-1"), "{out}");
+}
+
+#[cfg(feature = "billing")]
+#[test]
+fn checkout_intent_redacts_debug_output() {
+    use crate::admin::org_billing_types::StripeCheckoutIntent;
+
+    let checkout = StripeCheckoutIntent {
+        subscription_id: "sub-1".to_owned(),
+        client_secret: "SECRET_CLIENT_1".to_owned(),
+    };
+    let out = format!("{checkout:?}");
+    assert_debug_redacts(&out, &["SECRET_CLIENT_1"], "[REDACTED]");
+    assert!(out.contains("sub-1"), "{out}");
 }
