@@ -1,6 +1,6 @@
 use tearleads_proto::engine::v1::{
     ConfirmHeldPlaceRequest, ConfirmHeldPlaceResponse, ListPendingWritesRequest,
-    ListPendingWritesResponse,
+    ListPendingWritesResponse, PendingWriteOperationKind,
 };
 
 use super::*;
@@ -66,7 +66,7 @@ fn confirm_held_and_sync(
 fn expect_held_op(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    op_kind: tearleads_proto::engine::v1::PendingWriteOperationKind,
+    op_kind: PendingWriteOperationKind,
 ) -> (
     tearleads_proto::engine::v1::ListPendingWritesResponse,
     String,
@@ -83,6 +83,17 @@ fn expect_held_op(
     (pending, path)
 }
 
+/// Confirms the place that holds back a change of this kind to the note, and syncs.
+fn confirm_held_op(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut Server,
+    op_kind: PendingWriteOperationKind,
+) {
+    let (_, held_path) = expect_held_op(host, state, op_kind);
+    confirm_held_and_sync(host, state, server, "documents", LOCAL_ID, &held_path);
+}
+
 #[test]
 fn confirming_held_place_releases_held_new_note_and_rejects_stale_path() {
     let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, ROOT_ID);
@@ -90,11 +101,7 @@ fn confirming_held_place_releases_held_new_note_and_rejects_stale_path() {
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/documents"), 0);
 
-    let (pending, held_path) = expect_held_op(
-        &host,
-        &mut state,
-        tearleads_proto::engine::v1::PendingWriteOperationKind::Update,
-    );
+    let (pending, held_path) = expect_held_op(&host, &mut state, PendingWriteOperationKind::Update);
     let held: Vec<_> = pending
         .items
         .iter()
@@ -176,18 +183,11 @@ fn confirming_held_place_releases_held_move_and_attachment() {
     move_a_plain_note(&host, &mut state);
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/link"), 0);
-    let (_, held_path) = expect_held_op(
-        &host,
-        &mut state,
-        tearleads_proto::engine::v1::PendingWriteOperationKind::Move,
-    );
-    confirm_held_and_sync(
+    confirm_held_op(
         &host,
         &mut state,
         &mut server,
-        "documents",
-        LOCAL_ID,
-        &held_path,
+        PendingWriteOperationKind::Move,
     );
     assert_eq!(server.sent_to("/link"), 1);
 
@@ -196,18 +196,11 @@ fn confirming_held_place_releases_held_move_and_attachment() {
     attach_a_file(&host, &mut state);
     server.serve(&host, &mut state);
     assert!(!server.sent.iter().any(|(url, _)| url.contains("/blobs/")));
-    let (_, held_path) = expect_held_op(
-        &host,
-        &mut state,
-        tearleads_proto::engine::v1::PendingWriteOperationKind::Attachment,
-    );
-    confirm_held_and_sync(
+    confirm_held_op(
         &host,
         &mut state,
         &mut server,
-        "documents",
-        LOCAL_ID,
-        &held_path,
+        PendingWriteOperationKind::Attachment,
     );
     assert!(
         server.sent.iter().any(|(url, _)| url.contains("/blobs/")),
@@ -438,9 +431,9 @@ fn held_only_count_does_not_double_count_truncated_queued_updates() {
         .items
         .iter()
         .filter(|item| {
-            item.operations.iter().any(|op| {
-                op.kind() == tearleads_proto::engine::v1::PendingWriteOperationKind::Update
-            })
+            item.operations
+                .iter()
+                .any(|op| op.kind() == PendingWriteOperationKind::Update)
         })
         .count();
     let held_items = limited

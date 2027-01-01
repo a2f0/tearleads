@@ -22,20 +22,20 @@ import { startsLaterBillingPeriod } from "../stripe/stripePeriodMatch";
 
 type StripeResolutionSource = "durable" | "provider";
 
+export interface ResolvedStripeStoreOrg {
+  kind: "resolved";
+  boundIdentifiers: readonly string[];
+  identifiers: readonly string[];
+  organizationId: string;
+  priceId: string | null;
+  /** Capacity of the bound Price alone. */
+  priceSeatCount: number | null;
+  seatCount: number | null;
+  source: StripeResolutionSource;
+}
+
 export type ImmutableStripeStoreOrgResolution =
-  | {
-      kind: "resolved";
-      boundIdentifiers: readonly string[];
-      identifiers: readonly string[];
-      organizationId: string;
-      priceId: string | null;
-      /** Capacity of the bound Price alone. */
-      priceSeatCount: number | null;
-      seatCount: number | null;
-      source: StripeResolutionSource;
-    }
-  | { kind: "none" }
-  | { kind: "error" };
+  ResolvedStripeStoreOrg | { kind: "none" } | { kind: "error" };
 
 export interface LockedBillingIdentity {
   readonly checkoutAttemptExpiresAt: Date | null;
@@ -186,10 +186,7 @@ function durableSeatCount(
 export async function lockedDurableStripeSeatCount(input: {
   readonly event: RevenueCatWebhookEvent;
   readonly executor: DatabaseSession;
-  readonly resolution: Extract<
-    ImmutableStripeStoreOrgResolution,
-    { kind: "resolved" }
-  >;
+  readonly resolution: ResolvedStripeStoreOrg;
 }): Promise<number | null> {
   const [binding] = await input.executor
     .select({
@@ -299,10 +296,7 @@ export async function validateLockedStripeStoreOrganizationId(input: {
   readonly billing: LockedBillingIdentity;
   readonly event: RevenueCatWebhookEvent;
   readonly executor: DatabaseSession;
-  readonly resolution: Extract<
-    ImmutableStripeStoreOrgResolution,
-    { kind: "resolved" }
-  >;
+  readonly resolution: ResolvedStripeStoreOrg;
 }): Promise<boolean> {
   const currentBinding = await loadOrganizationStripeBinding(
     input.executor,

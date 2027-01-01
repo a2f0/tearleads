@@ -6,8 +6,10 @@ import {
   organizationBillingSeatAssignments,
   organizationBillingSeatEvents,
   organizationBillingStripeSeats,
+  organizations,
 } from "@tearleads/api-shared/schema";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { OrganizationManagerError } from "../organizations/errors";
 import {
   hasAppliedStripeExpiration,
   hasStripeBindingIdentity,
@@ -23,6 +25,29 @@ export const BILLING_PROVIDER_IDENTITY_COLUMNS = {
   providerTransactionId: organizationBilling.providerTransactionId,
   status: organizationBilling.status,
 };
+
+export async function readOrganizationMemberGroupId(
+  executor: DatabaseSession,
+  organizationId: string,
+): Promise<string> {
+  const [organization] = await executor
+    .select({ memberGroupId: organizations.memberGroupId })
+    .from(organizations)
+    .where(eq(organizations.id, organizationId))
+    .limit(1);
+  if (!organization) {
+    throw new OrganizationManagerError("Organization not found", 404);
+  }
+  return organization.memberGroupId;
+}
+
+/** Matches the billing row that holds a RevenueCat subscription. */
+export function holdsRevenueCatSubscription(subscriptionId: string) {
+  return and(
+    eq(organizationBilling.provider, "revenuecat"),
+    eq(organizationBilling.providerSubscriptionId, subscriptionId),
+  );
+}
 
 export interface OrganizationStripeBindingRow {
   readonly priceId: string | null;

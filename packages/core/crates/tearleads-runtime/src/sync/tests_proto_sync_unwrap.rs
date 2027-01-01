@@ -17,15 +17,15 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse,
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, GetContainerRequest,
-    GetContainerResponse, RemoteSyncStateReplacement, SaveDocumentRequest, SaveDocumentResponse,
-    SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncGroupPrincipalPolicy, SyncHistoricalGroupHead,
-    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncTrustedSignerPublicKey,
-    SyncUserEncryptionTarget,
+    GetContainerResponse, RemoteSyncStateReplacement, SyncAuthorCredentials, SyncCallerUnwrapKeys,
+    SyncGroupPrincipalPolicy, SyncHistoricalGroupHead, SyncInstallCredentialsRequest,
+    SyncInstallCredentialsResponse, SyncTrustedSignerPublicKey, SyncUserEncryptionTarget,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::containers::tests_proto_containers::TestRes;
 use crate::host_bridge::HostStoragePort;
+use crate::test_host::save_doc_proto_req;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(crate) fn sync_rpc(name: &str) -> String {
@@ -285,17 +285,14 @@ fn clear_remote_sync_state_replacement_creates_replacement_root_and_resets_org()
         "tearleads.engine.v1.EngineContainerService/BootstrapLocalRootContainer",
         &boot,
     )?;
-    let mut save = SaveDocumentRequest::default();
-    save.local_id = "doc-old".to_owned();
-    save.document_kind = Some("note".to_owned());
-    save.container_id = Some(old_root.to_owned());
-    save.organization_id = Some(old_org.to_owned());
-    save.runtime_peer_seed = "seed-old".to_owned();
-    save.text = Some("Old org note".to_owned());
-    let _: SaveDocumentResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
-        &save,
-    )?;
+    h.save_document(&save_doc_proto_req(
+        "doc-old",
+        "seed-old",
+        Some(old_root),
+        Some(old_org),
+        Some("note"),
+        Some("Old org note"),
+    ))?;
 
     let req = ClearRemoteSyncStateRequest {
         organization_id: old_org.to_owned(),

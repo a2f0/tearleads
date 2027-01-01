@@ -11,6 +11,7 @@ use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::ErrorCode;
 
 use crate::WasmEngineState;
+use crate::documents::tests_sessions::host_with_open_note;
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::{
     apply_session_edit_proto, assert_proto_cmd_err_tag, attachment_input_proto, call_proto_err,
@@ -162,15 +163,7 @@ fn wasm_attachment_verifies_blob_and_prevents_pending_download()
         &host,
         &mut state,
         "doc-att",
-        pb::document_session_edit::Edit::AddAttachments(pb::AddAttachmentsSessionEdit {
-            settle_deferred_initial_update: false,
-            attachments: vec![pb::DocumentAttachmentEditInput {
-                slot_id: "s1".to_owned(),
-                name: "doc.bin".to_owned(),
-                mime_type: Some("application/octet-stream".to_owned()),
-                data: payload.to_vec(),
-            }],
-        }),
+        crate::test_host::add_file_edit("s1", "doc.bin", payload),
         pb::DocumentSessionCommitMode::Immediate,
     );
     assert_eq!(ok_add.attachments.len(), 1);
@@ -194,16 +187,7 @@ fn wasm_attachment_verifies_blob_and_prevents_pending_download()
 #[test]
 fn wasm_defer_remote_sync_followed_by_save_document_exports_combined_delta()
 -> Result<(), Box<dyn std::error::Error>> {
-    let (host, mut state) = setup_migrated_host();
-    upsert_container_proto(&host, &mut state, "ctr-1", "org-1", Some("Notes"));
-    let _ = open_new_session_proto(
-        &host,
-        &mut state,
-        "doc-def",
-        "seed-def",
-        Some("ctr-1"),
-        Some("Seed"),
-    );
+    let (host, mut state, _) = host_with_open_note("doc-def", "seed-def", "Seed");
 
     // Apply a DeferRemoteSync edit: persists to settled tail, does NOT enqueue a second update.
     let deferred = apply_session_edit_proto(

@@ -22,7 +22,6 @@ use tearleads_proto::v1::ErrorCode;
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
-use crate::documents::tests_proto_documents::doc_rpc;
 use crate::host_bridge::HostStoragePort;
 use crate::sync::sync_download_history::CompletedDownloadItem;
 use crate::tests_proto_dispatch::ProtoHarness;
@@ -52,7 +51,7 @@ pub(crate) fn save_doc(
     req.fields = fields;
     req.rows = rows;
     req.runtime_peer_seed = "query-proto-seed".to_owned();
-    h.call(&doc_rpc("SaveDocument"), &req)
+    h.save_document(&req)
 }
 
 fn seed_query_fixture() -> TestRes<(ProtoHarness, String, String)> {

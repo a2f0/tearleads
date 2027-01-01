@@ -162,16 +162,7 @@ fn world_with_missing_dest_waiting_move(reason: &str) -> World {
     assert_eq!(world.run(), NOTHING);
     assert_eq!(world.parent_of(DEST), None);
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
-    let parked = world
-        .queued_move(FOLDER)
-        .expect("waiting move stays parked");
-    assert_eq!(
-        (parked.sync_status, parked.failure_code.as_deref()),
-        (
-            LocalIntentSyncStatus::Unavailable,
-            Some("missing_local_container"),
-        )
-    );
+    world.assert_folder_missing(FOLDER, LocalIntentSyncStatus::Unavailable);
     world
 }
 

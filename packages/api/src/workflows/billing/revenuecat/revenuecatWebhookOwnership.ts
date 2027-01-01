@@ -4,7 +4,6 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq } from "drizzle-orm";
 import {
   isNativeSubscriptionMoveConflict,
   isProviderSubscriptionOwnershipConflict,
@@ -15,6 +14,7 @@ import {
   type RevenueCatBillingTransition,
   resolveRevenueCatRecordedProductId,
 } from "../../../billing/revenuecatWebhook";
+import { holdsRevenueCatSubscription } from "../billingQueries";
 import type { RevenueCatWebhookOutcome } from "./revenuecatWebhookTypes";
 
 const MOVED_SUBSCRIPTION_REASON =
@@ -34,12 +34,7 @@ async function ignoreLifecycleEventForMovedSubscription(input: {
         providerCustomerId: organizationBilling.providerCustomerId,
       })
       .from(organizationBilling)
-      .where(
-        and(
-          eq(organizationBilling.provider, "revenuecat"),
-          eq(organizationBilling.providerSubscriptionId, input.subscriptionId),
-        ),
-      )
+      .where(holdsRevenueCatSubscription(input.subscriptionId))
       .limit(1);
     // If the same buyer moved the subscription to another org concurrently,
     // retry instead of permanently dropping a live renewal for the new owner.

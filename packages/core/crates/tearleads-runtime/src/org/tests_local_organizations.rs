@@ -10,11 +10,10 @@ use tearleads_core::keying::container::{
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use tearleads_proto::engine::v1::{
     ListLocalOrganizationsRequest, ListLocalOrganizationsResponse, NullableStringValue,
-    SaveDocumentRequest, SaveDocumentResponse,
+    SaveDocumentRequest,
 };
 
 use crate::containers::tests_proto_containers::TestRes;
-use crate::documents::tests_proto_documents::doc_rpc;
 use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_dispatch::ProtoHarness;
 
@@ -94,7 +93,7 @@ fn save(h: &mut ProtoHarness, local_id: &str, folder_id: &str, kind: &str, name:
         .fields
         .insert("name".to_owned(), NullableStringValue { value });
     "local-organizations".clone_into(&mut req.runtime_peer_seed);
-    let _: SaveDocumentResponse = h.call(&doc_rpc("SaveDocument"), &req)?;
+    h.save_document(&req)?;
     Ok(())
 }
 
@@ -413,7 +412,7 @@ fn a_server_named_profile_must_be_an_org_profile_in_that_organization() -> TestR
         },
     );
     "local-organizations".clone_into(&mut req.runtime_peer_seed);
-    let _: SaveDocumentResponse = cross.call(&doc_rpc("SaveDocument"), &req)?;
+    cross.save_document(&req)?;
     set_remote_id(&cross, PROFILE_ID)?;
 
     let listed = list(&mut cross)?;
@@ -433,7 +432,7 @@ fn a_server_named_profile_must_be_an_org_profile_in_that_organization() -> TestR
         },
     );
     "local-organizations".clone_into(&mut made_req.runtime_peer_seed);
-    let _: SaveDocumentResponse = cross.call(&doc_rpc("SaveDocument"), &made_req)?;
+    cross.save_document(&made_req)?;
     let listed = list(&mut cross)?;
     let org_entry = listed.iter().find(|(id, _, _)| id == ORG);
     assert_eq!(org_entry.and_then(|(_, n, _)| n.as_deref()), None);

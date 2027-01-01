@@ -12,6 +12,7 @@ use tearleads_engine::editing::DocumentSession;
 use tearleads_proto::engine::v1 as pb;
 
 use crate::WasmEngineState;
+use crate::documents::tests_sessions::host_with_open_note;
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::{
     NativeCallbackHost, apply_session_action_proto, apply_session_edit_proto, call_proto,
@@ -65,16 +66,8 @@ fn seed_remote_pull_from_peer(
 #[test]
 fn wasm_save_document_after_remote_pull_exports_only_local_peer_ops()
 -> Result<(), Box<dyn std::error::Error>> {
-    let (host, mut state) = setup_migrated_host();
-    upsert_container_proto(&host, &mut state, "ctr-1", "org-1", Some("Notes"));
-    let opened = open_new_session_proto(
-        &host,
-        &mut state,
-        "doc-pull-save",
-        "seed-local",
-        Some("ctr-1"),
-        Some("Local birth"),
-    );
+    let (host, mut state, opened) =
+        host_with_open_note("doc-pull-save", "seed-local", "Local birth");
     let _ = close_session_proto(&host, &mut state, "doc-pull-save", false);
     let initial_uid = opened
         .queued_update_id
@@ -328,15 +321,7 @@ fn staged_attachment_flush_clears_blob_backoff_and_close_discards_flag()
         &host,
         &mut state,
         "loc-att",
-        pb::document_session_edit::Edit::AddAttachments(pb::AddAttachmentsSessionEdit {
-            settle_deferred_initial_update: false,
-            attachments: vec![pb::DocumentAttachmentEditInput {
-                slot_id: "slot-1".to_owned(),
-                name: "a.bin".to_owned(),
-                mime_type: Some("application/octet-stream".to_owned()),
-                data: b"abcd".to_vec(),
-            }],
-        }),
+        crate::test_host::add_file_edit("slot-1", "a.bin", b"abcd"),
         pb::DocumentSessionCommitMode::StageOnly,
     );
     // A no-op settleDeferredInitialUpdate (not in DeferredBirth) must neither
