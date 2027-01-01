@@ -4,6 +4,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 use serde_json::{Map, Value};
+use tearleads_client::ports::PortError;
+use tearleads_sqlite::NativeSqliteError;
 use zeroize::Zeroize;
 
 /// Status code returned when an FFI call succeeds.
@@ -84,28 +86,128 @@ pub(crate) unsafe fn read_input_slice<'a>(ptr_in: *const u8, len: u64) -> Result
     Ok(unsafe { std::slice::from_raw_parts(ptr_in, byte_len) })
 }
 
-/// Encodes a structured JSON error payload into `(out_ptr, out_len)`.
+/// Why an entry point refuses; crosses the ABI as JSON `{ kind, message, sqliteMessage? }`.
+#[derive(Debug)]
+pub(crate) struct AbiError {
+    kind: &'static str,
+    message: String,
+    sqlite_message: Option<String>,
+}
+
+impl AbiError {
+    pub(crate) fn new(kind: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            sqlite_message: None,
+        }
+    }
+
+    pub(crate) fn invalid(message: impl Into<String>) -> Self {
+        Self::new("invalid", message)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    /// Writes the error into `(out_ptr, out_len)`.
+    #[allow(unsafe_code)]
+    unsafe fn write(self, out_ptr: *mut u64, out_len: *mut u64) {
+        let mut obj = Map::new();
+        obj.insert("kind".to_owned(), Value::String(self.kind.to_owned()));
+        obj.insert("message".to_owned(), Value::String(self.message));
+        if let Some(sqlite_message) = self.sqlite_message {
+            obj.insert("sqliteMessage".to_owned(), Value::String(sqlite_message));
+        }
+        let bytes = serde_json::to_vec(&Value::Object(obj)).unwrap_or_default();
+        // SAFETY: Forwards caller output pointers to `write_output_buffer`.
+        unsafe { write_output_buffer(bytes, out_ptr, out_len) }
+    }
+}
+
+impl From<String> for AbiError {
+    fn from(message: String) -> Self {
+        Self::invalid(message)
+    }
+}
+
+impl From<PortError> for AbiError {
+    fn from(err: PortError) -> Self {
+        let kind = match err {
+            PortError::InvalidInput(_) => "invalid",
+            PortError::CryptoFailed(_) => "crypto",
+            PortError::Busy(_) => "busy",
+            PortError::StorageFull(_) => "storage_full",
+            PortError::Unavailable(_) => "unavailable",
+            PortError::Io(_) | PortError::Network(_) => "io",
+        };
+        Self::new(kind, err.to_string())
+    }
+}
+
+impl From<NativeSqliteError> for AbiError {
+    fn from(err: NativeSqliteError) -> Self {
+        Self {
+            kind: err.kind(),
+            message: err.to_string(),
+            sqlite_message: err.sqlite_message().map(str::to_owned),
+        }
+    }
+}
+
+/// Runs an entry point that returns bytes: writes them with `STATUS_OK`, or its error with
+/// `STATUS_ERROR`.
 #[allow(unsafe_code)]
-pub(crate) unsafe fn write_error_json(
-    kind: &str,
-    message: &str,
-    sqlite_message: Option<&str>,
+pub(crate) unsafe fn answer(
     out_ptr: *mut u64,
     out_len: *mut u64,
-) {
-    let mut obj = Map::new();
-    obj.insert("kind".to_owned(), Value::String(kind.to_owned()));
-    obj.insert("message".to_owned(), Value::String(message.to_owned()));
-    if let Some(sqlite_msg) = sqlite_message {
-        obj.insert(
-            "sqliteMessage".to_owned(),
-            Value::String(sqlite_msg.to_owned()),
-        );
-    }
-    let bytes = serde_json::to_vec(&Value::Object(obj)).unwrap_or_default();
-    // SAFETY: Forwards caller output pointers to `write_output_buffer`.
+    work: impl FnOnce() -> Result<Vec<u8>, AbiError>,
+) -> i32 {
+    // SAFETY: Forwards caller output pointers.
     unsafe {
-        write_output_buffer(bytes, out_ptr, out_len);
+        ffi_guard(out_ptr, out_len, || match work() {
+            Ok(bytes) => {
+                write_output_buffer(bytes, out_ptr, out_len);
+                STATUS_OK
+            }
+            Err(err) => {
+                err.write(out_ptr, out_len);
+                STATUS_ERROR
+            }
+        })
+    }
+}
+
+/// Runs an entry point that opens a handle: writes it to `out_handle`, and leaves the error
+/// outputs alone unless it fails.
+#[allow(unsafe_code)]
+pub(crate) unsafe fn open_handle(
+    out_handle: *mut u64,
+    out_err_ptr: *mut u64,
+    out_err_len: *mut u64,
+    open: impl FnOnce() -> Result<u64, AbiError>,
+) -> i32 {
+    // SAFETY: Forwards caller output pointers, and writes `out_handle` only if it is not null.
+    unsafe {
+        ffi_guard(out_err_ptr, out_err_len, || {
+            let opened = if out_handle.is_null() {
+                Err(AbiError::invalid("Null out_handle pointer."))
+            } else {
+                open()
+            };
+            match opened {
+                Ok(handle) => {
+                    *out_handle = handle;
+                    STATUS_OK
+                }
+                Err(err) => {
+                    err.write(out_err_ptr, out_err_len);
+                    STATUS_ERROR
+                }
+            }
+        })
     }
 }
 
@@ -118,16 +220,9 @@ where
     if let Ok(status) = catch_unwind(AssertUnwindSafe(work)) {
         status
     } else {
-        // SAFETY: Forwards caller output pointers to `write_error_json`.
-        unsafe {
-            write_error_json(
-                "panic",
-                "Internal panic inside tearleads-native.",
-                None,
-                out_err_ptr,
-                out_err_len,
-            );
-        }
+        let err = AbiError::new("panic", "Internal panic inside tearleads-native.");
+        // SAFETY: Forwards caller output pointers.
+        unsafe { err.write(out_err_ptr, out_err_len) };
         STATUS_PANIC
     }
 }
@@ -202,18 +297,15 @@ mod tests {
     }
 
     #[test]
-    fn write_error_json_and_ffi_guard_handle_ok_error_and_panic() {
+    fn errors_and_ffi_guard_handle_ok_error_and_panic() {
         let mut out_ptr = 0_u64;
         let mut out_len = 0_u64;
-        unsafe {
-            write_error_json(
-                "sqlite",
-                "constraint failed",
-                Some("UNIQUE constraint"),
-                &raw mut out_ptr,
-                &raw mut out_len,
-            );
-        }
+        let error = AbiError {
+            kind: "sqlite",
+            message: "constraint failed".to_owned(),
+            sqlite_message: Some("UNIQUE constraint".to_owned()),
+        };
+        unsafe { error.write(&raw mut out_ptr, &raw mut out_len) };
         let parsed: Value = serde_json::from_slice(&take_bytes(out_ptr, out_len)).unwrap();
         assert_eq!(parsed["kind"], "sqlite");
         assert_eq!(parsed["message"], "constraint failed");

@@ -10,9 +10,7 @@ use super::background::run_background_sync;
 use super::events::{MAX_POLL_TIMEOUT_MS, encode_poll_response_json};
 use super::proto::{decode_rpc_payload, encode_rpc_request};
 use super::runtime::{DriverShared, NativeSyncDriver, NativeSyncDriverConfig};
-use crate::buffer::{
-    STATUS_ERROR, STATUS_OK, ffi_guard, read_input_slice, write_error_json, write_output_buffer,
-};
+use crate::buffer::{STATUS_ERROR, STATUS_OK, answer, read_input_slice};
 use crate::engine_entry::{NativeEngineEntry, lookup_engine};
 
 pub(crate) fn assert_no_active_sync_session(
@@ -119,23 +117,10 @@ pub unsafe extern "C" fn tearleads_native_engine_enable_native_sync(
 ) -> i32 {
     // SAFETY: Guarded FFI entry point reading validated config slice and writing output pointers.
     unsafe {
-        ffi_guard(out_ptr, out_len, || {
-            match read_input_slice(config_ptr, config_len)
-                .and_then(|raw| enable_native_sync_inner(handle, raw))
-            {
-                Ok(epoch) => {
-                    write_output_buffer(
-                        format!("{{\"ok\":true,\"epoch\":{epoch}}}").into_bytes(),
-                        out_ptr,
-                        out_len,
-                    );
-                    STATUS_OK
-                }
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_ptr, out_len);
-                    STATUS_ERROR
-                }
-            }
+        answer(out_ptr, out_len, || {
+            let config = read_input_slice(config_ptr, config_len)?;
+            let epoch = enable_native_sync_inner(handle, config)?;
+            Ok(format!("{{\"ok\":true,\"epoch\":{epoch}}}").into_bytes())
         })
     }
 }
@@ -159,25 +144,15 @@ pub unsafe extern "C" fn tearleads_native_engine_poll_events(
 ) -> i32 {
     // SAFETY: Guarded FFI entry point writing caller out pointers.
     unsafe {
-        ffi_guard(out_ptr, out_len, || {
+        answer(out_ptr, out_len, || {
             let Ok(entry) = lookup_engine(handle) else {
-                write_output_buffer(
-                    encode_poll_response_json(&[], expected_epoch, true),
-                    out_ptr,
-                    out_len,
-                );
-                return STATUS_OK;
+                return Ok(encode_poll_response_json(&[], expected_epoch, true));
             };
             let clamped = timeout_ms.min(MAX_POLL_TIMEOUT_MS);
             let (events, closed) = entry
                 .events
                 .poll(expected_epoch, Duration::from_millis(u64::from(clamped)));
-            write_output_buffer(
-                encode_poll_response_json(&events, expected_epoch, closed),
-                out_ptr,
-                out_len,
-            );
-            STATUS_OK
+            Ok(encode_poll_response_json(&events, expected_epoch, closed))
         })
     }
 }
@@ -201,20 +176,10 @@ pub unsafe extern "C" fn tearleads_native_engine_run_background_sync(
 ) -> i32 {
     // SAFETY: Guarded FFI entry point reading request bytes and writing output buffer.
     unsafe {
-        ffi_guard(out_ptr, out_len, || {
-            let result = read_input_slice(req_ptr, req_len)
-                .and_then(|raw| Ok((lookup_engine(handle)?, raw)))
-                .and_then(|(entry, raw)| run_background_sync(&entry, raw));
-            match result {
-                Ok(json_bytes) => {
-                    write_output_buffer(json_bytes, out_ptr, out_len);
-                    STATUS_OK
-                }
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_ptr, out_len);
-                    STATUS_ERROR
-                }
-            }
+        answer(out_ptr, out_len, || {
+            let request = read_input_slice(req_ptr, req_len)?;
+            let entry = lookup_engine(handle)?;
+            Ok(run_background_sync(&entry, request)?)
         })
     }
 }

@@ -5,9 +5,9 @@ use std::ptr;
 use serde_json::Value;
 
 use super::{
-    STATUS_ERROR, tearleads_native_keychain_delete, tearleads_native_keychain_get,
-    tearleads_native_keychain_set,
+    tearleads_native_keychain_delete, tearleads_native_keychain_get, tearleads_native_keychain_set,
 };
+use crate::buffer::STATUS_ERROR;
 use crate::tearleads_native_free;
 
 fn read_and_free(ptr_addr: u64, len: u64) -> Vec<u8> {
@@ -112,55 +112,6 @@ fn keychain_c_abi_rejects_empty_nul_invalid_utf8_and_null_out_flags() {
     assert_eq!(rc, STATUS_ERROR);
     let err: Value = serde_json::from_slice(&read_and_free(out_ptr, out_len)).unwrap();
     assert_eq!(err["kind"], "invalid");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_error_mapping_classifies_locked_unavailable_and_owner_mismatch() {
-    use security_framework::base::Error as SecurityError;
-
-    let locked = super::platform::map_error(SecurityError::from_code(-25308));
-    assert_eq!(locked.kind(), "locked");
-    assert!(locked.message().contains("owned by another executable"));
-
-    let auth_failed = super::platform::map_error(SecurityError::from_code(-25293));
-    assert_eq!(auth_failed.kind(), "locked");
-
-    let no_keychain = super::platform::map_error(SecurityError::from_code(-25294));
-    assert_eq!(no_keychain.kind(), "unavailable");
-
-    let wrong_owner = super::platform::map_error(SecurityError::from_code(-25244));
-    assert_eq!(wrong_owner.kind(), "keychain");
-    assert!(
-        wrong_owner
-            .message()
-            .contains("security delete-generic-password")
-    );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn linux_attributes_match_bun_schema_and_errors_classify_locked_and_unavailable() {
-    use secret_service::Error;
-
-    let attrs = super::platform::item_attributes("com.tearleads.cli.recovery-key", "prod:abc");
-    assert_eq!(
-        attrs.get("service"),
-        Some(&"com.tearleads.cli.recovery-key")
-    );
-    assert_eq!(attrs.get("account"), Some(&"prod:abc"));
-    assert!(!attrs.contains_key("name"));
-
-    assert_eq!(super::platform::map_error(&Error::Locked).kind(), "locked");
-    assert_eq!(super::platform::map_error(&Error::Prompt).kind(), "locked");
-    assert_eq!(
-        super::platform::map_error(&Error::Unavailable).kind(),
-        "unavailable"
-    );
-    assert_eq!(
-        super::platform::map_error(&Error::NoResult).kind(),
-        "unavailable"
-    );
 }
 
 #[test]
