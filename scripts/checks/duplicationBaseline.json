@@ -144,7 +144,7 @@
     "packages/core/crates/tearleads-engine/src/sync/keys": 628,
     "packages/core/crates/tearleads-engine/src/sync/mutations": 558,
     "packages/core/crates/tearleads-engine/src/sync/proj": 354,
-    "packages/core/crates/tearleads-engine/src/sync/runner": 278,
+    "packages/core/crates/tearleads-engine/src/sync/runner": 260,
     "packages/core/crates/tearleads-engine/src/sync/steps": 221,
     "packages/core/crates/tearleads-engine/src/sync/steps/attach": 319,
     "packages/core/crates/tearleads-engine/src/sync/steps/doc": 321,

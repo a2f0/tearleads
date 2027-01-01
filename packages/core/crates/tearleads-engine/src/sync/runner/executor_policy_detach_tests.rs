@@ -114,48 +114,44 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
     };
     let resolved = resolve(&valid_bundle).unwrap();
     assert_eq!(resolved.len(), 2);
-    let assert_refused = |case: &str, bundle: &serde_json::Value, reason: &str| {
-        let refusal = resolve(bundle).unwrap_err().to_string();
+
+    for (case, earlier, current, reason) in [
+        (
+            "removed d1 signs under post-removal head h3",
+            None,
+            state_json(1, &f.d1_at_h3, &f.d1_fp),
+            "not active at cited chain state",
+        ),
+        // v1 already proved chain v3 (where d1 was removed), so v2 cannot be signed by
+        // removed d1 citing pre-removal h1.
+        (
+            "removed d1 signs after a state that proves its removal",
+            Some(state_json(1, &f.d2_at_h3, &f.d2_fp)),
+            state_json(2, &f.d1_at_h1, &f.d1_fp),
+            "already removed in an earlier policy state",
+        ),
+        (
+            "d2 cites h1, from before its enrollment",
+            None,
+            state_json(1, &f.d2_at_h1, &f.d2_fp),
+            "not active at cited chain state",
+        ),
+        (
+            "a device key signs under the root's name",
+            None,
+            state_json(1, "root", &f.d2_fp),
+            "disagrees with root key",
+        ),
+    ] {
+        let previous: Vec<_> = earlier
+            .into_iter()
+            .map(|state| json!({ "state": state }))
+            .collect();
+        let refusal = resolve(&json!({ "previousStates": previous, "currentState": current }))
+            .unwrap_err()
+            .to_string();
         assert!(refusal.contains(reason), "{case}: {refusal}");
-    };
-
-    assert_refused(
-        "removed d1 signs under post-removal head h3",
-        &json!({
-            "previousStates": [],
-            "currentState": state_json(1, &f.d1_at_h3, &f.d1_fp),
-        }),
-        "not active at cited chain state",
-    );
-
-    // v1 already proved chain v3 (where d1 was removed), so v2 cannot be signed by
-    // removed d1 citing pre-removal h1.
-    assert_refused(
-        "removed d1 signs after a state that proves its removal",
-        &json!({
-            "previousStates": [{ "state": state_json(1, &f.d2_at_h3, &f.d2_fp) }],
-            "currentState": state_json(2, &f.d1_at_h1, &f.d1_fp),
-        }),
-        "already removed in an earlier policy state",
-    );
-
-    assert_refused(
-        "d2 cites h1, from before its enrollment",
-        &json!({
-            "previousStates": [],
-            "currentState": state_json(1, &f.d2_at_h1, &f.d2_fp),
-        }),
-        "not active at cited chain state",
-    );
-
-    assert_refused(
-        "a device key signs under the root's name",
-        &json!({
-            "previousStates": [],
-            "currentState": state_json(1, "root", &f.d2_fp),
-        }),
-        "disagrees with root key",
-    );
+    }
 }
 
 #[test]
