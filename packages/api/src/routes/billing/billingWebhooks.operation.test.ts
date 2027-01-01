@@ -6,7 +6,7 @@ import {
   receiveStripeWebhookOperation,
 } from "@tearleads/validators/operation";
 import { withIsolatedEnv } from "../../../test/helpers/billing/billingRouteFixtures";
-import { expectRegisteredBlobOperations } from "../../../test/helpers/blobs/operationRouteFixtures";
+import { expectRoutesRegisterOperations } from "../../../test/helpers/routes/operationRouteFixtures";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { createRevenueCatWebhookRoute } from "./revenuecatWebhook";
 import { createStripeWebhookRoute } from "./stripeWebhook";
@@ -26,11 +26,15 @@ function stripeSignature(payload: string): string {
 
 test("billing webhook routes register from shared operations", () => {
   const runtime = {} as ApiServiceRuntime;
-  expectRegisteredBlobOperations(createRevenueCatWebhookRoute(runtime), [
-    receiveRevenueCatWebhookOperation,
-  ]);
-  expectRegisteredBlobOperations(createStripeWebhookRoute(runtime), [
-    receiveStripeWebhookOperation,
+  expectRoutesRegisterOperations([
+    {
+      operation: receiveRevenueCatWebhookOperation,
+      route: createRevenueCatWebhookRoute(runtime),
+    },
+    {
+      operation: receiveStripeWebhookOperation,
+      route: createStripeWebhookRoute(runtime),
+    },
   ]);
 });
 

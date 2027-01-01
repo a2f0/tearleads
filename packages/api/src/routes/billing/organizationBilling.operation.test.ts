@@ -10,9 +10,9 @@ import {
 import type { MiddlewareHandler } from "hono";
 import { createTestSessionAuthMiddleware } from "../../../test/helpers/billing/billingRouteFixtures";
 import {
-  expectRegisteredBlobOperations,
   expectRouteBoundaryErrors,
-} from "../../../test/helpers/blobs/operationRouteFixtures";
+  expectRoutesRegisterOperations,
+} from "../../../test/helpers/routes/operationRouteFixtures";
 import type { SessionEnv } from "../../middleware/session";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { OrganizationManagerError } from "../../workflows/organizations/errors";
@@ -38,9 +38,9 @@ function createTestRoute(
 }
 
 test("organization billing routes register from shared operations", () => {
-  expectRegisteredBlobOperations(
-    createTestRoute((_c, next) => next()),
-    operations,
+  const route = createTestRoute((_c, next) => next());
+  expectRoutesRegisterOperations(
+    operations.map((operation) => ({ operation, route })),
   );
 });
 
@@ -88,8 +88,7 @@ const SHARED_INVALID_ORG_REQUESTS = [
 
 test("organization billing routes authenticate before path validation", async () => {
   await expectRouteBoundaryErrors(
-    createOrganizationBillingRoute,
-    "unauthorized",
+    createTestRoute(async (c) => c.json({ error: "Unauthorized" }, 401)),
     [
       ...SHARED_INVALID_ORG_REQUESTS,
       {
@@ -103,8 +102,7 @@ test("organization billing routes authenticate before path validation", async ()
 
 test("organization billing routes reject invalid organization ids at the boundary", async () => {
   await expectRouteBoundaryErrors(
-    createOrganizationBillingRoute,
-    "allow",
+    createTestRoute((_c, next) => next()),
     [
       ...SHARED_INVALID_ORG_REQUESTS,
       {
@@ -118,8 +116,7 @@ test("organization billing routes reject invalid organization ids at the boundar
 
 test("native claims preserve their store-specific validation response", async () => {
   await expectRouteBoundaryErrors(
-    createOrganizationBillingRoute,
-    "allow",
+    createTestRoute((_c, next) => next()),
     [
       {
         method: "POST",

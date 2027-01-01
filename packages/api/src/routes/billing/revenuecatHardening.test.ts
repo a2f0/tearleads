@@ -366,7 +366,6 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
     providerSubscriptionId: `app_q_${crypto.randomUUID()}`,
     status: "disabled",
   });
-  // Delayed quarantined Stripe pause/renewal on a disabled org are ignored without deleting the row; EXPIRATION deletes it.
   const runQuarantinedStripeEvent = (
     type: "SUBSCRIPTION_PAUSED" | "RENEWAL" | "EXPIRATION",
     eventTimestampMs: number,
@@ -388,6 +387,7 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
     reason: "Stripe event does not own the current native entitlement",
     status: "ignored",
   } as const;
+  // Delayed quarantined Stripe pause/renewal on a disabled org are ignored without deleting the row; EXPIRATION deletes it.
   for (const type of ["SUBSCRIPTION_PAUSED", "RENEWAL"] as const) {
     expect(await runQuarantinedStripeEvent(type, now - 6_000)).toEqual(
       ignoredStripeOutcome,
