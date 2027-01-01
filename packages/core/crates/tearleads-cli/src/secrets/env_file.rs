@@ -23,12 +23,21 @@ pub(crate) struct EnvLinesLeftOut {
 }
 
 /// Result of serializing one `.env` variable to a single line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum EnvFileLine {
     /// Valid single `.env` assignment line (without trailing newline).
     Line(String),
     /// Human-readable reason the variable cannot be written safely.
     Problem(String),
+}
+
+impl std::fmt::Debug for EnvFileLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Line(_) => f.write_str("Line([REDACTED])"),
+            Self::Problem(reason) => f.debug_tuple("Problem").field(reason).finish(),
+        }
+    }
 }
 
 /// Returns `true` when `name` matches the app's `.env` filename convention:
@@ -175,5 +184,8 @@ mod tests {
         let shown = format!("{:?}", parse_env_file_text("API_KEY=secret-1\n"));
         assert!(shown.contains("API_KEY"), "{shown}");
         assert!(!shown.contains("secret-1"), "{shown}");
+
+        let line = format!("{:?}", format_env_file_line("API_KEY", "secret-1"));
+        assert_eq!(line, "Line([REDACTED])");
     }
 }

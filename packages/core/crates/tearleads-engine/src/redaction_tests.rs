@@ -618,6 +618,7 @@ fn http_requests_and_responses_hide_credentials_bodies_and_signed_queries() {
 
 #[test]
 fn stored_and_authored_device_keys_redact_debug_output() {
+    use tearleads_client::repos::attachments::StagedAttachmentUpload;
     use tearleads_client::repos::device_enrollments::{
         DeviceEnrollmentStatus, UserDeviceEnrollment,
     };
@@ -658,18 +659,30 @@ fn stored_and_authored_device_keys_redact_debug_output() {
         public_key: &[3],
         encapsulation_seed: &[0x6e_u8; 32],
     };
-    let out = format!("{enrollment:?}\n{enrollment:#?}\n{authored:?}\n{recipient:?}");
+    let staged = StagedAttachmentUpload {
+        blob_id: "blob-1".to_owned(),
+        content_key: "SECRET_CONTENT_KEY_4".to_owned(),
+        iv: "iv-1".to_owned(),
+        content_key_epoch: 1,
+        plaintext_sha256: "b".repeat(64),
+        multipart: None,
+    };
+    // Structs with a `Zeroizing` secret derive `Debug`, and rely on it showing nothing.
+    let zeroizing = zeroize::Zeroizing::new([0x6e_u8; 32]);
+    let out = format!(
+        "{enrollment:?}\n{enrollment:#?}\n{authored:?}\n{recipient:?}\n{staged:?}\n{zeroizing:?}"
+    );
     let secrets = [
         "SECRET_SIGNING_1",
         "SECRET_ENCAPSULATION_2",
         "SECRET_EPOCH_3",
+        "SECRET_CONTENT_KEY_4",
         "110, 110",
     ];
     assert_debug_redacts(&out, &secrets, "[REDACTED]");
-    assert!(
-        out.contains("device-1") && out.contains("device-2"),
-        "{out}"
-    );
+    for shown in ["device-1", "device-2", "blob-1"] {
+        assert!(out.contains(shown), "`{shown}` is missing: {out}");
+    }
 }
 
 #[test]
