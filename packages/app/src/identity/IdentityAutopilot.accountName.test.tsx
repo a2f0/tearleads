@@ -5,14 +5,17 @@ import {
   answerAccountNamePrompt,
   chooseNewIdentity,
   confirmRecoveryKeyBackup,
+  createNamedIdentity,
   RECOVERY_KEY_BACKUP_AGREEMENT_LABEL,
   sealedAccountNamingRecord as sealedAccountNaming,
+  waitForPaneUserId,
 } from "../../test/helpers/identity/accountNamePrompt";
 import { openIdentityManagerFromPane } from "../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../test/helpers/msw/server";
+import { waitForSoleContact } from "../../test/helpers/pane/paneContactsTestKit";
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
@@ -20,7 +23,6 @@ import {
 import {
   cleanupPaneTestEnvironment,
   clickPaneAppMenuItem,
-  createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
   getPaneStatusText,
   openContacts,
@@ -66,12 +68,7 @@ test(
     await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
     expect(register).not.toHaveBeenCalled();
     await confirmRecoveryKeyBackup(manager);
-    await waitFor(
-      () => {
-        expect(getPaneStatusText(view)).not.toMatch(/userId:\s*none/);
-      },
-      { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await waitForPaneUserId(view);
     expect(register).toHaveBeenCalledTimes(1);
     expect(register.mock.calls[0]?.[3]).toMatchObject({
       organizationProfileName: "Bob's Org",
@@ -80,14 +77,7 @@ test(
 
     await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
     const contactsWindow = await openContacts(view);
-    await waitFor(
-      () => {
-        expect(
-          within(contactsWindow).getAllByRole("button", { name: "Bob" }),
-        ).toHaveLength(1);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await waitForSoleContact(contactsWindow, "Bob");
     expect(
       within(contactsWindow).queryByRole("button", { name: "You" }),
     ).toBeNull();
@@ -125,7 +115,6 @@ test(
     const storage = createPersistedPaneStorage();
     const hostConfig = createTestHostConfig({
       autoProvisionIdentity: true,
-      createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
       localIdentityNamespace: namespace,
       promptAccountName: true,
     }).withOverrides(storage.hostOverrides());
@@ -157,14 +146,7 @@ test(
     try {
       const second = renderLifecyclePane(hostConfig);
       const awaitingRecord = sealedAccountNaming(namespace);
-      const manager = await openIdentityManagerFromPane(second.view);
-      await chooseNewIdentity(manager);
-      await answerAccountNamePrompt(
-        manager,
-        "Bob",
-        PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-      );
-      await confirmRecoveryKeyBackup(manager, PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
+      await createNamedIdentity(second.view);
       await waitForPersistedPaneLocalIdentity(namespace);
       await waitFor(
         () => {
@@ -192,12 +174,7 @@ test(
     const register = spyOn(engineAuthActions, "registerViaEngine");
     try {
       const third = renderLifecyclePane(hostConfig);
-      await waitFor(
-        () => {
-          expect(getPaneStatusText(third.view)).not.toMatch(/userId:\s*none/);
-        },
-        { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-      );
+      await waitForPaneUserId(third.view);
       expect(register.mock.calls[0]?.[3]).toMatchObject({
         organizationProfileName: "Bob's Org",
         rosterProfileNickname: "Bob",
@@ -209,14 +186,7 @@ test(
       ).toBeNull();
       await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
       const contactsWindow = await openContacts(third.view);
-      await waitFor(
-        () => {
-          expect(
-            within(contactsWindow).getAllByRole("button", { name: "Bob" }),
-          ).toHaveLength(1);
-        },
-        { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-      );
+      await waitForSoleContact(contactsWindow, "Bob");
       await waitFor(() => expect(sealedAccountNaming(namespace)).toBeNull(), {
         timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
       });
@@ -230,22 +200,10 @@ test(
     // and nothing re-registers.
     using reRegister = spyOn(engineAuthActions, "registerViaEngine");
     const fourth = renderLifecyclePane(hostConfig);
-    await waitFor(
-      () => {
-        expect(getPaneStatusText(fourth.view)).not.toMatch(/userId:\s*none/);
-      },
-      { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await waitForPaneUserId(fourth.view);
     await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
     const reloadedContacts = await openContacts(fourth.view);
-    await waitFor(
-      () => {
-        expect(
-          within(reloadedContacts).getAllByRole("button", { name: "Bob" }),
-        ).toHaveLength(1);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await waitForSoleContact(reloadedContacts, "Bob");
     expect(sealedAccountNaming(namespace)).toBeNull();
     expect(reRegister).not.toHaveBeenCalled();
     await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import type { DevicePairingCandidate } from "@tearleads/client-sdk";
 import {
+  type ApproveDevicePairingEvent,
+  type ApproveDevicePairingState,
   INITIAL_APPROVE_DEVICE_PAIRING_STATE,
   transitionApproveDevicePairing,
 } from "./approveDevicePairingState";
@@ -17,30 +19,37 @@ const candidate: DevicePairingCandidate = {
   signingPublicKey: "sign",
 };
 
-test("transitions through inspect -> confirm -> approve and ignores stale requests", () => {
-  const inspectReq = Symbol("inspect");
-  const staleReq = Symbol("stale");
-  let state = transitionApproveDevicePairing(
-    INITIAL_APPROVE_DEVICE_PAIRING_STATE,
-    { request: inspectReq, type: "inspect" },
+const inspect = { request: Symbol("inspect"), type: "inspect" } as const;
+const inspected = {
+  candidate,
+  request: inspect.request,
+  type: "inspected",
+} as const;
+const approve = { request: Symbol("approve"), type: "approve" } as const;
+
+/** The state these events lead to, from `state` or else from the start. */
+function after(
+  events: readonly ApproveDevicePairingEvent[],
+  state: ApproveDevicePairingState = INITIAL_APPROVE_DEVICE_PAIRING_STATE,
+): ApproveDevicePairingState {
+  return events.reduce(
+    (current, event) => transitionApproveDevicePairing(current, event),
+    state,
   );
-  expect(state.status).toBe("fetching");
+}
+
+test("transitions through inspect -> confirm -> approve and ignores stale requests", () => {
+  const fetching = after([inspect]);
+  expect(fetching.status).toBe("fetching");
 
   // Stale inspect response is ignored.
-  state = transitionApproveDevicePairing(state, {
-    candidate,
-    request: staleReq,
-    type: "inspected",
-  });
-  expect(state.status).toBe("fetching");
+  expect(after([{ ...inspected, request: Symbol("stale") }], fetching)).toBe(
+    fetching,
+  );
 
-  state = transitionApproveDevicePairing(state, {
-    candidate,
-    request: inspectReq,
-    type: "inspected",
-  });
+  const confirming = after([inspected], fetching);
   // The prompt starts from what the new device reported.
-  expect(state).toEqual({
+  expect(confirming).toEqual({
     candidate,
     descriptor: { os: "iOS 19", platform: "ios" },
     error: null,
@@ -48,135 +57,111 @@ test("transitions through inspect -> confirm -> approve and ignores stale reques
     status: "confirming",
   });
 
-  state = transitionApproveDevicePairing(state, {
-    descriptor: { os: "iPadOS 19", platform: "ios" },
-    type: "edit-descriptor",
-  });
-  state = transitionApproveDevicePairing(state, {
-    label: "Kitchen iPad",
-    type: "edit-label",
-  });
-
-  const approveReq = Symbol("approve");
-  state = transitionApproveDevicePairing(state, {
-    request: approveReq,
-    type: "approve",
-  });
-  expect(state).toMatchObject({
+  const approving = after(
+    [
+      {
+        descriptor: { os: "iPadOS 19", platform: "ios" },
+        type: "edit-descriptor",
+      },
+      { label: "Kitchen iPad", type: "edit-label" },
+      approve,
+    ],
+    confirming,
+  );
+  expect(approving).toMatchObject({
     descriptor: { os: "iPadOS 19", platform: "ios" },
     label: "Kitchen iPad",
     status: "approving",
   });
   // An edit arriving mid-approval does not change what is being approved.
   expect(
-    transitionApproveDevicePairing(state, {
-      descriptor: { os: "", platform: null },
-      type: "edit-descriptor",
-    }),
-  ).toBe(state);
-  expect(
-    transitionApproveDevicePairing(state, { label: "", type: "edit-label" }),
-  ).toBe(state);
+    after(
+      [
+        { descriptor: { os: "", platform: null }, type: "edit-descriptor" },
+        { label: "", type: "edit-label" },
+      ],
+      approving,
+    ),
+  ).toBe(approving);
 
-  state = transitionApproveDevicePairing(state, {
+  const approved = {
     descriptorError: "Network offline",
     deviceId: candidate.deviceId,
-    request: approveReq,
-    type: "approved",
-  });
-  expect(state).toEqual({
-    descriptorError: "Network offline",
-    deviceId: candidate.deviceId,
-    status: "approved",
-  });
+  };
+  expect(
+    after(
+      [{ ...approved, request: approve.request, type: "approved" }],
+      approving,
+    ),
+  ).toEqual({ ...approved, status: "approved" });
 });
 
 test("failures return to retryable step with error message", () => {
-  const req1 = Symbol("inspect");
-  let state = transitionApproveDevicePairing(
-    INITIAL_APPROVE_DEVICE_PAIRING_STATE,
-    { request: req1, type: "inspect" },
-  );
-  state = transitionApproveDevicePairing(state, {
-    message: "Expired",
-    request: req1,
-    type: "inspect-failed",
-  });
-  expect(state).toEqual({
+  const entering = after([
+    inspect,
+    { message: "Expired", request: inspect.request, type: "inspect-failed" },
+  ]);
+  expect(entering).toEqual({
     autoScan: false,
     error: "Expired",
     status: "entering",
   });
 
-  const req2 = Symbol("inspect-2");
-  state = transitionApproveDevicePairing(state, {
-    request: req2,
-    type: "inspect",
-  });
-  state = transitionApproveDevicePairing(state, {
-    candidate,
-    request: req2,
-    type: "inspected",
-  });
-  state = transitionApproveDevicePairing(state, {
+  const edited = {
     descriptor: { os: "", platform: null },
-    type: "edit-descriptor",
-  });
-  state = transitionApproveDevicePairing(state, {
     label: "Spare phone",
-    type: "edit-label",
-  });
-  const approveReq = Symbol("approve");
-  state = transitionApproveDevicePairing(state, {
-    request: approveReq,
-    type: "approve",
-  });
-  state = transitionApproveDevicePairing(state, {
-    message: "Network offline",
-    request: approveReq,
-    type: "approve-failed",
-  });
+  };
+  const request = Symbol("inspect-2");
   // A failed approval keeps the user's edits for the retry.
-  expect(state).toEqual({
+  expect(
+    after(
+      [
+        { ...inspect, request },
+        { ...inspected, request },
+        { descriptor: edited.descriptor, type: "edit-descriptor" },
+        { label: edited.label, type: "edit-label" },
+        approve,
+        {
+          message: "Network offline",
+          request: approve.request,
+          type: "approve-failed",
+        },
+      ],
+      entering,
+    ),
+  ).toEqual({
+    ...edited,
     candidate,
-    descriptor: { os: "", platform: null },
     error: "Network offline",
-    label: "Spare phone",
     status: "confirming",
   });
 });
 
 test("back from confirming disables autoScan while reset re-enables it", () => {
-  const req = Symbol("inspect");
-  let state = transitionApproveDevicePairing(
-    INITIAL_APPROVE_DEVICE_PAIRING_STATE,
-    { request: req, type: "inspect" },
-  );
+  const fetching = after([inspect]);
   // back is ignored outside confirming.
-  expect(transitionApproveDevicePairing(state, { type: "back" })).toBe(state);
+  expect(after([{ type: "back" }], fetching)).toBe(fetching);
 
-  state = transitionApproveDevicePairing(state, {
-    candidate,
-    request: req,
-    type: "inspected",
-  });
-  expect(transitionApproveDevicePairing(state, { type: "back" })).toEqual({
+  const confirming = after([inspected], fetching);
+  expect(after([{ type: "back" }], confirming)).toEqual({
     autoScan: false,
     error: null,
     status: "entering",
   });
 
-  const approveReq = Symbol("approve");
-  state = transitionApproveDevicePairing(state, {
-    request: approveReq,
-    type: "approve",
-  });
-  state = transitionApproveDevicePairing(state, {
-    deviceId: candidate.deviceId,
-    request: approveReq,
-    type: "approved",
-  });
-  expect(transitionApproveDevicePairing(state, { type: "reset" })).toEqual(
+  const approved = after(
+    [
+      approve,
+      {
+        deviceId: candidate.deviceId,
+        request: approve.request,
+        type: "approved",
+      },
+    ],
+    confirming,
+  );
+  expect(approved.status).toBe("approved");
+  expect(after([{ type: "reset" }], approved)).toEqual(
     INITIAL_APPROVE_DEVICE_PAIRING_STATE,
   );
 });

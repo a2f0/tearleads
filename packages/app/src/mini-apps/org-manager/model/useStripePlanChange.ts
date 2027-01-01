@@ -2,16 +2,11 @@ import type { EngineClient } from "@tearleads/client-sdk";
 import { changeEngineStripePlan } from "@tearleads/client-sdk/engine-workflows";
 import { BILLING_ERROR_CODES } from "@tearleads/validators/billing";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
-import {
-  type MutableRefObject,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type MutableRefObject, useCallback, useEffect, useRef } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useMachine } from "../../../utils/useMachine";
 import {
   PLAN_CHANGE_LABELS,
   planChangeErrorMessage,
@@ -117,8 +112,8 @@ function useSyncPlanChangeWithRoster(input: {
 /**
  * Runs `model/stripePlanChangeMachine.ts`: the admin chooses a plan, confirms
  * it, and the server charges an upgrade now or schedules a downgrade for
- * renewal. The ref is the machine, so a second Confirm before React
- * re-renders cannot start a second change. After a change the billing
+ * renewal. A second Confirm before React re-renders sees the first, so it
+ * cannot start a second change. After a change the billing
  * snapshot is refreshed; a plan the server refused reloads the plans.
  */
 export function useStripePlanChange(input: {
@@ -140,8 +135,11 @@ export function useStripePlanChange(input: {
     tearleads,
     engineClient,
   );
-  const [state, setState] = useState(IDLE_STRIPE_PLAN_CHANGE);
-  const machine = useRef(state);
+  const {
+    current: machine,
+    send,
+    state,
+  } = useMachine(IDLE_STRIPE_PLAN_CHANGE, transitionStripePlanChange);
   const generation = useRef(0);
   useEffect(() => {
     const opened = generation.current;
@@ -149,12 +147,6 @@ export function useStripePlanChange(input: {
       generation.current = opened + 1;
     };
   }, [input.organizationId]);
-  const send = useCallback((event: StripePlanChangeEvent) => {
-    const next = transitionStripePlanChange(machine.current, event);
-    machine.current = next;
-    setState(next);
-    return next;
-  }, []);
   useSyncPlanChangeWithRoster({
     machine,
     reload,
@@ -200,6 +192,7 @@ export function useStripePlanChange(input: {
   }, [
     engineClient,
     logError,
+    machine,
     organizationId,
     refresh,
     reload,

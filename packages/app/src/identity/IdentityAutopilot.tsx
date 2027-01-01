@@ -16,6 +16,7 @@ import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../providers/sdk/useTearleadsSubscription";
 import { useSystemBootstrap } from "../providers/system-bootstrap/SystemBootstrapProvider";
 import { isSystemBootstrapHeld } from "../providers/system-bootstrap/systemBootstrapMachine";
+import { useMachine } from "../utils/useMachine";
 import {
   type AutoAuthenticationState,
   needsSystemBootstrap,
@@ -38,7 +39,6 @@ import { useLegalTermsRequirement } from "./onboarding/useLegalTermsRequirement"
 import {
   INITIAL_REGISTRATION_RUN,
   type RegistrationRun,
-  type RegistrationRunEvent,
   registrationStepFor,
   transitionRegistrationRun,
 } from "./registrationRunMachine";
@@ -204,23 +204,17 @@ function pendingRegistration(pending: PendingRegistration) {
 }
 
 /**
- * Runs {@link transitionRegistrationRun}. The machine is mirrored in a ref so
- * a start the StrictMode double-invoke (or any re-render) repeats before the
- * state commits still sees an in-flight or failed run for the same identity.
+ * Runs {@link transitionRegistrationRun}. A start the StrictMode double-invoke
+ * (or any re-render) repeats before the state commits still sees an in-flight
+ * or failed run for the same identity.
  */
 function useRegistrationRuns(signingFingerprint: string | null) {
   const tearleads = useTearleads();
   const identity = useTearleadsStoreSnapshot(tearleads.identity);
-  const current = useRef(INITIAL_REGISTRATION_RUN);
-  const [state, setState] = useState(INITIAL_REGISTRATION_RUN);
-  const send = useCallback((event: RegistrationRunEvent) => {
-    const next = transitionRegistrationRun(current.current, event);
-    if (next !== current.current) {
-      current.current = next;
-      setState(next);
-    }
-    return next;
-  }, []);
+  const { send, state } = useMachine(
+    INITIAL_REGISTRATION_RUN,
+    transitionRegistrationRun,
+  );
   const start = useCallback(
     (fingerprint: string | null): RegistrationRun | null => {
       const currentIdentity = tearleads.identity.snapshot;

@@ -3,13 +3,14 @@ import {
   retryWhileDatabaseBusy,
 } from "@tearleads/client-sdk/sqlite";
 import {
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
+import { useMachine } from "../../utils/useMachine";
 import { subscribeEngineSliceUpdates } from "../engine/useEngineSlice";
 import {
   hasSystemBootstrapCompleted,
@@ -68,15 +69,22 @@ interface BootstrapFlight {
   readonly promise: Promise<SystemBootstrapResult>;
 }
 
-type BootstrapMachinePort = Pick<
-  ReturnType<typeof useBootstrapMachine>,
-  "dispatch" | "stateRef"
->;
+interface BootstrapMachinePort {
+  readonly dispatch: (event: SystemBootstrapEvent) => SystemBootstrapState;
+  readonly stateRef: Readonly<RefObject<SystemBootstrapState>>;
+}
 
 export function useSystemBootstrapController(
   input: SystemBootstrapControllerInput,
 ): SystemBootstrapContextValue {
-  const { state, stateRef, dispatch } = useBootstrapMachine(input.enabled);
+  const {
+    current: stateRef,
+    send: dispatch,
+    state,
+  } = useMachine(
+    () => initialSystemBootstrapState(input.enabled),
+    transitionSystemBootstrap,
+  );
   const authority = useBootstrapAuthority(input);
   const { ensureBootstrapped, completedInputRef, inFlightRef } =
     useBootstrapRunner(input, authority, { dispatch, stateRef });
@@ -165,10 +173,7 @@ export function useSystemBootstrapController(
 function useContactsPersistenceWakeup(
   input: SystemBootstrapControllerInput,
   authority: ReturnType<typeof useBootstrapAuthority>,
-  {
-    dispatch,
-    stateRef,
-  }: Pick<ReturnType<typeof useBootstrapMachine>, "dispatch" | "stateRef">,
+  { dispatch, stateRef }: BootstrapMachinePort,
 ) {
   useEffect(() => {
     const source = input.bootstrapInput;
@@ -394,20 +399,6 @@ function bootstrapAttempt(
       dispatch({ error, run, type: "run-failed" });
       return { completed: false, error };
     });
-}
-
-function useBootstrapMachine(enabled: boolean) {
-  const [state, setState] = useState(() =>
-    initialSystemBootstrapState(enabled),
-  );
-  const stateRef = useRef(state);
-  const dispatch = useCallback((event: SystemBootstrapEvent) => {
-    const next = transitionSystemBootstrap(stateRef.current, event);
-    stateRef.current = next;
-    setState(next);
-    return next;
-  }, []);
-  return { state, stateRef, dispatch };
 }
 
 function toContextValue(

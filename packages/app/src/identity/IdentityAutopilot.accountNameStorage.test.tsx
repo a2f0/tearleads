@@ -7,6 +7,7 @@ import {
   confirmRecoveryKeyBackup,
   sealedAccountNamingKey,
   waitForPaneKey,
+  waitForPaneUserId,
 } from "../../test/helpers/identity/accountNamePrompt";
 import { openIdentityManagerFromPane } from "../../test/helpers/identity/identityPaneTestUtils";
 import {
@@ -19,7 +20,6 @@ import {
 } from "../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
-  createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
   getPaneStatusText,
   PANE_ASYNC_TEST_TIMEOUT_MS,
@@ -77,7 +77,6 @@ function refuseNamingRecords(refusing: () => boolean) {
 function hostConfig(namespace: string) {
   return createTestHostConfig({
     autoProvisionIdentity: true,
-    createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
     localIdentityNamespace: namespace,
     promptAccountName: true,
   });
@@ -94,12 +93,7 @@ async function answerAndRegister(
 ): Promise<void> {
   await answerAccountNamePrompt(view.container);
   if (createsIdentity) await confirmRecoveryKeyBackup(view.container);
-  await waitFor(
-    () => {
-      expect(getPaneStatusText(view)).toMatch(/userId:\s*[0-9a-f-]{36}/u);
-    },
-    { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-  );
+  await waitForPaneUserId(view);
   expect(register.mock.calls[0]?.[3]).toMatchObject({
     organizationProfileName: "Bob's Org",
     rosterProfileNickname: "Bob",

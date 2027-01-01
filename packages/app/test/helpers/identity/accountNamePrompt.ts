@@ -11,6 +11,7 @@ import {
   getPaneStatusText,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../pane/paneTestUtils";
+import { openIdentityManagerFromPane } from "./identityPaneTestUtils";
 
 /** Labels the input of the new identity's recovery key backup agreement. */
 export const RECOVERY_KEY_BACKUP_AGREEMENT_LABEL = new RegExp(
@@ -75,6 +76,24 @@ export async function confirmRecoveryKeyBackup(
   fireEvent.submit(form);
 }
 
+/**
+ * Creates the identity "Bob" in Identity Manager, with its recovery key
+ * confirmed as backed up, and returns the window.
+ */
+export async function createNamedIdentity(
+  view: RenderResult,
+): Promise<HTMLElement> {
+  const manager = await openIdentityManagerFromPane(view);
+  await chooseNewIdentity(manager);
+  await answerAccountNamePrompt(
+    manager,
+    "Bob",
+    PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+  );
+  await confirmRecoveryKeyBackup(manager, PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
+  return manager;
+}
+
 /** The storage key of the left pane's only identity's sealed naming, if any. */
 export function sealedAccountNamingKey(namespace: string): string | null {
   const prefix = `tearleads.account-naming:${namespace}.left:`;
@@ -96,6 +115,16 @@ export async function waitForPaneKey(view: RenderResult): Promise<void> {
   await waitFor(
     () => {
       expect(getPaneStatusText(view)).toMatch(/publicKey:\s*[0-9a-f]{64}/u);
+    },
+    { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
+  );
+}
+
+/** Waits until the pane shows the user id its registration returned. */
+export async function waitForPaneUserId(view: RenderResult): Promise<void> {
+  await waitFor(
+    () => {
+      expect(getPaneStatusText(view)).toMatch(/userId:\s*[0-9a-f-]{36}/u);
     },
     { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
   );

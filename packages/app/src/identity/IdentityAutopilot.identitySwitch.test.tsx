@@ -13,7 +13,6 @@ import { openIdentityManagerFromPane } from "../../test/helpers/identity/identit
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
-  createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
   getPanePublicKey,
   getPaneStatusText,
@@ -70,7 +69,6 @@ async function switchAwayWhileRegistering() {
   const view = renderPane({
     hostConfig: createTestHostConfig({
       autoProvisionIdentity: true,
-      createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
       localIdentityNamespace: namespace,
     }),
     children: (
