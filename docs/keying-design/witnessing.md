@@ -169,8 +169,8 @@ Key implementation details:
    Terraform stack and delete `tearleads-witness-<tier>` and its SQLite Durable
    Objects via
    [`packages/witness/scripts/destroyWitness.sh`](../../packages/witness/scripts/destroyWitness.sh).
-   During repeated soft-resets, rotating to a fresh `logId` allocates a
-   brand-new empty `WitnessLogState` Durable Object per slot automatically (and
+   Each soft reset [rotates the log](#rotating-the-log-for-a-reset), which
+   allocates a brand-new empty `WitnessLogState` Durable Object per slot (and
    you can also run `destroyWitness.sh` beforehand if you want a completely
    fresh Worker and custom domain).
 
@@ -194,6 +194,35 @@ Key implementation details:
    Place `BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON` /
    `VITE_TRANSPARENCY_TRUST_MANIFEST_JSON` in the tier's client build env and
    verify live log health with `tearleads transparency audit`.
+
+## Rotating The Log For A Reset
+
+A reset empties the database, and a log that restarted at tree size `0` under
+its old `logId` would look like a split history to its witnesses and clients.
+Each reset therefore needs a `logId` the tier has never used:
+`transparency.tearleads.com/v1/prod`, then `/r2`, `/r3`, and so on.
+
+`bun run soft-reset` rotates on its own when the live database already holds
+the configured log and `witness.env` exists. It does so in its last preflight
+step, `rotate-transparency-log`, and keeps the originals in the run's `private`
+directory until the reset completes. If a run stops after that step but before
+`maintenance`, the live tier still serves the old log: restore the originals
+before deploying anything, or keep the new files for the next reset. The reset
+also refuses a client manifest in `app.env` that does not pin the configured log.
+
+For any other reset, rotate by hand just before it:
+
+```sh
+bun run rotate:transparency-log prod
+```
+
+[`rotateTransparencyLog.sh`](../../scripts/admin/rotateTransparencyLog.sh)
+generates new log and witness seeds, keeps the witness count and quorum, and
+rewrites `worker.env`, `witness.env`, and the client manifests already in
+`app.env` together, after checking them against each other. Until the reset, the
+live database still holds the old log, so do not deploy the API, witness, or
+apps in between. Clients never accept a `logId` their manifest does not pin:
+rebuild desktop and mobile releases that shipped the old one.
 
 ## Cutting Over To Independent External C2SP Witnesses
 

@@ -9,8 +9,8 @@ import {
 import type { ResetRun } from "./softResetRuntime";
 import { readResetSchema } from "./softResetSchema";
 import {
-  assertTransparencyLogIdNotReused,
-  validateSoftResetTransparencyLogIds,
+  planTransparencyLog,
+  readTransparencyLogPlan,
 } from "./softResetTransparencyChecks";
 
 test("exempt post-deploy tables exist in the shipped migration snapshot", () => {
@@ -96,33 +96,32 @@ test.each([
   },
 );
 
-test("soft-reset transparency log reuse guard refuses reusing an existing logId and rejects malformed results", () => {
+test("soft-reset keeps a fresh logId, rotates a live one it witnesses itself, and refuses the rest", () => {
+  const live = "transparency.example.test/v1/live";
+  const configured = { transparencyActiveLogId: live };
   expect(
-    validateSoftResetTransparencyLogIds(
+    planTransparencyLog(
       ["transparency.example.test/v1/old"],
-      "transparency.example.test/v1/new",
+      configured,
       "staging",
     ),
-  ).toEqual(["transparency.example.test/v1/old"]);
-
-  expect(() =>
-    validateSoftResetTransparencyLogIds(
-      ["transparency.example.test/v1/live"],
-      "transparency.example.test/v1/live",
-      "prod",
-    ),
-  ).toThrow("already exists in the prod database");
-
-  expect(() =>
-    validateSoftResetTransparencyLogIds(
-      "not-an-array",
-      "transparency.example.test/v1/live",
-      "prod",
-    ),
-  ).toThrow("Invalid database verification result.");
+  ).toEqual({ status: "keep" });
+  expect(
+    planTransparencyLog([live], { ...configured, hasWitnessEnv: true }, "prod"),
+  ).toEqual({
+    status: "rotate",
+    configuredLogId: live,
+    existingLogIds: [live],
+  });
+  expect(() => planTransparencyLog([live], configured, "prod")).toThrow(
+    "already exists in the prod database",
+  );
+  expect(() => planTransparencyLog("not-an-array", configured, "prod")).toThrow(
+    "Invalid database verification result.",
+  );
 });
 
-test("assertTransparencyLogIdNotReused skips querying transparency_logs when to_regclass is null", async () => {
+test("readTransparencyLogPlan skips querying transparency_logs when to_regclass is null", async () => {
   const dir = mkdtempSync(join(tmpdir(), "soft-reset-regclass-"));
   try {
     const queries: string[] = [];
@@ -138,7 +137,7 @@ test("assertTransparencyLogIdNotReused skips querying transparency_logs when to_
         throw new Error(`unexpected query when table absent: ${sql}`);
       },
     } as unknown as ResetRun;
-    await assertTransparencyLogIdNotReused(
+    const plan = await readTransparencyLogPlan(
       run,
       {
         postgres_db: "db",
@@ -146,8 +145,14 @@ test("assertTransparencyLogIdNotReused skips querying transparency_logs when to_
         postgres_migration_password: "pw",
         postgres_migration_user: "user",
       },
-      "transparency.example.test/v1/fresh",
+      {
+        account: "account",
+        domain: "example.test",
+        organization: "organization",
+        transparencyActiveLogId: "transparency.example.test/v1/fresh",
+      },
     );
+    expect(plan).toEqual({ status: "keep" });
     expect(queries).toHaveLength(1);
     expect(
       JSON.parse(

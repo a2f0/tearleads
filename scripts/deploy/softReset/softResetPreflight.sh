@@ -75,6 +75,12 @@ case "$MODE" in
           TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
           TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}" \
           bun -e 'import { validateTransparencyEnvConfig } from "./src/workflows/transparency/configValidation"; validateTransparencyEnvConfig(process.env);'
+        # Clients refuse a log their manifest does not pin, so a stale one in
+        # app.env would ship an app that cannot sync. A rebuilt log starts empty.
+        for manifest in BUN_PUBLIC_TRANSPARENCY_TRUST_MANIFEST_JSON VITE_TRANSPARENCY_TRUST_MANIFEST_JSON; do
+          [[ -z "${!manifest:-}" ]] ||
+            bun scripts/exportTransparencyManifest.ts --tier "$TIER" --genesis-tree-size 0 --verify-env "$manifest"
+        done
       )
     fi
     if [[ -f "$REPO_ROOT/.secrets/$TIER/witness.env" ]]; then

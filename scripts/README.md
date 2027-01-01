@@ -11,7 +11,7 @@ below. Invoke them by path from the checkout or its parent workspace, for exampl
 
 | Folder | Contents |
 | --- | --- |
-| [`admin/`](admin/) | Explicit operational utilities, including blob-bucket inspection, operator organization designation, and an SMTP STARTTLS and recipient check. |
+| [`admin/`](admin/) | Explicit operational utilities, including blob-bucket inspection, operator organization designation, transparency log rotation, and an SMTP STARTTLS and recipient check. |
 | [`architecture/`](architecture/) | Architecture checks and reports, dependency rules, workspace and subsystem registries. |
 | [`checks/`](checks/) | Check entry points, static analysis helpers, baselines, and regression fixtures. |
 | [`deploy/`](deploy/) | Tier and website deployments, teardown, and their shared helpers. |
@@ -48,6 +48,13 @@ recovery. Its code and fixture tests live together in
 [`deploy/softReset/`](deploy/softReset/); `bun run test:soft-reset` runs those
 isolated provider fixtures and is also part of `check:fast`. In CI, `Build and
 test` runs them instead of `Lint`.
+
+[`admin/rotateTransparencyLog.sh`](admin/rotateTransparencyLog.sh), or
+`bun run rotate:transparency-log <staging|prod>`, moves a tier's API, witness,
+and client manifest settings to a fresh transparency log together. The soft
+reset runs it when the live database already holds the configured log, so run it
+by hand only for another kind of reset; see
+[rotating the log](../docs/keying-design/witnessing.md#rotating-the-log-for-a-reset).
 
 For website-only deployments, run
 [`./scripts/deploy/deployStagingWebsite.sh`](deploy/deployStagingWebsite.sh) or

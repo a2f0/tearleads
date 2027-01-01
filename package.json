@@ -100,6 +100,7 @@
     "videos": "bun run --filter=app-web videos",
     "videos:assemble": "bun run --filter=app-web videos:assemble",
     "soft-reset": "bun scripts/deploy/softReset/softReset.ts",
+    "rotate:transparency-log": "bash scripts/admin/rotateTransparencyLog.sh",
     "test:bun": "bun run build:packages && bun run --filter='*' --sequential test",
     "test:openapi:compatibility": "sh scripts/checks/testOpenApiCompatibility.sh",
     "test:postgres-concurrency": "sh scripts/checks/testPostgresConcurrency.sh",
