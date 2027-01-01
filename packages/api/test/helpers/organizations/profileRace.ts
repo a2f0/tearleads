@@ -5,10 +5,7 @@ import {
   organizationRosterEntries,
   organizations,
 } from "@tearleads/api-shared/schema";
-import {
-  deriveOrganizationMetadataContainerSystemSlot,
-  deriveOrganizationRosterProfileContainerSystemSlot,
-} from "@tearleads/crypto";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { runUpdateOrganizationProfileWorkflow } from "../../../src/workflows/organizations/profiles/profileMutation";
@@ -22,6 +19,10 @@ import {
   waitForPostgresLockWait,
 } from "../postgresConcurrency";
 import { registeredUser } from "../registerUser";
+import {
+  loadRosterProfileDocumentId,
+  stampRosterProfileContainer,
+} from "./organizationRosterProfile";
 
 export type ProfileContainerStamper = (input: {
   readonly organizationId: string;
@@ -68,20 +69,6 @@ async function stampOrganizationMetadataContainerSlot(input: {
     .where(eq(containers.id, input.rootContainerId));
 }
 
-async function stampRosterProfileContainerSlot(input: {
-  readonly organizationId: string;
-  readonly rootContainerId: string;
-}): Promise<void> {
-  await db
-    .update(containers)
-    .set({
-      systemSlot: await deriveOrganizationRosterProfileContainerSystemSlot({
-        organizationId: input.organizationId,
-      }),
-    })
-    .where(eq(containers.id, input.rootContainerId));
-}
-
 export const organizationProfileRaceTarget: ProfileRaceTarget = {
   readProfileDocumentId: async (fixture) => {
     const [organization] = await db
@@ -103,14 +90,12 @@ export const organizationProfileRaceTarget: ProfileRaceTarget = {
 
 export const rosterProfileRaceTarget: ProfileRaceTarget = {
   readProfileDocumentId: async (fixture) => {
-    const [binding] = await db
-      .select({
-        profileDocumentId: organizationRosterEntries.profileDocumentId,
-      })
-      .from(organizationRosterEntries)
-      .where(ownerRosterEntryFilter(fixture));
-    invariant(binding, "expected roster entry row");
-    return binding.profileDocumentId;
+    const profileDocumentId = await loadRosterProfileDocumentId({
+      organizationId: fixture.organizationId,
+      userId: fixture.owner.userId,
+    });
+    invariant(profileDocumentId !== undefined, "expected roster entry row");
+    return profileDocumentId;
   },
   runBind: (fixture) =>
     runUpdateOrganizationRosterEntryWorkflow(
@@ -120,7 +105,11 @@ export const rosterProfileRaceTarget: ProfileRaceTarget = {
       fixture.owner.userId,
       { profileDocumentId: fixture.profile.id },
     ),
-  stampRoot: stampRosterProfileContainerSlot,
+  stampRoot: ({ organizationId, rootContainerId }) =>
+    stampRosterProfileContainer({
+      containerId: rootContainerId,
+      organizationId,
+    }),
 };
 
 export async function createProfileRaceBaseFixture(
