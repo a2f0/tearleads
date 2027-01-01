@@ -1,24 +1,17 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  attachmentBindings,
-  blobContentKeyEpochs,
-  blobContentKeyTargets,
-} from "@tearleads/api-shared/schema";
+import { attachmentBindings } from "@tearleads/api-shared/schema";
 import { ListRecoverableDocumentAttachmentsResponseSchema } from "@tearleads/validators/response";
 import { eq, sql } from "drizzle-orm";
-import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   insertFixtureBlobRow,
-  insertFixtureBlobWriteHeader,
-  insertSignedAttachmentBindEvent,
+  seedBulkDetachedRecoverableBindings,
 } from "../../../test/helpers/documents/recoverableAttachmentFixtures";
 import {
   asVerifiedContainerManifest,
   registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { resolveCurrentBlobKekTargets } from "../../access/read/blobKekTargets";
 import { requireAuth } from "../../middleware/session";
 import { createDocumentAttachmentsRoute } from "./attachments";
 
@@ -29,93 +22,36 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
   const runtime = createServiceTestRuntime();
   const route = createDocumentAttachmentsRoute({ requireAuth, runtime });
   const headers = { Authorization: `Bearer ${owner.token}` };
+  const requestRecoverable = (suffix: string) =>
+    route.request(
+      `/documents/${document.id}/attachments/recoverable${suffix}`,
+      {
+        headers,
+      },
+    );
+  const listRecoverablePage = async (query: string) => {
+    const res = await requestRecoverable(`?${query}`);
+    expect(res.status).toBe(200);
+    return ListRecoverableDocumentAttachmentsResponseSchema.parse(
+      await res.json(),
+    ).attachments;
+  };
 
   // Seed one shared blob and one signed event template, then bulk-insert 520
   // detached bindings (519 noise rows + 1 oldest target slot) to exercise
   // pagination past the 500-row mark without 520 ML-DSA signatures.
-  const blob = await insertFixtureBlobRow({
-    byteLength: 10,
-    organizationId,
-    sha256: "c".repeat(64),
-  });
-
-  const targetBindingId = crypto.randomUUID();
-  const signedAt = "2026-06-01T00:00:00.000Z";
-  const { eventHash, signerKeyFingerprint } =
-    await insertSignedAttachmentBindEvent({
-      bindingId: targetBindingId,
-      blobId: blob.id,
+  const baseMs = Date.UTC(2026, 5, 1, 12, 0, 0);
+  const { blob, eventHash, insertTargetsForBindings, targetBindingId } =
+    await seedBulkDetachedRecoverableBindings({
+      baseMs,
       documentId: document.id,
       documentManifestHash: document.manifestHash,
+      noiseCount: 519,
       organizationId,
       owner,
-      signedAt,
-      slotId: "slot-target",
+      sha256: "c".repeat(64),
+      signedAt: "2026-06-01T00:00:00.000Z",
     });
-
-  // Insert active binding briefly to derive valid blob KEK targets, then detach.
-  await db.insert(attachmentBindings).values({
-    attachmentEventHash: eventHash,
-    blobId: blob.id,
-    documentId: document.id,
-    documentManifestHash: document.manifestHash,
-    id: targetBindingId,
-    slotId: "slot-target",
-  });
-  const currentTargets = await resolveCurrentBlobKekTargets(blob.id, db);
-  const [epoch] = await db
-    .insert(blobContentKeyEpochs)
-    .values({
-      blobId: blob.id,
-      contentKeyEpoch: 1,
-      targetHash: currentTargets.blobKeyTargetHash,
-    })
-    .returning({ id: blobContentKeyEpochs.id });
-  if (!epoch) throw new Error("Failed to insert blob content-key epoch");
-  const templateTarget = currentTargets.targets[0];
-  if (!templateTarget) throw new Error("Expected blob KEK target");
-
-  const noiseCount = 519;
-  const noiseIds = Array.from({ length: noiseCount }, () =>
-    crypto.randomUUID(),
-  );
-  const baseMs = Date.UTC(2026, 5, 1, 12, 0, 0);
-  await db.insert(attachmentBindings).values(
-    noiseIds.map((id, index) => ({
-      attachmentEventHash: eventHash,
-      blobId: blob.id,
-      detachedAt: new Date(baseMs - index * 1000),
-      documentId: document.id,
-      documentManifestHash: document.manifestHash,
-      id,
-      slotId: "slot-flood",
-    })),
-  );
-  // Make the target binding the oldest detachment (#520).
-  await db
-    .update(attachmentBindings)
-    .set({ detachedAt: new Date(baseMs - (noiseCount + 1) * 1000) })
-    .where(eq(attachmentBindings.id, targetBindingId));
-
-  // Give every detached binding its target envelope so all 520 appear in pages.
-  await db.insert(blobContentKeyTargets).values(
-    [targetBindingId, ...noiseIds].map((bindingId) => ({
-      ...templateTarget,
-      ...contentKeyEnvelopeFixture("Blob", `wrapped:${bindingId}`),
-      bindingId,
-      blobContentKeyEpochId: epoch.id,
-      bundleTargetHash: currentTargets.blobKeyTargetHash,
-    })),
-  );
-  await insertFixtureBlobWriteHeader({
-    blobId: blob.id,
-    ciphertextHash: "c".repeat(64),
-    currentTargets,
-    organizationId,
-    owner,
-    signedAt,
-    signerKeyFingerprint,
-  });
 
   // Seed 105 NEWER unrecoverable detached bindings (pointing at a blob whose
   // latest epoch has no target for these bindings, simulating superseded wraps
@@ -143,40 +79,21 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
     "beforeDetachedAt=2026",
     "beforeDetachedAt=1",
   ]) {
-    expect(
-      (
-        await route.request(
-          `/documents/${document.id}/attachments/recoverable?${invalidQuery}`,
-          { headers },
-        )
-      ).status,
-    ).toBe(400);
+    expect((await requestRecoverable(`?${invalidQuery}`)).status).toBe(400);
   }
 
   // 1b. Download and bytes endpoints also return 404 for unrecoverable rows
   // lacking latest-epoch targets, matching the list route scope.
   for (const suffix of ["download", "bytes"]) {
     expect(
-      (
-        await route.request(
-          `/documents/${document.id}/attachments/recoverable/${unrecoverableBlob.id}/${suffix}`,
-          { headers },
-        )
-      ).status,
+      (await requestRecoverable(`/${unrecoverableBlob.id}/${suffix}`)).status,
     ).toBe(404);
   }
 
   // 2. Filtering by `slotId=slot-target` skips all 105 newer unrecoverable rows
   // in SQL and finds the oldest recoverable binding in 1 query despite 519
   // newer flood bindings in `slot-flood`.
-  const filteredRes = await route.request(
-    `/documents/${document.id}/attachments/recoverable?slotId=slot-target`,
-    { headers },
-  );
-  expect(filteredRes.status).toBe(200);
-  const filtered = ListRecoverableDocumentAttachmentsResponseSchema.parse(
-    await filteredRes.json(),
-  ).attachments;
+  const filtered = await listRecoverablePage("slotId=slot-target");
   expect(filtered.map((item) => item.bindingId)).toEqual([targetBindingId]);
 
   // 3. Keyset pagination across all 520 recoverable rows skips the 105 newer
@@ -190,14 +107,7 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
     const params = new URLSearchParams({ limit: "100" });
     if (afterBindingId) params.set("afterBindingId", afterBindingId);
     if (beforeDetachedAt) params.set("beforeDetachedAt", beforeDetachedAt);
-    const res = await route.request(
-      `/documents/${document.id}/attachments/recoverable?${params.toString()}`,
-      { headers },
-    );
-    expect(res.status).toBe(200);
-    const page = ListRecoverableDocumentAttachmentsResponseSchema.parse(
-      await res.json(),
-    ).attachments;
+    const page = await listRecoverablePage(params.toString());
     pages += 1;
     collectedIds.push(...page.map((item) => item.bindingId));
     if (page.length < 100) break;
@@ -236,24 +146,9 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
       slotId: "slot-micro",
     },
   ]);
-  await db.insert(blobContentKeyTargets).values(
-    [newerMicroId, olderMicroId].map((bindingId) => ({
-      ...templateTarget,
-      ...contentKeyEnvelopeFixture("Blob", `wrapped:${bindingId}`),
-      bindingId,
-      blobContentKeyEpochId: epoch.id,
-      bundleTargetHash: currentTargets.blobKeyTargetHash,
-    })),
-  );
+  await insertTargetsForBindings([newerMicroId, olderMicroId]);
 
-  const microPage1Res = await route.request(
-    `/documents/${document.id}/attachments/recoverable?slotId=slot-micro&limit=1`,
-    { headers },
-  );
-  expect(microPage1Res.status).toBe(200);
-  const microPage1 = ListRecoverableDocumentAttachmentsResponseSchema.parse(
-    await microPage1Res.json(),
-  ).attachments;
+  const microPage1 = await listRecoverablePage("slotId=slot-micro&limit=1");
   expect(microPage1).toHaveLength(1);
   expect(microPage1[0]?.bindingId).toBe(newerMicroId);
   expect(microPage1[0]?.detachedAt).toBe("2026-06-01T12:00:05.123900Z");
@@ -269,13 +164,6 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
     limit: "1",
     slotId: "slot-micro",
   });
-  const microPage2Res = await route.request(
-    `/documents/${document.id}/attachments/recoverable?${microPage2Params.toString()}`,
-    { headers },
-  );
-  expect(microPage2Res.status).toBe(200);
-  const microPage2 = ListRecoverableDocumentAttachmentsResponseSchema.parse(
-    await microPage2Res.json(),
-  ).attachments;
+  const microPage2 = await listRecoverablePage(microPage2Params.toString());
   expect(microPage2.map((item) => item.bindingId)).toEqual([olderMicroId]);
 }, 30_000);

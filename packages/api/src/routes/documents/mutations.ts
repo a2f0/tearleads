@@ -19,7 +19,6 @@ import {
   DOCUMENT_SYNC_ERROR_CODES,
   type DocumentCreateResponse,
   type DocumentLinkSetMutationResponse,
-  type DocumentMutationFailureResponse,
   type DocumentNotFoundErrorResponse,
   type DocumentSyncBadRequestErrorResponse,
   type DocumentSyncErrorResponse,
@@ -46,7 +45,6 @@ import {
 } from "../../services/transparency/contentHeadLeaves";
 import { resolveContainerManifestTransparencyProof } from "../../services/transparency/objectProofAttachment";
 import { TransparencyProofServiceError } from "../../services/transparency/proofAttachment";
-import { isCanonicalLowercaseUuid } from "../../utils/postgresSql";
 import { headersValidator } from "../../validators/headers";
 import {
   jsonRequestValidator,
@@ -58,14 +56,15 @@ import {
   respondToTransparencyProofError,
 } from "../transparency/checkpointHeader";
 import {
-  documentMutationErrorBody,
   documentSyncErrorBody,
   handleDocumentMutationError,
+  invalidDocumentIdResponse,
+  respondToDocumentMutationFailure,
 } from "./mutationErrorResponses";
 import {
   publishDocumentMutationCreatedEvent,
   publishDocumentSyncContainerRekeyEvents,
-  publishDocumentUpdateCreatedEvent,
+  publishDocumentWriteEvents,
 } from "./mutationEvents";
 import { registerDocumentPurgeRoutes } from "./purgeRoutes";
 
@@ -121,19 +120,6 @@ async function attachDocumentManifestMutationProof<
     : { ...input.response, transparencyProof };
 }
 
-function respondToDocumentMutationFailure(
-  c: DocumentRouteContext,
-  error: unknown,
-) {
-  const proofError = respondToTransparencyProofError(c, error);
-  if (proofError) return proofError;
-  const result = handleDocumentMutationError(error);
-  return c.json<DocumentMutationFailureResponse>(
-    documentMutationErrorBody(result),
-    result.status,
-  );
-}
-
 async function respondWithDocumentCreate(
   c: DocumentRouteContext,
   input: {
@@ -157,22 +143,15 @@ async function respondWithDocumentCreate(
       request: input.request,
       userId: session.userId,
     });
-    const origin = { sessionId: session.id, userId: session.userId };
-    await publishDocumentSyncContainerRekeyEvents({
+    await publishDocumentWriteEvents({
+      containerPaths,
       containerRekeys,
-      origin,
+      documentId: response.id,
+      insertedUpdateIds,
+      linkedContainerIds,
+      origin: { sessionId: session.id, userId: session.userId },
       publish: input.publish,
     });
-    if (insertedUpdateIds.length > 0) {
-      await publishDocumentUpdateCreatedEvent({
-        containerIds: linkedContainerIds,
-        containerPaths,
-        documentId: response.id,
-        origin,
-        publish: input.publish,
-        updateIds: insertedUpdateIds,
-      });
-    }
     const { leaves, response: enriched } =
       await enrichDocumentCreateWithContentHeads(input.runtime, response);
     return c.json<DocumentCreateResponse>(
@@ -201,9 +180,8 @@ async function respondWithDocumentLinkSetMutation(
   },
 ) {
   const { documentId } = input;
-  if (!isCanonicalLowercaseUuid(documentId)) {
-    return c.json({ error: "Invalid documentId" }, 400);
-  }
+  const invalidId = invalidDocumentIdResponse(c, documentId);
+  if (invalidId) return invalidId;
   const session = c.get("session");
 
   try {
@@ -293,9 +271,8 @@ async function respondWithDocumentSync(
   },
 ) {
   const { documentId } = input;
-  if (!isCanonicalLowercaseUuid(documentId)) {
-    return c.json({ error: "Invalid documentId" }, 400);
-  }
+  const invalidId = invalidDocumentIdResponse(c, documentId);
+  if (invalidId) return invalidId;
   const session = c.get("session");
 
   try {
@@ -312,23 +289,15 @@ async function respondWithDocumentSync(
       request: input.request,
       userId: session.userId,
     });
-    const origin = { sessionId: session.id, userId: session.userId };
-    await publishDocumentSyncContainerRekeyEvents({
+    await publishDocumentWriteEvents({
+      containerPaths,
       containerRekeys,
-      origin,
+      documentId,
+      insertedUpdateIds,
+      linkedContainerIds,
+      origin: { sessionId: session.id, userId: session.userId },
       publish: input.publish,
     });
-    // Broadcast only on newly inserted content; idempotent retries skip peers.
-    if (insertedUpdateIds.length > 0) {
-      await publishDocumentUpdateCreatedEvent({
-        containerIds: linkedContainerIds,
-        containerPaths,
-        documentId,
-        origin,
-        publish: input.publish,
-        updateIds: insertedUpdateIds,
-      });
-    }
 
     const requestedContentKeyEpoch =
       input.request.contentKeyBundle?.contentKeyEpoch;
@@ -398,6 +367,11 @@ async function respondWithQueryDocumentPulls(
   }
 }
 
+const documentSyncBodyLimit = requestBodyLimit({
+  maxBytes: MAX_DOCUMENT_SYNC_REQUEST_BYTES,
+  onTooLarge: (c) => c.json({ error: "Request body too large" }, 413),
+});
+
 function registerDocumentSyncRoutes(
   route: Hono<SessionEnv>,
   { publish, requireAuth, runtime }: DocumentMutationsRouteDeps,
@@ -407,10 +381,7 @@ function registerDocumentSyncRoutes(
     operationRoutePath(queryDocumentPullsOperation),
     requireAuth,
     headersValidator(queryDocumentPullsOperation.headers),
-    requestBodyLimit({
-      maxBytes: MAX_DOCUMENT_SYNC_REQUEST_BYTES,
-      onTooLarge: (c) => c.json({ error: "Request body too large" }, 413),
-    }),
+    documentSyncBodyLimit,
     jsonRequestValidator(queryDocumentPullsOperation.body),
     (c) =>
       respondWithQueryDocumentPulls(c, {
@@ -428,10 +399,7 @@ function registerDocumentSyncRoutes(
     requireAuth,
     headersValidator(documentSyncOperation.headers),
     pathParamsValidator(documentSyncOperation.params),
-    requestBodyLimit({
-      maxBytes: MAX_DOCUMENT_SYNC_REQUEST_BYTES,
-      onTooLarge: (c) => c.json({ error: "Request body too large" }, 413),
-    }),
+    documentSyncBodyLimit,
     jsonRequestValidator(documentSyncOperation.body),
     (c) =>
       respondWithDocumentSync(c, {

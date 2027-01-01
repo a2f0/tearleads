@@ -19,6 +19,7 @@ import {
   type WriteHeader,
 } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
+import { eq } from "drizzle-orm";
 import { resolveCurrentBlobKekTargets } from "../../../src/access/read/blobKekTargets";
 import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope";
 
@@ -146,6 +147,35 @@ export async function insertFixtureBlobWriteHeader(input: {
   });
 }
 
+async function insertBlobEpochAndWriteHeader(input: {
+  readonly blobId: string;
+  readonly ciphertextHash: string;
+  readonly owner: TestUser;
+  readonly signedAt: string;
+  readonly signerKeyFingerprint: string;
+}) {
+  const currentTargets = await resolveCurrentBlobKekTargets(input.blobId, db);
+  const [epoch] = await db
+    .insert(blobContentKeyEpochs)
+    .values({
+      blobId: input.blobId,
+      contentKeyEpoch: 1,
+      targetHash: currentTargets.blobKeyTargetHash,
+    })
+    .returning({ id: blobContentKeyEpochs.id });
+  if (!epoch) throw new Error("Failed to insert blob content-key epoch");
+  await insertFixtureBlobWriteHeader({
+    blobId: input.blobId,
+    ciphertextHash: input.ciphertextHash,
+    currentTargets,
+    organizationId: currentTargets.organizationId,
+    owner: input.owner,
+    signedAt: input.signedAt,
+    signerKeyFingerprint: input.signerKeyFingerprint,
+  });
+  return { currentTargets, epochId: epoch.id };
+}
+
 export async function seedAttachedFixtureBlob(input: {
   readonly bytes: Uint8Array;
   readonly documentId: string;
@@ -184,19 +214,16 @@ export async function seedAttachedFixtureBlob(input: {
     slotId: input.slotId,
   });
 
-  const currentTargets = await resolveCurrentBlobKekTargets(blobId, db);
-  const [epoch] = await db
-    .insert(blobContentKeyEpochs)
-    .values({
-      blobId,
-      contentKeyEpoch: 1,
-      targetHash: currentTargets.blobKeyTargetHash,
-    })
-    .returning({ id: blobContentKeyEpochs.id });
-  if (!epoch) throw new Error("Failed to create blob content-key epoch");
+  const { currentTargets, epochId } = await insertBlobEpochAndWriteHeader({
+    blobId,
+    ciphertextHash: "b".repeat(64),
+    owner: input.owner,
+    signedAt,
+    signerKeyFingerprint,
+  });
   await db.insert(blobContentKeyTargets).values(
     currentTargets.targets.map((target) => ({
-      blobContentKeyEpochId: epoch.id,
+      blobContentKeyEpochId: epochId,
       bundleTargetHash: currentTargets.blobKeyTargetHash,
       ...target,
       ...contentKeyEnvelopeFixture(
@@ -205,15 +232,94 @@ export async function seedAttachedFixtureBlob(input: {
       ),
     })),
   );
-  await insertFixtureBlobWriteHeader({
-    blobId,
-    ciphertextHash: "b".repeat(64),
-    currentTargets,
-    organizationId: currentTargets.organizationId,
-    owner: input.owner,
-    signedAt,
-    signerKeyFingerprint,
-  });
 
   return { bindingId, blobId, storageKey };
+}
+
+export async function seedBulkDetachedRecoverableBindings(input: {
+  readonly baseMs: number;
+  readonly documentId: string;
+  readonly documentManifestHash: string;
+  readonly noiseCount: number;
+  readonly organizationId: string;
+  readonly owner: TestUser;
+  readonly sha256: string;
+  readonly signedAt: string;
+}) {
+  const blob = await insertFixtureBlobRow({
+    byteLength: 10,
+    organizationId: input.organizationId,
+    sha256: input.sha256,
+  });
+  const targetBindingId = crypto.randomUUID();
+  const { eventHash, signerKeyFingerprint } =
+    await insertSignedAttachmentBindEvent({
+      bindingId: targetBindingId,
+      blobId: blob.id,
+      documentId: input.documentId,
+      documentManifestHash: input.documentManifestHash,
+      organizationId: input.organizationId,
+      owner: input.owner,
+      signedAt: input.signedAt,
+      slotId: "slot-target",
+    });
+
+  // Insert active binding briefly to derive valid blob KEK targets, then detach.
+  await db.insert(attachmentBindings).values({
+    attachmentEventHash: eventHash,
+    blobId: blob.id,
+    documentId: input.documentId,
+    documentManifestHash: input.documentManifestHash,
+    id: targetBindingId,
+    slotId: "slot-target",
+  });
+  const { currentTargets, epochId } = await insertBlobEpochAndWriteHeader({
+    blobId: blob.id,
+    ciphertextHash: input.sha256,
+    owner: input.owner,
+    signedAt: input.signedAt,
+    signerKeyFingerprint,
+  });
+  const templateTarget = currentTargets.targets[0];
+  if (!templateTarget) throw new Error("Expected blob KEK target");
+
+  const noiseIds = Array.from({ length: input.noiseCount }, () =>
+    crypto.randomUUID(),
+  );
+  await db.insert(attachmentBindings).values(
+    noiseIds.map((id, index) => ({
+      attachmentEventHash: eventHash,
+      blobId: blob.id,
+      detachedAt: new Date(input.baseMs - index * 1000),
+      documentId: input.documentId,
+      documentManifestHash: input.documentManifestHash,
+      id,
+      slotId: "slot-flood",
+    })),
+  );
+  // Make the target binding the oldest detachment (#noiseCount + 1).
+  await db
+    .update(attachmentBindings)
+    .set({ detachedAt: new Date(input.baseMs - (input.noiseCount + 1) * 1000) })
+    .where(eq(attachmentBindings.id, targetBindingId));
+
+  const insertTargetsForBindings = async (bindingIds: readonly string[]) => {
+    await db.insert(blobContentKeyTargets).values(
+      bindingIds.map((bindingId) => ({
+        ...templateTarget,
+        ...contentKeyEnvelopeFixture("Blob", `wrapped:${bindingId}`),
+        bindingId,
+        blobContentKeyEpochId: epochId,
+        bundleTargetHash: currentTargets.blobKeyTargetHash,
+      })),
+    );
+  };
+  await insertTargetsForBindings([targetBindingId, ...noiseIds]);
+
+  return {
+    blob,
+    eventHash,
+    insertTargetsForBindings,
+    targetBindingId,
+  };
 }
