@@ -12,7 +12,8 @@ pub use super::document_attribution_reducer::{
     reduce_verified_attribution_spans_with_baseline, sort_attribution_spans,
 };
 use super::{
-    RepoError, RowReader, exec_sql, opt_i64_bind, opt_text_bind, run_in_savepoint, text_binds,
+    RepoError, RowReader, exec_sql, opt_i64_bind, opt_text_bind, row_exists, run_in_savepoint,
+    text_binds,
 };
 
 const SELECT_ATTRIBUTION_SQL: &str = r#"SELECT peer_id, start_counter, end_counter, update_id,
@@ -362,14 +363,14 @@ pub(crate) fn clear_attribution_if_progress_rebound<S: StoragePort + ?Sized>(
     local_id: &str,
     next_document_id: &str,
 ) -> Result<bool, RepoError> {
-    let rebound = exec_sql(
+    let rebound = row_exists(
         storage,
         r#"SELECT 1 FROM "document_sync_progress"
            WHERE app_kind = ?1 AND local_id = ?2 AND document_id <> ?3
            LIMIT 1"#,
         text_binds(&[app_kind, local_id, next_document_id]),
     )?;
-    if rebound.rows.is_empty() {
+    if !rebound {
         return Ok(false);
     }
     let _ = delete_document_verified_attribution(storage, app_kind, local_id)?;

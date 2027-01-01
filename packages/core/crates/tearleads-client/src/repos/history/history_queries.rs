@@ -9,10 +9,6 @@ use super::history_types::{
 };
 use super::{RepoError, exec_sql, query_all, query_first, req_text, row_exists, text_binds};
 
-fn scope_bindings(app_kind: &str, local_id: &str) -> Vec<SqlValue> {
-    text_binds(&[app_kind, local_id])
-}
-
 /// Fetches a `document_history_checkpoints` row by `(app_kind, local_id)`.
 ///
 /// # Errors
@@ -27,7 +23,7 @@ pub fn get_history_checkpoint<S: StoragePort + ?Sized>(
         r#"SELECT app_kind, local_id, snapshot, end_version_vector, revision, updated_at
            FROM "document_history_checkpoints"
            WHERE app_kind = ?1 AND local_id = ?2"#,
-        scope_bindings(app_kind, local_id),
+        text_binds(&[app_kind, local_id]),
         |row| {
             Ok(DocumentHistoryCheckpoint {
                 app_kind: req_text(row, "document_history_checkpoints", "app_kind")?,
@@ -62,7 +58,7 @@ pub fn list_history_tail_updates<S: StoragePort + ?Sized>(
            FROM "document_history_updates"
            WHERE app_kind = ?1 AND local_id = ?2 AND origin <> 'outbox'
            ORDER BY created_at ASC, rowid ASC"#,
-        scope_bindings(app_kind, local_id),
+        text_binds(&[app_kind, local_id]),
         decode_history_update,
     )
 }
@@ -124,7 +120,7 @@ pub fn list_queued_history_updates<S: StoragePort + ?Sized>(
            FROM "document_history_updates"
            WHERE app_kind = ?1 AND local_id = ?2 AND update_id IS NOT NULL
            ORDER BY created_at ASC, rowid ASC"#,
-        scope_bindings(app_kind, local_id),
+        text_binds(&[app_kind, local_id]),
         decode_history_update,
     )
 }
@@ -149,7 +145,7 @@ pub fn has_queued_history_updates<S: StoragePort + ?Sized>(
         r#"SELECT 1 FROM "document_history_updates"
            WHERE app_kind = ?1 AND local_id = ?2 AND update_id IS NOT NULL
            LIMIT 1"#,
-        scope_bindings(app_kind, local_id),
+        text_binds(&[app_kind, local_id]),
     )
 }
 
@@ -170,7 +166,7 @@ pub fn list_push_attempted_history_update_ids<S: StoragePort + ?Sized>(
            WHERE app_kind = ?1 AND local_id = ?2
              AND update_id IS NOT NULL
              AND push_attempted <> 0"#,
-        scope_bindings(app_kind, local_id),
+        text_binds(&[app_kind, local_id]),
     )?;
     let ids = res
         .rows

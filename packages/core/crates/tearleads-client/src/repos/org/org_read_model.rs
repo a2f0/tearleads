@@ -25,8 +25,8 @@ pub use super::org_read_model_types::{
     OrgReadModelMode, OrgReadModelRequesterRow, OrgReadModelStateRow, ReplacedGroupMembership,
 };
 use super::{
-    RepoError, exec_sql, opt_i64, opt_text, query_first, req_text, run_in_savepoint, run_sql,
-    text_binds,
+    RepoError, exec_sql, opt_i64, opt_text, query_first, req_text, row_exists, run_in_savepoint,
+    run_sql, text_binds,
 };
 
 /// Loads the shared `organization_read_model_state` row for `organization_id`.
@@ -443,13 +443,13 @@ pub fn purge_org_access_projection<S: StoragePort + ?Sized>(
                WHERE organization_id = ?1 AND requester_user_id = ?2"#,
             bindings,
         )?;
-        let remaining = exec_sql(
+        let has_requesters = row_exists(
             tx,
             r#"SELECT 1 FROM "organization_read_model_requesters"
                WHERE organization_id = ?1 LIMIT 1"#,
             text_binds(&[organization_id]),
         )?;
-        if remaining.rows.is_empty() {
+        if !has_requesters {
             purge_org_read_model_projection(tx, organization_id)?;
         }
         Ok(())

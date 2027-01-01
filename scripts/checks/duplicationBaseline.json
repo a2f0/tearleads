@@ -110,7 +110,7 @@
     "packages/core/crates/tearleads-client/src/projectors": 173,
     "packages/core/crates/tearleads-client/src/repos": 1088,
     "packages/core/crates/tearleads-client/src/repos/devices": 113,
-    "packages/core/crates/tearleads-client/src/repos/org": 304,
+    "packages/core/crates/tearleads-client/src/repos/org": 296,
     "packages/core/crates/tearleads-client/src/repos/principals": 314,
     "packages/core/crates/tearleads-client/src/repos/provenance": 270,
     "packages/core/crates/tearleads-client/src/schema": 200,

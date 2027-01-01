@@ -270,13 +270,13 @@ fn is_requester_active_or_unpopulated<S: StoragePort + ?Sized>(
     organization_id: &str,
     requester_user_id: &str,
 ) -> Result<bool, RepoError> {
-    let dir_populated = exec_sql(
+    let dir_populated = row_exists(
         tx,
         r#"SELECT 1 FROM "organization_read_model_directory_users"
            WHERE organization_id = ?1 LIMIT 1"#,
         text_binds(&[organization_id]),
     )?;
-    if dir_populated.rows.is_empty() {
+    if !dir_populated {
         return Ok(true);
     }
     row_exists(
