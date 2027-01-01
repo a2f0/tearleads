@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import {
+  accepted,
   createPolicySigner,
+  currentArtifacts,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
 import {
@@ -11,26 +12,6 @@ import {
 import { verifyPrincipalPolicyCurrent } from "./principalPolicyCurrent";
 import { verifyPrincipalPolicyCurrentSuccessor } from "./principalPolicyCurrentSuccessor";
 
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
-function artifacts(signed: Awaited<ReturnType<typeof signPolicyState>>) {
-  const { state, entry, payload, memberEnvelopes } = signed;
-  return {
-    currentState: state,
-    currentProjection: entry.projection,
-    currentGrants: entry.grants,
-    currentPayload: payload,
-    currentMemberEnvelopes: {
-      principalType: state.principalType,
-      principalId: state.principalId,
-      stateHash: state.stateHash,
-      epoch: state.keyEpoch,
-      envelopes: memberEnvelopes,
-    },
-  };
-}
 async function fixture() {
   const f = await historyFixture();
   const verifier = f.create();
@@ -42,11 +23,11 @@ async function fixture() {
   );
   const previous = accepted(
     await verifyPrincipalPolicyCurrent({
-      current: artifacts(f.second),
+      current: currentArtifacts(f.second),
       history: accepted(verifier.finish(historyHead(f.second.state))),
     }),
   );
-  return { ...f, previous, current: artifacts(f.third) };
+  return { ...f, previous, current: currentArtifacts(f.third) };
 }
 
 test("successor verification remains a two-entry selection across repeated advances", async () => {
@@ -61,7 +42,7 @@ test("successor verification remains a two-entry selection across repeated advan
     previous = accepted(
       await verifyPrincipalPolicyCurrentSuccessor({
         previous,
-        current: artifacts(next),
+        current: currentArtifacts(next),
         signerPublicKeys: [f.signer],
       }),
     );
@@ -131,7 +112,7 @@ test.each(["version", "predecessor"] as const)(
     });
     const checked = await verifyPrincipalPolicyCurrentSuccessor({
       previous: f.previous,
-      current: artifacts(next),
+      current: currentArtifacts(next),
       signerPublicKeys: [f.signer],
     });
     expect(checked.ok).toBe(false);
@@ -151,7 +132,7 @@ test("a correctly signed successor still requires prior admin authority", async 
   });
   const result = await verifyPrincipalPolicyCurrentSuccessor({
     previous: f.previous,
-    current: artifacts(next),
+    current: currentArtifacts(next),
     signerPublicKeys: [attacker],
   });
   expect(result.ok).toBe(false);
@@ -169,7 +150,7 @@ test("a signed membership shrink must rotate the principal key", async () => {
   });
   const result = await verifyPrincipalPolicyCurrentSuccessor({
     previous: f.previous,
-    current: artifacts(next),
+    current: currentArtifacts(next),
     signerPublicKeys: [f.signer],
   });
   expect(result.ok).toBe(false);

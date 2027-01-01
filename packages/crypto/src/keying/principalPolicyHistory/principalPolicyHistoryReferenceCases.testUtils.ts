@@ -8,10 +8,14 @@ import {
 import {
   chainEntry,
   member,
-  type VectorEntry,
 } from "../principalPolicy/principalPolicyVectors.testFixtures";
 import { createPrincipalPolicyHistoryVerifier } from "./principalPolicyHistory";
 import { createPrincipalHistoryIndexProof } from "./principalPolicyHistoryIndex";
+import {
+  GROUP,
+  headOf,
+  OTHER_HASH,
+} from "./principalPolicyHistoryPageCases.testUtils";
 import { finishedHistory } from "./principalPolicyHistoryVectors.testFixtures";
 
 /*
@@ -21,20 +25,6 @@ import { finishedHistory } from "./principalPolicyHistoryVectors.testFixtures";
  */
 
 type Fields = Record<string, unknown>;
-
-const GROUP = { principalId: "group-1", principalType: "group" };
-const OTHER_HASH = "ab".repeat(32);
-
-function headOf(entry: VectorEntry): Fields {
-  return {
-    principalType: entry.state.principalType,
-    principalId: entry.state.principalId,
-    version: entry.state.version,
-    keyEpoch: entry.state.keyEpoch,
-    stateHash: entry.state.stateHash,
-    keyFingerprint: entry.state.keyFingerprint,
-  };
-}
 
 async function historyOfFive() {
   const { admin, signed } = await policyWorld();

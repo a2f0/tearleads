@@ -99,7 +99,7 @@ export async function chainPageCases(): Promise<NamedArgs[]> {
   return cases;
 }
 
-function headOf(entry: VectorEntry, change: Fields = {}): Fields {
+export function headOf(entry: VectorEntry, change: Fields = {}): Fields {
   return {
     principalType: entry.state.principalType,
     principalId: entry.state.principalId,
@@ -121,8 +121,8 @@ function checkpointOf(entry: VectorEntry, change: Fields = {}): Fields {
   };
 }
 
-const GROUP = { principalId: "group-1", principalType: "group" };
-const OTHER_HASH = "ab".repeat(32);
+export const GROUP = { principalId: "group-1", principalType: "group" };
+export const OTHER_HASH = "ab".repeat(32);
 
 interface Pages {
   readonly keys: readonly VectorSignerKey[];

@@ -3,20 +3,16 @@ import {
   grantAccessLevelForUser,
   principalPolicyMatchesReference,
 } from "../containerAccess/containerPathAccess";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import { verifyPrincipalPolicyCurrent } from "../principalPolicyCurrent/principalPolicyCurrent";
 import { createPrincipalPolicyHistoryVerifier } from "../principalPolicyHistory/principalPolicyHistory";
 import { historyHead } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
 import {
+  accepted,
   createPolicySigner,
+  currentArtifacts,
   policyMember,
   signPolicyState,
 } from "./principalPolicyTestFixtures";
-
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
 
 test("retained citations authorize exact historical membership while current access honors revocation", async () => {
   const signer = await createPolicySigner();
@@ -62,19 +58,7 @@ test("retained citations authorize exact historical membership while current acc
   const policy = accepted(
     await verifyPrincipalPolicyCurrent({
       history: accepted(verifier.finish(historyHead(third.state))),
-      current: {
-        currentState: third.state,
-        currentProjection: third.entry.projection,
-        currentGrants: third.entry.grants,
-        currentPayload: third.payload,
-        currentMemberEnvelopes: {
-          principalType: "group",
-          principalId: shared.principalId,
-          stateHash: third.state.stateHash,
-          epoch: third.state.keyEpoch,
-          envelopes: third.memberEnvelopes,
-        },
-      },
+      current: currentArtifacts(third),
     }),
   );
   const input = {

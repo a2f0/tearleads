@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import {
+  accepted,
   createPolicySigner,
+  currentArtifacts,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
 import { verifyPrincipalPolicyHistoryReferences } from "../principalPolicyHistory/principalPolicyHistoryReferences";
@@ -12,26 +13,6 @@ import {
 import { verifyPrincipalPolicyCurrent } from "./principalPolicyCurrent";
 import { selectPrincipalPolicyCurrentPredecessorReferences } from "./principalPolicyCurrentPredecessorReferences";
 import { verifyPrincipalPolicyCurrentSuccessor } from "./principalPolicyCurrentSuccessor";
-
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
-function artifacts(signed: Awaited<ReturnType<typeof signPolicyState>>) {
-  return {
-    currentState: signed.state,
-    currentProjection: signed.entry.projection,
-    currentGrants: signed.entry.grants,
-    currentPayload: signed.payload,
-    currentMemberEnvelopes: {
-      principalId: signed.state.principalId,
-      principalType: signed.state.principalType,
-      stateHash: signed.state.stateHash,
-      epoch: signed.state.keyEpoch,
-      envelopes: signed.memberEnvelopes,
-    },
-  };
-}
 
 test("current successors preserve authority monotonicity after an uncited and unretained entry", async () => {
   const f = await historyFixture();
@@ -98,7 +79,7 @@ test("current successors preserve authority monotonicity after an uncited and un
   ]);
   const predecessor = accepted(
     await verifyPrincipalPolicyCurrent({
-      current: artifacts(third),
+      current: currentArtifacts(third),
       history: selected,
     }),
   );
@@ -111,7 +92,7 @@ test("current successors preserve authority monotonicity after an uncited and un
   const current = accepted(
     await verifyPrincipalPolicyCurrentSuccessor({
       previous: predecessor,
-      current: artifacts(uncited),
+      current: currentArtifacts(uncited),
       signerPublicKeys: [f.signer],
     }),
   );
@@ -137,7 +118,7 @@ test("current successors preserve authority monotonicity after an uncited and un
       });
       const result = await verifyPrincipalPolicyCurrentSuccessor({
         previous,
-        current: artifacts(fourth),
+        current: currentArtifacts(fourth),
         signerPublicKeys: [external],
         externalAuthority: authority,
       });

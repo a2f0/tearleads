@@ -27,9 +27,10 @@ async function readPrepared(input: ReadInput) {
   throw new Error("Fixture did not finish bounded history preparation");
 }
 
-test("principal reads return contiguous bounded pages of a verified pinned history", async () => {
+/** A prepared policy of `versions` states, and its signer's read of it. */
+async function preparedPolicy(versions: number) {
   const { head, signer } = await principalHistoryPreparationFixture({
-    versions: 66,
+    versions,
     currentArtifacts: true,
   });
   const input = {
@@ -37,6 +38,11 @@ test("principal reads return contiguous bounded pages of a verified pinned histo
     principalId: head.principalId,
     requesterUserId: signer.userId,
   };
+  return { head, input };
+}
+
+test("principal reads return contiguous bounded pages of a verified pinned history", async () => {
+  const { head, input } = await preparedPolicy(66);
   const first = await readPrepared(input);
   expect(isPrincipalPolicyPageResponse(first)).toBe(true);
   expect(first.currentState.stateHash).toBe(head.stateHash);
@@ -102,15 +108,7 @@ test("principal reads return contiguous bounded pages of a verified pinned histo
 });
 
 test("later pages recheck live access rather than borrowing the pinned policy's membership", async () => {
-  const { head, signer } = await principalHistoryPreparationFixture({
-    versions: 34,
-    currentArtifacts: true,
-  });
-  const input = {
-    principalType: head.principalType,
-    principalId: head.principalId,
-    requesterUserId: signer.userId,
-  };
+  const { head, input } = await preparedPolicy(34);
   const first = await readPrepared(input);
   expect(first.historyPage.nextAfterVersion).toBe(32);
   await db

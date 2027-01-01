@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   createPolicySigner,
+  currentArtifacts,
   policyMember,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
@@ -11,19 +12,8 @@ import { historyHead } from "./principalPolicyHistoryTestFixtures";
 
 async function fixture() {
   const indexed = await indexedHistoryFixture();
-  const last = indexed.third;
   const bundle = {
-    currentState: last.state,
-    currentProjection: last.entry.projection,
-    currentGrants: last.entry.grants,
-    currentPayload: last.payload,
-    currentMemberEnvelopes: {
-      principalType: last.state.principalType,
-      principalId: last.state.principalId,
-      stateHash: last.state.stateHash,
-      epoch: last.state.keyEpoch,
-      envelopes: last.memberEnvelopes,
-    },
+    ...currentArtifacts(indexed.third),
     previousStates: [indexed.first.entry, indexed.second.entry],
   };
   return { ...indexed, bundle };
@@ -151,16 +141,7 @@ test("complete bundle hashing continues across index batches", async () => {
   const result = await verifyPrincipalPolicyBundleAgainstHistory({
     history: history.value,
     bundle: {
-      ...input.bundle,
-      currentState: last.state,
-      currentProjection: last.entry.projection,
-      currentGrants: last.entry.grants,
-      currentPayload: last.payload,
-      currentMemberEnvelopes: {
-        ...input.bundle.currentMemberEnvelopes,
-        stateHash: last.state.stateHash,
-        envelopes: last.memberEnvelopes,
-      },
+      ...currentArtifacts(last),
       previousStates: entries.slice(0, -1),
     },
   });

@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { generateKemSeedAndKeyPair } from "../../encapsulation/generateKeyPair";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import {
+  accepted,
   createPolicySigner,
+  currentArtifacts,
   policyMember,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
@@ -18,11 +19,6 @@ import {
 const assignableToFullPolicy: VerifiedPrincipalPolicyCurrent extends AnyVerifiedPrincipalPolicy
   ? true
   : false = false;
-
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
 
 async function fixture() {
   const signer = await createPolicySigner();
@@ -58,19 +54,7 @@ async function fixture() {
   return {
     first,
     history: accepted(verifier.finish(historyHead(second.state))),
-    current: {
-      currentState: second.state,
-      currentProjection: second.entry.projection,
-      currentGrants: second.entry.grants,
-      currentPayload: second.payload,
-      currentMemberEnvelopes: {
-        principalType: "group" as const,
-        principalId: shared.principalId,
-        stateHash: second.state.stateHash,
-        epoch: second.state.keyEpoch,
-        envelopes: second.memberEnvelopes,
-      },
-    },
+    current: currentArtifacts(second),
   };
 }
 

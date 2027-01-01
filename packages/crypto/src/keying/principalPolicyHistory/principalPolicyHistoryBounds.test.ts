@@ -11,6 +11,8 @@ import {
   expectVerificationError,
 } from "../principalPolicy/principalPolicyTestFixtures";
 import {
+  expectPageAccepted,
+  expectPageRefused,
   historyFixture,
   historyHead,
 } from "./principalPolicyHistoryTestFixtures";
@@ -124,21 +126,17 @@ test("the signer-key budget rejects a page whose unused keys are otherwise valid
     ),
   );
   const verifier = create();
-  expectVerificationError(
-    await verifier.append({
-      entries: [first.entry],
-      signerPublicKeys: [signer, ...unusedKeys],
-    }),
+  await expectPageRefused(
+    verifier,
     "invalid_shape",
+    [first.entry],
+    [signer, ...unusedKeys],
   );
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry],
-        signerPublicKeys: [signer, ...unusedKeys.slice(1)],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(
+    verifier,
+    [first.entry],
+    [signer, ...unusedKeys.slice(1)],
+  );
 });
 
 test("the external-authority state budget rejects otherwise unused evidence", async () => {
@@ -154,26 +152,15 @@ test("the external-authority state budget rejects otherwise unused evidence", as
     }),
   );
   const verifier = create();
-  expectVerificationError(
-    await verifier.append({
-      entries: [first.entry],
-      signerPublicKeys: [signer],
-      externalAuthority: { currentHead: head, states },
-    }),
-    "invalid_shape",
-  );
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry],
-        signerPublicKeys: [signer],
-        externalAuthority: {
-          currentHead: head,
-          states: states.slice(0, PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT + 1),
-        },
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageRefused(verifier, "invalid_shape", [first.entry], [signer], {
+    externalAuthority: { currentHead: head, states },
+  });
+  await expectPageAccepted(verifier, [first.entry], [signer], {
+    externalAuthority: {
+      currentHead: head,
+      states: states.slice(0, PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT + 1),
+    },
+  });
 });
 
 test("page budgets bind to owned bytes when a getter changes its answer", async () => {
@@ -204,12 +191,11 @@ for (const scope of [
   test(`a first page must match the verifier scope ${scope.principalType}/${scope.principalId}`, async () => {
     const { signer, first } = await historyFixture();
     const verifier = createPrincipalPolicyHistoryVerifier(scope);
-    expectVerificationError(
-      await verifier.append({
-        entries: [first.entry],
-        signerPublicKeys: [signer],
-      }),
+    await expectPageRefused(
+      verifier,
       "object_mismatch",
+      [first.entry],
+      [signer],
     );
     expectVerificationError(
       verifier.finish(historyHead(first.state)),
@@ -221,14 +207,7 @@ for (const scope of [
 test("finishing requires every exact-head field to match", async () => {
   const { create, signer, first } = await historyFixture();
   const verifier = create();
-  expect(
-    (
-      await verifier.append({
-        entries: [first.entry],
-        signerPublicKeys: [signer],
-      })
-    ).ok,
-  ).toBe(true);
+  await expectPageAccepted(verifier, [first.entry], [signer]);
   const reference = historyHead(first.state);
   const alterations = [
     { principalId: "another-principal" },

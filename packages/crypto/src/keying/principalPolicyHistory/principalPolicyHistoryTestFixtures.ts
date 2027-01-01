@@ -1,6 +1,10 @@
+import { expect } from "bun:test";
 import { generateKemSeedAndKeyPair } from "../../encapsulation/generateKeyPair";
+import type { KeyingVerificationCode } from "../core/verificationError";
 import {
+  accepted,
   createPolicySigner,
+  expectVerificationError,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
 import type {
@@ -13,6 +17,7 @@ import {
 } from "./principalPolicyHistory";
 import type {
   PrincipalPolicyHistoryInput,
+  PrincipalPolicyHistoryPage,
   PrincipalPolicyHistoryVerifier,
 } from "./principalPolicyHistoryTypes";
 
@@ -37,44 +42,57 @@ export async function historyFixture() {
     members: [{ userId: signer.userId }],
     signer,
   };
-  const first = await signPolicyState({
-    ...shared,
-    version: 1,
-    prevStateHash: null,
-  });
-  const second = await signPolicyState({
-    ...shared,
-    version: 2,
-    prevStateHash: first.state.stateHash,
-  });
-  const third = await signPolicyState({
-    ...shared,
-    version: 3,
-    prevStateHash: second.state.stateHash,
-  });
-  const create = () =>
-    createPrincipalPolicyHistoryVerifier({
-      principalId: shared.principalId,
-      principalType: "group",
-    });
-  return { shared, signer, first, second, third, create };
+  const sign = (version: number, prevStateHash: string | null) =>
+    signPolicyState({ ...shared, version, prevStateHash });
+  const first = await sign(1, null);
+  const second = await sign(2, first.state.stateHash);
+  const third = await sign(3, second.state.stateHash);
+  const scope = {
+    principalId: shared.principalId,
+    principalType: "group" as const,
+  };
+  const create = () => createPrincipalPolicyHistoryVerifier(scope);
+  return { shared, scope, signer, first, second, third, create };
+}
+
+/** Expects `verifier` to accept `entries` as its next page. */
+export async function expectPageAccepted(
+  verifier: PrincipalPolicyHistoryVerifier,
+  entries: PrincipalPolicyHistoryPage["entries"],
+  signerPublicKeys: PrincipalPolicyHistoryPage["signerPublicKeys"],
+  evidence: Pick<PrincipalPolicyHistoryPage, "externalAuthority"> = {},
+): Promise<void> {
+  const page = { entries, signerPublicKeys, ...evidence };
+  expect((await verifier.append(page)).ok).toBe(true);
+}
+
+/** Expects `verifier` to refuse `entries` as its next page with `code`. */
+export async function expectPageRefused(
+  verifier: PrincipalPolicyHistoryVerifier,
+  code: KeyingVerificationCode,
+  entries: PrincipalPolicyHistoryPage["entries"],
+  signerPublicKeys: PrincipalPolicyHistoryPage["signerPublicKeys"],
+  evidence: Pick<PrincipalPolicyHistoryPage, "externalAuthority"> = {},
+): Promise<void> {
+  const page = { entries, signerPublicKeys, ...evidence };
+  expectVerificationError(await verifier.append(page), code);
+}
+
+/** A fresh local key that seals saved progress for `context`. */
+export function progressProtection(context: string) {
+  return { localKey: crypto.getRandomValues(new Uint8Array(32)), context };
 }
 
 export async function roundTripHistoryVerifier(
   verifier: PrincipalPolicyHistoryVerifier,
   input: PrincipalPolicyHistoryInput,
 ): Promise<PrincipalPolicyHistoryVerifier> {
-  const protection = {
-    localKey: crypto.getRandomValues(new Uint8Array(32)),
-    context: "history-test-restart",
-  };
-  const saved = await verifier.exportProgress(protection);
-  if (!saved.ok) throw saved.error;
-  const restored = await restorePrincipalPolicyHistoryVerifier(
-    input,
-    saved.value,
-    protection,
+  const protection = progressProtection("history-test-restart");
+  return accepted(
+    await restorePrincipalPolicyHistoryVerifier(
+      input,
+      accepted(await verifier.exportProgress(protection)),
+      protection,
+    ),
   );
-  if (!restored.ok) throw restored.error;
-  return restored.value;
 }

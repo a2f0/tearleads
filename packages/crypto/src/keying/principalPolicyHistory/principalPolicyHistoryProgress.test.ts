@@ -1,7 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import {
+  accepted,
   createPolicySigner,
   signPolicyState,
 } from "../principalPolicy/principalPolicyTestFixtures";
@@ -12,6 +12,7 @@ import {
 import {
   historyFixture,
   historyHead,
+  progressProtection,
 } from "./principalPolicyHistoryTestFixtures";
 import type { PrincipalPolicyHistoryInput } from "./principalPolicyHistoryTypes";
 
@@ -20,20 +21,10 @@ beforeAll(async () => {
   fixture = await historyFixture();
 });
 
-function accepted<T>(result: KeyingVerificationResult<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
-
-function protection() {
-  return {
-    localKey: crypto.getRandomValues(new Uint8Array(32)),
-    context: "recovery-1",
-  };
-}
+const protection = () => progressProtection("recovery-1");
 
 function scope(): PrincipalPolicyHistoryInput {
-  return { principalId: fixture.shared.principalId, principalType: "group" };
+  return fixture.scope;
 }
 
 function page(...entries: (typeof fixture.first)[]) {
