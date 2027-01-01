@@ -29,6 +29,7 @@ function props(overrides: Partial<BillingViewProps> = {}): BillingViewProps {
     optionsRetryAvailable: false,
     purchaseAvailable: false,
     restoreAvailable: true,
+    retryingOptions: false,
     view: {
       canSync: true,
       assignedSeatCount: 1,

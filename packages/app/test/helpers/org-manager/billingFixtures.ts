@@ -53,6 +53,7 @@ export function createBillingViewProps(
     onSubscribe: () => undefined,
     onRestore: () => undefined,
     onRetryOptions: () => undefined,
+    retryingOptions: false,
     ...overrides,
   };
 }
