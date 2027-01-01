@@ -60,7 +60,7 @@ fi
 mkdir -p "$TEST_ROOT/tmp"
 
 # The check's own temp root, and any failure log it keeps, stay under TEST_ROOT.
-run_check() (
+run_check_base() (
   cd "$TEST_ROOT"
   TMPDIR="$TEST_ROOT/tmp" \
     PATH="$TEST_ROOT/bin:$PATH" \
@@ -68,6 +68,12 @@ run_check() (
     FAKE_JAVA_LOG="$JAVA_LOG" \
     FAKE_JAVA_VERSION="${FAKE_JAVA_VERSION:-25.0.5.1}" \
     FAKE_TLA_TOOLS_ROOT="$TEST_ROOT/tla-tools" \
+    TLA_TOOLS_JAR_SHA256="${TLA_TOOLS_JAR_SHA256:-$FIXTURE_JAR_SHA256}" \
+    "$CHECK_SCRIPT" "$@"
+)
+
+run_check() (
+  export \
     JAVA_BIN="$TEST_ROOT/bin/java" \
     TLA_TOOLS_ROOT="$TEST_ROOT/tla-tools" \
     FAKE_FAIL_CONFIG="${FAKE_FAIL_CONFIG:-}" \
@@ -75,22 +81,14 @@ run_check() (
     FAKE_FAIL_STATUS="${FAKE_FAIL_STATUS:-}" \
     PROTOCOL_TLC_FAILURE_LOG_DIR="${PROTOCOL_TLC_FAILURE_LOG_DIR:-}" \
     PROTOCOL_TLC_PARALLELISM="${PROTOCOL_TLC_PARALLELISM:-}" \
-    PROTOCOL_MODEL_SHARD="${PROTOCOL_MODEL_SHARD:-}" \
-    TLA_TOOLS_JAR_SHA256="${TLA_TOOLS_JAR_SHA256:-$FIXTURE_JAR_SHA256}" \
-    "$CHECK_SCRIPT" "$@"
+    PROTOCOL_MODEL_SHARD="${PROTOCOL_MODEL_SHARD:-}"
+  run_check_base "$@"
 )
 
 run_check_with_mise() (
-  cd "$TEST_ROOT"
   unset JAVA_BIN TLA_TOOLS_ROOT
-  TMPDIR="$TEST_ROOT/tmp" \
-    PATH="$TEST_ROOT/bin:$PATH" \
-    FAKE_JAVA="$TEST_ROOT/bin/java" \
-    FAKE_JAVA_LOG="$JAVA_LOG" \
-    FAKE_JAVA_VERSION="${FAKE_JAVA_VERSION:-25.0.5.1}" \
-    FAKE_TLA_TOOLS_ROOT="$TEST_ROOT/tla-tools" \
-    TLA_TOOLS_JAR_SHA256="$FIXTURE_JAR_SHA256" \
-    "$CHECK_SCRIPT"
+  export TLA_TOOLS_JAR_SHA256="$FIXTURE_JAR_SHA256"
+  run_check_base
 )
 
 install_registry() {
@@ -98,21 +96,29 @@ install_registry() {
   rm -f "$JAVA_LOG"
 }
 
+assert_rejected_before_java() {
+  case_label=$1
+  expected=$2
+  expected_status=$3
+  shift 3
+
+  if rejected_output=$(run_check "$@" 2>&1); then
+    fail "$case_label was accepted."
+  else
+    rejected_status=$?
+  fi
+  if [ -n "$expected_status" ] && [ "$rejected_status" -ne "$expected_status" ]; then
+    fail "$case_label exited $rejected_status instead of $expected_status."
+  fi
+  assert_contains "$rejected_output" "$expected"
+  [ ! -e "$JAVA_LOG" ] || fail "$case_label launched Java before validation finished."
+}
+
 assert_validation_failure() {
   registry=$1
   expected=$2
   install_registry "$registry"
-
-  if validation_output=$(run_check 2>&1); then
-    fail "$registry was accepted."
-  else
-    validation_status=$?
-  fi
-
-  [ "$validation_status" -eq 1 ] ||
-    fail "$registry exited $validation_status instead of 1."
-  assert_contains "$validation_output" "$expected"
-  [ ! -e "$JAVA_LOG" ] || fail "$registry launched Java before validation finished."
+  assert_rejected_before_java "$registry" "$expected" 1
 }
 
 install_registry valid.txt
@@ -121,11 +127,13 @@ assert_contains "$mise_output" "Checked 3 protocol model configuration(s)."
 
 for wrong_java_version in 11 25.0.50; do
   install_registry valid.txt
-  if wrong_java_output=$(FAKE_JAVA_VERSION=$wrong_java_version run_check 2>&1); then
-    fail "an unpinned JAVA_BIN override was accepted."
-  fi
-  assert_contains "$wrong_java_output" "does not report the pinned Java"
-  [ ! -e "$JAVA_LOG" ] || fail "an unpinned Java launched a protocol model."
+  (
+    export FAKE_JAVA_VERSION="$wrong_java_version"
+    assert_rejected_before_java \
+      "an unpinned JAVA_BIN override" \
+      "does not report the pinned Java" \
+      ''
+  ) || exit 1
 done
 
 install_registry valid.txt
@@ -205,12 +213,10 @@ for durations_lines in \
 20 $MISSING_PAIR"; do
   install_registry valid.txt
   printf '%s\n' "$durations_lines" >"$DURATIONS_FILE"
-  if durations_output=$(run_check 2>&1); then
-    fail "the duration entries '$durations_lines' were accepted."
-  fi
-  assert_contains "$durations_output" "formal/tla/protocol-model-durations.txt:"
-  [ ! -e "$JAVA_LOG" ] ||
-    fail "the duration entries '$durations_lines' launched Java anyway."
+  assert_rejected_before_java \
+    "the duration entries '$durations_lines'" \
+    "formal/tla/protocol-model-durations.txt:" \
+    ''
 done
 
 # Durations only order the runs, so an entry for a pair the registry no longer
@@ -273,20 +279,22 @@ rm -f "$DURATIONS_FILE"
 # A malformed shard, or extra arguments, fail before any run starts.
 for invalid_shard in 0/2 3/2 1 1/0 a/2 1/2/3 01/2 ' 1/2' -1/2; do
   install_registry valid.txt
-  if shard_output=$(PROTOCOL_MODEL_SHARD=$invalid_shard run_check 2>&1); then
-    fail "PROTOCOL_MODEL_SHARD='$invalid_shard' was accepted."
-  fi
-  assert_contains "$shard_output" "PROTOCOL_MODEL_SHARD"
-  [ ! -e "$JAVA_LOG" ] ||
-    fail "PROTOCOL_MODEL_SHARD='$invalid_shard' started Java anyway."
+  (
+    export PROTOCOL_MODEL_SHARD="$invalid_shard"
+    assert_rejected_before_java \
+      "PROTOCOL_MODEL_SHARD='$invalid_shard'" \
+      "PROTOCOL_MODEL_SHARD" \
+      ''
+  ) || exit 1
 done
 for invalid_arguments in --all '--list --list'; do
   install_registry valid.txt
   # shellcheck disable=SC2086 # Each case is a list of words.
-  if usage_output=$(run_check $invalid_arguments 2>&1); then
-    fail "the arguments '$invalid_arguments' were accepted."
-  fi
-  assert_contains "$usage_output" "usage: checkProtocolModels.sh [--list]"
+  assert_rejected_before_java \
+    "the arguments '$invalid_arguments'" \
+    "usage: checkProtocolModels.sh [--list]" \
+    '' \
+    $invalid_arguments
 done
 
 # CI's stdout can be non-blocking, so a report write may fail. That must never
@@ -403,42 +411,34 @@ done
 
 for parallelism in 0 two; do
   install_registry valid.txt
-  if parallelism_output=$(PROTOCOL_TLC_PARALLELISM=$parallelism run_check 2>&1); then
-    fail "PROTOCOL_TLC_PARALLELISM=$parallelism was accepted."
-  fi
-  assert_contains "$parallelism_output" "PROTOCOL_TLC_PARALLELISM must be a positive integer."
-  [ ! -e "$JAVA_LOG" ] ||
-    fail "PROTOCOL_TLC_PARALLELISM=$parallelism launched Java anyway."
+  (
+    export PROTOCOL_TLC_PARALLELISM="$parallelism"
+    assert_rejected_before_java \
+      "PROTOCOL_TLC_PARALLELISM=$parallelism" \
+      "PROTOCOL_TLC_PARALLELISM must be a positive integer." \
+      ''
+  ) || exit 1
 done
 
 # A tla2tools.jar whose bytes do not match the pin must fail before TLC runs.
 install_registry valid.txt
-if pin_output=$(TLA_TOOLS_JAR_SHA256=deadbeef run_check 2>&1); then
-  fail "a jar with a mismatched sha256 pin was accepted."
-else
-  pin_status=$?
-fi
-[ "$pin_status" -eq 1 ] ||
-  fail "a mismatched jar pin exited $pin_status instead of 1."
-assert_contains "$pin_output" "does not match the pinned deadbeef"
-[ ! -e "$JAVA_LOG" ] ||
-  fail "a mismatched jar pin launched Java anyway."
+(
+  export TLA_TOOLS_JAR_SHA256=deadbeef
+  assert_rejected_before_java \
+    "a jar with a mismatched sha256 pin" \
+    "does not match the pinned deadbeef" \
+    1
+) || exit 1
 
 # A model file with no registered configuration must fail loudly instead of
 # silently dropping out of checking.
 mkdir -p "$TEST_ROOT/formal/tla/helper"
 printf -- '---- MODULE Helper ----\n====\n' >"$TEST_ROOT/formal/tla/helper/Helper.tla"
 install_registry valid.txt
-if orphan_output=$(run_check 2>&1); then
-  fail "an unregistered .tla model was accepted."
-else
-  orphan_status=$?
-fi
-[ "$orphan_status" -eq 1 ] ||
-  fail "an unregistered model exited $orphan_status instead of 1."
-assert_contains "$orphan_output" "formal/tla/helper/Helper.tla is not registered"
-[ ! -e "$JAVA_LOG" ] ||
-  fail "an unregistered model launched Java before validation finished."
+assert_rejected_before_java \
+  "an unregistered .tla model" \
+  "formal/tla/helper/Helper.tla is not registered" \
+  1
 rm -rf "$TEST_ROOT/formal/tla/helper"
 
 # Sibling suites outside formal/tla/ (such as formal/lean/) must not affect

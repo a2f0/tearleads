@@ -126,14 +126,12 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     discovery-replaces-pending-links | DeferLinkDiscovery=FALSE | PendingLinksKeepIntent | Deferring the document row is insufficient if discovery still replaces its pending container links (#2266).
     `,
   ),
-  {
-    id: "container-metadata-without-owner-scope",
-    module: "formal/tla/container-keying/ContainerDeletion.tla",
-    config: "formal/tla/container-keying/ContainerDeletion.cfg",
-    constants: { CheckMetadataScope: "FALSE" },
-    expect: { kind: "invariant", name: "MetadataStaysWithOwner" },
-    why: "A live reserved metadata ID must not be created under an unrelated container whose content would disappear on metadata teardown (#2266).",
-  },
+  ...modelNegativeControls(
+    "formal/tla/container-keying/ContainerDeletion",
+    `
+    container-metadata-without-owner-scope | CheckMetadataScope=FALSE | MetadataStaysWithOwner | A live reserved metadata ID must not be created under an unrelated container whose content would disappear on metadata teardown (#2266).
+    `,
+  ),
   ...modelNegativeControls(
     "formal/tla/local-trust/OrganizationScope",
     `
@@ -173,14 +171,12 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     unverified-warmup-pins-org-identity | HoldBeforeVerify=FALSE | OrgObservedPinsAreVerified | Warmup must hold fetched identities until verified before pinning (#4527).
     `,
   ),
-  {
-    id: "login-finishes-under-switched-identity",
-    module: "formal/tla/local-trust/UnacknowledgedInput.tla",
-    config: "formal/tla/local-trust/UnacknowledgedInput.cfg",
-    constants: { CheckLoginIdentity: "FALSE" },
-    expect: { kind: "invariant", name: "LoginsKeepIdentity" },
-    why: "A login that finishes after the device switched identity must not acknowledge its user for the new identity.",
-  },
+  ...modelNegativeControls(
+    "formal/tla/local-trust/UnacknowledgedInput",
+    `
+    login-finishes-under-switched-identity | CheckLoginIdentity=FALSE | LoginsKeepIdentity | A login that finishes after the device switched identity must not acknowledge its user for the new identity.
+    `,
+  ),
   ...modelNegativeControls(
     "formal/tla/container-keying/PrincipalReferenceProgress",
     `

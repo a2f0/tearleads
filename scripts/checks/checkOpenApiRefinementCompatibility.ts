@@ -283,28 +283,20 @@ async function loadIgnoredViolations(filePath: string): Promise<string[]> {
   return entries;
 }
 
-function addedRefinementViolation(
+function refinementChangeViolation(
   operation: string,
   id: string,
+  direction: "added" | "removed",
 ): string | null {
-  if (id.startsWith("response.")) {
+  const allowedPrefix = direction === "added" ? "response." : "request.";
+  if (id.startsWith(allowedPrefix)) {
     return null;
   }
-  if (id.startsWith("request.")) {
-    return `${operation}: request refinement '${id}' was added; existing clients were not rejected by it.`;
-  }
-  return `${operation}: refinement '${id}' has no request./response. prefix; classify it before changing it.`;
-}
-
-function removedRefinementViolation(
-  operation: string,
-  id: string,
-): string | null {
-  if (id.startsWith("request.")) {
-    return null;
-  }
-  if (id.startsWith("response.")) {
-    return `${operation}: response refinement '${id}' was removed; existing clients still validate responses against it.`;
+  const breakingPrefix = direction === "added" ? "request." : "response.";
+  if (id.startsWith(breakingPrefix)) {
+    return direction === "added"
+      ? `${operation}: request refinement '${id}' was added; existing clients were not rejected by it.`
+      : `${operation}: response refinement '${id}' was removed; existing clients still validate responses against it.`;
   }
   return `${operation}: refinement '${id}' has no request./response. prefix; classify it before changing it.`;
 }
@@ -318,7 +310,7 @@ function operationViolations(
   for (const [id, description] of [...revisionRefinements.entries()].sort()) {
     const baseDescription = baseRefinements.get(id);
     if (baseDescription === undefined) {
-      const violation = addedRefinementViolation(operation, id);
+      const violation = refinementChangeViolation(operation, id, "added");
       if (violation !== null) {
         violations.push(violation);
       }
@@ -332,7 +324,7 @@ function operationViolations(
     if (revisionRefinements.has(id)) {
       continue;
     }
-    const violation = removedRefinementViolation(operation, id);
+    const violation = refinementChangeViolation(operation, id, "removed");
     if (violation !== null) {
       violations.push(violation);
     }

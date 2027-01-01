@@ -7,7 +7,11 @@
  * controls — lives in scripts/protocol/checkRestartProbeProjection.ts and
  * scripts/protocol/traceProjectionRunner.ts.
  */
-import { ProjectionError, projectionFail } from "./traceProjectionRunner";
+import {
+  formatTraceModuleName,
+  ProjectionError,
+  projectionFail,
+} from "./traceProjectionRunner";
 
 export const RESTART_PROBE_MODEL_PATH =
   "formal/tla/document-sync/RestartProbeConvergence.tla";
@@ -44,7 +48,11 @@ export const ACTION_TEMPLATES: Readonly<Record<string, string>> = {
 };
 
 // Re-exported so the trace tests keep importing them from this module.
-export { ProjectionError, projectionFail };
+export {
+  formatTraceModuleName as traceModuleName,
+  ProjectionError,
+  projectionFail,
+};
 
 export function parseRecordedTrace(
   name: string,
@@ -91,16 +99,6 @@ export function traceStepFormula(
     ([variable, value]) => `/\\ ${variable}' = ${value ? "TRUE" : "FALSE"}`,
   );
   return [action, ...observations].join(" ");
-}
-
-export function traceModuleName(
-  trace: RecordedRestartProbeTrace,
-  suffix: string,
-): string {
-  return `Trace${trace.scenario
-    .split("-")
-    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
-    .join("")}${suffix}`;
 }
 
 export function renderTraceModule(

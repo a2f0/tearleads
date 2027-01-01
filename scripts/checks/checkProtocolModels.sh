@@ -140,15 +140,34 @@ duplicate_config=$(sed -n '1p' "$DUPLICATE_CONFIGS")
 [ -z "$duplicate_config" ] ||
   fail "$REGISTRY_PATH assigns $duplicate_config to more than one model."
 
-find formal/tla -type f -name '*.cfg' -print >"$DISCOVERED_CONFIGS_UNSORTED" ||
-  fail "could not discover protocol model configurations under formal/tla/."
-LC_ALL=C sort "$DISCOVERED_CONFIGS_UNSORTED" >"$DISCOVERED_CONFIGS" ||
-  fail "could not sort discovered protocol model configurations."
-LC_ALL=C comm -23 "$DISCOVERED_CONFIGS" "$REGISTERED_CONFIGS" >"$UNREGISTERED_CONFIGS" ||
-  fail "could not compare discovered and registered protocol model configurations."
-unregistered_config=$(sed -n '1p' "$UNREGISTERED_CONFIGS")
-[ -z "$unregistered_config" ] ||
-  fail "$unregistered_config is not registered in $REGISTRY_PATH."
+check_all_registered() {
+  glob_pattern=$1
+  registered_file=$2
+  discovered_unsorted=$3
+  discovered_sorted=$4
+  unregistered_file=$5
+  kind_label=$6
+  unregistered_suffix=$7
+
+  find formal/tla -type f -name "$glob_pattern" -print >"$discovered_unsorted" ||
+    fail "could not discover $kind_label under formal/tla/."
+  LC_ALL=C sort "$discovered_unsorted" >"$discovered_sorted" ||
+    fail "could not sort discovered $kind_label."
+  LC_ALL=C comm -23 "$discovered_sorted" "$registered_file" >"$unregistered_file" ||
+    fail "could not compare discovered and registered $kind_label."
+  unregistered_entry=$(sed -n '1p' "$unregistered_file")
+  [ -z "$unregistered_entry" ] ||
+    fail "$unregistered_entry is not registered in $REGISTRY_PATH$unregistered_suffix"
+}
+
+check_all_registered \
+  '*.cfg' \
+  "$REGISTERED_CONFIGS" \
+  "$DISCOVERED_CONFIGS_UNSORTED" \
+  "$DISCOVERED_CONFIGS" \
+  "$UNREGISTERED_CONFIGS" \
+  "protocol model configurations" \
+  "."
 
 # Reconcile .tla files too: with only the .cfg reconciliation above, deleting
 # a model's configuration (and its registry row) leaves the model on disk but
@@ -157,15 +176,14 @@ cut -d '|' -f 1 "$REGISTERED_MODELS" >"$RAW_REGISTERED_MODEL_PATHS" ||
   fail "could not read model paths from $REGISTRY_PATH."
 LC_ALL=C sort -u "$RAW_REGISTERED_MODEL_PATHS" >"$REGISTERED_MODEL_PATHS" ||
   fail "could not sort registered model paths."
-find formal/tla -type f -name '*.tla' -print >"$DISCOVERED_MODELS_UNSORTED" ||
-  fail "could not discover protocol models under formal/tla/."
-LC_ALL=C sort "$DISCOVERED_MODELS_UNSORTED" >"$DISCOVERED_MODELS" ||
-  fail "could not sort discovered protocol models."
-LC_ALL=C comm -23 "$DISCOVERED_MODELS" "$REGISTERED_MODEL_PATHS" >"$UNREGISTERED_MODELS" ||
-  fail "could not compare discovered and registered protocol models."
-unregistered_model=$(sed -n '1p' "$UNREGISTERED_MODELS")
-[ -z "$unregistered_model" ] ||
-  fail "$unregistered_model is not registered in $REGISTRY_PATH; an unregistered model is never checked."
+check_all_registered \
+  '*.tla' \
+  "$REGISTERED_MODEL_PATHS" \
+  "$DISCOVERED_MODELS_UNSORTED" \
+  "$DISCOVERED_MODELS" \
+  "$UNREGISTERED_MODELS" \
+  "protocol models" \
+  "; an unregistered model is never checked."
 
 mv "$SORTED_MODELS" "$REGISTERED_MODELS" ||
   fail "could not finalize the protocol model registry."

@@ -23,40 +23,6 @@ function indexOrEnd(
   return found === -1 ? source.length : found + delimiterLength;
 }
 
-/**
- * Strip comments so a seam surviving only in commentary does not count as
- * code; strings are preserved in one projection (wire-tag contracts live in
- * quoted literals) and emptied in the other (identifier seams must be code).
- * The scan is lexical rather than a full parse; that is enough to keep
- * matches honest.
- */
-export function lexTsSource(source: string): LexedSource {
-  let withoutComments = "";
-  let withoutCommentsAndStrings = "";
-  let index = 0;
-  while (index < source.length) {
-    const pair = source.slice(index, index + 2);
-    const character = source[index] ?? "";
-    if (pair === "//") {
-      index = indexOrEnd(source, source.indexOf("\n", index));
-    } else if (pair === "/*") {
-      index = indexOrEnd(source, source.indexOf("*/", index + 2), 2);
-      withoutComments += " ";
-      withoutCommentsAndStrings += " ";
-    } else if (character === '"' || character === "'" || character === "`") {
-      const end = Math.min(scanQuotedString(source, index), source.length);
-      withoutComments += source.slice(index, end);
-      withoutCommentsAndStrings += `${character}${character}`;
-      index = end;
-    } else {
-      withoutComments += character;
-      withoutCommentsAndStrings += character;
-      index += 1;
-    }
-  }
-  return { withoutComments, withoutCommentsAndStrings };
-}
-
 function scanRustBlockComment(source: string, start: number): number {
   let index = start + 2;
   let depth = 1;
@@ -97,42 +63,90 @@ function scanRustCharLiteral(source: string, start: number): number | null {
   return source[start + 2] === "'" ? start + 3 : null;
 }
 
-export function lexRustSource(source: string): LexedSource {
+interface LexedToken {
+  readonly nextIndex: number;
+  readonly withoutComments: string;
+  readonly withoutCommentsAndStrings: string;
+}
+
+function scanLexToken(
+  source: string,
+  index: number,
+  style: "ts" | "rust",
+): LexedToken {
+  const pair = source.slice(index, index + 2);
+  const character = source[index] ?? "";
+  if (pair === "//") {
+    return {
+      nextIndex: indexOrEnd(source, source.indexOf("\n", index)),
+      withoutComments: "",
+      withoutCommentsAndStrings: "",
+    };
+  }
+  if (pair === "/*") {
+    return {
+      nextIndex:
+        style === "rust"
+          ? scanRustBlockComment(source, index)
+          : indexOrEnd(source, source.indexOf("*/", index + 2), 2),
+      withoutComments: " ",
+      withoutCommentsAndStrings: " ",
+    };
+  }
+  if (
+    character === '"' ||
+    (style === "ts" && (character === "'" || character === "`"))
+  ) {
+    const end = Math.min(scanQuotedString(source, index), source.length);
+    return {
+      nextIndex: end,
+      withoutComments: source.slice(index, end),
+      withoutCommentsAndStrings: `${character}${character}`,
+    };
+  }
+  if (style === "rust" && character === "'") {
+    const charEnd = scanRustCharLiteral(source, index);
+    if (charEnd !== null) {
+      return {
+        nextIndex: charEnd,
+        withoutComments: source.slice(index, charEnd),
+        withoutCommentsAndStrings: "''",
+      };
+    }
+  }
+  return {
+    nextIndex: index + 1,
+    withoutComments: character,
+    withoutCommentsAndStrings: character,
+  };
+}
+
+function lexSource(source: string, style: "ts" | "rust"): LexedSource {
   let withoutComments = "";
   let withoutCommentsAndStrings = "";
   let index = 0;
   while (index < source.length) {
-    const pair = source.slice(index, index + 2);
-    const character = source[index] ?? "";
-    if (pair === "//") {
-      index = indexOrEnd(source, source.indexOf("\n", index));
-    } else if (pair === "/*") {
-      index = scanRustBlockComment(source, index);
-      withoutComments += " ";
-      withoutCommentsAndStrings += " ";
-    } else if (character === '"') {
-      const end = Math.min(scanQuotedString(source, index), source.length);
-      withoutComments += source.slice(index, end);
-      withoutCommentsAndStrings += '""';
-      index = end;
-    } else if (character === "'") {
-      const charEnd = scanRustCharLiteral(source, index);
-      if (charEnd !== null) {
-        withoutComments += source.slice(index, charEnd);
-        withoutCommentsAndStrings += "''";
-        index = charEnd;
-      } else {
-        withoutComments += character;
-        withoutCommentsAndStrings += character;
-        index += 1;
-      }
-    } else {
-      withoutComments += character;
-      withoutCommentsAndStrings += character;
-      index += 1;
-    }
+    const token = scanLexToken(source, index, style);
+    withoutComments += token.withoutComments;
+    withoutCommentsAndStrings += token.withoutCommentsAndStrings;
+    index = token.nextIndex;
   }
   return { withoutComments, withoutCommentsAndStrings };
+}
+
+/**
+ * Strip comments so a seam surviving only in commentary does not count as
+ * code; strings are preserved in one projection (wire-tag contracts live in
+ * quoted literals) and emptied in the other (identifier seams must be code).
+ * The scan is lexical rather than a full parse; that is enough to keep
+ * matches honest.
+ */
+export function lexTsSource(source: string): LexedSource {
+  return lexSource(source, "ts");
+}
+
+export function lexRustSource(source: string): LexedSource {
+  return lexSource(source, "rust");
 }
 
 export function lexProductionSource(

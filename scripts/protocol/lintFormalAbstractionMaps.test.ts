@@ -76,34 +76,36 @@ test("a table without a preceding module link fails to bind", () => {
   );
 });
 
-test("a dotted seam requires all segments together in one file", () => {
-  const dotted = {
+function verifySingleRow(
+  row: string,
+  productionFiles: readonly {
+    readonly content: string;
+    readonly path: string;
+  }[],
+) {
+  return verifyAbstractionMaps({
     ...cleanInput,
-    docs: [doc(["| `Serve` | `SyncInput.validateThings` |"])],
-  };
+    docs: [doc([row])],
+    productionFiles,
+  });
+}
+
+test("a dotted seam requires all segments together in one file", () => {
+  const row = "| `Serve` | `SyncInput.validateThings` |";
   expect(
-    verifyAbstractionMaps({
-      ...dotted,
-      productionFiles: [
-        {
-          content: "interface SyncInput { validateThings: () => void }",
-          path: "packages/a/src/a.ts",
-        },
-      ],
-    }),
+    verifySingleRow(row, [
+      {
+        content: "interface SyncInput { validateThings: () => void }",
+        path: "packages/a/src/a.ts",
+      },
+    ]),
   ).toEqual([]);
   // Both names exist, but never in the same file: the qualified seam is gone.
   expect(
-    verifyAbstractionMaps({
-      ...dotted,
-      productionFiles: [
-        { content: "interface SyncInput {}", path: "packages/a/src/a.ts" },
-        {
-          content: "function validateThings() {}",
-          path: "packages/a/src/b.ts",
-        },
-      ],
-    }),
+    verifySingleRow(row, [
+      { content: "interface SyncInput {}", path: "packages/a/src/a.ts" },
+      { content: "function validateThings() {}", path: "packages/a/src/b.ts" },
+    ]),
   ).toEqual([
     `${DOC_PATH}:7: \`SyncInput.validateThings\` not found together in any production package source file`,
   ]);
@@ -300,42 +302,25 @@ test("VARIABLES declarations consume only comma-continued lines", () => {
 });
 
 test("a wire tag quoted only in a comment is not the live contract", () => {
-  const tagged = {
-    ...cleanInput,
-    docs: [doc(["| `Serve` | `resync_required` |"])],
-  };
   expect(
-    verifyAbstractionMaps({
-      ...tagged,
-      productionFiles: [
-        {
-          content: '// old type: "resync_required" removed in the scrub',
-          path: "packages/a/src/a.ts",
-        },
-      ],
-    }),
+    verifySingleRow("| `Serve` | `resync_required` |", [
+      {
+        content: '// old type: "resync_required" removed in the scrub',
+        path: "packages/a/src/a.ts",
+      },
+    ]),
   ).toEqual([
     `${DOC_PATH}:7: \`resync_required\` not found together in any production package source file`,
   ]);
 });
 
 test("lowercase dotted seams are identifier segments, not wire tags", () => {
-  const dotted = {
-    ...cleanInput,
-    docs: [doc(["| `Serve` | `client.sync` |"])],
-  };
   // Both segments live in code (unquoted), which a wire-tag-only search
   // would have missed.
   expect(
-    verifyAbstractionMaps({
-      ...dotted,
-      productionFiles: [
-        {
-          content: "const client = { sync() {} };",
-          path: "packages/a/src/a.ts",
-        },
-      ],
-    }),
+    verifySingleRow("| `Serve` | `client.sync` |", [
+      { content: "const client = { sync() {} };", path: "packages/a/src/a.ts" },
+    ]),
   ).toEqual([]);
 });
 
