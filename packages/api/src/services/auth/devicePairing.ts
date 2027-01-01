@@ -361,23 +361,38 @@ export async function completeDevicePairing(
   return { pairingId, status: "completed" };
 }
 
-/** Reads pairing status for the initiating device holding `statusToken`. */
-export async function getDevicePairingStatus(
+async function requireAuthorizedPairingStatus(
   runtime: ApiServiceRuntime,
   pairingId: string,
   statusToken: string,
-): Promise<DevicePairingStatusResponse> {
+  options: { readonly rejectExpired: boolean },
+): Promise<StoredPairingStatus> {
   const statusRecord = parseStoredStatus(
     await runtime.keyValueStore.get(`${STATUS_KEY_PREFIX}${pairingId}`),
   );
   const tokenHash = await hashStatusToken(statusToken);
   if (
     !statusRecord ||
-    isExpired(statusRecord.expiresAt, Date.now()) ||
+    (options.rejectExpired && isExpired(statusRecord.expiresAt, Date.now())) ||
     !constantTimeStringEqual(tokenHash, statusRecord.statusTokenHash)
   ) {
     throw new DevicePairingError(404, "Pairing session not found");
   }
+  return statusRecord;
+}
+
+/** Reads pairing status for the initiating device holding `statusToken`. */
+export async function getDevicePairingStatus(
+  runtime: ApiServiceRuntime,
+  pairingId: string,
+  statusToken: string,
+): Promise<DevicePairingStatusResponse> {
+  const statusRecord = await requireAuthorizedPairingStatus(
+    runtime,
+    pairingId,
+    statusToken,
+    { rejectExpired: true },
+  );
 
   if (statusRecord.status === "pending") {
     return {
@@ -405,16 +420,9 @@ export async function cancelDevicePairing(
   pairingId: string,
   statusToken: string,
 ): Promise<CancelDevicePairingResponse> {
-  const statusRecord = parseStoredStatus(
-    await runtime.keyValueStore.get(`${STATUS_KEY_PREFIX}${pairingId}`),
-  );
-  const tokenHash = await hashStatusToken(statusToken);
-  if (
-    !statusRecord ||
-    !constantTimeStringEqual(tokenHash, statusRecord.statusTokenHash)
-  ) {
-    throw new DevicePairingError(404, "Pairing session not found");
-  }
+  await requireAuthorizedPairingStatus(runtime, pairingId, statusToken, {
+    rejectExpired: false,
+  });
 
   await Promise.all([
     runtime.keyValueStore.del(`${PENDING_KEY_PREFIX}${pairingId}`),

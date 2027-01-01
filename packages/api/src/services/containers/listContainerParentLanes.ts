@@ -9,10 +9,15 @@ import {
 } from "../../workflows/containers/writerProjection/types";
 import { KeyingReadAccessError } from "../../workflows/keyingReadAccess";
 import type { ApiServiceRuntime } from "../runtime";
-import { mapLanesBounded } from "./boundedLaneWork";
+import {
+  createLaneWriterProjectionContext,
+  mapLanesBounded,
+  runContainerLaneWithFailureMapping,
+  runInReadOnlyRepeatableSnapshot,
+  toLaneAccessFailure,
+} from "./boundedLaneWork";
 import { readDiscoveryKey } from "./discoverySnapshot";
 import { listContainerIdsOnly, listContainers } from "./listContainers";
-import { createContainerWriterProjectionContext } from "./writerProjection";
 
 /**
  * Lanes listed at once inside the batch's single repeatable-read snapshot
@@ -39,55 +44,45 @@ function containerParentLaneFailure(
   error: unknown,
 ): ContainerParentLaneFailure | null {
   if (error instanceof ContainerWriterProjectionError) {
-    return {
-      ...(error.status === 404 && error.code === CONTAINER_NOT_FOUND_ERROR_CODE
-        ? { code: CONTAINER_NOT_FOUND_ERROR_CODE }
-        : {}),
-      error: error.message,
-      status: error.status,
-    };
+    return toLaneAccessFailure(
+      error,
+      error.status === 404 && error.code === CONTAINER_NOT_FOUND_ERROR_CODE,
+    );
   }
   if (error instanceof KeyingReadAccessError) {
-    return { error: error.message, status: error.status };
+    return toLaneAccessFailure(error, false);
   }
   return null;
 }
 
-async function listContainerParentLane(
+function listContainerParentLane(
   runtime: ApiServiceRuntime,
   userId: string,
   discoveryKey: string,
   lane: ContainerParentLane,
   context: ContainerWriterProjectionContext,
 ): Promise<ContainerParentLaneResult> {
-  try {
-    if (lane.idsOnly) {
-      return {
-        idsPage: await listContainerIdsOnly(runtime, userId, {
-          context,
-          discoveryKey,
-          ...(lane.limit === undefined ? {} : { limit: lane.limit }),
-          parentId: lane.parentId,
-          ...(lane.watermark === null ? {} : { watermark: lane.watermark }),
-        }),
-        laneId: lane.laneId,
-      };
-    }
-    return {
-      laneId: lane.laneId,
-      page: await listContainers(runtime, userId, {
-        context,
-        discoveryKey,
-        ...(lane.limit === undefined ? {} : { limit: lane.limit }),
-        parentId: lane.parentId,
-        ...(lane.watermark === null ? {} : { watermark: lane.watermark }),
-      }),
-    };
-  } catch (error) {
-    const failure = containerParentLaneFailure(error);
-    if (!failure) throw error;
-    return { failure, laneId: lane.laneId };
-  }
+  const options = {
+    context,
+    discoveryKey,
+    ...(lane.limit === undefined ? {} : { limit: lane.limit }),
+    parentId: lane.parentId,
+    ...(lane.watermark === null ? {} : { watermark: lane.watermark }),
+  };
+  return runContainerLaneWithFailureMapping(
+    lane.laneId,
+    async () =>
+      lane.idsOnly
+        ? {
+            idsPage: await listContainerIdsOnly(runtime, userId, options),
+            laneId: lane.laneId,
+          }
+        : {
+            laneId: lane.laneId,
+            page: await listContainers(runtime, userId, options),
+          },
+    containerParentLaneFailure,
+  );
 }
 
 /**
@@ -110,10 +105,7 @@ export async function listContainerParentLanes(
     const [lane] = request.lanes;
     if (!lane) return { results: [] };
     const discoveryKey = await readDiscoveryKey(runtime);
-    const context: ContainerWriterProjectionContext = {
-      ...createContainerWriterProjectionContext(runtime.db),
-      principalPolicyByReference: new Map(),
-    };
+    const context = createLaneWriterProjectionContext(runtime.db);
     return {
       results: [
         await listContainerParentLane(
@@ -126,22 +118,15 @@ export async function listContainerParentLanes(
       ],
     };
   }
-  return runtime.db.transaction(
-    async (tx) => {
-      const pinned: ApiServiceRuntime = { ...runtime, db: tx };
-      const discoveryKey = await readDiscoveryKey(pinned);
-      const context: ContainerWriterProjectionContext = {
-        ...createContainerWriterProjectionContext(tx),
-        principalPolicyByReference: new Map(),
-      };
-      const results = await mapLanesBounded(
-        request.lanes,
-        CONTAINER_PARENT_LANE_CONCURRENCY,
-        (lane) =>
-          listContainerParentLane(pinned, userId, discoveryKey, lane, context),
-      );
-      return { results };
-    },
-    { accessMode: "read only", isolationLevel: "repeatable read" },
-  );
+  return runInReadOnlyRepeatableSnapshot(runtime, async (pinned) => {
+    const discoveryKey = await readDiscoveryKey(pinned);
+    const context = createLaneWriterProjectionContext(pinned.db);
+    const results = await mapLanesBounded(
+      request.lanes,
+      CONTAINER_PARENT_LANE_CONCURRENCY,
+      (lane) =>
+        listContainerParentLane(pinned, userId, discoveryKey, lane, context),
+    );
+    return { results };
+  });
 }

@@ -1,8 +1,5 @@
 import type { ListContainerDocumentLanesRequest } from "@tearleads/validators/request";
-import {
-  CONTAINER_NOT_FOUND_ERROR_CODE,
-  type ListContainerDocumentLanesResponse,
-} from "@tearleads/validators/response";
+import type { ListContainerDocumentLanesResponse } from "@tearleads/validators/response";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { prefetchContainerAccessPaths } from "../../workflows/containers/writerProjection/accessPaths";
@@ -12,7 +9,13 @@ import {
 } from "../../workflows/containers/writerProjection/types";
 import { KeyingReadAccessError } from "../../workflows/keyingReadAccess";
 import type { ApiServiceRuntime } from "../runtime";
-import { mapLanesBounded } from "./boundedLaneWork";
+import {
+  createLaneWriterProjectionContext,
+  mapLanesBounded,
+  runContainerLaneWithFailureMapping,
+  runInReadOnlyRepeatableSnapshot,
+  toLaneAccessFailure,
+} from "./boundedLaneWork";
 import { discoveryCursor } from "./discoveryCursor";
 import { readDiscoveryKey } from "./discoverySnapshot";
 import {
@@ -20,7 +23,6 @@ import {
   listContainerDocumentHeads,
   listContainerDocuments,
 } from "./listContainerDocuments";
-import { createContainerWriterProjectionContext } from "./writerProjection";
 
 /**
  * Lanes listed at once within one batch request on the root executor, matching
@@ -49,22 +51,21 @@ function containerDocumentLaneFailure(
 ): ContainerDocumentLaneFailure | null {
   if (error instanceof ListContainerDocumentsError) {
     if (error.status === 400) return null;
-    return {
-      ...(error.status === 404 ? { code: CONTAINER_NOT_FOUND_ERROR_CODE } : {}),
-      error: error.message,
-      status: error.status,
-    };
+    return toLaneAccessFailure(
+      { message: error.message, status: error.status },
+      error.status === 404,
+    );
   }
   if (
     error instanceof KeyingReadAccessError ||
     error instanceof ContainerWriterProjectionError
   ) {
-    return { error: error.message, status: error.status };
+    return toLaneAccessFailure(error, false);
   }
   return null;
 }
 
-async function listContainerDocumentLane(
+function listContainerDocumentLane(
   runtime: ApiServiceRuntime,
   userId: string,
   discoveryKey: string,
@@ -75,8 +76,9 @@ async function listContainerDocumentLane(
   const list = lane.headsOnly
     ? listContainerDocumentHeads
     : listContainerDocuments;
-  try {
-    return {
+  return runContainerLaneWithFailureMapping(
+    lane.laneId,
+    async () => ({
       laneId: lane.laneId,
       page: await list(runtime, lane.containerId, userId, {
         ...(lane.limit === undefined ? {} : { limit: lane.limit }),
@@ -84,12 +86,9 @@ async function listContainerDocumentLane(
         discoveryKey,
         watermark: lane.watermark,
       }),
-    };
-  } catch (error) {
-    const failure = containerDocumentLaneFailure(error);
-    if (!failure) throw error;
-    return { failure, laneId: lane.laneId };
-  }
+    }),
+    containerDocumentLaneFailure,
+  );
 }
 
 /**
@@ -108,35 +107,30 @@ export async function listContainerDocumentLanes(
     return listLanes(runtime, userId, request, await readDiscoveryKey(runtime));
   // The publication and every grant in the permission path must be visible
   // together. A replica snapshot behind the floor leaves this page retryable.
-  return runtime.db.transaction(
-    async (tx) => {
-      const pinned = { ...runtime, db: tx };
-      const key = await readDiscoveryKey(pinned);
-      const floor = discoveryCursor(
-        key,
-        [userId, "containers", proof.parentId],
-        proof.watermark,
-      ).publication;
-      if (!floor)
-        throw new ListContainerDocumentsError(
-          "Invalid parent page checkpoint",
-          400,
-        );
-      const reached = await tx.execute(
-        sql`select publication >= ${floor}::bigint as reached from drizzle.discovery_cursor_key where singleton and backfill_complete`,
+  return runInReadOnlyRepeatableSnapshot(runtime, async (pinned) => {
+    const key = await readDiscoveryKey(pinned);
+    const floor = discoveryCursor(
+      key,
+      [userId, "containers", proof.parentId],
+      proof.watermark,
+    ).publication;
+    if (!floor)
+      throw new ListContainerDocumentsError(
+        "Invalid parent page checkpoint",
+        400,
       );
-      if (
-        !z.object({ reached: z.literal(true) }).safeParse(reached.rows[0])
-          .success
-      )
-        throw new ListContainerDocumentsError(
-          "Parent page checkpoint has not been reached",
-          409,
-        );
-      return listLanes(pinned, userId, request, key);
-    },
-    { isolationLevel: "repeatable read", accessMode: "read only" },
-  );
+    const reached = await pinned.db.execute(
+      sql`select publication >= ${floor}::bigint as reached from drizzle.discovery_cursor_key where singleton and backfill_complete`,
+    );
+    if (
+      !z.object({ reached: z.literal(true) }).safeParse(reached.rows[0]).success
+    )
+      throw new ListContainerDocumentsError(
+        "Parent page checkpoint has not been reached",
+        409,
+      );
+    return listLanes(pinned, userId, request, key);
+  });
 }
 
 async function listLanes(
@@ -145,10 +139,7 @@ async function listLanes(
   request: ListContainerDocumentLanesRequest,
   discoveryKey: string,
 ): Promise<ListContainerDocumentLanesResponse> {
-  const context: ContainerWriterProjectionContext = {
-    ...createContainerWriterProjectionContext(runtime.db),
-    principalPolicyByReference: new Map(),
-  };
+  const context = createLaneWriterProjectionContext(runtime.db);
   await prefetchContainerAccessPaths(
     context,
     request.lanes.map((lane) => lane.containerId),

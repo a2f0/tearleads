@@ -1,3 +1,56 @@
+import { CONTAINER_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
+import type { ContainerWriterProjectionContext } from "../../workflows/containers/writerProjection/types";
+import type { ApiServiceRuntime } from "../runtime";
+import { createContainerWriterProjectionContext } from "./writerProjection";
+
+export function toLaneAccessFailure<Status extends number>(
+  error: { readonly message: string; readonly status: Status },
+  includeNotFoundCode: boolean,
+): {
+  readonly code?: typeof CONTAINER_NOT_FOUND_ERROR_CODE;
+  readonly error: string;
+  readonly status: Status;
+} {
+  return {
+    ...(includeNotFoundCode ? { code: CONTAINER_NOT_FOUND_ERROR_CODE } : {}),
+    error: error.message,
+    status: error.status,
+  };
+}
+
+export function createLaneWriterProjectionContext(
+  db: ApiServiceRuntime["db"],
+): ContainerWriterProjectionContext {
+  return {
+    ...createContainerWriterProjectionContext(db),
+    principalPolicyByReference: new Map(),
+  };
+}
+
+export async function runContainerLaneWithFailureMapping<TLaneResult, TFailure>(
+  laneId: string,
+  run: () => Promise<TLaneResult>,
+  mapError: (error: unknown) => TFailure | null,
+): Promise<TLaneResult | { failure: TFailure; laneId: string }> {
+  try {
+    return await run();
+  } catch (error) {
+    const failure = mapError(error);
+    if (!failure) throw error;
+    return { failure, laneId };
+  }
+}
+
+export function runInReadOnlyRepeatableSnapshot<T>(
+  runtime: ApiServiceRuntime,
+  run: (pinned: ApiServiceRuntime) => Promise<T>,
+): Promise<T> {
+  return runtime.db.transaction((tx) => run({ ...runtime, db: tx }), {
+    accessMode: "read only",
+    isolationLevel: "repeatable read",
+  });
+}
+
 /**
  * Runs `work` over every lane of a batched read with at most `concurrency`
  * in flight, and returns the results in lane order. The bound keeps a
