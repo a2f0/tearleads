@@ -46,7 +46,7 @@ export interface MetricDescriptorMeta {
   readonly label: string;
   readonly unit: string;
   readonly noiseThresholdPct: number;
-  readonly direction?: "lower-is-better" | "neutral";
+  readonly direction: "lower-is-better" | "neutral";
 }
 
 export function buildMetricDescriptor(
@@ -59,7 +59,7 @@ export function buildMetricDescriptor(
     dimension: meta.dimension,
     label: meta.label,
     unit: meta.unit,
-    direction: meta.direction ?? "lower-is-better",
+    direction: meta.direction,
     noiseThresholdPct: meta.noiseThresholdPct,
     pick,
     ...(pickPair ? { pickPair } : {}),
