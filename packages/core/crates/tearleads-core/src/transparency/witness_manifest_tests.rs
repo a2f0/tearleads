@@ -232,33 +232,49 @@ fn unwitnessed_queue_coalesces_conservatively_at_cap_64_and_prevents_quiet_log_m
     assert!(evaluate_transparency_freshness(60, &queue, check_now).allows_online_reads());
 }
 
-#[test]
-fn trust_manifest_routes_global_and_org_shard_leaves_and_blocks_cross_log_replay() {
-    let global_log = prod_log_fixture().log;
-    let (shard_pk, _) = ml_dsa_pair(0x52);
-    let shard_wit_pk = ed25519_public_key_from_seed(&[0x53u8; 32]);
-    let shard_log = TrustedTransparencyLog {
-        log_id: "transparency.tearleads.com/v1/prod/shards/org-sharded-abc".to_owned(),
-        log_ml_dsa87_public_key: shard_pk,
+fn make_prod_genesis_log(
+    log_id: &str,
+    key_seed: u8,
+    witness_id: &str,
+    witness_seed: u8,
+    source_tree_size: u64,
+) -> (TrustedTransparencyLog, Vec<u8>) {
+    let (public_key, secret_key) = ml_dsa_pair(key_seed);
+    let log = TrustedTransparencyLog {
+        log_id: log_id.to_owned(),
+        log_ml_dsa87_public_key: public_key,
         c2sp_ed25519_public_key: None,
         genesis_anchor: GenesisSnapshotAnchor {
             tree_size: 12,
             log_root: hex64('9'),
             source_checkpoint: Some(SourceCheckpointAnchor {
                 log_id: KAT_LOG_NAME.to_owned(),
-                tree_size: 500,
+                tree_size: source_tree_size,
                 log_root: hex64('8'),
                 break_glass_dr: false,
             }),
         },
         witnesses: vec![PinnedWitnessKey {
-            witness_id: "shard-w1.tearleads.com/v1".to_owned(),
+            witness_id: witness_id.to_owned(),
             algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: shard_wit_pk.to_vec(),
+            public_key: ed25519_public_key_from_seed(&[witness_seed; 32]).to_vec(),
         }],
         required_witnesses: 1,
         max_colluding_faults: 0,
     };
+    (log, secret_key)
+}
+
+#[test]
+fn trust_manifest_routes_global_and_org_shard_leaves_and_blocks_cross_log_replay() {
+    let global_log = prod_log_fixture().log;
+    let (shard_log, _) = make_prod_genesis_log(
+        "transparency.tearleads.com/v1/prod/shards/org-sharded-abc",
+        0x52,
+        "shard-w1.tearleads.com/v1",
+        0x53,
+        500,
+    );
 
     let mut org_shards = BTreeMap::new();
     org_shards.insert("org-sharded".to_owned(), shard_log.clone());
@@ -334,30 +350,13 @@ fn trust_manifest_routes_global_and_org_shard_leaves_and_blocks_cross_log_replay
 
 #[test]
 fn genesis_anchor_and_manifest_validation_enforce_policy_refusals() {
-    let (genesis_public, genesis_secret) = ml_dsa_pair(0x81);
-    let wit_seed = [0x82u8; 32];
-    let genesis_log = TrustedTransparencyLog {
-        log_id: "transparency.tearleads.com/v1/prod/r2".to_owned(),
-        log_ml_dsa87_public_key: genesis_public,
-        c2sp_ed25519_public_key: None,
-        genesis_anchor: GenesisSnapshotAnchor {
-            tree_size: 12,
-            log_root: hex64('9'),
-            source_checkpoint: Some(SourceCheckpointAnchor {
-                log_id: KAT_LOG_NAME.to_owned(),
-                tree_size: 100,
-                log_root: hex64('8'),
-                break_glass_dr: false,
-            }),
-        },
-        witnesses: vec![PinnedWitnessKey {
-            witness_id: "w-gen.tearleads.com/v1".to_owned(),
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: ed25519_public_key_from_seed(&wit_seed).to_vec(),
-        }],
-        required_witnesses: 1,
-        max_colluding_faults: 0,
-    };
+    let (genesis_log, genesis_secret) = make_prod_genesis_log(
+        "transparency.tearleads.com/v1/prod/r2",
+        0x81,
+        "w-gen.tearleads.com/v1",
+        0x82,
+        100,
+    );
     genesis_log.validate().unwrap();
 
     let sign_at = |size: u64, root: char| {

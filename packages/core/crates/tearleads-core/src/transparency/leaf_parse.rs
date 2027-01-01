@@ -122,24 +122,54 @@ fn read_enum<T>(
     parse(read_str_field(record, key)).ok_or_else(|| unsupported_enum_error(label, key))
 }
 
-#[inline(never)]
-fn begin_leaf<'a>(
-    value: &'a CanonicalJson<'a>,
-    extra_keys: &[&str],
-    label: &str,
-) -> KeyingResult<&'a CanonicalObject<'a>> {
-    let mut keys = Vec::with_capacity(4 + extra_keys.len());
-    keys.extend_from_slice(&["leafKind", "objectKey", "prevHash", "version"]);
-    keys.extend_from_slice(extra_keys);
-    let record = expect_exact_object(value, &keys, label)?;
-    check_version(record, TRANSPARENCY_LEAF_VERSION, label)?;
-    Ok(record)
+struct LeafReader<'a> {
+    record: &'a CanonicalObject<'a>,
+    label: &'static str,
+}
+
+impl<'a> LeafReader<'a> {
+    #[inline(never)]
+    fn begin(
+        value: &'a CanonicalJson<'a>,
+        extra_keys: &[&str],
+        label: &'static str,
+    ) -> KeyingResult<Self> {
+        let mut keys = Vec::with_capacity(4 + extra_keys.len());
+        keys.extend_from_slice(&["leafKind", "objectKey", "prevHash", "version"]);
+        keys.extend_from_slice(extra_keys);
+        let record = expect_exact_object(value, &keys, label)?;
+        check_version(record, TRANSPARENCY_LEAF_VERSION, label)?;
+        Ok(Self { record, label })
+    }
+
+    fn str(&self, key: &str) -> KeyingResult<String> {
+        read_string(self.record, key, self.label)
+    }
+
+    fn opt_str(&self, key: &str) -> KeyingResult<Option<String>> {
+        read_nullable_string(self.record, key, self.label)
+    }
+
+    fn hash(&self, key: &str) -> KeyingResult<String> {
+        read_hash(self.record, key, self.label)
+    }
+
+    fn opt_hash(&self, key: &str) -> KeyingResult<Option<String>> {
+        read_nullable_hash(self.record, key, self.label)
+    }
+
+    fn pos_u64(&self, key: &str) -> KeyingResult<u64> {
+        read_positive_u64(self.record, key, self.label)
+    }
+
+    fn enum_val<T>(&self, key: &str, parse: fn(&str) -> Option<T>) -> KeyingResult<T> {
+        read_enum(self.record, key, self.label, parse)
+    }
 }
 
 #[inline(never)]
 fn parse_root_identity_pop(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
-    let label = "root_identity_pop transparency leaf";
-    let r = begin_leaf(
+    let r = LeafReader::begin(
         value,
         &[
             "identityBundleFingerprint",
@@ -148,27 +178,26 @@ fn parse_root_identity_pop(value: &CanonicalJson<'_>) -> KeyingResult<Transparen
             "statementHash",
             "userId",
         ],
-        label,
+        "root_identity_pop transparency leaf",
     )?;
-    if read_nullable_hash(r, "prevHash", label)?.is_some() {
+    if r.opt_hash("prevHash")?.is_some() {
         return refuse(
             KeyingVerificationCode::InvalidShape,
             "root_identity_pop transparency leaf.prevHash must be null",
         );
     }
     Ok(TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
-        user_id: read_string(r, "userId", label)?,
-        root_signing_key_fingerprint: read_hash(r, "rootSigningKeyFingerprint", label)?,
-        root_recovery_key_fingerprint: read_hash(r, "rootRecoveryKeyFingerprint", label)?,
-        identity_bundle_fingerprint: read_hash(r, "identityBundleFingerprint", label)?,
-        statement_hash: read_hash(r, "statementHash", label)?,
+        user_id: r.str("userId")?,
+        root_signing_key_fingerprint: r.hash("rootSigningKeyFingerprint")?,
+        root_recovery_key_fingerprint: r.hash("rootRecoveryKeyFingerprint")?,
+        identity_bundle_fingerprint: r.hash("identityBundleFingerprint")?,
+        statement_hash: r.hash("statementHash")?,
     }))
 }
 
 #[inline(never)]
 fn parse_user_device_state_head(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
-    let label = "user_device_state_head transparency leaf";
-    let r = begin_leaf(
+    let r = LeafReader::begin(
         value,
         &[
             "deviceStateVersion",
@@ -177,24 +206,23 @@ fn parse_user_device_state_head(value: &CanonicalJson<'_>) -> KeyingResult<Trans
             "userEncryptionKeyFingerprint",
             "userId",
         ],
-        label,
+        "user_device_state_head transparency leaf",
     )?;
     Ok(TransparencyLeaf::UserDeviceStateHead(
         UserDeviceStateHeadLeaf {
-            user_id: read_string(r, "userId", label)?,
-            device_state_version: read_positive_u64(r, "deviceStateVersion", label)?,
-            prev_hash: read_nullable_hash(r, "prevHash", label)?,
-            state_hash: read_hash(r, "stateHash", label)?,
-            key_epoch: read_positive_u64(r, "keyEpoch", label)?,
-            user_encryption_key_fingerprint: read_hash(r, "userEncryptionKeyFingerprint", label)?,
+            user_id: r.str("userId")?,
+            device_state_version: r.pos_u64("deviceStateVersion")?,
+            prev_hash: r.opt_hash("prevHash")?,
+            state_hash: r.hash("stateHash")?,
+            key_epoch: r.pos_u64("keyEpoch")?,
+            user_encryption_key_fingerprint: r.hash("userEncryptionKeyFingerprint")?,
         },
     ))
 }
 
 #[inline(never)]
 fn parse_principal_policy_head(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
-    let label = "principal_policy_head transparency leaf";
-    let r = begin_leaf(
+    let r = LeafReader::begin(
         value,
         &[
             "keyEpoch",
@@ -205,26 +233,25 @@ fn parse_principal_policy_head(value: &CanonicalJson<'_>) -> KeyingResult<Transp
             "principalType",
             "stateHash",
         ],
-        label,
+        "principal_policy_head transparency leaf",
     )?;
     Ok(TransparencyLeaf::PrincipalPolicyHead(
         PrincipalPolicyHeadLeaf {
-            organization_id: read_string(r, "organizationId", label)?,
-            principal_type: read_enum(r, "principalType", label, ManagedPrincipalKind::parse)?,
-            principal_id: read_string(r, "principalId", label)?,
-            policy_version: read_positive_u64(r, "policyVersion", label)?,
-            prev_hash: read_nullable_hash(r, "prevHash", label)?,
-            key_epoch: read_positive_u64(r, "keyEpoch", label)?,
-            state_hash: read_hash(r, "stateHash", label)?,
-            key_fingerprint: read_hash(r, "keyFingerprint", label)?,
+            organization_id: r.str("organizationId")?,
+            principal_type: r.enum_val("principalType", ManagedPrincipalKind::parse)?,
+            principal_id: r.str("principalId")?,
+            policy_version: r.pos_u64("policyVersion")?,
+            prev_hash: r.opt_hash("prevHash")?,
+            key_epoch: r.pos_u64("keyEpoch")?,
+            state_hash: r.hash("stateHash")?,
+            key_fingerprint: r.hash("keyFingerprint")?,
         },
     ))
 }
 
 #[inline(never)]
 fn parse_access_manifest_head(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
-    let label = "access_manifest_head transparency leaf";
-    let r = begin_leaf(
+    let r = LeafReader::begin(
         value,
         &[
             "epoch",
@@ -233,29 +260,23 @@ fn parse_access_manifest_head(value: &CanonicalJson<'_>) -> KeyingResult<Transpa
             "objectKind",
             "organizationId",
         ],
-        label,
+        "access_manifest_head transparency leaf",
     )?;
     Ok(TransparencyLeaf::AccessManifestHead(
         AccessManifestHeadLeaf {
-            object_kind: read_enum(
-                r,
-                "objectKind",
-                label,
-                TransparencyManifestObjectKind::parse,
-            )?,
-            object_id: read_string(r, "objectId", label)?,
-            organization_id: read_string(r, "organizationId", label)?,
-            epoch: read_positive_u64(r, "epoch", label)?,
-            prev_hash: read_nullable_hash(r, "prevHash", label)?,
-            manifest_hash: read_hash(r, "manifestHash", label)?,
+            object_kind: r.enum_val("objectKind", TransparencyManifestObjectKind::parse)?,
+            object_id: r.str("objectId")?,
+            organization_id: r.str("organizationId")?,
+            epoch: r.pos_u64("epoch")?,
+            prev_hash: r.opt_hash("prevHash")?,
+            manifest_hash: r.hash("manifestHash")?,
         },
     ))
 }
 
 #[inline(never)]
 fn parse_document_content_key_bundle(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
-    let label = "document_content_key_bundle transparency leaf";
-    let r = begin_leaf(
+    let r = LeafReader::begin(
         value,
         &[
             "bundleHash",
@@ -265,25 +286,24 @@ fn parse_document_content_key_bundle(value: &CanonicalJson<'_>) -> KeyingResult<
             "linkSetManifestHash",
             "organizationId",
         ],
-        label,
+        "document_content_key_bundle transparency leaf",
     )?;
     Ok(TransparencyLeaf::DocumentContentKeyBundle(
         DocumentContentKeyBundleLeaf {
-            document_id: read_string(r, "documentId", label)?,
-            organization_id: read_string(r, "organizationId", label)?,
-            content_key_epoch: read_positive_u64(r, "contentKeyEpoch", label)?,
-            prev_hash: read_nullable_hash(r, "prevHash", label)?,
-            bundle_hash: read_hash(r, "bundleHash", label)?,
-            link_set_manifest_hash: read_hash(r, "linkSetManifestHash", label)?,
-            content_key_commitment: read_hash(r, "contentKeyCommitment", label)?,
+            document_id: r.str("documentId")?,
+            organization_id: r.str("organizationId")?,
+            content_key_epoch: r.pos_u64("contentKeyEpoch")?,
+            prev_hash: r.opt_hash("prevHash")?,
+            bundle_hash: r.hash("bundleHash")?,
+            link_set_manifest_hash: r.hash("linkSetManifestHash")?,
+            content_key_commitment: r.hash("contentKeyCommitment")?,
         },
     ))
 }
 
 #[inline(never)]
 fn parse_attachment_binding_event(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
-    let label = "attachment_binding_event transparency leaf";
-    let r = begin_leaf(
+    let r = LeafReader::begin(
         value,
         &[
             "bindingId",
@@ -296,34 +316,28 @@ fn parse_attachment_binding_event(value: &CanonicalJson<'_>) -> KeyingResult<Tra
             "previousBindingId",
             "slotIdHash",
         ],
-        label,
+        "attachment_binding_event transparency leaf",
     )?;
-    let event_type = read_enum(
-        r,
-        "eventType",
-        label,
-        TransparencyAttachmentEventType::parse,
-    )?;
+    let event_type = r.enum_val("eventType", TransparencyAttachmentEventType::parse)?;
     Ok(TransparencyLeaf::AttachmentBindingEvent(
         AttachmentBindingEventLeaf {
-            organization_id: read_string(r, "organizationId", label)?,
-            document_id: read_string(r, "documentId", label)?,
-            slot_id_hash: read_hash(r, "slotIdHash", label)?,
-            blob_id: read_string(r, "blobId", label)?,
-            binding_id: read_string(r, "bindingId", label)?,
-            previous_binding_id: read_nullable_string(r, "previousBindingId", label)?,
+            organization_id: r.str("organizationId")?,
+            document_id: r.str("documentId")?,
+            slot_id_hash: r.hash("slotIdHash")?,
+            blob_id: r.str("blobId")?,
+            binding_id: r.str("bindingId")?,
+            previous_binding_id: r.opt_str("previousBindingId")?,
             event_type,
-            prev_hash: read_nullable_hash(r, "prevHash", label)?,
-            event_hash: read_hash(r, "eventHash", label)?,
-            document_manifest_hash: read_hash(r, "documentManifestHash", label)?,
+            prev_hash: r.opt_hash("prevHash")?,
+            event_hash: r.hash("eventHash")?,
+            document_manifest_hash: r.hash("documentManifestHash")?,
         },
     ))
 }
 
 #[inline(never)]
 fn parse_purge_proof(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
-    let label = "purge_proof transparency leaf";
-    let r = begin_leaf(
+    let r = LeafReader::begin(
         value,
         &[
             "eventHash",
@@ -332,27 +346,21 @@ fn parse_purge_proof(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf
             "organizationId",
             "sourceContainerId",
         ],
-        label,
+        "purge_proof transparency leaf",
     )?;
     Ok(TransparencyLeaf::PurgeProof(PurgeProofLeaf {
-        object_kind: read_enum(
-            r,
-            "objectKind",
-            label,
-            TransparencyManifestObjectKind::parse,
-        )?,
-        object_id: read_string(r, "objectId", label)?,
-        organization_id: read_string(r, "organizationId", label)?,
-        prev_hash: read_hash(r, "prevHash", label)?,
-        event_hash: read_hash(r, "eventHash", label)?,
-        source_container_id: read_nullable_string(r, "sourceContainerId", label)?,
+        object_kind: r.enum_val("objectKind", TransparencyManifestObjectKind::parse)?,
+        object_id: r.str("objectId")?,
+        organization_id: r.str("organizationId")?,
+        prev_hash: r.hash("prevHash")?,
+        event_hash: r.hash("eventHash")?,
+        source_container_id: r.opt_str("sourceContainerId")?,
     }))
 }
 
 #[inline(never)]
 fn parse_document_content_head(value: &CanonicalJson<'_>) -> KeyingResult<TransparencyLeaf> {
-    let label = "document_content_head transparency leaf";
-    let r = begin_leaf(
+    let r = LeafReader::begin(
         value,
         &[
             "committedVersionVectorHash",
@@ -361,16 +369,16 @@ fn parse_document_content_head(value: &CanonicalJson<'_>) -> KeyingResult<Transp
             "sequence",
             "writeHeaderHash",
         ],
-        label,
+        "document_content_head transparency leaf",
     )?;
     Ok(TransparencyLeaf::DocumentContentHead(
         DocumentContentHeadLeaf {
-            document_id: read_string(r, "documentId", label)?,
-            organization_id: read_string(r, "organizationId", label)?,
-            sequence: read_positive_u64(r, "sequence", label)?,
-            prev_hash: read_nullable_hash(r, "prevHash", label)?,
-            write_header_hash: read_hash(r, "writeHeaderHash", label)?,
-            committed_version_vector_hash: read_hash(r, "committedVersionVectorHash", label)?,
+            document_id: r.str("documentId")?,
+            organization_id: r.str("organizationId")?,
+            sequence: r.pos_u64("sequence")?,
+            prev_hash: r.opt_hash("prevHash")?,
+            write_header_hash: r.hash("writeHeaderHash")?,
+            committed_version_vector_hash: r.hash("committedVersionVectorHash")?,
         },
     ))
 }
