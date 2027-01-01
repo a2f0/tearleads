@@ -1,13 +1,17 @@
 import { expect } from "bun:test";
 import { parseArtifactSigner, unwrapDek } from "@tearleads/crypto";
+import { isPlainObject } from "@tearleads/validators/isPlainObject";
+import {
+  isPrincipalPolicyBundleResponse,
+  isQueryContainerWriterProjectionsWireResponse,
+  isUserDeviceChainResponse,
+  type PrincipalPolicyBundleResponse,
+  type UserDeviceChainResponse,
+} from "@tearleads/validators/response";
 import type { Device } from "../../harness/device";
 import { readText } from "../../harness/documentReads";
 import { until } from "../../harness/until";
 import type { SharedDocument, User, World } from "../../harness/world";
-
-export function base64ToBytes(value: string): Uint8Array {
-  return new Uint8Array(Buffer.from(value, "base64"));
-}
 
 export async function currentSession(device: Device) {
   const sessions = await device.sdk.session.listSessions();
@@ -17,8 +21,7 @@ export async function currentSession(device: Device) {
 }
 
 export async function currentDeviceId(device: Device): Promise<string | null> {
-  const sessions = await device.sdk.session.listSessions();
-  return sessions.find((session) => session.isCurrent)?.deviceId ?? null;
+  return (await currentSession(device)).deviceId;
 }
 
 export async function requireCurrentDeviceId(device: Device): Promise<string> {
@@ -42,27 +45,7 @@ export async function enrollAdditionalDevice(
   return { device, deviceId };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function readStringField(record: Record<string, unknown>, key: string): string {
-  const value = Reflect.get(record, key);
-  if (typeof value !== "string") {
-    throw new Error(`expected string field '${key}'`);
-  }
-  return value;
-}
-
-function readNumberField(record: Record<string, unknown>, key: string): number {
-  const value = Reflect.get(record, key);
-  if (typeof value !== "number") {
-    throw new Error(`expected number field '${key}'`);
-  }
-  return value;
-}
-
-export async function fetchAuthedJson(
+async function fetchAuthedJson(
   device: Device,
   path: string,
   init?: { readonly body?: unknown; readonly method?: string },
@@ -80,32 +63,84 @@ export async function fetchAuthedJson(
   return res.json();
 }
 
-export interface ContainerProjectionKekWrap {
-  readonly kemCipherText: string;
-  readonly recipientId: string;
-  readonly recipientKeyEpochId: string;
-  readonly recipientKeyFingerprint: string;
-  readonly recipientKind: string;
-  readonly wrappedKey: string;
-}
-
-export interface ContainerProjectionKek {
-  readonly keyEpoch: {
-    readonly id: string;
-    readonly keyEpoch: number;
-  };
-  readonly wraps: readonly ContainerProjectionKekWrap[];
-}
-
-function parseContainerProjectionKek(raw: unknown): ContainerProjectionKek {
-  if (!isRecord(raw)) throw new Error("expected container KEK object");
-  const keyEpochRaw = Reflect.get(raw, "keyEpoch");
-  const wrapsRaw = Reflect.get(raw, "wraps");
-  if (!isRecord(keyEpochRaw) || !Array.isArray(wrapsRaw)) {
-    throw new Error("expected keyEpoch and wraps on container KEK");
+export async function fetchPrincipalPolicyBundle(
+  device: Device,
+  principalType: "group" | "organization",
+  principalId: string,
+  query = "",
+): Promise<PrincipalPolicyBundleResponse> {
+  const body = await fetchAuthedJson(
+    device,
+    `/principals/${principalType}/${principalId}/policy${query}`,
+  );
+  if (!isPrincipalPolicyBundleResponse(body)) {
+    throw new Error(
+      `unexpected ${principalType} policy response for ${principalId}`,
+    );
   }
-  const wraps: ContainerProjectionKekWrap[] = wrapsRaw.map((entry) => {
-    if (!isRecord(entry)) throw new Error("expected KEK wrap object");
+  return body;
+}
+
+export async function fetchUserDeviceChain(
+  device: Device,
+  userId: string,
+  query = "",
+): Promise<UserDeviceChainResponse> {
+  const body = await fetchAuthedJson(
+    device,
+    `/auth/device-states/${userId}${query}`,
+  );
+  if (!isUserDeviceChainResponse(body)) {
+    throw new Error(`unexpected device chain response for ${userId}`);
+  }
+  return body;
+}
+
+function readStringField(record: Record<string, unknown>, key: string): string {
+  const value = Reflect.get(record, key);
+  if (typeof value !== "string") {
+    throw new Error(`expected string field '${key}'`);
+  }
+  return value;
+}
+
+export async function fetchLatestContainerKek(
+  device: Device,
+  containerId: string,
+): Promise<{
+  readonly keyEpoch: { readonly id: string; readonly keyEpoch: number };
+  readonly wraps: readonly {
+    readonly kemCipherText: string;
+    readonly recipientId: string;
+    readonly recipientKeyEpochId: string;
+    readonly recipientKeyFingerprint: string;
+    readonly recipientKind: string;
+    readonly wrappedKey: string;
+  }[];
+}> {
+  const body = await fetchAuthedJson(
+    device,
+    "/containers/writer-projections/query",
+    {
+      body: { containerIds: [containerId] },
+      method: "POST",
+    },
+  );
+  if (!isQueryContainerWriterProjectionsWireResponse(body)) {
+    throw new Error(
+      `unexpected container writer-projection response for ${containerId}`,
+    );
+  }
+  const first = body.results[0];
+  const latest =
+    first && "projection" in first
+      ? first.projection.containerKeks.at(-1)
+      : undefined;
+  if (!latest || !("wraps" in latest)) {
+    throw new Error(`missing container KEK for ${containerId}`);
+  }
+  const wraps = latest.wraps.map((entry) => {
+    if (!isPlainObject(entry)) throw new Error("expected KEK wrap object");
     return {
       kemCipherText: readStringField(entry, "kemCipherText"),
       recipientId: readStringField(entry, "recipientId"),
@@ -120,40 +155,11 @@ function parseContainerProjectionKek(raw: unknown): ContainerProjectionKek {
   });
   return {
     keyEpoch: {
-      id: readStringField(keyEpochRaw, "id"),
-      keyEpoch: readNumberField(keyEpochRaw, "keyEpoch"),
+      id: latest.containerKeyEpochId,
+      keyEpoch: latest.containerKeyEpoch,
     },
     wraps,
   };
-}
-
-export async function fetchLatestContainerKek(
-  device: Device,
-  containerId: string,
-): Promise<ContainerProjectionKek> {
-  const body = await fetchAuthedJson(
-    device,
-    "/containers/writer-projections/query",
-    {
-      body: { containerIds: [containerId] },
-      method: "POST",
-    },
-  );
-  const results = isRecord(body) ? Reflect.get(body, "results") : undefined;
-  const first = Array.isArray(results) ? results[0] : undefined;
-  const projection = isRecord(first)
-    ? Reflect.get(first, "projection")
-    : undefined;
-  const containerKeks = isRecord(projection)
-    ? Reflect.get(projection, "containerKeks")
-    : undefined;
-  const latest = Array.isArray(containerKeks)
-    ? containerKeks.at(-1)
-    : undefined;
-  if (latest === undefined) {
-    throw new Error(`missing container KEK for ${containerId}`);
-  }
-  return parseContainerProjectionKek(latest);
 }
 
 export async function expectOnlySecretKeyUnwraps(
@@ -199,18 +205,14 @@ export async function expectDeviceSignedPrincipalPolicy(
   principalType: "group" | "organization",
   principalId: string,
 ): Promise<void> {
-  const policyBundle = await fetchAuthedJson(
+  const policyBundle = await fetchPrincipalPolicyBundle(
     device,
-    `/principals/${principalType}/${principalId}/policy?afterVersion=0`,
+    principalType,
+    principalId,
+    "?afterVersion=0",
   );
-  const currentState = isRecord(policyBundle)
-    ? Reflect.get(policyBundle, "currentState")
-    : undefined;
-  if (!isRecord(currentState)) {
-    throw new Error(`expected currentState on ${principalType} policy`);
-  }
   expect(
-    parseArtifactSigner(readStringField(currentState, "signerDeviceId")).kind,
+    parseArtifactSigner(policyBundle.currentState.signerDeviceId).kind,
   ).toBe("device");
 }
 

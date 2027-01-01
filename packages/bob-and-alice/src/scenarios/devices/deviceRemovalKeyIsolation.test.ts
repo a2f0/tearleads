@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { base64ToBytes } from "@tearleads/encoding";
 import type { Device } from "../../harness/device";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import {
@@ -16,12 +17,11 @@ import {
   useScenarioWorld,
 } from "../scenarioSetup.testUtils";
 import {
-  base64ToBytes,
   enrollAdditionalDevice,
   expectDeviceReadsText,
   expectOnlySecretKeyUnwraps,
-  fetchAuthedJson,
   fetchLatestContainerKek,
+  fetchPrincipalPolicyBundle,
 } from "./deviceScenario.testUtils";
 
 keepPersistentDeviceBacking(
@@ -250,21 +250,11 @@ test("removed device loses access to newly rotated personal root, documents, and
       group.isBuiltin && group.groupId !== aliceDirectory.memberGroupId,
   )?.groupId;
   if (!aliceAdminGroupId) throw new Error("expected alice admin group");
-  const adminPolicy = (await fetchAuthedJson(
+  const adminPolicy = await fetchPrincipalPolicyBundle(
     aliceLaptop,
-    `/principals/group/${aliceAdminGroupId}/policy`,
-  )) as {
-    currentState: { keyEpoch: number };
-    currentMemberEnvelopes: {
-      envelopes: Array<{
-        userId: string;
-        userKeyEpoch: number;
-        memberKeyFingerprint: string;
-        kemCipherText: string;
-        wrappedKey: string;
-      }>;
-    };
-  };
+    "group",
+    aliceAdminGroupId,
+  );
   expect(adminPolicy.currentState.keyEpoch).toBeGreaterThanOrEqual(2);
   const aliceAdminEnvelopes =
     adminPolicy.currentMemberEnvelopes.envelopes.filter(

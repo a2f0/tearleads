@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
 import { unwrapDek } from "@tearleads/crypto";
+import { base64ToBytes } from "@tearleads/encoding";
 import type { Device } from "../../harness/device";
 import { readDocument } from "../../harness/documentReads";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
 import { useScenarioWorld } from "../scenarioSetup.testUtils";
 import {
-  base64ToBytes,
   enrollAdditionalDevice,
   expectDeviceReadsText,
   expectOnlySecretKeyUnwraps,
-  fetchAuthedJson,
   fetchLatestContainerKek,
+  fetchUserDeviceChain,
   requireCurrentDeviceId,
 } from "./deviceScenario.testUtils";
 
@@ -146,14 +146,11 @@ test("removed device keeps pre-removal history readable, fails to decrypt post-r
   // epoch-2 user encryption key (different fingerprint from epoch 1), laptop's
   // epoch-2 secret unwraps it, and phone's epoch-1 secret rejects both on
   // recipient-fingerprint check and when ML-KEM decapsulation is forced.
-  const aliceChainBody = (await fetchAuthedJson(
+  const aliceChainBody = await fetchUserDeviceChain(
     bobDevice,
-    `/auth/device-states/${alice.userId}?afterVersion=0`,
-  )) as {
-    links: Array<{
-      state: { keyEpoch: number; userEncryptionKeyFingerprint: string };
-    }>;
-  };
+    alice.userId,
+    "?afterVersion=0",
+  );
   const epoch1Fp = aliceChainBody.links.find((l) => l.state.keyEpoch === 1)
     ?.state.userEncryptionKeyFingerprint;
   const epoch2Fp = aliceChainBody.links.find((l) => l.state.keyEpoch === 2)
