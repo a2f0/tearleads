@@ -62,11 +62,12 @@ use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort, HttpRequest, Htt
 use tearleads_core::canonical::{CanonicalJson, CanonicalNumber, CanonicalObject};
 use tearleads_core::hash::{hkdf_sha256, sha256_bytes};
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::uuid_v4_from_bytes;
 use zeroize::Zeroizing;
 
 use crate::sync::error::find_header;
 use crate::sync::http::canonical_auth_origin;
-use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, hex_lower, hex_nibble};
+use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, hex_nibble};
 
 /// Namespace UUID used by `deriveRegistrationOrganizationId` (`bootstrapRootContainer.ts`).
 pub(crate) const PERSONAL_ORG_NAMESPACE: [u8; 16] = [
@@ -204,21 +205,7 @@ pub fn derive_stable_uuid_v4_shaped(namespace: &[u8; 16], name: &str) -> String 
     for (dst, src) in bytes.iter_mut().zip(digest.iter()) {
         *dst = *src;
     }
-    if let Some(b) = bytes.get_mut(6) {
-        *b = (*b & 0x0f) | 0x40;
-    }
-    if let Some(b) = bytes.get_mut(8) {
-        *b = (*b & 0x3f) | 0x80;
-    }
-    let hex = hex_lower(&bytes);
-    format!(
-        "{}-{}-{}-{}-{}",
-        hex.get(0..8).unwrap_or_default(),
-        hex.get(8..12).unwrap_or_default(),
-        hex.get(12..16).unwrap_or_default(),
-        hex.get(16..20).unwrap_or_default(),
-        hex.get(20..32).unwrap_or_default(),
-    )
+    uuid_v4_from_bytes(bytes)
 }
 
 /// Derives the deterministic personal organization UUID for `root_container_id`

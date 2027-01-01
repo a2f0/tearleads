@@ -29,6 +29,7 @@ pub(crate) use self::crawl::refuted_roles_tests;
 pub(crate) use self::crawl::{cited_paths, containers_wire};
 pub use self::crawl::{container_restorations, containers, local_root_reconcile, refused_moves};
 pub use self::deletions::{purge, purge_placement, purge_run, purge_selection};
+pub(crate) use self::documents::document_seal::UpdateSeal;
 pub(crate) use self::documents::document_stale_heal;
 pub(crate) use self::documents::document_stale_heal_seal::extract_doc_org_id;
 pub use self::documents::{
