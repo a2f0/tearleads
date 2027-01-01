@@ -109,71 +109,6 @@ export async function verifyDocumentEvent(input: {
   return verifiedEvent.value;
 }
 
-export async function verifyDocumentManifestFromRequest(input: {
-  readonly context?: ContainerWriterProjectionContext | undefined;
-  readonly event: VerifiedAccessEvent;
-  readonly executor: DatabaseTransaction;
-  readonly lockedContainerHeads?: LockedContainerHeadRows;
-  readonly request: DocumentCreateRequest;
-  readonly verifiedPrincipalPolicies?:
-    | readonly PrincipalPolicyAuthorization[]
-    | undefined;
-}): Promise<{
-  readonly context: ContainerWriterProjectionContext;
-  readonly manifest: VerifiedDocumentLinkSetManifest;
-  readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
-}> {
-  assertDependencies(input.request, input.event.event);
-  const context =
-    input.context ??
-    createContainerWriterProjectionContext(
-      input.executor,
-      input.verifiedPrincipalPolicies,
-    );
-  // Run sequentially because both reads share one transaction connection.
-  const targetContainerPath = await assertCurrentContainerPathRefs(
-    input.executor,
-    input.request.targetContainerPathRefs,
-    "targetContainerPathRefs",
-    input.lockedContainerHeads,
-    context,
-  );
-  const authorizingContainerPaths = await assertCurrentContainerPathRefGroups(
-    input.executor,
-    input.request.authorizingContainerPathRefs,
-    "authorizingContainerPathRefs",
-    input.lockedContainerHeads,
-    context,
-  );
-  const principalPolicies = await loadPrincipalPoliciesForContainerPaths(
-    input.executor,
-    [
-      ...(targetContainerPath ? [targetContainerPath] : []),
-      ...(authorizingContainerPaths ?? []),
-    ],
-    input.verifiedPrincipalPolicies,
-  );
-  // The request carries only the hash: the initial manifest is derived from
-  // the signed event and the target path, and must hash to it.
-  const result = await verifyDocumentLinkSetManifest({
-    event: input.event,
-    expectedManifestHash: input.request.expectedManifestHash,
-    // A create is the initial link-set manifest: there is no predecessor.
-    previousManifest: null,
-    principalPolicies,
-    ...(targetContainerPath !== undefined ? { targetContainerPath } : {}),
-    ...(authorizingContainerPaths !== undefined
-      ? { authorizingContainerPaths }
-      : {}),
-  });
-
-  if (!result.ok) {
-    throw result.error;
-  }
-
-  return { context, manifest: result.value, principalPolicies };
-}
-
 interface VerifiedDocumentLinkSetMutationAuthorization {
   readonly authorizingContainerPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
   readonly manifest: VerifiedDocumentLinkSetManifest;
@@ -183,15 +118,23 @@ interface VerifiedDocumentLinkSetMutationAuthorization {
     | undefined;
 }
 
-export async function verifyDocumentLinkSetMutationAuthorizationFromRequest(input: {
+/**
+ * Verifies the link-set manifest a request names only by its hash: it is
+ * derived from the signed event and the cited heads, and must hash to it.
+ */
+async function verifyRequestedLinkSetManifest(input: {
+  readonly context: ContainerWriterProjectionContext;
   readonly event: VerifiedAccessEvent;
   readonly executor: DatabaseTransaction;
   readonly lockedContainerHeads?: LockedContainerHeadRows;
-  readonly previousManifest: VerifiedDocumentLinkSetManifest;
-  readonly request: DocumentLinkSetMutationRequest;
+  /** Null for a create: the initial link-set manifest has no predecessor. */
+  readonly previousManifest: VerifiedDocumentLinkSetManifest | null;
+  readonly request: DocumentCreateRequest | DocumentLinkSetMutationRequest;
+  readonly verifiedPrincipalPolicies?:
+    | readonly PrincipalPolicyAuthorization[]
+    | undefined;
 }): Promise<VerifiedDocumentLinkSetMutationAuthorization> {
   assertDependencies(input.request, input.event.event);
-  const context = createContainerWriterProjectionContext(input.executor);
   // Run sequentially: this verification runs inside a transaction, so both
   // reads share one pinned connection. Concurrent issue only trips pg's
   // already-executing-query deprecation without buying any parallelism.
@@ -200,14 +143,14 @@ export async function verifyDocumentLinkSetMutationAuthorizationFromRequest(inpu
     input.request.targetContainerPathRefs,
     "targetContainerPathRefs",
     input.lockedContainerHeads,
-    context,
+    input.context,
   );
   const authorizingContainerPaths = await assertCurrentContainerPathRefGroups(
     input.executor,
     input.request.authorizingContainerPathRefs,
     "authorizingContainerPathRefs",
     input.lockedContainerHeads,
-    context,
+    input.context,
   );
   const principalPolicies = await loadPrincipalPoliciesForContainerPaths(
     input.executor,
@@ -215,9 +158,8 @@ export async function verifyDocumentLinkSetMutationAuthorizationFromRequest(inpu
       ...(targetContainerPath ? [targetContainerPath] : []),
       ...(authorizingContainerPaths ?? []),
     ],
+    input.verifiedPrincipalPolicies,
   );
-  // The request carries only the hash: the manifest is derived from the
-  // signed event and the cited heads, and must hash to it.
   const result = await verifyDocumentLinkSetManifest({
     event: input.event,
     expectedManifestHash: input.request.expectedManifestHash,
@@ -239,6 +181,47 @@ export async function verifyDocumentLinkSetMutationAuthorizationFromRequest(inpu
     principalPolicies,
     ...(targetContainerPath === undefined ? {} : { targetContainerPath }),
   };
+}
+
+export async function verifyDocumentManifestFromRequest(input: {
+  readonly context?: ContainerWriterProjectionContext | undefined;
+  readonly event: VerifiedAccessEvent;
+  readonly executor: DatabaseTransaction;
+  readonly lockedContainerHeads?: LockedContainerHeadRows;
+  readonly request: DocumentCreateRequest;
+  readonly verifiedPrincipalPolicies?:
+    | readonly PrincipalPolicyAuthorization[]
+    | undefined;
+}): Promise<{
+  readonly context: ContainerWriterProjectionContext;
+  readonly manifest: VerifiedDocumentLinkSetManifest;
+  readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
+}> {
+  const context =
+    input.context ??
+    createContainerWriterProjectionContext(
+      input.executor,
+      input.verifiedPrincipalPolicies,
+    );
+  const { manifest, principalPolicies } = await verifyRequestedLinkSetManifest({
+    ...input,
+    context,
+    previousManifest: null,
+  });
+  return { context, manifest, principalPolicies };
+}
+
+export async function verifyDocumentLinkSetMutationAuthorizationFromRequest(input: {
+  readonly event: VerifiedAccessEvent;
+  readonly executor: DatabaseTransaction;
+  readonly lockedContainerHeads?: LockedContainerHeadRows;
+  readonly previousManifest: VerifiedDocumentLinkSetManifest;
+  readonly request: DocumentLinkSetMutationRequest;
+}): Promise<VerifiedDocumentLinkSetMutationAuthorization> {
+  return verifyRequestedLinkSetManifest({
+    ...input,
+    context: createContainerWriterProjectionContext(input.executor),
+  });
 }
 
 /** Resolve and re-verify a stored link-set; a miss is store corruption. */

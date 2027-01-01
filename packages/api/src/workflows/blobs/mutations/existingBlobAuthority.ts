@@ -1,5 +1,5 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import { listBlobContentWriteHeaders } from "../../../access/read/blobContentKeyStore";
+import { getBlobContentWriteHeader } from "../../../access/read/blobContentKeyStore";
 import {
   KeyingReadAccessError,
   resolveReadableBlobAccess,
@@ -12,9 +12,7 @@ export async function assertExistingBlobSourceAuthority(input: {
   readonly executor: DatabaseTransaction;
   readonly userId: string;
 }): Promise<void> {
-  const stored = (
-    await listBlobContentWriteHeaders([input.blobId], input.executor)
-  ).get(input.blobId);
+  const stored = await getBlobContentWriteHeader(input.blobId, input.executor);
   // The verified ciphertext author retains source authority for their own bytes.
   // Other callers need current read access through an existing binding.
   if (stored?.header.writerUserId === input.userId) return;

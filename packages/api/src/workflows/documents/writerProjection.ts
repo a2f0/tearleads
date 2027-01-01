@@ -298,6 +298,20 @@ async function resolveDocumentTargetsAndAuthorizingPaths(input: {
   }
 }
 
+interface DocumentProjectionAccessInput {
+  readonly authorizingContainerPathsOverride?:
+    | DocumentWriterProjectionResponse["authorizingContainerPaths"]
+    | undefined;
+  readonly containerProjectionContext: ContainerWriterProjectionContext;
+  readonly documentId: string;
+  readonly documentManifest: AccessManifestBundleWireResponse;
+  readonly expectedSingleLinkedContainerId?: string | undefined;
+  readonly executor: DatabaseSession;
+  /** See `resolveAuthorizingContainerPathCandidates`; decided for `userId`. */
+  readonly readerAccessByContainerId?: ReaderAccessByContainerId | undefined;
+  readonly userId: string;
+}
+
 /** What a document's projection resolves before it reads any content key. */
 export interface DocumentProjectionAccess {
   readonly authorizing: {
@@ -315,19 +329,9 @@ export interface DocumentProjectionAccess {
  * authorizes the requester: everything that can refuse a document before its
  * content key is read.
  */
-export async function resolveDocumentProjectionAccess(input: {
-  readonly authorizingContainerPathsOverride?:
-    | DocumentWriterProjectionResponse["authorizingContainerPaths"]
-    | undefined;
-  readonly containerProjectionContext: ContainerWriterProjectionContext;
-  readonly documentId: string;
-  readonly documentManifest: AccessManifestBundleWireResponse;
-  readonly expectedSingleLinkedContainerId?: string | undefined;
-  readonly executor: DatabaseSession;
-  /** See `resolveAuthorizingContainerPathCandidates`; decided for `userId`. */
-  readonly readerAccessByContainerId?: ReaderAccessByContainerId | undefined;
-  readonly userId: string;
-}): Promise<DocumentProjectionAccess> {
+export async function resolveDocumentProjectionAccess(
+  input: DocumentProjectionAccessInput,
+): Promise<DocumentProjectionAccess> {
   const { containerProjectionContext, documentManifest } = input;
   const documentState = await loadDocumentWriterProjectionManifestState({
     containerProjectionContext,
@@ -427,17 +431,9 @@ export async function completeDocumentWriterProjection(input: {
   };
 }
 
-export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input: {
-  readonly authorizingContainerPathsOverride?:
-    | DocumentWriterProjectionResponse["authorizingContainerPaths"]
-    | undefined;
-  readonly containerProjectionContext: ContainerWriterProjectionContext;
-  readonly documentId: string;
-  readonly documentManifest: AccessManifestBundleWireResponse;
-  readonly expectedSingleLinkedContainerId?: string | undefined;
-  readonly executor: DatabaseSession;
-  readonly userId: string;
-}): Promise<{
+export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(
+  input: Omit<DocumentProjectionAccessInput, "readerAccessByContainerId">,
+): Promise<{
   readonly organizationId: string;
   readonly projection: Omit<DocumentWriterProjectionResponse, "policyEvidence">;
 }> {

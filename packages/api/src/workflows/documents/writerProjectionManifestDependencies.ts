@@ -24,7 +24,7 @@ export interface LoadedProjectionManifestBundle {
   readonly objectKind: AccessManifest["objectKind"];
 }
 
-export async function loadProjectionManifestBundleByHash(
+async function loadProjectionManifestBundleByHash(
   executor: DatabaseSession,
   manifestHash: string,
   cache: Map<string, LoadedProjectionManifestBundle>,
@@ -49,6 +49,25 @@ export async function loadProjectionManifestBundleByHash(
   cache.set(manifestHash, loaded);
 
   return loaded;
+}
+
+/** The cited manifest's bundle, refused with `wrongKind` if of another kind. */
+export async function loadProjectionManifestBundleOfKind(input: {
+  readonly executor: DatabaseSession;
+  readonly manifestCache: Map<string, LoadedProjectionManifestBundle>;
+  readonly manifestHash: string;
+  readonly objectKind: AccessManifest["objectKind"];
+  readonly wrongKind: string;
+}): Promise<AccessManifestBundleWireResponse> {
+  const loaded = await loadProjectionManifestBundleByHash(
+    input.executor,
+    input.manifestHash,
+    input.manifestCache,
+  );
+  if (loaded.objectKind !== input.objectKind) {
+    throw new DocumentWriterProjectionError(input.wrongKind, 409);
+  }
+  return loaded.bundle;
 }
 
 async function loadProjectionManifestBundlesByHash(input: {
@@ -133,20 +152,16 @@ export async function loadDocumentManifestHistory(input: {
       );
     }
     visitedDocumentHashes.add(previousDocumentManifestHash);
-    const loaded = await loadProjectionManifestBundleByHash(
-      input.executor,
-      previousDocumentManifestHash,
-      input.manifestCache,
-    );
-    if (loaded.objectKind !== "document") {
-      throw new DocumentWriterProjectionError(
-        "Document manifest predecessor has the wrong object kind",
-        409,
-      );
-    }
-    documentManifestHistory.push(loaded.bundle);
+    const bundle = await loadProjectionManifestBundleOfKind({
+      executor: input.executor,
+      manifestCache: input.manifestCache,
+      manifestHash: previousDocumentManifestHash,
+      objectKind: "document",
+      wrongKind: "Document manifest predecessor has the wrong object kind",
+    });
+    documentManifestHistory.push(bundle);
     previousDocumentManifestHash = readManifestPreviousManifestHash(
-      loaded.bundle,
+      bundle,
       "Document writer projection manifest history",
     );
   }
@@ -178,19 +193,15 @@ async function loadContainerHistoryBundle(
   state: ContainerDependencyLoadState,
   manifestHash: string,
 ): Promise<AccessManifestBundleWireResponse> {
-  const loaded = await loadProjectionManifestBundleByHash(
-    state.executor,
+  const bundle = await loadProjectionManifestBundleOfKind({
+    executor: state.executor,
+    manifestCache: state.manifestCache,
     manifestHash,
-    state.manifestCache,
-  );
-  if (loaded.objectKind !== "container") {
-    throw new DocumentWriterProjectionError(
-      "Container manifest history entry has the wrong object kind",
-      409,
-    );
-  }
-  state.containerHistoryByHash.set(loaded.bundle.manifestHash, loaded.bundle);
-  return loaded.bundle;
+    objectKind: "container",
+    wrongKind: "Container manifest history entry has the wrong object kind",
+  });
+  state.containerHistoryByHash.set(bundle.manifestHash, bundle);
+  return bundle;
 }
 
 /**
@@ -267,32 +278,22 @@ export async function loadContainerDependencyPath(input: {
       );
     }
     visitedPathHashes.add(manifestHash);
-    const loaded = await loadProjectionManifestBundleByHash(
-      input.state.executor,
+    const bundle = await loadProjectionManifestBundleOfKind({
+      executor: input.state.executor,
+      manifestCache: input.state.manifestCache,
       manifestHash,
-      input.state.manifestCache,
-    );
-    if (loaded.objectKind !== "container") {
-      throw new DocumentWriterProjectionError(
-        "Document manifest dependency has the wrong object kind",
-        409,
-      );
-    }
-    path.push(loaded.bundle);
-    input.state.containerHistoryByHash.set(
-      loaded.bundle.manifestHash,
-      loaded.bundle,
-    );
+      objectKind: "container",
+      wrongKind: "Document manifest dependency has the wrong object kind",
+    });
+    path.push(bundle);
+    input.state.containerHistoryByHash.set(bundle.manifestHash, bundle);
     await collectContainerDependencyPredecessors({
-      bundle: loaded.bundle,
+      bundle,
       state: input.state,
     });
-    await collectContainerCitedHeads({
-      bundle: loaded.bundle,
-      state: input.state,
-    });
+    await collectContainerCitedHeads({ bundle, state: input.state });
     manifestHash = readContainerParentManifestHash(
-      loaded.bundle,
+      bundle,
       "Document writer projection container dependency",
     );
   }
