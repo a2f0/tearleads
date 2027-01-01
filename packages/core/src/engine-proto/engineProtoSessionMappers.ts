@@ -30,6 +30,11 @@ import {
 import { assertWellFormedString, TearleadsCoreError } from "../rpc";
 import { toOptionalBigInt } from "./engineProtoBackupMethods";
 import {
+  createEnumDecoder,
+  createEnumEncoder,
+  createOptionalEnumEncoder,
+} from "./engineProtoCodec";
+import {
   encodeNullableStringMap,
   encodeWellFormedStringMap,
   mapBlameReport,
@@ -51,58 +56,42 @@ function decodeBase64Param(value: string, field: string): Uint8Array {
   }
 }
 
-function decodeWriteAccess(
-  value: DocumentSessionWriteAccess,
-): EngineDocumentSessionWriteAccess {
-  switch (value) {
-    case DocumentSessionWriteAccess.WRITABLE:
-      return "writable";
-    case DocumentSessionWriteAccess.READ_ONLY:
-      return "read_only";
-    case DocumentSessionWriteAccess.RELINKED_ELSEWHERE:
-      return "relinked_elsewhere";
-    case DocumentSessionWriteAccess.REMOTELY_PURGED:
-      return "remotely_purged";
-    default:
-      throw new Error(`Invalid proto session writeAccess: ${String(value)}`);
-  }
-}
+const decodeWriteAccess = createEnumDecoder<
+  DocumentSessionWriteAccess,
+  EngineDocumentSessionWriteAccess
+>("proto session writeAccess", {
+  [DocumentSessionWriteAccess.WRITABLE]: "writable",
+  [DocumentSessionWriteAccess.READ_ONLY]: "read_only",
+  [DocumentSessionWriteAccess.RELINKED_ELSEWHERE]: "relinked_elsewhere",
+  [DocumentSessionWriteAccess.REMOTELY_PURGED]: "remotely_purged",
+});
 
-function encodeCommitMode(
-  mode?: EngineDocumentSessionCommitMode,
-): DocumentSessionCommitMode {
-  if (mode === undefined || mode === "immediate") {
-    return DocumentSessionCommitMode.IMMEDIATE;
-  }
-  if (mode === "deferRemoteSync") {
-    return DocumentSessionCommitMode.DEFER_REMOTE_SYNC;
-  }
-  if (mode === "stageOnly") {
-    return DocumentSessionCommitMode.STAGE_ONLY;
-  }
-  throw new TearleadsCoreError(
-    ErrorCode.INVALID_ARGUMENT,
-    `unknown commitMode '${String(mode)}'`,
-  );
-}
+const encodeCommitMode = createOptionalEnumEncoder<
+  EngineDocumentSessionCommitMode,
+  DocumentSessionCommitMode
+>("unknown commitMode", DocumentSessionCommitMode.IMMEDIATE, {
+  deferRemoteSync: DocumentSessionCommitMode.DEFER_REMOTE_SYNC,
+  immediate: DocumentSessionCommitMode.IMMEDIATE,
+  stageOnly: DocumentSessionCommitMode.STAGE_ONLY,
+});
 
-function encodeSessionAction(
-  action: "flush" | "settleDeferredInitialUpdate" | "markRelinkedElsewhere",
-): DocumentSessionAction {
-  switch (action) {
-    case "flush":
-      return DocumentSessionAction.FLUSH;
-    case "settleDeferredInitialUpdate":
-      return DocumentSessionAction.SETTLE_DEFERRED_INITIAL_UPDATE;
-    case "markRelinkedElsewhere":
-      return DocumentSessionAction.MARK_RELINKED_ELSEWHERE;
-    default:
-      throw new TearleadsCoreError(
-        ErrorCode.INVALID_ARGUMENT,
-        `unknown session action '${String(action)}'`,
-      );
-  }
-}
+const encodeSessionAction = createEnumEncoder<
+  "flush" | "settleDeferredInitialUpdate" | "markRelinkedElsewhere",
+  DocumentSessionAction
+>("unknown session action", {
+  flush: DocumentSessionAction.FLUSH,
+  markRelinkedElsewhere: DocumentSessionAction.MARK_RELINKED_ELSEWHERE,
+  settleDeferredInitialUpdate:
+    DocumentSessionAction.SETTLE_DEFERRED_INITIAL_UPDATE,
+});
+
+const encodeSpliceEncoding = createOptionalEnumEncoder<
+  "unicode" | "utf16",
+  TextSpliceEncoding
+>("unsupported splice encoding", TextSpliceEncoding.UNICODE, {
+  unicode: TextSpliceEncoding.UNICODE,
+  utf16: TextSpliceEncoding.UTF16,
+});
 
 function encodeAttachmentEditInput(att: EngineDocumentSessionAttachmentInput) {
   assertWellFormedString("attachment.slotId", att.slotId);
@@ -136,21 +125,6 @@ function encodeRemoveAttachmentsEdit(slotIds: ReadonlyArray<string>) {
     assertWellFormedString("removeAttachments.slotIds", id);
   }
   return { slotIds: [...slotIds] };
-}
-
-function encodeSpliceEncoding(
-  encoding: "unicode" | "utf16" | undefined,
-): TextSpliceEncoding {
-  if (encoding === undefined || encoding === "unicode") {
-    return TextSpliceEncoding.UNICODE;
-  }
-  if (encoding === "utf16") {
-    return TextSpliceEncoding.UTF16;
-  }
-  throw new TearleadsCoreError(
-    ErrorCode.INVALID_ARGUMENT,
-    `unsupported splice encoding '${String(encoding)}'`,
-  );
 }
 
 function encodeSessionEdit(

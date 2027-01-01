@@ -20,8 +20,7 @@ import {
   toProtoLocalCopyCondition,
 } from "./engineProtoDocumentMappers";
 import {
-  buildInspectDeletedRegionsRequest,
-  buildInspectDeletedRowsRequest,
+  buildCommonOplogRequest,
   buildInspectFieldHistoryRequest,
   buildInspectRowHistoryRequest,
   buildVerifyProvenanceBundleRequest,
@@ -83,11 +82,11 @@ function createDocumentAttributionBindings(
 ) {
   return documents.bind<Pick<EngineDocumentMethods, AttributionMethodKey>>()({
     inspectDeletedRegions: [
-      buildInspectDeletedRegionsRequest,
+      buildCommonOplogRequest,
       mapInspectDeletedRegionsResponse,
     ],
     inspectDeletedRows: [
-      buildInspectDeletedRowsRequest,
+      buildCommonOplogRequest,
       mapInspectDeletedRowsResponse,
     ],
     inspectDocumentBlame: [

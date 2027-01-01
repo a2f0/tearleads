@@ -13,6 +13,7 @@ import type {
 } from "../generated/tearleads/engine/v1/slices_pb";
 import { assertWellFormedString } from "../rpc";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
+import { copyOptWfStringFields } from "./engineProtoCodec";
 import { mapContainerSummary } from "./engineProtoContainerMappers";
 import {
   mapDocumentHistoryItem,
@@ -41,13 +42,6 @@ type SliceSnapshotRequestInit = MessageInitShape<
   typeof GetSliceSnapshotRequestSchema
 >;
 
-function optWf(field: string, value: string | undefined): string | undefined {
-  if (value !== undefined) {
-    assertWellFormedString(field, value);
-  }
-  return value;
-}
-
 function wfArray(
   field: string,
   values: ReadonlyArray<string> | undefined,
@@ -59,79 +53,76 @@ function wfArray(
   });
 }
 
+function optWfStrings<K extends string>(
+  source: { readonly [P in K]?: string | undefined } | undefined,
+  keys: ReadonlyArray<K>,
+): { [P in K]?: string } {
+  const out: { [P in K]?: string } = {};
+  copyOptWfStringFields(out, source, keys);
+  return out;
+}
+
+function optUint32s<K extends string>(
+  source: { readonly [P in K]?: number | undefined } | undefined,
+  keys: ReadonlyArray<K>,
+): { [P in K]?: number } {
+  const out: { [P in K]?: number } = {};
+  if (source) {
+    for (const key of keys) {
+      const value = toOptionalUint32(source[key], key);
+      if (value !== undefined) {
+        out[key] = value;
+      }
+    }
+  }
+  return out;
+}
+
 const SLICE_REQUEST_BUILDERS: {
   readonly [K in EngineSliceId]: (
     params?: EngineSliceParamsMap[K],
   ) => SliceSnapshotRequestInit;
 } = {
-  calendar: (p) => {
-    const startDate = optWf("startDate", p?.startDate);
-    const endDate = optWf("endDate", p?.endDate);
-    return {
-      params: {
-        case: "calendar",
-        value: {
-          ...(endDate !== undefined ? { endDate } : {}),
-          ...(startDate !== undefined ? { startDate } : {}),
-        },
+  calendar: (p) => ({
+    params: {
+      case: "calendar",
+      value: optWfStrings(p, ["startDate", "endDate"]),
+    },
+  }),
+  contacts: (p) => ({
+    params: {
+      case: "contacts",
+      value: {
+        ...optWfStrings(p, ["containerId"]),
+        ...optUint32s(p, ["limit"]),
       },
-    };
-  },
-  contacts: (p) => {
-    const containerId = optWf("containerId", p?.containerId);
-    const limit = toOptionalUint32(p?.limit, "limit");
-    return {
-      params: {
-        case: "contacts",
-        value: {
-          ...(containerId !== undefined ? { containerId } : {}),
-          ...(limit !== undefined ? { limit } : {}),
-        },
+    },
+  }),
+  "document-history": (p) => ({
+    params: {
+      case: "documentHistory",
+      value: {
+        ...optWfStrings(p, ["localId"]),
+        ...optUint32s(p, ["limit"]),
+        includePayloads: p?.includePayloads === true,
       },
-    };
-  },
-  "document-history": (p) => {
-    const localId = optWf("localId", p?.localId);
-    const limit = toOptionalUint32(p?.limit, "limit");
-    return {
-      params: {
-        case: "documentHistory",
-        value: {
-          includePayloads: p?.includePayloads === true,
-          ...(limit !== undefined ? { limit } : {}),
-          ...(localId !== undefined ? { localId } : {}),
-        },
+    },
+  }),
+  "document-session": (p) => ({
+    params: {
+      case: "documentSession",
+      value: optWfStrings(p, ["localId"]),
+    },
+  }),
+  explorer: (p) => ({
+    params: {
+      case: "explorer",
+      value: {
+        ...optWfStrings(p, ["organizationId", "containerId", "searchQuery"]),
+        ...optUint32s(p, ["limit"]),
       },
-    };
-  },
-  "document-session": (p) => {
-    const localId = optWf("localId", p?.localId);
-    return {
-      params: {
-        case: "documentSession",
-        value: {
-          ...(localId !== undefined ? { localId } : {}),
-        },
-      },
-    };
-  },
-  explorer: (p) => {
-    const organizationId = optWf("organizationId", p?.organizationId);
-    const containerId = optWf("containerId", p?.containerId);
-    const searchQuery = optWf("searchQuery", p?.searchQuery);
-    const limit = toOptionalUint32(p?.limit, "limit");
-    return {
-      params: {
-        case: "explorer",
-        value: {
-          ...(containerId !== undefined ? { containerId } : {}),
-          ...(limit !== undefined ? { limit } : {}),
-          ...(organizationId !== undefined ? { organizationId } : {}),
-          ...(searchQuery !== undefined ? { searchQuery } : {}),
-        },
-      },
-    };
-  },
+    },
+  }),
   favorites: (p) => ({
     params: {
       case: "favorites",
@@ -141,48 +132,28 @@ const SLICE_REQUEST_BUILDERS: {
       },
     },
   }),
-  "org-manager": (p) => {
-    const organizationId = optWf("organizationId", p?.organizationId);
-    const requesterUserId = optWf("requesterUserId", p?.requesterUserId);
-    return {
-      params: {
-        case: "orgManager",
-        value: {
-          ...(organizationId !== undefined ? { organizationId } : {}),
-          ...(requesterUserId !== undefined ? { requesterUserId } : {}),
-        },
-      },
-    };
-  },
+  "org-manager": (p) => ({
+    params: {
+      case: "orgManager",
+      value: optWfStrings(p, ["organizationId", "requesterUserId"]),
+    },
+  }),
   runtime: () => ({ params: { case: "runtime", value: {} } }),
-  "sync-queues": (p) => {
-    const lane = optWf("lane", p?.lane);
-    const status = optWf("status", p?.status);
-    const limit = toOptionalUint32(p?.limit, "limit");
-    return {
-      params: {
-        case: "syncQueues",
-        value: {
-          ...(lane !== undefined ? { lane } : {}),
-          ...(limit !== undefined ? { limit } : {}),
-          ...(status !== undefined ? { status } : {}),
-        },
+  "sync-queues": (p) => ({
+    params: {
+      case: "syncQueues",
+      value: {
+        ...optWfStrings(p, ["lane", "status"]),
+        ...optUint32s(p, ["limit"]),
       },
-    };
-  },
-  "system-monitor": (p) => {
-    const incidentLimit = toOptionalUint32(p?.incidentLimit, "incidentLimit");
-    const intentLimit = toOptionalUint32(p?.intentLimit, "intentLimit");
-    return {
-      params: {
-        case: "systemMonitor",
-        value: {
-          ...(incidentLimit !== undefined ? { incidentLimit } : {}),
-          ...(intentLimit !== undefined ? { intentLimit } : {}),
-        },
-      },
-    };
-  },
+    },
+  }),
+  "system-monitor": (p) => ({
+    params: {
+      case: "systemMonitor",
+      value: optUint32s(p, ["incidentLimit", "intentLimit"]),
+    },
+  }),
 };
 
 export function buildGetSliceSnapshotRequest<K extends EngineSliceId>(
@@ -192,186 +163,196 @@ export function buildGetSliceSnapshotRequest<K extends EngineSliceId>(
   return SLICE_REQUEST_BUILDERS[slice](params);
 }
 
-const SLICE_RESPONSE_MAPPERS: {
-  readonly [K in EngineSliceId]: (
-    revision: number,
-    state: GetSliceSnapshotResponse["state"],
-  ) => EngineSliceSnapshot<K>;
-} = {
-  calendar: (revision, state) => {
-    if (state.case !== "calendar") {
-      throw new Error("GetSliceSnapshot missing calendar state");
-    }
-    const v = state.value;
-    return {
-      revision,
-      slice: "calendar",
-      state: {
-        endDate: v.endDate,
-        items: v.items.map(mapCalendarItem),
-        startDate: v.startDate,
-      },
-    };
-  },
-  contacts: (revision, state) => {
-    if (state.case !== "contacts") {
-      throw new Error("GetSliceSnapshot missing contacts state");
-    }
-    return {
-      revision,
-      slice: "contacts",
-      state: { contacts: state.value.contacts.map(mapContactSummary) },
-    };
-  },
-  "document-history": (revision, state) => {
-    if (state.case !== "documentHistory") {
-      throw new Error("GetSliceSnapshot missing documentHistory state");
-    }
-    const v = state.value;
-    return {
-      revision,
-      slice: "document-history",
-      state: {
-        attributionSpans: v.attributionSpans.map(mapVerifiedAttributionSpan),
-        localId: v.localId ?? null,
-        updates: v.updates.map(mapDocumentHistoryItem),
-      },
-    };
-  },
-  "document-session": (revision, state) => {
-    if (state.case !== "documentSession") {
-      throw new Error("GetSliceSnapshot missing documentSession state");
-    }
-    const v = state.value;
-    return {
-      revision,
-      slice: "document-session",
-      state: {
-        attributionSpans: v.attributionSpans.map(mapVerifiedAttributionSpan),
-        containerIds: [...v.containerIds],
-        document: v.document ? mapReadDocumentResponse(v.document) : null,
-        localId: v.localId ?? null,
-        peerWriters: mapPeerWriters(v.peerWriters),
-      },
-    };
-  },
-  explorer: (revision, state) => {
-    if (state.case !== "explorer") {
-      throw new Error("GetSliceSnapshot missing explorer state");
-    }
-    const v = state.value;
-    return {
-      revision,
-      slice: "explorer",
-      state: {
-        containers: v.containers.map(mapContainerSummary),
-        documents: v.documents.map(mapDocumentSummary),
-        pendingDownloadCount: Number(v.pendingDownloadCount),
-        recoveryFolderCount: Number(v.recoveryFolderCount),
-        searchContainerIds: [...v.searchContainerIds],
-        searchDocumentIds: [...v.searchDocumentIds],
-      },
-    };
-  },
-  favorites: (revision, state) => {
-    if (state.case !== "favorites") {
-      throw new Error("GetSliceSnapshot missing favorites state");
-    }
-    const v = state.value;
-    return {
-      revision,
-      slice: "favorites",
-      state: {
-        containers: v.containers.map(mapContainerSummary),
-        documents: v.documents.map(mapDocumentSummary),
-      },
-    };
-  },
-  "org-manager": (revision, state) => {
-    if (state.case !== "orgManager") {
-      throw new Error("GetSliceSnapshot missing orgManager state");
-    }
-    const v = state.value;
-    return {
-      revision,
-      slice: "org-manager",
-      state: {
-        pausedOrganizationIds: [...v.pausedOrganizationIds],
-        readModel: v.readModel ? mapOrgReadModel(v.readModel) : null,
-        resumeResets: Object.fromEntries(Object.entries(v.resumeResets)),
-      },
-    };
-  },
-  runtime: (revision, state) => {
-    if (state.case !== "runtime") {
-      throw new Error("GetSliceSnapshot missing runtime state");
-    }
-    const v = state.value;
-    return {
-      revision,
-      slice: "runtime",
-      state: {
-        authenticated: v.authenticated,
-        lifecycle:
-          v.lifecycle !== undefined ? mapSyncLifecycle(v.lifecycle) : null,
-        pausedOrganizationCount: Number(v.pausedOrganizationCount),
-        realtimeState:
-          v.realtimeState !== undefined
-            ? mapRealtimeState(v.realtimeState)
-            : null,
-        schemaVersion: v.schemaVersion,
-        syncInitialized: v.syncInitialized,
-        tableCount: v.tableCount,
-        treeReady: v.treeReady,
-        version: v.version,
-      },
-    };
-  },
-  "sync-queues": (revision, state) => {
-    if (state.case !== "syncQueues") {
-      throw new Error("GetSliceSnapshot missing syncQueues state");
-    }
-    const v = state.value;
-    return {
-      revision,
-      slice: "sync-queues",
-      state: {
-        intents: v.intents.map(mapLocalIntent),
-        notices: v.notices.map(mapLocalSyncNotice),
-        orphanedDocumentCount: Number(v.orphanedDocumentCount),
-        pendingDownloadCount: Number(v.pendingDownloadCount),
-        recoveryFolderCount: Number(v.recoveryFolderCount),
-        syncStatus: v.syncStatus ? mapProtoSyncStatus(v.syncStatus) : null,
-      },
-    };
-  },
-  "system-monitor": (revision, state) => {
-    if (state.case !== "systemMonitor") {
-      throw new Error("GetSliceSnapshot missing systemMonitor state");
-    }
-    const v = state.value;
-    return {
-      revision,
-      slice: "system-monitor",
-      state: {
-        groupKeyRefusals: v.groupKeyRefusals.map((r) => ({
-          groupId: r.groupId,
-          organizationId: r.organizationId,
-          reason: r.reason,
-          userId: r.userId ?? null,
-        })),
-        pausedOrganizationIds: [...v.pausedOrganizationIds],
-        recentIncidents: v.recentIncidents.map(mapSecurityIncident),
-        recentIntents: v.recentIntents.map(mapLocalIntent),
-        recentNotices: v.recentNotices.map(mapLocalSyncNotice),
-        schemaVersion: v.schemaVersion,
-        syncStatus: v.syncStatus ? mapProtoSyncStatus(v.syncStatus) : null,
-        tableCount: v.tableCount,
-        version: v.version,
-      },
-    };
-  },
-};
+type SliceStateCase = Exclude<
+  GetSliceSnapshotResponse["state"]["case"],
+  undefined
+>;
+
+const SLICE_TO_CASE = {
+  calendar: "calendar",
+  contacts: "contacts",
+  "document-history": "documentHistory",
+  "document-session": "documentSession",
+  explorer: "explorer",
+  favorites: "favorites",
+  "org-manager": "orgManager",
+  runtime: "runtime",
+  "sync-queues": "syncQueues",
+  "system-monitor": "systemMonitor",
+} as const satisfies Readonly<Record<EngineSliceId, SliceStateCase>>;
+
+function sliceSnapshot<K extends EngineSliceId>(
+  revision: number,
+  _expectedCase: (typeof SLICE_TO_CASE)[K],
+  slice: K,
+  state: EngineSliceSnapshot<K>["state"],
+): {
+  readonly revision: number;
+  readonly slice: K;
+  readonly state: EngineSliceSnapshot<K>["state"];
+} {
+  return { revision, slice, state };
+}
+
+type SliceStateByCase<C extends SliceStateCase> = Extract<
+  GetSliceSnapshotResponse["state"],
+  { readonly case: C }
+>["value"];
+
+function mapDocumentSessionSlice(
+  v: SliceStateByCase<"documentSession">,
+): EngineSliceSnapshot<"document-session">["state"] {
+  return {
+    attributionSpans: v.attributionSpans.map(mapVerifiedAttributionSpan),
+    containerIds: [...v.containerIds],
+    document: v.document ? mapReadDocumentResponse(v.document) : null,
+    localId: v.localId ?? null,
+    peerWriters: mapPeerWriters(v.peerWriters),
+  };
+}
+
+function mapExplorerSlice(
+  v: SliceStateByCase<"explorer">,
+): EngineSliceSnapshot<"explorer">["state"] {
+  return {
+    containers: v.containers.map(mapContainerSummary),
+    documents: v.documents.map(mapDocumentSummary),
+    pendingDownloadCount: Number(v.pendingDownloadCount),
+    recoveryFolderCount: Number(v.recoveryFolderCount),
+    searchContainerIds: [...v.searchContainerIds],
+    searchDocumentIds: [...v.searchDocumentIds],
+  };
+}
+
+function mapRuntimeSlice(
+  v: SliceStateByCase<"runtime">,
+): EngineSliceSnapshot<"runtime">["state"] {
+  return {
+    authenticated: v.authenticated,
+    lifecycle: v.lifecycle !== undefined ? mapSyncLifecycle(v.lifecycle) : null,
+    pausedOrganizationCount: Number(v.pausedOrganizationCount),
+    realtimeState:
+      v.realtimeState !== undefined ? mapRealtimeState(v.realtimeState) : null,
+    schemaVersion: v.schemaVersion,
+    syncInitialized: v.syncInitialized,
+    tableCount: v.tableCount,
+    treeReady: v.treeReady,
+    version: v.version,
+  };
+}
+
+function mapSyncQueuesSlice(
+  v: SliceStateByCase<"syncQueues">,
+): EngineSliceSnapshot<"sync-queues">["state"] {
+  return {
+    intents: v.intents.map(mapLocalIntent),
+    notices: v.notices.map(mapLocalSyncNotice),
+    orphanedDocumentCount: Number(v.orphanedDocumentCount),
+    pendingDownloadCount: Number(v.pendingDownloadCount),
+    recoveryFolderCount: Number(v.recoveryFolderCount),
+    syncStatus: v.syncStatus ? mapProtoSyncStatus(v.syncStatus) : null,
+  };
+}
+
+function mapSystemMonitorSlice(
+  v: SliceStateByCase<"systemMonitor">,
+): EngineSliceSnapshot<"system-monitor">["state"] {
+  return {
+    groupKeyRefusals: v.groupKeyRefusals.map((r) => ({
+      groupId: r.groupId,
+      organizationId: r.organizationId,
+      reason: r.reason,
+      userId: r.userId ?? null,
+    })),
+    pausedOrganizationIds: [...v.pausedOrganizationIds],
+    recentIncidents: v.recentIncidents.map(mapSecurityIncident),
+    recentIntents: v.recentIntents.map(mapLocalIntent),
+    recentNotices: v.recentNotices.map(mapLocalSyncNotice),
+    schemaVersion: v.schemaVersion,
+    syncStatus: v.syncStatus ? mapProtoSyncStatus(v.syncStatus) : null,
+    tableCount: v.tableCount,
+    version: v.version,
+  };
+}
+
+function mapValidatedSliceState(
+  revision: number,
+  state: Exclude<
+    GetSliceSnapshotResponse["state"],
+    { readonly case: undefined }
+  >,
+): EngineSliceSnapshot {
+  switch (state.case) {
+    case "calendar":
+      return sliceSnapshot(revision, state.case, "calendar", {
+        endDate: state.value.endDate,
+        items: state.value.items.map(mapCalendarItem),
+        startDate: state.value.startDate,
+      });
+    case "contacts":
+      return sliceSnapshot(revision, state.case, "contacts", {
+        contacts: state.value.contacts.map(mapContactSummary),
+      });
+    case "documentHistory":
+      return sliceSnapshot(revision, state.case, "document-history", {
+        attributionSpans: state.value.attributionSpans.map(
+          mapVerifiedAttributionSpan,
+        ),
+        localId: state.value.localId ?? null,
+        updates: state.value.updates.map(mapDocumentHistoryItem),
+      });
+    case "documentSession":
+      return sliceSnapshot(
+        revision,
+        state.case,
+        "document-session",
+        mapDocumentSessionSlice(state.value),
+      );
+    case "explorer":
+      return sliceSnapshot(
+        revision,
+        state.case,
+        "explorer",
+        mapExplorerSlice(state.value),
+      );
+    case "favorites":
+      return sliceSnapshot(revision, state.case, "favorites", {
+        containers: state.value.containers.map(mapContainerSummary),
+        documents: state.value.documents.map(mapDocumentSummary),
+      });
+    case "orgManager":
+      return sliceSnapshot(revision, state.case, "org-manager", {
+        pausedOrganizationIds: [...state.value.pausedOrganizationIds],
+        readModel: state.value.readModel
+          ? mapOrgReadModel(state.value.readModel)
+          : null,
+        resumeResets: Object.fromEntries(
+          Object.entries(state.value.resumeResets),
+        ),
+      });
+    case "runtime":
+      return sliceSnapshot(
+        revision,
+        state.case,
+        "runtime",
+        mapRuntimeSlice(state.value),
+      );
+    case "syncQueues":
+      return sliceSnapshot(
+        revision,
+        state.case,
+        "sync-queues",
+        mapSyncQueuesSlice(state.value),
+      );
+    case "systemMonitor":
+      return sliceSnapshot(
+        revision,
+        state.case,
+        "system-monitor",
+        mapSystemMonitorSlice(state.value),
+      );
+  }
+}
 
 export function mapSliceRevisionsResponse(
   res: ListSliceRevisionsResponse,
@@ -387,11 +368,19 @@ export function mapSliceRevisionsResponse(
 export function mapGetSliceSnapshotResponse<K extends EngineSliceId>(
   expectedSlice: K,
   res: GetSliceSnapshotResponse,
-): EngineSliceSnapshot<K> {
+): EngineSliceSnapshot<K>;
+export function mapGetSliceSnapshotResponse(
+  expectedSlice: EngineSliceId,
+  res: GetSliceSnapshotResponse,
+): EngineSliceSnapshot {
   if (res.slice !== expectedSlice) {
     throw new Error(
       `Slice snapshot mismatch: expected '${expectedSlice}', got '${res.slice}'`,
     );
   }
-  return SLICE_RESPONSE_MAPPERS[expectedSlice](Number(res.revision), res.state);
+  const expectedCase = SLICE_TO_CASE[expectedSlice];
+  if (res.state.case !== expectedCase) {
+    throw new Error(`GetSliceSnapshot missing ${expectedCase} state`);
+  }
+  return mapValidatedSliceState(Number(res.revision), res.state);
 }

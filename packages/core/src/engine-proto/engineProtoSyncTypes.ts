@@ -21,6 +21,7 @@ import {
   type SyncWorkflowResult,
   TransparencyFreshnessStatus,
 } from "../generated/tearleads/engine/v1/sync_types_pb";
+import { createEnumDecoder } from "./engineProtoCodec";
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) {
@@ -29,91 +30,56 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
   return value;
 }
 
-export function mapSyncLifecycle(
-  value: SyncLifecycle,
-): EngineWasmSyncLifecycle {
-  switch (value) {
-    case SyncLifecycle.ACTIVE:
-      return "active";
-    case SyncLifecycle.LOGGED_OUT:
-      return "logged_out";
-    default:
-      throw new Error(`Invalid proto sync lifecycle: ${String(value)}`);
-  }
-}
+export const mapSyncLifecycle = createEnumDecoder<
+  SyncLifecycle,
+  EngineWasmSyncLifecycle
+>("proto sync lifecycle", {
+  [SyncLifecycle.ACTIVE]: "active",
+  [SyncLifecycle.LOGGED_OUT]: "logged_out",
+});
 
-export function mapRealtimeState(
-  value: RealtimeState,
-): EngineWasmRealtimeState {
-  switch (value) {
-    case RealtimeState.DISCONNECTED:
-      return "disconnected";
-    case RealtimeState.CONNECTING:
-      return "connecting";
-    case RealtimeState.AWAITING_TREE:
-      return "awaiting_tree";
-    case RealtimeState.DECLARING_INITIAL:
-      return "declaring_initial";
-    case RealtimeState.ACKNOWLEDGED:
-      return "acknowledged";
-    case RealtimeState.CLOSED:
-      return "closed";
-    default:
-      throw new Error(`Invalid proto realtime state: ${String(value)}`);
-  }
-}
+export const mapRealtimeState = createEnumDecoder<
+  RealtimeState,
+  EngineWasmRealtimeState
+>("proto realtime state", {
+  [RealtimeState.DISCONNECTED]: "disconnected",
+  [RealtimeState.CONNECTING]: "connecting",
+  [RealtimeState.AWAITING_TREE]: "awaiting_tree",
+  [RealtimeState.DECLARING_INITIAL]: "declaring_initial",
+  [RealtimeState.ACKNOWLEDGED]: "acknowledged",
+  [RealtimeState.CLOSED]: "closed",
+});
 
-const SESSION_STANDINGS = new Map<SessionStanding, EngineWasmSessionStanding>([
-  [SessionStanding.USABLE, "usable"],
-  [SessionStanding.RENEWING, "renewing"],
-  [SessionStanding.SIGN_IN_REQUIRED, "sign_in_required"],
-]);
+const mapSessionStanding = createEnumDecoder<
+  SessionStanding,
+  EngineWasmSessionStanding
+>("proto session standing", {
+  [SessionStanding.USABLE]: "usable",
+  [SessionStanding.RENEWING]: "renewing",
+  [SessionStanding.SIGN_IN_REQUIRED]: "sign_in_required",
+});
 
-function mapSessionStanding(value: SessionStanding): EngineWasmSessionStanding {
-  const standing = SESSION_STANDINGS.get(value);
-  if (!standing) {
-    throw new Error(`Invalid proto session standing: ${String(value)}`);
-  }
-  return standing;
-}
+const mapSyncHttpMethod = createEnumDecoder<
+  SyncHttpMethod,
+  "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+>("proto sync HTTP method", {
+  [SyncHttpMethod.GET]: "GET",
+  [SyncHttpMethod.POST]: "POST",
+  [SyncHttpMethod.PUT]: "PUT",
+  [SyncHttpMethod.PATCH]: "PATCH",
+  [SyncHttpMethod.DELETE]: "DELETE",
+});
 
-function mapSyncHttpMethod(
-  value: SyncHttpMethod,
-): "GET" | "POST" | "PUT" | "PATCH" | "DELETE" {
-  switch (value) {
-    case SyncHttpMethod.GET:
-      return "GET";
-    case SyncHttpMethod.POST:
-      return "POST";
-    case SyncHttpMethod.PUT:
-      return "PUT";
-    case SyncHttpMethod.PATCH:
-      return "PATCH";
-    case SyncHttpMethod.DELETE:
-      return "DELETE";
-    default:
-      throw new Error(`Invalid proto sync HTTP method: ${String(value)}`);
-  }
-}
-
-export function mapRemoteWorkflowKind(
-  value: RemoteWorkflowKind,
-): EngineWasmRemoteWorkflowKind {
-  switch (value) {
-    case RemoteWorkflowKind.REMOTE_CONTAINER_MUTATION:
-      return "remoteContainerMutation";
-    case RemoteWorkflowKind.REMOTE_AUTH_WORKFLOW:
-      return "remoteAuthWorkflow";
-    case RemoteWorkflowKind.REMOTE_ORG_WORKFLOW:
-      return "remoteOrgWorkflow";
-    case RemoteWorkflowKind.REMOTE_ROOT_ADMIN:
-      return "remoteRootAdmin";
-    case RemoteWorkflowKind.CONTAINER_DELETE_PURGE:
-      return "containerDeletePurge";
-    default:
-      throw new Error(`Invalid proto remote workflow kind: ${String(value)}`);
-  }
-}
+export const mapRemoteWorkflowKind = createEnumDecoder<
+  RemoteWorkflowKind,
+  EngineWasmRemoteWorkflowKind
+>("proto remote workflow kind", {
+  [RemoteWorkflowKind.REMOTE_CONTAINER_MUTATION]: "remoteContainerMutation",
+  [RemoteWorkflowKind.REMOTE_AUTH_WORKFLOW]: "remoteAuthWorkflow",
+  [RemoteWorkflowKind.REMOTE_ORG_WORKFLOW]: "remoteOrgWorkflow",
+  [RemoteWorkflowKind.REMOTE_ROOT_ADMIN]: "remoteRootAdmin",
+  [RemoteWorkflowKind.CONTAINER_DELETE_PURGE]: "containerDeletePurge",
+});
 
 export function parseJsonRecord(
   raw: string,
@@ -298,4 +264,35 @@ export function mapProtoSyncStatus(status: SyncStatus): EngineWasmSyncStatus {
     ),
     treeReady: status.treeReady,
   };
+}
+
+type LocalOrRemoteOutcome =
+  | { readonly case: "local"; readonly value: unknown }
+  | { readonly case: "remoteSyncStatus"; readonly value: SyncStatus }
+  | { readonly case: undefined; readonly value?: undefined };
+
+export function mapLocalOrRemoteOutcome<
+  TOutcome extends LocalOrRemoteOutcome,
+  TLocalResult,
+>(
+  outcome: TOutcome,
+  label: string,
+  mapLocal: (
+    value: Extract<TOutcome, { readonly case: "local" }>["value"],
+  ) => TLocalResult,
+):
+  | (TLocalResult & { readonly mode: "local" })
+  | { readonly mode: "remote"; readonly syncStatus: EngineWasmSyncStatus };
+export function mapLocalOrRemoteOutcome(
+  outcome: LocalOrRemoteOutcome,
+  label: string,
+  mapLocal: (value: unknown) => object,
+) {
+  if (outcome.case === "local") {
+    return { ...mapLocal(outcome.value), mode: "local" };
+  }
+  if (outcome.case === "remoteSyncStatus") {
+    return { mode: "remote", syncStatus: mapProtoSyncStatus(outcome.value) };
+  }
+  throw new Error(`Missing outcome in ${label} response`);
 }

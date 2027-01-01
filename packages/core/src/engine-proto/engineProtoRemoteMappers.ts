@@ -294,19 +294,6 @@ export function encodeOptionalEnum<T>(
   return encodeRequiredEnum(value, map, label);
 }
 
-export function copyOptStringFields<K extends string>(
-  req: { [P in K]?: string | undefined },
-  input: { readonly [P in K]?: string | null | undefined },
-  keys: ReadonlyArray<K>,
-): void {
-  for (const key of keys) {
-    const val = input[key];
-    if (val != null) {
-      req[key] = val;
-    }
-  }
-}
-
 export type ProtoInit<T extends DescMessage> = Exclude<
   MessageInitShape<T>,
   { readonly $typeName: string }

@@ -1,6 +1,7 @@
 import type { EngineRemoteOrgWorkflowInput } from "../engine/engineRemoteOrgWorkflowTypes";
 import { RemoteOrgWorkflowOperation } from "../generated/tearleads/engine/v1/remote_types_pb";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
+import { copyOptStringFields } from "./engineProtoCodec";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import {
   decodeCanonicalBase64Bytes,
@@ -12,7 +13,6 @@ import {
 } from "./engineProtoRemoteAuthShared";
 import {
   assertNeverOperation,
-  copyOptStringFields,
   encodeRequiredEnum,
   runRemoteWorkflowBuilder,
 } from "./engineProtoRemoteMappers";

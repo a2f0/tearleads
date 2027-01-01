@@ -26,7 +26,6 @@ import type {
   EngineOrganizationRootResult,
   EngineSetIdentityAccountBindingInput,
 } from "../engine/engineQueryTypes";
-import { ErrorCode } from "../generated/tearleads/core/v1/rpc_pb";
 import type {
   DisplayDeviceIdentity,
   DisplayUserIdentity,
@@ -48,8 +47,12 @@ import {
   type SecurityIncidentSummary,
   type SetIdentityAccountBindingResponse,
 } from "../generated/tearleads/engine/v1/org_pb";
-import { TearleadsCoreError } from "../rpc";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
+import {
+  copyOptStringFields,
+  createEnumDecoder,
+  createOptionalEnumEncoder,
+} from "./engineProtoCodec";
 import { encodeWellFormedStringMap } from "./engineProtoDocumentShared";
 import {
   decodeCanonicalBase64Bytes,
@@ -60,34 +63,23 @@ function optNum(value: bigint | undefined): number | null {
   return value !== undefined ? Number(value) : null;
 }
 
-function encodePinProvenance(
-  provenance?: "observed" | "link" | "self",
-): IdentityPinProvenance {
-  if (provenance === undefined || provenance === "self") {
-    return IdentityPinProvenance.SELF;
-  }
-  if (provenance === "observed") return IdentityPinProvenance.OBSERVED;
-  if (provenance === "link") return IdentityPinProvenance.LINK;
-  throw new TearleadsCoreError(
-    ErrorCode.INVALID_ARGUMENT,
-    `unsupported identity pin provenance '${String(provenance)}'`,
-  );
-}
+const encodePinProvenance = createOptionalEnumEncoder<
+  "observed" | "link" | "self",
+  IdentityPinProvenance
+>("unsupported identity pin provenance", IdentityPinProvenance.SELF, {
+  link: IdentityPinProvenance.LINK,
+  observed: IdentityPinProvenance.OBSERVED,
+  self: IdentityPinProvenance.SELF,
+});
 
-function decodePinProvenance(
-  provenance: IdentityPinProvenance,
-): "observed" | "link" | "self" {
-  switch (provenance) {
-    case IdentityPinProvenance.OBSERVED:
-      return "observed";
-    case IdentityPinProvenance.LINK:
-      return "link";
-    case IdentityPinProvenance.SELF:
-      return "self";
-    default:
-      throw new Error(`Invalid identity pin provenance: ${String(provenance)}`);
-  }
-}
+const decodePinProvenance = createEnumDecoder<
+  IdentityPinProvenance,
+  "observed" | "link" | "self"
+>("identity pin provenance", {
+  [IdentityPinProvenance.OBSERVED]: "observed",
+  [IdentityPinProvenance.LINK]: "link",
+  [IdentityPinProvenance.SELF]: "self",
+});
 
 export function buildSetIdentityAccountBindingRequest(
   input: EngineSetIdentityAccountBindingInput,
@@ -374,36 +366,41 @@ export function mapSecurityIncident(
 export function buildRecordSecurityIncidentRequest(
   input: EngineRecordSecurityIncidentInput,
 ) {
-  return {
+  const req: {
+    code: string;
+    detectedAt?: string;
+    evidenceHashes: Record<string, string>;
+    lastDetectedAt?: string;
+    objectId?: string;
+    objectKind: string;
+    occurrenceCount?: bigint;
+    operation: string;
+    organizationId?: string;
+    trustDomain?: string;
+  } = {
     code: input.code,
-    ...(input.detectedAt !== undefined ? { detectedAt: input.detectedAt } : {}),
     evidenceHashes: input.evidenceHashes
       ? encodeWellFormedStringMap(input.evidenceHashes, "evidenceHashes")
       : {},
-    ...(input.lastDetectedAt !== undefined
-      ? { lastDetectedAt: input.lastDetectedAt }
-      : {}),
-    ...(input.objectId !== undefined && input.objectId !== null
-      ? { objectId: input.objectId }
-      : {}),
     objectKind: input.objectKind,
-    ...(input.occurrenceCount !== undefined
-      ? {
-          occurrenceCount: toOptionalBigInt(
-            input.occurrenceCount,
-            "occurrenceCount",
-            false,
-          ),
-        }
-      : {}),
     operation: input.operation,
-    ...(input.organizationId !== undefined && input.organizationId !== null
-      ? { organizationId: input.organizationId }
-      : {}),
-    ...(input.trustDomain !== undefined && input.trustDomain !== null
-      ? { trustDomain: input.trustDomain }
-      : {}),
   };
+  copyOptStringFields(req, input, [
+    "detectedAt",
+    "lastDetectedAt",
+    "objectId",
+    "organizationId",
+    "trustDomain",
+  ]);
+  const occurrenceCount = toOptionalBigInt(
+    input.occurrenceCount,
+    "occurrenceCount",
+    false,
+  );
+  if (occurrenceCount !== undefined) {
+    req.occurrenceCount = occurrenceCount;
+  }
+  return req;
 }
 
 export function mapDeviceEnrollment(
@@ -428,13 +425,11 @@ export function mapDeviceEnrollment(
 export function buildListLocalIntentsRequest(
   options?: EngineListLocalIntentsOptions,
 ) {
-  return {
-    ...(options?.lane !== undefined ? { lane: options.lane } : {}),
-    ...(options?.limit !== undefined
-      ? { limit: toOptionalUint32(options.limit, "limit") }
-      : {}),
-    ...(options?.status !== undefined ? { status: options.status } : {}),
-  };
+  const req: { lane?: string; limit?: number; status?: string } = {};
+  copyOptStringFields(req, options, ["lane", "status"]);
+  const limit = toOptionalUint32(options?.limit, "limit");
+  if (limit !== undefined) req.limit = limit;
+  return req;
 }
 
 export function buildLimitOnlyRequest(limit?: number) {
