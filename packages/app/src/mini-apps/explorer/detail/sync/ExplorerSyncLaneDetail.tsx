@@ -12,17 +12,13 @@ import {
   MiniAppTabList,
   MiniAppTabPanel,
 } from "../../../../components/mini-app/MiniAppLayout";
-import {
-  MiniAppKeyValueList,
-  MiniAppKeyValueRow,
-  MiniAppTableActionButton,
-} from "../../../../components/mini-app/MiniAppTable";
+import { MiniAppTableActionButton } from "../../../../components/mini-app/MiniAppTable";
 import { formatByteLength } from "../../../../utils/formatByteLength";
-import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS, getExplorerSyncLaneCountLabel } from "../../labels";
 import type { ExplorerInfoTabOf } from "../../model/explorerInfoPlace";
 import { useExplorerDocumentSummary } from "../document/useExplorerDocumentSummary";
 import { useExplorerInfoTab } from "../row-detail/ExplorerInfoNavigation";
+import { detailDateRow, ExplorerDetailRows } from "./ExplorerDetailRows";
 import {
   ExplorerSyncLaneProgress,
   ExplorerSyncLaneStatusBadge,
@@ -36,10 +32,6 @@ import {
 } from "./ExplorerSyncLaneUtils";
 
 type SyncLaneProgress = NonNullable<SyncLaneSnapshot["progress"]>;
-
-function formatSyncLaneDateTime(value: string | null): string {
-  return formatMiniAppDateTime(value, { emptyFallback: "-" });
-}
 
 function formatSyncLaneProgressPercent(lane: SyncLaneSnapshot): string {
   return `${getExplorerSyncLaneProgressPercent(lane)}%`;
@@ -97,61 +89,68 @@ function ExplorerSyncLaneGeneralSection(params: {
 
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.syncLanesGeneralHeading}>
-      <MiniAppKeyValueList>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.syncLanesLabelRow}
-          title={lane.label}
-        >
-          <SyncLaneSubjectValue link={subject} name={lane.label}>
-            {lane.label}
-          </SyncLaneSubjectValue>
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.syncLanesKeyRow}
-          title={lane.key}
-        >
-          <SyncLaneSubjectValue link={subject} name={lane.key}>
-            <code>{lane.key}</code>
-          </SyncLaneSubjectValue>
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesPhaseColumn}>
-          {getSyncLanePhaseLabel(lane.phase)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesStatusColumn}>
-          <ExplorerSyncLaneStatusBadge status={lane.status} />
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesRegistrationRow}>
-          {lane.registrationIndex.toLocaleString()}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesCountsColumn}>
-          {getExplorerSyncLaneCountLabel({
-            errorCount: lane.errorCount,
-            requestCount: lane.requestCount,
-            runCount: lane.runCount,
-          })}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesProgressColumn}>
-          <ExplorerSyncLaneProgress lane={lane} />
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesProgressPercentRow}>
-          {formatSyncLaneProgressPercent(lane)}
-        </MiniAppKeyValueRow>
-        {blobStorageKey !== null && params.onOpenBlobDetail ? (
-          <MiniAppKeyValueRow
-            label={EXPLORER_LABELS.syncLanesBlobRow}
-            title={blobStorageKey}
-          >
-            <MiniAppButton
-              variant="ghost"
-              onClick={() => {
-                params.onOpenBlobDetail?.(blobStorageKey);
-              }}
-            >
-              {EXPLORER_LABELS.syncLanesOpenBlobAction}
-            </MiniAppButton>
-          </MiniAppKeyValueRow>
-        ) : null}
-      </MiniAppKeyValueList>
+      <ExplorerDetailRows
+        rows={[
+          {
+            label: EXPLORER_LABELS.syncLanesLabelRow,
+            title: lane.label,
+            value: (
+              <SyncLaneSubjectValue link={subject} name={lane.label}>
+                {lane.label}
+              </SyncLaneSubjectValue>
+            ),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesKeyRow,
+            title: lane.key,
+            value: (
+              <SyncLaneSubjectValue link={subject} name={lane.key}>
+                <code>{lane.key}</code>
+              </SyncLaneSubjectValue>
+            ),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesPhaseColumn,
+            value: getSyncLanePhaseLabel(lane.phase),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesStatusColumn,
+            value: <ExplorerSyncLaneStatusBadge status={lane.status} />,
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesRegistrationRow,
+            value: lane.registrationIndex.toLocaleString(),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesCountsColumn,
+            value: getExplorerSyncLaneCountLabel(lane),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesProgressColumn,
+            value: <ExplorerSyncLaneProgress lane={lane} />,
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesProgressPercentRow,
+            value: formatSyncLaneProgressPercent(lane),
+          },
+          blobStorageKey !== null && params.onOpenBlobDetail
+            ? {
+                label: EXPLORER_LABELS.syncLanesBlobRow,
+                title: blobStorageKey,
+                value: (
+                  <MiniAppButton
+                    variant="ghost"
+                    onClick={() => {
+                      params.onOpenBlobDetail?.(blobStorageKey);
+                    }}
+                  >
+                    {EXPLORER_LABELS.syncLanesOpenBlobAction}
+                  </MiniAppButton>
+                ),
+              }
+            : null,
+        ]}
+      />
     </MiniAppInfoSection>
   );
 }
@@ -227,67 +226,62 @@ function ExplorerSyncLaneTimingSection(params: { lane: SyncLaneSnapshot }) {
 
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.syncLanesTimingHeading}>
-      <MiniAppKeyValueList>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesRequestedRow}>
-          {formatExplorerSyncLaneBoolean(lane.requested)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesRunningRow}>
-          {formatExplorerSyncLaneBoolean(lane.running)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesLastActionColumn}>
-          {getSyncLaneLastActionLabel(lane.lastAction)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.syncLanesLastActionAtRow}
-          title={lane.lastActionAt}
-        >
-          {formatSyncLaneDateTime(lane.lastActionAt)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.syncLanesLastRequestedRow}
-          title={lane.lastRequestedAt}
-        >
-          {formatSyncLaneDateTime(lane.lastRequestedAt)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.syncLanesLastStartedRow}
-          title={lane.lastStartedAt}
-        >
-          {formatSyncLaneDateTime(lane.lastStartedAt)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.syncLanesLastCompletedRow}
-          title={lane.lastCompletedAt}
-        >
-          {formatSyncLaneDateTime(lane.lastCompletedAt)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.syncLanesLastFailedRow}
-          title={lane.lastFailedAt}
-        >
-          {formatSyncLaneDateTime(lane.lastFailedAt)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesLastRunDurationRow}>
-          {formatSyncLaneRunDuration(lane, (durations) => durations.lastMs)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.syncLanesAverageRunDurationRow}
-        >
-          {formatSyncLaneRunDuration(
-            lane,
-            (durations) => durations.totalMs / durations.count,
-          )}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesMaxRunDurationRow}>
-          {formatSyncLaneRunDuration(lane, (durations) => durations.maxMs)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.syncLanesLastErrorRow}
-          title={lane.lastError}
-        >
-          {lane.lastError ?? EXPLORER_LABELS.syncLanesNoError}
-        </MiniAppKeyValueRow>
-      </MiniAppKeyValueList>
+      <ExplorerDetailRows
+        rows={[
+          {
+            label: EXPLORER_LABELS.syncLanesRequestedRow,
+            value: formatExplorerSyncLaneBoolean(lane.requested),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesRunningRow,
+            value: formatExplorerSyncLaneBoolean(lane.running),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesLastActionColumn,
+            value: getSyncLaneLastActionLabel(lane.lastAction),
+          },
+          detailDateRow(
+            EXPLORER_LABELS.syncLanesLastActionAtRow,
+            lane.lastActionAt,
+          ),
+          detailDateRow(
+            EXPLORER_LABELS.syncLanesLastRequestedRow,
+            lane.lastRequestedAt,
+          ),
+          detailDateRow(
+            EXPLORER_LABELS.syncLanesLastStartedRow,
+            lane.lastStartedAt,
+          ),
+          detailDateRow(
+            EXPLORER_LABELS.syncLanesLastCompletedRow,
+            lane.lastCompletedAt,
+          ),
+          detailDateRow(
+            EXPLORER_LABELS.syncLanesLastFailedRow,
+            lane.lastFailedAt,
+          ),
+          {
+            label: EXPLORER_LABELS.syncLanesLastRunDurationRow,
+            value: formatSyncLaneRunDuration(lane, (run) => run.lastMs),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesAverageRunDurationRow,
+            value: formatSyncLaneRunDuration(
+              lane,
+              (run) => run.totalMs / run.count,
+            ),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesMaxRunDurationRow,
+            value: formatSyncLaneRunDuration(lane, (run) => run.maxMs),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesLastErrorRow,
+            title: lane.lastError,
+            value: lane.lastError ?? EXPLORER_LABELS.syncLanesNoError,
+          },
+        ]}
+      />
     </MiniAppInfoSection>
   );
 }
@@ -302,14 +296,18 @@ function ExplorerSyncLaneProgressSection(params: {
 
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.syncLanesProgressHeading}>
-      <MiniAppKeyValueList>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesBytesRow}>
-          {formatSyncLaneProgressBytes(progress)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesPartsRow}>
-          {formatSyncLaneProgressParts(progress)}
-        </MiniAppKeyValueRow>
-      </MiniAppKeyValueList>
+      <ExplorerDetailRows
+        rows={[
+          {
+            label: EXPLORER_LABELS.syncLanesBytesRow,
+            value: formatSyncLaneProgressBytes(progress),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesPartsRow,
+            value: formatSyncLaneProgressParts(progress),
+          },
+        ]}
+      />
     </MiniAppInfoSection>
   );
 }
@@ -321,20 +319,22 @@ function ExplorerSyncLaneCoordinatorSection(params: {
 
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.syncLanesCoordinatorHeading}>
-      <MiniAppKeyValueList>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesPendingWorkRow}>
-          {formatExplorerSyncLaneBoolean(snapshot.hasPendingWork)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.syncLanesPumpActiveRow}>
-          {formatExplorerSyncLaneBoolean(snapshot.pumpActive)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.syncLanesSnapshotUpdatedRow}
-          title={snapshot.updatedAt}
-        >
-          {formatSyncLaneDateTime(snapshot.updatedAt)}
-        </MiniAppKeyValueRow>
-      </MiniAppKeyValueList>
+      <ExplorerDetailRows
+        rows={[
+          {
+            label: EXPLORER_LABELS.syncLanesPendingWorkRow,
+            value: formatExplorerSyncLaneBoolean(snapshot.hasPendingWork),
+          },
+          {
+            label: EXPLORER_LABELS.syncLanesPumpActiveRow,
+            value: formatExplorerSyncLaneBoolean(snapshot.pumpActive),
+          },
+          detailDateRow(
+            EXPLORER_LABELS.syncLanesSnapshotUpdatedRow,
+            snapshot.updatedAt,
+          ),
+        ]}
+      />
     </MiniAppInfoSection>
   );
 }

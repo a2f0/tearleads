@@ -59,7 +59,7 @@ export function getOperationsLabel(
     .join(" · ");
 }
 
-export function getObjectTypeLabel(
+function getObjectTypeLabel(
   objectKind: PendingWriteQueueItem["objectKind"],
 ): string {
   if (objectKind === "container") {
@@ -71,13 +71,18 @@ export function getObjectTypeLabel(
   return EXPLORER_LABELS.writeQueueUnknownObjectType;
 }
 
+/** The entry's type; an unrecognized one reads as its namespace. */
+export function getWriteQueueItemTypeLabel(
+  item: PendingWriteQueueItem,
+): string {
+  return item.objectKind === "unknown" && item.namespace
+    ? item.namespace
+    : getObjectTypeLabel(item.objectKind);
+}
+
 /** The entry's type and id, as the line under its name reads them. */
 export function getWriteQueueItemIdentity(item: PendingWriteQueueItem): string {
-  const typeLabel =
-    item.objectKind === "unknown" && item.namespace
-      ? item.namespace
-      : getObjectTypeLabel(item.objectKind);
-  return `${typeLabel} · ${item.localId}`;
+  return `${getWriteQueueItemTypeLabel(item)} · ${item.localId}`;
 }
 
 export function getStatusLabel(
