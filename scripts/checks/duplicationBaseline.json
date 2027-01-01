@@ -217,7 +217,7 @@
     "packages/metrics/src": 274,
     "packages/performance/src/epoch": 118,
     "packages/performance/src/rustCore": 158,
-    "packages/performance/src/rustCore/suites": 374,
+    "packages/performance/src/rustCore/suites": 271,
     "packages/performance/src/statements": 120,
     "packages/test-utils/src": 176,
     "packages/validators/src": 261,

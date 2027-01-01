@@ -24,6 +24,14 @@ import {
   type SuiteContext,
 } from "../suite";
 import { createKeyingScenario } from "./keyingScenario";
+import {
+  accepted,
+  artifact,
+  obligationHolds,
+  refused,
+  verifyOperation,
+  WRONG_HASH,
+} from "./verification";
 
 type Scenario = Awaited<ReturnType<typeof createKeyingScenario>>;
 
@@ -140,9 +148,20 @@ async function contentKeyBundleInput(scenario: Scenario) {
 
 type ContentKeyBundleInput = Awaited<ReturnType<typeof contentKeyBundleInput>>;
 
-/** An artifact every value of which JSON can say. */
-function artifact(value: unknown) {
-  return { json: JSON.stringify(value), notes: [] };
+/** A container path as the core reads one: no container here cites a principal. */
+function pathContainers(path: readonly Scenario["container"][]) {
+  return path.map(({ manifestHash, state }) => ({
+    manifestHash,
+    state: {
+      containerId: state.containerId,
+      organizationId: state.organizationId,
+      parentContainerId: state.parentContainerId,
+      parentManifestHash: state.parentManifestHash,
+      systemSlot: state.systemSlot,
+      directGrants: state.directGrants,
+    },
+    principals: [],
+  }));
 }
 
 /**
@@ -181,9 +200,8 @@ function coreContentKeyBundleVerifier(
   return () => {
     const { obligations, outcome } =
       keying.verifyDocumentContentKeyBundle(request);
-    const held = obligations.every(
-      ({ signature, message, publicKey }) =>
-        pqc.mlDsa87Verify({ signature, message, publicKey }).valid,
+    const held = obligations.every((obligation) =>
+      obligationHolds(pqc, obligation),
     );
     return held && outcome.case === "value" ? outcome.value.bundleHash : null;
   };
@@ -205,21 +223,7 @@ function coreWriteHeaderVerifier(
   const pqc = createPqcClient(context.transport);
   const { documentKekTargets, documentManifest, authorizingContainerPaths } =
     input.documentAuthorization;
-  // The paths as the core reads them: no container here cites a principal.
-  const containers = authorizingContainerPaths
-    .flat()
-    .map(({ manifestHash, state }) => ({
-      manifestHash,
-      state: {
-        containerId: state.containerId,
-        organizationId: state.organizationId,
-        parentContainerId: state.parentContainerId,
-        parentManifestHash: state.parentManifestHash,
-        systemSlot: state.systemSlot,
-        directGrants: state.directGrants,
-      },
-      principals: [],
-    }));
+  const containers = pathContainers(authorizingContainerPaths.flat());
   const request = {
     header: artifact(input.header),
     writerPublicKey: input.writerPublicKey,
@@ -251,36 +255,12 @@ function coreWriteHeaderVerifier(
   };
   return () => {
     const { obligations, outcome } = keying.verifyWriteHeader(request);
-    const held = obligations.every(
-      ({ signature, message, publicKey }) =>
-        pqc.mlDsa87Verify({ signature, message, publicKey }).valid,
+    const held = obligations.every((obligation) =>
+      obligationHolds(pqc, obligation),
     );
     return held && obligations.length === 1 && outcome.case === "value"
       ? outcome.value.headerHash
       : null;
-  };
-}
-
-function writeHeaderOperation(
-  writeHeader: WriteHeaderInput,
-  verifyWriteHeaderInCore: () => Uint8Array | null,
-): OperationSpec {
-  return {
-    id: "keying-document.verify-write-header",
-    group: "Write header",
-    label: "Verify an authorized document write header",
-    iterationsPerSample: 120,
-    activeBackend: "rust-wasm",
-    runActive: async () => {
-      if (!(await verifyWriteHeader(writeHeader)).ok) {
-        throw new Error("write header refused");
-      }
-    },
-    runRust: () => {
-      if (!verifyWriteHeaderInCore()) {
-        throw new Error("write header refused");
-      }
-    },
   };
 }
 
@@ -298,21 +278,7 @@ function coreLinkSetManifestVerifier(
   { event, expectedManifestHash, manifest, ...input }: LinkSetManifestInput,
 ): () => string | null {
   const keying = createDocumentKeyingServiceClient(context.transport);
-  // A path as the core reads one: no container here cites a principal.
-  const path = (input.targetContainerPath ?? []).map(
-    ({ manifestHash, state }) => ({
-      manifestHash,
-      state: {
-        containerId: state.containerId,
-        organizationId: state.organizationId,
-        parentContainerId: state.parentContainerId,
-        parentManifestHash: state.parentManifestHash,
-        systemSlot: state.systemSlot,
-        directGrants: state.directGrants,
-      },
-      principals: [],
-    }),
-  );
+  const path = pathContainers(input.targetContainerPath ?? []);
   const request = {
     body: artifact(event.body),
     evidence: artifact({
@@ -341,27 +307,30 @@ function hex(bytes: Uint8Array | null): string | null {
   return bytes && Buffer.from(bytes).toString("hex");
 }
 
-function linkSetManifestOperation(
+/** Each verifier refuses its artifact held to a hash that is not its own. */
+async function checkRefusals(
+  writeHeader: WriteHeaderInput,
+  contentKeyBundle: ContentKeyBundleInput,
   linkSetManifest: LinkSetManifestInput,
-  verifyLinkSetManifestInCore: () => string | null,
-): OperationSpec {
-  return {
-    id: "keying-document.verify-link-set-manifest",
-    group: "Document access",
-    label: "Verify a document link-set manifest",
-    iterationsPerSample: 600,
-    activeBackend: "rust-wasm",
-    runActive: async () => {
-      if (!(await verifyDocumentLinkSetManifest(linkSetManifest)).ok) {
-        throw new Error("link-set manifest refused");
-      }
-    },
-    runRust: () => {
-      if (!verifyLinkSetManifestInCore()) {
-        throw new Error("link-set manifest refused");
-      }
-    },
-  };
+): Promise<void> {
+  crossCheck(
+    (await refused(
+      verifyWriteHeader({ ...writeHeader, expectedTargetHash: WRONG_HASH }),
+    )) &&
+      (await refused(
+        verifyDocumentContentKeyBundle({
+          ...contentKeyBundle,
+          expectedContentKeyCommitment: WRONG_HASH,
+        }),
+      )) &&
+      (await refused(
+        verifyDocumentLinkSetManifest({
+          ...linkSetManifest,
+          expectedManifestHash: WRONG_HASH,
+        }),
+      )),
+    "a document keying verifier accepts an artifact it should refuse",
+  );
 }
 
 async function prepare(
@@ -389,66 +358,55 @@ async function prepare(
 
   const verifyWriteHeaderInCore = coreWriteHeaderVerifier(context, writeHeader);
 
-  const verifiedHeader = await verifyWriteHeader(writeHeader);
-  const verifiedBundle = await verifyDocumentContentKeyBundle(contentKeyBundle);
-  const verifiedManifest = await verifyDocumentLinkSetManifest(linkSetManifest);
-  if (!verifiedHeader.ok) throw verifiedHeader.error;
-  if (!verifiedBundle.ok) throw verifiedBundle.error;
-  if (!verifiedManifest.ok) throw verifiedManifest.error;
+  const verifiedHeader = await accepted(verifyWriteHeader(writeHeader));
+  const verifiedBundle = await accepted(
+    verifyDocumentContentKeyBundle(contentKeyBundle),
+  );
+  const verifiedManifest = await accepted(
+    verifyDocumentLinkSetManifest(linkSetManifest),
+  );
   crossCheck(
-    hex(verifyContentKeyBundleInCore()) === verifiedBundle.value.bundleHash,
+    hex(verifyContentKeyBundleInCore()) === verifiedBundle.bundleHash,
     "the core and @tearleads/crypto disagree on a content-key bundle",
   );
   crossCheck(
-    hex(verifyWriteHeaderInCore()) === verifiedHeader.value.headerHash,
+    hex(verifyWriteHeaderInCore()) === verifiedHeader.headerHash,
     "the core and @tearleads/crypto disagree on a write header",
   );
   crossCheck(
-    verifyLinkSetManifestInCore() === verifiedManifest.value.manifestHash,
+    verifyLinkSetManifestInCore() === verifiedManifest.manifestHash,
     "the core and @tearleads/crypto disagree on a link-set manifest",
   );
-  crossCheck(
-    !(
-      await verifyWriteHeader({
-        ...writeHeader,
-        expectedTargetHash: "0".repeat(64),
-      })
-    ).ok &&
-      !(
-        await verifyDocumentContentKeyBundle({
-          ...contentKeyBundle,
-          expectedContentKeyCommitment: "0".repeat(64),
-        })
-      ).ok &&
-      !(
-        await verifyDocumentLinkSetManifest({
-          ...linkSetManifest,
-          expectedManifestHash: "0".repeat(64),
-        })
-      ).ok,
-    "a document keying verifier accepts an artifact it should refuse",
-  );
+  await checkRefusals(writeHeader, contentKeyBundle, linkSetManifest);
 
   return [
-    writeHeaderOperation(writeHeader, verifyWriteHeaderInCore),
-    {
+    verifyOperation({
+      id: "keying-document.verify-write-header",
+      group: "Write header",
+      label: "Verify an authorized document write header",
+      iterationsPerSample: 120,
+      subject: "write header",
+      verify: () => verifyWriteHeader(writeHeader),
+      acceptedByCore: () => verifyWriteHeaderInCore() !== null,
+    }),
+    verifyOperation({
       id: "keying-document.verify-content-key-bundle",
       group: "Document content key",
       label: "Verify an epoch-2 content-key bundle",
       iterationsPerSample: 120,
-      activeBackend: "rust-wasm",
-      runActive: async () => {
-        if (!(await verifyDocumentContentKeyBundle(contentKeyBundle)).ok) {
-          throw new Error("content-key bundle refused");
-        }
-      },
-      runRust: () => {
-        if (!verifyContentKeyBundleInCore()) {
-          throw new Error("content-key bundle refused");
-        }
-      },
-    },
-    linkSetManifestOperation(linkSetManifest, verifyLinkSetManifestInCore),
+      subject: "content-key bundle",
+      verify: () => verifyDocumentContentKeyBundle(contentKeyBundle),
+      acceptedByCore: () => verifyContentKeyBundleInCore() !== null,
+    }),
+    verifyOperation({
+      id: "keying-document.verify-link-set-manifest",
+      group: "Document access",
+      label: "Verify a document link-set manifest",
+      iterationsPerSample: 600,
+      subject: "link-set manifest",
+      verify: () => verifyDocumentLinkSetManifest(linkSetManifest),
+      acceptedByCore: () => verifyLinkSetManifestInCore() !== null,
+    }),
   ];
 }
 

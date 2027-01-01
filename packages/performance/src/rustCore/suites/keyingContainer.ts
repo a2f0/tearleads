@@ -23,11 +23,17 @@ import {
   type SuiteContext,
 } from "../suite";
 import { createKeyingScenario } from "./keyingScenario";
-import { clearVerifiedSignatureCaches } from "./signatureCaches";
+import {
+  accepted,
+  artifact,
+  firstSight,
+  obligationHolds,
+  refused,
+  verifyOperation,
+  WRONG_HASH,
+} from "./verification";
 
 type Scenario = Awaited<ReturnType<typeof createKeyingScenario>>;
-
-const json = (value: unknown) => ({ json: JSON.stringify(value), notes: [] });
 
 async function kekStateInput({ container }: Scenario) {
   const keyEpoch = await createContainerKeyEpochFixture({
@@ -69,10 +75,10 @@ function verifyKekStateInCore(
 ): string | null {
   const { event, manifestHash, state } = containerManifest;
   const { outcome } = keying.verifyContainerKekState({
-    keyEpoch: json(keyEpoch),
-    wraps: json(wraps),
-    userRecipientKeys: json(userRecipientKeys),
-    evidence: json({
+    keyEpoch: artifact(keyEpoch),
+    wraps: artifact(wraps),
+    userRecipientKeys: artifact(userRecipientKeys),
+    evidence: artifact({
       containerManifest: {
         manifestHash,
         containerId: state.containerId,
@@ -107,29 +113,6 @@ function verifyKekStateInCore(
   return typeof answer.keyTargetHash === "string" ? answer.keyTargetHash : null;
 }
 
-function kekStateOperation(
-  keying: ContainerKeyingServiceClient,
-  kekState: KekStateInput,
-): OperationSpec {
-  return {
-    id: "keying-container.verify-kek-state",
-    group: "Container KEK",
-    label: "Verify a container KEK state (2 user wraps)",
-    iterationsPerSample: 600,
-    activeBackend: "rust-wasm",
-    runActive: async () => {
-      if (!(await verifyContainerKekState(kekState)).ok) {
-        throw new Error("container KEK state refused");
-      }
-    },
-    runRust: () => {
-      if (verifyKekStateInCore(keying, kekState) === null) {
-        throw new Error("container KEK state refused");
-      }
-    },
-  };
-}
-
 interface AccessEventInput {
   readonly body: Awaited<ReturnType<typeof createSignedContainerEvent>>["body"];
   readonly event: Awaited<
@@ -150,19 +133,15 @@ function verifyAccessEventInCore(
   { body, event, signerPublicKey }: AccessEventInput,
 ): string | null {
   const { obligations, outcome } = keying.verifyAccessEvent({
-    event: { json: JSON.stringify(event), notes: [] },
-    bodySource: {
-      case: "body",
-      value: { json: JSON.stringify(body), notes: [] },
-    },
+    event: artifact(event),
+    bodySource: { case: "body", value: artifact(body) },
     signerPublicKey,
   });
   const [obligation] = obligations;
   if (outcome.case !== "value" || !obligation || obligations.length !== 1) {
     return null;
   }
-  const { signature, message, publicKey } = obligation;
-  return pqc.mlDsa87Verify({ signature, message, publicKey }).valid
+  return obligationHolds(pqc, obligation)
     ? bytesToHex(outcome.value.eventHash)
     : null;
 }
@@ -180,38 +159,15 @@ function verifyAccessManifestInCore(
   { event, expectedManifestHash, manifest }: AccessManifestInput,
 ): string | null {
   const { outcome } = keying.verifyContainerAccessManifest({
-    body: json(event.body),
-    event: json({ eventHash: event.eventHash, event: event.event }),
-    previousManifest: json(null),
+    body: artifact(event.body),
+    event: artifact({ eventHash: event.eventHash, event: event.event }),
+    previousManifest: artifact(null),
     expectedManifestHash: {
       value: { case: "text", value: expectedManifestHash },
     },
-    manifest: json(manifest),
+    manifest: artifact(manifest),
   });
   return outcome.case === "value" ? outcome.value.manifestHash : null;
-}
-
-function accessManifestOperation(
-  keying: ContainerKeyingServiceClient,
-  accessManifest: AccessManifestInput,
-): OperationSpec {
-  return {
-    id: "keying-container.verify-access-manifest",
-    group: "Container access",
-    label: "Verify a container access manifest",
-    iterationsPerSample: 240,
-    activeBackend: "rust-wasm",
-    runActive: async () => {
-      if (!(await verifyContainerAccessManifest(accessManifest)).ok) {
-        throw new Error("container access manifest refused");
-      }
-    },
-    runRust: () => {
-      if (verifyAccessManifestInCore(keying, accessManifest) === null) {
-        throw new Error("container access manifest refused");
-      }
-    },
-  };
 }
 
 /** Holds the core's verification of a manifest to this package's. */
@@ -224,7 +180,7 @@ function crossCheckAccessManifest(
     verifyAccessManifestInCore(keying, accessManifest) === manifestHash &&
       verifyAccessManifestInCore(keying, {
         ...accessManifest,
-        expectedManifestHash: "0".repeat(64),
+        expectedManifestHash: WRONG_HASH,
       }) === null,
     "the core does not verify a container access manifest as @tearleads/crypto does",
   );
@@ -249,70 +205,72 @@ async function prepare({
   };
   const kekState = await kekStateInput(scenario);
 
-  const verifiedEvent = await verifySignedAccessEvent(accessEvent);
-  const verifiedManifest = await verifyContainerAccessManifest(accessManifest);
-  const verifiedKekState = await verifyContainerKekState(kekState);
-  if (!verifiedEvent.ok) throw verifiedEvent.error;
-  if (!verifiedManifest.ok) throw verifiedManifest.error;
-  if (!verifiedKekState.ok) throw verifiedKekState.error;
+  const wrongEvent = { ...accessEvent, body: { action: "revoke" } };
+  const wrongKekState = { ...kekState, wraps: [] };
+
+  const verifiedEvent = await accepted(verifySignedAccessEvent(accessEvent));
+  const verifiedManifest = await accepted(
+    verifyContainerAccessManifest(accessManifest),
+  );
+  const verifiedKekState = await accepted(verifyContainerKekState(kekState));
   crossCheck(
     verifyAccessEventInCore(keying, pqc, accessEvent) ===
-      verifiedEvent.value.eventHash &&
-      verifyAccessEventInCore(keying, pqc, {
-        ...accessEvent,
-        body: { action: "revoke" },
-      }) === null,
+      verifiedEvent.eventHash &&
+      verifyAccessEventInCore(keying, pqc, wrongEvent) === null,
     "the core does not verify an access event as @tearleads/crypto does",
   );
   crossCheckAccessManifest(
     keying,
     accessManifest,
-    verifiedManifest.value.manifestHash,
+    verifiedManifest.manifestHash,
   );
   crossCheck(
-    verifyKekStateInCore(keying, kekState) ===
-      verifiedKekState.value.keyTargetHash &&
-      verifyKekStateInCore(keying, { ...kekState, wraps: [] }) === null,
+    verifyKekStateInCore(keying, kekState) === verifiedKekState.keyTargetHash &&
+      verifyKekStateInCore(keying, wrongKekState) === null,
     "the core does not verify a container KEK state as @tearleads/crypto does",
   );
   crossCheck(
-    !(
-      await verifySignedAccessEvent({
-        ...accessEvent,
-        body: { action: "revoke" },
-      })
-    ).ok &&
-      !(
-        await verifyContainerAccessManifest({
+    (await refused(verifySignedAccessEvent(wrongEvent))) &&
+      (await refused(
+        verifyContainerAccessManifest({
           ...accessManifest,
-          expectedManifestHash: "0".repeat(64),
-        })
-      ).ok &&
-      !(await verifyContainerKekState({ ...kekState, wraps: [] })).ok,
+          expectedManifestHash: WRONG_HASH,
+        }),
+      )) &&
+      (await refused(verifyContainerKekState(wrongKekState))),
     "a container keying verifier accepts an artifact it should refuse",
   );
 
   return [
-    {
+    verifyOperation({
       id: "keying-container.verify-access-event",
       group: "Access events",
       label: "Verify a signed access event (first sight)",
       iterationsPerSample: 120,
-      activeBackend: "rust-wasm",
-      runActive: async () => {
-        clearVerifiedSignatureCaches();
-        if (!(await verifySignedAccessEvent(accessEvent)).ok) {
-          throw new Error("access event refused");
-        }
-      },
-      runRust: () => {
-        if (verifyAccessEventInCore(keying, pqc, accessEvent) === null) {
-          throw new Error("access event refused");
-        }
-      },
-    },
-    accessManifestOperation(keying, accessManifest),
-    kekStateOperation(keying, kekState),
+      subject: "access event",
+      verify: firstSight(() => verifySignedAccessEvent(accessEvent)),
+      acceptedByCore: () =>
+        verifyAccessEventInCore(keying, pqc, accessEvent) !== null,
+    }),
+    verifyOperation({
+      id: "keying-container.verify-access-manifest",
+      group: "Container access",
+      label: "Verify a container access manifest",
+      iterationsPerSample: 240,
+      subject: "container access manifest",
+      verify: () => verifyContainerAccessManifest(accessManifest),
+      acceptedByCore: () =>
+        verifyAccessManifestInCore(keying, accessManifest) !== null,
+    }),
+    verifyOperation({
+      id: "keying-container.verify-kek-state",
+      group: "Container KEK",
+      label: "Verify a container KEK state (2 user wraps)",
+      iterationsPerSample: 600,
+      subject: "container KEK state",
+      verify: () => verifyContainerKekState(kekState),
+      acceptedByCore: () => verifyKekStateInCore(keying, kekState) !== null,
+    }),
   ];
 }
 

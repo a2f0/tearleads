@@ -24,8 +24,23 @@ import {
   type SuiteContext,
 } from "../suite";
 import { clearVerifiedSignatureCaches } from "./signatureCaches";
+import {
+  accepted,
+  artifact,
+  obligationHolds,
+  obligationsHoldInBatch,
+  refused,
+  WRONG_HASH,
+} from "./verification";
 
 const PRINCIPAL_ID = "benchmark-group";
+
+type PolicySigner = Awaited<ReturnType<typeof createPolicySigner>>;
+
+/** The signers a policy names, as the core reads them beside their keys. */
+function namedSigners({ userId, signingKeyFingerprint }: PolicySigner) {
+  return [{ userId, signingKeyFingerprint }];
+}
 
 /** Three signed states: genesis, a member added, and a routine successor. */
 async function policyChain() {
@@ -73,23 +88,16 @@ function coreVerifier(
 ): () => void {
   const principal = createPrincipalKeyingServiceClient(context.transport);
   const pqc = createPqcClient(context.transport);
-  // The signed state as it crosses: no value of it needs a note.
-  const artifact = { json: JSON.stringify(state), notes: [] };
+  const request = { state: artifact(state), publicKey };
   const verify = (): void => {
-    const { obligations, outcome } = principal.verifySignedPrincipalState({
-      state: artifact,
-      publicKey,
-    });
+    const { obligations, outcome } =
+      principal.verifySignedPrincipalState(request);
     const [obligation] = obligations;
     crossCheck(
       outcome.case === "value" &&
         obligations.length === 1 &&
         obligation !== undefined &&
-        pqc.mlDsa87Verify({
-          signature: obligation.signature,
-          message: obligation.message,
-          publicKey: obligation.publicKey,
-        }).valid,
+        obligationHolds(pqc, obligation),
       "@tearleads/core refuses a signed principal state @tearleads/crypto accepts",
     );
   };
@@ -108,35 +116,21 @@ function coreBundleVerifier(
   context: SuiteContext,
   bundle: PrincipalPolicyBundle,
   expectedReference: ReferencedPrincipalHead,
-  signer: {
-    readonly userId: string;
-    readonly signingKeyFingerprint: string;
-    readonly signingPublicKey: Uint8Array;
-  },
+  signer: PolicySigner,
 ): () => void {
   const principal = createPrincipalKeyingServiceClient(context.transport);
   const pqc = createPqcClient(context.transport);
-  // The bundle as it crosses: no value of it needs a note.
-  const policy = {
-    json: JSON.stringify({
+  const request = {
+    policy: artifact({
       previousStates: bundle.previousStates,
       currentState: bundle.currentState,
       currentProjection: bundle.currentProjection,
       currentGrants: bundle.currentGrants,
-      signers: [
-        {
-          userId: signer.userId,
-          signingKeyFingerprint: signer.signingKeyFingerprint,
-        },
-      ],
+      signers: namedSigners(signer),
       expectedReference,
       localCheckpoint: null,
       currentMemberEnvelopes: bundle.currentMemberEnvelopes,
     }),
-    notes: [],
-  };
-  const request = {
-    policy,
     signerPublicKeys: [signer.signingPublicKey],
     currentArtifacts: true,
     payloadCiphertext: new TextEncoder().encode(
@@ -150,13 +144,7 @@ function coreBundleVerifier(
     crossCheck(
       outcome.case === "value" &&
         obligations.length === states &&
-        pqc.mlDsa87VerifyBatch({
-          items: obligations.map(({ signature, message, publicKey }) => ({
-            signature,
-            message,
-            publicKey,
-          })),
-        }).allValid,
+        obligationsHoldInBatch(pqc, obligations),
       "@tearleads/core refuses a principal policy bundle @tearleads/crypto accepts",
     );
   };
@@ -174,35 +162,22 @@ function coreBundleVerifier(
 function coreHistoryVerifier(
   context: SuiteContext,
   entries: readonly object[],
-  signer: {
-    readonly userId: string;
-    readonly signingKeyFingerprint: string;
-    readonly signingPublicKey: Uint8Array;
-  },
+  signer: PolicySigner,
 ): () => void {
   const principal = createPrincipalKeyingServiceClient(context.transport);
   const pqc = createPqcClient(context.transport);
-  // The page as it crosses: no value of it needs a note.
   const request = {
-    page: {
-      json: JSON.stringify({
-        principalType: "group",
-        principalId: PRINCIPAL_ID,
-        previous: null,
-        latestAuthority: null,
-        entries,
-        signers: [
-          {
-            userId: signer.userId,
-            signingKeyFingerprint: signer.signingKeyFingerprint,
-          },
-        ],
-        references: [],
-        checkpoint: null,
-        indexFrontier: [],
-      }),
-      notes: [],
-    },
+    page: artifact({
+      principalType: "group",
+      principalId: PRINCIPAL_ID,
+      previous: null,
+      latestAuthority: null,
+      entries,
+      signers: namedSigners(signer),
+      references: [],
+      checkpoint: null,
+      indexFrontier: [],
+    }),
     signerPublicKeys: [signer.signingPublicKey],
     more: false,
   };
@@ -213,13 +188,7 @@ function coreHistoryVerifier(
       outcome.case === "value" &&
         outcome.value.index?.root !== undefined &&
         obligations.length === entries.length &&
-        pqc.mlDsa87VerifyBatch({
-          items: obligations.map(({ signature, message, publicKey }) => ({
-            signature,
-            message,
-            publicKey,
-          })),
-        }).allValid,
+        obligationsHoldInBatch(pqc, obligations),
       "@tearleads/core refuses a principal history page @tearleads/crypto accepts",
     );
   };
@@ -272,20 +241,19 @@ async function prepare(
 
   const bundleInCore = coreBundleVerifier(context, bundle.bundle, head, signer);
   const historyInCore = coreHistoryVerifier(context, page.entries, signer);
-  const verifiedBundle = await verifyPrincipalPolicyBundle(bundle);
-  if (!verifiedBundle.ok) throw verifiedBundle.error;
+  await accepted(verifyPrincipalPolicyBundle(bundle));
   crossCheck(
     (await verifyHistory()) &&
       (await verifySignedPrincipalState(third.state, signer.signingPublicKey)),
     "an honest principal policy history or state does not verify",
   );
   crossCheck(
-    !(
-      await verifyPrincipalPolicyBundle({
+    (await refused(
+      verifyPrincipalPolicyBundle({
         ...bundle,
-        expectedReference: { ...head, stateHash: "0".repeat(64) },
-      })
-    ).ok &&
+        expectedReference: { ...head, stateHash: WRONG_HASH },
+      }),
+    )) &&
       !(await verifySignedPrincipalState(
         { ...third.state, signature: second.state.signature },
         signer.signingPublicKey,
