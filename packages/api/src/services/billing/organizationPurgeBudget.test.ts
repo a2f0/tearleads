@@ -7,12 +7,12 @@ import {
   containerMetadataDocuments,
   containers,
   documents,
-  organizationBilling,
 } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import {
   insertDereferencedBlob,
+  markOrganizationDueForPurge,
   registerOrganization,
 } from "../../../test/helpers/organizationPurge";
 import { purgeClaimedOrganizationRemoteData } from "../../workflows/billing/purge/organizationPurge";
@@ -52,10 +52,7 @@ async function countOrganizationPurge(input: {
   for (let index = 0; index < input.extraBlobs; index += 1) {
     await insertDereferencedBlob(organizationId, NOW);
   }
-  await db
-    .update(organizationBilling)
-    .set({ purgeAfter: new Date(NOW.getTime() - 1), status: "disabled" })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  await markOrganizationDueForPurge(organizationId, NOW);
   const claim = await claimOrganizationForPurge(db, organizationId, NOW);
   invariant(claim, "expected purge claim");
   const counter = { statements: 0 };

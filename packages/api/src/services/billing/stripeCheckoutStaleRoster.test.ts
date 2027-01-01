@@ -225,11 +225,18 @@ test("a Pay at a plan the roster has outgrown charges nothing", async () => {
   expect(await checkout(TEAM_5)).toEqual(SECOND_CHECKOUT);
 });
 
+async function startCheckoutAndAddMember(
+  options?: Parameters<typeof fakeStripe>[0],
+) {
+  const stripe = fakeStripe(options);
+  const org = await organizationBuyingThrough(stripe);
+  await org.checkout();
+  await org.addMember();
+  return { ...org, stripe };
+}
+
 test("concurrent retries after a roster change share one replacement", async () => {
-  const stripe = fakeStripe();
-  const { addMember, checkout } = await organizationBuyingThrough(stripe);
-  await checkout();
-  await addMember();
+  const { checkout, stripe } = await startCheckoutAndAddMember();
 
   expect(await Promise.all([checkout(TEAM_5), checkout(TEAM_5)])).toEqual([
     SECOND_CHECKOUT,
@@ -242,10 +249,9 @@ test("concurrent retries after a roster change share one replacement", async () 
 });
 
 test("a retry after a failed void still voids the old checkout", async () => {
-  const stripe = fakeStripe({ failFirstVoid: true });
-  const { addMember, checkout } = await organizationBuyingThrough(stripe);
-  await checkout();
-  await addMember();
+  const { checkout, stripe } = await startCheckoutAndAddMember({
+    failFirstVoid: true,
+  });
 
   await expect(checkout(TEAM_5)).rejects.toMatchObject({ status: 500 });
   expect(statuses(stripe)).toEqual([["sub_1", "incomplete"]]);
@@ -257,10 +263,9 @@ test("a retry after a failed void still voids the old checkout", async () => {
 });
 
 test("a stale checkout whose payment won keeps the conflict", async () => {
-  const stripe = fakeStripe({ refuseVoids: true });
-  const { addMember, checkout } = await organizationBuyingThrough(stripe);
-  await checkout();
-  await addMember();
+  const { checkout, stripe } = await startCheckoutAndAddMember({
+    refuseVoids: true,
+  });
 
   await expect(checkout(TEAM_5)).rejects.toMatchObject({ status: 409 });
   expect(stripe.voids).toEqual(["in_1"]);

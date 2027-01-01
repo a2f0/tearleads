@@ -2,7 +2,6 @@ import { expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   accessManifests,
-  blobAuditObjects,
   blobs,
   containers,
   documentContentWriteHeaders,
@@ -21,12 +20,16 @@ import { uploadBlobObject } from "../../../test/helpers/blobs/blobObjectStore";
 import {
   deleteTestBlob,
   insertDereferencedBlob,
+  insertStagedOrganizationBlob,
+  listOrganizationContainerIds,
+  loadOrganizationGroupIds,
+  markOrganizationDueForPurge,
+  readOrganizationBillingStatus,
   registerOrganization,
 } from "../../../test/helpers/organizationPurge";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "../../adapters/signedMemoryBlobObjectStore";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
-import { sha256Hex } from "../../utils/sha256";
 import {
   finalizeOrganizationPurge,
   purgeClaimedOrganizationRemoteData,
@@ -51,14 +54,7 @@ test("organization purge removes one organization's remote state and retains its
     untouchedOrganizationId,
     new Date(now.getTime() - 7 * 24 * 60 * 60 * 1_000),
   );
-  const [organization] = await db
-    .select({
-      adminGroupId: organizations.adminGroupId,
-      memberGroupId: organizations.memberGroupId,
-    })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId));
-  invariant(organization, "expected organization groups");
+  const organization = await loadOrganizationGroupIds(organizationId);
   await db.insert(groups).values({
     id: untouchedOrganizationId,
     organizationId,
@@ -78,20 +74,11 @@ test("organization purge removes one organization's remote state and retains its
     organization.adminGroupId,
     organization.memberGroupId,
   ];
-  await db
-    .update(organizationBilling)
-    .set({
-      disabledAt: new Date(now.getTime() - 2_000),
-      purgeAfter: new Date(now.getTime() - 1_000),
-      status: "disabled",
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  const purgedContainerIds = (
-    await db
-      .select({ id: containers.id })
-      .from(containers)
-      .where(eq(containers.organizationId, organizationId))
-  ).map((row) => row.id);
+  await markOrganizationDueForPurge(organizationId, now, {
+    disabledAtOffsetMs: 2_000,
+    purgeAfterOffsetMs: 1_000,
+  });
+  const purgedContainerIds = await listOrganizationContainerIds(organizationId);
   expect(purgedContainerIds).not.toEqual([]);
   // Verification markers have no foreign key to the manifests they cover.
   const markedManifests = await db
@@ -277,20 +264,13 @@ test("organization purge does not steal an active deletion lease", async () => {
       organizationIds: [organizationId],
     }),
   ).toEqual({ claimed: 0, failed: 0, purged: 0 });
-  const [billing] = await db
-    .select({ status: organizationBilling.status })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  expect(billing?.status).toBe("deleting");
+  expect(await readOrganizationBillingStatus(organizationId)).toBe("deleting");
 });
 
 test("organization purge fences a worker after an expired lease is reclaimed", async () => {
   const organizationId = await registerOrganization();
   const firstNow = new Date("2026-08-27T12:00:00.000Z");
-  await db
-    .update(organizationBilling)
-    .set({ purgeAfter: new Date(firstNow.getTime() - 1), status: "disabled" })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  await markOrganizationDueForPurge(organizationId, firstNow);
 
   const firstClaim = await claimOrganizationForPurge(
     db,
@@ -326,12 +306,7 @@ test("organization purge fences a worker after an expired lease is reclaimed", a
       now: new Date(firstNow.getTime() + 10 * 60 * 1_000),
     }),
   ).toBeUndefined();
-  expect(
-    await db
-      .select({ id: containers.id })
-      .from(containers)
-      .where(eq(containers.organizationId, organizationId)),
-  ).not.toEqual([]);
+  expect(await listOrganizationContainerIds(organizationId)).not.toEqual([]);
 
   expect(
     await purgeClaimedOrganizationRemoteData({
@@ -359,28 +334,11 @@ test("organization purge fences a worker after an expired lease is reclaimed", a
 test("organization stays deleting until object-store purge work succeeds", async () => {
   const organizationId = await registerOrganization();
   const firstNow = new Date("2026-08-27T12:00:00.000Z");
-  await db
-    .update(organizationBilling)
-    .set({ purgeAfter: new Date(firstNow.getTime() - 1), status: "disabled" })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  const blobId = crypto.randomUUID();
-  const storageKey = `organizations/${organizationId}/blob-stages/${blobId}`;
-  const bytes = "remote organization bytes";
-  await db.insert(blobs).values({
-    id: blobId,
-    storageKey,
-    sha256: await sha256Hex(bytes),
-    byteLength: bytes.length,
-  });
-  await db.insert(blobAuditObjects).values({
-    blobId,
-    byteLength: bytes.length,
-    historicalBytesRetained: false,
-    liveStorageKey: storageKey,
+  await markOrganizationDueForPurge(organizationId, firstNow);
+  const { bytes, storageKey } = await insertStagedOrganizationBlob(
     organizationId,
-    retentionMode: "live_only",
-    sha256: await sha256Hex(bytes),
-  });
+    { bytes: "remote organization bytes" },
+  );
   const objectStore = createMemoryBlobObjectStore();
   await uploadBlobObject(objectStore, storageKey, bytes);
   let failDeletion = true;
@@ -404,11 +362,7 @@ test("organization stays deleting until object-store purge work succeeds", async
   });
   errorSpy.mockRestore();
   expect(firstSummary).toEqual({ claimed: 1, failed: 1, purged: 0 });
-  const [deleting] = await db
-    .select({ status: organizationBilling.status })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  expect(deleting?.status).toBe("deleting");
+  expect(await readOrganizationBillingStatus(organizationId)).toBe("deleting");
 
   expect(
     await runOrganizationPurgeMaintenance(runtime, {
@@ -416,11 +370,7 @@ test("organization stays deleting until object-store purge work succeeds", async
       organizationIds: [organizationId],
     }),
   ).toEqual({ claimed: 1, failed: 0, purged: 1 });
-  const [purged] = await db
-    .select({ status: organizationBilling.status })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  expect(purged?.status).toBe("purged");
+  expect(await readOrganizationBillingStatus(organizationId)).toBe("purged");
 });
 
 test("organization purge batches scopes larger than its SQL limit", async () => {
@@ -445,10 +395,7 @@ test("organization purge batches scopes larger than its SQL limit", async () => 
       })),
     );
   }
-  await db
-    .update(organizationBilling)
-    .set({ purgeAfter: new Date(now.getTime() - 1), status: "disabled" })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  await markOrganizationDueForPurge(organizationId, now);
 
   expect(
     await runOrganizationPurgeMaintenance(createServiceTestRuntime(), {
@@ -456,10 +403,5 @@ test("organization purge batches scopes larger than its SQL limit", async () => 
       organizationIds: [organizationId],
     }),
   ).toEqual({ claimed: 1, failed: 0, purged: 1 });
-  expect(
-    await db
-      .select({ id: containers.id })
-      .from(containers)
-      .where(eq(containers.organizationId, organizationId)),
-  ).toEqual([]);
+  expect(await listOrganizationContainerIds(organizationId)).toEqual([]);
 });
