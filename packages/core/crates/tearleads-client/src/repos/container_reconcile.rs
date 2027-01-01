@@ -7,7 +7,10 @@ pub use super::dormant_metadata::{
     DormantContainerMetadata, clear_dormant_container_metadata,
     list_dormant_container_metadata_by_org, retain_dormant_container_metadata,
 };
-use super::{RepoError, exec_sql, req_i64, req_text};
+use super::{
+    RepoError, exec_changed, exec_sql, query_all, query_first, req_i64, req_text, run_sql,
+    text_binds,
+};
 
 /// Persisted row in `container_metadata_revalidations`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +53,7 @@ pub fn request_container_metadata_revalidation<S: StoragePort + ?Sized>(
             "invalid container metadata revalidation entry",
         ));
     }
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "container_metadata_revalidations"
              (document_id, advertised_update_count, revision, requested_at)
@@ -68,8 +71,7 @@ pub fn request_container_metadata_revalidation<S: StoragePort + ?Sized>(
             SqlValue::Text(entry.revision.clone()),
             SqlValue::Text(entry.requested_at.clone()),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Deletes revalidations of metadata documents that no container names any more.
@@ -101,8 +103,7 @@ pub fn find_container_metadata_revalidation<S: StoragePort + ?Sized>(
 ) -> Result<Option<ContainerMetadataRevalidation>, RepoError> {
     let sql = r#"SELECT document_id, advertised_update_count, revision, requested_at
                  FROM "container_metadata_revalidations" WHERE document_id = ?1"#;
-    let res = exec_sql(storage, sql, vec![SqlValue::Text(document_id.to_owned())])?;
-    res.rows.first().map(parse_meta_reval).transpose()
+    query_first(storage, sql, text_binds(&[document_id]), parse_meta_reval)
 }
 
 /// Lists all pending `container_metadata_revalidations`, ordered by `document_id ASC`.
@@ -112,14 +113,14 @@ pub fn find_container_metadata_revalidation<S: StoragePort + ?Sized>(
 pub fn list_container_metadata_revalidations<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<ContainerMetadataRevalidation>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT document_id, advertised_update_count, revision, requested_at
            FROM "container_metadata_revalidations"
            ORDER BY document_id ASC"#,
         Vec::new(),
-    )?;
-    res.rows.iter().map(parse_meta_reval).collect()
+        parse_meta_reval,
+    )
 }
 
 /// CAS-settles a `container_metadata_revalidations` row matching `expected_revision`.
@@ -131,14 +132,10 @@ pub fn settle_container_metadata_revalidation<S: StoragePort + ?Sized>(
     document_id: &str,
     expected_revision: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "container_metadata_revalidations"
            WHERE document_id = ?1 AND revision = ?2"#,
-        vec![
-            SqlValue::Text(document_id.to_owned()),
-            SqlValue::Text(expected_revision.to_owned()),
-        ],
-    )?;
-    Ok(res.rows_affected > 0)
+        text_binds(&[document_id, expected_revision]),
+    )
 }

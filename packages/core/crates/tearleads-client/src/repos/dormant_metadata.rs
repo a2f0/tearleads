@@ -3,7 +3,8 @@
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_text, run_in_savepoint,
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, query_all, req_text,
+    run_in_savepoint, run_sql, text_binds,
 };
 
 /// Persisted row in `dormant_container_metadata`.
@@ -30,7 +31,7 @@ pub fn retain_dormant_container_metadata<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "retain_dormant_meta", |tx| {
         for row in rows {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "dormant_container_metadata"
                      (container_id, organization_id, retained_at)
@@ -38,11 +39,7 @@ pub fn retain_dormant_container_metadata<S: StoragePort + ?Sized>(
                    ON CONFLICT (container_id) DO UPDATE SET
                      organization_id = excluded.organization_id,
                      retained_at = excluded.retained_at"#,
-                vec![
-                    SqlValue::Text(row.container_id.clone()),
-                    SqlValue::Text(row.organization_id.clone()),
-                    SqlValue::Text(row.retained_at.clone()),
-                ],
+                text_binds(&[&row.container_id, &row.organization_id, &row.retained_at]),
             )?;
         }
         Ok(())
@@ -85,22 +82,20 @@ pub fn list_dormant_container_metadata_by_org<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Vec<DormantContainerMetadata>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT container_id, organization_id, retained_at
            FROM "dormant_container_metadata"
            WHERE organization_id = ?1
            ORDER BY container_id ASC"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
-    )?;
-    let table = "dormant_container_metadata";
-    let mut out = Vec::with_capacity(res.rows.len());
-    for row in &res.rows {
-        out.push(DormantContainerMetadata {
-            container_id: req_text(row, table, "container_id")?,
-            organization_id: req_text(row, table, "organization_id")?,
-            retained_at: req_text(row, table, "retained_at")?,
-        });
-    }
-    Ok(out)
+        text_binds(&[organization_id]),
+        |row| {
+            let table = "dormant_container_metadata";
+            Ok(DormantContainerMetadata {
+                container_id: req_text(row, table, "container_id")?,
+                organization_id: req_text(row, table, "organization_id")?,
+                retained_at: req_text(row, table, "retained_at")?,
+            })
+        },
+    )
 }

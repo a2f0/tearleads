@@ -4,12 +4,12 @@
 //! place, under keys that the members of that place hold. What is sent meanwhile
 //! can be read by them, also if it was written after the move.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 use tearleads_core::canonical::StringSet;
 
 pub use super::intent_cancel_ops::wake_blocked_cancelled_container_moves_in_tx;
 use super::intents::CANCELLED_HOLD_KIND;
-use super::{RepoError, exec_sql, req_text};
+use super::{RepoError, exec_sql, req_text, row_exists, text_binds};
 
 /// Whether a sync pass may send what this device wrote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,7 +304,7 @@ fn waits_for_move<S: StoragePort + ?Sized>(
     own: &str,
     ids: [&str; 3],
 ) -> Result<bool, RepoError> {
-    let found = exec_sql(
+    row_exists(
         storage,
         &format!(
             r#"WITH RECURSIVE above(id) AS (
@@ -325,7 +325,6 @@ fn waits_for_move<S: StoragePort + ?Sized>(
                        AND NOT EXISTS (SELECT 1 FROM above WHERE id = ?3)))
                LIMIT 1"#
         ),
-        ids.map(|id| SqlValue::Text(id.to_owned())).to_vec(),
-    )?;
-    Ok(!found.rows.is_empty())
+        text_binds(&ids),
+    )
 }

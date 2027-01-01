@@ -10,7 +10,9 @@ use crate::persistence::search::parse_hybrid_search_query;
 use crate::ports::{SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
 
-use super::{RepoError, exec_sql, opt_text_bind, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_sql, opt_text_bind, req_i64, req_text, run_in_savepoint, run_sql, text_binds,
+};
 
 /// Searchable container type text indexed in `container_search_fts_word`.
 pub const CONTAINER_SEARCH_TYPE_TEXT: &str = "folder folders";
@@ -82,20 +84,19 @@ fn write_document_fts_rows<S: StoragePort + ?Sized>(
         SqlValue::Text(entry.attachment_text.clone()),
         SqlValue::Text(entry.body_text.clone()),
     ];
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "document_search_fts_trigram" ("document_search_fts_trigram", rowid, title, structured_text, attachment_text, body_text)
            VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
         bindings.clone(),
     )?;
     bindings.push(SqlValue::Text(entry.type_text.clone()));
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "document_search_fts_word" ("document_search_fts_word", rowid, title, structured_text, attachment_text, body_text, type_text)
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
         bindings,
-    )?;
-    Ok(())
+    )
 }
 
 /// Reads the stored search row of `local_id` with its `search_rowid`.
@@ -109,7 +110,7 @@ fn read_document_search_entry<S: StoragePort + ?Sized>(
         r#"SELECT search_rowid, title, structured_text, attachment_text, body_text, type_text,
                   index_version, snapshot_end_version
            FROM "document_search_content" WHERE local_id = ?1"#,
-        vec![SqlValue::Text(local_id.to_owned())],
+        text_binds(&[local_id]),
     )?;
     let Some(row) = stored.rows.first() else {
         return Ok(None);
@@ -127,6 +128,24 @@ fn read_document_search_entry<S: StoragePort + ?Sized>(
         snapshot_end_version: r.req_text("snapshot_end_version"),
     };
     r.finish((rowid, entry)).map(Some)
+}
+
+/// Reads the `search_rowid` that SQLite gave the row just inserted for `id`.
+fn read_inserted_rowid<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    table: &'static str,
+    sql: &str,
+    id: &str,
+) -> Result<i64, RepoError> {
+    let inserted = exec_sql(tx, sql, text_binds(&[id]))?;
+    let row = inserted.rows.first().ok_or_else(|| {
+        RepoError::corrupt_row(
+            table,
+            "search_rowid",
+            "inserted row missing search_rowid".to_owned(),
+        )
+    })?;
+    req_i64(row, table, "search_rowid")
 }
 
 /// Atomically upserts one `document_search_content` row and keeps both
@@ -153,7 +172,7 @@ pub fn upsert_document_search_entry<S: StoragePort + ?Sized>(
                 return Ok(*rowid);
             }
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "document_search_content"
                  (local_id, title, structured_text, attachment_text, body_text, type_text, index_version, snapshot_end_version)
@@ -177,19 +196,12 @@ pub fn upsert_document_search_entry<S: StoragePort + ?Sized>(
         let rowid = if let Some((rowid, _)) = stored {
             rowid
         } else {
-            let inserted = exec_sql(
+            read_inserted_rowid(
                 tx,
+                "document_search_content",
                 r#"SELECT search_rowid FROM "document_search_content" WHERE local_id = ?1"#,
-                vec![SqlValue::Text(entry.local_id.clone())],
-            )?;
-            let row = inserted.rows.first().ok_or_else(|| {
-                RepoError::corrupt_row(
-                    "document_search_content",
-                    "search_rowid",
-                    "inserted row missing search_rowid".to_owned(),
-                )
-            })?;
-            req_i64(row, "document_search_content", "search_rowid")?
+                &entry.local_id,
+            )?
         };
         if reindex {
             write_document_fts_rows(tx, None, rowid, entry)?;
@@ -212,7 +224,7 @@ pub fn delete_document_search_entry<S: StoragePort + ?Sized>(
             return Ok(false);
         };
         write_document_fts_rows(tx, Some(FTS_DELETE), rowid, &stored)?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_search_content" WHERE search_rowid = ?1"#,
             vec![SqlValue::Integer(rowid)],
@@ -221,15 +233,36 @@ pub fn delete_document_search_entry<S: StoragePort + ?Sized>(
     })
 }
 
-/// Runs a hybrid (`unicode61` word + `trigram` substring) FTS5 search over
-/// `document_search_content` using [`parse_hybrid_search_query`].
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn search_documents_hybrid<S: StoragePort + ?Sized>(
+/// Where a hybrid search looks: a content table and its two FTS5 tables, each
+/// with the `bm25` weights of its columns.
+struct HybridSearchSource {
+    content: &'static str,
+    id_column: &'static str,
+    word: (&'static str, &'static str),
+    trigram: (&'static str, &'static str),
+}
+
+const DOCUMENT_SEARCH: HybridSearchSource = HybridSearchSource {
+    content: "document_search_content",
+    id_column: "local_id",
+    word: ("document_search_fts_word", "10.0, 4.0, 3.0, 2.0, 1.0"),
+    trigram: ("document_search_fts_trigram", "10.0, 4.0, 3.0, 2.0"),
+};
+
+const CONTAINER_SEARCH: HybridSearchSource = HybridSearchSource {
+    content: "container_search_content",
+    id_column: "container_id",
+    word: ("container_search_fts_word", "10.0, 1.0"),
+    trigram: ("container_search_fts_trigram", "10.0"),
+};
+
+/// Lists the ids that match whole words, then those that match only a substring,
+/// each once and at most `limit` in all.
+fn search_hybrid<S: StoragePort + ?Sized>(
     storage: &mut S,
     raw_query: &str,
     limit: usize,
+    source: &HybridSearchSource,
 ) -> Result<Vec<String>, RepoError> {
     if limit == 0 {
         return Ok(Vec::new());
@@ -242,50 +275,55 @@ pub fn search_documents_hybrid<S: StoragePort + ?Sized>(
     let mut seen = StringSet::new();
     let mut results = Vec::new();
 
-    if let Some(word_expr) = parsed.word_match_expr {
-        let res = exec_sql(
-            storage,
-            r#"SELECT c.local_id
-               FROM "document_search_fts_word" AS f
-               JOIN "document_search_content" AS c ON c.search_rowid = f.rowid
-               WHERE "document_search_fts_word" MATCH ?1
-               ORDER BY bm25("document_search_fts_word", 10.0, 4.0, 3.0, 2.0, 1.0) ASC, c.local_id ASC
-               LIMIT ?2"#,
-            vec![SqlValue::Text(word_expr), SqlValue::Integer(limit_i64)],
-        )?;
-        for row in &res.rows {
-            let local_id = req_text(row, "document_search_content", "local_id")?;
-            if seen.insert(local_id.clone()) {
-                results.push(local_id);
+    let HybridSearchSource {
+        content, id_column, ..
+    } = *source;
+    for (index, maybe_expr) in [
+        (&source.word, parsed.word_match_expr),
+        (&source.trigram, parsed.trigram_match_expr),
+    ] {
+        if results.len() >= limit {
+            break;
+        }
+        let (table, weights) = index;
+        if let Some(expr) = maybe_expr {
+            let res = exec_sql(
+                storage,
+                &format!(
+                    r#"SELECT c.{id_column}
+                       FROM "{table}" AS f
+                       JOIN "{content}" AS c ON c.search_rowid = f.rowid
+                       WHERE "{table}" MATCH ?1
+                       ORDER BY bm25("{table}", {weights}) ASC, c.{id_column} ASC
+                       LIMIT ?2"#
+                ),
+                vec![SqlValue::Text(expr), SqlValue::Integer(limit_i64)],
+            )?;
+            for row in &res.rows {
+                if results.len() >= limit {
+                    break;
+                }
+                let id = req_text(row, content, id_column)?;
+                if seen.insert(id.clone()) {
+                    results.push(id);
+                }
             }
         }
     }
-
-    if results.len() < limit
-        && let Some(trigram_expr) = parsed.trigram_match_expr
-    {
-        let res = exec_sql(
-            storage,
-            r#"SELECT c.local_id
-               FROM "document_search_fts_trigram" AS f
-               JOIN "document_search_content" AS c ON c.search_rowid = f.rowid
-               WHERE "document_search_fts_trigram" MATCH ?1
-               ORDER BY bm25("document_search_fts_trigram", 10.0, 4.0, 3.0, 2.0) ASC, c.local_id ASC
-               LIMIT ?2"#,
-            vec![SqlValue::Text(trigram_expr), SqlValue::Integer(limit_i64)],
-        )?;
-        for row in &res.rows {
-            if results.len() >= limit {
-                break;
-            }
-            let local_id = req_text(row, "document_search_content", "local_id")?;
-            if seen.insert(local_id.clone()) {
-                results.push(local_id);
-            }
-        }
-    }
-
     Ok(results)
+}
+
+/// Runs a hybrid (`unicode61` word + `trigram` substring) FTS5 search over
+/// `document_search_content` using [`parse_hybrid_search_query`].
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn search_documents_hybrid<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    raw_query: &str,
+    limit: usize,
+) -> Result<Vec<String>, RepoError> {
+    search_hybrid(storage, raw_query, limit, &DOCUMENT_SEARCH)
 }
 
 /// Adds a container's text to both FTS5 tables, or, with [`FTS_DELETE`], drops
@@ -302,20 +340,19 @@ fn write_container_fts_rows<S: StoragePort + ?Sized>(
         SqlValue::Integer(rowid),
         SqlValue::Text(name.to_owned()),
     ];
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "container_search_fts_trigram" ("container_search_fts_trigram", rowid, name)
            VALUES (?1, ?2, ?3)"#,
         bindings.clone(),
     )?;
     bindings.push(SqlValue::Text(type_text.to_owned()));
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "container_search_fts_word" ("container_search_fts_word", rowid, name, type_text)
            VALUES (?1, ?2, ?3, ?4)"#,
         bindings,
-    )?;
-    Ok(())
+    )
 }
 
 /// Drops the stored text of a container from both FTS5 tables and returns its
@@ -328,7 +365,7 @@ fn unindex_container<S: StoragePort + ?Sized>(
     let stored = exec_sql(
         tx,
         r#"SELECT search_rowid, name, type_text FROM "container_search_content" WHERE container_id = ?1"#,
-        vec![SqlValue::Text(container_id.to_owned())],
+        text_binds(&[container_id]),
     )?;
     let Some(row) = stored.rows.first() else {
         return Ok(None);
@@ -353,7 +390,7 @@ pub fn upsert_container_search_entry<S: StoragePort + ?Sized>(
 ) -> Result<i64, RepoError> {
     run_in_savepoint(storage, "upsert_ctr_search", |tx| {
         let rowid = if let Some(rowid) = unindex_container(tx, container_id)? {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"UPDATE "container_search_content"
                    SET source_name = ?2, name = ?3, type_text = ?4
@@ -367,30 +404,23 @@ pub fn upsert_container_search_entry<S: StoragePort + ?Sized>(
             )?;
             rowid
         } else {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "container_search_content" (container_id, source_name, name, type_text)
                    VALUES (?1, ?2, ?3, ?4)"#,
-                vec![
-                    SqlValue::Text(container_id.to_owned()),
-                    SqlValue::Text(source_name.to_owned()),
-                    SqlValue::Text(normalized_name.to_owned()),
-                    SqlValue::Text(CONTAINER_SEARCH_TYPE_TEXT.to_owned()),
-                ],
+                text_binds(&[
+                    container_id,
+                    source_name,
+                    normalized_name,
+                    CONTAINER_SEARCH_TYPE_TEXT,
+                ]),
             )?;
-            let inserted = exec_sql(
+            read_inserted_rowid(
                 tx,
+                "container_search_content",
                 r#"SELECT search_rowid FROM "container_search_content" WHERE container_id = ?1"#,
-                vec![SqlValue::Text(container_id.to_owned())],
-            )?;
-            let row = inserted.rows.first().ok_or_else(|| {
-                RepoError::corrupt_row(
-                    "container_search_content",
-                    "search_rowid",
-                    "inserted row missing search_rowid".to_owned(),
-                )
-            })?;
-            req_i64(row, "container_search_content", "search_rowid")?
+                container_id,
+            )?
         };
         write_container_fts_rows(tx, None, rowid, normalized_name, CONTAINER_SEARCH_TYPE_TEXT)?;
         Ok(rowid)
@@ -410,7 +440,7 @@ pub fn delete_container_search_entry<S: StoragePort + ?Sized>(
         let Some(rowid) = unindex_container(tx, container_id)? else {
             return Ok(false);
         };
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "container_search_content" WHERE search_rowid = ?1"#,
             vec![SqlValue::Integer(rowid)],
@@ -429,55 +459,5 @@ pub fn search_containers_hybrid<S: StoragePort + ?Sized>(
     raw_query: &str,
     limit: usize,
 ) -> Result<Vec<String>, RepoError> {
-    if limit == 0 {
-        return Ok(Vec::new());
-    }
-    let parsed = parse_hybrid_search_query(raw_query);
-    if parsed.is_empty {
-        return Ok(Vec::new());
-    }
-    let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-    let mut seen = StringSet::new();
-    let mut results = Vec::new();
-
-    for (table, bm25_expr, maybe_expr) in [
-        (
-            "container_search_fts_word",
-            r#"bm25("container_search_fts_word", 10.0, 1.0)"#,
-            parsed.word_match_expr,
-        ),
-        (
-            "container_search_fts_trigram",
-            r#"bm25("container_search_fts_trigram", 10.0)"#,
-            parsed.trigram_match_expr,
-        ),
-    ] {
-        if results.len() >= limit {
-            break;
-        }
-        if let Some(expr) = maybe_expr {
-            let res = exec_sql(
-                storage,
-                &format!(
-                    r#"SELECT c.container_id
-                       FROM "{table}" AS f
-                       JOIN "container_search_content" AS c ON c.search_rowid = f.rowid
-                       WHERE "{table}" MATCH ?1
-                       ORDER BY {bm25_expr} ASC, c.container_id ASC
-                       LIMIT ?2"#
-                ),
-                vec![SqlValue::Text(expr), SqlValue::Integer(limit_i64)],
-            )?;
-            for row in &res.rows {
-                if results.len() >= limit {
-                    break;
-                }
-                let id = req_text(row, "container_search_content", "container_id")?;
-                if seen.insert(id.clone()) {
-                    results.push(id);
-                }
-            }
-        }
-    }
-    Ok(results)
+    search_hybrid(storage, raw_query, limit, &CONTAINER_SEARCH)
 }

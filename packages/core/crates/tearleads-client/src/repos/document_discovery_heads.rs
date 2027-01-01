@@ -3,7 +3,10 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::document_discovery::is_discovery_generation_current;
-use super::{RepoError, RowReader, exec_sql, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, RowReader, exec_changed, exec_sql, query_all, query_first, req_i64, req_text,
+    run_in_savepoint, run_sql, text_binds,
+};
 
 /// Cached verified discovery head in `document_discovery_heads`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,10 +46,7 @@ pub fn save_document_discovery_head<S: StoragePort + ?Sized>(
             r#"SELECT manifest_hash, access_epoch
                FROM "document_discovery_heads"
                WHERE document_id = ?1 AND organization_id = ?2"#,
-            vec![
-                SqlValue::Text(head.document_id.clone()),
-                SqlValue::Text(head.organization_id.clone()),
-            ],
+            text_binds(&[&head.document_id, &head.organization_id]),
         )?;
         if let Some(row) = existing.rows.first() {
             let stored_epoch = req_i64(row, "document_discovery_heads", "access_epoch")?;
@@ -67,7 +67,7 @@ pub fn save_document_discovery_head<S: StoragePort + ?Sized>(
                 ));
             }
         }
-        let res = exec_sql(
+        exec_changed(
             tx,
             r#"INSERT INTO "document_discovery_heads"
                  (document_id, organization_id, manifest_hash, access_epoch, links_json)
@@ -83,8 +83,7 @@ pub fn save_document_discovery_head<S: StoragePort + ?Sized>(
                 SqlValue::Integer(head.access_epoch),
                 SqlValue::Text(head.links_json.clone()),
             ],
-        )?;
-        Ok(res.rows_affected > 0)
+        )
     })
 }
 
@@ -99,7 +98,7 @@ pub fn get_document_discovery_head<S: StoragePort + ?Sized>(
     document_id: &str,
     manifest_hash: &str,
 ) -> Result<Option<DocumentDiscoveryHead>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT h.document_id, h.organization_id, h.manifest_hash, h.access_epoch, h.links_json
            FROM "document_discovery_heads" h
@@ -118,23 +117,19 @@ pub fn get_document_discovery_head<S: StoragePort + ?Sized>(
                       OR (c.epoch = h.access_epoch AND c.manifest_hash != h.manifest_hash))
              )
            LIMIT 1"#,
-        vec![
-            SqlValue::Text(document_id.to_owned()),
-            SqlValue::Text(manifest_hash.to_owned()),
-        ],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let mut r = RowReader::new(row, "document_discovery_heads");
-    let rec = DocumentDiscoveryHead {
-        document_id: r.req_text("document_id"),
-        organization_id: r.req_text("organization_id"),
-        manifest_hash: r.req_text("manifest_hash"),
-        access_epoch: r.req_i64("access_epoch"),
-        links_json: r.req_text("links_json"),
-    };
-    Ok(Some(r.finish(rec)?))
+        text_binds(&[document_id, manifest_hash]),
+        |row| {
+            let mut r = RowReader::new(row, "document_discovery_heads");
+            let rec = DocumentDiscoveryHead {
+                document_id: r.req_text("document_id"),
+                organization_id: r.req_text("organization_id"),
+                manifest_hash: r.req_text("manifest_hash"),
+                access_epoch: r.req_i64("access_epoch"),
+                links_json: r.req_text("links_json"),
+            };
+            r.finish(rec)
+        },
+    )
 }
 
 /// Persisted row in `document_listing_revalidations`.
@@ -182,7 +177,7 @@ pub fn request_document_listing_revalidations<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "request_doc_listing_reval", |tx| {
         for req in requests {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "document_listing_revalidations"
                      (local_id, document_id, advertised_update_count,
@@ -237,18 +232,15 @@ pub fn find_document_listing_revalidation<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
 ) -> Result<Option<DocumentListingRevalidation>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT local_id, document_id, advertised_update_count,
                   advertised_access_epoch, revision, requested_at
            FROM "document_listing_revalidations"
            WHERE local_id = ?1 AND document_id = ?2"#,
-        vec![
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(document_id.to_owned()),
-        ],
-    )?;
-    res.rows.first().map(parse_listing_reval).transpose()
+        text_binds(&[local_id, document_id]),
+        parse_listing_reval,
+    )
 }
 
 /// Lists all owed `document_listing_revalidations`, ordered by `document_id ASC, local_id ASC`.
@@ -258,15 +250,15 @@ pub fn find_document_listing_revalidation<S: StoragePort + ?Sized>(
 pub fn list_owed_document_listing_revalidations<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<DocumentListingRevalidation>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT local_id, document_id, advertised_update_count,
                   advertised_access_epoch, revision, requested_at
            FROM "document_listing_revalidations"
            ORDER BY document_id ASC, local_id ASC"#,
         Vec::new(),
-    )?;
-    res.rows.iter().map(parse_listing_reval).collect()
+        parse_listing_reval,
+    )
 }
 
 /// Deletes listing revalidations whose `(local_id, document_id)` is no longer
@@ -306,14 +298,10 @@ pub fn settle_document_listing_revalidation<S: StoragePort + ?Sized>(
     local_id: &str,
     expected_revision: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "document_listing_revalidations"
            WHERE local_id = ?1 AND revision = ?2"#,
-        vec![
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(expected_revision.to_owned()),
-        ],
-    )?;
-    Ok(res.rows_affected > 0)
+        text_binds(&[local_id, expected_revision]),
+    )
 }

@@ -21,7 +21,8 @@ pub use super::verdicts_types::{
     set_document_reconcile_lost_ops,
 };
 use super::{
-    RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, req_text, run_in_savepoint,
+    RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, query_all, query_first,
+    req_text, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Reads the stored `document_sync_progress` row for `(app_kind, local_id)`.
@@ -33,37 +34,33 @@ pub fn get_document_sync_progress<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<Option<DocumentSyncProgress>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT app_kind, local_id, document_id, through_update_id, through_update_count,
                   through_version, judge, pull_judge, pull_sent_cursor, reconcile_lost_ops,
                   own_peer_ids
            FROM "document_sync_progress"
            WHERE app_kind = ?1 AND local_id = ?2"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let mut r = super::RowReader::new(row, "document_sync_progress");
-    let raw_peers = r.opt_text("own_peer_ids").unwrap_or_default();
-    let rec = DocumentSyncProgress {
-        app_kind: r.req_text("app_kind"),
-        local_id: r.req_text("local_id"),
-        document_id: r.req_text("document_id"),
-        through_update_id: r.opt_text("through_update_id"),
-        through_update_count: r.opt_i64("through_update_count"),
-        through_version: r.opt_text("through_version"),
-        judge: r.opt_text("judge"),
-        pull_judge: r.opt_text("pull_judge"),
-        pull_sent_cursor: r.opt_text("pull_sent_cursor"),
-        reconcile_lost_ops: r.req_bool("reconcile_lost_ops"),
-        own_peer_ids: parse_own_peer_ids(&raw_peers),
-    };
-    r.finish(rec).map(Some)
+        text_binds(&[app_kind, local_id]),
+        |row| {
+            let mut r = super::RowReader::new(row, "document_sync_progress");
+            let raw_peers = r.opt_text("own_peer_ids").unwrap_or_default();
+            let rec = DocumentSyncProgress {
+                app_kind: r.req_text("app_kind"),
+                local_id: r.req_text("local_id"),
+                document_id: r.req_text("document_id"),
+                through_update_id: r.opt_text("through_update_id"),
+                through_update_count: r.opt_i64("through_update_count"),
+                through_version: r.opt_text("through_version"),
+                judge: r.opt_text("judge"),
+                pull_judge: r.opt_text("pull_judge"),
+                pull_sent_cursor: r.opt_text("pull_sent_cursor"),
+                reconcile_lost_ops: r.req_bool("reconcile_lost_ops"),
+                own_peer_ids: parse_own_peer_ids(&raw_peers),
+            };
+            r.finish(rec)
+        },
+    )
 }
 
 /// Reads all recorded import-judge void rows (`loro_import`, `loro_metadata`,
@@ -77,22 +74,15 @@ pub fn list_recorded_import_voids<S: StoragePort + ?Sized>(
     local_id: &str,
     judge: &str,
 ) -> Result<Vec<RecordedDocumentVoid>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT update_id, stage, attempts
            FROM "document_void_updates"
            WHERE app_kind = ?1 AND local_id = ?2 AND judge = ?3
              AND stage IN ('loro_import', 'loro_metadata', 'loro_runtime')
            ORDER BY update_id ASC"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(judge.to_owned()),
-        ],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
+        text_binds(&[app_kind, local_id, judge]),
+        |row| {
             let raw_stage = req_text(row, "document_void_updates", "stage")?;
             let stage = DocumentVoidStage::parse(&raw_stage).ok_or_else(|| {
                 RepoError::corrupt_row(
@@ -106,8 +96,8 @@ pub fn list_recorded_import_voids<S: StoragePort + ?Sized>(
                 stage,
                 attempts: opt_i64(row, "document_void_updates", "attempts")?,
             })
-        })
-        .collect()
+        },
+    )
 }
 
 /// Lists all final void update IDs for `document_id` under `judge` across any
@@ -121,7 +111,7 @@ pub fn list_final_void_update_ids<S: StoragePort + ?Sized>(
     document_id: &str,
     judge: &str,
 ) -> Result<Vec<String>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT DISTINCT update_id
            FROM "document_void_updates"
@@ -133,11 +123,8 @@ pub fn list_final_void_update_ids<S: StoragePort + ?Sized>(
             SqlValue::Text(judge.to_owned()),
             SqlValue::Integer(MAX_LORO_RUNTIME_ATTEMPTS),
         ],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| req_text(row, "document_void_updates", "update_id"))
-        .collect()
+        |row| req_text(row, "document_void_updates", "update_id"),
+    )
 }
 
 /// Records the processed cursor for a newly created document's committed seed
@@ -158,10 +145,7 @@ pub fn record_committed_seed_progress<S: StoragePort + ?Sized>(
         let doc_res = exec_sql(
             tx,
             r#"SELECT document_id FROM "documents" WHERE app_kind = ?1 AND local_id = ?2"#,
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-            ],
+            text_binds(&[app_kind, local_id]),
         )?;
         if let Some(row) = doc_res.rows.first()
             && let Some(bound_id) = opt_text(row, "documents", "document_id")?
@@ -172,7 +156,7 @@ pub fn record_committed_seed_progress<S: StoragePort + ?Sized>(
             )));
         }
         let _ = clear_attribution_if_progress_rebound(tx, app_kind, local_id, document_id)?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "document_sync_progress" (
                  app_kind, local_id, document_id, through_update_id, through_update_count,
@@ -188,16 +172,15 @@ pub fn record_committed_seed_progress<S: StoragePort + ?Sized>(
                  pull_sent_cursor = NULL,
                  reconcile_lost_ops = 0,
                  own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END"#,
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(document_id.to_owned()),
-                SqlValue::Text(seed_update_id.to_owned()),
-                SqlValue::Text(frontier_version.to_owned()),
-                SqlValue::Text(judge.to_owned()),
-            ],
-        )?;
-        Ok(())
+            text_binds(&[
+                app_kind,
+                local_id,
+                document_id,
+                seed_update_id,
+                frontier_version,
+                judge,
+            ]),
+        )
     })
 }
 
@@ -219,10 +202,7 @@ pub fn record_document_sync_verdicts<S: StoragePort + ?Sized>(
             r#"SELECT document_id, snapshot_end_version
                FROM "documents"
                WHERE app_kind = ?1 AND local_id = ?2"#,
-            vec![
-                SqlValue::Text(input.app_kind.to_owned()),
-                SqlValue::Text(input.local_id.to_owned()),
-            ],
+            text_binds(&[input.app_kind, input.local_id]),
         )?;
         let Some(doc_row) = doc_res.rows.first() else {
             return Ok(DocumentSyncVerdictOutcome::default());
@@ -263,13 +243,7 @@ fn delete_accepted_voids<S: StoragePort + ?Sized>(
     let batch: Vec<Vec<SqlValue>> = input
         .accepted_update_ids
         .iter()
-        .map(|uid| {
-            vec![
-                SqlValue::Text(input.app_kind.to_owned()),
-                SqlValue::Text(input.local_id.to_owned()),
-                SqlValue::Text(uid.clone()),
-            ]
-        })
+        .map(|uid| text_binds(&[input.app_kind, input.local_id, uid]))
         .collect();
     let _ = tx.exec_many(
         r#"DELETE FROM "document_void_updates"
@@ -289,17 +263,17 @@ fn upsert_void_rows<S: StoragePort + ?Sized>(
             tx,
             r#"SELECT 1 FROM "document_void_updates"
                WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3 AND judge = ?4"#,
-            vec![
-                SqlValue::Text(input.app_kind.to_owned()),
-                SqlValue::Text(input.local_id.to_owned()),
-                SqlValue::Text(voided.update_id.clone()),
-                SqlValue::Text(input.judge.to_owned()),
-            ],
+            text_binds(&[
+                input.app_kind,
+                input.local_id,
+                &voided.update_id,
+                input.judge,
+            ]),
         )?;
         if existed.rows.is_empty() {
             newly_voided.push(voided.update_id.clone());
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "document_void_updates" (
                  app_kind, local_id, document_id, update_id, stage, message,
@@ -396,7 +370,7 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                 input.local_id,
                 input.document_id,
             )?;
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "document_sync_progress" (
                      app_kind, local_id, document_id, pull_judge, pull_sent_cursor
@@ -418,8 +392,7 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                     SqlValue::Text(premise.judge),
                     opt_text_bind(premise.sent_cursor.as_deref()),
                 ],
-            )?;
-            Ok(())
+            )
         }
         CursorTransition::Abandoned => {
             let _ = clear_attribution_if_progress_rebound(
@@ -428,7 +401,7 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                 input.local_id,
                 input.document_id,
             )?;
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"UPDATE "document_sync_progress"
                    SET through_update_id = CASE WHEN document_id = ?3 THEN through_update_id ELSE NULL END,
@@ -441,13 +414,8 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                        reconcile_lost_ops = CASE WHEN document_id = ?3 THEN reconcile_lost_ops ELSE 0 END,
                        own_peer_ids = CASE WHEN document_id = ?3 THEN own_peer_ids ELSE '' END
                    WHERE app_kind = ?1 AND local_id = ?2"#,
-                vec![
-                    SqlValue::Text(input.app_kind.to_owned()),
-                    SqlValue::Text(input.local_id.to_owned()),
-                    SqlValue::Text(input.document_id.to_owned()),
-                ],
-            )?;
-            Ok(())
+                text_binds(&[input.app_kind, input.local_id, input.document_id]),
+            )
         }
         CursorTransition::Advanced {
             drops_other_judges,

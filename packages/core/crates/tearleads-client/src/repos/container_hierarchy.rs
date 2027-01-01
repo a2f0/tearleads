@@ -14,7 +14,7 @@ use super::intents::{
     LocalIntentLane, LocalIntentSyncStatus, LocalSyncNoticeRecord, record_local_sync_notice,
     upsert_local_intent,
 };
-use super::{RepoError, exec_sql};
+use super::{RepoError, run_sql, text_binds};
 
 /// Error message returned when adopted placement forms an unbreakable local cycle.
 pub const ADOPTED_PLACEMENT_CYCLE_ERR: &str =
@@ -162,7 +162,7 @@ pub fn cleanup_document_placement_intents_for_deleted_container<S: StoragePort +
     tx: &mut S,
     container_id: &str,
 ) -> Result<(), RepoError> {
-    let bind = vec![SqlValue::Text(container_id.to_owned())];
+    let bind = text_binds(&[container_id]);
     let touched: Vec<String> = tx
         .exec(&SqlQuery {
             sql: r#"SELECT DISTINCT intent_id FROM "document_intent_link_targets" WHERE container_id = ?1"#
@@ -233,7 +233,7 @@ pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
     tx: &mut S,
     container_id: &str,
 ) -> Result<(), RepoError> {
-    let bind = vec![SqlValue::Text(container_id.to_owned())];
+    let bind = text_binds(&[container_id]);
     for sql in [
         r#"DELETE FROM "document_intent_link_targets"
            WHERE intent_id IN (
@@ -270,7 +270,7 @@ pub fn repoint_unlinked_doc_primary<S: StoragePort + ?Sized>(
         .exec(&SqlQuery {
             sql: r#"SELECT container_id FROM "document_projection" WHERE local_id = ?1 LIMIT 1"#
                 .to_owned(),
-            bindings: vec![SqlValue::Text(local_id.to_owned())],
+            bindings: text_binds(&[local_id]),
         })?
         .rows
         .first()
@@ -298,16 +298,12 @@ pub fn set_container_parent<S: StoragePort + ?Sized>(
     parent_id: &str,
     now_iso: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"UPDATE "containers"
            SET parent_id = ?2, local_updated_at = ?3
            WHERE id = ?1"#,
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(parent_id.to_owned()),
-            SqlValue::Text(now_iso.to_owned()),
-        ],
+        text_binds(&[container_id, parent_id, now_iso]),
     )?;
     let _ = super::intent_cancel_ops::wake_blocked_cancelled_container_moves_in_tx(tx, now_iso)?;
     Ok(())

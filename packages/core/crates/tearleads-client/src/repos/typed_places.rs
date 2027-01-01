@@ -21,16 +21,16 @@ use super::typed_places_sql::{
     ensure_recovery_sentinel, exec_parts, insert_shown_places, narrow_shown_places,
 };
 pub(super) use super::typed_places_sql::{SHOWN_FOLDERS, SHOWN_PLACES_CTE, SHOWN_PLACES_TAIL};
-use super::{RepoError, exec_sql, opt_text_bind, run_in_savepoint};
+use super::{
+    RepoError, exec_changed, exec_sql, opt_text_bind, row_exists, run_in_savepoint, run_sql,
+    text_binds,
+};
 
 const DOCUMENTS: &str = "documents";
 const ONE_DOCUMENT_WORK: &str = "SELECT ?1 k,?2 l";
 
 fn document(app_kind: &str, local_id: &str) -> Vec<SqlValue> {
-    vec![
-        SqlValue::Text(app_kind.to_owned()),
-        SqlValue::Text(local_id.to_owned()),
-    ]
+    text_binds(&[app_kind, local_id])
 }
 
 #[inline]
@@ -98,7 +98,7 @@ pub fn save_signed_place<S: StoragePort + ?Sized>(
             "signed place container id cannot be empty or contain '/'".to_owned(),
         ));
     }
-    let _ = exec_sql(
+    run_sql(
         storage,
         "INSERT INTO container_signed_places(id,parent_id,readers) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,readers=excluded.readers,effective_access_level=CASE WHEN parent_id IS NOT excluded.parent_id THEN NULL ELSE effective_access_level END,direct_access_level=CASE WHEN parent_id IS NOT excluded.parent_id THEN NULL ELSE direct_access_level END,listed_access_level=CASE WHEN parent_id IS NOT excluded.parent_id THEN NULL ELSE listed_access_level END WHERE parent_id IS NOT excluded.parent_id OR readers<>excluded.readers",
         vec![
@@ -176,7 +176,7 @@ fn keep_unsent_places<S: StoragePort + ?Sized>(
     local_id: &str,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "keep_unsent_places", |tx| {
-        let bindings = vec![SqlValue::Text(local_id.to_owned())];
+        let bindings = text_binds(&[local_id]);
         insert_shown_places(tx, UNSENT_BY_P1, &bindings)?;
         ensure_recovery_sentinel(tx, UNSENT_BY_P1, bindings)
     })
@@ -212,7 +212,7 @@ fn document_app_kind<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         "SELECT app_kind FROM documents WHERE local_id=?1 AND app_kind<>'container-metadata' LIMIT 1",
-        vec![SqlValue::Text(local_id.to_owned())],
+        text_binds(&[local_id]),
     )?;
     let Some(row) = res.rows.first() else {
         return Ok(DOCUMENTS.to_owned());
@@ -251,7 +251,7 @@ pub fn choose_folders<S: StoragePort + ?Sized>(
         let mut bindings = doc_args.clone();
         bindings.push(SqlValue::Text(encode_json_string_array(linked)));
         exec_parts(tx, CHOOSE_FOLDERS_PARTS, bindings.clone())?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND container_id NOT IN (SELECT value FROM json_each(?3))",
             bindings,
@@ -285,11 +285,7 @@ pub fn choose_folder_place<S: StoragePort + ?Sized>(
     container_id: &str,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "choose_folder_place", |tx| {
-        exec_parts(
-            tx,
-            CHOOSE_FOLDER_PLACE_PARTS,
-            vec![SqlValue::Text(container_id.to_owned())],
-        )?;
+        exec_parts(tx, CHOOSE_FOLDER_PLACE_PARTS, text_binds(&[container_id]))?;
         let meta_args = document("container-metadata", container_id);
         if delete_recovery_sentinel(tx, meta_args.clone())? {
             insert_shown_places(tx, ONE_DOCUMENT_WORK, &meta_args)?;
@@ -309,12 +305,11 @@ pub fn forget_typed_places<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2",
         document(app_kind, local_id),
-    )?;
-    Ok(())
+    )
 }
 
 /// Clears any provisional `held_path` recorded for `(app_kind, local_id)` while
@@ -329,13 +324,12 @@ pub fn clear_held_place<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "clear_held_place", |tx| {
         let bindings = document(app_kind, local_id);
-        let _ = exec_sql(
+        run_sql(
             tx,
             "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path=''",
             bindings.clone(),
         )?;
-        let _ = exec_sql(tx, CLEAR_HELD_PLACE_SQL, bindings)?;
-        Ok(())
+        run_sql(tx, CLEAR_HELD_PLACE_SQL, bindings)
     })
 }
 
@@ -366,12 +360,11 @@ pub fn would_wait_for_place<S: StoragePort + ?Sized>(
 ) -> Result<bool, RepoError> {
     let mut sql = String::from(WAITS_SELECT_SQL);
     sql.push_str(" LIMIT 1");
-    let res = exec_sql(
+    row_exists(
         storage,
         &sql,
         waits_bindings(app_kind, local_id, signed, author_user_id),
-    )?;
-    Ok(!res.rows.is_empty())
+    )
 }
 
 /// Whether the unsent work of a document has to wait, because somebody new could read it in
@@ -396,12 +389,11 @@ pub fn waits_for_place<S: StoragePort + ?Sized>(
         sql.push_str(
             " ON CONFLICT(app_kind,local_id,container_id) DO UPDATE SET held_path=excluded.held_path",
         );
-        let held = exec_sql(
+        exec_changed(
             tx,
             &sql,
             waits_bindings(app_kind, local_id, signed, author_user_id),
-        )?;
-        Ok(held.rows_affected > 0)
+        )
     })
 }
 
@@ -415,7 +407,7 @@ pub fn recheck_places_in<S: StoragePort + ?Sized>(
     container_id: &str,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "recheck_places_in", |tx| {
-        let bindings = vec![SqlValue::Text(container_id.to_owned())];
+        let bindings = text_binds(&[container_id]);
         let dropped = exec_sql(
             tx,
             "DELETE FROM document_typed_places WHERE path='' AND instr('/'||held_path,'/'||?1||'/')>0",

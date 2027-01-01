@@ -12,7 +12,8 @@ use super::listed_places::{
     SignedAccessInfo, SignedDirectAccess, find_signed_access, record_signed_access_level,
 };
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint,
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text,
+    run_in_savepoint, run_sql, text_binds,
 };
 
 /// Local `documents.app_kind` for per-container metadata CRDT documents.
@@ -303,13 +304,7 @@ pub(super) fn finalize_access_change_side_effects<S: StoragePort + ?Sized>(
     if !updated_levels.is_empty() {
         let meta_updates: Vec<Vec<SqlValue>> = updated_levels
             .iter()
-            .map(|&(cid, level)| {
-                vec![
-                    SqlValue::Text(level.to_owned()),
-                    SqlValue::Text(CONTAINER_METADATA_APP_KIND.to_owned()),
-                    SqlValue::Text(cid.to_owned()),
-                ]
-            })
+            .map(|&(cid, level)| text_binds(&[level, CONTAINER_METADATA_APP_KIND, cid]))
             .collect();
         let meta_affected = tx.exec_many(
             r#"UPDATE "documents"
@@ -364,16 +359,12 @@ pub fn confirm_container_signed_access<S: StoragePort + ?Sized>(
             }
             let prev = normalize_effective_access_level(&existing.effective_access_level);
             if prev != level {
-                let _ = exec_sql(
+                run_sql(
                     tx,
                     r#"UPDATE "containers"
                        SET effective_access_level = ?1, local_updated_at = ?2
                        WHERE id = ?3"#,
-                    vec![
-                        SqlValue::Text(level.to_owned()),
-                        SqlValue::Text(now_iso.to_owned()),
-                        SqlValue::Text(container_id.to_owned()),
-                    ],
+                    text_binds(&[level, now_iso, container_id]),
                 )?;
                 updated_roots.push(container_id.to_owned());
                 seeds.push((container_id, prev));

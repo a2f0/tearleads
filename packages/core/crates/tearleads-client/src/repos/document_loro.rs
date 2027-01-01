@@ -4,8 +4,8 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::verdicts_types::{DocumentVoidStage, MAX_LORO_RUNTIME_ATTEMPTS};
 use super::{
-    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, opt_text,
-    req_text, run_in_savepoint,
+    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_changed, exec_sql, in_placeholders, opt_i64,
+    opt_text, query_all, query_first, req_text, row_exists, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Window kind stored in `document_loro_windows.kind`.
@@ -97,7 +97,7 @@ pub fn list_foreign_loro_windows<S: StoragePort + ?Sized>(
     local_id: &str,
     exclude_lifetime_id: &str,
 ) -> Result<Vec<DocumentLoroWindow>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT app_kind, local_id, lifetime_id, window_id, document_id,
                   update_ids, counts, judge, opened_at, kind
@@ -105,8 +105,8 @@ pub fn list_foreign_loro_windows<S: StoragePort + ?Sized>(
            WHERE app_kind = ?1 AND local_id = ?2 AND lifetime_id != ?3
            ORDER BY lifetime_id ASC"#,
         text_binds(&[app_kind, local_id, exclude_lifetime_id]),
-    )?;
-    res.rows.iter().map(parse_loro_window).collect()
+        parse_loro_window,
+    )
 }
 
 /// Writes a `document_loro_windows` row. A `Read` window unconditionally takes
@@ -148,7 +148,7 @@ pub fn write_loro_window<S: StoragePort + ?Sized>(
                WHERE document_loro_windows.window_id = excluded.window_id"#
         }
     };
-    let res = exec_sql(
+    exec_changed(
         storage,
         sql,
         vec![
@@ -163,8 +163,7 @@ pub fn write_loro_window<S: StoragePort + ?Sized>(
             SqlValue::Text(window.opened_at.clone()),
             SqlValue::Text(window.kind.as_str().to_owned()),
         ],
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// CAS-deletes a Loro window matching `(app_kind, local_id, lifetime_id, window_id)`.
@@ -178,13 +177,12 @@ pub fn delete_own_loro_window<S: StoragePort + ?Sized>(
     lifetime_id: &str,
     window_id: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "document_loro_windows"
            WHERE app_kind = ?1 AND local_id = ?2 AND lifetime_id = ?3 AND window_id = ?4"#,
         text_binds(&[app_kind, local_id, lifetime_id, window_id]),
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// Returns `true` if `lifetime_id` already has any open row in
@@ -196,12 +194,11 @@ pub fn has_open_loro_window_for_lifetime<S: StoragePort + ?Sized>(
     storage: &mut S,
     lifetime_id: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    row_exists(
         storage,
         r#"SELECT 1 FROM "document_loro_windows" WHERE lifetime_id = ?1 LIMIT 1"#,
         text_binds(&[lifetime_id]),
-    )?;
-    Ok(!res.rows.is_empty())
+    )
 }
 
 /// Lists distinct `lifetime_id` values present in `document_loro_windows`
@@ -213,16 +210,13 @@ pub fn list_foreign_loro_window_lifetimes<S: StoragePort + ?Sized>(
     storage: &mut S,
     exclude_lifetime_id: &str,
 ) -> Result<Vec<String>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT DISTINCT lifetime_id FROM "document_loro_windows"
            WHERE lifetime_id != ?1 ORDER BY lifetime_id ASC"#,
         text_binds(&[exclude_lifetime_id]),
-    )?;
-    res.rows
-        .iter()
-        .map(|row| req_text(row, "document_loro_windows", "lifetime_id"))
-        .collect()
+        |row| req_text(row, "document_loro_windows", "lifetime_id"),
+    )
 }
 
 fn exec_loro_windows_for_lifetime<S: StoragePort + ?Sized>(
@@ -287,23 +281,22 @@ pub fn get_loro_isolation<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<Option<DocumentLoroIsolation>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT app_kind, local_id, document_id, suspects
            FROM "document_loro_isolation"
            WHERE app_kind = ?1 AND local_id = ?2"#,
         text_binds(&[app_kind, local_id]),
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let table = "document_loro_isolation";
-    Ok(Some(DocumentLoroIsolation {
-        app_kind: req_text(row, table, "app_kind")?,
-        local_id: req_text(row, table, "local_id")?,
-        document_id: req_text(row, table, "document_id")?,
-        suspects: req_text(row, table, "suspects")?,
-    }))
+        |row| {
+            let table = "document_loro_isolation";
+            Ok(DocumentLoroIsolation {
+                app_kind: req_text(row, table, "app_kind")?,
+                local_id: req_text(row, table, "local_id")?,
+                document_id: req_text(row, table, "document_id")?,
+                suspects: req_text(row, table, "suspects")?,
+            })
+        },
+    )
 }
 
 /// Sets or clears (`None`) `document_loro_isolation` for `(app_kind, local_id)`.
@@ -318,7 +311,7 @@ pub fn set_loro_isolation<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     match isolation {
         Some((document_id, suspects)) => {
-            let _ = exec_sql(
+            run_sql(
                 storage,
                 r#"INSERT INTO "document_loro_isolation"
                      (app_kind, local_id, document_id, suspects)
@@ -330,7 +323,7 @@ pub fn set_loro_isolation<S: StoragePort + ?Sized>(
             )?;
         }
         None => {
-            let _ = exec_sql(
+            run_sql(
                 storage,
                 r#"DELETE FROM "document_loro_isolation"
                    WHERE app_kind = ?1 AND local_id = ?2"#,
@@ -362,7 +355,7 @@ pub fn delete_document_loro_state<S: StoragePort + ?Sized>(
                 bindings.push(SqlValue::Text(id.clone()));
             }
             for table in ["document_loro_windows", "document_loro_isolation"] {
-                let _ = exec_sql(
+                run_sql(
                     tx,
                     &format!(r#"DELETE FROM "{table}" WHERE app_kind = ?1 AND local_id IN ({ph})"#),
                     bindings.clone(),
@@ -390,13 +383,6 @@ pub struct LoroRuntimeAttemptInput<'a> {
     pub message: &'a str,
     /// Current ISO-8601 timestamp.
     pub now_iso: &'a str,
-}
-
-fn text_binds(values: &[&str]) -> Vec<SqlValue> {
-    values
-        .iter()
-        .map(|s| SqlValue::Text((*s).to_owned()))
-        .collect()
 }
 
 /// Records one Loro runtime failure/crash attempt for
@@ -453,21 +439,18 @@ pub fn record_loro_runtime_attempt<S: StoragePort + ?Sized>(
         } else {
             1
         };
-        let mut bindings: Vec<SqlValue> = [
+        let mut bindings = text_binds(&[
             input.app_kind,
             input.local_id,
             input.document_id,
             input.update_id,
             DocumentVoidStage::LoroRuntime.as_str(),
             input.message,
-        ]
-        .into_iter()
-        .map(|s| SqlValue::Text(s.to_owned()))
-        .collect();
+        ]);
         bindings.push(SqlValue::Integer(next_attempts));
         bindings.push(SqlValue::Text(input.judge.to_owned()));
         bindings.push(SqlValue::Text(input.now_iso.to_owned()));
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "document_void_updates" (
                  app_kind, local_id, document_id, update_id, stage, message,

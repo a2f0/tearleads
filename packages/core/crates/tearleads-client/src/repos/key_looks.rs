@@ -2,7 +2,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, req_i64, req_text};
+use super::{RepoError, query_first, req_i64, req_text, run_sql, text_binds};
 
 /// The last finished look at the member keys of one organization.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,17 +30,13 @@ pub fn get_organization_key_look<S: StoragePort + ?Sized>(
     organization_id: &str,
     user_id: &str,
 ) -> Result<Option<OrganizationKeyLook>, RepoError> {
-    let params = [organization_id, user_id].map(|v| SqlValue::Text(v.to_owned()));
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT looked_at_ms, feed_cursor, reasons_json, refusals_json, refused_times
            FROM "organization_key_looks"
            WHERE organization_id = ?1 AND user_id = ?2"#,
-        params.into(),
-    )?;
-    res.rows
-        .first()
-        .map(|row| {
+        text_binds(&[organization_id, user_id]),
+        |row| {
             Ok(OrganizationKeyLook {
                 looked_at_ms: req_i64(row, TABLE, "looked_at_ms")?,
                 feed_cursor: req_text(row, TABLE, "feed_cursor")?,
@@ -48,8 +44,8 @@ pub fn get_organization_key_look<S: StoragePort + ?Sized>(
                 refusals_json: req_text(row, TABLE, "refusals_json")?,
                 refused_times: req_i64(row, TABLE, "refused_times")?,
             })
-        })
-        .transpose()
+        },
+    )
 }
 
 /// Records a finished look in place of the one before.
@@ -71,7 +67,7 @@ pub fn save_organization_key_look<S: StoragePort + ?Sized>(
         SqlValue::Text(look.refusals_json.clone()),
         SqlValue::Integer(look.refused_times),
     ];
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "organization_key_looks"
              (organization_id, user_id, looked_at_ms, feed_cursor, reasons_json,
@@ -84,6 +80,5 @@ pub fn save_organization_key_look<S: StoragePort + ?Sized>(
              refusals_json = excluded.refusals_json,
              refused_times = excluded.refused_times"#,
         bindings,
-    )?;
-    Ok(())
+    )
 }

@@ -8,18 +8,12 @@ use super::documents::{
     REMOTELY_PURGED_REFUSAL_CODE, set_document_sync_failure,
 };
 use super::intents::{CANCELLED_HOLD_KIND, LocalIntentLane, PLACEMENT_RECONCILED_HOLD_KIND};
-use super::{RepoError, exec_sql, req_text};
-use crate::ports::{SqlValue, StoragePort};
+use super::{RepoError, exec_sql, query_all, req_text, row_exists, run_sql, text_binds};
+use crate::ports::StoragePort;
 
 /// Why a document or move that was aimed at the folder does not go out.
 pub const REFUTED_FOLDER_ROLE_MESSAGE: &str =
     "The folder turned out not to be the system folder it was listed as";
-
-fn text_binds(vals: &[&str]) -> Vec<SqlValue> {
-    vals.iter()
-        .map(|s| SqlValue::Text((*s).to_owned()))
-        .collect()
-}
 
 fn query_ids<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -41,8 +35,7 @@ fn write_refuted_role<S: StoragePort + ?Sized>(
     system_slot: &str,
     sql: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(storage, sql, text_binds(&[container_id, system_slot]))?;
-    Ok(())
+    run_sql(storage, sql, text_binds(&[container_id, system_slot]))
 }
 
 /// Remembers the role that a folder lost, for the documents held because of it.
@@ -187,7 +180,7 @@ pub fn list_documents_held_for_role<S: StoragePort + ?Sized>(
     organization_id: &str,
     system_slot: &str,
 ) -> Result<Vec<(String, String)>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT d.local_id, r.container_id FROM "refuted_container_roles" r
            LEFT JOIN "containers" c ON c.id = r.container_id
@@ -209,16 +202,13 @@ pub fn list_documents_held_for_role<S: StoragePort + ?Sized>(
             system_slot,
             REFUTED_FOLDER_ROLE_REFUSAL_CODE,
         ]),
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
+        |row| {
             Ok((
                 req_text(row, "documents", "local_id")?,
                 req_text(row, "refuted_container_roles", "container_id")?,
             ))
-        })
-        .collect()
+        },
+    )
 }
 
 /// Whether some folder in `organization_id` lost `system_slot`, no folder in
@@ -233,7 +223,7 @@ pub fn is_slot_seeking_signed_owner<S: StoragePort + ?Sized>(
     candidate_id: &str,
     system_slot: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    row_exists(
         storage,
         r#"SELECT 1 FROM "refuted_container_roles" r
            LEFT JOIN "containers" c ON c.id = r.container_id
@@ -253,8 +243,7 @@ pub fn is_slot_seeking_signed_owner<S: StoragePort + ?Sized>(
              )
            LIMIT 1"#,
         text_binds(&[organization_id, candidate_id, system_slot]),
-    )?;
-    Ok(!res.rows.is_empty())
+    )
 }
 
 /// Lists confirmed system folders (`container_id`, `organization_id`, `system_slot`)
@@ -267,7 +256,7 @@ pub fn list_confirmed_system_folders_with_held_documents<S: StoragePort + ?Sized
     storage: &mut S,
     app_kind: &str,
 ) -> Result<Vec<(String, String, String)>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT DISTINCT owner.id, owner.organization_id, owner.system_slot
            FROM "refuted_container_roles" r
@@ -314,17 +303,14 @@ pub fn list_confirmed_system_folders_with_held_documents<S: StoragePort + ?Sized
             REFUTED_FOLDER_ROLE_REFUSAL_CODE,
             CONTAINER_METADATA_APP_KIND,
         ]),
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
+        |row| {
             Ok((
                 req_text(row, "containers", "id")?,
                 req_text(row, "containers", "organization_id")?,
                 req_text(row, "containers", "system_slot")?,
             ))
-        })
-        .collect()
+        },
+    )
 }
 
 /// Whether any folder has a lost believed role recorded in `refuted_container_roles`.
@@ -334,12 +320,11 @@ pub fn list_confirmed_system_folders_with_held_documents<S: StoragePort + ?Sized
 pub fn has_believed_refuted_roles<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    row_exists(
         storage,
         r#"SELECT 1 FROM "refuted_container_roles" WHERE is_believed = 1 LIMIT 1"#,
         Vec::new(),
-    )?;
-    Ok(!res.rows.is_empty())
+    )
 }
 
 /// Lists parent folders (and organization roots) of refuted folders whose lost

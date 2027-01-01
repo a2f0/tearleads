@@ -1,7 +1,7 @@
 //! Giving up a file that waits for its upload, or only the upload that was started.
 
-use crate::ports::{SqlValue, StoragePort};
-use crate::repos::{RepoError, exec_sql, run_in_savepoint};
+use crate::ports::StoragePort;
+use crate::repos::{RepoError, exec_sql, run_in_savepoint, run_sql, text_binds};
 
 use super::PendingAttachmentRecord;
 
@@ -14,16 +14,15 @@ pub fn forget_started_uploads<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"UPDATE "document_pending_attachments"
            SET upload_blob_id = NULL, upload_content_key = NULL, upload_iv = NULL,
                upload_content_key_epoch = NULL, upload_part_size = NULL,
                upload_plaintext_sha256 = NULL, upload_stage_id = NULL
            WHERE ?1 = '' OR local_id = ?1"#,
-        vec![SqlValue::Text(local_id.to_owned())],
-    )?;
-    Ok(())
+        text_binds(&[local_id]),
+    )
 }
 
 /// Gives up the upload of `waiting`, and the slot's row for the same file, so
@@ -37,12 +36,12 @@ pub fn give_up_pending_attachment<S: StoragePort + ?Sized>(
     storage: &mut S,
     waiting: &PendingAttachmentRecord,
 ) -> Result<bool, RepoError> {
-    let file = vec![
-        SqlValue::Text(waiting.local_id.clone()),
-        SqlValue::Text(waiting.slot_id.clone()),
-        SqlValue::Text(waiting.storage_key.clone()),
-        SqlValue::Text(waiting.content_sha256.clone()),
-    ];
+    let file = text_binds(&[
+        &waiting.local_id,
+        &waiting.slot_id,
+        &waiting.storage_key,
+        &waiting.content_sha256,
+    ]);
     run_in_savepoint(storage, "give_up_pending_attachment", |tx| {
         let given_up = exec_sql(
             tx,
@@ -51,7 +50,7 @@ pub fn give_up_pending_attachment<S: StoragePort + ?Sized>(
                  AND content_sha256 = ?4"#,
             file.clone(),
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_attachment_blob_projection"
                WHERE local_id = ?1 AND slot_id = ?2 AND storage_key = ?3

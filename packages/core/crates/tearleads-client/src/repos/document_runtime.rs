@@ -12,8 +12,8 @@ pub use super::document_loro::{
     set_loro_isolation, write_loro_window,
 };
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text, req_text,
-    run_in_savepoint,
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text, query_all, req_text,
+    row_exists, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Link operation stored in `document_intent_link_targets.operation`: whether the
@@ -147,31 +147,27 @@ pub fn replace_intent_link_targets<S: StoragePort + ?Sized>(
     targets: &[(IntentLinkOperation, String)],
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "replace_intent_targets", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "document_intent_link_targets" WHERE intent_id = ?1"#,
-            vec![SqlValue::Text(old_intent_id.to_owned())],
+            text_binds(&[old_intent_id]),
         )?;
         if old_intent_id != new_intent_id {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"DELETE FROM "document_intent_link_targets" WHERE intent_id = ?1"#,
-                vec![SqlValue::Text(new_intent_id.to_owned())],
+                text_binds(&[new_intent_id]),
             )?;
         }
         for (op, container_id) in targets {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "document_intent_link_targets"
                      (intent_id, operation, container_id)
                    VALUES (?1, ?2, ?3)
                    ON CONFLICT (intent_id, container_id) DO UPDATE SET
                      operation = excluded.operation"#,
-                vec![
-                    SqlValue::Text(new_intent_id.to_owned()),
-                    SqlValue::Text(op.as_str().to_owned()),
-                    SqlValue::Text(container_id.clone()),
-                ],
+                text_binds(&[new_intent_id, op.as_str(), container_id]),
             )?;
         }
         Ok(())
@@ -190,10 +186,7 @@ pub fn rekey_intent_link_targets<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"UPDATE "document_intent_link_targets" SET intent_id = ?2 WHERE intent_id = ?1"#,
-        vec![
-            SqlValue::Text(old_intent_id.to_owned()),
-            SqlValue::Text(new_intent_id.to_owned()),
-        ],
+        text_binds(&[old_intent_id, new_intent_id]),
     )?;
     Ok(res.rows_affected)
 }
@@ -204,18 +197,13 @@ fn is_document_bound<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
 ) -> Result<bool, RepoError> {
-    let bound = exec_sql(
+    row_exists(
         tx,
         r#"SELECT 1 FROM "documents"
            WHERE app_kind = ?1 AND local_id = ?2 AND document_id = ?3
            LIMIT 1"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(document_id.to_owned()),
-        ],
-    )?;
-    Ok(!bound.rows.is_empty())
+        text_binds(&[app_kind, local_id, document_id]),
+    )
 }
 
 /// Records attachment slot sightings in `document_recorded_attachment_slots`
@@ -244,7 +232,7 @@ pub fn record_attachment_slots<S: StoragePort + ?Sized>(
         let unique: tearleads_core::canonical::StringSet =
             tearleads_core::canonical::StringSet::from_iter(slot_ids.iter().cloned());
         for slot_id in unique {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "document_recorded_attachment_slots"
                      (app_kind, local_id, slot_id, document_id, seen_at)
@@ -283,10 +271,7 @@ pub fn forget_attachment_slots<S: StoragePort + ?Sized>(
         let mut deleted = 0_u64;
         for chunk in slot_ids.chunks(SQLITE_IN_BATCH_SIZE) {
             let ph = in_placeholders(3, chunk.len());
-            let mut bindings = vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-            ];
+            let mut bindings = text_binds(&[app_kind, local_id]);
             for id in chunk {
                 bindings.push(SqlValue::Text(id.clone()));
             }
@@ -320,28 +305,21 @@ pub fn restore_attachment_slots<S: StoragePort + ?Sized>(
         if !is_document_bound(tx, app_kind, local_id, document_id)? {
             return Ok(Vec::new());
         }
-        let scope = vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(document_id.to_owned()),
-        ];
-        let _ = exec_sql(
+        let scope = text_binds(&[app_kind, local_id, document_id]);
+        run_sql(
             tx,
             r#"DELETE FROM "document_recorded_attachment_slots"
                WHERE app_kind = ?1 AND local_id = ?2 AND document_id != ?3"#,
             scope.clone(),
         )?;
-        let res = exec_sql(
+        query_all(
             tx,
             r#"SELECT slot_id FROM "document_recorded_attachment_slots"
                WHERE app_kind = ?1 AND local_id = ?2 AND document_id = ?3
                ORDER BY slot_id ASC"#,
             scope,
-        )?;
-        res.rows
-            .iter()
-            .map(|r| req_text(r, "document_recorded_attachment_slots", "slot_id"))
-            .collect()
+            |r| req_text(r, "document_recorded_attachment_slots", "slot_id"),
+        )
     })
 }
 
@@ -361,16 +339,7 @@ fn update_attachment_repair_requested_at<S: StoragePort + ?Sized>(
            SET attachment_repair_requested_at = ?3
            WHERE app_kind = ?1 AND local_id = ?2"#
     };
-    let _ = exec_sql(
-        storage,
-        sql,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(token.to_owned()),
-        ],
-    )?;
-    Ok(())
+    run_sql(storage, sql, text_binds(&[app_kind, local_id, token]))
 }
 
 /// Durably marks `(app_kind, local_id)` as owing a holder-side missing-blob
@@ -406,10 +375,7 @@ pub fn get_document_attachment_repair_requested<S: StoragePort + ?Sized>(
            FROM "documents"
            WHERE app_kind = ?1 AND local_id = ?2
            LIMIT 1"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
+        text_binds(&[app_kind, local_id]),
     )?;
     match res.rows.first() {
         Some(row) => opt_text(row, "documents", "attachment_repair_requested_at"),
@@ -442,7 +408,7 @@ pub fn list_document_attachment_repairs_requested<S: StoragePort + ?Sized>(
     app_kind: &str,
     limit: i64,
 ) -> Result<Vec<(String, String)>, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT local_id, document_id
            FROM "documents"
@@ -456,14 +422,11 @@ pub fn list_document_attachment_repairs_requested<S: StoragePort + ?Sized>(
             SqlValue::Text(app_kind.to_owned()),
             SqlValue::Integer(limit),
         ],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
+        |row| {
             Ok((
                 req_text(row, "documents", "local_id")?,
                 req_text(row, "documents", "document_id")?,
             ))
-        })
-        .collect()
+        },
+    )
 }

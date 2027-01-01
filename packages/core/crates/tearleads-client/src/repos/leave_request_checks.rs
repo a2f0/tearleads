@@ -1,7 +1,9 @@
 //! Repository for `organization_leave_request_checks`: which pending leave
 //! requests this device verified, and against what.
 
-use super::{RepoError, exec_sql, opt_i64_bind, opt_text_bind, req_text};
+use super::{
+    RepoError, exec_sql, opt_i64_bind, opt_text_bind, query_first, req_text, run_sql, text_binds,
+};
 use crate::ports::{SqlValue, StoragePort};
 
 /// Holds while a check `c` of the directory user `u` still counts: same request,
@@ -68,7 +70,7 @@ pub fn list_unchecked_leave_requests<S: StoragePort + ?Sized>(
         &format!(
             r#"SELECT u.user_id, u.leave_request FROM "organization_read_model_directory_users" u WHERE u.organization_id = ?1 AND u.leave_request IS NOT NULL AND NOT EXISTS ({CURRENT_CHECK_SQL}) ORDER BY u.user_id ASC"#
         ),
-        vec![SqlValue::Text(organization_id.to_owned())],
+        text_binds(&[organization_id]),
     )?;
     let table = "organization_read_model_directory_users";
     res.rows
@@ -114,26 +116,20 @@ pub fn load_verified_leave_request<S: StoragePort + ?Sized>(
     organization_id: &str,
     user_id: &str,
 ) -> Result<Option<String>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         &format!(
             r#"SELECT u.leave_request FROM "organization_read_model_directory_users" u WHERE u.organization_id = ?1 AND u.user_id = ?2 AND u.leave_request IS NOT NULL AND EXISTS ({CURRENT_CHECK_SQL} AND c.genuine = 1)"#
         ),
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-        ],
-    )?;
-    res.rows
-        .first()
-        .map(|row| {
+        text_binds(&[organization_id, user_id]),
+        |row| {
             req_text(
                 row,
                 "organization_read_model_directory_users",
                 "leave_request",
             )
-        })
-        .transpose()
+        },
+    )
 }
 
 /// Remembers the outcome of a check. A later one for the same member replaces it.
@@ -145,7 +141,7 @@ pub fn save_leave_request_check<S: StoragePort + ?Sized>(
     check: &LeaveRequestCheck<'_>,
 ) -> Result<(), RepoError> {
     let text = |value: &str| SqlValue::Text(value.to_owned());
-    let _ = exec_sql(
+    run_sql(
         storage,
         concat!(
             r#"INSERT INTO "organization_leave_request_checks" "#,
@@ -171,6 +167,5 @@ pub fn save_leave_request_check<S: StoragePort + ?Sized>(
             opt_i64_bind(check.device_chain_version),
             SqlValue::Integer(i64::from(check.genuine)),
         ],
-    )?;
-    Ok(())
+    )
 }
