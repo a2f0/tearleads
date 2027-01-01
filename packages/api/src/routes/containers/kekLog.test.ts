@@ -21,6 +21,24 @@ import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit"
 import { buildRootRevokeRequest } from "../../../test/helpers/keyingWriterProjectionRevoke";
 import { registeredUser } from "../../../test/helpers/registerUser";
 
+async function expectKeyringForEpoch(input: {
+  readonly afterKeyEpoch: number;
+  readonly containerId: string;
+  readonly expectedKeyring: unknown;
+  readonly keyringForEpoch: number;
+  readonly token: string;
+}) {
+  const page = await readKekLog(
+    input.containerId,
+    input.token,
+    `?keyringForEpoch=${input.keyringForEpoch}&afterKeyEpoch=${input.afterKeyEpoch}`,
+  );
+  expect(page.epochs[0]?.keyring).toEqual(
+    input.expectedKeyring as ContainerKekLogResponse["epochs"][number]["keyring"],
+  );
+  return page;
+}
+
 test("GET /containers/:containerId/kek-log serves the full rotation log ascending", async () => {
   const owner = await registeredUser();
   const { firstRekey, root, secondRekey } = await rotateRootTwice(owner);
@@ -61,29 +79,25 @@ test("GET /containers/:containerId/kek-log serves the full rotation log ascendin
   });
   // Keyrings are served one per request, for the page's first epoch, so the
   // epoch-2 keyring comes from a cursor positioned at it.
-  const atEpoch2 = await readKekLog(
-    root.kekState.containerId,
-    owner.token,
-    "?keyringForEpoch=2&afterKeyEpoch=1",
-  );
-  expect(atEpoch2.epochs[0]?.keyring).toEqual(
-    firstRekey.request
-      .keyring as ContainerKekLogResponse["epochs"][number]["keyring"],
-  );
+  const atEpoch2 = await expectKeyringForEpoch({
+    afterKeyEpoch: 1,
+    containerId: root.kekState.containerId,
+    expectedKeyring: firstRekey.request.keyring,
+    keyringForEpoch: 2,
+    token: owner.token,
+  });
   expect(atEpoch2.epochs.slice(1).every((e) => e.keyring === null)).toBe(true);
   expect(third?.bridge).toMatchObject({
     predecessorContainerKeyEpochId: firstRekey.kekState.containerKeyEpochId,
     successorContainerKeyEpochId: secondRekey.kekState.containerKeyEpochId,
   });
-  const atEpoch3 = await readKekLog(
-    root.kekState.containerId,
-    owner.token,
-    "?keyringForEpoch=3&afterKeyEpoch=2",
-  );
-  expect(atEpoch3.epochs[0]?.keyring).toEqual(
-    secondRekey.request
-      .keyring as ContainerKekLogResponse["epochs"][number]["keyring"],
-  );
+  await expectKeyringForEpoch({
+    afterKeyEpoch: 2,
+    containerId: root.kekState.containerId,
+    expectedKeyring: secondRekey.request.keyring,
+    keyringForEpoch: 3,
+    token: owner.token,
+  });
 
   // The severed-bridge backstop: every epoch retains its recipient
   // envelopes (group-addressed here, since root access flows through the

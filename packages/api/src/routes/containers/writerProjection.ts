@@ -1,9 +1,10 @@
 import {
+  type HttpOperation,
   operationRoutePath,
   queryContainerWriterProjectionsOperation,
 } from "@tearleads/validators/operation";
-import type { QueryContainerWriterProjectionsWireResponse } from "@tearleads/validators/response";
-import type { MiddlewareHandler } from "hono";
+import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
+import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import { queryContainerWriterProjections } from "../../services/containers/writerProjection";
@@ -14,35 +15,72 @@ import {
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
+import type { SafeParseSchema } from "../../validators/schema";
 import {
   readKnownTransparencyCheckpoints,
   respondToTransparencyProofError,
 } from "../transparency/checkpointHeader";
+import { boxSafeParseSchema } from "./routeHelpers";
 
-interface ContainerWriterProjectionRouteDeps {
+export interface WriterProjectionRouteDeps {
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
 }
 
-export function createContainerWriterProjectionRoute({
-  requireAuth,
-  runtime,
-}: ContainerWriterProjectionRouteDeps) {
+function respondToWriterProjectionError(
+  c: Context<SessionEnv>,
+  error: unknown,
+): Response {
+  const proofResponse = respondToTransparencyProofError(c, error);
+  if (proofResponse) return proofResponse;
+  if (error instanceof PrincipalHistoryContinuation) {
+    return c.json(
+      {
+        code: error.code,
+        committed: false,
+        progressToken: error.progressToken,
+      },
+      202,
+    );
+  }
+  if (error instanceof PrincipalPolicyError && error.status === 503) {
+    return c.json({ error: error.message }, 503);
+  }
+  throw error;
+}
+
+export function createWriterProjectionRoute<TBody extends object, TResponse>(
+  deps: WriterProjectionRouteDeps,
+  operation: Pick<HttpOperation, "method" | "path"> & {
+    readonly body: SafeParseSchema<TBody>;
+    readonly headers: SafeParseSchema<
+      Parameters<typeof readKnownTransparencyCheckpoints>[0]
+    >;
+    readonly responses: { readonly 200: SafeParseSchema<TResponse> };
+  },
+  execute: (
+    runtime: ApiServiceRuntime,
+    request: TBody & {
+      readonly knownCheckpoints: KnownTransparencyCheckpoints | undefined;
+      readonly userId: string;
+    },
+  ) => Promise<TResponse>,
+) {
   const route = new Hono<SessionEnv>();
 
   route.on(
-    queryContainerWriterProjectionsOperation.method,
-    operationRoutePath(queryContainerWriterProjectionsOperation),
-    requireAuth,
-    headersValidator(queryContainerWriterProjectionsOperation.headers),
-    jsonRequestValidator(queryContainerWriterProjectionsOperation.body),
+    operation.method,
+    operationRoutePath(operation),
+    deps.requireAuth,
+    headersValidator(operation.headers),
+    jsonRequestValidator(boxSafeParseSchema(operation.body)),
     async (c) => {
       const session = c.get("session");
       c.header("Cache-Control", "no-store");
       try {
-        return c.json<QueryContainerWriterProjectionsWireResponse>(
-          await queryContainerWriterProjections(runtime, {
-            ...c.req.valid("json"),
+        return c.json<TResponse>(
+          await execute(deps.runtime, {
+            ...c.req.valid("json").value,
             knownCheckpoints: readKnownTransparencyCheckpoints(
               c.req.valid("header"),
             ),
@@ -50,25 +88,20 @@ export function createContainerWriterProjectionRoute({
           }),
         );
       } catch (error) {
-        const proofResponse = respondToTransparencyProofError(c, error);
-        if (proofResponse) return proofResponse;
-        if (error instanceof PrincipalHistoryContinuation) {
-          return c.json(
-            {
-              code: error.code,
-              committed: false,
-              progressToken: error.progressToken,
-            },
-            202,
-          );
-        }
-        if (error instanceof PrincipalPolicyError && error.status === 503) {
-          return c.json({ error: error.message }, 503);
-        }
-        throw error;
+        return respondToWriterProjectionError(c, error);
       }
     },
   );
 
   return route;
+}
+
+export function createContainerWriterProjectionRoute(
+  deps: WriterProjectionRouteDeps,
+) {
+  return createWriterProjectionRoute(
+    deps,
+    queryContainerWriterProjectionsOperation,
+    queryContainerWriterProjections,
+  );
 }
