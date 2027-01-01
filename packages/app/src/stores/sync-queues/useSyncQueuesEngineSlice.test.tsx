@@ -2,19 +2,20 @@ import { afterEach, expect, mock, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
-  createEngineClient,
   type EngineSliceSnapshot,
-  type EngineTransport,
-  type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import {
+  closeMemoryEngineHost,
+  createSliceHostConfig,
+  createSliceSnapshotTransport,
+  EngineHostOnlyProviders,
+  openMemoryEngineHost,
+} from "../../../test/helpers/engine/engineSliceTestHarness";
 import {
   type EngineHostContextValue,
-  EngineProvider,
   useOptionalEngineHost,
 } from "../../providers/engine/EngineProvider";
-import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import { createQueueReadStore } from "./queueReadStore";
 import { useQueueRead } from "./useQueueRead";
 import {
@@ -24,6 +25,20 @@ import {
 } from "./useRecoverySummary";
 
 afterEach(cleanup);
+
+function useOrgRecoverySummary(
+  dbReady: boolean,
+  documentQueries: Pick<ContainerDocumentQueries, "getRecoverySummary">,
+  domainScope: ReturnType<typeof createDomainScope>,
+): RecoverySummaryReadState {
+  return useRecoverySummary({
+    accessibleOrganizationIds: ["org-1"],
+    currentOrganizationId: "org-1",
+    dbReady,
+    documentQueries,
+    domainScope,
+  });
+}
 
 test("useRecoverySummary projects partial live Rust sync-queues slice when legacy SQLite is disabled", async () => {
   let revision = 1;
@@ -66,31 +81,14 @@ test("useRecoverySummary projects partial live Rust sync-queues slice when legac
       refusalCode: "access_revoked",
     },
   ];
-  let pushHandlers: EngineTransportPushHandlers | null = null;
-
-  const transport: EngineTransport = {
-    async close() {},
-    async execute(command) {
-      if (
-        command.method === "getSliceSnapshot" &&
-        command.slice === "sync-queues"
-      ) {
-        const snapshot: EngineSliceSnapshot<"sync-queues"> = {
-          revision,
-          slice: "sync-queues",
-          state: { intents, notices, syncStatus: null },
-        };
-        return { kind: "sliceSnapshot", snapshot };
-      }
-      return { kind: "closed" };
-    },
-    subscribePushEvents(handlers) {
-      pushHandlers = handlers;
-      return () => {
-        pushHandlers = null;
-      };
-    },
-  };
+  const { invalidate, transport } = createSliceSnapshotTransport(
+    "sync-queues",
+    () => ({
+      revision,
+      slice: "sync-queues",
+      state: { intents, notices, syncStatus: null },
+    }),
+  );
 
   const domainScope = createDomainScope();
   const getRecoverySummary = mock(async () => EMPTY_RECOVERY_SUMMARY);
@@ -108,28 +106,19 @@ test("useRecoverySummary projects partial live Rust sync-queues slice when legac
 
   function Probe() {
     captured.host = useOptionalEngineHost();
-    captured.recovery = useRecoverySummary({
-      accessibleOrganizationIds: ["org-1"],
-      currentOrganizationId: "org-1",
-      dbReady: false,
+    captured.recovery = useOrgRecoverySummary(
+      false,
       documentQueries,
       domainScope,
-    });
+    );
     return null;
   }
 
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(transport),
-    wsUrl: "ws://localhost:3001/events",
-  });
-
+  const hostConfig = createSliceHostConfig(transport);
   const view = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <EngineProvider>
-        <Probe />
-      </EngineProvider>
-    </AppHostConfigProvider>,
+    <EngineHostOnlyProviders hostConfig={hostConfig}>
+      <Probe />
+    </EngineHostOnlyProviders>,
   );
 
   // Legacy mode with dbReady=false: not loaded, engineSlice is null.
@@ -138,14 +127,7 @@ test("useRecoverySummary projects partial live Rust sync-queues slice when legac
   expect(captured.recovery?.partial).toBe(false);
 
   // Open Rust engine: recovery projects live sync-queues slice and marks partial=true.
-  await act(async () => {
-    await captured.host?.open({
-      dbName: "sync-queues-slice-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "alice",
-    });
-  });
+  await openMemoryEngineHost(captured.host, "sync-queues-slice-test");
 
   await waitFor(() => {
     expect(captured.recovery?.engineSlice?.status).toBe("ready");
@@ -177,7 +159,7 @@ test("useRecoverySummary projects partial live Rust sync-queues slice when legac
     },
   ];
   act(() => {
-    pushHandlers?.onInvalidateSlices?.(["sync-queues"]);
+    invalidate();
   });
 
   await waitFor(() => {
@@ -194,9 +176,7 @@ test("useRecoverySummary projects partial live Rust sync-queues slice when legac
   });
 
   // Closing the Rust engine clears engineSlice and resets to unloaded legacy state.
-  await act(async () => {
-    await captured.host?.close();
-  });
+  await closeMemoryEngineHost(captured.host);
   await waitFor(() => {
     expect(captured.recovery?.engineSlice).toBeNull();
     expect(captured.recovery?.loaded).toBe(false);
@@ -208,31 +188,14 @@ test("useRecoverySummary projects partial live Rust sync-queues slice when legac
 
 test("useRecoverySummary preserves full SQLite counts when dbReady and useQueueRead deduplicates shared refreshes", async () => {
   let revision = 1;
-  let pushHandlers: EngineTransportPushHandlers | null = null;
-
-  const transport: EngineTransport = {
-    async close() {},
-    async execute(command) {
-      if (
-        command.method === "getSliceSnapshot" &&
-        command.slice === "sync-queues"
-      ) {
-        const snapshot: EngineSliceSnapshot<"sync-queues"> = {
-          revision,
-          slice: "sync-queues",
-          state: { intents: [], notices: [], syncStatus: null },
-        };
-        return { kind: "sliceSnapshot", snapshot };
-      }
-      return { kind: "closed" };
-    },
-    subscribePushEvents(handlers) {
-      pushHandlers = handlers;
-      return () => {
-        pushHandlers = null;
-      };
-    },
-  };
+  const { invalidate, transport } = createSliceSnapshotTransport(
+    "sync-queues",
+    () => ({
+      revision,
+      slice: "sync-queues",
+      state: { intents: [], notices: [], syncStatus: null },
+    }),
+  );
 
   const domainScope = createDomainScope();
   let orphanCount = 7;
@@ -270,13 +233,11 @@ test("useRecoverySummary preserves full SQLite counts when dbReady and useQueueR
 
   function Probe() {
     captured.host = useOptionalEngineHost();
-    captured.recovery = useRecoverySummary({
-      accessibleOrganizationIds: ["org-1"],
-      currentOrganizationId: "org-1",
-      dbReady: true,
+    captured.recovery = useOrgRecoverySummary(
+      true,
       documentQueries,
       domainScope,
-    });
+    );
     const queueA = useQueueRead(queueStore, "db");
     const queueB = useQueueRead(queueStore, "db");
     captured.queueItemsA = queueA.status === "ready" ? queueA.items : [];
@@ -284,18 +245,11 @@ test("useRecoverySummary preserves full SQLite counts when dbReady and useQueueR
     return null;
   }
 
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(transport),
-    wsUrl: "ws://localhost:3001/events",
-  });
-
+  const hostConfig = createSliceHostConfig(transport);
   const view = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <EngineProvider>
-        <Probe />
-      </EngineProvider>
-    </AppHostConfigProvider>,
+    <EngineHostOnlyProviders hostConfig={hostConfig}>
+      <Probe />
+    </EngineHostOnlyProviders>,
   );
 
   await waitFor(() => {
@@ -306,14 +260,7 @@ test("useRecoverySummary preserves full SQLite counts when dbReady and useQueueR
     expect(captured.queueItemsB).toEqual(["read-1"]);
   });
 
-  await act(async () => {
-    await captured.host?.open({
-      dbName: "sync-queues-dual-read-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "alice",
-    });
-  });
+  await openMemoryEngineHost(captured.host, "sync-queues-dual-read-test");
 
   await waitFor(() => {
     expect(captured.recovery?.engineSlice?.status).toBe("ready");
@@ -327,7 +274,7 @@ test("useRecoverySummary preserves full SQLite counts when dbReady and useQueueR
   orphanCount = 4;
   revision = 2;
   act(() => {
-    pushHandlers?.onInvalidateSlices?.(["sync-queues"]);
+    invalidate();
   });
 
   await waitFor(() => {

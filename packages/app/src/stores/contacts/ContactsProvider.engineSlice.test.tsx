@@ -1,27 +1,22 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
-  type ContainerContentsStore,
-  createEngineClient,
-  type EngineSliceSnapshot,
   type EngineSliceStateMap,
-  type EngineTransport,
-  type EngineTransportPushHandlers,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import {
+  closeMemoryEngineHost,
+  createSliceHostConfig,
+  createSliceSnapshotTransport,
+  EngineSliceProviders,
+  openMemoryEngineHost,
+  stubDeviceFirstContainerContents,
+} from "../../../test/helpers/engine/engineSliceTestHarness";
 import {
   type EngineHostContextValue,
-  EngineProvider,
   useOptionalEngineHost,
 } from "../../providers/engine/EngineProvider";
-import { AppCapabilitiesProvider } from "../../providers/host/AppCapabilitiesProvider";
-import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
-import { LocalKeyringLockProvider } from "../../providers/local-keyring/LocalKeyringLockProvider";
-import { LogProvider } from "../../providers/logging/LogProvider";
-import { TearleadsProvider } from "../../providers/sdk/TearleadsProvider";
 import * as UserSystemContainers from "../../providers/system-bootstrap/UserSystemContainersProvider";
-import * as DeviceFirstProvider from "../device-first/DeviceFirstProvider";
 import { ContactsProvider, useContacts } from "./ContactsProvider";
 import type { ContactsStore } from "./contactStore";
 import * as ContactsStoreHook from "./useContactsStoreForContainer";
@@ -34,6 +29,72 @@ afterEach(() => {
     restore();
   }
 });
+
+function createLegacyContactsStoreStub(
+  getSnapshot: () => ReturnType<ContactsStore["getSnapshot"]>,
+): ContactsStore {
+  const unused = async () => undefined;
+  return {
+    addContactAddress: unused,
+    createContact: unused,
+    ensureSelfContact: unused,
+    getContactDocumentStore: unused,
+    getSnapshot,
+    importVerifiedUser: unused,
+    removeContact: unused,
+    removeContactAddress: unused,
+    subscribe: () => () => undefined,
+    updateContact: unused,
+    updateContactAddress: unused,
+    updateRuntime: unused,
+  } as unknown as ContactsStore;
+}
+
+function stubContactsLegacyProviders(input: {
+  readonly contactsStore: ContactsStore;
+  readonly getContainerSnapshot: () => unknown;
+  readonly systemContainers: ReturnType<
+    typeof UserSystemContainers.useUserSystemContainers
+  >;
+}): void {
+  stubDeviceFirstContainerContents(input.getContainerSnapshot, restorers);
+  const sysContainersSpy = spyOn(
+    UserSystemContainers,
+    "useUserSystemContainers",
+  ).mockReturnValue(input.systemContainers);
+  const contactsStoreSpy = spyOn(
+    ContactsStoreHook,
+    "useContactsStoreForContainer",
+  ).mockReturnValue(input.contactsStore);
+  restorers.push(
+    () => sysContainersSpy.mockRestore(),
+    () => contactsStoreSpy.mockRestore(),
+  );
+}
+
+function renderContactsSliceProbe(
+  hostConfig: ReturnType<typeof createSliceHostConfig>,
+) {
+  const captured: {
+    contacts: ReturnType<typeof useContacts> | null;
+    host: EngineHostContextValue | null;
+  } = { contacts: null, host: null };
+
+  function Probe() {
+    captured.host = useOptionalEngineHost();
+    captured.contacts = useContacts();
+    return null;
+  }
+
+  const view = render(
+    <EngineSliceProviders hostConfig={hostConfig}>
+      <ContactsProvider>
+        <Probe />
+      </ContactsProvider>
+    </EngineSliceProviders>,
+  );
+  return { captured, view };
+}
 
 test("ContactsProvider consumes live Rust contacts slice with push invalidations and falls back when closed", async () => {
   let revision = 1;
@@ -54,36 +115,16 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
     },
   ];
   const requestedContainerIds: Array<string | undefined> = [];
-  let pushHandlers: EngineTransportPushHandlers | null = null;
-
-  const transport: EngineTransport = {
-    async close() {},
-    async execute(command) {
-      if (
-        command.method === "getSliceSnapshot" &&
-        command.slice === "contacts"
-      ) {
-        requestedContainerIds.push(command.params?.containerId);
-        const snapshot: EngineSliceSnapshot<"contacts"> = {
-          revision,
-          slice: "contacts",
-          state: { contacts },
-        };
-        return { kind: "sliceSnapshot", snapshot };
-      }
-      return { kind: "closed" };
+  const { invalidate, transport } = createSliceSnapshotTransport(
+    "contacts",
+    (params) => {
+      requestedContainerIds.push(params?.containerId);
+      return { revision, slice: "contacts", state: { contacts } };
     },
-    subscribePushEvents(handlers) {
-      pushHandlers = handlers;
-      return () => {
-        pushHandlers = null;
-      };
-    },
-  };
+  );
 
   const contactsSystemSlot =
     "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-  const unused = async () => undefined;
   const legacyContainerSnapshot = {
     nodes: [
       {
@@ -107,12 +148,6 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
     ],
     ready: true,
   };
-  const legacyContainerStore = {
-    ensureSystemContainer: unused,
-    getSnapshot: () => legacyContainerSnapshot,
-    subscribe: () => () => undefined,
-  } as unknown as ContainerContentsStore;
-
   const legacyContactsSnapshot = {
     entries: [
       {
@@ -128,89 +163,22 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
     ],
     ready: true,
   };
-  const legacyContactsStore = {
-    addContactAddress: unused,
-    createContact: unused,
-    ensureSelfContact: unused,
-    getContactDocumentStore: unused,
-    getSnapshot: () => legacyContactsSnapshot,
-    importVerifiedUser: unused,
-    removeContact: unused,
-    removeContactAddress: unused,
-    subscribe: () => () => undefined,
-    updateContact: unused,
-    updateContactAddress: unused,
-    updateRuntime: unused,
-  } as unknown as ContactsStore;
 
-  const deviceFirstSpy = spyOn(
-    DeviceFirstProvider,
-    "useDeviceFirstContainerContents",
-  ).mockReturnValue({
-    containerStore: legacyContainerStore,
-    documentIndexes: {} as never,
-    reconciler: {} as never,
-    runtime: {} as never,
-    view: {} as never,
-  });
-  const sysContainersSpy = spyOn(
-    UserSystemContainers,
-    "useUserSystemContainers",
-  ).mockReturnValue([
-    {
-      icon: "users",
-      kind: "contacts",
-      name: "Contacts",
-      systemSlot: contactsSystemSlot,
-    } as never,
-  ]);
-  const contactsStoreSpy = spyOn(
-    ContactsStoreHook,
-    "useContactsStoreForContainer",
-  ).mockReturnValue(legacyContactsStore);
-  restorers.push(
-    () => deviceFirstSpy.mockRestore(),
-    () => sysContainersSpy.mockRestore(),
-    () => contactsStoreSpy.mockRestore(),
-  );
-
-  const captured: {
-    contacts: ReturnType<typeof useContacts> | null;
-    host: EngineHostContextValue | null;
-  } = {
-    contacts: null,
-    host: null,
-  };
-
-  function Probe() {
-    captured.host = useOptionalEngineHost();
-    captured.contacts = useContacts();
-    return null;
-  }
-
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(transport),
-    wsUrl: "ws://localhost:3001/events",
+  stubContactsLegacyProviders({
+    contactsStore: createLegacyContactsStoreStub(() => legacyContactsSnapshot),
+    getContainerSnapshot: () => legacyContainerSnapshot,
+    systemContainers: [
+      {
+        icon: "users",
+        kind: "contacts",
+        name: "Contacts",
+        systemSlot: contactsSystemSlot,
+      } as never,
+    ],
   });
 
-  const view = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <ContactsProvider>
-                  <Probe />
-                </ContactsProvider>
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
-  );
+  const hostConfig = createSliceHostConfig(transport);
+  const { captured, view } = renderContactsSliceProbe(hostConfig);
 
   // Legacy mode: engine closed, legacy contacts render.
   expect(captured.contacts?.engineSlice).toBeNull();
@@ -218,14 +186,7 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
     "Legacy",
   ]);
 
-  await act(async () => {
-    await captured.host?.open({
-      dbName: "contacts-slice-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "alice",
-    });
-  });
+  await openMemoryEngineHost(captured.host, "contacts-slice-test");
 
   await waitFor(() => {
     expect(captured.contacts?.engineSlice?.status).toBe("ready");
@@ -268,7 +229,7 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
     },
   ];
   act(() => {
-    pushHandlers?.onInvalidateSlices?.(["contacts"]);
+    invalidate();
   });
 
   await waitFor(() => {
@@ -286,9 +247,7 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
   ]);
 
   // Closing the Rust engine seamlessly falls back to legacy contacts.
-  await act(async () => {
-    await captured.host?.close();
-  });
+  await closeMemoryEngineHost(captured.host);
   expect(captured.contacts?.engineSlice).toBeNull();
   expect(captured.contacts?.entries.map((entry) => entry.firstName)).toEqual([
     "Legacy",
@@ -299,44 +258,32 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
 
 test("ContactsProvider fails closed read-only when legacy store is unready and avoids unfiltered queries on ready legacy tree without Contacts", async () => {
   let sliceQueries = 0;
-  const transport: EngineTransport = {
-    async close() {},
-    async execute(command) {
-      if (
-        command.method === "getSliceSnapshot" &&
-        command.slice === "contacts"
-      ) {
-        sliceQueries += 1;
-        const snapshot: EngineSliceSnapshot<"contacts"> = {
-          revision: 1,
-          slice: "contacts",
-          state: {
-            contacts: [
-              {
-                birthday: "",
-                containerId: null,
-                documentId: "doc-ro",
-                effectiveAccessLevel: null,
-                encapsulationPublicKey: null,
-                firstName: "ReadOnly",
-                isSelf: false,
-                lastName: "Contact",
-                localId: "contact-ro",
-                nickname: "",
-                updatedAt: "2026-01-01T00:00:00Z",
-                userId: null,
-              },
-            ],
+  const { transport } = createSliceSnapshotTransport("contacts", () => {
+    sliceQueries += 1;
+    return {
+      revision: 1,
+      slice: "contacts",
+      state: {
+        contacts: [
+          {
+            birthday: "",
+            containerId: null,
+            documentId: "doc-ro",
+            effectiveAccessLevel: null,
+            encapsulationPublicKey: null,
+            firstName: "ReadOnly",
+            isSelf: false,
+            lastName: "Contact",
+            localId: "contact-ro",
+            nickname: "",
+            updatedAt: "2026-01-01T00:00:00Z",
+            userId: null,
           },
-        };
-        return { kind: "sliceSnapshot", snapshot };
-      }
-      return { kind: "closed" };
-    },
-    subscribePushEvents: () => () => undefined,
-  };
+        ],
+      },
+    };
+  });
 
-  const unused = async () => undefined;
   let containerSnapshot = {
     nodes: [
       {
@@ -351,132 +298,37 @@ test("ContactsProvider fails closed read-only when legacy store is unready and a
     ready: true,
   };
   const unreadyContactsSnapshot = { entries: [], ready: false };
-  const legacyContainerStore = {
-    ensureSystemContainer: unused,
-    getSnapshot: () => containerSnapshot,
-    subscribe: () => () => undefined,
-  } as unknown as ContainerContentsStore;
-  const legacyContactsStore = {
-    addContactAddress: unused,
-    createContact: unused,
-    ensureSelfContact: unused,
-    getContactDocumentStore: unused,
-    getSnapshot: () => unreadyContactsSnapshot,
-    importVerifiedUser: unused,
-    removeContact: unused,
-    removeContactAddress: unused,
-    subscribe: () => () => undefined,
-    updateContact: unused,
-    updateContactAddress: unused,
-    updateRuntime: unused,
-  } as unknown as ContactsStore;
 
-  const deviceFirstSpy = spyOn(
-    DeviceFirstProvider,
-    "useDeviceFirstContainerContents",
-  ).mockReturnValue({
-    containerStore: legacyContainerStore,
-    documentIndexes: {} as never,
-    reconciler: {} as never,
-    runtime: {} as never,
-    view: {} as never,
+  stubContactsLegacyProviders({
+    contactsStore: createLegacyContactsStoreStub(() => unreadyContactsSnapshot),
+    getContainerSnapshot: () => containerSnapshot,
+    systemContainers: [],
   });
-  const sysContainersSpy = spyOn(
-    UserSystemContainers,
-    "useUserSystemContainers",
-  ).mockReturnValue([]);
-  const contactsStoreSpy = spyOn(
-    ContactsStoreHook,
-    "useContactsStoreForContainer",
-  ).mockReturnValue(legacyContactsStore);
-  restorers.push(
-    () => deviceFirstSpy.mockRestore(),
-    () => sysContainersSpy.mockRestore(),
-    () => contactsStoreSpy.mockRestore(),
-  );
 
-  const captured: {
-    contacts: ReturnType<typeof useContacts> | null;
-    host: EngineHostContextValue | null;
-  } = { contacts: null, host: null };
-
-  function Probe() {
-    captured.host = useOptionalEngineHost();
-    captured.contacts = useContacts();
-    return null;
-  }
-
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(transport),
-    wsUrl: "ws://localhost:3001/events",
-  });
+  const hostConfig = createSliceHostConfig(transport);
 
   // Case 1: Ready legacy tree with NO Contacts container -> never queries unfiltered.
-  const view1 = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <ContactsProvider>
-                  <Probe />
-                </ContactsProvider>
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
-  );
-  await act(async () => {
-    await captured.host?.open({
-      dbName: "contacts-no-slot-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "alice",
-    });
-  });
+  const first = renderContactsSliceProbe(hostConfig);
+  await openMemoryEngineHost(first.captured.host, "contacts-no-slot-test");
   expect(sliceQueries).toBe(0);
-  expect(captured.contacts?.engineSlice).toBeNull();
-  view1.unmount();
+  expect(first.captured.contacts?.engineSlice).toBeNull();
+  first.view.unmount();
 
   // Case 2: Rust-engine mode (legacy tree unready, legacy ContactsStore unready) ->
   // Rust contacts render but fail closed read-only (`canWrite: false`).
   containerSnapshot = { nodes: [], ready: false };
-  const view2 = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <ContactsProvider>
-                  <Probe />
-                </ContactsProvider>
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
+  const second = renderContactsSliceProbe(hostConfig);
+  await openMemoryEngineHost(
+    second.captured.host,
+    "contacts-rust-readonly-test",
   );
-  await act(async () => {
-    await captured.host?.open({
-      dbName: "contacts-rust-readonly-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "alice",
-    });
-  });
   await waitFor(() => {
-    expect(captured.contacts?.engineSlice?.status).toBe("ready");
-    expect(captured.contacts?.entries.map((e) => e.firstName)).toEqual([
+    expect(second.captured.contacts?.engineSlice?.status).toBe("ready");
+    expect(second.captured.contacts?.entries.map((e) => e.firstName)).toEqual([
       "ReadOnly",
     ]);
   });
-  expect(captured.contacts?.canWrite).toBe(false);
-  expect(captured.contacts?.entries[0]?.canWrite).toBe(false);
-  view2.unmount();
+  expect(second.captured.contacts?.canWrite).toBe(false);
+  expect(second.captured.contacts?.entries[0]?.canWrite).toBe(false);
+  second.view.unmount();
 });

@@ -82,48 +82,90 @@ test("a replacement identity source is pending on its very first render", async 
   }
 });
 
-test("admission joins a newer equivalent refresh without waiting for a superseded read", async () => {
-  const identity = await identityFor("overlapping-refresh");
-  let read = Promise.resolve(identity);
-  let refresh: () => void = () => undefined;
+function createRefreshableIdentitySource(
+  initialIdentity: CurrentSelfContactIdentity,
+) {
+  let current = true;
+  let read = Promise.resolve(initialIdentity);
+  let notify: () => void = () => undefined;
   const source: SelfContactIdentitySource = {
     availability: "available",
-    isCurrent: () => true,
+    isCurrent: () => current,
     load: () => read,
     subscribe: (listener) => {
-      refresh = listener;
+      notify = listener;
       return () => undefined;
     },
   };
-  const view = renderHook(() => useSelfContactIdentitySource(source));
-  const stale = Promise.withResolvers<CurrentSelfContactIdentity>();
-  let pending: Promise<unknown> | undefined;
+  return {
+    expire: () => {
+      current = false;
+    },
+    getRead: () => read,
+    refresh: (nextRead?: Promise<CurrentSelfContactIdentity>) => {
+      if (nextRead) read = nextRead;
+      notify();
+    },
+    source,
+  };
+}
+
+async function startPendingRefreshAdmission(
+  identity: CurrentSelfContactIdentity,
+  admissionValue: string,
+) {
+  const controller = createRefreshableIdentitySource(identity);
+  const view = renderHook(() =>
+    useSelfContactIdentitySource(controller.source),
+  );
+  const deferred = Promise.withResolvers<CurrentSelfContactIdentity>();
   let calls = 0;
-  try {
-    await act(async () => {
-      await read;
-    });
-    const retained = view.result.current;
-    if (retained.status !== "ready")
-      throw new Error("Identity did not resolve");
-    await act(async () => {
-      read = stale.promise;
-      refresh();
-    });
-    pending = retained.runWhenCurrent(() => {
+  await act(async () => {
+    await controller.getRead();
+  });
+  const retained = view.result.current;
+  if (retained.status !== "ready") throw new Error("Identity did not resolve");
+  await act(async () => {
+    controller.refresh(deferred.promise);
+  });
+  const startAdmission = () =>
+    retained.runWhenCurrent(() => {
       calls += 1;
-      return "admitted";
+      return admissionValue;
     });
-    expect(calls).toBe(0);
+  return {
+    controller,
+    deferred,
+    getCalls: () => calls,
+    retained,
+    startAdmission,
+    view,
+  };
+}
+
+test("admission joins a newer equivalent refresh without waiting for a superseded read", async () => {
+  const identity = await identityFor("overlapping-refresh");
+  const {
+    controller,
+    deferred: stale,
+    getCalls,
+    retained,
+    startAdmission,
+    view,
+  } = await startPendingRefreshAdmission(identity, "admitted");
+  let pending: Promise<unknown> | undefined;
+  try {
+    pending = startAdmission();
+    expect(getCalls()).toBe(0);
     await act(async () => {
-      read = Promise.resolve({
+      const nextRead = Promise.resolve({
         ...identity,
         localIds: new Set(identity.localIds),
       });
-      refresh();
-      await read;
+      controller.refresh(nextRead);
+      await nextRead;
     });
-    expect(calls).toBe(1);
+    expect(getCalls()).toBe(1);
     expect(await pending).toBe("admitted");
     expect(retained.isCurrent()).toBe(true);
     await act(async () => {
@@ -195,57 +237,37 @@ test("equivalent metadata refreshes preserve the published identity view", async
 for (const outcome of ["failed", "unmounted", "expired"] as const) {
   test(`${outcome} refresh releases admission without reviving its authority`, async () => {
     const identity = await identityFor(`refresh-${outcome}`);
-    let current = true;
-    let read = Promise.resolve(identity);
-    let refresh: () => void = () => undefined;
-    const source: SelfContactIdentitySource = {
-      availability: "available",
-      isCurrent: () => current,
-      load: () => read,
-      subscribe: (listener) => {
-        refresh = listener;
-        return () => undefined;
-      },
-    };
-    const view = renderHook(() => useSelfContactIdentitySource(source));
-    const held = Promise.withResolvers<CurrentSelfContactIdentity>();
+    const {
+      controller,
+      deferred: held,
+      getCalls,
+      retained,
+      startAdmission,
+      view,
+    } = await startPendingRefreshAdmission(identity, "written");
     let pending: Promise<unknown> | undefined;
-    let calls = 0;
     try {
-      await act(async () => {
-        await read;
-      });
-      const retained = view.result.current;
-      if (retained.status !== "ready")
-        throw new Error("Identity did not resolve");
-      await act(async () => {
-        read = held.promise;
-        refresh();
-      });
       expect(view.result.current.status).toBe("ready");
-      pending = retained.runWhenCurrent(() => {
-        calls += 1;
-        return "written";
-      });
-      expect(calls).toBe(0);
+      pending = startAdmission();
+      expect(getCalls()).toBe(0);
       await act(async () => {
         if (outcome === "failed")
           held.reject(new Error("Metadata read failed"));
         else if (outcome === "unmounted") view.unmount();
         else {
-          current = false;
-          refresh();
+          controller.expire();
+          controller.refresh();
         }
       });
       expect(await pending).toBeNull();
-      expect(calls).toBe(0);
+      expect(getCalls()).toBe(0);
       expect(retained.isCurrent()).toBe(false);
       if (outcome === "failed") {
         expect(view.result.current.status).toBe("failed");
         await act(async () => {
-          read = Promise.resolve(identity);
-          refresh();
-          await read;
+          const recovered = Promise.resolve(identity);
+          controller.refresh(recovered);
+          await recovered;
         });
         expect(view.result.current.status).toBe("ready");
         expect(retained.isCurrent()).toBe(false);

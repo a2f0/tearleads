@@ -1,33 +1,31 @@
 import { spyOn } from "bun:test";
-import {
-  type ContainerContentsStore,
-  createEngineClient,
-  type EngineClientCommand,
-  type EngineClientCommandResult,
-  type EngineSliceSnapshot,
-  type EngineSliceStateMap,
-  type EngineTransport,
-  type EngineTransportPushHandlers,
+import type {
+  ContainerContentsStore,
+  EngineClientCommand,
+  EngineClientCommandResult,
+  EngineSliceSnapshot,
+  EngineSliceStateMap,
+  EngineTransport,
+  EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
-import { act, render } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
   type EngineHostContextValue,
-  EngineProvider,
   useOptionalEngineHost,
 } from "../../../src/providers/engine/EngineProvider";
-import { AppCapabilitiesProvider } from "../../../src/providers/host/AppCapabilitiesProvider";
-import { AppHostConfigProvider } from "../../../src/providers/host/AppHostConfigProvider";
-import { LocalKeyringLockProvider } from "../../../src/providers/local-keyring/LocalKeyringLockProvider";
-import { LogProvider } from "../../../src/providers/logging/LogProvider";
-import { TearleadsProvider } from "../../../src/providers/sdk/TearleadsProvider";
 import * as UserSystemContainers from "../../../src/providers/system-bootstrap/UserSystemContainersProvider";
 import * as DeviceFirstProvider from "../../../src/stores/device-first/DeviceFirstProvider";
 import {
   ExplorerProvider,
   useExplorer,
 } from "../../../src/stores/explorer/ExplorerProvider";
-import { createHostConfigForTest } from "../testHostConfig";
+import {
+  closeMemoryEngineHost,
+  createSliceHostConfig,
+  EngineSliceProviders,
+  openMemoryEngineHost,
+} from "../engine/engineSliceTestHarness";
 
 function createExplorerSliceSnapshotResult(
   revision: number,
@@ -99,46 +97,19 @@ export function renderExplorerEngineHost(options: {
     return null;
   }
 
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(options.transport),
-    wsUrl: "ws://localhost:3001/events",
-  });
+  const hostConfig = createSliceHostConfig(options.transport);
 
   const view = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <HostProbe />
-                {options.children}
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
+    <EngineSliceProviders hostConfig={hostConfig}>
+      <HostProbe />
+      {options.children}
+    </EngineSliceProviders>,
   );
 
   return {
     capturedHost: captured,
-    closeEngine: async () => {
-      await act(async () => {
-        await captured.host?.close();
-      });
-    },
-    openEngine: async (dbName: string) => {
-      await act(async () => {
-        await captured.host?.open({
-          dbName,
-          key: "k",
-          persistence: "memory",
-          scopeKey: "alice",
-        });
-      });
-    },
+    closeEngine: () => closeMemoryEngineHost(captured.host),
+    openEngine: (dbName: string) => openMemoryEngineHost(captured.host, dbName),
     unmount: () => {
       view.unmount();
     },

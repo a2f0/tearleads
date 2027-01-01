@@ -25,26 +25,31 @@ const CURRENT_SELF_IDENTITY = {
   runWhenCurrent: async (work) => work(),
 } satisfies SelfContactIdentityView;
 
+function viewerContactLabel(
+  overrides: Partial<
+    Parameters<typeof getViewerRelativeContactDocumentLabel>[0]
+  > = {},
+): string {
+  return getViewerRelativeContactDocumentLabel({
+    currentSigningFingerprint: FINGERPRINT,
+    currentUserId: USER_ID,
+    documentKind: "contact",
+    fallbackLabel: USER_ID,
+    localId: SELF_LOCAL_ID,
+    ...overrides,
+  });
+}
+
 test("resolves the unnamed self-contact to You when matched by fingerprint", () => {
   // Unnamed self-contacts project their userId (a UUID) as the title, so the
   // detail header would otherwise show the raw UUID.
-  expect(
-    getViewerRelativeContactDocumentLabel({
-      currentSigningFingerprint: FINGERPRINT,
-      currentUserId: USER_ID,
-      documentKind: "contact",
-      fallbackLabel: USER_ID,
-      localId: SELF_LOCAL_ID,
-    }),
-  ).toBe("You");
+  expect(viewerContactLabel()).toBe("You");
 });
 
 test("does not infer self identity from a userId-shaped local id", () => {
   expect(
-    getViewerRelativeContactDocumentLabel({
+    viewerContactLabel({
       currentSigningFingerprint: null,
-      currentUserId: USER_ID,
-      documentKind: "contact",
       fallbackLabel: "Untitled contact",
       localId: USER_ID,
     }),
@@ -54,12 +59,8 @@ test("does not infer self identity from a userId-shaped local id", () => {
 test("resolves a recovered self-contact whose local id is the remote document id", () => {
   const recoveredLocalId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
   expect(
-    getViewerRelativeContactDocumentLabel({
-      currentSigningFingerprint: FINGERPRINT,
+    viewerContactLabel({
       currentSelfContactLocalId: recoveredLocalId,
-      currentUserId: USER_ID,
-      documentKind: "contact",
-      fallbackLabel: USER_ID,
       localId: recoveredLocalId,
     }),
   ).toBe("You");
@@ -67,47 +68,28 @@ test("resolves a recovered self-contact whose local id is the remote document id
 
 test("does not infer self identity from a contact named as the current user id", () => {
   expect(
-    getViewerRelativeContactDocumentLabel({
-      currentSigningFingerprint: FINGERPRINT,
+    viewerContactLabel({
       currentSelfContactLocalId: "recovered-self-contact",
-      currentUserId: USER_ID,
-      documentKind: "contact",
-      fallbackLabel: USER_ID,
       localId: "another-contact",
     }),
   ).toBe(USER_ID);
 });
 
 test("resolves an empty self-contact fallback to You", () => {
-  expect(
-    getViewerRelativeContactDocumentLabel({
-      currentSigningFingerprint: FINGERPRINT,
-      currentUserId: null,
-      documentKind: "contact",
-      fallbackLabel: "",
-      localId: SELF_LOCAL_ID,
-    }),
-  ).toBe("You");
+  expect(viewerContactLabel({ currentUserId: null, fallbackLabel: "" })).toBe(
+    "You",
+  );
 });
 
 test("keeps a named self-contact's own name instead of You", () => {
-  expect(
-    getViewerRelativeContactDocumentLabel({
-      currentSigningFingerprint: FINGERPRINT,
-      currentUserId: USER_ID,
-      documentKind: "contact",
-      fallbackLabel: "Ada Lovelace",
-      localId: SELF_LOCAL_ID,
-    }),
-  ).toBe("Ada Lovelace");
+  expect(viewerContactLabel({ fallbackLabel: "Ada Lovelace" })).toBe(
+    "Ada Lovelace",
+  );
 });
 
 test("passes through another contact's label unchanged", () => {
   expect(
-    getViewerRelativeContactDocumentLabel({
-      currentSigningFingerprint: FINGERPRINT,
-      currentUserId: USER_ID,
-      documentKind: "contact",
+    viewerContactLabel({
       fallbackLabel: "other-user-uuid",
       localId: "other-local-id",
     }),
@@ -115,15 +97,7 @@ test("passes through another contact's label unchanged", () => {
 });
 
 test("does not relabel non-contact documents even at the self local id", () => {
-  expect(
-    getViewerRelativeContactDocumentLabel({
-      currentSigningFingerprint: FINGERPRINT,
-      currentUserId: USER_ID,
-      documentKind: "note",
-      fallbackLabel: USER_ID,
-      localId: SELF_LOCAL_ID,
-    }),
-  ).toBe(USER_ID);
+  expect(viewerContactLabel({ documentKind: "note" })).toBe(USER_ID);
 });
 
 function contactEntry(
