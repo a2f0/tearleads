@@ -63,20 +63,30 @@ test("runs every item when all succeed, never exceeding the parallelism", async 
   expect(log.peak()).toBe(2);
 });
 
-test("starts nothing after a failure but lets in-flight items finish", async () => {
+async function runSlowThenAbort(
+  abortedStep: Omit<Step, "release">,
+  trailingIds: readonly string[],
+) {
   const log = recorder();
   const slow = gate();
   const steps: Step[] = [
     { id: "slow", release: slow.release },
-    { fail: true, id: "fails", release: released() },
-    { id: "never-1", release: released() },
-    { id: "never-2", release: released() },
+    { ...abortedStep, release: released() },
+    ...trailingIds.map((id) => ({ id, release: released() })),
   ];
 
   const pool = runFailFastPool(steps, 2, log.run, label);
   await Bun.sleep(0);
   slow.open();
   const failures = await pool;
+  return { failures, log };
+}
+
+test("starts nothing after a failure but lets in-flight items finish", async () => {
+  const { failures, log } = await runSlowThenAbort(
+    { fail: true, id: "fails" },
+    ["never-1", "never-2"],
+  );
 
   expect(failures).toEqual(["fails failed"]);
   expect(log.started).toEqual(["slow", "fails"]);
@@ -84,18 +94,10 @@ test("starts nothing after a failure but lets in-flight items finish", async () 
 });
 
 test("records a thrown error as a failure and stops starting items", async () => {
-  const log = recorder();
-  const slow = gate();
-  const steps: Step[] = [
-    { id: "slow", release: slow.release },
-    { id: "boom", release: released(), throws: true },
-    { id: "never", release: released() },
-  ];
-
-  const pool = runFailFastPool(steps, 2, log.run, label);
-  await Bun.sleep(0);
-  slow.open();
-  const failures = await pool;
+  const { failures, log } = await runSlowThenAbort(
+    { id: "boom", throws: true },
+    ["never"],
+  );
 
   expect(failures).toEqual(["boom could not run: Error: boom exploded"]);
   expect(log.started).toEqual(["slow", "boom"]);

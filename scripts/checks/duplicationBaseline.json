@@ -243,9 +243,6 @@
     "packages/validators/src/schemaDescriptions": 1931,
     "packages/validators/src/util": 129,
     "packages/website/src": 129,
-    "scripts/checks": 351,
-    "scripts/localstack": 108,
-    "scripts/protocol": 157,
     "terraform/scripts": 258
   }
 }
