@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import { validateResourceDrift } from "./softResetDrift";
-import { bucketLocationDrift } from "./softResetDrift.testUtils";
+import {
+  bucketLocationDrift,
+  expectStorageDriftGuards,
+  INVALID_AFTER_UNKNOWN_SHAPES,
+} from "./softResetDrift.testUtils";
 
 const message = "Terraform drift requires manual reconciliation.";
 
@@ -9,12 +13,7 @@ test("storage accepts an omitted unknown marker but refuses explicit unknown sha
   Reflect.deleteProperty(drift.change, "after_unknown");
   expect(() => validateResourceDrift([drift], "storage")).not.toThrow();
   for (const value of [
-    undefined,
-    null,
-    true,
-    false,
-    [],
-    "{}",
+    ...INVALID_AFTER_UNKNOWN_SHAPES,
     { location: true },
     { id: false },
   ]) {
@@ -101,44 +100,12 @@ test("storage compares nested policy, serialized bytes and removed properties", 
   expect(() => validateResourceDrift([drift], "storage")).not.toThrow();
 });
 
-test("storage exception is limited to its stack", () => {
-  expect(() =>
-    validateResourceDrift([bucketLocationDrift()], "postgres"),
-  ).toThrow(message);
-});
-
-test("storage exception is limited to the exact application address", () => {
-  for (const address of [
+test("storage exception is limited to its stack, managed address, and update action", () => {
+  expectStorageDriftGuards(bucketLocationDrift, [
     "cloudflare_r2_bucket.downloads",
     "module.other.cloudflare_r2_bucket.blobs",
     "cloudflare_account_token.objects",
-  ]) {
-    const drift = bucketLocationDrift();
-    drift.address = address;
-    expect(() => validateResourceDrift([drift], "storage")).toThrow(message);
-  }
-});
-
-test("storage exception requires managed mode", () => {
-  const drift = bucketLocationDrift();
-  drift.mode = "data";
-  expect(() => validateResourceDrift([drift], "storage")).toThrow(message);
-});
-
-test("storage exception requires only an update action", () => {
-  for (const actions of [
-    ["create"],
-    ["delete"],
-    ["delete", "create"],
-    ["create", "delete"],
-    ["read"],
-    ["update", "no-op"],
-    [],
-  ]) {
-    const drift = bucketLocationDrift();
-    drift.change.actions = actions;
-    expect(() => validateResourceDrift([drift], "storage")).toThrow(message);
-  }
+  ]);
 });
 
 test("storage accepts only equivalent known location codes with changed casing", () => {

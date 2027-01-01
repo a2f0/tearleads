@@ -252,7 +252,6 @@
     "packages/website/src": 129,
     "scripts/architecture": 1277,
     "scripts/checks": 351,
-    "scripts/deploy/softReset": 344,
     "scripts/localstack": 108,
     "scripts/protocol": 157,
     "terraform/scripts": 258
