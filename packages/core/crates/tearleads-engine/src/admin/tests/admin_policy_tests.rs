@@ -9,18 +9,14 @@ use super::admin_policy_history_tests::{
     ALICE, BOB, GROUP_ID as ADMIN_GRP, MEMBER_GRP, ORG_ID, SIGNED_AT,
 };
 use crate::admin::policy_mutations::{
-    AuthoredPolicyRequestRef, PolicyMutationResponseWire, SignPrincipalPolicyInput,
-    assert_principal_policy_mutation_receipt, compute_authored_policy_head,
-    sign_principal_policy_request, unwrap_principal_secret_with_key,
-    wrap_principal_secret_for_members,
-};
-use crate::admin::policy_mutations_ops::{
-    AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput, InitialOrgPolicyInput,
-    OrgDirectorySuccessorInput, RemoveGroupMemberInput, build_add_group_member_policy,
-    build_initial_group_policy, build_initial_organization_policy,
+    AddGroupMemberInput, AuthoredPolicyRequestRef, GroupPolicyUpdateContext,
+    InitialGroupPolicyInput, InitialOrgPolicyInput, OrgDirectorySuccessorInput,
+    PolicyMutationResponseWire, RemoveGroupMemberInput, assert_principal_policy_mutation_receipt,
+    build_add_group_member_policy, build_initial_group_policy, build_initial_organization_policy,
     build_organization_directory_successor_policy, build_remove_group_member_policy,
     build_revoke_group_container_grant_policy, build_rotate_group_key_policy,
-    build_set_group_container_grant_policy,
+    build_set_group_container_grant_policy, compute_authored_policy_head,
+    unwrap_principal_secret_with_key,
 };
 use crate::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, OrganizationAuthorityDescriptor,
@@ -222,11 +218,16 @@ pub(crate) fn snapshot_from_output(
     }
 }
 
-#[test]
-fn policy_mutations_add_remove_rotate_grants_and_org_directory() {
-    let mut rng = TestRng(3);
+fn alice_and_bob(seed: u8) -> (TestRng, TestIdentityKeys, TestIdentityKeys) {
+    let mut rng = TestRng(seed);
     let alice = TestIdentityKeys::generate(&mut rng, ALICE);
     let bob = TestIdentityKeys::generate(&mut rng, BOB);
+    (rng, alice, bob)
+}
+
+#[test]
+fn policy_mutations_add_remove_rotate_grants_and_org_directory() {
+    let (mut rng, alice, bob) = alice_and_bob(3);
     let alice_admin = alice.projection("admin");
     let bob_member = bob.projection("member");
 
@@ -423,9 +424,7 @@ fn assert_org_directory_and_receipt(
 
 #[test]
 fn policy_mutations_fail_closed_when_targets_mismatch_projection() {
-    let mut rng = TestRng(0xA9);
-    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
-    let bob = TestIdentityKeys::generate(&mut rng, BOB);
+    let (mut rng, alice, bob) = alice_and_bob(0xA9);
     let alice_admin = alice.projection("admin");
     let bob_member = bob.projection("member");
 
@@ -509,8 +508,11 @@ fn policy_mutations_fail_closed_when_targets_mismatch_projection() {
 
 #[test]
 fn a_first_policy_cannot_be_signed_before_it_has_a_key() {
-    let mut rng = TestRng(0xB3);
-    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
+    use crate::admin::policy_mutations::{
+        SignPrincipalPolicyInput, sign_principal_policy_request, wrap_principal_secret_for_members,
+    };
+
+    let (mut rng, alice, _) = alice_and_bob(0xB3);
     let members = [alice.projection("admin")];
     let envelopes = wrap_principal_secret_for_members(
         &mut rng,

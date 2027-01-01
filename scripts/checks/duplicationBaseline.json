@@ -99,7 +99,7 @@
     "packages/core/crates/tearleads-engine/src/admin": 273,
     "packages/core/crates/tearleads-engine/src/admin/org": 288,
     "packages/core/crates/tearleads-engine/src/admin/rotation": 291,
-    "packages/core/crates/tearleads-engine/src/admin/tests": 120,
+    "packages/core/crates/tearleads-engine/src/admin/tests": 102,
     "packages/core/crates/tearleads-engine/src/auth": 422,
     "packages/core/crates/tearleads-engine/src/auth/tests": 257,
     "packages/core/crates/tearleads-engine/src/backup": 162,

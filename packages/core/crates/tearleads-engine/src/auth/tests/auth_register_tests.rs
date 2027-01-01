@@ -529,6 +529,23 @@ fn register_user_handles_legal_terms_outdated_duplicate_key_and_invalid_lsn_with
     );
 }
 
+/// A policy with this request, whose secret key is sixteen bytes `0xcf`.
+pub(crate) fn built_policy(request_json: Value) -> BuiltPrincipalPolicy {
+    BuiltPrincipalPolicy {
+        head: PrincipalHeadRef {
+            principal_type: "group".to_owned(),
+            principal_id: "11111111-2222-4333-8444-555555555555".to_owned(),
+            version: 1,
+            key_epoch: 1,
+            state_hash: "a".repeat(64),
+            key_fingerprint: "b".repeat(64),
+        },
+        encapsulation_public_key_b64: "AAAA".to_owned(),
+        secret_key: zeroize::Zeroizing::new(vec![0xcf; 16]),
+        request_json,
+    }
+}
+
 #[test]
 fn a_founding_policy_without_one_of_its_parts_is_not_stored() {
     let dir = TempTestDir::new("founding-policy-parts");
@@ -546,19 +563,7 @@ fn a_founding_policy_without_one_of_its_parts_is_not_stored() {
             .filter(|part| *part != missing)
             .map(|part| (part.to_owned(), json!({})))
             .collect();
-        let policy = BuiltPrincipalPolicy {
-            head: PrincipalHeadRef {
-                principal_type: "group".to_owned(),
-                principal_id: "11111111-2222-4333-8444-555555555555".to_owned(),
-                version: 1,
-                key_epoch: 1,
-                state_hash: "a".repeat(64),
-                key_fingerprint: "b".repeat(64),
-            },
-            encapsulation_public_key_b64: "AAAA".to_owned(),
-            secret_key: zeroize::Zeroizing::new(Vec::new()),
-            request_json: Value::Object(request),
-        };
+        let policy = built_policy(Value::Object(request));
         let refused = persist_founding_principal_policies(
             &mut db,
             "99999999-8888-4777-8666-555555555555",

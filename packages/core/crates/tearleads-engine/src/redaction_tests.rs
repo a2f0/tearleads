@@ -546,23 +546,7 @@ fn auth_device_input_types_redact_debug_output() {
 
 #[test]
 fn built_principal_policy_redacts_debug_output() {
-    use crate::admin::policy_types::PrincipalHeadRef;
-    use crate::auth::register_policies::BuiltPrincipalPolicy;
-    use zeroize::Zeroizing;
-
-    let policy = BuiltPrincipalPolicy {
-        head: PrincipalHeadRef {
-            principal_type: "group".to_owned(),
-            principal_id: "grp-1".to_owned(),
-            version: 1,
-            key_epoch: 1,
-            state_hash: "a".repeat(64),
-            key_fingerprint: "b".repeat(64),
-        },
-        encapsulation_public_key_b64: "AAAA".to_owned(),
-        secret_key: Zeroizing::new(vec![0xcf_u8; 16]),
-        request_json: serde_json::json!({}),
-    };
+    let policy = crate::auth::tests::auth_register_tests::built_policy(serde_json::json!({}));
     let out = format!("{policy:?}\n{policy:#?}");
     assert_debug_redacts(&out, &["207, 207"], "BuiltPrincipalPolicy {\n");
 }
