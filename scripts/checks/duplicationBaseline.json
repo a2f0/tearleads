@@ -54,7 +54,6 @@
     "packages/app-web/e2e/explorer": 102,
     "packages/app-web/e2e/notes": 144,
     "packages/app-web/scripts/benchmark": 114,
-    "packages/app-web/scripts/checkout": 237,
     "packages/app/src": 186,
     "packages/app/src/components/identity/device-pairing": 174,
     "packages/app/src/components/identity/recovery-key": 107,
