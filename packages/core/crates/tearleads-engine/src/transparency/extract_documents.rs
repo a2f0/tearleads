@@ -10,8 +10,9 @@ use tearleads_core::transparency::{
 
 use super::extract::{
     CompactLeafObligation, ExtractedObligation, compute_access_event_hash_from_value,
-    compute_signed_bundle_hash, opt_str, proof_refusal, push_dek_bundle_leaf,
-    push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64, shape_refusal,
+    compute_signed_bundle_hash, document_signed_bundle, opt_str, proof_refusal,
+    push_dek_bundle_leaf, push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64,
+    shape_refusal, signed_content_key_bundle,
 };
 use super::extract_containers::push_batch_bundles_and_policies;
 use super::extract_content_heads::{
@@ -29,11 +30,7 @@ pub(super) fn extract_document_writer_projections(
     push_batch_bundles_and_policies(out, resp_body, leaf_index)?;
     if let Some(results) = resp_body.get("results").and_then(Value::as_array) {
         for item in results {
-            if let Some(sb) = item
-                .get("projection")
-                .and_then(|p| p.get("contentKeyBundle"))
-                .and_then(|c| c.get("signedBundle"))
-            {
+            if let Some(sb) = document_signed_bundle(item, "projection") {
                 let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
             }
         }
@@ -57,8 +54,7 @@ pub(super) fn extract_document_create_link(
         .and_then(|e| opt_str(e, "organizationId"))
         .or_else(|| {
             req_body
-                .and_then(|r| r.get("contentKeyBundle"))
-                .and_then(|c| c.get("signedBundle"))
+                .and_then(signed_content_key_bundle)
                 .and_then(|sb| opt_str(sb, "organizationId"))
         })
         .map(str::to_owned);
@@ -69,10 +65,7 @@ pub(super) fn extract_document_create_link(
         organization_id: org_id,
         lineage_hash: req_str(resp_body, "manifestHash")?.to_owned(),
     });
-    if let Some(sb) = req_body
-        .and_then(|r| r.get("contentKeyBundle"))
-        .and_then(|c| c.get("signedBundle"))
-    {
+    if let Some(sb) = req_body.and_then(signed_content_key_bundle) {
         let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
     }
     push_req_rekey_hashes(out, req_body);
@@ -123,10 +116,7 @@ pub(super) fn extract_document_sync(
     resp_body: &Value,
     leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
-    if let Some(sb) = req_body
-        .and_then(|r| r.get("contentKeyBundle"))
-        .and_then(|c| c.get("signedBundle"))
-    {
+    if let Some(sb) = req_body.and_then(signed_content_key_bundle) {
         let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
     }
     push_req_rekey_hashes(out, req_body);
@@ -287,11 +277,7 @@ pub(super) fn extract_attachment_bind(
         },
         leaf_index,
     )?;
-    if let Some(sb) = req_body
-        .and_then(|r| r.get("documentSync"))
-        .and_then(|d| d.get("contentKeyBundle"))
-        .and_then(|c| c.get("signedBundle"))
-    {
+    if let Some(sb) = req_body.and_then(|r| document_signed_bundle(r, "documentSync")) {
         let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
     }
     super::extract_content_heads::extract_attachment_bind_content_heads(

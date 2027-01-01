@@ -13,7 +13,7 @@ use tearleads_core::transparency::{
 };
 
 use super::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, SHARD_LOG, enforce_single, make_ctx, make_manifest, open_db,
+    EngineLogFixture, GLOBAL_LOG, commit_bundle, enforce_single, make_ctx, make_manifest, open_db,
     user_leaf,
 };
 use crate::backup::IncidentRecordingOutcome;
@@ -30,28 +30,18 @@ use crate::transparency::{
 #[test]
 fn concurrent_pin_advance_has_zero_false_incidents_while_concurrent_fork_records_equivocation() {
     let mut db = open_db();
-    let mut fx = EngineLogFixture::new(
-        GLOBAL_LOG,
-        [0x14u8; 32],
-        "w1.tearleads.com/v1",
-        [0x24u8; 32],
-    );
-    let l0 = user_leaf("u0", 20);
-    let l1 = user_leaf("u1", 21);
-    let l2 = user_leaf("u2", 22);
-    fx.append(&l0);
-    fx.append(&l1);
-    fx.append(&l2);
-    let manifest = make_manifest(&fx, None);
+    let (fx, manifest, [l0, l1, l2]) =
+        EngineLogFixture::global_with_users(0x14, 0x24, [20, 21, 22]);
     let default_policy = TransparencyVerificationPolicy::default();
 
     // Seed durable pin at (1, 1).
-    let cap0 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
-    let b1 = fx.bundle((1, 1), (0, 0), 1_000, &[0], 1);
-    assert!(matches!(
-        enforce_single(&mut db, &manifest, &cap0, b1, &l0, default_policy, 1_050).unwrap(),
-        TransparencyEnforcementOutcome::Committed { .. }
-    ));
+    commit_bundle(
+        &mut db,
+        &manifest,
+        fx.bundle((1, 1), (0, 0), 1_000, &[0], 1),
+        &l0,
+        1_050,
+    );
 
     // Request A and Request B both capture (1, 1); Request B commits (3, 3) first.
     let stale_cap_a = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
@@ -112,28 +102,17 @@ fn concurrent_pin_advance_has_zero_false_incidents_while_concurrent_fork_records
 #[test]
 fn freshness_degrades_expires_without_false_incidents_and_recovers_on_witness_catchup() {
     let mut db = open_db();
-    let mut fx = EngineLogFixture::new(
-        GLOBAL_LOG,
-        [0x15u8; 32],
-        "w1.tearleads.com/v1",
-        [0x25u8; 32],
-    );
-    let l0 = user_leaf("u0", 30);
-    let l1 = user_leaf("u1", 31);
-    let l2 = user_leaf("u2", 32);
-    fx.append(&l0);
-    fx.append(&l1);
-    fx.append(&l2);
-    let manifest = make_manifest(&fx, None);
+    let (fx, manifest, [_, l1, l2]) = EngineLogFixture::global_with_users(0x15, 0x25, [30, 31, 32]);
     let default_policy = TransparencyVerificationPolicy::default();
 
     // t=1000: seen=2, wit=1 -> Fresh; queues unwitnessed (2, 1000).
-    let cap0 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
-    let b0 = fx.bundle((2, 1), (0, 0), 1_000, &[1], 2);
-    assert!(matches!(
-        enforce_single(&mut db, &manifest, &cap0, b0, &l1, default_policy, 1_000).unwrap(),
-        TransparencyEnforcementOutcome::Committed { .. }
-    ));
+    commit_bundle(
+        &mut db,
+        &manifest,
+        fx.bundle((2, 1), (0, 0), 1_000, &[1], 2),
+        &l1,
+        1_000,
+    );
 
     // t=1000+15m+10s: quiet-log re-cosign -> Degraded warning.
     let t_deg = 1_000 + MAX_WITNESS_LAG_SECONDS + 10;
@@ -213,17 +192,7 @@ fn freshness_degrades_expires_without_false_incidents_and_recovers_on_witness_ca
 #[test]
 fn uncaptured_log_refuses_explicitly_and_corrupt_durable_pin_marks_incident_evidence() {
     let mut db = open_db();
-    let mut fx = EngineLogFixture::new(
-        GLOBAL_LOG,
-        [0x16u8; 32],
-        "w1.tearleads.com/v1",
-        [0x26u8; 32],
-    );
-    let l0 = user_leaf("u0", 40);
-    let l1 = user_leaf("u1", 41);
-    fx.append(&l0);
-    fx.append(&l1);
-    let manifest = make_manifest(&fx, None);
+    let (fx, manifest, [l0, _]) = EngineLogFixture::global_with_users(0x16, 0x26, [40, 41]);
     let default_policy = TransparencyVerificationPolicy::default();
 
     // Passing empty CapturedTransparencyPins refuses with UncapturedLog (never infinite CAS loop).
@@ -245,12 +214,13 @@ fn uncaptured_log_refuses_explicitly_and_corrupt_durable_pin_marks_incident_evid
 
     // Seed valid pin at (2, 2), capture it, corrupt durable SQLite row, then send rollback ->
     // incident evidence MUST surface `durablePinReadStatus` instead of hiding it.
-    let cap0 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
-    let b2 = fx.bundle((2, 2), (0, 0), 1_000, &[0, 1], 2);
-    assert!(matches!(
-        enforce_single(&mut db, &manifest, &cap0, b2, &l0, default_policy, 1_050).unwrap(),
-        TransparencyEnforcementOutcome::Committed { .. }
-    ));
+    commit_bundle(
+        &mut db,
+        &manifest,
+        fx.bundle((2, 2), (0, 0), 1_000, &[0, 1], 2),
+        &l0,
+        1_050,
+    );
     let cap2 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
     let _ = db
         .exec(&SqlQuery {
@@ -385,14 +355,8 @@ impl<S: StoragePort> StoragePort for FailRollbackStorage<'_, S> {
 #[test]
 fn unauthenticated_witnessed_noise_dedups_and_rollback_abort_propagates() {
     let mut db = open_db();
-    let mut global_fx = EngineLogFixture::new(
-        GLOBAL_LOG,
-        [0x55u8; 32],
-        "w1.tearleads.com/v1",
-        [0x65u8; 32],
-    );
-    let mut shard_fx =
-        EngineLogFixture::new(SHARD_LOG, [0x56u8; 32], "w2.tearleads.com/v1", [0x66u8; 32]);
+    let mut global_fx = EngineLogFixture::global(0x55, 0x65);
+    let mut shard_fx = EngineLogFixture::shard(0x56, 0x66);
     let l0 = user_leaf("u0", 60);
     let l1 = user_leaf("u1", 61);
     global_fx.append(&l0);

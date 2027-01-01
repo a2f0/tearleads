@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use tearleads_client::ports::{SqlQuery, SqlValue};
 use tearleads_client::repos::incidents::list_security_incidents;
@@ -77,6 +78,52 @@ impl EngineLogFixture {
             leaf_hashes: Vec::new(),
             leaf_jsons: Vec::new(),
         }
+    }
+
+    /// The deployment-wide log, with one witness.
+    pub(crate) fn global(key_seed: u8, witness_seed: u8) -> Self {
+        Self::new(
+            GLOBAL_LOG,
+            [key_seed; 32],
+            "w1.tearleads.com/v1",
+            [witness_seed; 32],
+        )
+    }
+
+    /// The deployment-wide log with one leaf per user, `u0` onwards, and a manifest
+    /// that trusts only it.
+    pub(crate) fn global_with_users<const N: usize>(
+        key_seed: u8,
+        witness_seed: u8,
+        user_seeds: [u8; N],
+    ) -> (Self, TransparencyTrustManifest, [TransparencyLeaf; N]) {
+        let mut fx = Self::global(key_seed, witness_seed);
+        let leaves = std::array::from_fn(|i| user_leaf(&format!("u{i}"), user_seeds[i]));
+        for leaf in &leaves {
+            fx.append(leaf);
+        }
+        let manifest = make_manifest(&fx, None);
+        (fx, manifest, leaves)
+    }
+
+    /// The deployment-wide log of the wire tests, and a manifest that trusts only it.
+    pub(crate) fn trusted(
+        key_seed: u8,
+        witness_seed: u8,
+    ) -> (Self, Arc<TransparencyTrustManifest>) {
+        let fx = Self::new(GLOBAL_LOG, [key_seed; 32], "wit-1", [witness_seed; 32]);
+        let manifest = Arc::new(make_manifest(&fx, None));
+        (fx, manifest)
+    }
+
+    /// The log of the organization `org-alpha`, with one witness.
+    pub(crate) fn shard(key_seed: u8, witness_seed: u8) -> Self {
+        Self::new(
+            SHARD_LOG,
+            [key_seed; 32],
+            "w2.tearleads.com/v1",
+            [witness_seed; 32],
+        )
     }
 
     pub(crate) fn append(&mut self, leaf: &TransparencyLeaf) -> usize {
@@ -198,6 +245,17 @@ impl EngineLogFixture {
             .map(|d| encode_lower_hex(d))
             .collect()
     }
+}
+
+/// The newest size that is pinned for the deployment-wide log.
+pub(crate) fn pinned_size(db: &mut NativeSqliteConnection) -> u64 {
+    let pin = get_transparency_log_pin(db, GLOBAL_LOG).unwrap().unwrap();
+    pin.latest_seen_checkpoint.unsigned.tree_size
+}
+
+/// The `transparencyProof` with one bundle.
+pub(crate) fn bundle_proof(bundle: LogProofBundle) -> serde_json::Value {
+    envelope_to_json(&TransparencyProofEnvelope { logs: vec![bundle] })
 }
 
 pub(crate) fn envelope_to_json(env: &TransparencyProofEnvelope) -> serde_json::Value {
@@ -333,17 +391,37 @@ pub(crate) fn enforce_single(
     enforce_transparency_proof_and_commit(db, &ctx)
 }
 
+/// Captures the pins, enforces `bundle` under the default policy, and expects a commit.
+#[track_caller]
+pub(crate) fn commit_bundle(
+    db: &mut NativeSqliteConnection,
+    manifest: &TransparencyTrustManifest,
+    bundle: LogProofBundle,
+    leaf: &TransparencyLeaf,
+    now_unix_seconds: u64,
+) {
+    let captured = capture_all_manifest_transparency_pins(db, manifest).unwrap();
+    let policy = TransparencyVerificationPolicy::default();
+    let outcome = enforce_single(
+        db,
+        manifest,
+        &captured,
+        bundle,
+        leaf,
+        policy,
+        now_unix_seconds,
+    );
+    assert!(matches!(
+        outcome.unwrap(),
+        TransparencyEnforcementOutcome::Committed { .. }
+    ));
+}
+
 #[test]
 fn multi_log_enforce_commits_atomically_and_rolls_back_on_caller_failure() {
     let mut db = open_db();
-    let mut global_fx = EngineLogFixture::new(
-        GLOBAL_LOG,
-        [0x11u8; 32],
-        "w1.tearleads.com/v1",
-        [0x21u8; 32],
-    );
-    let mut shard_fx =
-        EngineLogFixture::new(SHARD_LOG, [0x12u8; 32], "w2.tearleads.com/v1", [0x22u8; 32]);
+    let mut global_fx = EngineLogFixture::global(0x11, 0x21);
+    let mut shard_fx = EngineLogFixture::shard(0x12, 0x22);
     let u0 = user_leaf("alice", 1);
     let o0 = org_leaf("org-alpha", 1, 2);
     global_fx.append(&u0);
@@ -404,19 +482,8 @@ fn multi_log_enforce_commits_atomically_and_rolls_back_on_caller_failure() {
 #[test]
 fn rollback_equivocation_and_bad_consistency_record_durable_security_incidents() {
     let mut db = open_db();
-    let mut fx = EngineLogFixture::new(
-        GLOBAL_LOG,
-        [0x13u8; 32],
-        "w1.tearleads.com/v1",
-        [0x23u8; 32],
-    );
-    let l0 = user_leaf("u0", 10);
-    let l1 = user_leaf("u1", 11);
-    let l2 = user_leaf("u2", 12);
-    fx.append(&l0);
-    fx.append(&l1);
-    fx.append(&l2);
-    let manifest = make_manifest(&fx, None);
+    let (fx, manifest, [l0, l1, l2]) =
+        EngineLogFixture::global_with_users(0x13, 0x23, [10, 11, 12]);
 
     let init_cap = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
     let init_env = TransparencyProofEnvelope {
@@ -501,25 +568,16 @@ fn rollback_equivocation_and_bad_consistency_record_durable_security_incidents()
 #[test]
 fn cas_security_violation_preserved_with_failed_recording_when_savepoint_rollback_aborts() {
     let mut db = open_db();
-    let mut fx = EngineLogFixture::new(
-        GLOBAL_LOG,
-        [0x59u8; 32],
-        "w1.tearleads.com/v1",
-        [0x69u8; 32],
-    );
-    let l0 = user_leaf("u0", 81);
-    let l1 = user_leaf("u1", 82);
-    fx.append(&l0);
-    fx.append(&l1);
-    let manifest = make_manifest(&fx, None);
+    let (fx, manifest, [l0, l1]) = EngineLogFixture::global_with_users(0x59, 0x69, [81, 82]);
     let policy = TransparencyVerificationPolicy::default();
 
-    let cap0 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
-    let b1 = fx.bundle((1, 1), (0, 0), 1_000, &[0], 1);
-    assert!(matches!(
-        enforce_single(&mut db, &manifest, &cap0, b1, &l0, policy, 1_050).unwrap(),
-        TransparencyEnforcementOutcome::Committed { .. }
-    ));
+    commit_bundle(
+        &mut db,
+        &manifest,
+        fx.bundle((1, 1), (0, 0), 1_000, &[0], 1),
+        &l0,
+        1_050,
+    );
     let stale_cap1 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
     let b2 = fx.bundle((2, 2), (1, 1), 1_060, &[1], 2);
     assert!(matches!(

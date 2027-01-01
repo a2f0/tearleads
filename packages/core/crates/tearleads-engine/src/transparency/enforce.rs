@@ -17,7 +17,8 @@ use tearleads_core::transparency::{
 };
 
 use super::incidents::{
-    ViolationEvidenceAuth, record_security_violation, security_violation_without_write,
+    ViolationEvidenceAuth, record_proof_violation, record_security_violation,
+    security_violation_without_write,
 };
 use super::types::{
     CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
@@ -372,21 +373,7 @@ pub(super) fn enforce_transparency_proof_dyn(
     ) {
         Ok(env) => env,
         Err(err) if err.is_security_violation() => {
-            let log_id = err
-                .log_id
-                .unwrap_or_else(|| ctx.manifest.global_log.log_id.clone());
-            return Err(record_security_violation(
-                storage,
-                ctx,
-                &log_id,
-                err.refusal,
-                ViolationEvidenceAuth {
-                    current_authenticated: err.current_authenticated,
-                    witnessed_authenticated: err.witnessed_authenticated,
-                    bundle_index: err.bundle_index,
-                    conflicting_pair: err.conflicting_pair,
-                },
-            ));
+            return Err(record_proof_violation(storage, ctx, err));
         }
         Err(err) => {
             if let Some(ref log_id) = err.log_id
