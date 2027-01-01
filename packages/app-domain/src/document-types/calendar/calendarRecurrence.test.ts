@@ -13,7 +13,7 @@ function makeItem(
 ): CalendarExpandableItem {
   return {
     allDay: true,
-    endDate: "2026-06-10",
+    endDate: overrides.startDate ?? "2026-06-10",
     endTime: null,
     exdates: [],
     repeat: "",
@@ -23,6 +23,25 @@ function makeItem(
     startTime: null,
     ...overrides,
   };
+}
+
+function occurrenceDates(
+  item: CalendarExpandableItem,
+  rangeStart: string,
+  rangeEnd: string,
+  limit?: number,
+): string[] {
+  return expandCalendarOccurrences(
+    item,
+    rangeStart,
+    rangeEnd,
+    "item",
+    limit,
+  ).map((occurrence) => occurrence.occurrenceDate);
+}
+
+function representativeDate(item: CalendarExpandableItem, todayIso: string) {
+  return resolveRepresentativeOccurrence(item, todayIso, "item").occurrenceDate;
 }
 
 describe("expandCalendarOccurrences", () => {
@@ -41,77 +60,61 @@ describe("expandCalendarOccurrences", () => {
 
   test("expands daily, weekdays, and weekly series with intervals, repeatUntil, and exdates", () => {
     const daily = makeItem({
-      endDate: "2026-06-01",
       exdates: ["2026-06-05"],
       repeat: "daily",
       repeatInterval: 2,
       repeatUntil: "2026-06-07",
       startDate: "2026-06-01",
     });
-    expect(
-      expandCalendarOccurrences(daily, "2026-06-01", "2026-06-30", "d").map(
-        (occ) => occ.occurrenceDate,
-      ),
-    ).toEqual(["2026-06-01", "2026-06-03", "2026-06-07"]);
+    expect(occurrenceDates(daily, "2026-06-01", "2026-06-30")).toEqual([
+      "2026-06-01",
+      "2026-06-03",
+      "2026-06-07",
+    ]);
 
     // 2026-06-05 is Friday; 06/07 are Sat/Sun; 08 is Monday.
     const weekdays = makeItem({
-      endDate: "2026-06-05",
       repeat: "weekdays",
       startDate: "2026-06-05",
     });
-    expect(
-      expandCalendarOccurrences(weekdays, "2026-06-05", "2026-06-10", "w").map(
-        (occ) => occ.occurrenceDate,
-      ),
-    ).toEqual(["2026-06-05", "2026-06-08", "2026-06-09", "2026-06-10"]);
+    expect(occurrenceDates(weekdays, "2026-06-05", "2026-06-10")).toEqual([
+      "2026-06-05",
+      "2026-06-08",
+      "2026-06-09",
+      "2026-06-10",
+    ]);
 
     // A weekdays series anchored on Saturday (2026-06-06) starts on Monday.
     const weekendAnchored = makeItem({
-      endDate: "2026-06-06",
       repeat: "weekdays",
       startDate: "2026-06-06",
     });
     expect(
-      expandCalendarOccurrences(
-        weekendAnchored,
-        "2026-06-05",
-        "2026-06-10",
-        "wa",
-      ).map((occ) => occ.occurrenceDate),
+      occurrenceDates(weekendAnchored, "2026-06-05", "2026-06-10"),
     ).toEqual(["2026-06-08", "2026-06-09", "2026-06-10"]);
 
     // Passing limit=1 stops immediately after the first occurrence.
-    expect(
-      expandCalendarOccurrences(daily, "2026-06-01", "2026-06-30", "d1", 1).map(
-        (occ) => occ.occurrenceDate,
-      ),
-    ).toEqual(["2026-06-01"]);
+    expect(occurrenceDates(daily, "2026-06-01", "2026-06-30", 1)).toEqual([
+      "2026-06-01",
+    ]);
 
     const weekly = makeItem({
-      endDate: "2026-01-01",
       repeat: "weekly",
       repeatInterval: 2,
       startDate: "2026-01-01",
     });
-    expect(
-      expandCalendarOccurrences(weekly, "2026-06-01", "2026-06-30", "wk").map(
-        (occ) => occ.occurrenceDate,
-      ),
-    ).toEqual(["2026-06-04", "2026-06-18"]);
+    expect(occurrenceDates(weekly, "2026-06-01", "2026-06-30")).toEqual([
+      "2026-06-04",
+      "2026-06-18",
+    ]);
   });
 
   test("preserves anchor day for monthly clamping and yearly leap-day clamping across decades", () => {
     const monthly = makeItem({
-      endDate: "2026-01-31",
       repeat: "monthly",
       startDate: "2026-01-31",
     });
-    expect(
-      expandCalendarOccurrences(monthly, "2026-01-01", "2026-05-31", "m").map(
-        (occ) => occ.occurrenceDate,
-      ),
-    ).toEqual([
+    expect(occurrenceDates(monthly, "2026-01-01", "2026-05-31")).toEqual([
       "2026-01-31",
       "2026-02-28",
       "2026-03-31",
@@ -120,18 +123,14 @@ describe("expandCalendarOccurrences", () => {
     ]);
 
     const leapBirthday = makeItem({
-      endDate: "1924-02-29",
       repeat: "yearly",
       startDate: "1924-02-29",
     });
-    expect(
-      expandCalendarOccurrences(
-        leapBirthday,
-        "2026-01-01",
-        "2028-12-31",
-        "bday",
-      ).map((occ) => occ.occurrenceDate),
-    ).toEqual(["2026-02-28", "2027-02-28", "2028-02-29"]);
+    expect(occurrenceDates(leapBirthday, "2026-01-01", "2028-12-31")).toEqual([
+      "2026-02-28",
+      "2027-02-28",
+      "2028-02-29",
+    ]);
   });
 
   test("includes multi-day recurring occurrences that start before rangeStart and span into the window", () => {
@@ -152,7 +151,7 @@ describe("expandCalendarOccurrences", () => {
   });
 
   test("returns empty for invalid dates or inverted ranges", () => {
-    const bad = makeItem({ startDate: "not-a-date" });
+    const bad = makeItem({ endDate: "2026-06-10", startDate: "not-a-date" });
     expect(
       expandCalendarOccurrences(bad, "2026-06-01", "2026-06-30", "bad"),
     ).toEqual([]);
@@ -181,97 +180,57 @@ describe("resolveRepresentativeOccurrence", () => {
   test("returns the next upcoming occurrence on or after todayIso for active recurring series", () => {
     // Weekly series starting 2025-01-01 (Wednesday); next Wednesday on/after 2026-06-15 (Monday) is 2026-06-17.
     const weekly = makeItem({
-      endDate: "2025-01-01",
       repeat: "weekly",
       startDate: "2025-01-01",
     });
-    expect(
-      resolveRepresentativeOccurrence(weekly, "2026-06-15", "w").occurrenceDate,
-    ).toBe("2026-06-17");
+    expect(representativeDate(weekly, "2026-06-15")).toBe("2026-06-17");
 
     // When today itself is an occurrence, returns today.
-    expect(
-      resolveRepresentativeOccurrence(weekly, "2026-06-17", "w").occurrenceDate,
-    ).toBe("2026-06-17");
+    expect(representativeDate(weekly, "2026-06-17")).toBe("2026-06-17");
 
     // Future series returns its first occurrence.
     const future = makeItem({
-      endDate: "2027-01-10",
       repeat: "monthly",
       startDate: "2027-01-10",
     });
-    expect(
-      resolveRepresentativeOccurrence(future, "2026-06-15", "f").occurrenceDate,
-    ).toBe("2027-01-10");
+    expect(representativeDate(future, "2026-06-15")).toBe("2027-01-10");
   });
 
-  test("skips excluded todayIso via exdates and falls back to last past occurrence when repeatUntil is reached", () => {
-    const dailySkippedToday = makeItem({
-      endDate: "2026-06-10",
-      exdates: ["2026-06-15"],
-      repeat: "daily",
-      startDate: "2026-06-10",
-    });
-    expect(
-      resolveRepresentativeOccurrence(dailySkippedToday, "2026-06-15", "d")
-        .occurrenceDate,
-    ).toBe("2026-06-16");
+  test.each([
+    { next: "2026-06-16", repeatUntil: null },
+    // Today is also the last day, so the last occurrence before it counts.
+    { next: "2026-06-14", repeatUntil: "2026-06-15" },
+  ])(
+    "a daily series that skips today until $repeatUntil resolves to $next",
+    ({ next, repeatUntil }) => {
+      const daily = makeItem({
+        exdates: ["2026-06-15"],
+        repeat: "daily",
+        repeatUntil,
+        startDate: "2026-06-10",
+      });
+      expect(representativeDate(daily, "2026-06-15")).toBe(next);
+    },
+  );
 
-    // If today is both repeatUntil and excluded, resolve to the last non-excluded past occurrence.
-    const endedOnExcludedToday = makeItem({
-      endDate: "2026-06-10",
-      exdates: ["2026-06-15"],
-      repeat: "daily",
-      repeatUntil: "2026-06-15",
-      startDate: "2026-06-10",
-    });
-    expect(
-      resolveRepresentativeOccurrence(endedOnExcludedToday, "2026-06-15", "e")
-        .occurrenceDate,
-    ).toBe("2026-06-14");
-  });
-
-  test("resolves the true final occurrence for ended daily and weekday series with >500 historical occurrences", () => {
-    // 2020-01-01 to 2024-06-15 is 1,628 daily occurrences (> MAX_OCCURRENCES_PER_ITEM = 500).
-    const longDaily = makeItem({
-      endDate: "2020-01-01",
-      repeat: "daily",
-      repeatUntil: "2024-06-15",
-      startDate: "2020-01-01",
-    });
-    expect(
-      resolveRepresentativeOccurrence(longDaily, "2026-12-01", "ld")
-        .occurrenceDate,
-    ).toBe("2024-06-15");
-
-    // 2020-01-01 to 2024-06-15 (Saturday) has ~1,163 weekday occurrences; final weekday is Friday 2024-06-14.
-    const longWeekdays = makeItem({
-      endDate: "2020-01-01",
-      repeat: "weekdays",
-      repeatUntil: "2024-06-15",
-      startDate: "2020-01-01",
-    });
-    expect(
-      resolveRepresentativeOccurrence(longWeekdays, "2026-12-01", "lw")
-        .occurrenceDate,
-    ).toBe("2024-06-14");
-
-    // Exdate on the final occurrence steps back to Thursday 2024-06-13.
-    const longWeekdaysFinalExcluded = makeItem({
-      endDate: "2020-01-01",
-      exdates: ["2024-06-14"],
-      repeat: "weekdays",
-      repeatUntil: "2024-06-15",
-      startDate: "2020-01-01",
-    });
-    expect(
-      resolveRepresentativeOccurrence(
-        longWeekdaysFinalExcluded,
-        "2026-12-01",
-        "lwe",
-      ).occurrenceDate,
-    ).toBe("2024-06-13");
-  });
+  // Both series have far more than MAX_OCCURRENCES_PER_ITEM = 500 occurrences:
+  // 1,628 days and about 1,163 weekdays. 2024-06-15 is a Saturday.
+  test.each([
+    { exdates: [], last: "2024-06-15", repeat: "daily" },
+    { exdates: [], last: "2024-06-14", repeat: "weekdays" },
+    { exdates: ["2024-06-14"], last: "2024-06-13", repeat: "weekdays" },
+  ] as const)(
+    "a $repeat series that ended long ago resolves to its last occurrence, $last",
+    ({ exdates, last, repeat }) => {
+      const ended = makeItem({
+        exdates,
+        repeat,
+        repeatUntil: "2024-06-15",
+        startDate: "2020-01-01",
+      });
+      expect(representativeDate(ended, "2026-12-01")).toBe(last);
+    },
+  );
 
   test("returns the active in-progress occurrence for a multi-day recurring series", () => {
     const weeklySprint = makeItem({
@@ -290,16 +249,12 @@ describe("resolveRepresentativeOccurrence", () => {
 
   test("falls back cleanly to item.startDate when every candidate occurrence is excluded by exdates", () => {
     const fullyExcluded = makeItem({
-      endDate: "2026-06-01",
       exdates: ["2026-06-01", "2026-06-02", "2026-06-03"],
       repeat: "daily",
       repeatUntil: "2026-06-03",
       startDate: "2026-06-01",
     });
-    expect(
-      resolveRepresentativeOccurrence(fullyExcluded, "2026-06-15", "all-ex")
-        .occurrenceDate,
-    ).toBe("2026-06-01");
+    expect(representativeDate(fullyExcluded, "2026-06-15")).toBe("2026-06-01");
   });
 });
 

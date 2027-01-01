@@ -14,6 +14,7 @@ import {
   MiniAppCheckbox,
   MiniAppSidebar,
 } from "../../../components/mini-app/MiniAppLayout";
+import { CalendarSegmentedControl } from "../CalendarSegmentedControl";
 import type { CalendarDateContextMenuHandler } from "../context-menu/CalendarContextMenu";
 import { CALENDAR_CATEGORY_LABELS, CALENDAR_LABELS } from "../labels";
 import type {
@@ -27,6 +28,14 @@ const OVERLAY_CATEGORIES: ReadonlyArray<CalendarOverlayCategory> = [
   "expiration",
   "birthday",
   "todo_due",
+];
+
+const WEEK_START_OPTIONS: ReadonlyArray<{
+  readonly label: string;
+  readonly value: CalendarWeekStart;
+}> = [
+  { label: CALENDAR_LABELS.weekStartSunday, value: 0 },
+  { label: CALENDAR_LABELS.weekStartMonday, value: 1 },
 ];
 
 function CalendarSourceList(params: {
@@ -253,32 +262,12 @@ export function CalendarSidebar(params: {
       />
       <div className="calendar-sidebar-week-start">
         <span className="calendar-sidebar-heading">Week starts</span>
-        <fieldset aria-label="Week start" className="calendar-segmented">
-          <button
-            aria-pressed={weekStartsOn === 0}
-            className={
-              weekStartsOn === 0
-                ? "calendar-segmented-btn calendar-segmented-btn--active"
-                : "calendar-segmented-btn"
-            }
-            onClick={() => onSetWeekStartsOn(0)}
-            type="button"
-          >
-            {CALENDAR_LABELS.weekStartSunday}
-          </button>
-          <button
-            aria-pressed={weekStartsOn === 1}
-            className={
-              weekStartsOn === 1
-                ? "calendar-segmented-btn calendar-segmented-btn--active"
-                : "calendar-segmented-btn"
-            }
-            onClick={() => onSetWeekStartsOn(1)}
-            type="button"
-          >
-            {CALENDAR_LABELS.weekStartMonday}
-          </button>
-        </fieldset>
+        <CalendarSegmentedControl
+          label="Week start"
+          onChange={onSetWeekStartsOn}
+          options={WEEK_START_OPTIONS}
+          value={weekStartsOn}
+        />
       </div>
     </MiniAppSidebar>
   );

@@ -2,6 +2,7 @@ import type { CalendarSourceRow } from "@tearleads/client-sdk";
 import { type KeyboardEvent, type RefObject, useCallback } from "react";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import { SearchHighlightedText } from "../../shared/search/SearchSnippet";
+import { CalendarSegmentedControl } from "../CalendarSegmentedControl";
 import { CALENDAR_CATEGORY_BADGES, CALENDAR_LABELS } from "../labels";
 import type {
   CalendarSearchState,
@@ -13,6 +14,14 @@ import {
   formatCalendarSearchDate,
   type ResolvedCalendarSearchMatch,
 } from "./calendarSearchViewModel";
+
+const SORT_OPTIONS: ReadonlyArray<{
+  readonly label: string;
+  readonly value: CalendarSearchSortMode;
+}> = [
+  { label: CALENDAR_LABELS.searchSortDate, value: "date" },
+  { label: CALENDAR_LABELS.searchSortRelevance, value: "relevance" },
+];
 
 const RESULT_BUTTON_SELECTOR = "[data-keyboard-item-key]:not(:disabled)";
 
@@ -348,35 +357,12 @@ export function CalendarSearchResultsView(params: {
         <span className="calendar-search-summary" role="status">
           {summary}
         </span>
-        <fieldset
-          aria-label={CALENDAR_LABELS.searchSortLabel}
-          className="calendar-segmented"
-        >
-          <button
-            aria-pressed={sortMode === "date"}
-            className={
-              sortMode === "date"
-                ? "calendar-segmented-btn calendar-segmented-btn--active"
-                : "calendar-segmented-btn"
-            }
-            onClick={() => onSetSortMode("date")}
-            type="button"
-          >
-            {CALENDAR_LABELS.searchSortDate}
-          </button>
-          <button
-            aria-pressed={sortMode === "relevance"}
-            className={
-              sortMode === "relevance"
-                ? "calendar-segmented-btn calendar-segmented-btn--active"
-                : "calendar-segmented-btn"
-            }
-            onClick={() => onSetSortMode("relevance")}
-            type="button"
-          >
-            {CALENDAR_LABELS.searchSortRelevance}
-          </button>
-        </fieldset>
+        <CalendarSegmentedControl
+          label={CALENDAR_LABELS.searchSortLabel}
+          onChange={onSetSortMode}
+          options={SORT_OPTIONS}
+          value={sortMode}
+        />
       </div>
 
       {searchState.status === "error" ? (
