@@ -7,84 +7,40 @@
 use serde_json::json;
 use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
-    append_history_updates, list_queued_history_updates, save_history_checkpoint_cas,
+    DocumentHistoryCheckpoint, HistoryUpdateState, SettledTailOrigin, append_history_updates,
+    list_queued_history_updates, save_history_checkpoint_cas,
 };
-use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::{StringMap, device_signer_name};
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
-use tearleads_core::pqc::ml_dsa87_keygen;
+use tearleads_core::canonical::device_signer_name;
+use tearleads_core::keying::device::progress::UserDeviceChain;
 use tearleads_sqlite::NativeSqliteConnection;
-use zeroize::Zeroizing;
 
-use crate::crdt::document_shape::{
-    initialize_document_kind, read_document_text, set_document_text,
-};
+use crate::crdt::document_shape::{read_document_text, set_document_text};
 use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
-    import_updates,
+    create_document_with_peer_id, encode_version_vector, export_updates_since, import_updates,
 };
-use crate::test_support::{TestRng, synced_document};
 
-use crate::sync::documents::document_pull::document_authorization_key;
-use crate::sync::documents::document_sync_types::{
-    DocumentPeerFrontier, DocumentSyncUpdateWire, WriterKeyIdentity,
-};
+use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::documents::peer_rebase::PeerRefusalKind;
 use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
-use crate::sync::hex_lower;
-use crate::sync::keys::crypto_dek_wrap::compute_document_content_key_target_hash;
-use crate::sync::mutations::author::ContainerMutationAuthor;
-use crate::sync::mutations::wraps::CallerUnwrapKeys;
-use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::runner::executor_authz::build_document_write_authorizations_for_updates;
 use crate::sync::runner::executor_doc_pull::{
-    PeerRecoveryCommit, apply_peer_refusal_recovery, commit_peer_recovery_cas,
-    resolve_document_peer_id,
+    PeerRecoveryCommit, commit_peer_recovery_cas, resolve_document_peer_id,
 };
-
-fn make_author(seed_byte: u8) -> ContainerMutationAuthor {
-    let (pk, sk) = ml_dsa87_keygen(&[seed_byte; 32]).unwrap();
-    ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "user-1".to_owned(),
-        signer_device_id: "dev-1".to_owned(),
-        signer_public_key: pk,
-        signer_secret_key: Zeroizing::new(sk),
-    }
-}
+use crate::sync::runner::fixtures::{
+    HistoricalDocument, chain_device, history_row, migrated_storage, note_executor, note_record,
+    recover_refused_push, signing_key, typed_note, user_chain,
+};
 
 #[test]
 fn register_trusted_user_chain_evicts_previously_active_revoked_device() {
-    let mut exec =
-        DefaultSyncLaneExecutor::new(make_author(1), CallerUnwrapKeys::default(), "note", 42);
-    let (root_pk, _) = ml_dsa87_keygen(&[2; 32]).unwrap();
-    let (dev_pk, _) = ml_dsa87_keygen(&[3; 32]).unwrap();
-    let root_fp = hex_lower(&sha256_bytes(&root_pk));
-    let dev_fp = hex_lower(&sha256_bytes(&dev_pk));
+    let mut exec = note_executor(1, 42);
+    let (root_pk, root_fp) = signing_key(2);
+    let (dev_pk, dev_fp) = signing_key(3);
     let dev_uuid = "11111111-2222-3333-4444-555555555555";
     let h1 = "1".repeat(64);
     let h2 = "2".repeat(64);
 
-    let chain_v1 = UserDeviceChain {
-        user_id: "u-peer".to_owned(),
-        root_signing_key_fingerprint: root_fp.clone(),
-        root_recovery_key_fingerprint: "a".repeat(64),
-        head_version: 1.0,
-        head_key_epoch: 1.0,
-        head_user_encryption_key_fingerprint: "b".repeat(64),
-        head_state_hash: Some(h1.clone()),
-        devices: vec![ChainDevice {
-            device_id: dev_uuid.to_owned(),
-            signing_key_fingerprint: dev_fp.clone(),
-            encapsulation_key_fingerprint: "c".repeat(64),
-            added_at: "2026-04-07T00:00:00.000Z".to_owned(),
-            active: true,
-            signing_public_key: HeldSigningKey::Bytes(dev_pk.clone()),
-        }],
-        key_epoch_fingerprints: vec!["b".repeat(64)],
-    };
+    let active = vec![chain_device(dev_uuid, &dev_pk, "c", true)];
+    let chain_v1 = user_chain("u-peer", &root_fp, 1.0, &h1, active);
     exec.register_trusted_user_chain(&root_pk, chain_v1)
         .unwrap();
     let name_v1 = device_signer_name(dev_uuid, &h1).unwrap();
@@ -93,23 +49,12 @@ fn register_trusted_user_chain_evicts_previously_active_revoked_device() {
             .contains_key(&WriterKeyIdentity::new("u-peer", &name_v1, &dev_fp))
     );
 
+    let revoked = vec![chain_device(dev_uuid, &dev_pk, "c", false)];
     let chain_v2_revoked = UserDeviceChain {
-        user_id: "u-peer".to_owned(),
-        root_signing_key_fingerprint: root_fp,
-        root_recovery_key_fingerprint: "a".repeat(64),
-        head_version: 2.0,
         head_key_epoch: 2.0,
         head_user_encryption_key_fingerprint: "d".repeat(64),
-        head_state_hash: Some(h2.clone()),
-        devices: vec![ChainDevice {
-            device_id: dev_uuid.to_owned(),
-            signing_key_fingerprint: dev_fp.clone(),
-            encapsulation_key_fingerprint: "c".repeat(64),
-            added_at: "2026-04-07T00:00:00.000Z".to_owned(),
-            active: false,
-            signing_public_key: HeldSigningKey::Bytes(dev_pk),
-        }],
         key_epoch_fingerprints: vec!["b".repeat(64), "d".repeat(64)],
+        ..user_chain("u-peer", &root_fp, 2.0, &h2, revoked)
     };
     exec.register_trusted_user_chain(&root_pk, chain_v2_revoked)
         .unwrap();
@@ -133,25 +78,40 @@ fn register_trusted_user_chain_evicts_previously_active_revoked_device() {
     );
 }
 
-fn make_doc_record(
-    local_id: &str,
-    document_id: &str,
-    committed_vv: Option<&str>,
-) -> DocumentRecord {
-    DocumentRecord {
-        access_state_hash: Some("a".repeat(64)),
-        pending_base_version: committed_vv.map(str::to_owned),
-        committed_version: committed_vv.map(str::to_owned),
-        updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
-        ..synced_document("note", local_id, document_id)
-    }
+/// Moves `loc-1` to a new peer, if its checkpoint is still at `expected_rev`.
+fn commit_salt(
+    storage: &mut NativeSqliteConnection,
+    doc: &mut DocumentRecord,
+    expected_rev: &str,
+    now_iso: &str,
+) -> bool {
+    commit_peer_recovery_cas(
+        storage,
+        doc,
+        &PeerRecoveryCommit {
+            app_kind: "note",
+            local_id: "loc-1",
+            expected_prev_rev: Some(expected_rev),
+            new_rev: "rev-next",
+            snap: b"snap",
+            end_vv: "vv1",
+            recovery_outbox: None,
+            outbox_uid: "out-1",
+            update_bytes: b"upd",
+            committed_version: "cv1",
+            new_salt: Some("salt-1"),
+            consumed_row_ids: &[],
+            now_iso,
+            replacement_attribution: None,
+        },
+    )
+    .unwrap()
 }
 
 #[test]
 fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
-    let mut doc = make_doc_record("loc-1", "doc-1", None);
+    let mut storage = migrated_storage();
+    let mut doc = note_record("loc-1", "doc-1", None);
     let _ = upsert_document(&mut storage, &doc).unwrap();
     assert!(
         save_history_checkpoint_cas(
@@ -173,27 +133,12 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
         42
     );
 
-    let conflicted = commit_peer_recovery_cas(
+    let conflicted = commit_salt(
         &mut storage,
         &mut doc,
-        &PeerRecoveryCommit {
-            app_kind: "note",
-            local_id: "loc-1",
-            expected_prev_rev: Some("rev-stale"),
-            new_rev: "rev-next",
-            snap: b"snap",
-            end_vv: "vv1",
-            recovery_outbox: None,
-            outbox_uid: "out-1",
-            update_bytes: b"upd",
-            committed_version: "cv1",
-            new_salt: Some("salt-1"),
-            consumed_row_ids: &[],
-            now_iso: "2026-04-07T00:00:01.000Z",
-            replacement_attribution: None,
-        },
-    )
-    .unwrap();
+        "rev-stale",
+        "2026-04-07T00:00:01.000Z",
+    );
     assert!(!conflicted, "stale CAS revision must return Ok(false)");
     assert!(
         get_document(&mut storage, "note", "loc-1")
@@ -207,34 +152,18 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
         42
     );
 
-    let committed = commit_peer_recovery_cas(
+    let committed = commit_salt(
         &mut storage,
         &mut doc,
-        &PeerRecoveryCommit {
-            app_kind: "note",
-            local_id: "loc-1",
-            expected_prev_rev: Some("rev-current"),
-            new_rev: "rev-next",
-            snap: b"snap",
-            end_vv: "vv1",
-            recovery_outbox: None,
-            outbox_uid: "out-1",
-            update_bytes: b"upd",
-            committed_version: "cv1",
-            new_salt: Some("salt-1"),
-            consumed_row_ids: &[],
-            now_iso: "2026-04-07T00:00:02.000Z",
-            replacement_attribution: None,
-        },
-    )
-    .unwrap();
+        "rev-current",
+        "2026-04-07T00:00:02.000Z",
+    );
     assert!(committed);
     let stored = get_document(&mut storage, "note", "loc-1")
         .unwrap()
         .unwrap();
     assert_eq!(stored.peer_salt.as_deref(), Some("salt-1"));
-    let exec_after_restart =
-        DefaultSyncLaneExecutor::new(make_author(1), CallerUnwrapKeys::default(), "note", 42);
+    let exec_after_restart = note_executor(1, 42);
     let rotated_peer = exec_after_restart
         .peer_id_for_document(&mut storage, "note", "loc-1")
         .unwrap();
@@ -243,12 +172,9 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
 
 #[test]
 fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    let mut storage = migrated_storage();
 
-    let remote_doc = create_document_with_peer_id(10).unwrap();
-    initialize_document_kind(&remote_doc, "note").unwrap();
-    set_document_text(&remote_doc, "Base committed").unwrap();
+    let remote_doc = typed_note(10, "Base committed");
     let remote_bytes = export_updates_since(&remote_doc, None).unwrap();
     let committed_vv = encode_version_vector(&remote_doc);
 
@@ -260,54 +186,45 @@ fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
 
     let _ = upsert_document(
         &mut storage,
-        &make_doc_record("loc-relay", "doc-relay", Some(&committed_vv)),
+        &note_record("loc-relay", "doc-relay", Some(&committed_vv)),
     )
     .unwrap();
     append_history_updates(
         &mut storage,
         &[
-            DocumentHistoryUpdate {
-                id: "remote:base".to_owned(),
-                app_kind: "note".to_owned(),
-                local_id: "loc-relay".to_owned(),
-                update_data: encode_base64(&remote_bytes),
-                created_at: "2026-04-07T00:00:00.000Z".to_owned(),
-                state: HistoryUpdateState::SettledTail {
+            history_row(
+                "remote:base",
+                "loc-relay",
+                &remote_bytes,
+                "2026-04-07T00:00:00.000Z",
+                HistoryUpdateState::SettledTail {
                     origin: SettledTailOrigin::Remote,
                     rekey_count: 0,
                 },
-            },
-            DocumentHistoryUpdate {
-                id: "local:unsent-1".to_owned(),
-                app_kind: "note".to_owned(),
-                local_id: "loc-relay".to_owned(),
-                update_data: encode_base64(&local_delta),
-                created_at: "2026-04-07T00:00:01.000Z".to_owned(),
-                state: HistoryUpdateState::QueuedLocal {
+            ),
+            history_row(
+                "local:unsent-1",
+                "loc-relay",
+                &local_delta,
+                "2026-04-07T00:00:01.000Z",
+                HistoryUpdateState::QueuedLocal {
                     update_id: "11111111-1111-4111-8111-111111111111".to_owned(),
                     rekey_count: 0,
                     partial: None,
                 },
-            },
+            ),
         ],
     )
     .unwrap();
 
-    let mut rng = TestRng(77);
-    let recovered = apply_peer_refusal_recovery(
+    let recovered = recover_refused_push(
         &mut storage,
-        &mut rng,
-        &crate::sync::runner::executor_doc_pull::PeerRefusalRecoveryInput::for_test(
-            "loc-relay",
-            PeerRefusalKind::DependencyUncommitted,
-            &[DocumentPeerFrontier {
-                peer_id: "10".to_owned(),
-                committed_end_counter: 0,
-            }],
-            "2026-04-07T00:00:02.000Z",
-        ),
-    )
-    .unwrap();
+        77,
+        "loc-relay",
+        PeerRefusalKind::DependencyUncommitted,
+        &["10"],
+        "2026-04-07T00:00:02.000Z",
+    );
     assert!(
         recovered,
         "regressed dependency frontier must trigger Relay"
@@ -333,90 +250,14 @@ fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
 
 #[test]
 fn historical_authorization_builder_verifies_and_rejects_tampered_target_hash() {
-    let ctr_mh = "3".repeat(64);
-    let hist_doc_mh = "2".repeat(64);
-    let cur_doc_mh = "1".repeat(64);
-    let target_obj = json!({
-        "containerId": "ctr-1",
-        "containerManifestHash": ctr_mh,
-        "containerKeyEpochId": "ep-1",
-        "containerKeyEpoch": 1,
-    });
-    let expected_target_hash =
-        compute_document_content_key_target_hash(&json!([target_obj])).unwrap();
+    let document = HistoricalDocument::new();
+    let targets = || Some(vec![document.target.clone()]);
+    let allowed = document.authorize(&document.target_hash, targets(), &[]);
+    document.assert_allows_history(&allowed.unwrap());
 
-    let ctr_bundle = json!({
-        "manifestHash": ctr_mh,
-        "state": {
-            "containerId": "ctr-1",
-            "organizationId": "org-1",
-            "parentContainerId": null,
-            "parentManifestHash": null,
-            "referencedPrincipalHeads": [],
-        },
-    });
-    let doc_proj = json!({
-        "documentId": "doc-1",
-        "documentManifest": {
-            "manifestHash": cur_doc_mh,
-            "state": { "organizationId": "org-1", "linkedContainerIds": ["ctr-1"] },
-        },
-        "documentManifestHistory": [{
-            "manifestHash": hist_doc_mh,
-            "state": { "organizationId": "org-1", "linkedContainerIds": ["ctr-1"] },
-        }],
-        "documentKekTargets": {
-            "documentId": "doc-1",
-            "linkSetManifestHash": cur_doc_mh,
-            "documentKeyTargetHash": expected_target_hash,
-            "linkedContainerManifestHashes": [ctr_mh],
-            "linkedContainerKeyEpochIds": ["ep-1"],
-            "targets": [target_obj],
-        },
-        "contentKeyBundle": { "contentKeyEpoch": 2 },
-        "authorizingContainerPaths": [{
-            "path": [ctr_bundle],
-            "containerKeks": [],
-        }],
-    });
-    let make_update = |target_hash: &str| DocumentSyncUpdateWire {
-        id: "u-hist".to_owned(),
-        document_id: "doc-1".to_owned(),
-        access_epoch: 1,
-        author_fingerprint: "a".repeat(64),
-        created_at: "2026-04-07T00:00:00.000Z".to_owned(),
-        dependency_version_vector: String::new(),
-        partial_start_version_vector: String::new(),
-        partial_end_version_vector: String::new(),
-        plaintext_hash: "b".repeat(64),
-        encrypted_data: "{}".to_owned(),
-        write_header: json!({
-            "version": 1,
-            "accessManifestHash": hist_doc_mh,
-            "targetHash": target_hash,
-            "dependencyManifestHashes": [ctr_mh],
-        }),
-        authorization_targets: Some(vec![target_obj.clone()]),
-    };
-
-    let valid = build_document_write_authorizations_for_updates(
-        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&doc_proj),
-        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(&[]),
-        &[make_update(&expected_target_hash)],
-        &StringMap::new(),
-    )
-    .unwrap();
-    let hist_key = document_authorization_key(&hist_doc_mh, &expected_target_hash);
-    assert!(valid.contains_key(&hist_key));
-    assert!(valid.get(&hist_key).unwrap().historical);
-
-    let tampered = build_document_write_authorizations_for_updates(
-        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&doc_proj),
-        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(&[]),
-        &[make_update(&"f".repeat(64))],
-        &StringMap::new(),
-    )
-    .unwrap_err();
+    let tampered = document
+        .authorize(&"f".repeat(64), targets(), &[])
+        .unwrap_err();
     assert!(
         tampered
             .to_string()

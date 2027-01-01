@@ -1,12 +1,12 @@
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
 import type { CoLocatedRustEngineResultPayload } from "./protocol/coLocatedRustEngineProtocol";
+import { hasValidMethodPayload } from "./protocol/coLocatedRustEngineValidators";
 import {
-  hasValidMethodPayload,
+  isNonEmptyString,
   isPlainRecord,
   prop,
-} from "./protocol/coLocatedRustEngineValidators";
-import { isNonEmptyString } from "./protocol/coLocatedRustWorkerValidators";
+} from "./protocol/payloadChecks";
 
 /** The leader as tabs of another engine see it. */
 export interface OtherEngineLeader {

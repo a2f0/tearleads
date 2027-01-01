@@ -16,7 +16,7 @@ import {
   kekStateFromContainerResponse,
   type StoredRootFixture,
 } from "../keyingWriterProjectionKit";
-import { postJson } from "./containerMutationRoutes";
+import { postJson } from "./postJson";
 
 async function queryProjectionBatch<TWire, TDecoded>(input: {
   readonly decode: (wire: TWire) => TDecoded | null;

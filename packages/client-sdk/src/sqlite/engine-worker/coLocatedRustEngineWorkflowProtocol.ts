@@ -53,284 +53,211 @@ import type {
   EngineVerifyProvenanceBundleResult,
   EngineWasmBackupRestoreResult,
 } from "@tearleads/core/engine-wasm";
+import type {
+  EngineCommandOf,
+  EngineRequestOf,
+  EngineResultOf,
+  WithoutRequestId,
+} from "./protocol/engineMessageTypes";
 
-interface ParamsRequest<Method extends string, Params> {
-  readonly id: number;
-  readonly method: Method;
-  readonly params: Params;
+/** Backups that are written or read in parts. */
+interface BackupStreamFields {
+  readonly beginBackupExport: {
+    readonly options: EngineBackupStreamBeginExportOptions;
+  };
+  readonly readBackupExportChunk: {
+    readonly sessionId: string;
+    readonly chunkIndex?: number;
+  };
+  readonly finishBackupExport: { readonly sessionId: string };
+  readonly beginBackupRestore: {
+    readonly options?: EngineBackupStreamBeginRestoreOptions;
+  };
+  readonly appendBackupRestoreChunk: {
+    readonly sessionId: string;
+    readonly bytes: Uint8Array;
+    readonly chunkIndex?: number;
+  };
+  readonly finishBackupRestore: { readonly sessionId: string };
+  readonly abortBackupSession: { readonly sessionId: string };
+}
+
+/** The open identity, and the workflows that ask the server. */
+interface RemoteWorkflowFields {
+  readonly openIdentity: { readonly keyPairs: EngineOpenIdentityKeyPairsInput };
+  readonly closeIdentity: unknown;
+  readonly remoteContainerMutation: {
+    readonly input: EngineRemoteContainerMutationInput;
+  };
+  readonly remoteAuthWorkflow: {
+    readonly input: EngineRemoteAuthWorkflowInput;
+  };
+  readonly remoteOrgWorkflow: { readonly input: EngineRemoteOrgWorkflowInput };
+  readonly remoteRootAdmin: { readonly input: EngineRemoteRootAdminInput };
+  readonly remoteBillingWorkflow: {
+    readonly input: EngineRemoteBillingWorkflowInput;
+  };
+  readonly remoteRootBillingAdmin: {
+    readonly input: EngineRemoteRootBillingAdminInput;
+  };
+  readonly takeRemoteWorkflowResult: {
+    readonly workflowId: number;
+    readonly claimToken: string;
+  };
+}
+
+/** What the store knows of downloads, files, authors and history. */
+interface InspectionFields {
+  readonly listPendingDownloads: unknown;
+  readonly listDownloadHistory: unknown;
+  readonly clearDownloadHistory: unknown;
+  readonly listBlobInfo: { readonly input?: EngineBlobInfoInput | undefined };
+  readonly listBlobAttribution: {
+    readonly params: EngineListBlobAttributionInput;
+  };
+  readonly listContainerAttribution: {
+    readonly params: EngineListContainerAttributionInput;
+  };
+  readonly listDocumentAttribution: {
+    readonly params: EngineListDocumentAttributionInput;
+  };
+  readonly inspectDocumentBlame: {
+    readonly params: EngineInspectDocumentBlameInput;
+  };
+  readonly inspectFieldHistory: {
+    readonly params: EngineInspectFieldHistoryInput;
+  };
+  readonly inspectRowHistory: { readonly params: EngineInspectRowHistoryInput };
+  readonly inspectDeletedRegions: {
+    readonly params: EngineInspectDeletedRegionsInput;
+  };
+  readonly inspectDeletedRows: {
+    readonly params: EngineInspectDeletedRowsInput;
+  };
+  readonly verifyProvenanceBundle: {
+    readonly params: EngineVerifyProvenanceBundleInput;
+  };
+}
+
+/** Recovery and upkeep of the store. */
+interface LocalWorkflowFields {
+  readonly setContainerPrimaryDocument: {
+    readonly params: Omit<
+      EngineSetContainerPrimaryDocumentInput,
+      "runtimePeerSeed"
+    >;
+  };
+  readonly listRecoveryFolders: {
+    readonly currentOrganizationId?: string;
+    readonly accessibleOrganizationIds?: ReadonlyArray<string>;
+  };
+  readonly discardRecoveryFolder: {
+    readonly containerId: string;
+    readonly organizationId: string;
+    readonly expectedRevision: string;
+  };
+  readonly measureOrgDeviceDataUsage: { readonly organizationId: string };
+  readonly clearRemoteSyncState: {
+    readonly params: EngineClearRemoteSyncStateInput;
+  };
+  readonly getPolicyJournalStatus: {
+    readonly scope: EnginePolicyJournalScope;
+    readonly signingPublicKeyBase64: string;
+  };
+  readonly abandonPolicyJournal: {
+    readonly params: EngineAbandonPolicyJournalInput;
+  };
+  readonly discardUnreadablePolicyJournal: {
+    readonly params: EngineDiscardUnreadablePolicyJournalInput;
+  };
 }
 
 export type CoLocatedRustEngineWorkflowRequest =
-  | {
-      readonly id: number;
-      readonly method: "openIdentity";
-      readonly keyPairs: EngineOpenIdentityKeyPairsInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "closeIdentity";
-    }
-  | {
-      readonly id: number;
-      readonly method: "beginBackupExport";
-      readonly options: EngineBackupStreamBeginExportOptions;
-    }
-  | {
-      readonly id: number;
-      readonly method: "readBackupExportChunk";
-      readonly sessionId: string;
-      readonly chunkIndex?: number;
-    }
-  | {
-      readonly id: number;
-      readonly method: "finishBackupExport";
-      readonly sessionId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "beginBackupRestore";
-      readonly options?: EngineBackupStreamBeginRestoreOptions;
-    }
-  | {
-      readonly id: number;
-      readonly method: "appendBackupRestoreChunk";
-      readonly sessionId: string;
-      readonly bytes: Uint8Array;
-      readonly chunkIndex?: number;
-    }
-  | {
-      readonly id: number;
-      readonly method: "finishBackupRestore";
-      readonly sessionId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "abortBackupSession";
-      readonly sessionId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "setContainerPrimaryDocument";
-      readonly params: Omit<
-        EngineSetContainerPrimaryDocumentInput,
-        "runtimePeerSeed"
-      >;
-    }
-  | {
-      readonly id: number;
-      readonly method: "listRecoveryFolders";
-      readonly currentOrganizationId?: string;
-      readonly accessibleOrganizationIds?: ReadonlyArray<string>;
-    }
-  | {
-      readonly id: number;
-      readonly method: "discardRecoveryFolder";
-      readonly containerId: string;
-      readonly organizationId: string;
-      readonly expectedRevision: string;
-    }
-  | { readonly id: number; readonly method: "listPendingDownloads" }
-  | { readonly id: number; readonly method: "listDownloadHistory" }
-  | { readonly id: number; readonly method: "clearDownloadHistory" }
-  | {
-      readonly id: number;
-      readonly method: "listBlobInfo";
-      readonly input?: EngineBlobInfoInput | undefined;
-    }
-  | ParamsRequest<"listBlobAttribution", EngineListBlobAttributionInput>
-  | ParamsRequest<
-      "listContainerAttribution",
-      EngineListContainerAttributionInput
-    >
-  | ParamsRequest<"listDocumentAttribution", EngineListDocumentAttributionInput>
-  | ParamsRequest<"inspectDocumentBlame", EngineInspectDocumentBlameInput>
-  | ParamsRequest<"inspectFieldHistory", EngineInspectFieldHistoryInput>
-  | ParamsRequest<"inspectRowHistory", EngineInspectRowHistoryInput>
-  | ParamsRequest<"inspectDeletedRegions", EngineInspectDeletedRegionsInput>
-  | ParamsRequest<"inspectDeletedRows", EngineInspectDeletedRowsInput>
-  | ParamsRequest<"verifyProvenanceBundle", EngineVerifyProvenanceBundleInput>
-  | {
-      readonly id: number;
-      readonly method: "measureOrgDeviceDataUsage";
-      readonly organizationId: string;
-    }
-  | ParamsRequest<"clearRemoteSyncState", EngineClearRemoteSyncStateInput>
-  | {
-      readonly id: number;
-      readonly method: "getPolicyJournalStatus";
-      readonly scope: EnginePolicyJournalScope;
-      readonly signingPublicKeyBase64: string;
-    }
-  | ParamsRequest<"abandonPolicyJournal", EngineAbandonPolicyJournalInput>
-  | ParamsRequest<
-      "discardUnreadablePolicyJournal",
-      EngineDiscardUnreadablePolicyJournalInput
-    >
-  | {
-      readonly id: number;
-      readonly method: "remoteContainerMutation";
-      readonly input: EngineRemoteContainerMutationInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "remoteAuthWorkflow";
-      readonly input: EngineRemoteAuthWorkflowInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "remoteOrgWorkflow";
-      readonly input: EngineRemoteOrgWorkflowInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "remoteRootAdmin";
-      readonly input: EngineRemoteRootAdminInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "remoteBillingWorkflow";
-      readonly input: EngineRemoteBillingWorkflowInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "remoteRootBillingAdmin";
-      readonly input: EngineRemoteRootBillingAdminInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "takeRemoteWorkflowResult";
-      readonly workflowId: number;
-      readonly claimToken: string;
-    };
-
-type OmitWorkflowRequestId<T> = T extends { readonly id: number }
-  ? Omit<T, "id">
-  : never;
+  | EngineRequestOf<BackupStreamFields>
+  | EngineRequestOf<RemoteWorkflowFields>
+  | EngineRequestOf<InspectionFields>
+  | EngineRequestOf<LocalWorkflowFields>;
 
 export type CoLocatedRustEngineWorkflowCommand =
-  OmitWorkflowRequestId<CoLocatedRustEngineWorkflowRequest>;
+  WithoutRequestId<CoLocatedRustEngineWorkflowRequest>;
+
+interface WorkflowResultFields {
+  readonly identityOpened: { readonly result: EngineOpenIdentityResult };
+  readonly identityClosed: unknown;
+  readonly backupExportStarted: {
+    readonly result: EngineBackupStreamBeginExportResult;
+  };
+  readonly backupExportChunk: {
+    readonly result: EngineBackupStreamReadChunkResult;
+  };
+  readonly backupExportFinished: {
+    readonly result: EngineBackupStreamFinishExportResult;
+  };
+  readonly backupRestoreStarted: {
+    readonly result: EngineBackupStreamBeginRestoreResult;
+  };
+  readonly backupRestoreChunkAppended: {
+    readonly result: EngineBackupStreamAppendChunkResult;
+  };
+  readonly backupRestored: { readonly result: EngineWasmBackupRestoreResult };
+  readonly backupSessionAborted: {
+    readonly result: EngineBackupStreamAbortResult;
+  };
+  readonly containerPrimaryDocumentUpdated: {
+    readonly result: EngineSetContainerPrimaryDocumentResult;
+  };
+  readonly recoveryFolders: {
+    readonly recoveryFolders: ReadonlyArray<EngineRecoveryFolderSummary>;
+  };
+  readonly recoveryFolderDiscarded: {
+    readonly result: EngineDiscardRecoveryFolderResult;
+  };
+  readonly pendingDownloads: {
+    readonly items: ReadonlyArray<EnginePendingDownloadItem>;
+  };
+  readonly downloadHistory: {
+    readonly items: ReadonlyArray<EngineCompletedDownloadItem>;
+  };
+  readonly downloadHistoryCleared: { readonly cleared: boolean };
+  readonly blobInfoList: { readonly result: EngineBlobInfoListResult };
+  readonly blobAttribution: {
+    readonly result: EngineListBlobAttributionResult;
+  };
+  readonly containerAttribution: {
+    readonly result: EngineListContainerAttributionResult;
+  };
+  readonly documentAttribution: {
+    readonly result: EngineListDocumentAttributionResult;
+  };
+  readonly documentBlame: { readonly result: EngineInspectDocumentBlameResult };
+  readonly fieldHistory: { readonly result: EngineInspectFieldHistoryResult };
+  readonly rowHistory: { readonly result: EngineInspectRowHistoryResult };
+  readonly deletedRegions: {
+    readonly result: EngineInspectDeletedRegionsResult;
+  };
+  readonly deletedRows: { readonly result: EngineInspectDeletedRowsResult };
+  readonly provenanceBundleVerified: {
+    readonly result: EngineVerifyProvenanceBundleResult;
+  };
+  readonly orgDeviceDataUsage: {
+    readonly usage: EngineOrgDeviceDataUsageResult;
+  };
+  readonly remoteSyncStateCleared: {
+    readonly result: EngineClearRemoteSyncStateResult;
+  };
+  readonly policyJournalStatus: {
+    readonly status: EnginePolicyJournalStatusResult;
+  };
+  readonly policyJournalAbandoned: { readonly abandoned: boolean };
+  readonly policyJournalDiscarded: { readonly discarded: boolean };
+  readonly remoteWorkflowResult: {
+    readonly result: EngineRemoteWorkflowClaimResult;
+  };
+}
 
 export type CoLocatedRustEngineWorkflowResultPayload =
-  | {
-      readonly kind: "identityOpened";
-      readonly result: EngineOpenIdentityResult;
-    }
-  | {
-      readonly kind: "identityClosed";
-    }
-  | {
-      readonly kind: "backupExportStarted";
-      readonly result: EngineBackupStreamBeginExportResult;
-    }
-  | {
-      readonly kind: "backupExportChunk";
-      readonly result: EngineBackupStreamReadChunkResult;
-    }
-  | {
-      readonly kind: "backupExportFinished";
-      readonly result: EngineBackupStreamFinishExportResult;
-    }
-  | {
-      readonly kind: "backupRestoreStarted";
-      readonly result: EngineBackupStreamBeginRestoreResult;
-    }
-  | {
-      readonly kind: "backupRestoreChunkAppended";
-      readonly result: EngineBackupStreamAppendChunkResult;
-    }
-  | {
-      readonly kind: "backupRestored";
-      readonly result: EngineWasmBackupRestoreResult;
-    }
-  | {
-      readonly kind: "backupSessionAborted";
-      readonly result: EngineBackupStreamAbortResult;
-    }
-  | {
-      readonly kind: "containerPrimaryDocumentUpdated";
-      readonly result: EngineSetContainerPrimaryDocumentResult;
-    }
-  | {
-      readonly kind: "recoveryFolders";
-      readonly recoveryFolders: ReadonlyArray<EngineRecoveryFolderSummary>;
-    }
-  | {
-      readonly kind: "recoveryFolderDiscarded";
-      readonly result: EngineDiscardRecoveryFolderResult;
-    }
-  | {
-      readonly kind: "pendingDownloads";
-      readonly items: ReadonlyArray<EnginePendingDownloadItem>;
-    }
-  | {
-      readonly kind: "downloadHistory";
-      readonly items: ReadonlyArray<EngineCompletedDownloadItem>;
-    }
-  | {
-      readonly kind: "downloadHistoryCleared";
-      readonly cleared: boolean;
-    }
-  | {
-      readonly kind: "blobInfoList";
-      readonly result: EngineBlobInfoListResult;
-    }
-  | {
-      readonly kind: "blobAttribution";
-      readonly result: EngineListBlobAttributionResult;
-    }
-  | {
-      readonly kind: "containerAttribution";
-      readonly result: EngineListContainerAttributionResult;
-    }
-  | {
-      readonly kind: "documentAttribution";
-      readonly result: EngineListDocumentAttributionResult;
-    }
-  | {
-      readonly kind: "documentBlame";
-      readonly result: EngineInspectDocumentBlameResult;
-    }
-  | {
-      readonly kind: "fieldHistory";
-      readonly result: EngineInspectFieldHistoryResult;
-    }
-  | {
-      readonly kind: "rowHistory";
-      readonly result: EngineInspectRowHistoryResult;
-    }
-  | {
-      readonly kind: "deletedRegions";
-      readonly result: EngineInspectDeletedRegionsResult;
-    }
-  | {
-      readonly kind: "deletedRows";
-      readonly result: EngineInspectDeletedRowsResult;
-    }
-  | {
-      readonly kind: "provenanceBundleVerified";
-      readonly result: EngineVerifyProvenanceBundleResult;
-    }
-  | {
-      readonly kind: "orgDeviceDataUsage";
-      readonly usage: EngineOrgDeviceDataUsageResult;
-    }
-  | {
-      readonly kind: "remoteSyncStateCleared";
-      readonly result: EngineClearRemoteSyncStateResult;
-    }
-  | {
-      readonly kind: "policyJournalStatus";
-      readonly status: EnginePolicyJournalStatusResult;
-    }
-  | {
-      readonly kind: "policyJournalAbandoned";
-      readonly abandoned: boolean;
-    }
-  | {
-      readonly kind: "policyJournalDiscarded";
-      readonly discarded: boolean;
-    }
-  | {
-      readonly kind: "remoteWorkflowResult";
-      readonly result: EngineRemoteWorkflowClaimResult;
-    };
+  EngineResultOf<WorkflowResultFields>;
+
+export type RemoteWorkflowCommand = EngineCommandOf<RemoteWorkflowFields>;
+export type InspectionCommand = EngineCommandOf<InspectionFields>;
+export type LocalWorkflowCommand = EngineCommandOf<LocalWorkflowFields>;

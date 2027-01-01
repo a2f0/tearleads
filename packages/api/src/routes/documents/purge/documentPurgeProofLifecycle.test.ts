@@ -5,9 +5,9 @@ import { isDocumentPurgeProofResponse } from "@tearleads/validators/response";
 import { deleteContainerAs } from "../../../../test/helpers/containers/containerDelete";
 import {
   grantUserAccess,
-  postJson,
   storedContainerFixture,
 } from "../../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../../test/helpers/containers/postJson";
 import {
   postDocumentPurge,
   requestDocumentPurgeProof,

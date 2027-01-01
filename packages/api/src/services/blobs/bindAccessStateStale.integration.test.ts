@@ -9,11 +9,11 @@ import {
   buildDetachFromProjection,
   stageRouteBlob,
 } from "../../../test/helpers/blobs/pureApiBlobOps";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import {
   buildReciteRequest,
   postRecite,
 } from "../../../test/helpers/containers/containerRecite";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import {
   createPureApiDocument,
   fetchDocumentProjection,

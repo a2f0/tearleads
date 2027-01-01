@@ -16,13 +16,13 @@ import { joinOrg } from "../organizations/organizationMembership";
 import {
   asVerifiedContainerManifest,
   type ContainerEventSigner,
+  createSignedContainerEvent,
   loadPrincipalPoliciesForContainerPaths,
 } from "./containerEventWire";
 import {
   createContainerKeyWrap,
   userRecipientKeysFromKekTargets,
 } from "./containerKeying";
-import { createSignedContainerEvent } from "./containerMutationRotations";
 import { assembleContainerGrantRequest } from "./containerMutationWire";
 
 export async function userRecipientKey(

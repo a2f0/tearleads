@@ -4,27 +4,14 @@
  * command stay out of the worker bundle, in `coLocatedRustEngineValidators`.
  */
 
-export function isPlainRecord(
-  value: unknown,
-): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function prop(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
-}
-
-export function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-export function isOptionalNonEmptyString(value: unknown): boolean {
-  return value === undefined || isNonEmptyString(value);
-}
-
-export function isOptionalBoolean(value: unknown): boolean {
-  return value === undefined || typeof value === "boolean";
-}
+import {
+  isListOf,
+  isNonEmptyString,
+  isOptionalBoolean,
+  isOptionalNonEmptyString,
+  isPlainRecord,
+  prop,
+} from "./payloadChecks";
 
 function isValidOpenOptions(value: unknown): boolean {
   if (!isPlainRecord(value)) {
@@ -133,11 +120,7 @@ function isValidSyncCredentials(credentials: unknown): boolean {
   );
 }
 
-function isNonEmptyStringArray(value: unknown): boolean {
-  return (
-    Array.isArray(value) && value.every((entry) => isNonEmptyString(entry))
-  );
-}
+const isNonEmptyStringArray = isListOf(isNonEmptyString);
 
 function isValidSyncLoroLifetimeConfig(value: unknown): boolean {
   if (value === undefined) {

@@ -20,7 +20,7 @@ import {
 } from "@tearleads/validators/response";
 import { uniqueManifestHashes } from "../containers/containerEventWire";
 import { containerManifestRefs } from "../containers/containerManifestRefs";
-import { postJson } from "../containers/containerMutationRoutes";
+import { postJson } from "../containers/postJson";
 import type { StoredContainerMutation } from "../containers/storedContainerMutation";
 import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope";
 import { createChildContainer } from "../keyingWriterProjectionChild";

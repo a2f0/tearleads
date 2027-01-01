@@ -19,13 +19,16 @@ export interface BlobSlot {
   readonly recordSize: number;
 }
 
-export interface ParsedPackRecord {
+interface PackRecordFields {
   readonly op: typeof OP_PUT | typeof OP_DEL;
-  readonly key: string;
   readonly keyLen: number;
   readonly valLen: number;
   readonly bodyCrc32: number;
   readonly recordSize: number;
+}
+
+export interface ParsedPackRecord extends PackRecordFields {
+  readonly key: string;
 }
 
 type PackRecordScanOutcome =
@@ -169,13 +172,8 @@ function isAllZeroRemainder(
   return true;
 }
 
-interface DecodedRecordHeader {
-  readonly op: typeof OP_PUT | typeof OP_DEL;
+interface DecodedRecordHeader extends PackRecordFields {
   readonly keyBytes: Uint8Array;
-  readonly keyLen: number;
-  readonly valLen: number;
-  readonly bodyCrc32: number;
-  readonly recordSize: number;
 }
 
 type HeaderScanOutcome =

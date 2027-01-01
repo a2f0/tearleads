@@ -6,10 +6,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpHeader, HttpResponse};
+use tearleads_client::ports::HttpResponse;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
-use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::StringMap;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -19,40 +17,28 @@ use tearleads_core::keying::principal::{
 };
 use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
-use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
-use crate::blobs::PureRustBulkCrypto;
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::tests::sync_container_query_helpers::{
+    encode_container_query_response, share_container_to,
+};
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
-    make_root_plan,
+    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan, status_resp,
 };
 use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::artifact_from_json;
 use crate::sync::hex_lower;
 use crate::sync::keys::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
+use crate::sync::mutations::ContainerShareRecipient;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
-use crate::sync::mutations::{ContainerShareRecipient, build_container_share_plan};
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_principal_signers::collect_projection_group_refs;
 use crate::sync::runner::executor_principals::unwrap_current_group_kem_key;
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
-
-fn ok_json_response(body: &Value) -> HttpResponse {
-    HttpResponse {
-        status: 200,
-        headers: vec![HttpHeader {
-            name: "content-type".to_owned(),
-            value: "application/json".to_owned(),
-        }],
-        body: serde_json::to_vec(body).unwrap(),
-    }
-}
+use crate::sync::runner::fixtures::migrated_storage;
 
 struct SignedGroupBundle {
     policy_ref: GroupPrincipalPolicyRef,
@@ -170,96 +156,20 @@ fn build_group_granted_container_projection(
     org_id: &str,
     now_iso: &str,
 ) -> Value {
-    let mut test_rng = TestRng(99);
-    let mut rng = SplitMixRng(101);
-    let root_plan = make_root_plan(&mut test_rng, org_id, container_id, alice);
-    let root_ack = ack_from_mutation_request(&root_plan.request, None, None, None, None);
-    let prev_bundle = json!({
-        "event": {
-            "body": root_plan.head.body,
-            "event": root_plan.head.event,
-            "eventHash": root_plan.head.event_hash,
-        },
-        "manifest": root_plan.head.manifest,
-        "manifestHash": root_plan.head.manifest_hash,
-        "state": root_plan.head.state,
-    });
-    let root_proj = json!({
-        "containerId": container_id,
-        "organizationId": org_id,
-        "path": [prev_bundle],
-        "containerKeks": [{
-            "containerId": container_id,
-            "containerKeyEpoch": 1,
-            "containerKeyEpochId": root_ack["containerKek"]["containerKeyEpochId"],
-            "accessManifestHash": root_plan.head.manifest_hash,
-            "containerManifestHistory": [],
-            "keyEpoch": root_plan.request["keyEpoch"],
-            "keyEpochHash": root_ack["containerKek"]["keyEpochHash"],
-            "keyTargetHash": root_ack["containerKek"]["keyTargetHash"],
-            "keyring": root_plan.request["keyring"],
-            "keyringHash": root_ack["containerKek"]["keyringHash"],
-            "parentContainerKeyEpochId": Value::Null,
-            "wraps": root_plan.request["wraps"],
-            "recipientTargets": Value::Null,
-        }],
-    });
-    let share_recipient = ContainerShareRecipient::Group {
+    let root = make_root_plan(&mut TestRng(99), org_id, container_id, alice);
+    let recipient = ContainerShareRecipient::Group {
         policy: group,
         access_level: "write",
     };
-    let share_plan = build_container_share_plan(
-        &PureRustBulkCrypto,
+    let mut rng = SplitMixRng(101);
+    share_container_to(
         &mut rng,
-        &crate::sync::mutations::ContainerSharePlanInput {
-            projection: crate::sync::mutations::ContainerProjectionWire::from_wire(&root_proj),
-            recipient: &share_recipient,
-            author: &alice.author,
-            caller_keys: &alice.caller_keys(),
-            group_policies: &StringMap::new(),
-            checkpoints: &RecipientCheckpoints::none(),
-            known_keks: &StringMap::new(),
-            signed_at: now_iso,
-        },
+        &root.writer_projection,
+        alice,
+        &recipient,
+        now_iso,
     )
-    .unwrap();
-    let share_ack = ack_from_mutation_request(
-        &share_plan.request,
-        Some(&root_plan.head.state),
-        None,
-        None,
-        None,
-    );
-    let granted_bundle = json!({
-        "event": {
-            "body": share_plan.head.body,
-            "event": share_plan.head.event,
-            "eventHash": share_plan.head.event_hash,
-        },
-        "manifest": share_plan.head.manifest,
-        "manifestHash": share_plan.head.manifest_hash,
-        "state": share_plan.head.state,
-    });
-    json!({
-        "containerId": container_id,
-        "organizationId": org_id,
-        "path": [granted_bundle],
-        "containerKeks": [{
-            "containerId": container_id,
-            "containerKeyEpoch": 1,
-            "containerKeyEpochId": share_ack["containerKek"]["containerKeyEpochId"],
-            "accessManifestHash": share_plan.head.manifest_hash,
-            "containerManifestHistory": [prev_bundle],
-            "keyEpoch": root_plan.request["keyEpoch"],
-            "keyEpochHash": share_ack["containerKek"]["keyEpochHash"],
-            "keyTargetHash": share_ack["containerKek"]["keyTargetHash"],
-            "keyring": root_plan.request["keyring"],
-            "keyringHash": share_ack["containerKek"]["keyringHash"],
-            "parentContainerKeyEpochId": Value::Null,
-            "wraps": share_plan.request["wraps"],
-            "recipientTargets": Value::Null,
-        }],
-    })
+    .0
 }
 
 #[test]
@@ -316,7 +226,7 @@ fn make_policy_mock_http(
                 req.url
             );
             fetches_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            ok_json_response(&policy_resp)
+            status_resp(200, &policy_resp)
         }
     });
     (http, fetches)
@@ -350,8 +260,7 @@ fn group_granted_projection_warms_after_verify_and_forged_never_pins_policy() {
     forged_proj["path"][0]["state"]["organizationId"] = json!("evil-org");
     forged_proj["path"][0]["event"]["event"]["organizationId"] = json!("evil-org");
 
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    let mut storage = migrated_storage();
     let mut exec =
         DefaultSyncLaneExecutor::new(alice.author.clone(), alice.caller_keys(), "note", 77);
     let clock = FixedClock(1_765_000_000_000);

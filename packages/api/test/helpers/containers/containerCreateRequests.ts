@@ -1,21 +1,11 @@
-import { expect } from "bun:test";
 import type {
   AccessEvent,
-  ContainerAccessManifestState,
-  DocumentLinkAccessEventBody,
-  DocumentLinkSetManifestState,
-  KeyingCanonicalJson,
-  VerifiedAccessEvent,
+  ContainerCreateAccessEventBody,
   VerifiedContainerKekState,
 } from "@tearleads/crypto";
 import {
-  computeAccessEventBodyHash,
   computeAccessEventHash,
-  computeAccessManifestHash,
-  computeDocumentContentKeyTargetHash,
   deriveContainerAccessManifest,
-  deriveDocumentLinkSetManifest,
-  signAccessEvent,
 } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import type {
@@ -24,11 +14,16 @@ import type {
   DocumentCreateRequest,
 } from "@tearleads/validators/request";
 import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope";
+import {
+  createdDocumentBody,
+  createdDocumentLinkSet,
+} from "../documents/createdLinkSet";
 import { rememberRequestManifest } from "../requestManifests";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "../signedDocumentContentKeyBundleFixture";
 import {
   asVerifiedContainerManifest,
-  type ContainerEventSignInput,
+  createdContainerState,
+  createSignedContainerEvent,
   signAccessEventForTest,
   uniqueManifestHashes,
 } from "./containerEventWire";
@@ -36,23 +31,6 @@ import { userRecipientKey } from "./containerGrantMutation";
 import { createTestContainerKekId } from "./containerKekMaterial";
 import { createContainerKeyWrap } from "./containerKeying";
 import { assembleContainerCreateRequest } from "./containerMutationWire";
-
-export async function signAndCheckContainerEvent(
-  input: ContainerEventSignInput,
-): Promise<VerifiedAccessEvent> {
-  const verifiedEvent = await signAccessEventForTest({
-    ...input,
-    objectKind: "container",
-    signedAt: "2026-04-26T12:00:00.000Z",
-  });
-
-  expect(verifiedEvent.ok).toBe(true);
-  if (!verifiedEvent.ok) {
-    throw verifiedEvent.error;
-  }
-
-  return verifiedEvent.value;
-}
 
 export async function buildCreateRequest(input: {
   readonly containerId: string;
@@ -133,7 +111,7 @@ export async function buildCreateRequest(input: {
       ? { parentManifestHash: input.parentManifestHashOverride }
       : {}),
     referencedUserDeviceHeads,
-    signEvent: signAndCheckContainerEvent,
+    signEvent: createSignedContainerEvent,
     signer: input.signer,
     ...(input.systemSlot !== undefined ? { systemSlot: input.systemSlot } : {}),
     userRecipientKeys: grantRecipientKey ? [grantRecipientKey] : [],
@@ -149,37 +127,18 @@ export async function buildMetadataDocumentCreateRequest(input: {
 }): Promise<DocumentCreateRequest> {
   const parentPath = input.parentContainerPath ?? [input.parent];
   const parentState = asVerifiedContainerManifest(input.parent).state;
-  const containerBody = input.containerRequest.body as {
+  const containerBody = input.containerRequest
+    .body as unknown as ContainerCreateAccessEventBody & {
     readonly containerKeyEpochId: string;
-    readonly containerKeyPublicKey: string;
-    readonly directGrants?: ContainerAccessManifestState["directGrants"];
-    readonly metadataDocumentId: string;
-    readonly parentContainerId: string;
-    readonly parentManifestHash: string;
-    readonly referencedPrincipalHeads?: ContainerAccessManifestState["referencedPrincipalHeads"];
-    readonly referencedUserDeviceHeads?: ContainerAccessManifestState["referencedUserDeviceHeads"];
-    readonly systemSlot?: string | null;
   };
   const containerEventHash = await computeAccessEventHash(
     input.containerRequest.event as unknown as AccessEvent,
   );
-  const childState = {
-    containerKeyPublicKey: containerBody.containerKeyPublicKey,
-    systemSlot: containerBody.systemSlot ?? null,
-    version: 1,
+  const childState = createdContainerState(containerBody, {
     containerId: input.containerId,
-    organizationId: parentState.organizationId,
-    epoch: 1,
-    previousManifestHash: null,
     eventHash: containerEventHash,
-    parentContainerId: containerBody.parentContainerId,
-    parentManifestHash: containerBody.parentManifestHash,
-    metadataDocumentId: containerBody.metadataDocumentId,
-    containerKeyEpochId: containerBody.containerKeyEpochId,
-    directGrants: containerBody.directGrants ?? [],
-    referencedPrincipalHeads: containerBody.referencedPrincipalHeads ?? [],
-    referencedUserDeviceHeads: containerBody.referencedUserDeviceHeads ?? [],
-  };
+    organizationId: parentState.organizationId,
+  });
   // The request carries the hash; the manifest is derived from the state.
   const childBundle: AccessManifestBundleWire = {
     event: {
@@ -187,13 +146,9 @@ export async function buildMetadataDocumentCreateRequest(input: {
       body: input.containerRequest.body,
       eventHash: containerEventHash,
     },
-    manifest: {
-      ...(await deriveContainerAccessManifest(
-        childState as ContainerAccessManifestState,
-      )),
-    },
+    manifest: { ...(await deriveContainerAccessManifest(childState)) },
     manifestHash: input.containerRequest.expectedManifestHash,
-    state: childState,
+    state: { ...childState },
   };
   const target = {
     containerId: input.containerId,
@@ -201,50 +156,28 @@ export async function buildMetadataDocumentCreateRequest(input: {
     containerKeyEpochId: containerBody.containerKeyEpochId,
     containerKeyEpoch: 1,
   };
-  const body: DocumentLinkAccessEventBody = {
-    blobRewraps: [],
-    eventType: "document.link",
-    containerId: target.containerId,
-    containerManifestHash: target.containerManifestHash,
-  };
-  const event = await signAccessEvent(
-    {
-      version: 1,
-      eventId: crypto.randomUUID(),
-      eventType: "document.link",
-      objectKind: "document",
-      objectId: containerBody.metadataDocumentId,
-      organizationId: parentState.organizationId,
-      previousManifestHash: null,
-      dependencyManifestHashes: [
-        ...new Set([
-          ...parentPath.map((manifest) => manifest.manifestHash),
-          target.containerManifestHash,
-        ]),
-      ],
-      bodyHash: await computeAccessEventBodyHash(
-        body as unknown as KeyingCanonicalJson,
-      ),
-      signerUserId: input.signer.userId,
-      signerDeviceId: "test-device",
-      signerKeyFingerprint: input.signer.fingerprint,
-      signedAt: "2026-04-26T12:00:00.000Z",
-    },
-    input.signer.signing.signingPrivateKey,
-  );
-  const eventHash = await computeAccessEventHash(event);
-  const state: DocumentLinkSetManifestState = {
-    version: 1,
-    documentId: containerBody.metadataDocumentId,
+  const body = createdDocumentBody(target);
+  const { event, eventHash } = await signAccessEventForTest({
+    body,
+    dependencyManifestHashes: uniqueManifestHashes([
+      ...parentPath,
+      childBundle,
+    ]),
+    objectId: containerBody.metadataDocumentId,
+    objectKind: "document",
     organizationId: parentState.organizationId,
-    epoch: 1,
     previousManifestHash: null,
-    eventHash,
-    linkedContainerIds: [target.containerId],
-  };
-  const manifest = await deriveDocumentLinkSetManifest(state);
-  const manifestHash = await computeAccessManifestHash(manifest);
-  const targetHash = await computeDocumentContentKeyTargetHash([target]);
+    signedAt: "2026-04-26T12:00:00.000Z",
+    signer: input.signer,
+  });
+  const { manifest, manifestHash, targetHash } = await createdDocumentLinkSet(
+    {
+      documentId: containerBody.metadataDocumentId,
+      eventHash,
+      organizationId: parentState.organizationId,
+    },
+    target,
+  );
   const bundleArtifacts = await buildSignedDocumentContentKeyBundleArtifacts({
     authorizingManifestHashes: [
       ...parentPath.map((manifest) => manifest.manifestHash),

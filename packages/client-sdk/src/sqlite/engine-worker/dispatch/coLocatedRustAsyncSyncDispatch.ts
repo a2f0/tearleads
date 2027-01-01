@@ -7,7 +7,8 @@ import type {
   ActiveRustSyncConfigKey,
   CoLocatedRustSyncEffectRunner,
 } from "../coLocatedRustSyncRunner";
-import type { CoLocatedRustEngineCommand as EngineClientCommand } from "../protocol/coLocatedRustCommandTypes";
+import type { SyncControlCommand } from "../protocol/coLocatedRustEngineProtocol";
+import { pickDefined } from "./commandAnswers";
 
 export type SyncOrAsyncMethods<T> = {
   [K in keyof T]: T[K] extends (...args: infer A) => infer R
@@ -19,22 +20,8 @@ export type SyncOrAsyncMethods<T> = {
 export type DispatchEngineSyncHost =
   SyncOrAsyncMethods<EngineWasmWorkerSyncMethods>;
 
-export type SyncRemoteCommand = Extract<
-  EngineClientCommand,
-  {
-    readonly method:
-      | "syncStart"
-      | "syncSetSession"
-      | "syncInstallCredentials"
-      | "syncNow"
-      | "syncStatus"
-      | "syncLogout"
-      | "syncSetOnline";
-  }
->;
-
 type SyncStartCommand = Extract<
-  SyncRemoteCommand,
+  SyncControlCommand,
   { readonly method: "syncStart" }
 >;
 
@@ -51,9 +38,7 @@ function normalizeActiveSyncConfig(config: {
     apiOrigin: config.apiOrigin,
     appKind: config.appKind ?? "documents",
     deviceId: config.deviceId,
-    ...(config.transparencyTrustManifestJson !== undefined
-      ? { transparencyTrustManifestJson: config.transparencyTrustManifestJson }
-      : {}),
+    ...pickDefined(config, "transparencyTrustManifestJson"),
     userId: config.userId,
   };
 }
@@ -162,7 +147,7 @@ async function handleAsyncSyncStart(
 
 export async function dispatchAsyncSyncCommand(
   engine: DispatchEngineSyncHost,
-  command: SyncRemoteCommand,
+  command: SyncControlCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
   isClosed?: () => boolean,
 ): Promise<{
@@ -210,13 +195,15 @@ export async function dispatchAsyncSyncCommand(
       return { kind: "syncStatus", status };
     }
     case "syncNow": {
-      const { containerId, parentId, resetBackoff, retryItemId } = command;
-      await engine.syncRequestCrawl({
-        ...(parentId !== undefined ? { parentId } : {}),
-        ...(containerId !== undefined ? { containerId } : {}),
-        ...(resetBackoff !== undefined ? { resetBackoff } : {}),
-        ...(retryItemId !== undefined ? { retryItemId } : {}),
-      });
+      await engine.syncRequestCrawl(
+        pickDefined(
+          command,
+          "parentId",
+          "containerId",
+          "resetBackoff",
+          "retryItemId",
+        ),
+      );
       const status = await engine.syncStep();
       applyIfOpen(status);
       return { kind: "syncStatus", status };

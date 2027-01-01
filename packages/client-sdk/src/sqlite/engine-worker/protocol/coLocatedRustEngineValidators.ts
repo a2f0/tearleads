@@ -2,16 +2,16 @@ import {
   EXTRA_ENGINE_METHODS,
   hasValidExtraMethodPayload,
 } from "./coLocatedRustEngineExtraValidators";
+import { hasBackupProtection } from "./coLocatedRustEngineWorkflowValidators";
+import { validateLifecycleOrSyncPayload } from "./coLocatedRustWorkerValidators";
 import {
   isNonEmptyString,
   isOptionalBoolean,
   isOptionalNonEmptyString,
+  isOptionalPositiveInt,
   isPlainRecord,
   prop,
-  validateLifecycleOrSyncPayload,
-} from "./coLocatedRustWorkerValidators";
-
-export { isPlainRecord, prop };
+} from "./payloadChecks";
 
 const MAX_WORKER_PAYLOAD_BYTES = 256 * 1024 * 1024;
 const MAX_SAVE_DOC_TEXT_CHARS = 32 * 1024 * 1024;
@@ -55,24 +55,11 @@ function isBoundedBytes(value: unknown): value is Uint8Array {
   );
 }
 
-function isOptionalPositiveInt(value: unknown): boolean {
-  return (
-    value === undefined ||
-    (typeof value === "number" && Number.isInteger(value) && value > 0)
-  );
-}
-
 function isValidBackupExportOptions(value: unknown): boolean {
   if (!isPlainRecord(value)) {
     return false;
   }
-  const password = prop(value, "password");
-  const allowUnencrypted = prop(value, "allowUnencrypted");
   const kdf = prop(value, "kdfIterations");
-  const validAuth =
-    password !== undefined
-      ? isNonEmptyString(password) && allowUnencrypted !== true
-      : allowUnencrypted === true;
   const validKdf =
     kdf === undefined ||
     (typeof kdf === "number" &&
@@ -80,9 +67,9 @@ function isValidBackupExportOptions(value: unknown): boolean {
       kdf > 0 &&
       kdf <= 0xffffffff);
   return (
-    validAuth &&
+    hasBackupProtection(value) &&
     validKdf &&
-    isOptionalBoolean(allowUnencrypted) &&
+    isOptionalBoolean(prop(value, "allowUnencrypted")) &&
     isOptionalBoolean(prop(value, "includeBlobs")) &&
     isOptionalNonEmptyString(prop(value, "databaseId")) &&
     isOptionalNonEmptyString(prop(value, "signingFingerprint")) &&

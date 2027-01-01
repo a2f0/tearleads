@@ -19,7 +19,7 @@ import {
   withMetadataDocumentForCreate,
 } from "./containerCreateRequests";
 import { asVerifiedContainerManifest } from "./containerEventWire";
-import { postJson } from "./containerMutationRoutes";
+import { postJson } from "./postJson";
 import {
   type StoredContainerMutation,
   withStoredContainerMutation,

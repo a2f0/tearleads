@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { deleteContainerAs } from "../../../test/helpers/containers/containerDelete";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { postDocumentPurge } from "../../../test/helpers/documents/documentPurge";
 import { postChildContainerWithMetadataDocument } from "../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";

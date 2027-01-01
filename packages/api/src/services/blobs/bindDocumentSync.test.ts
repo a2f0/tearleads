@@ -24,7 +24,7 @@ import {
   buildDetach,
   detachForTest,
 } from "../../../test/helpers/blobs/blobAttachmentKit";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { planAttachmentDocumentHeadLockRuns } from "../../workflows/blobs/mutations/authorizationLocks";
 import { lockSyncDocumentWriteFrontier } from "../../workflows/documents/mutations/syncWriteFrontier";
 import { BlobMutationError } from "./blobMutations";

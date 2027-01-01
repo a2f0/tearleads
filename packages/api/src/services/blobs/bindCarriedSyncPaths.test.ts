@@ -5,7 +5,7 @@ import {
   createStagedBindScenario,
   loadDocumentBindingsAndUpdates,
 } from "../../../test/helpers/blobs/bindTestFixtures";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { createFirstUpdateSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import { asVerifiedContainerManifest } from "../../../test/helpers/keyingWriterProjectionKit";

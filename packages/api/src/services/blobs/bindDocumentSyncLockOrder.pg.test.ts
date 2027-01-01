@@ -17,7 +17,7 @@ import {
   buildBind,
   stageBlob,
 } from "../../../test/helpers/blobs/blobAttachmentKit";
-import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/postJson";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import { buildDocumentLinkRequest } from "../../../test/helpers/documents/documentLinkMutation";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
