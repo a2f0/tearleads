@@ -44,6 +44,8 @@ mod test_host_sync;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_proto_calls;
+#[cfg(test)]
 mod tests_proto_dispatch;
 #[cfg(test)]
 mod tests_proto_slices;

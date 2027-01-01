@@ -9,8 +9,8 @@ use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_engine::sync::crypto_dek::derive_document_content_key_commitment;
 use tearleads_engine::sync::crypto_dek_wrap::{
     DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget,
-    compute_document_content_key_target_hash, sign_document_content_key_bundle,
-    wrap_document_dek_for_container,
+    SignedDocumentContentKeyBundleResult, compute_document_content_key_target_hash,
+    sign_document_content_key_bundle, wrap_document_dek_for_container,
 };
 use tearleads_engine::sync::mutations::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
@@ -247,21 +247,18 @@ pub(crate) fn sign_document_into_second(
         ));
     }
     let (head_hash, head) = history.pop().unwrap();
-    let signed = sign_document_content_key_bundle(
+    let signed = sign_content_key(
         rng,
-        &json!({
-            "version": 1, "documentId": document_id, "organizationId": org_id,
-            "linkSetManifestHash": head_hash, "openingContainerManifestHashes": folder_heads(&heads),
-            "authorizingManifestHashes": signed_paths(&heads), "contentKeyEpoch": 1,
-            "contentKeyCommitment": commitment,
-            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
-            "signerUserId": mover.author.signer_user_id,
-            "signerDeviceId": mover.author.signer_device_id,
-            "signerKeyFingerprint": mover.signer_fp, "signedAt": "2026-04-07T00:00:03.000Z",
-        }),
-        &mover.author.signer_secret_key,
-    )
-    .unwrap();
+        &KeyedLinks {
+            org_id,
+            document_id,
+            link_set: &head_hash,
+            commitment: &commitment,
+            folders: &heads,
+            signed_at: "2026-04-07T00:00:03.000Z",
+        },
+        mover,
+    );
     let earlier: Vec<_> = history.iter().map(|(h, b)| (h.as_str(), b)).collect();
     assemble_doc_projection(
         &DocProjectionIds {
@@ -300,6 +297,40 @@ fn folder_heads(containers: &[&ContainerFixture]) -> Vec<String> {
     hashes
 }
 
+/// What the first content key of a document is signed for: the folders that its links
+/// put it in.
+struct KeyedLinks<'a> {
+    org_id: &'a str,
+    document_id: &'a str,
+    link_set: &'a str,
+    commitment: &'a str,
+    folders: &'a [&'a ContainerFixture],
+    signed_at: &'a str,
+}
+
+fn sign_content_key(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    links: &KeyedLinks<'_>,
+    signer: &LiveActor,
+) -> SignedDocumentContentKeyBundleResult {
+    sign_document_content_key_bundle(
+        rng,
+        &json!({
+            "version": 1, "documentId": links.document_id, "organizationId": links.org_id,
+            "linkSetManifestHash": links.link_set,
+            "openingContainerManifestHashes": folder_heads(links.folders),
+            "authorizingManifestHashes": signed_paths(links.folders),
+            "contentKeyEpoch": 1, "contentKeyCommitment": links.commitment,
+            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
+            "signerUserId": signer.author.signer_user_id,
+            "signerDeviceId": signer.author.signer_device_id,
+            "signerKeyFingerprint": signer.signer_fp, "signedAt": links.signed_at,
+        }),
+        &signer.author.signer_secret_key,
+    )
+    .unwrap()
+}
+
 /// The server's answer for a document whose only signed folder is this one.
 pub(crate) fn sign_document_in(
     rng: &mut HostRng<'_, NativeCallbackHost>,
@@ -328,19 +359,18 @@ pub(crate) fn sign_document_in(
         ),
         actor,
     );
-    let sb_o = sign_document_content_key_bundle(
+    let sb_o = sign_content_key(
         rng,
-        &json!({
-            "version": 1, "documentId": document_id, "organizationId": org_id,
-            "linkSetManifestHash": mho, "openingContainerManifestHashes": folder_heads(&[folder]),
-            "authorizingManifestHashes": signed_paths(&[folder]), "contentKeyEpoch": 1, "contentKeyCommitment": comm_only,
-            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
-            "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
-            "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:00.000Z",
-        }),
-        &actor.author.signer_secret_key,
-    )
-    .unwrap();
+        &KeyedLinks {
+            org_id,
+            document_id,
+            link_set: &mho,
+            commitment: &comm_only,
+            folders: &[folder],
+            signed_at: "2026-04-07T00:00:00.000Z",
+        },
+        actor,
+    );
     assemble_doc_projection(
         &DocProjectionIds {
             org_id,
@@ -433,19 +463,18 @@ pub(crate) fn build_trash_purge_projections(
         ),
         actor,
     );
-    let sb_s = sign_document_content_key_bundle(
+    let sb_s = sign_content_key(
         &mut rng,
-        &json!({
-            "version": 1, "documentId": doc_shared, "organizationId": org_id,
-            "linkSetManifestHash": mh2, "openingContainerManifestHashes": folder_heads(&[c0, c1]),
-            "authorizingManifestHashes": sorted_mhs, "contentKeyEpoch": 1, "contentKeyCommitment": comm_shared,
-            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
-            "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
-            "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:01.000Z",
-        }),
-        &actor.author.signer_secret_key,
-    )
-    .unwrap();
+        &KeyedLinks {
+            org_id,
+            document_id: doc_shared,
+            link_set: &mh2,
+            commitment: &comm_shared,
+            folders: &[c0, c1],
+            signed_at: "2026-04-07T00:00:01.000Z",
+        },
+        actor,
+    );
     let shared_proj = assemble_doc_projection(
         &DocProjectionIds {
             org_id,
@@ -484,19 +513,18 @@ pub(crate) fn build_trash_purge_projections(
     );
     let (wraps_a, refs_a, th_a) =
         wrap_dek_for_ctrs(&mut rng, doc_shared, &dek_shared, &[(keep_f, keep_ctr)]);
-    let sb_a = sign_document_content_key_bundle(
+    let sb_a = sign_content_key(
         &mut rng,
-        &json!({
-            "version": 1, "documentId": doc_shared, "organizationId": org_id,
-            "linkSetManifestHash": mh3, "openingContainerManifestHashes": folder_heads(&[keep_ctr]),
-            "authorizingManifestHashes": signed_paths(&[keep_ctr]), "contentKeyEpoch": 1, "contentKeyCommitment": comm_shared,
-            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
-            "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
-            "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:02.000Z",
-        }),
-        &actor.author.signer_secret_key,
-    )
-    .unwrap();
+        &KeyedLinks {
+            org_id,
+            document_id: doc_shared,
+            link_set: &mh3,
+            commitment: &comm_shared,
+            folders: &[keep_ctr],
+            signed_at: "2026-04-07T00:00:02.000Z",
+        },
+        actor,
+    );
     let shared_after = assemble_doc_projection(
         &DocProjectionIds {
             org_id,

@@ -8,8 +8,8 @@ use tearleads_proto::engine::v1::{
     DeleteContainerRequest, DeleteContainerResponse, EmptyTrashRequest, EmptyTrashResponse,
     PurgeContainerRequest, PurgeContainerResponse, RemoteWorkflowKind, SyncHttpMethod,
     SyncInstallCredentialsResponse, SyncLifecycle, SyncSetSessionRequest, SyncSetSessionResponse,
-    UpsertContainerRequest, UpsertContainerResponse, delete_container_response,
-    empty_trash_response, host_effect, purge_container_response, sync_workflow_result,
+    SyncStatus, UpsertContainerRequest, delete_container_response, empty_trash_response,
+    host_effect, purge_container_response, sync_workflow_result,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -23,6 +23,7 @@ use crate::remote::remote_tape_codec::{
 use crate::sync::proto_sync_status::encode_workflow_result;
 use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::test_host::init_sync_session;
+use crate::tests_proto_calls::listed_folder;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 #[test]
@@ -77,21 +78,10 @@ fn proto_containers_local_delete_purge_and_empty_trash() -> TestRes {
 fn proto_containers_remote_delete_returns_typed_sync_status() -> TestRes {
     let mut h = ProtoHarness::open_migrated()?;
     let _ = boot_root(&mut h, "root-rm", "org-rm")?;
-    let _: UpsertContainerResponse = h.call(
-        &ctr_rpc("UpsertContainer"),
-        &UpsertContainerRequest {
-            id: "ctr-remote-del".to_owned(),
-            organization_id: "org-rm".to_owned(),
-            parent_id: Some("root-rm".to_owned()),
-            metadata_document_id: Some("meta-remote-del".to_owned()),
-            display_name: Some("Synced Folder".to_owned()),
-            effective_access_level: Some("admin".to_owned()),
-            root_lane_member: Some(false),
-            server_created_at: Some("2026-12-15T00:00:00.000Z".to_owned()),
-            server_updated_at: Some("2026-12-15T00:00:00.000Z".to_owned()),
-            ..UpsertContainerRequest::default()
-        },
-    )?;
+    h.upsert_container(&UpsertContainerRequest {
+        root_lane_member: Some(false),
+        ..listed_folder("ctr-remote-del", "org-rm", "root-rm", "Synced Folder")
+    })?;
     let uninit_msg = h.expect_err_message(
         &ctr_rpc("DeleteContainer"),
         &DeleteContainerRequest {
@@ -179,41 +169,22 @@ fn open_authed_remote_trash_harness() -> Result<(ProtoHarness, String), Box<dyn 
 {
     let mut h = ProtoHarness::open_migrated()?;
     let _ = boot_root(&mut h, "root-rp", "org-rp")?;
-    let _: UpsertContainerResponse = h.call(
-        &ctr_rpc("UpsertContainer"),
-        &UpsertContainerRequest {
-            id: "ctr-trash-remote".to_owned(),
-            organization_id: "org-rp".to_owned(),
-            parent_id: Some("root-rp".to_owned()),
-            system_slot: Some(
-                tearleads_engine::seed::deterministic::derive_organization_trash_system_slot(
-                    "org-rp",
-                ),
-            ),
-            metadata_document_id: Some("meta-trash-remote".to_owned()),
-            display_name: Some("Trash".to_owned()),
-            effective_access_level: Some("admin".to_owned()),
-            root_lane_member: Some(false),
-            server_created_at: Some("2026-12-15T00:00:00.000Z".to_owned()),
-            server_updated_at: Some("2026-12-15T00:00:00.000Z".to_owned()),
-            ..UpsertContainerRequest::default()
-        },
-    )?;
-    let _: UpsertContainerResponse = h.call(
-        &ctr_rpc("UpsertContainer"),
-        &UpsertContainerRequest {
-            id: "ctr-item-remote".to_owned(),
-            organization_id: "org-rp".to_owned(),
-            parent_id: Some("ctr-trash-remote".to_owned()),
-            metadata_document_id: Some("meta-item-remote".to_owned()),
-            display_name: Some("Trashed Item".to_owned()),
-            effective_access_level: Some("admin".to_owned()),
-            root_lane_member: Some(false),
-            server_created_at: Some("2026-12-15T00:00:00.000Z".to_owned()),
-            server_updated_at: Some("2026-12-15T00:00:00.000Z".to_owned()),
-            ..UpsertContainerRequest::default()
-        },
-    )?;
+    h.upsert_container(&UpsertContainerRequest {
+        system_slot: Some(
+            tearleads_engine::seed::deterministic::derive_organization_trash_system_slot("org-rp"),
+        ),
+        root_lane_member: Some(false),
+        ..listed_folder("ctr-trash-remote", "org-rp", "root-rp", "Trash")
+    })?;
+    h.upsert_container(&UpsertContainerRequest {
+        root_lane_member: Some(false),
+        ..listed_folder(
+            "ctr-item-remote",
+            "org-rp",
+            "ctr-trash-remote",
+            "Trashed Item",
+        )
+    })?;
     init_sync_session(&h.host, &mut h.state, "u-1", "dev-1", Some("tok-1"));
     let actor = LiveActor::new(0x55, "org-rp", "u-1", "dev-1");
     let _: SyncInstallCredentialsResponse = h.call(
@@ -221,6 +192,17 @@ fn open_authed_remote_trash_harness() -> Result<(ProtoHarness, String), Box<dyn 
         &actor.credentials_proto("seed-rp"),
     )?;
     Ok((h, "ctr-trash-remote".to_owned()))
+}
+
+fn assert_request_goes_out(status: &SyncStatus) {
+    assert_eq!(status.lifecycle, i32::from(SyncLifecycle::Active));
+    assert!(
+        status.pending_http_request_id.is_some()
+            && status
+                .effects
+                .iter()
+                .any(|e| matches!(e.effect, Some(host_effect::Effect::SendHttp(_))))
+    );
 }
 
 #[test]
@@ -237,14 +219,7 @@ fn proto_containers_remote_purge_and_empty_trash_return_typed_sync_status() -> T
     else {
         return Err("expected PurgeContainer RemoteSyncStatus outcome".into());
     };
-    assert_eq!(purge_status.lifecycle, i32::from(SyncLifecycle::Active));
-    assert!(
-        purge_status.pending_http_request_id.is_some()
-            && purge_status
-                .effects
-                .iter()
-                .any(|e| matches!(e.effect, Some(host_effect::Effect::SendHttp(_))))
-    );
+    assert_request_goes_out(&purge_status);
 
     let (mut h2, _) = open_authed_remote_trash_harness()?;
     let emptied: EmptyTrashResponse = h2.call(
@@ -258,14 +233,7 @@ fn proto_containers_remote_purge_and_empty_trash_return_typed_sync_status() -> T
     else {
         return Err("expected EmptyTrash RemoteSyncStatus outcome".into());
     };
-    assert_eq!(empty_status.lifecycle, i32::from(SyncLifecycle::Active));
-    assert!(
-        empty_status.pending_http_request_id.is_some()
-            && empty_status
-                .effects
-                .iter()
-                .any(|e| matches!(e.effect, Some(host_effect::Effect::SendHttp(_))))
-    );
+    assert_request_goes_out(&empty_status);
     Ok(())
 }
 
