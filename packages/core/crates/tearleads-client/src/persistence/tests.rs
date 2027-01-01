@@ -1,4 +1,3 @@
-use tearleads_proto::Message as _;
 use tearleads_proto::client::v1::{
     BuildDocumentSearchSnippetRequest, BuildDocumentSearchSnippetResponse,
     ClassifyDatabaseErrorChainRequest, ClassifyDatabaseErrorChainResponse,
@@ -8,7 +7,6 @@ use tearleads_proto::client::v1::{
     NormalizeDocumentSearchTextRequest, NormalizeDocumentSearchTextResponse,
     ParseHybridSearchQueryRequest, ParseHybridSearchQueryResponse,
 };
-use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
 
 use super::availability::{
     BUSY_CAUSE_DEPTH_LIMIT, DatabaseFailureKind, classify_database_error_chain,
@@ -29,23 +27,7 @@ use super::snippets::{
     SearchMatchField, build_document_search_snippet, build_windowed_search_segments,
     highlight_search_text,
 };
-use crate::dispatch_bytes;
-
-fn call_rpc<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
-    method: &str,
-    request: &Req,
-) -> Resp {
-    let envelope = RpcRequest {
-        method: method.to_owned(),
-        payload: request.encode_to_vec(),
-    };
-    let raw = dispatch_bytes(&envelope.encode_to_vec());
-    let response = RpcResponse::decode(raw.as_slice()).unwrap();
-    match &response.result {
-        Some(rpc_response::Result::Payload(bytes)) => Resp::decode(bytes.as_slice()).unwrap(),
-        other => panic!("expected payload response, got {other:?}"),
-    }
-}
+use crate::test_rpc::call_rpc;
 
 #[test]
 fn migration_validation_and_classification_cover_all_states() {

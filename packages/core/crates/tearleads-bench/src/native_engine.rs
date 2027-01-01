@@ -14,9 +14,9 @@ use tearleads_native::{
     tearleads_native_engine_close, tearleads_native_engine_open_memory,
     tearleads_native_engine_proto_call, tearleads_native_free,
 };
-use tearleads_proto::Message;
+use tearleads_proto::{Message, encode_rpc_request};
 
-use crate::rpc_envelope::{decode_payload, encode_envelope};
+use crate::rpc_envelope::decode_payload;
 
 /// `STATUS_OK` of the `tearleads-native` C ABI.
 const STATUS_OK: i32 = 0;
@@ -122,7 +122,7 @@ impl NativeEngine {
         method: &str,
         request: &Req,
     ) -> Result<Resp, String> {
-        let response = self.call_raw(&encode_envelope(method, request))?;
+        let response = self.call_raw(&encode_rpc_request(method, request))?;
         decode_payload(&response).map_err(|err| format!("{method}: {err}"))
     }
 }

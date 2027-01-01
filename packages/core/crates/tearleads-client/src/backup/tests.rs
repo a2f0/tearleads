@@ -1,4 +1,3 @@
-use tearleads_proto::Message as _;
 use tearleads_proto::client::v1::{
     BackupCreateKind as ProtoCreateKind, BackupSqlFieldMessage, BackupSqlRowMessage,
     BackupSqlValueMessage, BackupTableMessage, BuildBackupChunkAadRequest,
@@ -10,7 +9,7 @@ use tearleads_proto::client::v1::{
     SecurityAnchorKind, ValidateBackupCreateStatementRequest,
     ValidateBackupCreateStatementResponse, backup_sql_value_message,
 };
-use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::v1::ErrorCode;
 
 use super::BackupError;
 use super::anchors_terminal::{
@@ -19,36 +18,7 @@ use super::anchors_terminal::{
 };
 use super::header::{BACKUP_FORMAT_VERSION, BACKUP_HEADER_SIZE};
 use super::table::{BackupRow, BackupSqlValue, BackupTable, is_canonical_iso_timestamp};
-use crate::dispatch_bytes;
-
-fn call_rpc<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
-    method: &str,
-    request: &Req,
-) -> Resp {
-    let envelope = RpcRequest {
-        method: method.to_owned(),
-        payload: request.encode_to_vec(),
-    };
-    let raw = dispatch_bytes(&envelope.encode_to_vec());
-    let response = RpcResponse::decode(raw.as_slice()).unwrap();
-    match &response.result {
-        Some(rpc_response::Result::Payload(bytes)) => Resp::decode(bytes.as_slice()).unwrap(),
-        other => panic!("expected payload response, got {other:?}"),
-    }
-}
-
-fn call_rpc_err<Req: tearleads_proto::Message>(method: &str, request: &Req) -> (i32, String) {
-    let envelope = RpcRequest {
-        method: method.to_owned(),
-        payload: request.encode_to_vec(),
-    };
-    let raw = dispatch_bytes(&envelope.encode_to_vec());
-    let response = RpcResponse::decode(raw.as_slice()).unwrap();
-    match &response.result {
-        Some(rpc_response::Result::Error(err)) => (err.code, err.message.clone()),
-        other => panic!("expected error response, got {other:?}"),
-    }
-}
+use crate::test_rpc::{call_rpc, call_rpc_err};
 
 #[test]
 fn file_and_chunk_headers_round_trip_with_iv_and_aad() {
@@ -133,7 +103,7 @@ fn ddl_validator_extracts_columns_and_rejects_injection() {
     );
     assert_eq!(ok.declared_columns, vec!["id", "title"]);
 
-    let (code, message) = call_rpc_err(
+    let err = call_rpc_err(
         "tearleads.client.v1.ClientBackupService/ValidateBackupCreateStatement",
         &ValidateBackupCreateStatementRequest {
             kind: ProtoCreateKind::Table.into(),
@@ -143,8 +113,8 @@ fn ddl_validator_extracts_columns_and_rejects_injection() {
             table_name: String::new(),
         },
     );
-    assert_eq!(code, i32::from(ErrorCode::InvalidArgument));
-    assert!(message.contains("Backup schema"));
+    assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
+    assert!(err.message.contains("Backup schema"));
 }
 
 #[test]
@@ -282,14 +252,14 @@ fn security_incident_identity_and_retention_enforce_invariants() {
 
 #[test]
 fn rpc_rejects_unspecified_anchor_kind_and_merges_founders() {
-    let (code, _) = call_rpc_err(
+    let err = call_rpc_err(
         "tearleads.client.v1.ClientBackupService/MergeSecurityAnchorTable",
         &MergeSecurityAnchorTableRequest {
             kind: SecurityAnchorKind::Unspecified.into(),
             ..MergeSecurityAnchorTableRequest::default()
         },
     );
-    assert_eq!(code, i32::from(ErrorCode::InvalidArgument));
+    assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
 
     let str_field = |col: &str, val: &str| BackupSqlFieldMessage {
         column: col.to_owned(),

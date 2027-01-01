@@ -8,12 +8,12 @@ use std::hint::black_box;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use tearleads_proto::Message;
 use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::{Message, encode_rpc_request};
 
 use crate::bench_case::{BenchCase, PhasedOp};
 use crate::native_engine::NativeEngine;
-use crate::rpc_envelope::{decode_payload, encode_envelope, expect_payload};
+use crate::rpc_envelope::{decode_payload, expect_payload};
 
 /// Suite name shared by every engine group, so `--filter engine` selects them all.
 pub(crate) const ENGINE_SUITE: &str = "engine";
@@ -275,7 +275,7 @@ impl SteadyCall {
         Resp: Message + Default,
         C: FnOnce(&Resp) -> Result<(), String>,
     {
-        let envelope = encode_envelope(method, request);
+        let envelope = encode_rpc_request(method, request);
         let response = engine.call_raw(&envelope)?;
         let decoded: Resp = decode_payload(&response).map_err(|err| format!("{method}: {err}"))?;
         check(&decoded).map_err(|err| format!("{method}: {err}"))?;

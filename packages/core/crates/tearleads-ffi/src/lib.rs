@@ -19,8 +19,7 @@ pub mod native_host;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod native_tests;
 
-use tearleads_proto::Message as _;
-use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::v1::{RpcRequest, RpcResponse};
 use zeroize::Zeroize as _;
 
 /// Semantic version of the native FFI boundary crate.
@@ -50,27 +49,14 @@ pub fn dispatch_page_owned_bytes(mut request_bytes: Vec<u8>) -> Vec<u8> {
 /// `tearleads-client`, and `tearleads-viewmodels`.
 #[must_use]
 pub fn dispatch_bytes(request_bytes: &[u8]) -> Vec<u8> {
-    dispatch_bytes_with(request_bytes, dispatch_request)
+    tearleads_proto::dispatch_encoded_rpc(request_bytes, dispatch_request)
 }
 
 /// Dispatches an encoded `tearleads.core.v1.RpcRequest` across the slim
 /// browser/renderer page-helper subset only.
 #[must_use]
 pub fn dispatch_page_bytes(request_bytes: &[u8]) -> Vec<u8> {
-    dispatch_bytes_with(request_bytes, dispatch_page_request)
-}
-
-fn dispatch_bytes_with(request_bytes: &[u8], router: fn(&RpcRequest) -> RpcResponse) -> Vec<u8> {
-    let response = match RpcRequest::decode(request_bytes) {
-        Ok(request) => router(&request),
-        Err(err) => RpcResponse {
-            result: Some(rpc_response::Result::Error(ErrorResponse {
-                code: ErrorCode::DecodeError.into(),
-                message: format!("failed to decode request: {err}"),
-            })),
-        },
-    };
-    response.encode_to_vec()
+    tearleads_proto::dispatch_encoded_rpc(request_bytes, dispatch_page_request)
 }
 
 #[inline]
@@ -121,7 +107,7 @@ pub fn dispatch_page_request(request: &RpcRequest) -> RpcResponse {
 #[cfg(test)]
 mod tests {
     use tearleads_proto::client::v1::{GetEngineInfoRequest, GetEngineInfoResponse};
-    use tearleads_proto::v1::{PingRequest, PingResponse, RpcRequest, RpcResponse, rpc_response};
+    use tearleads_proto::v1::{PingRequest, PingResponse};
     use tearleads_proto::viewmodels::v1::{
         AppRuntimeEffect, AppRuntimeEventKind, AppRuntimeStatus, CreateViewModelSessionRequest,
         CreateViewModelSessionResponse, DisposeViewModelSessionRequest,
@@ -135,16 +121,9 @@ mod tests {
         method: &str,
         req: &Req,
     ) -> Resp {
-        let envelope = RpcRequest {
-            method: method.to_owned(),
-            payload: req.encode_to_vec(),
-        };
-        let raw = dispatcher(envelope.encode_to_vec());
-        let resp = RpcResponse::decode(raw.as_slice()).unwrap();
-        match &resp.result {
-            Some(rpc_response::Result::Payload(bytes)) => Resp::decode(bytes.as_slice()).unwrap(),
-            other => panic!("expected payload response for {method}, got {other:?}"),
-        }
+        tearleads_proto::call_rpc(|request| dispatcher(request.to_vec()), method, req)
+            .unwrap()
+            .unwrap()
     }
 
     fn call<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
@@ -159,6 +138,14 @@ mod tests {
         req: &Req,
     ) -> Resp {
         call_with(dispatch_page_owned_bytes, method, req)
+    }
+
+    /// The code with which the page subset refuses `method`.
+    fn page_refusal<Req: tearleads_proto::Message>(method: &str, req: &Req) -> i32 {
+        tearleads_proto::call_rpc::<_, ()>(dispatch_page_bytes, method, req)
+            .unwrap()
+            .unwrap_err()
+            .code
     }
 
     fn sample_runtime_request() -> TransitionAppRuntimeRequest {
@@ -270,39 +257,21 @@ mod tests {
             "tearleads.client.v1.ClientSyncService/ClassifySyncRefusal",
             "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
         ] {
-            let envelope = RpcRequest {
-                method: excluded.to_owned(),
-                payload: Vec::new(),
-            };
-            let raw = dispatch_page_owned_bytes(envelope.encode_to_vec());
-            let resp = RpcResponse::decode(raw.as_slice()).unwrap();
-            match &resp.result {
-                Some(rpc_response::Result::Error(err)) => {
-                    assert_eq!(err.code, i32::from(ErrorCode::Unimplemented), "{excluded}");
-                }
-                other => panic!("expected Unimplemented for {excluded}, got {other:?}"),
-            }
+            let code = page_refusal(excluded, &());
+            assert_eq!(code, i32::from(ErrorCode::Unimplemented), "{excluded}");
         }
 
         let search_req = ProjectDocumentRequest {
             mode: i32::from(DocumentProjectionMode::Search),
             ..ProjectDocumentRequest::default()
         };
-        let search_envelope = RpcRequest {
-            method: "tearleads.viewmodels.v1.DocumentProjectorService/ProjectDocument".to_owned(),
-            payload: search_req.encode_to_vec(),
-        };
-        let search_raw = dispatch_page_owned_bytes(search_envelope.encode_to_vec());
-        let search_resp = RpcResponse::decode(search_raw.as_slice()).unwrap();
-        match &search_resp.result {
-            Some(rpc_response::Result::Error(err)) => {
-                assert_eq!(
-                    err.code,
-                    i32::from(ErrorCode::Unimplemented),
-                    "non-State ProjectDocument should be Unimplemented on page router"
-                );
-            }
-            other => panic!("expected Unimplemented for Search ProjectDocument, got {other:?}"),
-        }
+        assert_eq!(
+            page_refusal(
+                "tearleads.viewmodels.v1.DocumentProjectorService/ProjectDocument",
+                &search_req
+            ),
+            i32::from(ErrorCode::Unimplemented),
+            "non-State ProjectDocument should be Unimplemented on page router"
+        );
     }
 }

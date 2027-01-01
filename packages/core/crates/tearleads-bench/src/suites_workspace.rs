@@ -10,13 +10,13 @@ use tearleads_client::capabilities::{
 };
 use tearleads_client::ports::BulkCryptoBackend;
 use tearleads_ffi::dispatch_bytes;
-use tearleads_proto::Message as _;
 use tearleads_proto::client::v1::{
     BulkCryptoBackend as ProtoBulkCryptoBackend, EvaluateCapabilitiesRequest, HostCapabilityMatrix,
     KeyMaterialStorage as ProtoKeyMaterialStorage, StorageBackend as ProtoStorageBackend,
     TargetPlatform as ProtoTargetPlatform,
 };
-use tearleads_proto::v1::{PingRequest, RpcResponse, Sha256Request, rpc_response};
+use tearleads_proto::encode_rpc_request;
+use tearleads_proto::v1::{PingRequest, Sha256Request};
 use tearleads_proto::viewmodels::v1::{
     CreateViewModelSessionRequest, CreateViewModelSessionResponse, SliceId as ProtoSliceId,
     TouchSlicesRequest,
@@ -26,7 +26,7 @@ use tearleads_viewmodels::slice::SliceId;
 use tearleads_viewmodels::store::ViewModelSession;
 
 use crate::bench_case::{BenchCase, BenchCaseMeta, BenchSuiteGroup, SuiteBuilder};
-use crate::rpc_envelope::{encode_envelope, expect_payload};
+use crate::rpc_envelope::{decode_payload, expect_payload};
 
 const RPC_CASES: &[BenchCaseMeta] = &[
     BenchCaseMeta {
@@ -77,7 +77,7 @@ const SQLITE_CASES: &[BenchCaseMeta] = &[
 ];
 
 fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
-    let ping_req = encode_envelope(
+    let ping_req = encode_rpc_request(
         "tearleads.core.v1.CoreService/Ping",
         &PingRequest {
             message: "bench".to_owned(),
@@ -88,7 +88,7 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         expect_payload(black_box(&out))
     }));
 
-    let sha_req = encode_envelope(
+    let sha_req = encode_rpc_request(
         "tearleads.core.v1.HashService/Sha256",
         &Sha256Request {
             data: vec![7_u8; 32],
@@ -99,7 +99,7 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         expect_payload(black_box(&out))
     }));
 
-    let cap_req = encode_envelope(
+    let cap_req = encode_rpc_request(
         "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
         &EvaluateCapabilitiesRequest {
             capabilities: Some(HostCapabilityMatrix {
@@ -122,24 +122,16 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
     ));
 
     let scope_key = "tearleads-bench-vm-scope".to_owned();
-    let create_req = encode_envelope(
+    let create_req = encode_rpc_request(
         "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
         &CreateViewModelSessionRequest {
             scope_key: scope_key.clone(),
         },
     );
-    let created_raw = dispatch_bytes(&create_req);
-    let created_envelope = RpcResponse::decode(created_raw.as_slice())
-        .map_err(|err| format!("decode create session envelope: {err}"))?;
-    let session_id = match &created_envelope.result {
-        Some(rpc_response::Result::Payload(bytes)) => {
-            CreateViewModelSessionResponse::decode(bytes.as_slice())
-                .map_err(|err| format!("decode create session payload: {err}"))?
-                .session_id
-        }
-        other => return Err(format!("unexpected create session response: {other:?}")),
-    };
-    let touch_req = encode_envelope(
+    let CreateViewModelSessionResponse { session_id, .. } =
+        decode_payload(&dispatch_bytes(&create_req))
+            .map_err(|err| format!("create session: {err}"))?;
+    let touch_req = encode_rpc_request(
         "tearleads.viewmodels.v1.ViewModelService/TouchSlices",
         &TouchSlicesRequest {
             session_id,

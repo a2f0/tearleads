@@ -8,6 +8,7 @@
 //! [`MutatingCall`]), so a keystroke case measures the first keystrokes of a
 //! fresh session unless its name says how much history came first.
 
+use tearleads_proto::encode_rpc_request;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::engine::v1::apply_document_session_edit_request::Operation;
 use tearleads_proto::engine::v1::document_session_edit::Edit;
@@ -18,7 +19,7 @@ use crate::engine_fixture::{
     upsert_folder,
 };
 use crate::native_engine::NativeEngine;
-use crate::rpc_envelope::{encode_envelope, expect_payload};
+use crate::rpc_envelope::expect_payload;
 
 pub(crate) const FOLDER_ID: &str = "ctr-bench-edit";
 const NOTE_ID: &str = "note-bench-edit";
@@ -66,7 +67,7 @@ pub(crate) fn edit_envelope(
     edit: Edit,
     mode: pb::DocumentSessionCommitMode,
 ) -> Vec<u8> {
-    encode_envelope(
+    encode_rpc_request(
         method::APPLY_SESSION_EDIT,
         &pb::ApplyDocumentSessionEditRequest {
             local_id: local_id.to_owned(),
@@ -83,7 +84,7 @@ pub(crate) fn edit_envelope(
 
 /// Encodes the request that commits every edit staged on `local_id`.
 pub(crate) fn flush_envelope(local_id: &str) -> Vec<u8> {
-    encode_envelope(
+    encode_rpc_request(
         method::APPLY_SESSION_EDIT,
         &pb::ApplyDocumentSessionEditRequest {
             local_id: local_id.to_owned(),
@@ -180,7 +181,7 @@ fn deep_note_session() -> Result<NativeEngine, String> {
 }
 
 fn push_open_session(cases: &mut Vec<BenchCase>) {
-    let open = encode_envelope(method::OPEN_SESSION, &open_request(NOTE_ID));
+    let open = encode_rpc_request(method::OPEN_SESSION, &open_request(NOTE_ID));
     let base_len = note_len();
     cases.push(MutatingCall::case(
         "engine.edit.open-session",
@@ -290,7 +291,7 @@ fn push_save_document(cases: &mut Vec<BenchCase>) {
         move |_, step| {
             let mut request = document_request(NOTE_ID, FOLDER_ID, "note");
             request.text = Some(revised(step));
-            Ok(encode_envelope(method::SAVE_DOCUMENT, &request))
+            Ok(encode_rpc_request(method::SAVE_DOCUMENT, &request))
         },
         move |engine, step, saved: pb::SaveDocumentResponse| {
             if !saved.search_indexed || saved.queued_update_id.is_empty() {
@@ -339,7 +340,7 @@ fn push_deferred_search_flush(cases: &mut Vec<BenchCase>) {
             let mut query = pb::SearchDocumentsRequest::default();
             query.query = token(step);
             query.limit = Some(10);
-            Ok(encode_envelope(method::SEARCH_DOCUMENTS, &query))
+            Ok(encode_rpc_request(method::SEARCH_DOCUMENTS, &query))
         },
         move |_, step, found: pb::SearchDocumentsResponse| {
             let matched = found.items.iter().any(|item| {

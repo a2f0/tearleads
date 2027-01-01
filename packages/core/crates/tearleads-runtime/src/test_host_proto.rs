@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
-use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcResponse, rpc_response};
+use tearleads_proto::{Message as _, encode_rpc_request};
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_dispatch::dispatch_engine_proto_owned_with_state;
@@ -18,11 +18,8 @@ pub(crate) fn call_proto_raw<Req: tearleads_proto::Message>(
     method: &str,
     request: &Req,
 ) -> Result<RpcResponse, Box<dyn std::error::Error>> {
-    let envelope = RpcRequest {
-        method: method.to_owned(),
-        payload: request.encode_to_vec(),
-    };
-    let bytes = dispatch_engine_proto_owned_with_state(host, state, envelope.encode_to_vec());
+    let envelope = encode_rpc_request(method, request);
+    let bytes = dispatch_engine_proto_owned_with_state(host, state, envelope);
     Ok(RpcResponse::decode(bytes.as_slice())?)
 }
 
