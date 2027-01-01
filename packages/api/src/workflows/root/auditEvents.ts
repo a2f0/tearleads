@@ -6,7 +6,8 @@ import {
   users,
 } from "@tearleads/api-shared/schema";
 import type { RootAuditEventResponse } from "@tearleads/validators/response";
-import { and, desc, eq, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
+import { firstPage, listedAfter, newestFirst } from "./newestFirst";
 
 export interface RootAuditEventInput {
   readonly action: RootAuditAction;
@@ -68,32 +69,21 @@ interface ListRootAuditEventsResult {
   readonly nextAfterEventId: string | null;
 }
 
-// Keyset pagination on (occurred_at desc, id desc), reading the cursor row's
-// timestamp inside the query so the comparison keeps native precision.
-function afterEventCondition(afterEventId: string): SQL {
-  const cursorOccurredAt = sql`(select ${rootAuditEvents.occurredAt} from ${rootAuditEvents} where ${rootAuditEvents.id} = ${afterEventId})`;
-  return sql`(${rootAuditEvents.occurredAt} < ${cursorOccurredAt} or (${rootAuditEvents.occurredAt} = ${cursorOccurredAt} and ${rootAuditEvents.id} < ${afterEventId}))`;
-}
+const order = { at: rootAuditEvents.occurredAt, id: rootAuditEvents.id };
 
 export async function listRootAuditEvents(
   executor: DatabaseSession,
   input: ListRootAuditEventsInput,
 ): Promise<ListRootAuditEventsResult> {
-  const conditions: SQL[] = [];
-  if (input.subjectId !== undefined) {
-    const subject = or(
-      eq(rootAuditEvents.actorUserId, input.subjectId),
-      eq(rootAuditEvents.targetUserId, input.subjectId),
-      eq(rootAuditEvents.targetOrganizationId, input.subjectId),
-    );
-    if (subject) {
-      conditions.push(subject);
-    }
-  }
-  if (input.afterEventId !== undefined) {
-    conditions.push(afterEventCondition(input.afterEventId));
-  }
-
+  const { subjectId } = input;
+  const namesSubject =
+    subjectId === undefined
+      ? undefined
+      : or(
+          eq(rootAuditEvents.actorUserId, subjectId),
+          eq(rootAuditEvents.targetUserId, subjectId),
+          eq(rootAuditEvents.targetOrganizationId, subjectId),
+        );
   const rows = await executor
     .select({
       action: rootAuditEvents.action,
@@ -108,17 +98,16 @@ export async function listRootAuditEvents(
     })
     .from(rootAuditEvents)
     .leftJoin(users, eq(users.id, rootAuditEvents.actorUserId))
-    .where(conditions.length === 0 ? undefined : and(...conditions))
-    .orderBy(desc(rootAuditEvents.occurredAt), desc(rootAuditEvents.id))
+    .where(and(namesSubject, listedAfter(executor, order, input.afterEventId)))
+    .orderBy(...newestFirst(order))
     .limit(input.limit + 1);
 
-  const page = rows.slice(0, input.limit);
-  const last = page.at(-1);
+  const { page, nextAfterId } = firstPage(rows, input.limit);
   return {
     events: page.map((row) => ({
       ...row,
       occurredAt: row.occurredAt.toISOString(),
     })),
-    nextAfterEventId: rows.length > input.limit && last ? last.id : null,
+    nextAfterEventId: nextAfterId,
   };
 }

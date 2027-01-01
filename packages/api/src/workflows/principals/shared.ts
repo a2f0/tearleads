@@ -1,10 +1,9 @@
 import type {
   PrincipalPolicyValidationErrorCode,
-  PrincipalStateExternalAuthority,
+  SignedPrincipalState,
 } from "@tearleads/crypto";
 import { PrincipalPolicyValidationError } from "@tearleads/crypto";
 import type { BillingErrorCode } from "@tearleads/validators/billing";
-import type { PrincipalMemberEnvelopeRequest } from "@tearleads/validators/request";
 import type {
   CarriedRekeyStageConflictErrorCode,
   CurrentPrincipalMemberEnvelopesResponse,
@@ -17,6 +16,7 @@ import {
   CONTAINER_MUTATION_ERROR_CODES,
   USER_KEY_EPOCH_STALE_ERROR_CODE,
 } from "@tearleads/validators/response";
+import { pickFields } from "../../utils/pickFields";
 import type { ContainerMutationError } from "../containers/mutations/errors";
 import { MemberKeysStaleError } from "./memberKeysStaleError";
 
@@ -145,54 +145,34 @@ export function toPrincipalPolicyError(
   );
 }
 
-export function toPrincipalStateResponse(state: {
-  principalType: "group" | "organization";
-  principalId: string;
-  version: number;
-  prevStateHash: string | null;
-  keyEpoch: number;
-  encapsulationPublicKey: string;
-  keyFingerprint: string;
-  membershipMode: "projection";
-  membershipRoot: string;
-  memberEnvelopesRoot: string;
-  projectionRoot: string;
-  grantRoot: string;
-  payloadCiphertextHash: string;
-  memberCount: number;
-  grantCount: number;
-  externalAuthority: PrincipalStateExternalAuthority | null;
-  signedAt: string;
-  signerUserId: string;
-  signerDeviceId: string;
-  signerUserKeyFingerprint: string;
-  signature: string;
-  stateHash: string;
-  createdAt: Date;
-}): PrincipalStateResponse {
+export function toPrincipalStateResponse(
+  state: SignedPrincipalState & { stateHash: string; createdAt: Date },
+): PrincipalStateResponse {
   return {
-    principalType: state.principalType,
-    principalId: state.principalId,
-    version: state.version,
-    prevStateHash: state.prevStateHash,
-    keyEpoch: state.keyEpoch,
-    encapsulationPublicKey: state.encapsulationPublicKey,
-    keyFingerprint: state.keyFingerprint,
-    membershipMode: state.membershipMode,
-    membershipRoot: state.membershipRoot,
-    memberEnvelopesRoot: state.memberEnvelopesRoot,
-    projectionRoot: state.projectionRoot,
-    grantRoot: state.grantRoot,
-    payloadCiphertextHash: state.payloadCiphertextHash,
-    memberCount: state.memberCount,
-    grantCount: state.grantCount,
-    externalAuthority: state.externalAuthority,
-    signedAt: state.signedAt,
-    signerUserId: state.signerUserId,
-    signerDeviceId: state.signerDeviceId,
-    signerUserKeyFingerprint: state.signerUserKeyFingerprint,
-    signature: state.signature,
-    stateHash: state.stateHash,
+    ...pickFields(state, [
+      "principalType",
+      "principalId",
+      "version",
+      "prevStateHash",
+      "keyEpoch",
+      "encapsulationPublicKey",
+      "keyFingerprint",
+      "membershipMode",
+      "membershipRoot",
+      "memberEnvelopesRoot",
+      "projectionRoot",
+      "grantRoot",
+      "payloadCiphertextHash",
+      "memberCount",
+      "grantCount",
+      "externalAuthority",
+      "signedAt",
+      "signerUserId",
+      "signerDeviceId",
+      "signerUserKeyFingerprint",
+      "signature",
+      "stateHash",
+    ]),
     createdAt: state.createdAt.toISOString(),
   };
 }
@@ -205,48 +185,30 @@ export function toPrincipalStatePayloadResponse(input: {
 }
 
 function toPrincipalMemberEnvelopeResponse(
-  envelope: Pick<
-    PrincipalMemberEnvelopeRequest,
-    | "userId"
-    | "userDeviceStateHash"
-    | "userKeyEpoch"
-    | "memberKeyFingerprint"
-    | "kemCipherText"
-    | "wrappedKey"
-  >,
+  envelope: PrincipalMemberEnvelopeResponse,
 ): PrincipalMemberEnvelopeResponse {
-  return {
-    userId: envelope.userId,
-    userDeviceStateHash: envelope.userDeviceStateHash,
-    userKeyEpoch: envelope.userKeyEpoch,
-    memberKeyFingerprint: envelope.memberKeyFingerprint,
-    kemCipherText: envelope.kemCipherText,
-    wrappedKey: envelope.wrappedKey,
-  };
+  return pickFields(envelope, [
+    "userId",
+    "userDeviceStateHash",
+    "userKeyEpoch",
+    "memberKeyFingerprint",
+    "kemCipherText",
+    "wrappedKey",
+  ]);
 }
 
-export function toCurrentPrincipalMemberEnvelopesResponse(input: {
-  principalType: "group" | "organization";
-  principalId: string;
-  stateHash: string;
-  epoch: number;
-  envelopes: ReadonlyArray<
-    Pick<
-      PrincipalMemberEnvelopeRequest,
-      | "userId"
-      | "userDeviceStateHash"
-      | "userKeyEpoch"
-      | "memberKeyFingerprint"
-      | "kemCipherText"
-      | "wrappedKey"
-    >
-  >;
-}): CurrentPrincipalMemberEnvelopesResponse {
+export function toCurrentPrincipalMemberEnvelopesResponse(
+  input: Omit<CurrentPrincipalMemberEnvelopesResponse, "envelopes"> & {
+    envelopes: readonly PrincipalMemberEnvelopeResponse[];
+  },
+): CurrentPrincipalMemberEnvelopesResponse {
   return {
-    principalType: input.principalType,
-    principalId: input.principalId,
-    stateHash: input.stateHash,
-    epoch: input.epoch,
+    ...pickFields(input, [
+      "principalType",
+      "principalId",
+      "stateHash",
+      "epoch",
+    ]),
     envelopes: input.envelopes.map(toPrincipalMemberEnvelopeResponse),
   };
 }

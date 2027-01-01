@@ -28,6 +28,16 @@ import { uuidValue, wallClockNowExpression } from "../../../utils/postgresSql";
 import { deleteBlobDeletionProvenanceInKeyOrder } from "../../blobs/gc/pendingBlobObjectDeletion";
 import { DocumentMutationError } from "./errors";
 
+// Every table that holds a document's content, in the order it is deleted.
+const DOCUMENT_CONTENT_TABLES = [
+  documentContentKeyEpochs,
+  documentContentWriteHeaders,
+  documentInlineRekeyCommits,
+  documentUpdateSpans,
+  documentPeerOwners,
+  documentUpdates,
+] as const;
+
 // Content-key targets reference documentContentKeyEpochs(id); the loro update
 // payloads, their spans and peer owners, and write headers are independent.
 async function deleteDocumentContentRows(
@@ -44,24 +54,11 @@ async function deleteDocumentContentRows(
         .where(inArray(documentContentKeyEpochs.documentId, [...documentIds])),
     ),
   );
-  await executor
-    .delete(documentContentKeyEpochs)
-    .where(inArray(documentContentKeyEpochs.documentId, [...documentIds]));
-  await executor
-    .delete(documentContentWriteHeaders)
-    .where(inArray(documentContentWriteHeaders.documentId, [...documentIds]));
-  await executor
-    .delete(documentInlineRekeyCommits)
-    .where(inArray(documentInlineRekeyCommits.documentId, [...documentIds]));
-  await executor
-    .delete(documentUpdateSpans)
-    .where(inArray(documentUpdateSpans.documentId, [...documentIds]));
-  await executor
-    .delete(documentPeerOwners)
-    .where(inArray(documentPeerOwners.documentId, [...documentIds]));
-  await executor
-    .delete(documentUpdates)
-    .where(inArray(documentUpdates.documentId, [...documentIds]));
+  for (const table of DOCUMENT_CONTENT_TABLES) {
+    await executor
+      .delete(table)
+      .where(inArray(table.documentId, [...documentIds]));
+  }
 }
 
 // Attachment bindings (active and detached history) for these documents, then

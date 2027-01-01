@@ -14,7 +14,19 @@ import {
   ROOT_OPS_HEALTH_UPCOMING_DAYS,
   type RootOpsHealthReportResponse,
 } from "@tearleads/validators/response";
-import { and, asc, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { TRIAL_EXPIRY_ATTENTION_ATTEMPTS } from "../billing/organizationTrialLifecycle";
 import { ORGANIZATION_PURGE_CLAIM_LEASE_MS } from "../billing/purge/organizationPurgeCandidates";
@@ -213,6 +225,19 @@ async function listPurgeIssues(executor: DatabaseSession, now: Date) {
   );
 }
 
+/** Billing rows of `status` whose time `at` is within the report's next days. */
+function comingUp(
+  status: "disabled" | "trialing",
+  at: AnyPgColumn,
+  now: Date,
+): SQL | undefined {
+  return and(
+    eq(billing.status, status),
+    gt(at, now),
+    lte(at, shifted(now, ROOT_OPS_HEALTH_UPCOMING_DAYS * DAY_MS)),
+  );
+}
+
 async function listTrialsEnding(executor: DatabaseSession, now: Date) {
   const rows = await executor
     .select({
@@ -220,16 +245,7 @@ async function listTrialsEnding(executor: DatabaseSession, now: Date) {
       trialEndsAt: billing.trialEndsAt,
     })
     .from(billing)
-    .where(
-      and(
-        eq(billing.status, "trialing"),
-        gt(billing.trialEndsAt, now),
-        lte(
-          billing.trialEndsAt,
-          shifted(now, ROOT_OPS_HEALTH_UPCOMING_DAYS * DAY_MS),
-        ),
-      ),
-    )
+    .where(comingUp("trialing", billing.trialEndsAt, now))
     .orderBy(asc(billing.trialEndsAt), asc(billing.organizationId))
     .limit(ROOT_OPS_HEALTH_SECTION_LIMIT + 1);
   return section(
@@ -249,16 +265,7 @@ async function listPurgesDue(executor: DatabaseSession, now: Date) {
       purgeAfter: billing.purgeAfter,
     })
     .from(billing)
-    .where(
-      and(
-        eq(billing.status, "disabled"),
-        gt(billing.purgeAfter, now),
-        lte(
-          billing.purgeAfter,
-          shifted(now, ROOT_OPS_HEALTH_UPCOMING_DAYS * DAY_MS),
-        ),
-      ),
-    )
+    .where(comingUp("disabled", billing.purgeAfter, now))
     .orderBy(asc(billing.purgeAfter), asc(billing.organizationId))
     .limit(ROOT_OPS_HEALTH_SECTION_LIMIT + 1);
   return section(

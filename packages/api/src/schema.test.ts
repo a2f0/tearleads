@@ -19,6 +19,7 @@ import { eq } from "drizzle-orm";
 import {
   createLinkedContainerIds,
   fixtureHash,
+  storedRows,
 } from "../test/helpers/accessSchemaRows";
 
 test("document_update_spans stores visible causal index rows", async () => {
@@ -163,12 +164,7 @@ test("access manifest schema stores events, manifests, heads, and projections th
     manifestHash: containerManifestHash,
     objectKind: "container",
     objectId: containerId,
-    principalType: principalHead.principalType,
-    principalId: principalHead.principalId,
-    version: principalHead.version,
-    keyEpoch: principalHead.keyEpoch,
-    stateHash: principalHead.stateHash,
-    keyFingerprint: principalHead.keyFingerprint,
+    ...principalHead,
   });
   await db.insert(accessManifestDocumentLinkProjection).values({
     manifestHash: documentManifestHash,
@@ -176,16 +172,7 @@ test("access manifest schema stores events, manifests, heads, and projections th
     containerId,
   });
 
-  const storedEvents = await db
-    .select({
-      body: accessEvents.body,
-      dependencyManifestHashes: accessEvents.dependencyManifestHashes,
-      eventHash: accessEvents.eventHash,
-      signedAt: accessEvents.signedAt,
-    })
-    .from(accessEvents)
-    .where(eq(accessEvents.eventHash, eventHash));
-  expect(storedEvents).toEqual([
+  expect(await storedRows(accessEvents.eventHash, eventHash)).toMatchObject([
     {
       body: eventBody,
       dependencyManifestHashes: [dependencyManifestHash],
@@ -193,65 +180,32 @@ test("access manifest schema stores events, manifests, heads, and projections th
       signedAt: eventSignedAt,
     },
   ]);
-
-  const storedManifests = await db
-    .select({
-      manifestHash: accessManifests.manifestHash,
-      referencedPrincipalHeads: accessManifests.referencedPrincipalHeads,
-      state: accessManifests.state,
-    })
-    .from(accessManifests)
-    .where(eq(accessManifests.manifestHash, containerManifestHash));
-  expect(storedManifests).toEqual([
+  expect(
+    await storedRows(accessManifests.manifestHash, containerManifestHash),
+  ).toMatchObject([
     {
       manifestHash: containerManifestHash,
       referencedPrincipalHeads: [principalHead],
       state: manifestState,
     },
   ]);
-
   expect(
-    await db
-      .select({
-        manifestHash: accessManifestHeads.manifestHash,
-        objectId: accessManifestHeads.objectId,
-      })
-      .from(accessManifestHeads)
-      .where(eq(accessManifestHeads.objectId, containerId)),
-  ).toEqual([{ manifestHash: containerManifestHash, objectId: containerId }]);
-  expect(
-    await db
-      .select({
-        manifestHash: accessManifestPrincipalHeadProjection.manifestHash,
-        principalId: accessManifestPrincipalHeadProjection.principalId,
-      })
-      .from(accessManifestPrincipalHeadProjection)
-      .where(
-        eq(
-          accessManifestPrincipalHeadProjection.manifestHash,
-          containerManifestHash,
-        ),
-      ),
-  ).toEqual([
-    {
-      manifestHash: containerManifestHash,
-      principalId: principalHead.principalId,
-    },
+    await storedRows(accessManifestHeads.objectId, containerId),
+  ).toMatchObject([
+    { manifestHash: containerManifestHash, objectId: containerId },
   ]);
   expect(
-    await db
-      .select({
-        containerId: accessManifestDocumentLinkProjection.containerId,
-        documentId: accessManifestDocumentLinkProjection.documentId,
-      })
-      .from(accessManifestDocumentLinkProjection)
-      .where(
-        eq(
-          accessManifestDocumentLinkProjection.manifestHash,
-          documentManifestHash,
-        ),
-      ),
-  ).toEqual([{ containerId, documentId }]);
+    await storedRows(
+      accessManifestPrincipalHeadProjection.manifestHash,
+      containerManifestHash,
+    ),
+  ).toMatchObject([{ manifestHash: containerManifestHash, ...principalHead }]);
+  expect(
+    await storedRows(
+      accessManifestDocumentLinkProjection.manifestHash,
+      documentManifestHash,
+    ),
+  ).toMatchObject([{ containerId, documentId }]);
 });
 
 test("container key schema stores epochs and wraps through Drizzle", async () => {
@@ -284,23 +238,14 @@ test("container key schema stores epochs and wraps through Drizzle", async () =>
   });
 
   expect(
-    await db
-      .select({
-        accessManifestHash: containerKeyEpochs.accessManifestHash,
-        id: containerKeyEpochs.id,
-      })
-      .from(containerKeyEpochs)
-      .where(eq(containerKeyEpochs.id, containerKeyEpochId)),
-  ).toEqual([
+    await storedRows(containerKeyEpochs.id, containerKeyEpochId),
+  ).toMatchObject([
     { accessManifestHash: containerManifestHash, id: containerKeyEpochId },
   ]);
   expect(
-    await db
-      .select({
-        containerKeyEpochId: containerKeyWraps.containerKeyEpochId,
-        recipientId: containerKeyWraps.recipientId,
-      })
-      .from(containerKeyWraps)
-      .where(eq(containerKeyWraps.containerKeyEpochId, containerKeyEpochId)),
-  ).toEqual([{ containerKeyEpochId, recipientId: writerUserId }]);
+    await storedRows(
+      containerKeyWraps.containerKeyEpochId,
+      containerKeyEpochId,
+    ),
+  ).toMatchObject([{ containerKeyEpochId, recipientId: writerUserId }]);
 });

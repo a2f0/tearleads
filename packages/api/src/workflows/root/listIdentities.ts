@@ -1,11 +1,12 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { users } from "@tearleads/api-shared/schema";
-import { and, desc, eq, gte, lt, type SQL, sql } from "drizzle-orm";
+import { and, eq, gte, lt, type SQL } from "drizzle-orm";
 import {
   type RootIdentitySummary,
   rootIdentitySelection,
   toRootIdentitySummary,
 } from "./identitySummary";
+import { listedAfter, newestFirst } from "./newestFirst";
 import { holdsRootSql } from "./operatorOrganization";
 
 interface ListRootIdentitiesInput {
@@ -24,13 +25,7 @@ interface ListRootIdentitiesResult {
   readonly nextAfterUserId: string | null;
 }
 
-// Keyset pagination on (created_at desc, id desc). The cursor row's timestamp
-// is read inside the query so the comparison keeps the database's native
-// precision instead of a millisecond-truncated JavaScript Date.
-function afterUserCondition(afterUserId: string): SQL {
-  const cursorCreatedAt = sql`(select ${users.createdAt} from ${users} where ${users.id} = ${afterUserId})`;
-  return sql`(${users.createdAt} < ${cursorCreatedAt} or (${users.createdAt} = ${cursorCreatedAt} and ${users.id} < ${afterUserId}))`;
-}
+const order = { at: users.createdAt, id: users.id };
 
 // Fingerprints are lowercase hex, and "g" sorts after every hex digit, so the
 // half-open range [prefix, prefix + "g") holds exactly the fingerprints that
@@ -44,7 +39,7 @@ export async function listRootIdentities(
   executor: DatabaseSession,
   input: ListRootIdentitiesInput,
 ): Promise<ListRootIdentitiesResult> {
-  const conditions: SQL[] = [];
+  const conditions = [listedAfter(executor, order, input.afterUserId)];
   if (input.fingerprintPrefix !== undefined) {
     conditions.push(...fingerprintPrefixConditions(input.fingerprintPrefix));
   }
@@ -54,15 +49,12 @@ export async function listRootIdentities(
   if (input.rootOnly) {
     conditions.push(holdsRootSql(users.id));
   }
-  if (input.afterUserId !== undefined) {
-    conditions.push(afterUserCondition(input.afterUserId));
-  }
 
   const rows = await executor
     .select(rootIdentitySelection)
     .from(users)
-    .where(conditions.length === 0 ? undefined : and(...conditions))
-    .orderBy(desc(users.createdAt), desc(users.id))
+    .where(and(...conditions))
+    .orderBy(...newestFirst(order))
     .limit(input.limit + 1);
 
   const page = rows.slice(0, input.limit);
