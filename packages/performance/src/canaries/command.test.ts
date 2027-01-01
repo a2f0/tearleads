@@ -188,3 +188,29 @@ test("the report is saved before a comparison that throws", async () => {
   expect(saved?.status).toBe("complete");
   expect(saved?.runs).toHaveLength(2);
 });
+
+test("forwards statement, client SQL, and payload audit capture options to runCanary", async () => {
+  const fake = await fakeHost([{ status: "passed", total: 1 }]);
+  expect(
+    await runCanaryCommand(
+      [
+        "--canary",
+        "First",
+        "--statements",
+        "--param-hash",
+        "--client-statements",
+        "--payload-audit",
+        "--stacks",
+      ],
+      fake.host,
+    ),
+  ).toBe(0);
+  expect(fake.runs).toHaveLength(1);
+  const input = fake.runs[0]?.input;
+  expect(input?.canary.name).toBe("First");
+  expect(input?.capture?.paramHash).toBe(true);
+  expect(input?.capture?.out).toMatch(/First-1\.statements\.jsonl$/u);
+  expect(input?.clientSql?.out).toMatch(/First-1\.client-sql\.jsonl$/u);
+  expect(input?.payloadAudit?.stacks).toBe(true);
+  expect(input?.payloadAudit?.out).toMatch(/First-1\.payloads\.jsonl$/u);
+});

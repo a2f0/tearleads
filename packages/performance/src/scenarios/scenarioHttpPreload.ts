@@ -5,7 +5,10 @@
  * optional payload audit records to `PERF_PAYLOAD_AUDIT_OUT`.
  */
 import { beforeEach } from "bun:test";
-import { createCaptureWriter } from "../statements/captureFile";
+import {
+  createCaptureWriter,
+  readBoundedCaptureEnv,
+} from "../statements/captureFile";
 import {
   createScenarioHttpObserver,
   type ScenarioHttpObservation,
@@ -24,17 +27,15 @@ const httpSinkKey = "__tearleadsPerfScenarioHttpSink";
 const opSinkKey = "__tearleadsPerfScenarioOpSink";
 
 function readEnv(env: ScenarioHttpEnv) {
-  const out = env.PERF_SCENARIO_HTTP_OUT;
-  if (!out) {
-    throw new Error("PERF_SCENARIO_HTTP_OUT must name the capture file.");
-  }
-  const rawLimit = env.PERF_SCENARIO_HTTP_LIMIT;
-  if (rawLimit !== undefined && !/^[1-9]\d*$/u.test(rawLimit)) {
-    throw new Error("PERF_SCENARIO_HTTP_LIMIT must be a positive integer.");
-  }
+  const { out, limit } = readBoundedCaptureEnv(
+    env,
+    "PERF_SCENARIO_HTTP_OUT",
+    "PERF_SCENARIO_HTTP_LIMIT",
+    defaultLimit,
+  );
   return {
     out,
-    limit: rawLimit === undefined ? defaultLimit : Number(rawLimit),
+    limit,
     payloadOut: env.PERF_PAYLOAD_AUDIT_OUT ?? null,
     captureStacks: env.PERF_PAYLOAD_AUDIT_STACKS === "1",
   };

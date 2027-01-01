@@ -1,33 +1,22 @@
-import { readFile } from "node:fs/promises";
-import type { TestCounts } from "../canaries/output";
 import type { RunClientSql, RunPayloadAudit } from "../canaries/report";
+import { loadCompleteProfileReport } from "../profileRunner";
+import type {
+  ProfileCaptureFlagOptions,
+  ProfileReportBase,
+  ProfileRunBase,
+  ProfileRunStatus,
+  RunCaptureState,
+} from "../profileSummary";
 import type { StatementSummary } from "../statements/summary";
 import type { ScenarioHttpSummary } from "./httpCapture";
 import type { ScenarioSummary } from "./summary";
 
-export type ScenarioRunStatus =
-  "passed" | "failed" | "timed-out" | "unprofiled";
+export type ScenarioRunStatus = ProfileRunStatus;
 
-export type RunScenarioStatements =
-  | { readonly status: "off" }
-  | { readonly status: "missing"; readonly capture: string }
-  | {
-      readonly status: "captured";
-      readonly capture: string;
-      readonly summary: StatementSummary;
-    };
+export type RunScenarioStatements = RunCaptureState<StatementSummary>;
 
-export interface ScenarioRun {
+export interface ScenarioRun extends ProfileRunBase {
   readonly scenario: string;
-  /** Relative to `packages/bob-and-alice`. */
-  readonly file: string;
-  /** 1-based. */
-  readonly sample: number;
-  readonly status: ScenarioRunStatus;
-  readonly exitCode: number | null;
-  readonly wallMs: number;
-  readonly tests: TestCounts | null;
-  readonly log: string;
   readonly httpCapture: string;
   readonly http: ScenarioHttpSummary | null;
   readonly statements: RunScenarioStatements;
@@ -35,33 +24,19 @@ export interface ScenarioRun {
   readonly payloadAudit?: RunPayloadAudit;
 }
 
-export interface ScenarioReport {
+export interface ScenarioReportOptions extends ProfileCaptureFlagOptions {
+  readonly scenarios: readonly string[];
+  readonly samples: number;
+}
+
+export interface ScenarioReport
+  extends ProfileReportBase<
+    "bob-and-alice-scenarios",
+    ScenarioReportOptions,
+    ScenarioSummary,
+    ScenarioRun
+  > {
   readonly schemaVersion: 1;
-  readonly scenario: "bob-and-alice-scenarios";
-  readonly runId: string;
-  readonly startedAt: string;
-  readonly updatedAt: string;
-  readonly status: "running" | "complete" | "failed";
-  readonly revision: string;
-  readonly dirty: boolean;
-  readonly runtime: {
-    readonly bun: string;
-    readonly platform: string;
-    readonly arch: string;
-    readonly cpu: string | null;
-  };
-  readonly options: {
-    readonly scenarios: readonly string[];
-    readonly samples: number;
-    readonly statements: boolean;
-    readonly paramHash: boolean;
-    readonly clientStatements: boolean;
-    readonly payloadAudit: boolean;
-    readonly stacks: boolean;
-  };
-  readonly boundary: string;
-  readonly summary: readonly ScenarioSummary[];
-  readonly runs: readonly ScenarioRun[];
 }
 
 export const scenarioBoundary =
@@ -81,17 +56,10 @@ function isSavedScenarioReport(value: unknown): value is ScenarioReport {
   );
 }
 
-export async function loadScenarioReport(
-  path: string,
-): Promise<ScenarioReport> {
-  const value: unknown = JSON.parse(await readFile(path, "utf8"));
-  if (!isSavedScenarioReport(value)) {
-    throw new Error(`${path} is not a bob-and-alice scenario report.`);
-  }
-  if (value.status !== "complete") {
-    throw new Error(
-      `${path} is a ${value.status} report; compare only complete ones.`,
-    );
-  }
-  return value;
+export function loadScenarioReport(path: string): Promise<ScenarioReport> {
+  return loadCompleteProfileReport(
+    path,
+    isSavedScenarioReport,
+    "bob-and-alice scenario report",
+  );
 }

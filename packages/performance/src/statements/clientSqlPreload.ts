@@ -4,15 +4,9 @@
  * process-global observer hook (`tearleads.perf.clientSqlObserver`).
  */
 import { beforeEach } from "bun:test";
-import { createCaptureWriter } from "./captureFile";
+import { createCaptureWriter, readBoundedCaptureEnv } from "./captureFile";
 import type { ClientSqlRecord } from "./clientSqlSummary";
 import { phaseFromConsole, phaseStartFromConsole } from "./recorder";
-
-interface ClientSqlEnv {
-  readonly [name: string]: string | undefined;
-  readonly PERF_CLIENT_SQL_OUT?: string;
-  readonly PERF_CLIENT_SQL_LIMIT?: string;
-}
 
 interface ObservedClientSqlStatement {
   readonly bindCount: number;
@@ -33,22 +27,12 @@ interface ObservedClientSqlMutation {
 const CLIENT_SQL_OBSERVER_KEY = Symbol.for("tearleads.perf.clientSqlObserver");
 const defaultLimit = 500_000;
 
-function readEnv(env: ClientSqlEnv) {
-  const out = env.PERF_CLIENT_SQL_OUT;
-  if (!out) {
-    throw new Error("PERF_CLIENT_SQL_OUT must name the capture file.");
-  }
-  const rawLimit = env.PERF_CLIENT_SQL_LIMIT;
-  if (rawLimit !== undefined && !/^[1-9]\d*$/u.test(rawLimit)) {
-    throw new Error("PERF_CLIENT_SQL_LIMIT must be a positive integer.");
-  }
-  return {
-    out,
-    limit: rawLimit === undefined ? defaultLimit : Number(rawLimit),
-  };
-}
-
-const { out, limit } = readEnv(process.env);
+const { out, limit } = readBoundedCaptureEnv(
+  process.env,
+  "PERF_CLIENT_SQL_OUT",
+  "PERF_CLIENT_SQL_LIMIT",
+  defaultLimit,
+);
 const write = createCaptureWriter(out);
 let testNumber = 0;
 let written = 0;

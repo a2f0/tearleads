@@ -1,7 +1,17 @@
-import { formatRange } from "../canaries/markdown";
 import { formatPayloadAuditMarkdown } from "../canaries/payloadMarkdown";
-import type { Range } from "../canaries/summary";
-import { formatClientSqlMarkdown } from "../statements/clientSqlSummary";
+import {
+  escapeMarkdownCell as cell,
+  formatRangeDelta as delta,
+  formatClientAndPayloadSections,
+  formatComparisonDetailTables,
+  formatComparisonHeader,
+  formatProfileReportIntro,
+  formatRange,
+  profileIntegers as integers,
+  formatOptionalRangeDelta as optionalDelta,
+  formatMarkdownTable as table,
+} from "../profileMarkdown";
+import type { Range } from "../profileSummary";
 import type { StatementSummary } from "../statements/summary";
 import type { ScenarioReport } from "./report";
 import {
@@ -10,29 +20,10 @@ import {
   scenarioChanged,
 } from "./summary";
 
-const integers = new Intl.NumberFormat("en-US");
-
-function cell(text: string): string {
-  return text.replaceAll("|", "\\|");
-}
-
 function secondsRange(ms: Range): string {
   const low = (ms.min / 1000).toFixed(1);
   const high = (ms.max / 1000).toFixed(1);
   return low === high ? `${low} s` : `${low}–${high} s`;
-}
-
-function table(
-  header: string[],
-  rows: string[][],
-  numeric = header.map((_, index) => index > 0),
-): string[] {
-  const align = header.map((_, index) => (numeric[index] ? "---:" : "---"));
-  return [
-    `| ${header.join(" | ")} |`,
-    `| ${align.join(" | ")} |`,
-    ...rows.map((row) => `| ${row.join(" | ")} |`),
-  ];
 }
 
 function formatCountsMap(counts: Readonly<Record<string, number>>): string {
@@ -198,61 +189,14 @@ function apiStatementsSection(report: ScenarioReport): string[] {
   return lines;
 }
 
-function clientSqlSection(report: ScenarioReport): string[] {
-  const lines: string[] = [];
-  for (const run of report.runs) {
-    if (run.status !== "passed" || run.clientSql?.status !== "captured") {
-      continue;
-    }
-    lines.push(
-      ...formatClientSqlMarkdown(
-        `Client SQLite: ${run.scenario} (#${run.sample})`,
-        run.clientSql.summary,
-      ),
-    );
-  }
-  return lines;
-}
-
-function payloadAuditSection(report: ScenarioReport): string[] {
-  const lines: string[] = [];
-  for (const run of report.runs) {
-    if (run.status !== "passed" || run.payloadAudit?.status !== "captured") {
-      continue;
-    }
-    lines.push(
-      ...formatPayloadAuditMarkdown(
-        `Payload audit: ${run.scenario} (#${run.sample})`,
-        run.payloadAudit.summary,
-      ),
-    );
-  }
-  return lines;
-}
-
 /** Formats a complete bob-and-alice scenario profile report as Markdown. */
 export function formatScenarioReport(report: ScenarioReport): string {
-  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-  const lines = [
-    "# Multi-party bob-and-alice scenarios",
-    "",
-    `Revision \`${report.revision}\`${report.dirty ? " with uncommitted changes" : ""}, ` +
-      `Bun ${report.runtime.bun} on ${report.runtime.cpu ?? report.runtime.arch}, ` +
-      `${report.options.samples} sample${report.options.samples === 1 ? "" : "s"} per scenario, ` +
-      `started ${report.startedAt}. ${report.boundary}.`,
-    "",
-    ...table(
-      ["Scenario", "Sample", "Status", "Tests", "Wall time"],
-      report.runs.map((run) => [
-        `\`${cell(run.scenario)}\``,
-        `${run.sample}`,
-        run.status,
-        run.tests ? `${run.tests.pass} pass, ${run.tests.fail} fail` : "none",
-        seconds(run.wallMs),
-      ]),
-      [false, true, false, false, true],
-    ),
-  ];
+  const lines = formatProfileReportIntro(report, {
+    title: "Multi-party bob-and-alice scenarios",
+    unitLabel: "scenario",
+    nameColumn: "Scenario",
+    nameCell: (run) => `\`${cell(run.scenario)}\``,
+  });
   const truncatedRuns = report.runs.filter(
     (run) =>
       run.http?.truncated ||
@@ -290,32 +234,19 @@ export function formatScenarioReport(report: ScenarioReport): string {
   }
   lines.push(
     ...apiStatementsSection(report),
-    ...clientSqlSection(report),
-    ...payloadAuditSection(report),
+    ...formatClientAndPayloadSections(
+      report.runs,
+      (run) => ({
+        name: run.scenario,
+        sample: run.sample,
+        status: run.status,
+        clientSql: run.clientSql,
+        payloadAudit: run.payloadAudit,
+      }),
+      formatPayloadAuditMarkdown,
+    ),
   );
   return `${lines.join("\n")}\n`;
-}
-
-function delta(before: Range | undefined, after: Range | undefined): string {
-  if (!before) return after ? `new: ${formatRange(after)}` : "";
-  if (!after) return `${formatRange(before)} → removed`;
-  const change = after.min - before.min;
-  if (change === 0) {
-    return before.max === after.max
-      ? formatRange(after)
-      : `${formatRange(before)} → ${formatRange(after)}`;
-  }
-  const sign = change > 0 ? "+" : "";
-  return `${formatRange(before)} → ${formatRange(after)} (${sign}${integers.format(change)})`;
-}
-
-function optionalDelta(
-  before: Range | null | undefined,
-  after: Range | null | undefined,
-  bothPresent: boolean,
-): string {
-  if (bothPresent) return before && after ? delta(before, after) : "";
-  return delta(before ?? undefined, after ?? undefined);
 }
 
 function comparisonOverviewTable(changed: readonly ScenarioChange[]): string[] {
@@ -385,30 +316,29 @@ export function formatScenarioComparison(
   identities: { readonly before: string; readonly after: string },
 ): string {
   const changed = changes.filter(scenarioChanged);
-  const lines = [
-    "# Scenario comparison",
-    "",
-    `Before: ${identities.before}. After: ${identities.after}. ` +
-      `${changed.length} of ${changes.length} scenarios changed. ` +
-      "Deltas compare the lowest values.",
-  ];
+  const lines = formatComparisonHeader(
+    "Scenario comparison",
+    identities,
+    changed.length,
+    changes.length,
+    "scenarios",
+  );
   if (changed.length === 0) return `${lines.join("\n")}\n`;
-  lines.push("", ...comparisonOverviewTable(changed));
-  for (const item of changed) {
-    if (!item.before || !item.after || item.routes.length === 0) continue;
-    lines.push("", `## ${item.scenario}`, "");
-    lines.push(
-      ...table(
-        ["Route", "Count", "409s", "Request bytes", "Response bytes"],
-        item.routes.map((route) => [
-          `\`${cell(route.route)}\``,
-          delta(route.before.count, route.after.count),
-          delta(route.before.conflicts, route.after.conflicts),
-          delta(route.before.requestBytes, route.after.requestBytes),
-          delta(route.before.responseBytes, route.after.responseBytes),
-        ]),
-      ),
-    );
-  }
+  lines.push(
+    "",
+    ...comparisonOverviewTable(changed),
+    ...formatComparisonDetailTables(changed, {
+      heading: (item) => item.scenario,
+      items: (item) => (item.before && item.after ? item.routes : null),
+      header: ["Route", "Count", "409s", "Request bytes", "Response bytes"],
+      row: (route) => [
+        `\`${cell(route.route)}\``,
+        delta(route.before.count, route.after.count),
+        delta(route.before.conflicts, route.after.conflicts),
+        delta(route.before.requestBytes, route.after.requestBytes),
+        delta(route.before.responseBytes, route.after.responseBytes),
+      ],
+    }),
+  );
   return `${lines.join("\n")}\n`;
 }

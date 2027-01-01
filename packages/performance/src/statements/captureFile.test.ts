@@ -9,7 +9,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { createCaptureWriter, readCaptureFile } from "./captureFile";
+import {
+  createCaptureWriter,
+  readBoundedCaptureEnv,
+  readCaptureFile,
+} from "./captureFile";
 
 const directories: string[] = [];
 
@@ -52,4 +56,36 @@ test("a capture writer opens its file once, at the first write", async () => {
   await unlink(path);
   write("third\n");
   expect(await readCaptureFile(path)).toBeNull();
+});
+
+test("readBoundedCaptureEnv validates output path and optional positive limit", () => {
+  expect(
+    readBoundedCaptureEnv(
+      { PERF_OUT: "/tmp/out.jsonl" },
+      "PERF_OUT",
+      "PERF_LIMIT",
+      500,
+    ),
+  ).toEqual({ out: "/tmp/out.jsonl", limit: 500 });
+  expect(
+    readBoundedCaptureEnv(
+      { PERF_OUT: "/tmp/out.jsonl", PERF_LIMIT: "42" },
+      "PERF_OUT",
+      "PERF_LIMIT",
+      500,
+    ),
+  ).toEqual({ out: "/tmp/out.jsonl", limit: 42 });
+  expect(() =>
+    readBoundedCaptureEnv({}, "PERF_OUT", "PERF_LIMIT", 500),
+  ).toThrow("PERF_OUT must name the capture file.");
+  for (const invalid of ["0", "abc", "-1"]) {
+    expect(() =>
+      readBoundedCaptureEnv(
+        { PERF_OUT: "/tmp/out.jsonl", PERF_LIMIT: invalid },
+        "PERF_OUT",
+        "PERF_LIMIT",
+        500,
+      ),
+    ).toThrow("PERF_LIMIT must be a positive integer.");
+  }
 });
