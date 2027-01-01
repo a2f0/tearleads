@@ -26,14 +26,8 @@ export function principalPolicyEntryForReference(input: {
     "retainedHistory" in input.policy
       ? input.policy.retainedHistory
       : input.policy.history;
-  return history?.find(
-    (entry) =>
-      entry.state.principalType === input.reference.principalType &&
-      entry.state.principalId === input.reference.principalId &&
-      entry.state.version === input.reference.version &&
-      entry.state.keyEpoch === input.reference.keyEpoch &&
-      entry.state.stateHash === input.reference.stateHash &&
-      entry.state.keyFingerprint === input.reference.keyFingerprint,
+  return history?.find((entry) =>
+    principalPolicyStateMatchesReference(entry.state, input.reference),
   );
 }
 

@@ -9,12 +9,13 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use crate::blobs::{PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::SyncError;
 use crate::sync::attachments::{
-    AttachmentEventSigner, BlobContentKeyTargetRef, parse_blob_wrapped_key_targets,
-    prepare_blob_encryption, unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
+    BlobContentKeyTargetRef, parse_blob_wrapped_key_targets, prepare_blob_encryption,
+    unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
 };
 use crate::sync::documents::served_organization_link_tests::Link;
 use crate::sync::ids::{BlobId, DocumentId};
 use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
+use crate::sync::steps::attach::step_attach_stage::attachment_event_signer;
 use crate::sync::tests::sync_container_test_helpers::{make_root_plan, status_resp};
 use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, World};
 use crate::test_support::{AttachmentBindingIds, AttachmentPlace, TestRng, blob_kek_targets_json};
@@ -56,12 +57,7 @@ fn attached_by(
     let chunk = plan.encrypt_chunk(aes, source, 0).unwrap();
     case.file = Ok([plan.layout.header_bytes.clone(), chunk].concat());
     let place = AttachmentPlace {
-        signer: AttachmentEventSigner {
-            signer_user_id: &author.signer_user_id,
-            signer_device_id: &author.signer_device_id,
-            signer_public_key: &author.signer_public_key,
-            signer_secret_key: &author.signer_secret_key,
-        },
+        signer: attachment_event_signer(author),
         organization_id: HOME,
         container_id: FOLDER,
         container_key_epoch_id: &case.home.container_key_epoch_id,

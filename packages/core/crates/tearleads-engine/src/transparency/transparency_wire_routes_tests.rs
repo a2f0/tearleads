@@ -18,34 +18,21 @@ use tearleads_core::transparency::{
     AccessManifestHeadLeaf, AttachmentBindingEventLeaf, DocumentContentKeyBundleLeaf,
     MAX_ENVELOPE_INCLUSIONS, PrincipalPolicyHeadLeaf, PurgeProofLeaf,
     TransparencyAttachmentEventType, TransparencyLeaf, TransparencyManifestObjectKind,
-    TransparencyProofEnvelope, TransparencyTrustManifest, UserDeviceStateHeadLeaf,
-    compute_attachment_slot_id_hash,
+    TransparencyTrustManifest, UserDeviceStateHeadLeaf, compute_attachment_slot_id_hash,
 };
 
-use super::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, envelope_to_json, make_manifest, open_db,
-};
+use super::transparency_enforce_tests::{EngineLogFixture, GLOBAL_LOG, bundle_proof, open_db};
 use super::transparency_wire_matrix_tests::{make_genesis_policy_state, make_signed_device_state};
 use super::transparency_wire_tests::{
-    API_ORIGIN, NOW_ISO, NOW_UNIX, build_user_identity_payload, json_resp,
+    API_ORIGIN, NOW_ISO, NOW_UNIX, build_user_identity_payload, json_resp, wire_meta,
 };
 use crate::sync::{SyncError, artifact_from_json};
 use crate::transparency::{
-    WireVerifyMeta, WireVerifyStep, prepare_transparency_request_dyn,
-    start_transparency_response_verify_dyn,
+    WireVerifyStep, prepare_transparency_request_dyn, start_transparency_response_verify_dyn,
 };
 
 pub(super) fn h(tag: &str) -> String {
     encode_lower_hex(&sha256_bytes(tag.as_bytes()))
-}
-
-fn meta() -> WireVerifyMeta {
-    WireVerifyMeta {
-        api_origin: API_ORIGIN.to_owned(),
-        bearer_token: Some("tok".to_owned()),
-        now_unix_seconds: NOW_UNIX,
-        now_iso: NOW_ISO.to_owned(),
-    }
 }
 
 pub(super) fn make_signed_access_event(
@@ -165,14 +152,18 @@ pub(super) fn verify_single_response(
     };
     let flight = prepare_transparency_request_dyn(&mut db, manifest, &mut req, path, req_body)?
         .expect("route must be classified");
-    start_transparency_response_verify_dyn(&mut db, Arc::clone(manifest), flight, resp_body, meta())
+    start_transparency_response_verify_dyn(
+        &mut db,
+        Arc::clone(manifest),
+        flight,
+        resp_body,
+        wire_meta("tok"),
+    )
 }
 
 pub(super) fn proof_json(fx: &EngineLogFixture, idxs: &[usize]) -> Value {
     let ts = fx.tree_size();
-    envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((ts, ts), (0, 0), NOW_UNIX - 5, idxs, ts)],
-    })
+    bundle_proof(fx.bundle((ts, ts), (0, 0), NOW_UNIX - 5, idxs, ts))
 }
 
 fn append_provisioning_leaves(
@@ -241,8 +232,7 @@ fn append_provisioning_leaves(
 
 #[test]
 fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x11; 32], "wit-1", [0x12; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x11, 0x12);
     let alice_uid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let (id_body, pop_leaf) = build_user_identity_payload(alice_uid, [0x13; 32]);
     let (root_mh, org_meta_mh, sys_mh, doc_mh) = (
@@ -347,8 +337,7 @@ fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest()
 
 #[test]
 fn container_writer_projection_deletion_verifies_real_wire_shape_and_refuses_tamper() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x21; 32], "wit-1", [0x22; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x21, 0x22);
     let (anc_mh, term_mh) = (h("anc-ctr"), h("term-ctr"));
     let (del_event, del_ev_hash) = make_signed_access_event(
         "container.delete",
@@ -427,8 +416,7 @@ fn container_writer_projection_deletion_verifies_real_wire_shape_and_refuses_tam
 
 #[test]
 fn org_policy_history_succeeds_without_group_leaves() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x31; 32], "wit-1", [0x32; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x31, 0x32);
     let (org_sh1, org_sh2, grp_sh1) = (h("org-v1"), h("org-v2"), h("grp-v1"));
     let i_org1 = fx.append(&make_policy_leaf(
         "org-1",
@@ -480,8 +468,7 @@ fn org_policy_history_succeeds_without_group_leaves() {
 
 #[test]
 fn policy_commit_enforces_container_mutation_manifest_head_fail_closed() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x33; 32], "wit-1", [0x34; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x33, 0x34);
     let (org_sh1, org_sh2, grp_sh1, ctr_mh1, ctr_mh2) = (
         h("org-v1"),
         h("org-v2"),
@@ -574,9 +561,14 @@ fn drive_overflow_inclusions(
     let flight = prepare_transparency_request_dyn(&mut db, manifest, &mut req, path, None)
         .unwrap()
         .unwrap();
-    let mut step =
-        start_transparency_response_verify_dyn(&mut db, Arc::clone(manifest), flight, resp, meta())
-            .unwrap();
+    let mut step = start_transparency_response_verify_dyn(
+        &mut db,
+        Arc::clone(manifest),
+        flight,
+        resp,
+        wire_meta("tok"),
+    )
+    .unwrap();
     let mut fetched = 0_usize;
     while let WireVerifyStep::NeedFollowup { request, machine } = step {
         let (lh, li, audit) = proofs
@@ -596,8 +588,7 @@ fn drive_overflow_inclusions(
 
 #[test]
 fn container_mutation_overflow_1025_manifests_verifies_via_inclusion_followup() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x41; 32], "wit-1", [0x42; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x41, 0x42);
     let (primary_prev, primary_mh) = (h("primary-ep1"), h("primary-ep2"));
     let _ = fx.append(&make_manifest_leaf(
         TransparencyManifestObjectKind::Container,
@@ -649,8 +640,7 @@ fn container_mutation_overflow_1025_manifests_verifies_via_inclusion_followup() 
 
 #[test]
 fn attachment_list_overflow_verifies_replacement_and_post_detach_rebind_via_followup() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x45; 32], "wit-1", [0x46; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x45, 0x46);
     let doc_mh = h("att-doc-mh");
     let mut items = Vec::with_capacity(MAX_ENVELOPE_INCLUSIONS + 2);
     let mut push_item =
@@ -728,8 +718,7 @@ fn attachment_list_overflow_verifies_replacement_and_post_detach_rebind_via_foll
 
 #[test]
 fn policy_evidence_v2_overflow_verifies_via_inclusion_followup_and_refuses_missing_hint() {
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x47; 32], "wit-1", [0x48; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x47, 0x48);
     let mut payloads = Vec::with_capacity(MAX_ENVELOPE_INCLUSIONS + 1);
     let mut prev = h("org-v1");
     for i in 0..=MAX_ENVELOPE_INCLUSIONS {

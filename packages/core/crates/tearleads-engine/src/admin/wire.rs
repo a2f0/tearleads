@@ -231,6 +231,9 @@ pub(crate) fn map_json_array<T>(
     Ok(out)
 }
 
+/// Reads the field `key` of an object. The last argument names the object in errors.
+type FieldReader<T> = fn(&Map<String, Value>, &str, &str) -> Result<T, SyncError>;
+
 /// Accumulating JSON object field reader that records the first [`SyncError`]
 /// and returns empty defaults for subsequent fields, avoiding per-field `?`
 /// drop-cleanup chains in multi-field struct parsers.
@@ -251,130 +254,51 @@ impl<'a> JsonObjReader<'a> {
     }
 
     #[inline(never)]
+    fn read<T: Default>(&mut self, key: &str, read: FieldReader<T>) -> T {
+        if self.err.is_none() {
+            match read(self.obj, key, self.ctx) {
+                Ok(value) => return value,
+                Err(err) => self.err = Some(err),
+            }
+        }
+        T::default()
+    }
+
     pub(crate) fn req_str(&mut self, key: &str) -> String {
-        if self.err.is_some() {
-            return String::new();
-        }
-        match req_str(self.obj, key, self.ctx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.err = Some(e);
-                String::new()
-            }
-        }
+        self.read(key, req_str)
     }
 
-    #[inline(never)]
     pub(crate) fn req_non_empty_str(&mut self, key: &str) -> String {
-        if self.err.is_some() {
-            return String::new();
-        }
-        match req_non_empty_str(self.obj, key, self.ctx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.err = Some(e);
-                String::new()
-            }
-        }
+        self.read(key, req_non_empty_str)
     }
 
-    #[inline(never)]
     pub(crate) fn opt_str(&mut self, key: &str) -> Option<String> {
-        if self.err.is_some() {
-            return None;
-        }
-        match opt_str(self.obj, key, self.ctx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.err = Some(e);
-                None
-            }
-        }
+        self.read(key, opt_str)
     }
 
-    #[inline(never)]
     pub(crate) fn opt_non_empty_str(&mut self, key: &str) -> Option<String> {
-        if self.err.is_some() {
-            return None;
-        }
-        match opt_non_empty_str(self.obj, key, self.ctx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.err = Some(e);
-                None
-            }
-        }
+        self.read(key, opt_non_empty_str)
     }
 
-    #[inline(never)]
     pub(crate) fn req_bool(&mut self, key: &str) -> bool {
-        if self.err.is_some() {
-            return false;
-        }
-        match req_bool(self.obj, key, self.ctx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.err = Some(e);
-                false
-            }
-        }
+        self.read(key, req_bool)
     }
 
-    #[inline(never)]
     pub(crate) fn req_u64(&mut self, key: &str) -> u64 {
-        if self.err.is_some() {
-            return 0;
-        }
-        match req_u64(self.obj, key, self.ctx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.err = Some(e);
-                0
-            }
-        }
+        self.read(key, req_u64)
     }
 
-    #[inline(never)]
     pub(crate) fn opt_u64(&mut self, key: &str) -> Option<u64> {
-        if self.err.is_some() {
-            return None;
-        }
-        match opt_u64(self.obj, key, self.ctx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.err = Some(e);
-                None
-            }
-        }
+        self.read(key, opt_u64)
     }
 
-    #[inline(never)]
     pub(crate) fn req_i64(&mut self, key: &str) -> i64 {
-        if self.err.is_some() {
-            return 0;
-        }
-        match req_i64(self.obj, key, self.ctx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.err = Some(e);
-                0
-            }
-        }
+        self.read(key, req_i64)
     }
 
     #[cfg(feature = "billing")]
-    #[inline(never)]
     pub(crate) fn opt_i64(&mut self, key: &str) -> Option<i64> {
-        if self.err.is_some() {
-            return None;
-        }
-        match opt_i64(self.obj, key, self.ctx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.err = Some(e);
-                None
-            }
-        }
+        self.read(key, opt_i64)
     }
 
     #[inline(never)]

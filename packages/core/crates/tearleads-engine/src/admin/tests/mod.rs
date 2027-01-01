@@ -80,6 +80,7 @@ pub(crate) mod admin_policy_history_tests;
 pub(crate) mod admin_policy_journal_tests;
 pub(crate) mod admin_policy_tests;
 pub(crate) mod admin_root_ops_tests;
+pub(crate) mod admin_root_requests_tests;
 pub(crate) mod admin_root_tests;
 pub(crate) mod admin_roster_vouching_checkpoint_tests;
 pub(crate) mod admin_roster_vouching_fixtures;

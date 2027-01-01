@@ -4,17 +4,14 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use zeroize::Zeroizing;
 
-use crate::crdt::get_import_blob_metadata;
+use crate::sync::UpdateSeal;
 use crate::sync::crypto_dek::derive_document_content_key_commitment;
 use crate::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
     sign_document_content_key_bundle, wrap_document_dek_for_container,
 };
-use crate::sync::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
-use crate::sync::document_sync_wire::{
-    DocumentOutgoingUpdateWire, MAX_DOCUMENT_SYNC_REQUEST_BYTES,
-};
-use crate::sync::document_write::{WriteHeaderSignInput, random_uuid_v4, sign_write_header};
+use crate::sync::document_sync_wire::MAX_DOCUMENT_SYNC_REQUEST_BYTES;
+use crate::sync::document_write::random_uuid_v4;
 use crate::sync::folder_key_currency::FolderPublicKey;
 use crate::sync::mutations::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
@@ -149,54 +146,20 @@ where
     if seed.updates.is_empty() {
         return Ok(None);
     }
-    let meta = get_import_blob_metadata(seed.updates)?;
     let update_id = random_uuid_v4(rng)?;
-    let encrypted = encrypt_document_loro_update(
-        crypto,
-        rng,
-        &signed.document_dek,
-        &DocumentUpdateRecordMeta {
-            organization_id: leaf.organization_id,
-            document_id: seed.document_id,
-            content_key_epoch: 1,
-            update_id: &update_id,
-            partial_start_vv: &meta.partial_start_version_vector,
-            partial_end_vv: &meta.partial_end_version_vector,
-            dependency_vv: &meta.dependency_version_vector,
-        },
-        seed.updates,
-    )?;
-    let write_header = sign_write_header(
-        rng,
-        &WriteHeaderSignInput {
-            organization_id: leaf.organization_id,
-            object_kind: "document",
-            object_id: seed.document_id,
-            access_manifest_hash: &signed.manifest_hash,
-            content_key_epoch: 1,
-            target_hash: &signed.target_hash,
-            content_record_id: &update_id,
-            nonce_domain_hash: &encrypted.nonce_domain_hash,
-            metadata_hash: &encrypted.metadata_hash,
-            ciphertext_hash: &encrypted.ciphertext_hash,
-            dependency_manifest_hashes: &leaf.dep_hashes,
-            writer_user_id: &seed.author.signer_user_id,
-            writer_device_id: &seed.author.signer_device_id,
-            writer_public_key: &seed.author.signer_public_key,
-            signed_at: seed.signed_at,
-        },
-        &seed.author.signer_secret_key,
-    )?;
-    let outgoing = DocumentOutgoingUpdateWire {
-        id: update_id.clone(),
-        dependency_version_vector: meta.dependency_version_vector,
-        partial_start_version_vector: meta.partial_start_version_vector,
-        partial_end_version_vector: meta.partial_end_version_vector,
-        plaintext_hash: encrypted.plaintext_hash,
-        encrypted_data: encrypted.encrypted_data,
-        write_header: write_header.header_json,
-    };
-    let initial_sync = json!({ "outgoingUpdates": [outgoing.to_json()] });
+    let sealed = UpdateSeal {
+        organization_id: leaf.organization_id,
+        document_id: seed.document_id,
+        content_key_epoch: 1,
+        dek: &signed.document_dek,
+        link_set_manifest_hash: &signed.manifest_hash,
+        target_hash: &signed.target_hash,
+        dependency_manifest_hashes: &leaf.dep_hashes,
+        writer: seed.author.into(),
+        signed_at: seed.signed_at,
+    }
+    .seal_bytes(crypto, rng, &update_id, seed.updates)?;
+    let initial_sync = json!({ "outgoingUpdates": [sealed.wire.to_json()] });
     let serialized_len = serde_json::to_string(&initial_sync).map_or(usize::MAX, |s| s.len());
     if serialized_len <= MAX_DOCUMENT_SYNC_REQUEST_BYTES {
         Ok(Some((update_id, initial_sync)))

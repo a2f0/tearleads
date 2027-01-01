@@ -1,7 +1,7 @@
 import type { VectorSignerKey } from "../principalPolicy/principalPolicyVectorCases.testFixtures";
 import {
   type AskedPolicySignature,
-  publicKeyOf,
+  signerPublicKeyOf,
   withPolicySignaturesSaidTo,
 } from "../principalPolicy/principalPolicyVectors.testFixtures";
 import { verifyPrincipalPolicyBundleAgainstHistory } from "../principalPolicyHistory/principalPolicyBundleHistory";
@@ -103,11 +103,7 @@ export async function verifySuccessor(
       verifyPrincipalPolicyCurrentSuccessor({
         previous,
         current: args.successor,
-        signerPublicKeys: args.signerPublicKeys.map((key) => ({
-          userId: key.userId,
-          signingKeyFingerprint: key.signingKeyFingerprint,
-          signingPublicKey: publicKeyOf(key),
-        })),
+        signerPublicKeys: args.signerPublicKeys.map(signerPublicKeyOf),
         externalAuthority: args.externalAuthority,
       } as never),
   );

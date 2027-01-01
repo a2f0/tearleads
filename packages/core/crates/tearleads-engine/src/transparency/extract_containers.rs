@@ -12,9 +12,9 @@ use tearleads_core::transparency::{
 };
 
 use super::extract::{
-    CompactLeafObligation, ExtractedObligation, opt_str, proof_refusal, push_dek_bundle_leaf,
-    push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64, resolve_prev_hash,
-    shape_refusal,
+    CompactLeafObligation, ExtractedObligation, document_signed_bundle, opt_str, proof_refusal,
+    push_dek_bundle_leaf, push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64,
+    resolve_prev_hash, shape_refusal,
 };
 use super::route::path_segment;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
@@ -87,11 +87,7 @@ pub(super) fn extract_container_writer_projections(
     push_batch_bundles_and_policies(out, resp_body, leaf_index)?;
     if let Some(results) = resp_body.get("results").and_then(Value::as_array) {
         for item in results {
-            if let Some(sb) = item
-                .get("metadataDocument")
-                .and_then(|m| m.get("contentKeyBundle"))
-                .and_then(|c| c.get("signedBundle"))
-            {
+            if let Some(sb) = document_signed_bundle(item, "metadataDocument") {
                 let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
             }
             if let Some(del) = item.get("deletion").filter(|v| v.is_object()) {
@@ -107,26 +103,36 @@ fn push_container_deletion_purge_leaf(
     item: &Value,
     deletion: &Value,
 ) -> Result<(), SyncError> {
-    let container_id = req_str(item, "containerId")?.to_owned();
-    let organization_id = req_str(deletion, "organizationId")?.to_owned();
+    let container_id = req_str(item, "containerId")?;
+    let organization_id = req_str(deletion, "organizationId")?;
     let prev_hash = deletion
         .get("path")
         .and_then(Value::as_array)
         .and_then(|arr| arr.last())
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| shape_refusal("container deletion missing non-empty path"))?
-        .to_owned();
+        .ok_or_else(|| shape_refusal("container deletion missing non-empty path"))?;
     let event = deletion
         .get("event")
         .filter(|v| v.is_object())
         .ok_or_else(|| shape_refusal("container deletion missing event"))?;
+    push_container_purge_leaf(out, container_id, organization_id, prev_hash, event)
+}
+
+/// Requires the leaf for the deletion of a container by `event`.
+fn push_container_purge_leaf(
+    out: &mut ExtractedObligation,
+    container_id: &str,
+    organization_id: &str,
+    prev_hash: &str,
+    event: &Value,
+) -> Result<(), SyncError> {
     let event_hash = compute_access_event_hash_from_value(event)?;
     let _ = out.push_leaf(TransparencyLeaf::PurgeProof(PurgeProofLeaf {
         object_kind: TransparencyManifestObjectKind::Container,
-        object_id: container_id,
-        organization_id,
-        prev_hash,
+        object_id: container_id.to_owned(),
+        organization_id: organization_id.to_owned(),
+        prev_hash: prev_hash.to_owned(),
         event_hash,
         source_container_id: None,
     }))?;
@@ -146,11 +152,7 @@ pub(super) fn extract_container_create_with_metadata(
     if let Some(meta) = resp_body.get("metadataDocument") {
         let doc_id = req_str(meta, "id")?.to_owned();
         let mh = req_str(meta, "manifestHash")?.to_owned();
-        if let Some(sb) = req_body
-            .and_then(|r| r.get("metadataDocument"))
-            .and_then(|m| m.get("contentKeyBundle"))
-            .and_then(|c| c.get("signedBundle"))
-        {
+        if let Some(sb) = req_body.and_then(|r| document_signed_bundle(r, "metadataDocument")) {
             let org_id = req_str(sb, "organizationId")?.to_owned();
             let _ = out.push_leaf(TransparencyLeaf::AccessManifestHead(
                 AccessManifestHeadLeaf {
@@ -180,7 +182,7 @@ pub(super) fn extract_container_create_with_metadata(
 }
 
 #[inline(never)]
-pub(super) fn collect_req_prev_manifest_hashes(
+fn collect_req_prev_manifest_hashes(
     req_body: Option<&Value>,
     array_field: &str,
 ) -> StringMap<String> {
@@ -212,7 +214,7 @@ pub(super) fn collect_req_prev_manifest_hashes(
 }
 
 #[inline(never)]
-pub(super) fn push_container_manifest_head(
+fn push_container_manifest_head(
     out: &mut ExtractedObligation,
     container_resp: &Value,
     default_org_id: Option<&str>,
@@ -262,20 +264,41 @@ pub(super) fn extract_container_mutation(
         .and_then(|r| r.get("event"))
         .and_then(|e| opt_str(e, "previousManifestHash"));
     push_container_manifest_head(out, resp_body, None, prev, leaf_index)?;
-    if let Some(rekeys) = resp_body.get("containerRekeys").and_then(Value::as_array) {
-        let resp_org = opt_str(resp_body, "organizationId");
-        let req_prev = collect_req_prev_manifest_hashes(req_body, "containerRekeys");
-        for rekey in rekeys {
-            let mh = rekey
-                .get("manifestHead")
-                .and_then(|m| opt_str(m, "manifestHash"));
-            let cid = opt_str(rekey, "containerId");
-            let fallback_prev = mh
-                .and_then(|h| req_prev.get(h))
-                .or_else(|| cid.and_then(|id| req_prev.get(id)))
-                .map(String::as_str);
-            push_container_manifest_head(out, rekey, resp_org, fallback_prev, leaf_index)?;
-        }
+    let org_id = opt_str(resp_body, "organizationId");
+    push_container_manifest_heads(
+        out,
+        resp_body,
+        req_body,
+        "containerRekeys",
+        org_id,
+        leaf_index,
+    )
+}
+
+/// Requires the manifest head of each container in `resp_body[field]`. The request
+/// lists the same containers in `field`, and names their previous manifests.
+pub(super) fn push_container_manifest_heads(
+    out: &mut ExtractedObligation,
+    resp_body: &Value,
+    req_body: Option<&Value>,
+    field: &str,
+    default_org_id: Option<&str>,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
+) -> Result<(), SyncError> {
+    let Some(containers) = resp_body.get(field).and_then(Value::as_array) else {
+        return Ok(());
+    };
+    let req_prev = collect_req_prev_manifest_hashes(req_body, field);
+    for container in containers {
+        let mh = container
+            .get("manifestHead")
+            .and_then(|m| opt_str(m, "manifestHash"));
+        let cid = opt_str(container, "containerId");
+        let fallback_prev = mh
+            .and_then(|h| req_prev.get(h))
+            .or_else(|| cid.and_then(|id| req_prev.get(id)))
+            .map(String::as_str);
+        push_container_manifest_head(out, container, default_org_id, fallback_prev, leaf_index)?;
     }
     Ok(())
 }
@@ -286,22 +309,13 @@ pub(super) fn extract_container_delete(
     req_body: Option<&Value>,
     resp_body: &Value,
 ) -> Result<(), SyncError> {
-    let container_id = req_str(resp_body, "containerId")?.to_owned();
+    let container_id = req_str(resp_body, "containerId")?;
     let event = req_body
         .and_then(|r| r.get("event"))
         .ok_or_else(|| shape_refusal("container delete request missing event"))?;
-    let organization_id = req_str(event, "organizationId")?.to_owned();
-    let prev_hash = req_str(event, "previousManifestHash")?.to_owned();
-    let event_hash = compute_access_event_hash_from_value(event)?;
-    let _ = out.push_leaf(TransparencyLeaf::PurgeProof(PurgeProofLeaf {
-        object_kind: TransparencyManifestObjectKind::Container,
-        object_id: container_id,
-        organization_id,
-        prev_hash,
-        event_hash,
-        source_container_id: None,
-    }))?;
-    Ok(())
+    let organization_id = req_str(event, "organizationId")?;
+    let prev_hash = req_str(event, "previousManifestHash")?;
+    push_container_purge_leaf(out, container_id, organization_id, prev_hash, event)
 }
 
 #[inline(never)]

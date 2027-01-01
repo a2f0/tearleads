@@ -13,7 +13,7 @@ import type {
 } from "../generated/tearleads/engine/v1/slices_pb";
 import { assertWellFormedString } from "../rpc";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
-import { copyOptWfStringFields } from "./engineProtoCodec";
+import { optWfStrings } from "./engineProtoCodec";
 import { mapContainerSummary } from "./engineProtoContainerMappers";
 import {
   mapDocumentHistoryItem,
@@ -51,15 +51,6 @@ function wfArray(
     assertWellFormedString(field, v);
     return v;
   });
-}
-
-function optWfStrings<K extends string>(
-  source: { readonly [P in K]?: string | undefined } | undefined,
-  keys: ReadonlyArray<K>,
-): { [P in K]?: string } {
-  const out: { [P in K]?: string } = {};
-  copyOptWfStringFields(out, source, keys);
-  return out;
 }
 
 function optUint32s<K extends string>(

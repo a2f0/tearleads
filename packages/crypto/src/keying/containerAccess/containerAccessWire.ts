@@ -82,6 +82,17 @@ const userHeadsOf = (value: AccessValue) =>
 const groupHeadsOf = (value: AccessValue) =>
   value.referencedPrincipalHeads.map(groupHeadFromValue);
 
+/** What a container is created with, and its state carries from then on. */
+const createdStateOf = (value: AccessValue) => ({
+  ...structuralOf(value),
+  ...keyOf(value),
+  systemSlot: value.systemSlot ?? null,
+  metadataDocumentId: value.metadataDocumentId,
+  directGrants: value.directGrants.map(grantFromValue),
+  referencedPrincipalHeads: groupHeadsOf(value),
+  referencedUserDeviceHeads: userHeadsOf(value),
+});
+
 /** A container's state as the core normalized it. */
 export function stateFromValue(
   value: AccessValue,
@@ -93,13 +104,7 @@ export function stateFromValue(
     epoch: value.epoch,
     previousManifestHash: value.previousManifestHash ?? null,
     eventHash: value.eventHash,
-    ...structuralOf(value),
-    ...keyOf(value),
-    systemSlot: value.systemSlot ?? null,
-    metadataDocumentId: value.metadataDocumentId,
-    directGrants: value.directGrants.map(grantFromValue),
-    referencedPrincipalHeads: groupHeadsOf(value),
-    referencedUserDeviceHeads: userHeadsOf(value),
+    ...createdStateOf(value),
   };
 }
 
@@ -135,13 +140,7 @@ export function bodyFromValue(value: AccessValue): ContainerAccessEventBody {
     case "container.create":
       return {
         eventType: value.eventType,
-        ...structuralOf(value),
-        ...keyOf(value),
-        systemSlot: value.systemSlot ?? null,
-        metadataDocumentId: value.metadataDocumentId,
-        directGrants: value.directGrants.map(grantFromValue),
-        referencedPrincipalHeads: groupHeadsOf(value),
-        referencedUserDeviceHeads: userHeadsOf(value),
+        ...createdStateOf(value),
       };
     case "container.grant":
       return {

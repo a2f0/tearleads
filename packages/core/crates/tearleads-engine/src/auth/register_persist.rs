@@ -237,32 +237,46 @@ fn record_bootstrap_container_provenance<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Records the access manifest an object was created with as its checkpoint.
+fn record_first_manifest<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    input: &OrgBootstrapPersistInput<'_>,
+    object_kind: &str,
+    object_id: &str,
+    manifest_hash: &str,
+) -> Result<(), SyncError> {
+    let _ = advance_access_manifest_checkpoint(
+        tx,
+        &AccessManifestCheckpoint {
+            object_kind: object_kind.to_owned(),
+            organization_id: input.organization_id.to_owned(),
+            object_id: object_id.to_owned(),
+            epoch: 1,
+            manifest_hash: manifest_hash.to_owned(),
+            updated_at: input.now_iso.to_owned(),
+        },
+    )?;
+    Ok(())
+}
+
 fn persist_containers<S: StoragePort + ?Sized>(
     tx: &mut S,
     input: &OrgBootstrapPersistInput<'_>,
 ) -> Result<(), SyncError> {
     for entry in input.containers {
-        let _ = advance_access_manifest_checkpoint(
+        record_first_manifest(
             tx,
-            &AccessManifestCheckpoint {
-                object_kind: "container".to_owned(),
-                organization_id: input.organization_id.to_owned(),
-                object_id: entry.plan.container_id.clone(),
-                epoch: 1,
-                manifest_hash: entry.plan.manifest_hash.clone(),
-                updated_at: input.now_iso.to_owned(),
-            },
+            input,
+            "container",
+            &entry.plan.container_id,
+            &entry.plan.manifest_hash,
         )?;
-        let _ = advance_access_manifest_checkpoint(
+        record_first_manifest(
             tx,
-            &AccessManifestCheckpoint {
-                object_kind: "document".to_owned(),
-                organization_id: input.organization_id.to_owned(),
-                object_id: entry.metadata_doc.document_id.clone(),
-                epoch: 1,
-                manifest_hash: entry.metadata_doc.manifest_hash.clone(),
-                updated_at: input.now_iso.to_owned(),
-            },
+            input,
+            "document",
+            &entry.metadata_doc.document_id,
+            &entry.metadata_doc.manifest_hash,
         )?;
         record_bootstrap_container_provenance(tx, input.organization_id, entry)?;
         upsert_container(
@@ -374,16 +388,12 @@ fn persist_profile_documents<S: StoragePort + ?Sized>(
     input: &OrgBootstrapPersistInput<'_>,
 ) -> Result<(), SyncError> {
     for profile in input.profile_docs {
-        let _ = advance_access_manifest_checkpoint(
+        record_first_manifest(
             tx,
-            &AccessManifestCheckpoint {
-                object_kind: "document".to_owned(),
-                organization_id: input.organization_id.to_owned(),
-                object_id: profile.doc.document_id.clone(),
-                epoch: 1,
-                manifest_hash: profile.doc.manifest_hash.clone(),
-                updated_at: input.now_iso.to_owned(),
-            },
+            input,
+            "document",
+            &profile.doc.document_id,
+            &profile.doc.manifest_hash,
         )?;
         persist_seeded_doc_row(
             tx,

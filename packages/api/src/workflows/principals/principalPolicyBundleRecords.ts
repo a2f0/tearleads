@@ -123,21 +123,28 @@ export async function buildPrincipalPolicyCurrentForStateWithExecutor(
   };
 }
 
+async function listPreviousStates(
+  executor: DatabaseSession,
+  currentState: StoredPrincipalState,
+): Promise<PrincipalPolicyBundleResponse["previousStates"]> {
+  const stateHistory = await listPrincipalStateHistory(currentState, executor);
+  return stateHistory
+    .filter((entry) => entry.state.version < currentState.version)
+    .map((entry) => ({
+      state: toPrincipalStateResponse(entry.state),
+      projection: toProjectionResponse(entry.projection),
+      grants: toGrantResponse(entry.grants),
+    }));
+}
+
 export async function buildPrincipalPolicyForStateWithExecutor(
   executor: DatabaseSession,
   currentState: StoredPrincipalState,
   current: Omit<PrincipalPolicyBundleResponse, "previousStates">,
 ): Promise<PrincipalPolicyBundleResponse> {
-  const stateHistory = await listPrincipalStateHistory(currentState, executor);
   return {
     ...current,
-    previousStates: stateHistory
-      .filter((entry) => entry.state.version < currentState.version)
-      .map((entry) => ({
-        state: toPrincipalStateResponse(entry.state),
-        projection: toProjectionResponse(entry.projection),
-        grants: toGrantResponse(entry.grants),
-      })),
+    previousStates: await listPreviousStates(executor, currentState),
   };
 }
 
@@ -158,17 +165,10 @@ export async function buildPrincipalPolicySnapshotForStateWithExecutor(
     currentState.stateHash,
     executor,
   );
-  const stateHistory = await listPrincipalStateHistory(currentState, executor);
   return {
     currentState: toPrincipalStateResponse(currentState),
     currentProjection: toProjectionResponse(currentProjection),
     currentGrants: toGrantResponse(currentGrants),
-    previousStates: stateHistory
-      .filter((entry) => entry.state.version < currentState.version)
-      .map((entry) => ({
-        state: toPrincipalStateResponse(entry.state),
-        projection: toProjectionResponse(entry.projection),
-        grants: toGrantResponse(entry.grants),
-      })),
+    previousStates: await listPreviousStates(executor, currentState),
   };
 }

@@ -10,8 +10,8 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_core::transparency::{
     CheckpointSlot, ConflictingCheckpointRef, SignedTransparencyCheckpoint,
-    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
-    verify_transparency_proof_envelope_detailed,
+    TransparencyProofEnvelope, TransparencyProofError, TransparencyTrustManifest,
+    TransparencyVerificationPolicy, verify_transparency_proof_envelope_detailed,
 };
 
 use super::types::{
@@ -222,6 +222,46 @@ fn build_violation_evidence(
     evidence
 }
 
+/// Records the security violation that `err` proves. It counts against the global log
+/// if `err` names no log.
+pub(super) fn record_proof_violation(
+    storage: &mut dyn StoragePort,
+    ctx: &TransparencyEnforcementContext<'_>,
+    err: TransparencyProofError,
+) -> TransparencyEnforcementError {
+    let log_id = err
+        .log_id
+        .as_deref()
+        .unwrap_or(&ctx.manifest.global_log.log_id);
+    let auth = ViolationEvidenceAuth {
+        current_authenticated: err.current_authenticated,
+        witnessed_authenticated: err.witnessed_authenticated,
+        bundle_index: err.bundle_index,
+        conflicting_pair: err.conflicting_pair,
+    };
+    record_security_violation(storage, ctx, log_id, err.refusal, auth)
+}
+
+fn security_violation(
+    ctx: &TransparencyEnforcementContext<'_>,
+    log_id: &str,
+    refusal: KeyingRefusal,
+    evidence_hashes: StringMap<String>,
+    incident_recording: IncidentRecordingOutcome,
+) -> TransparencyEnforcementError {
+    let code = verification_code(&refusal);
+    TransparencyEnforcementError::SecurityViolation {
+        refusal,
+        incident: Box::new(TransparencyIncidentReport {
+            log_id: log_id.to_owned(),
+            organization_id: ctx.organization_id.map(str::to_owned),
+            code,
+            evidence_hashes,
+            incident_recording,
+        }),
+    }
+}
+
 #[inline(never)]
 pub(super) fn record_security_violation(
     storage: &mut dyn StoragePort,
@@ -236,12 +276,11 @@ pub(super) fn record_security_violation(
         Err(_) => Err("corrupt_or_unreadable"),
     };
     let evidence_hashes = build_violation_evidence(ctx, log_id, durable_view, auth);
-    let code = verification_code(&refusal);
     let incident_recording = match append_security_incident(
         storage,
         &SecurityIncidentWrite {
             trust_domain: ctx.trust_domain.map(str::to_owned),
-            code: code.as_str().to_owned(),
+            code: verification_code(&refusal).as_str().to_owned(),
             operation: ctx.operation.to_owned(),
             object_kind: TRANSPARENCY_INCIDENT_OBJECT_KIND.to_owned(),
             object_id: Some(log_id.to_owned()),
@@ -258,16 +297,7 @@ pub(super) fn record_security_violation(
         Ok(None) => IncidentRecordingOutcome::NotRetained,
         Err(err) => IncidentRecordingOutcome::Failed(err.to_string()),
     };
-    TransparencyEnforcementError::SecurityViolation {
-        refusal,
-        incident: Box::new(TransparencyIncidentReport {
-            log_id: log_id.to_owned(),
-            organization_id: ctx.organization_id.map(str::to_owned),
-            code,
-            evidence_hashes,
-            incident_recording,
-        }),
-    }
+    security_violation(ctx, log_id, refusal, evidence_hashes, incident_recording)
 }
 
 /// Constructs a fail-closed [`TransparencyEnforcementError::SecurityViolation`]
@@ -286,17 +316,8 @@ pub(super) fn security_violation_without_write(
         Err("savepoint_rollback_aborted"),
         ViolationEvidenceAuth::both_authenticated(),
     );
-    let code = verification_code(&refusal);
-    TransparencyEnforcementError::SecurityViolation {
-        refusal,
-        incident: Box::new(TransparencyIncidentReport {
-            log_id: log_id.to_owned(),
-            organization_id: ctx.organization_id.map(str::to_owned),
-            code,
-            evidence_hashes,
-            incident_recording: IncidentRecordingOutcome::Failed(rollback_error),
-        }),
-    }
+    let recording = IncidentRecordingOutcome::Failed(rollback_error);
+    security_violation(ctx, log_id, refusal, evidence_hashes, recording)
 }
 
 /// Records a proven security violation (`rollback`, `equivocation`, or
@@ -308,11 +329,8 @@ pub(super) fn record_wire_security_violation(
     in_flight: &TransparencyInFlight,
     envelope: &TransparencyProofEnvelope,
     meta: &WireVerifyMeta,
-    err: tearleads_core::transparency::TransparencyProofError,
+    err: TransparencyProofError,
 ) -> SyncError {
-    let log_id = err
-        .log_id
-        .unwrap_or_else(|| manifest.global_log.log_id.clone());
     let ctx = TransparencyEnforcementContext {
         manifest,
         captured: &in_flight.captured,
@@ -326,19 +344,7 @@ pub(super) fn record_wire_security_violation(
         now_unix_seconds: meta.now_unix_seconds,
         now_iso: &meta.now_iso,
     };
-    record_security_violation(
-        storage,
-        &ctx,
-        &log_id,
-        err.refusal,
-        ViolationEvidenceAuth {
-            current_authenticated: err.current_authenticated,
-            witnessed_authenticated: err.witnessed_authenticated,
-            bundle_index: err.bundle_index,
-            conflicting_pair: err.conflicting_pair,
-        },
-    )
-    .into_sync_error()
+    record_proof_violation(storage, &ctx, err).into_sync_error()
 }
 
 /// Inspects a syntactically valid `transparencyProof` envelope's signed

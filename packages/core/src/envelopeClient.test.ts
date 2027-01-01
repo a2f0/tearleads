@@ -4,16 +4,20 @@ import { loadLocalWasmTransport } from "./bunLoader";
 import { createEnvelopeServiceClient } from "./generated/tearleads/core/v1/envelope_client";
 import { WrapDekResponseSchema } from "./generated/tearleads/core/v1/envelope_pb";
 import { createPqcServiceClient } from "./generated/tearleads/core/v1/pqc_client";
-import { RpcResponseSchema } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   type CoreWasmTransport,
   createEnvelopeClient,
   type EnvelopeServiceClient,
   ErrorCode,
-  TearleadsCoreError,
   UnwrapDekRefusal,
   WrapDekRefusal,
 } from "./index";
+import {
+  captureCoreError,
+  encodePayloadResponse,
+  recordingTransport,
+  replayTransport,
+} from "./rpcTransport.testUtils";
 
 function pattern(length: number, multiplier: number, offset: number) {
   return new Uint8Array(length).map(
@@ -158,68 +162,39 @@ describe("EnvelopeService over Rust WASM", () => {
     expect(shortKey.refusal).toBe(WrapDekRefusal.PUBLIC_KEY_LENGTH);
     expect(shortKey.refusedRecipientIndex).toBe(1);
 
-    let caught: unknown;
-    try {
+    const refused = captureCoreError(() =>
       envelope.wrapDek({
         dek,
         recipients: [{ publicKey: new Uint8Array(1568).fill(0xff) }],
-      });
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(TearleadsCoreError);
-    if (caught instanceof TearleadsCoreError) {
-      expect(caught.code).toBe(ErrorCode.INVALID_ARGUMENT);
-    }
+      }),
+    );
+    expect(refused.code).toBe(ErrorCode.INVALID_ARGUMENT);
   });
 
   test("an accepted wrap with the wrong entry count is refused at the boundary", () => {
-    const shortTransport: CoreWasmTransport = {
-      coreVersion: () => "0.0.0-test",
-      dispatch: () =>
-        toBinary(
-          RpcResponseSchema,
-          create(RpcResponseSchema, {
-            result: {
-              case: "payload",
-              value: toBinary(
-                WrapDekResponseSchema,
-                create(WrapDekResponseSchema),
-              ),
-            },
-          }),
-        ),
-    };
+    const { transport: shortTransport } = replayTransport(
+      encodePayloadResponse(
+        toBinary(WrapDekResponseSchema, create(WrapDekResponseSchema)),
+      ),
+    );
     // One recipient with no entry back, and no recipient with no refusal.
     for (const recipients of [[{ publicKey }], []]) {
-      let caught: unknown;
-      try {
-        createEnvelopeClient(shortTransport).wrapDek({ dek, recipients });
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).toBeInstanceOf(TearleadsCoreError);
-      if (caught instanceof TearleadsCoreError) {
-        expect(caught.code).toBe(ErrorCode.INTERNAL);
-        expect(caught.message).toContain(
-          `0 entries for ${recipients.length} recipients`,
-        );
-      }
+      const error = captureCoreError(() =>
+        createEnvelopeClient(shortTransport).wrapDek({ dek, recipients }),
+      );
+      expect(error.code).toBe(ErrorCode.INTERNAL);
+      expect(error.message).toContain(
+        `0 entries for ${recipients.length} recipients`,
+      );
     }
   });
 
   test("returned keys and ciphertexts own their buffers and wire buffers are wiped", () => {
-    const requests: Uint8Array[] = [];
-    const responses: Uint8Array[] = [];
-    const spy: CoreWasmTransport = {
-      coreVersion: () => transport.coreVersion(),
-      dispatch(requestBytes) {
-        requests.push(requestBytes);
-        const responseBytes = transport.dispatch(requestBytes);
-        responses.push(responseBytes);
-        return responseBytes;
-      },
-    };
+    const {
+      requests,
+      responses,
+      transport: spy,
+    } = recordingTransport(transport);
     const spied = createEnvelopeClient(spy);
     const [entry] = spied.wrapDek({ dek, recipients: [{ publicKey }] }).wrapped;
     if (!entry) throw new Error("Expected one wrapped entry");

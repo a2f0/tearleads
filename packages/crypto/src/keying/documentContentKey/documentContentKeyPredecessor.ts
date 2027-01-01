@@ -7,7 +7,7 @@ import {
 } from "../../primitives/symmetric";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { keyingDomainBytes } from "../core/canonical";
-import { digestHex } from "../core/coreKeying";
+import { digestHex, outcomeValue } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { assertDistinctBridgeKeys } from "../core/distinctKeys";
 import { documentKeyingClient } from "../core/documentKeyingClient";
@@ -21,12 +21,7 @@ import {
   DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
   type DocumentContentKeyPredecessorBridge,
 } from "./documentContentKeyTypes";
-import {
-  BRIDGE_BOUND,
-  type BridgeView,
-  bridgeFromView,
-  outcomeValue,
-} from "./documentContentKeyWire";
+import { BRIDGE_BOUND, bridgeFromView } from "./documentContentKeyWire";
 
 const LABEL = "document content-key predecessor bridge";
 
@@ -92,7 +87,7 @@ export function normalizeDocumentContentKeyPredecessorBridge(
     documentKeyingClient.normalizeDocumentContentKeyPredecessorBridge({
       bridge: encodeArtifactJson(value, BRIDGE_BOUND),
     });
-  return bridgeFromView(outcomeValue<BridgeView>(outcome));
+  return bridgeFromView(outcomeValue(outcome));
 }
 
 export async function computeDocumentContentKeyPredecessorBridgeHash(

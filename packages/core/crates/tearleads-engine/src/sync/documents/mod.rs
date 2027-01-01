@@ -33,6 +33,7 @@ pub mod document_push;
 pub(in crate::sync) mod document_push_seed;
 pub(in crate::sync) mod document_push_settle;
 pub(in crate::sync) mod document_queue_merge;
+pub(in crate::sync) mod document_seal;
 /// Stale document content-key bundle heal and automatic ancestor KEK repair push coordination.
 pub(crate) mod document_stale_heal;
 pub(in crate::sync) mod document_stale_heal_parse;

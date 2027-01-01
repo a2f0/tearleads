@@ -220,3 +220,16 @@ export function fieldProbeCases(
     }),
   );
 }
+
+/** A case of `op` for each named value, which `args` makes arguments of. */
+export function namedCases<TValue>(
+  op: string,
+  values: readonly (readonly [name: string, value: TValue])[],
+  args: (value: TValue) => Record<string, unknown>,
+): KeyingVectorCase[] {
+  return values.map(([name, value]) => ({
+    name: `${op} of ${name}`,
+    op,
+    args: args(value),
+  }));
+}

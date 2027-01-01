@@ -1,7 +1,9 @@
 import type {
   EngineDocumentAttributionAuthorityKind,
   EngineDocumentVerifiedAttributionSpan,
+  EngineTransparencyPosition,
 } from "../engine/engineSessionTypes";
+import { optNum } from "../engine-proto/engineProtoCodec";
 import { ErrorCode } from "../generated/tearleads/core/v1/rpc_pb";
 import type {
   BlobVerifiedAttributionEvent,
@@ -19,21 +21,39 @@ import type {
   EngineVerifiedAccessEventAttribution,
 } from "./engineProvenanceTypes";
 
-function decodeAuthorityKind(
+/** The one of `names` that the engine sent as `label`. */
+function decodeName<Name extends string>(
+  label: string,
+  names: ReadonlyArray<Name>,
   value: string,
-): EngineDocumentAttributionAuthorityKind {
-  if (
-    value === "authored" ||
-    value === "relayed" ||
-    value === "direct" ||
-    value === "local_uncommitted"
-  ) {
-    return value;
+): Name {
+  const name = names.find((known) => known === value);
+  if (name === undefined) {
+    throw new TearleadsCoreError(
+      ErrorCode.INTERNAL,
+      `unknown ${label} '${value}'`,
+    );
   }
-  throw new TearleadsCoreError(
-    ErrorCode.INTERNAL,
-    `unknown attribution authorityKind '${value}'`,
-  );
+  return name;
+}
+
+const AUTHORITY_KINDS: ReadonlyArray<EngineDocumentAttributionAuthorityKind> = [
+  "authored",
+  "relayed",
+  "direct",
+  "local_uncommitted",
+];
+
+function mapTransparencyPosition(entry: {
+  readonly transparencyLeafIndex?: bigint | undefined;
+  readonly transparencyLogId?: string | undefined;
+  readonly transparencyTreeSize?: bigint | undefined;
+}): EngineTransparencyPosition {
+  return {
+    transparencyLeafIndex: optNum(entry.transparencyLeafIndex),
+    transparencyLogId: entry.transparencyLogId ?? null,
+    transparencyTreeSize: optNum(entry.transparencyTreeSize),
+  };
 }
 
 export function mapVerifiedAttributionSpan(
@@ -44,50 +64,24 @@ export function mapVerifiedAttributionSpan(
     authorDeviceLabel: span.authorDeviceLabel ?? null,
     authorKeyFingerprint: span.authorKeyFingerprint ?? null,
     authorUserId: span.authorUserId ?? null,
-    authorityKind: decodeAuthorityKind(span.authorityKind),
+    authorityKind: decodeName(
+      "attribution authorityKind",
+      AUTHORITY_KINDS,
+      span.authorityKind,
+    ),
     endCounter: span.endCounter,
     peerId: span.peerId,
     receiveOrder: Number(span.receiveOrder),
     serverCreatedAt: span.serverCreatedAt,
     signedAt: span.signedAt,
     startCounter: span.startCounter,
-    transparencyLeafIndex:
-      span.transparencyLeafIndex !== undefined
-        ? Number(span.transparencyLeafIndex)
-        : null,
-    transparencyLogId: span.transparencyLogId ?? null,
-    transparencyTreeSize:
-      span.transparencyTreeSize !== undefined
-        ? Number(span.transparencyTreeSize)
-        : null,
+    ...mapTransparencyPosition(span),
     updateId: span.updateId,
     writerDeviceId: span.writerDeviceId,
     writerDeviceLabel: span.writerDeviceLabel ?? null,
     writerKeyFingerprint: span.writerKeyFingerprint,
     writerUserId: span.writerUserId,
   };
-}
-
-function decodeObjectKind(value: string): "container" | "document" {
-  if (value === "container" || value === "document") {
-    return value;
-  }
-  throw new TearleadsCoreError(
-    ErrorCode.INTERNAL,
-    `unknown attribution objectKind '${value}'`,
-  );
-}
-
-function decodeBlobAttributionEventType(
-  value: string,
-): "attachment.bind" | "attachment.detach" {
-  if (value === "attachment.bind" || value === "attachment.detach") {
-    return value;
-  }
-  throw new TearleadsCoreError(
-    ErrorCode.INTERNAL,
-    `unknown blob attribution eventType '${value}'`,
-  );
 }
 
 export function mapVerifiedAccessEventAttribution(
@@ -101,7 +95,11 @@ export function mapVerifiedAccessEventAttribution(
     eventType: ev.eventType,
     manifestHash: ev.manifestHash ?? null,
     objectId: ev.objectId,
-    objectKind: decodeObjectKind(ev.objectKind),
+    objectKind: decodeName(
+      "attribution objectKind",
+      ["container", "document"],
+      ev.objectKind,
+    ),
     organizationId: ev.organizationId,
     previousManifestHash: ev.previousManifestHash ?? null,
     signedAt: ev.signedAt,
@@ -109,15 +107,7 @@ export function mapVerifiedAccessEventAttribution(
     signerDeviceLabel: ev.signerDeviceLabel ?? null,
     signerKeyFingerprint: ev.signerKeyFingerprint,
     signerUserId: ev.signerUserId,
-    transparencyLeafIndex:
-      ev.transparencyLeafIndex !== undefined
-        ? Number(ev.transparencyLeafIndex)
-        : null,
-    transparencyLogId: ev.transparencyLogId ?? null,
-    transparencyTreeSize:
-      ev.transparencyTreeSize !== undefined
-        ? Number(ev.transparencyTreeSize)
-        : null,
+    ...mapTransparencyPosition(ev),
   };
 }
 
@@ -135,19 +125,15 @@ export function mapBlobVerifiedAttributionEvent(
     documentId: ev.documentId,
     documentManifestHash: ev.documentManifestHash,
     eventHash: ev.eventHash,
-    eventType: decodeBlobAttributionEventType(ev.eventType),
+    eventType: decodeName(
+      "blob attribution eventType",
+      ["attachment.bind", "attachment.detach"],
+      ev.eventType,
+    ),
     localId: ev.localId ?? null,
     previousBindingId: ev.previousBindingId ?? null,
     slotId: ev.slotId,
-    transparencyLeafIndex:
-      ev.transparencyLeafIndex !== undefined
-        ? Number(ev.transparencyLeafIndex)
-        : null,
-    transparencyLogId: ev.transparencyLogId ?? null,
-    transparencyTreeSize:
-      ev.transparencyTreeSize !== undefined
-        ? Number(ev.transparencyTreeSize)
-        : null,
+    ...mapTransparencyPosition(ev),
     uploaderDeviceId: ev.uploaderDeviceId ?? null,
     uploaderDeviceLabel: ev.uploaderDeviceLabel ?? null,
     uploaderKeyFingerprint: ev.uploaderKeyFingerprint ?? null,

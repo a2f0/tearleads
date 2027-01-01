@@ -131,16 +131,46 @@ export type EngineRemoteContainerMutationInput =
       }>;
     };
 
+// Types and not interfaces, so that what is inferred from the union below spells them out.
+
+/** The account whose devices an operation lists or changes. */
+type EngineRemoteDeviceAccountInput = {
+  readonly userId: string;
+  readonly rootSigningPublicKeyBase64: string;
+  readonly rootRecoveryPublicKeyBase64: string;
+};
+
+/** One of the account's devices, and who signs the change to it. */
+type EngineRemoteDeviceChangeInput = EngineRemoteDeviceAccountInput & {
+  readonly actor: EngineRemoteDeviceActorInput;
+  readonly targetDeviceId: string;
+};
+
+/** An operation that ends in a session, for which the server may ask for a second factor. */
+type EngineRemoteSessionStartInput = {
+  readonly claimToken: string;
+  readonly twoFactor?: EngineRemoteTwoFactorInput;
+  readonly twoFactorDeviceToken?: string;
+  readonly installSession?: boolean;
+};
+
+/** A folder that a new account or organization starts with. */
+export interface EngineRemoteSystemContainerInput {
+  readonly slotNamespace: string;
+  readonly name: string;
+  readonly icon?: string;
+}
+
 export type EngineRemoteAuthWorkflowInput = {
   /**
    * Optional high-entropy initiator nonce (16..=256 characters) required to
    * later claim redacted secret outputs via `takeRemoteWorkflowResult`.
    */
   readonly claimToken?: string;
+  readonly nowIso?: string;
 } & (
-  | {
+  | (EngineRemoteSessionStartInput & {
       readonly operation: "login";
-      readonly claimToken: string;
       /** Without it, the engine looks the account up by the root key. */
       readonly userId?: string;
       /**
@@ -162,12 +192,8 @@ export type EngineRemoteAuthWorkflowInput = {
       /** What the list of devices says of this install once it is added. */
       readonly deviceDescriptor?: EngineRemoteDeviceDescriptorInput;
       readonly challengeHex?: string;
-      readonly twoFactor?: EngineRemoteTwoFactorInput;
-      readonly twoFactorDeviceToken?: string;
-      readonly installSession?: boolean;
-      readonly nowIso?: string;
-    }
-  | { readonly operation: "logout"; readonly nowIso?: string }
+    })
+  | { readonly operation: "logout" }
   | {
       readonly operation: "startDevicePairing";
       readonly claimToken: string;
@@ -177,64 +203,43 @@ export type EngineRemoteAuthWorkflowInput = {
        * pairing is refused with `device_still_registered`.
        */
       readonly userId?: string;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "pollDevicePairingStatus";
       readonly pairingId: string;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "cancelDevicePairing";
       readonly pairingId: string;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "exportPairingSession";
       readonly claimToken: string;
       readonly pairingId: string;
-      readonly nowIso?: string;
     }
-  | {
+  | (EngineRemoteSessionStartInput & {
       readonly operation: "finishDevicePairing";
-      readonly claimToken: string;
       readonly pairingId: string;
       readonly pairingSessionHandoff?: Readonly<Record<string, unknown>>;
-      readonly twoFactor?: EngineRemoteTwoFactorInput;
-      readonly twoFactorDeviceToken?: string;
-      readonly installSession?: boolean;
-      readonly nowIso?: string;
-    }
+    })
   | {
       readonly operation: "inspectDevicePairing";
       readonly pairingToken: string;
-      readonly nowIso?: string;
     }
-  | {
+  | (EngineRemoteDeviceAccountInput & {
       readonly operation: "approveDevicePairing";
       readonly pairingId: string;
-      readonly userId: string;
-      readonly rootSigningPublicKeyBase64: string;
-      readonly rootRecoveryPublicKeyBase64: string;
-      readonly actor:
-        | EngineRemoteDeviceActorInput
-        | { readonly kind: "enrolledDevice" };
+      readonly actor: EngineRemoteDeviceActorInput;
       readonly label?: string;
-      readonly nowIso?: string;
-    }
-  | {
+    })
+  | (EngineRemoteSessionStartInput & {
       readonly operation: "recoverWithSeedPhrase";
-      readonly claimToken: string;
       readonly seedPhrase: string;
       readonly label?: string;
       readonly descriptor?: EngineRemoteDeviceDescriptorInput;
       readonly removeOtherDevices?: boolean;
-      readonly twoFactor?: EngineRemoteTwoFactorInput;
-      readonly twoFactorDeviceToken?: string;
       readonly expectedRootFingerprint?: string;
-      readonly installSession?: boolean;
-      readonly nowIso?: string;
-    }
+    })
   | {
       readonly operation: "register";
       /** Names the open root identity held by the active engine (`openIdentity`). */
@@ -246,63 +251,35 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly deviceDescriptor?: EngineRemoteDeviceDescriptorInput;
       readonly organizationProfileName?: string;
       readonly rosterProfileNickname?: string;
-      readonly systemContainers?: ReadonlyArray<{
-        readonly slotNamespace: string;
-        readonly name: string;
-        readonly icon?: string;
-      }>;
-      readonly nowIso?: string;
+      readonly systemContainers?: ReadonlyArray<EngineRemoteSystemContainerInput>;
     }
-  | {
+  | (EngineRemoteDeviceAccountInput & {
       readonly operation: "listDevices";
-      readonly userId: string;
-      readonly rootSigningPublicKeyBase64: string;
-      readonly rootRecoveryPublicKeyBase64: string;
       /** Names the open root identity (`openIdentity`) when `useOpenRootIdentity` is true. */
       readonly rootSigningKeyFingerprint?: string;
       /** When true, unwraps with the open root identity's recovery secret key. */
       readonly useOpenRootIdentity?: boolean;
       readonly currentDeviceId?: string;
-      readonly nowIso?: string;
-    }
-  | {
+    })
+  | (EngineRemoteDeviceChangeInput & {
       readonly operation: "renameDevice";
-      readonly userId: string;
-      readonly rootSigningPublicKeyBase64: string;
-      readonly rootRecoveryPublicKeyBase64: string;
-      readonly actor: EngineRemoteDeviceActorInput;
-      readonly targetDeviceId: string;
       readonly newLabel?: string;
-      readonly nowIso?: string;
-    }
-  | {
+    })
+  | (EngineRemoteDeviceChangeInput & {
       readonly operation: "updateDeviceDescriptor";
-      readonly userId: string;
-      readonly rootSigningPublicKeyBase64: string;
-      readonly rootRecoveryPublicKeyBase64: string;
-      readonly actor: EngineRemoteDeviceActorInput;
-      readonly targetDeviceId: string;
       /** The corrected descriptor, or null to clear it. */
       readonly descriptor: EngineRemoteDeviceDescriptorInput | null;
-      readonly nowIso?: string;
-    }
-  | {
+    })
+  | (EngineRemoteDeviceChangeInput & {
       readonly operation: "removeDevice";
-      readonly userId: string;
-      readonly rootSigningPublicKeyBase64: string;
-      readonly rootRecoveryPublicKeyBase64: string;
-      readonly actor: EngineRemoteDeviceActorInput;
-      readonly targetDeviceId: string;
       readonly organizationId?: string;
-      readonly nowIso?: string;
-    }
-  | { readonly operation: "twoFactorStatus"; readonly nowIso?: string }
+    })
+  | { readonly operation: "twoFactorStatus" }
   | {
       readonly operation: "twoFactorSetup";
       readonly claimToken: string;
       readonly rootSigningKeyFingerprint: string;
       readonly rootSigningPublicKeyBase64: string;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "twoFactorEnable";
@@ -312,26 +289,22 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly setupChallenge: string;
       readonly totpCode: string;
       readonly rememberDevice?: boolean;
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "twoFactorDisable";
       readonly code: string;
       readonly method: "totp" | "recovery_code";
-      readonly nowIso?: string;
     }
   | {
       readonly operation: "twoFactorRegenerateRecoveryCodes";
       readonly claimToken: string;
       readonly code: string;
       readonly method: "totp" | "recovery_code";
-      readonly nowIso?: string;
     }
-  | { readonly operation: "listSessions"; readonly nowIso?: string }
+  | { readonly operation: "listSessions" }
   | {
       readonly operation: "revokeSession";
       readonly sessionId: string;
-      readonly nowIso?: string;
     }
 );
 

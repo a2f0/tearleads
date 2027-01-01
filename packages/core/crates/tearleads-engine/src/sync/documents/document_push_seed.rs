@@ -15,24 +15,18 @@ use tearleads_client::repos::verdicts::{
     record_committed_seed_progress, record_document_own_peers,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use zeroize::Zeroizing;
 
-use crate::crdt::{
-    decode_base64, empty_version_vector, get_import_blob_metadata, merge_version_vectors,
-};
+use crate::crdt::{empty_version_vector, merge_version_vectors};
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_attribution::{
     VerifiedSpanUpdateInput, build_verified_incoming_update,
 };
 use crate::sync::documents::document_pull::DOCUMENT_VERDICT_JUDGE;
-use crate::sync::documents::document_sync_wire::{
-    DocumentOutgoingUpdateWire, MAX_DOCUMENT_SYNC_REQUEST_BYTES,
-};
-use crate::sync::documents::document_write::{WriteHeaderSignInput, sign_write_header};
+use crate::sync::documents::document_seal::{SealedUpdate, UpdateSeal};
+use crate::sync::documents::document_sync_wire::MAX_DOCUMENT_SYNC_REQUEST_BYTES;
 use crate::sync::documents::tail_settlement::extract_span_peer_ids;
 use crate::sync::ids::DocumentId;
-use crate::sync::keys::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
 use crate::sync::mutations::ContainerMutationAuthor;
 use crate::sync::transport::remote_reset_plans::is_recovery_outbox_row_id;
 
@@ -214,59 +208,21 @@ where
         }
     };
     let update_id = snap.update_id.clone();
-    let raw_bytes = Zeroizing::new(decode_base64(&snap.update_data_base64)?);
-    let blob_meta = get_import_blob_metadata(&raw_bytes)?;
-    let enc = encrypt_document_loro_update(
-        crypto,
-        rng,
-        input.document_dek,
-        &DocumentUpdateRecordMeta {
-            organization_id: input.organization_id,
-            document_id: input.document_id,
-            content_key_epoch: 1,
-            update_id: &update_id,
-            partial_start_vv: &blob_meta.partial_start_version_vector,
-            partial_end_vv: &blob_meta.partial_end_version_vector,
-            dependency_vv: &blob_meta.dependency_version_vector,
-        },
-        &raw_bytes,
-    )?;
-    let signed_hdr = sign_write_header(
-        rng,
-        &WriteHeaderSignInput {
-            organization_id: input.organization_id,
-            object_kind: "document",
-            object_id: input.document_id,
-            access_manifest_hash: input.link_set_manifest_hash,
-            content_key_epoch: 1,
-            target_hash: input.target_hash,
-            content_record_id: &update_id,
-            nonce_domain_hash: &enc.nonce_domain_hash,
-            metadata_hash: &enc.metadata_hash,
-            ciphertext_hash: &enc.ciphertext_hash,
-            dependency_manifest_hashes: input.dependency_manifest_hashes,
-            writer_user_id: &input.author.signer_user_id,
-            writer_device_id: &input.author.signer_device_id,
-            writer_public_key: &input.author.signer_public_key,
-            signed_at: input.now_iso,
-        },
-        &input.author.signer_secret_key,
-    )?;
-    let writer_key_fingerprint = signed_hdr
-        .header_json
-        .get("writerKeyFingerprint")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let wire = DocumentOutgoingUpdateWire {
-        id: update_id.clone(),
-        dependency_version_vector: blob_meta.dependency_version_vector,
-        partial_start_version_vector: blob_meta.partial_start_version_vector.clone(),
-        partial_end_version_vector: blob_meta.partial_end_version_vector.clone(),
-        plaintext_hash: enc.plaintext_hash,
-        encrypted_data: enc.encrypted_data,
-        write_header: signed_hdr.header_json,
+    let seal = UpdateSeal {
+        organization_id: input.organization_id,
+        document_id: input.document_id,
+        content_key_epoch: 1,
+        dek: input.document_dek,
+        link_set_manifest_hash: input.link_set_manifest_hash,
+        target_hash: input.target_hash,
+        dependency_manifest_hashes: input.dependency_manifest_hashes,
+        writer: input.author.into(),
+        signed_at: input.now_iso,
     };
+    let SealedUpdate {
+        wire,
+        writer_key_fingerprint,
+    } = seal.seal(crypto, rng, &update_id, &snap.update_data_base64)?;
     let wire_json = wire.to_json();
     let wire_bytes = serde_json::to_vec(&wire_json)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize seed update: {e}")))?
@@ -287,8 +243,8 @@ where
     )?;
     Ok(Some(PreparedInitialSeedUpdate {
         update_id,
-        partial_start_vv: blob_meta.partial_start_version_vector,
-        frontier_vv: blob_meta.partial_end_version_vector,
+        partial_start_vv: wire.partial_start_version_vector,
+        frontier_vv: wire.partial_end_version_vector,
         writer_user_id: input.author.signer_user_id.clone(),
         writer_device_id: input.author.signer_device_id.clone(),
         writer_key_fingerprint,
@@ -424,7 +380,6 @@ fn resolve_seed_peer_claims<S: StoragePort + ?Sized>(
     if peers.is_empty() {
         return None;
     }
-    let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
     let mut keys = crate::sync::WriterKeyMap::new();
     let _ = keys.insert(
         super::document_sync_wire::WriterKeyIdentity::new(
@@ -437,7 +392,7 @@ fn resolve_seed_peer_claims<S: StoragePort + ?Sized>(
     let verified = super::peer_claim::resolve_verified_peer_claims_in_doc(
         &recon.doc,
         document_id,
-        &peer_refs,
+        &peers,
         &keys,
     );
     (!verified.is_empty()).then_some(verified)

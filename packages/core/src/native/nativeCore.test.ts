@@ -24,6 +24,10 @@ import {
   nativeSealBackupChunk,
   uninstallNativeCoreTransport,
 } from "../native";
+import {
+  expectMockedNativeScriptToPass,
+  expectScriptToPass,
+} from "./mockNativeLibrary.testUtils";
 
 afterEach(() => {
   uninstallNativeCoreTransport();
@@ -141,11 +145,7 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
     const wasmPath = fileURLToPath(
       new URL("../../pkg/inline.js", import.meta.url),
     );
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "-e",
-        `
+    await expectScriptToPass(`
         let wasmCalls = 0;
         const trap = (name) => () => {
           wasmCalls += 1;
@@ -180,16 +180,7 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
           console.error("override lock failed:", { replaced, cleared });
           process.exit(2);
         }
-        `,
-      ],
-      { stderr: "pipe", stdout: "pipe" },
-    );
-    const [stderr, exitCode] = await Promise.all([
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    expect(exitCode).toBe(0);
-    expect(stderr).toBe("");
+    `);
   });
 
   test("native AES-256-GCM interoperates byte-for-byte with WebCrypto and detects tampering", async () => {
@@ -301,71 +292,38 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
   });
 
   test("native RPC errors surface as NativeCoreError with kind='rpc' and install fails closed when library load fails", async () => {
-    const nativePath = fileURLToPath(new URL("../native.ts", import.meta.url));
-    const nativeLibraryPath = fileURLToPath(
-      new URL("../nativeLibrary.ts", import.meta.url),
-    );
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "-e",
-        `
-        const target = ${JSON.stringify(nativeLibraryPath)};
-        Bun.plugin({
-          name: "mock-native-library-errors",
-          setup(build) {
-            build.onLoad({ filter: /nativeLibrary\\.ts$/ }, async (args) => {
-              if (args.path !== target) return undefined;
-              return {
-                contents: \`
-                  const enc = new TextEncoder();
-                  let mode = "empty";
-                  export function __setDispatchMode(next) { mode = next; }
-                  export const NATIVE_LIBRARY_PATH_ENV = "TEARLEADS_NATIVE_LIBRARY_PATH";
-                  export function nativeLibraryFileName() { return "libtearleads_native.dylib"; }
-                  export function resolveNativeLibraryPath() { return "/mock/libtearleads_native.dylib"; }
-                  export function setNativeLibraryPath() {}
-                  export function isNativeLibraryAvailable() { return true; }
-                  export function nativeSlicePtr() { return null; }
-                  export function decodeNativeUtf8(b) { return new TextDecoder().decode(b); }
-                  export function takeNativeOutputBytes() {
-                    if (mode === "invalid") {
-                      return enc.encode(JSON.stringify({ kind: "invalid", message: "bad req" }));
-                    }
-                    return new Uint8Array(0);
-                  }
-                  export function parseNativeErrorEnvelope(bytes, fallbackMessage, fallbackKind = "sqlite") {
-                    if (bytes.byteLength === 0) {
-                      return { kind: fallbackKind, message: fallbackMessage, sqliteMessage: undefined };
-                    }
-                    const parsed = JSON.parse(decodeNativeUtf8(bytes));
-                    return { kind: parsed.kind ?? fallbackKind, message: parsed.message ?? fallbackMessage, sqliteMessage: undefined };
-                  }
-                  export function loadNativeLibrary() {
-                    if (mode === "abi-mismatch") {
-                      throw new Error("Unsupported tearleads-native ABI version 999 (expected 2).");
-                    }
-                    return {
-                      symbols: {
-                        tearleads_native_core_version: () => 1,
-                        tearleads_native_dispatch_rpc: () => 1,
-                        tearleads_native_free: () => {},
-                      },
-                    };
-                  }
-                \`,
-                loader: "ts",
-              };
-            });
-          },
-        });
-        const libMod = await import(target);
+    await expectMockedNativeScriptToPass(
+      `
+        const enc = new TextEncoder();
+        let mode = "empty";
+        export function __setDispatchMode(next) { mode = next; }
+        export function nativeSlicePtr() { return null; }
+        export function takeNativeOutputBytes() {
+          if (mode === "invalid") {
+            return enc.encode(JSON.stringify({ kind: "invalid", message: "bad req" }));
+          }
+          return new Uint8Array(0);
+        }
+        export function loadNativeLibrary() {
+          if (mode === "abi-mismatch") {
+            throw new Error("Unsupported tearleads-native ABI version 999 (expected 2).");
+          }
+          return {
+            symbols: {
+              tearleads_native_core_version: () => 1,
+              tearleads_native_dispatch_rpc: () => 1,
+              tearleads_native_free: () => {},
+            },
+          };
+        }
+      `,
+      `
         const {
           createNativeCoreTransport,
           installNativeCoreTransport,
           isNativeCoreTransportInstalled,
           NativeCoreError,
-        } = await import(${JSON.stringify(nativePath)});
+        } = native;
 
         // Empty error envelope from dispatch -> NativeCoreError with kind="rpc" (never "crypto" or "sqlite").
         const transport = createNativeCoreTransport();
@@ -433,15 +391,7 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
           console.error("bad abi mismatch behavior:", abiErr, isNativeCoreTransportInstalled());
           process.exit(3);
         }
-        `,
-      ],
-      { stderr: "pipe", stdout: "pipe" },
+      `,
     );
-    const [stderr, exitCode] = await Promise.all([
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    expect(stderr).toBe("");
-    expect(exitCode).toBe(0);
   });
 });

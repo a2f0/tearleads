@@ -58,6 +58,48 @@ test("the element focused as an app opens hands focus to its search box once the
   }
 });
 
+/** Focuses a tile in a launcher sheet that is open, or that has just closed. */
+function focusLauncherTile(open: boolean) {
+  const { opener, remove } = focusOpener();
+  const sheet = document.createElement("aside");
+  sheet.className = "routed-pane-sheet";
+  sheet.setAttribute("data-open", String(open));
+  opener.replaceWith(sheet);
+  sheet.append(opener);
+  opener.focus();
+  return {
+    opener,
+    remove: () => {
+      remove();
+      sheet.remove();
+    },
+  };
+}
+
+test("a launcher left open over a loading app keeps its focus", () => {
+  const { opener, remove } = focusLauncherTile(true);
+  try {
+    const view = render(<OpeningApp ready={false} scope="home" />);
+    view.rerender(<OpeningApp ready scope="home" />);
+    expect(document.activeElement).toBe(opener);
+  } finally {
+    remove();
+  }
+});
+
+test("a launcher that closed as it opened the app hands focus on", () => {
+  const { remove } = focusLauncherTile(false);
+  try {
+    const view = render(<OpeningApp ready={false} scope="home" />);
+    view.rerender(<OpeningApp ready scope="home" />);
+    expect(document.activeElement).toBe(
+      view.getByRole("searchbox", { name: "Search" }),
+    );
+  } finally {
+    remove();
+  }
+});
+
 test("content remounted after the request settles leaves focus where it is", () => {
   const { opener, remove } = focusOpener();
   try {

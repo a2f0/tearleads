@@ -4,6 +4,7 @@ import { sign } from "../../signing/sign";
 import { hashHex, listArtifactBound, required } from "../access/accessWire";
 import { encodeArtifactJson } from "../core/artifactJson";
 import {
+  assertSignatureChecked,
   digestHex,
   recordArtifactBound,
   settleKeyingOutcome,
@@ -169,29 +170,6 @@ export async function computeWriteHeaderHash(
   return hashHex(readWriteHeader(header, true).headerHash);
 }
 
-/**
- * A header is accepted only on a signature under its writer's key. The core
- * names that signature as its one obligation; an acceptance that named none,
- * or one under another key, is a fault in the core and never an acceptance.
- */
-function assertSignatureChecked(
-  obligations: readonly { readonly publicKey: Uint8Array }[],
-  writerPublicKey: Uint8Array,
-): void {
-  const [obligation] = obligations;
-  let sameKey =
-    obligations.length === 1 &&
-    obligation?.publicKey.length === writerPublicKey.length;
-  for (let index = 0; sameKey && index < writerPublicKey.length; index += 1) {
-    sameKey = obligation?.publicKey[index] === writerPublicKey[index];
-  }
-  if (!sameKey) {
-    throw new Error(
-      "@tearleads/core accepted a write header without its writer's signature",
-    );
-  }
-}
-
 /** An authorization's key targets, apart from its paths and their hashes. */
 function splitAuthorization(
   authorization: WriteHeaderEvidence["documentAuthorization"],
@@ -272,7 +250,11 @@ export async function verifyWriteHeader(
     const read = required(
       await settleKeyingOutcome(response.obligations, response.outcome),
     );
-    assertSignatureChecked(response.obligations, writerPublicKey);
+    assertSignatureChecked(
+      response.obligations,
+      writerPublicKey,
+      "a write header without its writer's signature",
+    );
     const verified = signedHeaderFromJson(read.header);
     const nonceDomain: ContentRecordNonceDomain = {
       version: 1,

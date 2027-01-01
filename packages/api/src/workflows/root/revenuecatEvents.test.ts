@@ -74,8 +74,10 @@ test("an organization's deliveries page newest first without gaps or repeats", a
     older.push(await deliver(hour, { organizationId }));
   }
   // Deliveries at one instant still page in a stable order: id descending,
-  // which for lowercase UUIDs is string order in every dialect.
+  // which for lowercase UUIDs is string order in every dialect. There are
+  // three, so a page of two ends between them.
   const tied = [
+    await deliver(5, { organizationId }),
     await deliver(5, { organizationId }),
     await deliver(5, { organizationId }),
   ].sort((left, right) => (left < right ? 1 : -1));

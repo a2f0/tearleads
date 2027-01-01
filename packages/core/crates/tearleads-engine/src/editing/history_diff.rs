@@ -165,35 +165,46 @@ fn changed_keys(before: &StringMap<String>, after: &StringMap<String>) -> Vec<St
     keys.into_iter().collect()
 }
 
-fn compare_rows(before: &[DocumentRow], after: &[DocumentRow]) -> DocumentHistoryRowsChange {
-    let mut before_by_id: tearleads_core::canonical::StringMap<&DocumentRow> =
-        tearleads_core::canonical::StringMap::new();
-    for row in before {
-        before_by_id.insert(row.id.clone(), row);
-    }
-    let after_ids: StringSet =
-        tearleads_core::canonical::StringSet::from_iter(after.iter().map(|r| r.id.clone()));
+/// The ids only in `after`, what `compare` returns for each item in both, and the ids only
+/// in `before`.
+fn compare_by_id<T, C>(
+    before: &[T],
+    after: &[T],
+    id: fn(&T) -> &String,
+    compare: fn(&T, &T) -> Option<C>,
+) -> (Vec<String>, Vec<C>, Vec<String>) {
+    let before_by_id = StringMap::from_pairs(before.iter().map(|item| (id(item).clone(), item)));
+    let after_ids = StringSet::from_iter(after.iter().map(|item| id(item).clone()));
     let mut added = Vec::new();
     let mut changed = Vec::new();
-    for row in after {
-        match before_by_id.get(row.id.as_str()) {
-            None => added.push(row.id.clone()),
-            Some(prev) => {
-                let fields = changed_keys(&prev.fields, &row.fields);
-                if !fields.is_empty() {
-                    changed.push(DocumentHistoryRowChange {
-                        id: row.id.clone(),
-                        fields,
-                    });
-                }
-            }
+    for item in after {
+        match before_by_id.get(id(item).as_str()) {
+            None => added.push(id(item).clone()),
+            Some(prev) => changed.extend(compare(prev, item)),
         }
     }
     let removed = before
         .iter()
-        .filter(|r| !after_ids.contains(r.id.as_str()))
-        .map(|r| r.id.clone())
+        .map(id)
+        .filter(|id| !after_ids.contains(id.as_str()))
+        .cloned()
         .collect();
+    (added, changed, removed)
+}
+
+fn compare_rows(before: &[DocumentRow], after: &[DocumentRow]) -> DocumentHistoryRowsChange {
+    let (added, changed, removed) = compare_by_id(
+        before,
+        after,
+        |row| &row.id,
+        |prev, row| {
+            let fields = changed_keys(&prev.fields, &row.fields);
+            (!fields.is_empty()).then(|| DocumentHistoryRowChange {
+                id: row.id.clone(),
+                fields,
+            })
+        },
+    );
     DocumentHistoryRowsChange {
         added,
         changed,
@@ -212,27 +223,12 @@ fn compare_attachments(
     before: &[DocumentAttachment],
     after: &[DocumentAttachment],
 ) -> DocumentHistoryAttachmentsChange {
-    let mut before_by_slot: tearleads_core::canonical::StringMap<&DocumentAttachment> =
-        tearleads_core::canonical::StringMap::new();
-    for att in before {
-        before_by_slot.insert(att.slot_id.clone(), att);
-    }
-    let after_slots: StringSet =
-        tearleads_core::canonical::StringSet::from_iter(after.iter().map(|a| a.slot_id.clone()));
-    let mut added = Vec::new();
-    let mut replaced = Vec::new();
-    for att in after {
-        match before_by_slot.get(att.slot_id.as_str()) {
-            None => added.push(att.slot_id.clone()),
-            Some(prev) if !same_attachment(prev, att) => replaced.push(att.slot_id.clone()),
-            Some(_) => {}
-        }
-    }
-    let removed = before
-        .iter()
-        .filter(|a| !after_slots.contains(a.slot_id.as_str()))
-        .map(|a| a.slot_id.clone())
-        .collect();
+    let (added, replaced, removed) = compare_by_id(
+        before,
+        after,
+        |file| &file.slot_id,
+        |prev, file| (!same_attachment(prev, file)).then(|| file.slot_id.clone()),
+    );
     DocumentHistoryAttachmentsChange {
         added,
         removed,

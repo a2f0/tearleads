@@ -143,7 +143,7 @@ pub(crate) fn collect_peer_ids_from_vv_ranges(
 fn scan_peer_claims_in_doc(
     doc: &LoroDoc,
     document_id: &str,
-    peer_ids: &[&str],
+    peer_ids: &[String],
     writer_public_keys: &WriterKeyMap,
 ) -> (StringMap<SignedDocumentPeerClaim>, Vec<String>) {
     if document_id.is_empty() || peer_ids.is_empty() {
@@ -153,7 +153,7 @@ fn scan_peer_claims_in_doc(
     let mut verified = StringMap::new();
     let mut missing = StringSet::new();
     let mut fallback_peers = StringMap::new();
-    for &peer_str in peer_ids {
+    for peer_str in peer_ids.iter().map(String::as_str) {
         if peer_str.is_empty()
             || verified.contains_key(peer_str)
             || fallback_peers.contains_key(peer_str)
@@ -210,7 +210,7 @@ fn scan_peer_claims_in_doc(
 pub(crate) fn collect_missing_peer_claim_authors(
     doc: &LoroDoc,
     document_id: &str,
-    peer_ids: &[&str],
+    peer_ids: &[String],
     writer_public_keys: &WriterKeyMap,
 ) -> Vec<String> {
     scan_peer_claims_in_doc(doc, document_id, peer_ids, writer_public_keys).1
@@ -224,7 +224,7 @@ pub(crate) fn collect_missing_peer_claim_authors(
 pub(crate) fn resolve_verified_peer_claims_in_doc(
     doc: &LoroDoc,
     document_id: &str,
-    peer_ids: &[&str],
+    peer_ids: &[String],
     writer_public_keys: &WriterKeyMap,
 ) -> StringMap<SignedDocumentPeerClaim> {
     scan_peer_claims_in_doc(doc, document_id, peer_ids, writer_public_keys).0
@@ -239,8 +239,7 @@ pub(crate) fn resolve_verified_peer_claims_for_ranges(
     writer_public_keys: &WriterKeyMap,
 ) -> StringMap<SignedDocumentPeerClaim> {
     let peers = collect_peer_ids_from_vv_ranges(ranges);
-    let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
-    resolve_verified_peer_claims_in_doc(doc, document_id, &peer_refs, writer_public_keys)
+    resolve_verified_peer_claims_in_doc(doc, document_id, &peers, writer_public_keys)
 }
 
 /// Collects uncached `PeerClaim` author user IDs for peers touched by `ranges`.
@@ -252,8 +251,19 @@ pub(crate) fn collect_missing_peer_claim_authors_for_ranges(
     writer_public_keys: &WriterKeyMap,
 ) -> Vec<String> {
     let peers = collect_peer_ids_from_vv_ranges(ranges);
-    let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
-    collect_missing_peer_claim_authors(doc, document_id, &peer_refs, writer_public_keys)
+    collect_missing_peer_claim_authors(doc, document_id, &peers, writer_public_keys)
+}
+
+/// Where each of the `credited` updates starts and ends.
+fn credited_ranges(
+    credited: &[crate::editing::CreditedHistoryUpdate],
+) -> impl Iterator<Item = (&str, &str)> {
+    credited.iter().map(|c| {
+        (
+            c.partial_start_version_vector.as_str(),
+            c.partial_end_version_vector.as_str(),
+        )
+    })
 }
 
 /// Resolves verified `PeerClaim`s for peers touched by `credited` history updates.
@@ -264,12 +274,7 @@ pub(crate) fn resolve_verified_peer_claims_for_credited(
     credited: &[crate::editing::CreditedHistoryUpdate],
     writer_public_keys: &WriterKeyMap,
 ) -> StringMap<SignedDocumentPeerClaim> {
-    let mut ranges = credited.iter().map(|c| {
-        (
-            c.partial_start_version_vector.as_str(),
-            c.partial_end_version_vector.as_str(),
-        )
-    });
+    let mut ranges = credited_ranges(credited);
     resolve_verified_peer_claims_for_ranges(doc, document_id, &mut ranges, writer_public_keys)
 }
 
@@ -281,12 +286,7 @@ pub(crate) fn collect_missing_peer_claim_authors_for_credited(
     credited: &[crate::editing::CreditedHistoryUpdate],
     writer_public_keys: &WriterKeyMap,
 ) -> Vec<String> {
-    let mut ranges = credited.iter().map(|c| {
-        (
-            c.partial_start_version_vector.as_str(),
-            c.partial_end_version_vector.as_str(),
-        )
-    });
+    let mut ranges = credited_ranges(credited);
     collect_missing_peer_claim_authors_for_ranges(doc, document_id, &mut ranges, writer_public_keys)
 }
 
@@ -299,8 +299,7 @@ pub(crate) fn resolve_all_verified_peer_claims_in_doc(
     writer_public_keys: &WriterKeyMap,
 ) -> StringMap<SignedDocumentPeerClaim> {
     let peers: Vec<String> = doc.oplog_vv().keys().map(ToString::to_string).collect();
-    let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
-    resolve_verified_peer_claims_in_doc(doc, document_id, &peer_refs, writer_public_keys)
+    resolve_verified_peer_claims_in_doc(doc, document_id, &peers, writer_public_keys)
 }
 
 /// Collects uncached `PeerClaim` author user IDs across all peers in `doc`'s oplog.
@@ -312,8 +311,7 @@ pub(crate) fn collect_all_missing_peer_claim_authors(
     writer_public_keys: &WriterKeyMap,
 ) -> Vec<String> {
     let peers: Vec<String> = doc.oplog_vv().keys().map(ToString::to_string).collect();
-    let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
-    collect_missing_peer_claim_authors(doc, document_id, &peer_refs, writer_public_keys)
+    collect_missing_peer_claim_authors(doc, document_id, &peers, writer_public_keys)
 }
 
 /// Classifies a verified [`SignedDocumentPeerClaim`] relative to a verified

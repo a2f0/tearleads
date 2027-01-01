@@ -5,8 +5,7 @@ import { unwrapDek } from "../../encapsulation/unwrapDek";
 import { wrapDekForRecipients } from "../../encapsulation/wrapDek";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { encodeArtifactJson } from "../core/artifactJson";
-import { digestHex } from "../core/coreKeying";
-import { throwCoreRefusal } from "../core/coreRefusal";
+import { digestHex, outcomeValue } from "../core/coreKeying";
 import { throwVerification } from "../core/shared";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import type {
@@ -15,9 +14,9 @@ import type {
 } from "./userDeviceStateTypes";
 import {
   headArtifactsFromValue,
-  trustedUserDeviceState,
   USER_KEY_ENVELOPES_BOUND,
   userKeyEnvelopesFromValue,
+  verifiedHeadArtifact,
 } from "./userDeviceWire";
 import { computeUserEncryptionKeyFingerprint } from "./userKeyEpoch";
 
@@ -26,13 +25,8 @@ function normalized(value: unknown) {
   const { outcome } = userDeviceStateClient.normalizeUserKeyEnvelopes({
     keyEnvelopes: encodeArtifactJson(value, USER_KEY_ENVELOPES_BOUND),
   });
-  if (outcome.case !== "value") {
-    return throwCoreRefusal(outcome.value);
-  }
-  return {
-    envelopes: userKeyEnvelopesFromValue(outcome.value.keyEnvelopes),
-    hash: outcome.value.hash,
-  };
+  const { keyEnvelopes, hash } = outcomeValue(outcome);
+  return { envelopes: userKeyEnvelopesFromValue(keyEnvelopes), hash };
 }
 
 /** Device envelopes by device id, then the one recovery envelope. */
@@ -54,14 +48,13 @@ export async function assertUserKeyEnvelopesMatchState(
   state: UnsignedUserDeviceState,
   value: unknown,
 ): Promise<UserKeyEnvelope[]> {
-  const { outcome } = userDeviceStateClient.verifyUserDeviceHeadArtifacts({
-    head: trustedUserDeviceState(state),
-    keyEnvelopes: encodeArtifactJson(value, USER_KEY_ENVELOPES_BOUND),
-  });
-  if (outcome.case !== "value") {
-    return throwCoreRefusal(outcome.value);
-  }
-  return headArtifactsFromValue(outcome.value).keyEnvelopes;
+  const artifacts = verifiedHeadArtifact(
+    state,
+    "keyEnvelopes",
+    value,
+    USER_KEY_ENVELOPES_BOUND,
+  );
+  return headArtifactsFromValue(artifacts).keyEnvelopes;
 }
 
 export async function wrapUserKeyEpochSecret(input: {

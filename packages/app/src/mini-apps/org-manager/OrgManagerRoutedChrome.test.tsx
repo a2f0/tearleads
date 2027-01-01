@@ -170,22 +170,29 @@ test("Import User is disabled without import permission or while loading", async
   );
 });
 
-test("withholds the toolbar entirely until org data can load", () => {
-  const view = renderChrome(
-    <OrgManagerRoutedChromeHarness
-      canLoadAuthenticatedOrgData={false}
-      view="groups"
-    />,
-  );
+test.each([
+  { name: ORG_MANAGER_LABELS.newGroupAction, routeView: "groups" as const },
+  {
+    name: ORG_MANAGER_LABELS.importUserAction,
+    routeView: "directory" as const,
+  },
+])(
+  "withholds the $routeView toolbar entirely until org data can load",
+  ({ name, routeView }) => {
+    const view = renderChrome(
+      <OrgManagerRoutedChromeHarness
+        canLoadAuthenticatedOrgData={false}
+        view={routeView}
+      />,
+    );
 
-  // The reservation and the route action are both gated on
-  // canLoadAuthenticatedOrgData, so the pre-auth "authenticate" hint carries no
-  // toolbar at all rather than a lone empty bar or a stray disabled button.
-  expect(
-    view.queryByRole("button", { name: ORG_MANAGER_LABELS.newGroupAction }),
-  ).toBeNull();
-  expect(view.container.querySelector(".window-toolbar")).toBeNull();
-});
+    // The reservation and the route action are both gated on
+    // canLoadAuthenticatedOrgData, so the pre-auth "authenticate" hint carries
+    // no toolbar at all rather than a lone empty bar or a stray disabled button.
+    expect(view.queryByRole("button", { name })).toBeNull();
+    expect(view.container.querySelector(".window-toolbar")).toBeNull();
+  },
+);
 
 test("drops the toolbar again when authenticated org data stops loading", async () => {
   function Harness({ canLoad }: { canLoad: boolean }) {

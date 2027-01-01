@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { fileURLToPath } from "node:url";
 import {
   NativeKeychainError,
   nativeKeychainDelete,
   nativeKeychainGet,
   nativeKeychainSet,
 } from "../native";
+import { expectMockedNativeScriptToPass } from "./mockNativeLibrary.testUtils";
 
 describe("@tearleads/core/native OS keychain", () => {
   test("rejects empty service/account and NUL bytes before touching OS keychain", () => {
@@ -32,124 +32,88 @@ describe("@tearleads/core/native OS keychain", () => {
   });
 
   test("classifies locked, unavailable, empty-envelope errors and preserves round-trip semantics", async () => {
-    const nativePath = fileURLToPath(new URL("../native.ts", import.meta.url));
-    const nativeLibraryPath = fileURLToPath(
-      new URL("../nativeLibrary.ts", import.meta.url),
-    );
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "-e",
-        `
+    await expectMockedNativeScriptToPass(
+      `
         import { toArrayBuffer } from "bun:ffi";
-        const target = ${JSON.stringify(nativeLibraryPath)};
-        Bun.plugin({
-          name: "mock-native-keychain",
-          setup(build) {
-            build.onLoad({ filter: /nativeLibrary\\.ts$/ }, async (args) => {
-              if (args.path !== target) return undefined;
-              return {
-                contents: \`
-                  import { toArrayBuffer } from "bun:ffi";
-                  const enc = new TextEncoder();
-                  const dec = new TextDecoder();
-                  const store = new Map();
-                  let nextHandle = 1n;
-                  const buffers = new Map();
-                  let forcedError = null;
-                  export function __setForcedError(err) { forcedError = err; }
-                  function allocOut(bytes, outPtr, outLen) {
-                    const handle = nextHandle++;
-                    buffers.set(handle, bytes);
-                    const ptrView = new BigUint64Array(toArrayBuffer(outPtr, 0, 8));
-                    const lenView = new BigUint64Array(toArrayBuffer(outLen, 0, 8));
-                    ptrView[0] = bytes.byteLength > 0 ? handle : 0n;
-                    lenView[0] = BigInt(bytes.byteLength);
-                  }
-                  function readStr(p, len) {
-                    if (p === null || len === 0n) return "";
-                    return dec.decode(new Uint8Array(toArrayBuffer(p, 0, Number(len))));
-                  }
-                  export const NATIVE_LIBRARY_PATH_ENV = "TEARLEADS_NATIVE_LIBRARY_PATH";
-                  export function nativeLibraryFileName() { return "libtearleads_native.dylib"; }
-                  export function resolveNativeLibraryPath() { return "/mock/libtearleads_native.dylib"; }
-                  export function setNativeLibraryPath() {}
-                  export function isNativeLibraryAvailable() { return true; }
-                  export function nativeSlicePtr(bytes) {
-                    return bytes.byteLength === 0 ? null : Bun.FFI.ptr(bytes);
-                  }
-                  export function decodeNativeUtf8(bytes) {
-                    return bytes.byteLength === 0 ? "" : dec.decode(bytes);
-                  }
-                  export function takeNativeOutputBytes(_lib, addr, len) {
-                    if (addr === 0n || len === 0n) return new Uint8Array(0);
-                    const bytes = buffers.get(addr) ?? new Uint8Array(0);
-                    buffers.delete(addr);
-                    return bytes.slice();
-                  }
-                  export function parseNativeErrorEnvelope(bytes, fallbackMessage, fallbackKind = "sqlite") {
-                    if (bytes.byteLength === 0) {
-                      return { kind: fallbackKind, message: fallbackMessage, sqliteMessage: undefined };
-                    }
-                    const parsed = JSON.parse(decodeNativeUtf8(bytes));
-                    return { kind: parsed.kind ?? fallbackKind, message: parsed.message ?? fallbackMessage, sqliteMessage: undefined };
-                  }
-                  export function loadNativeLibrary() {
-                    return {
-                      symbols: {
-                        tearleads_native_keychain_get: (sp, sl, ap, al, outFound, outPtr, outLen) => {
-                          const foundView = new Uint8Array(toArrayBuffer(outFound, 0, 1));
-                          foundView[0] = 0;
-                          if (forcedError) {
-                            allocOut(forcedError === "empty" ? new Uint8Array(0) : enc.encode(JSON.stringify(forcedError)), outPtr, outLen);
-                            return 1;
-                          }
-                          const key = readStr(sp, sl) + "\\0" + readStr(ap, al);
-                          if (!store.has(key)) {
-                            allocOut(new Uint8Array(0), outPtr, outLen);
-                            return 0;
-                          }
-                          foundView[0] = 1;
-                          allocOut(enc.encode(store.get(key)), outPtr, outLen);
-                          return 0;
-                        },
-                        tearleads_native_keychain_set: (sp, sl, ap, al, vp, vl, outPtr, outLen) => {
-                          if (forcedError) {
-                            allocOut(forcedError === "empty" ? new Uint8Array(0) : enc.encode(JSON.stringify(forcedError)), outPtr, outLen);
-                            return 1;
-                          }
-                          const key = readStr(sp, sl) + "\\0" + readStr(ap, al);
-                          store.set(key, readStr(vp, vl));
-                          allocOut(new Uint8Array(0), outPtr, outLen);
-                          return 0;
-                        },
-                        tearleads_native_keychain_delete: (sp, sl, ap, al, outDeleted, outPtr, outLen) => {
-                          const delView = new Uint8Array(toArrayBuffer(outDeleted, 0, 1));
-                          delView[0] = 0;
-                          if (forcedError) {
-                            allocOut(forcedError === "empty" ? new Uint8Array(0) : enc.encode(JSON.stringify(forcedError)), outPtr, outLen);
-                            return 1;
-                          }
-                          const key = readStr(sp, sl) + "\\0" + readStr(ap, al);
-                          delView[0] = store.delete(key) ? 1 : 0;
-                          allocOut(new Uint8Array(0), outPtr, outLen);
-                          return 0;
-                        },
-                        tearleads_native_free: () => {},
-                      },
-                    };
-                  }
-                \`,
-                loader: "ts",
-              };
-            });
-          },
-        });
-        const libMod = await import(target);
+        const enc = new TextEncoder();
+        const dec = new TextDecoder();
+        const store = new Map();
+        let nextHandle = 1n;
+        const buffers = new Map();
+        let forcedError = null;
+        export function __setForcedError(err) { forcedError = err; }
+        function allocOut(bytes, outPtr, outLen) {
+          const handle = nextHandle++;
+          buffers.set(handle, bytes);
+          const ptrView = new BigUint64Array(toArrayBuffer(outPtr, 0, 8));
+          const lenView = new BigUint64Array(toArrayBuffer(outLen, 0, 8));
+          ptrView[0] = bytes.byteLength > 0 ? handle : 0n;
+          lenView[0] = BigInt(bytes.byteLength);
+        }
+        function readStr(p, len) {
+          if (p === null || len === 0n) return "";
+          return dec.decode(new Uint8Array(toArrayBuffer(p, 0, Number(len))));
+        }
+        export function nativeSlicePtr(bytes) {
+          return bytes.byteLength === 0 ? null : Bun.FFI.ptr(bytes);
+        }
+        export function takeNativeOutputBytes(_lib, addr, len) {
+          if (addr === 0n || len === 0n) return new Uint8Array(0);
+          const bytes = buffers.get(addr) ?? new Uint8Array(0);
+          buffers.delete(addr);
+          return bytes.slice();
+        }
+        export function loadNativeLibrary() {
+          return {
+            symbols: {
+              tearleads_native_keychain_get: (sp, sl, ap, al, outFound, outPtr, outLen) => {
+                const foundView = new Uint8Array(toArrayBuffer(outFound, 0, 1));
+                foundView[0] = 0;
+                if (forcedError) {
+                  allocOut(forcedError === "empty" ? new Uint8Array(0) : enc.encode(JSON.stringify(forcedError)), outPtr, outLen);
+                  return 1;
+                }
+                const key = readStr(sp, sl) + "\\0" + readStr(ap, al);
+                if (!store.has(key)) {
+                  allocOut(new Uint8Array(0), outPtr, outLen);
+                  return 0;
+                }
+                foundView[0] = 1;
+                allocOut(enc.encode(store.get(key)), outPtr, outLen);
+                return 0;
+              },
+              tearleads_native_keychain_set: (sp, sl, ap, al, vp, vl, outPtr, outLen) => {
+                if (forcedError) {
+                  allocOut(forcedError === "empty" ? new Uint8Array(0) : enc.encode(JSON.stringify(forcedError)), outPtr, outLen);
+                  return 1;
+                }
+                const key = readStr(sp, sl) + "\\0" + readStr(ap, al);
+                store.set(key, readStr(vp, vl));
+                allocOut(new Uint8Array(0), outPtr, outLen);
+                return 0;
+              },
+              tearleads_native_keychain_delete: (sp, sl, ap, al, outDeleted, outPtr, outLen) => {
+                const delView = new Uint8Array(toArrayBuffer(outDeleted, 0, 1));
+                delView[0] = 0;
+                if (forcedError) {
+                  allocOut(forcedError === "empty" ? new Uint8Array(0) : enc.encode(JSON.stringify(forcedError)), outPtr, outLen);
+                  return 1;
+                }
+                const key = readStr(sp, sl) + "\\0" + readStr(ap, al);
+                delView[0] = store.delete(key) ? 1 : 0;
+                allocOut(new Uint8Array(0), outPtr, outLen);
+                return 0;
+              },
+              tearleads_native_free: () => {},
+            },
+          };
+        }
+      `,
+      `
         const {
           createNativeKeychainBackend,
           NativeKeychainError,
-        } = await import(${JSON.stringify(nativePath)});
+        } = native;
         const backend = createNativeKeychainBackend();
 
         // Missing -> null / false
@@ -199,15 +163,7 @@ describe("@tearleads/core/native OS keychain", () => {
             process.exit(6);
           }
         }
-        `,
-      ],
-      { stderr: "pipe", stdout: "pipe" },
+      `,
     );
-    const [stderr, exitCode] = await Promise.all([
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    expect(stderr).toBe("");
-    expect(exitCode).toBe(0);
   });
 });

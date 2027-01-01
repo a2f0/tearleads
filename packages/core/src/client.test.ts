@@ -18,9 +18,17 @@ import {
   createPqcClient,
   ErrorCode,
   type PqcServiceClient,
-  TearleadsCoreError,
 } from "./index";
 import { callCoreRpc } from "./rpc";
+import {
+  captureCoreError,
+  encodePayloadResponse,
+  replayTransport,
+} from "./rpcTransport.testUtils";
+
+function expectCoreError(run: () => unknown, code: ErrorCode): void {
+  expect(captureCoreError(run).code).toBe(code);
+}
 
 describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => {
   let core: CoreServiceClient;
@@ -81,19 +89,6 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
 
   test("returns structured domain and unimplemented errors across FFI", async () => {
     const transport = await loadLocalWasmTransport();
-    const expectCoreError = (fn: () => unknown, expectedCode: ErrorCode) => {
-      let caught: unknown;
-      try {
-        fn();
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).toBeInstanceOf(TearleadsCoreError);
-      if (caught instanceof TearleadsCoreError) {
-        expect(caught.code).toBe(expectedCode);
-      }
-    };
-
     expectCoreError(
       () =>
         core.canonicalEnvelopeHash({
@@ -213,18 +208,8 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
   });
 
   test("rejects empty ML-DSA-87 batches and invalid signing/KEM arguments", () => {
-    const expectInvalidArgument = (fn: () => unknown) => {
-      let caught: unknown;
-      try {
-        fn();
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).toBeInstanceOf(TearleadsCoreError);
-      if (caught instanceof TearleadsCoreError) {
-        expect(caught.code).toBe(ErrorCode.INVALID_ARGUMENT);
-      }
-    };
+    const expectInvalidArgument = (fn: () => unknown) =>
+      expectCoreError(fn, ErrorCode.INVALID_ARGUMENT);
 
     expectInvalidArgument(() => pqc.mlDsa87VerifyBatch({ items: [] }));
     expectInvalidArgument(() =>
@@ -392,38 +377,19 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
       publicKey: new Uint8Array(1),
     };
     const makeFaultyPqc = (allValid: boolean, results: boolean[]) =>
-      createPqcClient({
-        coreVersion: () => "0.0.0-test",
-        dispatch: () =>
-          toBinary(
-            RpcResponseSchema,
-            create(RpcResponseSchema, {
-              result: {
-                case: "payload",
-                value: toBinary(
-                  MlDsa87VerifyBatchResponseSchema,
-                  create(MlDsa87VerifyBatchResponseSchema, {
-                    allValid,
-                    results,
-                  }),
-                ),
-              },
-            }),
+      createPqcClient(
+        replayTransport(
+          encodePayloadResponse(
+            toBinary(
+              MlDsa87VerifyBatchResponseSchema,
+              create(MlDsa87VerifyBatchResponseSchema, { allValid, results }),
+            ),
           ),
-      });
+        ).transport,
+      );
 
-    const expectInternal = (fn: () => unknown) => {
-      let caught: unknown;
-      try {
-        fn();
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).toBeInstanceOf(TearleadsCoreError);
-      if (caught instanceof TearleadsCoreError) {
-        expect(caught.code).toBe(ErrorCode.INTERNAL);
-      }
-    };
+    const expectInternal = (fn: () => unknown) =>
+      expectCoreError(fn, ErrorCode.INTERNAL);
 
     expectInternal(() =>
       makeFaultyPqc(true, [true]).mlDsa87VerifyBatch({

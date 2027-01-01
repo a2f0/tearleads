@@ -2,36 +2,27 @@ import type {
   OrganizationDirectory,
   OrganizationDirectoryUser,
 } from "@tearleads/client-sdk";
-import type { MouseEvent, ReactNode } from "react";
-import {
-  type KeyboardRovingItemProps,
-  useKeyboardListNavigation,
-} from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
+import type { MouseEvent } from "react";
+import type { KeyboardRovingItemProps } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppStatePanel,
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
-  type MiniAppColumnMenuOption,
-  MiniAppCompactTableCell,
-  type MiniAppCompactTableField,
   MiniAppRowActionsCell,
-  MiniAppTable,
-  MiniAppTableCell,
-  type MiniAppTableColumn,
-  MiniAppTableFrame,
   MiniAppTableRow,
-  MiniAppTableText,
-  useMiniAppCompactTableRows,
 } from "../../../components/mini-app/MiniAppTable";
-import {
-  getMiniAppVirtualFrameStyle,
-  MiniAppVirtualTableRows,
-} from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { EMPTY_PROFILE_DISPLAY_NAMES, getRosterUserLabel } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
-import { useOrgManagerTableColumns } from "../orgManagerTableColumns";
+import {
+  type OrgManagerCell,
+  OrgManagerRowCells,
+  OrgManagerTable,
+  type OrgManagerTableLayout,
+  useOrgManagerTable,
+} from "../tables/OrgManagerTable";
+import { defineOrgManagerTableColumns } from "../tables/orgManagerTableColumns";
 
 export type DirectoryContextMenuHandler = (
   event: MouseEvent<HTMLElement>,
@@ -55,47 +46,16 @@ function getDirectoryUserStatusLabel(
   return ORG_MANAGER_LABELS.active;
 }
 
-const DIRECTORY_TABLE_COLUMN_IDS: ReadonlyArray<DirectoryTableColumnId> = [
-  "user",
-  "status",
-  "joined",
-];
-const DIRECTORY_TOGGLEABLE_COLUMN_IDS: ReadonlyArray<DirectoryTableColumnId> = [
-  "status",
-  "joined",
-];
-const DIRECTORY_COLUMN_MENU_OPTIONS: ReadonlyArray<
-  MiniAppColumnMenuOption<DirectoryTableColumnId>
-> = [
-  { id: "status", label: ORG_MANAGER_LABELS.status },
-  { id: "joined", label: ORG_MANAGER_LABELS.joined },
-];
-
-const DIRECTORY_TABLE_COLUMNS = [
-  {
-    id: "user",
-    header: ORG_MANAGER_LABELS.user,
-    width: "42%",
-  },
-  {
-    id: "status",
-    header: ORG_MANAGER_LABELS.status,
-    width: "7rem",
-  },
-  {
-    id: "joined",
-    header: ORG_MANAGER_LABELS.joined,
-    width: "8rem",
-  },
-] satisfies ReadonlyArray<MiniAppTableColumn & { id: DirectoryTableColumnId }>;
-
-const DIRECTORY_COLUMN_LABELS: Readonly<
-  Record<DirectoryTableColumnId, string>
-> = {
-  joined: ORG_MANAGER_LABELS.joined,
-  status: ORG_MANAGER_LABELS.status,
-  user: ORG_MANAGER_LABELS.user,
-};
+const DIRECTORY_TABLE_COLUMNS =
+  defineOrgManagerTableColumns<DirectoryTableColumnId>({
+    dataColumns: [
+      { id: "user", header: ORG_MANAGER_LABELS.user, width: "42%" },
+      { id: "status", header: ORG_MANAGER_LABELS.status, width: "7rem" },
+      { id: "joined", header: ORG_MANAGER_LABELS.joined, width: "8rem" },
+    ],
+    pinnedColumnIds: ["user"],
+    storageKey: "tearleads.org-manager.directory:hidden-columns",
+  });
 
 function isDirectoryAreaContextMenuTarget(
   event: MouseEvent<HTMLElement>,
@@ -111,118 +71,49 @@ function isDirectoryAreaContextMenuTarget(
   );
 }
 
-function renderDirectoryUserCell(
+function getDirectoryUserCell(
   columnId: DirectoryTableColumnId,
   params: {
     profileDisplayNamesByUserId: ReadonlyMap<string, string>;
     syncSeatUserIds: ReadonlySet<string> | null;
     user: OrganizationDirectoryUser;
   },
-): ReactNode {
-  const { profileDisplayNamesByUserId, syncSeatUserIds, user } = params;
-  switch (columnId) {
-    case "user":
-      return (
-        <MiniAppTableCell key="user">
-          <MiniAppTableText title={user.userId}>
-            {getRosterUserLabel(user, profileDisplayNamesByUserId)}
-          </MiniAppTableText>
-        </MiniAppTableCell>
-      );
-    case "status":
-      return (
-        <MiniAppTableCell key="status">
-          <MiniAppTableText>
-            {getDirectoryUserStatusLabel(user, syncSeatUserIds)}
-          </MiniAppTableText>
-        </MiniAppTableCell>
-      );
-    case "joined":
-      return (
-        <MiniAppTableCell key="joined">
-          <MiniAppTableText title={user.joinedAt}>
-            {formatMiniAppDate(user.joinedAt)}
-          </MiniAppTableText>
-        </MiniAppTableCell>
-      );
-  }
-}
-
-function getDirectoryCompactField(
-  columnId: DirectoryTableColumnId,
-  params: {
-    profileDisplayNamesByUserId: ReadonlyMap<string, string>;
-    syncSeatUserIds: ReadonlySet<string> | null;
-    user: OrganizationDirectoryUser;
-  },
-): MiniAppCompactTableField {
+): OrgManagerCell {
   const { profileDisplayNamesByUserId, syncSeatUserIds, user } = params;
   switch (columnId) {
     case "user":
       return {
-        id: columnId,
-        label: DIRECTORY_COLUMN_LABELS[columnId],
         text: getRosterUserLabel(user, profileDisplayNamesByUserId),
         title: user.userId,
       };
     case "status":
-      return {
-        id: columnId,
-        label: DIRECTORY_COLUMN_LABELS[columnId],
-        text: getDirectoryUserStatusLabel(user, syncSeatUserIds),
-      };
+      return { text: getDirectoryUserStatusLabel(user, syncSeatUserIds) };
     case "joined":
-      return {
-        id: columnId,
-        label: DIRECTORY_COLUMN_LABELS[columnId],
-        text: formatMiniAppDate(user.joinedAt),
-        title: user.joinedAt,
-      };
+      return { text: formatMiniAppDate(user.joinedAt), title: user.joinedAt };
   }
 }
 
-const DIRECTORY_TABLE_COLUMNS_CONFIG = {
-  allColumnIds: DIRECTORY_TABLE_COLUMN_IDS,
-  columnLabels: DIRECTORY_COLUMN_LABELS,
-  dataColumns: DIRECTORY_TABLE_COLUMNS,
-  menuOptions: DIRECTORY_COLUMN_MENU_OPTIONS,
-  storageKey: "tearleads.org-manager.directory:hidden-columns",
-  toggleableColumnIds: DIRECTORY_TOGGLEABLE_COLUMN_IDS,
-};
-
 function DirectoryUserRow({
-  compact,
   keyboardProps,
   openRosterUserContextMenu,
   profileDisplayNamesByUserId,
   selectedUserId,
   selectUser,
-  showActions,
   syncSeatUserIds,
+  table,
   user,
-  visibleColumnIds,
 }: {
-  compact: boolean;
   keyboardProps?: KeyboardRovingItemProps | undefined;
   openRosterUserContextMenu?: RosterUserContextMenuHandler | undefined;
   profileDisplayNamesByUserId: ReadonlyMap<string, string>;
   selectedUserId?: string | null | undefined;
   selectUser?: ((userId: string) => void) | undefined;
-  showActions: boolean;
   syncSeatUserIds: ReadonlySet<string> | null;
+  table: OrgManagerTableLayout<DirectoryTableColumnId>;
   user: OrganizationDirectoryUser;
-  visibleColumnIds: ReadonlyArray<DirectoryTableColumnId>;
 }) {
   const isSelected = selectedUserId === user.userId;
   const openUserDetail = () => selectUser?.(user.userId);
-  const compactFields = visibleColumnIds.map((columnId) =>
-    getDirectoryCompactField(columnId, {
-      profileDisplayNamesByUserId,
-      syncSeatUserIds,
-      user,
-    }),
-  );
-
   return (
     <MiniAppTableRow
       {...keyboardProps}
@@ -236,21 +127,17 @@ function DirectoryUserRow({
       }
       selected={isSelected}
     >
-      {compact ? (
-        <MiniAppCompactTableCell
-          primary={compactFields.slice(0, 1)}
-          secondary={compactFields.slice(1)}
-        />
-      ) : (
-        visibleColumnIds.map((columnId) =>
-          renderDirectoryUserCell(columnId, {
+      <OrgManagerRowCells
+        getCell={(columnId) =>
+          getDirectoryUserCell(columnId, {
             profileDisplayNamesByUserId,
             syncSeatUserIds,
             user,
-          }),
-        )
-      )}
-      {showActions ? (
+          })
+        }
+        table={table}
+      />
+      {table.showActions ? (
         <MiniAppRowActionsCell
           label={`${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${getRosterUserLabel(
             user,
@@ -283,23 +170,14 @@ export function DirectoryTable({
   syncSeatUserIds?: ReadonlySet<string> | null | undefined;
 }) {
   const users = directory?.users ?? [];
-  const virtualUsers = useMiniAppCompactTableRows({ rows: users });
-  const { compact, rowHeight } = virtualUsers;
-  const isRowInteractive = Boolean(selectUser || openRosterUserContextMenu);
-  const keyboard = useKeyboardListNavigation({
-    defaultActiveKey: selectedUserId ?? null,
-    frame: virtualUsers.frame,
-    getItemKey: (user) => user.userId,
-    items: virtualUsers.rows,
-    offset: virtualUsers.offset,
-    primary: isRowInteractive,
-    rowHeight,
-    totalCount: virtualUsers.totalCount,
+  const table = useOrgManagerTable({
+    config: DIRECTORY_TABLE_COLUMNS,
+    defaultActiveKey: selectedUserId,
+    getRowKey: (user: OrganizationDirectoryUser) => user.userId,
+    interactive: Boolean(selectUser || openRosterUserContextMenu),
+    openRowContextMenu: openRosterUserContextMenu,
+    rows: users,
   });
-  const { columns, showActions, visibleColumnIds } = useOrgManagerTableColumns(
-    DIRECTORY_TABLE_COLUMNS_CONFIG,
-    { compact, openRowContextMenu: openRosterUserContextMenu },
-  );
 
   if (!directory) {
     return pending ? (
@@ -320,52 +198,24 @@ export function DirectoryTable({
   }
 
   return (
-    <MiniAppTableFrame
-      className={`mini-app-table-frame--virtual mini-app-table-frame--compact mini-app-table-frame--bleed mini-app-table-frame--edges org-manager-virtual-table${
-        compact ? " mini-app-table-frame--two-line" : ""
-      }`}
-      ref={virtualUsers.frameRef}
-      style={getMiniAppVirtualFrameStyle(rowHeight)}
-    >
-      <MiniAppTable
-        {...(isRowInteractive ? keyboard.containerProps : undefined)}
-        aria-label={ORG_MANAGER_LABELS.directory}
-        columns={columns}
-        ref={isRowInteractive ? keyboard.setContainerNode : undefined}
-      >
-        <MiniAppVirtualTableRows
-          bottomPadding={virtualUsers.bottomPadding}
-          colSpan={columns.length}
-          topPadding={virtualUsers.topPadding}
-        >
-          {virtualUsers.rows.map((user, localIndex) => (
-            <DirectoryUserRow
-              compact={compact}
-              key={user.userId}
-              keyboardProps={
-                isRowInteractive
-                  ? keyboard.getItemProps({
-                      index: virtualUsers.offset + localIndex,
-                      key: user.userId,
-                      onActivate: selectUser
-                        ? () => selectUser(user.userId)
-                        : undefined,
-                    })
-                  : undefined
-              }
-              openRosterUserContextMenu={openRosterUserContextMenu}
-              profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-              selectedUserId={selectedUserId}
-              selectUser={selectUser}
-              showActions={showActions}
-              syncSeatUserIds={syncSeatUserIds}
-              user={user}
-              visibleColumnIds={visibleColumnIds}
-            />
-          ))}
-        </MiniAppVirtualTableRows>
-      </MiniAppTable>
-    </MiniAppTableFrame>
+    <OrgManagerTable
+      label={ORG_MANAGER_LABELS.directory}
+      renderRow={(user, getKeyboardProps) => (
+        <DirectoryUserRow
+          keyboardProps={getKeyboardProps(
+            selectUser ? () => selectUser(user.userId) : undefined,
+          )}
+          openRosterUserContextMenu={openRosterUserContextMenu}
+          profileDisplayNamesByUserId={profileDisplayNamesByUserId}
+          selectedUserId={selectedUserId}
+          selectUser={selectUser}
+          syncSeatUserIds={syncSeatUserIds}
+          table={table}
+          user={user}
+        />
+      )}
+      table={table}
+    />
   );
 }
 

@@ -1,17 +1,8 @@
 //! Data types and explicit lifecycle state machine for [`super::device_pairing`].
 
-use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
-    save_user_device_enrollment,
-};
-use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
-};
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::device_enrollments::UserDeviceEnrollment;
 use zeroize::Zeroizing;
 
-use super::device_enrollment::self_pin_root_identity;
 use super::device_keys::GeneratedDeviceKeys;
 use crate::sync::SyncError;
 use crate::sync::auth::AuthenticatedSession;
@@ -221,46 +212,4 @@ impl std::fmt::Debug for FinishedDevicePairing {
             )
             .finish()
     }
-}
-
-/// Persists the verified root identity pin, device-chain checkpoint, and
-/// `Enrolled` device row atomically inside one SQLite `SAVEPOINT`.
-pub(super) fn persist_paired_enrollment_atomically<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    approved: &ApprovedPairingPayload,
-    checkpoint: &UserDeviceChainCheckpoint,
-    row: &UserDeviceEnrollment,
-    now_iso: &str,
-) -> Result<UserDeviceEnrollment, SyncError> {
-    let mut inner_err: Option<SyncError> = None;
-    let saved = run_in_savepoint(storage, "finish_device_pairing", |tx| {
-        if let Err(err) = self_pin_root_identity(
-            tx,
-            api_origin,
-            &approved.user_id,
-            &approved.root_signing_public_key,
-            &approved.root_recovery_public_key,
-            now_iso,
-        ) {
-            inner_err = Some(err);
-            return Err(RepoError::Conflict(
-                "finish_device_pairing pin failed".to_owned(),
-            ));
-        }
-        let _ = advance_user_device_chain_checkpoint(tx, checkpoint)?;
-        // The caller has made sure that another device stored here is not listed any more.
-        if let Some(mut prev) = get_user_device_enrollment(tx, api_origin, &approved.user_id)?
-            && prev.device_id != row.device_id
-            && prev.status != DeviceEnrollmentStatus::Removed
-        {
-            prev.mark_removed(now_iso);
-            let _ = save_user_device_enrollment(tx, &prev, false)?;
-        }
-        save_user_device_enrollment(tx, row, true)
-    });
-    if let Some(err) = inner_err {
-        return Err(err);
-    }
-    Ok(saved?)
 }

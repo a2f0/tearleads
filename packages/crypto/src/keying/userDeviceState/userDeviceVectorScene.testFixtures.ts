@@ -435,6 +435,14 @@ export function sceneOperation<A, R>(
   return async (args) => shrinkBlobs(await run(expandBlobs(args)));
 }
 
+/** A scene operation on the one argument `key`. */
+export function sceneOperationOn<Key extends string, V, R>(
+  key: Key,
+  run: (value: V) => R | Promise<R>,
+): (args: Record<Key, V>) => Promise<R> {
+  return sceneOperation((args) => run(args[key]));
+}
+
 /** `cases` with each blob their arguments hold spelled by name. */
 export function sceneCases<
   C extends { readonly args: Record<string, unknown> },

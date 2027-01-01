@@ -29,6 +29,7 @@ pub(crate) use self::crawl::refuted_roles_tests;
 pub(crate) use self::crawl::{cited_paths, containers_wire};
 pub use self::crawl::{container_restorations, containers, local_root_reconcile, refused_moves};
 pub use self::deletions::{purge, purge_placement, purge_run, purge_selection};
+pub(crate) use self::documents::document_seal::UpdateSeal;
 pub(crate) use self::documents::document_stale_heal;
 pub(crate) use self::documents::document_stale_heal_seal::extract_doc_org_id;
 pub use self::documents::{
@@ -41,6 +42,7 @@ pub use self::folders::folder_key_currency;
 #[cfg(test)]
 pub(crate) use self::keys::crypto_dek_seal;
 pub(crate) use self::keys::crypto_kek_seal;
+pub(crate) use self::keys::sealing;
 pub use self::keys::{
     crypto, crypto_blobs, crypto_dek, crypto_dek_wrap, crypto_kek, crypto_kek_wrap, crypto_records,
 };

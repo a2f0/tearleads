@@ -19,6 +19,7 @@ import {
 import type { PrincipalPolicyExternalAuthority } from "./principalPolicyExternalAuthorityTypes";
 import { isObject, pick, pickFields } from "./principalPolicyStateCrossing";
 import {
+  chunkLimit,
   nextChunk,
   nextChunkOrNull,
   parseStepResult,
@@ -212,19 +213,6 @@ interface TaggedDiffItem<T> {
   readonly weight: number;
 }
 
-function diffChunkLimit<T>(merged: readonly TaggedDiffItem<T>[]): number {
-  let limit = 0;
-  let weight = 0;
-  while (limit < merged.length && limit < SMALL_RUN_COUNT) {
-    const entry = merged[limit];
-    if (!entry) break;
-    if (limit > 0 && weight + entry.weight > DIFF_TEXT_BUDGET) break;
-    weight += entry.weight;
-    limit += 1;
-  }
-  return limit;
-}
-
 function alignDiffCount<T>(
   merged: readonly TaggedDiffItem<T>[],
   count: number,
@@ -260,7 +248,10 @@ function nextDiffPayload<T>(
   // Never split a matching prev/curr key pair across chunks.
   const minCount =
     merged.length >= 2 && merged[0]?.key === merged[1]?.key ? 2 : 1;
-  let count = Math.max(minCount, diffChunkLimit(merged));
+  let count = Math.max(
+    minCount,
+    chunkLimit(merged, SMALL_RUN_COUNT, DIFF_TEXT_BUDGET),
+  );
   while (count >= minCount) {
     const aligned = alignDiffCount(merged, count, minCount);
     const { prev, curr } = splitDiffSides(merged.slice(0, aligned));

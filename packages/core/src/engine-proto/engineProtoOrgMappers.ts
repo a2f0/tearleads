@@ -49,19 +49,16 @@ import {
 } from "../generated/tearleads/engine/v1/org_pb";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
 import {
-  copyOptStringFields,
   createEnumDecoder,
   createOptionalEnumEncoder,
+  optNum,
+  optStrings,
 } from "./engineProtoCodec";
 import { encodeWellFormedStringMap } from "./engineProtoDocumentShared";
 import {
   decodeCanonicalBase64Bytes,
   decodeUsageCategory,
 } from "./engineProtoOrgJournalMappers";
-
-function optNum(value: bigint | undefined): number | null {
-  return value !== undefined ? Number(value) : null;
-}
 
 const encodePinProvenance = createOptionalEnumEncoder<
   "observed" | "link" | "self",
@@ -366,41 +363,28 @@ export function mapSecurityIncident(
 export function buildRecordSecurityIncidentRequest(
   input: EngineRecordSecurityIncidentInput,
 ) {
-  const req: {
-    code: string;
-    detectedAt?: string;
-    evidenceHashes: Record<string, string>;
-    lastDetectedAt?: string;
-    objectId?: string;
-    objectKind: string;
-    occurrenceCount?: bigint;
-    operation: string;
-    organizationId?: string;
-    trustDomain?: string;
-  } = {
-    code: input.code,
-    evidenceHashes: input.evidenceHashes
-      ? encodeWellFormedStringMap(input.evidenceHashes, "evidenceHashes")
-      : {},
-    objectKind: input.objectKind,
-    operation: input.operation,
-  };
-  copyOptStringFields(req, input, [
-    "detectedAt",
-    "lastDetectedAt",
-    "objectId",
-    "organizationId",
-    "trustDomain",
-  ]);
+  const evidenceHashes = input.evidenceHashes
+    ? encodeWellFormedStringMap(input.evidenceHashes, "evidenceHashes")
+    : {};
   const occurrenceCount = toOptionalBigInt(
     input.occurrenceCount,
     "occurrenceCount",
     false,
   );
-  if (occurrenceCount !== undefined) {
-    req.occurrenceCount = occurrenceCount;
-  }
-  return req;
+  return {
+    code: input.code,
+    evidenceHashes,
+    objectKind: input.objectKind,
+    operation: input.operation,
+    ...optStrings(input, [
+      "detectedAt",
+      "lastDetectedAt",
+      "objectId",
+      "organizationId",
+      "trustDomain",
+    ]),
+    ...(occurrenceCount !== undefined ? { occurrenceCount } : {}),
+  };
 }
 
 export function mapDeviceEnrollment(
@@ -425,11 +409,10 @@ export function mapDeviceEnrollment(
 export function buildListLocalIntentsRequest(
   options?: EngineListLocalIntentsOptions,
 ) {
-  const req: { lane?: string; limit?: number; status?: string } = {};
-  copyOptStringFields(req, options, ["lane", "status"]);
-  const limit = toOptionalUint32(options?.limit, "limit");
-  if (limit !== undefined) req.limit = limit;
-  return req;
+  return {
+    ...optStrings(options, ["lane", "status"]),
+    ...buildLimitOnlyRequest(options?.limit),
+  };
 }
 
 export function buildLimitOnlyRequest(limit?: number) {

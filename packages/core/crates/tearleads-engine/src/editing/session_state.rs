@@ -141,6 +141,27 @@ impl DocumentSessionLifecycle {
     }
 }
 
+/// `state` with this much unsaved and queued work, and no longer a deferred birth.
+const fn past_birth(
+    state: DocumentSessionLifecycle,
+    unsaved_local_edits: bool,
+    has_queued_updates: bool,
+) -> DocumentSessionLifecycle {
+    match state {
+        DocumentSessionLifecycle::DeferredBirth { .. }
+        | DocumentSessionLifecycle::Active { .. } => DocumentSessionLifecycle::Active {
+            unsaved_local_edits,
+            has_queued_updates,
+        },
+        DocumentSessionLifecycle::RelinkedElsewhere { .. } => {
+            DocumentSessionLifecycle::RelinkedElsewhere {
+                unsaved_local_edits,
+                has_queued_updates,
+            }
+        }
+    }
+}
+
 /// Pure transition function for [`DocumentSessionLifecycle`].
 #[must_use]
 pub const fn transition_session_lifecycle(
@@ -181,17 +202,7 @@ pub const fn transition_session_lifecycle(
                         unsaved_local_edits: next_unsaved,
                     }
                 }
-                DocumentSessionLifecycle::DeferredBirth { .. }
-                | DocumentSessionLifecycle::Active { .. } => DocumentSessionLifecycle::Active {
-                    unsaved_local_edits: next_unsaved,
-                    has_queued_updates,
-                },
-                DocumentSessionLifecycle::RelinkedElsewhere { .. } => {
-                    DocumentSessionLifecycle::RelinkedElsewhere {
-                        unsaved_local_edits: next_unsaved,
-                        has_queued_updates,
-                    }
-                }
+                _ => past_birth(state, next_unsaved, has_queued_updates),
             }
         }
         DocumentSessionStateEvent::StorageRefreshed {
@@ -203,17 +214,7 @@ pub const fn transition_session_lifecycle(
             {
                 state
             }
-            DocumentSessionLifecycle::DeferredBirth { .. }
-            | DocumentSessionLifecycle::Active { .. } => DocumentSessionLifecycle::Active {
-                unsaved_local_edits: unsaved,
-                has_queued_updates,
-            },
-            DocumentSessionLifecycle::RelinkedElsewhere { .. } => {
-                DocumentSessionLifecycle::RelinkedElsewhere {
-                    unsaved_local_edits: unsaved,
-                    has_queued_updates,
-                }
-            }
+            _ => past_birth(state, unsaved, has_queued_updates),
         },
         DocumentSessionStateEvent::MarkRelinkedElsewhere => {
             DocumentSessionLifecycle::RelinkedElsewhere {

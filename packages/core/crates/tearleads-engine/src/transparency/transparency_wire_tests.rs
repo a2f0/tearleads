@@ -21,14 +21,14 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::document::document_content_key_bundle_hash;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_core::transparency::{
-    DocumentContentKeyBundleLeaf, RootIdentityPopLeaf, TransparencyLeaf, TransparencyProofEnvelope,
+    DocumentContentKeyBundleLeaf, RootIdentityPopLeaf, TransparencyLeaf, TransparencyTrustManifest,
     UnsignedRootIdentityPop, parse_known_checkpoints_json, sign_root_identity_pop,
 };
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use super::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, SHARD_LOG, envelope_to_json, make_manifest, open_db,
+    EngineLogFixture, GLOBAL_LOG, SHARD_LOG, bundle_proof, make_manifest, open_db, pinned_size,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{
@@ -41,8 +41,10 @@ use crate::sync::document_push::{
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::transparency::{
-    KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER, TransparencyRouteKind, classify_transparency_route,
+    KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER, TransparencyInFlight, TransparencyRouteKind as Route,
+    WireVerifyMeta, classify_transparency_route, prepare_transparency_request_dyn,
 };
+use HttpMethod::{Delete, Get, Post, Put};
 
 pub(crate) const API_ORIGIN: &str = "https://api.tearleads.test";
 pub(crate) const NOW_UNIX: u64 = 1_798_545_600;
@@ -197,7 +199,7 @@ fn known_checkpoints_header(req: &HttpRequest) -> Vec<(String, u64, u64)> {
 pub(crate) fn make_authed_client<'a>(
     http: &'a mut ScriptedHttp,
     clock: &'a FixedClock,
-    manifest: Arc<tearleads_core::transparency::TransparencyTrustManifest>,
+    manifest: Arc<TransparencyTrustManifest>,
 ) -> SyncHttpClient<'a, ScriptedHttp, FixedClock> {
     let mut client = SyncHttpClient::new(API_ORIGIN, http, clock).unwrap();
     client
@@ -212,190 +214,146 @@ pub(crate) fn make_authed_client<'a>(
     client
 }
 
-const ROUTE_CASES_A: [(HttpMethod, &str, TransparencyRouteKind); 16] = [
+/// Reads `path` once, with `body` as the response.
+pub(crate) fn get_verified(
+    db: &mut NativeSqliteConnection,
+    manifest: &Arc<TransparencyTrustManifest>,
+    path: &str,
+    body: &Value,
+) -> Result<Value, SyncError> {
+    let mut http = ScriptedHttp::new(vec![json_resp(200, body)]);
+    make_authed_client(&mut http, &FixedClock(NOW_MS), Arc::clone(manifest))
+        .get_json_verified(db, path, true)
+}
+
+/// Prepares the request for `path`, which must be a route with a proof.
+pub(crate) fn prepare_request(
+    db: &mut NativeSqliteConnection,
+    manifest: &TransparencyTrustManifest,
+    method: HttpMethod,
+    path: &str,
+    body: Vec<u8>,
+) -> TransparencyInFlight {
+    let mut req = HttpRequest {
+        method,
+        url: format!("{API_ORIGIN}{path}"),
+        headers: Vec::new(),
+        body,
+    };
+    prepare_transparency_request_dyn(db, manifest, &mut req, path, None)
+        .unwrap()
+        .unwrap()
+}
+
+/// What the verification of a response needs, for the bearer token `token`.
+pub(crate) fn wire_meta(token: &str) -> WireVerifyMeta {
+    WireVerifyMeta {
+        api_origin: API_ORIGIN.to_owned(),
+        bearer_token: Some(token.to_owned()),
+        now_unix_seconds: NOW_UNIX,
+        now_iso: NOW_ISO.to_owned(),
+    }
+}
+
+const ROUTE_CASES_A: [(HttpMethod, &str, Route); 16] = [
+    (Get, "/auth/device-state/keys", Route::AuthDeviceStateKeys),
+    (Put, "/auth/device-state", Route::AuthDeviceStateCommit),
     (
-        HttpMethod::Get,
-        "/auth/device-state/keys",
-        TransparencyRouteKind::AuthDeviceStateKeys,
-    ),
-    (
-        HttpMethod::Put,
-        "/auth/device-state",
-        TransparencyRouteKind::AuthDeviceStateCommit,
-    ),
-    (
-        HttpMethod::Get,
+        Get,
         "/auth/device-states/alice?afterVersion=0",
-        TransparencyRouteKind::AuthDeviceStateChain,
+        Route::AuthDeviceStateChain,
     ),
+    (Post, "/auth/register", Route::AuthRegister),
+    (Get, "/auth/user-identity/alice", Route::AuthUserIdentity),
     (
-        HttpMethod::Post,
-        "/auth/register",
-        TransparencyRouteKind::AuthRegister,
-    ),
-    (
-        HttpMethod::Get,
-        "/auth/user-identity/alice",
-        TransparencyRouteKind::AuthUserIdentity,
-    ),
-    (
-        HttpMethod::Post,
+        Post,
         "/blobs/b1/attachment-bindings",
-        TransparencyRouteKind::BlobAttachmentBind,
+        Route::BlobAttachmentBind,
     ),
     (
-        HttpMethod::Post,
+        Post,
         "/blobs/b1/attachment-bindings/bind1/detach",
-        TransparencyRouteKind::BlobAttachmentDetach,
+        Route::BlobAttachmentDetach,
     ),
     (
-        HttpMethod::Post,
+        Post,
         "/containers/with-metadata-document",
-        TransparencyRouteKind::ContainerCreateWithMetadata,
+        Route::ContainerCreateWithMetadata,
     ),
     (
-        HttpMethod::Post,
+        Post,
         "/containers/writer-projections/query",
-        TransparencyRouteKind::ContainerWriterProjectionsQuery,
+        Route::ContainerWriterProjectionsQuery,
     ),
-    (
-        HttpMethod::Post,
-        "/containers/c1/delete",
-        TransparencyRouteKind::ContainerDelete,
-    ),
-    (
-        HttpMethod::Get,
-        "/containers/c1/kek-log",
-        TransparencyRouteKind::ContainerKekLog,
-    ),
-    (
-        HttpMethod::Post,
-        "/containers/c1/move",
-        TransparencyRouteKind::ContainerMutation,
-    ),
-    (
-        HttpMethod::Post,
-        "/containers/c1/recite",
-        TransparencyRouteKind::ContainerMutation,
-    ),
-    (
-        HttpMethod::Post,
-        "/containers/c1/rekey",
-        TransparencyRouteKind::ContainerMutation,
-    ),
-    (
-        HttpMethod::Post,
-        "/containers/c1/revoke",
-        TransparencyRouteKind::ContainerMutation,
-    ),
-    (
-        HttpMethod::Post,
-        "/containers/c1/share",
-        TransparencyRouteKind::ContainerMutation,
-    ),
+    (Post, "/containers/c1/delete", Route::ContainerDelete),
+    (Get, "/containers/c1/kek-log", Route::ContainerKekLog),
+    (Post, "/containers/c1/move", Route::ContainerMutation),
+    (Post, "/containers/c1/recite", Route::ContainerMutation),
+    (Post, "/containers/c1/rekey", Route::ContainerMutation),
+    (Post, "/containers/c1/revoke", Route::ContainerMutation),
+    (Post, "/containers/c1/share", Route::ContainerMutation),
 ];
 
-const ROUTE_CASES_B: [(HttpMethod, &str, TransparencyRouteKind); 19] = [
+const ROUTE_CASES_B: [(HttpMethod, &str, Route); 19] = [
+    (Post, "/documents/pulls/query", Route::DocumentPullsQuery),
     (
-        HttpMethod::Post,
-        "/documents/pulls/query",
-        TransparencyRouteKind::DocumentPullsQuery,
-    ),
-    (
-        HttpMethod::Post,
+        Post,
         "/documents/writer-projections/query",
-        TransparencyRouteKind::DocumentWriterProjectionsQuery,
+        Route::DocumentWriterProjectionsQuery,
     ),
     (
-        HttpMethod::Get,
+        Get,
         "/documents/d1/attachments",
-        TransparencyRouteKind::DocumentAttachmentsList,
+        Route::DocumentAttachmentsList,
     ),
     (
-        HttpMethod::Get,
+        Get,
         "/documents/d1/attachments/recoverable",
-        TransparencyRouteKind::DocumentAttachmentsList,
+        Route::DocumentAttachmentsList,
     ),
+    (Get, "/documents/d1/dek-log", Route::DocumentDekLog),
+    (Post, "/documents/d1/link", Route::DocumentLinkSetMutation),
+    (Post, "/documents/d1/unlink", Route::DocumentLinkSetMutation),
+    (Get, "/documents/d1/purge", Route::DocumentPurgeGet),
+    (Post, "/documents/d1/purge", Route::DocumentPurgePost),
+    (Post, "/documents/d1/sync", Route::DocumentSync),
+    (Post, "/documents", Route::DocumentCreate),
     (
-        HttpMethod::Get,
-        "/documents/d1/dek-log",
-        TransparencyRouteKind::DocumentDekLog,
-    ),
-    (
-        HttpMethod::Post,
-        "/documents/d1/link",
-        TransparencyRouteKind::DocumentLinkSetMutation,
-    ),
-    (
-        HttpMethod::Post,
-        "/documents/d1/unlink",
-        TransparencyRouteKind::DocumentLinkSetMutation,
-    ),
-    (
-        HttpMethod::Get,
-        "/documents/d1/purge",
-        TransparencyRouteKind::DocumentPurgeGet,
-    ),
-    (
-        HttpMethod::Post,
-        "/documents/d1/purge",
-        TransparencyRouteKind::DocumentPurgePost,
-    ),
-    (
-        HttpMethod::Post,
-        "/documents/d1/sync",
-        TransparencyRouteKind::DocumentSync,
-    ),
-    (
-        HttpMethod::Post,
-        "/documents",
-        TransparencyRouteKind::DocumentCreate,
-    ),
-    (
-        HttpMethod::Put,
+        Put,
         "/organizations/org-1/groups/grp-1/policy-commit",
-        TransparencyRouteKind::OrgGroupPolicyCommit,
+        Route::OrgGroupPolicyCommit,
     ),
     (
-        HttpMethod::Delete,
+        Delete,
         "/organizations/org-1/groups/grp-1",
-        TransparencyRouteKind::OrgGroupDelete,
+        Route::OrgGroupDelete,
     ),
+    (Post, "/organizations/org-1/groups", Route::OrgGroupCreate),
     (
-        HttpMethod::Post,
-        "/organizations/org-1/groups",
-        TransparencyRouteKind::OrgGroupCreate,
-    ),
-    (
-        HttpMethod::Get,
+        Get,
         "/organizations/org-1/policy-history",
-        TransparencyRouteKind::OrgPolicyHistory,
+        Route::OrgPolicyHistory,
     ),
+    (Post, "/organizations", Route::OrgCreate),
     (
-        HttpMethod::Post,
-        "/organizations",
-        TransparencyRouteKind::OrgCreate,
-    ),
-    (
-        HttpMethod::Get,
+        Get,
         "/principals/history?organizationId=org-1",
-        TransparencyRouteKind::PrincipalHistory,
+        Route::PrincipalHistory,
     ),
     (
-        HttpMethod::Get,
+        Get,
         "/principals/group/grp-1/policy/member-envelopes",
-        TransparencyRouteKind::PrincipalMemberEnvelopes,
+        Route::PrincipalMemberEnvelopes,
     ),
     (
-        HttpMethod::Get,
+        Get,
         "/principals/group/grp-1/policy",
-        TransparencyRouteKind::PrincipalPolicy,
+        Route::PrincipalPolicy,
     ),
 ];
 
 #[test]
 fn route_classifier_covers_all_35_openapi_endpoints() {
-    use HttpMethod::{Get, Post};
     for (method, path, expected) in ROUTE_CASES_A.into_iter().chain(ROUTE_CASES_B) {
         assert_eq!(classify_transparency_route(method, path), Some(expected));
     }
@@ -456,14 +414,12 @@ fn seed_queued_doc(db: &mut NativeSqliteConnection, update_uuid: &str) -> String
 #[test]
 fn honest_wire_flow_advances_pins_and_populates_attribution_coords() {
     let mut db = open_db();
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x11; 32], "wit-1", [0x22; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x11, 0x22);
 
     let (mut id_body, id_leaf) = build_user_identity_payload("alice", [0x31; 32]);
     let idx0 = fx.append(&id_leaf);
-    id_body["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((1, 1), (0, 0), NOW_UNIX - 30, &[idx0], 1)],
-    });
+    id_body["transparencyProof"] =
+        bundle_proof(fx.bundle((1, 1), (0, 0), NOW_UNIX - 30, &[idx0], 1));
 
     let (sb, dek_leaf) = build_dek_bundle("org-1", "doc-1", 1);
     let idx1 = fx.append(&dek_leaf);
@@ -479,9 +435,7 @@ fn honest_wire_flow_advances_pins_and_populates_attribution_coords() {
         "pullPage": {
             "hasMore": false, "nextCursor": null, "throughUpdateCount": 1, "throughUpdateId": update_uuid,
         },
-        "transparencyProof": envelope_to_json(&TransparencyProofEnvelope {
-            logs: vec![fx.bundle((2, 2), (1, 1), NOW_UNIX - 10, &[idx1], 2)],
-        }),
+        "transparencyProof": bundle_proof(fx.bundle((2, 2), (1, 1), NOW_UNIX - 10, &[idx1], 2)),
     });
 
     let end_vv = seed_queued_doc(&mut db, update_uuid);
@@ -565,17 +519,12 @@ fn threat_matrix_omitted_unknown_and_tampered_inclusion_refuse() {
     let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x41; 32], "wit-1", [0x42; 32]);
     let mut rogue_fx = EngineLogFixture::new(SHARD_LOG, [0x43; 32], "wit-2", [0x44; 32]);
     let manifest = Arc::new(make_manifest(&fx, None));
-    let clock = FixedClock(NOW_MS);
 
     let (id1_raw, leaf1) = build_user_identity_payload("alice", [0x51; 32]);
     let _ = fx.append(&leaf1);
     let _ = rogue_fx.append(&leaf1);
 
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &id1_raw)]);
-    let mut client = make_authed_client(&mut http, &clock, Arc::clone(&manifest));
-    let err = client
-        .get_json_verified(&mut db, "/auth/user-identity/alice", true)
-        .unwrap_err();
+    let err = get_verified(&mut db, &manifest, "/auth/user-identity/alice", &id1_raw).unwrap_err();
     assert!(matches!(err, SyncError::TransparencyProofRefused(_)));
     assert!(
         get_transparency_log_pin(&mut db, GLOBAL_LOG)
@@ -584,117 +533,74 @@ fn threat_matrix_omitted_unknown_and_tampered_inclusion_refuse() {
     );
 
     let mut bad = id1_raw;
-    bad["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![rogue_fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[0], 1)],
-    });
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &bad)]);
-    let mut client = make_authed_client(&mut http, &clock, Arc::clone(&manifest));
-    let err = client
-        .get_json_verified(&mut db, "/auth/user-identity/alice", true)
-        .unwrap_err();
+    bad["transparencyProof"] =
+        bundle_proof(rogue_fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[0], 1));
+    let err = get_verified(&mut db, &manifest, "/auth/user-identity/alice", &bad).unwrap_err();
     assert!(matches!(err, SyncError::TransparencyProofRefused(_)));
 
     let (mut id2_ok, leaf2) = build_user_identity_payload("bob", [0x52; 32]);
     let idx1 = fx.append(&leaf2);
-    id2_ok["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((2, 2), (0, 0), NOW_UNIX - 10, &[idx1], 2)],
-    });
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &id2_ok)]);
-    let mut client = make_authed_client(&mut http, &clock, Arc::clone(&manifest));
-    let _ = client
-        .get_json_verified(&mut db, "/auth/user-identity/bob", true)
-        .unwrap();
+    id2_ok["transparencyProof"] =
+        bundle_proof(fx.bundle((2, 2), (0, 0), NOW_UNIX - 10, &[idx1], 2));
+    let _ = get_verified(&mut db, &manifest, "/auth/user-identity/bob", &id2_ok).unwrap();
 
     let (mut id3, leaf3) = build_user_identity_payload("carol", [0x53; 32]);
     let idx2 = fx.append(&leaf3);
     let mut bundle = fx.bundle((3, 3), (2, 2), NOW_UNIX - 10, &[idx2], 3);
     bundle.inclusions[0].audit_path[0] = "f".repeat(64);
-    id3["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope { logs: vec![bundle] });
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &id3)]);
-    let mut client = make_authed_client(&mut http, &clock, manifest);
-    let err = client
-        .get_json_verified(&mut db, "/auth/user-identity/carol", true)
-        .unwrap_err();
+    id3["transparencyProof"] = bundle_proof(bundle);
+    let err = get_verified(&mut db, &manifest, "/auth/user-identity/carol", &id3).unwrap_err();
     assert!(matches!(err, SyncError::TransparencyProofRefused(_)));
-    assert_eq!(
-        get_transparency_log_pin(&mut db, GLOBAL_LOG)
-            .unwrap()
-            .unwrap()
-            .latest_seen_checkpoint
-            .unsigned
-            .tree_size,
-        2
-    );
+    assert_eq!(pinned_size(&mut db, GLOBAL_LOG), 2);
+}
+
+/// Expects a security violation, and its incident `code` in the database.
+#[track_caller]
+fn assert_violation(db: &mut NativeSqliteConnection, err: &SyncError, code: &str) {
+    assert!(matches!(
+        err,
+        SyncError::TransparencySecurityViolation { .. }
+    ));
+    let incidents = list_security_incidents(db, 50).unwrap();
+    assert!(incidents.iter().any(|i| i.code == code));
 }
 
 fn assert_compact_rollback_incident(
     db: &mut NativeSqliteConnection,
     fx: &EngineLogFixture,
-    manifest: Arc<tearleads_core::transparency::TransparencyTrustManifest>,
-    clock: &FixedClock,
+    manifest: &Arc<TransparencyTrustManifest>,
 ) {
     let rb = json!({
         "id": "doc-rb", "manifestHash": "a".repeat(64),
-        "transparencyProof": envelope_to_json(&TransparencyProofEnvelope {
-            logs: vec![fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[], 1)],
-        }),
+        "transparencyProof": bundle_proof(fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[], 1)),
     });
     let mut http = ScriptedHttp::new(vec![json_resp(200, &rb)]);
-    let err = make_authed_client(&mut http, clock, manifest)
+    let err = make_authed_client(&mut http, &FixedClock(NOW_MS), Arc::clone(manifest))
         .post_json_verified(db, "/documents", Some(&json!({})), true)
         .unwrap_err();
-    assert!(matches!(
-        err,
-        SyncError::TransparencySecurityViolation { .. }
-    ));
-    assert!(
-        list_security_incidents(db, 50)
-            .unwrap()
-            .iter()
-            .any(|i| i.code == "rollback")
-    );
+    assert_violation(db, &err, "rollback");
 }
 
 #[test]
 fn threat_matrix_rollback_equivocation_and_stale_witness() {
     let mut db = open_db();
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x41; 32], "wit-1", [0x42; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
-    let clock = FixedClock(NOW_MS);
+    let (mut fx, manifest) = EngineLogFixture::trusted(0x41, 0x42);
 
     let (id1_raw, leaf1) = build_user_identity_payload("alice", [0x51; 32]);
     let idx0 = fx.append(&leaf1);
     let (mut id2_ok, leaf2) = build_user_identity_payload("bob", [0x52; 32]);
     let idx1 = fx.append(&leaf2);
-    id2_ok["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((2, 2), (0, 0), NOW_UNIX - 10, &[idx1], 2)],
-    });
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &id2_ok)]);
-    let _ = make_authed_client(&mut http, &clock, Arc::clone(&manifest))
-        .get_json_verified(&mut db, "/auth/user-identity/bob", true)
-        .unwrap();
-    assert_compact_rollback_incident(&mut db, &fx, Arc::clone(&manifest), &clock);
+    id2_ok["transparencyProof"] =
+        bundle_proof(fx.bundle((2, 2), (0, 0), NOW_UNIX - 10, &[idx1], 2));
+    let _ = get_verified(&mut db, &manifest, "/auth/user-identity/bob", &id2_ok).unwrap();
+    assert_compact_rollback_incident(&mut db, &fx, &manifest);
 
     // Rollback (treeSize 1 < pinned 2) -> TransparencySecurityViolation + security_incidents.
     let mut rollback = id1_raw;
-    rollback["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[idx0], 1)],
-    });
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &rollback)]);
-    let mut client = make_authed_client(&mut http, &clock, Arc::clone(&manifest));
-    let err = client
-        .get_json_verified(&mut db, "/auth/user-identity/alice", true)
-        .unwrap_err();
-    assert!(matches!(
-        err,
-        SyncError::TransparencySecurityViolation { .. }
-    ));
-    assert!(
-        list_security_incidents(&mut db, 50)
-            .unwrap()
-            .iter()
-            .any(|i| i.code == "rollback")
-    );
+    rollback["transparencyProof"] =
+        bundle_proof(fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[idx0], 1));
+    let err = get_verified(&mut db, &manifest, "/auth/user-identity/alice", &rollback).unwrap_err();
+    assert_violation(&mut db, &err, "rollback");
 
     // Split-view / equivocation (forked root at treeSize 2).
     let mut fork_fx = EngineLogFixture::new(GLOBAL_LOG, [0x41; 32], "wit-1", [0x42; 32]);
@@ -702,57 +608,30 @@ fn threat_matrix_rollback_equivocation_and_stale_witness() {
     let (mut alt2_body, alt2) = build_user_identity_payload("eve2", [0x62; 32]);
     let _ = fork_fx.append(&alt1);
     let alt_idx1 = fork_fx.append(&alt2);
-    alt2_body["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fork_fx.bundle((2, 2), (2, 2), NOW_UNIX - 5, &[alt_idx1], 2)],
-    });
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &alt2_body)]);
-    let mut client = make_authed_client(&mut http, &clock, Arc::clone(&manifest));
-    let err = client
-        .get_json_verified(&mut db, "/auth/user-identity/eve2", true)
-        .unwrap_err();
-    assert!(matches!(
-        err,
-        SyncError::TransparencySecurityViolation { .. }
-    ));
-    assert!(
-        list_security_incidents(&mut db, 50)
-            .unwrap()
-            .iter()
-            .any(|i| i.code == "equivocation")
-    );
+    alt2_body["transparencyProof"] =
+        bundle_proof(fork_fx.bundle((2, 2), (2, 2), NOW_UNIX - 5, &[alt_idx1], 2));
+    let err = get_verified(&mut db, &manifest, "/auth/user-identity/eve2", &alt2_body).unwrap_err();
+    assert_violation(&mut db, &err, "equivocation");
 
     // Stale witness >24h -> TransparencyWitnessFreshnessExpired, commits monotonic pin, zero false incidents.
     let before = list_security_incidents(&mut db, 50).unwrap().len();
     let (mut stale_body, leaf3) = build_user_identity_payload("dave", [0x54; 32]);
     let idx2 = fx.append(&leaf3);
-    stale_body["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-        logs: vec![fx.bundle((3, 3), (2, 2), NOW_UNIX - 90_000, &[idx2], 3)],
-    });
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &stale_body)]);
-    let mut client = make_authed_client(&mut http, &clock, manifest);
-    let err = client
-        .get_json_verified(&mut db, "/auth/user-identity/dave", true)
-        .unwrap_err();
+    stale_body["transparencyProof"] =
+        bundle_proof(fx.bundle((3, 3), (2, 2), NOW_UNIX - 90_000, &[idx2], 3));
+    let err =
+        get_verified(&mut db, &manifest, "/auth/user-identity/dave", &stale_body).unwrap_err();
     assert!(matches!(
         err,
         SyncError::TransparencyWitnessFreshnessExpired { .. }
     ));
-    assert_eq!(
-        get_transparency_log_pin(&mut db, GLOBAL_LOG)
-            .unwrap()
-            .unwrap()
-            .latest_seen_checkpoint
-            .unsigned
-            .tree_size,
-        3
-    );
+    assert_eq!(pinned_size(&mut db, GLOBAL_LOG), 3);
     assert_eq!(list_security_incidents(&mut db, 50).unwrap().len(), before);
 }
 
 #[test]
 fn kek_log_dek_log_and_dek_bundles_fail_closed_on_missing_required_fields() {
-    let fx = EngineLogFixture::new(GLOBAL_LOG, [0x58; 32], "wit-1", [0x59; 32]);
-    let manifest = Arc::new(make_manifest(&fx, None));
+    let (_, manifest) = EngineLogFixture::trusted(0x58, 0x59);
     let clock = FixedClock(NOW_MS);
     let mut db = open_db();
 

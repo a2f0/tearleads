@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { createEngineWasmHost } from "../engineWasm";
 import { ErrorCode } from "../generated/tearleads/core/v1/rpc_pb";
-import { TearleadsCoreError } from "../rpc";
+import { captureCoreError } from "../rpcTransport.testUtils";
 import {
   createBunSqliteAdapter,
   createMemoryBlobStore,
@@ -23,17 +23,9 @@ import {
 } from "./engineWasmFrame.testUtils";
 
 function expectStorageFullCoreError(run: () => void): void {
-  let caught: unknown;
-  try {
-    run();
-  } catch (err: unknown) {
-    caught = err;
-  }
-  expect(caught).toBeInstanceOf(TearleadsCoreError);
-  if (caught instanceof TearleadsCoreError) {
-    expect(caught.code).toBe(ErrorCode.RESOURCE_EXHAUSTED);
-    expect(caught.message).toStartWith("[storage_full] ");
-  }
+  const error = captureCoreError(run);
+  expect(error.code).toBe(ErrorCode.RESOURCE_EXHAUSTED);
+  expect(error.message).toStartWith("[storage_full] ");
 }
 
 describe("storage-full classification and WASM host framing", () => {

@@ -38,6 +38,7 @@ import {
   mapVerifiedAttributionSpan,
 } from "../provenance/engineProvenanceMappers";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
+import { optNum } from "./engineProtoCodec";
 
 export { mapVerifiedAttributionSpan } from "../provenance/engineProvenanceMappers";
 
@@ -220,10 +221,7 @@ export function mapLoadedDocumentSummary({
   return {
     ...mapDocumentSummary(document),
     security: security && {
-      accessEpoch:
-        security.accessEpoch === undefined
-          ? null
-          : Number(security.accessEpoch),
+      accessEpoch: optNum(security.accessEpoch),
       lastCommitLsn: security.lastCommitLsn ?? null,
       peerPreemptionCount: Number(security.peerPreemptionCount),
     },

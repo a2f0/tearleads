@@ -120,6 +120,16 @@ pub(super) fn req_str<'a>(obj: &'a Value, key: &str) -> Result<&'a str, SyncErro
         .ok_or_else(|| missing_field_refusal("string", key))
 }
 
+/// The signed content key bundle of the document object in `parent[key]`.
+pub(super) fn document_signed_bundle<'a>(parent: &'a Value, key: &str) -> Option<&'a Value> {
+    signed_content_key_bundle(parent.get(key)?)
+}
+
+/// The signed content key bundle of the document object `document`.
+pub(super) fn signed_content_key_bundle(document: &Value) -> Option<&Value> {
+    document.get("contentKeyBundle")?.get("signedBundle")
+}
+
 #[inline(never)]
 pub(super) fn opt_str<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
     obj.get(key)

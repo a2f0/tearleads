@@ -5,7 +5,8 @@ import type {
   RootRevenuecatDisposition,
   RootRevenuecatEventResponse,
 } from "@tearleads/validators/response";
-import { and, desc, eq, isNull, lt, or, type SQL } from "drizzle-orm";
+import { and, eq, isNull, or, type SQL } from "drizzle-orm";
+import { firstPage, listedAfter, newestFirst } from "./newestFirst";
 
 const selection = {
   id: events.id,
@@ -55,22 +56,7 @@ interface PageInput {
   readonly limit: number;
 }
 
-// Keyset pagination on (event_timestamp desc, id desc). The cursor row's
-// timestamp is read inside the query so the comparison keeps native precision.
-function afterEvent(
-  executor: DatabaseSession,
-  afterId: string | undefined,
-): SQL | undefined {
-  if (afterId === undefined) return undefined;
-  const anchor = executor
-    .select({ eventTimestamp: events.eventTimestamp })
-    .from(events)
-    .where(eq(events.id, afterId));
-  return or(
-    lt(events.eventTimestamp, anchor),
-    and(eq(events.eventTimestamp, anchor), lt(events.id, afterId)),
-  );
-}
+const order = { at: events.eventTimestamp, id: events.id };
 
 async function listPage(
   executor: DatabaseSession,
@@ -80,14 +66,10 @@ async function listPage(
   const rows = await executor
     .select(selection)
     .from(events)
-    .where(and(where, afterEvent(executor, input.afterId)))
-    .orderBy(desc(events.eventTimestamp), desc(events.id))
+    .where(and(where, listedAfter(executor, order, input.afterId)))
+    .orderBy(...newestFirst(order))
     .limit(input.limit + 1);
-  const page = rows.slice(0, input.limit);
-  return {
-    page,
-    nextAfterId: rows.length > input.limit ? (page.at(-1)?.id ?? null) : null,
-  };
+  return firstPage(rows, input.limit);
 }
 
 /**

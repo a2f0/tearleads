@@ -75,19 +75,23 @@ function reconcileRetainedOrganizations(
   return reconciledOrganizations;
 }
 
-interface OrganizationReloadOptions {
+/** The list's state, and what tells a current read of it from a stale one. */
+interface OrganizationListContext {
   databaseReady: boolean;
   enabled: boolean;
   latestRequestIdRef: { current: number };
-  listLocalOrganizations: () => Promise<OrganizationWorkspace[]>;
   mountedRef: { current: boolean };
-  organizationsRef: { current: readonly OrganizationWorkspace[] };
   retainedOrganizationsRef: {
     current: Map<string, OrganizationWorkspace>;
   };
   setOrganizations: OrganizationsSetter;
   setOrganizationsError: Dispatch<SetStateAction<string | null>>;
   setOrganizationsLoading: Dispatch<SetStateAction<boolean>>;
+}
+
+interface OrganizationReloadOptions extends OrganizationListContext {
+  listLocalOrganizations: () => Promise<OrganizationWorkspace[]>;
+  organizationsRef: { current: readonly OrganizationWorkspace[] };
 }
 
 function useOrganizationReload(input: OrganizationReloadOptions) {
@@ -159,20 +163,10 @@ function useOrganizationReload(input: OrganizationReloadOptions) {
   ]);
 }
 
-interface OrganizationListLifecycleOptions {
-  databaseReady: boolean;
-  enabled: boolean;
-  latestRequestIdRef: { current: number };
-  mountedRef: { current: boolean };
+interface OrganizationListLifecycleOptions extends OrganizationListContext {
   reload: () => Promise<boolean>;
   refreshKey: string;
-  retainedOrganizationsRef: {
-    current: Map<string, OrganizationWorkspace>;
-  };
   scopeKey: DomainScope;
-  setOrganizations: OrganizationsSetter;
-  setOrganizationsError: Dispatch<SetStateAction<string | null>>;
-  setOrganizationsLoading: Dispatch<SetStateAction<boolean>>;
 }
 
 function useOrganizationListLifecycle(input: OrganizationListLifecycleOptions) {
@@ -378,28 +372,26 @@ export function useLocalOrganizations(input: {
     setOrganizationsError(null);
     setOrganizationsLoading(input.enabled);
   }, [input.enabled, input.scopeKey]);
-  const reload = useOrganizationReload({
-    ...input,
-    latestRequestIdRef,
-    mountedRef,
-    organizationsRef,
-    retainedOrganizationsRef,
-    setOrganizations,
-    setOrganizationsError,
-    setOrganizationsLoading,
-  });
-  useOrganizationListLifecycle({
+  const list: OrganizationListContext = {
     databaseReady: input.databaseReady,
     enabled: input.enabled,
     latestRequestIdRef,
     mountedRef,
-    reload,
-    refreshKey: input.refreshKey,
     retainedOrganizationsRef,
-    scopeKey: input.scopeKey,
     setOrganizations,
     setOrganizationsError,
     setOrganizationsLoading,
+  };
+  const reload = useOrganizationReload({
+    ...list,
+    listLocalOrganizations: input.listLocalOrganizations,
+    organizationsRef,
+  });
+  useOrganizationListLifecycle({
+    ...list,
+    reload,
+    refreshKey: input.refreshKey,
+    scopeKey: input.scopeKey,
   });
 
   const retainOrganization = useRetainOrganization(
@@ -417,13 +409,10 @@ export function useLocalOrganizations(input: {
     retainOrganization,
   ]);
   useOrganizationIndexCatchUpRetry({
+    ...list,
     activeOrganization: input.activeOrganization,
-    databaseReady: input.databaseReady,
-    enabled: input.enabled,
     organizations,
     reload,
-    retainedOrganizationsRef,
-    setOrganizationsError,
   });
 
   return {

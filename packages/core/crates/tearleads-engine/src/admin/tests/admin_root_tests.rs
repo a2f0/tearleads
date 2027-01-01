@@ -225,7 +225,7 @@ fn root_query_validation_rejects_malformed_inputs_before_http() {
     assert_eq!(http.seen.len(), 0);
 }
 
-fn scripted_root_core_responses() -> Vec<tearleads_client::ports::HttpResponse> {
+pub(crate) fn scripted_root_core_responses() -> Vec<tearleads_client::ports::HttpResponse> {
     let org_summary = json!({
         "organizationId": ROOT_TEST_ORG_ID,
         "createdAt": ROOT_TEST_NOW_ISO,
