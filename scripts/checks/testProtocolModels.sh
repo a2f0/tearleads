@@ -73,21 +73,22 @@ run_check_base() (
 )
 
 run_check() (
-  JAVA_BIN="$TEST_ROOT/bin/java" \
+  export \
+    JAVA_BIN="$TEST_ROOT/bin/java" \
     TLA_TOOLS_ROOT="$TEST_ROOT/tla-tools" \
     FAKE_FAIL_CONFIG="${FAKE_FAIL_CONFIG:-}" \
     FAKE_FAIL_MODEL="${FAKE_FAIL_MODEL:-}" \
     FAKE_FAIL_STATUS="${FAKE_FAIL_STATUS:-}" \
     PROTOCOL_TLC_FAILURE_LOG_DIR="${PROTOCOL_TLC_FAILURE_LOG_DIR:-}" \
     PROTOCOL_TLC_PARALLELISM="${PROTOCOL_TLC_PARALLELISM:-}" \
-    PROTOCOL_MODEL_SHARD="${PROTOCOL_MODEL_SHARD:-}" \
-    run_check_base "$@"
+    PROTOCOL_MODEL_SHARD="${PROTOCOL_MODEL_SHARD:-}"
+  run_check_base "$@"
 )
 
 run_check_with_mise() (
   unset JAVA_BIN TLA_TOOLS_ROOT
-  TLA_TOOLS_JAR_SHA256="$FIXTURE_JAR_SHA256" \
-    run_check_base
+  export TLA_TOOLS_JAR_SHA256="$FIXTURE_JAR_SHA256"
+  run_check_base
 )
 
 install_registry() {
@@ -96,28 +97,28 @@ install_registry() {
 }
 
 assert_rejected_before_java() {
-  fail_message=$1
+  case_label=$1
   expected=$2
   expected_status=$3
   shift 3
 
   if rejected_output=$(run_check "$@" 2>&1); then
-    fail "$fail_message"
+    fail "$case_label was accepted."
   else
     rejected_status=$?
   fi
   if [ -n "$expected_status" ] && [ "$rejected_status" -ne "$expected_status" ]; then
-    fail "$fail_message (exited $rejected_status instead of $expected_status)."
+    fail "$case_label exited $rejected_status instead of $expected_status."
   fi
   assert_contains "$rejected_output" "$expected"
-  [ ! -e "$JAVA_LOG" ] || fail "$fail_message (launched Java before validation finished)."
+  [ ! -e "$JAVA_LOG" ] || fail "$case_label launched Java before validation finished."
 }
 
 assert_validation_failure() {
   registry=$1
   expected=$2
   install_registry "$registry"
-  assert_rejected_before_java "$registry was accepted." "$expected" 1
+  assert_rejected_before_java "$registry" "$expected" 1
 }
 
 install_registry valid.txt
@@ -126,11 +127,13 @@ assert_contains "$mise_output" "Checked 3 protocol model configuration(s)."
 
 for wrong_java_version in 11 25.0.50; do
   install_registry valid.txt
-  (FAKE_JAVA_VERSION=$wrong_java_version \
+  (
+    export FAKE_JAVA_VERSION="$wrong_java_version"
     assert_rejected_before_java \
-      "an unpinned JAVA_BIN override was accepted." \
+      "an unpinned JAVA_BIN override" \
       "does not report the pinned Java" \
-      '')
+      ''
+  ) || exit 1
 done
 
 install_registry valid.txt
@@ -211,7 +214,7 @@ for durations_lines in \
   install_registry valid.txt
   printf '%s\n' "$durations_lines" >"$DURATIONS_FILE"
   assert_rejected_before_java \
-    "the duration entries '$durations_lines' were accepted." \
+    "the duration entries '$durations_lines'" \
     "formal/tla/protocol-model-durations.txt:" \
     ''
 done
@@ -276,17 +279,19 @@ rm -f "$DURATIONS_FILE"
 # A malformed shard, or extra arguments, fail before any run starts.
 for invalid_shard in 0/2 3/2 1 1/0 a/2 1/2/3 01/2 ' 1/2' -1/2; do
   install_registry valid.txt
-  (PROTOCOL_MODEL_SHARD=$invalid_shard \
+  (
+    export PROTOCOL_MODEL_SHARD="$invalid_shard"
     assert_rejected_before_java \
-      "PROTOCOL_MODEL_SHARD='$invalid_shard' was accepted." \
+      "PROTOCOL_MODEL_SHARD='$invalid_shard'" \
       "PROTOCOL_MODEL_SHARD" \
-      '')
+      ''
+  ) || exit 1
 done
 for invalid_arguments in --all '--list --list'; do
   install_registry valid.txt
   # shellcheck disable=SC2086 # Each case is a list of words.
   assert_rejected_before_java \
-    "the arguments '$invalid_arguments' were accepted." \
+    "the arguments '$invalid_arguments'" \
     "usage: checkProtocolModels.sh [--list]" \
     '' \
     $invalid_arguments
@@ -406,20 +411,24 @@ done
 
 for parallelism in 0 two; do
   install_registry valid.txt
-  (PROTOCOL_TLC_PARALLELISM=$parallelism \
+  (
+    export PROTOCOL_TLC_PARALLELISM="$parallelism"
     assert_rejected_before_java \
-      "PROTOCOL_TLC_PARALLELISM=$parallelism was accepted." \
+      "PROTOCOL_TLC_PARALLELISM=$parallelism" \
       "PROTOCOL_TLC_PARALLELISM must be a positive integer." \
-      '')
+      ''
+  ) || exit 1
 done
 
 # A tla2tools.jar whose bytes do not match the pin must fail before TLC runs.
 install_registry valid.txt
-(TLA_TOOLS_JAR_SHA256=deadbeef \
+(
+  export TLA_TOOLS_JAR_SHA256=deadbeef
   assert_rejected_before_java \
-    "a jar with a mismatched sha256 pin was accepted." \
+    "a jar with a mismatched sha256 pin" \
     "does not match the pinned deadbeef" \
-    1)
+    1
+) || exit 1
 
 # A model file with no registered configuration must fail loudly instead of
 # silently dropping out of checking.
@@ -427,7 +436,7 @@ mkdir -p "$TEST_ROOT/formal/tla/helper"
 printf -- '---- MODULE Helper ----\n====\n' >"$TEST_ROOT/formal/tla/helper/Helper.tla"
 install_registry valid.txt
 assert_rejected_before_java \
-  "an unregistered .tla model was accepted." \
+  "an unregistered .tla model" \
   "formal/tla/helper/Helper.tla is not registered" \
   1
 rm -rf "$TEST_ROOT/formal/tla/helper"

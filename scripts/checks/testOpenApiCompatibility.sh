@@ -76,7 +76,7 @@ expect_openapi_fails() {
     check_exit=$?
   fi
   if [ -n "$expected_exit" ] && [ "$check_exit" -ne "$expected_exit" ]; then
-    fail "expected exit $expected_exit, received $check_exit."
+    fail "$fail_message (expected exit $expected_exit, received $check_exit): $LAST_CHECK_OUTPUT"
   fi
   assert_contains "$LAST_CHECK_OUTPUT" "$expected_substring"
 }
