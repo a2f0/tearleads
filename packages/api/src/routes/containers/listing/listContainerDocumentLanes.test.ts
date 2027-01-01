@@ -8,10 +8,9 @@ import {
   organizations,
 } from "@tearleads/api-shared/schema";
 import { toFingerprint } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../../../test/helpers/authenticate";
 import {
   listContainerDocumentLane,
   listContainerDocumentPage,
@@ -20,7 +19,7 @@ import {
 } from "../../../../test/helpers/containers/containerDocumentLaneQuery";
 import { createCurrentDocumentProjection } from "../../../../test/helpers/currentProtocolProjection";
 import { expectedDiscoveryId } from "../../../../test/helpers/discoveryTimestamp";
-import { registerUser } from "../../../../test/helpers/registerUser";
+import { registeredUser } from "../../../../test/helpers/registerUser";
 
 async function getContainerOrganizationId(containerId: string) {
   const [container] = await db
@@ -33,17 +32,31 @@ async function getContainerOrganizationId(containerId: string) {
   return container.organizationId;
 }
 
-test("POST /containers/documents/query lists current manifest-linked documents", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-
-  const createdDocument = await createCurrentDocumentProjection({
+async function seedOwnerRootDocument(
+  owner: TestUser,
+  options: { readonly documentId?: string; readonly epoch?: number } = {},
+) {
+  const organizationId = await getContainerOrganizationId(
+    owner.rootContainerId,
+  );
+  const document = await createCurrentDocumentProjection({
     containerIds: [owner.rootContainerId],
     createdByFingerprint: await toFingerprint(owner.signing.signingPublicKey),
+    ...(options.documentId
+      ? { documentId: options.documentId }
+      : {
+          epoch: options.epoch ?? 1,
+          manifestHash: `document-manifest:${crypto.randomUUID()}`,
+        }),
+    organizationId,
+  });
+  return { document, organizationId };
+}
+
+test("POST /containers/documents/query lists current manifest-linked documents", async () => {
+  const owner = await registeredUser();
+  const { document: createdDocument } = await seedOwnerRootDocument(owner, {
     epoch: 2,
-    manifestHash: `document-manifest:${crypto.randomUUID()}`,
-    organizationId: await getContainerOrganizationId(owner.rootContainerId),
   });
 
   expect(
@@ -69,17 +82,8 @@ test("POST /containers/documents/query lists current manifest-linked documents",
 });
 
 test("POST /containers/documents/query serves roster profile documents through standard container access", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-
-  const profileDocument = await createCurrentDocumentProjection({
-    containerIds: [owner.rootContainerId],
-    createdByFingerprint: await toFingerprint(owner.signing.signingPublicKey),
-    epoch: 1,
-    manifestHash: `document-manifest:${crypto.randomUUID()}`,
-    organizationId: await getContainerOrganizationId(owner.rootContainerId),
-  });
+  const owner = await registeredUser();
+  const { document: profileDocument } = await seedOwnerRootDocument(owner);
 
   await db
     .update(organizationRosterEntries)
@@ -98,27 +102,14 @@ test("POST /containers/documents/query serves the organization profile document"
   // container and must reach active members so they can decrypt the org display
   // name. Serving it through generic discovery — gated by the container's own
   // read-access check — is how that happens.
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-
-  const profileDocument = await createCurrentDocumentProjection({
-    containerIds: [owner.rootContainerId],
-    createdByFingerprint: await toFingerprint(owner.signing.signingPublicKey),
-    epoch: 1,
-    manifestHash: `document-manifest:${crypto.randomUUID()}`,
-    organizationId: await getContainerOrganizationId(owner.rootContainerId),
-  });
+  const owner = await registeredUser();
+  const { document: profileDocument, organizationId } =
+    await seedOwnerRootDocument(owner);
 
   await db
     .update(organizations)
     .set({ profileDocumentId: profileDocument.id })
-    .where(
-      eq(
-        organizations.id,
-        await getContainerOrganizationId(owner.rootContainerId),
-      ),
-    );
+    .where(eq(organizations.id, organizationId));
 
   const page = await listContainerDocumentPage(owner.token, {
     containerId: owner.rootContainerId,
@@ -127,13 +118,8 @@ test("POST /containers/documents/query serves the organization profile document"
 });
 
 test("POST /containers/documents/query rejects users without manifest access", async () => {
-  const owner = createTestUser();
-  const otherUser = createTestUser();
-
-  await registerUser(owner);
-  await authenticate(owner);
-  await registerUser(otherUser);
-  await authenticate(otherUser);
+  const owner = await registeredUser();
+  const otherUser = await registeredUser();
 
   expect(
     await listContainerDocumentLane(otherUser.token, {
@@ -146,31 +132,15 @@ test("POST /containers/documents/query rejects users without manifest access", a
 });
 
 test("POST /containers/documents/query supports watermark resume", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const organizationId = await getContainerOrganizationId(
-    owner.rootContainerId,
-  );
-  const createdByFingerprint = await toFingerprint(
-    owner.signing.signingPublicKey,
-  );
+  const owner = await registeredUser();
   const olderUpdatedAt = new Date("2026-05-05T00:00:00.000Z");
   const newerUpdatedAt = new Date("2026-05-05T00:00:01.000Z");
 
-  const olderDocument = await createCurrentDocumentProjection({
-    containerIds: [owner.rootContainerId],
-    createdByFingerprint,
+  const { document: olderDocument } = await seedOwnerRootDocument(owner, {
     epoch: 1,
-    manifestHash: `document-manifest:${crypto.randomUUID()}`,
-    organizationId,
   });
-  const newerDocument = await createCurrentDocumentProjection({
-    containerIds: [owner.rootContainerId],
-    createdByFingerprint,
+  const { document: newerDocument } = await seedOwnerRootDocument(owner, {
     epoch: 2,
-    manifestHash: `document-manifest:${crypto.randomUUID()}`,
-    organizationId,
   });
   await db
     .update(documents)
@@ -222,9 +192,7 @@ test("POST /containers/documents/query supports watermark resume", async () => {
 });
 
 test("POST /containers/documents/query returns unlink tombstones by watermark order", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
   const tombstoneUpdatedAt = new Date("2026-05-05T00:05:00.000Z");
   const tombstonedDocumentId = crypto.randomUUID();
 
@@ -255,12 +223,7 @@ test("POST /containers/documents/query returns unlink tombstones by watermark or
   });
   // Relinking a document supersedes its persisted unlink hint. Replaying
   // this lane should not put a readable placement into periodic verification.
-  await createCurrentDocumentProjection({
-    containerIds: [owner.rootContainerId],
-    documentId: tombstonedDocumentId,
-    createdByFingerprint: await toFingerprint(owner.signing.signingPublicKey),
-    organizationId: await getContainerOrganizationId(owner.rootContainerId),
-  });
+  await seedOwnerRootDocument(owner, { documentId: tombstonedDocumentId });
   const relinked = await listContainerDocumentPage(owner.token, {
     containerId: owner.rootContainerId,
   });
@@ -269,9 +232,7 @@ test("POST /containers/documents/query returns unlink tombstones by watermark or
 });
 
 test("POST /containers/documents/query rejects malformed watermarks", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
 
   const response = await requestContainerDocumentLanes(owner.token, [
     {
@@ -285,19 +246,9 @@ test("POST /containers/documents/query rejects malformed watermarks", async () =
 });
 
 test("POST /containers/documents/query isolates each lane's access decision", async () => {
-  const owner = createTestUser();
-  const otherUser = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  await registerUser(otherUser);
-  await authenticate(otherUser);
-  const ownDocument = await createCurrentDocumentProjection({
-    containerIds: [owner.rootContainerId],
-    createdByFingerprint: await toFingerprint(owner.signing.signingPublicKey),
-    epoch: 1,
-    manifestHash: `document-manifest:${crypto.randomUUID()}`,
-    organizationId: await getContainerOrganizationId(owner.rootContainerId),
-  });
+  const owner = await registeredUser();
+  const otherUser = await registeredUser();
+  const { document: ownDocument } = await seedOwnerRootDocument(owner);
   const missingContainerId = crypto.randomUUID();
 
   const results = await readContainerDocumentLaneResults(
