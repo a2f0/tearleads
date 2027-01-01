@@ -1,6 +1,7 @@
 //! Signed Loro update and `WriteHeader` fixture helpers for `.tlproof` v1 tests.
 
 use loro::LoroDoc;
+use serde_json::{Value, json};
 use tearleads_core::canonical::KeyingHashDomain;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::hash::{hmac_sha256, sha256_bytes};
@@ -15,8 +16,9 @@ use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::ml_dsa87_sign;
 use tearleads_core::provenance::{ProvenanceContentHead, ProvenanceUpdateEntry};
 use tearleads_core::transparency::{
-    AccessManifestHeadLeaf, DocumentContentHeadLeaf, PrincipalPolicyHeadLeaf, TransparencyLeaf,
-    TransparencyManifestObjectKind, compute_committed_version_vector_hash,
+    AccessManifestHeadLeaf, DocumentContentHeadLeaf, DocumentContentKeyBundleLeaf,
+    PrincipalPolicyHeadLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
+    compute_committed_version_vector_hash,
 };
 
 use super::test_fixture::{
@@ -34,13 +36,64 @@ use crate::sync::crypto_records::{
 };
 use crate::test_support::TestRng;
 
+pub(super) fn access_manifest_head_leaf(
+    object_kind: TransparencyManifestObjectKind,
+    object_id: &str,
+    epoch: u64,
+    prev_hash: Option<&str>,
+    manifest_hash: String,
+) -> TransparencyLeaf {
+    TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+        object_kind,
+        object_id: object_id.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        epoch,
+        prev_hash: prev_hash.map(ToOwned::to_owned),
+        manifest_hash,
+    })
+}
+
+pub(super) fn content_key_bundle_leaf(
+    content_key_epoch: u64,
+    prev_hash: Option<&str>,
+    bundle_hash: &str,
+    link_set_manifest_hash: &str,
+    content_key_commitment: &str,
+) -> TransparencyLeaf {
+    TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
+        document_id: DOC_ID.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        content_key_epoch,
+        prev_hash: prev_hash.map(ToOwned::to_owned),
+        bundle_hash: bundle_hash.to_owned(),
+        link_set_manifest_hash: link_set_manifest_hash.to_owned(),
+        content_key_commitment: content_key_commitment.to_owned(),
+    })
+}
+
+fn content_head_leaf(
+    sequence: u64,
+    prev_hash: Option<&str>,
+    write_header_hash: String,
+    committed_version_vector_hash: String,
+) -> TransparencyLeaf {
+    TransparencyLeaf::DocumentContentHead(DocumentContentHeadLeaf {
+        document_id: DOC_ID.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        sequence,
+        prev_hash: prev_hash.map(ToOwned::to_owned),
+        write_header_hash,
+        committed_version_vector_hash,
+    })
+}
+
 fn keyed_plaintext_hash(
     dek: &[u8; 32],
     content_key_epoch: u64,
     update_id: &str,
     plaintext: &[u8],
 ) -> String {
-    let info_val = serde_json::json!({
+    let info_val = json!({
         "domain": "tearleads.document.content-record-plaintext-hash-key-info",
         "payload": {
             "contentKeyEpoch": content_key_epoch,
@@ -70,57 +123,38 @@ fn keyed_plaintext_hash(
     encode_lower_hex(&*hmac_sha256(&*mac_key, &framed).expect("hmac"))
 }
 
-struct WriteHeaderInput<'a> {
+struct WriteHeaderValueInput<'a> {
     update_id: &'a str,
     content_key_epoch: u64,
     access_manifest_hash: &'a str,
-    plaintext_hash: &'a str,
-    partial_start_vv: &'a str,
-    partial_end_vv: &'a str,
-    dep_vv: &'a str,
+    target_hash: &'a str,
+    ciphertext_hash: &'a str,
+    metadata_hash: &'a str,
+    nonce_domain_hash: &'a str,
     writer_device_id: &'a str,
-    writer_pub: &'a [u8],
+    writer_fp: &'a str,
     writer_sec: &'a [u8],
     signed_at: &'a str,
 }
 
-fn make_signed_write_header(input: &WriteHeaderInput<'_>) -> (String, String) {
-    let metadata_hash = compute_document_content_record_metadata_hash(
-        DOC_ID,
-        input.update_id,
-        input.partial_start_vv,
-        input.partial_end_vv,
-        input.dep_vv,
-        input.plaintext_hash,
-    )
-    .expect("metadata hash");
-    let nonce_domain_hash = compute_content_record_nonce_domain_hash(
-        1,
-        ORG_ID,
-        "document",
-        DOC_ID,
-        u32::try_from(input.content_key_epoch).expect("epoch"),
-        input.update_id,
-    )
-    .expect("nonce domain hash");
-    let writer_fp = encode_lower_hex(&sha256_bytes(input.writer_pub));
-    let unsigned = serde_json::json!({
+fn sign_write_header_value(input: &WriteHeaderValueInput<'_>) -> (Value, String) {
+    let unsigned = json!({
         "accessManifestHash": input.access_manifest_hash,
-        "ciphertextHash": encode_lower_hex(&[0x44; 32]),
+        "ciphertextHash": input.ciphertext_hash,
         "contentKeyEpoch": input.content_key_epoch,
         "contentRecordId": input.update_id,
         "dependencyManifestHashes": [],
         "encryptionSuite": CONTENT_RECORD_ENCRYPTION_SUITE,
-        "metadataHash": metadata_hash,
-        "nonceDomainHash": nonce_domain_hash,
+        "metadataHash": input.metadata_hash,
+        "nonceDomainHash": input.nonce_domain_hash,
         "objectId": DOC_ID,
         "objectKind": "document",
         "organizationId": ORG_ID,
         "signedAt": input.signed_at,
-        "targetHash": encode_lower_hex(&[0x33; 32]),
+        "targetHash": input.target_hash,
         "version": 1,
         "writerDeviceId": input.writer_device_id,
-        "writerKeyFingerprint": writer_fp,
+        "writerKeyFingerprint": input.writer_fp,
         "writerUserId": ALICE_ID,
     });
     let sig = sign_canonical_domain(
@@ -129,19 +163,16 @@ fn make_signed_write_header(input: &WriteHeaderInput<'_>) -> (String, String) {
         input.writer_sec,
     );
     let mut signed = unsigned;
-    signed["signature"] = serde_json::Value::String(sig);
+    signed["signature"] = Value::String(sig);
     let hash = hash_canonical_domain(KeyingHashDomain::WriteHeader, &signed);
-    let json = crate::sync::artifact_from_json(&signed)
-        .expect("wh json")
-        .json;
-    (json, hash)
+    (signed, hash)
 }
 
 pub(super) struct SignedPolicyStateFixture {
     pub(super) state_json: String,
-    pub(super) state_value: serde_json::Value,
+    pub(super) state_value: Value,
     pub(super) state_hash: String,
-    pub(super) referenced_head: serde_json::Value,
+    pub(super) referenced_head: Value,
     pub(super) leaf: TransparencyLeaf,
 }
 
@@ -163,9 +194,9 @@ pub(super) fn build_signed_policy_state(
     let key_fp = encode_lower_hex(&sha256_bytes(input.enc_pub));
     let enc_b64 = encode_canonical_base64(input.enc_pub);
     let zero_h = encode_lower_hex(&[u8::try_from(0x20 + input.version).expect("ver"); 32]);
-    let unsigned = serde_json::json!({
+    let unsigned = json!({
         "encapsulationPublicKey": enc_b64,
-        "externalAuthority": serde_json::Value::Null,
+        "externalAuthority": Value::Null,
         "grantCount": 1,
         "grantRoot": zero_h,
         "keyEpoch": 1,
@@ -194,12 +225,12 @@ pub(super) fn build_signed_policy_state(
     .expect("normalize");
     let sig = ml_dsa87_sign(&frame, input.signer_sec, &[], &[], true).expect("sign state");
     let mut signed = unsigned;
-    signed["signature"] = serde_json::Value::String(encode_canonical_base64(&sig));
-    signed["stateHash"] = serde_json::Value::String(state_hash.clone());
+    signed["signature"] = Value::String(encode_canonical_base64(&sig));
+    signed["stateHash"] = Value::String(state_hash.clone());
     let state_json = crate::sync::artifact_from_json(&signed)
         .expect("signed state")
         .json;
-    let referenced_head = serde_json::json!({
+    let referenced_head = json!({
         "keyEpoch": 1,
         "keyFingerprint": key_fp,
         "principalId": input.principal_id,
@@ -226,6 +257,137 @@ pub(super) fn build_signed_policy_state(
     }
 }
 
+pub(super) struct PeerClaimInsertInput<'a> {
+    pub(super) salt_byte: u8,
+    pub(super) author_user_id: &'a str,
+    pub(super) author_device_id: &'a str,
+    pub(super) author_pub: &'a [u8],
+    pub(super) author_sec: &'a [u8],
+    pub(super) signed_at: &'a str,
+    pub(super) forge_signature: bool,
+}
+
+pub(super) fn sign_and_insert_peer_claim(doc: &LoroDoc, input: &PeerClaimInsertInput<'_>) -> u64 {
+    let salt = encode_lower_hex(&[input.salt_byte; 16]);
+    let peer_id = derive_peer_claim_peer_id(input.author_pub, DOC_ID, &salt).expect("peer id");
+    doc.set_peer_id(peer_id).expect("set peer id");
+    let mut claim = sign_document_peer_claim(
+        DocumentPeerClaimPayload {
+            version: DOCUMENT_PEER_CLAIM_VERSION,
+            document_id: DOC_ID.to_owned(),
+            peer_id: peer_id.to_string(),
+            peer_salt: salt,
+            author_user_id: input.author_user_id.to_owned(),
+            author_device_id: input.author_device_id.to_owned(),
+            author_key_fingerprint: encode_lower_hex(&sha256_bytes(input.author_pub)),
+            signed_at: input.signed_at.to_owned(),
+        },
+        input.author_pub,
+        input.author_sec,
+        &[],
+        true,
+    )
+    .expect("sign claim");
+    if input.forge_signature {
+        let mut sig_bytes = decode_canonical_base64(&claim.signature).expect("sig");
+        sig_bytes[0] ^= 0xff;
+        claim.signature = encode_canonical_base64(&sig_bytes);
+    }
+    doc.get_map(DOCUMENT_METADATA_MAP_KEY)
+        .insert(
+            &peer_claim_metadata_key(peer_id),
+            encode_signed_document_peer_claim(&claim).expect("encode claim"),
+        )
+        .expect("insert claim");
+    peer_id
+}
+
+struct ProvenanceUpdateBuildInput<'a> {
+    update_id: &'a str,
+    sequence: u64,
+    prev_wh_hash: Option<&'a str>,
+    dek: &'a [u8; 32],
+    content_key_epoch: u64,
+    access_manifest_hash: &'a str,
+    writer_device_id: &'a str,
+    writer_pub: &'a [u8],
+    writer_sec: &'a [u8],
+    signed_at: &'a str,
+    created_at: &'a str,
+    loro_bytes: &'a [u8],
+    frontier: &'a loro::VersionVector,
+}
+
+fn finalize_provenance_update_entry(
+    input: &ProvenanceUpdateBuildInput<'_>,
+) -> (ProvenanceUpdateEntry, TransparencyLeaf, String) {
+    let meta = get_import_blob_metadata(input.loro_bytes).expect("update meta");
+    let pt_hash = keyed_plaintext_hash(
+        input.dek,
+        input.content_key_epoch,
+        input.update_id,
+        input.loro_bytes,
+    );
+    let metadata_hash = compute_document_content_record_metadata_hash(
+        DOC_ID,
+        input.update_id,
+        &meta.partial_start_version_vector,
+        &meta.partial_end_version_vector,
+        &meta.dependency_version_vector,
+        &pt_hash,
+    )
+    .expect("metadata hash");
+    let nonce_domain_hash = compute_content_record_nonce_domain_hash(
+        1,
+        ORG_ID,
+        "document",
+        DOC_ID,
+        u32::try_from(input.content_key_epoch).expect("epoch"),
+        input.update_id,
+    )
+    .expect("nonce domain hash");
+    let (wh_signed, wh_hash) = sign_write_header_value(&WriteHeaderValueInput {
+        update_id: input.update_id,
+        content_key_epoch: input.content_key_epoch,
+        access_manifest_hash: input.access_manifest_hash,
+        target_hash: &encode_lower_hex(&[0x33; 32]),
+        ciphertext_hash: &encode_lower_hex(&[0x44; 32]),
+        metadata_hash: &metadata_hash,
+        nonce_domain_hash: &nonce_domain_hash,
+        writer_device_id: input.writer_device_id,
+        writer_fp: &encode_lower_hex(&sha256_bytes(input.writer_pub)),
+        writer_sec: input.writer_sec,
+        signed_at: input.signed_at,
+    });
+    let wh_json = crate::sync::artifact_from_json(&wh_signed)
+        .expect("wh json")
+        .json;
+    let cvv_hash = compute_vv_hash(input.frontier);
+    let leaf = content_head_leaf(
+        input.sequence,
+        input.prev_wh_hash,
+        wh_hash.clone(),
+        cvv_hash.clone(),
+    );
+    let entry = ProvenanceUpdateEntry {
+        update_id: input.update_id.to_owned(),
+        sequence: input.sequence,
+        created_at: input.created_at.to_owned(),
+        plaintext_base64: encode_canonical_base64(input.loro_bytes),
+        plaintext_hash: pt_hash,
+        partial_start_version_vector: meta.partial_start_version_vector,
+        partial_end_version_vector: meta.partial_end_version_vector,
+        dependency_version_vector: meta.dependency_version_vector,
+        write_header_json: wh_json,
+        content_head: ProvenanceContentHead {
+            sequence: input.sequence,
+            prev_hash: input.prev_wh_hash.map(ToOwned::to_owned),
+            committed_version_vector_hash: cvv_hash,
+        },
+    };
+    (entry, leaf, wh_hash)
+}
+
 pub(super) fn build_first_update(
     keys: &FixtureKeys,
     dek: &[u8; 32],
@@ -240,82 +402,40 @@ pub(super) fn build_first_update(
     String,
     u64,
 ) {
-    let alpha_fp = encode_lower_hex(&sha256_bytes(&keys.alpha_sig_pub));
-    let peer_salt_a = encode_lower_hex(&[0xa1; 16]);
-    let peer_a =
-        derive_peer_claim_peer_id(&keys.alpha_sig_pub, DOC_ID, &peer_salt_a).expect("peer a");
     let doc_a = LoroDoc::new();
-    doc_a.set_peer_id(peer_a).expect("peer a");
-    let claim_a = sign_document_peer_claim(
-        DocumentPeerClaimPayload {
-            version: DOCUMENT_PEER_CLAIM_VERSION,
-            document_id: DOC_ID.to_owned(),
-            peer_id: peer_a.to_string(),
-            peer_salt: peer_salt_a,
-            author_user_id: ALICE_ID.to_owned(),
-            author_device_id: alpha_signer_id.to_owned(),
-            author_key_fingerprint: alpha_fp,
-            signed_at: "2026-06-01T00:01:00.000Z".to_owned(),
+    let peer_a = sign_and_insert_peer_claim(
+        &doc_a,
+        &PeerClaimInsertInput {
+            salt_byte: 0xa1,
+            author_user_id: ALICE_ID,
+            author_device_id: alpha_signer_id,
+            author_pub: &keys.alpha_sig_pub,
+            author_sec: &keys.alpha_sig_sec,
+            signed_at: "2026-06-01T00:01:00.000Z",
+            forge_signature: false,
         },
-        &keys.alpha_sig_pub,
-        &keys.alpha_sig_sec,
-        &[],
-        true,
-    )
-    .expect("sign claim a");
-    doc_a
-        .get_map(DOCUMENT_METADATA_MAP_KEY)
-        .insert(
-            &peer_claim_metadata_key(peer_a),
-            encode_signed_document_peer_claim(&claim_a).expect("encode claim a"),
-        )
-        .expect("insert claim a");
+    );
     doc_a.get_text("body").insert(0, "hello").expect("insert");
     doc_a.commit();
     let u1_bytes = doc_a
         .export(loro::ExportMode::updates(&loro::VersionVector::new()))
         .expect("export u1");
-    let u1_meta = get_import_blob_metadata(&u1_bytes).expect("u1 meta");
-    let u1_pt_hash = keyed_plaintext_hash(dek, content_key_epoch, U1_ID, &u1_bytes);
-    let (u1_wh_json, u1_wh_hash) = make_signed_write_header(&WriteHeaderInput {
+    let u1_frontier = doc_a.oplog_vv();
+    let (entry, leaf, u1_wh_hash) = finalize_provenance_update_entry(&ProvenanceUpdateBuildInput {
         update_id: U1_ID,
+        sequence: 1,
+        prev_wh_hash: None,
+        dek,
         content_key_epoch,
         access_manifest_hash,
-        plaintext_hash: &u1_pt_hash,
-        partial_start_vv: &u1_meta.partial_start_version_vector,
-        partial_end_vv: &u1_meta.partial_end_version_vector,
-        dep_vv: &u1_meta.dependency_version_vector,
         writer_device_id: alpha_signer_id,
         writer_pub: &keys.alpha_sig_pub,
         writer_sec: &keys.alpha_sig_sec,
         signed_at: "2026-06-01T00:01:00.000Z",
+        created_at: "2026-06-01T00:01:01.000Z",
+        loro_bytes: &u1_bytes,
+        frontier: &u1_frontier,
     });
-    let u1_frontier = doc_a.oplog_vv();
-    let u1_cvv_hash = compute_vv_hash(&u1_frontier);
-    let leaf = TransparencyLeaf::DocumentContentHead(DocumentContentHeadLeaf {
-        document_id: DOC_ID.to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        sequence: 1,
-        prev_hash: None,
-        write_header_hash: u1_wh_hash.clone(),
-        committed_version_vector_hash: u1_cvv_hash.clone(),
-    });
-    let entry = ProvenanceUpdateEntry {
-        update_id: U1_ID.to_owned(),
-        sequence: 1,
-        created_at: "2026-06-01T00:01:01.000Z".to_owned(),
-        plaintext_base64: encode_canonical_base64(&u1_bytes),
-        plaintext_hash: u1_pt_hash,
-        partial_start_version_vector: u1_meta.partial_start_version_vector,
-        partial_end_version_vector: u1_meta.partial_end_version_vector,
-        dependency_version_vector: u1_meta.dependency_version_vector,
-        write_header_json: u1_wh_json,
-        content_head: ProvenanceContentHead {
-            sequence: 1,
-            prev_hash: None,
-            committed_version_vector_hash: u1_cvv_hash,
-        },
-    };
     (entry, leaf, u1_bytes, u1_frontier, u1_wh_hash, peer_a)
 }
 
@@ -334,54 +454,29 @@ pub(super) struct SecondUpdateInput<'a> {
     pub(super) foreign_overwrite_peer_a_claim: bool,
 }
 
-fn build_peer_claim_b(input: &SecondUpdateInput<'_>, peer_b: u64, peer_salt_b: String) -> String {
+pub(super) fn build_second_update(
+    input: &SecondUpdateInput<'_>,
+) -> (ProvenanceUpdateEntry, TransparencyLeaf) {
     let keys = input.keys;
-    let beta_fp = encode_lower_hex(&sha256_bytes(&keys.beta_sig_pub));
+    let doc_b = LoroDoc::new();
+    doc_b.import(input.u1_bytes).expect("import u1");
     let claim_b_device_id = if input.revoke_dev_b == RevokeDevBMode::PeerClaimOnly {
         input.identity.beta_signer_id.clone()
     } else {
         format!("device:{DEV_B_ID}:{}", input.identity.beta_state_hash)
     };
-    let mut claim_b = sign_document_peer_claim(
-        DocumentPeerClaimPayload {
-            version: DOCUMENT_PEER_CLAIM_VERSION,
-            document_id: DOC_ID.to_owned(),
-            peer_id: peer_b.to_string(),
-            peer_salt: peer_salt_b,
-            author_user_id: ALICE_ID.to_owned(),
-            author_device_id: claim_b_device_id,
-            author_key_fingerprint: beta_fp,
-            signed_at: "2026-06-01T00:02:00.000Z".to_owned(),
+    let _peer_b = sign_and_insert_peer_claim(
+        &doc_b,
+        &PeerClaimInsertInput {
+            salt_byte: 0xb2,
+            author_user_id: ALICE_ID,
+            author_device_id: &claim_b_device_id,
+            author_pub: &keys.beta_sig_pub,
+            author_sec: &keys.beta_sig_sec,
+            signed_at: "2026-06-01T00:02:00.000Z",
+            forge_signature: input.forge_peer_claim_b,
         },
-        &keys.beta_sig_pub,
-        &keys.beta_sig_sec,
-        &[],
-        true,
-    )
-    .expect("sign claim b");
-    if input.forge_peer_claim_b {
-        let mut sig_bytes = decode_canonical_base64(&claim_b.signature).expect("sig");
-        sig_bytes[0] ^= 0xff;
-        claim_b.signature = encode_canonical_base64(&sig_bytes);
-    }
-    encode_signed_document_peer_claim(&claim_b).expect("encode claim b")
-}
-
-pub(super) fn build_second_update(
-    input: &SecondUpdateInput<'_>,
-) -> (ProvenanceUpdateEntry, TransparencyLeaf) {
-    let keys = input.keys;
-    let peer_salt_b = encode_lower_hex(&[0xb2; 16]);
-    let peer_b =
-        derive_peer_claim_peer_id(&keys.beta_sig_pub, DOC_ID, &peer_salt_b).expect("peer b");
-    let doc_b = LoroDoc::new();
-    doc_b.import(input.u1_bytes).expect("import u1");
-    doc_b.set_peer_id(peer_b).expect("peer b");
-    let encoded_claim = build_peer_claim_b(input, peer_b, peer_salt_b);
-    doc_b
-        .get_map(DOCUMENT_METADATA_MAP_KEY)
-        .insert(&peer_claim_metadata_key(peer_b), encoded_claim)
-        .expect("insert claim b");
+    );
     if input.foreign_overwrite_peer_a_claim {
         doc_b
             .get_map(DOCUMENT_METADATA_MAP_KEY)
@@ -396,8 +491,6 @@ pub(super) fn build_second_update(
     let u2_bytes = doc_b
         .export(loro::ExportMode::updates(input.u1_frontier))
         .expect("export u2");
-    let u2_meta = get_import_blob_metadata(&u2_bytes).expect("u2 meta");
-    let u2_pt_hash = keyed_plaintext_hash(input.dek, input.content_key_epoch, U2_ID, &u2_bytes);
     let (u2_signer_id, u2_pub, u2_sec) = if input.revoke_dev_b == RevokeDevBMode::WriteHeader {
         (
             input.identity.beta_signer_id.as_str(),
@@ -411,44 +504,21 @@ pub(super) fn build_second_update(
             keys.alpha_sig_sec.as_slice(),
         )
     };
-    let (u2_wh_json, u2_wh_hash) = make_signed_write_header(&WriteHeaderInput {
+    let (entry, leaf, _) = finalize_provenance_update_entry(&ProvenanceUpdateBuildInput {
         update_id: U2_ID,
+        sequence: 2,
+        prev_wh_hash: Some(input.u1_wh_hash),
+        dek: input.dek,
         content_key_epoch: input.content_key_epoch,
         access_manifest_hash: input.access_manifest_hash,
-        plaintext_hash: &u2_pt_hash,
-        partial_start_vv: &u2_meta.partial_start_version_vector,
-        partial_end_vv: &u2_meta.partial_end_version_vector,
-        dep_vv: &u2_meta.dependency_version_vector,
         writer_device_id: u2_signer_id,
         writer_pub: u2_pub,
         writer_sec: u2_sec,
         signed_at: "2026-06-01T00:02:00.000Z",
+        created_at: "2026-06-01T00:02:01.000Z",
+        loro_bytes: &u2_bytes,
+        frontier: &doc_b.oplog_vv(),
     });
-    let u2_cvv_hash = compute_vv_hash(&doc_b.oplog_vv());
-    let leaf = TransparencyLeaf::DocumentContentHead(DocumentContentHeadLeaf {
-        document_id: DOC_ID.to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        sequence: 2,
-        prev_hash: Some(input.u1_wh_hash.to_owned()),
-        write_header_hash: u2_wh_hash,
-        committed_version_vector_hash: u2_cvv_hash.clone(),
-    });
-    let entry = ProvenanceUpdateEntry {
-        update_id: U2_ID.to_owned(),
-        sequence: 2,
-        created_at: "2026-06-01T00:02:01.000Z".to_owned(),
-        plaintext_base64: encode_canonical_base64(&u2_bytes),
-        plaintext_hash: u2_pt_hash,
-        partial_start_version_vector: u2_meta.partial_start_version_vector,
-        partial_end_version_vector: u2_meta.partial_end_version_vector,
-        dependency_version_vector: u2_meta.dependency_version_vector,
-        write_header_json: u2_wh_json,
-        content_head: ProvenanceContentHead {
-            sequence: 2,
-            prev_hash: Some(input.u1_wh_hash.to_owned()),
-            committed_version_vector_hash: u2_cvv_hash,
-        },
-    };
     (entry, leaf)
 }
 
@@ -466,36 +536,38 @@ fn compute_vv_hash(vv: &loro::VersionVector) -> String {
     compute_committed_version_vector_hash(ORG_ID, DOC_ID, &refs).expect("cvv")
 }
 
-pub(super) fn build_container_access_manifest_part(
+struct SignedAccessManifestSpec<'a> {
+    object_kind: TransparencyManifestObjectKind,
+    object_id: &'a str,
+    event_type: &'a str,
+    event_id: String,
+    epoch: u64,
+    previous_manifest_hash: Option<&'a str>,
+    dependency_manifest_hashes: &'a [&'a str],
+    referenced_principal_heads: &'a [Value],
+    signed_at: String,
+    body: Value,
+}
+
+fn build_signed_access_manifest_part(
     keys: &FixtureKeys,
     alpha_signer_id: &str,
+    spec: &SignedAccessManifestSpec<'_>,
 ) -> (String, String, TransparencyLeaf) {
     let alpha_fp = encode_lower_hex(&sha256_bytes(&keys.alpha_sig_pub));
     let zero_h = encode_lower_hex(&[0x33; 32]);
-    let ctr_id = "ctr-prov-test";
-    let body = serde_json::json!({
-        "containerKeyEpochId": serde_json::Value::Null,
-        "containerKeyPublicKey": serde_json::Value::Null,
-        "directGrants": [],
-        "eventType": "container.create",
-        "metadataDocumentId": format!("meta-{ctr_id}"),
-        "parentContainerId": serde_json::Value::Null,
-        "parentManifestHash": serde_json::Value::Null,
-        "referencedPrincipalHeads": [],
-        "referencedUserDeviceHeads": [],
-        "systemSlot": serde_json::Value::Null,
-    });
-    let body_hash = hash_canonical_domain(KeyingHashDomain::AccessEventBody, &body);
-    let ev_unsigned = serde_json::json!({
+    let kind_str = spec.object_kind.as_str();
+    let body_hash = hash_canonical_domain(KeyingHashDomain::AccessEventBody, &spec.body);
+    let ev_unsigned = json!({
         "bodyHash": body_hash,
-        "dependencyManifestHashes": [],
-        "eventId": "00000000-0000-4000-8000-000000000900",
-        "eventType": "container.create",
-        "objectId": ctr_id,
-        "objectKind": "container",
+        "dependencyManifestHashes": spec.dependency_manifest_hashes,
+        "eventId": spec.event_id,
+        "eventType": spec.event_type,
+        "objectId": spec.object_id,
+        "objectKind": kind_str,
         "organizationId": ORG_ID,
-        "previousManifestHash": serde_json::Value::Null,
-        "signedAt": "2026-06-01T00:00:02.500Z",
+        "previousManifestHash": spec.previous_manifest_hash,
+        "signedAt": spec.signed_at,
         "signerDeviceId": alpha_signer_id,
         "signerKeyFingerprint": alpha_fp,
         "signerUserId": ALICE_ID,
@@ -507,40 +579,73 @@ pub(super) fn build_container_access_manifest_part(
         &keys.alpha_sig_sec,
     );
     let mut ev_signed = ev_unsigned;
-    ev_signed["signature"] = serde_json::Value::String(ev_sig);
+    ev_signed["signature"] = Value::String(ev_sig);
     let event_hash = hash_canonical_domain(KeyingHashDomain::AccessEvent, &ev_signed);
-    let manifest = serde_json::json!({
-        "epoch": 1,
+    let manifest = json!({
+        "epoch": spec.epoch,
         "eventHash": event_hash,
         "grantRoot": zero_h,
         "keyTargetHash": zero_h,
-        "objectId": ctr_id,
-        "objectKind": "container",
+        "objectId": spec.object_id,
+        "objectKind": kind_str,
         "organizationId": ORG_ID,
-        "previousManifestHash": serde_json::Value::Null,
-        "referencedPrincipalHeads": [],
+        "previousManifestHash": spec.previous_manifest_hash,
+        "referencedPrincipalHeads": spec.referenced_principal_heads,
         "referencedUserDeviceHeads": [],
         "structuralHash": zero_h,
         "version": 1,
     });
     let manifest_hash = hash_canonical_domain(KeyingHashDomain::AccessManifest, &manifest);
-    let bundle_val = serde_json::json!({
-        "body": body,
+    let bundle_val = json!({
+        "body": spec.body,
         "event": ev_signed,
         "manifest": manifest,
     });
     let bundle_json = crate::sync::artifact_from_json(&bundle_val)
-        .expect("container manifest bundle")
+        .expect("manifest bundle")
         .json;
-    let leaf = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
-        object_kind: TransparencyManifestObjectKind::Container,
-        object_id: ctr_id.to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        epoch: 1,
-        prev_hash: None,
-        manifest_hash: manifest_hash.clone(),
-    });
+    let leaf = access_manifest_head_leaf(
+        spec.object_kind,
+        spec.object_id,
+        spec.epoch,
+        spec.previous_manifest_hash,
+        manifest_hash.clone(),
+    );
     (bundle_json, manifest_hash, leaf)
+}
+
+pub(super) fn build_container_access_manifest_part(
+    keys: &FixtureKeys,
+    alpha_signer_id: &str,
+) -> (String, String, TransparencyLeaf) {
+    let ctr_id = "ctr-prov-test";
+    build_signed_access_manifest_part(
+        keys,
+        alpha_signer_id,
+        &SignedAccessManifestSpec {
+            object_kind: TransparencyManifestObjectKind::Container,
+            object_id: ctr_id,
+            event_type: "container.create",
+            event_id: "00000000-0000-4000-8000-000000000900".to_owned(),
+            epoch: 1,
+            previous_manifest_hash: None,
+            dependency_manifest_hashes: &[],
+            referenced_principal_heads: &[],
+            signed_at: "2026-06-01T00:00:02.500Z".to_owned(),
+            body: json!({
+                "containerKeyEpochId": Value::Null,
+                "containerKeyPublicKey": Value::Null,
+                "directGrants": [],
+                "eventType": "container.create",
+                "metadataDocumentId": format!("meta-{ctr_id}"),
+                "parentContainerId": Value::Null,
+                "parentManifestHash": Value::Null,
+                "referencedPrincipalHeads": [],
+                "referencedUserDeviceHeads": [],
+                "systemSlot": Value::Null,
+            }),
+        },
+    )
 }
 
 pub(super) struct DocManifestEpochInput<'a> {
@@ -549,76 +654,33 @@ pub(super) struct DocManifestEpochInput<'a> {
     pub(super) ctr_manifest_hash: &'a str,
     pub(super) epoch: u64,
     pub(super) previous_manifest_hash: Option<&'a str>,
-    pub(super) referenced_principal_heads: &'a [serde_json::Value],
+    pub(super) referenced_principal_heads: &'a [Value],
 }
 
 pub(super) fn build_doc_access_manifest_epoch(
     input: &DocManifestEpochInput<'_>,
 ) -> (String, String, TransparencyLeaf) {
-    let alpha_fp = encode_lower_hex(&sha256_bytes(&input.keys.alpha_sig_pub));
-    let zero_h = encode_lower_hex(&[0x33; 32]);
-    let body = serde_json::json!({
-        "blobRewraps": [],
-        "containerId": "ctr-prov-test",
-        "containerManifestHash": input.ctr_manifest_hash,
-        "eventType": "document.link",
-    });
-    let body_hash = hash_canonical_domain(KeyingHashDomain::AccessEventBody, &body);
-    let ev_unsigned = serde_json::json!({
-        "bodyHash": body_hash,
-        "dependencyManifestHashes": [input.ctr_manifest_hash],
-        "eventId": format!("00000000-0000-4000-8000-00000000090{}", input.epoch),
-        "eventType": "document.link",
-        "objectId": DOC_ID,
-        "objectKind": "document",
-        "organizationId": ORG_ID,
-        "previousManifestHash": input.previous_manifest_hash,
-        "signedAt": format!("2026-06-01T00:00:0{}.000Z", 2 + input.epoch),
-        "signerDeviceId": input.alpha_signer_id,
-        "signerKeyFingerprint": alpha_fp,
-        "signerUserId": ALICE_ID,
-        "version": 1,
-    });
-    let ev_sig = sign_canonical_domain(
-        KeyingHashDomain::AccessEventSigning,
-        &ev_unsigned,
-        &input.keys.alpha_sig_sec,
-    );
-    let mut ev_signed = ev_unsigned;
-    ev_signed["signature"] = serde_json::Value::String(ev_sig);
-    let event_hash = hash_canonical_domain(KeyingHashDomain::AccessEvent, &ev_signed);
-    let manifest = serde_json::json!({
-        "epoch": input.epoch,
-        "eventHash": event_hash,
-        "grantRoot": zero_h,
-        "keyTargetHash": zero_h,
-        "objectId": DOC_ID,
-        "objectKind": "document",
-        "organizationId": ORG_ID,
-        "previousManifestHash": input.previous_manifest_hash,
-        "referencedPrincipalHeads": input.referenced_principal_heads,
-        "referencedUserDeviceHeads": [],
-        "structuralHash": zero_h,
-        "version": 1,
-    });
-    let manifest_hash = hash_canonical_domain(KeyingHashDomain::AccessManifest, &manifest);
-    let bundle_val = serde_json::json!({
-        "body": body,
-        "event": ev_signed,
-        "manifest": manifest,
-    });
-    let bundle_json = crate::sync::artifact_from_json(&bundle_val)
-        .expect("doc manifest bundle")
-        .json;
-    let leaf = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
-        object_kind: TransparencyManifestObjectKind::Document,
-        object_id: DOC_ID.to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        epoch: input.epoch,
-        prev_hash: input.previous_manifest_hash.map(ToOwned::to_owned),
-        manifest_hash: manifest_hash.clone(),
-    });
-    (bundle_json, manifest_hash, leaf)
+    build_signed_access_manifest_part(
+        input.keys,
+        input.alpha_signer_id,
+        &SignedAccessManifestSpec {
+            object_kind: TransparencyManifestObjectKind::Document,
+            object_id: DOC_ID,
+            event_type: "document.link",
+            event_id: format!("00000000-0000-4000-8000-00000000090{}", input.epoch),
+            epoch: input.epoch,
+            previous_manifest_hash: input.previous_manifest_hash,
+            dependency_manifest_hashes: &[input.ctr_manifest_hash],
+            referenced_principal_heads: input.referenced_principal_heads,
+            signed_at: format!("2026-06-01T00:00:0{}.000Z", 2 + input.epoch),
+            body: json!({
+                "blobRewraps": [],
+                "containerId": "ctr-prov-test",
+                "containerManifestHash": input.ctr_manifest_hash,
+                "eventType": "document.link",
+            }),
+        },
+    )
 }
 
 pub(super) struct EncryptedUpdateWireInput<'a> {
@@ -639,7 +701,7 @@ pub(super) struct EncryptedUpdateWireInput<'a> {
 pub(super) fn build_encrypted_update_wire(
     rng: &mut TestRng,
     input: &EncryptedUpdateWireInput<'_>,
-) -> (serde_json::Value, String, TransparencyLeaf) {
+) -> (Value, String, TransparencyLeaf) {
     let meta_blob = get_import_blob_metadata(input.loro_bytes).expect("meta");
     let rec_meta = DocumentUpdateRecordMeta {
         organization_id: ORG_ID,
@@ -658,42 +720,27 @@ pub(super) fn build_encrypted_update_wire(
         input.loro_bytes,
     )
     .expect("enc");
-    let wh_unsigned = serde_json::json!({
-        "accessManifestHash": input.doc_mh,
-        "ciphertextHash": enc.ciphertext_hash,
-        "contentKeyEpoch": 2,
-        "contentRecordId": input.update_id,
-        "dependencyManifestHashes": [],
-        "encryptionSuite": CONTENT_RECORD_ENCRYPTION_SUITE,
-        "metadataHash": enc.metadata_hash,
-        "nonceDomainHash": enc.nonce_domain_hash,
-        "objectId": DOC_ID,
-        "objectKind": "document",
-        "organizationId": ORG_ID,
-        "signedAt": input.signed_at,
-        "targetHash": input.target_hash,
-        "version": 1,
-        "writerDeviceId": input.writer_device_id,
-        "writerKeyFingerprint": input.writer_fp,
-        "writerUserId": ALICE_ID,
+    let (wh_signed, wh_hash) = sign_write_header_value(&WriteHeaderValueInput {
+        update_id: input.update_id,
+        content_key_epoch: 2,
+        access_manifest_hash: input.doc_mh,
+        target_hash: input.target_hash,
+        ciphertext_hash: &enc.ciphertext_hash,
+        metadata_hash: &enc.metadata_hash,
+        nonce_domain_hash: &enc.nonce_domain_hash,
+        writer_device_id: input.writer_device_id,
+        writer_fp: input.writer_fp,
+        writer_sec: input.writer_sec,
+        signed_at: input.signed_at,
     });
-    let mut wh_signed = wh_unsigned.clone();
-    wh_signed["signature"] = serde_json::Value::String(sign_canonical_domain(
-        KeyingHashDomain::WriteHeaderSigning,
-        &wh_unsigned,
-        input.writer_sec,
-    ));
-    let wh_hash = hash_canonical_domain(KeyingHashDomain::WriteHeader, &wh_signed);
     let cvv = compute_vv_hash(input.full_frontier);
-    let leaf = TransparencyLeaf::DocumentContentHead(DocumentContentHeadLeaf {
-        document_id: DOC_ID.to_owned(),
-        organization_id: ORG_ID.to_owned(),
-        sequence: input.sequence,
-        prev_hash: input.prev_wh_hash.map(ToOwned::to_owned),
-        write_header_hash: wh_hash.clone(),
-        committed_version_vector_hash: cvv.clone(),
-    });
-    let wire = serde_json::json!({
+    let leaf = content_head_leaf(
+        input.sequence,
+        input.prev_wh_hash,
+        wh_hash.clone(),
+        cvv.clone(),
+    );
+    let wire = json!({
         "id": input.update_id,
         "createdAt": input.signed_at,
         "partialStartVersionVector": meta_blob.partial_start_version_vector,

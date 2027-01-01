@@ -2,83 +2,36 @@
 //! `.tlproof` v1 bundles (`M=3, N=4, f=1`).
 
 use tearleads_core::encode_lower_hex;
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::provenance::{ProvenanceHistoricalCheckpoint, serialize_provenance_bundle};
 use tearleads_core::transparency::{
-    GenesisSnapshotAnchor, PinnedWitnessKey, SignedTransparencyCheckpoint,
-    TRANSPARENCY_TRUST_MANIFEST_VERSION, TransparencyDeploymentTier, TransparencyLeaf,
-    TransparencyTrustManifest, TrustedTransparencyLog, UnsignedTransparencyCheckpoint,
+    PinnedWitnessKey, TransparencyDeploymentTier, TransparencyTrustManifest,
     WitnessCosignatureAlgorithm, ed25519_public_key_from_seed, rfc6962_create_consistency_proof,
-    rfc6962_merkle_root, serialize_transparency_trust_manifest, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519,
+    serialize_transparency_trust_manifest,
 };
 
 use super::test_fixture::build_valid_fixture;
+use super::transparency_test_fixture::{build_trust_manifest, sign_multi_witness_checkpoint};
 use super::verify_provenance_bundle_offline;
 
 const PROD_LOG_ID: &str = "transparency.tearleads.com/v1/prod";
 
-fn sign_multi_witness_checkpoint(
-    leaves: &[TransparencyLeaf],
-    tree_size: usize,
-    log_pub: &[u8],
-    log_sec: &[u8],
-    signers: &[(&str, &[u8; 32], u64)],
-    issued_at: &str,
-) -> SignedTransparencyCheckpoint {
-    let hashes: Vec<[u8; 32]> = leaves[..tree_size]
-        .iter()
-        .map(|l| l.leaf_hash().expect("leaf hash"))
+fn make_3_of_4_manifest(log_pub: &[u8], seeds: &[[u8; 32]; 4]) -> TransparencyTrustManifest {
+    let pinned = (1..)
+        .zip(seeds)
+        .map(|(n, seed)| PinnedWitnessKey {
+            witness_id: format!("w{n}.tearleads.test"),
+            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
+            public_key: ed25519_public_key_from_seed(seed).to_vec(),
+        })
         .collect();
-    let mut cp = sign_transparency_checkpoint(
-        UnsignedTransparencyCheckpoint {
-            log_id: PROD_LOG_ID.to_owned(),
-            tree_size: tree_size as u64,
-            log_root: encode_lower_hex(&rfc6962_merkle_root(&hashes)),
-            map_root: None,
-            issued_at: issued_at.to_owned(),
-            log_key_fingerprint: encode_lower_hex(&sha256_bytes(log_pub)),
-        },
-        log_sec,
-        &[],
-        true,
-        None,
+    build_trust_manifest(
+        TransparencyDeploymentTier::Production,
+        PROD_LOG_ID,
+        log_pub.to_vec(),
+        pinned,
+        3,
+        1,
     )
-    .expect("sign checkpoint");
-    let note = cp.unsigned.to_c2sp_note_body().expect("note");
-    for (wit_id, seed, ts) in signers {
-        cp.witness_cosignatures.push(
-            sign_witness_cosignature_ed25519(*wit_id, seed, &note, *ts).expect("sign witness"),
-        );
-    }
-    cp
-}
-
-fn make_3_of_4_manifest(
-    log_pub: &[u8],
-    witnesses: &[(&str, &[u8; 32])],
-) -> TransparencyTrustManifest {
-    TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Production,
-        global_log: TrustedTransparencyLog {
-            log_id: PROD_LOG_ID.to_owned(),
-            log_ml_dsa87_public_key: log_pub.to_vec(),
-            c2sp_ed25519_public_key: None,
-            genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-            witnesses: witnesses
-                .iter()
-                .map(|(id, seed)| PinnedWitnessKey {
-                    witness_id: (*id).to_owned(),
-                    algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-                    public_key: ed25519_public_key_from_seed(seed).to_vec(),
-                })
-                .collect(),
-            required_witnesses: 3,
-            max_colluding_faults: 1,
-        },
-        org_shards: std::collections::BTreeMap::new(),
-    }
 }
 
 #[test]
@@ -86,15 +39,7 @@ fn tlproof_upper_bound_ignores_single_backdating_witness_under_3_of_4_f1() {
     let f = build_valid_fixture(false, false);
     let log_pub = &f.manifest.global_log.log_ml_dsa87_public_key;
     let seeds = [[0x91_u8; 32], [0x92_u8; 32], [0x93_u8; 32], [0x94_u8; 32]];
-    let manifest = make_3_of_4_manifest(
-        log_pub,
-        &[
-            ("w1.tearleads.test", &seeds[0]),
-            ("w2.tearleads.test", &seeds[1]),
-            ("w3.tearleads.test", &seeds[2]),
-            ("w4.tearleads.test", &seeds[3]),
-        ],
-    );
+    let manifest = make_3_of_4_manifest(log_pub, &seeds);
     let manifest_json = serialize_transparency_trust_manifest(&manifest).expect("manifest json");
     let (backdated_hist_ts, honest_hist_ts, backdated_main_ts, honest_main_ts) = (
         1_700_000_000_u64,
@@ -103,11 +48,18 @@ fn tlproof_upper_bound_ignores_single_backdating_witness_under_3_of_4_f1() {
         1_780_272_180_u64,
     );
     let (full_size, hist_size) = (f.leaves.len(), f.leaves.len() - 1);
-    let hist_cp = sign_multi_witness_checkpoint(
-        &f.leaves,
+    let sign_cp = |size, signers: &[(&str, &[u8; 32], u64)], issued_at| {
+        sign_multi_witness_checkpoint(
+            PROD_LOG_ID,
+            &f.leaves,
+            size,
+            (log_pub, &f.log_sk),
+            signers,
+            issued_at,
+        )
+    };
+    let hist_cp = sign_cp(
         hist_size,
-        log_pub,
-        &f.log_sk,
         &[
             ("w1.tearleads.test", &seeds[0], backdated_hist_ts),
             ("w2.tearleads.test", &seeds[1], honest_hist_ts),
@@ -115,11 +67,8 @@ fn tlproof_upper_bound_ignores_single_backdating_witness_under_3_of_4_f1() {
         ],
         "2026-06-01T00:02:00.000Z",
     );
-    let main_cp = sign_multi_witness_checkpoint(
-        &f.leaves,
+    let main_cp = sign_cp(
         full_size,
-        log_pub,
-        &f.log_sk,
         &[
             ("w1.tearleads.test", &seeds[0], backdated_main_ts),
             ("w2.tearleads.test", &seeds[1], honest_main_ts),
@@ -197,10 +146,10 @@ fn assert_4_of_4_upper_bound(
     honest_main_ts: u64,
 ) {
     let main_cp_4 = sign_multi_witness_checkpoint(
+        PROD_LOG_ID,
         &f.leaves,
         f.leaves.len(),
-        &f.manifest.global_log.log_ml_dsa87_public_key,
-        &f.log_sk,
+        (&f.manifest.global_log.log_ml_dsa87_public_key, &f.log_sk),
         &[
             ("w1.tearleads.test", &seeds[0], backdated_main_ts),
             ("w2.tearleads.test", &seeds[1], honest_main_ts),

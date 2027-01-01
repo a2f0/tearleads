@@ -8,11 +8,10 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::indexing_slicing,
-    clippy::similar_names,
-    clippy::too_many_lines
+    clippy::similar_names
 )]
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpResponse};
@@ -29,18 +28,19 @@ use zeroize::Zeroizing;
 
 use super::export::{ExportProvenanceBundleParams, ExportProvenanceBundleStepMachine};
 use super::export_bundle::{
-    CollectedProjectionArtifacts, encode_log_id_segment, ingest_dek_log_page,
+    ExportWork, PendingUserIdentity, encode_log_id_segment, ingest_dek_log_page,
 };
-use super::export_bundle::{ExportWork, PendingUserIdentity};
 use super::export_http::ingest_device_states_page;
 use super::export_policy::{
     MAX_POLICY_PREP_ATTEMPTS, PendingPolicySource, advance_policy_history_step,
     ingest_policy_history_page,
 };
 use super::export_test_fixture::{
-    BOB_ID, ExportTestWorld, NOW_ISO, NOW_MS, WIT_TS, build_export_test_world,
+    BOB_ID, ExportTestWorld, NOW_ISO, NOW_MS, UserWorld, WIT_TS, build_export_test_world,
+    make_empty_export_work,
 };
-use super::test_fixture::{ALICE_ID, API_ORIGIN, DOC_ID, LOG_ID, ORG_ID};
+use super::test_fixture::{ALICE_ID, API_ORIGIN, DOC_ID, ORG_ID};
+use super::transparency_test_fixture::LOG_ID;
 use super::verify::verify_provenance_bundle_offline;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -51,6 +51,22 @@ use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 use crate::test_support::TestRng;
+
+fn user_identity_wire(user_id: &str, user: &UserWorld) -> Value {
+    json!({
+        "userId": user_id,
+        "signingPublicKey": encode_canonical_base64(&user.root_pub),
+        "encapsulationPublicKey": encode_canonical_base64(&user.rec_pub),
+        "rootIdentityPop": serde_json::from_str::<Value>(&user.pop_json).unwrap(),
+    })
+}
+
+fn device_states_wire(version: u64, link_json: &str) -> Value {
+    json!({
+        "head": { "version": version },
+        "links": [serde_json::from_str::<Value>(link_json).unwrap()],
+    })
+}
 
 fn serve_scripted_request(world: &ExportTestWorld, path: &str, req_body: &[u8]) -> Value {
     let encoded_log = encode_log_id_segment(LOG_ID);
@@ -100,34 +116,15 @@ fn serve_scripted_request(world: &ExportTestWorld, path: &str, req_body: &[u8]) 
             "historyPage": { "afterVersion": 1, "nextAfterVersion": Value::Null },
         })
     } else if path == format!("/auth/user-identity/{ALICE_ID}") {
-        json!({
-            "userId": ALICE_ID,
-            "signingPublicKey": encode_canonical_base64(&world.alice.root_pub),
-            "encapsulationPublicKey": encode_canonical_base64(&world.alice.rec_pub),
-            "rootIdentityPop": serde_json::from_str::<Value>(&world.alice.pop_json).unwrap(),
-        })
+        user_identity_wire(ALICE_ID, &world.alice)
     } else if path == format!("/auth/user-identity/{BOB_ID}") {
-        json!({
-            "userId": BOB_ID,
-            "signingPublicKey": encode_canonical_base64(&world.bob.root_pub),
-            "encapsulationPublicKey": encode_canonical_base64(&world.bob.rec_pub),
-            "rootIdentityPop": serde_json::from_str::<Value>(&world.bob.pop_json).unwrap(),
-        })
+        user_identity_wire(BOB_ID, &world.bob)
     } else if path == format!("/auth/device-states/{ALICE_ID}") {
-        json!({
-            "head": { "version": 2 },
-            "links": [serde_json::from_str::<Value>(&world.alice.links[0]).unwrap()],
-        })
+        device_states_wire(2, &world.alice.links[0])
     } else if path == format!("/auth/device-states/{ALICE_ID}?afterVersion=1") {
-        json!({
-            "head": { "version": 2 },
-            "links": [serde_json::from_str::<Value>(&world.alice.links[1]).unwrap()],
-        })
+        device_states_wire(2, &world.alice.links[1])
     } else if path == format!("/auth/device-states/{BOB_ID}") {
-        json!({
-            "head": { "version": 1 },
-            "links": [serde_json::from_str::<Value>(&world.bob.links[0]).unwrap()],
-        })
+        device_states_wire(1, &world.bob.links[0])
     } else if path == format!("/transparency/logs/{encoded_log}/checkpoint") {
         json!({ "signedCheckpoint": world.cp_wire, "witnessedCheckpoint": world.cp_wire })
     } else if let Some(q) = path.strip_prefix(&format!(
@@ -153,11 +150,9 @@ fn serve_scripted_request(world: &ExportTestWorld, path: &str, req_body: &[u8]) 
     }
 }
 
-#[test]
-fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim_author() {
-    let mut rng = TestRng(0x41);
-    let world = build_export_test_world(&mut rng);
-
+fn build_export_executor(
+    world: &ExportTestWorld,
+) -> (NativeSqliteConnection, DefaultSyncLaneExecutor) {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut conn, i64::try_from(NOW_MS).unwrap()).unwrap();
     pin_principal_policy_owner(
@@ -187,7 +182,11 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
     );
     exec.register_group_policy(world.grp_policy_ref.clone());
     exec.set_transparency_manifest(Some(world.manifest.clone()));
+    (conn, exec)
+}
 
+fn run_export_step_loop(world: &ExportTestWorld, rng: &mut TestRng) -> (Value, Vec<String>) {
+    let (mut conn, mut exec) = build_export_executor(world);
     let mut held = HeldProjectionCitations::default();
     let mut machine = ExportProvenanceBundleStepMachine::new(ExportProvenanceBundleParams {
         document_id: DOC_ID.to_owned(),
@@ -204,7 +203,7 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
             storage: &mut conn,
             blob_store: None,
             crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
+            rng,
             held_citations: &mut held,
             editing_sessions: None,
             env: StepHttpEnv {
@@ -239,7 +238,7 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
                     }));
                     continue;
                 }
-                let body_val = serve_scripted_request(&world, &path, &req.body);
+                let body_val = serve_scripted_request(world, &path, &req.body);
                 incoming = Some(Ok(HttpResponse {
                     status: 200,
                     headers: Vec::new(),
@@ -248,6 +247,14 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
             }
         }
     };
+    (done_val, seen_urls)
+}
+
+#[test]
+fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim_author() {
+    let mut rng = TestRng(0x41);
+    let world = build_export_test_world(&mut rng);
+    let (done_val, seen_urls) = run_export_step_loop(&world, &mut rng);
 
     assert_eq!(done_val["status"].as_str(), Some("exported"));
     assert_eq!(
@@ -262,36 +269,20 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
         !seen_urls.iter().any(|u| u.contains("progressToken")),
         "GET /principals/history must never append unknown progressToken query param"
     );
-    assert!(
-        seen_urls
-            .iter()
-            .any(|u| u.ends_with("/dek-log?afterKeyEpoch=1"))
-    );
-    assert!(
-        seen_urls
-            .iter()
-            .any(|u| u == "/principals/history?grant=grant-org-1&afterVersion=0")
-    );
-    assert!(
-        seen_urls
-            .iter()
-            .any(|u| u == "/principals/history?grant=grant-grp-1&afterVersion=0")
-    );
-    assert!(
-        seen_urls
-            .iter()
-            .any(|u| u == "/principals/history?grant=grant-grp-1&afterVersion=1")
-    );
-    assert!(
-        seen_urls
-            .iter()
-            .any(|u| u.ends_with(&format!("/auth/user-identity/{BOB_ID}")))
-    );
-    assert!(
-        seen_urls
-            .iter()
-            .any(|u| u.ends_with(&format!("/auth/device-states/{ALICE_ID}?afterVersion=1")))
-    );
+    for (grant, after_version) in [("grant-org-1", 0), ("grant-grp-1", 0), ("grant-grp-1", 1)] {
+        let url = format!("/principals/history?grant={grant}&afterVersion={after_version}");
+        assert!(seen_urls.contains(&url), "expected {url} in {seen_urls:?}");
+    }
+    for suffix in [
+        "/dek-log?afterKeyEpoch=1",
+        &format!("/auth/user-identity/{BOB_ID}"),
+        &format!("/auth/device-states/{ALICE_ID}?afterVersion=1"),
+    ] {
+        assert!(
+            seen_urls.iter().any(|u| u.ends_with(suffix)),
+            "expected URL ending with {suffix} in {seen_urls:?}"
+        );
+    }
 
     let bundle_json = done_val["bundleJson"].as_str().unwrap();
     let bundle = parse_provenance_bundle(bundle_json).unwrap();
@@ -324,95 +315,20 @@ fn export_step_machine_paginates_dek_log_updates_and_harvests_relayed_peer_claim
     );
 }
 
-#[test]
-fn export_rejects_stalled_device_states_and_dek_log_pagination() {
-    let mut work = ExportWork {
-        doc_projection: Value::Null,
-        proj: CollectedProjectionArtifacts {
-            organization_id: ORG_ID.to_owned(),
-            container_manifests: Vec::new(),
-            document_manifests: Vec::new(),
-            content_key_bundles_by_epoch: BTreeMap::new(),
-            principal_policies: Vec::new(),
-            cited_user_ids: BTreeSet::new(),
-        },
-        expected_ls: String::new(),
-        expected_th: String::new(),
-        current_epoch: 1,
-        current_commitment: String::new(),
-        deks: BTreeMap::new(),
-        raw_updates: Vec::new(),
-        seen_cursors: BTreeSet::new(),
-        pending_policy_sources: VecDeque::new(),
-        active_policy: None,
-        pending_users: VecDeque::new(),
-        active_user: Some(PendingUserIdentity {
-            user_id: ALICE_ID.to_owned(),
-            root_signing_public_key: String::new(),
-            root_recovery_public_key: String::new(),
-            root_identity_pop_json: String::new(),
-            device_state_chain: Vec::new(),
-            next_after_version: Some(2),
-            pages_fetched: 0,
-        }),
-        identities: Vec::new(),
-        updates: Vec::new(),
-        pending_checkpoint_logs: VecDeque::new(),
-        active_checkpoint_log: None,
-        witnessed_by_log: BTreeMap::new(),
-        pending_inclusions: VecDeque::new(),
-        active_inclusion: None,
-        inclusions_by_log: BTreeMap::new(),
-    };
-    let stalled_resp = json!({
-        "head": { "version": 3 },
-        "links": [{ "state": { "version": 2 } }],
-    });
-    assert!(ingest_device_states_page(&mut work, &stalled_resp).is_err());
-
-    work.active_user.as_mut().unwrap().next_after_version = None;
-    let empty_resp = json!({ "head": { "version": 2 }, "links": [] });
-    assert!(ingest_device_states_page(&mut work, &empty_resp).is_err());
-
-    let mut last_ep = 1_u32;
-    let mut out = BTreeMap::new();
-    let mut cited = BTreeSet::new();
-    let empty_dek = json!({ "documentId": DOC_ID, "epochs": [], "hasMore": true });
-    assert!(ingest_dek_log_page(DOC_ID, &mut last_ep, &empty_dek, &mut out, &mut cited).is_err());
-    let non_inc = json!({
-        "documentId": DOC_ID,
-        "epochs": [{ "contentKeyEpoch": 1, "signedBundle": { "contentKeyEpoch": 1 } }],
-        "hasMore": false,
-    });
-    assert!(ingest_dek_log_page(DOC_ID, &mut last_ep, &non_inc, &mut out, &mut cited).is_err());
-
-    let mut pol_src = PendingPolicySource {
+fn make_org_policy_source(after_version: u64) -> PendingPolicySource {
+    PendingPolicySource {
         organization_id: ORG_ID.to_owned(),
         principal_type: ManagedPrincipalKind::Organization,
         principal_id: ORG_ID.to_owned(),
         grant: "grant-org-1".to_owned(),
-        after_version: 2,
+        after_version,
         pages_fetched: 0,
         prep_attempts: 0,
         states_by_version: BTreeMap::new(),
-    };
-    let stalled_pol = json!({
-        "previousStates": [],
-        "currentState": { "version": 2, "signerUserId": ALICE_ID },
-        "historyPage": { "afterVersion": 2, "nextAfterVersion": 2 },
-    });
-    assert!(ingest_policy_history_page(&mut pol_src, &stalled_pol, &mut cited).is_err());
+    }
+}
 
-    work.pending_policy_sources.push_back(PendingPolicySource {
-        organization_id: ORG_ID.to_owned(),
-        principal_type: ManagedPrincipalKind::Organization,
-        principal_id: ORG_ID.to_owned(),
-        grant: "grant-org-1".to_owned(),
-        after_version: 0,
-        pages_fetched: 0,
-        prep_attempts: 0,
-        states_by_version: BTreeMap::new(),
-    });
+fn assert_policy_prep_exhaustion(work: &mut ExportWork) {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, i64::try_from(NOW_MS).unwrap()).unwrap();
     let mut exec = DefaultSyncLaneExecutor::new(
@@ -451,7 +367,7 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
         };
     let expected_url = format!("{API_ORIGIN}/principals/history?grant=grant-org-1&afterVersion=0");
     for attempt in 1..=MAX_POLICY_PREP_ATTEMPTS {
-        let req = advance_policy_history_step(&deps, &mut work, None)
+        let req = advance_policy_history_step(&deps, work, None)
             .unwrap()
             .expect("expected identical GET /principals/history request");
         assert_eq!(req.url, expected_url);
@@ -468,7 +384,7 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
             }))
             .unwrap(),
         };
-        let step_res = advance_policy_history_step(&deps, &mut work, Some(Ok(resp)));
+        let step_res = advance_policy_history_step(&deps, work, Some(Ok(resp)));
         if attempt < MAX_POLICY_PREP_ATTEMPTS {
             assert!(step_res.unwrap().is_none());
         } else {
@@ -485,4 +401,53 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
             );
         }
     }
+}
+
+#[test]
+fn export_rejects_stalled_device_states_and_dek_log_pagination() {
+    let mut work = make_empty_export_work(
+        None,
+        Some(PendingUserIdentity {
+            user_id: ALICE_ID.to_owned(),
+            root_signing_public_key: String::new(),
+            root_recovery_public_key: String::new(),
+            root_identity_pop_json: String::new(),
+            device_state_chain: Vec::new(),
+            next_after_version: Some(2),
+            pages_fetched: 0,
+        }),
+    );
+    let stalled_resp = json!({
+        "head": { "version": 3 },
+        "links": [{ "state": { "version": 2 } }],
+    });
+    assert!(ingest_device_states_page(&mut work, &stalled_resp).is_err());
+
+    work.active_user.as_mut().unwrap().next_after_version = None;
+    let empty_resp = json!({ "head": { "version": 2 }, "links": [] });
+    assert!(ingest_device_states_page(&mut work, &empty_resp).is_err());
+
+    let mut last_ep = 1_u32;
+    let mut out = BTreeMap::new();
+    let mut cited = BTreeSet::new();
+    let empty_dek = json!({ "documentId": DOC_ID, "epochs": [], "hasMore": true });
+    assert!(ingest_dek_log_page(DOC_ID, &mut last_ep, &empty_dek, &mut out, &mut cited).is_err());
+    let non_inc = json!({
+        "documentId": DOC_ID,
+        "epochs": [{ "contentKeyEpoch": 1, "signedBundle": { "contentKeyEpoch": 1 } }],
+        "hasMore": false,
+    });
+    assert!(ingest_dek_log_page(DOC_ID, &mut last_ep, &non_inc, &mut out, &mut cited).is_err());
+
+    let mut pol_src = make_org_policy_source(2);
+    let stalled_pol = json!({
+        "previousStates": [],
+        "currentState": { "version": 2, "signerUserId": ALICE_ID },
+        "historyPage": { "afterVersion": 2, "nextAfterVersion": 2 },
+    });
+    assert!(ingest_policy_history_page(&mut pol_src, &stalled_pol, &mut cited).is_err());
+
+    work.pending_policy_sources
+        .push_back(make_org_policy_source(0));
+    assert_policy_prep_exhaustion(&mut work);
 }
