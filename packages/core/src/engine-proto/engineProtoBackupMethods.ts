@@ -286,7 +286,7 @@ type EngineBackupMethods = Pick<
 
 export function createBackupProtoBindings() {
   const backup = createServiceRpcBinder("backup");
-  return backup.bind<EngineBackupMethods>({
+  return backup.bind<EngineBackupMethods>()({
     abortBackupSession: [
       (sessionId) => ({ sessionId }),
       (res) => ({ aborted: res.aborted, sessionId: res.sessionId }),

@@ -85,7 +85,7 @@ export function createRemoteProtoBindings(): ProtoMethodBindings<
   return {
     ...identity.bind<
       Pick<RemoteProtoMethods, "closeIdentity" | "openIdentity">
-    >({
+    >()({
       closeIdentity: [() => ({}), () => undefined],
       openIdentity: identity.secretRpc(
         "openIdentity",
@@ -93,7 +93,9 @@ export function createRemoteProtoBindings(): ProtoMethodBindings<
         mapOpenIdentityResponse,
       ),
     }),
-    ...remote.bind<Omit<RemoteProtoMethods, "closeIdentity" | "openIdentity">>({
+    ...remote.bind<
+      Omit<RemoteProtoMethods, "closeIdentity" | "openIdentity">
+    >()({
       remoteAuthWorkflow: remote.secretRpc(
         "remoteAuthWorkflow",
         buildRemoteAuthWorkflowRequest,

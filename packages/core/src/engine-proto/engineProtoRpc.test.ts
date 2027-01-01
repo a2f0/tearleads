@@ -24,7 +24,7 @@ describe("engineProtoRpc", () => {
     const bindings = system.bind<{
       readonly version: (tag: string) => string;
       readonly migrateSchema: (fail: boolean) => number;
-    }>({
+    }>()({
       migrateSchema: [
         (fail) => {
           if (fail) {
@@ -107,7 +107,7 @@ describe("engineProtoRpc", () => {
     const createdSecrets: Uint8Array[] = [];
     const bindings = identity.bind<{
       readonly openIdentity: (secretByte: number) => string;
-    }>({
+    }>()({
       openIdentity: identity.secretRpc(
         "openIdentity",
         (secretByte) => {

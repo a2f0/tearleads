@@ -120,7 +120,7 @@ type EngineThumbnailProtoMethods = Pick<
 
 export function createThumbnailProtoBindings() {
   const thumbnails = createServiceRpcBinder("thumbnails");
-  return thumbnails.bind<EngineThumbnailProtoMethods>({
+  return thumbnails.bind<EngineThumbnailProtoMethods>()({
     clearBlobThumbnails: [
       () => ({}),
       (res) => ({ clearedCount: Number(res.clearedCount) }),

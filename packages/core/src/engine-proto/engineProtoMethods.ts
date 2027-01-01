@@ -285,7 +285,7 @@ function createCoreProtoBindings(): ProtoMethodBindings<
         | "readBlob"
         | "writeBlob"
       >
-    >({
+    >()({
       deleteBlob: [(storageKey) => ({ storageKey }), () => undefined],
       listBlobAttribution: [
         buildListBlobAttributionRequest,
@@ -306,7 +306,7 @@ function createCoreProtoBindings(): ProtoMethodBindings<
         EngineDomainMethods,
         "getDatabaseCharacteristics" | "migrateSchema" | "version"
       >
-    >({
+    >()({
       getDatabaseCharacteristics: [() => ({}), mapDatabaseCharacteristics],
       migrateSchema: [() => ({}), mapMigrateSchema],
       version: system.rpc("getVersion", () => ({}), mapVersion),

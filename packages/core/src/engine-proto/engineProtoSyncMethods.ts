@@ -83,7 +83,7 @@ function syncStatusMapper(method: string) {
 }
 
 function createSyncSessionBindings(sync: SyncBinder, runtimePeerSeed: string) {
-  return sync.bind<Pick<AllSyncMethods, SyncSessionMethodKey>>({
+  return sync.bind<Pick<AllSyncMethods, SyncSessionMethodKey>>()({
     syncInit: [
       buildSyncInitRequest,
       (res, [config]) =>
@@ -131,7 +131,7 @@ function createSyncSessionBindings(sync: SyncBinder, runtimePeerSeed: string) {
 }
 
 function createSyncEventBindings(sync: SyncBinder) {
-  return sync.bind<Pick<AllSyncMethods, SyncEventMethodKey>>({
+  return sync.bind<Pick<AllSyncMethods, SyncEventMethodKey>>()({
     clearRemoteSyncState: [
       buildClearRemoteSyncStateRequest,
       mapClearRemoteSyncStateResponse,

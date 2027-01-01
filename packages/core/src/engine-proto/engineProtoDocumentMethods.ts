@@ -81,7 +81,7 @@ type AttributionMethodKey =
 function createDocumentAttributionBindings(
   documents: ReturnType<typeof createServiceRpcBinder<"documents">>,
 ) {
-  return documents.bind<Pick<EngineDocumentMethods, AttributionMethodKey>>({
+  return documents.bind<Pick<EngineDocumentMethods, AttributionMethodKey>>()({
     inspectDeletedRegions: [
       buildInspectDeletedRegionsRequest,
       mapInspectDeletedRegionsResponse,
@@ -119,7 +119,7 @@ export function createDocumentProtoBindings(
   const documents = createServiceRpcBinder("documents");
   return {
     ...createDocumentAttributionBindings(documents),
-    ...documents.bind<Omit<EngineDocumentMethods, AttributionMethodKey>>({
+    ...documents.bind<Omit<EngineDocumentMethods, AttributionMethodKey>>()({
       checkDocumentFiles: [
         (localId, files) => ({ files: [...files], localId }),
         (res) => res.files.map(mapCheckedDocumentFile),

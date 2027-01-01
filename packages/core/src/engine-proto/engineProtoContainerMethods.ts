@@ -78,7 +78,9 @@ function createContainerCrudProtoBindings(
   containers: ContainerBinder,
   runtimePeerSeed: string,
 ) {
-  return containers.bind<Pick<EngineContainerMethods, ContainerCrudMethodKey>>({
+  return containers.bind<
+    Pick<EngineContainerMethods, ContainerCrudMethodKey>
+  >()({
     bootstrapLocalRootContainer: [
       buildBootstrapRequest,
       (res) => ({ containerId: res.containerId, created: res.created }),
@@ -120,7 +122,9 @@ function createContainerMutationProtoBindings(
   containers: ContainerBinder,
   runtimePeerSeed: string,
 ) {
-  return containers.bind<Omit<EngineContainerMethods, ContainerCrudMethodKey>>({
+  return containers.bind<
+    Omit<EngineContainerMethods, ContainerCrudMethodKey>
+  >()({
     cancelContainerMove: [
       (containerId) => ({ containerId }),
       mapCancelContainerMoveResponse,

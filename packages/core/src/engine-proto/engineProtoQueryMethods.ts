@@ -95,7 +95,7 @@ type CoreQueryMethodKey =
   | "listDocumentFinalVoidUpdateIds";
 
 function createCoreQueryProtoBindings(queries: QueryBinder) {
-  return queries.bind<Pick<SyncQueryProtoMethods, CoreQueryMethodKey>>({
+  return queries.bind<Pick<SyncQueryProtoMethods, CoreQueryMethodKey>>()({
     clearDownloadHistory: [() => ({}), (res) => ({ cleared: res.cleared })],
     confirmHeldPlace: [
       (input) => ({
@@ -144,7 +144,7 @@ function createCoreQueryProtoBindings(queries: QueryBinder) {
 }
 
 function createSearchAndQueueQueryBindings(queries: QueryBinder) {
-  return queries.bind<Omit<SyncQueryProtoMethods, CoreQueryMethodKey>>({
+  return queries.bind<Omit<SyncQueryProtoMethods, CoreQueryMethodKey>>()({
     listDownloadHistory: [
       () => ({}),
       (res) => res.items.map(mapCompletedDownloadItem),

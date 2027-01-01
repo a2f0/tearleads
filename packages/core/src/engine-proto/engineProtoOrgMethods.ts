@@ -82,7 +82,7 @@ function mapSetOrgSyncPauseResponse(res: {
 
 export function createOrgProtoBindings() {
   const org = createServiceRpcBinder("org");
-  return org.bind<SyncOrgProtoMethods>({
+  return org.bind<SyncOrgProtoMethods>()({
     abandonPolicyJournal: [
       buildAbandonPolicyJournalRequest,
       (res) => ({ abandoned: res.abandoned }),

@@ -92,6 +92,27 @@ type ServiceMethodEntry<
         ]
       : never);
 
+type ExactRequest<TActual, TExpected> = TActual extends TExpected
+  ? Exclude<keyof TActual, keyof NonNullable<TExpected>> extends never
+    ? TActual
+    : NonNullable<TExpected> &
+        Record<Exclude<keyof TActual, keyof NonNullable<TExpected>>, never>
+  : TExpected;
+
+type CheckedServiceEntries<S extends EngineProtoServiceKey, TEntries> = {
+  readonly [K in keyof TEntries]: K extends RpcMethodKey<S>
+    ? TEntries[K] extends readonly [
+        build: (...args: infer TArgs) => infer TActual,
+        map: infer TMap,
+      ]
+      ? readonly [
+          build: (...args: TArgs) => ExactRequest<TActual, RpcRequest<S, K>>,
+          map: TMap,
+        ]
+      : TEntries[K]
+    : TEntries[K];
+};
+
 type ServiceMethodEntries<S extends EngineProtoServiceKey, TMethods> = {
   readonly [K in keyof TMethods]: TMethods[K] extends (
     ...args: infer TArgs
@@ -202,29 +223,38 @@ export function createServiceRpcBinder<S extends EngineProtoServiceKey>(
   service: S,
 ) {
   return {
-    bind<TMethods>(
-      entries: ServiceMethodEntries<S, TMethods>,
-    ): ProtoMethodBindings<TMethods, S> {
-      const result: Record<string, unknown> = {};
-      for (const key of Object.keys(entries)) {
-        const entry: unknown = Reflect.get(entries, key);
-        result[key] = Array.isArray(entry)
-          ? protoRpc(
-              service,
-              key as RpcMethodKey<S>,
-              entry[0] as (...args: never[]) => RpcRequest<S, RpcMethodKey<S>>,
-              entry[1] as (
-                res: RpcResponse<S, RpcMethodKey<S>>,
-                args: never[],
-              ) => unknown,
-            )
-          : entry;
-      }
-      return result as ProtoMethodBindings<TMethods, S>;
+    bind<TMethods>() {
+      return <const TEntries extends ServiceMethodEntries<S, TMethods>>(
+        entries: TEntries & CheckedServiceEntries<S, TEntries>,
+      ): ProtoMethodBindings<TMethods, S> => {
+        const result: Record<string, unknown> = {};
+        for (const key of Object.keys(entries)) {
+          const entry: unknown = Reflect.get(entries, key);
+          result[key] = Array.isArray(entry)
+            ? protoRpc(
+                service,
+                key as RpcMethodKey<S>,
+                entry[0] as (
+                  ...args: never[]
+                ) => RpcRequest<S, RpcMethodKey<S>>,
+                entry[1] as (
+                  res: RpcResponse<S, RpcMethodKey<S>>,
+                  args: never[],
+                ) => unknown,
+              )
+            : entry;
+        }
+        return result as ProtoMethodBindings<TMethods, S>;
+      };
     },
-    rpc<M extends RpcMethodKey<S>, TArgs extends readonly unknown[], TOut>(
+    rpc<
+      M extends RpcMethodKey<S>,
+      TArgs extends readonly unknown[],
+      TOut,
+      TReq extends RpcRequest<S, M>,
+    >(
       method: M,
-      build: (...args: TArgs) => RpcRequest<S, M>,
+      build: (...args: TArgs) => TReq & ExactRequest<TReq, RpcRequest<S, M>>,
       map: (res: RpcResponse<S, M>, args: NoInfer<TArgs>) => TOut,
     ): ProtoMethodBinding<TArgs, TOut, S> {
       return protoRpc(service, method, build, map);
@@ -233,9 +263,12 @@ export function createServiceRpcBinder<S extends EngineProtoServiceKey>(
       M extends RpcMethodKey<S>,
       TArgs extends readonly unknown[],
       TOut,
+      TReq extends RpcRequest<S, M>,
     >(
       method: M,
-      build: (...args: TArgs) => SecretBuiltRequest<RpcRequest<S, M>>,
+      build: (
+        ...args: TArgs
+      ) => SecretBuiltRequest<TReq & ExactRequest<TReq, RpcRequest<S, M>>>,
       map: (res: RpcResponse<S, M>, args: NoInfer<TArgs>) => TOut,
     ): ProtoMethodBinding<TArgs, TOut, S> {
       return protoSecretRpc(service, method, build, map);
