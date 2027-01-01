@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
+import { brokenCopies } from "./brokenCopies.testUtils";
+import { createSyncResponse } from "./operation/openapi/openApiTestFixtures";
 import * as responses from "./response";
 
 const schemas = Object.entries(responses).flatMap(([name, schema]) =>
@@ -28,6 +30,17 @@ test.each(schemas)(
     }
   },
 );
+
+test("a document sync answer broken at any one place does not throw", () => {
+  const answer = createSyncResponse();
+  expect(responses.isDocumentSyncResponse(answer)).toBe(true);
+  for (const broken of brokenCopies(answer)) {
+    expect(() => responses.isDocumentSyncResponse(broken)).not.toThrow();
+  }
+  expect(responses.isDocumentSyncResponse({ ...answer, pullPage: null })).toBe(
+    false,
+  );
+});
 
 test("a billing status without its seats is refused", () => {
   const result = responses.OrganizationBillingResponseSchema.safeParse({});

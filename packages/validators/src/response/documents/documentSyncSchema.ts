@@ -282,10 +282,7 @@ export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
       MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
     ),
   }).superRefine((response, context) => {
-    if (
-      response.pullPage !== undefined &&
-      response.pullPage.hasMore !== (response.pullPage.nextCursor !== null)
-    ) {
+    if (response.pullPage.hasMore !== (response.pullPage.nextCursor !== null)) {
       context.addIssue({
         code: "custom",
         message: "pull page continuation does not match hasMore",
@@ -293,9 +290,8 @@ export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
       });
     }
     if (
-      response.pullPage !== undefined &&
       (response.pullPage.throughUpdateId === null) !==
-        (response.pullPage.throughUpdateCount === 0)
+      (response.pullPage.throughUpdateCount === 0)
     ) {
       context.addIssue({
         code: "custom",
@@ -305,7 +301,7 @@ export const DocumentSyncResponseSchema = registerJsonSchemaRuntimeRefinements(
     }
     addCommitLsnIssues(response, context);
     addHistoricalContentKeyBundleIssues(response, context);
-  }),
+  }, whenWellFormed),
   [
     documentSyncResponseCommitLsnModeRefinement,
     documentSyncResponseCommitLsnSentinelRefinement,

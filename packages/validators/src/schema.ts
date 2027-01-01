@@ -192,8 +192,9 @@ export function boundedNonEmptyStringSchema(maxLength: number) {
 }
 
 /**
- * For `superRefine`: runs the check only on a value that has the right shape so far. A
- * plain check also runs on a value that was refused, and throws if it reads what is not there.
+ * For `refine` and `superRefine`: runs the check only on a value that has the right
+ * shape so far. A plain check also runs on a value that was refused, and throws if it
+ * reads what is not there.
  */
 export const whenWellFormed = {
   when: ({ issues }: { readonly issues: ReadonlyArray<unknown> }) =>
