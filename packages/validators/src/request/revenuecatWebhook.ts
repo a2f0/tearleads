@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
-import { arraySchema, loosePlainObject, nonEmptyArraySchema } from "../schema";
+import {
+  arraySchema,
+  loosePlainObject,
+  nonEmptyArraySchema,
+  schemaGuard,
+} from "../schema";
 
 const MAX_VALID_DATE_MS = 8_640_000_000_000_000;
 
@@ -111,14 +116,10 @@ export type RevenueCatWebhookRequest = z.infer<
   typeof RevenueCatWebhookRequestSchema
 >;
 
-export function isRevenueCatTransferWebhookEvent(
-  value: unknown,
-): value is RevenueCatTransferWebhookEvent {
-  return RevenueCatTransferWebhookEventSchema.safeParse(value).success;
-}
+export const isRevenueCatTransferWebhookEvent = schemaGuard(
+  RevenueCatTransferWebhookEventSchema,
+);
 
-export function isRevenueCatWebhookRequest(
-  value: unknown,
-): value is RevenueCatWebhookRequest {
-  return RevenueCatWebhookRequestSchema.safeParse(value).success;
-}
+export const isRevenueCatWebhookRequest = schemaGuard(
+  RevenueCatWebhookRequestSchema,
+);

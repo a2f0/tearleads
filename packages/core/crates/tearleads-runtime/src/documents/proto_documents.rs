@@ -20,7 +20,6 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::containers::proto_containers_recovery::usize_to_u64;
 use crate::documents::commands_doc_lifecycle::delete_document_core;
 use crate::documents::commands_document_summaries::list_container_document_summaries_proto;
 use crate::documents::commands_documents::read_document_core;
@@ -43,10 +42,11 @@ use crate::documents::proto_documents_oplog::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_limit,
-    validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, forward_engine_rpcs, require_non_empty, usize_to_u64,
+    validate_opt_limit, validate_opt_non_empty,
 };
 use crate::read_transaction::ReadTransaction;
+use tearleads_proto::message_from;
 
 #[path = "proto_document_copy.rs"]
 mod copy;
@@ -69,25 +69,13 @@ const BACKFILL_SLICES: &[SliceId] = &[SliceId::Explorer, SliceId::Calendar, Slic
 impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<'_, H> {
     type Error = EngineProtoError;
 
-    fn save_document(
-        &mut self,
-        request: SaveDocumentRequest,
-    ) -> Result<SaveDocumentResponse, Self::Error> {
-        handle_save_document(self, &request)
-    }
-
-    fn copy_document(
-        &mut self,
-        request: CopyDocumentRequest,
-    ) -> Result<CopyDocumentResponse, Self::Error> {
-        copy::handle_copy_document(self, &request)
-    }
-
-    fn check_document_files(
-        &mut self,
-        request: CheckDocumentFilesRequest,
-    ) -> Result<CheckDocumentFilesResponse, Self::Error> {
-        files::handle_check_document_files(self, &request)
+    forward_engine_rpcs! { ctx, request;
+        save_document(SaveDocumentRequest) -> SaveDocumentResponse
+            = handle_save_document(ctx, &request);
+        copy_document(CopyDocumentRequest) -> CopyDocumentResponse
+            = copy::handle_copy_document(ctx, &request);
+        check_document_files(CheckDocumentFilesRequest) -> CheckDocumentFilesResponse
+            = files::handle_check_document_files(ctx, &request);
     }
 
     fn read_document(
@@ -96,8 +84,7 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
     ) -> Result<ReadDocumentResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?;
         let read = ReadTransaction::begin(self.host);
-        let out =
-            read_document_core(self.host, local_id).map_err(EngineProtoError::from_cmd_err)?;
+        let out = read_document_core(self.host, local_id)?;
         drop(read);
         let fields = out
             .fields
@@ -136,8 +123,7 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
             request.force,
             only_if,
             extract_blob_override(request.encryption.as_ref()),
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         // The editor of a copy that stays goes on.
         if out.deleted || only_if == LocalCopyCondition::Unspecified {
             let _ = self.state.editing_sessions.close_session(local_id);
@@ -157,8 +143,7 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
     ) -> Result<ListDocumentsResponse, Self::Error> {
         let container_id = require_non_empty(&request.container_id, "containerId")?;
         let mut storage = HostStoragePort::new(self.host);
-        let documents = list_container_document_summaries_proto(&mut storage, container_id)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let documents = list_container_document_summaries_proto(&mut storage, container_id)?;
         Ok(ListDocumentsResponse { documents })
     }
 
@@ -169,7 +154,7 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         let local_id = require_non_empty(&request.local_id, "localId")?;
         let mut storage = HostStoragePort::new(self.host);
         let container_ids = list_shown_document_container_links(&mut storage, local_id)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         Ok(ListDocumentContainerLinksResponse { container_ids })
     }
 
@@ -187,7 +172,7 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
             request.include_payloads,
             limit,
         )
-        .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        .map_err(crate::cmd_errors::repo_err)?;
         let updates = rows
             .into_iter()
             .map(|u| {
@@ -207,25 +192,13 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         Ok(ListDocumentHistoryResponse { updates })
     }
 
-    fn purge_document(
-        &mut self,
-        request: PurgeDocumentRequest,
-    ) -> Result<PurgeDocumentResponse, Self::Error> {
-        handle_purge_document(self, &request)
-    }
-
-    fn relink_document(
-        &mut self,
-        request: RelinkDocumentRequest,
-    ) -> Result<RelinkDocumentResponse, Self::Error> {
-        handle_relink_document(self, &request)
-    }
-
-    fn restore_document_content(
-        &mut self,
-        request: RestoreDocumentContentRequest,
-    ) -> Result<RestoreDocumentContentResponse, Self::Error> {
-        handle_restore_document_content(self, &request)
+    forward_engine_rpcs! { ctx, request;
+        purge_document(PurgeDocumentRequest) -> PurgeDocumentResponse
+            = handle_purge_document(ctx, &request);
+        relink_document(RelinkDocumentRequest) -> RelinkDocumentResponse
+            = handle_relink_document(ctx, &request);
+        restore_document_content(RestoreDocumentContentRequest) -> RestoreDocumentContentResponse
+            = handle_restore_document_content(ctx, &request);
     }
 
     fn run_index_backfill_batch(
@@ -251,8 +224,7 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
             &mut self.state.editing_sessions,
             batch_limit,
             after_cursor,
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         if res.processed_documents > 0
             || res.processed_containers > 0
             || res.pruned_document_orphans > 0
@@ -260,17 +232,14 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         {
             self.state.bump_slices(BACKFILL_SLICES);
         }
-        Ok(RunIndexBackfillBatchResponse {
-            processed_documents: usize_to_u64(res.processed_documents),
-            failed_documents: usize_to_u64(res.failed_documents),
-            processed_containers: usize_to_u64(res.processed_containers),
-            pruned_document_orphans: usize_to_u64(res.pruned_document_orphans),
-            pruned_container_orphans: usize_to_u64(res.pruned_container_orphans),
-            remaining_documents: usize_to_u64(res.remaining_documents),
-            remaining_containers: usize_to_u64(res.remaining_containers),
-            next_document_cursor: res.next_document_cursor,
-            done: res.done,
-        })
+        Ok(message_from!(res => RunIndexBackfillBatchResponse {
+            next_document_cursor, done;
+            usize_to_u64(
+                processed_documents, failed_documents, processed_containers,
+                pruned_document_orphans, pruned_container_orphans, remaining_documents,
+                remaining_containers,
+            )
+        }))
     }
 
     fn inspect_document_blame(
@@ -296,8 +265,7 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
             app_kind,
             max_characters,
             stop_index,
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         Ok(InspectDocumentBlameResponse {
             local_id: local_id.to_owned(),
             stop_count: usize_to_u64(stop_count),
@@ -306,45 +274,18 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         })
     }
 
-    fn list_document_attribution(
-        &mut self,
-        request: ListDocumentAttributionRequest,
-    ) -> Result<ListDocumentAttributionResponse, Self::Error> {
-        handle_list_document_attribution(self, &request)
-    }
-
-    fn inspect_field_history(
-        &mut self,
-        request: InspectFieldHistoryRequest,
-    ) -> Result<InspectFieldHistoryResponse, Self::Error> {
-        handle_inspect_field_history(self, &request)
-    }
-
-    fn inspect_row_history(
-        &mut self,
-        request: InspectRowHistoryRequest,
-    ) -> Result<InspectRowHistoryResponse, Self::Error> {
-        handle_inspect_row_history(self, &request)
-    }
-
-    fn inspect_deleted_regions(
-        &mut self,
-        request: InspectDeletedRegionsRequest,
-    ) -> Result<InspectDeletedRegionsResponse, Self::Error> {
-        handle_inspect_deleted_regions(self, &request)
-    }
-
-    fn inspect_deleted_rows(
-        &mut self,
-        request: InspectDeletedRowsRequest,
-    ) -> Result<InspectDeletedRowsResponse, Self::Error> {
-        handle_inspect_deleted_rows(self, &request)
-    }
-
-    fn verify_provenance_bundle(
-        &mut self,
-        request: VerifyProvenanceBundleRequest,
-    ) -> Result<VerifyProvenanceBundleResponse, Self::Error> {
-        handle_verify_provenance_bundle(self, &request)
+    forward_engine_rpcs! { ctx, request;
+        list_document_attribution(ListDocumentAttributionRequest) -> ListDocumentAttributionResponse
+            = handle_list_document_attribution(ctx, &request);
+        inspect_field_history(InspectFieldHistoryRequest) -> InspectFieldHistoryResponse
+            = handle_inspect_field_history(ctx, &request);
+        inspect_row_history(InspectRowHistoryRequest) -> InspectRowHistoryResponse
+            = handle_inspect_row_history(ctx, &request);
+        inspect_deleted_regions(InspectDeletedRegionsRequest) -> InspectDeletedRegionsResponse
+            = handle_inspect_deleted_regions(ctx, &request);
+        inspect_deleted_rows(InspectDeletedRowsRequest) -> InspectDeletedRowsResponse
+            = handle_inspect_deleted_rows(ctx, &request);
+        verify_provenance_bundle(VerifyProvenanceBundleRequest) -> VerifyProvenanceBundleResponse
+            = handle_verify_provenance_bundle(ctx, &request);
     }
 }

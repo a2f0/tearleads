@@ -16,13 +16,13 @@ use tearleads_proto::engine::v1::{
     completed_download_item, pending_download_item, search_result_item,
 };
 
-use crate::containers::proto_containers_recovery::usize_to_u64;
-use crate::proto_dispatch::{EngineProtoError, validate_opt_non_empty};
+use crate::proto_dispatch::{EngineProtoError, usize_to_u64, validate_opt_non_empty};
 use crate::queries::commands_calendar_queries::{CalendarItemJoined, CalendarSourceRow};
 use crate::queries::commands_contacts::ContactIdentityCandidateRow;
 use crate::queries::commands_query_scope::ParsedScopeParams;
 use crate::queries::commands_search::{SearchResultItemCore, SearchSortDirCore, SearchSortKeyCore};
 use crate::sync::sync_download_history::CompletedDownloadItem;
+use tearleads_proto::message_from;
 
 pub(crate) fn decode_opt_offset(offset: Option<u64>) -> Result<usize, EngineProtoError> {
     offset
@@ -173,68 +173,38 @@ pub(crate) fn decode_search_sort(
 }
 
 pub(crate) fn encode_calendar_source_proto(s: CalendarSourceRow) -> CalendarSourceSummary {
-    CalendarSourceSummary {
-        local_id: s.local_id,
-        document_id: s.document_id,
-        container_id: s.container_id,
-        container_name: s.container_name,
-        organization_id: s.organization_id,
-        title: s.title,
-        color: s.color,
-        description: s.description,
-        time_zone: s.time_zone,
-        can_write: s.can_write,
-        linked_container_count: s.linked_container_count,
-        updated_at: s.updated_at,
-    }
+    message_from!(s => CalendarSourceSummary {
+        local_id, document_id, container_id, container_name, organization_id, title, color,
+        description, time_zone, can_write, linked_container_count, updated_at,
+    })
 }
 
 pub(crate) fn encode_calendar_item_proto(it: CalendarItemJoined) -> CalendarItem {
-    CalendarItem {
-        local_id: it.item.local_id,
-        item_key: it.item.item_key,
-        category: it.item.category,
-        title: it.item.title,
-        all_day: it.item.all_day,
-        start_date: it.item.start_date,
-        start_time: it.item.start_time,
-        end_date: it.item.end_date,
-        end_time: it.item.end_time,
-        location: it.item.location,
+    message_from!(it.item => CalendarItem {
+        local_id, item_key, category, title, all_day, start_date, start_time, end_date, end_time,
+        location,
         container_id: it.container_id,
         document_id: it.document_id,
-        row_id: it.item.row_id,
+        row_id,
         can_write: it.can_write,
-        notes: it.item.notes,
-        time_zone: it.item.time_zone,
-        repeat: it.item.repeat,
+        notes, time_zone, repeat,
         repeat_rule: it.repeat_rule,
-        repeat_interval: it.item.repeat_interval,
-        repeat_until: it.item.repeat_until,
+        repeat_interval, repeat_until,
         exdates: it.exdates,
         calendar_color: it.calendar_color,
         document_kind: it.document_kind,
         document_title: it.document_title,
         updated_at: it.updated_at,
-    }
+    })
 }
 
 pub(crate) fn encode_identity_candidate_proto(
     r: ContactIdentityCandidateRow,
 ) -> ContactIdentityCandidate {
-    ContactIdentityCandidate {
-        local_id: r.local_id,
-        document_id: r.document_id,
-        container_id: r.container_id,
-        recovery_document_id: r.recovery_document_id,
-        user_id: r.user_id,
-        first_name: r.first_name,
-        last_name: r.last_name,
-        nickname: r.nickname,
-        encapsulation_public_key: r.encapsulation_public_key,
-        is_self: r.is_self,
-        updated_at: r.updated_at,
-    }
+    message_from!(r => ContactIdentityCandidate {
+        local_id, document_id, container_id, recovery_document_id, user_id, first_name, last_name,
+        nickname, encapsulation_public_key, is_self, updated_at,
+    })
 }
 
 pub(crate) fn encode_pending_download_proto(
@@ -359,14 +329,11 @@ pub(crate) fn encode_search_documents_response(
             }
             SearchResultItemCore::Container(c) => {
                 items.push(SearchResultItem {
-                    item: Some(search_result_item::Item::Container(ContainerSearchItem {
-                        id: c.id,
-                        parent_id: c.parent_id,
-                        organization_id: c.organization_id,
-                        title: c.title,
-                        icon: c.icon,
-                        updated_at: c.updated_at,
-                    })),
+                    item: Some(search_result_item::Item::Container(
+                        message_from!(c => ContainerSearchItem {
+                            id, parent_id, organization_id, title, icon, updated_at,
+                        }),
+                    )),
                 });
             }
         }

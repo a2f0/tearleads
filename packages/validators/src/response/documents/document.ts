@@ -4,6 +4,7 @@ import {
   loosePlainObject,
   nonEmptyStringSchema,
   nonNegativeIntegerSchema,
+  schemaGuard,
 } from "../../schema";
 import { EffectiveAccessLevelSchema } from "../accessLevel";
 import { ReferencedPrincipalStateResponseSchema } from "../principalReference";
@@ -72,8 +73,6 @@ export type ListContainerDocumentsResponse = z.infer<
   typeof ListContainerDocumentsResponseSchema
 >;
 
-export function isListContainerDocumentsResponse(
-  value: unknown,
-): value is ListContainerDocumentsResponse {
-  return ListContainerDocumentsResponseSchema.safeParse(value).success;
-}
+export const isListContainerDocumentsResponse = schemaGuard(
+  ListContainerDocumentsResponseSchema,
+);

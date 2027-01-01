@@ -81,7 +81,6 @@ impl std::fmt::Debug for DeviceStateSigner<'_> {
 }
 
 /// Inputs for authoring a signed, self-verified `UserDeviceStateBundle`.
-#[derive(Debug)]
 pub struct AuthorDeviceStateInput<'a> {
     /// User `UUIDv4`.
     pub user_id: &'a str,
@@ -108,6 +107,12 @@ pub struct AuthorDeviceStateInput<'a> {
     /// Canonical ISO-8601 `signedAt` timestamp.
     pub signed_at: &'a str,
 }
+
+tearleads_core::debug_fields! { |it| AuthorDeviceStateInput<'_> {
+    user_id, root_signing_public_key, root_recovery_public_key, previous, add_devices,
+    remove_device_ids, update_device_labels, update_device_descriptors,
+    key_epoch_secrets = format!("[{} redacted]", it.key_epoch_secrets.len()), signer, signed_at
+} }
 
 /// Prior verified chain state needed to author a successor transition.
 #[derive(Debug)]

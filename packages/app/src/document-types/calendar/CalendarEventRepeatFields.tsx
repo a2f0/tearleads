@@ -1,23 +1,22 @@
-import {
-  CALENDAR_REPEAT_OPTIONS,
-  type CalendarEventDraft,
-} from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
+import { CALENDAR_REPEAT_OPTIONS } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
 import { withoutExcludedOccurrenceDate } from "@tearleads/app-domain/document-types/calendar/calendarEventOverrides";
 import { isDocumentCalendarRecurrence } from "@tearleads/client-sdk";
 import {
   MiniAppButton,
-  MiniAppInput,
   MiniAppSelect,
 } from "../../components/mini-app/MiniAppLayout";
+import {
+  type CalendarEventFieldsProps,
+  CalendarFormField,
+  CalendarFormInput,
+} from "./CalendarFormParts";
 
-export function CalendarEventRepeatFields(params: {
-  disabled: boolean;
-  draft: CalendarEventDraft;
-  idPrefix: string;
-  onPatch: (patch: Partial<CalendarEventDraft>) => void;
-  onRepeatIntervalTextChange: (value: string) => void;
-  repeatIntervalText: string;
-}) {
+export function CalendarEventRepeatFields(
+  params: CalendarEventFieldsProps & {
+    onRepeatIntervalTextChange: (value: string) => void;
+    repeatIntervalText: string;
+  },
+) {
   const {
     disabled,
     draft,
@@ -29,11 +28,7 @@ export function CalendarEventRepeatFields(params: {
   return (
     <>
       <div className="calendar-event-form-row">
-        <label
-          className="calendar-event-form-field"
-          htmlFor={`${idPrefix}-repeat`}
-        >
-          <span>Repeat</span>
+        <CalendarFormField id={`${idPrefix}-repeat`} label="Repeat">
           <MiniAppSelect
             id={`${idPrefix}-repeat`}
             disabled={disabled}
@@ -58,43 +53,29 @@ export function CalendarEventRepeatFields(params: {
               </option>
             ))}
           </MiniAppSelect>
-        </label>
+        </CalendarFormField>
         {draft.repeat !== "" ? (
           <>
-            <label
-              className="calendar-event-form-field"
-              htmlFor={`${idPrefix}-repeat-interval`}
-            >
-              <span>Every</span>
-              <MiniAppInput
-                id={`${idPrefix}-repeat-interval`}
-                disabled={disabled}
-                inputMode="numeric"
-                max={999}
-                min={1}
-                onChange={(event) =>
-                  onRepeatIntervalTextChange(event.target.value)
-                }
-                type="number"
-                value={repeatIntervalText}
-              />
-            </label>
-            <label
-              className="calendar-event-form-field"
-              htmlFor={`${idPrefix}-repeat-until`}
-            >
-              <span>Repeat Until</span>
-              <MiniAppInput
-                id={`${idPrefix}-repeat-until`}
-                disabled={disabled}
-                min={draft.startDate || undefined}
-                onChange={(event) =>
-                  onPatch({ repeatUntil: event.target.value })
-                }
-                type="date"
-                value={draft.repeatUntil}
-              />
-            </label>
+            <CalendarFormInput
+              id={`${idPrefix}-repeat-interval`}
+              disabled={disabled}
+              inputMode="numeric"
+              label="Every"
+              max={999}
+              min={1}
+              onValue={onRepeatIntervalTextChange}
+              type="number"
+              value={repeatIntervalText}
+            />
+            <CalendarFormInput
+              id={`${idPrefix}-repeat-until`}
+              disabled={disabled}
+              label="Repeat Until"
+              min={draft.startDate || undefined}
+              onValue={(repeatUntil) => onPatch({ repeatUntil })}
+              type="date"
+              value={draft.repeatUntil}
+            />
           </>
         ) : null}
       </div>

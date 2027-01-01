@@ -1,14 +1,13 @@
 import type { z } from "zod";
 import { ContainerSystemSlotSchema } from "../containerSystemSlot";
 import { containerCreateMetadataSeedRefinement } from "../documentCreateSeedRefinements";
-import { registerJsonSchemaRuntimeRefinements } from "../jsonSchema";
-import { loosePlainObject } from "../schema";
+import { refinedSchema } from "../jsonSchema";
+import { loosePlainObject, schemaGuard } from "../schema";
 import { ContainerMutationRequestSchema } from "./container";
 import { DocumentCreateBaseRequestSchema } from "./document";
 import {
   DocumentCreateSeedRequestSchema,
-  refineCreateSeedSync,
-  refineSingleUpdateSeed,
+  refineDocumentSeed,
 } from "./documentCreateSeed";
 
 export const containerCreateWithMetadataDocumentRequestShape = {
@@ -22,35 +21,26 @@ export const containerCreateWithMetadataDocumentRequestShape = {
  * in the create transaction exactly as organization provisioning commits a
  * system container's metadata seed.
  */
-export const ContainerCreateWithMetadataDocumentRequestSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      ...containerCreateWithMetadataDocumentRequestShape,
-      initialMetadataSync: DocumentCreateSeedRequestSchema.optional(),
-    }).superRefine((value, context) => {
-      refineSingleUpdateSeed(value.initialMetadataSync, context, {
-        message:
-          "container create metadata seed requires one update and no container rekeys",
-        path: "initialMetadataSync",
-      });
-      if (typeof value.metadataDocument === "object")
-        refineCreateSeedSync(
-          value.metadataDocument,
-          value.initialMetadataSync,
-          context,
-          { path: "initialMetadataSync", withinSyncLimit: true },
-        );
-    }),
-    [containerCreateMetadataSeedRefinement],
-  );
+export const ContainerCreateWithMetadataDocumentRequestSchema = refinedSchema(
+  loosePlainObject({
+    ...containerCreateWithMetadataDocumentRequestShape,
+    initialMetadataSync: DocumentCreateSeedRequestSchema.optional(),
+  }),
+  [containerCreateMetadataSeedRefinement],
+  (value, context) => {
+    refineDocumentSeed(
+      value.metadataDocument,
+      value.initialMetadataSync,
+      context,
+      { carrier: "container create metadata", path: "initialMetadataSync" },
+    );
+  },
+);
 
 export type ContainerCreateWithMetadataDocumentRequest = z.infer<
   typeof ContainerCreateWithMetadataDocumentRequestSchema
 >;
 
-export function isContainerCreateWithMetadataDocumentRequest(
-  value: unknown,
-): value is ContainerCreateWithMetadataDocumentRequest {
-  return ContainerCreateWithMetadataDocumentRequestSchema.safeParse(value)
-    .success;
-}
+export const isContainerCreateWithMetadataDocumentRequest = schemaGuard(
+  ContainerCreateWithMetadataDocumentRequestSchema,
+);

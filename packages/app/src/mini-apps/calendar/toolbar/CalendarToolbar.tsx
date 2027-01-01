@@ -9,6 +9,7 @@ import {
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import { SearchQueryInput } from "../../shared/search/SearchQueryInput";
+import { CalendarSegmentedControl } from "../CalendarSegmentedControl";
 import { CALENDAR_LABELS } from "../labels";
 import type {
   CalendarViewMode,
@@ -17,13 +18,13 @@ import type {
 import { formatCalendarHeading } from "../model/calendarViewModel";
 
 const VIEW_OPTIONS: ReadonlyArray<{
-  readonly id: CalendarViewMode;
   readonly label: string;
+  readonly value: CalendarViewMode;
 }> = [
-  { id: "month", label: "Month" },
-  { id: "week", label: "Week" },
-  { id: "day", label: "Day" },
-  { id: "agenda", label: "Agenda" },
+  { label: "Month", value: "month" },
+  { label: "Week", value: "week" },
+  { label: "Day", value: "day" },
+  { label: "Agenda", value: "agenda" },
 ];
 
 export function CalendarToolbar(params: {
@@ -98,23 +99,12 @@ export function CalendarToolbar(params: {
           placeholder={CALENDAR_LABELS.searchPlaceholder}
           query={searchQuery}
         />
-        <fieldset aria-label="Calendar view" className="calendar-segmented">
-          {VIEW_OPTIONS.map((option) => (
-            <button
-              key={option.id}
-              aria-pressed={view === option.id}
-              className={
-                view === option.id
-                  ? "calendar-segmented-btn calendar-segmented-btn--active"
-                  : "calendar-segmented-btn"
-              }
-              onClick={() => onSelectView(option.id)}
-              type="button"
-            >
-              {option.label}
-            </button>
-          ))}
-        </fieldset>
+        <CalendarSegmentedControl
+          label="Calendar view"
+          onChange={onSelectView}
+          options={VIEW_OPTIONS}
+          value={view}
+        />
         {hasWritableCalendar ? (
           <MiniAppButton onClick={onCreateEvent} type="button" withIcon>
             <PlusIcon aria-hidden size={16} />

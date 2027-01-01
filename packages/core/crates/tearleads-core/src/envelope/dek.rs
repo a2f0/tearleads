@@ -21,13 +21,15 @@ use crate::{CoreError, encode_lower_hex};
 const ML_KEM1024_PUBLIC_KEY_OFFSET: usize = 1536;
 
 /// One recipient of a wrapped key.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct DekRecipient<'a> {
     /// The recipient's ML-KEM-1024 public key.
     pub public_key: &'a [u8],
     /// The 32-byte seed for this recipient's encapsulation.
     pub encapsulation_seed: &'a [u8],
 }
+
+crate::debug_fields! { DekRecipient<'_> { public_key, encapsulation_seed: "[REDACTED]" } }
 
 /// A key wrapped for one recipient.
 #[derive(Debug, Clone, PartialEq, Eq)]

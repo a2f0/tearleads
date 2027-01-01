@@ -51,7 +51,7 @@ impl DeviceEnrollmentStatus {
 }
 
 /// Persisted device enrollment record in `user_device_enrollments`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UserDeviceEnrollment {
     /// Canonical API authority URL.
     pub identity_trust_domain: String,
@@ -78,6 +78,13 @@ pub struct UserDeviceEnrollment {
     /// ISO-8601 timestamp when last updated.
     pub updated_at: String,
 }
+
+tearleads_core::debug_fields! { UserDeviceEnrollment {
+    identity_trust_domain, user_id, status, device_id, signing_public_key,
+    signing_private_key: "[REDACTED]", encapsulation_public_key,
+    encapsulation_secret_key: "[REDACTED]", key_epoch_secrets: "[REDACTED]", chain_version,
+    chain_state_hash, updated_at
+} }
 
 impl UserDeviceEnrollment {
     /// Overwrites the secret keys in memory.

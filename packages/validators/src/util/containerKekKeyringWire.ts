@@ -18,12 +18,31 @@ export const SEALED_CONTAINER_KEK_KEYRING_HEADER_BYTES = 8;
 export const SEALED_CONTAINER_KEK_KEYRING_ENTRY_BYTES = 64;
 export const SEALED_CONTAINER_KEK_KEYRING_AEAD_OVERHEAD_BYTES = 16;
 
-export function sealedContainerKekKeyringBytes(keyEpoch: number): number {
+/**
+ * The exact sealed length of a keyring that holds `keyEpoch - 1` predecessors:
+ * its header, one entry each, and the AEAD tag.
+ */
+export function sealedKeyringBytes(
+  keyEpoch: number,
+  layout: {
+    readonly aeadOverheadBytes: number;
+    readonly entryBytes: number;
+    readonly headerBytes: number;
+  },
+): number {
   return (
-    SEALED_CONTAINER_KEK_KEYRING_HEADER_BYTES +
-    (keyEpoch - 1) * SEALED_CONTAINER_KEK_KEYRING_ENTRY_BYTES +
-    SEALED_CONTAINER_KEK_KEYRING_AEAD_OVERHEAD_BYTES
+    layout.headerBytes +
+    (keyEpoch - 1) * layout.entryBytes +
+    layout.aeadOverheadBytes
   );
+}
+
+export function sealedContainerKekKeyringBytes(keyEpoch: number): number {
+  return sealedKeyringBytes(keyEpoch, {
+    aeadOverheadBytes: SEALED_CONTAINER_KEK_KEYRING_AEAD_OVERHEAD_BYTES,
+    entryBytes: SEALED_CONTAINER_KEK_KEYRING_ENTRY_BYTES,
+    headerBytes: SEALED_CONTAINER_KEK_KEYRING_HEADER_BYTES,
+  });
 }
 
 /** Parse ceiling: the base64 length of a keyring sealed at the epoch cap. */

@@ -8,6 +8,7 @@ import {
 import {
   loosePlainObject,
   nonEmptyStringSchema,
+  reportIssue,
   uuidStringSchema,
 } from "../schema";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
@@ -27,7 +28,7 @@ const DIGITS_PATTERN = /^\d+$/u;
 const recoverableAttachmentsPageLimitSchema = registerJsonSchemaFragment(
   z.union([z.number(), z.string()]).superRefine((value, context) => {
     if (typeof value === "string" && !DIGITS_PATTERN.test(value)) {
-      context.addIssue({ code: "custom", message: "Invalid limit" });
+      reportIssue(context, "Invalid limit");
       return;
     }
     const parsed = Number(value);
@@ -36,7 +37,7 @@ const recoverableAttachmentsPageLimitSchema = registerJsonSchemaFragment(
       parsed < 1 ||
       parsed > MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE
     ) {
-      context.addIssue({ code: "custom", message: "Invalid limit" });
+      reportIssue(context, "Invalid limit");
     }
   }),
   {

@@ -24,7 +24,6 @@ use zeroize::Zeroizing;
 use crate::auth::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::org::commands_remote_org::OrgWorkflowSpec;
-use crate::remote::commands_remote::RemoteTapeRawOutput;
 use crate::remote::commands_remote_dispatch::{
     TapeDispatchPorts, TapeStepInput, dispatch_tape_spec,
 };
@@ -38,6 +37,7 @@ use crate::remote::remote_tape::{
 use crate::remote::remote_tape_transparency::{
     run_in_transparency_savepoint, settle_rolled_back_taped_violations,
 };
+use crate::sync::proto_sync_helpers::SyncStepOutput;
 use crate::sync::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync::sync_runtime::WasmSyncRuntime;
 
@@ -159,7 +159,7 @@ impl WasmSyncRuntime {
         host: &H,
         start: RemoteWorkflowStart,
         policy: WorkflowExecutionPolicy,
-    ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    ) -> Result<SyncStepOutput, (&'static str, String)> {
         let requires_session = policy.requires_session();
         self.ensure_remote_session(requires_session)?;
         let mut effects = Vec::new();

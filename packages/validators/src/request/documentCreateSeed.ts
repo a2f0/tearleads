@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { arraySchema, loosePlainObject } from "../schema";
+import { arraySchema, loosePlainObject, reportIssue } from "../schema";
 import { MAX_CONTAINER_PATH_LENGTH } from "../util/containerLimits";
 import {
   MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
@@ -101,11 +101,7 @@ export function refineSingleUpdateSeed(
     seed.outgoingUpdates.length !== 1 ||
     (Array.isArray(rekeys) && rekeys.length !== 0)
   ) {
-    context.addIssue({
-      code: "custom",
-      message: issue.message,
-      path: [issue.path],
-    });
+    reportIssue(context, issue.message, issue.path);
   }
 }
 
@@ -129,11 +125,11 @@ export function refineSeedWithinSyncRequestLimit(
     bytes = Number.POSITIVE_INFINITY;
   }
   if (bytes > MAX_DOCUMENT_SYNC_REQUEST_BYTES) {
-    context.addIssue({
-      code: "custom",
-      message: `create seed exceeds ${MAX_DOCUMENT_SYNC_REQUEST_BYTES} serialized bytes`,
-      path: [path],
-    });
+    reportIssue(
+      context,
+      `create seed exceeds ${MAX_DOCUMENT_SYNC_REQUEST_BYTES} serialized bytes`,
+      path,
+    );
   }
 }
 
@@ -163,24 +159,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Holds a create's seed to its update alone and the sync it stands for to the
  * checks a standalone sync request gets: it must parse as a document sync
- * (unique update ids, an authorizing path for the write)
- * and, `withinSyncLimit`, serialize within the sync request limit. The
- * refinement also runs over values whose fields already failed, so it builds
- * that sync only from a well-formed, bounded seed and create.
+ * (unique update ids, an authorizing path for the write) and serialize within
+ * the sync request limit. The refinement also runs over values whose fields
+ * already failed, so it builds that sync only from a well-formed, bounded seed
+ * and create.
  */
-export function refineCreateSeedSync(
+function refineCreateSeedSync(
   create: unknown,
   seed: unknown,
   context: z.RefinementCtx,
-  issue: { readonly path: string; readonly withinSyncLimit: boolean },
+  path: string,
 ): void {
   if (!isRecord(seed)) return;
   if (SEED_SYNC_ONLY_FIELDS.some((field) => Object.hasOwn(seed, field))) {
-    context.addIssue({
-      code: "custom",
-      message: "a create seed carries its update alone",
-      path: [issue.path],
-    });
+    reportIssue(context, "a create seed carries its update alone", path);
     return;
   }
   if (!isRecord(create)) return;
@@ -205,14 +197,29 @@ export function refineCreateSeedSync(
     parsedSeed.data,
   );
   if (!DocumentSyncRequestSchema.safeParse(sync).success) {
-    context.addIssue({
-      code: "custom",
-      message:
-        "create seed does not form a valid document sync with the create's content-key bundle and target path",
-      path: [issue.path],
-    });
+    reportIssue(
+      context,
+      "create seed does not form a valid document sync with the create's content-key bundle and target path",
+      path,
+    );
     return;
   }
-  if (issue.withinSyncLimit)
-    refineSeedWithinSyncRequestLimit(sync, context, issue.path);
+  refineSeedWithinSyncRequestLimit(sync, context, path);
+}
+
+/**
+ * Checks the seed of a document that is created in the request it comes with:
+ * one update, which its create's keys and path make a valid sync.
+ */
+export function refineDocumentSeed(
+  create: unknown,
+  seed: DocumentCreateSeedRequest | undefined,
+  context: z.RefinementCtx,
+  issue: { readonly carrier: string; readonly path: string },
+): void {
+  refineSingleUpdateSeed(seed, context, {
+    message: `${issue.carrier} seed requires one update and no container rekeys`,
+    path: issue.path,
+  });
+  refineCreateSeedSync(create, seed, context, issue.path);
 }

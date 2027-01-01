@@ -3,12 +3,13 @@ import {
   documentSyncResponseCommitLsnModeRefinement,
   documentSyncResponseCommitLsnSentinelRefinement,
 } from "../documentSyncRefinements";
-import {
-  registerJsonSchemaFragment,
-  registerJsonSchemaRuntimeRefinements,
-} from "../jsonSchema";
+import { refinedSchema, registerJsonSchemaFragment } from "../jsonSchema";
 import { organizationProvisioningCommittedUpdateIdsRefinement } from "../organizationProvisioningRefinements";
-import { authChallengeHexStringSchema, loosePlainObject } from "../schema";
+import {
+  authChallengeHexStringSchema,
+  loosePlainObject,
+  schemaGuard,
+} from "../schema";
 import { isWalLsnString, WAL_LSN_PATTERN } from "../util/walLsn";
 import { addCommitLsnIssues } from "./documents/documentSyncSchema";
 import {
@@ -36,25 +37,22 @@ export const registrationCommitCheckpointRefinements = [
   documentSyncResponseCommitLsnSentinelRefinement,
 ] as const;
 
-export const RegistrationResponseSchema = registerJsonSchemaRuntimeRefinements(
+export const RegistrationResponseSchema = refinedSchema(
   loosePlainObject({
     ...organizationProvisioningResponseShape,
     ...registrationCommitCheckpointShape,
     challenge: authChallengeHexStringSchema,
-  }).superRefine((value, context) => {
-    addCommittedUpdateIdIssues(value, context);
-    addCommitLsnIssues(value, context);
   }),
   [
     organizationProvisioningCommittedUpdateIdsRefinement,
     ...registrationCommitCheckpointRefinements,
   ],
+  (value, context) => {
+    addCommittedUpdateIdIssues(value, context);
+    addCommitLsnIssues(value, context);
+  },
 );
 
 export type RegistrationResponse = z.infer<typeof RegistrationResponseSchema>;
 
-export function isRegistrationResponse(
-  value: unknown,
-): value is RegistrationResponse {
-  return RegistrationResponseSchema.safeParse(value).success;
-}
+export const isRegistrationResponse = schemaGuard(RegistrationResponseSchema);

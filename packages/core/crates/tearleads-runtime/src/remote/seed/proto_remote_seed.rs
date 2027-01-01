@@ -12,22 +12,22 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::containers::proto_containers_recovery::usize_to_u64;
 use crate::documents::proto_documents_encode::extract_blob_override;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u64, validate_opt_non_empty,
 };
 use crate::remote::seed::commands_seed::{
     SeedLocalCommonCore, build_memory_assets_raw, require_local_seeding_enabled,
     seed_local_continuity_core, seed_local_sync_refusals_core, seed_verify_local_core,
 };
+use tearleads_proto::message_from;
 
 pub(crate) fn seed_local_continuity<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     mut request: SeedLocalContinuityRequest,
 ) -> Result<SeedLocalContinuityResponse, EngineProtoError> {
-    require_local_seeding_enabled(ctx.state).map_err(EngineProtoError::from_cmd_err)?;
+    require_local_seeding_enabled(ctx.state)?;
     let organization_id = require_non_empty(&request.organization_id, "organizationId")?.to_owned();
     let root_id = require_non_empty(&request.root_id, "rootId")?.to_owned();
     let writer_user_id = require_non_empty(&request.writer_user_id, "writerUserId")?.to_owned();
@@ -45,8 +45,7 @@ pub(crate) fn seed_local_continuity<H: EngineHostCallbacks>(
         validate_opt_non_empty(request.reference_date.as_deref(), "referenceDate")?
             .map(str::to_owned);
     let raw_assets = std::mem::take(&mut request.assets);
-    let assets = build_memory_assets_raw(raw_assets.len(), raw_assets)
-        .map_err(EngineProtoError::from_cmd_err)?;
+    let assets = build_memory_assets_raw(raw_assets.len(), raw_assets)?;
     let r = seed_local_continuity_core(
         ctx.host,
         ctx.state,
@@ -62,23 +61,17 @@ pub(crate) fn seed_local_continuity<H: EngineHostCallbacks>(
             assets,
             blob_override: extract_blob_override(request.encryption.as_ref()),
         },
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
+    )?;
     ctx.state.editing_sessions.clear();
     ctx.state.bump_slices(&SliceId::ALL);
-    Ok(SeedLocalContinuityResponse {
-        dataset_sha256: r.dataset_sha256,
-        contacts_container_id: r.contacts_container_id,
-        documents_created: usize_to_u64(r.documents_created),
-        documents_skipped_existing: usize_to_u64(r.documents_skipped_existing),
-        documents_skipped_purged: usize_to_u64(r.documents_skipped_purged),
-        folders_created: usize_to_u64(r.folders_created),
-        folders_existing: usize_to_u64(r.folders_existing),
-        folders_left: usize_to_u64(r.folders_left),
-        attachments_written: usize_to_u64(r.attachments_written),
-        note_additions_applied: usize_to_u64(r.note_additions_applied),
-        file_additions_applied: usize_to_u64(r.file_additions_applied),
-    })
+    Ok(message_from!(r => SeedLocalContinuityResponse {
+        dataset_sha256, contacts_container_id;
+        usize_to_u64(
+            documents_created, documents_skipped_existing, documents_skipped_purged,
+            folders_created, folders_existing, folders_left, attachments_written,
+            note_additions_applied, file_additions_applied,
+        )
+    }))
 }
 
 pub(crate) fn seed_local_sync_refusals<H: EngineHostCallbacks>(
@@ -104,18 +97,15 @@ pub(crate) fn seed_local_sync_refusals<H: EngineHostCallbacks>(
         target_folder_id,
         &request.signing_private_key,
         include_notice,
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
+    )?;
     ctx.state.editing_sessions.clear();
     ctx.state.bump_slices(&SliceId::ALL);
-    Ok(SeedLocalSyncRefusalsResponse {
+    Ok(message_from!(r => SeedLocalSyncRefusalsResponse {
         blocked_container_create_ids: Some(BlockedContainerCreateIds {
             foreign_parent: r.blocked_container_create_ids.foreign_parent,
             path_too_deep: r.blocked_container_create_ids.path_too_deep,
         }),
-        detached_organization_id: r.detached_organization_id,
-        detached_pending_folder_move_id: r.detached_pending_folder_move_id,
-        detached_retained_folder_id: r.detached_retained_folder_id,
+        detached_organization_id, detached_pending_folder_move_id, detached_retained_folder_id,
         document_local_ids: Some(SeedRefusalDocumentLocalIds {
             active_orphan: r.document_local_ids.active_orphan,
             detached_orphan: r.document_local_ids.detached_orphan,
@@ -130,8 +120,8 @@ pub(crate) fn seed_local_sync_refusals<H: EngineHostCallbacks>(
             write_access_denied: r.document_local_ids.write_access_denied,
         }),
         fixture_count: usize_to_u64(r.fixture_count),
-        notice_id: r.notice_id,
-    })
+        notice_id,
+    }))
 }
 
 pub(crate) fn seed_verify_local<H: EngineHostCallbacks>(
@@ -156,8 +146,7 @@ pub(crate) fn seed_verify_local<H: EngineHostCallbacks>(
     )?
     .map(str::to_owned);
     let raw_assets = std::mem::take(&mut request.assets);
-    let assets = build_memory_assets_raw(raw_assets.len(), raw_assets)
-        .map_err(EngineProtoError::from_cmd_err)?;
+    let assets = build_memory_assets_raw(raw_assets.len(), raw_assets)?;
     let r = seed_verify_local_core(
         ctx.host,
         ctx.state,
@@ -172,13 +161,12 @@ pub(crate) fn seed_verify_local<H: EngineHostCallbacks>(
             assets,
             blob_override: extract_blob_override(request.encryption.as_ref()),
         },
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
-    Ok(SeedVerifyLocalResponse {
+    )?;
+    Ok(message_from!(r => SeedVerifyLocalResponse {
         verified: true,
-        documents_verified: usize_to_u64(r.documents_verified),
-        folders_verified: usize_to_u64(r.folders_verified),
-        attachments_verified: usize_to_u64(r.attachments_verified),
-        plaintext_bytes_verified: r.plaintext_bytes_verified,
-    })
+        plaintext_bytes_verified;
+        usize_to_u64(
+            documents_verified, folders_verified, attachments_verified,
+        )
+    }))
 }

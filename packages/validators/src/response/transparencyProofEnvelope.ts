@@ -1,13 +1,11 @@
 import type { z } from "zod";
-import {
-  registerJsonSchemaRuntimeRefinements,
-  registerJsonSchemaView,
-} from "../jsonSchema";
+import { refinedSchema } from "../jsonSchema";
 import { MAX_TRANSPARENCY_ENVELOPE_LOGS } from "../request/transparencyKnownCheckpoints";
 import {
   arraySchema,
   boundedNonEmptyStringSchema,
   loosePlainObject,
+  reportIssue,
   safeNonNegativeIntegerSchema,
   sha256HexStringSchema,
   whenWellFormed,
@@ -66,56 +64,63 @@ const TransparencyProofEnvelopeViewSchema = loosePlainObject({
   ),
 });
 
-export const TransparencyProofEnvelopeSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      TransparencyProofEnvelopeViewSchema.superRefine((value, context) => {
-        const seenLogIds = new Set<string>();
-        for (let index = 0; index < value.logs.length; index += 1) {
-          const bundle = value.logs[index];
-          if (!bundle) {
-            continue;
-          }
-          if (seenLogIds.has(bundle.logId)) {
-            context.addIssue({
-              code: "custom",
-              message: "transparencyProof.logs must not duplicate logId",
-              path: ["logs", index, "logId"],
-            });
-          } else {
-            seenLogIds.add(bundle.logId);
-          }
-          if (bundle.currentCheckpoint.logId !== bundle.logId) {
-            context.addIssue({
-              code: "custom",
-              message: "currentCheckpoint.logId must match bundle logId",
-              path: ["logs", index, "currentCheckpoint", "logId"],
-            });
-          }
-          if (bundle.witnessedCheckpoint.logId !== bundle.logId) {
-            context.addIssue({
-              code: "custom",
-              message: "witnessedCheckpoint.logId must match bundle logId",
-              path: ["logs", index, "witnessedCheckpoint", "logId"],
-            });
-          }
-          if (
-            bundle.witnessedCheckpoint.treeSize >
-            bundle.currentCheckpoint.treeSize
-          ) {
-            context.addIssue({
-              code: "custom",
-              message:
-                "witnessedCheckpoint.treeSize must not exceed currentCheckpoint.treeSize",
-              path: ["logs", index, "witnessedCheckpoint", "treeSize"],
-            });
-          }
-        }
-      }, whenWellFormed),
-      TransparencyProofEnvelopeViewSchema,
-    ),
-    [transparencyProofEnvelopeUniqueLogsRefinement],
-  );
+export const TransparencyProofEnvelopeSchema = refinedSchema(
+  TransparencyProofEnvelopeViewSchema,
+  [transparencyProofEnvelopeUniqueLogsRefinement],
+  (value, context) => {
+    const seenLogIds = new Set<string>();
+    for (let index = 0; index < value.logs.length; index += 1) {
+      const bundle = value.logs[index];
+      if (!bundle) {
+        continue;
+      }
+      if (seenLogIds.has(bundle.logId)) {
+        reportIssue(
+          context,
+          "transparencyProof.logs must not duplicate logId",
+          "logs",
+          index,
+          "logId",
+        );
+      } else {
+        seenLogIds.add(bundle.logId);
+      }
+      if (bundle.currentCheckpoint.logId !== bundle.logId) {
+        reportIssue(
+          context,
+          "currentCheckpoint.logId must match bundle logId",
+          "logs",
+          index,
+          "currentCheckpoint",
+          "logId",
+        );
+      }
+      if (bundle.witnessedCheckpoint.logId !== bundle.logId) {
+        reportIssue(
+          context,
+          "witnessedCheckpoint.logId must match bundle logId",
+          "logs",
+          index,
+          "witnessedCheckpoint",
+          "logId",
+        );
+      }
+      if (
+        bundle.witnessedCheckpoint.treeSize > bundle.currentCheckpoint.treeSize
+      ) {
+        reportIssue(
+          context,
+          "witnessedCheckpoint.treeSize must not exceed currentCheckpoint.treeSize",
+          "logs",
+          index,
+          "witnessedCheckpoint",
+          "treeSize",
+        );
+      }
+    }
+  },
+  whenWellFormed,
+);
 
 export type TransparencyProofEnvelope = z.infer<
   typeof TransparencyProofEnvelopeSchema

@@ -1,4 +1,3 @@
-import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
 import {
   type CalendarEventDraft,
   createEmptyCalendarEventDraft,
@@ -12,20 +11,16 @@ import {
   useMemo,
   useRef,
 } from "react";
-import {
-  MiniAppModalBackdrop,
-  MiniAppModalPanel,
-  useModalEscapeAndFocusRestore,
-} from "../../../components/mini-app/MiniAppLayout";
+import { useModalEscapeAndFocusRestore } from "../../../components/mini-app/MiniAppLayout";
 import { CalendarEventForm } from "../../../document-types/calendar/CalendarEventForm";
 import { useCalendarDocument } from "../../../document-types/calendar/useCalendarDocument";
-import { DocumentsProvider } from "../../../stores/documents/DocumentsProvider";
 import { CALENDAR_LABELS } from "../labels";
 import type {
   CalendarModalEvent,
   CalendarModalState,
   CalendarWritableModalPhase,
 } from "../model/calendarModalMachine";
+import { CalendarDialog, CalendarSourceProvider } from "./CalendarDialogParts";
 import { CalendarEditEventModal } from "./CalendarEditEventModal";
 import {
   type CalendarEventWriter,
@@ -126,54 +121,38 @@ function CalendarCreateEventModal(params: {
   );
 
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        aria-labelledby={titleId}
-        aria-modal="true"
-        role="dialog"
-      >
-        <div className="calendar-modal-body" ref={panelRef} tabIndex={-1}>
-          <h2 id={titleId}>{CALENDAR_LABELS.createEventAction}</h2>
-          {target ? (
-            <DocumentsProvider
-              key={target.localId}
-              containerId={target.containerId}
-              {...(target.documentId === null
-                ? {}
-                : { documentId: target.documentId })}
-              initialDocumentKind={CALENDAR_DOCUMENT_KIND}
-              localId={target.localId}
-            >
-              <CalendarEventTargetBridge
-                localId={target.localId}
-                onWriterChange={handleWriterChange}
-              />
-            </DocumentsProvider>
-          ) : null}
-          <CalendarEventForm
-            disabled={!target || !activeWriter?.ready || !activeWriter.canWrite}
-            headerSlot={picker}
-            initialDraft={initialDraft}
-            onCancel={handleClose}
-            onSubmit={async (draft) => {
-              if (!target || !activeWriter?.ready || !activeWriter.canWrite)
-                return false;
-              const opId = nextModalOpId();
-              dispatchModal({ opId, type: "begin-save" });
-              const saved = await activeWriter.addEvent(draft);
-              if (saved) {
-                onRevealCalendar(target.localId);
-                dispatchModal({ opId, type: "save-succeeded" });
-              } else {
-                dispatchModal({ opId, type: "save-failed" });
-              }
-              return saved;
-            }}
-            submitLabel="Add Event"
+    <CalendarDialog aria-labelledby={titleId} bodyRef={panelRef}>
+      <h2 id={titleId}>{CALENDAR_LABELS.createEventAction}</h2>
+      {target ? (
+        <CalendarSourceProvider key={target.localId} source={target}>
+          <CalendarEventTargetBridge
+            localId={target.localId}
+            onWriterChange={handleWriterChange}
           />
-        </div>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+        </CalendarSourceProvider>
+      ) : null}
+      <CalendarEventForm
+        disabled={!target || !activeWriter?.ready || !activeWriter.canWrite}
+        headerSlot={picker}
+        initialDraft={initialDraft}
+        onCancel={handleClose}
+        onSubmit={async (draft) => {
+          if (!target || !activeWriter?.ready || !activeWriter.canWrite)
+            return false;
+          const opId = nextModalOpId();
+          dispatchModal({ opId, type: "begin-save" });
+          const saved = await activeWriter.addEvent(draft);
+          if (saved) {
+            onRevealCalendar(target.localId);
+            dispatchModal({ opId, type: "save-succeeded" });
+          } else {
+            dispatchModal({ opId, type: "save-failed" });
+          }
+          return saved;
+        }}
+        submitLabel="Add Event"
+      />
+    </CalendarDialog>
   );
 }
 

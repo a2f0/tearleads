@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { boundedPositiveIntegerSchema, loosePlainObject } from "../schema";
+import {
+  boundedPositiveIntegerSchema,
+  loosePlainObject,
+  schemaGuard,
+} from "../schema";
 
 const ReferencedPrincipalStateResponseShape = {
   keyEpoch: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
@@ -18,8 +22,6 @@ export type ReferencedPrincipalStateResponse = z.infer<
   typeof ReferencedPrincipalStateResponseSchema
 >;
 
-export function isReferencedPrincipalStateResponse(
-  value: unknown,
-): value is ReferencedPrincipalStateResponse {
-  return ReferencedPrincipalStateResponseSchema.safeParse(value).success;
-}
+export const isReferencedPrincipalStateResponse = schemaGuard(
+  ReferencedPrincipalStateResponseSchema,
+);

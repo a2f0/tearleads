@@ -1,3 +1,5 @@
+import { sealedKeyringBytes } from "./containerKekKeyringWire";
+
 /**
  * Shared wire arithmetic for a user's signed device state (#3503).
  *
@@ -48,11 +50,11 @@ export const SEALED_USER_KEYRING_AEAD_OVERHEAD_BYTES = 16;
 
 /** The exact sealed length of a keyring holding `keyEpoch - 1` predecessors. */
 export function sealedUserKeyringBytes(keyEpoch: number): number {
-  return (
-    SEALED_USER_KEYRING_HEADER_BYTES +
-    (keyEpoch - 1) * SEALED_USER_KEYRING_ENTRY_BYTES +
-    SEALED_USER_KEYRING_AEAD_OVERHEAD_BYTES
-  );
+  return sealedKeyringBytes(keyEpoch, {
+    aeadOverheadBytes: SEALED_USER_KEYRING_AEAD_OVERHEAD_BYTES,
+    entryBytes: SEALED_USER_KEYRING_ENTRY_BYTES,
+    headerBytes: SEALED_USER_KEYRING_HEADER_BYTES,
+  });
 }
 
 /** A device label's UTF-8 bytes before sealing. */

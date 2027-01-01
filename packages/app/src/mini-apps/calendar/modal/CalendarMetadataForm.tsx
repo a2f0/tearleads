@@ -14,10 +14,13 @@ import {
 import {
   MiniAppActions,
   MiniAppButton,
-  MiniAppInput,
   MiniAppModalForm,
 } from "../../../components/mini-app/MiniAppLayout";
 import { CalendarColorPicker } from "../../../document-types/calendar/CalendarColorPicker";
+import {
+  CalendarFormError,
+  CalendarFormInput,
+} from "../../../document-types/calendar/CalendarFormParts";
 import { useLog } from "../../../providers/logging/LogProvider";
 import type {
   CalendarModalEvent,
@@ -95,18 +98,16 @@ function CalendarMetadataFields(params: {
   const { disabled, draft, folderSlot, idPrefix, onPatch } = params;
   return (
     <>
-      <label className="calendar-event-form-field" htmlFor={`${idPrefix}-name`}>
-        <span>Calendar Name</span>
-        <MiniAppInput
-          id={`${idPrefix}-name`}
-          autoComplete="off"
-          disabled={disabled}
-          onChange={(event) => onPatch({ calendarName: event.target.value })}
-          placeholder="Family"
-          required
-          value={draft.calendarName}
-        />
-      </label>
+      <CalendarFormInput
+        id={`${idPrefix}-name`}
+        autoComplete="off"
+        disabled={disabled}
+        label="Calendar Name"
+        onValue={(calendarName) => onPatch({ calendarName })}
+        placeholder="Family"
+        required
+        value={draft.calendarName}
+      />
       <div className="calendar-event-form-field">
         <span>Color</span>
         <CalendarColorPicker
@@ -116,28 +117,24 @@ function CalendarMetadataFields(params: {
         />
       </div>
       {folderSlot ?? null}
-      <label className="calendar-event-form-field" htmlFor={`${idPrefix}-desc`}>
-        <span>Description</span>
-        <MiniAppInput
-          id={`${idPrefix}-desc`}
-          autoComplete="off"
-          disabled={disabled}
-          onChange={(event) => onPatch({ description: event.target.value })}
-          placeholder="Shared household events"
-          value={draft.description}
-        />
-      </label>
-      <label className="calendar-event-form-field" htmlFor={`${idPrefix}-tz`}>
-        <span>Time Zone</span>
-        <MiniAppInput
-          id={`${idPrefix}-tz`}
-          autoComplete="off"
-          disabled={disabled}
-          onChange={(event) => onPatch({ timeZone: event.target.value })}
-          placeholder="America/New_York"
-          value={draft.timeZone}
-        />
-      </label>
+      <CalendarFormInput
+        id={`${idPrefix}-desc`}
+        autoComplete="off"
+        disabled={disabled}
+        label="Description"
+        onValue={(description) => onPatch({ description })}
+        placeholder="Shared household events"
+        value={draft.description}
+      />
+      <CalendarFormInput
+        id={`${idPrefix}-tz`}
+        autoComplete="off"
+        disabled={disabled}
+        label="Time Zone"
+        onValue={(timeZone) => onPatch({ timeZone })}
+        placeholder="America/New_York"
+        value={draft.timeZone}
+      />
     </>
   );
 }
@@ -277,11 +274,7 @@ export function CalendarMetadataForm(params: {
           setError(null);
         }}
       />
-      {error ? (
-        <p className="calendar-event-form-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <CalendarFormError message={error} />
       <MiniAppActions>
         <MiniAppButton
           disabled={submitting}

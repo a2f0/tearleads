@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { loosePlainObject } from "../../schema";
+import { loosePlainObject, schemaGuard } from "../../schema";
 import { DocumentCreateResponseSchema } from "../documents/documentMutation";
 import { TransparencyProofEnvelopeSchema } from "../transparencyProofEnvelope";
 import { ContainerMutationResponseSchema } from "./container";
@@ -15,9 +15,6 @@ export type ContainerCreateWithMetadataDocumentResponse = z.infer<
   typeof ContainerCreateWithMetadataDocumentResponseSchema
 >;
 
-export function isContainerCreateWithMetadataDocumentResponse(
-  value: unknown,
-): value is ContainerCreateWithMetadataDocumentResponse {
-  return ContainerCreateWithMetadataDocumentResponseSchema.safeParse(value)
-    .success;
-}
+export const isContainerCreateWithMetadataDocumentResponse = schemaGuard(
+  ContainerCreateWithMetadataDocumentResponseSchema,
+);

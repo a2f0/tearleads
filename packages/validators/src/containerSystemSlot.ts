@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "./jsonSchema";
+import { schemaGuard } from "./schema";
 
 const CONTAINER_SYSTEM_SLOT_PATTERN = /^sys_v1_[A-Za-z0-9_-]{43}$/;
 
@@ -31,11 +32,7 @@ export const ContainerSystemSlotSchema = registerJsonSchemaFragment(
 
 export type ContainerSystemSlot = z.infer<typeof ContainerSystemSlotSchema>;
 
-export function isContainerSystemSlot(
-  value: unknown,
-): value is ContainerSystemSlot {
-  return ContainerSystemSlotSchema.safeParse(value).success;
-}
+export const isContainerSystemSlot = schemaGuard(ContainerSystemSlotSchema);
 
 export function isNullableContainerSystemSlot(
   value: unknown,

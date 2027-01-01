@@ -1,8 +1,8 @@
 import { z } from "zod";
 import {
+  refinedSchema,
   registerJsonSchemaFragment,
   registerJsonSchemaRuntimeRefinements,
-  registerJsonSchemaView,
   toJsonSchema,
 } from "../../jsonSchema";
 import {
@@ -10,6 +10,7 @@ import {
   organizationDocumentUsageCategoriesRefinement,
   organizationDocumentUsageTotalsRefinement,
 } from "../../organizationDataUsageRefinements";
+import { reportIssue, schemaGuard } from "../../schema";
 
 export const ORGANIZATION_DOCUMENT_USAGE_CATEGORIES = [
   "containerMetadata",
@@ -97,33 +98,27 @@ const OrganizationDocumentDataUsageResponseJsonSchema = z.strictObject({
   updateCount: safeNonNegativeIntegerSchema,
 });
 
-const OrganizationDocumentDataUsageResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      OrganizationDocumentDataUsageResponseJsonSchema.superRefine(
-        (documents, context) => {
-          for (const field of [
-            "byteLength",
-            "documentCount",
-            "updateCount",
-          ] as const) {
-            if (
-              BigInt(documents[field]) !==
-              sumUsageField(documents.breakdown, field)
-            ) {
-              context.addIssue({
-                code: "custom",
-                message: `Organization document usage ${field} does not match its breakdown`,
-                path: [field],
-              });
-            }
-          }
-        },
-      ),
-      OrganizationDocumentDataUsageResponseJsonSchema,
-    ),
-    [organizationDocumentUsageTotalsRefinement],
-  );
+const OrganizationDocumentDataUsageResponseSchema = refinedSchema(
+  OrganizationDocumentDataUsageResponseJsonSchema,
+  [organizationDocumentUsageTotalsRefinement],
+  (documents, context) => {
+    for (const field of [
+      "byteLength",
+      "documentCount",
+      "updateCount",
+    ] as const) {
+      if (
+        BigInt(documents[field]) !== sumUsageField(documents.breakdown, field)
+      ) {
+        reportIssue(
+          context,
+          `Organization document usage ${field} does not match its breakdown`,
+          field,
+        );
+      }
+    }
+  },
+);
 
 export type OrganizationDocumentDataUsageResponse = z.infer<
   typeof OrganizationDocumentDataUsageResponseSchema
@@ -145,33 +140,27 @@ const OrganizationDataUsageResponseJsonSchema = z.strictObject({
   totalByteLength: safeNonNegativeIntegerSchema,
 });
 
-export const OrganizationDataUsageResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      OrganizationDataUsageResponseJsonSchema.superRefine((usage, context) => {
-        if (
-          BigInt(usage.totalByteLength) !==
-          BigInt(usage.documents.byteLength) + BigInt(usage.blobs.byteLength)
-        ) {
-          context.addIssue({
-            code: "custom",
-            message:
-              "Organization total usage does not match document and blob usage",
-            path: ["totalByteLength"],
-          });
-        }
-      }),
-      OrganizationDataUsageResponseJsonSchema,
-    ),
-    [organizationDataUsageTotalRefinement],
-  );
+export const OrganizationDataUsageResponseSchema = refinedSchema(
+  OrganizationDataUsageResponseJsonSchema,
+  [organizationDataUsageTotalRefinement],
+  (usage, context) => {
+    if (
+      BigInt(usage.totalByteLength) !==
+      BigInt(usage.documents.byteLength) + BigInt(usage.blobs.byteLength)
+    ) {
+      reportIssue(
+        context,
+        "Organization total usage does not match document and blob usage",
+        "totalByteLength",
+      );
+    }
+  },
+);
 
 export type OrganizationDataUsageResponse = z.infer<
   typeof OrganizationDataUsageResponseSchema
 >;
 
-export function isOrganizationDataUsageResponse(
-  value: unknown,
-): value is OrganizationDataUsageResponse {
-  return OrganizationDataUsageResponseSchema.safeParse(value).success;
-}
+export const isOrganizationDataUsageResponse = schemaGuard(
+  OrganizationDataUsageResponseSchema,
+);

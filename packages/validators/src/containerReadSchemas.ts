@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "./jsonSchema";
+import { reportIssue } from "./schema";
 
 /** Caller-chosen id that pairs one batched lane request with its result. */
 export const ContainerReadLaneIdSchema = registerJsonSchemaFragment(
@@ -62,11 +63,13 @@ export function refineContainerReadLaneRequests(label: string) {
 
     lanes.forEach((lane, index) => {
       if (laneIds.has(lane.laneId)) {
-        context.addIssue({
-          code: "custom",
-          message: `${label} id is duplicated`,
-          path: ["lanes", index, "laneId"],
-        });
+        reportIssue(
+          context,
+          `${label} id is duplicated`,
+          "lanes",
+          index,
+          "laneId",
+        );
       }
       laneIds.add(lane.laneId);
       requestedPageTotal +=
@@ -74,11 +77,11 @@ export function refineContainerReadLaneRequests(label: string) {
     });
 
     if (requestedPageTotal > MAX_CONTAINER_READ_LANE_BATCH_PAGE_TOTAL) {
-      context.addIssue({
-        code: "custom",
-        message: `${label} batch page total exceeds ${MAX_CONTAINER_READ_LANE_BATCH_PAGE_TOTAL}`,
-        path: ["lanes"],
-      });
+      reportIssue(
+        context,
+        `${label} batch page total exceeds ${MAX_CONTAINER_READ_LANE_BATCH_PAGE_TOTAL}`,
+        "lanes",
+      );
     }
   };
 }
@@ -94,11 +97,13 @@ export function refineContainerReadLaneResults(label: string) {
     const laneIds = new Set<string>();
     results.forEach((result, index) => {
       if (laneIds.has(result.laneId)) {
-        context.addIssue({
-          code: "custom",
-          message: `${label} result id is duplicated`,
-          path: ["results", index, "laneId"],
-        });
+        reportIssue(
+          context,
+          `${label} result id is duplicated`,
+          "results",
+          index,
+          "laneId",
+        );
       }
       laneIds.add(result.laneId);
     });

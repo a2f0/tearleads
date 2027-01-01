@@ -23,7 +23,7 @@ pub struct StagedMultipartUpload {
 
 /// Complete staged upload identity for a pending attachment (matches
 /// `attachmentRows.ts`: all five core identity columns are populated together).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StagedAttachmentUpload {
     /// Staged server blob id.
     pub blob_id: String,
@@ -38,6 +38,10 @@ pub struct StagedAttachmentUpload {
     /// Optional multipart stage parameters.
     pub multipart: Option<StagedMultipartUpload>,
 }
+
+tearleads_core::debug_fields! { StagedAttachmentUpload {
+    blob_id, content_key: "[REDACTED]", iv, content_key_epoch, plaintext_sha256, multipart
+} }
 
 /// Pending attachment upload row in `document_pending_attachments`.
 #[derive(Debug, Clone, PartialEq, Eq)]

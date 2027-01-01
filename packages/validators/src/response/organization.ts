@@ -6,6 +6,7 @@ import {
   nonEmptyStringSchema,
   nonNegativeIntegerSchema,
   positiveIntegerSchema,
+  schemaGuard,
 } from "../schema";
 import { OrganizationLeaveRequestSchema } from "../util/organizationLeaveRequest";
 import { PrincipalPolicyMutationResponseSchema } from "./principal";
@@ -264,86 +265,58 @@ export function isOrganizationContainerGrantSubjectType(
   return OrganizationContainerGrantSubjectTypeSchema.safeParse(value).success;
 }
 
-export function isOrganizationDirectoryUserResponse(
-  value: unknown,
-): value is OrganizationDirectoryUserResponse {
-  return OrganizationDirectoryUserResponseSchema.safeParse(value).success;
-}
+export const isOrganizationDirectoryUserResponse = schemaGuard(
+  OrganizationDirectoryUserResponseSchema,
+);
 
-export function isOrganizationDirectoryResponse(
-  value: unknown,
-): value is OrganizationDirectoryResponse {
-  return OrganizationDirectoryResponseSchema.safeParse(value).success;
-}
+export const isOrganizationDirectoryResponse = schemaGuard(
+  OrganizationDirectoryResponseSchema,
+);
 
-export function isOrganizationProfileResponse(
-  value: unknown,
-): value is OrganizationProfileResponse {
-  return OrganizationProfileResponseSchema.safeParse(value).success;
-}
+export const isOrganizationProfileResponse = schemaGuard(
+  OrganizationProfileResponseSchema,
+);
 
-export function isOrganizationGroupCurrentStateResponse(
-  value: unknown,
-): value is OrganizationGroupCurrentStateResponse {
-  return OrganizationGroupCurrentStateResponseSchema.safeParse(value).success;
-}
+export const isOrganizationGroupCurrentStateResponse = schemaGuard(
+  OrganizationGroupCurrentStateResponseSchema,
+);
 
-export function isOrganizationGroupSummaryResponse(
-  value: unknown,
-): value is OrganizationGroupSummaryResponse {
-  return OrganizationGroupSummaryResponseSchema.safeParse(value).success;
-}
+export const isOrganizationGroupSummaryResponse = schemaGuard(
+  OrganizationGroupSummaryResponseSchema,
+);
 
-export function isListOrganizationGroupsResponse(
-  value: unknown,
-): value is ListOrganizationGroupsResponse {
-  return ListOrganizationGroupsResponseSchema.safeParse(value).success;
-}
+export const isListOrganizationGroupsResponse = schemaGuard(
+  ListOrganizationGroupsResponseSchema,
+);
 
-export function isOrganizationGroupMemberResponse(
-  value: unknown,
-): value is OrganizationGroupMemberResponse {
-  return OrganizationGroupMemberResponseSchema.safeParse(value).success;
-}
+export const isOrganizationGroupMemberResponse = schemaGuard(
+  OrganizationGroupMemberResponseSchema,
+);
 
-export function isOrganizationGroupContainerResponse(
-  value: unknown,
-): value is OrganizationGroupContainerResponse {
-  return OrganizationGroupContainerResponseSchema.safeParse(value).success;
-}
+export const isOrganizationGroupContainerResponse = schemaGuard(
+  OrganizationGroupContainerResponseSchema,
+);
 
-export function isOrganizationGroupContainersResponse(
-  value: unknown,
-): value is OrganizationGroupContainersResponse {
-  return OrganizationGroupContainersResponseSchema.safeParse(value).success;
-}
+export const isOrganizationGroupContainersResponse = schemaGuard(
+  OrganizationGroupContainersResponseSchema,
+);
 
-export function isOrganizationContainerGrantResponse(
-  value: unknown,
-): value is OrganizationContainerGrantResponse {
-  return OrganizationContainerGrantResponseSchema.safeParse(value).success;
-}
+export const isOrganizationContainerGrantResponse = schemaGuard(
+  OrganizationContainerGrantResponseSchema,
+);
 
-export function isOrganizationContainerGrantsResponse(
-  value: unknown,
-): value is OrganizationContainerGrantsResponse {
-  return OrganizationContainerGrantsResponseSchema.safeParse(value).success;
-}
+export const isOrganizationContainerGrantsResponse = schemaGuard(
+  OrganizationContainerGrantsResponseSchema,
+);
 
-export function isOrganizationUserDetailGrantsResponse(
-  value: unknown,
-): value is OrganizationUserDetailGrantsResponse {
-  return OrganizationUserDetailGrantsResponseSchema.safeParse(value).success;
-}
+export const isOrganizationUserDetailGrantsResponse = schemaGuard(
+  OrganizationUserDetailGrantsResponseSchema,
+);
 
-export function isOrganizationUserDetailResponse(
-  value: unknown,
-): value is OrganizationUserDetailResponse {
-  return OrganizationUserDetailResponseSchema.safeParse(value).success;
-}
+export const isOrganizationUserDetailResponse = schemaGuard(
+  OrganizationUserDetailResponseSchema,
+);
 
-export function isDeleteOrganizationGroupResponse(
-  value: unknown,
-): value is DeleteOrganizationGroupResponse {
-  return DeleteOrganizationGroupResponseSchema.safeParse(value).success;
-}
+export const isDeleteOrganizationGroupResponse = schemaGuard(
+  DeleteOrganizationGroupResponseSchema,
+);

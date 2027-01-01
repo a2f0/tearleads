@@ -2,8 +2,10 @@ import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
   arraySchema,
+  codeSchema,
   loosePlainObject,
   safeNonNegativeIntegerSchema,
+  schemaGuard,
 } from "../schema";
 import { PRINCIPAL_POLICY_REPAIR_HEAD_LIMIT } from "../util/principalHistoryWire";
 import { ReferencedPrincipalStateResponseSchema } from "./principalReference";
@@ -88,11 +90,7 @@ export function isDocumentPeerRebaseErrorCode(
   );
 }
 
-export function isDocumentSyncErrorCode(
-  value: unknown,
-): value is DocumentSyncErrorCode {
-  return DocumentSyncErrorCodeSchema.safeParse(value).success;
-}
+export const isDocumentSyncErrorCode = schemaGuard(DocumentSyncErrorCodeSchema);
 
 export const DocumentSyncStateStaleErrorResponseSchema = z.looseObject({
   code: z.literal(DOCUMENT_SYNC_ERROR_CODES.stateStale),
@@ -120,17 +118,13 @@ export type DocumentSyncErrorResponse = z.infer<
   typeof DocumentSyncErrorResponseSchema
 >;
 
-export function isDocumentSyncErrorResponse(
-  value: unknown,
-): value is DocumentSyncErrorResponse {
-  return DocumentSyncErrorResponseSchema.safeParse(value).success;
-}
+export const isDocumentSyncErrorResponse = schemaGuard(
+  DocumentSyncErrorResponseSchema,
+);
 
-export function isDocumentSyncStateStaleErrorResponse(
-  value: unknown,
-): value is DocumentSyncStateStaleErrorResponse {
-  return DocumentSyncStateStaleErrorResponseSchema.safeParse(value).success;
-}
+export const isDocumentSyncStateStaleErrorResponse = schemaGuard(
+  DocumentSyncStateStaleErrorResponseSchema,
+);
 
 export type DocumentSyncStateStaleErrorResponse = z.infer<
   typeof DocumentSyncStateStaleErrorResponseSchema
@@ -196,14 +190,9 @@ export const DOCUMENT_PROJECTION_ERROR_CODES = {
   stateInvalid: "document_projection_state_invalid",
 } as const;
 
-export const DocumentProjectionErrorCodeSchema = z.literal([
-  DOCUMENT_PROJECTION_ERROR_CODES.containerConflict,
-  DOCUMENT_PROJECTION_ERROR_CODES.containerUnavailable,
-  DOCUMENT_PROJECTION_ERROR_CODES.contentKeyBundleMissing,
-  DOCUMENT_PROJECTION_ERROR_CODES.headMissing,
-  DOCUMENT_PROJECTION_ERROR_CODES.kekTargetsUnavailable,
-  DOCUMENT_PROJECTION_ERROR_CODES.stateInvalid,
-]);
+export const DocumentProjectionErrorCodeSchema = codeSchema(
+  DOCUMENT_PROJECTION_ERROR_CODES,
+);
 
 export type DocumentProjectionErrorCode = z.infer<
   typeof DocumentProjectionErrorCodeSchema

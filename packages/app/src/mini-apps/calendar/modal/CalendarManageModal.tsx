@@ -2,23 +2,15 @@ import { resolveCalendarColorId } from "@tearleads/app-domain/document-types/cal
 import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
 import type { CalendarSourceRow } from "@tearleads/client-sdk";
 import { type Dispatch, useCallback, useEffect, useRef, useState } from "react";
-import {
-  ArrowSquareOutIcon,
-  DownloadSimpleIcon,
-} from "../../../components/icons/themedIcons";
+import { DownloadSimpleIcon } from "../../../components/icons/themedIcons";
 import {
   MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalPanel,
   MiniAppStatus,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useCalendarDocument } from "../../../document-types/calendar/useCalendarDocument";
 import { useCalendarDocumentIcsTransfer } from "../../../document-types/calendar/useCalendarDocumentIcsTransfer";
-import {
-  DocumentsProvider,
-  useDocument,
-} from "../../../stores/documents/DocumentsProvider";
+import { useDocument } from "../../../stores/documents/DocumentsProvider";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
 import { CALENDAR_LABELS } from "../labels";
 import type {
@@ -30,6 +22,11 @@ import {
   CalendarCreateFolderSelect,
   useCreateCalendarFolderSelection,
 } from "./CalendarCreateFolderSelect";
+import {
+  CalendarDialog,
+  CalendarSourceProvider,
+  OpenInExplorerButton,
+} from "./CalendarDialogParts";
 import {
   CalendarMetadataForm,
   type CalendarMetadataWriter,
@@ -116,55 +113,50 @@ function CalendarCreateModal(params: {
   );
 
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        aria-label={CALENDAR_LABELS.createCalendarAction}
-        aria-modal="true"
-        role="dialog"
-      >
-        <div className="calendar-modal-body" ref={panelRef} tabIndex={-1}>
-          {selectedFolderId && localId ? (
-            <DocumentsProvider
-              key={localId}
-              containerId={selectedFolderId}
-              initialDocumentKind={CALENDAR_DOCUMENT_KIND}
-              localId={localId}
-            >
-              <CalendarMetadataTargetBridge
-                folderId={selectedFolderId}
-                onWriterChange={handleWriterChange}
-              />
-            </DocumentsProvider>
-          ) : null}
-          <CalendarMetadataForm
-            dispatchModal={dispatchModal}
-            folderSlot={folderSlot}
-            initialDraft={{
-              calendarName: "",
-              color: "blue",
-              description: "",
-              timeZone: "",
-            }}
-            isCreate
-            nextModalOpId={nextModalOpId}
-            phase={phase}
-            submitLabel="Create Calendar"
-            title={CALENDAR_LABELS.createCalendarAction}
-            writer={activeWriter}
+    <CalendarDialog
+      aria-label={CALENDAR_LABELS.createCalendarAction}
+      bodyRef={panelRef}
+    >
+      {selectedFolderId && localId ? (
+        <CalendarSourceProvider
+          key={localId}
+          source={{ containerId: selectedFolderId, documentId: null, localId }}
+        >
+          <CalendarMetadataTargetBridge
+            folderId={selectedFolderId}
+            onWriterChange={handleWriterChange}
           />
-        </div>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+        </CalendarSourceProvider>
+      ) : null}
+      <CalendarMetadataForm
+        dispatchModal={dispatchModal}
+        folderSlot={folderSlot}
+        initialDraft={{
+          calendarName: "",
+          color: "blue",
+          description: "",
+          timeZone: "",
+        }}
+        isCreate
+        nextModalOpId={nextModalOpId}
+        phase={phase}
+        submitLabel="Create Calendar"
+        title={CALENDAR_LABELS.createCalendarAction}
+        writer={activeWriter}
+      />
+    </CalendarDialog>
   );
 }
 
-function CalendarEditFormInsideProvider(params: {
+interface CalendarEditModalProps {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly nextModalOpId: () => number;
   readonly onOpenInExplorer: (containerId: string, localId: string) => void;
   readonly phase: CalendarWritableModalPhase;
   readonly source: CalendarSourceRow;
-}) {
+}
+
+function CalendarEditFormInsideProvider(params: CalendarEditModalProps) {
   const { dispatchModal, nextModalOpId, onOpenInExplorer, phase, source } =
     params;
   const document = useDocument();
@@ -217,19 +209,13 @@ function CalendarEditFormInsideProvider(params: {
               <DownloadSimpleIcon aria-hidden size={14} />
               {CALENDAR_LABELS.exportIcsAction}
             </MiniAppButton>
-            <MiniAppButton
+            <OpenInExplorerButton
               disabled={phase.status === "saving"}
               onClick={() => {
                 dispatchModal({ type: "close" });
                 onOpenInExplorer(source.containerId, source.localId);
               }}
-              type="button"
-              variant="ghost"
-              withIcon
-            >
-              <ArrowSquareOutIcon aria-hidden size={14} />
-              {CALENDAR_LABELS.openInExplorer}
-            </MiniAppButton>
+            />
           </div>
         }
         writer={writer}
@@ -247,15 +233,8 @@ function CalendarEditFormInsideProvider(params: {
   );
 }
 
-function CalendarEditModal(params: {
-  readonly dispatchModal: Dispatch<CalendarModalEvent>;
-  readonly nextModalOpId: () => number;
-  readonly onOpenInExplorer: (containerId: string, localId: string) => void;
-  readonly phase: CalendarWritableModalPhase;
-  readonly source: CalendarSourceRow;
-}) {
-  const { dispatchModal, nextModalOpId, onOpenInExplorer, phase, source } =
-    params;
+function CalendarEditModal(params: CalendarEditModalProps) {
+  const { dispatchModal, source } = params;
   const panelRef = useRef<HTMLDivElement>(null);
 
   useModalEscapeAndFocusRestore(() => {
@@ -263,33 +242,14 @@ function CalendarEditModal(params: {
   }, panelRef);
 
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        aria-label={CALENDAR_LABELS.editCalendarAction}
-        aria-modal="true"
-        role="dialog"
-      >
-        <div className="calendar-modal-body" ref={panelRef} tabIndex={-1}>
-          <DocumentsProvider
-            key={source.localId}
-            containerId={source.containerId}
-            {...(source.documentId === null
-              ? {}
-              : { documentId: source.documentId })}
-            initialDocumentKind={CALENDAR_DOCUMENT_KIND}
-            localId={source.localId}
-          >
-            <CalendarEditFormInsideProvider
-              dispatchModal={dispatchModal}
-              nextModalOpId={nextModalOpId}
-              onOpenInExplorer={onOpenInExplorer}
-              phase={phase}
-              source={source}
-            />
-          </DocumentsProvider>
-        </div>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+    <CalendarDialog
+      aria-label={CALENDAR_LABELS.editCalendarAction}
+      bodyRef={panelRef}
+    >
+      <CalendarSourceProvider key={source.localId} source={source}>
+        <CalendarEditFormInsideProvider {...params} />
+      </CalendarSourceProvider>
+    </CalendarDialog>
   );
 }
 

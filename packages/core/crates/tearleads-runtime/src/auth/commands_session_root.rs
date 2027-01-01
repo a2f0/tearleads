@@ -37,7 +37,7 @@ pub(crate) fn get_organization_root_core<H: EngineHostCallbacks>(
     let root_signing_pk =
         decode_optional_root_signing_pk(request.root_signing_public_key.as_deref())?;
     let mut storage = HostStoragePort::new(host);
-    let sync_err = |err| EngineProtoError::from_cmd_err(crate::cmd_errors::sync_err(err));
+    let sync_err = |err| EngineProtoError::from(crate::cmd_errors::sync_err(err));
     let (root_container_id, own_root) = if request.organization_id.is_empty() {
         let own_root = own_root_on_record(&mut storage, trust_domain, root_signing_pk.as_deref())
             .map_err(sync_err)?;
@@ -54,7 +54,7 @@ pub(crate) fn get_organization_root_core<H: EngineHostCallbacks>(
         (known, None)
     };
     let local_only_root = list_all_containers(&mut storage)
-        .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?
+        .map_err(crate::cmd_errors::repo_err)?
         .into_iter()
         .find(is_local_only_root)
         .map(|root| root.id);

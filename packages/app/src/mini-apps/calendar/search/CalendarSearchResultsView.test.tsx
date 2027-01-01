@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef } from "react";
 import { CALENDAR_LABELS } from "../labels";
 import { CalendarSearchResultsView } from "./CalendarSearchResultsView";
 import type { CalendarSearchState } from "./calendarSearchMachine";
+import type { CalendarSearchSortMode } from "./calendarSearchViewModel";
 
 afterEach(cleanup);
 
@@ -48,6 +49,7 @@ function makeSearchState(params: {
 function renderResults(params: {
   displayedTotalCount: number | null;
   effectiveQuery?: string;
+  onSetSortMode?: (mode: CalendarSearchSortMode) => void;
   query?: string;
   settledQuery: string | null;
   status: "searching" | "ready" | "error";
@@ -66,7 +68,7 @@ function renderResults(params: {
       effectiveQuery={effectiveQuery}
       onFocusSearch={() => false}
       onSelectMatch={() => undefined}
-      onSetSortMode={() => undefined}
+      onSetSortMode={params.onSetSortMode ?? (() => undefined)}
       query={query}
       resolvedMatches={[]}
       resultsContainerRef={createRef<HTMLElement | null>()}
@@ -133,4 +135,24 @@ test("CalendarSearchResultsView avoids flashing Searching on same-query 0-match 
   });
   expect(settledError.getByText("Query failed")).toBeTruthy();
   expect(settledError.queryByText(CALENDAR_LABELS.searchEmptyHint)).toBeNull();
+});
+
+test("results are sorted by date until relevance is chosen", () => {
+  const chosen: string[] = [];
+  const view = renderResults({
+    displayedTotalCount: 0,
+    onSetSortMode: (mode) => chosen.push(mode),
+    settledQuery: "dentist",
+    status: "ready",
+  });
+  const byDate = view.getByRole("button", {
+    name: CALENDAR_LABELS.searchSortDate,
+  });
+
+  expect(byDate.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(
+    view.getByRole("button", { name: CALENDAR_LABELS.searchSortRelevance }),
+  );
+  fireEvent.click(byDate);
+  expect(chosen).toEqual(["relevance", "date"]);
 });

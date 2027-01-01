@@ -1,18 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { ICS_MIME_TYPE } from "@tearleads/app-domain/document-types/calendar/calendarIcs";
-import type { SaveFileRequest } from "@tearleads/client-sdk";
 import { fireEvent, waitFor, within } from "@testing-library/react";
+import {
+  chooseIcsFile,
+  renderPaneWithFileSaver,
+} from "../../../test/helpers/calendar/calendarFiles";
 import {
   openExplorerStructuredDocEditor,
   resetCalendarPaneEnvironment,
 } from "../../../test/helpers/calendar/calendarMiniAppHarness";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import {
-  createTestHostConfig,
-  generateIdentityAndWaitForDb,
-  PANE_ASYNC_TEST_TIMEOUT_MS,
-  renderPane,
-} from "../../../test/helpers/pane/paneTestUtils";
+import { PANE_ASYNC_TEST_TIMEOUT_MS } from "../../../test/helpers/pane/paneTestUtils";
 import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 
 afterEach(resetCalendarPaneEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -42,32 +39,23 @@ const SAMPLE_ICS = [
   "SUMMARY:Cancelled Sync",
   "END:VEVENT",
   "END:VCALENDAR",
-].join("\r\n");
+];
 
 test(
   "Calendar document imports .ics events, exports RFC 5545 .ics via FileSaver, and keeps Export available in History",
   async () => {
-    const savedFiles: SaveFileRequest[] = [];
-    const hostConfig = createTestHostConfig().withOverrides({
-      createFileSaver: () => ({
-        saveFile: async (request) => {
-          savedFiles.push(request);
-        },
-      }),
-    });
-    const view = renderPane({ hostConfig });
-    await generateIdentityAndWaitForDb(view);
+    const { savedCalendar, view } = await renderPaneWithFileSaver();
     const { explorer, firstInput: nameInput } =
       await openExplorerStructuredDocEditor(view, "Calendar", "Calendar Name");
     const panel = within(explorer);
     fireEvent.change(nameInput, { target: { value: "Roadmap 2027" } });
 
     // Import an .ics file directly into the calendar document.
-    const fileInput = panel.getByLabelText("Import .ics file");
-    const file = new File([SAMPLE_ICS], "milestones.ics", {
-      type: "text/calendar",
-    });
-    fireEvent.change(fileInput, { target: { files: [file] } });
+    chooseIcsFile(
+      panel.getByLabelText("Import .ics file"),
+      "milestones.ics",
+      SAMPLE_ICS,
+    );
 
     await waitFor(
       () => {
@@ -88,12 +76,7 @@ test(
 
     // Export the calendar as .ics and verify saved bytes + RFC 5545 structure.
     fireEvent.click(panel.getByRole("button", { name: "Export .ics" }));
-    await waitFor(() => expect(savedFiles).toHaveLength(1));
-    const exported = savedFiles[0];
-    if (!exported) throw new Error("Expected exported .ics file");
-    expect(exported.fileName).toBe("roadmap-2027.ics");
-    expect(exported.mimeType).toBe(ICS_MIME_TYPE);
-    const exportedText = new TextDecoder().decode(exported.data);
+    const exportedText = await savedCalendar("roadmap-2027.ics");
     expect(exportedText).toContain("BEGIN:VCALENDAR\r\n");
     expect(exportedText).toContain("X-WR-CALNAME:Roadmap 2027\r\n");
     expect(exportedText).toContain("SUMMARY:Product Launch\r\n");

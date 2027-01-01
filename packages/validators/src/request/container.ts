@@ -6,6 +6,7 @@ import {
   nonEmptyStringSchema,
   plainObjectSchema,
   requiredUnknownSchema,
+  schemaGuard,
   uuidV4StringSchema,
 } from "../schema";
 import {
@@ -36,7 +37,7 @@ const ContainerMutationKeyringSchema = registerJsonSchemaView(
 // ever needed. Only the new manifest this mutation commits travels in full.
 // Principal policies are cited the same way, by head (see
 // `PrincipalPolicyRefSchema`).
-const containerMutationRequestShape = {
+export const containerMutationRequestShape = {
   body: requiredUnknownSchema,
   containerManifestHistoryRefs: ContainerManifestRefListSchema.optional(),
   destinationParentContainerPathRefs:
@@ -105,20 +106,14 @@ export type ContainerDeleteRequest = z.infer<
   typeof ContainerDeleteRequestSchema
 >;
 
-export function isContainerReciteRequest(
-  value: unknown,
-): value is ContainerReciteRequest {
-  return ContainerReciteRequestSchema.safeParse(value).success;
-}
+export const isContainerReciteRequest = schemaGuard(
+  ContainerReciteRequestSchema,
+);
 
-export function isContainerRotationRequest(
-  value: unknown,
-): value is ContainerRotationRequest {
-  return ContainerRotationRequestSchema.safeParse(value).success;
-}
+export const isContainerRotationRequest = schemaGuard(
+  ContainerRotationRequestSchema,
+);
 
-export function isContainerMutationRequest(
-  value: unknown,
-): value is ContainerMutationRequest {
-  return ContainerMutationRequestSchema.safeParse(value).success;
-}
+export const isContainerMutationRequest = schemaGuard(
+  ContainerMutationRequestSchema,
+);

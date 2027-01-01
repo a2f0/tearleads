@@ -16,13 +16,12 @@ pub(super) fn handle_check_document_files<H: EngineHostCallbacks>(
     request: &CheckDocumentFilesRequest,
 ) -> Result<CheckDocumentFilesResponse, EngineProtoError> {
     let local_id = require_non_empty(&request.local_id, "localId")?;
-    let recorded = recorded_files(&mut HostStoragePort::new(ctx.host), local_id)
-        .map_err(|err| EngineProtoError::from_cmd_err(repo_err(err)))?;
+    let recorded =
+        recorded_files(&mut HostStoragePort::new(ctx.host), local_id).map_err(repo_err)?;
     let mut blobs = ctx
         .state
         .resolve_blob_encryption_raw(None)
-        .and_then(|encryption| encryption.open_store(ctx.host))
-        .map_err(EngineProtoError::from_cmd_err)?;
+        .and_then(|encryption| encryption.open_store(ctx.host))?;
     let mut files = Vec::with_capacity(request.files.len());
     for file in &request.files {
         let slot_id = require_non_empty(&file.slot_id, "slotId")?;

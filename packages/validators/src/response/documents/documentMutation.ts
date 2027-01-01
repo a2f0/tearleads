@@ -7,6 +7,7 @@ import {
   nonEmptyStringSchema,
   plainRecordSchema,
   positiveIntegerSchema,
+  schemaGuard,
   sha256HexStringSchema,
 } from "../../schema";
 import {
@@ -231,29 +232,19 @@ export function isDocumentContentKeyBundleResponse(
   return DocumentContentKeyBundleResponseSchema.safeParse(value).success;
 }
 
-export function isDocumentCreateResponse(
-  value: unknown,
-): value is DocumentCreateResponse {
-  return DocumentCreateResponseSchema.safeParse(value).success;
-}
+export const isDocumentCreateResponse = schemaGuard(
+  DocumentCreateResponseSchema,
+);
 
-export function isDocumentLinkSetMutationResponse(
-  value: unknown,
-): value is DocumentLinkSetMutationResponse {
-  return DocumentLinkSetMutationResponseSchema.safeParse(value).success;
-}
+export const isDocumentLinkSetMutationResponse = schemaGuard(
+  DocumentLinkSetMutationResponseSchema,
+);
 
-export function isDocumentPurgeResponse(
-  value: unknown,
-): value is DocumentPurgeResponse {
-  return DocumentPurgeResponseSchema.safeParse(value).success;
-}
+export const isDocumentPurgeResponse = schemaGuard(DocumentPurgeResponseSchema);
 
-export function isDocumentPurgeProofResponse(
-  value: unknown,
-): value is DocumentPurgeProofResponse {
-  return DocumentPurgeProofResponseSchema.safeParse(value).success;
-}
+export const isDocumentPurgeProofResponse = schemaGuard(
+  DocumentPurgeProofResponseSchema,
+);
 
 export function isDocumentSyncResponse(
   value: unknown,
@@ -261,8 +252,6 @@ export function isDocumentSyncResponse(
   return DocumentSyncResponseSchema.safeParse(value).success;
 }
 
-export function isDocumentWriterProjectionResponse(
-  value: unknown,
-): value is DocumentWriterProjectionResponse {
-  return DocumentWriterProjectionResponseSchema.safeParse(value).success;
-}
+export const isDocumentWriterProjectionResponse = schemaGuard(
+  DocumentWriterProjectionResponseSchema,
+);

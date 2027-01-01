@@ -41,7 +41,6 @@ use tearleads_viewmodels::slice::SliceId;
 
 use crate::auth::commands_session_root::get_organization_root_core;
 use crate::commands_bootstrap::set_identity_account_binding_core;
-use crate::containers::proto_containers_recovery::usize_to_u64;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::org::commands_org::{
     RecordSecurityIncidentCoreInput, get_device_enrollment_core, list_local_intents_core,
@@ -55,9 +54,10 @@ use crate::org::proto_org_encode::{
     encode_unreadable_reason_proto, encode_usage_category, map_policy_journal_err,
 };
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_limit,
-    validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, forward_engine_rpcs, require_non_empty, usize_to_u64,
+    validate_opt_limit, validate_opt_non_empty,
 };
+use tearleads_proto::message_from;
 
 #[path = "commands_local_organizations.rs"]
 mod local_organizations;
@@ -89,7 +89,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
             require_non_empty(&request.signing_key_fingerprint, "signingKeyFingerprint")?;
         let mut storage = HostStoragePort::new(self.host);
         let user_id = get_bound_user_id_for_signing_key(&mut storage, trust_domain, signing_fp)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         Ok(GetBoundUserIdResponse { user_id })
     }
 
@@ -114,8 +114,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
             enc_pk,
             provenance,
             first_seen_at,
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         if let Some(sync) = self.state.sync.as_mut() {
             if saved.provenance >= IdentityPinProvenance::Link {
                 if let Some(exec) = sync.executor.as_mut() {
@@ -135,19 +134,17 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         encode_identity_account_binding(saved)
     }
 
-    fn get_organization_root(
-        &mut self,
-        request: GetOrganizationRootRequest,
-    ) -> Result<GetOrganizationRootResponse, Self::Error> {
-        get_organization_root_core(self.host, &request)
+    forward_engine_rpcs! { ctx, request;
+        get_organization_root(GetOrganizationRootRequest) -> GetOrganizationRootResponse
+            = get_organization_root_core(ctx.host, &request);
     }
 
     fn list_local_organizations(
         &mut self,
         _request: ListLocalOrganizationsRequest,
     ) -> Result<ListLocalOrganizationsResponse, Self::Error> {
-        let organizations = list_local_organizations(self.host)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let organizations =
+            list_local_organizations(self.host).map_err(crate::cmd_errors::repo_err)?;
         Ok(ListLocalOrganizationsResponse { organizations })
     }
 
@@ -158,8 +155,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         let org_id = require_non_empty(&request.organization_id, "organizationId")?;
         let requester =
             validate_opt_non_empty(request.requester_user_id.as_deref(), "requesterUserId")?;
-        let rm = get_org_read_model_core(self.host, org_id, requester)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let rm = get_org_read_model_core(self.host, org_id, requester)?;
         Ok(GetOrgReadModelResponse {
             read_model: Some(encode_org_read_model_proto(rm)),
         })
@@ -188,38 +184,34 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
                 device_ids: &request.device_ids,
             },
         )
-        .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        .map_err(crate::cmd_errors::repo_err)?;
         Ok(ResolveDisplayIdentitiesResponse {
             users: resolved
                 .users
                 .into_iter()
-                .map(|u| DisplayUserIdentity {
-                    user_id: u.user_id,
-                    display_name: u.display_name,
-                    fallback_label: u.fallback_label,
-                    is_self: u.is_self,
-                    roster_status: u.roster_status,
-                    profile_document_id: u.profile_document_id,
+                .map(|u| {
+                    message_from!(u => DisplayUserIdentity {
+                        user_id, display_name, fallback_label, is_self, roster_status,
+                        profile_document_id,
+                    })
                 })
                 .collect(),
             devices: resolved
                 .devices
                 .into_iter()
-                .map(|d| DisplayDeviceIdentity {
-                    device_id: d.device_id,
-                    device_label: d.device_label,
-                    fallback_label: d.fallback_label,
-                    is_current_device: d.is_current_device,
+                .map(|d| {
+                    message_from!(d => DisplayDeviceIdentity {
+                        device_id, device_label, fallback_label, is_current_device,
+                    })
                 })
                 .collect(),
         })
     }
 
-    fn get_local_policy_history_page(
-        &mut self,
-        request: GetLocalPolicyHistoryPageRequest,
-    ) -> Result<GetLocalPolicyHistoryPageResponse, Self::Error> {
-        get_local_policy_history_page_core(self.host, &request)
+    forward_engine_rpcs! { ctx, request;
+        get_local_policy_history_page(GetLocalPolicyHistoryPageRequest)
+            -> GetLocalPolicyHistoryPageResponse
+            = get_local_policy_history_page_core(ctx.host, &request);
     }
 
     fn list_org_sync_pauses(
@@ -227,8 +219,8 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         _request: ListOrgSyncPausesRequest,
     ) -> Result<ListOrgSyncPausesResponse, Self::Error> {
         let mut storage = HostStoragePort::new(self.host);
-        let pauses = read_org_sync_pause_state(&mut storage)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let pauses =
+            read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
         let paused_organization_ids = pauses.paused.into_iter().collect();
         let resume_resets: HashMap<String, String> = pauses.resume_resets.into_iter().collect();
         Ok(ListOrgSyncPausesResponse {
@@ -244,8 +236,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         let org_id = require_non_empty(&request.organization_id, "organizationId")?;
         let resume_nonce = validate_opt_non_empty(request.resume_nonce.as_deref(), "resumeNonce")?;
         let paused_count =
-            set_org_sync_pause_core(self.host, self.state, org_id, request.paused, resume_nonce)
-                .map_err(EngineProtoError::from_cmd_err)?;
+            set_org_sync_pause_core(self.host, self.state, org_id, request.paused, resume_nonce)?;
         self.state.bump_slices(&[
             SliceId::Runtime,
             SliceId::OrgManager,
@@ -266,8 +257,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         let lane = validate_opt_non_empty(request.lane.as_deref(), "lane")?;
         let status = validate_opt_non_empty(request.status.as_deref(), "status")?;
         let limit = validate_opt_limit(request.limit, "limit", 200, 1000)?;
-        let rows = list_local_intents_core(self.host, lane, status, limit)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let rows = list_local_intents_core(self.host, lane, status, limit)?;
         Ok(ListLocalIntentsResponse {
             intents: rows.into_iter().map(encode_local_intent_proto).collect(),
         })
@@ -278,8 +268,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         _request: ListLocalSyncNoticesRequest,
     ) -> Result<ListLocalSyncNoticesResponse, Self::Error> {
         let mut storage = HostStoragePort::new(self.host);
-        let notices = list_local_sync_notices(&mut storage)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let notices = list_local_sync_notices(&mut storage).map_err(crate::cmd_errors::repo_err)?;
         Ok(ListLocalSyncNoticesResponse {
             notices: notices
                 .into_iter()
@@ -294,8 +283,8 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
     ) -> Result<ListSecurityIncidentsResponse, Self::Error> {
         let limit = validate_opt_limit(request.limit, "limit", 100, 1000)?;
         let mut storage = HostStoragePort::new(self.host);
-        let incidents = list_security_incidents(&mut storage, limit)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let incidents =
+            list_security_incidents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
         Ok(ListSecurityIncidentsResponse {
             incidents: incidents
                 .iter()
@@ -339,8 +328,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
                 last_detected_at,
                 occurrence_count,
             },
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         self.state.bump_slices(&[SliceId::SystemMonitor]);
         Ok(RecordSecurityIncidentResponse {
             incident: persisted.as_ref().map(encode_security_incident_proto),
@@ -353,24 +341,19 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
     ) -> Result<GetDeviceEnrollmentResponse, Self::Error> {
         let trust_domain =
             require_non_empty(&request.identity_trust_domain, "identityTrustDomain")?;
-        let enrollment = get_device_enrollment_core(self.host, trust_domain, &request.user_id)
-            .map_err(EngineProtoError::from_cmd_err)?
+        let enrollment = get_device_enrollment_core(self.host, trust_domain, &request.user_id)?
             .map(|c| {
                 let e = c.record;
-                DeviceEnrollmentSummary {
-                    identity_trust_domain: e.identity_trust_domain,
-                    user_id: e.user_id,
+                message_from!(e => DeviceEnrollmentSummary {
+                    identity_trust_domain, user_id,
                     status: e.status.as_str().to_owned(),
-                    device_id: e.device_id,
-                    signing_public_key: e.signing_public_key,
-                    encapsulation_public_key: e.encapsulation_public_key,
-                    chain_version: e.chain_version,
-                    chain_state_hash: e.chain_state_hash,
+                    device_id, signing_public_key, encapsulation_public_key, chain_version,
+                    chain_state_hash,
                     key_epoch_count: usize_to_u64(c.key_epoch_count),
                     key_rotation_marked: c.key_rotation_marked,
                     contacts_system_slot_v2: c.contacts_system_slot_v2,
-                    updated_at: e.updated_at,
-                }
+                    updated_at,
+                })
             });
         Ok(GetDeviceEnrollmentResponse { enrollment })
     }
@@ -381,10 +364,8 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
     ) -> Result<MeasureOrgDeviceDataUsageResponse, Self::Error> {
         let organization_id = require_non_empty(&request.organization_id, "organizationId")?;
         let mut storage = HostStoragePort::new(self.host);
-        let usage =
-            measure_organization_device_data_usage(&mut storage, organization_id).map_err(|e| {
-                EngineProtoError::from_cmd_err(crate::cmd_errors::tagged_err("org_error", e))
-            })?;
+        let usage = measure_organization_device_data_usage(&mut storage, organization_id)
+            .map_err(|e| EngineProtoError::from(crate::cmd_errors::tagged_err("org_error", e)))?;
         let breakdown = usage
             .documents
             .breakdown
