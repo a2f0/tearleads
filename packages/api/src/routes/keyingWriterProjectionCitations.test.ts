@@ -268,22 +268,42 @@ test("POST /containers/:containerId/share refuses a path that does not start at 
   expect(await response.text()).toContain("does not start at a root container");
 });
 
+async function expectChildProjectionHistory(input: {
+  readonly containerId: string;
+  readonly expectedHistory: readonly string[];
+  readonly expectedPath: readonly string[];
+  readonly owner: TestUser;
+}) {
+  const projection = await loadContainerProjection(
+    input.containerId,
+    input.owner,
+  );
+  expect(projection.path).toEqual([...input.expectedPath]);
+  const childHistory = projection.kekHistories[2] ?? [];
+  for (const hash of input.expectedHistory) {
+    expect(childHistory).toContain(hash);
+  }
+}
+
 test("POST /containers/writer-projections/query serves the ancestor heads a child event cites", async () => {
   const { owner, root } = await registeredRoot();
   const { child1, child2, parent1, parent2, parent3, rootContainer } =
     await createLineage(root, owner);
 
-  const projection = await loadContainerProjection(child1.containerId, owner);
-
-  expect(projection.path).toEqual([
-    rootContainer.bundle.manifestHash,
-    parent3.bundle.manifestHash,
-    child2.bundle.manifestHash,
-  ]);
-  const childHistory = projection.kekHistories[2] ?? [];
-  expect(childHistory).toContain(parent2.bundle.manifestHash);
-  expect(childHistory).toContain(parent1.bundle.manifestHash);
-  expect(childHistory).toContain(child1.bundle.manifestHash);
+  await expectChildProjectionHistory({
+    containerId: child1.containerId,
+    expectedHistory: [
+      parent2.bundle.manifestHash,
+      parent1.bundle.manifestHash,
+      child1.bundle.manifestHash,
+    ],
+    expectedPath: [
+      rootContainer.bundle.manifestHash,
+      parent3.bundle.manifestHash,
+      child2.bundle.manifestHash,
+    ],
+    owner,
+  });
 });
 
 test("a child can be moved after its parent's head advanced and its projection serves the cited source ancestors", async () => {
@@ -323,16 +343,16 @@ test("a child can be moved after its parent's head advanced and its projection s
     signer: owner,
   });
 
-  const projection = await loadContainerProjection(child.containerId, owner);
-
-  expect(projection.path).toEqual([
-    root.bundle.manifestHash,
-    destination.bundle.manifestHash,
-    shared.bundle.manifestHash,
-  ]);
-  const childHistory = projection.kekHistories[2] ?? [];
-  expect(childHistory).toContain(moved.bundle.manifestHash);
-  expect(childHistory).toContain(parent2.bundle.manifestHash);
+  await expectChildProjectionHistory({
+    containerId: child.containerId,
+    expectedHistory: [moved.bundle.manifestHash, parent2.bundle.manifestHash],
+    expectedPath: [
+      root.bundle.manifestHash,
+      destination.bundle.manifestHash,
+      shared.bundle.manifestHash,
+    ],
+    owner,
+  });
 });
 
 test("POST /documents/writer-projections/query serves the ancestor heads its container events cite", async () => {

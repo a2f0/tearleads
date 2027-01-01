@@ -15,35 +15,53 @@ import {
   expectSingleContainerTombstoneDelta,
   expectWatermarkMatchesFirstTombstone,
 } from "../../../../test/helpers/containers/laneFixtures";
-import { rotateGroupPolicyWithContainerRekey } from "../../../../test/helpers/containers/mutationFixtures";
+import {
+  arrangeGroupSharedChild,
+  rotateGroupPolicyWithContainerRekey,
+} from "../../../../test/helpers/containers/mutationFixtures";
 import { expectedDiscoveryId } from "../../../../test/helpers/discoveryTimestamp";
-import { joinOrg } from "../../../../test/helpers/organizations/organizationMembership";
 import { shareWithNewGroup } from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 
-test("PUT /principals/group/:principalId/policy emits tombstones for removed group members", async () => {
-  const { child: created, owner, recipient, root } = await arrangeRootChild();
-  await joinOrg(created.organizationId, owner, recipient);
-  const { grantedGroup, groupPrincipalId, shared } = await shareWithNewGroup({
-    ancestors: [root.bundle],
-    head: created,
-    members: [{ userId: recipient.userId }],
-    parentKekState: root.kekState,
-    signer: owner,
-  });
-
-  const recipientBaseline = await expectLaneBaselineContains({
-    containerId: created.containerId,
-    token: recipient.token,
-  });
-
+async function removeRecipientFromGroup(input: {
+  readonly grantedGroup: Awaited<
+    ReturnType<typeof shareWithNewGroup>
+  >["grantedGroup"];
+  readonly groupPrincipalId: string;
+  readonly head: Awaited<ReturnType<typeof shareWithNewGroup>>["shared"];
+  readonly owner: Awaited<ReturnType<typeof arrangeRootChild>>["owner"];
+  readonly root: Awaited<ReturnType<typeof arrangeRootChild>>["root"];
+  readonly signedAt: string;
+}) {
   await rotateGroupPolicyWithContainerRekey({
-    actor: owner,
-    ancestors: [root.bundle],
+    actor: input.owner,
+    ancestors: [input.root.bundle],
+    grantedGroup: input.grantedGroup,
+    groupPrincipalId: input.groupPrincipalId,
+    head: input.head,
+    members: [{ userId: input.owner.userId }],
+    parentKekState: input.root.kekState,
+    signedAt: input.signedAt,
+  });
+}
+
+test("PUT /principals/group/:principalId/policy emits tombstones for removed group members", async () => {
+  const {
+    created,
+    grantedGroup,
+    groupPrincipalId,
+    owner,
+    recipient,
+    recipientBaseline,
+    root,
+    shared,
+  } = await arrangeGroupSharedChild();
+
+  await removeRecipientFromGroup({
     grantedGroup,
     groupPrincipalId,
     head: shared,
-    members: [{ userId: owner.userId }],
-    parentKekState: root.kekState,
+    owner,
+    root,
     signedAt: "2026-04-30T00:02:00.000Z",
   });
 
@@ -102,14 +120,12 @@ test("PUT /principals/group/:principalId/policy skips tombstones while direct ac
     token: recipient.token,
   });
 
-  await rotateGroupPolicyWithContainerRekey({
-    actor: owner,
-    ancestors: [root.bundle],
+  await removeRecipientFromGroup({
     grantedGroup,
     groupPrincipalId,
     head: groupShared,
-    members: [{ userId: owner.userId }],
-    parentKekState: root.kekState,
+    owner,
+    root,
     signedAt: "2026-04-30T00:03:00.000Z",
   });
 

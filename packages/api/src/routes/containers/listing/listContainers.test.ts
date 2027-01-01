@@ -67,6 +67,22 @@ test("parent-lanes/query only returns containers readable through current manife
   ).not.toContain(owner.rootContainerId);
 });
 
+async function queryRootAndChildLanes(token: string, rootContainerId: string) {
+  const response = await requestContainerParentLanes(token, [
+    { laneId: "root", parentId: null },
+    { laneId: "root-children", parentId: rootContainerId },
+  ]);
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(
+    body.results.map((result: { laneId: string }) => result.laneId),
+  ).toEqual(["root", "root-children"]);
+  return {
+    childLanePage: body.results[1]?.page,
+    rootLanePage: body.results[0]?.page,
+  };
+}
+
 test("parent-lanes/query keeps root and child lane pages independent", async () => {
   const owner = await registeredUser();
   const roots = await loadRegisteredContainerRoots(owner);
@@ -75,21 +91,15 @@ test("parent-lanes/query keeps root and child lane pages independent", async () 
     systemSlot: TEST_CONTACTS_SYSTEM_SLOT,
   });
 
-  const response = await requestContainerParentLanes(owner.token, [
-    { laneId: "root", parentId: null },
-    { laneId: "root-children", parentId: owner.rootContainerId },
-  ]);
-  expect(response.status).toBe(200);
-  const body = await response.json();
-  expect(
-    body.results.map((result: { laneId: string }) => result.laneId),
-  ).toEqual(["root", "root-children"]);
-  const rootLanePage = body.results[0]?.page;
+  const { childLanePage, rootLanePage } = await queryRootAndChildLanes(
+    owner.token,
+    owner.rootContainerId,
+  );
   expect(
     rootLanePage.items.map((container: { id: string }) => container.id),
   ).toEqual(roots.map((root) => root.id));
 
-  expect(body.results[1]?.page).toEqual(
+  expect(childLanePage).toEqual(
     expect.objectContaining({
       items: [
         expect.objectContaining({
@@ -171,15 +181,8 @@ test("parent-lanes/query keeps root and child tombstones scoped per result", asy
     },
   ]);
 
-  const response = await requestContainerParentLanes(owner.token, [
-    { laneId: "root", parentId: null },
-    { laneId: "root-children", parentId: owner.rootContainerId },
-  ]);
-  expect(response.status).toBe(200);
-  const body = await response.json();
-  expect(
-    body.results.map((result: { laneId: string }) => result.laneId),
-  ).toEqual(["root", "root-children"]);
+  const { childLanePage: parentLaneBody, rootLanePage: rootLaneBody } =
+    await queryRootAndChildLanes(owner.token, owner.rootContainerId);
   const rootOnlyTombstone = {
     containerId: tombstoneContainerId,
     depth: 1,
@@ -195,11 +198,9 @@ test("parent-lanes/query keeps root and child tombstones scoped per result", asy
     updatedAt: "2026-05-05T00:00:02.000Z",
   };
 
-  const rootLaneBody = body.results[0]?.page;
   expect(rootLaneBody.tombstones).toContainEqual(rootOnlyTombstone);
   expect(rootLaneBody.tombstones).not.toContainEqual(parentOnlyTombstone);
 
-  const parentLaneBody = body.results[1]?.page;
   expect(parentLaneBody.tombstones).toContainEqual(rootOnlyTombstone);
   expect(parentLaneBody.tombstones).toContainEqual(parentOnlyTombstone);
 });

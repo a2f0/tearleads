@@ -20,14 +20,29 @@ import {
   expectWatermarkMatchesFirstTombstone,
 } from "../../../../test/helpers/containers/laneFixtures";
 import {
+  arrangeGroupSharedChild,
   createChildUnder,
   postContainerRevoke,
 } from "../../../../test/helpers/containers/mutationFixtures";
-import { joinOrg } from "../../../../test/helpers/organizations/organizationMembership";
-import {
-  putGroupPrincipalPolicy,
-  shareWithNewGroup,
-} from "../../../../test/helpers/principals/groupPolicyContainerCommits";
+import { putGroupPrincipalPolicy } from "../../../../test/helpers/principals/groupPolicyContainerCommits";
+
+function expectRevokedChildTombstoneDelta(input: {
+  readonly containerId: string;
+  readonly recipientToken: string;
+  readonly rootContainerId: string;
+  readonly watermark: Awaited<
+    ReturnType<typeof expectLaneBaselineContains>
+  >["nextWatermark"];
+}) {
+  return expectSingleContainerTombstoneDelta({
+    containerId: input.containerId,
+    depth: 1,
+    reason: "access_revoked",
+    token: input.recipientToken,
+    tombstoneParentId: input.rootContainerId,
+    watermark: input.watermark,
+  });
+}
 
 test("POST /containers/:containerId/revoke advances the KEK epoch", async () => {
   const { child: created, owner, recipient, root } = await arrangeRootChild();
@@ -63,12 +78,10 @@ test("POST /containers/:containerId/revoke advances the KEK epoch", async () => 
     signer: owner,
   });
 
-  const recipientDelta = await expectSingleContainerTombstoneDelta({
+  const recipientDelta = await expectRevokedChildTombstoneDelta({
     containerId: created.containerId,
-    depth: 1,
-    reason: "access_revoked",
-    token: recipient.token,
-    tombstoneParentId: root.kekState.containerId,
+    recipientToken: recipient.token,
+    rootContainerId: root.kekState.containerId,
     watermark: recipientBaseline.nextWatermark,
   });
   expect(Date.parse(firstTombstone(recipientDelta).updatedAt)).toBeLessThan(
@@ -92,20 +105,16 @@ test("POST /containers/:containerId/revoke advances the KEK epoch", async () => 
 });
 
 test("group grant revoke requires and commits with principal rotation", async () => {
-  const { child: created, owner, recipient, root } = await arrangeRootChild();
-  await joinOrg(created.organizationId, owner, recipient);
-  const { grantedGroup, groupPrincipalId, shared } = await shareWithNewGroup({
-    ancestors: [root.bundle],
-    head: created,
-    members: [{ userId: recipient.userId }],
-    parentKekState: root.kekState,
-    signer: owner,
-  });
-
-  const recipientBaseline = await expectLaneBaselineContains({
-    containerId: created.containerId,
-    token: recipient.token,
-  });
+  const {
+    created,
+    grantedGroup,
+    groupPrincipalId,
+    owner,
+    recipient,
+    recipientBaseline,
+    root,
+    shared,
+  } = await arrangeGroupSharedChild();
 
   const { request: revokeRequest, response } = await postContainerRevoke({
     ancestors: [root.bundle],
@@ -140,12 +149,10 @@ test("group grant revoke requires and commits with principal rotation", async ()
     version: grantedGroup.policy.version + 1,
   });
 
-  await expectSingleContainerTombstoneDelta({
+  await expectRevokedChildTombstoneDelta({
     containerId: created.containerId,
-    depth: 1,
-    reason: "access_revoked",
-    token: recipient.token,
-    tombstoneParentId: root.kekState.containerId,
+    recipientToken: recipient.token,
+    rootContainerId: root.kekState.containerId,
     watermark: recipientBaseline.nextWatermark,
   });
 });
