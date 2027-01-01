@@ -70,7 +70,7 @@ fn make_signed_binding(
     )
 }
 
-pub(super) fn ok_json(body: &Value) -> HttpResponse {
+fn ok_json(body: &Value) -> HttpResponse {
     json_resp(200, body)
 }
 

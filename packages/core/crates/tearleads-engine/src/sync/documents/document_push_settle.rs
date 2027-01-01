@@ -10,7 +10,6 @@ use tearleads_client::sync::settlement::{
     OutgoingSettlementDecision, OutgoingSettlementPass, settle_outgoing_pass_and_decide_rearm,
 };
 
-
 use crate::sync::SyncError;
 use crate::sync::documents::document_attribution::{
     VerifiedSpanUpdateInput, build_verified_incoming_update,
