@@ -4,6 +4,7 @@ import {
   nonEmptyStringSchema,
   plainObjectSchema,
   requiredUnknownSchema,
+  schemaGuard,
 } from "../schema";
 
 export const AccessManifestBundleWireSchema = loosePlainObject({
@@ -38,17 +39,13 @@ export type AccessManifestBundleWireResponse = z.infer<
   typeof AccessManifestBundleWireResponseSchema
 >;
 
-export function isAccessEventBundleWireResponse(
-  value: unknown,
-): value is AccessEventBundleWireResponse {
-  return AccessEventBundleWireResponseSchema.safeParse(value).success;
-}
+export const isAccessEventBundleWireResponse = schemaGuard(
+  AccessEventBundleWireResponseSchema,
+);
 
-export function isAccessManifestBundleWire(
-  value: unknown,
-): value is AccessManifestBundleWire {
-  return AccessManifestBundleWireSchema.safeParse(value).success;
-}
+export const isAccessManifestBundleWire = schemaGuard(
+  AccessManifestBundleWireSchema,
+);
 
 export function isAccessManifestBundleWireArray(
   value: unknown,
@@ -62,8 +59,6 @@ export function isOptionalAccessManifestBundleWireArray(
   return value === undefined || isAccessManifestBundleWireArray(value);
 }
 
-export function isAccessManifestBundleWireResponse(
-  value: unknown,
-): value is AccessManifestBundleWireResponse {
-  return AccessManifestBundleWireResponseSchema.safeParse(value).success;
-}
+export const isAccessManifestBundleWireResponse = schemaGuard(
+  AccessManifestBundleWireResponseSchema,
+);

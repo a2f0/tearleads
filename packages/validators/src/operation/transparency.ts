@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  registerJsonSchemaFragment,
-  registerJsonSchemaRuntimeRefinements,
-  registerJsonSchemaView,
-} from "../jsonSchema";
+import { refinedSchema, registerJsonSchemaFragment } from "../jsonSchema";
 import {
   isTransparencyConsistencyProofResponse,
   isTransparencyInclusionProofResponse,
@@ -23,6 +19,7 @@ import {
 } from "../response/transparency";
 import {
   loosePlainObject,
+  reportIssue,
   sha256HexStringSchema,
   whenWellFormed,
 } from "../schema";
@@ -140,39 +137,34 @@ const TransparencyInclusionProofQueryViewSchema = loosePlainObject({
   ),
 });
 
-export const TransparencyInclusionProofQuerySchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      TransparencyInclusionProofQueryViewSchema.superRefine(
-        (value, context) => {
-          const hasIndex = value.leafIndex !== undefined;
-          const hasHash = value.leafHash !== undefined;
-          if (hasIndex === hasHash) {
-            context.addIssue({
-              code: "custom",
-              message: "Provide exactly one of leafIndex or leafHash",
-              path: ["leafIndex"],
-            });
-            return;
-          }
-          if (hasIndex && value.leafIndex !== undefined) {
-            const leafIndex = Number(value.leafIndex);
-            const treeSize = Number(value.treeSize);
-            if (leafIndex >= treeSize) {
-              context.addIssue({
-                code: "custom",
-                message: "leafIndex must be strictly less than treeSize",
-                path: ["leafIndex"],
-              });
-            }
-          }
-        },
-        whenWellFormed,
-      ),
-      TransparencyInclusionProofQueryViewSchema,
-    ),
-    [transparencyInclusionQuerySelectorRefinement],
-  );
+export const TransparencyInclusionProofQuerySchema = refinedSchema(
+  TransparencyInclusionProofQueryViewSchema,
+  [transparencyInclusionQuerySelectorRefinement],
+  (value, context) => {
+    const hasIndex = value.leafIndex !== undefined;
+    const hasHash = value.leafHash !== undefined;
+    if (hasIndex === hasHash) {
+      reportIssue(
+        context,
+        "Provide exactly one of leafIndex or leafHash",
+        "leafIndex",
+      );
+      return;
+    }
+    if (hasIndex && value.leafIndex !== undefined) {
+      const leafIndex = Number(value.leafIndex);
+      const treeSize = Number(value.treeSize);
+      if (leafIndex >= treeSize) {
+        reportIssue(
+          context,
+          "leafIndex must be strictly less than treeSize",
+          "leafIndex",
+        );
+      }
+    }
+  },
+  whenWellFormed,
+);
 
 export type TransparencyInclusionProofQuery = z.infer<
   typeof TransparencyInclusionProofQuerySchema
@@ -191,25 +183,16 @@ const TransparencyConsistencyProofQueryViewSchema = loosePlainObject({
   ),
 });
 
-export const TransparencyConsistencyProofQuerySchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      TransparencyConsistencyProofQueryViewSchema.superRefine(
-        (value, context) => {
-          if (Number(value.first) > Number(value.second)) {
-            context.addIssue({
-              code: "custom",
-              message: "first must not exceed second",
-              path: ["first"],
-            });
-          }
-        },
-        whenWellFormed,
-      ),
-      TransparencyConsistencyProofQueryViewSchema,
-    ),
-    [transparencyConsistencyQueryOrderRefinement],
-  );
+export const TransparencyConsistencyProofQuerySchema = refinedSchema(
+  TransparencyConsistencyProofQueryViewSchema,
+  [transparencyConsistencyQueryOrderRefinement],
+  (value, context) => {
+    if (Number(value.first) > Number(value.second)) {
+      reportIssue(context, "first must not exceed second", "first");
+    }
+  },
+  whenWellFormed,
+);
 
 export type TransparencyConsistencyProofQuery = z.infer<
   typeof TransparencyConsistencyProofQuerySchema

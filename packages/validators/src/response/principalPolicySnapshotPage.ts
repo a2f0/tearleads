@@ -4,6 +4,7 @@ import {
   boundedNonEmptyStringSchema,
   loosePlainObject,
   safeNonNegativeIntegerSchema,
+  schemaGuard,
   sha256HexStringSchema,
 } from "../schema";
 import { PRINCIPAL_POLICY_HISTORY_PAGE_LIMIT } from "../util/principalHistoryWire";
@@ -59,11 +60,9 @@ export type PrincipalPolicySnapshotPage = Omit<
   "currentState"
 > & { currentState: PrincipalStateResponse };
 
-export function isPrincipalPolicySnapshotPageResponse(
-  value: unknown,
-): value is PrincipalPolicySnapshotPageResponse {
-  return PrincipalPolicySnapshotPageResponseSchema.safeParse(value).success;
-}
+export const isPrincipalPolicySnapshotPageResponse = schemaGuard(
+  PrincipalPolicySnapshotPageResponseSchema,
+);
 
 export function isPrincipalPolicySnapshotPage(
   value: unknown,

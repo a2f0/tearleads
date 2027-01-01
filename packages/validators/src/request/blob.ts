@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { attachmentBindDocumentSyncRefinement } from "../documentCreateSeedRefinements";
-import { registerJsonSchemaRuntimeRefinements } from "../jsonSchema";
+import { refinedSchema } from "../jsonSchema";
 import {
   arraySchema,
   boundedNonEmptyArraySchema,
@@ -11,6 +11,7 @@ import {
   plainObjectSchema,
   positiveIntegerSchema,
   requiredUnknownSchema,
+  schemaGuard,
   uuidV4StringSchema,
 } from "../schema";
 import {
@@ -99,37 +100,37 @@ const OptionalContainerRekeysSchema = arraySchema(
  * committed after it, so an update every reader voids (one whose declared
  * span no version can hold) stops refusing binds once the uploader judged it.
  */
-export const BlobAttachmentBindRequestSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      // The attachment's document link-set manifest is the document's current
-      // head. The server resolves it from its own store, while these path refs
-      // authorize the write against current container manifests.
-      authorizingContainerPathRefs: ContainerManifestRefArrayArraySchema,
-      body: requiredUnknownSchema,
-      containerRekeys: OptionalContainerRekeysSchema,
-      contentKeyBundle: BlobContentKeyBundleRequestSchema,
-      documentSync: DocumentSyncRequestSchema.optional(),
-      documentVersionVector: boundedNonEmptyStringSchema(
-        MAX_DOCUMENT_SYNC_REQUEST_BYTES,
-      ),
-      event: plainObjectSchema,
-      processedThroughUpdateId: uuidV4StringSchema.optional(),
-      stagedBlob: BlobStagedBlobRequestSchema.optional(),
-    }).superRefine((value, context) => {
-      refineSingleUpdateSeed(value.documentSync, context, {
-        message:
-          "attachment bind document sync requires one update and no container rekeys",
-        path: "documentSync",
-      });
-      refineSeedWithinSyncRequestLimit(
-        value.documentSync,
-        context,
-        "documentSync",
-      );
-    }),
-    [attachmentBindDocumentSyncRefinement],
-  );
+export const BlobAttachmentBindRequestSchema = refinedSchema(
+  loosePlainObject({
+    // The attachment's document link-set manifest is the document's current
+    // head. The server resolves it from its own store, while these path refs
+    // authorize the write against current container manifests.
+    authorizingContainerPathRefs: ContainerManifestRefArrayArraySchema,
+    body: requiredUnknownSchema,
+    containerRekeys: OptionalContainerRekeysSchema,
+    contentKeyBundle: BlobContentKeyBundleRequestSchema,
+    documentSync: DocumentSyncRequestSchema.optional(),
+    documentVersionVector: boundedNonEmptyStringSchema(
+      MAX_DOCUMENT_SYNC_REQUEST_BYTES,
+    ),
+    event: plainObjectSchema,
+    processedThroughUpdateId: uuidV4StringSchema.optional(),
+    stagedBlob: BlobStagedBlobRequestSchema.optional(),
+  }),
+  [attachmentBindDocumentSyncRefinement],
+  (value, context) => {
+    refineSingleUpdateSeed(value.documentSync, context, {
+      message:
+        "attachment bind document sync requires one update and no container rekeys",
+      path: "documentSync",
+    });
+    refineSeedWithinSyncRequestLimit(
+      value.documentSync,
+      context,
+      "documentSync",
+    );
+  },
+);
 
 export type BlobAttachmentBindRequest = z.infer<
   typeof BlobAttachmentBindRequestSchema
@@ -160,20 +161,14 @@ export type BlobAttachmentDetachRequest = z.infer<
   typeof BlobAttachmentDetachRequestSchema
 >;
 
-export function isInitiateMultipartBlobStageRequest(
-  value: unknown,
-): value is InitiateMultipartBlobStageRequest {
-  return InitiateMultipartBlobStageRequestSchema.safeParse(value).success;
-}
+export const isInitiateMultipartBlobStageRequest = schemaGuard(
+  InitiateMultipartBlobStageRequestSchema,
+);
 
-export function isBlobAttachmentBindRequest(
-  value: unknown,
-): value is BlobAttachmentBindRequest {
-  return BlobAttachmentBindRequestSchema.safeParse(value).success;
-}
+export const isBlobAttachmentBindRequest = schemaGuard(
+  BlobAttachmentBindRequestSchema,
+);
 
-export function isBlobAttachmentDetachRequest(
-  value: unknown,
-): value is BlobAttachmentDetachRequest {
-  return BlobAttachmentDetachRequestSchema.safeParse(value).success;
-}
+export const isBlobAttachmentDetachRequest = schemaGuard(
+  BlobAttachmentDetachRequestSchema,
+);

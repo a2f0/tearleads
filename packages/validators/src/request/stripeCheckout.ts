@@ -4,6 +4,7 @@ import {
   boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyStringSchema,
+  schemaGuard,
 } from "../schema";
 import { stripeReturnUrlOriginRefinement } from "../stripeCheckoutRefinements";
 
@@ -21,11 +22,7 @@ export const StripeCheckoutRequestSchema = loosePlainObject({
 
 export type StripeCheckoutRequest = z.infer<typeof StripeCheckoutRequestSchema>;
 
-export function isStripeCheckoutRequest(
-  value: unknown,
-): value is StripeCheckoutRequest {
-  return StripeCheckoutRequestSchema.safeParse(value).success;
-}
+export const isStripeCheckoutRequest = schemaGuard(StripeCheckoutRequestSchema);
 
 /**
  * Change an active Stripe subscription to another plan. A larger plan is
@@ -43,11 +40,9 @@ export type StripePlanChangeRequest = z.infer<
   typeof StripePlanChangeRequestSchema
 >;
 
-export function isStripePlanChangeRequest(
-  value: unknown,
-): value is StripePlanChangeRequest {
-  return StripePlanChangeRequestSchema.safeParse(value).success;
-}
+export const isStripePlanChangeRequest = schemaGuard(
+  StripePlanChangeRequestSchema,
+);
 
 /** The hosted fallback: the chosen plan and where Stripe returns the buyer. */
 export const StripeCheckoutSessionRequestSchema =
@@ -63,8 +58,6 @@ export type StripeCheckoutSessionRequest = z.infer<
   typeof StripeCheckoutSessionRequestSchema
 >;
 
-export function isStripeCheckoutSessionRequest(
-  value: unknown,
-): value is StripeCheckoutSessionRequest {
-  return StripeCheckoutSessionRequestSchema.safeParse(value).success;
-}
+export const isStripeCheckoutSessionRequest = schemaGuard(
+  StripeCheckoutSessionRequestSchema,
+);

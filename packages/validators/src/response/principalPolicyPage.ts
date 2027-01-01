@@ -3,6 +3,7 @@ import {
   arraySchema,
   loosePlainObject,
   safeNonNegativeIntegerSchema,
+  schemaGuard,
 } from "../schema";
 import { PRINCIPAL_POLICY_HISTORY_PAGE_LIMIT } from "../util/principalHistoryWire";
 import {
@@ -30,11 +31,9 @@ export type PrincipalPolicyPageResponse = z.infer<
   typeof PrincipalPolicyPageResponseSchema
 >;
 
-export function isPrincipalPolicyPageResponse(
-  value: unknown,
-): value is PrincipalPolicyPageResponse {
-  return PrincipalPolicyPageResponseSchema.safeParse(value).success;
-}
+export const isPrincipalPolicyPageResponse = schemaGuard(
+  PrincipalPolicyPageResponseSchema,
+);
 
 /**
  * The reply to a conditional discovery read whose named head is still live.
@@ -60,8 +59,6 @@ export type PrincipalPolicyReadResponse = z.infer<
   typeof PrincipalPolicyReadResponseSchema
 >;
 
-export function isPrincipalPolicyUnchangedResponse(
-  value: unknown,
-): value is PrincipalPolicyUnchangedResponse {
-  return PrincipalPolicyUnchangedResponseSchema.safeParse(value).success;
-}
+export const isPrincipalPolicyUnchangedResponse = schemaGuard(
+  PrincipalPolicyUnchangedResponseSchema,
+);

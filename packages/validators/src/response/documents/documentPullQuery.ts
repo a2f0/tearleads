@@ -1,12 +1,11 @@
 import { z } from "zod";
 import { documentPullQueryResponseUniqueIdsRefinement } from "../../documentSyncRefinements";
-import { isPlainObject } from "../../isPlainObject";
+import { refinedSchema } from "../../jsonSchema";
 import {
-  registerJsonSchemaRuntimeRefinements,
-  registerJsonSchemaView,
-} from "../../jsonSchema";
-import { MAX_DOCUMENT_PULL_BATCH_ITEMS } from "../../request/documentPullQuery";
-import { boundedNonEmptyArraySchema } from "../../schema";
+  MAX_DOCUMENT_PULL_BATCH_ITEMS,
+  refineDistinctDocumentIds,
+} from "../../request/documentPullQuery";
+import { boundedNonEmptyArraySchema, schemaGuard } from "../../schema";
 import { PaymentRequiredErrorResponseSchema } from "../billing/organizationBilling";
 import {
   DocumentNotFoundErrorResponseSchema,
@@ -74,34 +73,16 @@ const QueryDocumentPullsResponseViewSchema = z.strictObject({
   transparencyProof: TransparencyProofEnvelopeSchema.optional(),
 });
 
-export const QueryDocumentPullsResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      QueryDocumentPullsResponseViewSchema.superRefine((value, context) => {
-        if (!Array.isArray(value.results)) return;
-        const ids = value.results
-          .filter(isPlainObject)
-          .map((item) => Reflect.get(item, "documentId"))
-          .filter((id): id is string => typeof id === "string");
-        if (new Set(ids).size !== ids.length) {
-          context.addIssue({
-            code: "custom",
-            message: "results must not repeat a documentId",
-            path: ["results"],
-          });
-        }
-      }),
-      QueryDocumentPullsResponseViewSchema,
-    ),
-    [documentPullQueryResponseUniqueIdsRefinement],
-  );
+export const QueryDocumentPullsResponseSchema = refinedSchema(
+  QueryDocumentPullsResponseViewSchema,
+  [documentPullQueryResponseUniqueIdsRefinement],
+  refineDistinctDocumentIds("results"),
+);
 
 export type QueryDocumentPullsResponse = z.infer<
   typeof QueryDocumentPullsResponseSchema
 >;
 
-export function isQueryDocumentPullsResponse(
-  value: unknown,
-): value is QueryDocumentPullsResponse {
-  return QueryDocumentPullsResponseSchema.safeParse(value).success;
-}
+export const isQueryDocumentPullsResponse = schemaGuard(
+  QueryDocumentPullsResponseSchema,
+);

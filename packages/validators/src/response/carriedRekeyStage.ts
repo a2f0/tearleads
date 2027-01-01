@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { arraySchema, loosePlainObject, uuidV4StringSchema } from "../schema";
+import {
+  arraySchema,
+  codeSchema,
+  loosePlainObject,
+  schemaGuard,
+  uuidV4StringSchema,
+} from "../schema";
 import { MAX_STAGED_CARRIED_REKEYS } from "../util";
 import { ErrorResponseSchema } from "./error";
 
@@ -21,14 +27,9 @@ export const CARRIED_REKEY_STAGE_ERROR_CODES = {
   targetMismatch: "carried_rekey_stage_target_mismatch",
 } as const;
 
-export const CarriedRekeyStageConflictErrorCodeSchema = z.literal([
-  CARRIED_REKEY_STAGE_ERROR_CODES.expired,
-  CARRIED_REKEY_STAGE_ERROR_CODES.incomplete,
-  CARRIED_REKEY_STAGE_ERROR_CODES.limitReached,
-  CARRIED_REKEY_STAGE_ERROR_CODES.notFound,
-  CARRIED_REKEY_STAGE_ERROR_CODES.stale,
-  CARRIED_REKEY_STAGE_ERROR_CODES.targetMismatch,
-]);
+export const CarriedRekeyStageConflictErrorCodeSchema = codeSchema(
+  CARRIED_REKEY_STAGE_ERROR_CODES,
+);
 
 export type CarriedRekeyStageConflictErrorCode = z.infer<
   typeof CarriedRekeyStageConflictErrorCodeSchema
@@ -95,8 +96,6 @@ export type CarriedRekeyStageFailureResponse = z.infer<
   typeof CarriedRekeyStageFailureResponseSchema
 >;
 
-export function isCarriedRekeyStageStatusResponse(
-  value: unknown,
-): value is CarriedRekeyStageStatusResponse {
-  return CarriedRekeyStageStatusResponseSchema.safeParse(value).success;
-}
+export const isCarriedRekeyStageStatusResponse = schemaGuard(
+  CarriedRekeyStageStatusResponseSchema,
+);

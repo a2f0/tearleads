@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { isPlainObject } from "../isPlainObject";
-import {
-  registerJsonSchemaRuntimeRefinements,
-  registerJsonSchemaView,
-} from "../jsonSchema";
+import { refinedSchema } from "../jsonSchema";
 import { MAX_WRITER_PROJECTION_BATCH_ITEMS } from "../request/writerProjectionQuery";
 import {
   arraySchema,
@@ -13,7 +10,9 @@ import {
   nonEmptyArraySchema,
   plainObjectSchema,
   plainRecordSchema,
+  reportIssue,
   requiredUnknownSchema,
+  schemaGuard,
   whenWellFormed,
 } from "../schema";
 import { MAX_CONTAINER_KEY_EPOCH } from "../util/containerKekKeyringWire";
@@ -22,6 +21,7 @@ import {
   documentWriterProjectionQueryResponseUniqueIdsRefinement,
   writerProjectionManifestBundlesRefinement,
 } from "../writerProjectionRefinements";
+import { batchFailureSchema } from "./batchFailure";
 import {
   CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
   ContainerKeyingPathWireResponseSchema,
@@ -49,37 +49,30 @@ function listed(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-export const ContainerWriterProjectionBatchFailureSchema = z.strictObject({
-  code: z
-    .literal([
-      CONTAINER_NOT_FOUND_ERROR_CODE,
-      CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
-    ])
-    .optional(),
-  error: z.string().min(1),
-  status: z.literal([403, 404, 409]),
-});
+export const ContainerWriterProjectionBatchFailureSchema = batchFailureSchema(
+  z.literal([
+    CONTAINER_NOT_FOUND_ERROR_CODE,
+    CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
+  ]),
+);
 
 export type ContainerWriterProjectionBatchFailure = z.infer<
   typeof ContainerWriterProjectionBatchFailureSchema
 >;
 
-export const DocumentWriterProjectionBatchFailureSchema = z.strictObject({
-  code: z
-    .union([
-      DocumentProjectionErrorCodeSchema,
-      z.literal(DOCUMENT_NOT_FOUND_ERROR_CODE),
-    ])
-    .optional(),
-  error: z.string().min(1),
-  status: z.literal([403, 404, 409]),
-});
+export const DocumentWriterProjectionBatchFailureSchema = batchFailureSchema(
+  z.union([
+    DocumentProjectionErrorCodeSchema,
+    z.literal(DOCUMENT_NOT_FOUND_ERROR_CODE),
+  ]),
+);
 
 export type DocumentWriterProjectionBatchFailure = z.infer<
   typeof DocumentWriterProjectionBatchFailureSchema
 >;
 
-export const ContainerMetadataDocumentProjectionWireSchema = loosePlainObject({
+/** A document's fields, with every manifest cited by hash. */
+const documentWireShape = {
   contentKeyBundle: DocumentContentKeyBundleResponseSchema,
   contentKeyBundleStale: z.literal(true).optional(),
   documentContainerManifestHistory: arraySchema(ManifestHashReferenceSchema),
@@ -90,7 +83,10 @@ export const ContainerMetadataDocumentProjectionWireSchema = loosePlainObject({
     arraySchema(ManifestHashReferenceSchema),
   ),
   documentManifestHistory: arraySchema(ManifestHashReferenceSchema),
-});
+};
+
+export const ContainerMetadataDocumentProjectionWireSchema =
+  loosePlainObject(documentWireShape);
 
 export type ContainerMetadataDocumentProjectionWire = z.infer<
   typeof ContainerMetadataDocumentProjectionWireSchema
@@ -141,16 +137,7 @@ export const DocumentWriterProjectionBatchItemWireSchema = loosePlainObject({
   authorizingContainerPaths: nonEmptyArraySchema(
     ContainerKeyingPathWireResponseSchema,
   ),
-  contentKeyBundle: DocumentContentKeyBundleResponseSchema,
-  contentKeyBundleStale: z.literal(true).optional(),
-  documentContainerManifestHistory: arraySchema(ManifestHashReferenceSchema),
-  documentId: z.string(),
-  documentKekTargets: DocumentKekTargetsResponseSchema,
-  documentManifest: ManifestHashReferenceSchema,
-  documentManifestContainerPaths: arraySchema(
-    arraySchema(ManifestHashReferenceSchema),
-  ),
-  documentManifestHistory: arraySchema(ManifestHashReferenceSchema),
+  ...documentWireShape,
   linkedContainerPublicPaths: arraySchema(
     PublicContainerManifestPathWireResponseSchema,
   ).optional(),
@@ -198,18 +185,83 @@ function documentBodyReferences(doc: unknown): unknown[] {
   ];
 }
 
-const QueryContainerWriterProjectionsWireResponseViewSchema = z.strictObject({
-  bundles: ManifestBundlesSchema,
-  omittedBundles: OmittedManifestBundlesSchema,
-  policyEvidenceByOrganization: plainRecordSchema(
-    ProjectionPolicyEvidenceWireResponseSchema,
-  ),
-  results: boundedNonEmptyArraySchema(
-    ContainerWriterProjectionBatchResultWireSchema,
-    MAX_WRITER_PROJECTION_BATCH_ITEMS,
-  ),
-  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
-});
+/** One result per requested item, beside each manifest they cite once. */
+function batchResponseSchema<Result extends z.ZodType>(result: Result) {
+  return z.strictObject({
+    bundles: ManifestBundlesSchema,
+    omittedBundles: OmittedManifestBundlesSchema,
+    policyEvidenceByOrganization: plainRecordSchema(
+      ProjectionPolicyEvidenceWireResponseSchema,
+    ),
+    results: boundedNonEmptyArraySchema(
+      result,
+      MAX_WRITER_PROJECTION_BATCH_ITEMS,
+    ),
+    transparencyProof: TransparencyProofEnvelopeSchema.optional(),
+  });
+}
+
+/** Refuses a projection of another item than the result names. */
+function refineProjectionId(
+  projection: Record<string, unknown>,
+  idField: "containerId" | "documentId",
+  id: unknown,
+  context: z.RefinementCtx,
+): void {
+  if (Reflect.get(projection, idField) !== id) {
+    reportIssue(
+      context,
+      `projection.${idField} must match result ${idField}`,
+      "results",
+    );
+  }
+}
+
+/**
+ * Checks each result once, up to the first repeated id, then that the bundles
+ * are the ones `inspect` found cited.
+ */
+function refineBatchResults(
+  idField: "containerId" | "documentId",
+  inspect: (
+    item: Record<string, unknown>,
+    id: unknown,
+    references: unknown[],
+    context: z.RefinementCtx,
+  ) => void,
+) {
+  return (
+    response: {
+      readonly bundles: unknown;
+      readonly omittedBundles: unknown;
+      readonly results: unknown;
+    },
+    context: z.RefinementCtx,
+  ): void => {
+    const seen = new Set<string>();
+    const references: unknown[] = [];
+    for (const item of listed(response.results)) {
+      if (!isPlainObject(item)) continue;
+      const id = Reflect.get(item, idField);
+      if (typeof id === "string") {
+        if (seen.has(id)) {
+          reportIssue(
+            context,
+            `results must not repeat a ${idField}`,
+            "results",
+          );
+          break;
+        }
+        seen.add(id);
+      }
+      inspect(item, id, references, context);
+    }
+    refineManifestBundleReferences(response, references, context);
+  };
+}
+
+const QueryContainerWriterProjectionsWireResponseViewSchema =
+  batchResponseSchema(ContainerWriterProjectionBatchResultWireSchema);
 
 function inspectContainerBatchItem(
   item: Record<string, unknown>,
@@ -219,13 +271,7 @@ function inspectContainerBatchItem(
 ): void {
   const projection = Reflect.get(item, "projection");
   if (isPlainObject(projection)) {
-    if (Reflect.get(projection, "containerId") !== containerId) {
-      context.addIssue({
-        code: "custom",
-        message: "projection.containerId must match result containerId",
-        path: ["results"],
-      });
-    }
+    refineProjectionId(projection, "containerId", containerId, context);
     references.push(...containerKeyingPathReferences(projection));
   }
   const deletion = Reflect.get(item, "deletion");
@@ -240,146 +286,55 @@ function inspectContainerBatchItem(
     metadataDoc !== undefined &&
     Reflect.get(item, "metadataDocumentFailure") !== undefined
   ) {
-    context.addIssue({
-      code: "custom",
-      message:
-        "result cannot carry both metadataDocument and metadataDocumentFailure",
-      path: ["results"],
-    });
+    reportIssue(
+      context,
+      "result cannot carry both metadataDocument and metadataDocumentFailure",
+      "results",
+    );
   }
   references.push(...documentBodyReferences(metadataDoc));
 }
 
-function refineContainerBatchResults(
-  response: {
-    readonly bundles: unknown;
-    readonly omittedBundles: unknown;
-    readonly results: unknown;
-  },
-  context: z.RefinementCtx,
-): void {
-  const seen = new Set<string>();
-  const references: unknown[] = [];
-  for (const item of listed(response.results)) {
-    if (!isPlainObject(item)) continue;
-    const containerId = Reflect.get(item, "containerId");
-    if (typeof containerId === "string") {
-      if (seen.has(containerId)) {
-        context.addIssue({
-          code: "custom",
-          message: "results must not repeat a containerId",
-          path: ["results"],
-        });
-        break;
-      }
-      seen.add(containerId);
-    }
-    inspectContainerBatchItem(item, containerId, references, context);
-  }
-  refineManifestBundleReferences(response, references, context);
-}
-
-export const QueryContainerWriterProjectionsWireResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      QueryContainerWriterProjectionsWireResponseViewSchema.superRefine(
-        refineContainerBatchResults,
-        whenWellFormed,
-      ),
-      QueryContainerWriterProjectionsWireResponseViewSchema,
-    ),
-    [
-      containerWriterProjectionQueryResponseUniqueIdsRefinement,
-      writerProjectionManifestBundlesRefinement,
-    ],
-  );
+export const QueryContainerWriterProjectionsWireResponseSchema = refinedSchema(
+  QueryContainerWriterProjectionsWireResponseViewSchema,
+  [
+    containerWriterProjectionQueryResponseUniqueIdsRefinement,
+    writerProjectionManifestBundlesRefinement,
+  ],
+  refineBatchResults("containerId", inspectContainerBatchItem),
+  whenWellFormed,
+);
 
 export type QueryContainerWriterProjectionsWireResponse = z.infer<
   typeof QueryContainerWriterProjectionsWireResponseSchema
 >;
 
-export function isQueryContainerWriterProjectionsWireResponse(
-  value: unknown,
-): value is QueryContainerWriterProjectionsWireResponse {
-  return QueryContainerWriterProjectionsWireResponseSchema.safeParse(value)
-    .success;
-}
+export const isQueryContainerWriterProjectionsWireResponse = schemaGuard(
+  QueryContainerWriterProjectionsWireResponseSchema,
+);
 
-const QueryDocumentWriterProjectionsWireResponseViewSchema = z.strictObject({
-  bundles: ManifestBundlesSchema,
-  omittedBundles: OmittedManifestBundlesSchema,
-  policyEvidenceByOrganization: plainRecordSchema(
-    ProjectionPolicyEvidenceWireResponseSchema,
-  ),
-  results: boundedNonEmptyArraySchema(
-    DocumentWriterProjectionBatchResultWireSchema,
-    MAX_WRITER_PROJECTION_BATCH_ITEMS,
-  ),
-  transparencyProof: TransparencyProofEnvelopeSchema.optional(),
-});
+const QueryDocumentWriterProjectionsWireResponseViewSchema =
+  batchResponseSchema(DocumentWriterProjectionBatchResultWireSchema);
 
-function refineDocumentBatchResults(
-  response: {
-    readonly bundles: unknown;
-    readonly omittedBundles: unknown;
-    readonly results: unknown;
-  },
-  context: z.RefinementCtx,
-): void {
-  const items = listed(response.results);
-  const seen = new Set<string>();
-  const references: unknown[] = [];
-  for (const item of items) {
-    if (!isPlainObject(item)) continue;
-    const documentId = Reflect.get(item, "documentId");
-    if (typeof documentId === "string") {
-      if (seen.has(documentId)) {
-        context.addIssue({
-          code: "custom",
-          message: "results must not repeat a documentId",
-          path: ["results"],
-        });
-        break;
-      }
-      seen.add(documentId);
-    }
+export const QueryDocumentWriterProjectionsWireResponseSchema = refinedSchema(
+  QueryDocumentWriterProjectionsWireResponseViewSchema,
+  [
+    documentWriterProjectionQueryResponseUniqueIdsRefinement,
+    writerProjectionManifestBundlesRefinement,
+  ],
+  refineBatchResults("documentId", (item, documentId, references, context) => {
     const projection = Reflect.get(item, "projection");
-    if (isPlainObject(projection)) {
-      if (Reflect.get(projection, "documentId") !== documentId) {
-        context.addIssue({
-          code: "custom",
-          message: "projection.documentId must match result documentId",
-          path: ["results"],
-        });
-      }
-      references.push(...documentBodyReferences(projection));
-    }
-  }
-  refineManifestBundleReferences(response, references, context);
-}
-
-export const QueryDocumentWriterProjectionsWireResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      QueryDocumentWriterProjectionsWireResponseViewSchema.superRefine(
-        refineDocumentBatchResults,
-        whenWellFormed,
-      ),
-      QueryDocumentWriterProjectionsWireResponseViewSchema,
-    ),
-    [
-      documentWriterProjectionQueryResponseUniqueIdsRefinement,
-      writerProjectionManifestBundlesRefinement,
-    ],
-  );
+    if (!isPlainObject(projection)) return;
+    refineProjectionId(projection, "documentId", documentId, context);
+    references.push(...documentBodyReferences(projection));
+  }),
+  whenWellFormed,
+);
 
 export type QueryDocumentWriterProjectionsWireResponse = z.infer<
   typeof QueryDocumentWriterProjectionsWireResponseSchema
 >;
 
-export function isQueryDocumentWriterProjectionsWireResponse(
-  value: unknown,
-): value is QueryDocumentWriterProjectionsWireResponse {
-  return QueryDocumentWriterProjectionsWireResponseSchema.safeParse(value)
-    .success;
-}
+export const isQueryDocumentWriterProjectionsWireResponse = schemaGuard(
+  QueryDocumentWriterProjectionsWireResponseSchema,
+);

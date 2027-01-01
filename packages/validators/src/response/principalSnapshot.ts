@@ -4,6 +4,7 @@ import {
   boundedPositiveIntegerSchema,
   loosePlainObject,
   nonNegativeIntegerSchema,
+  schemaGuard,
   sha256HexStringSchema,
 } from "../schema";
 import { MAX_USER_KEY_EPOCH } from "../util";
@@ -22,10 +23,8 @@ export type PrincipalStateExternalAuthorityResponse = z.infer<
   typeof PrincipalStateExternalAuthorityResponseSchema
 >;
 
-export const PrincipalStateResponseSchema = loosePlainObject({
-  createdAt: z.string(),
-  encapsulationPublicKey: z.string(),
-  externalAuthority: PrincipalStateExternalAuthorityResponseSchema.nullable(),
+/** What a policy state commits its grants, members, key and payload to. */
+export const principalStateRoots = {
   grantCount: nonNegativeIntegerSchema,
   grantRoot: z.string(),
   keyEpoch: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
@@ -36,6 +35,13 @@ export const PrincipalStateResponseSchema = loosePlainObject({
   membershipRoot: z.string(),
   payloadCiphertextHash: z.string(),
   prevStateHash: z.string().nullable(),
+};
+
+export const PrincipalStateResponseSchema = loosePlainObject({
+  createdAt: z.string(),
+  encapsulationPublicKey: z.string(),
+  externalAuthority: PrincipalStateExternalAuthorityResponseSchema.nullable(),
+  ...principalStateRoots,
   principalId: z.string(),
   principalType: z.literal(["group", "organization"]),
   projectionRoot: z.string(),
@@ -130,26 +136,18 @@ export type PrincipalPolicySnapshotResponse = z.infer<
   typeof PrincipalPolicySnapshotResponseSchema
 >;
 
-export function isPrincipalStateResponse(
-  value: unknown,
-): value is PrincipalStateResponse {
-  return PrincipalStateResponseSchema.safeParse(value).success;
-}
+export const isPrincipalStateResponse = schemaGuard(
+  PrincipalStateResponseSchema,
+);
 
-export function isPrincipalStatePayloadResponse(
-  value: unknown,
-): value is PrincipalStatePayloadResponse {
-  return PrincipalStatePayloadResponseSchema.safeParse(value).success;
-}
+export const isPrincipalStatePayloadResponse = schemaGuard(
+  PrincipalStatePayloadResponseSchema,
+);
 
-export function isCurrentPrincipalMemberEnvelopesResponse(
-  value: unknown,
-): value is CurrentPrincipalMemberEnvelopesResponse {
-  return CurrentPrincipalMemberEnvelopesResponseSchema.safeParse(value).success;
-}
+export const isCurrentPrincipalMemberEnvelopesResponse = schemaGuard(
+  CurrentPrincipalMemberEnvelopesResponseSchema,
+);
 
-export function isPrincipalPolicyStateChainEntryResponse(
-  value: unknown,
-): value is PrincipalPolicyStateChainEntryResponse {
-  return PrincipalPolicyStateChainEntryResponseSchema.safeParse(value).success;
-}
+export const isPrincipalPolicyStateChainEntryResponse = schemaGuard(
+  PrincipalPolicyStateChainEntryResponseSchema,
+);

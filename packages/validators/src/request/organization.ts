@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loosePlainObject, uuidV4StringSchema } from "../schema";
+import { loosePlainObject, schemaGuard, uuidV4StringSchema } from "../schema";
 import {
   OrganizationPrincipalPolicyRequestSchema,
   PutPrincipalPolicyRequestSchema,
@@ -90,46 +90,30 @@ export type UpdateOrganizationProfileRequest = z.infer<
   typeof UpdateOrganizationProfileRequestSchema
 >;
 
-export function isCreateOrganizationGroupRequest(
-  value: unknown,
-): value is CreateOrganizationGroupRequest {
-  return CreateOrganizationGroupRequestSchema.safeParse(value).success;
-}
+export const isCreateOrganizationGroupRequest = schemaGuard(
+  CreateOrganizationGroupRequestSchema,
+);
 
-export function isCreateOrganizationGroupWithPolicyRequest(
-  value: unknown,
-): value is CreateOrganizationGroupWithPolicyRequest {
-  return CreateOrganizationGroupWithPolicyRequestSchema.safeParse(value)
-    .success;
-}
+export const isCreateOrganizationGroupWithPolicyRequest = schemaGuard(
+  CreateOrganizationGroupWithPolicyRequestSchema,
+);
 
-export function isDeleteOrganizationGroupRequest(
-  value: unknown,
-): value is DeleteOrganizationGroupRequest {
-  return DeleteOrganizationGroupRequestSchema.safeParse(value).success;
-}
+export const isDeleteOrganizationGroupRequest = schemaGuard(
+  DeleteOrganizationGroupRequestSchema,
+);
 
-export function isUpdateOrganizationRosterTwoFactorRequest(
-  value: unknown,
-): value is UpdateOrganizationRosterTwoFactorRequest {
-  return UpdateOrganizationRosterTwoFactorRequestSchema.safeParse(value)
-    .success;
-}
+export const isUpdateOrganizationRosterTwoFactorRequest = schemaGuard(
+  UpdateOrganizationRosterTwoFactorRequestSchema,
+);
 
-export function isUpdateOrganizationRosterEntryRequest(
-  value: unknown,
-): value is UpdateOrganizationRosterEntryRequest {
-  return UpdateOrganizationRosterEntryRequestSchema.safeParse(value).success;
-}
+export const isUpdateOrganizationRosterEntryRequest = schemaGuard(
+  UpdateOrganizationRosterEntryRequestSchema,
+);
 
-export function isUpdateOrganizationMembershipRequest(
-  value: unknown,
-): value is UpdateOrganizationMembershipRequest {
-  return UpdateOrganizationMembershipRequestSchema.safeParse(value).success;
-}
+export const isUpdateOrganizationMembershipRequest = schemaGuard(
+  UpdateOrganizationMembershipRequestSchema,
+);
 
-export function isUpdateOrganizationProfileRequest(
-  value: unknown,
-): value is UpdateOrganizationProfileRequest {
-  return UpdateOrganizationProfileRequestSchema.safeParse(value).success;
-}
+export const isUpdateOrganizationProfileRequest = schemaGuard(
+  UpdateOrganizationProfileRequestSchema,
+);

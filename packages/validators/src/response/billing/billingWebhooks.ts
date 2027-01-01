@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loosePlainObject } from "../../schema";
+import { loosePlainObject, schemaGuard } from "../../schema";
 
 export const RevenueCatWebhookResponseSchema = loosePlainObject({
   received: z.literal(true),
@@ -17,14 +17,8 @@ export const StripeWebhookResponseSchema = loosePlainObject({
 
 export type StripeWebhookResponse = z.infer<typeof StripeWebhookResponseSchema>;
 
-export function isRevenueCatWebhookResponse(
-  value: unknown,
-): value is RevenueCatWebhookResponse {
-  return RevenueCatWebhookResponseSchema.safeParse(value).success;
-}
+export const isRevenueCatWebhookResponse = schemaGuard(
+  RevenueCatWebhookResponseSchema,
+);
 
-export function isStripeWebhookResponse(
-  value: unknown,
-): value is StripeWebhookResponse {
-  return StripeWebhookResponseSchema.safeParse(value).success;
-}
+export const isStripeWebhookResponse = schemaGuard(StripeWebhookResponseSchema);

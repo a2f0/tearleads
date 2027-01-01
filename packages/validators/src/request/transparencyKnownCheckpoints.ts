@@ -7,6 +7,7 @@ import {
 import { isValidTransparencyLogId } from "../response/transparency";
 import {
   loosePlainObject,
+  reportIssue,
   safeNonNegativeIntegerSchema,
   whenWellFormed,
 } from "../schema";
@@ -27,11 +28,11 @@ const KnownTransparencyCheckpointViewSchema = loosePlainObject({
 const KnownTransparencyCheckpointSchema =
   KnownTransparencyCheckpointViewSchema.superRefine((value, context) => {
     if (value.witnessedTreeSize > value.seenTreeSize) {
-      context.addIssue({
-        code: "custom",
-        message: "witnessedTreeSize must not exceed seenTreeSize",
-        path: ["witnessedTreeSize"],
-      });
+      reportIssue(
+        context,
+        "witnessedTreeSize must not exceed seenTreeSize",
+        "witnessedTreeSize",
+      );
     }
   }, whenWellFormed);
 

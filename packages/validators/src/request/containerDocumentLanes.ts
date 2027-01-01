@@ -10,13 +10,11 @@ import {
   MAX_CONTAINER_READ_LANE_BATCH_PAGE_TOTAL,
   refineContainerReadLaneRequests,
 } from "../containerReadSchemas";
-import {
-  registerJsonSchemaRuntimeRefinements,
-  registerJsonSchemaView,
-} from "../jsonSchema";
+import { refinedSchema } from "../jsonSchema";
 import {
   boundedNonEmptyArraySchema,
   boundedPositiveIntegerSchema,
+  schemaGuard,
   uuidV4StringSchema,
   whenWellFormed,
 } from "../schema";
@@ -55,27 +53,20 @@ const ListContainerDocumentLanesRequestViewSchema = z.strictObject({
   ),
 });
 
-export const ListContainerDocumentLanesRequestSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      ListContainerDocumentLanesRequestViewSchema.superRefine(
-        refineContainerReadLaneRequests("Container document lane"),
-        whenWellFormed,
-      ),
-      ListContainerDocumentLanesRequestViewSchema,
-    ),
-    [
-      containerDocumentLaneRequestUniqueIdsRefinement,
-      containerDocumentLaneRequestPageTotalRefinement,
-    ],
-  );
+export const ListContainerDocumentLanesRequestSchema = refinedSchema(
+  ListContainerDocumentLanesRequestViewSchema,
+  [
+    containerDocumentLaneRequestUniqueIdsRefinement,
+    containerDocumentLaneRequestPageTotalRefinement,
+  ],
+  refineContainerReadLaneRequests("Container document lane"),
+  whenWellFormed,
+);
 
 export type ListContainerDocumentLanesRequest = z.infer<
   typeof ListContainerDocumentLanesRequestSchema
 >;
 
-export function isListContainerDocumentLanesRequest(
-  value: unknown,
-): value is ListContainerDocumentLanesRequest {
-  return ListContainerDocumentLanesRequestSchema.safeParse(value).success;
-}
+export const isListContainerDocumentLanesRequest = schemaGuard(
+  ListContainerDocumentLanesRequestSchema,
+);

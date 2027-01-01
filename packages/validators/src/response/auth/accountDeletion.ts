@@ -1,9 +1,11 @@
 import { z } from "zod";
 import {
   arraySchema,
+  codeSchema,
   loosePlainObject,
   nonEmptyStringSchema,
   nonNegativeIntegerSchema,
+  schemaGuard,
 } from "../../schema";
 import {
   OrganizationBillingStatusSchema,
@@ -29,15 +31,9 @@ export const ACCOUNT_DELETE_ERROR_CODES = {
   twoFactorRequired: "two_factor_required",
 } as const;
 
-export const AccountDeleteErrorCodeSchema = z.literal([
-  ACCOUNT_DELETE_ERROR_CODES.nativeSubscriptionAcknowledgementRequired,
-  ACCOUNT_DELETE_ERROR_CODES.rootForbidden,
-  ACCOUNT_DELETE_ERROR_CODES.soleAdminSharedOrganization,
-  ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
-  ACCOUNT_DELETE_ERROR_CODES.twoFactorInvalid,
-  ACCOUNT_DELETE_ERROR_CODES.twoFactorLocked,
-  ACCOUNT_DELETE_ERROR_CODES.twoFactorRequired,
-]);
+export const AccountDeleteErrorCodeSchema = codeSchema(
+  ACCOUNT_DELETE_ERROR_CODES,
+);
 
 export type AccountDeleteErrorCode = z.infer<
   typeof AccountDeleteErrorCodeSchema
@@ -122,20 +118,12 @@ export type DeleteAccountUnauthorizedResponse = z.infer<
   typeof DeleteAccountUnauthorizedResponseSchema
 >;
 
-export function isAccountDeletionStatusResponse(
-  value: unknown,
-): value is AccountDeletionStatusResponse {
-  return AccountDeletionStatusResponseSchema.safeParse(value).success;
-}
+export const isAccountDeletionStatusResponse = schemaGuard(
+  AccountDeletionStatusResponseSchema,
+);
 
-export function isDeleteAccountResponse(
-  value: unknown,
-): value is DeleteAccountResponse {
-  return DeleteAccountResponseSchema.safeParse(value).success;
-}
+export const isDeleteAccountResponse = schemaGuard(DeleteAccountResponseSchema);
 
-export function isDeleteAccountErrorResponse(
-  value: unknown,
-): value is DeleteAccountErrorResponse {
-  return DeleteAccountErrorResponseSchema.safeParse(value).success;
-}
+export const isDeleteAccountErrorResponse = schemaGuard(
+  DeleteAccountErrorResponseSchema,
+);

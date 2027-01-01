@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loosePlainObject } from "../../schema";
+import { loosePlainObject, schemaGuard } from "../../schema";
 import {
   SealedUserKeyringSchema,
   UserDeviceChainLinksSchema,
@@ -60,20 +60,14 @@ export type UserDeviceStateErrorResponse = z.infer<
   typeof UserDeviceStateErrorResponseSchema
 >;
 
-export function isCommitUserDeviceStateResponse(
-  value: unknown,
-): value is CommitUserDeviceStateResponse {
-  return CommitUserDeviceStateResponseSchema.safeParse(value).success;
-}
+export const isCommitUserDeviceStateResponse = schemaGuard(
+  CommitUserDeviceStateResponseSchema,
+);
 
-export function isUserDeviceChainResponse(
-  value: unknown,
-): value is UserDeviceChainResponse {
-  return UserDeviceChainResponseSchema.safeParse(value).success;
-}
+export const isUserDeviceChainResponse = schemaGuard(
+  UserDeviceChainResponseSchema,
+);
 
-export function isUserDeviceKeysResponse(
-  value: unknown,
-): value is UserDeviceKeysResponse {
-  return UserDeviceKeysResponseSchema.safeParse(value).success;
-}
+export const isUserDeviceKeysResponse = schemaGuard(
+  UserDeviceKeysResponseSchema,
+);
