@@ -74,20 +74,26 @@ async function resealKeyringAtEpoch(input: {
   return keyring as unknown as Record<string, unknown>;
 }
 
-test("a rotation rejects an over-length keyring sealed for a later epoch", async () => {
+async function setupBootstrappedOwner() {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
+  return { owner, root };
+}
+
+async function expectRootRekeyRejected(
+  mutate: (input: {
+    readonly rekey: Awaited<ReturnType<typeof buildRootContainerRekeyMutation>>;
+    readonly root: Awaited<ReturnType<typeof bootstrapRoot>>;
+  }) => Promise<void> | void,
+  error: string,
+): Promise<void> {
+  const { owner, root } = await setupBootstrappedOwner();
   const rekey = await buildRootContainerRekeyMutation({
     previous: root,
     signer: owner,
   });
-  rekey.request.keyring = await resealKeyringAtEpoch({
-    containerId: root.kekState.containerId,
-    retiringContainerKeyEpochId: root.kekState.containerKeyEpochId,
-    sealedKeyEpoch: 3,
-    successorContainerKeyEpochId: requestKeyEpochId(rekey.request),
-  });
+  await mutate({ rekey, root });
 
   await expectRejection(
     await postMutation({
@@ -95,14 +101,23 @@ test("a rotation rejects an over-length keyring sealed for a later epoch", async
       request: rekey.request,
       token: owner.token,
     }),
-    "Container KEK keyring length does not match its key epoch",
+    error,
   );
+}
+
+test("a rotation rejects an over-length keyring sealed for a later epoch", async () => {
+  await expectRootRekeyRejected(async ({ rekey, root }) => {
+    rekey.request.keyring = await resealKeyringAtEpoch({
+      containerId: root.kekState.containerId,
+      retiringContainerKeyEpochId: root.kekState.containerKeyEpochId,
+      sealedKeyEpoch: 3,
+      successorContainerKeyEpochId: requestKeyEpochId(rekey.request),
+    });
+  }, "Container KEK keyring length does not match its key epoch");
 });
 
 test("a rotation rejects an under-length keyring sealed for an earlier epoch", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await setupBootstrappedOwner();
   const firstRekey = await buildRootContainerRekeyMutation({
     previous: root,
     signer: owner,
@@ -136,85 +151,41 @@ test("a rotation rejects an under-length keyring sealed for an earlier epoch", a
 });
 
 test("a rotation rejects keyring ciphertext not committed by its signed event", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
   // Same epoch window and target id, freshly sealed: the shape and length
   // pass, but the sealed bytes no longer match the signed keyringHash.
-  rekey.request.keyring = await resealKeyringAtEpoch({
-    containerId: root.kekState.containerId,
-    retiringContainerKeyEpochId: root.kekState.containerKeyEpochId,
-    sealedKeyEpoch: 2,
-    successorContainerKeyEpochId: requestKeyEpochId(rekey.request),
-  });
-
-  await expectRejection(
-    await postMutation({
-      path: `/containers/${root.kekState.containerId}/rekey`,
-      request: rekey.request,
-      token: owner.token,
-    }),
-    "Container KEK keyring does not match its signed event",
-  );
+  await expectRootRekeyRejected(async ({ rekey, root }) => {
+    rekey.request.keyring = await resealKeyringAtEpoch({
+      containerId: root.kekState.containerId,
+      retiringContainerKeyEpochId: root.kekState.containerKeyEpochId,
+      sealedKeyEpoch: 2,
+      successorContainerKeyEpochId: requestKeyEpochId(rekey.request),
+    });
+  }, "Container KEK keyring does not match its signed event");
 });
 
 test("a rotation without its keyring fails closed", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
-  rekey.request.keyring = null;
-
-  await expectRejection(
-    await postMutation({
-      path: `/containers/${root.kekState.containerId}/rekey`,
-      request: rekey.request,
-      token: owner.token,
-    }),
-    "Container KEK rotation requires a keyring sealed to its new epoch",
-  );
+  await expectRootRekeyRejected(({ rekey }) => {
+    rekey.request.keyring = null;
+  }, "Container KEK rotation requires a keyring sealed to its new epoch");
 });
 
 test("a rotation rejects a keyring sealed to the wrong epoch id", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
-  const unrelated = await createTestContainerKekMaterial({
-    containerId: root.kekState.containerId,
-    keyEpoch: 2,
-  });
-  rekey.request.keyring = await resealKeyringAtEpoch({
-    containerId: root.kekState.containerId,
-    retiringContainerKeyEpochId: root.kekState.containerKeyEpochId,
-    sealedKeyEpoch: 2,
-    successorContainerKeyEpochId: unrelated.containerKeyEpochId,
-  });
-
-  await expectRejection(
-    await postMutation({
-      path: `/containers/${root.kekState.containerId}/rekey`,
-      request: rekey.request,
-      token: owner.token,
-    }),
-    "Container KEK rotation requires a keyring sealed to its new epoch",
-  );
+  await expectRootRekeyRejected(async ({ rekey, root }) => {
+    const unrelated = await createTestContainerKekMaterial({
+      containerId: root.kekState.containerId,
+      keyEpoch: 2,
+    });
+    rekey.request.keyring = await resealKeyringAtEpoch({
+      containerId: root.kekState.containerId,
+      retiringContainerKeyEpochId: root.kekState.containerKeyEpochId,
+      sealedKeyEpoch: 2,
+      successorContainerKeyEpochId: unrelated.containerKeyEpochId,
+    });
+  }, "Container KEK rotation requires a keyring sealed to its new epoch");
 });
 
 test("an initial container KEK epoch rejects rotation artifacts", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await setupBootstrappedOwner();
   const prospectiveRekey = await buildRootContainerRekeyMutation({
     previous: root,
     signer: owner,
@@ -238,9 +209,7 @@ test("an initial container KEK epoch rejects rotation artifacts", async () => {
 });
 
 test("a same-epoch grant cannot attach rotation artifacts", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await setupBootstrappedOwner();
   const newcomer = createTestUser();
   await registerUser(newcomer);
   const grant = await buildRootGrantRequest({
@@ -266,91 +235,39 @@ test("a same-epoch grant cannot attach rotation artifacts", async () => {
 });
 
 test("a rotation without its immediate predecessor bridge fails closed", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
-  rekey.request.predecessorBridge = null;
-
-  await expectRejection(
-    await postMutation({
-      path: `/containers/${root.kekState.containerId}/rekey`,
-      request: rekey.request,
-      token: owner.token,
-    }),
-    "Container KEK rotation requires its immediate predecessor bridge",
-  );
+  await expectRootRekeyRejected(({ rekey }) => {
+    rekey.request.predecessorBridge = null;
+  }, "Container KEK rotation requires its immediate predecessor bridge");
 });
 
 test("a rotation rejects bridge ciphertext not committed by its signed event", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
-  const bridge = rekey.request.predecessorBridge;
-  if (!bridge) throw new Error("expected a predecessor bridge");
-  Reflect.set(
-    bridge,
-    "wrappedKey",
-    bytesToBase64(crypto.getRandomValues(new Uint8Array(48))),
-  );
-
-  await expectRejection(
-    await postMutation({
-      path: `/containers/${root.kekState.containerId}/rekey`,
-      request: rekey.request,
-      token: owner.token,
-    }),
-    "Container KEK predecessor bridge does not match its signed event",
-  );
+  await expectRootRekeyRejected(({ rekey }) => {
+    const bridge = rekey.request.predecessorBridge;
+    if (!bridge) throw new Error("expected a predecessor bridge");
+    Reflect.set(
+      bridge,
+      "wrappedKey",
+      bytesToBase64(crypto.getRandomValues(new Uint8Array(48))),
+    );
+  }, "Container KEK predecessor bridge does not match its signed event");
 });
 
 test("a rotation reports a non-consecutive epoch independently", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
-  Reflect.set(
-    rekey.request.keyEpoch,
-    "keyEpoch",
-    root.kekState.containerKeyEpoch + 2,
-  );
-
-  await expectRejection(
-    await postMutation({
-      path: `/containers/${root.kekState.containerId}/rekey`,
-      request: rekey.request,
-      token: owner.token,
-    }),
-    "Container KEK rotation must advance by exactly one epoch",
-  );
+  await expectRootRekeyRejected(({ rekey, root }) => {
+    Reflect.set(
+      rekey.request.keyEpoch,
+      "keyEpoch",
+      root.kekState.containerKeyEpoch + 2,
+    );
+  }, "Container KEK rotation must advance by exactly one epoch");
 });
 
 test("a rotation past the lifetime epoch cap fails closed", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
-  Reflect.set(rekey.request.keyEpoch, "keyEpoch", MAX_CONTAINER_KEY_EPOCH + 1);
-
-  await expectRejection(
-    await postMutation({
-      path: `/containers/${root.kekState.containerId}/rekey`,
-      request: rekey.request,
-      token: owner.token,
-    }),
-    "Container KEK rotation limit reached",
-  );
+  await expectRootRekeyRejected(({ rekey }) => {
+    Reflect.set(
+      rekey.request.keyEpoch,
+      "keyEpoch",
+      MAX_CONTAINER_KEY_EPOCH + 1,
+    );
+  }, "Container KEK rotation limit reached");
 });
