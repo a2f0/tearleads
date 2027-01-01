@@ -348,56 +348,70 @@ pub(super) fn handle_document_create_with_projection(
     status_resp(201, &doc_create_ack(body))
 }
 
-fn prev_state_and_keyring(prev_proj: &Value) -> (&Value, Option<&Value>) {
+#[derive(Clone, Copy)]
+enum ContainerMutationKind {
+    Move,
+    Share,
+    Rekey,
+}
+
+fn apply_container_mutation(
+    body: &Value,
+    projections: &mut BTreeMap<String, Value>,
+    kind: ContainerMutationKind,
+) -> Value {
+    let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
+    let prev_proj = projections.get(&cid).unwrap().clone();
     let prev_state = &prev_proj["path"].as_array().unwrap().last().unwrap()["state"];
-    let prev_kr = &prev_proj["containerKeks"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()["keyring"];
-    (prev_state, (!prev_kr.is_null()).then_some(prev_kr))
+    let kr_opt = match kind {
+        ContainerMutationKind::Rekey => None,
+        ContainerMutationKind::Move | ContainerMutationKind::Share => {
+            let prev_kr = &prev_proj["containerKeks"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["keyring"];
+            (!prev_kr.is_null()).then_some(prev_kr)
+        }
+    };
+    let ack = ack_from_mutation_request(body, Some(prev_state), kr_opt, None, None);
+    let target_parent = match kind {
+        ContainerMutationKind::Move => {
+            let pid = body["body"]["parentContainerId"].as_str().unwrap();
+            projections.get(pid).cloned()
+        }
+        ContainerMutationKind::Share | ContainerMutationKind::Rekey => None,
+    };
+    let next_proj = updated_projection_from_mutation(
+        &prev_proj,
+        target_parent.as_ref(),
+        body,
+        &ack,
+        matches!(kind, ContainerMutationKind::Share),
+    );
+    projections.insert(cid, next_proj);
+    ack
 }
 
 pub(super) fn apply_container_move_http(
     body: &Value,
     projections: &mut BTreeMap<String, Value>,
 ) -> Value {
-    let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
-    let prev_proj = projections.get(&cid).unwrap().clone();
-    let (prev_state, kr_opt) = prev_state_and_keyring(&prev_proj);
-    let ack = ack_from_mutation_request(body, Some(prev_state), kr_opt, None, None);
-    let pid = body["body"]["parentContainerId"].as_str().unwrap();
-    let target_parent = projections.get(pid).cloned();
-    let next_proj =
-        updated_projection_from_mutation(&prev_proj, target_parent.as_ref(), body, &ack, false);
-    projections.insert(cid, next_proj);
-    ack
+    apply_container_mutation(body, projections, ContainerMutationKind::Move)
 }
 
 pub(super) fn apply_container_share_http(
     body: &Value,
     projections: &mut BTreeMap<String, Value>,
 ) -> Value {
-    let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
-    let prev_proj = projections.get(&cid).unwrap().clone();
-    let (prev_state, kr_opt) = prev_state_and_keyring(&prev_proj);
-    let ack = ack_from_mutation_request(body, Some(prev_state), kr_opt, None, None);
-    let next_proj = updated_projection_from_mutation(&prev_proj, None, body, &ack, true);
-    projections.insert(cid, next_proj);
-    ack
+    apply_container_mutation(body, projections, ContainerMutationKind::Share)
 }
 
 pub(super) fn apply_container_rekey_http(
     body: &Value,
     projections: &mut BTreeMap<String, Value>,
 ) -> Value {
-    let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
-    let prev_proj = projections.get(&cid).unwrap().clone();
-    let prev_state = &prev_proj["path"].as_array().unwrap().last().unwrap()["state"];
-    let ack = ack_from_mutation_request(body, Some(prev_state), None, None, None);
-    let next_proj = updated_projection_from_mutation(&prev_proj, None, body, &ack, false);
-    projections.insert(cid, next_proj);
-    ack
+    apply_container_mutation(body, projections, ContainerMutationKind::Rekey)
 }
 
 pub(super) fn count_pending_attachments(db: &mut impl StoragePort) -> i64 {
