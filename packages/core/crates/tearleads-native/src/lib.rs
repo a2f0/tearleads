@@ -21,6 +21,8 @@ mod engine_tests;
 mod keychain_abi;
 #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", test)))]
 mod keychain_windows;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod refusal_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod sqlite_abi;
 #[cfg(not(target_arch = "wasm32"))]

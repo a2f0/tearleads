@@ -1,7 +1,7 @@
 //! Windows Credential Manager (`CredReadW`/`CredWriteW`/`CredDeleteW`)
 //! helpers and FFI adapter for [`crate::keychain_abi`].
 
-use crate::keychain_abi::KeychainError;
+use crate::buffer::AbiError;
 
 /// Maximum secret byte length permitted by Windows Credential Manager (`5 * 512`).
 pub(crate) const WINDOWS_MAX_CREDENTIAL_BLOB_BYTES: usize = 2560;
@@ -20,16 +20,17 @@ pub(crate) fn encode_windows_target_name(service: &str, account: &str) -> String
     format!("tearleads:v1:{}:{service}:{account}", service.len())
 }
 
-/// Maps a Win32 error code returned by `GetLastError()` to [`KeychainError`].
+/// Maps a Win32 error code returned by `GetLastError()` to an [`AbiError`].
 #[must_use]
-pub(crate) fn map_win32_error(code: u32, operation: &str) -> KeychainError {
+pub(crate) fn map_win32_error(code: u32, operation: &str) -> AbiError {
     let detail = format!("Windows Credential Manager {operation} failed (Win32 error {code}).");
-    match code {
-        WIN32_ERROR_ACCESS_DENIED => KeychainError::Locked(detail),
-        WIN32_ERROR_NO_SUCH_LOGON_SESSION => KeychainError::Unavailable(detail),
-        WIN32_ERROR_INVALID_PARAMETER => KeychainError::Invalid(detail),
-        _ => KeychainError::Keychain(detail),
-    }
+    let kind = match code {
+        WIN32_ERROR_ACCESS_DENIED => "locked",
+        WIN32_ERROR_NO_SUCH_LOGON_SESSION => "unavailable",
+        WIN32_ERROR_INVALID_PARAMETER => "invalid",
+        _ => "keychain",
+    };
+    AbiError::new(kind, detail)
 }
 
 #[cfg(target_os = "windows")]
@@ -44,8 +45,7 @@ pub(crate) mod platform {
     use zeroize::Zeroizing;
 
     use super::{
-        KeychainError, WINDOWS_MAX_CREDENTIAL_BLOB_BYTES, encode_windows_target_name,
-        map_win32_error,
+        AbiError, WINDOWS_MAX_CREDENTIAL_BLOB_BYTES, encode_windows_target_name, map_win32_error,
     };
 
     const MAX_USERNAME_UTF16_UNITS: usize = 256;
@@ -71,7 +71,7 @@ pub(crate) mod platform {
     pub(crate) fn get(
         service: &str,
         account: &str,
-    ) -> Result<Option<Zeroizing<Vec<u8>>>, KeychainError> {
+    ) -> Result<Option<Zeroizing<Vec<u8>>>, AbiError> {
         let target = encode_wide_nul(&encode_windows_target_name(service, account));
         let mut cred_ptr: *mut CREDENTIALW = ptr::null_mut();
 
@@ -100,8 +100,9 @@ pub(crate) mod platform {
             return Ok(Some(Zeroizing::new(Vec::new())));
         }
         let len = usize::try_from(cred.CredentialBlobSize).map_err(|_| {
-            KeychainError::Keychain(
-                "Windows credential blob size exceeds platform usize.".to_owned(),
+            AbiError::new(
+                "keychain",
+                "Windows credential blob size exceeds platform usize.",
             )
         })?;
         // SAFETY: `CredentialBlob` is valid for `CredentialBlobSize` bytes for the lifetime of `_guard`.
@@ -110,14 +111,14 @@ pub(crate) mod platform {
         Ok(Some(Zeroizing::new(bytes)))
     }
 
-    pub(crate) fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), KeychainError> {
+    pub(crate) fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), AbiError> {
         if secret.len() > WINDOWS_MAX_CREDENTIAL_BLOB_BYTES {
-            return Err(KeychainError::Invalid(format!(
+            return Err(AbiError::invalid(format!(
                 "Windows Credential Manager secrets must be at most {WINDOWS_MAX_CREDENTIAL_BLOB_BYTES} bytes."
             )));
         }
         let blob_size = u32::try_from(secret.len())
-            .map_err(|_| KeychainError::Invalid("Secret size exceeds u32.".to_owned()))?;
+            .map_err(|_| AbiError::invalid("Secret size exceeds u32."))?;
         let mut target = encode_wide_nul(&encode_windows_target_name(service, account));
         let mut user_wide = if account.encode_utf16().count() <= MAX_USERNAME_UTF16_UNITS {
             Some(encode_wide_nul(account))
@@ -151,7 +152,7 @@ pub(crate) mod platform {
         Ok(())
     }
 
-    pub(crate) fn delete(service: &str, account: &str) -> Result<bool, KeychainError> {
+    pub(crate) fn delete(service: &str, account: &str) -> Result<bool, AbiError> {
         let target = encode_wide_nul(&encode_windows_target_name(service, account));
 
         // SAFETY: `target` is a valid NUL-terminated UTF-16 string.
