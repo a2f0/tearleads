@@ -13,6 +13,7 @@ import {
   startOrganizationTrialOperation,
 } from "@tearleads/validators/operation";
 import type { OkJsonOperation } from "../operationResponse";
+import type { OperationBody } from "../operationTransport";
 import { bindPrototypeMethods } from "../requestInternals";
 import {
   nativeEligibilityPath,
@@ -45,7 +46,7 @@ export class BillingArea {
   private sendBillingResult<Operation extends BillingOperation>(
     operation: Operation,
     organizationId: string,
-    body: unknown,
+    body: OperationBody<Operation>,
     options: RequestResultOptions,
   ) {
     return this.context.sendResult(

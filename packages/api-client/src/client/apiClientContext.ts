@@ -15,7 +15,10 @@ import {
   type OkResponse,
   okResponseGuard,
 } from "../operationResponse";
-import type { JsonOperationRequestInput } from "../operationTransport";
+import type {
+  JsonOperationRequestInput,
+  OperationBody,
+} from "../operationTransport";
 import {
   createOperationTransport,
   type OperationTransport,
@@ -48,7 +51,10 @@ export interface InFlightWriterProjectionResult<T> {
 /** What a call sends: the operation's own input, or a path it built itself. */
 type SentInput<Operation extends OkJsonOperation> =
   | JsonOperationRequestInput<Operation>
-  | { readonly body?: unknown; readonly path: string };
+  | {
+      readonly body?: OperationBody<Operation> | undefined;
+      readonly path: string;
+    };
 
 function requestArguments<Operation extends OkJsonOperation>(
   operation: Operation,

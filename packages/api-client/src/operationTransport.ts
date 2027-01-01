@@ -25,6 +25,12 @@ export interface RuntimeOperationRequestInput {
   readonly query?: unknown;
 }
 
+/** The JSON body an operation takes; `undefined` for one that takes none. */
+export type OperationBody<Operation> =
+  Operation extends Record<"body", infer Schema>
+    ? OperationSchemaInput<Extract<Schema, HttpOperation["params"]>>
+    : undefined;
+
 type SchemaInputProperty<Operation, Key extends "body" | "headers" | "query"> =
   Operation extends Record<Key, infer Schema>
     ? Key extends "headers"

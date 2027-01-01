@@ -224,8 +224,10 @@ const WITH_BODY: readonly (readonly [string, Call, unknown?])[] = [
 ];
 
 /** Runs a call against an API whose every answer is the JSON `"unexpected"`. */
-async function requestsOf(call: Call) {
-  const requests: { body: unknown; line: string }[] = [];
+async function requestsOf(
+  call: Call,
+  requests: { body: unknown; line: string }[] = [],
+) {
   const stub = spyOn(globalThis, "fetch").mockImplementation(
     Object.assign(
       async (input: string | URL | Request, init?: RequestInit) => {
@@ -259,16 +261,18 @@ for (const [line, call, body] of [
 }
 
 test("an identifier the operation refuses is never sent", async () => {
+  const requests: { body: unknown; line: string }[] = [];
   for (const call of [
     (api) => api.getMultipartBlobStage("invalid"),
     (api) => api.getOrganizationDataUsageResult("invalid"),
     (api) => api.getPrincipalMemberEnvelopesResult("group", "invalid", HASH),
     (api) => api.getContainerKekLog("container", { afterKeyEpoch: 0 }),
   ] satisfies Call[]) {
-    await expect(requestsOf(async (api) => call(api))).rejects.toThrow(
-      TypeError,
-    );
+    await expect(
+      requestsOf(async (api) => call(api), requests),
+    ).rejects.toThrow(/^Invalid (path|query) parameters for /);
   }
+  expect(requests).toEqual([]);
 });
 
 test("a Stripe call keeps the options its caller gives", async () => {
