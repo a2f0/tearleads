@@ -19,7 +19,6 @@
 use std::fs;
 
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use tearleads_client::ports::ClockPort;
 use tearleads_client::repos::documents::get_document_projection;
 use tearleads_client::repos::org_read_model::{
@@ -31,25 +30,21 @@ use tearleads_engine::auth::device_enrollment::{
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::{derive_stable_document_id, seed_folder_id};
-use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAuthor, ContainerMutationContext, create_container, move_container,
 };
 use tearleads_host::account_store::NativeAccountStore;
-use tearleads_host::clock_rng::{NativeClock, NativeRng};
-use tearleads_host::identity_store::RecoveryKeyStore;
-use tearleads_host::keychain::MemoryKeychain;
+use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::targets::TargetName;
 
 use crate::cli_live_keepass_auth_tests::{LiveOriginHttpFactory, TempDir, unique_phrase};
-use crate::io_ctx::{CliEnv, derive_identity_from_phrase, with_authenticated_session};
+use crate::io_ctx::{derive_identity_from_phrase, with_authenticated_session};
 use crate::runner::run_cli;
 use crate::sync_transfer::{ResolvePersonalAccountParams, resolve_personal_account};
-use crate::test_support::{MockIo, argv};
+use crate::test_support::{MockIo, argv, empty_env, write_seed_dataset};
 use crate::trace::Tracer;
 
 fn write_collab_seed_dataset(dir: &std::path::Path, seed_phrase: &str) {
-    fs::create_dir_all(dir.join("tearleads")).expect("mkdir tearleads");
     let seed = json!({
         "schemaVersion": 10,
         "identitySeedPhrase": seed_phrase,
@@ -67,22 +62,7 @@ fn write_collab_seed_dataset(dir: &std::path::Path, seed_phrase: &str) {
         }],
         "notes": [{"text": "Root Note\nPersistent seed test."}]
     });
-    let seed_bytes = serde_json::to_vec_pretty(&seed).expect("serialize seed.json");
-    let exp_bytes = b"{}\n";
-    fs::write(dir.join("tearleads/seed.json"), &seed_bytes).expect("write seed.json");
-    fs::write(dir.join("tearleads/expectations.json"), exp_bytes).expect("write expectations.json");
-    let manifest = json!({
-        "asOf": "2026-10-01",
-        "files": [
-            {"bytes": exp_bytes.len(), "path": "tearleads/expectations.json", "sha256": hex_lower(&Sha256::digest(exp_bytes))},
-            {"bytes": seed_bytes.len(), "path": "tearleads/seed.json", "sha256": hex_lower(&Sha256::digest(&seed_bytes))}
-        ]
-    });
-    fs::write(
-        dir.join("manifest.json"),
-        serde_json::to_vec_pretty(&manifest).expect("serialize manifest.json"),
-    )
-    .expect("write manifest.json");
+    write_seed_dataset(dir, &seed).expect("write seed dataset");
 }
 
 /// The name each roster member's bound profile gives them, from the store's last
@@ -124,14 +104,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     let tmp = TempDir::new("seed-persist");
     let data_dir = tmp.0.join("data");
     fs::create_dir_all(&data_dir).expect("mkdir data");
-    let mut env = CliEnv {
-        key_store: RecoveryKeyStore::new(MemoryKeychain::new()),
-        http_factory: LiveOriginHttpFactory(origin.clone()),
-        data_dir: Some(data_dir),
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    let mut env = empty_env(LiveOriginHttpFactory(origin.clone()), Some(data_dir));
 
     // 1. Persistent-store `seed --roster` rerun must refresh collaborative docs via owner
     //    and perform ZERO member sign-ins on the second run.

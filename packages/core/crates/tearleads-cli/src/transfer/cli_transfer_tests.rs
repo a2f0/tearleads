@@ -3,7 +3,6 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 
-use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
@@ -22,7 +21,9 @@ use crate::keepass::{
 use crate::keepass_tests::FAST_TEST_KDF;
 use crate::online_sync_mock_crypto::{ORG_TEAM, USER_ID};
 use crate::runner::run_cli;
-use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv, make_identity};
+use crate::test_support::{
+    LoopbackHttpFactory, MockIo, TempDirGuard, argv, env_with_keys, make_identity,
+};
 use crate::trace::Tracer;
 
 pub(crate) fn make_transfer_env(
@@ -41,17 +42,14 @@ pub(crate) fn make_transfer_env(
         },
         &Zeroizing::new(id.phrase),
     )?;
-    Ok(CliEnv {
+    Ok(env_with_keys(
         key_store,
-        http_factory: LoopbackHttpFactory {
+        LoopbackHttpFactory {
             loopback_origin: server.origin.clone(),
             expected_origin: TargetName::Development.api_origin().to_owned(),
         },
         data_dir,
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    })
+    ))
 }
 
 #[test]

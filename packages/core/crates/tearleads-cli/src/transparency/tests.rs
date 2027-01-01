@@ -23,7 +23,7 @@ use tearleads_core::transparency::{
 };
 use tearleads_engine::keyring::format_unix_ms_iso8601;
 use tearleads_host::account_store::NativeAccountStore;
-use tearleads_host::clock_rng::{NativeClock, NativeRng};
+use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
@@ -34,7 +34,7 @@ use crate::args::{Command, TransparencyCommand, parse_cli_args};
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, HttpPortFactory};
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, TempDirGuard, argv, make_identity};
+use crate::test_support::{MockIo, TempDirGuard, argv, env_with_keys, make_identity};
 
 const LOG_ID: &str = "transparency.tearleads.com/v1/local";
 const WITNESS_ID: &str = "witness.local.test/v1";
@@ -531,14 +531,11 @@ fn setup_saved_env(
         serialize_transparency_trust_manifest(&state.lock().unwrap().manifest()).unwrap();
     let manifest_path = tmp.path().join("manifest.json");
     fs::write(&manifest_path, manifest_json).unwrap();
-    let env = CliEnv {
+    let env = env_with_keys(
         key_store,
-        http_factory: MockMonitorFactory { state },
-        data_dir: Some(tmp.path().to_path_buf()),
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+        MockMonitorFactory { state },
+        Some(tmp.path().to_path_buf()),
+    );
     (env, tmp, manifest_path.to_string_lossy().into_owned())
 }
 

@@ -23,7 +23,7 @@ use crate::cmd_seed_roster::{
     PrepareRosterParams, PreparedRosterState, load_roster_recipient_checkpoints,
     prepare_roster_state,
 };
-use crate::cmd_seed_v9::{SeedV9Params, SeedV9Report, rename_organization_profile_online};
+use crate::cmd_seed_v9::{SeedSessionParams, SeedV9Report, rename_organization_profile_online};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::online_sync_keys::CliSyncSession;
@@ -52,7 +52,7 @@ pub(crate) struct ExternalShareOwnerRef<'a> {
 pub(crate) fn provision_external_shares_online<F: HttpPortFactory, I: CliIo>(
     account: &PersonalAccountContext,
     http_factory: &F,
-    params: &SeedV9Params<'_>,
+    params: &SeedSessionParams<'_>,
     asset_source: &mut FsSeedAssetSource,
     tracer: &Tracer,
     io: &mut I,
@@ -169,7 +169,7 @@ struct PeerFolderSeedClients<'a, 'c, 'a2, H: HttpPort + ?Sized, HA: HttpPort + ?
 struct PeerFolderSeedContext<'a> {
     prepared_roster: &'a PreparedRosterState,
     peer_org_id: &'a str,
-    params: &'a SeedV9Params<'a>,
+    params: &'a SeedSessionParams<'a>,
     target: ExternalShareTarget<'a>,
     owner_member: &'a RegisteredSeedMember,
     owner_target: &'a UserEncryptionTarget,
@@ -177,7 +177,7 @@ struct PeerFolderSeedContext<'a> {
 
 fn provision_one_external_share<F: HttpPortFactory, I: CliIo>(
     http_factory: &F,
-    params: &SeedV9Params<'_>,
+    params: &SeedSessionParams<'_>,
     asset_source: &mut FsSeedAssetSource,
     target: ExternalShareTarget<'_>,
     tracer: &Tracer,
@@ -241,7 +241,7 @@ fn provision_one_external_share<F: HttpPortFactory, I: CliIo>(
 fn run_peer_external_share_session<F: HttpPortFactory>(
     peer: &mut PeerExternalShareSession<'_, '_, F>,
     http_factory: &F,
-    params: &SeedV9Params<'_>,
+    params: &SeedSessionParams<'_>,
     asset_source: &mut FsSeedAssetSource,
     target: ExternalShareTarget<'_>,
     tracer: &Tracer,

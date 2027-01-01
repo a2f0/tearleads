@@ -86,7 +86,6 @@ pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory
     let password = read_new_master_password(io, key_file_bytes.is_some())?;
 
     let api_origin = resolve_api_origin(env, global).to_owned();
-    let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let now_iso = env.clock.now_iso();
     let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
     // Force ephemeral store matching TS CLI so every folder listing is complete.
@@ -107,7 +106,7 @@ pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory
         env,
         &api_origin,
         &cred.derived,
-        expected_uid.as_deref(),
+        cred.user_id(),
         tracer,
         io,
         |client, auth, rng| {

@@ -36,12 +36,11 @@ pub(crate) fn run_whoami<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         None => format!("{} ({api_origin})", global.target.as_str()),
     };
     let label = cred.saved.as_ref().and_then(|s| s.label.clone());
-    let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let summary = with_authenticated_session(
         env,
         &api_origin,
         &cred.derived,
-        expected_uid.as_deref(),
+        cred.user_id(),
         tracer,
         io,
         |_client, auth, _rng| {
@@ -86,12 +85,11 @@ pub(crate) fn run_orgs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
 ) -> Result<(), CliError> {
     let cred = resolve_credential(env, global, io)?;
     let api_origin = resolve_api_origin(env, global).to_owned();
-    let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let lines = with_authenticated_session(
         env,
         &api_origin,
         &cred.derived,
-        expected_uid.as_deref(),
+        cred.user_id(),
         tracer,
         io,
         |client, _auth, _rng| {
@@ -165,14 +163,13 @@ pub(crate) fn run_ls<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         (containers, Vec::new())
     } else {
         let api_origin = resolve_api_origin(env, global).to_owned();
-        let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
         let now_iso = env.clock.now_iso();
         let mut store = open_sync_account_store(env, global, &cred)?;
         let res = with_authenticated_session(
             env,
             &api_origin,
             &cred.derived,
-            expected_uid.as_deref(),
+            cred.user_id(),
             tracer,
             io,
             |client, auth, rng| {
