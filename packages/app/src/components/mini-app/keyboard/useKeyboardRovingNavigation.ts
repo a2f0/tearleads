@@ -74,19 +74,24 @@ export interface KeyboardRovingStrategy<
     | undefined;
 }
 
-interface RovingOptionDefaults {
+interface ResolvedRovingConfig {
   defaultActiveKey: string | null;
   rowHeight: number;
   stickyHeaderSelector: string | undefined;
 }
 
+type RovingBaseOptionsInput<TItem> = Omit<
+  KeyboardCompositeNavigationBaseOptions<TItem>,
+  "rowHeight" | "stickyHeaderSelector"
+>;
+
 function normalizeRovingOptions<TItem>(
-  options: KeyboardCompositeNavigationBaseOptions<TItem>,
-  defaults: RovingOptionDefaults,
+  options: RovingBaseOptionsInput<TItem>,
+  resolved: ResolvedRovingConfig,
 ) {
   return {
     canFocusItem: options.canFocusItem,
-    defaultActiveKey: defaults.defaultActiveKey,
+    defaultActiveKey: resolved.defaultActiveKey,
     frame: options.frame,
     getItemKey: options.getItemKey,
     items: options.items,
@@ -94,8 +99,8 @@ function normalizeRovingOptions<TItem>(
     onExitTop: options.onExitTop,
     primary: options.primary ?? false,
     resetKey: options.resetKey,
-    rowHeight: options.rowHeight ?? defaults.rowHeight,
-    stickyHeaderSelector: defaults.stickyHeaderSelector,
+    rowHeight: resolved.rowHeight,
+    stickyHeaderSelector: resolved.stickyHeaderSelector,
     totalCount: options.totalCount ?? options.items.length,
   };
 }
@@ -235,11 +240,11 @@ export function useKeyboardRovingNavigation<
   TItem,
   TBinding extends KeyboardCompositeItemBindingParams,
 >(
-  rawOptions: KeyboardCompositeNavigationBaseOptions<TItem>,
-  defaults: RovingOptionDefaults,
+  rawOptions: RovingBaseOptionsInput<TItem>,
+  resolved: ResolvedRovingConfig,
   strategy: KeyboardRovingStrategy<TBinding>,
 ) {
-  const options = normalizeRovingOptions(rawOptions, defaults);
+  const options = normalizeRovingOptions(rawOptions, resolved);
   const rowHeight = useTouchRowHeight(options.rowHeight);
   const {
     canFocusItem,

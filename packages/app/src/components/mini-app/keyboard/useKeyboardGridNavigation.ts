@@ -53,7 +53,7 @@ export function useKeyboardGridNavigation<TItem>(
     options,
     {
       defaultActiveKey: null,
-      rowHeight: 136,
+      rowHeight: options.rowHeight ?? 136,
       stickyHeaderSelector:
         options.stickyHeaderSelector ?? ".mini-app-item-grid-header",
     },

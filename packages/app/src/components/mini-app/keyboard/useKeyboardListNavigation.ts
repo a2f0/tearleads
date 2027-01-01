@@ -74,7 +74,7 @@ export function useKeyboardListNavigation<TItem>(
     options,
     {
       defaultActiveKey: options.defaultActiveKey ?? null,
-      rowHeight: 36,
+      rowHeight: options.rowHeight ?? 36,
       stickyHeaderSelector:
         "stickyHeaderSelector" in options
           ? options.stickyHeaderSelector
