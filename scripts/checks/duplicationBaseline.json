@@ -75,7 +75,7 @@
     "packages/app/src/mini-apps/org-manager/model": 130,
     "packages/app/src/mini-apps/org-manager/organization": 220,
     "packages/app/src/mini-apps/root/organizations": 111,
-    "packages/app/src/mini-apps/shared/blob-pick/blob-list": 145,
+    "packages/app/src/mini-apps/shared/blob-pick/blob-list": 129,
     "packages/app/src/mini-apps/system-monitor/report": 169,
     "packages/app/src/providers/identity": 144,
     "packages/app/src/providers/sdk": 136,
