@@ -21,6 +21,7 @@ import {
   buildContainerDeleteRequest,
   postContainerDelete,
 } from "../../../test/helpers/containers/containerDelete";
+import { createSignedContainerEvent } from "../../../test/helpers/containers/containerEventWire";
 import { createTestContainerKekId } from "../../../test/helpers/containers/containerKekMaterial";
 import {
   createContainerKeyEpoch,
@@ -34,7 +35,6 @@ import {
 import { buildChildCreateRequest } from "../../../test/helpers/containers/containerMutationArtifactKit";
 import {
   createManifestBundle,
-  createSignedContainerEvent,
   loadPrincipalPoliciesForContainerPaths,
 } from "../../../test/helpers/containers/containerMutationRotations";
 import {

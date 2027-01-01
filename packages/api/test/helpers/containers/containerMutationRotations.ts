@@ -37,7 +37,6 @@ import { assembleContainerRotationRequest } from "./containerMutationWire";
 export {
   asVerifiedContainerManifest,
   createManifestBundle,
-  createSignedContainerEvent,
   loadPrincipalPoliciesForContainerPaths,
 };
 

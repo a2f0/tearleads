@@ -9,11 +9,11 @@ import type {
 } from "@tearleads/validators/request";
 import {
   asVerifiedContainerManifest,
+  createSignedContainerEvent,
   loadPrincipalPoliciesForContainerPaths,
 } from "./containerEventWire";
 import { createContainerKeyWrapForRecipientTarget } from "./containerKeying";
 import { refreshContainerMutationPrincipal } from "./containerMutationPrincipalRefresh";
-import { createSignedContainerEvent } from "./containerMutationRotations";
 import { assembleContainerGrantRequest } from "./containerMutationWire";
 
 export async function buildPrincipalGrantRefreshRequest(input: {
