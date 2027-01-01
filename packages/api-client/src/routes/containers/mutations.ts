@@ -17,6 +17,21 @@ import {
 import { isContainerReciteRequest } from "@tearleads/validators/request";
 import { isContainerReciteResponse } from "@tearleads/validators/response";
 
+function createContainerRotationRoute(
+  operation:
+    | typeof moveContainerOperation
+    | typeof rekeyContainerOperation
+    | typeof revokeContainerOperation,
+) {
+  return {
+    isRequest: isContainerRotationOperationRequest,
+    isResponse: isContainerRotationOperationResponse,
+    method: operation.method,
+    path: (containerId: string) =>
+      operationRequestPath(operation, { containerId }),
+  } as const;
+}
+
 export const containerRecite = {
   isRequest: isContainerReciteRequest,
   isResponse: isContainerReciteResponse,
@@ -32,16 +47,6 @@ export const containerCreateWithMetadataDocument = {
   path: operationRequestPath(createContainerWithMetadataDocumentOperation, {}),
 } as const;
 
-function containerMutationPath(
-  operation:
-    | typeof moveContainerOperation
-    | typeof rekeyContainerOperation
-    | typeof revokeContainerOperation,
-  containerId: string,
-) {
-  return operationRequestPath(operation, { containerId });
-}
-
 export const containerShare = {
   isRequest: isContainerMutationOperationRequest,
   isResponse: isShareContainerOperationResponse,
@@ -54,26 +59,14 @@ export const containerShare = {
     ),
 } as const;
 
-export const containerRevoke = {
-  isRequest: isContainerRotationOperationRequest,
-  isResponse: isContainerRotationOperationResponse,
-  method: revokeContainerOperation.method,
-  path: (containerId: string) =>
-    containerMutationPath(revokeContainerOperation, containerId),
-} as const;
+export const containerRevoke = createContainerRotationRoute(
+  revokeContainerOperation,
+);
 
-export const containerRekey = {
-  isRequest: isContainerRotationOperationRequest,
-  isResponse: isContainerRotationOperationResponse,
-  method: rekeyContainerOperation.method,
-  path: (containerId: string) =>
-    containerMutationPath(rekeyContainerOperation, containerId),
-} as const;
+export const containerRekey = createContainerRotationRoute(
+  rekeyContainerOperation,
+);
 
-export const containerMove = {
-  isRequest: isContainerRotationOperationRequest,
-  isResponse: isContainerRotationOperationResponse,
-  method: moveContainerOperation.method,
-  path: (containerId: string) =>
-    containerMutationPath(moveContainerOperation, containerId),
-} as const;
+export const containerMove = createContainerRotationRoute(
+  moveContainerOperation,
+);

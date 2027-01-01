@@ -1,18 +1,13 @@
 import type { HttpOperation } from "@tearleads/validators/operation";
 import {
-  additionalOperationSuccessStatuses,
-  decodeOperationResponseHeaders,
   type OperationResponseHeadersForStatus,
-  operationResponseFailure,
+  prepareOperationResponse,
 } from "./operationResponse";
 import {
-  deriveRuntimeOperationRequest,
-  mergeOperationRequestHeaders,
+  executeOperationRequest,
   type OperationRequestInput,
   type RuntimeOperationRequestInput,
 } from "./operationTransport";
-import { requireOperationTransportSurface } from "./operationTransportSurface";
-import { requestRetired, retiredRequest } from "./sessionResponse";
 import type {
   OperationResponseRequestFn,
   RequestResult,
@@ -68,40 +63,26 @@ async function decodeBinaryOperationResponse(
   options: RequestResultOptions,
   session?: AbortSignal,
 ): Promise<RequestResult<RuntimeBinaryOperationResponseEnvelope>> {
-  options = request.optionsFor?.(options, operation, "response") ?? options;
-  if (requestRetired(session, options)) {
-    void response.body?.cancel().catch(() => {});
-    return retiredRequest(operation.method, path);
+  const prepared = prepareOperationResponse(
+    request,
+    operation,
+    response,
+    path,
+    options,
+    session,
+    () =>
+      !operation.responses[response.status] ||
+      operation.responseMediaTypes[response.status] !==
+        "application/octet-stream"
+        ? `Invalid binary response status ${response.status} for ${path}`
+        : null,
+  );
+  if (!prepared.ok) {
+    return prepared.result;
   }
-  if (
-    !operation.responses[response.status] ||
-    operation.responseMediaTypes[response.status] !== "application/octet-stream"
-  ) {
-    return operationResponseFailure(
-      request,
-      operation,
-      response,
-      path,
-      options,
-      `Invalid binary response status ${response.status} for ${path}`,
-    );
-  }
-
-  const headers = decodeOperationResponseHeaders(operation, response);
-  if (!headers.ok) {
-    return operationResponseFailure(
-      request,
-      operation,
-      response,
-      path,
-      options,
-      `Invalid response headers for ${path}`,
-    );
-  }
-
   return {
     data: {
-      headers: headers.data,
+      headers: prepared.headers,
       response,
       status: response.status,
     },
@@ -119,38 +100,18 @@ export function createBinaryResponseOperationTransport(
     input: OperationRequestInput<Operation>,
     options?: RequestResultOptions,
   ): Promise<RequestResult<BinaryOperationResponseEnvelope<Operation>>>;
-  async function requestBinaryResponseResult(
+  function requestBinaryResponseResult(
     operation: BinaryResponseOperation,
     input: RuntimeOperationRequestInput,
     options: RequestResultOptions = {},
   ): Promise<RequestResult<RuntimeBinaryOperationResponseEnvelope>> {
-    requireOperationTransportSurface(operation, "binaryResponse");
-    const derived = deriveRuntimeOperationRequest(operation, input);
-    const headers = mergeOperationRequestHeaders(
-      derived.headers,
-      options.headers,
-    );
-    const requestOptions =
-      Object.keys(headers).length === 0 ? options : { ...options, headers };
-    const session = responseRequest.sessionSignal?.();
-    const result = await responseRequest(
-      derived.path,
-      derived.method,
-      derived.body,
-      requestOptions,
-      additionalOperationSuccessStatuses(operation),
-      operation,
-    );
-    if (!result.ok) {
-      return result;
-    }
-    return decodeBinaryOperationResponse(
+    return executeOperationRequest(
       responseRequest,
+      "binaryResponse",
       operation,
-      result.data,
-      derived.path,
+      input,
       options,
-      session,
+      decodeBinaryOperationResponse,
     );
   }
 
