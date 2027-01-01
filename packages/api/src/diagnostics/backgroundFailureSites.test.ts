@@ -102,7 +102,7 @@ test("a failed revocation fan-out is reported and still completes the logout", a
 
 async function runGatewayDeclarationFailure(input: {
   readonly gatewayOptions: Omit<
-    Parameters<typeof createRealtimeGateway>[0],
+    NonNullable<Parameters<typeof createRealtimeGateway>[0]>,
     "subscribe"
   >;
   readonly message: Record<string, unknown>;

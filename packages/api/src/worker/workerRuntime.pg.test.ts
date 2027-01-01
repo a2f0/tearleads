@@ -53,7 +53,7 @@ async function registerAndAuthorizeOnWorker(base: string) {
     );
     return `${base}/events?ticket=${stringField(ticket, "ticket")}`;
   };
-  return { authorized, ticketUrl, user };
+  return { authorized, ticketUrl };
 }
 
 /**

@@ -64,7 +64,6 @@ export async function compileAndRunDeployedSentryFixture(input: {
   Array<{
     readonly environment: string;
     readonly event: SentryEnvelopeEvent;
-    readonly output: string;
   }>
 > {
   const directory = await mkdtemp(join(tmpdir(), input.buildPrefix));
@@ -100,7 +99,6 @@ if (!result.success) process.exit(1);
     const results: Array<{
       readonly environment: string;
       readonly event: SentryEnvelopeEvent;
-      readonly output: string;
     }> = [];
     for (const environment of input.environments) {
       const run = Bun.spawn([join(deployed, "fixture")], {
@@ -126,7 +124,6 @@ if (!result.success) process.exit(1);
       results.push({
         environment,
         event: parseEnvelopeEvent(output),
-        output,
       });
     }
     return results;
