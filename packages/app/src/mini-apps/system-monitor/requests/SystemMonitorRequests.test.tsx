@@ -32,10 +32,10 @@ test("API Requests shows earlier traffic, updates live, survives reopening and r
   let table = await open(view);
   expect(table.getByText("GET /auth/sessions")).toBeTruthy();
   act(() => {
-    metrics.begin(null, listSessionsOperation)("failed", {
-      totalMs: 42,
-      databaseMs: 17,
-    });
+    metrics.begin(null, listSessionsOperation)(
+      "failed",
+      "total;dur=42, db;dur=17",
+    );
   });
   expect(table.getByText("2")).toBeTruthy();
   const timing = within(
@@ -92,10 +92,10 @@ test("copy reports include current request outcomes and timings without subscrib
     const before = status.mock.calls.length;
     act(() => {
       metrics.begin(null, listSessionsOperation)("succeeded");
-      metrics.begin(null, listSessionsOperation)("failed", {
-        totalMs: 42,
-        databaseMs: 17,
-      });
+      metrics.begin(null, listSessionsOperation)(
+        "failed",
+        "total;dur=42, db;dur=17",
+      );
       metrics.begin(null, listSessionsOperation)("cancelled");
       metrics.begin(null, listSessionsOperation);
     });

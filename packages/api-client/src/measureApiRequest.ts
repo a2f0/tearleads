@@ -1,7 +1,7 @@
 import type { HttpOperation } from "@tearleads/validators/operation";
 import type { ApiRequestInstrumentation } from "./apiRequestMetrics";
 import type { ResourceRequestActivity } from "./resourceRequestActivity";
-import { parseServerTiming, serverTimingHeaderName } from "./serverTiming";
+import { serverTimingHeaderName } from "./serverTiming";
 
 type FinishMeasurement = ReturnType<
   ApiRequestInstrumentation["metrics"]["begin"]
@@ -25,11 +25,7 @@ function beginMeasurement(
   }
   return (outcome, response) => {
     try {
-      finish?.(
-        outcome,
-        response &&
-          parseServerTiming(response.headers.get(serverTimingHeaderName)),
-      );
+      finish?.(outcome, response?.headers.get(serverTimingHeaderName));
     } catch {
       // Nor may a recording failure replace the transport's result.
     }

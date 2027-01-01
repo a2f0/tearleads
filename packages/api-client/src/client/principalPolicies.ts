@@ -7,8 +7,12 @@ import type {
 import { getOrganizationPolicyHistoryResult as organizationHistory } from "../organizationPolicyHistory";
 import { PrincipalPolicyRequests } from "../principalPolicyRequests";
 import { bindPrototypeMethods } from "../requestInternals";
-import type { RequestResult, RequestResultOptions } from "../types";
-import { type ApiClientContext, dataOrNull } from "./apiClientContext";
+import {
+  dataOrNull,
+  type RequestResult,
+  type RequestResultOptions,
+} from "../types";
+import type { ApiClientContext } from "./apiClientContext";
 import type { ApiClientSelf } from "./apiClientSelf";
 
 /** Signed principal policies: history pages, writes, and group lifecycles. */

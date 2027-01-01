@@ -10,7 +10,7 @@ import {
   documentPurge,
   documentPurgeProof,
 } from "./routes/documents/mutations";
-import type { RequestResultOptions } from "./types";
+import { dataOrNull, type RequestResultOptions } from "./types";
 
 export async function purgeDocument(
   runtime: ApiRequestRuntime,
@@ -26,7 +26,7 @@ export async function purgeDocument(
     options,
     operation: purgeDocumentOperation,
   });
-  return result.ok ? result.data : null;
+  return dataOrNull(result);
 }
 
 export async function getDocumentPurgeProof(
@@ -42,5 +42,5 @@ export async function getDocumentPurgeProof(
     options: requestOptions,
     operation: getDocumentPurgeProofOperation,
   });
-  return result.ok ? result.data : null;
+  return dataOrNull(result);
 }

@@ -62,14 +62,14 @@ test("reset discards earlier durations and in-flight timings", () => {
   const clock = createClock();
   const metrics = new ApiRequestMetrics(clock.now);
   const before = metrics.begin("alice", listSessionsOperation);
-  metrics.begin("alice", listSessionsOperation)("succeeded", {
-    totalMs: 4,
-    databaseMs: 3,
-  });
+  metrics.begin("alice", listSessionsOperation)(
+    "succeeded",
+    "total;dur=4, db;dur=3",
+  );
   metrics.reset("alice");
   const current = metrics.begin("alice", listSessionsOperation);
   clock.nowMs += 900;
-  before("succeeded", { totalMs: 800, databaseMs: 700 });
+  before("succeeded", "total;dur=800, db;dur=700");
   expect(endpointRow(metrics, "alice")).toMatchObject({
     total: 1,
     inFlight: 1,
