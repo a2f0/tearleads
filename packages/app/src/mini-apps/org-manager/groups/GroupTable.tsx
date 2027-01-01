@@ -29,7 +29,6 @@ import {
   ORG_MANAGER_LABELS,
 } from "../labels";
 import { useOrgManagerTableColumns } from "../orgManagerTableColumns";
-import { GROUP_LABELS } from "./groupLabels";
 
 type GroupTableColumnId = "group" | "members" | "status" | "created";
 
@@ -184,7 +183,7 @@ const GROUP_TABLE_COLUMNS_CONFIG = {
 
 function GroupListEmpty({ pending }: { pending: boolean }) {
   return pending ? (
-    <MiniAppStatePanel busy title={GROUP_LABELS.loadingGroups} />
+    <MiniAppStatePanel busy title={ORG_MANAGER_LABELS.loadingGroups} />
   ) : (
     <MiniAppStatus className="org-manager-hint">
       {ORG_MANAGER_LABELS.noGroups}

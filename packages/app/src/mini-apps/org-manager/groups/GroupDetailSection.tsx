@@ -33,7 +33,6 @@ import { PolicyHistorySection } from "../policy-history/PolicyHistory";
 import type { OrgManagerGrantRouteRef, OrgManagerGroupTab } from "../routes";
 import { GroupAddMemberToolbar } from "./GroupAddMemberToolbar";
 import { GroupMembers } from "./GroupMembers";
-import { GROUP_LABELS } from "./groupLabels";
 import { useGroupMemberAction } from "./useGroupMemberAction";
 
 const GROUP_DETAIL_TABS: ReadonlyArray<
@@ -255,7 +254,7 @@ export function GroupDetailSection({
                 {ORG_MANAGER_LABELS.members}
               </MiniAppSectionHeading>
               {!members && pending ? (
-                <MiniAppStatePanel busy title={GROUP_LABELS.loadingMembers} />
+                <MiniAppStatePanel busy title={ORG_MANAGER_LABELS.loadingGroupMembers} />
               ) : (
                 <GroupMembers
                   canMutateGroup={canMutateSelectedGroup}
