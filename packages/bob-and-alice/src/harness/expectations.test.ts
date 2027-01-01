@@ -69,6 +69,22 @@ test("a refused edit excuses its own lines and nothing else", async () => {
   await expect(expectAccess(world, note)).rejects.toThrow("bob");
 }, 60_000);
 
+test("a user who may only read again sees newer text and the kept line", async () => {
+  const { alice, bob, bobDevice, folder, note, world } = await sharedNote();
+  await world.revoke(alice, folder, bob);
+  await world.editDocument(bob, note, "seed\nbob\n");
+  await world.editDocument(alice, note, "seed\nalice\n");
+  const readers = await world.createGroup(alice, "readers");
+  await world.addToGroup(alice, readers, bob);
+  await world.shareWithGroup(alice, folder, readers, "read");
+  await expectAccess(world, note);
+  const text = await readText(bobDevice, world.documentRef(note));
+  expect(text?.split("\n").sort()).toEqual(["", "alice", "bob", "seed"]);
+
+  world.refusedEdits.forget(bobDevice, note.documentId);
+  await expect(expectAccess(world, note)).rejects.toThrow("bob: shows");
+}, 60_000);
+
 test("a reader comes back while the server prepares, but not for ever", async () => {
   const { alice, bobDevice, note, world } = await sharedNote();
   const ready = answerPreparing(bobDevice, note, 2);
