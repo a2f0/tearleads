@@ -1,6 +1,6 @@
 import {
   type AskedPolicySignature,
-  publicKeyOf,
+  signerPublicKeyOf,
   type VectorSignerKey,
   withPolicySignaturesSaidTo,
 } from "../principalPolicy/principalPolicyVectors.testFixtures";
@@ -49,11 +49,7 @@ function pageOf(page: VectorPage): PrincipalPolicyHistoryPage {
   // A vector's values are of any type: the verifier is what judges them.
   const given = {
     entries: page.entries,
-    signerPublicKeys: page.signerPublicKeys.map((key) => ({
-      userId: key.userId,
-      signingKeyFingerprint: key.signingKeyFingerprint,
-      signingPublicKey: publicKeyOf(key),
-    })),
+    signerPublicKeys: page.signerPublicKeys.map(signerPublicKeyOf),
     ...(page.externalAuthority === undefined
       ? {}
       : { externalAuthority: page.externalAuthority }),

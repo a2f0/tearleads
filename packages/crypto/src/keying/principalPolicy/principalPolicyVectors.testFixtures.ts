@@ -59,7 +59,7 @@ export interface VectorSignerKey {
   readonly publicKeyBytes: number;
 }
 
-export function publicKeyOf(key: VectorSignerKey): Uint8Array {
+function publicKeyOf(key: VectorSignerKey): Uint8Array {
   return new Uint8Array(key.publicKeyBytes).fill(key.publicKeyFill);
 }
 
