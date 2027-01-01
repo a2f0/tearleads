@@ -38,6 +38,21 @@ async function expectLockedRetry(
   await expectWebhookEventUnclaimed(eventId);
 }
 
+async function expectLookupFailedRetry(
+  outcome: RevenueCatWebhookOutcome,
+  eventId: string,
+  activeOrganizationIds: readonly string[],
+): Promise<void> {
+  expect(outcome).toEqual({
+    reason: "Stripe subscription lookup failed for a Stripe-store event",
+    status: "retry",
+  });
+  await expectWebhookEventUnclaimed(eventId);
+  for (const organizationId of activeOrganizationIds) {
+    expect(await readBillingStatusValue(organizationId)).toBe("active");
+  }
+}
+
 function stripeWebhookEvent(input: {
   readonly appUserId?: string;
   readonly eventId?: string;
@@ -67,21 +82,24 @@ function stripeWebhookEvent(input: {
   };
 }
 
-test("a Stripe si_ event uses its durable binding, not mutable orgId", async () => {
+async function assertDurableStripeExpiration(input: {
+  readonly buildEvent: (ids: {
+    readonly boundOrganizationId: string;
+    readonly otherOrganizationId: string;
+  }) => ReturnType<typeof stripeWebhookEvent>;
+  readonly subscriptionId: string;
+  readonly subscriptionItemId: string;
+}): Promise<void> {
   const boundOrganizationId = await createActiveBillingRow();
-  const mutableOrganizationId = await createActiveBillingRow();
+  const otherOrganizationId = await createActiveBillingRow();
   await seedMinimalStripeSeatRow(boundOrganizationId, {
-    subscriptionId: "sub_bound",
-    subscriptionItemId: "si_bound",
+    subscriptionId: input.subscriptionId,
+    subscriptionItemId: input.subscriptionItemId,
   });
 
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
-    stripeWebhookEvent({
-      orgIdAttribute: mutableOrganizationId,
-      originalTransactionId: "si_bound",
-      type: "EXPIRATION",
-    }),
+    input.buildEvent({ boundOrganizationId, otherOrganizationId }),
   );
 
   expect(outcome).toEqual({
@@ -90,7 +108,59 @@ test("a Stripe si_ event uses its durable binding, not mutable orgId", async () 
     status: "applied",
   });
   expect(await readBillingStatusValue(boundOrganizationId)).toBe("disabled");
-  expect(await readBillingStatusValue(mutableOrganizationId)).toBe("active");
+  expect(await readBillingStatusValue(otherOrganizationId)).toBe("active");
+}
+
+async function seedStripeOrgWithMembers(input: {
+  readonly billingStatus: "active" | "trialing";
+  readonly desiredPaidCapacity?: number;
+  readonly desiredRenewalQuantity?: number;
+  readonly memberCount: number;
+  readonly priceId: string;
+  readonly subscriptionId: string;
+  readonly subscriptionItemId: string;
+}) {
+  const { organizationId, user: admin } = await registerBillingOrg();
+  await addSyntheticEffectiveOrganizationMembers({
+    actor: admin,
+    count: input.memberCount,
+    organizationId,
+  });
+  await seedStripeBillingAndSeats({
+    billing: {
+      providerCustomerId: admin.userId,
+      providerProductId: input.priceId,
+      providerSubscriptionId: input.subscriptionId,
+      seatCount: input.memberCount,
+      status: input.billingStatus,
+    },
+    organizationId,
+    seats: {
+      ...(input.desiredPaidCapacity !== undefined
+        ? { desiredPaidCapacity: input.desiredPaidCapacity }
+        : {}),
+      ...(input.desiredRenewalQuantity !== undefined
+        ? { desiredRenewalQuantity: input.desiredRenewalQuantity }
+        : {}),
+      priceId: input.priceId,
+      subscriptionId: input.subscriptionId,
+      subscriptionItemId: input.subscriptionItemId,
+    },
+  });
+  return { admin, organizationId };
+}
+
+test("a Stripe si_ event uses its durable binding, not mutable orgId", async () => {
+  await assertDurableStripeExpiration({
+    buildEvent: ({ otherOrganizationId }) =>
+      stripeWebhookEvent({
+        orgIdAttribute: otherOrganizationId,
+        originalTransactionId: "si_bound",
+        type: "EXPIRATION",
+      }),
+    subscriptionId: "sub_bound",
+    subscriptionItemId: "si_bound",
+  });
 });
 
 test("exact provider lookup cannot override a newer outbox subscription", async () => {
@@ -160,39 +230,21 @@ test("unsafe Stripe si_ metadata never falls back to mutable orgId", async () =>
     }),
   );
 
-  expect(outcome).toEqual({
-    reason: "Stripe subscription lookup failed for a Stripe-store event",
-    status: "retry",
-  });
-  expect(await readBillingStatusValue(mutableOrganizationId)).toBe("active");
-  await expectWebhookEventUnclaimed(eventId);
+  await expectLookupFailedRetry(outcome, eventId, [mutableOrganizationId]);
 });
 
 test("an exact durable binding is authoritative over stale metadata", async () => {
-  const boundOrganizationId = await createActiveBillingRow();
-  const metadataOrganizationId = await createActiveBillingRow();
-  await seedMinimalStripeSeatRow(boundOrganizationId, {
+  await assertDurableStripeExpiration({
+    buildEvent: ({ boundOrganizationId, otherOrganizationId }) =>
+      stripeWebhookEvent({
+        metadata: { orgId: otherOrganizationId },
+        orgIdAttribute: boundOrganizationId,
+        originalTransactionId: "si_metadata_mismatch",
+        type: "EXPIRATION",
+      }),
     subscriptionId: "sub_metadata_mismatch",
     subscriptionItemId: "si_metadata_mismatch",
   });
-
-  const outcome = await runRevenueCatWebhookWorkflow(
-    db,
-    stripeWebhookEvent({
-      metadata: { orgId: metadataOrganizationId },
-      orgIdAttribute: boundOrganizationId,
-      originalTransactionId: "si_metadata_mismatch",
-      type: "EXPIRATION",
-    }),
-  );
-
-  expect(outcome).toEqual({
-    billingStatus: "disabled",
-    organizationId: boundOrganizationId,
-    status: "applied",
-  });
-  expect(await readBillingStatusValue(boundOrganizationId)).toBe("disabled");
-  expect(await readBillingStatusValue(metadataOrganizationId)).toBe("active");
 });
 
 test("a promotional grant preserves a live Stripe seat binding", async () => {
@@ -251,38 +303,21 @@ test("an si_-only event with metadata no longer binds an organization", async ()
   // whose only identifier is an si_ item must attribute through Stripe
   // itself, so this one stays an unclaimed retry (503) — never a silently
   // suppressed ignore — and mutates no billing row.
-  expect(outcome).toEqual({
-    reason: "Stripe subscription lookup failed for a Stripe-store event",
-    status: "retry",
-  });
-  await expectWebhookEventUnclaimed(eventId);
-  expect(await readBillingStatusValue(metadataOrganizationId)).toBe("active");
-  expect(await readBillingStatusValue(mutableOrganizationId)).toBe("active");
+  await expectLookupFailedRetry(outcome, eventId, [
+    metadataOrganizationId,
+    mutableOrganizationId,
+  ]);
 });
 
 test("a Stripe renewal applies while its asynchronous tier update lags the roster", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-  await addSyntheticEffectiveOrganizationMembers({
-    actor: admin,
-    count: 5,
-    organizationId,
-  });
-  await seedStripeBillingAndSeats({
-    billing: {
-      providerCustomerId: admin.userId,
-      providerProductId: "price_team_5",
-      providerSubscriptionId: "sub_outgrown",
-      seatCount: 5,
-      status: "active",
-    },
-    organizationId,
-    seats: {
-      desiredPaidCapacity: 5,
-      desiredRenewalQuantity: 5,
-      priceId: "price_team_5",
-      subscriptionId: "sub_outgrown",
-      subscriptionItemId: "si_outgrown",
-    },
+  const { admin, organizationId } = await seedStripeOrgWithMembers({
+    billingStatus: "active",
+    desiredPaidCapacity: 5,
+    desiredRenewalQuantity: 5,
+    memberCount: 5,
+    priceId: "price_team_5",
+    subscriptionId: "sub_outgrown",
+    subscriptionItemId: "si_outgrown",
   });
   const expirationAtMs = Date.now() + THIRTY_DAYS_MS;
 
@@ -345,26 +380,12 @@ test("a new unknown Stripe price retries with an operator alert", async () => {
 });
 
 test("an oversized Stripe grant renews while bounding assignments", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-  await addSyntheticEffectiveOrganizationMembers({
-    actor: admin,
-    count: 10,
-    organizationId,
-  });
-  await seedStripeBillingAndSeats({
-    billing: {
-      providerCustomerId: admin.userId,
-      providerProductId: "price_team_10",
-      providerSubscriptionId: "sub_oversized",
-      seatCount: 10,
-      status: "trialing",
-    },
-    organizationId,
-    seats: {
-      priceId: "price_team_10",
-      subscriptionId: "sub_oversized",
-      subscriptionItemId: "si_oversized",
-    },
+  const { admin, organizationId } = await seedStripeOrgWithMembers({
+    billingStatus: "trialing",
+    memberCount: 10,
+    priceId: "price_team_10",
+    subscriptionId: "sub_oversized",
+    subscriptionItemId: "si_oversized",
   });
   const eventId = crypto.randomUUID();
 

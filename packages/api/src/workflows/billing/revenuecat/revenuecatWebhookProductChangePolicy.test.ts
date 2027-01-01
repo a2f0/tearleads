@@ -1,14 +1,12 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  revenuecatWebhookEvents,
-} from "@tearleads/api-shared/schema";
+import { revenuecatWebhookEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
-import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { eq } from "drizzle-orm";
 import {
-  applyInitialRevenueCatPurchase,
+  registerBillingOrg,
+  updateOrganizationBillingRow,
+} from "../../../../test/helpers/billing/billingRouteFixtures";
+import {
   expectRevenueCatApplied,
   laterRevenueCatEvent,
   readOrganizationBilling,
@@ -16,29 +14,11 @@ import {
   revenuecatPurchaseEvent,
   THIRTY_DAYS_MS,
 } from "../../../../test/helpers/billing/revenuecatWebhook";
+import { applyScheduledPlayDowngrade } from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON } from "./revenuecatGrantCapacity";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 import { TERMINAL_ORGANIZATION_BILLING_REASON } from "./revenuecatWebhookPolicy";
-
-async function createScheduledDowngrade(
-  fields: Partial<RevenueCatWebhookEvent> = {},
-) {
-  const scheduled = await applyInitialRevenueCatPurchase({
-    original_transaction_id: `scheduled_change_${crypto.randomUUID()}`,
-    product_id: "sync_team_10_monthly",
-    store: "PLAY_STORE",
-    ...fields,
-  });
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(scheduled.initial, scheduled.now + 1, {
-      new_product_id: "sync_solo_monthly",
-      type: "PRODUCT_CHANGE",
-    }),
-    scheduled.organizationId,
-  );
-  return scheduled;
-}
 
 test("a product change from a different buyer creates no pending state", async () => {
   const admin = createTestUser();
@@ -73,12 +53,11 @@ test("a product change from a different buyer creates no pending state", async (
 });
 
 test("a delayed store grant cannot reactivate a purged organization", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  await db
-    .update(organizationBilling)
-    .set({ purgedAt: new Date(), status: "purged" })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  const { organizationId, user: admin } = await registerBillingOrg();
+  await updateOrganizationBillingRow(organizationId, {
+    purgedAt: new Date(),
+    status: "purged",
+  });
   const event = revenuecatPurchaseEvent(
     { appUserId: admin.userId, at: Date.now(), organizationId },
     {
@@ -97,7 +76,7 @@ test("a delayed store grant cannot reactivate a purged organization", async () =
 
 test("a scheduled change expires when a new paid period keeps the old tier", async () => {
   const { admin, initial, now, organizationId } =
-    await createScheduledDowngrade();
+    await applyScheduledPlayDowngrade();
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBe(1);
 
   await expectRevenueCatApplied(
@@ -112,7 +91,7 @@ test("a scheduled change expires when a new paid period keeps the old tier", asy
 });
 
 test("a native transfer resolves an older scheduled change", async () => {
-  const { admin, now, organizationId } = await createScheduledDowngrade();
+  const { admin, now, organizationId } = await applyScheduledPlayDowngrade();
   await db.insert(revenuecatWebhookEvents).values({
     appUserId: admin.userId,
     eventId: crypto.randomUUID(),
@@ -130,7 +109,7 @@ test("a native transfer resolves an older scheduled change", async () => {
 
 test("a second product change back to the current tier clears the schedule", async () => {
   const { admin, initial, now, organizationId } =
-    await createScheduledDowngrade();
+    await applyScheduledPlayDowngrade();
   await expectRevenueCatApplied(
     laterRevenueCatEvent(initial, now + 2, {
       new_product_id: "sync_team_10_monthly",
@@ -144,7 +123,7 @@ test("a second product change back to the current tier clears the schedule", asy
 
 test("a renewal resolves a schedule with no known period start", async () => {
   const { admin, initial, now, organizationId } =
-    await createScheduledDowngrade({ purchased_at_ms: null });
+    await applyScheduledPlayDowngrade({ purchased_at_ms: null });
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBe(1);
 
   await expectRevenueCatApplied(

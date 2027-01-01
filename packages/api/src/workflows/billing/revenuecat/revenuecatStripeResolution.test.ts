@@ -56,71 +56,62 @@ async function grantedSeats(event: RevenueCatWebhookEvent) {
   });
 }
 
-test("a mid-period event keeps the capacity paid before a scheduled downgrade", async () => {
+async function resolveScheduledDowngradeEvent(
+  type: string,
+  period: { readonly endsAt: Date; readonly startsAt: Date },
+  overrides?: Partial<RevenueCatWebhookEvent>,
+) {
   const organizationId = await scheduledDowngrade();
+  const event = stripeEvent(organizationId, type, period);
+  return grantedSeats(overrides ? { ...event, ...overrides } : event);
+}
 
-  expect(
-    await grantedSeats(
-      stripeEvent(organizationId, "UNCANCELLATION", {
-        endsAt: PERIOD_END,
-        startsAt: PERIOD_START,
-      }),
-    ),
-  ).toMatchObject({ kind: "resolved", priceId: "price_sync", seatCount: 5 });
-});
-
-test("a same-period event reported moments after Stripe's start keeps the paid capacity", async () => {
-  const organizationId = await scheduledDowngrade();
-
+test.each([
+  [
+    "a mid-period event keeps the capacity paid before a scheduled downgrade",
+    "UNCANCELLATION",
+    { endsAt: PERIOD_END, startsAt: PERIOD_START },
+    undefined,
+    { kind: "resolved", priceId: "price_sync", seatCount: 5 },
+  ],
   // RevenueCat's timestamps for one period can trail Stripe's slightly.
-  expect(
-    await grantedSeats(
-      stripeEvent(organizationId, "UNCANCELLATION", {
-        endsAt: new Date(PERIOD_END.getTime() + 5_000),
-        startsAt: new Date(PERIOD_START.getTime() + 5_000),
-      }),
-    ),
-  ).toMatchObject({ kind: "resolved", seatCount: 5 });
-});
-
-test("an extension of the paid period keeps its capacity", async () => {
-  const organizationId = await scheduledDowngrade();
-
-  // The period's end moves later, but no new period was paid for.
-  expect(
-    await grantedSeats(
-      stripeEvent(organizationId, "SUBSCRIPTION_EXTENDED", {
-        endsAt: NEXT_PERIOD_END,
-        startsAt: PERIOD_START,
-      }),
-    ),
-  ).toMatchObject({ kind: "resolved", seatCount: 5 });
-});
-
-test("an extension that reports no start keeps the paid capacity", async () => {
-  const organizationId = await scheduledDowngrade();
-  const event = stripeEvent(organizationId, "SUBSCRIPTION_EXTENDED", {
-    endsAt: NEXT_PERIOD_END,
-    startsAt: PERIOD_START,
-  });
-
-  // Only a later end: it cannot be told from a renewal, so seats stay.
-  expect(await grantedSeats({ ...event, purchased_at_ms: null })).toMatchObject(
+  [
+    "a same-period event reported moments after Stripe's start keeps the paid capacity",
+    "UNCANCELLATION",
+    {
+      endsAt: new Date(PERIOD_END.getTime() + 5_000),
+      startsAt: new Date(PERIOD_START.getTime() + 5_000),
+    },
+    undefined,
     { kind: "resolved", seatCount: 5 },
-  );
-});
-
-test("the renewal into the next period grants the smaller plan", async () => {
-  const organizationId = await scheduledDowngrade();
-
+  ],
+  // The period's end moves later, but no new period was paid for.
+  [
+    "an extension of the paid period keeps its capacity",
+    "SUBSCRIPTION_EXTENDED",
+    { endsAt: NEXT_PERIOD_END, startsAt: PERIOD_START },
+    undefined,
+    { kind: "resolved", seatCount: 5 },
+  ],
+  // Only a later end: it cannot be told from a renewal, so seats stay.
+  [
+    "an extension that reports no start keeps the paid capacity",
+    "SUBSCRIPTION_EXTENDED",
+    { endsAt: NEXT_PERIOD_END, startsAt: PERIOD_START },
+    { purchased_at_ms: null },
+    { kind: "resolved", seatCount: 5 },
+  ],
+  [
+    "the renewal into the next period grants the smaller plan",
+    "RENEWAL",
+    { endsAt: NEXT_PERIOD_END, startsAt: PERIOD_END },
+    undefined,
+    { kind: "resolved", seatCount: 1 },
+  ],
+] as const)("%s", async (_name, type, period, overrides, expected) => {
   expect(
-    await grantedSeats(
-      stripeEvent(organizationId, "RENEWAL", {
-        endsAt: NEXT_PERIOD_END,
-        startsAt: PERIOD_END,
-      }),
-    ),
-  ).toMatchObject({ kind: "resolved", seatCount: 1 });
+    await resolveScheduledDowngradeEvent(type, period, overrides),
+  ).toMatchObject(expected);
 });
 
 test("capacity recomputed under the lock reflects a plan change since the read", async () => {
