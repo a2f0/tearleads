@@ -162,8 +162,9 @@ macro_rules! forward_rpcs {
     };
 }
 
-/// Builds a message from a value: each field takes the value's field of the same name, or
-/// what follows its `:`. Fields after a `;` are converted by the function named there.
+/// Builds a message, or another struct, from a value: each field takes the value's field
+/// of the same name, or what follows its `:`. Fields after a `;` are converted by the
+/// function named there.
 ///
 /// ```ignore
 /// message_from!(stats => SeedLocalContinuityResponse {
