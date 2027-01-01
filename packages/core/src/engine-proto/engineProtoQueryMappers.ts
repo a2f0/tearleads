@@ -16,7 +16,6 @@ import type {
   EngineSearchResultItem,
 } from "../engine/engineQueryTypes";
 import type { EngineWasmCalendarItem } from "../engine-wasm/engineWasmTypes";
-import { ErrorCode } from "../generated/tearleads/core/v1/rpc_pb";
 import {
   type CalendarItem,
   type CalendarSourceSummary,
@@ -33,64 +32,93 @@ import {
   SearchSortDirection,
   SearchSortKey,
 } from "../generated/tearleads/engine/v1/queries_pb";
-import { TearleadsCoreError } from "../rpc";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
+import {
+  copyOptStringFields,
+  createEnumEncoder,
+  createOptionalEnumEncoder,
+} from "./engineProtoCodec";
 import { mapDocumentSummary } from "./engineProtoDocumentShared";
 import { encodeStringListFilter } from "./engineProtoQueryListMappers";
 
-function encodeListAllSort(
-  sort?: EngineListAllDocumentsSort,
-): ListAllDocumentsSort {
-  switch (sort) {
-    case undefined:
-    case "updated_desc":
-    case "modified_desc":
-      return ListAllDocumentsSort.UPDATED_DESC;
-    case "updated_asc":
-    case "modified_asc":
-      return ListAllDocumentsSort.UPDATED_ASC;
-    case "title_asc":
-    case "name_asc":
-      return ListAllDocumentsSort.TITLE_ASC;
-    case "title_desc":
-    case "name_desc":
-      return ListAllDocumentsSort.TITLE_DESC;
-    case "kind_asc":
-    case "type_asc":
-      return ListAllDocumentsSort.KIND_ASC;
-    default:
-      throw new TearleadsCoreError(
-        ErrorCode.INVALID_ARGUMENT,
-        `unsupported document sort '${String(sort)}'`,
-      );
-  }
-}
+const encodeListAllSort = createOptionalEnumEncoder<
+  EngineListAllDocumentsSort,
+  ListAllDocumentsSort
+>("unsupported document sort", ListAllDocumentsSort.UPDATED_DESC, {
+  kind_asc: ListAllDocumentsSort.KIND_ASC,
+  modified_asc: ListAllDocumentsSort.UPDATED_ASC,
+  modified_desc: ListAllDocumentsSort.UPDATED_DESC,
+  name_asc: ListAllDocumentsSort.TITLE_ASC,
+  name_desc: ListAllDocumentsSort.TITLE_DESC,
+  title_asc: ListAllDocumentsSort.TITLE_ASC,
+  title_desc: ListAllDocumentsSort.TITLE_DESC,
+  type_asc: ListAllDocumentsSort.KIND_ASC,
+  updated_asc: ListAllDocumentsSort.UPDATED_ASC,
+  updated_desc: ListAllDocumentsSort.UPDATED_DESC,
+});
+
+const encodeScopeKind = createOptionalEnumEncoder<
+  "global" | "folder",
+  QueryScopeKind
+>("unsupported query scope kind", QueryScopeKind.UNSPECIFIED, {
+  folder: QueryScopeKind.FOLDER,
+  global: QueryScopeKind.GLOBAL,
+});
+
+const encodeSearchItemKind = createEnumEncoder<
+  "container" | "document",
+  SearchItemKind
+>("unsupported search itemKind", {
+  container: SearchItemKind.CONTAINER,
+  document: SearchItemKind.DOCUMENT,
+});
+
+const encodeSearchSortKey = createEnumEncoder<
+  "relevance" | "modified" | "name" | "type",
+  SearchSortKey
+>("unsupported search sort key", {
+  modified: SearchSortKey.MODIFIED,
+  name: SearchSortKey.NAME,
+  relevance: SearchSortKey.RELEVANCE,
+  type: SearchSortKey.TYPE,
+});
+
+const encodeSearchSortDirection = createEnumEncoder<
+  "asc" | "desc",
+  SearchSortDirection
+>("unsupported search sort direction", {
+  asc: SearchSortDirection.ASC,
+  desc: SearchSortDirection.DESC,
+});
 
 export function buildListAllDocumentsRequest(
   options?: EngineListAllDocumentsOptions,
 ) {
-  return {
-    ...(options?.containerId !== undefined
-      ? { containerId: options.containerId }
-      : {}),
-    ...(options?.documentKind !== undefined
-      ? { documentKind: options.documentKind }
-      : {}),
-    ...(options?.limit !== undefined
-      ? { limit: toOptionalUint32(options.limit, "limit") }
-      : {}),
-    ...(options?.offset !== undefined
-      ? { offset: toOptionalBigInt(options.offset, "offset", true) }
-      : {}),
-    ...(options?.organizationId !== undefined
-      ? { organizationId: options.organizationId }
-      : {}),
-    ...(options?.shards !== undefined
-      ? { shards: { values: [...options.shards] } }
-      : {}),
+  const req: {
+    containerId?: string;
+    documentKind?: string;
+    limit?: number;
+    offset?: bigint;
+    organizationId?: string;
+    requireHydrated: boolean;
+    shards?: { values: string[] };
+    sort: ListAllDocumentsSort;
+  } = {
     requireHydrated: options?.requireHydrated === true,
     sort: encodeListAllSort(options?.sort),
   };
+  copyOptStringFields(req, options, [
+    "containerId",
+    "documentKind",
+    "organizationId",
+  ]);
+  const limit = toOptionalUint32(options?.limit, "limit");
+  if (limit !== undefined) req.limit = limit;
+  const offset = toOptionalBigInt(options?.offset, "offset", true);
+  if (offset !== undefined) req.offset = offset;
+  if (options?.shards !== undefined)
+    req.shards = { values: [...options.shards] };
+  return req;
 }
 
 export function mapListAllDocumentsResponse(
@@ -106,14 +134,9 @@ export function mapListAllDocumentsResponse(
 export function buildDigestDocumentsRequest(
   options?: EngineDigestDocumentsOptions,
 ) {
-  return {
-    ...(options?.containerId !== undefined
-      ? { containerId: options.containerId }
-      : {}),
-    ...(options?.documentKind !== undefined
-      ? { documentKind: options.documentKind }
-      : {}),
-  };
+  const req: { containerId?: string; documentKind?: string } = {};
+  copyOptStringFields(req, options, ["containerId", "documentKind"]);
+  return req;
 }
 
 export function mapDigestDocumentsResponse(
@@ -135,16 +158,6 @@ export function mapDigestDocumentFoldersResponse(
     identities: digest.identities,
     members: digest.members,
   }));
-}
-
-function encodeScopeKind(kind?: "global" | "folder"): QueryScopeKind {
-  if (kind === undefined) return QueryScopeKind.UNSPECIFIED;
-  if (kind === "global") return QueryScopeKind.GLOBAL;
-  if (kind === "folder") return QueryScopeKind.FOLDER;
-  throw new TearleadsCoreError(
-    ErrorCode.INVALID_ARGUMENT,
-    `unsupported query scope kind '${String(kind)}'`,
-  );
 }
 
 function resolveScopeFields(input: EngineQueryScopeInput) {
@@ -201,36 +214,7 @@ function encodeSearchItemKinds(
   kinds?: ReadonlyArray<"container" | "document">,
 ) {
   if (kinds === undefined) return undefined;
-  return {
-    values: kinds.map((k) => {
-      if (k === "document") return SearchItemKind.DOCUMENT;
-      if (k === "container") return SearchItemKind.CONTAINER;
-      throw new TearleadsCoreError(
-        ErrorCode.INVALID_ARGUMENT,
-        `unsupported search itemKind '${String(k)}'`,
-      );
-    }),
-  };
-}
-
-function encodeSearchSortKey(
-  key: "relevance" | "modified" | "name" | "type",
-): SearchSortKey {
-  switch (key) {
-    case "relevance":
-      return SearchSortKey.RELEVANCE;
-    case "modified":
-      return SearchSortKey.MODIFIED;
-    case "name":
-      return SearchSortKey.NAME;
-    case "type":
-      return SearchSortKey.TYPE;
-    default:
-      throw new TearleadsCoreError(
-        ErrorCode.INVALID_ARGUMENT,
-        `unsupported search sort key '${String(key)}'`,
-      );
-  }
+  return { values: kinds.map(encodeSearchItemKind) };
 }
 
 function encodeSearchSortOption(
@@ -243,19 +227,10 @@ function encodeSearchSortOption(
       key: encodeSearchSortKey(sort),
     };
   }
-  const direction =
-    sort.direction === "asc"
-      ? SearchSortDirection.ASC
-      : sort.direction === "desc"
-        ? SearchSortDirection.DESC
-        : null;
-  if (direction === null) {
-    throw new TearleadsCoreError(
-      ErrorCode.INVALID_ARGUMENT,
-      `unsupported search sort direction '${String(sort.direction)}'`,
-    );
-  }
-  return { direction, key: encodeSearchSortKey(sort.key) };
+  return {
+    direction: encodeSearchSortDirection(sort.direction),
+    key: encodeSearchSortKey(sort.key),
+  };
 }
 
 export function buildSearchDocumentsRequest(

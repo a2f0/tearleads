@@ -1,8 +1,8 @@
 import type { ApiDatabase } from "@tearleads/api-shared/postgres";
 import {
+  type TransparencyStoredCheckpoint,
   transparencyLogEntries,
   transparencyLogs,
-  transparencyLogTiles,
 } from "@tearleads/api-shared/schema";
 import {
   MAX_TRANSPARENCY_ENTRIES_LIMIT,
@@ -24,7 +24,10 @@ import {
   committedTileWidth,
   requiredTilesForConsistencyProof,
   requiredTilesForInclusionProof,
+  type StoredTransparencyTile,
   sliceTileHashesHex,
+  type TransparencyTileCoordinate,
+  tileCoordinateKey,
 } from "./tileEngine";
 import { loadTransparencyTilesByCoordinates } from "./tileStore";
 
@@ -53,6 +56,54 @@ async function loadReadableLog(db: ApiDatabase, logId: string) {
   return { ...row, status: row.status };
 }
 
+function cloneStoredCheckpoint(
+  checkpoint: TransparencyStoredCheckpoint | null,
+): TransparencyLogCheckpointResponse["signedCheckpoint"] {
+  return checkpoint
+    ? {
+        ...checkpoint,
+        witnessCosignatures: [...checkpoint.witnessCosignatures],
+      }
+    : null;
+}
+
+async function loadLogWithinSignedFrontier(
+  db: ApiDatabase,
+  logId: string,
+  requestedTreeSize: number,
+) {
+  const log = await loadReadableLog(db, logId);
+  if (requestedTreeSize > log.signedTreeSize) {
+    throw new TransparencyLogError(
+      "Requested tree size exceeds signed transparency log frontier",
+      404,
+    );
+  }
+  return log;
+}
+
+async function buildProofFromRequiredTiles(
+  db: ApiDatabase,
+  logId: string,
+  requiredCoords: readonly TransparencyTileCoordinate[],
+  buildProof: (tiles: ReadonlyMap<string, StoredTransparencyTile>) => string[],
+  proofKind: "consistency" | "inclusion",
+): Promise<string[]> {
+  const tiles = await loadTransparencyTilesByCoordinates(
+    db,
+    logId,
+    requiredCoords,
+  );
+  try {
+    return buildProof(tiles);
+  } catch {
+    throw new TransparencyLogError(
+      `Committed transparency tiles are incomplete for ${proofKind} proof`,
+      500,
+    );
+  }
+}
+
 export async function runGetTransparencyCheckpointWorkflow(
   db: ApiDatabase,
   logId: string,
@@ -65,22 +116,12 @@ export async function runGetTransparencyCheckpointWorkflow(
     logId: log.logId,
     logKeyFingerprint: log.logKeyFingerprint,
     sequencedTreeSize: log.sequencedTreeSize,
-    signedCheckpoint: log.signedCheckpoint
-      ? {
-          ...log.signedCheckpoint,
-          witnessCosignatures: [...log.signedCheckpoint.witnessCosignatures],
-        }
-      : null,
+    signedCheckpoint: cloneStoredCheckpoint(log.signedCheckpoint),
     signedTreeSize: log.signedTreeSize,
     sourceCheckpoint: log.sourceCheckpoint ?? null,
     status: log.status,
     witnessedAt: log.witnessedAt ? log.witnessedAt.toISOString() : null,
-    witnessedCheckpoint: log.witnessedCheckpoint
-      ? {
-          ...log.witnessedCheckpoint,
-          witnessCosignatures: [...log.witnessedCheckpoint.witnessCosignatures],
-        }
-      : null,
+    witnessedCheckpoint: cloneStoredCheckpoint(log.witnessedCheckpoint),
     witnessedTreeSize: log.witnessedTreeSize,
   };
 }
@@ -133,22 +174,14 @@ export async function runGetTransparencyTileWorkflow(
     );
   }
 
-  const [tile] = await db
-    .select({
-      hashesHex: transparencyLogTiles.hashesHex,
-      tileIndex: transparencyLogTiles.tileIndex,
-      tileLevel: transparencyLogTiles.tileLevel,
-      tileWidth: transparencyLogTiles.tileWidth,
-    })
-    .from(transparencyLogTiles)
-    .where(
-      and(
-        eq(transparencyLogTiles.logId, log.logId),
-        eq(transparencyLogTiles.tileLevel, input.tileLevel),
-        eq(transparencyLogTiles.tileIndex, input.tileIndex),
-      ),
-    )
-    .limit(1);
+  const tileCoord: TransparencyTileCoordinate = {
+    tileIndex: input.tileIndex,
+    tileLevel: input.tileLevel,
+  };
+  const tiles = await loadTransparencyTilesByCoordinates(db, log.logId, [
+    tileCoord,
+  ]);
+  const tile = tiles.get(tileCoordinateKey(tileCoord));
 
   if (!tile || tile.tileWidth < effectiveWidth) {
     throw new TransparencyLogError(
@@ -166,90 +199,84 @@ export async function runGetTransparencyTileWorkflow(
   };
 }
 
-export async function runGetTransparencyInclusionProofWorkflow(
+async function queryInclusionTargetEntry(
   db: ApiDatabase,
-  input: GetTransparencyInclusionProofInput,
-): Promise<TransparencyInclusionProofResponse> {
-  const log = await loadReadableLog(db, input.logId);
-  if (input.treeSize > log.signedTreeSize) {
-    throw new TransparencyLogError(
-      "Requested tree size exceeds signed transparency log frontier",
-      404,
-    );
-  }
+  logId: string,
+  predicate: ReturnType<typeof eq>,
+): Promise<
+  { readonly leafHash: string; readonly leafIndex: number } | undefined
+> {
+  const [entry] = await db
+    .select({
+      leafHash: transparencyLogEntries.leafHash,
+      leafIndex: transparencyLogEntries.leafIndex,
+    })
+    .from(transparencyLogEntries)
+    .where(and(eq(transparencyLogEntries.logId, logId), predicate))
+    .limit(1);
+  return entry;
+}
 
-  let leafIndex: number;
-  let leafHash: string;
+async function loadInclusionTargetEntry(
+  db: ApiDatabase,
+  logId: string,
+  input: GetTransparencyInclusionProofInput,
+): Promise<{ readonly leafHash: string; readonly leafIndex: number }> {
   if (input.leafHash !== undefined) {
-    const [entry] = await db
-      .select({
-        leafHash: transparencyLogEntries.leafHash,
-        leafIndex: transparencyLogEntries.leafIndex,
-      })
-      .from(transparencyLogEntries)
-      .where(
-        and(
-          eq(transparencyLogEntries.logId, log.logId),
-          eq(transparencyLogEntries.leafHash, input.leafHash),
-        ),
-      )
-      .limit(1);
+    const entry = await queryInclusionTargetEntry(
+      db,
+      logId,
+      eq(transparencyLogEntries.leafHash, input.leafHash),
+    );
     if (!entry || entry.leafIndex >= input.treeSize) {
       throw new TransparencyLogError(
         "Transparency leaf not found in requested tree size",
         404,
       );
     }
-    leafIndex = entry.leafIndex;
-    leafHash = entry.leafHash;
-  } else {
-    if (input.leafIndex === undefined || input.leafIndex >= input.treeSize) {
-      throw new TransparencyLogError(
-        "Transparency leaf index out of bounds",
-        400,
-      );
-    }
-    const [entry] = await db
-      .select({
-        leafHash: transparencyLogEntries.leafHash,
-        leafIndex: transparencyLogEntries.leafIndex,
-      })
-      .from(transparencyLogEntries)
-      .where(
-        and(
-          eq(transparencyLogEntries.logId, log.logId),
-          eq(transparencyLogEntries.leafIndex, input.leafIndex),
-        ),
-      )
-      .limit(1);
-    if (!entry) {
-      throw new TransparencyLogError(
-        "Committed transparency log entry is missing",
-        500,
-      );
-    }
-    leafIndex = entry.leafIndex;
-    leafHash = entry.leafHash;
+    return entry;
   }
-
-  const requiredCoords = requiredTilesForInclusionProof(
-    leafIndex,
-    input.treeSize,
-  );
-  const tiles = await loadTransparencyTilesByCoordinates(
-    db,
-    log.logId,
-    requiredCoords,
-  );
-  let auditPath: string[];
-  try {
-    auditPath = buildInclusionProofFromTiles(leafIndex, input.treeSize, tiles);
-  } catch {
+  if (input.leafIndex === undefined || input.leafIndex >= input.treeSize) {
     throw new TransparencyLogError(
-      "Committed transparency tiles are incomplete for inclusion proof",
-      500,
+      "Transparency leaf index out of bounds",
+      400,
     );
   }
+  const entry = await queryInclusionTargetEntry(
+    db,
+    logId,
+    eq(transparencyLogEntries.leafIndex, input.leafIndex),
+  );
+  if (entry) {
+    return entry;
+  }
+  throw new TransparencyLogError(
+    "Committed transparency log entry is missing",
+    500,
+  );
+}
+
+export async function runGetTransparencyInclusionProofWorkflow(
+  db: ApiDatabase,
+  input: GetTransparencyInclusionProofInput,
+): Promise<TransparencyInclusionProofResponse> {
+  const log = await loadLogWithinSignedFrontier(
+    db,
+    input.logId,
+    input.treeSize,
+  );
+  const { leafHash, leafIndex } = await loadInclusionTargetEntry(
+    db,
+    log.logId,
+    input,
+  );
+  const auditPath = await buildProofFromRequiredTiles(
+    db,
+    log.logId,
+    requiredTilesForInclusionProof(leafIndex, input.treeSize),
+    (tiles) => buildInclusionProofFromTiles(leafIndex, input.treeSize, tiles),
+    "inclusion",
+  );
 
   return {
     auditPath,
@@ -264,36 +291,14 @@ export async function runGetTransparencyConsistencyProofWorkflow(
   db: ApiDatabase,
   input: GetTransparencyConsistencyProofInput,
 ): Promise<TransparencyConsistencyProofResponse> {
-  const log = await loadReadableLog(db, input.logId);
-  if (input.second > log.signedTreeSize) {
-    throw new TransparencyLogError(
-      "Requested tree size exceeds signed transparency log frontier",
-      404,
-    );
-  }
-
-  const requiredCoords = requiredTilesForConsistencyProof(
-    input.first,
-    input.second,
-  );
-  const tiles = await loadTransparencyTilesByCoordinates(
+  const log = await loadLogWithinSignedFrontier(db, input.logId, input.second);
+  const nodeHashes = await buildProofFromRequiredTiles(
     db,
     log.logId,
-    requiredCoords,
+    requiredTilesForConsistencyProof(input.first, input.second),
+    (tiles) => buildConsistencyProofFromTiles(input.first, input.second, tiles),
+    "consistency",
   );
-  let nodeHashes: string[];
-  try {
-    nodeHashes = buildConsistencyProofFromTiles(
-      input.first,
-      input.second,
-      tiles,
-    );
-  } catch {
-    throw new TransparencyLogError(
-      "Committed transparency tiles are incomplete for consistency proof",
-      500,
-    );
-  }
 
   return {
     firstTreeSize: input.first,

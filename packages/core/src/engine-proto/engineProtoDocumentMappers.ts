@@ -38,56 +38,81 @@ import {
 } from "../generated/tearleads/engine/v1/documents_pb";
 import { assertWellFormedString, TearleadsCoreError } from "../rpc";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
+import { copyOptStringFields } from "./engineProtoCodec";
 import {
   encodeNullableStringMap,
   encodeWellFormedStringMap,
   mapDocumentRowData,
   toRequiredBigInt,
 } from "./engineProtoDocumentShared";
-import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
+import { mapLocalOrRemoteOutcome } from "./engineProtoSyncTypes";
 
 export function buildSaveDocumentRequest(
   params: EngineWasmSaveDocumentInput,
   runtimePeerSeed: string,
 ) {
-  return {
-    attachments: (params.attachments ?? []).map((att) => ({
-      ...(att.blobId !== undefined ? { blobId: att.blobId } : {}),
-      byteLength: toRequiredBigInt(att.byteLength, "byteLength", true),
-      contentSha256: att.contentSha256,
-      ...(att.mimeType !== undefined ? { mimeType: att.mimeType } : {}),
-      name: att.name,
-      slotId: att.slotId,
-      ...(att.storageKey !== undefined ? { storageKey: att.storageKey } : {}),
-    })),
-    ...(params.containerId !== undefined
-      ? { containerId: params.containerId }
-      : {}),
-    ...(params.documentId !== undefined
-      ? { documentId: params.documentId }
-      : {}),
-    ...(params.documentKind !== undefined
-      ? { documentKind: params.documentKind }
-      : {}),
-    ...(params.effectiveAccessLevel !== undefined
-      ? { effectiveAccessLevel: params.effectiveAccessLevel }
-      : {}),
+  const req: {
+    attachments: Array<{
+      blobId?: string;
+      byteLength: bigint;
+      contentSha256: string;
+      mimeType?: string;
+      name: string;
+      slotId: string;
+      storageKey?: string;
+    }>;
+    containerId?: string;
+    documentId?: string;
+    documentKind?: string;
+    effectiveAccessLevel?: string;
+    fields: Record<string, { readonly value?: string }>;
+    icon?: string;
+    localId: string;
+    organizationId?: string;
+    rows: Array<{ fields: Record<string, string>; id: string }>;
+    runtimePeerSeed: string;
+    text?: string;
+    userId?: string;
+  } = {
+    attachments: (params.attachments ?? []).map((att) => {
+      const out: {
+        blobId?: string;
+        byteLength: bigint;
+        contentSha256: string;
+        mimeType?: string;
+        name: string;
+        slotId: string;
+        storageKey?: string;
+      } = {
+        byteLength: toRequiredBigInt(att.byteLength, "byteLength", true),
+        contentSha256: att.contentSha256,
+        name: att.name,
+        slotId: att.slotId,
+      };
+      copyOptStringFields(out, att, ["blobId", "mimeType", "storageKey"]);
+      return out;
+    }),
     fields: params.fields
       ? encodeNullableStringMap(params.fields, "fields")
       : {},
-    ...(params.icon !== undefined ? { icon: params.icon } : {}),
     localId: params.localId,
-    ...(params.organizationId !== undefined
-      ? { organizationId: params.organizationId }
-      : {}),
     rows: (params.rows ?? []).map((row) => ({
       fields: encodeWellFormedStringMap(row.fields, "rows.fields"),
       id: row.id,
     })),
     runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-    ...(params.text !== undefined ? { text: params.text } : {}),
-    ...(params.userId !== undefined ? { userId: params.userId } : {}),
   };
+  copyOptStringFields(req, params, [
+    "containerId",
+    "documentId",
+    "documentKind",
+    "effectiveAccessLevel",
+    "icon",
+    "organizationId",
+    "text",
+    "userId",
+  ]);
+  return req;
 }
 
 export function mapSaveDocumentResponse(
@@ -248,57 +273,51 @@ export function buildPurgeDocumentRequest(
   documentId?: string,
   options?: EnginePurgeDocumentOptions,
 ) {
-  return {
-    ...(documentId !== undefined ? { documentId } : {}),
-    ...(options?.expectedContainerId !== undefined
-      ? { expectedContainerId: options.expectedContainerId }
-      : {}),
-    ...(options?.expectedTrashId !== undefined
-      ? { expectedTrashId: options.expectedTrashId }
-      : {}),
-    localId,
-  };
+  const req: {
+    documentId?: string;
+    expectedContainerId?: string;
+    expectedTrashId?: string;
+    localId: string;
+  } = { localId };
+  if (documentId !== undefined) req.documentId = documentId;
+  copyOptStringFields(req, options, ["expectedContainerId", "expectedTrashId"]);
+  return req;
 }
 
 export function mapPurgeDocumentResponse(
   res: PurgeDocumentResponse,
 ): EnginePurgeDocumentResult {
-  if (res.outcome.case === "local") {
-    return {
-      deleted: res.outcome.value.deleted,
-      documentId: res.outcome.value.documentId,
-      mode: "local",
-      purgedAt: res.outcome.value.purgedAt,
-      reclaimedBlobStorageKeys: [...res.outcome.value.reclaimedBlobStorageKeys],
-    };
-  }
-  if (res.outcome.case === "remoteSyncStatus") {
-    return {
-      mode: "remote",
-      syncStatus: mapProtoSyncStatus(res.outcome.value),
-    };
-  }
-  throw new Error("Missing outcome in purgeDocument response");
+  return mapLocalOrRemoteOutcome(res.outcome, "purgeDocument", (v) => ({
+    deleted: v.deleted,
+    documentId: v.documentId,
+    purgedAt: v.purgedAt,
+    reclaimedBlobStorageKeys: [...v.reclaimedBlobStorageKeys],
+  }));
 }
 
 export function buildRelinkDocumentRequest(params: EngineRelinkDocumentInput) {
-  return {
+  const req: {
+    addContainerIds: string[];
+    documentId?: string;
+    localId?: string;
+    removeContainerIds: string[];
+    replaceLinkedContainers: boolean;
+    sourceContainerId?: string;
+    targetContainerId?: string;
+  } = {
     addContainerIds: params.addContainerIds ? [...params.addContainerIds] : [],
-    ...(params.documentId !== undefined
-      ? { documentId: params.documentId }
-      : {}),
-    ...(params.localId !== undefined ? { localId: params.localId } : {}),
     removeContainerIds: params.removeContainerIds
       ? [...params.removeContainerIds]
       : [],
     replaceLinkedContainers: params.replaceLinkedContainers === true,
-    ...(params.sourceContainerId !== undefined
-      ? { sourceContainerId: params.sourceContainerId }
-      : {}),
-    ...(params.targetContainerId !== undefined
-      ? { targetContainerId: params.targetContainerId }
-      : {}),
   };
+  copyOptStringFields(req, params, [
+    "documentId",
+    "localId",
+    "sourceContainerId",
+    "targetContainerId",
+  ]);
+  return req;
 }
 
 export function mapRelinkDocumentResponse(

@@ -13,23 +13,10 @@ import {
 } from "./c2spNote";
 import type { CanonicalTransparencyLeaf } from "./leafTypes";
 import { prepareCanonicalTransparencyLeaf } from "./leafValidate";
-import { createTestEd25519KeyPair } from "./sequencerWitness.testFixtures";
-
-function formatVkey(
-  keyName: string,
-  sigType: number,
-  publicKey: Uint8Array,
-  overrideKeyIdHex?: string,
-): string {
-  const keyIdHex =
-    overrideKeyIdHex ??
-    Buffer.from(computeC2spKeyId(keyName, sigType, publicKey)).toString("hex");
-  const material = Buffer.concat([
-    Buffer.from([sigType]),
-    Buffer.from(publicKey),
-  ]).toString("base64");
-  return `${keyName}+${keyIdHex}+${material}`;
-}
+import {
+  createTestEd25519KeyPair,
+  formatTestC2spVkey as formatVkey,
+} from "./sequencerWitness.testFixtures";
 
 describe("C2SP vkey, tlog.size, and map-root signed-note parity", () => {
   test("parseC2spVkey refuses malformed formats, mismatched key IDs, unsupported sig types, and non-canonical base64", () => {

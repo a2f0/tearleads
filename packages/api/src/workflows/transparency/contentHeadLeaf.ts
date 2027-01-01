@@ -1,22 +1,21 @@
 import { createHash } from "node:crypto";
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import {
-  documentUpdateSpans,
-  transparencyLogObjectTips,
-  transparencyLogPendingLeaves,
-} from "@tearleads/api-shared/schema";
+import { documentUpdateSpans } from "@tearleads/api-shared/schema";
 import {
   compareCanonicalStrings,
   serializeKeyingCanonicalJson,
 } from "@tearleads/crypto";
 import { decodeVersionVector } from "@tearleads/loro";
-import { and, desc, eq, max } from "drizzle-orm";
+import { eq, max } from "drizzle-orm";
 import { resolveActiveTransparencyLogId } from "./activeLog";
 import {
   type CanonicalTransparencyLeaf,
   TRANSPARENCY_LEAF_VERSION,
 } from "./leafTypes";
-import { enqueuePendingTransparencyLeaves } from "./pendingQueue";
+import {
+  enqueuePendingTransparencyLeaves,
+  resolvePriorPendingOrTipHash,
+} from "./pendingQueue";
 
 const CONTENT_VERSION_VECTOR_FRAME_PREFIX =
   '{"domain":"tearleads.keying.transparency-content-version-vector","payload":';
@@ -97,51 +96,6 @@ export async function readDocumentCommittedPeerFrontier(
   return frontier;
 }
 
-async function resolvePriorDocumentContentHeadHash(
-  tx: DatabaseTransaction,
-  logId: string,
-  objectKey: string,
-): Promise<string | null> {
-  const [latestPending] = await tx
-    .select({
-      canonicalLeafJson: transparencyLogPendingLeaves.canonicalLeafJson,
-    })
-    .from(transparencyLogPendingLeaves)
-    .where(
-      and(
-        eq(transparencyLogPendingLeaves.logId, logId),
-        eq(transparencyLogPendingLeaves.objectKey, objectKey),
-        eq(transparencyLogPendingLeaves.status, "pending"),
-      ),
-    )
-    .orderBy(desc(transparencyLogPendingLeaves.pendingSeq))
-    .limit(1);
-
-  if (latestPending) {
-    const parsed: unknown = JSON.parse(latestPending.canonicalLeafJson);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "writeHeaderHash" in parsed &&
-      typeof parsed.writeHeaderHash === "string"
-    ) {
-      return parsed.writeHeaderHash;
-    }
-  }
-
-  const [tip] = await tx
-    .select({ latestLineageHash: transparencyLogObjectTips.latestLineageHash })
-    .from(transparencyLogObjectTips)
-    .where(
-      and(
-        eq(transparencyLogObjectTips.logId, logId),
-        eq(transparencyLogObjectTips.objectKey, objectKey),
-      ),
-    )
-    .limit(1);
-  return tip?.latestLineageHash ?? null;
-}
-
 export interface EnqueueCommittedUpdatesContentHeadsInput {
   readonly acceptedHeaderHashes: ReadonlyMap<
     string,
@@ -220,7 +174,12 @@ async function enqueueDocumentContentHeadTransparencyLeaves(
   const objectKey = `content:${input.organizationId}:${input.documentId}`;
   let prevHash = input.documentInsertedInTransaction
     ? null
-    : await resolvePriorDocumentContentHeadHash(tx, logId, objectKey);
+    : await resolvePriorPendingOrTipHash(
+        tx,
+        logId,
+        objectKey,
+        "writeHeaderHash",
+      );
   const frontier = new Map(input.initialFrontier);
   const ordered = [...input.insertedUpdates].sort(
     (left, right) => left.sequence - right.sequence,

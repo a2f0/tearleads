@@ -22,6 +22,7 @@ import {
   UnreadablePolicyJournalReason,
 } from "../generated/tearleads/engine/v1/org_pb";
 import { TearleadsCoreError } from "../rpc";
+import { createEnumDecoder, createEnumEncoder } from "./engineProtoCodec";
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
@@ -53,22 +54,42 @@ export function decodeCanonicalBase64Bytes(
   return decoded;
 }
 
-export function decodeUsageCategory(
-  category: OrgDeviceDocumentUsageCategory,
-): EngineOrgDeviceDocumentUsageBreakdown["category"] {
-  switch (category) {
-    case OrgDeviceDocumentUsageCategory.CONTAINER_METADATA:
-      return "containerMetadata";
-    case OrgDeviceDocumentUsageCategory.ROSTER_PROFILES:
-      return "rosterProfiles";
-    case OrgDeviceDocumentUsageCategory.ORGANIZATION_METADATA:
-      return "organizationMetadata";
-    case OrgDeviceDocumentUsageCategory.USER:
-      return "user";
-    default:
-      throw new Error(`Invalid org usage category: ${String(category)}`);
-  }
-}
+export const decodeUsageCategory = createEnumDecoder<
+  OrgDeviceDocumentUsageCategory,
+  EngineOrgDeviceDocumentUsageBreakdown["category"]
+>("org usage category", {
+  [OrgDeviceDocumentUsageCategory.CONTAINER_METADATA]: "containerMetadata",
+  [OrgDeviceDocumentUsageCategory.ROSTER_PROFILES]: "rosterProfiles",
+  [OrgDeviceDocumentUsageCategory.ORGANIZATION_METADATA]:
+    "organizationMetadata",
+  [OrgDeviceDocumentUsageCategory.USER]: "user",
+});
+
+const encodeAuthoredMutationKind = createEnumEncoder<
+  EngineAuthoredPrincipalMutation["kind"],
+  AuthoredPrincipalMutationKind
+>("unknown authored principal mutation kind", {
+  compound: AuthoredPrincipalMutationKind.COMPOUND,
+  "group-create": AuthoredPrincipalMutationKind.GROUP_CREATE,
+  "group-delete": AuthoredPrincipalMutationKind.GROUP_DELETE,
+});
+
+const decodeAuthoredMutationKind = createEnumDecoder<
+  AuthoredPrincipalMutationKind,
+  EngineAuthoredPrincipalMutation["kind"]
+>("authored mutation kind", {
+  [AuthoredPrincipalMutationKind.COMPOUND]: "compound",
+  [AuthoredPrincipalMutationKind.GROUP_CREATE]: "group-create",
+  [AuthoredPrincipalMutationKind.GROUP_DELETE]: "group-delete",
+});
+
+const decodeUnreadableJournalReason = createEnumDecoder<
+  UnreadablePolicyJournalReason,
+  "authentication" | "format"
+>("unreadable journal reason", {
+  [UnreadablePolicyJournalReason.AUTHENTICATION]: "authentication",
+  [UnreadablePolicyJournalReason.FORMAT]: "format",
+});
 
 export function mapOrgDeviceDataUsageResponse(
   res: MeasureOrgDeviceDataUsageResponse,
@@ -114,39 +135,10 @@ export function encodePolicyJournalScope(scope: EnginePolicyJournalScope) {
   };
 }
 
-function encodeAuthoredMutationKind(
-  kind: EngineAuthoredPrincipalMutation["kind"],
-): AuthoredPrincipalMutationKind {
-  if (kind === "compound") return AuthoredPrincipalMutationKind.COMPOUND;
-  if (kind === "group-create") {
-    return AuthoredPrincipalMutationKind.GROUP_CREATE;
-  }
-  if (kind === "group-delete") {
-    return AuthoredPrincipalMutationKind.GROUP_DELETE;
-  }
-  throw new TearleadsCoreError(
-    ErrorCode.INVALID_ARGUMENT,
-    `unknown authored principal mutation kind '${String(kind)}'`,
-  );
-}
-
 function decodeAuthoredMutation(
   m: AuthoredPrincipalMutation,
 ): EngineAuthoredPrincipalMutation {
-  let kind: EngineAuthoredPrincipalMutation["kind"];
-  switch (m.kind) {
-    case AuthoredPrincipalMutationKind.COMPOUND:
-      kind = "compound";
-      break;
-    case AuthoredPrincipalMutationKind.GROUP_CREATE:
-      kind = "group-create";
-      break;
-    case AuthoredPrincipalMutationKind.GROUP_DELETE:
-      kind = "group-delete";
-      break;
-    default:
-      throw new Error(`Invalid authored mutation kind: ${String(m.kind)}`);
-  }
+  const kind = decodeAuthoredMutationKind(m.kind);
   const parsed: unknown = JSON.parse(m.requestJson);
   if (!isRecord(parsed)) {
     throw new Error("Invalid authored mutation requestJson: expected object");
@@ -180,25 +172,12 @@ export function mapPolicyJournalStatusResponse(
       }
       return { mutation: decodeAuthoredMutation(mutation), status: "pending" };
     }
-    case "unreadable": {
-      const reason =
-        res.outcome.value.reason ===
-        UnreadablePolicyJournalReason.AUTHENTICATION
-          ? "authentication"
-          : res.outcome.value.reason === UnreadablePolicyJournalReason.FORMAT
-            ? "format"
-            : null;
-      if (reason === null) {
-        throw new Error(
-          `Invalid unreadable journal reason: ${String(res.outcome.value.reason)}`,
-        );
-      }
+    case "unreadable":
       return {
-        reason,
+        reason: decodeUnreadableJournalReason(res.outcome.value.reason),
         recordId: res.outcome.value.recordId,
         status: "unreadable",
       };
-    }
     default:
       throw new Error(
         "EngineOrgService/GetPolicyJournalStatus missing outcome",

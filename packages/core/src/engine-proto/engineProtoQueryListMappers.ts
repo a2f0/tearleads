@@ -43,6 +43,7 @@ import {
   PendingWriteStatus,
 } from "../generated/tearleads/engine/v1/queries_types_pb";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
+import { copyOptStringFields, createEnumDecoder } from "./engineProtoCodec";
 import { mapDocumentAvatarSummary } from "./engineProtoDocumentShared";
 
 function mapPendingLeaver(
@@ -68,77 +69,70 @@ function mapPendingHeldPlace(
   };
 }
 
-function decodePendingWriteObjectKind(
-  raw: PendingWriteObjectKind,
-): EnginePendingWriteObjectKind {
-  switch (raw) {
-    case PendingWriteObjectKind.CONTAINER:
-      return "container";
-    case PendingWriteObjectKind.DOCUMENT:
-      return "document";
-    case PendingWriteObjectKind.UNKNOWN:
-      return "unknown";
-    default:
-      throw new Error(`Invalid pending write objectKind: ${String(raw)}`);
-  }
-}
+const decodePendingWriteObjectKind = createEnumDecoder<
+  PendingWriteObjectKind,
+  EnginePendingWriteObjectKind
+>("pending write objectKind", {
+  [PendingWriteObjectKind.CONTAINER]: "container",
+  [PendingWriteObjectKind.DOCUMENT]: "document",
+  [PendingWriteObjectKind.UNKNOWN]: "unknown",
+});
 
-function decodePendingWriteOperationKind(
-  raw: PendingWriteOperationKind,
-): EnginePendingWriteOperationKind {
-  switch (raw) {
-    case PendingWriteOperationKind.ATTACHMENT:
-      return "attachment";
-    case PendingWriteOperationKind.CREATE:
-      return "create";
-    case PendingWriteOperationKind.DEFERRED_UPDATE:
-      return "deferred-update";
-    case PendingWriteOperationKind.MOVE:
-      return "move";
-    case PendingWriteOperationKind.REVALIDATION:
-      return "revalidation";
-    case PendingWriteOperationKind.UPDATE:
-      return "update";
-    default:
-      throw new Error(`Invalid pending write operationKind: ${String(raw)}`);
-  }
-}
+const decodePendingWriteOperationKind = createEnumDecoder<
+  PendingWriteOperationKind,
+  EnginePendingWriteOperationKind
+>("pending write operationKind", {
+  [PendingWriteOperationKind.ATTACHMENT]: "attachment",
+  [PendingWriteOperationKind.CREATE]: "create",
+  [PendingWriteOperationKind.DEFERRED_UPDATE]: "deferred-update",
+  [PendingWriteOperationKind.MOVE]: "move",
+  [PendingWriteOperationKind.REVALIDATION]: "revalidation",
+  [PendingWriteOperationKind.UPDATE]: "update",
+});
 
-function decodePendingWriteOperationStatus(
-  raw: PendingWriteStatus,
-): EnginePendingWriteOperationStatus {
-  if (raw === PendingWriteStatus.PENDING) return "pending";
-  if (raw === PendingWriteStatus.BLOCKED) return "blocked";
-  throw new Error(`Invalid pending write operation status: ${String(raw)}`);
-}
+const decodePendingWriteOperationStatus = createEnumDecoder<
+  PendingWriteStatus,
+  EnginePendingWriteOperationStatus
+>("pending write operation status", {
+  [PendingWriteStatus.PENDING]: "pending",
+  [PendingWriteStatus.BLOCKED]: "blocked",
+});
 
-function decodePendingWriteItemStatus(
-  raw: PendingWriteStatus,
-): EnginePendingWriteItemStatus {
-  if (raw === PendingWriteStatus.PENDING) return "pending";
-  if (raw === PendingWriteStatus.BLOCKED) return "blocked";
-  if (raw === PendingWriteStatus.ERROR) return "error";
-  throw new Error(`Invalid pending write item status: ${String(raw)}`);
-}
+const decodePendingWriteItemStatus = createEnumDecoder<
+  PendingWriteStatus,
+  EnginePendingWriteItemStatus
+>("pending write item status", {
+  [PendingWriteStatus.PENDING]: "pending",
+  [PendingWriteStatus.BLOCKED]: "blocked",
+  [PendingWriteStatus.ERROR]: "error",
+});
 
-function decodeDocumentSyncStatus(
-  raw: DocumentSyncStatus,
-): EngineDocumentSyncStatus {
-  switch (raw) {
-    case DocumentSyncStatus.SYNCED:
-      return "synced";
-    case DocumentSyncStatus.LOCAL_ONLY:
-      return "local-only";
-    case DocumentSyncStatus.PENDING:
-      return "pending";
-    case DocumentSyncStatus.BLOCKED:
-      return "blocked";
-    case DocumentSyncStatus.ERROR:
-      return "error";
-    default:
-      throw new Error(`Invalid document sync status: ${String(raw)}`);
-  }
-}
+const decodeDocumentSyncStatus = createEnumDecoder<
+  DocumentSyncStatus,
+  EngineDocumentSyncStatus
+>("document sync status", {
+  [DocumentSyncStatus.SYNCED]: "synced",
+  [DocumentSyncStatus.LOCAL_ONLY]: "local-only",
+  [DocumentSyncStatus.PENDING]: "pending",
+  [DocumentSyncStatus.BLOCKED]: "blocked",
+  [DocumentSyncStatus.ERROR]: "error",
+});
+
+const decodePendingObjectKind = createEnumDecoder<
+  PendingDownloadObjectKind,
+  "document" | "container"
+>("pending download objectKind", {
+  [PendingDownloadObjectKind.DOCUMENT]: "document",
+  [PendingDownloadObjectKind.CONTAINER]: "container",
+});
+
+const decodePendingReason = createEnumDecoder<
+  PendingDownloadReason,
+  "initial" | "continuation"
+>("pending download reason", {
+  [PendingDownloadReason.INITIAL]: "initial",
+  [PendingDownloadReason.CONTINUATION]: "continuation",
+});
 
 function mapPendingWriteOperation(
   op: PendingWriteOperation,
@@ -212,17 +206,18 @@ export function buildListContactIdentityCandidatesRequest(
   options?: EngineListContactIdentityCandidatesOptions,
 ) {
   const localIds = encodeStringListFilter(options?.localIds);
-  return {
-    ...(options?.alias !== undefined ? { alias: options.alias } : {}),
-    ...(options?.documentId !== undefined
-      ? { documentId: options.documentId }
-      : {}),
-    ...(options?.limit !== undefined
-      ? { limit: toOptionalUint32(options.limit, "limit") }
-      : {}),
-    ...(localIds !== undefined ? { localIds } : {}),
-    ...(options?.userId !== undefined ? { userId: options.userId } : {}),
-  };
+  const req: {
+    alias?: string;
+    documentId?: string;
+    limit?: number;
+    localIds?: { values: string[] };
+    userId?: string;
+  } = {};
+  copyOptStringFields(req, options, ["alias", "documentId", "userId"]);
+  const limit = toOptionalUint32(options?.limit, "limit");
+  if (limit !== undefined) req.limit = limit;
+  if (localIds !== undefined) req.localIds = localIds;
+  return req;
 }
 
 export function buildListPendingWritesRequest(
@@ -290,22 +285,6 @@ export function mapDocumentSyncStateResponse(
     status: decodeDocumentSyncStatus(res.status),
     syncFailureAttemptedAt: res.syncFailureAttemptedAt ?? null,
   };
-}
-
-function decodePendingObjectKind(
-  raw: PendingDownloadObjectKind,
-): "document" | "container" {
-  if (raw === PendingDownloadObjectKind.DOCUMENT) return "document";
-  if (raw === PendingDownloadObjectKind.CONTAINER) return "container";
-  throw new Error(`Invalid pending download objectKind: ${String(raw)}`);
-}
-
-function decodePendingReason(
-  raw: PendingDownloadReason,
-): "initial" | "continuation" {
-  if (raw === PendingDownloadReason.INITIAL) return "initial";
-  if (raw === PendingDownloadReason.CONTINUATION) return "continuation";
-  throw new Error(`Invalid pending download reason: ${String(raw)}`);
 }
 
 function mapPendingContentItem(
