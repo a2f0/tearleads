@@ -5,7 +5,9 @@ use super::content_key_fixtures::{
     MANIFEST, SERVICE, SIGNER_PUBLIC_KEY, bridge, bundle, call, keyring, keyring_hash,
     one_manifest, sealed_bytes, verify, verify_request, zeros,
 };
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+};
 
 use proto::verify_document_content_key_bundle_response::Outcome as Verified;
 
@@ -49,26 +51,22 @@ fn a_refusal_before_the_signature_has_no_obligation_and_one_after_it_has() {
     later_epoch.expected_content_key_epoch = f64::INFINITY;
     let response = verify(&later_epoch);
     assert_eq!(response.obligations.len(), 0);
-    let Some(Verified::Refusal(refusal)) = response.outcome else {
-        panic!("expected a refusal, got {:?}", response.outcome);
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        response.outcome,
+        Verified::Refusal,
         KeyingVerificationCode::Rollback,
-        "document content-key bundle contentKeyEpoch regresses behind expected epoch",
+        "document content-key bundle contentKeyEpoch regresses behind expected epoch"
     );
 
     let mut no_bridge = verify_request(&bundle, &keyring);
     no_bridge.predecessor_bridge = Some(artifact("null"));
     let response = verify(&no_bridge);
     assert_eq!(response.obligations.len(), 1);
-    let Some(Verified::Refusal(refusal)) = response.outcome else {
-        panic!("expected a refusal, got {:?}", response.outcome);
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        response.outcome,
+        Verified::Refusal,
         KeyingVerificationCode::MissingDependency,
-        "document content-key bundle requires its committed predecessor bridge",
+        "document content-key bundle requires its committed predecessor bridge"
     );
 }
 
@@ -112,14 +110,12 @@ fn a_bundle_is_held_to_its_limit_of_authorizing_manifests() {
         Some(Outcome::Value(view)) => assert_eq!(view.authorizing_manifest_hashes.len(), 6400),
         other => panic!("expected a bundle, got {other:?}"),
     }
-    match normalize(&hashes(6401)).outcome {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::InvalidShape,
-            "document content-key bundle.authorizingManifestHashes exceeds MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        normalize(&hashes(6401)).outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::InvalidShape,
+        "document content-key bundle.authorizingManifestHashes exceeds MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS"
+    );
 }
 
 fn measure(text: &str, last: bool) -> Option<u32> {
@@ -188,11 +184,13 @@ fn a_keyring_whose_sealed_text_crossed_in_parts_is_held_to_what_the_parts_came_t
         }
         other => panic!("expected a keyring, got {other:?}"),
     }
-    let refused = |parts, message: &str| match normalize(parts).outcome {
-        Some(Outcome::Refusal(refusal)) => {
-            assert_verification_refusal(&refusal, KeyingVerificationCode::InvalidShape, message);
-        }
-        other => panic!("expected a refusal, got {other:?}"),
+    let refused = |parts, message: &str| {
+        assert_refused!(
+            normalize(parts).outcome,
+            Outcome::Refusal,
+            KeyingVerificationCode::InvalidShape,
+            message
+        );
     };
     refused(
         Some(in_parts(false, sealed_bytes(7000))),
@@ -257,13 +255,11 @@ fn a_bundle_whose_keyring_crossed_in_parts_leaves_the_keyring_hash_to_its_caller
 
     // All else of the keyring is still checked before its hash is left over.
     request.sealed_in_parts = Some(in_parts(true, sealed_bytes(3)));
-    let Some(Verified::Refusal(refusal)) = verify(&request).outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        verify(&request).outcome,
+        Verified::Refusal,
         KeyingVerificationCode::InvalidShape,
-        "document content-key keyring sealed length does not match its contentKeyEpoch",
+        "document content-key keyring sealed length does not match its contentKeyEpoch"
     );
 }
 

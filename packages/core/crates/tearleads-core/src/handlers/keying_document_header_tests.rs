@@ -9,7 +9,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::encode_lower_hex;
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, rpc_call};
 use crate::hash::sha256_bytes;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
 
@@ -127,13 +127,11 @@ fn a_header_is_answered_beside_its_signature_or_refused_alone() {
     // Everything else is checked before the signature: a refusal names none.
     let refused = verify(&signed, r#"{"expectedTargetHash":"x"}"#).unwrap();
     assert_eq!(refused.obligations.len(), 0);
-    let Some(Outcome::Refusal(refusal)) = refused.outcome else {
-        panic!("another target was accepted");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        refused.outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::HashMismatch,
-        "write header target hash does not match expected hash",
+        "write header target hash does not match expected hash"
     );
     let short = verify(&header(Some("c2ln")), "{}").unwrap();
     assert_eq!(short.obligations.len(), 0);

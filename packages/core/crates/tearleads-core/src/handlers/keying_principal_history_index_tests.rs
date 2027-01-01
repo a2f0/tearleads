@@ -10,7 +10,9 @@ use tearleads_proto::v1::{
     verify_principal_policy_bundle_history_response, verify_principal_policy_current_response,
 };
 
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+};
 use crate::handlers::vector_fixtures::{text, with_arguments};
 use crate::hash::sha256_bytes;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_LENGTH;
@@ -123,17 +125,14 @@ fn a_proof_walk_answers_its_path_and_then_its_proof() {
         other => panic!("expected a proof, got {other:?}"),
     }
     // A store that held only the root's node: the walk is refused there.
-    match resolve(&walk(2, &format!(r#","nodes":[{top},null]"#)))
-        .unwrap()
-        .outcome
-    {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::MissingDependency,
-            "principal history index node is missing",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        resolve(&walk(2, &format!(r#","nodes":[{top},null]"#)))
+            .unwrap()
+            .outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::MissingDependency,
+        "principal history index node is missing"
+    );
     // Fewer nodes than the walk reads, none of them refused, is no walk.
     assert_malformed(
         &resolve(&walk(2, &format!(r#","nodes":[{top}]"#))).unwrap_err(),
@@ -201,12 +200,12 @@ fn verify_current(
 fn a_current_state_is_held_to_what_is_expected_and_to_its_artifacts() {
     use verify_principal_policy_current_response::Outcome;
     let refused = |request: &VerifyPrincipalPolicyCurrentRequest, code, message| {
-        match verify_current(request).unwrap().outcome {
-            Some(Outcome::Refusal(refusal)) => {
-                assert_verification_refusal(&refusal, code, message);
-            }
-            other => panic!("expected a refusal, got {other:?}"),
-        }
+        assert_refused!(
+            verify_current(request).unwrap().outcome,
+            Outcome::Refusal,
+            code,
+            message
+        );
     };
     match verify_current(&current_request(&[])).unwrap().outcome {
         // Given as user-b, user-admin.
@@ -424,28 +423,22 @@ fn a_bundle_run_is_pending_until_the_last_names_the_historys_root() {
     // Another root than the states' is refused; a run that is the last
     // must name one, and no other may.
     let other = format!(r#""{}""#, "ab".repeat(32));
-    match verify_bundle(&bundle_request(&[("expectedRootHash", &other)], false))
-        .unwrap()
-        .outcome
-    {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::HashMismatch,
-            "principal bundle history differs from verified history",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
-    match verify_bundle(&bundle_request(&[("firstVersion", "2")], true))
-        .unwrap()
-        .outcome
-    {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::ObjectMismatch,
-            "principal bundle history scope or order differs",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        verify_bundle(&bundle_request(&[("expectedRootHash", &other)], false))
+            .unwrap()
+            .outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::HashMismatch,
+        "principal bundle history differs from verified history"
+    );
+    assert_refused!(
+        verify_bundle(&bundle_request(&[("firstVersion", "2")], true))
+            .unwrap()
+            .outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::ObjectMismatch,
+        "principal bundle history scope or order differs"
+    );
     let malformed = "run must hold a verified history's bundle";
     for (fields, more) in [
         (vec![], false),

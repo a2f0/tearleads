@@ -7,14 +7,11 @@ use tearleads_proto::v1::{
     NormalizeUserKeyEnvelopesRequest, NormalizeUserKeyEnvelopesResponse,
     VerifyUserDeviceHeadArtifactsRequest, VerifyUserDeviceHeadArtifactsResponse,
     VerifyUserDeviceStateBundleRequest, VerifyUserDeviceStateBundleResponse,
-    normalize_sealed_user_keyring_response, normalize_user_device_state_bundle_response,
-    normalize_user_key_envelopes_response, verify_user_device_head_artifacts_response,
-    verify_user_device_state_bundle_response,
 };
 
 use super::wire::{chain_advance, state_value, trusted_chain, trusted_state};
 use crate::CoreError;
-use crate::handlers::answer::outcome_of;
+use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::invalid;
 use crate::keying::device::bundle::{HeadArtifacts, assert_bundle_shape};
 use crate::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
@@ -69,24 +66,20 @@ fn artifacts_value(artifacts: HeadArtifacts) -> proto::UserDeviceHeadArtifacts {
 pub(super) fn normalize_user_key_envelopes_rpc(
     request: &NormalizeUserKeyEnvelopesRequest,
 ) -> Result<NormalizeUserKeyEnvelopesResponse, CoreError> {
-    use normalize_user_key_envelopes_response::Outcome;
-    let answer = read_artifact(request.key_envelopes.as_ref(), "key_envelopes", |value| {
+    read_artifact(request.key_envelopes.as_ref(), "key_envelopes", |value| {
         let envelopes = normalize_user_key_envelopes(value)?;
         Ok(proto::UserKeyEnvelopesNormalized {
             hash: user_key_envelopes_hash(&envelopes)?.to_vec(),
             key_envelopes: envelope_values(envelopes),
         })
-    })?;
-    Ok(NormalizeUserKeyEnvelopesResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 pub(super) fn normalize_sealed_user_keyring_rpc(
     request: &NormalizeSealedUserKeyringRequest,
 ) -> Result<NormalizeSealedUserKeyringResponse, CoreError> {
-    use normalize_sealed_user_keyring_response::Outcome;
-    let answer = read_artifact(
+    read_artifact(
         request.sealed_user_keyring.as_ref(),
         "sealed_user_keyring",
         |value| {
@@ -96,10 +89,8 @@ pub(super) fn normalize_sealed_user_keyring_rpc(
                 sealed_user_keyring: Some(keyring_value(keyring)),
             })
         },
-    )?;
-    Ok(NormalizeSealedUserKeyringResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
-    })
+    )
+    .map(respond)
 }
 
 /// The request's artifact `field`, which must be present before any part of
@@ -153,7 +144,6 @@ fn read_head_artifacts(
 pub(super) fn verify_user_device_head_artifacts_rpc(
     request: VerifyUserDeviceHeadArtifactsRequest,
 ) -> Result<VerifyUserDeviceHeadArtifactsResponse, CoreError> {
-    use verify_user_device_head_artifacts_response::Outcome;
     let head = trusted_state(request.head, "head")?;
     let envelopes = request.key_envelopes.as_ref();
     let keyring = request.sealed_user_keyring.as_ref();
@@ -175,19 +165,12 @@ pub(super) fn verify_user_device_head_artifacts_rpc(
             return Err(invalid("key_envelopes or sealed_user_keyring is required"));
         }
     };
-    Ok(VerifyUserDeviceHeadArtifactsResponse {
-        outcome: Some(outcome_of(
-            answer,
-            |artifacts| Outcome::Value(artifacts_value(artifacts)),
-            Outcome::Refusal,
-        )),
-    })
+    Ok(respond(answer.map(artifacts_value)))
 }
 
 pub(super) fn verify_user_device_state_bundle_rpc(
     request: VerifyUserDeviceStateBundleRequest,
 ) -> Result<VerifyUserDeviceStateBundleResponse, CoreError> {
-    use verify_user_device_state_bundle_response::Outcome;
     let bundle = required(request.bundle.as_ref(), "bundle")?;
     let link = required(request.link.as_ref(), "link")?;
     let envelopes = required(request.key_envelopes.as_ref(), "key_envelopes")?;
@@ -218,10 +201,7 @@ pub(super) fn verify_user_device_state_bundle_rpc(
             artifacts: Some(artifacts_value(artifacts?)),
         })
     });
-    Ok(VerifyUserDeviceStateBundleResponse {
-        obligations: obligations.into_wire(),
-        outcome: Some(outcome_of(verified, Outcome::Value, Outcome::Refusal)),
-    })
+    Ok(respond_owing(verified, obligations))
 }
 
 /// A link in canonical form as a response holds one: nothing of it borrows
@@ -251,7 +231,6 @@ fn normalized_link(link: JsValue<'_>) -> KeyingResult<NormalizedLink> {
 pub(super) fn normalize_user_device_state_bundle_rpc(
     request: &NormalizeUserDeviceStateBundleRequest,
 ) -> Result<NormalizeUserDeviceStateBundleResponse, CoreError> {
-    use normalize_user_device_state_bundle_response::Outcome;
     let bundle = required(request.bundle.as_ref(), "bundle")?;
     let link = required(request.link.as_ref(), "link")?;
     let envelopes = required(request.key_envelopes.as_ref(), "key_envelopes")?;
@@ -261,7 +240,7 @@ pub(super) fn normalize_user_device_state_bundle_rpc(
     let with_envelopes = then_read(link, envelopes, "key_envelopes", |link, envelopes| {
         Ok((link, normalize_user_key_envelopes(envelopes)?))
     })?;
-    let normalized = then_read(
+    then_read(
         with_envelopes,
         keyring,
         "sealed_user_keyring",
@@ -281,8 +260,6 @@ pub(super) fn normalize_user_device_state_bundle_rpc(
                 })),
             })
         },
-    )?;
-    Ok(NormalizeUserDeviceStateBundleResponse {
-        outcome: Some(outcome_of(normalized, Outcome::Value, Outcome::Refusal)),
-    })
+    )
+    .map(respond)
 }

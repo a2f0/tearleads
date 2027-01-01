@@ -10,9 +10,7 @@ use tearleads_proto::v1::{
 
 use super::{HASH, call, event_json, manifest_json, read_manifest, source};
 use crate::encode_lower_hex;
-use crate::handlers::testing::{
-    artifact, assert_malformed, assert_verification_refusal, noted_artifact,
-};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, noted_artifact};
 
 fn hash_of_event(event: &str) -> AccessEventHashResponse {
     call(
@@ -33,15 +31,11 @@ fn an_event_is_hashed_and_its_signing_input_answered() {
         panic!("expected a digest");
     };
     assert_eq!(digest.len(), 32);
-    let Some(HashOutcome::Refusal(refusal)) =
-        hash_of_event(&event.replace(r#""version":1"#, r#""version":2"#)).outcome
-    else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        hash_of_event(&event.replace(r#""version":1"#, r#""version":2"#)).outcome,
+        HashOutcome::Refusal,
         KeyingVerificationCode::InvalidDomain,
-        "access event.version must be 1",
+        "access event.version must be 1"
     );
     let unread = call::<_, AccessEventHashResponse>(
         "AccessEventHash",
@@ -108,13 +102,11 @@ fn an_identity_head_is_normalized_and_refused_where_json_cannot_say_it() {
         JsValueKind::IllFormedString,
         &[0x69, 0xd800],
     );
-    let Some(Outcome::Refusal(refusal)) = normalize(Some(noted)).unwrap().outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        normalize(Some(noted)).unwrap().outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::InvalidShape,
-        "payload.identityId must be well-formed Unicode",
+        "payload.identityId must be well-formed Unicode"
     );
     assert_malformed(&normalize(None).unwrap_err(), "head is required");
 }
@@ -149,13 +141,11 @@ fn an_identity_head_ahead_of_its_checkpoint_is_pending_without_its_predecessors(
         assert!(matches!(none.outcome, Some(Outcome::Value(_))));
         let older = checkpoint.replace(r#""version":1"#, r#""version":3"#);
         let refused = verify(&next, &older, predecessors);
-        let Some(Outcome::Refusal(refusal)) = refused.outcome else {
-            panic!("expected a refusal");
-        };
-        assert_verification_refusal(
-            &refusal,
+        assert_refused!(
+            refused.outcome,
+            Outcome::Refusal,
             KeyingVerificationCode::Rollback,
-            "identity state head is older than the local checkpoint",
+            "identity state head is older than the local checkpoint"
         );
     }
     let stale = verify(&identity_head(3, Some(HASH)), &checkpoint, Some("[]"));
@@ -210,13 +200,11 @@ fn a_manifest_that_is_what_its_caller_expects_is_verified() {
     let other = "cd".repeat(32);
     let refused: VerifyAccessManifestResponse =
         call("VerifyAccessManifest", &request(&other)).unwrap();
-    let Some(Outcome::Refusal(refusal)) = refused.outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        refused.outcome,
+        Outcome::Refusal,
         KeyingVerificationCode::HashMismatch,
-        "access manifest event hash does not match verified event",
+        "access manifest event hash does not match verified event"
     );
     let unsourced = call::<_, VerifyAccessManifestResponse>(
         "VerifyAccessManifest",

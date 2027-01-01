@@ -10,7 +10,7 @@ use tearleads_proto::v1::{
 };
 
 use super::grants::MAX_VERIFICATION_JSON_BYTES;
-use crate::handlers::answer::{digest_outcome_of, outcome_of};
+use crate::handlers::answer::respond;
 use crate::handlers::request::{absent, invalid, within_bytes};
 use crate::keying::container::kek::{self, ContainerKekStateInput, VerifiedContainerKekState};
 use crate::keying::{Draft, JsValue, KeyingResult, canonical_text, read_artifact, read_artifacts};
@@ -98,7 +98,6 @@ fn state_answer<'t>(verified: &VerifiedContainerKekState<'t>) -> Draft<'t> {
 pub(super) fn verify_state(
     request: &VerifyContainerKekStateRequest,
 ) -> Result<VerifyContainerKekStateResponse, CoreError> {
-    use tearleads_proto::v1::verify_container_kek_state_response::Outcome;
     let artifacts = Artifacts {
         key_epoch: request.key_epoch.as_ref(),
         wraps: request.wraps.as_ref(),
@@ -112,7 +111,7 @@ pub(super) fn verify_state(
             "container_key_public_key is longer than a public key",
         ));
     }
-    let answer = answer_with(&artifacts, beside_bytes, &mut |[
+    answer_with(&artifacts, beside_bytes, &mut |[
         key_epoch,
         wraps,
         user_recipient_keys,
@@ -126,23 +125,20 @@ pub(super) fn verify_state(
             container_key_public_key: public_key,
         })?;
         Ok(state_answer(&verified))
-    })?;
-    Ok(VerifyContainerKekStateResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 pub(super) fn derive_recipient_targets(
     request: &DeriveContainerKekRecipientTargetsRequest,
 ) -> Result<DeriveContainerKekRecipientTargetsResponse, CoreError> {
-    use tearleads_proto::v1::derive_container_kek_recipient_targets_response::Outcome;
     let artifacts = Artifacts {
         key_epoch: None,
         wraps: None,
         user_recipient_keys: request.user_recipient_keys.as_ref(),
         evidence: request.evidence.as_ref(),
     };
-    let answer = answer_with(&artifacts, 0, &mut |[
+    answer_with(&artifacts, 0, &mut |[
         _,
         _,
         user_recipient_keys,
@@ -150,17 +146,14 @@ pub(super) fn derive_recipient_targets(
     ]| {
         let targets = kek::derive_container_kek_recipient_targets(user_recipient_keys, evidence)?;
         Ok(kek::targets_answer(&targets))
-    })?;
-    Ok(DeriveContainerKekRecipientTargetsResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 pub(super) fn part_hash(
     request: &ContainerKekPartHashRequest,
 ) -> Result<ContainerKekPartHashResponse, CoreError> {
     use tearleads_proto::v1::container_kek_part_hash_request::Part;
-    use tearleads_proto::v1::container_kek_part_hash_response::Outcome;
     type Hash = for<'t> fn(JsValue<'t>) -> KeyingResult<[u8; 32]>;
     let (artifact, field, hash): (_, _, Hash) = match request.part.as_ref() {
         Some(Part::KeyEpoch(key_epoch)) => (key_epoch, "key_epoch", kek::container_key_epoch_hash),
@@ -197,8 +190,5 @@ pub(super) fn part_hash(
         ),
         None => return Err(invalid("part is required")),
     };
-    let answer = read_artifact(Some(artifact), field, hash)?;
-    Ok(ContainerKekPartHashResponse {
-        outcome: Some(digest_outcome_of(answer, Outcome::Digest, Outcome::Refusal)),
-    })
+    read_artifact(Some(artifact), field, hash).map(respond)
 }
