@@ -5,7 +5,7 @@
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
+    DocumentRecord, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
@@ -23,7 +23,7 @@ use crate::editing::{
     list_recovery_folders, load_container_projection_nodes, set_container_primary_document,
 };
 use crate::sync::RecordWriter;
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{TempTestDir, TestRng, open_chacha_db, synced_document};
 
 fn insert_container(
     conn: &mut tearleads_sqlite::NativeSqliteConnection,
@@ -71,23 +71,11 @@ fn seed_metadata_checkpoint_and_tail(
     let _ = upsert_document(
         conn,
         &DocumentRecord {
-            app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-            local_id: "c-tail".to_owned(),
-            document_id: Some("meta-c-tail".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
             effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
             pending_base_version: Some(end_vv.clone()),
-            pull_continuation: None,
-            peer_salt: None,
             committed_version: Some(end_vv.clone()),
-            recovery_generation: 0,
-            recovery_document_id: None,
             snapshot_end_version: end_vv,
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
+            ..synced_document(CONTAINER_METADATA_APP_KIND, "c-tail", "meta-c-tail")
         },
     )?;
     let _ = save_history_checkpoint_cas(

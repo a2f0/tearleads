@@ -14,6 +14,9 @@ use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, list_owed_document_lane_containers,
 };
 
+use super::sync_document_voids_tests::{
+    lane_page, lane_results, test_doc_lane_item, test_lane_page_resp,
+};
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::SyncError;
 use crate::sync::containers::{
@@ -71,39 +74,32 @@ fn parent_and_document_lanes_enforce_resumption_and_tombstone_fences() {
     let forged_rid = "1".repeat(64);
     let valid_rid = "2".repeat(64);
 
-    let page1 = json!({
-        "results": [{
-            "laneId": "root",
-            "page": {
-                "items": [
-                    make_container_summary("ctr-live", "org-1", None, None),
-                    make_container_summary("ctr-deleted", "org-1", None, Some(&forged_rid)),
-                    make_container_summary("ctr-revoked", "org-1", None, None),
-                ],
-                "tombstones": [{
-                    "containerId": "ctr-gone",
-                    "parentId": Value::Null,
-                    "reason": "deleted",
-                    "updatedAt": "2026-04-01T00:00:02Z",
-                }],
-                "hasMore": false,
-                "nextWatermark": { "updatedAt": "2026-04-01T00:00:02Z", "id": "ctr-live" },
-            },
-        }],
-    });
-    let page2 = json!({
-        "results": [{
-            "laneId": "root",
-            "page": {
-                "items": [
-                    make_container_summary("ctr-revoked", "org-1", None, Some(&valid_rid)),
-                ],
-                "tombstones": [],
-                "hasMore": false,
-                "nextWatermark": { "updatedAt": "2026-04-01T00:00:05Z", "id": "ctr-revoked" },
-            },
-        }],
-    });
+    let page1 = lane_results(&[lane_page(
+        "root",
+        &json!([
+            make_container_summary("ctr-live", "org-1", None, None),
+            make_container_summary("ctr-deleted", "org-1", None, Some(&forged_rid)),
+            make_container_summary("ctr-revoked", "org-1", None, None),
+        ]),
+        &json!([{
+            "containerId": "ctr-gone",
+            "parentId": Value::Null,
+            "reason": "deleted",
+            "updatedAt": "2026-04-01T00:00:02Z",
+        }]),
+        &json!({ "updatedAt": "2026-04-01T00:00:02Z", "id": "ctr-live" }),
+    )]);
+    let page2 = lane_results(&[lane_page(
+        "root",
+        &json!([make_container_summary(
+            "ctr-revoked",
+            "org-1",
+            None,
+            Some(&valid_rid)
+        )]),
+        &json!([]),
+        &json!({ "updatedAt": "2026-04-01T00:00:05Z", "id": "ctr-revoked" }),
+    )]);
 
     let mut http = ScriptedHttp::new(vec![json_resp(200, &page1), json_resp(200, &page2)]);
     let mut client = authed_client(&mut http, &clock);
@@ -156,34 +152,19 @@ fn document_lane_discovers_unlinks_and_settles_owed_revalidation() {
     let mut db = open_chacha_db(&dir, "doc-lane.db", 0x32);
     let clock = FixedClock(1_765_000_000_000);
 
-    let parent_page = json!({
-        "results": [{
-            "laneId": "root",
-            "page": {
-                "items": [make_container_summary("ctr-live", "org-1", None, None)],
-                "tombstones": [],
-                "hasMore": false,
-                "nextWatermark": { "updatedAt": "2026-04-01T00:00:01Z", "id": "ctr-live" },
-            },
-        }],
-    });
+    let parent_page = lane_results(&[lane_page(
+        "root",
+        &json!([make_container_summary("ctr-live", "org-1", None, None)]),
+        &json!([]),
+        &json!({ "updatedAt": "2026-04-01T00:00:01Z", "id": "ctr-live" }),
+    )]);
     let doc_page_1 = json!({
         "results": [{
             "laneId": "docs:ctr-live",
             "page": {
                 "items": [
-                    {
-                        "id": "doc-1", "currentAccessEpoch": 2,
-                        "currentAccessStateHash": "b".repeat(64), "effectiveAccessLevel": "write",
-                        "linkedContainerIds": ["ctr-live"], "updateCount": 1,
-                        "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:02Z",
-                    },
-                    {
-                        "id": "doc-2", "currentAccessEpoch": 1,
-                        "currentAccessStateHash": "c".repeat(64), "effectiveAccessLevel": "read",
-                        "linkedContainerIds": ["ctr-live"], "updateCount": 1,
-                        "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:03Z",
-                    },
+                    test_doc_lane_item("doc-1", 2, "b", "write", &["ctr-live"], "2026-04-01T00:00:02Z"),
+                    test_doc_lane_item("doc-2", 1, "c", "read", &["ctr-live"], "2026-04-01T00:00:03Z"),
                 ],
                 "tombstones": [],
                 "hasMore": true,
@@ -191,21 +172,16 @@ fn document_lane_discovers_unlinks_and_settles_owed_revalidation() {
             },
         }],
     });
-    let doc_page_2 = json!({
-        "results": [{
-            "laneId": "docs:ctr-live",
-            "page": {
-                "items": [],
-                "tombstones": [{
-                    "containerId": "ctr-live",
-                    "documentId": "doc-2",
-                    "updatedAt": "2026-04-01T00:00:04Z",
-                }],
-                "hasMore": false,
-                "nextWatermark": { "updatedAt": "2026-04-01T00:00:04Z", "id": "doc-2" },
-            },
-        }],
-    });
+    let doc_page_2 = lane_results(&[lane_page(
+        "docs:ctr-live",
+        &json!([]),
+        &json!([{
+            "containerId": "ctr-live",
+            "documentId": "doc-2",
+            "updatedAt": "2026-04-01T00:00:04Z",
+        }]),
+        &json!({ "updatedAt": "2026-04-01T00:00:04Z", "id": "doc-2" }),
+    )]);
 
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &parent_page),
@@ -368,24 +344,18 @@ fn standalone_404_never_tears_down_container_without_parent_tombstone() {
 }
 
 fn make_doc_lane_single_item(epoch: i64, hash_char: &str, level: &str) -> Value {
-    json!({
-        "results": [{
-            "laneId": "docs:ctr-1",
-            "page": {
-                "items": [{
-                    "id": "doc-ep",
-                    "currentAccessEpoch": epoch,
-                    "currentAccessStateHash": hash_char.repeat(64),
-                    "effectiveAccessLevel": level,
-                    "linkedContainerIds": ["ctr-1"],
-                    "updateCount": 1,
-                    "createdAt": "2026-04-01T00:00:00Z",
-                    "updatedAt": "2026-04-01T00:00:02Z",
-                }],
-                "tombstones": [], "hasMore": false, "nextWatermark": Value::Null,
-            },
-        }],
-    })
+    test_lane_page_resp(
+        "docs:ctr-1",
+        &json!([test_doc_lane_item(
+            "doc-ep",
+            epoch,
+            hash_char,
+            level,
+            &["ctr-1"],
+            "2026-04-01T00:00:02Z"
+        )]),
+        &json!([]),
+    )
 }
 
 #[test]
@@ -394,18 +364,8 @@ fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_d
     let mut db = open_chacha_db(&dir, "lane-val.db", 0x34);
     let clock = FixedClock(1_765_000_000_000);
 
-    let wrong_lane_resp = json!({
-        "results": [{
-            "laneId": "parent:wrong",
-            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null },
-        }],
-    });
-    let missing_lane_resp = json!({
-        "results": [{
-            "laneId": "root",
-            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null },
-        }],
-    });
+    let wrong_lane_resp = test_lane_page_resp("parent:wrong", &json!([]), &json!([]));
+    let missing_lane_resp = test_lane_page_resp("root", &json!([]), &json!([]));
     let wrong_parent_resp = json!({
         "results": [{
             "laneId": "parent:parent-a", // Root-lane parent checks live in `executor_tests.rs`.

@@ -21,7 +21,7 @@ use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, synced_document};
 
 const NOW_ISO: &str = "2026-12-16T00:00:00.000Z";
 
@@ -61,23 +61,11 @@ fn make_doc_record(
     sync_failure: DocumentSyncFailure,
 ) -> DocumentRecord {
     DocumentRecord {
-        app_kind: app_kind.to_owned(),
-        local_id: local_id.to_owned(),
-        document_id: Some(doc_id.to_owned()),
-        access_epoch: 1,
-        access_state_hash: None,
         effective_access_level: "admin".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
         snapshot_end_version,
-        restored_from_backup: false,
         sync_failure,
         updated_at: NOW_ISO.to_owned(),
+        ..synced_document(app_kind, local_id, doc_id)
     }
 }
 

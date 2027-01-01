@@ -366,11 +366,25 @@ impl LinkedDocPairFixture {
             now: "2026-04-01T00:00:00.000Z",
         }
     }
+
+    /// A document in `root` and in Bob's `other`, which is served with `other_key_epoch`.
+    pub(crate) fn linked_projection(
+        &mut self,
+        other_key_epoch: u32,
+    ) -> (MetadataDocumentCreatePlan, Value) {
+        build_linked_public_path_doc_projection(
+            &mut self.rng,
+            (&self.alice, &self.bob),
+            (&self.root, &self.other),
+            other_key_epoch,
+            self.now,
+        )
+    }
 }
 
 /// Builds a document projection linked into both `root` (shared from `alice` to `bob`)
 /// and `bob`'s `other` (served as a `linkedContainerPublicPaths` entry with `other_key_epoch`).
-pub(crate) fn build_linked_public_path_doc_projection(
+fn build_linked_public_path_doc_projection(
     rng: &mut SplitMixRng,
     (alice, bob): (&UserActor, &UserActor),
     (root, other): (&ContainerCreatePlan, &ContainerCreatePlan),

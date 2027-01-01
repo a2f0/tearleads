@@ -6,9 +6,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
 
-use super::sync_container_query_helpers::{
-    LinkedDocPairFixture, build_linked_public_path_doc_projection, encode_container_query_response,
-};
+use super::sync_container_query_helpers::{LinkedDocPairFixture, encode_container_query_response};
 use super::sync_container_stale_projection_helpers::folder_in;
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor,
@@ -38,13 +36,7 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
 
     // Alice grants Bob `write` on ctr-root so Bob legitimately links doc into Bob's ctr-other
     // (leaving Alice without access to ctr-other, so ctr-other is a linked public path).
-    let (doc_plan, honest_proj) = build_linked_public_path_doc_projection(
-        &mut fx.rng,
-        (&fx.alice, &fx.bob),
-        (&fx.root, &fx.other),
-        1,
-        fx.now,
-    );
+    let (doc_plan, honest_proj) = fx.linked_projection(1);
 
     let healed = push_stale_heal_for_actor(
         &mut fx.rng,

@@ -6,7 +6,7 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_client::repos::container_roles::find_container_role_claim;
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{DocumentRecord, upsert_document};
 use tearleads_client::repos::search::search_documents_hybrid;
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -22,7 +22,7 @@ use crate::crdt::document_shape::{
     initialize_document_kind, set_document_text, write_structured_fields,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, synced_document};
 
 fn verify_all_6_fts5_after_vacuum(conn: &mut NativeSqliteConnection) {
     conn.exec(&SqlQuery {
@@ -59,23 +59,10 @@ fn seed_source_database(conn: &mut NativeSqliteConnection, blob_store: &mut impl
         upsert_document(
             conn,
             &DocumentRecord {
-                app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                document_id: Some(doc_id.to_owned()),
-                access_epoch: 1,
-                access_state_hash: None,
                 effective_access_level: "admin".to_owned(),
-                last_commit_lsn: None,
-                pending_base_version: None,
-                pull_continuation: None,
-                peer_salt: None,
-                committed_version: None,
-                recovery_generation: 0,
-                recovery_document_id: None,
                 snapshot_end_version: "vv-1".to_owned(),
-                restored_from_backup: false,
-                sync_failure: DocumentSyncFailure::None,
                 updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                ..synced_document("documents", local_id, doc_id)
             },
         )
         .unwrap();

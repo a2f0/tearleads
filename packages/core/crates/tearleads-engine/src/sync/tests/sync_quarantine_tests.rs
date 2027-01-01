@@ -7,9 +7,8 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_client::repos::container_restorations::list_owed_container_restorations;
 use tearleads_client::repos::containers::{
-    ContainerRecord, TombstoneReason, delete_containers_cascade, get_container,
-    get_container_tombstone, quarantine_containers_discovery, record_container_tombstone,
-    upsert_container,
+    TombstoneReason, delete_containers_cascade, get_container, get_container_tombstone,
+    quarantine_containers_discovery, record_container_tombstone,
 };
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::watermarks::{
@@ -17,50 +16,21 @@ use tearleads_client::repos::watermarks::{
     request_document_lane_revalidations,
 };
 
+use super::sync_document_voids_tests::{test_doc_lane_item, test_lane_page_resp};
+use super::sync_lane_guards_tests::document_lane;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::SyncError;
 use crate::sync::containers::{
-    ContainerDocumentLaneRequest, crawl_container_document_lane, crawl_container_parent_lane,
-    query_container_document_lanes,
+    crawl_container_document_lane, crawl_container_parent_lane, query_container_document_lanes,
 };
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
-
-fn seed_ctr(db: &mut impl StoragePort, id: &str, parent_id: Option<&str>) {
-    upsert_container(
-        db,
-        &ContainerRecord {
-            id: id.to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: parent_id.map(str::to_owned),
-            metadata_document_id: Some(format!("meta-{id}")),
-            system_slot: None,
-            display_name: None,
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: parent_id.is_none(),
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
-    )
-    .unwrap();
-}
+use crate::test_support::{
+    FixedClock, TempTestDir, TestRng, open_chacha_db, seed_unlisted_container,
+};
 
 fn lane_page(lane_id: &str, items: &Value, tombstones: &Value) -> HttpResponse {
     json_resp(
         200,
-        &json!({
-            "results": [{
-                "laneId": lane_id,
-                "page": {
-                    "items": items,
-                    "tombstones": tombstones,
-                    "hasMore": false,
-                    "nextWatermark": null,
-                },
-            }],
-        }),
+        &test_lane_page_resp(lane_id, &json!(items), &json!(tombstones)),
     )
 }
 
@@ -94,8 +64,8 @@ fn tomb(id: &str, parent: Option<&str>, reason: &str, ts: &str) -> Value {
 fn quarantine_terminates_on_cyclic_parent_graph_and_fences_cycle() {
     let dir = TempTestDir::new("quarantine-cycle");
     let mut db = open_chacha_db(&dir, "cycle.db", 0x61);
-    seed_ctr(&mut db, "ctr-a", Some("ctr-b"));
-    seed_ctr(&mut db, "ctr-b", Some("ctr-a"));
+    seed_unlisted_container(&mut db, "ctr-a", Some("ctr-b"));
+    seed_unlisted_container(&mut db, "ctr-b", Some("ctr-a"));
 
     let mut quarantined =
         quarantine_containers_discovery(&mut db, &[("ctr-a", "2026-04-01T00:00:01Z")]).unwrap();
@@ -126,9 +96,9 @@ fn listings_show_no_removed_folder_whatever_mark_they_carry() {
     let dir = TempTestDir::new("quarantine-marks");
     let mut db = open_chacha_db(&dir, "marks.db", 0x62);
     let clock = FixedClock(1_765_000_000_000);
-    seed_ctr(&mut db, "ctr-root", None);
-    seed_ctr(&mut db, "ctr-child", Some("ctr-root"));
-    seed_ctr(&mut db, "ctr-live", None);
+    seed_unlisted_container(&mut db, "ctr-root", None);
+    seed_unlisted_container(&mut db, "ctr-child", Some("ctr-root"));
+    seed_unlisted_container(&mut db, "ctr-live", None);
     let _ = record_container_tombstone(
         &mut db,
         "ctr-del",
@@ -238,20 +208,8 @@ fn quarantined_document_lane_skips_http_and_wire_rejects_duplicate_container_ids
     let dup_err = query_container_document_lanes(
         &mut empty_client,
         &[
-            ContainerDocumentLaneRequest {
-                lane_id: "lane-1".to_owned(),
-                container_id: "ctr-dup".to_owned(),
-                watermark: None,
-                limit: Some(10),
-                heads_only: false,
-            },
-            ContainerDocumentLaneRequest {
-                lane_id: "lane-2".to_owned(),
-                container_id: "ctr-dup".to_owned(),
-                watermark: None,
-                limit: Some(10),
-                heads_only: false,
-            },
+            document_lane("lane-1", "ctr-dup", false),
+            document_lane("lane-2", "ctr-dup", false),
         ],
         None,
     )
@@ -259,13 +217,7 @@ fn quarantined_document_lane_skips_http_and_wire_rejects_duplicate_container_ids
     assert!(matches!(dup_err, SyncError::Protocol(_)));
     let empty_id_err = query_container_document_lanes(
         &mut empty_client,
-        &[ContainerDocumentLaneRequest {
-            lane_id: "lane-1".to_owned(),
-            container_id: String::new(),
-            watermark: None,
-            limit: Some(10),
-            heads_only: false,
-        }],
+        &[document_lane("lane-1", "", false)],
         None,
     )
     .unwrap_err();
@@ -293,18 +245,22 @@ fn document_lane_never_resurrects_terminally_purged_document() {
     let doc_page = lane_page(
         "docs:ctr-live",
         &json!([
-            {
-                "id": "doc-purged", "currentAccessEpoch": 1,
-                "currentAccessStateHash": "a".repeat(64), "effectiveAccessLevel": "admin",
-                "linkedContainerIds": ["ctr-live"], "updateCount": 1,
-                "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:02Z",
-            },
-            {
-                "id": "doc-alive", "currentAccessEpoch": 1,
-                "currentAccessStateHash": "b".repeat(64), "effectiveAccessLevel": "read",
-                "linkedContainerIds": ["ctr-live"], "updateCount": 1,
-                "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:02Z",
-            },
+            test_doc_lane_item(
+                "doc-purged",
+                1,
+                "a",
+                "admin",
+                &["ctr-live"],
+                "2026-04-01T00:00:02Z"
+            ),
+            test_doc_lane_item(
+                "doc-alive",
+                1,
+                "b",
+                "read",
+                &["ctr-live"],
+                "2026-04-01T00:00:02Z"
+            ),
         ]),
         &json!([{
             "containerId": "ctr-live",
@@ -348,7 +304,7 @@ fn root_lane_live_parent_with_same_page_child_tombstone_fences_descendants() {
         ("ctr-child", Some("ctr-root")),
         ("ctr-grand", Some("ctr-child")),
     ] {
-        seed_ctr(&mut db, id, p);
+        seed_unlisted_container(&mut db, id, p);
     }
     let t = "2026-04-01T00:00:02Z";
     let mut http = ScriptedHttp::new(vec![
@@ -377,8 +333,8 @@ fn root_lane_live_parent_with_same_page_child_tombstone_fences_descendants() {
 fn explicit_delete_cascade_removes_markers_of_earlier_builds() {
     let dir = TempTestDir::new("delete-cascade-marker");
     let mut db = open_chacha_db(&dir, "del-m.db", 0x68);
-    seed_ctr(&mut db, "ctr-root", None);
-    seed_ctr(&mut db, "ctr-desc", Some("ctr-root"));
+    seed_unlisted_container(&mut db, "ctr-root", None);
+    seed_unlisted_container(&mut db, "ctr-desc", Some("ctr-root"));
     let mut markers = |sql: &str| {
         let query = SqlQuery {
             sql: sql.to_owned(),

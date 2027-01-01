@@ -31,7 +31,7 @@ use crate::sync::purge::{
     DocumentPurgeCommitContext, VerifiedContainerPath, fetch_document_purge_proof,
     submit_document_purge, verify_and_commit_document_purge_proof,
 };
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, synced_document};
 
 struct PurgeFixture {
     admin_pub: Vec<u8>,
@@ -71,23 +71,8 @@ pub(crate) fn seed_local_note(
     let _ = upsert_document(
         db,
         &DocumentRecord {
-            app_kind: "notes".to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: Some(document_id.to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
             effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
+            ..synced_document("notes", local_id, document_id)
         },
     )
     .unwrap();

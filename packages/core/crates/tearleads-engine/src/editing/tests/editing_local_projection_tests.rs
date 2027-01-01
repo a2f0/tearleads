@@ -1,7 +1,7 @@
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, get_document_projection,
+    DocumentProjectionRecord, DocumentRecord, get_document_projection,
     replace_document_container_links, upsert_document, upsert_document_projection,
 };
 use tearleads_client::repos::history::{
@@ -27,7 +27,9 @@ use crate::editing::{
     set_container_primary_document,
 };
 use crate::sync::RecordWriter;
-use crate::test_support::{TempTestDir, TestRng, note_projection, open_chacha_db};
+use crate::test_support::{
+    TempTestDir, TestRng, note_projection, open_chacha_db, seed_document_stub, synced_document,
+};
 
 const WRITER: RecordWriter = RecordWriter {
     peer_id: 601,
@@ -69,28 +71,7 @@ fn seed_unhydrated_shell(
     container_id: &str,
     title: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let _ = upsert_document(
-        conn,
-        &DocumentRecord {
-            app_kind: DOCUMENTS_APP_KIND.to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: Some(document_id.to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
-    )?;
+    seed_document_stub(conn, DOCUMENTS_APP_KIND, local_id, document_id);
     upsert_document_projection(
         conn,
         &DocumentProjectionRecord {
@@ -370,23 +351,9 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
     let _ = upsert_document(
         &mut conn,
         &DocumentRecord {
-            app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-            local_id: "c-dormant".to_owned(),
-            document_id: Some("meta-d1".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
             effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
             snapshot_end_version: meta_vv.clone(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
+            ..synced_document(CONTAINER_METADATA_APP_KIND, "c-dormant", "meta-d1")
         },
     )?;
     let _ = save_history_checkpoint_cas(

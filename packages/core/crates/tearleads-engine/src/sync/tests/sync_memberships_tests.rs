@@ -1,11 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::WebSocketFrame;
 
-use super::sync_realtime_tests::MockWs;
+use super::sync_realtime_tests::{MockWs, acknowledge, declare, root_node};
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::sync::realtime::{InterestContainerNode, RealtimeController};
+use crate::sync::realtime::RealtimeController;
 use crate::sync::ws_codec::{WsClientDeclaration, WsServerMessage, parse_ws_server_message};
 use crate::test_support::FixedClock;
 
@@ -59,33 +58,13 @@ fn realtime_reconnect_skips_memberships_refresh_only_when_ack_revision_matches()
     let mut client = authed_client(&mut http, &clock);
     let mut ws = MockWs::new();
     let mut rt = RealtimeController::new();
-    let nodes = vec![InterestContainerNode {
-        id: "ctr-1".to_owned(),
-        parent_id: None,
-        root_lane_member: true,
-    }];
+    let nodes = vec![root_node("ctr-1")];
 
     // First connect holds no revision -> declaration omits it, ack omits it -> refresh owed.
     assert!(rt.connect_if_due(&mut client, &mut ws, 10_000).unwrap());
-    ws.mark_open();
-    rt.on_socket_open(&mut ws, &nodes, true).unwrap();
-    let d1: Value = serde_json::from_str(&ws.sent_frames[0]).unwrap();
+    let d1 = declare(&mut rt, &mut ws, &nodes);
     assert!(d1.get("organizationMembershipsRevision").is_none());
-    let fx1 = rt
-        .on_ws_frame(
-            &mut ws,
-            &WebSocketFrame::Text(
-                json!({
-                    "type": "known_containers_ack",
-                    "declarationId": d1["declarationId"],
-                    "containerIds": ["ctr-1"],
-                })
-                .to_string(),
-            ),
-            &nodes,
-            true,
-        )
-        .unwrap();
+    let fx1 = acknowledge(&mut rt, &mut ws, &nodes, &d1, None);
     assert!(fx1.refresh_organization_memberships);
 
     // Hold revision "rev-1", suspend for offline, reconnect -> sends "rev-1", ack echoes "rev-1" -> NO refresh!
@@ -93,50 +72,16 @@ fn realtime_reconnect_skips_memberships_refresh_only_when_ack_revision_matches()
     rt.suspend_for_offline(&mut ws);
     assert_eq!(rt.applied_memberships_revision(), Some("rev-1"));
     assert!(rt.connect_if_due(&mut client, &mut ws, 11_000).unwrap());
-    ws.mark_open();
-    rt.on_socket_open(&mut ws, &nodes, true).unwrap();
-    let d2: Value = serde_json::from_str(&ws.sent_frames[1]).unwrap();
+    let d2 = declare(&mut rt, &mut ws, &nodes);
     assert_eq!(d2["organizationMembershipsRevision"], "rev-1");
-    let fx2 = rt
-        .on_ws_frame(
-            &mut ws,
-            &WebSocketFrame::Text(
-                json!({
-                    "type": "known_containers_ack",
-                    "declarationId": d2["declarationId"],
-                    "containerIds": ["ctr-1"],
-                    "organizationMembershipsRevision": "rev-1",
-                })
-                .to_string(),
-            ),
-            &nodes,
-            true,
-        )
-        .unwrap();
+    let fx2 = acknowledge(&mut rt, &mut ws, &nodes, &d2, Some("rev-1"));
     assert!(!fx2.refresh_organization_memberships);
 
     // Reconnect again while server moved to "rev-2" -> refresh IS owed!
     rt.suspend_for_offline(&mut ws);
     assert!(rt.connect_if_due(&mut client, &mut ws, 12_000).unwrap());
-    ws.mark_open();
-    rt.on_socket_open(&mut ws, &nodes, true).unwrap();
-    let d3: Value = serde_json::from_str(&ws.sent_frames[2]).unwrap();
+    let d3 = declare(&mut rt, &mut ws, &nodes);
     assert_eq!(d3["organizationMembershipsRevision"], "rev-1");
-    let fx3 = rt
-        .on_ws_frame(
-            &mut ws,
-            &WebSocketFrame::Text(
-                json!({
-                    "type": "known_containers_ack",
-                    "declarationId": d3["declarationId"],
-                    "containerIds": ["ctr-1"],
-                    "organizationMembershipsRevision": "rev-2",
-                })
-                .to_string(),
-            ),
-            &nodes,
-            true,
-        )
-        .unwrap();
+    let fx3 = acknowledge(&mut rt, &mut ws, &nodes, &d3, Some("rev-2"));
     assert!(fx3.refresh_organization_memberships);
 }

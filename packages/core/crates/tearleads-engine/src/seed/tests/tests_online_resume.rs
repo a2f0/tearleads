@@ -12,6 +12,7 @@ use crate::sync::projections_wire::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
     to_served_access_manifest_bundle,
 };
+use crate::sync::tests::sync_container_test_helpers::build_doc_link_set_manifest_bundle;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, authed_mock_client, status_resp,
 };
@@ -21,8 +22,8 @@ use super::SeedError;
 use super::deterministic::seed_digest_bytes;
 use super::spec::MemoryAssetSource;
 use super::tests_online_helpers::{
-    OnlineSeedFixture, build_doc_link_set_manifest_bundle, extract_doc_id_from_url,
-    handle_container_query_http, handle_create_container_with_meta_http, run_online_seed_pass,
+    OnlineSeedFixture, extract_doc_id_from_url, handle_container_query_http,
+    handle_create_container_with_meta_http, run_online_seed_pass,
     unavailable_doc_projection_response,
 };
 

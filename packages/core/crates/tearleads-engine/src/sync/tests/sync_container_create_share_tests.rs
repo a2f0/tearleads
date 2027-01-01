@@ -4,24 +4,21 @@ use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::verified_manifests::list_object_manifest_bundles;
-use tearleads_core::canonical::{
-    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
-};
+use tearleads_core::canonical::StringMap;
 
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor,
-    ack_from_mutation_request, authed_mock_client, make_group_policy, make_rekey_plan,
-    make_root_plan,
+    ack_from_mutation_request, authed_mock_client, build_doc_link_set_manifest_bundle,
+    make_group_policy, make_rekey_plan, make_root_plan,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
-use crate::sync::hex_lower;
 use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::{
-    ContainerShareRecipient, build_container_share_plan, create_container,
-    derive_document_link_set_manifest_from_state, revoke_container, share_container,
+    ContainerShareRecipient, build_container_share_plan, create_container, revoke_container,
+    share_container,
 };
 use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use crate::sync::projections::{
@@ -101,28 +98,7 @@ fn respond_create_with_metadata(
     let body: Value = serde_json::from_slice(&req.body).unwrap();
     let ctr_ack = ack_from_mutation_request(&body["container"], None, None, Some("ctr-root"), None);
     let meta_req = &body["metadataDocument"];
-    let meta_ev = &meta_req["event"];
-    let meta_body = &meta_req["body"];
-    let ev_hash = hex_lower(&keying_domain_hash(
-        KeyingHashDomain::AccessEvent,
-        &parse_canonical_json(&serde_json::to_string(meta_ev).unwrap()).unwrap(),
-    ));
-    let meta_derived = derive_document_link_set_manifest_from_state(&json!({
-        "version": 1,
-        "documentId": meta_ev["objectId"],
-        "organizationId": meta_ev["organizationId"],
-        "epoch": 1,
-        "previousManifestHash": Value::Null,
-        "eventHash": ev_hash,
-        "linkedContainerIds": [meta_body["containerId"]],
-    }))
-    .unwrap();
-    let meta_full = json!({
-        "event": { "body": meta_body, "event": meta_ev, "eventHash": ev_hash },
-        "manifest": meta_derived.manifest,
-        "manifestHash": meta_derived.manifest_hash,
-        "state": meta_derived.state,
-    });
+    let (ev_hash, manifest_hash, meta_full) = build_doc_link_set_manifest_bundle(meta_req);
     let meta_digest = compute_access_manifest_bundle_digest(
         &to_served_access_manifest_bundle(&meta_full).unwrap(),
     )
@@ -132,11 +108,11 @@ fn respond_create_with_metadata(
         &json!({
             "container": ctr_ack,
             "metadataDocument": {
-                "id": meta_ev["objectId"],
+                "id": meta_req["event"]["objectId"],
                 "bundleDigest": meta_digest,
                 "contentKeyEpoch": 1,
                 "eventHash": ev_hash,
-                "manifestHash": meta_derived.manifest_hash,
+                "manifestHash": manifest_hash,
                 "targetHash": meta_req["contentKeyBundle"]["targetHash"],
                 "createdAt": "2026-04-01T00:00:00.000Z",
             },
@@ -223,6 +199,60 @@ fn verify_created_container_and_persistence(
         created.ack.metadata_document.manifest_hash
     );
     assert_eq!(row.parent_id.as_deref(), Some("ctr-root"));
+}
+
+#[test]
+fn create_container_refuses_an_answer_about_another_metadata_document() {
+    let other = "9".repeat(64);
+    for (field, value) in [
+        ("id", json!("doc-other")),
+        ("contentKeyEpoch", json!(2)),
+        ("bundleDigest", json!(other)),
+        ("eventHash", json!(other)),
+        ("manifestHash", json!(other)),
+        ("targetHash", json!(other)),
+    ] {
+        let mut env = ContainerTestDb::new("ctr-create-tampered", "client.db", 1, 1_000);
+        let mut rng = TestRng(11);
+        let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
+        let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
+        let bundle = ContainerCtxBundle::alice_only(alice);
+        let mut http = DynamicMockHttp::new(|req: &tearleads_client::ports::HttpRequest| {
+            let honest = respond_create_with_metadata(req);
+            let mut answer: Value = serde_json::from_slice(&honest.body).unwrap();
+            answer["metadataDocument"][field] = value.clone();
+            json_resp(201, &answer)
+        });
+        let mut client = authed_mock_client(&mut http, &env.clock);
+        let mut lane = crate::sync::mutations::SyncLanePorts::new(
+            &mut env.db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut env.held,
+        );
+        let refusal = create_container(
+            &mut lane,
+            root.writer_projection.clone(),
+            &crate::sync::mutations::CreateContainerSpec {
+                container_id: Some("ctr-child"),
+                metadata_document_id: Some("doc-meta-child"),
+                system_slot: None,
+                initial_group_grants: &[],
+            },
+            &bundle.ctx(),
+            &mut env.known_keks,
+        )
+        .err();
+        assert!(
+            matches!(&refusal, Some(SyncError::Crypto(msg)) if msg.contains("disagreed with signed plan")),
+            "{field}: {refusal:?}"
+        );
+        assert!(
+            get_container(&mut env.db, "ctr-child").unwrap().is_none(),
+            "{field}"
+        );
+    }
 }
 
 #[test]
