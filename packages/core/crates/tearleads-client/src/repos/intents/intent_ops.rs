@@ -19,8 +19,8 @@ use super::intents::{
 };
 use super::search::delete_container_search_entry;
 use super::{
-    RepoError, exec_changed, exec_sql, opt_text, opt_text_bind, query_first, run_in_savepoint,
-    run_sql, text_binds,
+    RepoError, exec_changed, exec_sql, opt_text, opt_text_bind, query_first, row_exists,
+    run_in_savepoint, run_sql, text_binds,
 };
 
 /// Parameters for CAS error/refusal recording on one `local_intents` row.
@@ -389,10 +389,7 @@ fn ensure_blocked_create_unreferenced<S: StoragePort + ?Sized>(
         (intent_check, "is referenced by other local intents"),
     ];
     for (sql, reason) in checks {
-        if !exec_sql(tx, sql, text_binds(&[container_id]))?
-            .rows
-            .is_empty()
-        {
+        if row_exists(tx, sql, text_binds(&[container_id]))? {
             return Err(RepoError::InvalidInput(format!(
                 "cannot discard container '{container_id}' while it {reason}"
             )));
