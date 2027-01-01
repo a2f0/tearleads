@@ -1,7 +1,8 @@
+import { base64ToBytes } from "@tearleads/encoding";
 import { hkdfSha256Key } from "../../primitives/hashClient";
 import { bytesToHex } from "../../primitives/hex";
-import { AES_256_KEY_BYTES } from "../../primitives/symmetric";
-import { serializeKeyingCanonicalJson } from "../core/canonical";
+import { AES_256_KEY_BYTES, decryptWithDek } from "../../primitives/symmetric";
+import { keyingDomainBytes } from "../core/canonical";
 import { throwVerification } from "../core/shared";
 
 const TEXT_ENCODER = new TextEncoder();
@@ -53,17 +54,12 @@ export async function deriveDocumentContentKeyCommitment(input: {
       name: "HKDF",
       hash: "SHA-256",
       salt: DOCUMENT_CONTENT_RECORD_HKDF_SALT,
-      info: TEXT_ENCODER.encode(
-        serializeKeyingCanonicalJson({
-          domain: DOCUMENT_CONTENT_KEY_COMMITMENT_INFO_DOMAIN,
-          payload: {
-            version: 1,
-            objectKind: "document",
-            objectId: input.documentId,
-            contentKeyEpoch: input.contentKeyEpoch,
-          },
-        }),
-      ),
+      info: keyingDomainBytes(DOCUMENT_CONTENT_KEY_COMMITMENT_INFO_DOMAIN, {
+        version: 1,
+        objectKind: "document",
+        objectId: input.documentId,
+        contentKeyEpoch: input.contentKeyEpoch,
+      }),
     },
     material,
     256,
@@ -104,24 +100,58 @@ export function deriveDocumentContentKeyArtifactSealKey(input: {
       "document content-key artifact seal key requires a 32-byte key",
     );
   }
-  const info = TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      domain:
-        input.purpose === "keyring"
-          ? "tearleads.document-content-key-keyring.seal-key"
-          : "tearleads.document-content-key-predecessor-bridge.seal-key",
-      payload: {
-        version: 1,
-        objectKind: "document",
-        objectId: input.documentId,
-        contentKeyEpoch: input.contentKeyEpoch,
-      },
-    }),
+  const info = keyingDomainBytes(
+    input.purpose === "keyring"
+      ? "tearleads.document-content-key-keyring.seal-key"
+      : "tearleads.document-content-key-predecessor-bridge.seal-key",
+    {
+      version: 1,
+      objectKind: "document",
+      objectId: input.documentId,
+      contentKeyEpoch: input.contentKeyEpoch,
+    },
   );
   return hkdfSha256Key(
     input.contentKey,
     DOCUMENT_CONTENT_RECORD_HKDF_SALT,
     info,
     AES_256_KEY_BYTES,
+  );
+}
+
+/** Runs `use` with the key an artifact is sealed under, and zeroes it after. */
+export async function withDocumentContentKeyArtifactSealKey<T>(
+  input: Parameters<typeof deriveDocumentContentKeyArtifactSealKey>[0],
+  use: (sealKey: Uint8Array) => Promise<T>,
+): Promise<T> {
+  const sealKey = deriveDocumentContentKeyArtifactSealKey(input);
+  try {
+    return await use(sealKey);
+  } finally {
+    sealKey.fill(0);
+  }
+}
+
+/** Opens an artifact's base64 ciphertext, or refuses it as `label`. */
+export function openDocumentContentKeyArtifact(
+  label: string,
+  key: Parameters<typeof deriveDocumentContentKeyArtifactSealKey>[0],
+  sealed: { readonly iv: string; readonly ciphertext: string },
+  additionalData: Uint8Array,
+): Promise<Uint8Array> {
+  return withDocumentContentKeyArtifactSealKey(key, (sealKey) =>
+    decryptWithDek(
+      {
+        iv: base64ToBytes(sealed.iv),
+        ciphertext: base64ToBytes(sealed.ciphertext),
+      },
+      sealKey,
+      additionalData,
+    ).catch(() =>
+      throwVerification(
+        "hash_mismatch",
+        `${label} does not authenticate for its document and content-key epoch`,
+      ),
+    ),
   );
 }

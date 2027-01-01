@@ -3,12 +3,11 @@ import { bytesToHex } from "../../primitives/hex";
 import { sign } from "../../signing/sign";
 import { verify } from "../../signing/verify";
 import { type ArtifactJson, encodeArtifactJson } from "../core/artifactJson";
-import { serializeKeyingCanonicalJson } from "../core/canonical";
+import { keyingDomainBytes } from "../core/canonical";
 import { digestHex, recordArtifactBound } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
 
-const TEXT_ENCODER = new TextEncoder();
 const PAIRING_BOUND = recordArtifactBound("device pairing commitment");
 /** Longer than a token, which is the longest text pairing accepts. */
 const MAX_PAIRING_TEXT_LENGTH = 256;
@@ -66,17 +65,12 @@ export interface DevicePairingApprovalPayload {
 }
 
 function pairingRequestMessage(input: DevicePairingRequestInput): Uint8Array {
-  return TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.device-pairing.request",
-      payload: {
-        version: 1,
-        deviceId: input.deviceId,
-        signingPublicKey: input.signingPublicKey,
-        encapsulationPublicKey: input.encapsulationPublicKey,
-      },
-    }),
-  );
+  return keyingDomainBytes("tearleads.device-pairing.request", {
+    version: 1,
+    deviceId: input.deviceId,
+    signingPublicKey: input.signingPublicKey,
+    encapsulationPublicKey: input.encapsulationPublicKey,
+  });
 }
 
 /**
