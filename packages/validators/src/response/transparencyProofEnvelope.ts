@@ -10,6 +10,7 @@ import {
   loosePlainObject,
   safeNonNegativeIntegerSchema,
   sha256HexStringSchema,
+  whenWellFormed,
 } from "../schema";
 import { transparencyProofEnvelopeUniqueLogsRefinement } from "../transparencyRefinements";
 import {
@@ -110,7 +111,7 @@ export const TransparencyProofEnvelopeSchema =
             });
           }
         }
-      }),
+      }, whenWellFormed),
       TransparencyProofEnvelopeViewSchema,
     ),
     [transparencyProofEnvelopeUniqueLogsRefinement],

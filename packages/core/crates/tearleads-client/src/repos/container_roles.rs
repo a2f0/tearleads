@@ -9,7 +9,7 @@ use super::containers_removal::{
 use super::documents::get_document;
 use super::refuted_container_roles::{is_slot_seeking_signed_owner, record_refuted_listed_role};
 use super::{
-    RepoError, exec_sql, opt_text_bind, query_all, req_text, row_exists, run_in_savepoint, run_sql,
+    RepoError, binds, exec_sql, query_all, req_text, row_exists, run_in_savepoint, run_sql,
     text_binds,
 };
 use crate::ports::{SqlValue, StoragePort};
@@ -71,7 +71,7 @@ pub fn save_container_role_claim<S: StoragePort + ?Sized>(
             r#"INSERT INTO "container_role_claims" (container_id, system_slot)
                VALUES (?1, ?2)
                ON CONFLICT (container_id) DO UPDATE SET system_slot = excluded.system_slot"#,
-            vec![id, SqlValue::Text(slot.to_owned())],
+            binds![id, slot],
         )?,
         None => exec_sql(
             storage,
@@ -128,7 +128,7 @@ pub fn list_claimed_child_roles<S: StoragePort + ?Sized>(
            INNER JOIN "containers" c ON c.id = r.container_id
            WHERE c.parent_id IS ?1 AND c.metadata_document_id <> ''
            ORDER BY r.container_id ASC"#,
-        vec![opt_text_bind(parent_id)],
+        binds![parent_id],
     )?;
     let table = "container_role_claims";
     res.rows
@@ -272,11 +272,11 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
         r#"UPDATE "containers" SET parent_id = ?2, metadata_document_id = ?3, system_slot = ?4
            WHERE id = ?1 AND server_created_at IS NOT NULL
              AND (parent_id IS NOT ?2 OR metadata_document_id IS NOT ?3 OR system_slot IS NOT ?4)"#,
-        vec![
-            SqlValue::Text(signed.container_id.to_owned()),
-            opt_text_bind(parent_id),
-            SqlValue::Text(signed.metadata_document_id.to_owned()),
-            opt_text_bind(slot),
+        binds![
+            signed.container_id,
+            parent_id,
+            signed.metadata_document_id,
+            slot
         ],
     )?;
     let rebound = exec_sql(

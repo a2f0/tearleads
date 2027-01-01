@@ -1,14 +1,14 @@
 //! Repository for `local_intents`.
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlRow, StoragePort};
 
 pub use super::local_sync_notices::{
     LocalSyncNoticeRecord, MAX_LOCAL_SYNC_NOTICES, delete_local_sync_notice,
     list_local_sync_notices, record_local_sync_notice,
 };
 use super::{
-    RepoError, exec_changed, exec_sql, opt_text, opt_text_bind, query_all, req_i64, req_text,
-    run_sql, text_binds,
+    RepoError, binds, exec_changed, exec_sql, opt_text, query_all, req_i64, req_text, run_sql,
+    text_binds,
 };
 
 /// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
@@ -254,26 +254,26 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
              last_error = excluded.last_error,
              last_attempted_at = excluded.last_attempted_at,
              updated_at = excluded.updated_at"#,
-        vec![
-            SqlValue::Text(intent.id.clone()),
-            SqlValue::Text(intent.lane.as_str().to_owned()),
-            SqlValue::Text(intent.intent_type.clone()),
-            SqlValue::Text(intent.subject_id.clone()),
-            opt_text_bind(intent.local_id.as_deref()),
-            SqlValue::Text(intent.target_container_id.clone()),
-            opt_text_bind(intent.source_container_id.as_deref()),
-            SqlValue::Integer(i64::from(intent.replace_linked_containers)),
-            opt_text_bind(intent.remote_container_id.as_deref()),
-            opt_text_bind(intent.remote_metadata_document_id.as_deref()),
-            opt_text_bind(intent.remote_metadata_access_state_hash.as_deref()),
-            SqlValue::Text(intent.sync_status.as_str().to_owned()),
-            opt_text_bind(hold_kind),
-            opt_text_bind(hold_since),
-            opt_text_bind(intent.failure_code.as_deref()),
-            opt_text_bind(intent.last_error.as_deref()),
-            opt_text_bind(intent.last_attempted_at.as_deref()),
-            SqlValue::Text(intent.created_at.clone()),
-            SqlValue::Text(intent.updated_at.clone()),
+        binds![
+            &intent.id,
+            intent.lane.as_str(),
+            &intent.intent_type,
+            &intent.subject_id,
+            &intent.local_id,
+            &intent.target_container_id,
+            &intent.source_container_id,
+            intent.replace_linked_containers,
+            &intent.remote_container_id,
+            &intent.remote_metadata_document_id,
+            &intent.remote_metadata_access_state_hash,
+            intent.sync_status.as_str(),
+            hold_kind,
+            hold_since,
+            &intent.failure_code,
+            &intent.last_error,
+            &intent.last_attempted_at,
+            &intent.created_at,
+            &intent.updated_at
         ],
     )
 }
@@ -287,7 +287,7 @@ fn query_intent_rows<S: StoragePort + ?Sized>(
     let sql = format!(
         r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents" {where_clause} ORDER BY created_at ASC, id ASC LIMIT ?1"#
     );
-    Ok(exec_sql(storage, &sql, vec![SqlValue::Integer(lim)])?.rows)
+    Ok(exec_sql(storage, &sql, binds![lim])?.rows)
 }
 
 /// Lists the rows in `local_intents` as [`list_all_local_intents`] does, without those that
@@ -329,12 +329,7 @@ pub fn list_unsynced_local_intents<S: StoragePort + ?Sized>(
          AND (?2 IS NULL OR local_id IN only_these OR subject_id IN only_these)
          ORDER BY created_at ASC, id ASC LIMIT ?1"
     );
-    query_all(
-        storage,
-        &sql,
-        vec![SqlValue::Integer(limit), opt_text_bind(only)],
-        decode_local_intent,
-    )
+    query_all(storage, &sql, binds![limit, only], decode_local_intent)
 }
 
 /// Lists intents for `(lane, sync_status)` in FIFO `created_at` order.
@@ -365,10 +360,10 @@ pub fn list_local_intents_by_lane_status_bounded<S: StoragePort + ?Sized>(
                WHERE lane = ?1 AND sync_status = ?2
                ORDER BY created_at ASC, id ASC LIMIT ?3"#
         ),
-        vec![
-            SqlValue::Text(lane.as_str().to_owned()),
-            SqlValue::Text(sync_status.as_str().to_owned()),
-            SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+        binds![
+            lane.as_str(),
+            sync_status.as_str(),
+            i64::try_from(limit).unwrap_or(i64::MAX)
         ],
         decode_local_intent,
     )

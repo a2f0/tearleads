@@ -5,7 +5,11 @@ import {
   registerJsonSchemaRuntimeRefinements,
 } from "../jsonSchema";
 import { isValidTransparencyLogId } from "../response/transparency";
-import { loosePlainObject, safeNonNegativeIntegerSchema } from "../schema";
+import {
+  loosePlainObject,
+  safeNonNegativeIntegerSchema,
+  whenWellFormed,
+} from "../schema";
 import { transparencyKnownCheckpointsHeaderRefinement } from "../transparencyRefinements";
 
 export const KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME =
@@ -29,7 +33,7 @@ const KnownTransparencyCheckpointSchema =
         path: ["witnessedTreeSize"],
       });
     }
-  });
+  }, whenWellFormed);
 
 export type KnownTransparencyCheckpoint = z.infer<
   typeof KnownTransparencyCheckpointSchema

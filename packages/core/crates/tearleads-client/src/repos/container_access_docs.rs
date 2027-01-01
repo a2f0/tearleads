@@ -12,7 +12,8 @@ use super::listed_places::{
     SignedAccessInfo, SignedDirectAccess, find_signed_access, record_signed_access_level,
 };
 use super::{
-    RepoError, exec_sql, in_batches, req_i64, req_text, run_in_savepoint, run_sql, text_binds,
+    RepoError, binds, exec_sql, in_batches, req_i64, req_text, run_in_savepoint, run_sql,
+    text_binds,
 };
 
 /// Local `documents.app_kind` for per-container metadata CRDT documents.
@@ -267,10 +268,7 @@ pub fn recompute_documents_effective_access_for_server_ids<S: StoragePort + ?Siz
             let doc_id = req_text(row, "document_container_projection", "document_id")?;
             let max_rank = req_i64(row, "containers", "max_rank")?;
             let level = level_from_rank(u8::try_from(max_rank).unwrap_or(1));
-            updates.push(vec![
-                SqlValue::Text(level.to_owned()),
-                SqlValue::Text(doc_id),
-            ]);
+            updates.push(binds![level, doc_id]);
         }
         if !updates.is_empty() {
             let affected = storage.exec_many(

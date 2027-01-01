@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { UNCOMPARABLE } from "../brokenCopies.testUtils";
 import {
   KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY,
   OptionalKnownTransparencyCheckpointsHeadersSchema,
@@ -79,6 +80,9 @@ describe("knownCheckpoints header and transparencyProof envelope schemas", () =>
       "[]",
       JSON.stringify({ [LOG_A]: { seenTreeSize: 2, witnessedTreeSize: 3 } }),
       JSON.stringify({ [LOG_A]: { seenTreeSize: -1, witnessedTreeSize: 0 } }),
+      JSON.stringify({
+        [LOG_A]: { seenTreeSize: UNCOMPARABLE, witnessedTreeSize: 1 },
+      }),
       JSON.stringify({
         "https://bad-origin": { seenTreeSize: 1, witnessedTreeSize: 0 },
       }),

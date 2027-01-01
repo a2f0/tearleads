@@ -1,8 +1,8 @@
 //! Repository for `organization_key_looks`.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
-use super::{RepoError, query_first, req_i64, req_text, run_sql, text_binds};
+use super::{RepoError, TableRow, binds, run_sql, table_row, text_binds};
 
 /// The last finished look at the member keys of one organization.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +19,10 @@ pub struct OrganizationKeyLook {
     pub refused_times: i64,
 }
 
+table_row! { OrganizationKeyLook in TABLE =>
+    looked_at_ms, feed_cursor, reasons_json, refusals_json, refused_times
+}
+
 const TABLE: &str = "organization_key_looks";
 
 /// Reads the last finished look of `user_id` at `organization_id`.
@@ -30,21 +34,10 @@ pub fn get_organization_key_look<S: StoragePort + ?Sized>(
     organization_id: &str,
     user_id: &str,
 ) -> Result<Option<OrganizationKeyLook>, RepoError> {
-    query_first(
+    OrganizationKeyLook::first(
         storage,
-        r#"SELECT looked_at_ms, feed_cursor, reasons_json, refusals_json, refused_times
-           FROM "organization_key_looks"
-           WHERE organization_id = ?1 AND user_id = ?2"#,
+        "WHERE organization_id = ?1 AND user_id = ?2",
         text_binds(&[organization_id, user_id]),
-        |row| {
-            Ok(OrganizationKeyLook {
-                looked_at_ms: req_i64(row, TABLE, "looked_at_ms")?,
-                feed_cursor: req_text(row, TABLE, "feed_cursor")?,
-                reasons_json: req_text(row, TABLE, "reasons_json")?,
-                refusals_json: req_text(row, TABLE, "refusals_json")?,
-                refused_times: req_i64(row, TABLE, "refused_times")?,
-            })
-        },
     )
 }
 
@@ -58,14 +51,14 @@ pub fn save_organization_key_look<S: StoragePort + ?Sized>(
     user_id: &str,
     look: &OrganizationKeyLook,
 ) -> Result<(), RepoError> {
-    let bindings = vec![
-        SqlValue::Text(organization_id.to_owned()),
-        SqlValue::Text(user_id.to_owned()),
-        SqlValue::Integer(look.looked_at_ms),
-        SqlValue::Text(look.feed_cursor.clone()),
-        SqlValue::Text(look.reasons_json.clone()),
-        SqlValue::Text(look.refusals_json.clone()),
-        SqlValue::Integer(look.refused_times),
+    let bindings = binds![
+        organization_id,
+        user_id,
+        look.looked_at_ms,
+        &look.feed_cursor,
+        &look.reasons_json,
+        &look.refusals_json,
+        look.refused_times
     ];
     run_sql(
         storage,

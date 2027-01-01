@@ -9,7 +9,7 @@ import {
   registerJsonSchemaRuntimeRefinements,
   registerJsonSchemaView,
 } from "../../jsonSchema";
-import { boundedNonEmptyArraySchema } from "../../schema";
+import { boundedNonEmptyArraySchema, whenWellFormed } from "../../schema";
 import { ListContainerDocumentsResponseSchema } from "../documents/document";
 import { CONTAINER_NOT_FOUND_ERROR_CODE } from "./containerNotFoundError";
 
@@ -47,6 +47,7 @@ export const ListContainerDocumentLanesResponseSchema =
     registerJsonSchemaView(
       ListContainerDocumentLanesResponseViewSchema.superRefine(
         refineContainerReadLaneResults("Container document lane"),
+        whenWellFormed,
       ),
       ListContainerDocumentLanesResponseViewSchema,
     ),

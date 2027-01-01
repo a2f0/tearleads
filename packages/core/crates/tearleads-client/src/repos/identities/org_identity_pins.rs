@@ -12,7 +12,9 @@ use super::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, decode_identity_pin_row,
     get_bound_user_id_for_signing_key_dyn, get_trusted_user_identity_pin_dyn, req_provenance,
 };
-use super::{RepoError, exec_sql, query_first, req_text, run_in_savepoint, run_sql, text_binds};
+use super::{
+    RepoError, binds, exec_sql, query_first, req_text, run_in_savepoint, run_sql, text_binds,
+};
 
 const TABLE: &str = "organization_observed_identity_pins";
 const INSERT_ORG_PIN_SQL: &str = concat!(
@@ -24,18 +26,18 @@ const INSERT_ORG_PIN_SQL: &str = concat!(
 );
 
 pub(super) fn pin_insert_params(pin: &TrustedUserIdentityPin, tail: &str) -> Vec<SqlValue> {
-    vec![
-        SqlValue::Text(pin.identity_trust_domain.clone()),
-        SqlValue::Text(pin.user_id.clone()),
-        SqlValue::Integer(pin.format_version),
-        SqlValue::Text(pin.signing_suite.clone()),
-        SqlValue::Text(pin.signing_public_key.clone()),
-        SqlValue::Text(pin.signing_key_fingerprint.clone()),
-        SqlValue::Text(pin.encapsulation_suite.clone()),
-        SqlValue::Text(pin.encapsulation_public_key.clone()),
-        SqlValue::Text(pin.encapsulation_key_fingerprint.clone()),
-        SqlValue::Text(pin.first_seen_at.clone()),
-        SqlValue::Text(tail.to_owned()),
+    binds![
+        &pin.identity_trust_domain,
+        &pin.user_id,
+        pin.format_version,
+        &pin.signing_suite,
+        &pin.signing_public_key,
+        &pin.signing_key_fingerprint,
+        &pin.encapsulation_suite,
+        &pin.encapsulation_public_key,
+        &pin.encapsulation_key_fingerprint,
+        &pin.first_seen_at,
+        tail
     ]
 }
 

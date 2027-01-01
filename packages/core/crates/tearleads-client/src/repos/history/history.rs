@@ -16,7 +16,7 @@ pub use super::history_types::{
 };
 use super::typed_places::{keep_typed_places, preserve_typed_places};
 use super::{
-    RepoError, exec_changed, exec_sql, in_batches, opt_text_bind, run_in_savepoint, run_sql,
+    RepoError, WritableRow, binds, exec_changed, exec_sql, in_batches, run_in_savepoint, run_sql,
     text_binds,
 };
 
@@ -36,17 +36,8 @@ pub fn save_history_checkpoint_cas<S: StoragePort + ?Sized>(
     match expected_revision {
         None => exec_changed(
             storage,
-            r#"INSERT OR IGNORE INTO "document_history_checkpoints"
-                     (app_kind, local_id, snapshot, end_version_vector, revision, updated_at)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
-            text_binds(&[
-                &checkpoint.app_kind,
-                &checkpoint.local_id,
-                &checkpoint.snapshot,
-                &checkpoint.end_version_vector,
-                &checkpoint.revision,
-                &checkpoint.updated_at,
-            ]),
+            &DocumentHistoryCheckpoint::insert_sql("INSERT OR IGNORE", ""),
+            checkpoint.bindings(),
         ),
         Some(expected) => exec_changed(
             storage,
@@ -75,17 +66,17 @@ fn encode_history_batch(
     let mut batch = Vec::with_capacity(updates.len());
     for u in updates {
         let encoded = encode_update_state(&u.state)?;
-        batch.push(vec![
-            SqlValue::Text(u.id.clone()),
-            SqlValue::Text(u.app_kind.clone()),
-            SqlValue::Text(u.local_id.clone()),
-            SqlValue::Text(u.update_data.clone()),
-            SqlValue::Text(encoded.origin.to_owned()),
-            SqlValue::Text(u.created_at.clone()),
-            opt_text_bind(encoded.update_id),
-            opt_text_bind(encoded.partial_start),
-            opt_text_bind(encoded.partial_end),
-            SqlValue::Integer(encoded.rekey_count),
+        batch.push(binds![
+            &u.id,
+            &u.app_kind,
+            &u.local_id,
+            &u.update_data,
+            encoded.origin,
+            &u.created_at,
+            encoded.update_id,
+            encoded.partial_start,
+            encoded.partial_end,
+            encoded.rekey_count
         ]);
     }
     Ok(batch)
@@ -356,15 +347,15 @@ pub fn replace_queued_history_updates<S: StoragePort + ?Sized>(
                    partial_end_version_vector = ?7,
                    rekey_count = ?8
                WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3 AND origin = 'local'"#,
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(first_id.clone()),
-                SqlValue::Text(merged.new_update_id.to_owned()),
-                SqlValue::Text(merged.merged_update_data.to_owned()),
-                SqlValue::Text(merged.partial_start_vv.to_owned()),
-                SqlValue::Text(merged.partial_end_vv.to_owned()),
-                SqlValue::Integer(merged.rekey_count),
+            binds![
+                app_kind,
+                local_id,
+                &first_id,
+                merged.new_update_id,
+                merged.merged_update_data,
+                merged.partial_start_vv,
+                merged.partial_end_vv,
+                merged.rekey_count
             ],
         )?;
         if updated.rows_affected != 1 {

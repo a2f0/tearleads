@@ -1,13 +1,12 @@
 //! Repositories for `principal_policy_bundle_references` and
 //! `principal_mutation_journal`.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
-use super::row_reader::RowReader;
 use super::typed_places::encode_json_string_array;
 use super::{
-    RepoError, exec_changed, exec_sql, query_first, req_i64, req_text, run_in_savepoint, run_sql,
-    text_binds,
+    RepoError, TableRow, WritableRow, binds, exec_changed, exec_sql, req_i64, req_text,
+    run_in_savepoint, run_sql, text_binds, writable_row,
 };
 
 /// Secondary reference index entry in `principal_policy_bundle_references`.
@@ -46,15 +45,15 @@ pub fn index_principal_policy_bundle_references<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "index_policy_refs", |tx| {
         for r in references {
-            let bindings = vec![
-                SqlValue::Text(r.principal_type.clone()),
-                SqlValue::Text(r.principal_id.clone()),
-                SqlValue::Integer(r.version),
-                SqlValue::Text(r.state_hash.clone()),
-                SqlValue::Integer(r.key_epoch),
-                SqlValue::Text(r.key_fingerprint.clone()),
-                SqlValue::Integer(r.bundle_version),
-                SqlValue::Text(r.bundle_state_hash.clone()),
+            let bindings = binds![
+                &r.principal_type,
+                &r.principal_id,
+                r.version,
+                &r.state_hash,
+                r.key_epoch,
+                &r.key_fingerprint,
+                r.bundle_version,
+                &r.bundle_state_hash
             ];
             let existing = exec_sql(
                 tx,
@@ -111,6 +110,10 @@ pub struct PrincipalMutationJournalRow {
     pub signature: String,
 }
 
+writable_row! { PrincipalMutationJournalRow in "principal_mutation_journal" =>
+    scope_id, organization_id, identity_bundle_format, serialized_request, signature
+}
+
 /// Reads the pending `principal_mutation_journal` row for `scope_id`.
 ///
 /// # Errors
@@ -119,25 +122,7 @@ pub fn get_principal_mutation_journal<S: StoragePort + ?Sized>(
     storage: &mut S,
     scope_id: &str,
 ) -> Result<Option<PrincipalMutationJournalRow>, RepoError> {
-    query_first(
-        storage,
-        r#"SELECT scope_id, organization_id, identity_bundle_format,
-                  serialized_request, signature
-           FROM "principal_mutation_journal"
-           WHERE scope_id = ?1"#,
-        text_binds(&[scope_id]),
-        |row| {
-            let mut r = RowReader::new(row, "principal_mutation_journal");
-            let rec = PrincipalMutationJournalRow {
-                scope_id: r.req_text("scope_id"),
-                organization_id: r.req_text("organization_id"),
-                identity_bundle_format: r.req_i64("identity_bundle_format"),
-                serialized_request: r.req_text("serialized_request"),
-                signature: r.req_text("signature"),
-            };
-            r.finish(rec)
-        },
-    )
+    PrincipalMutationJournalRow::first(storage, "WHERE scope_id = ?1", text_binds(&[scope_id]))
 }
 
 /// Atomically claims `principal_mutation_journal` for `row.scope_id`. Refuses
@@ -156,20 +141,7 @@ pub fn claim_principal_mutation_journal<S: StoragePort + ?Sized>(
                 row.scope_id
             )));
         }
-        run_sql(
-            tx,
-            r#"INSERT INTO "principal_mutation_journal"
-                 (scope_id, organization_id, identity_bundle_format,
-                  serialized_request, signature)
-               VALUES (?1, ?2, ?3, ?4, ?5)"#,
-            vec![
-                SqlValue::Text(row.scope_id.clone()),
-                SqlValue::Text(row.organization_id.clone()),
-                SqlValue::Integer(row.identity_bundle_format),
-                SqlValue::Text(row.serialized_request.clone()),
-                SqlValue::Text(row.signature.clone()),
-            ],
-        )
+        row.insert(tx, "")
     })
 }
 
@@ -216,10 +188,7 @@ pub fn get_signed_member_identity<S: StoragePort + ?Sized>(
            JOIN json_each(held.current_projection_json) AS member
            WHERE held.state_hash IN (SELECT value FROM json_each(?1))
              AND member.value->>'userId' = ?2"#,
-        vec![
-            SqlValue::Text(encode_json_string_array(state_hashes)),
-            SqlValue::Text(user_id.to_owned()),
-        ],
+        binds![encode_json_string_array(state_hashes), user_id],
     )?;
     let [named] = res.rows.as_slice() else {
         return Ok(None);

@@ -21,7 +21,7 @@ use super::containers::{TombstoneReason, record_container_tombstone};
 use super::containers_removal_walk::collect_quarantine_entries;
 use super::tombstone_holds::shown_links_sql;
 use super::{
-    RepoError, exec_changed, exec_sql, query_first, row_exists, run_in_savepoint, text_binds,
+    RepoError, binds, exec_changed, exec_sql, query_first, row_exists, run_in_savepoint, text_binds,
 };
 
 /// Result of a discovery-quarantine savepoint (`quarantine_containers_discovery_preserving`).
@@ -87,7 +87,7 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
         let id_rows: Vec<Vec<SqlValue>> = quarantined.iter().map(|id| text_binds(&[id])).collect();
         let parent_rows: Vec<Vec<SqlValue>> = quarantined
             .iter()
-            .map(|id| vec![SqlValue::Text(format!("parent:{id}"))])
+            .map(|id| binds![format!("parent:{id}")])
             .collect();
         delete_container_rows_and_roles(tx, &id_rows, false)?;
         let _ = tx.exec_many(
@@ -174,7 +174,7 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
             container_ids.iter().map(|id| text_binds(&[id])).collect();
         let parent_rows: Vec<Vec<SqlValue>> = container_ids
             .iter()
-            .map(|id| vec![SqlValue::Text(format!("parent:{id}"))])
+            .map(|id| binds![format!("parent:{id}")])
             .collect();
         let _ = tx.exec_many(
             r#"DELETE FROM "local_intents"
@@ -304,10 +304,10 @@ pub fn update_unsynced_container_move_source<S: StoragePort + ?Sized>(
              AND NOT (sync_status = 'unavailable' AND COALESCE(failure_code, '') = 'missing_local_container')
              AND COALESCE(hold_kind, '') <> ?3
              AND source_container_id IS NOT ?2"#,
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            super::opt_text_bind(server_parent_id),
-            SqlValue::Text(super::intents::WOKEN_REFUSED_MOVE_HOLD_KIND.to_owned()),
+        binds![
+            container_id,
+            server_parent_id,
+            super::intents::WOKEN_REFUSED_MOVE_HOLD_KIND
         ],
     )
 }

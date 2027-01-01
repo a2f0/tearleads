@@ -1,9 +1,7 @@
 //! Repository for `organization_leave_request_checks`: which pending leave
 //! requests this device verified, and against what.
 
-use super::{
-    RepoError, exec_sql, opt_i64_bind, opt_text_bind, query_first, req_text, run_sql, text_binds,
-};
+use super::{RepoError, binds, exec_sql, query_first, req_text, run_sql, text_binds};
 use crate::ports::{SqlValue, StoragePort};
 
 /// Holds while a check `c` of the directory user `u` still counts: same request,
@@ -156,16 +154,16 @@ pub fn save_leave_request_check<S: StoragePort + ?Sized>(
             "root_recovery_key_fingerprint = excluded.root_recovery_key_fingerprint, ",
             "device_chain_version = excluded.device_chain_version, genuine = excluded.genuine",
         ),
-        vec![
+        binds![
             text(check.organization_id),
             text(check.user_id),
             text(check.request),
             text(check.members_state_hash),
             text(check.identity_trust_domain),
-            opt_text_bind(check.root_signing_key_fingerprint),
-            opt_text_bind(check.root_recovery_key_fingerprint),
-            opt_i64_bind(check.device_chain_version),
-            SqlValue::Integer(i64::from(check.genuine)),
+            check.root_signing_key_fingerprint,
+            check.root_recovery_key_fingerprint,
+            check.device_chain_version,
+            check.genuine
         ],
     )
 }

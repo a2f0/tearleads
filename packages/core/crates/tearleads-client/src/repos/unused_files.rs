@@ -12,7 +12,8 @@ use super::documents::{
     delete_document_local_records, is_storage_key_referenced_by_any_attachment,
 };
 use super::{
-    RepoError, exec_changed, exec_sql, query_all, req_text, run_in_savepoint, run_sql, text_binds,
+    RepoError, binds, exec_changed, exec_sql, query_all, req_text, run_in_savepoint, run_sql,
+    text_binds,
 };
 
 const QUEUE: &str = "document_orphan_blob_reclaims";
@@ -57,9 +58,9 @@ pub fn list_orphan_blob_reclaims<S: StoragePort + ?Sized>(
         storage,
         r#"SELECT storage_key FROM "document_orphan_blob_reclaims"
            WHERE storage_key > ?1 ORDER BY storage_key ASC LIMIT ?2"#,
-        vec![
-            SqlValue::Text(after.unwrap_or_default().to_owned()),
-            SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+        binds![
+            after.unwrap_or_default(),
+            i64::try_from(limit).unwrap_or(i64::MAX)
         ],
         |row| req_text(row, QUEUE, "storage_key"),
     )

@@ -2,12 +2,12 @@
 
 use tearleads_core::canonical::StringSet;
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::history_types::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, decode_history_update,
 };
-use super::{RepoError, exec_sql, query_all, query_first, req_text, row_exists, text_binds};
+use super::{RepoError, TableRow, binds, exec_sql, query_all, req_text, row_exists, text_binds};
 
 /// Fetches a `document_history_checkpoints` row by `(app_kind, local_id)`.
 ///
@@ -18,26 +18,10 @@ pub fn get_history_checkpoint<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<Option<DocumentHistoryCheckpoint>, RepoError> {
-    query_first(
+    DocumentHistoryCheckpoint::first(
         storage,
-        r#"SELECT app_kind, local_id, snapshot, end_version_vector, revision, updated_at
-           FROM "document_history_checkpoints"
-           WHERE app_kind = ?1 AND local_id = ?2"#,
+        "WHERE app_kind = ?1 AND local_id = ?2",
         text_binds(&[app_kind, local_id]),
-        |row| {
-            Ok(DocumentHistoryCheckpoint {
-                app_kind: req_text(row, "document_history_checkpoints", "app_kind")?,
-                local_id: req_text(row, "document_history_checkpoints", "local_id")?,
-                snapshot: req_text(row, "document_history_checkpoints", "snapshot")?,
-                end_version_vector: req_text(
-                    row,
-                    "document_history_checkpoints",
-                    "end_version_vector",
-                )?,
-                revision: req_text(row, "document_history_checkpoints", "revision")?,
-                updated_at: req_text(row, "document_history_checkpoints", "updated_at")?,
-            })
-        },
     )
 }
 
@@ -94,11 +78,7 @@ pub fn list_history_tail_updates_bounded<S: StoragePort + ?Sized>(
     query_all(
         storage,
         sql,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
-        ],
+        binds![app_kind, local_id, i64::try_from(limit).unwrap_or(i64::MAX)],
         decode_history_update,
     )
 }

@@ -1,10 +1,10 @@
 //! Repository for `organization_policy_directories`, the verified local cache
 //! of immutable organization authority directory payloads.
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 use super::row_reader::RowReader;
-use super::{RepoError, exec_sql, opt_i64, run_in_savepoint, run_sql, text_binds};
+use super::{RepoError, binds, exec_sql, opt_i64, run_in_savepoint, run_sql, text_binds};
 
 /// Persisted verified organization directory payload row in
 /// `organization_policy_directories`.
@@ -44,12 +44,12 @@ pub fn write_organization_policy_directories<S: StoragePort + ?Sized>(
                    ON CONFLICT (organization_id, version, state_hash) DO UPDATE SET
                      payload_ciphertext_hash = excluded.payload_ciphertext_hash,
                      ciphertext = excluded.ciphertext"#,
-                vec![
-                    SqlValue::Text(row.organization_id.clone()),
-                    SqlValue::Integer(row.version),
-                    SqlValue::Text(row.state_hash.clone()),
-                    SqlValue::Text(row.payload_ciphertext_hash.clone()),
-                    SqlValue::Text(row.ciphertext.clone()),
+                binds![
+                    &row.organization_id,
+                    row.version,
+                    &row.state_hash,
+                    &row.payload_ciphertext_hash,
+                    &row.ciphertext
                 ],
             )?;
         }
@@ -85,11 +85,7 @@ pub fn read_organization_policy_directories_range<S: StoragePort + ?Sized>(
              AND version >= ?2
              AND version <= ?3
            ORDER BY version ASC, state_hash ASC"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Integer(min_version),
-            SqlValue::Integer(max_version),
-        ],
+        binds![organization_id, min_version, max_version],
     )?;
     let mut out = Vec::with_capacity(res.rows.len());
     for row in &res.rows {

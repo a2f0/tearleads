@@ -5,7 +5,7 @@
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{
-    RepoError, exec_sql, opt_text_bind, query_all, req_text, run_in_savepoint, run_sql, text_binds,
+    RepoError, binds, exec_sql, query_all, req_text, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Where a folder was listed, and when this device first saw it there.
@@ -126,12 +126,12 @@ pub fn return_container_to_signed_place<S: StoragePort + ?Sized>(
                  organization_id = ?2, parent_id = ?3, metadata_document_id = ?4, system_slot = ?5,
                  server_updated_at = NULL
                WHERE id = ?1"#,
-            vec![
-                SqlValue::Text(container_id.to_owned()),
-                SqlValue::Text(place.organization_id.clone()),
-                opt_text_bind(place.parent_id.as_deref()),
-                opt_text_bind(place.metadata_document_id.as_deref()),
-                opt_text_bind(place.system_slot.as_deref()),
+            binds![
+                container_id,
+                &place.organization_id,
+                &place.parent_id,
+                &place.metadata_document_id,
+                &place.system_slot
             ],
         )?;
         run_sql(
