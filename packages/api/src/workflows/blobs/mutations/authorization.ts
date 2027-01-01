@@ -113,8 +113,8 @@ async function verifyAttachmentAuthorizationProof(input: {
 
 /**
  * Resolves the one key that signed the attachment request, proves the
- * document authority it cites, and refuses an organization that cannot sync.
- * The queries share one transaction connection, so they run sequentially.
+ * document authority it cites, and refuses an organization that cannot sync,
+ * in that order.
  */
 export async function verifyAttachmentAuthorization(
   executor: DatabaseTransaction,
