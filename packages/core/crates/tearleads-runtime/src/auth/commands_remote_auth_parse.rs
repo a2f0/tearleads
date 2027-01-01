@@ -1,7 +1,5 @@
 //! Parameter types for `remoteAuthWorkflow` (secrets zeroized on drop).
 
-use std::fmt;
-
 use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_management::{DeviceFieldUpdate, DeviceMutationActor};
@@ -222,10 +220,4 @@ impl AuthWorkflowSpec {
     }
 }
 
-impl fmt::Debug for AuthWorkflowSpec {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AuthWorkflowSpec")
-            .field("operation", &self.operation_name())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| AuthWorkflowSpec { operation = it.operation_name() } }

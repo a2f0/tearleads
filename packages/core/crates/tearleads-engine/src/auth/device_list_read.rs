@@ -30,13 +30,7 @@ pub struct DeviceListRead {
     pub current_device_id: Option<String>,
 }
 
-impl std::fmt::Debug for DeviceListRead {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DeviceListRead")
-            .field("user_id", &self.user_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { DeviceListRead { user_id, .. } }
 
 enum DeviceListPhase {
     ReadingChain(Box<DeviceChainReadStep>),

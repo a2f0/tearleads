@@ -26,17 +26,10 @@ pub struct DeviceIdentityKeys {
     pub signing_fingerprint: String,
 }
 
-impl std::fmt::Debug for DeviceIdentityKeys {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DeviceIdentityKeys")
-            .field("user_id", &self.user_id)
-            .field("device_id", &self.device_id)
-            .field("signing_fingerprint", &self.signing_fingerprint)
-            .field("signing_public_key_len", &self.signing_public_key.len())
-            .field("signing_secret_key", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| DeviceIdentityKeys {
+    user_id, device_id, signing_fingerprint, signing_public_key_len = it.signing_public_key.len(),
+    signing_secret_key: "[REDACTED]", ..
+} }
 
 impl DeviceIdentityKeys {
     /// Generates a deterministic ML-DSA-87 identity from `rng`.

@@ -2,7 +2,6 @@
 //! reader shared by `export-matrix-secrets` and `export-keepass`.
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_client::projectors::project_document_state;
@@ -48,18 +47,10 @@ pub(crate) struct PulledDocumentSnapshot {
     pub(crate) attachment_count: usize,
 }
 
-impl fmt::Debug for PulledDocumentSnapshot {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PulledDocumentSnapshot")
-            .field("document_id", &self.document_id)
-            .field("kind", &self.kind)
-            .field("title", &self.title)
-            .field("fields_count", &self.fields.len())
-            .field("rows_count", &self.rows.len())
-            .field("attachment_count", &self.attachment_count)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| PulledDocumentSnapshot {
+    document_id, kind, title, fields_count = it.fields.len(), rows_count = it.rows.len(),
+    attachment_count
+} }
 
 /// Discovers and pulls every document across `subtree`, returning projected
 /// snapshots keyed by container ID (deduplicating repeated listings per folder

@@ -233,17 +233,9 @@ pub struct ApplyPulledPageInput<'a> {
     pub now_iso: &'a str,
 }
 
-impl std::fmt::Debug for ApplyPulledPageInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ApplyPulledPageInput")
-            .field("app_kind", &self.app_kind)
-            .field("local_id", &self.local_id)
-            .field("organization_id", &self.organization_id)
-            .field("own_peer_id", &self.own_peer_id)
-            .field("deks", &self.deks)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { ApplyPulledPageInput<'_> {
+    app_kind, local_id, organization_id, own_peer_id, deks, ..
+} }
 
 /// Verifies, decrypts, sequentially judges on a scratch `LoroDoc`, persists to
 /// SQLite, advances the processed cursor, and optionally materializes projections

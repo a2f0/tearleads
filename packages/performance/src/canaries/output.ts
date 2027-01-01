@@ -1,3 +1,4 @@
+import { isRecord } from "../jsonRecord";
 import type { TestCounts } from "../profileSummary";
 
 export type { TestCounts };
@@ -62,10 +63,6 @@ const budgetMarker = "[dual-pane-request-budget] ";
 const wsMarker = "[dual-pane-ws-metrics] ";
 const detailSuffix = " repeated-paths";
 const repeatedPathLine = /^\s*(\d+) (\S+ \S+)$/u;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function count(value: unknown, field: string): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0)

@@ -5,8 +5,6 @@
 //! the start with the answers it has so far. It stores each result as soon as it
 //! has one, so that a later run leaves it out.
 
-use std::fmt;
-
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, TransparencyTapeSnapshot};
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
@@ -153,16 +151,10 @@ impl OrganizationCheckOpState {
     }
 }
 
-impl fmt::Debug for OrganizationCheckOpState {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OrganizationCheckOpState")
-            .field("request_id", &self.request_id)
-            .field("check", &self.run.check)
-            .field("organization_id", &self.run.organization_id)
-            .field("answers", &self.run.answers.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| OrganizationCheckOpState {
+    request_id, check = it.run.check, organization_id = it.run.organization_id,
+    answers = it.run.answers.len(), ..
+} }
 
 impl WasmSyncRuntime {
     /// Starts a check. One with nothing to check sends nothing.

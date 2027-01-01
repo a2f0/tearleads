@@ -2,7 +2,6 @@
 //! timeout/offline settlement for `remoteAuthWorkflow`.
 
 use std::cell::Cell;
-use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
@@ -48,14 +47,7 @@ pub(crate) struct OpenPersonalOrgRotation {
     pub(crate) actor: OwnedDeviceActor,
 }
 
-impl fmt::Debug for OpenPersonalOrgRotation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OpenPersonalOrgRotation")
-            .field("user_id", &self.user_id)
-            .field("organization_id", &self.organization_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { OpenPersonalOrgRotation { user_id, organization_id, .. } }
 
 /// How the inline personal-org rotation of `RemoveDevice` ended.
 #[derive(Debug, Default)]

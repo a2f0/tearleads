@@ -46,10 +46,6 @@ interface JsonRoute<T> {
   readonly method: HttpMethod;
 }
 
-/** A status-bearing result collapsed to the plain methods' data-or-null. */
-export const dataOrNull = <T>(result: RequestResult<T>): T | null =>
-  result.ok ? result.data : null;
-
 const jsonBody = (body: unknown) =>
   body === undefined ? undefined : JSON.stringify(body);
 

@@ -3,8 +3,6 @@
 //! against signed manifests, checkpoints, group policies, and attachment
 //! signatures, and any keying refusal is recorded in `security_incidents`.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 use tearleads_core::canonical::StringSet;
@@ -85,13 +83,7 @@ pub struct ReadDocumentAccessStepMachine {
     refetched_for_torn_targets: bool,
 }
 
-impl fmt::Debug for ReadDocumentAccessStepMachine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ReadDocumentAccessStepMachine")
-            .field("document_id", &self.document_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { ReadDocumentAccessStepMachine { document_id, .. } }
 
 impl ReadDocumentAccessStepMachine {
     /// Prepares a verified read of `document_id`.

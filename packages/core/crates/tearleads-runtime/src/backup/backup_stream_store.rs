@@ -2,7 +2,6 @@
 //! `.tbu` v19 backup export and restore (`backup_stream_ops.rs`).
 
 use std::cell::RefCell;
-use std::fmt;
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
@@ -58,19 +57,10 @@ pub(crate) struct RestoreBackupSession {
     pub(crate) blob_encryption: InstalledBlobEncryption,
 }
 
-impl fmt::Debug for RestoreBackupSession {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RestoreBackupSession")
-            .field("has_password", &self.password.is_some())
-            .field("allow_unencrypted", &self.allow_unencrypted)
-            .field("trust_domain", &self.trust_domain)
-            .field("expected_total_bytes", &self.expected_total_bytes)
-            .field("chunk_count", &self.chunks.len())
-            .field("total_bytes_received", &self.total_bytes_received)
-            .field("blob_encryption", &self.blob_encryption)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| RestoreBackupSession {
+    has_password = it.password.is_some(), allow_unencrypted, trust_domain, expected_total_bytes,
+    chunk_count = it.chunks.len(), total_bytes_received, blob_encryption
+} }
 
 #[derive(Debug)]
 pub(crate) enum BackupStreamSession {

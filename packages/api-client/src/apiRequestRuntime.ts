@@ -45,7 +45,7 @@ import type {
   RequestResultOptions,
   ResponseRequestValidationFailureInput,
 } from "./types";
-import { privateRead } from "./types";
+import { dataOrNull, privateRead } from "./types";
 
 type ExpiredHandler = () => boolean | Promise<boolean>;
 type PaymentRequiredHandler = (organizationId: string | null) => void;
@@ -79,9 +79,7 @@ export class ApiRequestRuntime {
     this.baseUrl = normalizeApiBaseUrl(baseUrl);
     bindPrototypeMethods(this, ApiRequestRuntime.prototype);
     this.request = (...args) =>
-      this.makeRequestResult(...args).then((result) =>
-        result.ok ? result.data : null,
-      );
+      this.makeRequestResult(...args).then(dataOrNull);
     this.requestResult = this.makeRequestResult;
     this.responseRequest = sessionResponseRequest(
       this.makeResponseRequest,

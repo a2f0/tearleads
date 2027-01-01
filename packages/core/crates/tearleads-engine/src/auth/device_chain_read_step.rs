@@ -42,14 +42,7 @@ pub struct DeviceChainReadStep {
     restarts: u8,
 }
 
-impl std::fmt::Debug for DeviceChainReadStep {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DeviceChainReadStep")
-            .field("user_id", &self.user_id)
-            .field("restarts", &self.restarts)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { DeviceChainReadStep { user_id, restarts, .. } }
 
 /// What to record of `err`, the end of a read of the devices of `user_id`, if the server
 /// showed a second history of them, or none although this device has verified one. The read

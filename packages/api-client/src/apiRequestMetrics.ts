@@ -4,7 +4,7 @@ import {
   type ApiRequestDurationSummary,
   DurationSampleWindow,
 } from "./durationSampleWindow";
-import type { ApiServerTiming } from "./serverTiming";
+import { parseServerTiming } from "./serverTiming";
 
 export interface ApiRequestCounts {
   readonly total: number;
@@ -206,10 +206,14 @@ export class ApiRequestMetrics {
     };
   }
 
+  /**
+   * Counts a request and returns what ends it, given the response's
+   * `Server-Timing` header when it had one.
+   */
   begin(
     identity: string | null,
     operation: Pick<HttpOperation, "method" | "path">,
-  ): (outcome: Outcome, serverTiming?: ApiServerTiming | null) => void {
+  ): (outcome: Outcome, serverTimingHeader?: string | null) => void {
     const generation = this.generations.get(identity) ?? 0;
     const startedAt = this.now();
     const previous = this.getSnapshot(identity);
@@ -231,7 +235,7 @@ export class ApiRequestMetrics {
     // Reset replaces the scope's endpoints. Capture a generation independently
     // of snapshots, which are replaced for every concurrent request update.
     let completed = false;
-    return (outcome, serverTiming) => {
+    return (outcome, serverTimingHeader) => {
       if (completed) return;
       completed = true;
       if ((this.generations.get(identity) ?? 0) !== generation) return;
@@ -247,7 +251,7 @@ export class ApiRequestMetrics {
           identity,
           endpoint,
           this.now() - startedAt,
-          serverTiming,
+          serverTimingHeader,
         ),
         inFlight: endpoint.inFlight - 1,
         [outcome]: endpoint[outcome] + 1,
@@ -263,7 +267,7 @@ export class ApiRequestMetrics {
     identity: string | null,
     endpoint: ApiRequestEndpointCounts,
     elapsedMs: number,
-    serverTiming: ApiServerTiming | null | undefined,
+    serverTimingHeader: string | null | undefined,
   ): EndpointDurationSummaries {
     let byEndpoint = this.durations.get(identity);
     if (!byEndpoint) {
@@ -281,6 +285,7 @@ export class ApiRequestMetrics {
       byEndpoint.set(key, windows);
     }
     windows.duration.record(elapsedMs);
+    const serverTiming = parseServerTiming(serverTimingHeader);
     const serverMs = serverTiming?.totalMs;
     if (typeof serverMs === "number") windows.serverDuration.record(serverMs);
     const databaseMs = serverTiming?.databaseMs;

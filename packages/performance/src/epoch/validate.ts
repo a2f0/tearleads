@@ -1,3 +1,5 @@
+import { isRecord } from "../jsonRecord";
+
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -31,15 +33,11 @@ function readTypedArray<T>(
   });
 }
 
-export function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export function requireObject(
   value: unknown,
   label: string,
 ): Record<string, unknown> {
-  if (!isObject(value)) throw new Error(`Expected object for ${label}.`);
+  if (!isRecord(value)) throw new Error(`Expected object for ${label}.`);
   return value;
 }
 

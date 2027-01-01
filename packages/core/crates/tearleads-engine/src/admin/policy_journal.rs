@@ -180,14 +180,9 @@ pub struct JournalSigningKeypair<'a> {
     pub secret_key: &'a [u8],
 }
 
-impl std::fmt::Debug for JournalSigningKeypair<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("JournalSigningKeypair")
-            .field("public_key_len", &self.public_key.len())
-            .field("secret_key_len", &self.secret_key.len())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| JournalSigningKeypair<'_> {
+    public_key_len = it.public_key.len(), secret_key_len = it.secret_key.len()
+} }
 
 /// Durably claims `mutation` in `principal_mutation_journal` BEFORE sending any
 /// HTTP request, verifies the server's commit receipt, and clears the journal

@@ -246,19 +246,25 @@ export function renderSparklineSvg(
   return `<svg class="sparkline" viewBox="0 0 ${width} ${height}" aria-hidden="true"><path d="${path}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>`;
 }
 
-function renderCodebaseHitPoints(input: {
+/** One or two series over the same days, with what to call them. */
+interface CodebaseSeries {
   readonly dates: readonly string[];
   readonly primary: readonly number[];
   readonly secondary?: readonly number[];
   readonly primaryLabel: string;
   readonly secondaryLabel?: string;
   readonly unit: string;
+}
+
+interface CodebasePlot extends CodebaseSeries {
   readonly padLeft: number;
   readonly padTop: number;
   readonly innerW: number;
   readonly innerH: number;
   readonly maxValue: number;
-}): string {
+}
+
+function renderCodebaseHitPoints(input: CodebasePlot): string {
   const denom = Math.max(1, input.dates.length - 1);
   const sampleStep = Math.max(1, Math.floor(input.dates.length / 28));
   const hitIndices: number[] = [];
@@ -300,16 +306,12 @@ export function renderCodebaseSeriesKey(input: {
   return `<ul class="cb-key">${renderKeyEntry(PRIMARY_STROKE, input.primaryLabel)}${renderKeyEntry(SECONDARY_STROKE, input.secondaryLabel)}</ul>`;
 }
 
-export function renderCodebaseDualSvg(input: {
+interface CodebaseChart extends CodebaseSeries {
   readonly id: string;
-  readonly dates: readonly string[];
-  readonly primary: readonly number[];
-  readonly secondary?: readonly number[];
-  readonly primaryLabel: string;
-  readonly secondaryLabel?: string;
-  readonly unit: string;
   readonly milestones?: readonly UnifiedMilestone[];
-}): string {
+}
+
+export function renderCodebaseDualSvg(input: CodebaseChart): string {
   const width = 760;
   const height = 210;
   const padLeft = 10;
@@ -321,28 +323,19 @@ export function renderCodebaseDualSvg(input: {
   const maxValue =
     Math.max(1, ...input.primary, ...(input.secondary ?? [])) * 1.06;
 
+  const scale = [
+    width,
+    height,
+    padLeft,
+    padTop,
+    padBottom,
+    0,
+    maxValue,
+  ] as const;
   const toLine = (series: readonly number[]): string =>
-    buildSvgLinePath(
-      series,
-      width,
-      height,
-      padLeft,
-      padTop,
-      padBottom,
-      0,
-      maxValue,
-    );
+    buildSvgLinePath(series, ...scale);
   const toArea = (series: readonly number[]): string =>
-    buildSvgAreaPath(
-      series,
-      width,
-      height,
-      padLeft,
-      padTop,
-      padBottom,
-      0,
-      maxValue,
-    );
+    buildSvgAreaPath(series, ...scale);
 
   const hits = renderCodebaseHitPoints({
     ...input,

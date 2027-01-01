@@ -15,7 +15,7 @@ import {
   isPrincipalPolicyStaleErrorResponse,
 } from "@tearleads/validators/response";
 import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
-import type { RequestFailureHints } from "./types";
+import { type RequestFailureHints, requestFailureHintFields } from "./types";
 
 export type { RequestFailureHints };
 
@@ -134,27 +134,27 @@ export function carriedRekeyStageHintsField(
   };
 }
 
+type HintsToFill = {
+  -readonly [Field in keyof RequestFailureHints]: RequestFailureHints[Field];
+};
+
+function copyHint<Field extends keyof RequestFailureHints>(
+  from: RequestFailureHints,
+  to: HintsToFill,
+  field: Field,
+): void {
+  if (from[field]) {
+    to[field] = from[field];
+  }
+}
+
 /** A failure's recovery hints, each set only when its body carried it. */
 export function requestFailureHints(
   input: RequestFailureHints,
 ): RequestFailureHints {
-  return {
-    ...(input.blockingOrganizationIds
-      ? { blockingOrganizationIds: input.blockingOrganizationIds }
-      : {}),
-    ...(input.missingContainerIds
-      ? { missingContainerIds: input.missingContainerIds }
-      : {}),
-    ...(input.staleContainerIds
-      ? { staleContainerIds: input.staleContainerIds }
-      : {}),
-    ...(input.stalePrincipalHeads
-      ? { stalePrincipalHeads: input.stalePrincipalHeads }
-      : {}),
-    ...(input.requiredContainerIds
-      ? { requiredContainerIds: input.requiredContainerIds }
-      : {}),
-    ...(input.peerFrontiers ? { peerFrontiers: input.peerFrontiers } : {}),
-    ...(input.systemSlotTaken ? { systemSlotTaken: true } : {}),
-  };
+  const hints: HintsToFill = {};
+  for (const field of requestFailureHintFields) {
+    copyHint(input, hints, field);
+  }
+  return hints;
 }

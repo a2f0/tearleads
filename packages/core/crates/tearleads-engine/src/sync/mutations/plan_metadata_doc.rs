@@ -1,7 +1,5 @@
 //! Metadata document create plan paired with `POST /containers/with-metadata-document`.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use zeroize::Zeroizing;
@@ -46,15 +44,9 @@ pub struct MetadataDocumentCreatePlan {
     pub request: Value,
 }
 
-impl fmt::Debug for MetadataDocumentCreatePlan {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MetadataDocumentCreatePlan")
-            .field("document_id", &self.document_id)
-            .field("manifest_hash", &self.manifest_hash)
-            .field("document_dek", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { MetadataDocumentCreatePlan {
+    document_id, manifest_hash, document_dek: "[REDACTED]", ..
+} }
 
 /// Builds a signed epoch-1 metadata document create plan wrapped to `container_plan`.
 ///

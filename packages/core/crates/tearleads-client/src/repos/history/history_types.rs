@@ -277,9 +277,4 @@ pub struct MergedHistoryUpdate<'a> {
     pub partial_end_vv: &'a str,
 }
 
-impl std::fmt::Debug for MergedHistoryUpdate<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MergedHistoryUpdate")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { MergedHistoryUpdate<'_> { .. } }

@@ -5,6 +5,7 @@
  * against its own exact key set.
  */
 
+import { isRecord } from "../recordReaders";
 import {
   createExternalJsonLoader,
   expectArray,
@@ -15,7 +16,6 @@ import {
   expectNullableIso,
   expectNullableNonNegNumber,
   isRealCalendarDate,
-  isRecord,
   parseEffort,
   parseReviewer,
   parseRunCounts,

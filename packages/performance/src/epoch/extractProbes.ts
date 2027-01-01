@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { isRecord } from "../jsonRecord";
 import { median } from "../median";
 import { loadScenarioReport } from "../scenarios/report";
 import type {
@@ -11,7 +12,6 @@ import type {
   EpochScenariosMetrics,
 } from "./schema";
 import {
-  isObject,
   optionalPgBytesReturned,
   optionalReloadBytes,
   requireBoolean,
@@ -39,7 +39,7 @@ async function readCompleteProbeSummary(
 ): Promise<readonly Record<string, unknown>[]> {
   const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
   if (
-    !isObject(parsed) ||
+    !isRecord(parsed) ||
     Reflect.get(parsed, "scenario") !== expectedScenario
   ) {
     throw new Error(`${path} is not a ${expectedScenario} report.`);
@@ -63,10 +63,10 @@ async function readProbeMeasurements(
   path: string,
 ): Promise<readonly Record<string, unknown>[]> {
   const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-  const measurements = isObject(parsed)
+  const measurements = isRecord(parsed)
     ? Reflect.get(parsed, "measurements")
     : undefined;
-  return Array.isArray(measurements) ? measurements.filter(isObject) : [];
+  return Array.isArray(measurements) ? measurements.filter(isRecord) : [];
 }
 
 function medianMeasuredPgBytes(
@@ -77,7 +77,7 @@ function medianMeasuredPgBytes(
     .filter(matches)
     .map((measurement) => {
       const database = Reflect.get(measurement, "database");
-      return isObject(database)
+      return isRecord(database)
         ? Reflect.get(database, "bytesReturned")
         : undefined;
     })
@@ -164,14 +164,14 @@ export async function extractPlansMetrics(
   path: string,
 ): Promise<EpochPlansMetrics> {
   const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-  const summaryValue = isObject(parsed) ? Reflect.get(parsed, "summary") : null;
-  const plansValue = isObject(summaryValue)
+  const summaryValue = isRecord(parsed) ? Reflect.get(parsed, "summary") : null;
+  const plansValue = isRecord(summaryValue)
     ? Reflect.get(summaryValue, "plans")
     : null;
   if (
-    !isObject(parsed) ||
+    !isRecord(parsed) ||
     Reflect.get(parsed, "scenario") !== "postgres-query-plans" ||
-    !isObject(summaryValue) ||
+    !isRecord(summaryValue) ||
     !Array.isArray(plansValue)
   ) {
     throw new Error(`${path} is not a valid perf:plans report.`);
@@ -308,7 +308,7 @@ export async function extractHydrationMetrics(
 ): Promise<readonly EpochHydrationRow[]> {
   const summary = await readCompleteProbeSummary(path, "cold-folder-hydration");
   const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-  const optionsObj = isObject(parsed)
+  const optionsObj = isRecord(parsed)
     ? requireObject(Reflect.get(parsed, "options"), `${path} options`)
     : {};
   const fanout = requireFiniteNumber(optionsObj, "fanout", path);

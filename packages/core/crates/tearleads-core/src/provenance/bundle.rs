@@ -2,7 +2,6 @@
 //! cryptographic/transparency reports.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
 use zeroize::Zeroizing;
 
@@ -95,21 +94,11 @@ pub struct ProvenanceUpdateEntry {
     pub content_head: ProvenanceContentHead,
 }
 
-impl fmt::Debug for ProvenanceUpdateEntry {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ProvenanceUpdateEntry")
-            .field("update_id", &self.update_id)
-            .field("sequence", &self.sequence)
-            .field("created_at", &self.created_at)
-            .field(
-                "plaintext_base64",
-                &format_args!("<redacted {} chars>", self.plaintext_base64.len()),
-            )
-            .field("plaintext_hash", &self.plaintext_hash)
-            .field("content_head", &self.content_head)
-            .finish_non_exhaustive()
-    }
-}
+crate::debug_fields! { |it| ProvenanceUpdateEntry {
+    update_id, sequence, created_at,
+    plaintext_base64 = format_args!("<redacted {} chars>", it.plaintext_base64.len()),
+    plaintext_hash, content_head, ..
+} }
 
 /// Optional historical witnessed checkpoint bound to the bundle's latest
 /// witnessed checkpoint by an RFC 9162 consistency proof for tighter inclusion
@@ -162,30 +151,16 @@ pub struct ProvenanceBundle {
     pub transparency_proof: TransparencyProofEnvelope,
 }
 
-impl fmt::Debug for ProvenanceBundle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ProvenanceBundle")
-            .field("api_origin", &self.api_origin)
-            .field("document_id", &self.document_id)
-            .field("organization_id", &self.organization_id)
-            .field("exported_at", &self.exported_at)
-            .field("user_identities_len", &self.user_identities.len())
-            .field("principal_policies_len", &self.principal_policies.len())
-            .field("container_manifests_len", &self.container_manifests.len())
-            .field("document_manifests_len", &self.document_manifests.len())
-            .field("content_key_bundles_len", &self.content_key_bundles.len())
-            .field(
-                "content_keys",
-                &format_args!("<redacted {} epoch key(s)>", self.content_keys.len()),
-            )
-            .field("updates_len", &self.updates.len())
-            .field(
-                "historical_checkpoints_len",
-                &self.historical_checkpoints.len(),
-            )
-            .finish_non_exhaustive()
-    }
-}
+crate::debug_fields! { |it| ProvenanceBundle {
+    api_origin, document_id, organization_id, exported_at,
+    user_identities_len = it.user_identities.len(),
+    principal_policies_len = it.principal_policies.len(),
+    container_manifests_len = it.container_manifests.len(),
+    document_manifests_len = it.document_manifests.len(),
+    content_key_bundles_len = it.content_key_bundles.len(),
+    content_keys = format_args!("<redacted {} epoch key(s)>", it.content_keys.len()),
+    updates_len = it.updates.len(), historical_checkpoints_len = it.historical_checkpoints.len(), ..
+} }
 
 /// Policy options controlling `.tlproof` verification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,27 +262,12 @@ pub struct VerifiedUpdateCrypto {
     pub witnessed_upper_bound_unix_seconds: u64,
 }
 
-impl fmt::Debug for VerifiedUpdateCrypto {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VerifiedUpdateCrypto")
-            .field("update_id", &self.update_id)
-            .field("sequence", &self.sequence)
-            .field(
-                "plaintext_bytes",
-                &format_args!("<redacted {} bytes>", self.plaintext_bytes.len()),
-            )
-            .field("write_header_hash", &self.write_header_hash)
-            .field("writer_user_id", &self.writer_user_id)
-            .field("content_key_epoch", &self.content_key_epoch)
-            .field("transparency_log_id", &self.transparency_log_id)
-            .field("transparency_leaf_index", &self.transparency_leaf_index)
-            .field(
-                "witnessed_upper_bound_unix_seconds",
-                &self.witnessed_upper_bound_unix_seconds,
-            )
-            .finish_non_exhaustive()
-    }
-}
+crate::debug_fields! { |it| VerifiedUpdateCrypto {
+    update_id, sequence,
+    plaintext_bytes = format_args!("<redacted {} bytes>", it.plaintext_bytes.len()),
+    write_header_hash, writer_user_id, content_key_epoch, transparency_log_id,
+    transparency_leaf_index, witnessed_upper_bound_unix_seconds, ..
+} }
 
 /// Verified transparency log summary inside [`VerifiedCoreProvenance`].
 #[derive(Debug, Clone, PartialEq, Eq)]

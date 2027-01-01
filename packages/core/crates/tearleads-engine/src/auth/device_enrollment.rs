@@ -53,16 +53,10 @@ pub struct RootKeyMaterial {
     pub recovery_secret_key: Zeroizing<Vec<u8>>,
 }
 
-impl std::fmt::Debug for RootKeyMaterial {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RootKeyMaterial")
-            .field("signing_public_key_len", &self.signing_public_key.len())
-            .field("signing_secret_key", &"[REDACTED]")
-            .field("recovery_public_key_len", &self.recovery_public_key.len())
-            .field("recovery_secret_key", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| RootKeyMaterial {
+    signing_public_key_len = it.signing_public_key.len(), signing_secret_key: "[REDACTED]",
+    recovery_public_key_len = it.recovery_public_key.len(), recovery_secret_key: "[REDACTED]"
+} }
 
 /// Persisted result of [`enroll_user_device`].
 #[derive(Clone)]
@@ -123,11 +117,7 @@ pub struct EnrollUserDeviceInput<'a> {
     pub now_iso: &'a str,
 }
 
-super::impl_redacted_debug!(EnrollUserDeviceInput<'_>, "EnrollUserDeviceInput", |s| [
-    ("user_id", &s.user_id),
-    ("label", &s.label),
-    ("now_iso", &s.now_iso),
-]);
+tearleads_core::debug_fields! { EnrollUserDeviceInput<'_> { user_id, label, now_iso, .. } }
 
 /// Enrolls this install's device into the authenticated user's device chain
 /// using the root identity keys, with crash-safe `Pending -> Enrolled`
@@ -280,16 +270,10 @@ pub struct AuthoredGenesisDevice {
     pub bundle: AuthoredDeviceStateBundle,
 }
 
-impl std::fmt::Debug for AuthoredGenesisDevice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AuthoredGenesisDevice")
-            .field("device_id", &self.device_keys.device_id)
-            .field("version", &self.bundle.version)
-            .field("state_hash", &self.bundle.state_hash)
-            .field("epoch1_secret", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| AuthoredGenesisDevice {
+    device_id = it.device_keys.device_id, version = it.bundle.version,
+    state_hash = it.bundle.state_hash, epoch1_secret: "[REDACTED]"
+} }
 
 /// Generates a founding device keypair and epoch 1 user key secret and authors
 /// the genesis (v1) user device state bundle signed by `root_keys`.

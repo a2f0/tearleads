@@ -5,8 +5,6 @@
 //! `POST /containers/writer-projections/query` or
 //! `POST /documents/writer-projections/query` round trips.
 
-use std::fmt;
-
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -44,17 +42,11 @@ pub struct PrimedBootstrapProjections {
     pub group_secret_keys: Vec<(String, Zeroizing<Vec<u8>>)>,
 }
 
-impl fmt::Debug for PrimedBootstrapProjections {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PrimedBootstrapProjections")
-            .field("container_projections", &self.container_projections.len())
-            .field("document_projections", &self.document_projections.len())
-            .field("known_keks", &self.known_keks.len())
-            .field("group_policies", &self.group_policies.len())
-            .field("group_secret_keys", &self.group_secret_keys.len())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| PrimedBootstrapProjections {
+    container_projections = it.container_projections.len(),
+    document_projections = it.document_projections.len(), known_keks = it.known_keks.len(),
+    group_policies = it.group_policies.len(), group_secret_keys = it.group_secret_keys.len()
+} }
 
 impl PrimedBootstrapProjections {
     /// Installs all primed container/document projections, group policies, and KEKs into `exec`.

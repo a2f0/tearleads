@@ -28,9 +28,6 @@ pub mod validation;
 mod waiting_moves;
 mod waiting_work;
 
-#[cfg(test)]
-use std::fmt;
-
 use tearleads_client::backup::table::{BackupIndex, BackupTable};
 use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
 use tearleads_client::ports::PortError;
@@ -228,14 +225,9 @@ pub(crate) struct BackupBlobStreamEntry<'a> {
 }
 
 #[cfg(test)]
-impl fmt::Debug for BackupBlobStreamEntry<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("BackupBlobStreamEntry")
-            .field("storage_key", &self.storage_key)
-            .field("byte_length", &self.source.byte_length())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| BackupBlobStreamEntry<'_> {
+    storage_key, byte_length = it.source.byte_length()
+} }
 
 /// Formats the canonical `.tbu` backup filename from `created_at` and optional
 /// `signing_fingerprint` (matching `createBackupFileName`).

@@ -2,7 +2,6 @@
 //! `passcode` documents (`secretDocuments.ts` and `secretFiles.ts` parity).
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
@@ -52,17 +51,9 @@ pub(crate) struct RestoreDocumentSpec {
     pub(crate) source_id: String,
 }
 
-impl fmt::Debug for RestoreDocumentSpec {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RestoreDocumentSpec")
-            .field("folder_id", &self.folder_id)
-            .field("kind", &self.kind)
-            .field("fields_count", &self.fields.len())
-            .field("rows_count", &self.rows.len())
-            .field("source_id", &self.source_id)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| RestoreDocumentSpec {
+    folder_id, kind, fields_count = it.fields.len(), rows_count = it.rows.len(), source_id
+} }
 
 /// Snapshot of a pulled document needed by matrix-secrets export.
 #[derive(Clone, PartialEq, Eq)]
@@ -75,15 +66,9 @@ pub(crate) struct ExportSecretDocument {
     pub(crate) rows: Vec<BTreeMap<String, String>>,
 }
 
-impl fmt::Debug for ExportSecretDocument {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ExportSecretDocument")
-            .field("kind", &self.kind)
-            .field("fields_count", &self.fields.len())
-            .field("rows_count", &self.rows.len())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| ExportSecretDocument {
+    kind, fields_count = it.fields.len(), rows_count = it.rows.len()
+} }
 
 /// Result of converting a synced Tearleads document into an exported secret file.
 #[derive(Debug, Clone, PartialEq, Eq)]

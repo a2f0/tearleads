@@ -182,14 +182,9 @@ impl RemoteTapeSpec {
     }
 }
 
-impl fmt::Debug for RemoteTapeSpec {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RemoteTapeSpec")
-            .field("kind", &self.workflow_kind())
-            .field("operation", &self.operation_name())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| RemoteTapeSpec {
+    kind = it.workflow_kind(), operation = it.operation_name()
+} }
 
 /// Per-page state for step-driven `syncOrgReadModel` (zero SQLite replay).
 #[derive(Debug)]

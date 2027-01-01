@@ -6,8 +6,6 @@
 //! size stays flat while preventing swapped IDs or unvalidated JSON paths from
 //! crossing purge verification seams.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 
@@ -38,26 +36,12 @@ pub struct DocumentPurgeCommitContext<'a> {
     pub now_iso: &'a str,
 }
 
-impl fmt::Debug for DocumentPurgeCommitContext<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DocumentPurgeCommitContext")
-            .field("document_id", &self.document_id)
-            .field("organization_id", &self.organization_id)
-            .field("signer_public_key_len", &self.signer_public_key.len())
-            .field(
-                "authorizing_path_len",
-                &self.authorizing_path.as_slice().len(),
-            )
-            .field("has_principal_policies", &self.principal_policies.is_some())
-            .field(
-                "recreation_secret",
-                &self.recreation_secret.map(|_| "[REDACTED]"),
-            )
-            .field("app_kind", &self.app_kind)
-            .field("now_iso", &self.now_iso)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| DocumentPurgeCommitContext<'_> {
+    document_id, organization_id, signer_public_key_len = it.signer_public_key.len(),
+    authorizing_path_len = it.authorizing_path.as_slice().len(),
+    has_principal_policies = it.principal_policies.is_some(),
+    recreation_secret = it.recreation_secret.map(|_| "[REDACTED]"), app_kind, now_iso
+} }
 
 /// Inputs for committing a parsed [`super::purge_claim::PurgeClaim`].
 pub(in crate::sync) struct PurgeClaimCommitContext<'a> {

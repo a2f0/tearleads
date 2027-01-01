@@ -125,16 +125,10 @@ impl StagedGroupPolicyWarmup {
     }
 }
 
-impl std::fmt::Debug for StagedGroupPolicyWarmup {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("StagedGroupPolicyWarmup")
-            .field("policies", &self.policies.len())
-            .field("group_keys", &self.group_secret_keys_by_epoch_id.len())
-            .field("checkpoints", &self.checkpoints.len())
-            .field("authority_parents", &self.authority_parents.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| StagedGroupPolicyWarmup {
+    policies = it.policies.len(), group_keys = it.group_secret_keys_by_epoch_id.len(),
+    checkpoints = it.checkpoints.len(), authority_parents = it.authority_parents.len(), ..
+} }
 
 /// Persists staged policy checkpoints, organization ownership pins, verified
 /// policy bundles, and held signers of retained policies inside a transaction

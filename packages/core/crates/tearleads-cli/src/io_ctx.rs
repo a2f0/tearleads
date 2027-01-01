@@ -139,13 +139,7 @@ pub(crate) struct DerivedIdentity {
     pub(crate) keys: IdentityKeyPairs,
 }
 
-impl fmt::Debug for DerivedIdentity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DerivedIdentity")
-            .field("signing_fingerprint", &self.signing_fingerprint)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { DerivedIdentity { signing_fingerprint, .. } }
 
 /// Validates a 24-word English BIP-39 recovery key and derives its ML-DSA-87 +
 /// ML-KEM-1024 key pairs and SHA-256 signing fingerprint.

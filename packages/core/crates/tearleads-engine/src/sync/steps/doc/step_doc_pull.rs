@@ -1,7 +1,5 @@
 //! Resumable multi-page document pull sub-machine (`DrainPullPagesStep`).
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -93,14 +91,7 @@ pub(in crate::sync) struct DrainPullPagesStep {
     pub(in crate::sync) phase: PullPhase,
 }
 
-impl fmt::Debug for DrainPullPagesStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DrainPullPagesStep")
-            .field("local_id", &self.local_id)
-            .field("document_id", &self.document_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { DrainPullPagesStep { local_id, document_id, .. } }
 
 impl DrainPullPagesStep {
     #[must_use]

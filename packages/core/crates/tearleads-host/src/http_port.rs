@@ -2,7 +2,6 @@
 //! roots), HTTPS-only non-loopback enforcement, redirect blocking, response
 //! size caps, and defense-in-depth cross-origin `Authorization` header refusal.
 
-use std::fmt;
 use std::io::Read;
 use std::time::Duration;
 
@@ -56,14 +55,7 @@ pub struct NativeHttpPort {
     agent: ureq::Agent,
 }
 
-impl fmt::Debug for NativeHttpPort {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("NativeHttpPort")
-            .field("api_origin", &self.api_origin)
-            .field("max_response_bytes", &self.max_response_bytes)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { NativeHttpPort { api_origin, max_response_bytes, .. } }
 
 fn apply_headers<B>(
     mut builder: ureq::RequestBuilder<B>,

@@ -2,7 +2,6 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
@@ -222,18 +221,11 @@ impl ContainerMutationContext<'_> {
     }
 }
 
-impl fmt::Debug for ContainerMutationContext<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerMutationContext")
-            .field("author", &self.author)
-            .field("caller_keys", &self.caller_keys)
-            .field("user_targets_count", &self.user_targets.len())
-            .field("group_policies_count", &self.group_policies.len())
-            .field("signer_public_keys_count", &self.signer_public_keys.len())
-            .field("now_iso", &self.now_iso)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| ContainerMutationContext<'_> {
+    author, caller_keys, user_targets_count = it.user_targets.len(),
+    group_policies_count = it.group_policies.len(),
+    signer_public_keys_count = it.signer_public_keys.len(), now_iso
+} }
 
 /// Fetches one container and accepts it, like
 /// [`accept_container_projection`].

@@ -1,5 +1,6 @@
 import os from "node:os";
 import type { PoolConfig } from "pg";
+import { readEnvironmentValue } from "./environmentValues";
 import { createWorkersPostgresStream } from "./workersPostgresSocket";
 
 export interface ApiDatabaseEnv {
@@ -76,19 +77,6 @@ function readPostgresPoolSizing(
   };
 }
 
-function getEnvValue(
-  env: ApiDatabaseEnv,
-  keys: readonly string[],
-): string | undefined {
-  for (const key of keys) {
-    const value = env[key];
-    if (value && value.trim().length > 0) {
-      return value.trim();
-    }
-  }
-  return undefined;
-}
-
 function parsePort(value: string | undefined): number | undefined {
   if (!value) {
     return undefined;
@@ -105,7 +93,7 @@ function isDevMode(env: ApiDatabaseEnv): boolean {
 }
 
 function getCurrentUser(env: ApiDatabaseEnv): string | undefined {
-  const envUser = getEnvValue(env, ["USER", "LOGNAME"]);
+  const envUser = readEnvironmentValue(env, "USER", "LOGNAME");
   if (envUser) {
     return envUser;
   }
@@ -156,7 +144,7 @@ function requirePostgresEnv(
   key: string,
   missing: string[],
 ): string {
-  const value = getEnvValue(env, [key]);
+  const value = readEnvironmentValue(env, key);
   if (value) {
     return value;
   }
@@ -187,7 +175,7 @@ export function createPostgresPoolConfig(
 ): PoolConfig {
   const ssl = readPostgresSslConfig(env);
   const poolSizing = readPostgresPoolSizing(env, options);
-  const databaseUrl = getEnvValue(env, databaseUrlKeys);
+  const databaseUrl = readEnvironmentValue(env, ...databaseUrlKeys);
   if (databaseUrl) {
     return {
       connectionString: databaseUrl,
@@ -230,11 +218,13 @@ function readRequiredConnection(env: ApiDatabaseEnv): PoolConfig {
 
 function readDevConnection(env: ApiDatabaseEnv): PoolConfig {
   const defaults = getPostgresDevDefaults(env);
-  const host = getEnvValue(env, hostKeys) ?? defaults.host;
-  const port = parsePort(getEnvValue(env, portKeys)) ?? defaults.port;
-  const user = getEnvValue(env, userKeys) ?? defaults.user;
-  const password = getEnvValue(env, passwordKeys);
-  const database = getEnvValue(env, databaseKeys) ?? defaults.database;
+  const host = readEnvironmentValue(env, ...hostKeys) ?? defaults.host;
+  const port =
+    parsePort(readEnvironmentValue(env, ...portKeys)) ?? defaults.port;
+  const user = readEnvironmentValue(env, ...userKeys) ?? defaults.user;
+  const password = readEnvironmentValue(env, ...passwordKeys);
+  const database =
+    readEnvironmentValue(env, ...databaseKeys) ?? defaults.database;
 
   return {
     ...(host ? { host } : {}),

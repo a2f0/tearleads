@@ -9,8 +9,6 @@
 //! proof stays unproven, which an honest person can cause as well. If one commits
 //! to another key, the server has made the person up.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::identity_pins::{
@@ -143,13 +141,7 @@ pub(in crate::sync) struct VouchForSignersStep {
     phase: Phase,
 }
 
-impl fmt::Debug for VouchForSignersStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VouchForSignersStep")
-            .field("remaining", &self.people.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| VouchForSignersStep { remaining = it.people.len(), .. } }
 
 impl VouchForSignersStep {
     /// `verified` holds folder states that this device has verified.

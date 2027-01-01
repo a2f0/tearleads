@@ -131,18 +131,9 @@ pub struct SeedContinuityLocalInput<'a> {
     pub sync_mode: LocalSeedSyncMode,
 }
 
-impl std::fmt::Debug for SeedContinuityLocalInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SeedContinuityLocalInput")
-            .field("organization_id", &self.organization_id)
-            .field("root_id", &self.root_id)
-            .field("writer_user_id", &self.writer_user_id)
-            .field("reference_date", &self.reference_date)
-            .field("apply_member_additions", &self.apply_member_additions)
-            .field("sync_mode", &self.sync_mode)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { SeedContinuityLocalInput<'_> {
+    organization_id, root_id, writer_user_id, reference_date, apply_member_additions, sync_mode, ..
+} }
 
 /// Summary returned by [`seed_continuity_local`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

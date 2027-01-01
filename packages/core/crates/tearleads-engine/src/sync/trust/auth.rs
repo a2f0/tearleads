@@ -58,21 +58,11 @@ pub struct AuthenticateOptions<'a> {
     pub two_factor_device_token: Option<&'a str>,
 }
 
-impl std::fmt::Debug for AuthenticateOptions<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AuthenticateOptions")
-            .field("user_id", &self.user_id)
-            .field("challenge_hex", &self.challenge_hex.map(|_| "[PRESENT]"))
-            .field("two_factor", &self.two_factor)
-            .field("remember_device", &self.remember_device)
-            .field("single_use_device_token", &self.single_use_device_token)
-            .field(
-                "two_factor_device_token",
-                &self.two_factor_device_token.map(|_| "[REDACTED]"),
-            )
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| AuthenticateOptions<'_> {
+    user_id, challenge_hex = it.challenge_hex.map(|_| "[PRESENT]"), two_factor, remember_device,
+    single_use_device_token,
+    two_factor_device_token = it.two_factor_device_token.map(|_| "[REDACTED]")
+} }
 
 /// Result returned by [`authenticate_with_signing_key`].
 #[derive(Clone, PartialEq, Eq)]
@@ -93,25 +83,11 @@ pub struct AuthenticatedSession {
     pub user_device_head_state_hash: Option<String>,
 }
 
-impl std::fmt::Debug for AuthenticatedSession {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AuthenticatedSession")
-            .field("session", &self.session)
-            .field("organization_id", &self.organization_id)
-            .field("root_container_id", &self.root_container_id)
-            .field("is_root", &self.is_root)
-            .field(
-                "two_factor_device_token",
-                &self.two_factor_device_token.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("user_device_head_version", &self.user_device_head_version)
-            .field(
-                "user_device_head_state_hash",
-                &self.user_device_head_state_hash,
-            )
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| AuthenticatedSession {
+    session, organization_id, root_container_id, is_root,
+    two_factor_device_token = it.two_factor_device_token.as_ref().map(|_| "[REDACTED]"),
+    user_device_head_version, user_device_head_state_hash
+} }
 
 /// Executes the two-step ML-DSA-87 challenge-response login (`POST /auth/challenge`
 /// -> domain-separated `tearleads.auth.challenge.v2` signature -> `POST /auth/verify`)

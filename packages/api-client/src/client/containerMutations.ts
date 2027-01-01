@@ -32,8 +32,12 @@ import {
   containerRevoke,
   containerShare,
 } from "../routes/containers/mutations";
-import type { RequestResult, RequestResultOptions } from "../types";
-import { type ApiClientContext, dataOrNull } from "./apiClientContext";
+import {
+  dataOrNull,
+  type RequestResult,
+  type RequestResultOptions,
+} from "../types";
+import type { ApiClientContext } from "./apiClientContext";
 import type { ApiClientSelf } from "./apiClientSelf";
 import { bindOneArgOp, bindTwoArgOp } from "./operationBinders";
 

@@ -6,6 +6,7 @@
 
 #[macro_use]
 mod names;
+mod debug_fields;
 
 /// Canonical JSON, domain-separated framing, and signer names.
 pub mod canonical;

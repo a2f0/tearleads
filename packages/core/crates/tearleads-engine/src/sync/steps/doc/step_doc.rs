@@ -5,7 +5,6 @@
 //! Each HTTP boundary pauses cleanly with [`SyncStepProgress::NeedHttp`] without
 //! ever replaying SQLite savepoints or CSPRNG nonces.
 
-use std::fmt;
 use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
@@ -143,16 +142,9 @@ pub struct DocumentSyncStepMachine {
     pub(in crate::sync) phase: DocSyncPhase,
 }
 
-impl fmt::Debug for DocumentSyncStepMachine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DocumentSyncStepMachine")
-            .field("app_kind", &self.app_kind)
-            .field("local_id", &self.local_id)
-            .field("document_id", &self.document_id)
-            .field("pass_count", &self.pass_count)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { DocumentSyncStepMachine {
+    app_kind, local_id, document_id, pass_count, ..
+} }
 
 impl DocumentSyncStepMachine {
     /// Creates a new resumable `DocumentSync` step machine for `(app_kind, local_id, document_id)`.

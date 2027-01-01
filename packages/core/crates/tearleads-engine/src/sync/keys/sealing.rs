@@ -1,8 +1,6 @@
 //! The steps that user, container and document keys share: how a keyring is laid
 //! out, how a secret is sealed and opened again, and how reused keys are found.
 
-use core::fmt;
-
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
@@ -139,15 +137,7 @@ pub(crate) struct EpochKey<'a> {
     pub key: &'a [u8; 32],
 }
 
-impl fmt::Debug for EpochKey<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EpochKey")
-            .field("epoch", &self.epoch)
-            .field("name", &self.name)
-            .field("key", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { EpochKey<'_> { epoch, name, key: "[REDACTED]" } }
 
 /// What a predecessor bridge is sealed from: the key of one epoch of a document
 /// or container, to be wrapped under the key of the next epoch.

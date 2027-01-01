@@ -4,7 +4,6 @@
 //! `HeldProjectionCitations`.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::fmt;
 
 use serde_json::{Map, Value};
 use tearleads_core::hash::sha256_bytes;
@@ -171,16 +170,9 @@ pub(crate) struct StoredSensitiveWorkflowResult {
     pub(crate) payload_json: Zeroizing<Vec<u8>>,
 }
 
-impl fmt::Debug for StoredSensitiveWorkflowResult {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StoredSensitiveWorkflowResult")
-            .field("workflow_id", &self.workflow_id)
-            .field("kind", &self.kind)
-            .field("operation", &self.operation)
-            .field("payload_bytes", &self.payload_json.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| StoredSensitiveWorkflowResult {
+    workflow_id, kind, operation, payload_bytes = it.payload_json.len(), ..
+} }
 
 /// Metadata passed when finalizing a completed remote workflow result.
 #[derive(Clone, Copy)]

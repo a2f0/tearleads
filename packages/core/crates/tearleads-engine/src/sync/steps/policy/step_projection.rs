@@ -3,7 +3,6 @@
 //! with held-citation decode & verify eviction retry, on-demand peer user chain
 //! warming, and staged group principal policy warming.
 
-use std::fmt;
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -97,14 +96,7 @@ pub(crate) struct FetchVerifiedProjectionStep {
     known_holds: Vec<ContainerDocumentTombstoneHold>,
 }
 
-impl fmt::Debug for FetchVerifiedProjectionStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FetchVerifiedProjectionStep")
-            .field("target", &self.target)
-            .field("attempt", &self.attempt)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { FetchVerifiedProjectionStep { target, attempt, .. } }
 
 pub(in crate::sync) fn is_checkpoint_conflict(err: &SyncError) -> bool {
     matches!(

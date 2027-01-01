@@ -1,7 +1,6 @@
 //! Container KEK recipient wrap builders, KEK path unwrapping, author path
 //! access enforcement, and signed-lineage history collection.
 
-use std::fmt;
 use tearleads_core::canonical::StringMap;
 
 use serde_json::Value;
@@ -192,26 +191,10 @@ pub struct CallerUnwrapKeys {
     pub group_secret_keys_by_epoch_id: tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>,
 }
 
-impl fmt::Debug for CallerUnwrapKeys {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CallerUnwrapKeys")
-            .field(
-                "user_key_fingerprints",
-                &self
-                    .user_secret_keys_by_fingerprint
-                    .keys()
-                    .collect::<Vec<_>>(),
-            )
-            .field(
-                "group_key_epoch_ids",
-                &self
-                    .group_secret_keys_by_epoch_id
-                    .keys()
-                    .collect::<Vec<_>>(),
-            )
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| CallerUnwrapKeys {
+    user_key_fingerprints = it.user_secret_keys_by_fingerprint.keys().collect::<Vec<_>>(),
+    group_key_epoch_ids = it.group_secret_keys_by_epoch_id.keys().collect::<Vec<_>>()
+} }
 
 /// Verifies that `parent_public_key_b64` matches the ML-KEM-1024 public key
 /// deterministically derived from `unwrapped_keks[parent_key_epoch_id]` when

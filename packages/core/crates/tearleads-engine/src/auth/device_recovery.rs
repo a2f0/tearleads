@@ -49,22 +49,11 @@ pub struct SeedPhraseRecoveryOptions<'a> {
     pub found_removed: Option<&'a Cell<Option<String>>>,
 }
 
-impl std::fmt::Debug for SeedPhraseRecoveryOptions<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SeedPhraseRecoveryOptions")
-            .field("label", &self.label)
-            .field("descriptor", &self.descriptor)
-            .field("remove_other_devices", &self.remove_other_devices)
-            .field("two_factor", &self.two_factor)
-            .field("remember_device", &self.remember_device)
-            .field(
-                "two_factor_device_token",
-                &self.two_factor_device_token.map(|_| "[REDACTED]"),
-            )
-            .field("expected_root_fingerprint", &self.expected_root_fingerprint)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| SeedPhraseRecoveryOptions<'_> {
+    label, descriptor, remove_other_devices, two_factor, remember_device,
+    two_factor_device_token = it.two_factor_device_token.map(|_| "[REDACTED]"),
+    expected_root_fingerprint, ..
+} }
 
 /// Successful recovery payload carried inside [`SeedPhraseRecoveryOutcome::Recovered`].
 #[derive(Clone)]
@@ -89,27 +78,11 @@ pub struct RecoveredIdentityOutcome {
     pub key_epoch_secrets: Vec<Zeroizing<[u8; 32]>>,
 }
 
-impl std::fmt::Debug for RecoveredIdentityOutcome {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RecoveredIdentityOutcome")
-            .field("user_id", &self.authenticated.session.user_id)
-            .field("device_id", &self.enrollment.device_id)
-            .field("chain_version", &self.chain_version)
-            .field("chain_state_hash", &self.chain_state_hash)
-            .field("key_epoch", &self.key_epoch)
-            .field("removed_device_count", &self.removed_device_count)
-            .field(
-                "root_signing_key_fingerprint",
-                &self.root_signing_key_fingerprint,
-            )
-            .field(
-                "root_recovery_key_fingerprint",
-                &self.root_recovery_key_fingerprint,
-            )
-            .field("epoch_count", &self.key_epoch_secrets.len())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| RecoveredIdentityOutcome {
+    user_id = it.authenticated.session.user_id, device_id = it.enrollment.device_id, chain_version,
+    chain_state_hash, key_epoch, removed_device_count, root_signing_key_fingerprint,
+    root_recovery_key_fingerprint, epoch_count = it.key_epoch_secrets.len()
+} }
 
 /// Outcome of [`recover_with_seed_phrase`].
 #[derive(Clone)]

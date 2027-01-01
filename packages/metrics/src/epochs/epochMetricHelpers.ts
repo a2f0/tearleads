@@ -3,6 +3,8 @@
  * `packages/metrics`. Kept free of `as` casts to satisfy `lint:package-assertions`.
  */
 
+import { field, isRecord } from "../recordReaders";
+
 export type MetricDirection = "lower-is-better" | "neutral";
 
 export type DimensionName =
@@ -48,10 +50,6 @@ export interface MetricSpec {
   ) => readonly [number, number] | undefined;
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function num(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value)
     ? value
@@ -94,13 +92,6 @@ function pickBestRecord(
   }
   if (matched.length === 0) return undefined;
   return matched.sort(compare)[0];
-}
-
-export function field(
-  row: Record<string, unknown> | undefined,
-  key: string,
-): unknown {
-  return row ? row[key] : undefined;
 }
 
 export function fieldNum(

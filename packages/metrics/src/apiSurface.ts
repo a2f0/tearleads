@@ -7,6 +7,13 @@
 
 import { readFile } from "node:fs/promises";
 import { compareEndpoints, isEndpoint } from "./apiSurfaceLogic";
+import {
+  isRecord,
+  requireIsoDate,
+  requireNonNegativeInt,
+  requireRecord,
+  requireString,
+} from "./recordReaders";
 
 export const API_SURFACE_SCHEMA_VERSION = 1 as const;
 
@@ -30,17 +37,6 @@ export interface ResolvedApiSurfaceDay extends ApiSurfaceDay {
   readonly endpointList: readonly string[];
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function requireString(value: unknown, path: string): string {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new Error(`Expected non-empty string at ${path}`);
-  }
-  return value;
-}
-
 function requireEndpointList(value: unknown, path: string): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new Error(`Expected array at ${path}`);
@@ -62,22 +58,13 @@ function requireEndpointList(value: unknown, path: string): string[] {
 
 function parseDay(value: unknown, index: number): ApiSurfaceDay {
   const path = `days[${index}]`;
-  if (!isRecord(value)) throw new Error(`Expected object at ${path}`);
-  const { date: rawDate, revision, endpoints, added, removed } = value;
-  const date = requireString(rawDate, `${path}.date`);
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) {
-    throw new Error(`Invalid ISO date at ${path}.date: ${date}`);
-  }
-  if (
-    typeof endpoints !== "number" ||
-    !Number.isInteger(endpoints) ||
-    endpoints < 0
-  ) {
-    throw new Error(`Expected non-negative integer at ${path}.endpoints`);
-  }
+  const record = requireRecord(value, path);
+  const date = requireIsoDate(record, path);
+  const { endpoints: rawEndpoints, added, removed } = record;
+  const endpoints = requireNonNegativeInt(rawEndpoints, `${path}.endpoints`);
   return {
     date,
-    revision: requireString(revision, `${path}.revision`),
+    revision: requireString(record, "revision", path),
     endpoints,
     added: requireEndpointList(added, `${path}.added`),
     removed: requireEndpointList(removed, `${path}.removed`),
@@ -140,7 +127,7 @@ export function parseApiSurfaceHistory(text: string): ApiSurfaceHistory {
   if (!isRecord(parsed)) {
     throw new Error("Expected API surface history to be a JSON object.");
   }
-  const { schemaVersion, generatedAt, days: rawDays } = parsed;
+  const { schemaVersion, days: rawDays } = parsed;
   if (schemaVersion !== API_SURFACE_SCHEMA_VERSION) {
     throw new Error(
       `Unsupported API surface schemaVersion: ${String(schemaVersion)}`,
@@ -151,7 +138,7 @@ export function parseApiSurfaceHistory(text: string): ApiSurfaceHistory {
   resolveApiSurfaceDays(days);
   return {
     schemaVersion: API_SURFACE_SCHEMA_VERSION,
-    generatedAt: requireString(generatedAt, "root.generatedAt"),
+    generatedAt: requireString(parsed, "generatedAt", "root"),
     days,
   };
 }

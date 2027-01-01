@@ -11,10 +11,11 @@ import {
   type JsonOperationResponseEnvelope,
 } from "./operationResponse";
 import { requireOperationTransportSurface } from "./operationTransportSurface";
-import type {
-  OperationResponseRequestFn,
-  RequestResult,
-  RequestResultOptions,
+import {
+  dataOrNull,
+  type OperationResponseRequestFn,
+  type RequestResult,
+  type RequestResultOptions,
 } from "./types";
 
 export interface RuntimeOperationRequestInput {
@@ -291,13 +292,11 @@ export function createJsonOperationTransport(
 
   return {
     async request(operation, input, options) {
-      const result = await requestResult(operation, input, options);
-      return result.ok ? result.data : null;
+      return dataOrNull(await requestResult(operation, input, options));
     },
     requestResult,
     async requestResponse(operation, input, options) {
-      const result = await requestResponseResult(operation, input, options);
-      return result.ok ? result.data : null;
+      return dataOrNull(await requestResponseResult(operation, input, options));
     },
     requestResponseResult,
   };
