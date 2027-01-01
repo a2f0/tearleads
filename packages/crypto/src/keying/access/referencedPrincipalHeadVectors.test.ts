@@ -1,8 +1,12 @@
 import { test } from "bun:test";
-import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
+import {
+  fieldProbeCases,
+  namedCases,
+} from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
+  recordedFrom,
 } from "../core/keyingVectors.testFixtures";
 import {
   normalizeReferencedPrincipalHead,
@@ -123,17 +127,9 @@ const LISTS: readonly (readonly [string, readonly unknown[]])[] = [
 ];
 
 const cases: KeyingVectorCase[] = [
-  ...HEADS.map(([name, value]) => ({
-    name: `${ONE} of ${name}`,
-    op: ONE,
-    args: { value },
-  })),
+  ...namedCases(ONE, HEADS, (value) => ({ value })),
   ...fieldProbeCases(ONE, "value", head),
-  ...LISTS.map(([name, values]) => ({
-    name: `${MANY} of ${name}`,
-    op: MANY,
-    args: { values },
-  })),
+  ...namedCases(MANY, LISTS, (values) => ({ values })),
 ];
 
 test("referenced principal heads answer as their recorded vectors say", async () => {
@@ -141,8 +137,7 @@ test("referenced principal heads answer as their recorded vectors say", async ()
     "container/referenced_principal_heads.jsonl",
     [
       "normalizeReferencedPrincipalHead and normalizeReferencedPrincipalHeads.",
-      "Recorded from packages/crypto/src/keying/access at 30a318fc7,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("access", "30a318fc7"),
     ],
     cases,
     {

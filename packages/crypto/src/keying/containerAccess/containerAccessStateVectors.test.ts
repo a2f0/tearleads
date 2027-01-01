@@ -1,8 +1,12 @@
 import { test } from "bun:test";
-import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
+import {
+  fieldProbeCases,
+  namedCases,
+} from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
+  recordedFrom,
 } from "../core/keyingVectors.testFixtures";
 import {
   computeContainerAccessKeyTargetHash,
@@ -35,6 +39,16 @@ const state = {
   directGrants: [grant("user", "alice"), grant("group", "group-1", "write")],
   referencedPrincipalHeads: [groupHead("group-1")],
 };
+
+/** The state with the heads of these groups and users for its own. */
+const withHeads = (
+  groupIds: readonly string[],
+  userIds: readonly string[],
+) => ({
+  ...state,
+  referencedPrincipalHeads: groupIds.map((id) => groupHead(id)),
+  referencedUserDeviceHeads: userIds.map((id) => userHead(id)),
+});
 
 const child = {
   ...state,
@@ -144,11 +158,7 @@ const STATES: readonly (readonly [string, unknown])[] = [
   ],
   [
     "a repeated user head and a missing principal head",
-    {
-      ...state,
-      referencedPrincipalHeads: [],
-      referencedUserDeviceHeads: [userHead("alice"), userHead("alice")],
-    },
+    withHeads([], ["alice", "alice"]),
   ],
   [
     "a missing principal head and a wrong version",
@@ -156,42 +166,19 @@ const STATES: readonly (readonly [string, unknown])[] = [
   ],
   [
     "a principal head without a grant",
-    {
-      ...state,
-      referencedPrincipalHeads: [groupHead("group-1"), groupHead("group-2")],
-    },
+    withHeads(["group-1", "group-2"], ["alice"]),
   ],
-  [
-    "a missing and a spare principal head",
-    { ...state, referencedPrincipalHeads: [groupHead("group-2")] },
-  ],
+  ["a missing and a spare principal head", withHeads(["group-2"], ["alice"])],
   [
     "a spare principal head and a missing user head",
-    {
-      ...state,
-      referencedPrincipalHeads: [groupHead("group-1"), groupHead("group-2")],
-      referencedUserDeviceHeads: [],
-    },
+    withHeads(["group-1", "group-2"], []),
   ],
-  ["a missing user head", { ...state, referencedUserDeviceHeads: [] }],
-  [
-    "a user head without a grant",
-    {
-      ...state,
-      referencedUserDeviceHeads: [userHead("alice"), userHead("bob")],
-    },
-  ],
-  [
-    "a missing and a spare user head",
-    { ...state, referencedUserDeviceHeads: [userHead("bob")] },
-  ],
+  ["a missing user head", withHeads(["group-1"], [])],
+  ["a user head without a grant", withHeads(["group-1"], ["alice", "bob"])],
+  ["a missing and a spare user head", withHeads(["group-1"], ["bob"])],
   [
     "a spare user head and a wrong version",
-    {
-      ...state,
-      referencedUserDeviceHeads: [userHead("alice"), userHead("bob")],
-      version: 2,
-    },
+    { ...withHeads(["group-1"], ["alice", "bob"]), version: 2 },
   ],
   [
     "a group and a user of one id",
@@ -315,26 +302,14 @@ const KEY_STATES: readonly (readonly [string, unknown])[] = [
 ];
 
 const cases: KeyingVectorCase[] = [
-  ...STATES.map(([name, value]) => ({
-    name: `${DERIVE} of ${name}`,
-    op: DERIVE,
-    args: { state: value },
-  })),
+  ...namedCases(DERIVE, STATES, (value) => ({ state: value })),
   ...fieldProbeCases(DERIVE, "state", state),
-  ...GRANT_LISTS.map(([name, grants]) => ({
-    name: `${GRANTS} of ${name}`,
-    op: GRANTS,
-    args: { grants },
-  })),
+  ...namedCases(GRANTS, GRANT_LISTS, (grants) => ({ grants })),
   ...fieldProbeCases(GRANTS, "grant", grant("user", "alice")).map((probe) => ({
     ...probe,
     args: { grants: Object.values(probe.args) },
   })),
-  ...KEY_STATES.map(([name, keyState]) => ({
-    name: `${KEY} of ${name}`,
-    op: KEY,
-    args: { keyState },
-  })),
+  ...namedCases(KEY, KEY_STATES, (keyState) => ({ keyState })),
   ...fieldProbeCases(KEY, "keyState", {
     containerKeyEpochId: "key-epoch-1",
     containerKeyPublicKey: KEY_1,
@@ -347,8 +322,7 @@ test("container access states answer as their recorded vectors say", async () =>
     [
       "deriveContainerAccessManifest, computeContainerDirectGrantRoot, and",
       "computeContainerAccessKeyTargetHash.",
-      "Recorded from packages/crypto/src/keying/containerAccess at f048d88be,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("containerAccess", "f048d88be"),
     ],
     cases,
     {

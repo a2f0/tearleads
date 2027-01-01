@@ -5,7 +5,10 @@ import {
   ORGANIZATION,
   verified,
 } from "../containerAccess/containerAccessVectors.testFixtures";
-import { expectVerifierVectorFile } from "../core/keyingVectors.testFixtures";
+import {
+  expectVerifierVectorFile,
+  recordedFrom,
+} from "../core/keyingVectors.testFixtures";
 import { documentPurgeEvidence } from "./documentAccessEvidence";
 import {
   CHILD,
@@ -283,8 +286,7 @@ test("document purge events answer as their recorded vectors say", async () => {
       "verifyDocumentPurgeEvent, which answers true for an event it accepts.",
       "`input` is what the verifier is handed and `crossing` what of it the",
       "core reads.",
-      "Recorded from packages/crypto/src/keying/documentAccess at c03bd462e,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("documentAccess", "c03bd462e"),
     ],
     OP,
     SCENES,

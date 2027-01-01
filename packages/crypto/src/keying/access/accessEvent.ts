@@ -9,7 +9,11 @@ import {
 } from "../core/canonical";
 import type { KeyingCanonicalJson } from "../core/canonicalJsonTypes";
 import { containerKeyingClient } from "../core/containerKeyingClient";
-import { digestHex, settleKeyingOutcome } from "../core/coreKeying";
+import {
+  assertSignatureChecked,
+  digestHex,
+  settleKeyingOutcome,
+} from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
@@ -48,28 +52,8 @@ export { normalizeReferencedPrincipalHead } from "./referencedPrincipalHead";
  */
 const EVENT_BOUND = listArtifactBound("access event");
 
-/**
- * An event is accepted only on a signature under its signer's key. The core
- * names that signature as its one obligation; an acceptance that named none,
- * or one under another key, is a fault in the core and never an acceptance.
- */
-export function assertSignatureChecked(
-  obligations: readonly { readonly publicKey: Uint8Array }[],
-  signerPublicKey: Uint8Array,
-): void {
-  const [obligation] = obligations;
-  let sameKey =
-    obligations.length === 1 &&
-    obligation?.publicKey.length === signerPublicKey.length;
-  for (let index = 0; sameKey && index < signerPublicKey.length; index += 1) {
-    sameKey = obligation?.publicKey[index] === signerPublicKey[index];
-  }
-  if (!sameKey) {
-    throw new Error(
-      "@tearleads/core accepted an access event without its signer's signature",
-    );
-  }
-}
+/** What an event accepted on no signature, or on another key's, would be. */
+export const UNSIGNED_EVENT = "an access event without its signer's signature";
 
 export async function computeAccessEventBodyHash(
   body: KeyingCanonicalJson,
@@ -152,7 +136,11 @@ export async function verifySignedAccessEvent({
       verifyHistorySignature.acceptedPrefixLength,
     );
     const verified = required(settled);
-    assertSignatureChecked(response.obligations, signerPublicKey);
+    assertSignatureChecked(
+      response.obligations,
+      signerPublicKey,
+      UNSIGNED_EVENT,
+    );
     const value = required(verified.event);
     return makeVerifiedAccessEvent({
       event: { ...unsignedEventFromValue(value), signature: value.signature },

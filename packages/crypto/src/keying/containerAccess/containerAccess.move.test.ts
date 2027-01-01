@@ -47,6 +47,48 @@ function createEmptyChildContainer(
   });
 }
 
+/** The root a container leaves and the one it joins, of one administrator. */
+async function createMoveParents() {
+  const { container: originParent, signer } = await createAdminContainer(
+    "origin-parent",
+    "origin-parent-key-epoch-1",
+  );
+  const { container: destinationParent } = await createAdminContainer(
+    "destination-parent",
+    "destination-parent-key-epoch-1",
+    { signer },
+  );
+  return { destinationParent, originParent, signer };
+}
+
+/** Moves `previous` from the last of `originPath` to `destination`. */
+async function verifyMove(input: {
+  readonly destination: VerifiedContainerAccessManifest;
+  readonly destinationPath?: readonly VerifiedContainerAccessManifest[];
+  readonly key: Parameters<typeof createMoveBody>[2];
+  readonly originPath: readonly VerifiedContainerAccessManifest[];
+  readonly previous: VerifiedContainerAccessManifest;
+  readonly signer: SigningFixture;
+}) {
+  const { destination, originPath, previous, signer } = input;
+  const body = createMoveBody(previous, destination, input.key);
+  const { result } = await verifyContainerNextTransition({
+    previous,
+    body,
+    signer,
+    signerUserId: ADMIN_USER_ID,
+    previousContainerPath: [...originPath, previous],
+    destinationParentContainerPath: input.destinationPath ?? [destination],
+    stateOverrides: {
+      parentContainerId: body.parentContainerId,
+      parentManifestHash: body.parentManifestHash,
+      containerKeyEpochId: body.containerKeyEpochId,
+      containerKeyPublicKey: body.containerKeyPublicKey,
+    },
+  });
+  return result;
+}
+
 test("verifyContainerAccessManifest rejects moving a container under its descendant", async () => {
   const { container: root, signer } = await createAdminContainer(
     "root-container",
@@ -64,36 +106,20 @@ test("verifyContainerAccessManifest rejects moving a container under its descend
     child,
     signer,
   );
-  const body = createMoveBody(child, grandchild, {
-    containerKeyEpochId: "child-key-epoch-2",
-  });
-  const { result } = await verifyContainerNextTransition({
+  const result = await verifyMove({
     previous: child,
-    body,
+    originPath: [root],
+    destination: grandchild,
+    destinationPath: [root, child, grandchild],
+    key: { containerKeyEpochId: "child-key-epoch-2" },
     signer,
-    signerUserId: ADMIN_USER_ID,
-    previousContainerPath: [root, child],
-    destinationParentContainerPath: [root, child, grandchild],
-    stateOverrides: {
-      parentContainerId: grandchild.state.containerId,
-      parentManifestHash: grandchild.manifestHash,
-      containerKeyEpochId: "child-key-epoch-2",
-    },
   });
 
   expectVerificationError(result, "object_mismatch");
 });
 
 test("verifyContainerAccessManifest rejects moves that desync epoch and key", async () => {
-  const { container: parent, signer } = await createAdminContainer(
-    "move-destination-parent",
-    "destination-key-epoch-1",
-  );
-  const { container: originParent } = await createAdminContainer(
-    "move-origin-parent",
-    "origin-key-epoch-1",
-    { signer },
-  );
+  const { destinationParent, originParent, signer } = await createMoveParents();
   const { container: previous } = await createAdminContainer(
     "moved-container",
     "moved-key-epoch-1",
@@ -101,59 +127,38 @@ test("verifyContainerAccessManifest rejects moves that desync epoch and key", as
   );
   // An unchanged epoch that republishes a different wrapping key would send
   // descendants to a key the container's real KEK cannot open.
-  const body = createMoveBody(previous, parent, {
-    containerKeyEpochId: previous.state.containerKeyEpochId ?? "",
-    containerKeyPublicKey: containerWrappingPublicKeyForTest("unrelated-epoch"),
-  });
-  const { result } = await verifyContainerNextTransition({
+  const result = await verifyMove({
     previous,
-    body,
-    signer,
-    signerUserId: ADMIN_USER_ID,
-    previousContainerPath: [originParent, previous],
-    destinationParentContainerPath: [parent],
-    stateOverrides: {
-      parentContainerId: body.parentContainerId,
-      parentManifestHash: body.parentManifestHash,
-      containerKeyEpochId: body.containerKeyEpochId,
-      containerKeyPublicKey: body.containerKeyPublicKey,
+    originPath: [originParent],
+    destination: destinationParent,
+    key: {
+      containerKeyEpochId: previous.state.containerKeyEpochId ?? "",
+      containerKeyPublicKey:
+        containerWrappingPublicKeyForTest("unrelated-epoch"),
     },
+    signer,
   });
 
   expectVerificationError(result, "key_epoch_reuse");
 });
 
 test("verifyContainerAccessManifest rejects container.move that reuses the previous KEK epoch and wrapping key", async () => {
-  const { container: originParent, signer } = await createAdminContainer(
-    "origin-parent",
-    "origin-parent-key-epoch-1",
-  );
-  const { container: destinationParent } = await createAdminContainer(
-    "destination-parent",
-    "destination-parent-key-epoch-1",
-    { signer },
-  );
+  const { destinationParent, originParent, signer } = await createMoveParents();
   const previous = await createEmptyChildContainer(
     "child-container",
     "child-key-epoch-1",
     originParent,
     signer,
   );
-  const body = createMoveBody(previous, destinationParent, {
-    containerKeyEpochId: previous.state.containerKeyEpochId ?? "",
-    containerKeyPublicKey: previous.state.containerKeyPublicKey ?? "",
-  });
-  const { result } = await verifyContainerNextTransition({
+  const result = await verifyMove({
     previous,
-    body,
-    signer,
-    signerUserId: ADMIN_USER_ID,
-    previousContainerPath: [originParent, previous],
-    destinationParentContainerPath: [destinationParent],
-    stateOverrides: {
-      parentContainerId: body.parentContainerId,
-      parentManifestHash: body.parentManifestHash,
+    originPath: [originParent],
+    destination: destinationParent,
+    key: {
+      containerKeyEpochId: previous.state.containerKeyEpochId ?? "",
+      containerKeyPublicKey: previous.state.containerKeyPublicKey ?? "",
     },
+    signer,
   });
 
   expectVerificationError(result, "key_epoch_reuse");
