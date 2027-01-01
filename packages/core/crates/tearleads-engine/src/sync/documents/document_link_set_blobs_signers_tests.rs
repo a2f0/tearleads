@@ -8,13 +8,14 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::blobs::{PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::SyncError;
-use crate::sync::attachments::{AttachmentEventSigner, prepare_blob_encryption};
+use crate::sync::attachments::prepare_blob_encryption;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use crate::sync::documents::served_organization_link_tests::Link;
 use crate::sync::held_people_fixtures::{Person, two_danas};
 use crate::sync::mutations::ContainerCreatePlan;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::steps::attach::step_attach_stage::attachment_event_signer;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
 };
@@ -42,6 +43,15 @@ fn share_home_with(case: &mut Link, collaborator: &Person) -> Value {
     .0;
     case.document = document_in(&case.world.alice, &shared);
     shared
+}
+
+/// Expects the link to go through once the server introduces `person`.
+#[track_caller]
+fn assert_links_for(case: &mut Link, person: Person, target: &ContainerCreatePlan) {
+    case.introduce = Some(Box::new(move |req| person.introduce(req)));
+    let result = case.link();
+    assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
+    assert_eq!(keys_for(case, target), [KEY]);
 }
 
 fn assert_refused_unpinned(
@@ -98,10 +108,7 @@ fn a_link_accepts_an_attachment_signed_by_a_vouched_collaborator() {
     let shared = share_home_with(&mut case, &dana);
     let manifest = manifest_hash(&case);
     case.listed = attached_by(&mut case, &dana.actor.author, &shared, DOCUMENT, &manifest);
-    case.introduce = Some(Box::new(move |req| dana.introduce(req)));
-    let result = case.link();
-    assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
-    assert_eq!(keys_for(&case, &target), [KEY]);
+    assert_links_for(&mut case, dana, &target);
     assert!(
         get_effective_user_identity_pin(&mut case.world.db, ORIGIN, Some(HOME), &dana_id)
             .unwrap()
@@ -245,12 +252,7 @@ fn listing_with_extra(
         extra_pk.as_slice(),
     )];
     let listed = AttachmentPlace {
-        signer: AttachmentEventSigner {
-            signer_user_id: &author.signer_user_id,
-            signer_device_id: &author.signer_device_id,
-            signer_public_key: &author.signer_public_key,
-            signer_secret_key: &author.signer_secret_key,
-        },
+        signer: attachment_event_signer(author),
         organization_id: HOME,
         container_id: folder.id,
         container_key_epoch_id: &folder.plan.container_key_epoch_id,
@@ -304,10 +306,7 @@ fn a_link_accepts_an_attachment_bound_through_a_co_linked_public_folder() {
     );
     case.file = Ok(file);
     case.listed = listed;
-    case.introduce = Some(Box::new(move |req| dana.introduce(req)));
-    let result = case.link();
-    assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
-    assert_eq!(keys_for(&case, &target), [KEY]);
+    assert_links_for(&mut case, dana, &target);
     assert_eq!(keys_for(&case, &public_plan), [KEY]);
 }
 
@@ -326,10 +325,7 @@ fn a_link_refreshes_a_cached_document_for_a_newer_attachment() {
     let shared = share_home_with(&mut case, &dana);
     let manifest = manifest_hash(&case);
     case.listed = attached_by(&mut case, &dana.actor.author, &shared, DOCUMENT, &manifest);
-    case.introduce = Some(Box::new(move |req| dana.introduce(req)));
-    let result = case.link();
-    assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
-    assert_eq!(keys_for(&case, &target), [KEY]);
+    assert_links_for(&mut case, dana, &target);
 }
 
 /// Per `formal/tla/document-sync/AttachmentKeyReachability.tla`

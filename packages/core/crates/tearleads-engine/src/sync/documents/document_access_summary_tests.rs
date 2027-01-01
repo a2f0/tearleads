@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use tearleads_client::ports::PortError;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
-use super::tests::{incidents, ok_json, run_read};
+use super::tests::{
+    bundle_by_alice, incidents, linked_by_alice, run_read, serve_in_turn, world_with_folder,
+};
 use super::view::{
     ProjectionSummaryOutcome, map_attachment_verification_incident, show_document_access,
     verify_projection_summary_fields,
@@ -20,14 +22,12 @@ use crate::sync::documents::document_access_parse::{
     parse_document_access_display, parse_projection_summary_inputs,
     projection_has_document_manifest,
 };
-use crate::sync::keys::content_key_signer_fixture::{
-    BundleSpec, content_key_bundle, document_projection, link_document,
-};
+use crate::sync::keys::content_key_signer_fixture::{document_projection, link_document};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_document_query_response, share_container_at,
 };
 use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
-use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, World, document_in};
+use crate::sync::trust::served_organization_tests::{DOCUMENT, HOME, World, document_in};
 use crate::test_support::TestRng;
 
 const KEY: [u8; 32] = [0x5C; 32];
@@ -68,8 +68,7 @@ fn refuses_forged_kek_targets_and_content_key_target_hash_and_records_incident()
         }),
     ];
     for (label, tamper) in cases {
-        let mut world = World::new();
-        let home = make_root_plan(&mut TestRng(21), HOME, FOLDER, &world.alice);
+        let (mut world, home) = world_with_folder(21);
         let mut doc = document_in(&world.alice, &home.writer_projection);
         tamper(&mut doc);
         let doc_resp = encode_document_query_response(&doc);
@@ -100,30 +99,11 @@ fn refuses_forged_kek_targets_and_content_key_target_hash_and_records_incident()
 
 #[test]
 fn read_only_member_with_unreadable_colinked_folder_succeeds_with_null_doc_target_hash() {
-    let mut world = World::new();
-    let home = make_root_plan(&mut TestRng(61), HOME, FOLDER, &world.alice);
+    let (mut world, home) = world_with_folder(61);
     let private_extra = make_root_plan(&mut TestRng(62), HOME, "ctr-private", &world.alice);
-    let mut rng = SplitMixRng(0x63);
-    let first = link_document(&mut rng, &home.writer_projection, &world.alice, &KEY, None);
-    let second = link_document(
-        &mut rng,
-        &private_extra.writer_projection,
-        &world.alice,
-        &KEY,
-        Some(&first),
-    );
     let both = [&home.writer_projection, &private_extra.writer_projection];
-    let bundle = content_key_bundle(
-        &mut SplitMixRng(64),
-        &second,
-        &BundleSpec {
-            signer: &world.alice,
-            epoch: 2,
-            key: &KEY,
-            opening: &both,
-            targets: &both,
-        },
-    );
+    let [_, second] = linked_by_alice(&world, 0x63, both);
+    let bundle = bundle_by_alice(&world, 64, &second, 2, &both);
     // Simulate a read-only member who can open `home` but not `private_extra`:
     // the API omits `private_extra` from authorizingContainerPaths and serves
     // linkedContainerPublicPaths: [] while keeping both targets in documentKekTargets.
@@ -132,16 +112,10 @@ fn read_only_member_with_unreadable_colinked_folder_succeeds_with_null_doc_targe
     readonly_proj["linkedContainerPublicPaths"] = json!([]);
 
     let doc_id = readonly_proj["documentId"].as_str().unwrap().to_owned();
-    let doc_resp = encode_document_query_response(&readonly_proj);
+    let (reads, unattached) = (Cell::new(0), json!({ "attachments": [] }));
     let mut exec = world.lane();
-    let shown = run_read(&mut world, &mut exec, &doc_id, |req| {
-        if req.url.ends_with("/documents/writer-projections/query") {
-            doc_resp.clone()
-        } else {
-            ok_json(&json!({ "attachments": [] }))
-        }
-    })
-    .unwrap();
+    let served = serve_in_turn(&reads, &[&readonly_proj], &unattached);
+    let shown = run_read(&mut world, &mut exec, &doc_id, served).unwrap();
     assert_eq!(shown["status"], "read");
     assert_eq!(shown["documentKeyTargetHash"], Value::Null);
     assert_eq!(shown["documentKekTargetCount"], 1);
@@ -157,8 +131,7 @@ fn read_only_member_with_unreadable_colinked_folder_succeeds_with_null_doc_targe
 
 #[test]
 fn refetches_once_on_torn_kek_targets_and_refuses_without_incident_if_persistent() {
-    let mut world = World::new();
-    let home = make_root_plan(&mut TestRng(71), HOME, FOLDER, &world.alice);
+    let (mut world, home) = world_with_folder(71);
     let bob = UserActor::new(&mut TestRng(72), HOME, "user-bob", "dev-bob");
     let home_v2 = share_container_at(
         &mut SplitMixRng(73),
@@ -176,23 +149,9 @@ fn refetches_once_on_torn_kek_targets_and_refuses_without_incident_if_persistent
         &KEY,
         None,
     );
-    let bundle = content_key_bundle(
-        &mut SplitMixRng(75),
-        &doc_v1,
-        &BundleSpec {
-            signer: &world.alice,
-            epoch: 1,
-            key: &KEY,
-            opening: &[&home.writer_projection],
-            targets: &[&home.writer_projection],
-        },
-    );
-    let old_proj = document_projection(
-        &doc_v1,
-        &[&home.writer_projection],
-        &[&home.writer_projection],
-        &bundle,
-    );
+    let old = [&home.writer_projection];
+    let bundle = bundle_by_alice(&world, 75, &doc_v1, 1, &old);
+    let old_proj = document_projection(&doc_v1, &old, &old, &bundle);
     let fresh_proj = document_projection(
         &doc_v1,
         &[&home_v2],
@@ -203,26 +162,12 @@ fn refetches_once_on_torn_kek_targets_and_refuses_without_incident_if_persistent
     torn_proj["documentKekTargets"] = old_proj["documentKekTargets"].clone();
 
     let doc_id = fresh_proj["documentId"].as_str().unwrap().to_owned();
-    let torn_resp = encode_document_query_response(&torn_proj);
-    let fresh_resp = encode_document_query_response(&fresh_proj);
 
     // Torn-then-fresh: refetches once and succeeds with zero incidents.
-    let queries = Cell::new(0_usize);
+    let (queries, unattached) = (Cell::new(0_usize), json!({ "attachments": [] }));
     let mut exec = world.lane();
-    let shown = run_read(&mut world, &mut exec, &doc_id, |req| {
-        if req.url.ends_with("/documents/writer-projections/query") {
-            let n = queries.get() + 1;
-            queries.set(n);
-            if n == 1 {
-                torn_resp.clone()
-            } else {
-                fresh_resp.clone()
-            }
-        } else {
-            ok_json(&json!({ "attachments": [] }))
-        }
-    })
-    .unwrap();
+    let served = serve_in_turn(&queries, &[&torn_proj, &fresh_proj], &unattached);
+    let shown = run_read(&mut world, &mut exec, &doc_id, served).unwrap();
     assert_eq!(queries.get(), 2);
     assert_eq!(shown["status"], "read");
     assert_eq!(
@@ -235,6 +180,7 @@ fn refetches_once_on_torn_kek_targets_and_refuses_without_incident_if_persistent
     let mut world2 = World::new();
     let mut exec2 = world2.lane();
     let persistent_queries = Cell::new(0_usize);
+    let torn_resp = encode_document_query_response(&torn_proj);
     let err = run_read(&mut world2, &mut exec2, &doc_id, |req| {
         assert!(req.url.ends_with("/documents/writer-projections/query"));
         persistent_queries.set(persistent_queries.get() + 1);

@@ -272,19 +272,26 @@ pub(in crate::sync) fn build_updated_document_row(
     };
     // Raise `committed_version` strictly from accepted remote update spans,
     // NEVER from `final_frontier` (which includes unsent local queued ops).
-    if !accepted_end_vvs.is_empty() {
-        let mut all_vvs = Vec::with_capacity(accepted_end_vvs.len() + 1);
-        if let Some(prev) = doc_row.committed_version.as_deref() {
-            all_vvs.push(prev);
-        }
-        all_vvs.extend_from_slice(accepted_end_vvs);
-        let merged = merge_version_vectors(&all_vvs).map_err(|err| {
-            RepoError::corrupt_row("documents", "committed_version", err.to_string())
-        })?;
-        doc_row.committed_version = Some(merged);
-    }
+    raise_committed_version(&mut doc_row, accepted_end_vvs)?;
     input.now_iso.clone_into(&mut doc_row.updated_at);
     Ok(doc_row)
+}
+
+/// Adds `end_vvs`, which the server has accepted, to what `doc_row` knows is on the server.
+pub(in crate::sync) fn raise_committed_version(
+    doc_row: &mut DocumentRecord,
+    end_vvs: &[&str],
+) -> Result<(), RepoError> {
+    if end_vvs.is_empty() {
+        return Ok(());
+    }
+    let mut all_vvs = Vec::with_capacity(end_vvs.len() + 1);
+    all_vvs.extend(doc_row.committed_version.as_deref());
+    all_vvs.extend_from_slice(end_vvs);
+    let merged = merge_version_vectors(&all_vvs)
+        .map_err(|err| RepoError::corrupt_row("documents", "committed_version", err.to_string()))?;
+    doc_row.committed_version = Some(merged);
+    Ok(())
 }
 
 pub(in crate::sync) fn build_pull_page_position(

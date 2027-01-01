@@ -10,18 +10,18 @@ use tearleads_client::sync::settlement::{
     OutgoingSettlementDecision, OutgoingSettlementPass, settle_outgoing_pass_and_decide_rearm,
 };
 
-use crate::crdt::merge_version_vectors;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_attribution::{
     VerifiedSpanUpdateInput, build_verified_incoming_update,
     persist_queued_local_uncommitted_in_tx, record_document_verified_attribution_in_tx,
 };
+use crate::sync::documents::document_pull_settle::raise_committed_version;
 use crate::sync::documents::document_push::{
     DocumentPushOutcome, DocumentPushRequest, MAX_PENDING_UPDATE_REKEY_COUNT, SentUpdateMeta,
 };
 use crate::sync::documents::document_sync_wire::{
-    DocumentSyncConflictKind, DocumentSyncResponseWire,
+    DocumentSyncConflictKind, DocumentSyncResponseWire, parse_document_sync_conflict,
 };
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::tail_settlement::{PeerRefusalKind, record_accepted_queued_own_peers};
@@ -184,17 +184,7 @@ fn settle_push_in_tx<S: StoragePort + ?Sized>(
         {
             doc_row.last_commit_lsn = Some(lsn.clone());
         }
-        if !committed_vvs.is_empty() {
-            let mut all_vvs = Vec::with_capacity(committed_vvs.len() + 1);
-            if let Some(prev) = doc_row.committed_version.as_deref() {
-                all_vvs.push(prev);
-            }
-            all_vvs.extend(committed_vvs);
-            let merged = merge_version_vectors(&all_vvs).map_err(|err| {
-                RepoError::corrupt_row("documents", "committed_version", err.to_string())
-            })?;
-            doc_row.committed_version = Some(merged);
-        }
+        raise_committed_version(&mut doc_row, &committed_vvs)?;
         req.now_iso.clone_into(&mut doc_row.updated_at);
         let _ = upsert_document(tx, &doc_row)?;
     }
@@ -291,7 +281,33 @@ pub(in crate::sync) fn rekey_sent_updates_after_conflict<
     Ok((rekeyed, settlement))
 }
 
-pub(in crate::sync) fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+/// What the push comes to if the server refused it with `err`. Returns `err` if this
+/// device has no answer to it.
+pub(in crate::sync) fn settle_push_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    req: &DocumentPushRequest<'_>,
+    sent_meta: &[SentUpdateMeta],
+    total_queued: usize,
+    err: SyncError,
+) -> Result<DocumentPushOutcome, SyncError> {
+    let SyncError::HttpStatus(http) = &err else {
+        return Err(err);
+    };
+    match (http.status, http.code.as_deref()) {
+        (400, Some("document_sync_content_key_epoch_ahead")) => {
+            Ok(DocumentPushOutcome::ContentKeyEpochAhead)
+        }
+        (404, Some("document_not_found")) => Ok(DocumentPushOutcome::AuthoritativeNotFound),
+        (409, code) => {
+            let conflict = parse_document_sync_conflict(code, http.body.as_ref())?;
+            handle_push_conflict(storage, rng, req, sent_meta, total_queued, conflict)
+        }
+        _ => Err(err),
+    }
+}
+
+fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
     rng: &mut R,
     req: &DocumentPushRequest<'_>,

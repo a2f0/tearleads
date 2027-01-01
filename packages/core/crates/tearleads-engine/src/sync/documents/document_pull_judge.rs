@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::crdt::{
     EngineCrdtError, create_document_with_peer_id, encode_version_vector, get_import_blob_metadata,
-    import_snapshot, import_update_slice, satisfies_version_vector, version_vectors_equal,
+    import_snapshot, import_update_slice, satisfies_version_vector,
 };
 
 use crate::sync::SyncError;
@@ -368,21 +368,11 @@ fn judge_decrypted_update_on_scratch(
             preempted_own_peer: false,
         });
     };
-    let meta_matches = version_vectors_equal(
-        Some(&blob_meta.partial_start_version_vector),
-        Some(&update.partial_start_version_vector),
-    )
-    .unwrap_or(false)
-        && version_vectors_equal(
-            Some(&blob_meta.partial_end_version_vector),
-            Some(&update.partial_end_version_vector),
-        )
-        .unwrap_or(false)
-        && version_vectors_equal(
-            Some(&blob_meta.dependency_version_vector),
-            Some(&update.dependency_version_vector),
-        )
-        .unwrap_or(false);
+    let meta_matches = blob_meta.has_bounds(
+        &update.partial_start_version_vector,
+        &update.partial_end_version_vector,
+        &update.dependency_version_vector,
+    );
     if !meta_matches {
         return Ok(ScratchOutcome::Void {
             stage: DocumentVoidStage::LoroMetadata,

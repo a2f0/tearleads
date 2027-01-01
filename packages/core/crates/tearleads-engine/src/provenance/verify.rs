@@ -8,12 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use loro::{ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
-    TransparencyProofCoords, VerifiedAttributionSpan, VerifiedPeerAuthor,
-    apply_reduction_plan_in_memory, reduce_verified_attribution_spans,
+    TransparencyProofCoords, VerifiedAttributionSpan, apply_reduction_plan_in_memory,
+    reduce_verified_attribution_spans,
 };
 use tearleads_core::keying::document::peer_claim::{
-    PEER_CLAIM_METADATA_KEY_PREFIX, SignedDocumentPeerClaim, classify_peer_claim_authority,
-    parse_signed_document_peer_claim, verify_document_peer_claim,
+    PEER_CLAIM_METADATA_KEY_PREFIX, SignedDocumentPeerClaim, parse_signed_document_peer_claim,
+    verify_document_peer_claim,
 };
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::provenance::{
@@ -29,10 +29,10 @@ use super::report::{
 };
 use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 use crate::crdt::{
-    decode_version_vector, get_import_blob_metadata, import_update_slice,
-    list_version_vector_spans, version_vectors_equal,
+    decode_version_vector, get_import_blob_metadata, import_update_slice, list_version_vector_spans,
 };
 use crate::sync::SyncError;
+use crate::sync::peer_claim::verified_peer_author_for_claim;
 
 fn verify_peer_claim_strict(
     raw: &str,
@@ -134,21 +134,11 @@ fn verify_update_blob_and_cvv(
             ),
         ))
     })?;
-    let bounds_ok = version_vectors_equal(
-        Some(&blob_meta.partial_start_version_vector),
-        Some(&upd.partial_start_version_vector),
-    )
-    .unwrap_or(false)
-        && version_vectors_equal(
-            Some(&blob_meta.partial_end_version_vector),
-            Some(&upd.partial_end_version_vector),
-        )
-        .unwrap_or(false)
-        && version_vectors_equal(
-            Some(&blob_meta.dependency_version_vector),
-            Some(&upd.dependency_version_vector),
-        )
-        .unwrap_or(false);
+    let bounds_ok = blob_meta.has_bounds(
+        &upd.partial_start_version_vector,
+        &upd.partial_end_version_vector,
+        &upd.dependency_version_vector,
+    );
     if !bounds_ok {
         return Err(SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::HashMismatch,
@@ -302,22 +292,12 @@ fn build_update_report_pair(
         .into_iter()
         .map(|(peer_id, start_counter, end_counter)| {
             let peer_author = peer_claims.get(&peer_id).map(|claim| {
-                let is_authored = classify_peer_claim_authority(
+                verified_peer_author_for_claim(
                     claim,
                     &upd.writer_user_id,
                     &upd.writer_device_id,
                     &upd.writer_key_fingerprint,
-                );
-                VerifiedPeerAuthor {
-                    author_user_id: claim.payload.author_user_id.clone(),
-                    author_device_id: claim.payload.author_device_id.clone(),
-                    author_key_fingerprint: claim.payload.author_key_fingerprint.clone(),
-                    authority_kind: if is_authored {
-                        AttributionAuthorityKind::Authored
-                    } else {
-                        AttributionAuthorityKind::Relayed
-                    },
-                }
+                )
             });
             IncomingAttributionSpan {
                 peer_id,

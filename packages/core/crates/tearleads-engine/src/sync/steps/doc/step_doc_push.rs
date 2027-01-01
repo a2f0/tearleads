@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use crate::sync::SyncError;
 use crate::sync::documents::document_push::{
     DocumentPushOutcome, DocumentPushRequest, SentUpdateMeta, build_push_body,
-    encrypt_outgoing_batch, handle_push_conflict, settle_push_success,
+    encrypt_outgoing_batch, settle_push_refusal, settle_push_success,
 };
 use crate::sync::documents::document_stale_heal::{
     ResolvedStaleHealMaterial, StaleHealTarget, finish_stale_heal_with_prior_entries,
@@ -22,8 +22,7 @@ use crate::sync::documents::document_stale_heal_parse::{
 use crate::sync::documents::document_stale_heal_seal::build_refreshed_frontier;
 use crate::sync::documents::document_stale_heal_support::collect_document_container_keks;
 use crate::sync::documents::document_sync_wire::{
-    DocumentPullFrontier, DocumentSyncConflictKind, parse_document_sync_conflict,
-    parse_document_sync_response,
+    DocumentPullFrontier, DocumentSyncConflictKind, parse_document_sync_response,
 };
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
 use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
@@ -395,17 +394,6 @@ pub(in crate::sync) fn settle_push_http_response<P: StepPorts>(
             )
         }
         Err(SyncError::HttpStatus(http))
-            if http.status == 400
-                && http.code.as_deref() == Some("document_sync_content_key_epoch_ahead") =>
-        {
-            Ok(DocumentPushOutcome::ContentKeyEpochAhead)
-        }
-        Err(SyncError::HttpStatus(http))
-            if http.status == 404 && http.code.as_deref() == Some("document_not_found") =>
-        {
-            Ok(DocumentPushOutcome::AuthoritativeNotFound)
-        }
-        Err(SyncError::HttpStatus(http))
             if http.status == 409
                 && http.code.as_deref() == Some("document_sync_update_id_conflict") =>
         {
@@ -413,18 +401,14 @@ pub(in crate::sync) fn settle_push_http_response<P: StepPorts>(
                 DocumentSyncConflictKind::UpdateIdConflict,
             ))
         }
-        Err(SyncError::HttpStatus(ref http)) if http.status == 409 => {
-            let conflict = parse_document_sync_conflict(http.code.as_deref(), http.body.as_ref())?;
-            handle_push_conflict(
-                deps.storage,
-                deps.rng,
-                &settle_req,
-                &meta.sent_meta,
-                meta.total_queued,
-                conflict,
-            )
-        }
-        Err(err) => Err(err),
+        Err(err) => settle_push_refusal(
+            deps.storage,
+            deps.rng,
+            &settle_req,
+            &meta.sent_meta,
+            meta.total_queued,
+            err,
+        ),
     }
 }
 
