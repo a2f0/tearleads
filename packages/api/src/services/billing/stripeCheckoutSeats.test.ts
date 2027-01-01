@@ -104,8 +104,9 @@ function createCheckoutCaptureFetch(input: {
     }
     if (
       path.endsWith("/subscriptions/search") ||
-      path.endsWith("/subscriptions") ||
-      path.endsWith("/checkout/sessions")
+      ((path.endsWith("/subscriptions") ||
+        path.endsWith("/checkout/sessions")) &&
+        init?.method !== "POST")
     ) {
       return Response.json({ data: [], has_more: false });
     }

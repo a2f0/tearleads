@@ -5,11 +5,11 @@ import {
   organizationBillingStripeSeats,
 } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
+import { registerTrialOrganization } from "../../../test/helpers/billing/billingWorkflowFixtures";
 import {
   createStripeSeatSyncFetch,
   SEAT_SYNC_NOW as NOW,
   readStripeSeatSyncRow,
-  registerTrialOrganization,
   seedRegisteredStripeSeatOrg,
 } from "../../../test/helpers/billing/stripeSeatSyncFixtures";
 import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../test/helpers/billing/stripeWebhook";
@@ -191,12 +191,7 @@ test("failOrganizationStripeSeatSync redacts configured Worker secrets as defens
 });
 
 test("trial expiry classifies unexpected failures without storing secrets in DB or root ops health", async () => {
-  const {
-    expiredAt: now,
-    organizationId,
-    trialEndsAt,
-  } = await registerTrialOrganization();
-  expect(trialEndsAt).toBeInstanceOf(Date);
+  const { expiredAt: now, organizationId } = await registerTrialOrganization();
   try {
     const dbSecret =
       "postgres://app:trial-expiry-secret-99@db.internal:5432/db";

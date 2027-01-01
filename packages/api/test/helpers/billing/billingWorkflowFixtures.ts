@@ -12,9 +12,29 @@ import {
 } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { and, eq, isNull } from "drizzle-orm";
+import invariant from "invariant";
 import { reconcileOrganizationBillingSeats } from "../../../src/workflows/billing/organizationSeats";
 import { setTestOrganizationBillingLocal } from "../organizations/organizationBilling";
 import { registerAndAuthenticateWithOrganization } from "../registerUser";
+
+/** Registers an organization whose billing row holds its provisioned free trial. */
+export async function registerTrialOrganization(): Promise<{
+  readonly expiredAt: Date;
+  readonly organizationId: string;
+}> {
+  const organizationId = await registerAndAuthenticateWithOrganization(
+    createTestUser(),
+  );
+  const [trial] = await db
+    .select({ trialEndsAt: organizationBilling.trialEndsAt })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, organizationId));
+  invariant(trial?.trialEndsAt, "expected provisioned trial");
+  return {
+    expiredAt: new Date(trial.trialEndsAt.getTime() + 1),
+    organizationId,
+  };
+}
 
 /** Registers a personal organization whose billing row starts in `local` state. */
 export async function registerLocalPersonalOrg(): Promise<{

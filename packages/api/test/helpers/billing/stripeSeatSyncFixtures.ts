@@ -5,7 +5,6 @@ import {
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import invariant from "invariant";
 import { registerAndAuthenticateWithOrganization } from "../registerUser";
 import { activeStripePrice } from "./stripeCatalog";
 
@@ -99,9 +98,9 @@ export async function seedRegisteredStripeSeatOrg(input: {
   readonly appliedPaidCapacity: number;
   readonly appliedRevision?: number;
   readonly billingProviderProductId?: string;
-  readonly billingProviderSubscriptionId?: string;
   readonly billingSeatCount?: number;
   readonly billingStatus?: "active" | "disabled";
+  readonly billingTracks?: "item" | "subscription";
   readonly desiredPaidCapacity: number;
   readonly desiredRenewalQuantity: number;
   readonly desiredRevision?: number;
@@ -120,6 +119,10 @@ export async function seedRegisteredStripeSeatOrg(input: {
   const organizationId = await registerAndAuthenticateWithOrganization(admin);
   const subscriptionId = `${input.subscriptionIdPrefix ?? "sub_"}${organizationId}`;
   const subscriptionItemId = `${input.subscriptionItemIdPrefix ?? "si_"}${organizationId}`;
+  const providerSubscriptionId =
+    input.billingTracks === "subscription"
+      ? subscriptionId
+      : subscriptionItemId;
   await db
     .update(organizationBilling)
     .set({
@@ -127,16 +130,15 @@ export async function seedRegisteredStripeSeatOrg(input: {
       currentPeriodStartsAt: input.periodStart ?? SEAT_SYNC_PERIOD_START,
       ...(input.disabledAt ? { disabledAt: input.disabledAt } : {}),
       ...(input.provider
-        ? { provider: input.provider, providerCustomerId: admin.userId }
+        ? {
+            provider: input.provider,
+            providerCustomerId: admin.userId,
+            providerSubscriptionId,
+          }
         : {}),
       ...(input.billingProviderProductId
         ? { providerProductId: input.billingProviderProductId }
         : {}),
-      ...(input.billingProviderSubscriptionId !== undefined
-        ? { providerSubscriptionId: input.billingProviderSubscriptionId }
-        : input.provider
-          ? { providerSubscriptionId: subscriptionItemId }
-          : {}),
       seatCount: input.billingSeatCount ?? input.desiredPaidCapacity,
       ...(input.periodKey !== undefined
         ? { seatPeriodKey: input.periodKey }
@@ -194,7 +196,14 @@ export function createStripeSeatSyncFetch(input: {
   );
   return (async (request: RequestInfo | URL, init?: RequestInit) => {
     const url = String(request);
-    if ((init?.method ?? "GET") === "GET") {
+    const method = init?.method ?? "GET";
+    if (method === "GET") {
+      if (input.subscriptionId) {
+        const pathname = new URL(url).pathname;
+        if (pathname !== `/v1/subscriptions/${input.subscriptionId}`) {
+          throw new Error(`Unexpected Stripe call ${pathname}`);
+        }
+      }
       return Response.json({
         id: input.subscriptionId ?? "sub_test",
         status: input.status ?? "active",
@@ -216,6 +225,11 @@ export function createStripeSeatSyncFetch(input: {
         },
       });
     }
+    if (input.subscriptionId && !input.requests) {
+      throw new Error(
+        `Unexpected Stripe call ${method} ${new URL(url).pathname}`,
+      );
+    }
     input.requests?.push({
       body: String(init?.body ?? ""),
       idempotencyKey: new Headers(init?.headers).get("Idempotency-Key"),
@@ -223,20 +237,4 @@ export function createStripeSeatSyncFetch(input: {
     });
     return new Response("{}", { status: statuses.shift() ?? 200 });
   }) as typeof fetch;
-}
-
-export async function registerTrialOrganization() {
-  const organizationId = await registerAndAuthenticateWithOrganization(
-    createTestUser(),
-  );
-  const [trial] = await db
-    .select({ trialEndsAt: organizationBilling.trialEndsAt })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  invariant(trial?.trialEndsAt, "expected provisioned trial");
-  return {
-    expiredAt: new Date(trial.trialEndsAt.getTime() + 1),
-    organizationId,
-    trialEndsAt: trial.trialEndsAt,
-  };
 }

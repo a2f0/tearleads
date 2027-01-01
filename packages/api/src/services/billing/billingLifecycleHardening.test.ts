@@ -291,12 +291,18 @@ test("stripe seat sync fails and alerts when Stripe subscription is canceled", a
   });
 
   const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
+  const requests: Array<{
+    readonly body: string;
+    readonly idempotencyKey: string | null;
+    readonly url: string;
+  }> = [];
   const fetchImpl = createStripeSeatSyncFetch({
     customerId: "cus_canceled",
     organizationId,
     periodEnd,
     periodStart,
     priceId: "price_sync",
+    requests,
     status: "canceled",
     subscriptionId: subId,
     subscriptionItemId: itemId,
@@ -310,6 +316,7 @@ test("stripe seat sync fails and alerts when Stripe subscription is canceled", a
   const loggedError = errorSpy.mock.calls.flat().map(String).join("\n");
   errorSpy.mockRestore();
   expect(summary.failed).toBeGreaterThanOrEqual(1);
+  expect(requests).toEqual([]);
   expect(loggedError).toContain(
     "Stripe subscription status canceled is no longer live",
   );

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { registerTrialOrganization } from "../../../test/helpers/billing/stripeSeatSyncFixtures";
+import { registerTrialOrganization } from "../../../test/helpers/billing/billingWorkflowFixtures";
 import { readOrganizationBillingStatus } from "../../../test/helpers/organizationPurge";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { expireOrganizationTrials } from "./organizationTrialExpiry";

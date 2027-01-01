@@ -228,17 +228,14 @@ export interface Team10UpgradeLease {
   readonly subscriptionItemId: string;
 }
 
-export function syncOneStripeSeat(
-  fetchImpl: typeof fetch,
-  now?: Date,
-): Promise<{
+export function syncOneStripeSeat(fetchImpl: typeof fetch): Promise<{
   readonly attempted: number;
   readonly failed: number;
   readonly synced: number;
 }> {
   return runStripeSeatSynchronization(
     getDefaultApiServiceRuntime(),
-    { limit: 1, ...(now ? { now } : {}) },
+    { limit: 1 },
     { stripe: { env: STRIPE_ENV, fetchImpl } },
   );
 }

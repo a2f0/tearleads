@@ -54,6 +54,7 @@ test("paid Stripe re-subscription after early expiration supersedes expired bind
     billingProviderProductId: "price_sync",
     billingSeatCount: 0,
     billingStatus: "disabled",
+    billingTracks: "subscription",
     desiredPaidCapacity: 1,
     desiredRenewalQuantity: 1,
     disabledAt: jan10,
@@ -63,10 +64,6 @@ test("paid Stripe re-subscription after early expiration supersedes expired bind
     subscriptionIdPrefix: "sub_old_",
     subscriptionItemIdPrefix: "si_old_",
   });
-  await db
-    .update(organizationBilling)
-    .set({ providerSubscriptionId: oldSubId })
-    .where(eq(organizationBilling.organizationId, organizationId));
   await db.insert(revenuecatWebhookEvents).values({
     appUserId: admin.userId,
     eventId: crypto.randomUUID(),
