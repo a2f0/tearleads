@@ -6,8 +6,10 @@ import type { ApiServiceRuntime } from "../../services/runtime";
 import { createCarriedRekeyStagesRoute } from "./carriedRekeyStages";
 import { createContainerDeleteRoute } from "./delete";
 import { createContainerKekLogRoute } from "./kekLog";
-import { createListContainerDocumentLanesRoute } from "./listContainerDocumentLanes";
-import { createListContainerParentLanesRoute } from "./listContainerParentLanes";
+import {
+  createListContainerDocumentLanesRoute,
+  createListContainerParentLanesRoute,
+} from "./lanes";
 import { createContainerMutationsRoute } from "./mutations";
 import { createContainerReciteRoute } from "./recite";
 import { createContainerWriterProjectionRoute } from "./writerProjection";

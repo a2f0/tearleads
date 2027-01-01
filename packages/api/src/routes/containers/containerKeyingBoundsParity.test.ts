@@ -16,7 +16,6 @@ import {
   MAX_DOCUMENT_CONTENT_KEY_EPOCH,
 } from "@tearleads/validators/util";
 import { and, eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   signAndCheckContainerEvent,
   withMetadataDocumentForCreate,
@@ -43,6 +42,7 @@ import {
 } from "../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
+  arrangeRootChild,
   createChild,
   expectMutationSuccess,
   kekStateFromResponse,
@@ -58,9 +58,8 @@ import {
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { principalPolicyRefs } from "../../../test/helpers/principals/principalPolicyRefs";
 import {
-  registerAndAuthenticate,
   registerAndAuthenticateWithOrganization,
-  registerUser,
+  registeredUser,
 } from "../../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
@@ -78,10 +77,9 @@ async function buildCustomMetadataContainerRequest(input: {
 }) {
   const parent = asVerifiedContainerManifest(input.root.bundle);
   const kekId = await createTestContainerKekId(input.containerId, 1);
-  const body = {
+  const sharedFields = {
     containerKeyPublicKey: containerWrappingPublicKeyForTest(kekId),
     systemSlot: null,
-    eventType: "container.create" as const,
     parentContainerId: parent.state.containerId,
     parentManifestHash: input.root.bundle.manifestHash,
     metadataDocumentId: input.metadataDocumentId,
@@ -89,6 +87,10 @@ async function buildCustomMetadataContainerRequest(input: {
     directGrants: [],
     referencedPrincipalHeads: [],
     referencedUserDeviceHeads: [],
+  };
+  const body = {
+    ...sharedFields,
+    eventType: "container.create" as const,
   };
   const event = await signAndCheckContainerEvent({
     body,
@@ -100,21 +102,13 @@ async function buildCustomMetadataContainerRequest(input: {
   });
   const bundle = await createManifestBundle(
     {
-      containerKeyPublicKey: body.containerKeyPublicKey,
-      systemSlot: null,
+      ...sharedFields,
       version: 1,
       containerId: input.containerId,
       organizationId: parent.state.organizationId,
       epoch: 1,
       previousManifestHash: null,
       eventHash: event.eventHash,
-      parentContainerId: parent.state.containerId,
-      parentManifestHash: input.root.bundle.manifestHash,
-      metadataDocumentId: input.metadataDocumentId,
-      containerKeyEpochId: kekId,
-      directGrants: [],
-      referencedPrincipalHeads: [],
-      referencedUserDeviceHeads: [],
     },
     event,
   );
@@ -225,17 +219,7 @@ test("POST /containers/with-metadata-document refuses Trash under the organizati
 });
 
 test("POST /containers/:id/move refuses an unrotated move reusing the prior KEK epoch", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const parent = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
+  const { child: parent, owner, recipient, root } = await arrangeRootChild();
   const parentBundle = accessManifestFromResponse(parent);
   const parentKekState = kekStateFromResponse(parent);
   const child = await createChild({
@@ -333,69 +317,36 @@ test("POST /containers/:id/move refuses an unrotated move reusing the prior KEK 
 });
 
 test("canonical lowercase UUIDs and key-epoch bounds return HTTP 400 across container and document routes", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
   const root = await bootstrapRoot(owner);
   const doc = await createDocument({ owner, root });
 
-  const upperMetaReq = await buildCustomMetadataContainerRequest({
-    containerId: crypto.randomUUID(),
-    metadataDocumentId: crypto.randomUUID().toUpperCase(),
-    owner,
-    root,
-  });
-  const upperMetaRes = await routeApp.request(
-    "/containers/with-metadata-document",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(
-        await withMetadataDocumentForCreate({
-          container: upperMetaReq,
-          parent: root.bundle,
-          signer: owner,
-        }),
-      ),
-    },
-  );
-  expect(upperMetaRes.status).toBe(400);
+  for (const metadataDocumentId of [
+    crypto.randomUUID().toUpperCase(),
+    "not-a-uuid",
+  ]) {
+    const req = await buildCustomMetadataContainerRequest({
+      containerId: crypto.randomUUID(),
+      metadataDocumentId,
+      owner,
+      root,
+    });
+    const res = await postJson({
+      path: "/containers/with-metadata-document",
+      request: await withMetadataDocumentForCreate({
+        container: req,
+        parent: root.bundle,
+        signer: owner,
+      }),
+      token: owner.token,
+    });
+    expect(res.status).toBe(400);
+  }
 
-  const nonUuidMetaReq = await buildCustomMetadataContainerRequest({
-    containerId: crypto.randomUUID(),
-    metadataDocumentId: "not-a-uuid",
-    owner,
-    root,
-  });
-  const nonUuidMetaRes = await routeApp.request(
-    "/containers/with-metadata-document",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(
-        await withMetadataDocumentForCreate({
-          container: nonUuidMetaReq,
-          parent: root.bundle,
-          signer: owner,
-        }),
-      ),
-    },
-  );
-  expect(nonUuidMetaRes.status).toBe(400);
-
-  const badSyncRes = await routeApp.request("/documents/not-a-uuid/sync", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ afterSequence: 0, outgoingUpdates: [] }),
+  const badSyncRes = await postJson({
+    path: "/documents/not-a-uuid/sync",
+    request: { afterSequence: 0, outgoingUpdates: [] },
+    token: owner.token,
   });
   expect(badSyncRes.status).toBe(400);
 
@@ -427,16 +378,7 @@ test("canonical lowercase UUIDs and key-epoch bounds return HTTP 400 across cont
 });
 
 test("verifyContainerKekFromRequest refuses unrotated container grants once same-epoch manifest depth reaches MAX_SAME_EPOCH_MANIFEST_HISTORY", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-  const root = await bootstrapRoot(owner);
-  const child = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
+  const { child, owner, recipient, root } = await arrangeRootChild();
   const childBundle = accessManifestFromResponse(child);
   const childKekState = kekStateFromResponse(child);
   const childVerified = asVerifiedContainerManifest(childBundle);

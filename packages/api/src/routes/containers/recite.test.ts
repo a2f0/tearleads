@@ -6,14 +6,13 @@ import {
   containerKeyWraps,
   organizationBilling,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import {
   isContainerWriterProjectionResponse,
   isOrganizationReadModelResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { buildRootGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import {
   postRecite as post,
   buildReciteRequest as request,
@@ -25,12 +24,34 @@ import {
 } from "../../../test/helpers/containers/storedContainerMutation";
 import { createPureApiDocument } from "../../../test/helpers/documents/pureApiDocumentOps";
 import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizations/organizationBilling";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
+
+async function expectProjectedManifestHead(
+  containerId: string,
+  token: string,
+  expectedManifestHash: string,
+) {
+  const projectionResponse = await queryContainerWriterProjectionRequest(
+    containerId,
+    token,
+  );
+  expect(
+    projectionResponse.status,
+    await projectionResponse.clone().text(),
+  ).toBe(200);
+  const projection = decodeServedContainerProjection(
+    await projectionResponse.json(),
+  );
+  if (!isContainerWriterProjectionResponse(projection))
+    throw new Error("Expected projection");
+  expect(projection.path.at(-1)?.manifestHash).toBe(expectedManifestHash);
+  return projection;
+}
 
 test.each(["billing_inactive", "sync_seat_unassigned"] as const)(
   "recitation refuses %s without advancing the head",
@@ -99,20 +120,9 @@ test("re-citing an empty child advances its manifest and preserves every KEK row
       .where(eq(containerKeyEpochs.containerId, child.containerId)),
   ).toEqual(epochsBefore);
   expect(await loadWraps()).toEqual(wrapsBefore);
-  const projectionResponse = await queryContainerWriterProjectionRequest(
+  await expectProjectedManifestHead(
     child.containerId,
     owner.token,
-  );
-  expect(
-    projectionResponse.status,
-    await projectionResponse.clone().text(),
-  ).toBe(200);
-  const projection = decodeServedContainerProjection(
-    await projectionResponse.json(),
-  );
-  if (!isContainerWriterProjectionResponse(projection))
-    throw new Error("Expected projection");
-  expect(projection.path.at(-1)?.manifestHash).toBe(
     signed.expectedManifestHash,
   );
   const replay = await post(child.containerId, owner, signed);
@@ -157,9 +167,7 @@ test("recitation rejects missing ancestor citations and changed key epochs", asy
 
 test("a signer without inherited admin authority cannot recite a child", async () => {
   const { root, child } = await scenario();
-  const stranger = createTestUser();
-  await registerUser(stranger);
-  await authenticate(stranger);
+  const stranger = await registeredUser();
   const response = await post(
     child.containerId,
     stranger,
@@ -173,9 +181,7 @@ test("a signer without inherited admin authority cannot recite a child", async (
 
 test("an inherited write grant does not authorize re-citation", async () => {
   const { owner, root, child } = await scenario();
-  const writer = createTestUser();
-  await registerUser(writer);
-  await authenticate(writer);
+  const writer = await registeredUser();
   const grant = await buildRootGrantRequest({
     accessLevel: "write",
     previous: root.bundle,
@@ -183,17 +189,11 @@ test("an inherited write grant does not authorize re-citation", async () => {
     recipient: writer,
     signer: owner,
   });
-  const granted = await routeApp.request(
-    `/containers/${root.kekState.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(grant),
-    },
-  );
+  const granted = await postJson({
+    path: `/containers/${root.kekState.containerId}/share`,
+    request: grant,
+    token: owner.token,
+  });
   expect(granted.status, await granted.clone().text()).toBe(200);
   const response = await withStoredContainerMutation(await granted.json());
   const recited = await post(
@@ -266,17 +266,9 @@ test("the SDK verifies and unwraps an API recitation without new KEK material", 
       (grant) => grant.metadataAccessStateHash === signed.expectedManifestHash,
     ),
   ).toBe(true);
-  const projectionResponse = await queryContainerWriterProjectionRequest(
+  const projection = await expectProjectedManifestHead(
     root.kekState.containerId,
     owner.token,
-  );
-  expect(projectionResponse.status).toBe(200);
-  const projection = decodeServedContainerProjection(
-    await projectionResponse.json(),
-  );
-  if (!isContainerWriterProjectionResponse(projection))
-    throw new Error("Expected projection");
-  expect(projection.path.at(-1)?.manifestHash).toBe(
     signed.expectedManifestHash,
   );
   expect(projection.containerKeks.at(-1)?.containerKeyEpoch).toBe(
