@@ -1,12 +1,5 @@
 import { expect, test } from "bun:test";
-import { createWebDirectCheckout } from "../../src/webDirectCheckout";
-import {
-  APPEARANCE,
-  fakeStripe,
-  host,
-  PRICE,
-  withKey,
-} from "./webDirectCheckout.testUtils";
+import { fakeStripe, mountCheckout } from "./webDirectCheckout.testUtils";
 
 /**
  * The host shows its loading state until Stripe's frames have rendered, so
@@ -16,16 +9,9 @@ import {
 function mountWith(stripe: unknown) {
   const reports: string[] = [];
   const errors: unknown[] = [];
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  const session = capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
+  const session = mountCheckout(stripe, {
     onReady: () => reports.push("ready"),
     onLoadError: (error) => errors.push(error),
-    appearance: APPEARANCE,
   });
   return { errors, reports, session };
 }

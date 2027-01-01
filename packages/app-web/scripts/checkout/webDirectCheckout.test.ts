@@ -4,8 +4,8 @@ import {
   APPEARANCE,
   ENV_KEY,
   fakeStripe,
-  host,
-  PRICE,
+  mountCheckout,
+  mountInput,
   startPayment,
   withKey,
 } from "./webDirectCheckout.testUtils";
@@ -32,16 +32,7 @@ test("a card error is a decline the buyer can correct, not a throw", async () =>
   const { stripe } = fakeStripe({
     confirmError: { type: "card_error", message: "Your card was declined." },
   });
-  const session = await withKey(() =>
-    createWebDirectCheckout((() => Promise.resolve(stripe)) as never).mount({
-      host: host(),
-      price: PRICE,
-      onBillingEmailChange: () => undefined,
-      onReady: () => undefined,
-      onLoadError: () => undefined,
-      appearance: APPEARANCE,
-    }),
-  );
+  const session = await mountCheckout(stripe);
 
   expect(await session.confirm(startPayment)).toEqual({
     kind: "declined",
@@ -53,16 +44,7 @@ test("a non-buyer error throws so the caller surfaces a real failure", async () 
   const { stripe } = fakeStripe({
     confirmError: { type: "api_error", message: "Provider unavailable." },
   });
-  const session = await withKey(() =>
-    createWebDirectCheckout((() => Promise.resolve(stripe)) as never).mount({
-      host: host(),
-      price: PRICE,
-      onBillingEmailChange: () => undefined,
-      onReady: () => undefined,
-      onLoadError: () => undefined,
-      appearance: APPEARANCE,
-    }),
-  );
+  const session = await mountCheckout(stripe);
 
   await expect(session.confirm(startPayment)).rejects.toThrow(
     "Provider unavailable.",
@@ -76,16 +58,7 @@ test("confirming after unmount reports cancelled, never a live success", async (
       confirmed = true;
     },
   });
-  const session = await withKey(() =>
-    createWebDirectCheckout((() => Promise.resolve(stripe)) as never).mount({
-      host: host(),
-      price: PRICE,
-      onBillingEmailChange: () => undefined,
-      onReady: () => undefined,
-      onLoadError: () => undefined,
-      appearance: APPEARANCE,
-    }),
-  );
+  const session = await mountCheckout(stripe);
 
   session.unmount();
   expect(destroyed).toEqual(["contactDetails", "payment"]);
@@ -104,16 +77,9 @@ test("a rejected script load surfaces the buyer-facing failure", async () => {
   const loader = () => Promise.reject(new Error("blocked by extension"));
   const capability = withKey(() => createWebDirectCheckout(loader));
 
-  await expect(
-    capability.mount({
-      host: host(),
-      price: PRICE,
-      onBillingEmailChange: () => undefined,
-      onReady: () => undefined,
-      onLoadError: () => undefined,
-      appearance: APPEARANCE,
-    }),
-  ).rejects.toThrow("could not be loaded");
+  await expect(capability.mount(mountInput())).rejects.toThrow(
+    "could not be loaded",
+  );
 });
 
 test("a null script load surfaces the same buyer-facing failure", async () => {
@@ -122,16 +88,9 @@ test("a null script load surfaces the same buyer-facing failure", async () => {
     createWebDirectCheckout(() => Promise.resolve(null)),
   );
 
-  await expect(
-    capability.mount({
-      host: host(),
-      price: PRICE,
-      onBillingEmailChange: () => undefined,
-      onReady: () => undefined,
-      onLoadError: () => undefined,
-      appearance: APPEARANCE,
-    }),
-  ).rejects.toThrow("could not be loaded");
+  await expect(capability.mount(mountInput())).rejects.toThrow(
+    "could not be loaded",
+  );
 });
 
 test("confirm supplies a return url for a redirect-requiring 3-D Secure step", async () => {
@@ -140,17 +99,7 @@ test("confirm supplies a return url for a redirect-requiring 3-D Secure step", a
   // necessary and no return_url was given — which would surface to the buyer
   // as the generic failure label rather than a completed payment.
   const { confirmInputs, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  const session = await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: APPEARANCE,
-  });
+  const session = await mountCheckout(stripe);
 
   const previous = globalThis.location;
   Object.defineProperty(globalThis, "location", {
@@ -183,17 +132,7 @@ test("confirm omits the return url where there is no page to return to", async (
   // Outside a browser there is no `location`; sending `return_url: undefined`
   // would be an explicit malformed parameter rather than an absent one.
   const { confirmInputs, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  const session = await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: APPEARANCE,
-  });
+  const session = await mountCheckout(stripe);
 
   await session.confirm(startPayment);
 
@@ -206,114 +145,57 @@ test("a charge that lands during an unmount is reported, not swallowed", async (
   // lie about money; the caller decides what to do with a late success.
   let unmount: () => void = () => undefined;
   const { stripe } = fakeStripe({ onConfirm: () => unmount() });
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  const session = await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: APPEARANCE,
-  });
+  const session = await mountCheckout(stripe);
   // The buyer leaves while Stripe is confirming the charge.
   unmount = () => session.unmount();
 
   expect(await session.confirm(startPayment)).toEqual({ kind: "succeeded" });
 });
 
+async function mountWithAppearance<T>(
+  appearance: Partial<typeof APPEARANCE>,
+): Promise<T> {
+  const { elementsOptions, stripe } = fakeStripe();
+  await mountCheckout(stripe, { appearance: { ...APPEARANCE, ...appearance } });
+  return elementsOptions[0] as T;
+}
+
 test("a dark surface mounts the Payment Element on the night base theme", async () => {
   // The base theme drives the Payment Element's built-in card icon; a light
   // base on a dark surface renders it dark-on-dark.
-  const { elementsOptions, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: { ...APPEARANCE, colorBackground: "rgb(17, 17, 17)" },
+  const opts = await mountWithAppearance<{ appearance: { theme: string } }>({
+    colorBackground: "rgb(17, 17, 17)",
   });
-
-  const [opts] = elementsOptions as [{ appearance: { theme: string } }];
   expect(opts.appearance.theme).toBe("night");
 });
 
 test("a light surface mounts the Payment Element on the stripe base theme", async () => {
-  const { elementsOptions, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: { ...APPEARANCE, colorBackground: "rgb(255, 255, 255)" },
+  const opts = await mountWithAppearance<{ appearance: { theme: string } }>({
+    colorBackground: "rgb(255, 255, 255)",
   });
-
-  const [opts] = elementsOptions as [{ appearance: { theme: string } }];
   expect(opts.appearance.theme).toBe("stripe");
 });
 
 test("an unparseable surface color falls back to the light base theme", async () => {
   // The probe yields computed rgb(), but if that invariant ever changes a
   // non-rgb value must not misclassify as dark — it falls back to light.
-  const { elementsOptions, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: { ...APPEARANCE, colorBackground: "not-a-color" },
+  const opts = await mountWithAppearance<{ appearance: { theme: string } }>({
+    colorBackground: "not-a-color",
   });
-
-  const [opts] = elementsOptions as [{ appearance: { theme: string } }];
   expect(opts.appearance.theme).toBe("stripe");
 });
 
 test("a transparent surface (unresolved token) uses the light base theme", async () => {
-  const { elementsOptions, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: { ...APPEARANCE, colorBackground: "rgba(0, 0, 0, 0)" },
+  const opts = await mountWithAppearance<{ appearance: { theme: string } }>({
+    colorBackground: "rgba(0, 0, 0, 0)",
   });
-
-  const [opts] = elementsOptions as [{ appearance: { theme: string } }];
   expect(opts.appearance.theme).toBe("stripe");
 });
 
 test("a surface color with too few channels uses the light base theme", async () => {
-  const { elementsOptions, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: { ...APPEARANCE, colorBackground: "rgb(0)" },
+  const opts = await mountWithAppearance<{ appearance: { theme: string } }>({
+    colorBackground: "rgb(0)",
   });
-
-  const [opts] = elementsOptions as [{ appearance: { theme: string } }];
   expect(opts.appearance.theme).toBe("stripe");
 });
 
@@ -321,20 +203,9 @@ test("a colour space we do not convert falls back to the light base theme", asyn
   // oklch()/lab() are not sRGB, so toStripeColor passes them through untouched;
   // they are not the rgb() isDarkSurface reads and must fall through to light
   // rather than be misread by the numeric channel extraction.
-  const { elementsOptions, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: { ...APPEARANCE, colorBackground: "oklch(0.2 0 0)" },
+  const opts = await mountWithAppearance<{ appearance: { theme: string } }>({
+    colorBackground: "oklch(0.2 0 0)",
   });
-
-  const [opts] = elementsOptions as [{ appearance: { theme: string } }];
   expect(opts.appearance.theme).toBe("stripe");
 });
 
@@ -342,22 +213,9 @@ test("an sRGB color() dark surface is normalized and classifies as night", async
   // Recent browsers serialize color-mix()/color() tokens as `color(srgb …)`;
   // toStripeColor converts that to rgb() so the surface classifies correctly
   // instead of falling back to the light base theme.
-  const { elementsOptions, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: { ...APPEARANCE, colorBackground: "color(srgb 0.1 0.1 0.1)" },
-  });
-
-  const [opts] = elementsOptions as [
-    { appearance: { theme: string; variables: { colorBackground: string } } },
-  ];
+  const opts = await mountWithAppearance<{
+    appearance: { theme: string; variables: { colorBackground: string } };
+  }>({ colorBackground: "color(srgb 0.1 0.1 0.1)" });
   expect(opts.appearance.theme).toBe("night");
   expect(opts.appearance.variables.colorBackground).toBe("rgb(26, 26, 26)");
 });
@@ -366,25 +224,9 @@ test("a color(srgb …) border is normalized to rgba for the input rule", async 
   // color-mix() tokens (e.g. --color-hairline) serialize to
   // `color(srgb r g b / a)`, which Stripe's Appearance API rejects outright;
   // convert to rgba() so the input border survives.
-  const { elementsOptions, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: {
-      ...APPEARANCE,
-      colorBorder: "color(srgb 0.898039 0.898039 0.898039 / 0.12)",
-    },
-  });
-
-  const [opts] = elementsOptions as [
-    { appearance: { rules: { ".Input": { border: string } } } },
-  ];
+  const opts = await mountWithAppearance<{
+    appearance: { rules: { ".Input": { border: string } } };
+  }>({ colorBorder: "color(srgb 0.898039 0.898039 0.898039 / 0.12)" });
   expect(opts.appearance.rules[".Input"].border).toBe(
     "1px solid rgba(229, 229, 229, 0.12)",
   );
@@ -393,39 +235,15 @@ test("a color(srgb …) border is normalized to rgba for the input rule", async 
 test("the card icon colour is pinned to the text colour", async () => {
   // The base theme left the card-number icon dark even on "night"; pinning
   // colorIcon to the text colour makes it track the surface in both modes.
-  const { elementsOptions, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: { ...APPEARANCE, colorText: "rgb(229, 229, 229)" },
-  });
-
-  const [opts] = elementsOptions as [
-    { appearance: { variables: { colorIcon: string } } },
-  ];
+  const opts = await mountWithAppearance<{
+    appearance: { variables: { colorIcon: string } };
+  }>({ colorText: "rgb(229, 229, 229)" });
   expect(opts.appearance.variables.colorIcon).toBe("rgb(229, 229, 229)");
 });
 
 test("a partially-transparent dark surface still classifies as night", async () => {
-  const { elementsOptions, stripe } = fakeStripe();
-  const capability = withKey(() =>
-    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
-  );
-  await capability.mount({
-    host: host(),
-    price: PRICE,
-    onBillingEmailChange: () => undefined,
-    onReady: () => undefined,
-    onLoadError: () => undefined,
-    appearance: { ...APPEARANCE, colorBackground: "rgba(17, 17, 17, 0.9)" },
+  const opts = await mountWithAppearance<{ appearance: { theme: string } }>({
+    colorBackground: "rgba(17, 17, 17, 0.9)",
   });
-
-  const [opts] = elementsOptions as [{ appearance: { theme: string } }];
   expect(opts.appearance.theme).toBe("night");
 });

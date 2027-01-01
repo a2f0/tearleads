@@ -4,6 +4,8 @@
  * capability's logic needs a browser.
  */
 
+import { createWebDirectCheckout } from "../../src/webDirectCheckout";
+
 export const ENV_KEY = "BUN_PUBLIC_STRIPE_PUBLISHABLE_KEY";
 
 type Handler = (event: unknown) => void;
@@ -111,7 +113,7 @@ export function fakeStripe(options?: {
 }
 
 /** The Price the form shows, as the checkout options report it. */
-export const PRICE = { amount: 500, currency: "usd" };
+const PRICE = { amount: 500, currency: "usd" };
 
 /** The server starting the subscription at Pay. */
 export const startPayment = () => Promise.resolve("pi_secret");
@@ -168,4 +170,34 @@ export function host(): HTMLElement {
     },
   };
   return fake as unknown as HTMLElement;
+}
+
+type MountInput = Parameters<
+  ReturnType<typeof createWebDirectCheckout>["mount"]
+>[0];
+
+export interface MountOverrides {
+  appearance?: MountInput["appearance"];
+  host?: MountInput["host"];
+  onBillingEmailChange?: MountInput["onBillingEmailChange"];
+  onLoadError?: MountInput["onLoadError"];
+  onReady?: MountInput["onReady"];
+  price?: MountInput["price"];
+}
+
+export function mountInput(overrides: MountOverrides = {}): MountInput {
+  return {
+    host: overrides.host ?? host(),
+    price: overrides.price ?? PRICE,
+    onBillingEmailChange: overrides.onBillingEmailChange ?? (() => undefined),
+    onReady: overrides.onReady ?? (() => undefined),
+    onLoadError: overrides.onLoadError ?? (() => undefined),
+    appearance: overrides.appearance ?? APPEARANCE,
+  };
+}
+
+export function mountCheckout(stripe: unknown, overrides?: MountOverrides) {
+  return withKey(() =>
+    createWebDirectCheckout(() => Promise.resolve(stripe as never)),
+  ).mount(mountInput(overrides));
 }
