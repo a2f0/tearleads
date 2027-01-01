@@ -11,6 +11,7 @@ pub use crate::sync::keys::crypto_wire::{
     compute_container_kek_keyring_hash, compute_container_kek_predecessor_bridge_hash,
     compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
 };
+use crate::sync::keys::sealing::opened_key;
 
 /// Output of wrapping a 32-byte container KEK to one ML-KEM-1024 recipient key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,9 +98,5 @@ pub fn unwrap_container_kek_from_wrap(
         recipient_secret_key,
     )
     .map_err(|err| SyncError::Crypto(format!("container KEK recipient unwrap failed: {err}")))?;
-    let arr: [u8; 32] = raw
-        .as_slice()
-        .try_into()
-        .map_err(|_| SyncError::crypto("unwrapped container KEK is not 32 bytes"))?;
-    Ok(Zeroizing::new(arr))
+    opened_key(&raw, "unwrapped container KEK is not 32 bytes")
 }

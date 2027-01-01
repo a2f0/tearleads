@@ -13,9 +13,9 @@ use super::super::crypto_kek::{
     open_container_kek_keyring,
 };
 use super::super::crypto_kek_seal::{
-    ContainerKekKeyringEntryInput, SealContainerKekBridgeInput,
-    assert_override_matches_signed_lineage, seal_container_kek_keyring,
-    seal_container_kek_predecessor_bridge, verify_container_kek_keyring_entries_for_seal,
+    ContainerKekKeyringEntryInput, assert_override_matches_signed_lineage,
+    seal_container_kek_keyring, seal_container_kek_predecessor_bridge,
+    verify_container_kek_keyring_entries_for_seal,
 };
 use super::author::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::codec::plan_wire::DirectGrantsWire;
@@ -27,6 +27,7 @@ use super::wraps::{
     collect_signed_history_epoch_ids,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::sealing::{EpochKey, SealBridgeInput};
 
 pub(super) struct RotatedKekArtifacts {
     pub(super) next_key_epoch: u32,
@@ -97,14 +98,18 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
     let bridge = seal_container_kek_predecessor_bridge(
         crypto,
         rng,
-        &SealContainerKekBridgeInput {
-            container_id: leaf.container_id,
-            predecessor_key_epoch: leaf.key_epoch,
-            predecessor_epoch_id: leaf.key_epoch_id,
-            predecessor_kek,
-            successor_key_epoch: next_key_epoch,
-            successor_epoch_id: &next_epoch_id,
-            successor_kek: &next_kek,
+        &SealBridgeInput {
+            object_id: leaf.container_id,
+            predecessor: EpochKey {
+                epoch: leaf.key_epoch,
+                name: leaf.key_epoch_id,
+                key: predecessor_kek,
+            },
+            successor: EpochKey {
+                epoch: next_key_epoch,
+                name: &next_epoch_id,
+                key: &next_kek,
+            },
         },
     )?;
     let (bridge_json, bridge_hash) = bridge.to_json_with_hash()?;
