@@ -8,6 +8,7 @@ import {
   removeDir,
   runCapturedProcess,
   writeExecutable,
+  writeExecutables,
 } from "./support/shellScriptTestKit";
 
 const domain = "fixture.test";
@@ -57,17 +58,13 @@ async function runTeardown(
       "scripts/deploy/destroyTier.sh",
       "scripts/lib/stepTimings.sh",
     ]);
-    await writeExecutable(
-      resolve(root, "bin/git"),
-      '#!/bin/sh\nprintf "%s\\n" "$DESTROY_TEST_ROOT"',
-    );
-    await writeExecutable(
-      resolve(root, "terraform/scripts/common.sh"),
-      [
+    await writeExecutables(root, {
+      "bin/git": '#!/bin/sh\nprintf "%s\\n" "$DESTROY_TEST_ROOT"',
+      "terraform/scripts/common.sh": [
         'load_secrets_env() { echo "secrets|$1" >> "$DESTROY_TEST_LOG"; export TF_VAR_domain=fixture.test; }',
         'validate_domain_env() { [ -n "$TF_VAR_domain" ]; }',
-      ].join("\n"),
-    );
+      ],
+    });
     for (const [, path] of teardownSteps("staging")) {
       await writeExecutable(
         resolve(root, path),

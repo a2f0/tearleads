@@ -96,14 +96,30 @@ async function runWebsite(
   }
 }
 
+async function runWebsiteSuccessfully(...args: Parameters<typeof runWebsite>) {
+  const result = await runWebsite(...args);
+  expect(result.exitCode, result.stderr).toBe(0);
+  return result;
+}
+
+function runContinuityStack(...args: string[]) {
+  return runWebsiteSuccessfully(
+    "terraform/scripts/run-continuity-stack.sh",
+    args,
+  );
+}
+
+function terraformCalls(calls: ReadonlyArray<string>) {
+  return calls.filter((call) => call.startsWith("terraform|"));
+}
+
 for (const [label, tier, environment, portal] of [
   ["Staging", "staging", "staging", "test_00w7sKaemgcfdhb5lR0x200"],
   ["Production", "prod", "production", "live_fixture"],
 ]) {
   const script = `scripts/deploy/deploy${label}Website.sh`;
   test(`${tier} builds, publishes assets, then attaches its independent domain`, async () => {
-    const result = await runWebsite(script);
-    expect(result.exitCode, result.stderr).toBe(0);
+    const result = await runWebsiteSuccessfully(script);
     expect(result.calls).toEqual([
       `secrets|${tier}`,
       "state-check",
@@ -119,9 +135,7 @@ for (const [label, tier, environment, portal] of [
     test(`${tier} ${failure} failure leaves the domain untouched`, async () => {
       const result = await runWebsite(script, [], failure);
       expect(result.exitCode).not.toBe(0);
-      expect(result.calls.some((call) => call.startsWith("terraform|"))).toBe(
-        false,
-      );
+      expect(terraformCalls(result.calls)).toEqual([]);
       if (failure !== "upload") {
         expect(
           result.calls.some((call) => call.includes("deploy:assets")),
@@ -130,17 +144,13 @@ for (const [label, tier, environment, portal] of [
     });
   }
   test(`${tier} can publish without Terraform or backend credentials`, async () => {
-    const result = await runWebsite(script, ["--skip-terraform"]);
-    expect(result.exitCode, result.stderr).toBe(0);
+    const result = await runWebsiteSuccessfully(script, ["--skip-terraform"]);
     expect(result.calls).not.toContain("state-check");
     expect(result.calls).not.toContain("state");
-    expect(result.calls.some((call) => call.startsWith("terraform|"))).toBe(
-      false,
-    );
+    expect(terraformCalls(result.calls)).toEqual([]);
   });
   test(`${tier} dry run validates assets and plans the domain without applying`, async () => {
-    const result = await runWebsite(script, ["--dry-run"]);
-    expect(result.exitCode, result.stderr).toBe(0);
+    const result = await runWebsiteSuccessfully(script, ["--dry-run"]);
     expect(
       result.calls.some((call) =>
         call.includes(`deploy:assets --env ${tier} --dry-run`),
@@ -157,15 +167,14 @@ for (const [tier, authorization] of [
   ["prod", "prod"],
 ] as const) {
   test(`${tier} website teardown applies its saved domain destroy plan before deleting assets`, async () => {
-    const result = await runWebsite(
+    const result = await runWebsiteSuccessfully(
       "packages/website/scripts/destroyWebsite.sh",
       [tier],
       "",
       authorization,
     );
-    expect(result.exitCode, result.stderr).toBe(0);
-    const terraform = result.calls.filter(
-      (call) => call.startsWith("terraform|") && !call.includes(" init "),
+    const terraform = terraformCalls(result.calls).filter(
+      (call) => !call.includes(" init "),
     );
     const plan = terraform[0]?.match(/-out=(\S+)$/)?.[1];
     expect(plan).toMatch(/\/destroy\.tfplan$/);
@@ -223,50 +232,43 @@ for (const [script, args] of [
   });
 }
 
-test("website output contains only the requested Terraform value", async () => {
-  const result = await runWebsite("terraform/scripts/run-website-stack.sh", [
-    "prod",
-    "output",
-    "-raw",
-    "url",
-  ]);
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(result.stdout).toBe("https://fixture.test\n");
-  expect(result.stderr).toContain("init-noise");
-});
+for (const [name, script, tierArgs] of [
+  [
+    "website output contains only the requested Terraform value",
+    "terraform/scripts/run-website-stack.sh",
+    ["prod"],
+  ],
+  [
+    "continuity output keeps initialization noise off stdout",
+    "terraform/scripts/run-continuity-stack.sh",
+    [],
+  ],
+] as const) {
+  test(name, async () => {
+    const result = await runWebsiteSuccessfully(script, [
+      ...tierArgs,
+      "output",
+      "-raw",
+      "url",
+    ]);
+    expect(result.stdout).toBe("https://fixture.test\n");
+    expect(result.stderr).toContain("init-noise");
+  });
+}
 
 test("website initialization forwards provider upgrade arguments", async () => {
-  const result = await runWebsite("terraform/scripts/run-website-stack.sh", [
-    "staging",
-    "init",
-    "-upgrade",
-  ]);
-  expect(result.exitCode, result.stderr).toBe(0);
+  const result = await runWebsiteSuccessfully(
+    "terraform/scripts/run-website-stack.sh",
+    ["staging", "init", "-upgrade"],
+  );
   expect(result.calls.at(-1)).toBe(
     "terraform|-chdir=ROOT/terraform/stacks/staging/website init -input=false -reconfigure -upgrade",
   );
-  expect(
-    result.calls.filter((call) => call.startsWith("terraform|")),
-  ).toHaveLength(1);
-});
-
-test("continuity output keeps initialization noise off stdout", async () => {
-  const result = await runWebsite("terraform/scripts/run-continuity-stack.sh", [
-    "output",
-    "-raw",
-    "url",
-  ]);
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(result.stdout).toBe("https://fixture.test\n");
-  expect(result.stderr).toContain("init-noise");
+  expect(terraformCalls(result.calls)).toHaveLength(1);
 });
 
 test("continuity initialization forwards provider upgrade arguments", async () => {
-  const result = await runWebsite("terraform/scripts/run-continuity-stack.sh", [
-    "init",
-    "-upgrade",
-  ]);
-  expect(result.exitCode, result.stderr).toBe(0);
+  const result = await runContinuityStack("init", "-upgrade");
   expect(result.calls).toEqual([
     "secrets|prod",
     "state",
@@ -279,11 +281,7 @@ for (const [action, argument] of [
   ["apply", "/fixture/gallery.tfplan"],
 ] as const) {
   test(`continuity ${action} uses its own stack without prompting`, async () => {
-    const result = await runWebsite(
-      "terraform/scripts/run-continuity-stack.sh",
-      [action, argument],
-    );
-    expect(result.exitCode, result.stderr).toBe(0);
+    const result = await runContinuityStack(action, argument);
     expect(result.calls).toEqual([
       "secrets|prod",
       "state",

@@ -2,10 +2,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import {
   createRealTempDir,
+  environmentValue,
   REPO_ROOT,
   removeDir,
   runCapturedProcess,
-  writeExecutable,
+  writeExecutables,
   writeLoggingShims,
 } from "./support/shellScriptTestKit";
 
@@ -30,10 +31,6 @@ const availableDevices = [
 
 let shimDirectory = "";
 
-function environmentValue(name: string) {
-  return process.env[name];
-}
-
 beforeAll(async () => {
   shimDirectory = await createRealTempDir("tearleads-maestro-shims-");
   await writeLoggingShims(
@@ -41,9 +38,8 @@ beforeAll(async () => {
     ["maestro", "bun", "bunx", "xcodebuild", "gradle", "java"],
     "MAESTRO_TEST_LOG",
   );
-  await writeExecutable(
-    resolve(shimDirectory, "xcrun"),
-    [
+  await writeExecutables(shimDirectory, {
+    xcrun: [
       "#!/bin/sh",
       'printf \'xcrun:%s\\n\' "$*" >> "$MAESTRO_TEST_LOG"',
       'if [ "$1" = "simctl" ] && [ "$2" = "list" ] && [ "$4" = "booted" ]; then',
@@ -51,18 +47,15 @@ beforeAll(async () => {
       'elif [ "$1" = "simctl" ] && [ "$2" = "list" ] && [ "$4" = "available" ]; then',
       "  printf '%s\\n' \"$SHIM_SIMCTL_AVAILABLE\"",
       "fi",
-    ].join("\n"),
-  );
-  await writeExecutable(
-    resolve(shimDirectory, "adb"),
-    [
+    ],
+    adb: [
       "#!/bin/sh",
       'printf \'adb[%s]:%s\\n\' "$ANDROID_SERIAL" "$*" >> "$MAESTRO_TEST_LOG"',
       'if [ "$1" = "devices" ]; then',
       "  printf 'List of devices attached\\n%s\\n' \"$SHIM_ADB_DEVICES\"",
       "fi",
-    ].join("\n"),
-  );
+    ],
+  });
 });
 
 afterAll(async () => {
