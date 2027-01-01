@@ -29,6 +29,19 @@ function requestSha256(input: CreateOrganizationRequest): string {
   );
 }
 
+/** Whether a stored response answers this request to create an organization. */
+export function isStoredResponseTo(
+  response: unknown,
+  input: CreateOrganizationRequest,
+): response is CreateOrganizationResponse {
+  return (
+    isCreateOrganizationResponse(response) &&
+    response.organizationId === input.organizationId &&
+    response.rootContainerId === input.rootContainerId &&
+    response.userId === input.userId
+  );
+}
+
 /** Call only after signer validation and while holding the organization lock. */
 export async function readOrganizationCreationReplay(
   tx: DatabaseTransaction,
@@ -74,12 +87,7 @@ export async function readOrganizationCreationReplay(
       410,
     );
   }
-  if (
-    !isCreateOrganizationResponse(stored.response) ||
-    stored.response.organizationId !== input.organizationId ||
-    stored.response.rootContainerId !== input.rootContainerId ||
-    stored.response.userId !== input.userId
-  ) {
+  if (!isStoredResponseTo(stored.response, input)) {
     throw new OrganizationProvisioningError(
       "Stored organization provisioning attempt is inconsistent",
       409,

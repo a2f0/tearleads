@@ -10,6 +10,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { atCurrentContainerHead } from "../../../access/read/currentHeadJoins";
 import {
   getCurrentPrincipalStates,
   type StoredPrincipalState,
@@ -74,18 +75,6 @@ async function listCurrentGroupIdsForUser(
   return uniqueSortedStrings(current);
 }
 
-/** Join a grant or cited-head projection row to the container's CURRENT head. */
-function currentContainerHeadJoin(projection: {
-  readonly containerId: typeof accessManifestContainerGrantProjection.containerId;
-  readonly manifestHash: typeof accessManifestContainerGrantProjection.manifestHash;
-}) {
-  return and(
-    eq(accessManifestHeads.objectKind, "container"),
-    eq(accessManifestHeads.objectId, projection.containerId),
-    eq(accessManifestHeads.manifestHash, projection.manifestHash),
-  );
-}
-
 /**
  * Seed containers: those whose current head grants the requester directly or
  * through a group they are currently in. Every container the requester can
@@ -107,10 +96,7 @@ export async function listRequesterSeedContainerIds(
         containerId: accessManifestContainerGrantProjection.containerId,
       })
       .from(accessManifestContainerGrantProjection)
-      .innerJoin(
-        accessManifestHeads,
-        currentContainerHeadJoin(accessManifestContainerGrantProjection),
-      )
+      .innerJoin(accessManifestHeads, atCurrentContainerHead())
       .where(
         and(
           eq(accessManifestContainerGrantProjection.subjectType, subject.type),
@@ -216,10 +202,7 @@ function listGrantingContainerRows(
       containerId: accessManifestContainerGrantProjection.containerId,
     })
     .from(accessManifestContainerGrantProjection)
-    .innerJoin(
-      accessManifestHeads,
-      currentContainerHeadJoin(accessManifestContainerGrantProjection),
-    )
+    .innerJoin(accessManifestHeads, atCurrentContainerHead())
     .where(
       and(
         eq(accessManifestContainerGrantProjection.subjectType, principalType),

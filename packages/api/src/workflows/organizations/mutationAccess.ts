@@ -46,3 +46,19 @@ export async function requireSerializedOrganizationMutationAccess(input: {
   await requireOrganizationReadModelHeadLock(input.tx, input.organizationId);
   return requireDirectOrganizationAccess(accessInput);
 }
+
+/** Runs `callback` in a transaction holding serialized mutation access. */
+export function withSerializedOrganizationMutation<T>(
+  db: ApiDatabase,
+  access: {
+    readonly organizationId: string;
+    readonly requireAdmin: boolean;
+    readonly userId: string;
+  },
+  callback: (tx: DatabaseTransaction) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (tx) => {
+    await requireSerializedOrganizationMutationAccess({ ...access, tx });
+    return callback(tx);
+  });
+}

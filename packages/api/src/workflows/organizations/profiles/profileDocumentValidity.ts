@@ -7,6 +7,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import { atCurrentDocumentHead } from "../../../access/read/currentHeadJoins";
 import { uniqueSortedStrings } from "../../../utils/array";
 
 interface ProfileDocumentLinkRow {
@@ -49,19 +50,7 @@ export async function listValidSystemSlotProfileDocumentIds(input: {
       systemSlot: containers.systemSlot,
     })
     .from(accessManifestHeads)
-    .innerJoin(
-      accessManifestDocumentLinkProjection,
-      and(
-        eq(
-          accessManifestDocumentLinkProjection.documentId,
-          accessManifestHeads.objectId,
-        ),
-        eq(
-          accessManifestDocumentLinkProjection.manifestHash,
-          accessManifestHeads.manifestHash,
-        ),
-      ),
-    )
+    .innerJoin(accessManifestDocumentLinkProjection, atCurrentDocumentHead())
     .innerJoin(
       containers,
       eq(containers.id, accessManifestDocumentLinkProjection.containerId),
@@ -72,7 +61,6 @@ export async function listValidSystemSlotProfileDocumentIds(input: {
     )
     .where(
       and(
-        eq(accessManifestHeads.objectKind, "document"),
         eq(accessManifestHeads.organizationId, input.organizationId),
         inArray(accessManifestHeads.objectId, profileDocumentIds),
         isNull(containerMetadataDocuments.documentId),

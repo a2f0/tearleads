@@ -11,7 +11,7 @@ import {
   resolveReadableContainerAccess,
 } from "../../../keyingReadAccess";
 import { appendOrganizationReadModelChangeInTransaction } from "../../../organizations/readModel/readModelChanges";
-import { enqueueContainerManifestTransparencyLeaf } from "../../../transparency/activeLog";
+import { enqueueAccessManifestTransparencyLeaf } from "../../../transparency/activeLog";
 import {
   userIdsForGrant,
   userIdsWithReadableAccessThroughPath,
@@ -319,7 +319,7 @@ export async function persistVerifiedMutation(
   if (manifestHead.manifestHash !== manifest.manifestHash) {
     throw mutationStateStale("Container manifest head is stale");
   }
-  await enqueueContainerManifestTransparencyLeaf(executor, manifest);
+  await enqueueAccessManifestTransparencyLeaf(executor, manifest);
   await enforceCarriedRekeyCapIfNeeded({
     container,
     context,
