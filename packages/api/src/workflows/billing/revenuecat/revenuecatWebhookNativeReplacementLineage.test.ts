@@ -65,14 +65,17 @@ test.each(["RENEWAL", "EXPIRATION"] as const)(
         }),
       },
     );
-    await applyNativePlayPurchase({
-      appUserId: admin.userId,
-      eventTimestamp: now + 3,
+    await expectRevenueCatApplied(
+      nativePlayEvent({
+        appUserId: admin.userId,
+        eventTimestamp: now + 3,
+        organizationId,
+        productId: "sync_team_5_monthly",
+        subscriptionId: oldReplacementToken,
+        type: "EXPIRATION",
+      }),
       organizationId,
-      productId: "sync_team_5_monthly",
-      subscriptionId: oldReplacementToken,
-      type: "EXPIRATION",
-    });
+    );
     await applyNativePlayPurchase({
       appUserId: admin.userId,
       eventTimestamp: now + 4,

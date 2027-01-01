@@ -80,13 +80,13 @@ test.each([
   [
     "a new native purchase cannot overwrite a restored organization binding",
     "restored-subscription",
-    "APP_STORE" as const,
+    "APP_STORE",
     "new-subscription",
   ],
   [
     "a receipt-less initial purchase cannot overwrite a restored binding",
     "restored-subscription-before-receipt-less-purchase",
-    "PLAY_STORE" as const,
+    "PLAY_STORE",
     undefined,
   ],
 ] as const)(

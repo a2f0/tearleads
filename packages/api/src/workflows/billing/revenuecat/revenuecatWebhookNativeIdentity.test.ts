@@ -24,7 +24,7 @@ import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 const NATIVE_BINDING_CONFLICT_REASON =
   "Native event conflicts with an existing native subscription";
 
-async function seedPlaySubscription(
+async function seedNativeSubscription(
   subscriptionId: string,
   options: { readonly store?: string } = {},
 ) {
@@ -52,7 +52,7 @@ async function expectBillingState(
 }
 
 test("native preflight rejects a second subscription on another store", async () => {
-  const { admin, organizationId } = await seedPlaySubscription(
+  const { admin, organizationId } = await seedNativeSubscription(
     "apple_subscription",
     { store: "APP_STORE" },
   );
@@ -80,7 +80,7 @@ test("native preflight rejects a second subscription on another store", async ()
 
 test("a second native purchase cannot replace a live binding", async () => {
   const { admin, now, organizationId } =
-    await seedPlaySubscription("first_subscription");
+    await seedNativeSubscription("first_subscription");
   const conflicting = nativePlayEvent({
     appUserId: admin.userId,
     eventTimestamp: now + 1,
@@ -99,7 +99,7 @@ test.each(["RENEWAL", "UNCANCELLATION"] as const)(
   "an unrelated %s cannot replace a disabled native binding",
   async (type) => {
     const retainedSubscriptionId = `disabled_${crypto.randomUUID()}`;
-    const { admin, now, organizationId } = await seedPlaySubscription(
+    const { admin, now, organizationId } = await seedNativeSubscription(
       retainedSubscriptionId,
     );
     await updateOrganizationBillingRow(organizationId, { status: "disabled" });
@@ -122,7 +122,7 @@ test.each(["RENEWAL", "UNCANCELLATION"] as const)(
 test.each(["INITIAL_PURCHASE", "NON_RENEWING_PURCHASE"] as const)(
   "an explicit %s can rebind a disabled native subscription",
   async (type) => {
-    const { admin, now, organizationId } = await seedPlaySubscription(
+    const { admin, now, organizationId } = await seedNativeSubscription(
       `expired_${crypto.randomUUID()}`,
     );
     await updateOrganizationBillingRow(organizationId, { status: "disabled" });
@@ -151,7 +151,7 @@ test.each([
   "a tokenless %s native purchase cannot erase a live binding",
   async (identity, type) => {
     const durableSubscriptionId = `durable_${crypto.randomUUID()}`;
-    const { admin, now, organizationId } = await seedPlaySubscription(
+    const { admin, now, organizationId } = await seedNativeSubscription(
       durableSubscriptionId,
     );
     const tokenless = nativePlayEvent({
@@ -180,7 +180,7 @@ test("a Play replacement-token renewal follows an accepted product change", asyn
   const initialToken = `initial_${crypto.randomUUID()}`;
   const replacementToken = `replacement_${crypto.randomUUID()}`;
   const { admin, initial, now, organizationId } =
-    await seedPlaySubscription(initialToken);
+    await seedNativeSubscription(initialToken);
   await expectRevenueCatApplied(
     laterRevenueCatEvent(initial, now + 1, {
       new_product_id: "sync_team_5_monthly",

@@ -56,7 +56,6 @@ async function runPersonalStorePurchase(
     readonly env?: Record<string, string>;
     readonly environment?: string;
     readonly eventId?: string;
-    readonly store?: string;
     readonly type?: string;
   } = {},
 ) {
@@ -68,7 +67,6 @@ async function runPersonalStorePurchase(
       : {}),
     ...(options.eventId !== undefined ? { eventId: options.eventId } : {}),
     organizationId,
-    ...(options.store !== undefined ? { store: options.store } : {}),
   });
   const event =
     options.type !== undefined
