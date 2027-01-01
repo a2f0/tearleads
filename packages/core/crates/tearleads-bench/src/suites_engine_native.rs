@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use tearleads_proto::engine::v1 as pb;
-use tearleads_proto::v1::{ErrorCode, RpcResponse, rpc_response};
-use tearleads_proto::{Message as _, encode_rpc_request};
+use tearleads_proto::v1::ErrorCode;
+use tearleads_proto::{decode_rpc_response, encode_rpc_request};
 
 use crate::bench_case::{BenchCase, BenchCaseMeta, PhasedOp, meta};
 use crate::engine_fixture::{
@@ -164,11 +164,8 @@ pub(crate) fn push_native_cases(cases: &mut Vec<BenchCase>) -> Result<(), String
     // The error is decoded once here; the timed call then only has to return
     // the same bytes, so the case measures no decoding of its own.
     let expected = engine.call_raw(&unknown)?;
-    let decoded = RpcResponse::decode(expected.as_slice())
-        .map_err(|err| format!("invalid RpcResponse: {err}"))?;
-    match &decoded.result {
-        Some(rpc_response::Result::Error(err))
-            if err.code == i32::from(ErrorCode::Unimplemented) => {}
+    match decode_rpc_response::<pb::GetVersionResponse>(&expected)? {
+        Err(err) if err.code == i32::from(ErrorCode::Unimplemented) => {}
         other => return Err(format!("expected UNIMPLEMENTED, got {other:?}")),
     }
     let router = Rc::clone(&engine);

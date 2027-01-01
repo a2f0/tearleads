@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use super::{call_rpc, decode_rpc_response, dispatch_encoded_rpc, encode_rpc_result};
 use crate::Message as _;
 use crate::v1::{

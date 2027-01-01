@@ -15,18 +15,18 @@ use tearleads_proto::client::v1::{
     KeyMaterialStorage as ProtoKeyMaterialStorage, StorageBackend as ProtoStorageBackend,
     TargetPlatform as ProtoTargetPlatform,
 };
-use tearleads_proto::v1::{PingRequest, RpcResponse, Sha256Request, rpc_response};
+use tearleads_proto::encode_rpc_request;
+use tearleads_proto::v1::{PingRequest, Sha256Request};
 use tearleads_proto::viewmodels::v1::{
     CreateViewModelSessionRequest, CreateViewModelSessionResponse, SliceId as ProtoSliceId,
     TouchSlicesRequest,
 };
-use tearleads_proto::{Message as _, encode_rpc_request};
 use tearleads_sqlite::{NativeSqliteConnection, RowMode};
 use tearleads_viewmodels::slice::SliceId;
 use tearleads_viewmodels::store::ViewModelSession;
 
 use crate::bench_case::{BenchCase, BenchCaseMeta, BenchSuiteGroup, SuiteBuilder};
-use crate::rpc_envelope::expect_payload;
+use crate::rpc_envelope::{decode_payload, expect_payload};
 
 const RPC_CASES: &[BenchCaseMeta] = &[
     BenchCaseMeta {
@@ -128,17 +128,9 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
             scope_key: scope_key.clone(),
         },
     );
-    let created_raw = dispatch_bytes(&create_req);
-    let created_envelope = RpcResponse::decode(created_raw.as_slice())
-        .map_err(|err| format!("decode create session envelope: {err}"))?;
-    let session_id = match &created_envelope.result {
-        Some(rpc_response::Result::Payload(bytes)) => {
-            CreateViewModelSessionResponse::decode(bytes.as_slice())
-                .map_err(|err| format!("decode create session payload: {err}"))?
-                .session_id
-        }
-        other => return Err(format!("unexpected create session response: {other:?}")),
-    };
+    let CreateViewModelSessionResponse { session_id, .. } =
+        decode_payload(&dispatch_bytes(&create_req))
+            .map_err(|err| format!("create session: {err}"))?;
     let touch_req = encode_rpc_request(
         "tearleads.viewmodels.v1.ViewModelService/TouchSlices",
         &TouchSlicesRequest {
