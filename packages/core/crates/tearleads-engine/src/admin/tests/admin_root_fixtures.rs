@@ -210,6 +210,14 @@ pub(super) fn answer(name: &str) -> Value {
         "identities" => page("identities", identity()),
         "identity" => json!({
             "identity": identity(),
+            "deviceChain": {
+                "activeDeviceCount": 2,
+                "removedDeviceCount": 1,
+                "byteLength": 4096,
+                "headStoredAt": NOW,
+                "keyEpoch": 2,
+                "length": 3,
+            },
             "sessions": [{
                 "id": "b".repeat(64),
                 "createdAt": NOW,
@@ -277,6 +285,7 @@ fn identity() -> Value {
         "lastActiveAt": NOW,
         "registrationSourceIpAddress": "198.51.100.1",
         "suspendedAt": NOW,
+        "deletedAt": NOW,
     })
 }
 

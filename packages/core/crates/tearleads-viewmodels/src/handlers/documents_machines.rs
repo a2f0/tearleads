@@ -1,20 +1,9 @@
 //! Document-type view and editing state-machine RPC handlers for
 //! `tearleads.viewmodels.v1.DocumentProjectorService`.
 
-use tearleads_proto::viewmodels::v1::{
-    CalendarDocumentViewEventKind as ProtoCalEvent, CalendarDocumentViewStatus as ProtoCalStatus,
-    PdfPreviewEventKind as ProtoPdfEvent, PdfPreviewStatus as ProtoPdfStatus,
-    PrimaryDocumentSaveEventKind as ProtoSaveEvent, PrimaryDocumentSaveStatus as ProtoSaveStatus,
-    StructuredEditingEventKind as ProtoEditEvent, StructuredEditingStatus as ProtoEditStatus,
-    TodoListViewEventKind as ProtoTodoEvent, TodoListViewStatus as ProtoTodoStatus,
-    TransitionCalendarDocumentViewRequest, TransitionCalendarDocumentViewResponse,
-    TransitionPdfPreviewRequest, TransitionPdfPreviewResponse,
-    TransitionPrimaryDocumentSaveRequest, TransitionPrimaryDocumentSaveResponse,
-    TransitionStructuredDocumentEditingRequest, TransitionStructuredDocumentEditingResponse,
-    TransitionTodoListViewRequest, TransitionTodoListViewResponse,
-};
+use tearleads_proto::viewmodels::v1 as proto;
+use tearleads_proto::{WireEnum, read_variant, wire_enums, write_variant};
 
-use super::wire::{WireEnum, invalid, wire_enums};
 use crate::ViewModelError;
 use crate::documents::editor_machines::{
     CalendarDocumentViewEvent, CalendarDocumentViewState, PdfPreviewEvent, PdfPreviewState,
@@ -27,288 +16,185 @@ use crate::documents::machines::{
 };
 
 wire_enums! {
-    StructuredEditingStatus = ProtoEditStatus { Editing, Locked, Viewing, WaitingForWriteAccess }
+    StructuredEditingStatus = proto::StructuredEditingStatus {
+        Editing, Locked, Viewing, WaitingForWriteAccess,
+    };
 }
 
 pub(crate) fn handle_structured_editing(
-    req: &TransitionStructuredDocumentEditingRequest,
-) -> Result<TransitionStructuredDocumentEditingResponse, ViewModelError> {
+    req: &proto::TransitionStructuredDocumentEditingRequest,
+) -> Result<proto::TransitionStructuredDocumentEditingResponse, ViewModelError> {
     let status = StructuredEditingStatus::from_wire(req.status)?;
-    let event = match ProtoEditEvent::try_from(req.event_kind) {
-        Ok(ProtoEditEvent::EditEntered) => StructuredEditingEvent::EditEntered,
-        Ok(ProtoEditEvent::InitialEditRequested) => StructuredEditingEvent::InitialEditRequested,
-        Ok(ProtoEditEvent::Toggled) => StructuredEditingEvent::Toggled,
-        Ok(ProtoEditEvent::WriteAccessChanged) => StructuredEditingEvent::WriteAccessChanged {
-            can_write: req.can_write,
-        },
-        _ => return Err(invalid("invalid StructuredEditingEventKind")),
-    };
+    let event = read_variant!(
+        req.event_kind,
+        proto::StructuredEditingEventKind => StructuredEditingEvent {
+            EditEntered, InitialEditRequested, Toggled,
+            WriteAccessChanged { can_write: req.can_write },
+        }
+    );
     let (next, changed) = transition_structured_editing(status, event);
     let out = next.to_wire();
-    Ok(TransitionStructuredDocumentEditingResponse {
+    Ok(proto::TransitionStructuredDocumentEditingResponse {
         status: out,
         changed,
     })
 }
 
 pub(crate) fn handle_todo_list_view(
-    req: TransitionTodoListViewRequest,
-) -> Result<TransitionTodoListViewResponse, ViewModelError> {
-    let current = match ProtoTodoStatus::try_from(req.status) {
-        Ok(ProtoTodoStatus::Browsing) => TodoListViewState::Browsing,
-        Ok(ProtoTodoStatus::ConfirmingClear) => TodoListViewState::ConfirmingClear {
-            return_item_id: req.current_return_item_id,
-        },
-        Ok(ProtoTodoStatus::ConfirmingDelete) => TodoListViewState::ConfirmingDelete {
+    req: proto::TransitionTodoListViewRequest,
+) -> Result<proto::TransitionTodoListViewResponse, ViewModelError> {
+    let current = read_variant!(req.status, proto::TodoListViewStatus => TodoListViewState {
+        Browsing,
+        ConfirmingClear { return_item_id: req.current_return_item_id },
+        ConfirmingDelete {
             item_id: req.current_item_id,
             return_item_id: req.current_return_item_id,
         },
-        Ok(ProtoTodoStatus::Editing) => TodoListViewState::Editing {
-            item_id: req.current_item_id,
-        },
-        Ok(ProtoTodoStatus::Locked) => TodoListViewState::Locked,
-        _ => return Err(invalid("invalid TodoListViewStatus")),
-    };
-    let event = match ProtoTodoEvent::try_from(req.event_kind) {
-        Ok(ProtoTodoEvent::ClearRequested) => {
-            TodoListViewEvent::ClearRequested { count: req.count }
-        }
-        Ok(ProtoTodoEvent::ConfirmationCancelled) => TodoListViewEvent::ConfirmationCancelled,
-        Ok(ProtoTodoEvent::ConfirmationConfirmed) => TodoListViewEvent::ConfirmationConfirmed {
-            return_item_removed: req.return_item_removed,
-        },
-        Ok(ProtoTodoEvent::DeleteRequested) => TodoListViewEvent::DeleteRequested {
-            item_id: req.event_item_id,
-        },
-        Ok(ProtoTodoEvent::EditClosed) => TodoListViewEvent::EditClosed,
-        Ok(ProtoTodoEvent::EditOpened) => TodoListViewEvent::EditOpened {
-            item_id: req.event_item_id,
-        },
-        Ok(ProtoTodoEvent::ItemsChanged) => TodoListViewEvent::ItemsChanged {
+        Editing { item_id: req.current_item_id },
+        Locked,
+    });
+    let event = read_variant!(req.event_kind, proto::TodoListViewEventKind => TodoListViewEvent {
+        ClearRequested { count: req.count },
+        ConfirmationCancelled,
+        ConfirmationConfirmed { return_item_removed: req.return_item_removed },
+        DeleteRequested { item_id: req.event_item_id },
+        EditClosed,
+        EditOpened { item_id: req.event_item_id },
+        ItemsChanged {
             completed_count: req.completed_count,
             current_item_present: req.current_item_present,
             return_item_present: req.return_item_present,
         },
-        Ok(ProtoTodoEvent::WriteAccessChanged) => TodoListViewEvent::WriteAccessChanged {
-            can_write: req.can_write,
-        },
-        _ => return Err(invalid("invalid TodoListViewEventKind")),
-    };
+        WriteAccessChanged { can_write: req.can_write },
+    });
     let (next, changed) = transition_todo_list_view(current, event);
-    let (status, item_id, return_item_id) = match next {
-        TodoListViewState::Browsing => (ProtoTodoStatus::Browsing, String::new(), None),
-        TodoListViewState::ConfirmingClear { return_item_id } => (
-            ProtoTodoStatus::ConfirmingClear,
-            String::new(),
-            return_item_id,
-        ),
-        TodoListViewState::ConfirmingDelete {
-            item_id,
-            return_item_id,
-        } => (ProtoTodoStatus::ConfirmingDelete, item_id, return_item_id),
-        TodoListViewState::Editing { item_id } => (ProtoTodoStatus::Editing, item_id, None),
-        TodoListViewState::Locked => (ProtoTodoStatus::Locked, String::new(), None),
-    };
-    Ok(TransitionTodoListViewResponse {
-        status: status.into(),
-        item_id,
-        return_item_id,
+    let mut reply = proto::TransitionTodoListViewResponse {
         changed,
-    })
+        ..proto::TransitionTodoListViewResponse::default()
+    };
+    write_variant!(reply, next, TodoListViewState => proto::TodoListViewStatus {
+        Browsing,
+        ConfirmingClear { return_item_id },
+        ConfirmingDelete { item_id, return_item_id },
+        Editing { item_id },
+        Locked,
+    });
+    Ok(reply)
 }
 
 pub(crate) fn handle_calendar_document_view(
-    req: TransitionCalendarDocumentViewRequest,
-) -> Result<TransitionCalendarDocumentViewResponse, ViewModelError> {
-    let current = match ProtoCalStatus::try_from(req.status) {
-        Ok(ProtoCalStatus::Browsing) => CalendarDocumentViewState::Browsing,
-        Ok(ProtoCalStatus::ConfirmingDelete) => CalendarDocumentViewState::ConfirmingDelete {
-            event_id: req.current_event_id,
-            return_request_id: req.current_return_request_id,
-        },
-        Ok(ProtoCalStatus::Creating) => CalendarDocumentViewState::Creating {
-            request_id: req.current_request_id,
-        },
-        Ok(ProtoCalStatus::Editing) => CalendarDocumentViewState::Editing {
-            event_id: req.current_event_id,
-            request_id: req.current_request_id,
-        },
-        Ok(ProtoCalStatus::Locked) => CalendarDocumentViewState::Locked,
-        _ => return Err(invalid("invalid CalendarDocumentViewStatus")),
-    };
-    let event = match ProtoCalEvent::try_from(req.event_kind) {
-        Ok(ProtoCalEvent::CreateOpened) => CalendarDocumentViewEvent::CreateOpened {
-            request_id: req.event_request_id,
-        },
-        Ok(ProtoCalEvent::CreateSaved) => CalendarDocumentViewEvent::CreateSaved {
-            request_id: req.event_request_id,
-        },
-        Ok(ProtoCalEvent::DeleteCancelled) => CalendarDocumentViewEvent::DeleteCancelled,
-        Ok(ProtoCalEvent::DeleteConfirmed) => CalendarDocumentViewEvent::DeleteConfirmed {
-            event_id: req.event_id,
-        },
-        Ok(ProtoCalEvent::DeleteRequested) => CalendarDocumentViewEvent::DeleteRequested {
-            event_id: req.event_id,
-        },
-        Ok(ProtoCalEvent::EditOpened) => CalendarDocumentViewEvent::EditOpened {
-            event_id: req.event_id,
-            request_id: req.event_request_id,
-        },
-        Ok(ProtoCalEvent::EditSaved) => CalendarDocumentViewEvent::EditSaved {
-            event_id: req.event_id,
-            request_id: req.event_request_id,
-        },
-        Ok(ProtoCalEvent::EditorClosed) => CalendarDocumentViewEvent::EditorClosed,
-        Ok(ProtoCalEvent::EventsChanged) => CalendarDocumentViewEvent::EventsChanged {
-            current_event_present: req.current_event_present,
-        },
-        Ok(ProtoCalEvent::WriteAccessChanged) => CalendarDocumentViewEvent::WriteAccessChanged {
-            can_write: req.can_write,
-        },
-        _ => return Err(invalid("invalid CalendarDocumentViewEventKind")),
-    };
+    req: proto::TransitionCalendarDocumentViewRequest,
+) -> Result<proto::TransitionCalendarDocumentViewResponse, ViewModelError> {
+    let current = read_variant!(
+        req.status,
+        proto::CalendarDocumentViewStatus => CalendarDocumentViewState {
+            Browsing,
+            ConfirmingDelete {
+                event_id: req.current_event_id,
+                return_request_id: req.current_return_request_id,
+            },
+            Creating { request_id: req.current_request_id },
+            Editing { event_id: req.current_event_id, request_id: req.current_request_id },
+            Locked,
+        }
+    );
+    let event = read_variant!(
+        req.event_kind,
+        proto::CalendarDocumentViewEventKind => CalendarDocumentViewEvent {
+            CreateOpened { request_id: req.event_request_id },
+            CreateSaved { request_id: req.event_request_id },
+            DeleteCancelled,
+            DeleteConfirmed { event_id: req.event_id },
+            DeleteRequested { event_id: req.event_id },
+            EditOpened { event_id: req.event_id, request_id: req.event_request_id },
+            EditSaved { event_id: req.event_id, request_id: req.event_request_id },
+            EditorClosed,
+            EventsChanged { current_event_present: req.current_event_present },
+            WriteAccessChanged { can_write: req.can_write },
+        }
+    );
     let (next, changed) = transition_calendar_document_view(current, event);
-    let mut reply = TransitionCalendarDocumentViewResponse {
+    let mut reply = proto::TransitionCalendarDocumentViewResponse {
         changed,
-        ..TransitionCalendarDocumentViewResponse::default()
+        ..proto::TransitionCalendarDocumentViewResponse::default()
     };
-    reply.status = match next {
-        CalendarDocumentViewState::Browsing => ProtoCalStatus::Browsing,
-        CalendarDocumentViewState::ConfirmingDelete {
-            event_id,
-            return_request_id,
-        } => {
-            reply.event_id = event_id;
-            reply.return_request_id = return_request_id;
-            ProtoCalStatus::ConfirmingDelete
-        }
-        CalendarDocumentViewState::Creating { request_id } => {
-            reply.request_id = request_id;
-            ProtoCalStatus::Creating
-        }
-        CalendarDocumentViewState::Editing {
-            event_id,
-            request_id,
-        } => {
-            reply.event_id = event_id;
-            reply.request_id = request_id;
-            ProtoCalStatus::Editing
-        }
-        CalendarDocumentViewState::Locked => ProtoCalStatus::Locked,
-    }
-    .into();
+    write_variant!(reply, next, CalendarDocumentViewState => proto::CalendarDocumentViewStatus {
+        Browsing,
+        ConfirmingDelete { event_id, return_request_id },
+        Creating { request_id },
+        Editing { event_id, request_id },
+        Locked,
+    });
     Ok(reply)
 }
 
 pub(crate) fn handle_pdf_preview(
-    req: TransitionPdfPreviewRequest,
-) -> Result<TransitionPdfPreviewResponse, ViewModelError> {
-    let current = match ProtoPdfStatus::try_from(req.status) {
-        Ok(ProtoPdfStatus::Idle) => PdfPreviewState::Idle,
-        Ok(ProtoPdfStatus::Loading) => PdfPreviewState::Loading {
-            run: req.current_run,
-            storage_key: req.current_storage_key,
-        },
-        Ok(ProtoPdfStatus::Loaded) => PdfPreviewState::Loaded {
+    req: proto::TransitionPdfPreviewRequest,
+) -> Result<proto::TransitionPdfPreviewResponse, ViewModelError> {
+    let current = read_variant!(req.status, proto::PdfPreviewStatus => PdfPreviewState {
+        Idle,
+        Loading { run: req.current_run, storage_key: req.current_storage_key },
+        Loaded {
             run: req.current_run,
             storage_key: req.current_storage_key,
             open_error: req.current_open_error,
         },
-        Ok(ProtoPdfStatus::Failed) => PdfPreviewState::Failed {
+        Failed {
             run: req.current_run,
             storage_key: req.current_storage_key,
             message: req.current_message,
         },
-        _ => return Err(invalid("invalid PdfPreviewStatus")),
-    };
-    let event = match ProtoPdfEvent::try_from(req.event_kind) {
-        Ok(ProtoPdfEvent::Cleared) => PdfPreviewEvent::Cleared,
-        Ok(ProtoPdfEvent::LoadStarted) => PdfPreviewEvent::LoadStarted {
-            run: req.event_run,
-            storage_key: req.event_storage_key,
-        },
-        Ok(ProtoPdfEvent::BytesLoaded) => PdfPreviewEvent::BytesLoaded { run: req.event_run },
-        Ok(ProtoPdfEvent::LoadFailed) => PdfPreviewEvent::LoadFailed {
-            run: req.event_run,
-            message: req.event_message,
-        },
-        Ok(ProtoPdfEvent::OpenStarted) => PdfPreviewEvent::OpenStarted { run: req.event_run },
-        Ok(ProtoPdfEvent::OpenFailed) => PdfPreviewEvent::OpenFailed {
-            run: req.event_run,
-            message: req.event_message,
-        },
-        _ => return Err(invalid("invalid PdfPreviewEventKind")),
-    };
+    });
+    let event = read_variant!(req.event_kind, proto::PdfPreviewEventKind => PdfPreviewEvent {
+        Cleared,
+        LoadStarted { run: req.event_run, storage_key: req.event_storage_key },
+        BytesLoaded { run: req.event_run },
+        LoadFailed { run: req.event_run, message: req.event_message },
+        OpenStarted { run: req.event_run },
+        OpenFailed { run: req.event_run, message: req.event_message },
+    });
     let (next, use_event_bytes, changed) = transition_pdf_preview(current, event);
-    let mut reply = TransitionPdfPreviewResponse {
+    let mut reply = proto::TransitionPdfPreviewResponse {
         use_event_bytes,
         changed,
-        ..TransitionPdfPreviewResponse::default()
+        ..proto::TransitionPdfPreviewResponse::default()
     };
-    reply.status = match next {
-        PdfPreviewState::Idle => ProtoPdfStatus::Idle,
-        PdfPreviewState::Loading { run, storage_key } => {
-            reply.run = run;
-            reply.storage_key = storage_key;
-            ProtoPdfStatus::Loading
-        }
-        PdfPreviewState::Loaded {
-            run,
-            storage_key,
-            open_error,
-        } => {
-            reply.run = run;
-            reply.storage_key = storage_key;
-            reply.open_error = open_error;
-            ProtoPdfStatus::Loaded
-        }
-        PdfPreviewState::Failed {
-            run,
-            storage_key,
-            message,
-        } => {
-            reply.run = run;
-            reply.storage_key = storage_key;
-            reply.message = message;
-            ProtoPdfStatus::Failed
-        }
-    }
-    .into();
+    write_variant!(reply, next, PdfPreviewState => proto::PdfPreviewStatus {
+        Idle,
+        Loading { run, storage_key },
+        Loaded { run, storage_key, open_error },
+        Failed { run, storage_key, message },
+    });
     Ok(reply)
 }
 
 pub(crate) fn handle_primary_document_save(
-    req: TransitionPrimaryDocumentSaveRequest,
-) -> Result<TransitionPrimaryDocumentSaveResponse, ViewModelError> {
-    let current = match ProtoSaveStatus::try_from(req.status) {
-        Ok(ProtoSaveStatus::Idle) => PrimaryDocumentSaveState::Idle,
-        Ok(ProtoSaveStatus::Saving) => PrimaryDocumentSaveState::Saving,
-        Ok(ProtoSaveStatus::Failed) => PrimaryDocumentSaveState::Failed {
-            error: req.current_error,
-        },
-        _ => return Err(invalid("invalid PrimaryDocumentSaveStatus")),
-    };
-    let event = match ProtoSaveEvent::try_from(req.event_kind) {
-        Ok(ProtoSaveEvent::Save) => PrimaryDocumentSaveEvent::Save,
-        Ok(ProtoSaveEvent::Saved) => PrimaryDocumentSaveEvent::Saved {
-            same_request: req.same_request,
-        },
-        Ok(ProtoSaveEvent::Failed) => PrimaryDocumentSaveEvent::Failed {
-            same_request: req.same_request,
-            error: req.event_error,
-        },
-        _ => return Err(invalid("invalid PrimaryDocumentSaveEventKind")),
-    };
+    req: proto::TransitionPrimaryDocumentSaveRequest,
+) -> Result<proto::TransitionPrimaryDocumentSaveResponse, ViewModelError> {
+    let current = read_variant!(
+        req.status,
+        proto::PrimaryDocumentSaveStatus => PrimaryDocumentSaveState {
+            Idle, Saving,
+            Failed { error: req.current_error },
+        }
+    );
+    let event = read_variant!(
+        req.event_kind,
+        proto::PrimaryDocumentSaveEventKind => PrimaryDocumentSaveEvent {
+            Save,
+            Saved { same_request: req.same_request },
+            Failed { same_request: req.same_request, error: req.event_error },
+        }
+    );
     let (next, use_event_request, changed) = transition_primary_document_save(current, event);
-    let (status, error) = match next {
-        PrimaryDocumentSaveState::Idle => (ProtoSaveStatus::Idle, String::new()),
-        PrimaryDocumentSaveState::Saving => (ProtoSaveStatus::Saving, String::new()),
-        PrimaryDocumentSaveState::Failed { error } => (ProtoSaveStatus::Failed, error),
-    };
-    Ok(TransitionPrimaryDocumentSaveResponse {
-        status: status.into(),
-        error,
+    let mut reply = proto::TransitionPrimaryDocumentSaveResponse {
         use_event_request,
         changed,
-    })
+        ..proto::TransitionPrimaryDocumentSaveResponse::default()
+    };
+    write_variant!(reply, next, PrimaryDocumentSaveState => proto::PrimaryDocumentSaveStatus {
+        Idle, Saving,
+        Failed { error },
+    });
+    Ok(reply)
 }

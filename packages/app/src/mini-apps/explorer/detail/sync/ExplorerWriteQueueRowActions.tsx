@@ -39,7 +39,8 @@ interface RowMenuEntry {
   readonly onSelect: () => void;
 }
 
-function buildRowMenuEntries(params: {
+/** What the menu can do with its entry; an action without a handler is left out. */
+interface RowMenuHandlers {
   onCancelMove?: (() => void) | null | undefined;
   onConfirmHeldPlace?: (() => void) | null | undefined;
   onCopy: () => void;
@@ -48,7 +49,11 @@ function buildRowMenuEntries(params: {
   onDiscardLocalCopy?: (() => void) | null | undefined;
   onOpenEntryInfo: () => void;
   onRetry: (() => void) | null;
-}): ReadonlyArray<RowMenuEntry> {
+}
+
+function buildRowMenuEntries(
+  params: RowMenuHandlers,
+): ReadonlyArray<RowMenuEntry> {
   const defs: ReadonlyArray<
     readonly [typeof InfoIcon, string, string, (() => void) | null | undefined]
   > = [
@@ -110,17 +115,9 @@ function buildRowMenuEntries(params: {
 
 // Copy puts the entry's ids, status, and errors on the clipboard for a bug
 // report.
-export function WriteQueueRowActionsCell(params: {
-  entryName: string;
-  onCancelMove?: (() => void) | null | undefined;
-  onConfirmHeldPlace?: (() => void) | null | undefined;
-  onCopy: () => void;
-  onDiscard: (() => void) | null;
-  onDiscardBlockedFolder?: (() => void) | null | undefined;
-  onDiscardLocalCopy?: (() => void) | null | undefined;
-  onOpenEntryInfo: () => void;
-  onRetry: (() => void) | null;
-}) {
+export function WriteQueueRowActionsCell(
+  params: RowMenuHandlers & { entryName: string },
+) {
   const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null);
   const closeMenu = useCallback(() => setMenuPosition(null), []);
   const toggleMenu = useCallback((event: MouseEvent<HTMLButtonElement>) => {

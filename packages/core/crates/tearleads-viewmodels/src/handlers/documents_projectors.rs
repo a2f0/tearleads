@@ -22,7 +22,7 @@ use tearleads_proto::viewmodels::v1::{
     ProjectorRowMessage, ValidateDocumentValueRequest, ValidateDocumentValueResponse,
 };
 
-use super::wire::invalid;
+use super::invalid;
 use crate::ViewModelError;
 
 fn decode_raw_fields(
@@ -68,30 +68,9 @@ fn fill_calendar_response(resp: &mut ProjectDocumentResponse, req: ProjectDocume
         resp.calendar_items = proj
             .items
             .into_iter()
-            .map(|item| NormalizedCalendarItemMessage {
-                all_day: item.all_day,
-                category: item.category,
-                end_date: item.end_date,
-                end_time: item.end_time,
-                exdates: item.exdates,
-                item_key: item.item_key,
-                location: item.location,
-                notes: item.notes,
-                repeat: item.repeat,
-                repeat_interval: item.repeat_interval,
-                repeat_until: item.repeat_until,
-                row_id: item.row_id,
-                start_date: item.start_date,
-                start_time: item.start_time,
-                time_zone: item.time_zone,
-                title: item.title,
-            })
+            .map(NormalizedCalendarItemMessage::from)
             .collect();
-        resp.calendar_source = proj.source.map(|src| CalendarSourceMetadataMessage {
-            color: src.color,
-            description: src.description,
-            time_zone: src.time_zone,
-        });
+        resp.calendar_source = proj.source.map(CalendarSourceMetadataMessage::from);
     }
 }
 
