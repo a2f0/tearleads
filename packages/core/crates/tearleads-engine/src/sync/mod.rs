@@ -41,6 +41,7 @@ pub use self::folders::folder_key_currency;
 #[cfg(test)]
 pub(crate) use self::keys::crypto_dek_seal;
 pub(crate) use self::keys::crypto_kek_seal;
+pub(crate) use self::keys::sealing;
 pub use self::keys::{
     crypto, crypto_blobs, crypto_dek, crypto_dek_wrap, crypto_kek, crypto_kek_wrap, crypto_records,
 };

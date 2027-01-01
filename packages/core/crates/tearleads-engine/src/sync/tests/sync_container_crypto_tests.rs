@@ -19,8 +19,7 @@ use crate::sync::crypto_dek::{
     unwrap_document_dek_from_targets,
 };
 use crate::sync::crypto_dek_seal::{
-    DocumentDekKeyringEntryInput, SealDocumentDekBridgeInput, seal_document_dek_keyring,
-    seal_document_dek_predecessor_bridge,
+    DocumentDekKeyringEntryInput, seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
 };
 use crate::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
@@ -33,9 +32,9 @@ use crate::sync::crypto_kek::{
     open_container_kek_predecessor_bridge,
 };
 use crate::sync::crypto_kek_seal::{
-    ContainerKekKeyringEntryInput, SealContainerKekBridgeInput,
-    assert_override_matches_signed_lineage, seal_container_kek_keyring,
-    seal_container_kek_predecessor_bridge, verify_container_kek_keyring_entries_for_seal,
+    ContainerKekKeyringEntryInput, assert_override_matches_signed_lineage,
+    seal_container_kek_keyring, seal_container_kek_predecessor_bridge,
+    verify_container_kek_keyring_entries_for_seal,
 };
 use crate::sync::crypto_kek_wrap::{
     compute_container_kek_keyring_hash, compute_container_kek_predecessor_bridge_hash,
@@ -50,6 +49,7 @@ use crate::sync::projections::{
     verify_signed_document_content_key_bundle,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::sealing::{EpochKey, SealBridgeInput};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 fn seal_test_bridge(
@@ -61,14 +61,18 @@ fn seal_test_bridge(
     seal_container_kek_predecessor_bridge(
         &PureRustBulkCrypto,
         rng,
-        &SealContainerKekBridgeInput {
-            container_id: cid,
-            predecessor_key_epoch: pred.0,
-            predecessor_epoch_id: pred.1,
-            predecessor_kek: pred.2,
-            successor_key_epoch: succ.0,
-            successor_epoch_id: succ.1,
-            successor_kek: succ.2,
+        &SealBridgeInput {
+            object_id: cid,
+            predecessor: EpochKey {
+                epoch: pred.0,
+                name: pred.1,
+                key: pred.2,
+            },
+            successor: EpochKey {
+                epoch: succ.0,
+                name: succ.1,
+                key: succ.2,
+            },
         },
     )
 }
@@ -260,14 +264,18 @@ fn document_dek_wrap_bridge_keyring_signed_bundle_and_recovery_roundtrip() {
     let bridge = seal_document_dek_predecessor_bridge(
         &crypto,
         &mut rng,
-        &SealDocumentDekBridgeInput {
-            document_id: doc_id,
-            predecessor_epoch: 1,
-            predecessor_commitment: &comm1,
-            predecessor_dek: &dek1,
-            successor_epoch: 2,
-            successor_commitment: &comm2,
-            successor_dek: &dek2,
+        &SealBridgeInput {
+            object_id: doc_id,
+            predecessor: EpochKey {
+                epoch: 1,
+                name: &comm1,
+                key: &dek1,
+            },
+            successor: EpochKey {
+                epoch: 2,
+                name: &comm2,
+                key: &dek2,
+            },
         },
     )
     .unwrap();
