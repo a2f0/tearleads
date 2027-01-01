@@ -41,8 +41,9 @@ use crate::documents::proto_documents_attribution::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u64, validate_opt_non_empty,
 };
+use tearleads_proto::message_from;
 
 pub(crate) fn override_ref(encryption: Option<&BlobEncryptionOverride>) -> Option<(&[u8], &str)> {
     encryption.map(|enc| (enc.blob_key.as_slice(), enc.blob_namespace.as_str()))
@@ -105,7 +106,7 @@ fn encode_proto_reference(
 }
 
 fn map_repo_err(err: RepoError) -> EngineProtoError {
-    EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err))
+    EngineProtoError::from(crate::cmd_errors::repo_err(err))
 }
 
 fn map_repo_thumbnail_status(status: RepoThumbnailStatus) -> BlobThumbnailStatus {
@@ -122,9 +123,7 @@ fn prepare_blob_op<'a>(
     encryption: Option<&BlobEncryptionOverride>,
 ) -> Result<(&'a str, crate::session_state::InstalledBlobEncryption), EngineProtoError> {
     let storage_key = require_non_empty(raw_key, "storageKey")?;
-    let enc = state
-        .resolve_blob_encryption_raw(override_ref(encryption))
-        .map_err(EngineProtoError::from_cmd_err)?;
+    let enc = state.resolve_blob_encryption_raw(override_ref(encryption))?;
     Ok((storage_key, enc))
 }
 
@@ -137,9 +136,8 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
             &request.storage_key,
             request.encryption.as_ref(),
         )?;
-        let byte_length = u64::try_from(request.data.len()).unwrap_or(u64::MAX);
-        write_blob_with_encryption(self.host, &enc, storage_key, &request.data)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let byte_length = usize_to_u64(request.data.len());
+        write_blob_with_encryption(self.host, &enc, storage_key, &request.data)?;
         self.state
             .bump_slices(&[SliceId::DocumentSession, SliceId::SystemMonitor]);
         Ok(WriteBlobResponse {
@@ -154,8 +152,7 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
             &request.storage_key,
             request.encryption.as_ref(),
         )?;
-        let data = read_blob_with_encryption(self.host, &enc, storage_key)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let data = read_blob_with_encryption(self.host, &enc, storage_key)?;
         Ok(ReadBlobResponse {
             storage_key: storage_key.to_owned(),
             data,
@@ -171,8 +168,7 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
             &request.storage_key,
             request.encryption.as_ref(),
         )?;
-        delete_blob_with_encryption(self.host, &enc, storage_key)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        delete_blob_with_encryption(self.host, &enc, storage_key)?;
         self.state
             .bump_slices(&[SliceId::DocumentSession, SliceId::SystemMonitor]);
         Ok(DeleteBlobResponse {
@@ -207,8 +203,7 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
                 sort_key,
                 sort_asc,
             },
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
 
         let mut blob_id_set = StringSet::new();
         for (row, _) in &page.rows {
@@ -327,13 +322,12 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
         let storage_key = require_non_empty(&request.storage_key, "storageKey")?;
         let mut storage = HostStoragePort::new(self.host);
         let found = get_blob_thumbnail(&mut storage, storage_key).map_err(map_repo_err)?;
-        let thumbnail = found.map(|row| BlobThumbnailEntry {
-            storage_key: row.storage_key,
-            status: map_repo_thumbnail_status(row.status).into(),
-            mime_type: row.mime_type,
-            renderer_version: row.renderer_version,
-            attempt_count: row.attempt_count,
-            next_retry_at_ms: row.next_retry_at_ms,
+        let thumbnail = found.map(|row| {
+            message_from!(row => BlobThumbnailEntry {
+                storage_key,
+                status: map_repo_thumbnail_status(row.status).into(),
+                mime_type, renderer_version, attempt_count, next_retry_at_ms,
+            })
         });
         Ok(GetBlobThumbnailResponse { thumbnail })
     }
@@ -357,19 +351,20 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
         let mime_type =
             validate_opt_non_empty(request.mime_type.as_deref(), "mimeType")?.map(str::to_owned);
         let renderer_version = request.renderer_version.unwrap_or(0);
-        let record =
-            record_blob_thumbnail_core(self.host, storage_key, status, mime_type, renderer_version)
-                .map_err(EngineProtoError::from_cmd_err)?;
+        let record = record_blob_thumbnail_core(
+            self.host,
+            storage_key,
+            status,
+            mime_type,
+            renderer_version,
+        )?;
         self.state
             .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
-        Ok(RecordBlobThumbnailResponse {
-            storage_key: record.storage_key,
+        Ok(message_from!(record => RecordBlobThumbnailResponse {
+            storage_key,
             status: map_repo_thumbnail_status(record.status).into(),
-            mime_type: record.mime_type,
-            renderer_version: record.renderer_version,
-            attempt_count: record.attempt_count,
-            next_retry_at_ms: record.next_retry_at_ms,
-        })
+            mime_type, renderer_version, attempt_count, next_retry_at_ms,
+        }))
     }
 
     fn delete_blob_thumbnail(
@@ -382,7 +377,7 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
             self.state
                 .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
         }
-        let deleted = outcome.result.map_err(EngineProtoError::from_cmd_err)?;
+        let deleted = outcome.result?;
         Ok(DeleteBlobThumbnailResponse {
             storage_key: storage_key.to_owned(),
             deleted,
@@ -398,7 +393,7 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
             self.state
                 .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
         }
-        let cleared_count = outcome.result.map_err(EngineProtoError::from_cmd_err)?;
+        let cleared_count = outcome.result?;
         Ok(ClearBlobThumbnailsResponse { cleared_count })
     }
 
@@ -418,8 +413,7 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
         };
         let renderer_version = request.renderer_version.unwrap_or(0);
         let (candidates, total_count) =
-            list_blobs_needing_thumbnails_core(self.host, after, limit, renderer_version)
-                .map_err(EngineProtoError::from_cmd_err)?;
+            list_blobs_needing_thumbnails_core(self.host, after, limit, renderer_version)?;
         Ok(ListBlobsNeedingThumbnailsResponse {
             candidates: candidates
                 .into_iter()

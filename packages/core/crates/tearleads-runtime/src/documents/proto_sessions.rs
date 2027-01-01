@@ -16,7 +16,6 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::containers::proto_containers_recovery::usize_to_u64;
 use crate::documents::commands_sessions::{
     ApplySessionEditCoreInput, OpenDocumentSessionCoreInput, SessionActionKind,
     apply_session_action_core, apply_session_edit_core, close_document_session_core,
@@ -32,7 +31,7 @@ use crate::documents::proto_documents_encode::{
 };
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u64, validate_opt_non_empty,
 };
 use crate::slice_dirty::dirty_slices_for_document_write;
 
@@ -249,8 +248,7 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
                 initial_icon,
                 initial_seed_tag,
             },
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
 
         if out.created {
             let dirty = dirty_slices_for_document_write(
@@ -292,8 +290,7 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
                         )));
                     }
                 };
-                apply_session_action_core(self.host, self.state, local_id, action)
-                    .map_err(EngineProtoError::from_cmd_err)?
+                apply_session_action_core(self.host, self.state, local_id, action)?
             }
             Some(apply_document_session_edit_request::Operation::EditOperation(op)) => {
                 let now_iso = format_epoch_ms_iso(self.host.now_ms());
@@ -316,10 +313,7 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
                 )?;
                 let encryption = extract_blob_override(request.encryption.as_ref());
                 if !files.rows.is_empty() {
-                    let encryption = self
-                        .state
-                        .resolve_blob_encryption_raw(encryption)
-                        .map_err(EngineProtoError::from_cmd_err)?;
+                    let encryption = self.state.resolve_blob_encryption_raw(encryption)?;
                     files.store(self.host, &encryption)?;
                 }
                 apply_session_edit_core(
@@ -334,8 +328,7 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
                         base_version,
                         now_iso: &now_iso,
                     },
-                )
-                .map_err(EngineProtoError::from_cmd_err)?
+                )?
             }
             None => {
                 return Err(EngineProtoError::invalid_argument(
@@ -369,8 +362,7 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
     ) -> Result<CloseDocumentSessionResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?;
         let out =
-            close_document_session_core(self.host, self.state, local_id, request.discard_unsaved)
-                .map_err(EngineProtoError::from_cmd_err)?;
+            close_document_session_core(self.host, self.state, local_id, request.discard_unsaved)?;
         Ok(CloseDocumentSessionResponse {
             local_id: local_id.to_owned(),
             closed: out.closed,
@@ -399,8 +391,7 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
                 include_founding: request.include_founding_update,
                 include_blame,
             },
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
 
         Ok(InspectDocumentHistoryResponse {
             local_id: local_id.to_owned(),

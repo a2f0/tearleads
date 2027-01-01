@@ -30,15 +30,30 @@ use crate::remote::remote_tape::{
     is_mutating_http_request, push_invalidation_effect,
 };
 use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
+use crate::sync::proto_sync_helpers::SyncStepOutput;
 use crate::sync::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_state::DriverEvent;
 
-fn require_sync(
-    state: &mut WasmEngineState,
-) -> Result<&mut WasmSyncRuntime, (&'static str, String)> {
-    state.require_sync_mut()
+/// What a request says about its workflow besides the work itself.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RemoteCall<'a> {
+    /// The time of the workflow, if not now.
+    pub(crate) now_iso: Option<&'a str>,
+    /// The token that will claim a result with secrets in it.
+    pub(crate) claim_token: Option<&'a str>,
 }
+
+/// The [`RemoteCall`] of a request for a remote workflow.
+macro_rules! remote_call {
+    ($request:expr) => {
+        $crate::remote::commands_remote::RemoteCall {
+            now_iso: $request.now_iso.as_deref(),
+            claim_token: $request.claim_token.as_deref(),
+        }
+    };
+}
+pub(crate) use remote_call;
 
 fn split_sync_and_blob_mut(
     state: &mut WasmEngineState,
@@ -61,33 +76,33 @@ pub(crate) fn start_container_mutation_decoded_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     decoded: DecodedRemoteContainerMutation,
-    now_iso: Option<&str>,
-    claim_token: Option<&str>,
-) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    call: RemoteCall<'_>,
+) -> Result<SyncStepOutput, (&'static str, String)> {
     match decoded {
-        DecodedRemoteContainerMutation::Mutation(spec) => start_tape_spec_raw(
-            host,
-            state,
-            RemoteTapeSpec::ContainerMutation(spec),
-            now_iso,
-            claim_token,
-        ),
+        DecodedRemoteContainerMutation::Mutation(spec) => {
+            start_tape_spec_raw(host, state, RemoteTapeSpec::ContainerMutation(spec), call)
+        }
         DecodedRemoteContainerMutation::VerifyDocumentHistory {
             local_id,
             document_id,
             app_kind,
         } => {
             let check = VerifyDocumentHistoryStepMachine::new(app_kind, local_id, document_id);
-            require_sync(state)?
+            state
+                .require_sync_mut()?
                 .start_stepped_read(host, SteppedRead::DocumentHistory(Box::new(check)))
         }
         DecodedRemoteContainerMutation::ReadFolderAccess { container_id } => {
             let read = Box::new(ReadFolderAccessStepMachine::new(container_id));
-            require_sync(state)?.start_stepped_read(host, SteppedRead::FolderAccess(read))
+            state
+                .require_sync_mut()?
+                .start_stepped_read(host, SteppedRead::FolderAccess(read))
         }
         DecodedRemoteContainerMutation::ReadDocumentAccess { document_id } => {
             let read = Box::new(ReadDocumentAccessStepMachine::new(document_id));
-            require_sync(state)?.start_stepped_read(host, SteppedRead::DocumentAccess(read))
+            state
+                .require_sync_mut()?
+                .start_stepped_read(host, SteppedRead::DocumentAccess(read))
         }
         DecodedRemoteContainerMutation::ExportDocumentProvenance {
             document_id,
@@ -99,7 +114,9 @@ pub(crate) fn start_container_mutation_decoded_raw<H: EngineHostCallbacks>(
                     trust_manifest_json,
                 },
             ));
-            require_sync(state)?.start_stepped_read(host, SteppedRead::DocumentProvenance(export))
+            state
+                .require_sync_mut()?
+                .start_stepped_read(host, SteppedRead::DocumentProvenance(export))
         }
         DecodedRemoteContainerMutation::RecoverDetachedAttachments {
             local_id,
@@ -136,35 +153,33 @@ pub(crate) fn start_auth_spec_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     parsed: AuthWorkflowSpec,
-    now_iso: Option<&str>,
-    claim_token: Option<&str>,
-) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    call: RemoteCall<'_>,
+) -> Result<SyncStepOutput, (&'static str, String)> {
     if matches!(parsed, AuthWorkflowSpec::ListDevices(_)) {
-        let resolved_now_iso = resolve_opt_now_iso(now_iso, host.now_ms())?;
-        return require_sync(state)?.start_verified_read(
+        let resolved_now_iso = resolve_opt_now_iso(call.now_iso, host.now_ms())?;
+        return state.require_sync_mut()?.start_verified_read(
             host,
             VerifiedReadRequest::Auth(Box::new(parsed)),
             &resolved_now_iso,
         );
     }
     let spec = RemoteTapeSpec::AuthWorkflow(Box::new(parsed));
-    start_tape_spec_raw(host, state, spec, now_iso, claim_token)
+    start_tape_spec_raw(host, state, spec, call)
 }
 
 pub(crate) fn start_org_workflow_decoded_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     decoded: DecodedRemoteOrgWorkflow,
-    now_iso: Option<&str>,
-    claim_token: Option<&str>,
-) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    call: RemoteCall<'_>,
+) -> Result<SyncStepOutput, (&'static str, String)> {
     match decoded {
         DecodedRemoteOrgWorkflow::SyncReadModel {
             organization_id,
             requester_user_id,
         } => {
-            let resolved_now_iso = resolve_opt_now_iso(now_iso, host.now_ms())?;
-            let effects = require_sync(state)?.start_org_read_model_sync(
+            let resolved_now_iso = resolve_opt_now_iso(call.now_iso, host.now_ms())?;
+            let effects = state.require_sync_mut()?.start_org_read_model_sync(
                 host,
                 &organization_id,
                 &requester_user_id,
@@ -177,20 +192,14 @@ pub(crate) fn start_org_workflow_decoded_raw<H: EngineHostCallbacks>(
                 *parsed,
                 OrgWorkflowSpec::ImportVerifiedUser(_) | OrgWorkflowSpec::LoadPolicyHistoryPage(_)
             ) {
-                let resolved_now_iso = resolve_opt_now_iso(now_iso, host.now_ms())?;
-                return require_sync(state)?.start_verified_read(
+                let resolved_now_iso = resolve_opt_now_iso(call.now_iso, host.now_ms())?;
+                return state.require_sync_mut()?.start_verified_read(
                     host,
                     VerifiedReadRequest::Org(parsed),
                     &resolved_now_iso,
                 );
             }
-            start_tape_spec_raw(
-                host,
-                state,
-                RemoteTapeSpec::OrgWorkflow(parsed),
-                now_iso,
-                claim_token,
-            )
+            start_tape_spec_raw(host, state, RemoteTapeSpec::OrgWorkflow(parsed), call)
         }
     }
 }
@@ -199,13 +208,12 @@ pub(crate) fn start_tape_spec_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     spec: RemoteTapeSpec,
-    now_iso: Option<&str>,
-    claim_token: Option<&str>,
-) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    call: RemoteCall<'_>,
+) -> Result<SyncStepOutput, (&'static str, String)> {
     let now_ms = host.now_ms();
-    let resolved_now_iso = resolve_opt_now_iso(now_iso, now_ms)?;
-    let claim_token_digest = validate_claim_token_for_spec(&spec, claim_token)?;
-    require_sync(state)?.start_remote_workflow(
+    let resolved_now_iso = resolve_opt_now_iso(call.now_iso, now_ms)?;
+    let claim_token_digest = validate_claim_token_for_spec(&spec, call.claim_token)?;
+    state.require_sync_mut()?.start_remote_workflow(
         host,
         RemoteWorkflowStart {
             spec,
@@ -215,8 +223,6 @@ pub(crate) fn start_tape_spec_raw<H: EngineHostCallbacks>(
         },
     )
 }
-
-pub(crate) type RemoteTapeRawOutput = (Vec<HostEffect>, Option<Value>);
 
 impl WasmSyncRuntime {
     /// Checks that the engine runs and, if needed, has a session.
@@ -254,7 +260,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         mut start: RemoteWorkflowStart,
-    ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    ) -> Result<SyncStepOutput, (&'static str, String)> {
         let policy = start.spec.execution_policy();
         let slot = match policy {
             WorkflowExecutionPolicy::LocalOnly
@@ -281,7 +287,7 @@ impl WasmSyncRuntime {
         host: &H,
         start: RemoteWorkflowStart,
         slot: TapeSlot,
-    ) -> RemoteTapeRawOutput {
+    ) -> SyncStepOutput {
         let RemoteWorkflowStart {
             mut spec,
             now_ms,

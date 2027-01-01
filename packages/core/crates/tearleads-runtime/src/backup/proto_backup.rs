@@ -27,27 +27,20 @@ use crate::backup::commands_backup::{
 use crate::blobs::proto_blobs::override_ref;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u32, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u32, usize_to_u64,
+    validate_opt_non_empty,
 };
 use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
-
-fn usize_to_u64(v: usize) -> u64 {
-    u64::try_from(v).unwrap_or(u64::MAX)
-}
+use tearleads_proto::message_from;
 
 impl BeginBackupExportOutcome {
     fn into_proto(self) -> BeginBackupExportResponse {
-        BeginBackupExportResponse {
-            session_id: self.session_id,
-            file_name: self.file_name,
-            total_bytes: self.total_bytes,
+        message_from!(self => BeginBackupExportResponse {
+            session_id, file_name, total_bytes,
             chunk_size_bytes: usize_to_u32(self.chunk_size_bytes),
             chunk_count: usize_to_u32(self.chunk_count),
-            table_count: self.table_count,
-            row_count: self.row_count,
-            blob_count: self.blob_count,
-            blob_bytes: self.blob_bytes,
-        }
+            table_count, row_count, blob_count, blob_bytes,
+        })
     }
 }
 
@@ -67,13 +60,10 @@ impl ReadBackupExportChunkOutcome {
 
 impl FinishBackupExportOutcome {
     fn into_proto(self, session_id: String) -> FinishBackupExportResponse {
-        FinishBackupExportResponse {
-            session_id,
-            file_name: self.file_name,
-            total_bytes: self.total_bytes,
-            bytes_read: self.bytes_read,
-            completed: self.completed,
-        }
+        message_from!(self => FinishBackupExportResponse {
+            session_id: session_id,
+            file_name, total_bytes, bytes_read, completed,
+        })
     }
 }
 
@@ -102,7 +92,7 @@ fn resolve_enc(
 ) -> Result<InstalledBlobEncryption, EngineProtoError> {
     state
         .resolve_blob_encryption_raw(override_ref(encryption))
-        .map_err(EngineProtoError::from_cmd_err)
+        .map_err(EngineProtoError::from)
 }
 
 struct RawExportFields<'a> {
@@ -181,15 +171,14 @@ fn finalize_restore<H: EngineHostCallbacks>(
 ) -> FinalizedRestore {
     state.note_restore(host);
     state.bump_slices(&SliceId::ALL);
-    FinalizedRestore {
+    message_from!(restored => FinalizedRestore {
         table_count: restored.manifest.summary.table_count,
         row_count: restored.manifest.summary.row_count,
-        restored_blob_count: usize_to_u64(restored.restored_blob_count),
-        rebuilt_fts_tables: usize_to_u64(restored.rebuilt_fts_tables),
-        dropped_move_count: usize_to_u64(restored.dropped_move_count),
-        dropped_file_count: usize_to_u64(restored.dropped_file_count),
-        signing_fingerprint: restored.manifest.source.signing_fingerprint,
-    }
+        signing_fingerprint: restored.manifest.source.signing_fingerprint;
+        usize_to_u64(
+            restored_blob_count, rebuilt_fts_tables, dropped_move_count, dropped_file_count,
+        )
+    })
 }
 
 impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_, H> {
@@ -200,16 +189,14 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
         request: ExportBackupRequest,
     ) -> Result<ExportBackupResponse, Self::Error> {
         let (enc, input) = parse_export_req(self.state, &raw_export_fields!(request))?;
-        let exported =
-            export_backup_core(self.host, &enc, input).map_err(EngineProtoError::from_cmd_err)?;
-        Ok(ExportBackupResponse {
-            file_name: exported.file_name,
-            archive: exported.bytes,
-            table_count: exported.manifest.summary.table_count,
-            row_count: exported.manifest.summary.row_count,
-            blob_count: exported.manifest.summary.blob_count,
-            blob_bytes: exported.manifest.summary.blob_bytes,
-        })
+        let exported = export_backup_core(self.host, &enc, input)?;
+        Ok(
+            message_from!(exported.manifest.summary => ExportBackupResponse {
+                file_name: exported.file_name,
+                archive: exported.bytes,
+                table_count, row_count, blob_count, blob_bytes,
+            }),
+        )
     }
 
     fn inspect_backup(
@@ -217,19 +204,15 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
         request: InspectBackupRequest,
     ) -> Result<InspectBackupResponse, Self::Error> {
         let password = validate_opt_non_empty(request.password.as_deref(), "password")?;
-        let (hdr, manifest) = inspect_backup_core(&request.archive, password)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        Ok(InspectBackupResponse {
+        let (hdr, manifest) = inspect_backup_core(&request.archive, password)?;
+        Ok(message_from!(manifest.summary => InspectBackupResponse {
             format: manifest.format,
             version: u32::from(manifest.version),
             encrypted: hdr.encrypted,
             created_at: manifest.created_at,
             signing_fingerprint: manifest.source.signing_fingerprint,
-            table_count: manifest.summary.table_count,
-            row_count: manifest.summary.row_count,
-            blob_count: manifest.summary.blob_count,
-            blob_bytes: manifest.summary.blob_bytes,
-        })
+            table_count, row_count, blob_count, blob_bytes,
+        }))
     }
 
     fn restore_backup(
@@ -246,8 +229,7 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
             password,
             request.allow_unencrypted,
             trust_domain,
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         Ok(into_restore_resp!(
             RestoreBackupResponse,
             finalize_restore(self.host, self.state, restored)
@@ -259,10 +241,8 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
         request: BeginBackupExportRequest,
     ) -> Result<BeginBackupExportResponse, Self::Error> {
         let (enc, input) = parse_export_req(self.state, &raw_export_fields!(request))?;
-        let chunk_size = validate_chunk_size(request.chunk_size_bytes.map(u64::from))
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let out = begin_backup_export_core(self.host, self.state, enc, input, chunk_size)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let chunk_size = validate_chunk_size(request.chunk_size_bytes.map(u64::from))?;
+        let out = begin_backup_export_core(self.host, self.state, enc, input, chunk_size)?;
         Ok(out.into_proto())
     }
 
@@ -272,8 +252,7 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
     ) -> Result<ReadBackupExportChunkResponse, Self::Error> {
         let sid = require_non_empty(&request.session_id, "sessionId")?.to_owned();
         let idx = opt_u32_to_usize(request.chunk_index)?;
-        let out = read_backup_export_chunk_core(self.host, self.state, &sid, idx)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let out = read_backup_export_chunk_core(self.host, self.state, &sid, idx)?;
         Ok(out.into_proto(sid))
     }
 
@@ -282,8 +261,7 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
         request: FinishBackupExportRequest,
     ) -> Result<FinishBackupExportResponse, Self::Error> {
         let sid = require_non_empty(&request.session_id, "sessionId")?.to_owned();
-        let out = finish_backup_export_core(self.host, self.state, &sid)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let out = finish_backup_export_core(self.host, self.state, &sid)?;
         Ok(out.into_proto(sid))
     }
 
@@ -304,8 +282,7 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
             request.allow_unencrypted,
             trust_domain,
             request.total_bytes,
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         Ok(BeginBackupRestoreResponse { session_id })
     }
 
@@ -315,8 +292,8 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
     ) -> Result<AppendBackupRestoreChunkResponse, Self::Error> {
         let sid = require_non_empty(&request.session_id, "sessionId")?.to_owned();
         let idx = opt_u32_to_usize(request.chunk_index)?;
-        let out = append_backup_restore_chunk_core(self.host, self.state, &sid, &request.data, idx)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let out =
+            append_backup_restore_chunk_core(self.host, self.state, &sid, &request.data, idx)?;
         Ok(out.into_proto(sid))
     }
 
@@ -326,8 +303,7 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
     ) -> Result<FinishBackupRestoreResponse, Self::Error> {
         let sid = require_non_empty(&request.session_id, "sessionId")?;
         let password = validate_opt_non_empty(request.password.as_deref(), "password")?;
-        let restored = finish_backup_restore_core(self.host, self.state, sid, password)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let restored = finish_backup_restore_core(self.host, self.state, sid, password)?;
         Ok(into_restore_resp!(
             FinishBackupRestoreResponse,
             finalize_restore(self.host, self.state, restored)

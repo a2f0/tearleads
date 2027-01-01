@@ -162,5 +162,34 @@ macro_rules! forward_rpcs {
     };
 }
 
+/// Builds a message, or another struct, from a value: each field takes the value's field
+/// of the same name, or what follows its `:`. Fields after a `;` are converted by the
+/// function named there.
+///
+/// ```ignore
+/// message_from!(stats => SeedLocalContinuityResponse {
+///     dataset_sha256, contacts_container_id;
+///     usize_to_u64(documents_created, folders_created)
+/// })
+/// ```
+#[macro_export]
+macro_rules! message_from {
+    (@value ($source:expr) $field:ident) => {
+        $source.$field
+    };
+    (@value ($source:expr) $field:ident $value:expr) => {
+        $value
+    };
+    ($source:expr => $message:ident {
+        $($field:ident $(: $value:expr)?),+ $(,)?
+        $(; $convert:ident($($converted:ident),+ $(,)?))?
+    }) => {
+        $message {
+            $($field: $crate::message_from!(@value ($source) $field $($value)?),)+
+            $($($converted: $convert($source.$converted),)+)?
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests;

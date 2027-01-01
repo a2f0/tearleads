@@ -42,6 +42,7 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::session_state::WasmEngineState;
+use tearleads_proto::message_from;
 
 /// Reads the offline-first verified attribution ledger for `(app_kind, local_id)`
 /// from SQLite, overlaying unsynced own-peer edits (`local_uncommitted`) when
@@ -175,27 +176,20 @@ pub(crate) fn encode_verified_attribution_span_proto(
         own_user_id,
         device_labels,
     );
-    DocumentVerifiedAttributionSpan {
-        peer_id: span.peer_id,
-        start_counter: span.start_counter,
-        end_counter: span.end_counter,
-        update_id: span.update_id,
-        receive_order: span.receive_order,
-        writer_user_id: span.writer_user_id,
-        writer_device_id: span.writer_device_id,
-        writer_key_fingerprint: span.writer_key_fingerprint,
+    message_from!(span => DocumentVerifiedAttributionSpan {
+        peer_id, start_counter, end_counter, update_id, receive_order, writer_user_id,
+        writer_device_id, writer_key_fingerprint,
         authority_kind: span.authority_kind.as_str().to_owned(),
-        signed_at: span.signed_at,
-        server_created_at: span.server_created_at,
+        signed_at, server_created_at,
         transparency_log_id: span.transparency.log_id,
         transparency_tree_size: span.transparency.tree_size,
         transparency_leaf_index: span.transparency.leaf_index,
         author_user_id: non_empty_opt(span.author_user_id),
         author_device_id: non_empty_opt(span.author_device_id),
         author_key_fingerprint: non_empty_opt(span.author_key_fingerprint),
-        author_device_label,
-        writer_device_label,
-    }
+        author_device_label: author_device_label,
+        writer_device_label: writer_device_label,
+    })
 }
 
 /// Maps unambiguous Loro peers to their verified signing identity using Rust's
@@ -239,8 +233,7 @@ fn read_attribution<H: EngineHostCallbacks>(
     ),
     EngineProtoError,
 > {
-    let spans = read_runtime_document_attribution_spans(host, state, app_kind, local_id)
-        .map_err(EngineProtoError::from_cmd_err)?;
+    let spans = read_runtime_document_attribution_spans(host, state, app_kind, local_id)?;
     let intervals = spans_to_attribution_intervals(&spans);
     let peer_writers = encode_peer_writers_proto(&intervals);
     let spans = spans
@@ -284,7 +277,7 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
         .collect();
     let mut storage = HostStoragePort::new(ctx.host);
     let server_doc_id = get_document(&mut storage, app_kind, local_id)
-        .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?
+        .map_err(crate::cmd_errors::repo_err)?
         .and_then(|d| d.document_id);
     let link_records = match server_doc_id.as_deref() {
         Some(doc_id) => list_container_verified_attribution(
@@ -292,7 +285,7 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
             VerifiedAccessObjectKind::Document,
             doc_id,
         )
-        .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?,
+        .map_err(crate::cmd_errors::repo_err)?,
         None => Vec::new(),
     };
     let attachment_records = list_blob_verified_attribution_for_document(
@@ -300,7 +293,7 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
         server_doc_id.as_deref(),
         Some(local_id),
     )
-    .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+    .map_err(crate::cmd_errors::repo_err)?;
     let link_events = link_records
         .into_iter()
         .map(|rec| encode_access_event_attribution_proto(rec, &own_user_id, &device_labels))
@@ -341,7 +334,7 @@ pub(crate) fn handle_verify_provenance_bundle<H: EngineHostCallbacks>(
     {
         Some(
             serialize_transparency_trust_manifest(pinned).map_err(|err| {
-                EngineProtoError::from_cmd_err(crate::cmd_errors::sync_err(
+                EngineProtoError::from(crate::cmd_errors::sync_err(
                     tearleads_engine::sync::SyncError::Keying(err),
                 ))
             })?,
@@ -356,8 +349,8 @@ pub(crate) fn handle_verify_provenance_bundle<H: EngineHostCallbacks>(
         request.now_unix_seconds,
         request.allow_expired_freshness,
     )
-    .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::sync_err(err)))?;
+    .map_err(crate::cmd_errors::sync_err)?;
     let report_json = serde_json::to_string(&verify_provenance_report_to_json(&report))
-        .map_err(|err| EngineProtoError::from_cmd_err(("encode_error", err.to_string())))?;
+        .map_err(|err| EngineProtoError::from(("encode_error", err.to_string())))?;
     Ok(VerifyProvenanceBundleResponse { report_json })
 }

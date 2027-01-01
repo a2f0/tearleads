@@ -43,7 +43,7 @@ pub(super) fn get_local_policy_history_page_core<H: EngineHostCallbacks>(
         request.before_version,
     )
     .map_err(|err| {
-        EngineProtoError::from_cmd_err(crate::cmd_errors::tagged_err("policy_history_error", err))
+        EngineProtoError::from(crate::cmd_errors::tagged_err("policy_history_error", err))
     })?;
     let page = snapshot
         .map(|snap| encode_snapshot_proto(principal_type, &snap))
@@ -62,7 +62,7 @@ fn decode_principal_type(raw: i32) -> Result<LocalPolicyHistoryPrincipalType, En
 }
 
 fn proto_err(msg: impl Into<String>) -> EngineProtoError {
-    EngineProtoError::from_cmd_err(("policy_history_error", msg.into()))
+    EngineProtoError::from(("policy_history_error", msg.into()))
 }
 
 fn obj<'a>(val: &'a Value, ctx: &str) -> Result<&'a Map<String, Value>, EngineProtoError> {

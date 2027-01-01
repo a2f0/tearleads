@@ -1,5 +1,6 @@
 use crate::client::v1 as client;
 use crate::viewmodels::v1 as viewmodels;
+use crate::viewmodels::v1::TransitionPdfPreviewResponse as PreviewAnswer;
 use crate::{UnknownVariant, WireEnum};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,4 +203,41 @@ fn a_forwarded_method_answers_like_its_handler() {
         Handler.preview(viewmodels::TransitionPdfPreviewResponse::default()),
         Err(Refused("invalid PdfPreviewStatus"))
     );
+}
+
+#[test]
+fn a_message_takes_the_named_fields_and_converts_the_rest() {
+    struct Opened {
+        storage_key: String,
+        changed: bool,
+        open_error: Option<&'static str>,
+        run: u32,
+    }
+    fn open_error_text(error: Option<&str>) -> Option<String> {
+        error.map(|error| format!("{error}!"))
+    }
+
+    let opened = Opened {
+        storage_key: "key".to_owned(),
+        changed: true,
+        open_error: Some("broken"),
+        run: 2,
+    };
+    let message = message_from!(opened => PreviewAnswer {
+        status: viewmodels::PdfPreviewStatus::Failed.into(),
+        storage_key, changed, use_event_bytes: false,
+        message: String::new(),
+        run: f64::from(opened.run) + 1.0;
+        open_error_text(open_error)
+    });
+    let expected = PreviewAnswer {
+        status: viewmodels::PdfPreviewStatus::Failed.into(),
+        run: 3.0,
+        storage_key: "key".to_owned(),
+        open_error: Some("broken!".to_owned()),
+        message: String::new(),
+        use_event_bytes: false,
+        changed: true,
+    };
+    assert_eq!(message, expected);
 }

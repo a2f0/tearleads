@@ -14,10 +14,9 @@ use tearleads_viewmodels::slice::SliceId;
 
 use super::{proto_sync_status::encode_sync_status_proto, sync_runtime::WasmSyncRuntime};
 use crate::containers::proto_containers_recovery::reconcile_editing_sessions_refresh;
-use crate::containers::proto_containers_recovery::usize_to_u64;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u64, validate_opt_non_empty,
 };
 use crate::remote::commands_remote_reset::RemoteResetReplacementCore;
 use crate::remote::commands_remote_reset::clear_remote_sync_state_core;
@@ -155,22 +154,6 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     Ok(runtime)
 }
 
-pub(crate) fn require_sync(
-    state: &mut WasmEngineState,
-) -> Result<&mut WasmSyncRuntime, EngineProtoError> {
-    state
-        .require_sync_mut()
-        .map_err(EngineProtoError::from_cmd_err)
-}
-
-pub(crate) fn split_sync(
-    state: &mut WasmEngineState,
-) -> Result<(&mut WasmSyncRuntime, SyncHostDeps<'_>), EngineProtoError> {
-    state
-        .split_sync_mut()
-        .map_err(EngineProtoError::from_cmd_err)
-}
-
 pub(crate) fn decode_http_response_proto(
     mut request: SyncDeliverHttpResponseRequest,
     max_body_bytes: usize,
@@ -202,47 +185,59 @@ pub(crate) fn decode_http_response_proto(
     })
 }
 
-pub(crate) fn finalize_sync_workflow_slices<H: EngineHostCallbacks>(
+/// Marks the views that a call to the sync has changed: those its effects name, those of
+/// the sync's status, and the open document if its session had to be refreshed.
+fn bump_sync_slices<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
+    status_changed: bool,
     effects: &[HostEffect],
     refresh_sessions: bool,
 ) {
-    let sessions_invalidated = if refresh_sessions {
-        reconcile_editing_sessions_refresh(ctx)
-    } else {
-        false
-    };
-    let mut slices = SYNC_LIFECYCLE_SLICES.to_vec();
+    let sessions_invalidated = refresh_sessions && reconcile_editing_sessions_refresh(ctx);
+    let mut slices = Vec::new();
     push_host_effect_slices(effects, &mut slices);
-    if sessions_invalidated && !slices.contains(&SliceId::DocumentSession) {
+    if status_changed || !slices.is_empty() {
+        slices.extend(SYNC_LIFECYCLE_SLICES);
+    }
+    if sessions_invalidated {
         slices.push(SliceId::DocumentSession);
     }
     ctx.state.bump_slices(&slices);
 }
 
-pub(crate) fn finalize_sync_delta_slices<H: EngineHostCallbacks>(
+/// Ends a call that has changed what the sync works on, and answers with its status.
+pub(crate) fn finish_sync_workflow<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
-    prev_fp: Option<&SyncStatus>,
     effects: &[HostEffect],
+    workflow: Option<&Value>,
     refresh_sessions: bool,
-) {
-    let sessions_invalidated = if refresh_sessions {
-        reconcile_editing_sessions_refresh(ctx)
-    } else {
-        false
-    };
-    let mut slices = Vec::new();
-    push_host_effect_slices(effects, &mut slices);
-    let sync_changed = ctx.state.sync_status_proto_fingerprint().as_ref() != prev_fp;
-    if sync_changed || !slices.is_empty() {
-        slices.extend(SYNC_LIFECYCLE_SLICES);
-    }
-    if sessions_invalidated && !slices.contains(&SliceId::DocumentSession) {
-        slices.push(SliceId::DocumentSession);
-    }
-    if !slices.is_empty() {
-        ctx.state.bump_slices(&slices);
-    }
+) -> Result<Option<SyncStatus>, EngineProtoError> {
+    let status = encode_current_status(ctx.state, effects, workflow)?;
+    bump_sync_slices(ctx, true, effects, refresh_sessions);
+    Ok(status)
+}
+
+/// What the host has to do after a step of the sync, and the workflow the step settled.
+pub(crate) type SyncStepOutput = (Vec<HostEffect>, Option<Value>);
+
+/// Runs one step of the sync and answers with its status. The views of the status are
+/// marked only if the step changed it or has effects on other views.
+pub(crate) fn run_sync_step<H: EngineHostCallbacks>(
+    ctx: &mut EngineDispatchCtx<'_, H>,
+    refresh_sessions: bool,
+    step: impl FnOnce(
+        &mut WasmSyncRuntime,
+        &H,
+        &mut SyncHostDeps<'_>,
+    ) -> Result<SyncStepOutput, EngineProtoError>,
+) -> Result<Option<SyncStatus>, EngineProtoError> {
+    let before = ctx.state.sync_status_proto();
+    let (rt, mut sync_deps) = ctx.state.split_sync_mut()?;
+    let (effects, workflow) = step(rt, ctx.host, &mut sync_deps)?;
+    let status = encode_current_status(ctx.state, &effects, workflow.as_ref())?;
+    let status_changed = ctx.state.sync_status_proto() != before;
+    bump_sync_slices(ctx, status_changed, &effects, refresh_sessions);
+    Ok(status)
 }
 
 pub(crate) fn encode_current_status(
@@ -250,9 +245,7 @@ pub(crate) fn encode_current_status(
     effects: &[HostEffect],
     workflow: Option<&Value>,
 ) -> Result<Option<SyncStatus>, EngineProtoError> {
-    let rt = state
-        .require_sync_ref()
-        .map_err(EngineProtoError::from_cmd_err)?;
+    let rt = state.require_sync_ref()?;
     Ok(Some(encode_sync_status_proto(rt, effects, workflow)))
 }
 
@@ -284,8 +277,7 @@ pub(crate) fn handle_clear_remote_sync_state<H: EngineHostCallbacks>(
         }),
     };
     let res =
-        clear_remote_sync_state_core(ctx.host, ctx.state, org_id, now_iso, replacement.as_ref())
-            .map_err(EngineProtoError::from_cmd_err)?;
+        clear_remote_sync_state_core(ctx.host, ctx.state, org_id, now_iso, replacement.as_ref())?;
     ctx.state.editing_sessions.clear();
     ctx.state.bump_slices(&SliceId::ALL);
     Ok(ClearRemoteSyncStateResponse {

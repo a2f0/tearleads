@@ -29,14 +29,14 @@ use crate::commands_slices::{resolve_orphaned_document_count, resolve_slice_badg
 use crate::containers::commands_containers::shown_container_ids;
 use crate::containers::commands_containers_summary::build_container_summaries;
 use crate::containers::proto_containers::encode_container_summary;
-use crate::containers::proto_containers_recovery::usize_to_u64;
 use crate::documents::proto_documents_attribution::read_document_slice_attribution_proto;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, usize_to_u32, validate_opt_limit, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, usize_to_u32, usize_to_u64, validate_opt_limit,
+    validate_opt_non_empty,
 };
 use crate::queries::commands_queries::encode_rich_document_summaries_proto;
-use crate::sync::proto_sync_status::encode_sync_status_proto;
+use tearleads_proto::message_from;
 
 const MAX_FAVORITE_IDS: usize = 500;
 
@@ -67,13 +67,9 @@ fn validate_favorite_ids<'a>(
 impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
     fn build_runtime_slice_proto(&mut self) -> Result<RuntimeSliceState, EngineProtoError> {
         let mut storage = HostStoragePort::new(self.host);
-        let pauses = read_org_sync_pause_state(&mut storage)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
-        let sync_status = self
-            .state
-            .sync
-            .as_ref()
-            .map(|rt| encode_sync_status_proto(rt, &[], None));
+        let pauses =
+            read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
+        let sync_status = self.state.sync_status_proto();
         Ok(RuntimeSliceState {
             version: tearleads_core::CORE_VERSION.to_owned(),
             schema_version: LOCAL_SCHEMA_LATEST_VERSION,
@@ -118,13 +114,10 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
                 doc_req.limit = lim_u32;
                 let doc_ids = self.search_documents(doc_req)?.local_ids;
                 let mut storage = HostStoragePort::new(self.host);
-                let mut ctr_ids =
-                    search_containers_hybrid(&mut storage, &query, limit).map_err(|err| {
-                        EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err))
-                    })?;
+                let mut ctr_ids = search_containers_hybrid(&mut storage, &query, limit)
+                    .map_err(crate::cmd_errors::repo_err)?;
                 if !ctr_ids.is_empty() {
-                    let shown = shown_container_ids(&mut storage)
-                        .map_err(EngineProtoError::from_cmd_err)?;
+                    let shown = shown_container_ids(&mut storage)?;
                     ctr_ids.retain(|id| shown.contains(id));
                 }
                 (doc_ids, ctr_ids)
@@ -132,8 +125,7 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
             None => (Vec::new(), Vec::new()),
         };
         let (pending_download_count, recovery_folder_count) =
-            resolve_slice_badge_counts(self.host, self.state, org_filter.as_deref())
-                .map_err(EngineProtoError::from_cmd_err)?;
+            resolve_slice_badge_counts(self.host, self.state, org_filter.as_deref())?;
         Ok(ExplorerSliceState {
             containers,
             documents,
@@ -247,16 +239,10 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
         let notices = self
             .list_local_sync_notices(ListLocalSyncNoticesRequest {})?
             .notices;
-        let sync_status = self
-            .state
-            .sync
-            .as_ref()
-            .map(|rt| encode_sync_status_proto(rt, &[], None));
+        let sync_status = self.state.sync_status_proto();
         let (pending_download_count, recovery_folder_count) =
-            resolve_slice_badge_counts(self.host, self.state, None)
-                .map_err(EngineProtoError::from_cmd_err)?;
-        let orphaned_document_count = resolve_orphaned_document_count(self.host, self.state)
-            .map_err(EngineProtoError::from_cmd_err)?;
+            resolve_slice_badge_counts(self.host, self.state, None)?;
+        let orphaned_document_count = resolve_orphaned_document_count(self.host, self.state)?;
         Ok(SyncQueuesSliceState {
             sync_status,
             intents,
@@ -301,36 +287,33 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
         let mut storage = HostStoragePort::new(self.host);
         let mut found_containers = Vec::new();
         for cid in container_ids {
-            if let Some(c) = get_container(&mut storage, cid)
-                .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?
+            if let Some(c) =
+                get_container(&mut storage, cid).map_err(crate::cmd_errors::repo_err)?
             {
                 found_containers.push(c);
             }
         }
         if !found_containers.is_empty() {
-            let shown =
-                shown_container_ids(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
+            let shown = shown_container_ids(&mut storage)?;
             found_containers.retain(|it| shown.contains(&it.id));
         }
         let containers = build_container_summaries(
             &mut storage,
             &found_containers,
             &mut self.state.primary_doc_cache,
-        )
-        .map_err(EngineProtoError::from_cmd_err)?
+        )?
         .into_iter()
         .map(encode_container_summary)
         .collect();
         let mut found_docs = Vec::new();
         for lid in doc_ids {
-            if let Some(d) = get_document_projection(&mut storage, lid)
-                .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?
+            if let Some(d) =
+                get_document_projection(&mut storage, lid).map_err(crate::cmd_errors::repo_err)?
             {
                 found_docs.push(d);
             }
         }
-        let documents = encode_rich_document_summaries_proto(&mut storage, &found_docs)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let documents = encode_rich_document_summaries_proto(&mut storage, &found_docs)?;
         Ok(FavoritesSliceState {
             containers,
             documents,
@@ -372,11 +355,7 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
         let recent_notices = self
             .list_local_sync_notices(ListLocalSyncNoticesRequest {})?
             .notices;
-        let sync_status = self
-            .state
-            .sync
-            .as_ref()
-            .map(|rt| encode_sync_status_proto(rt, &[], None));
+        let sync_status = self.state.sync_status_proto();
         let group_key_refusals = self
             .state
             .sync
@@ -385,11 +364,10 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
                 rt.shared_org_rotation
                     .refusals()
                     .into_iter()
-                    .map(|r| GroupKeyRefusalSummary {
-                        organization_id: r.organization_id,
-                        group_id: r.group_id,
-                        user_id: r.user_id,
-                        reason: r.reason,
+                    .map(|r| {
+                        message_from!(r => GroupKeyRefusalSummary {
+                            organization_id, group_id, user_id, reason,
+                        })
                     })
                     .collect()
             })

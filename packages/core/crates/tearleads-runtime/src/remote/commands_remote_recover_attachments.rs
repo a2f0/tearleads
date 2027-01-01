@@ -75,7 +75,7 @@ impl WasmSyncRuntime {
         local_id: String,
         document_id: String,
         targets: Vec<RecoverDetachedTargetSlot>,
-    ) -> Result<crate::remote::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
+    ) -> Result<crate::sync::proto_sync_helpers::SyncStepOutput, (&'static str, String)> {
         self.ensure_remote_session(true)?;
         if self.executor.is_none() {
             return Err(crate::cmd_errors::err_msg(

@@ -25,9 +25,11 @@ use tearleads_proto::engine::v1::{
     PeerWriterAttribution, TextBlameRange, TextBlameWriter, document_raw_field_value,
 };
 
-use crate::containers::proto_containers_recovery::usize_to_u64;
 use crate::documents::commands_sessions::RecordedFile;
-use crate::proto_dispatch::{EngineProtoError, require_non_empty, validate_opt_non_empty};
+use crate::proto_dispatch::{
+    EngineProtoError, require_non_empty, usize_to_u64, validate_opt_non_empty,
+};
+use tearleads_proto::message_from;
 
 pub(crate) struct RawAttachmentInput<'a> {
     pub(crate) slot_id: &'a str,
@@ -154,15 +156,11 @@ pub(crate) fn encode_attachment_info(
     let copy = file.map_or(DocumentAttachmentCopy::Unspecified, |file| {
         copy_of(file, &att.content_sha256)
     });
-    DocumentAttachmentInfo {
-        slot_id: att.slot_id,
-        name: att.name,
-        mime_type: att.mime_type,
-        byte_length: att.byte_length,
-        content_sha256: att.content_sha256,
+    message_from!(att => DocumentAttachmentInfo {
+        slot_id, name, mime_type, byte_length, content_sha256,
         storage_key: file.map(|file| file.storage_key.clone()),
         copy: copy.into(),
-    }
+    })
 }
 
 /// That it is another file comes first: whoever shows it must not take it for the
@@ -180,12 +178,9 @@ fn copy_of(file: &RecordedFile, content_sha256: &str) -> DocumentAttachmentCopy 
 pub(crate) fn encode_validation_issue(
     issue: DocumentFieldValidationIssue,
 ) -> DocumentValidationIssue {
-    DocumentValidationIssue {
-        field: issue.field,
-        message: issue.message,
-        value: issue.value,
-        is_non_string_value: issue.is_non_string_value,
-    }
+    message_from!(issue => DocumentValidationIssue {
+        field, message, value, is_non_string_value,
+    })
 }
 
 const fn map_write_access(access: DocumentSessionWriteAccess) -> ProtoWriteAccess {
@@ -205,15 +200,8 @@ pub(crate) fn encode_session_snapshot_proto(
 ) -> ProtoDocumentSessionSnapshot {
     let can_write = snap.can_write();
     let relinked_elsewhere = snap.relinked_elsewhere();
-    ProtoDocumentSessionSnapshot {
-        local_id: snap.local_id,
-        document_id: snap.document_id,
-        container_id: snap.container_id,
-        document_kind: snap.document_kind,
-        title: snap.title,
-        icon: snap.icon,
-        seed_tag: snap.seed_tag,
-        text: snap.text,
+    message_from!(snap => ProtoDocumentSessionSnapshot {
+        local_id, document_id, container_id, document_kind, title, icon, seed_tag, text,
         structured_fields: snap.structured_fields.into_iter().collect(),
         rows: snap.rows.into_iter().map(encode_row_data).collect(),
         attachments: snap
@@ -226,43 +214,31 @@ pub(crate) fn encode_session_snapshot_proto(
             .into_iter()
             .map(encode_validation_issue)
             .collect(),
-        effective_access_level: snap.effective_access_level,
+        effective_access_level,
         write_access: map_write_access(snap.write_access).into(),
-        can_write,
-        relinked_elsewhere,
-        defer_initial_update: snap.defer_initial_update,
-        has_pending_local_writes: snap.has_pending_local_writes,
-        unsaved_local_edits: snap.unsaved_local_edits,
-        version_vector: snap.version_vector,
-        pending_base_version: snap.pending_base_version,
-        queued_update_id: snap.queued_update_id,
+        can_write: can_write,
+        relinked_elsewhere: relinked_elsewhere,
+        defer_initial_update, has_pending_local_writes, unsaved_local_edits, version_vector,
+        pending_base_version, queued_update_id,
         contact_changed: snap.slice_changes.contact,
         calendar_changed: snap.slice_changes.calendar,
-        created,
-        persisted,
+        created: created,
+        persisted: persisted,
         overtaken: false,
-    }
+    })
 }
 
 pub(crate) fn encode_history_stop_proto(stop: &DocumentHistoryStop) -> ProtoDocumentHistoryStop {
-    ProtoDocumentHistoryStop {
+    message_from!(stop => ProtoDocumentHistoryStop {
         index: usize_to_u64(stop.index),
         peer_id: stop.peer_id.to_string(),
-        start_counter: stop.start_counter,
-        end_counter: stop.end_counter,
-        lamport: stop.lamport,
-        timestamp: stop.timestamp,
-        committed_at_ms: stop.committed_at_ms,
-    }
+        start_counter, end_counter, lamport, timestamp, committed_at_ms,
+    })
 }
 
 pub(crate) fn encode_history_view_proto(view: DocumentHistoryView) -> ProtoDocumentHistoryView {
-    ProtoDocumentHistoryView {
-        document_kind: view.document_kind,
-        title: view.title,
-        icon: view.icon,
-        seed_tag: view.seed_tag,
-        text: view.text,
+    message_from!(view => ProtoDocumentHistoryView {
+        document_kind, title, icon, seed_tag, text,
         structured_fields: view.structured_fields.into_iter().collect(),
         rows: view.rows.into_iter().map(encode_row_data).collect(),
         attachments: view
@@ -275,7 +251,7 @@ pub(crate) fn encode_history_view_proto(view: DocumentHistoryView) -> ProtoDocum
             .into_iter()
             .map(encode_validation_issue)
             .collect(),
-    }
+    })
 }
 
 pub(crate) fn encode_history_change_proto(
@@ -346,13 +322,12 @@ pub(crate) fn encode_blame_report_proto(report: DocumentBlameReport) -> ProtoDoc
         ranges: tb
             .blame_ranges
             .into_iter()
-            .map(|r| TextBlameRange {
-                start_index: usize_to_u64(r.start_index),
-                end_index: usize_to_u64(r.end_index),
-                text: r.text,
-                writer_user_id: r.writer_user_id,
-                writer_key_fingerprint: r.writer_key_fingerprint,
-                authority_kind: r.authority_kind,
+            .map(|r| {
+                message_from!(r => TextBlameRange {
+                    start_index: usize_to_u64(r.start_index),
+                    end_index: usize_to_u64(r.end_index),
+                    text, writer_user_id, writer_key_fingerprint, authority_kind,
+                })
             })
             .collect(),
     });

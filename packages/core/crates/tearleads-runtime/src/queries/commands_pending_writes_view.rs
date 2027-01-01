@@ -13,9 +13,8 @@ use tearleads_proto::engine::v1::{
 };
 
 use crate::containers::commands_held_places::HeldPlaceRow;
-use crate::containers::proto_containers_recovery::usize_to_u64;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
-use crate::proto_dispatch::{EngineProtoError, validate_opt_limit};
+use crate::proto_dispatch::{EngineProtoError, usize_to_u64, validate_opt_limit};
 use crate::queries::commands_pending_writes::{
     PendingAttachmentRow, PendingWritesCoreResult, QueuedUpdateRow, list_pending_writes_core,
 };
@@ -451,7 +450,7 @@ pub(crate) fn list_pending_writes_proto<H: EngineHostCallbacks>(
     request: ListPendingWritesRequest,
 ) -> Result<ListPendingWritesResponse, EngineProtoError> {
     let limit = validate_opt_limit(request.limit, "limit", 500, 2000)?;
-    let mut res = list_pending_writes_core(host, limit).map_err(EngineProtoError::from_cmd_err)?;
+    let mut res = list_pending_writes_core(host, limit)?;
     let mut leavers_error = None;
     if let Some(sync) = state.sync.as_ref() {
         sync.name_failed_tries(&mut res);

@@ -229,7 +229,6 @@ pub(crate) fn confirm_held_place_proto<H: EngineHostCallbacks>(
         require_non_empty(&req.app_kind, "appKind")?,
         require_non_empty(&req.local_id, "localId")?,
         require_non_empty(&req.held_path, "heldPath")?,
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
+    )?;
     Ok(ConfirmHeldPlaceResponse { confirmed })
 }

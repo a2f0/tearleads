@@ -61,9 +61,12 @@ impl EngineProtoError {
             message,
         }
     }
+}
 
+/// A command reports an error as its tag and its text.
+impl From<(&'static str, String)> for EngineProtoError {
     #[inline(never)]
-    pub(crate) fn from_cmd_err((tag, message): (&'static str, String)) -> Self {
+    fn from((tag, message): (&'static str, String)) -> Self {
         let code = match tag {
             "invalid_params"
             | "invalid_input"
@@ -116,9 +119,35 @@ pub(crate) struct EngineDispatchCtx<'a, H: EngineHostCallbacks> {
     pub(crate) state: &'a mut WasmEngineState,
 }
 
+/// Implements service methods that only call a function with the context and the request.
+///
+/// ```ignore
+/// forward_engine_rpcs! { ctx, request;
+///     sync_want_group_names(SyncWantGroupNamesRequest) -> SyncWantGroupNamesResponse
+///         = handle_want_group_names(ctx, &request);
+/// }
+/// ```
+macro_rules! forward_engine_rpcs {
+    ($ctx:ident, $request:ident;
+     $($method:ident($input:ty) -> $output:ty = $answer:expr;)+) => {
+        $(
+            fn $method(&mut self, $request: $input) -> Result<$output, Self::Error> {
+                let $ctx = self;
+                $answer
+            }
+        )+
+    };
+}
+pub(crate) use forward_engine_rpcs;
+
 /// Converts a `usize` to `u32`, saturating at `u32::MAX`.
 pub(crate) fn usize_to_u32(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// Converts a `usize` to `u64`, saturating at `u64::MAX`.
+pub(crate) fn usize_to_u64(value: usize) -> u64 {
+    u64::try_from(value).unwrap_or(u64::MAX)
 }
 
 /// Validates that a required Protobuf string field is non-empty.
