@@ -14,7 +14,7 @@ import { recoverRegisteredRootKek } from "../../../../test/helpers/registeredRoo
 import * as historyReads from "../../../access/read/principalHistoryProgress";
 import { memoizedTransactionPrincipalPolicies } from "../../../access/read/principalStateStore";
 import { forgetPrincipalTransactionMemo } from "../../../access/write/principalStateStore";
-import { resolveContainerReaderKeyingPath } from "../../containers/writerProjection";
+import { resolveContainerReaderKeyingPathWithAccess } from "../../containers/writerProjection";
 import * as directories from "./projectionDirectoryBindings";
 import { loadProjectionPolicyEvidence } from "./projectionPolicyEvidence";
 
@@ -122,7 +122,7 @@ test("projection evidence reuses matching policies only within the same transact
   const reusedCounter = { statements: 0 };
   const { result: reused, entries: reusedEntries } = await db.transaction(
     async (tx) => {
-      await resolveContainerReaderKeyingPath({
+      await resolveContainerReaderKeyingPathWithAccess({
         containerId: root.kekState.containerId,
         executor: tx,
         userId: owner.userId,
@@ -144,7 +144,7 @@ test("projection evidence reuses matching policies only within the same transact
   // Clearing/invalidating the transaction memo inside the same transaction
   // forces `loadProjectionPolicyEvidence` back through full DB verification.
   await db.transaction(async (tx) => {
-    await resolveContainerReaderKeyingPath({
+    await resolveContainerReaderKeyingPathWithAccess({
       containerId: root.kekState.containerId,
       executor: tx,
       userId: owner.userId,
@@ -165,7 +165,7 @@ test("projection evidence reuses matching policies only within the same transact
 
   // Root-executor calls never share or retain the per-transaction policy memo:
   // tampering a group signature after a root access walk still fails closed.
-  await resolveContainerReaderKeyingPath({
+  await resolveContainerReaderKeyingPathWithAccess({
     containerId: root.kekState.containerId,
     executor: db,
     userId: owner.userId,

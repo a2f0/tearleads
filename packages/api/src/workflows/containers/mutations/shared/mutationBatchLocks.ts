@@ -1,6 +1,6 @@
 import type { VerifiedContainerAccessManifest } from "@tearleads/crypto";
 import { uniqueSortedStrings } from "../../../../utils/array";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../../organizations/readModel/readModelChanges";
+import { requireOrganizationReadModelHeadLock } from "../../../organizations/readModel/readModelChanges";
 import { lockAndFindMissingGroupReferencesInTransaction } from "../../../principals/groupReferenceLock";
 import { ContainerMutationError } from "../errors";
 import type { ContainerMutationContext } from "../types";
@@ -75,14 +75,10 @@ export async function lockVerifiedBatchScope(
   }
 
   for (const organizationId of lockPlan.organizationIds) {
-    const headLocked =
-      await lockOrganizationReadModelHeadForUpdateInTransaction(
-        context.executor,
-        organizationId,
-      );
-    if (!headLocked) {
-      throw new Error("Organization read-model cursor head is missing");
-    }
+    await requireOrganizationReadModelHeadLock(
+      context.executor,
+      organizationId,
+    );
   }
 }
 

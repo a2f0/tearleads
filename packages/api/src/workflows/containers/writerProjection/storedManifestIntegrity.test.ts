@@ -6,6 +6,33 @@ import { verifyStoredContainerManifest } from "./storedManifestVerification";
 
 const SECRET_ENV = "DOCUMENT_SYNC_CURSOR_HMAC_KEY";
 
+/** A history of `length` manifests whose head can be verified repeatedly. */
+async function headHistory(length: number) {
+  const history = await signedContainerHistory(length);
+  const head = history.bundles.at(-1);
+  if (!head) throw new Error("Missing history fixture");
+  const verifyHead = () =>
+    verifyStoredContainerManifest({
+      bundle: head,
+      context: history.createContext(),
+      loadBundle: history.loadBundle,
+    });
+  return { ...history, head, verifyHead };
+}
+
+/** How many signed events verifying the head checks. */
+async function signatureChecks(
+  verifyHead: () => Promise<unknown>,
+): Promise<number> {
+  const verify = spyOn(crypto, "verifySignedAccessEvent");
+  try {
+    await verifyHead();
+    return verify.mock.calls.length;
+  } finally {
+    verify.mockRestore();
+  }
+}
+
 test("an unmarked history rejects a forged intermediate event", async () => {
   const { bundles, createContext, loadBundle, markers } =
     await signedContainerHistory(3);
@@ -25,93 +52,40 @@ test("an unmarked history rejects a forged intermediate event", async () => {
 });
 
 test("a marker does not hide an edited stored head", async () => {
-  const { bundles, createContext, loadBundle, markers } =
-    await signedContainerHistory(2);
-  const head = bundles.at(-1);
-  if (!head) throw new Error("Missing history fixture");
-  await verifyStoredContainerManifest({
-    bundle: head,
-    context: createContext(),
-    loadBundle,
-  });
+  const { head, markers, verifyHead } = await headHistory(2);
+  await verifyHead();
   expect(markers.has(head.manifestHash)).toBe(true);
   const event = Reflect.get(head.event, "event");
   Reflect.set(event, "signature", "invalid");
-  await expect(
-    verifyStoredContainerManifest({
-      bundle: head,
-      context: createContext(),
-      loadBundle,
-    }),
-  ).rejects.toMatchObject({ status: 409 });
+  await expect(verifyHead()).rejects.toMatchObject({ status: 409 });
 });
 
 test("a marker does not survive an edited signer key", async () => {
-  const { bundles, createContext, loadBundle, signerRow } =
-    await signedContainerHistory(2);
-  const head = bundles.at(-1);
-  if (!head) throw new Error("Missing history fixture");
-  await verifyStoredContainerManifest({
-    bundle: head,
-    context: createContext(),
-    loadBundle,
-  });
+  const { signerRow, verifyHead } = await headHistory(2);
+  await verifyHead();
   signerRow.signingPublicKey = bytesToBase64(
     crypto.generateSigningSeedAndKeyPair().signingPublicKey,
   );
-  await expect(
-    verifyStoredContainerManifest({
-      bundle: head,
-      context: createContext(),
-      loadBundle,
-    }),
-  ).rejects.toMatchObject({ status: 409 });
+  await expect(verifyHead()).rejects.toMatchObject({ status: 409 });
 });
 
 test("a marker without the server secret is ignored", async () => {
-  const { bundles, createContext, loadBundle, markers } =
-    await signedContainerHistory(3);
-  const head = bundles.at(-1);
-  if (!head) throw new Error("Missing history fixture");
+  const { bundles, markers, verifyHead } = await headHistory(3);
   // A database writer can insert rows, but cannot compute their MAC.
   for (const bundle of bundles) {
     markers.set(bundle.manifestHash, Buffer.alloc(32).toString("base64"));
   }
-  const verify = spyOn(crypto, "verifySignedAccessEvent");
-  try {
-    await verifyStoredContainerManifest({
-      bundle: head,
-      context: createContext(),
-      loadBundle,
-    });
-    expect(verify).toHaveBeenCalledTimes(3);
-  } finally {
-    verify.mockRestore();
-  }
+  expect(await signatureChecks(verifyHead)).toBe(3);
 });
 
 test("rotating the server secret retires every marker", async () => {
-  const { bundles, createContext, loadBundle } =
-    await signedContainerHistory(3);
-  const head = bundles.at(-1);
-  if (!head) throw new Error("Missing history fixture");
-  await verifyStoredContainerManifest({
-    bundle: head,
-    context: createContext(),
-    loadBundle,
-  });
+  const { verifyHead } = await headHistory(3);
+  await verifyHead();
   const previous = process.env[SECRET_ENV];
   process.env[SECRET_ENV] = "a-rotated-document-sync-cursor-secret-value";
-  const verify = spyOn(crypto, "verifySignedAccessEvent");
   try {
-    await verifyStoredContainerManifest({
-      bundle: head,
-      context: createContext(),
-      loadBundle,
-    });
-    expect(verify).toHaveBeenCalledTimes(3);
+    expect(await signatureChecks(verifyHead)).toBe(3);
   } finally {
-    verify.mockRestore();
     if (previous === undefined) delete process.env[SECRET_ENV];
     else process.env[SECRET_ENV] = previous;
   }

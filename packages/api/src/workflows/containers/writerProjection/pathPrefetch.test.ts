@@ -9,7 +9,8 @@ import {
   containers,
 } from "@tearleads/api-shared/schema";
 import { CONTAINER_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
+import { manifestHeadHash } from "../../../../test/helpers/containers/carriedRekeyCapSeed";
 import { createOwnedTree } from "../../../../test/helpers/containers/ownedContainerTree";
 import {
   getAccessManifestBundle,
@@ -201,17 +202,9 @@ test("ancestor path reads stop at maxDepth, break cycles, ignore invalid UUIDs, 
 });
 
 async function headManifestHash(containerId: string): Promise<string> {
-  const [head] = await db
-    .select({ manifestHash: accessManifestHeads.manifestHash })
-    .from(accessManifestHeads)
-    .where(
-      and(
-        eq(accessManifestHeads.objectKind, "container"),
-        eq(accessManifestHeads.objectId, containerId),
-      ),
-    );
-  if (!head) throw new Error("Expected a container head");
-  return head.manifestHash;
+  const manifestHash = await manifestHeadHash("container", containerId);
+  if (!manifestHash) throw new Error("Expected a container head");
+  return manifestHash;
 }
 
 test("an unreadable or incomplete bundle refuses only its own containers in a prefetched batch", async () => {

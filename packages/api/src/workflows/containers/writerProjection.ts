@@ -98,38 +98,6 @@ export async function buildContainerKeyingPathFromAccess(input: {
   };
 }
 
-async function resolveContainerProjectionWithAccess(input: {
-  readonly context?: ContainerWriterProjectionContext;
-  readonly containerId: string;
-  readonly executor: DatabaseSession;
-  readonly minimumAccessLevel: ContainerAccessLevel;
-  readonly userId: string;
-}): Promise<ContainerKeyingPathResponse> {
-  const context =
-    input.context ?? createContainerWriterProjectionContext(input.executor);
-  const access = await resolveContainerAccessProjection({
-    ...input,
-    context,
-  });
-  return buildContainerKeyingPathFromAccess({
-    access,
-    containerId: input.containerId,
-    context,
-  });
-}
-
-export async function resolveContainerReaderKeyingPath(input: {
-  readonly context?: ContainerWriterProjectionContext;
-  readonly containerId: string;
-  readonly executor: DatabaseSession;
-  readonly userId: string;
-}): Promise<ContainerKeyingPathResponse> {
-  return resolveContainerProjectionWithAccess({
-    ...input,
-    minimumAccessLevel: "read",
-  });
-}
-
 export async function resolveContainerReaderKeyingPathWithAccess(input: {
   readonly context?: ContainerWriterProjectionContext;
   readonly containerId: string;
