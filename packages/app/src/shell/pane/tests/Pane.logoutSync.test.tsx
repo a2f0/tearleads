@@ -85,6 +85,29 @@ async function logoutFromIdentityManager(pane: HTMLElement): Promise<void> {
   });
 }
 
+async function expectSyncedSelfContact(
+  pane: HTMLElement,
+  errorMessage: string,
+  beforeSettle?: () => Promise<void>,
+): Promise<void> {
+  const contactsTable = await selectContainerAndWaitForItemTable(
+    pane,
+    "Contacts",
+  );
+  await waitForCondition(
+    () =>
+      within(contactsTable).queryAllByRole("button", { name: "You" }).length ===
+      1,
+    errorMessage,
+    DUAL_PANE_TEST_TIMEOUT_MS,
+  );
+  await beforeSettle?.();
+  await expectAppRuntimeSettled();
+  expect(
+    (await readPaneExplorerDocumentIdentity(pane, "You")).documentId,
+  ).not.toBeNull();
+}
+
 test(
   "logging out leaves a recovered, fully synced personal contact unchanged",
   async () => {
@@ -96,24 +119,12 @@ test(
     await waitForSinglePaneProvisioning(primaryPane);
     const primaryUserId = getPaneUserId(primaryPane);
     await openExplorer(primaryPane);
-    const primaryContactsItemsTable = await selectContainerAndWaitForItemTable(
-      primaryPane,
-      "Contacts",
-    );
-    await waitForCondition(
-      () =>
-        within(primaryContactsItemsTable).queryAllByRole("button", {
-          name: "You",
-        }).length === 1,
-      "Primary bootstrap did not provision exactly one self contact.",
-      DUAL_PANE_TEST_TIMEOUT_MS,
-    );
     // The row above is local. Its remote identity comes with the bootstrap.
-    await waitForPersonalBootstrap();
-    await expectAppRuntimeSettled();
-    expect(
-      (await readPaneExplorerDocumentIdentity(primaryPane, "You")).documentId,
-    ).not.toBeNull();
+    await expectSyncedSelfContact(
+      primaryPane,
+      "Primary bootstrap did not provision exactly one self contact.",
+      () => waitForPersonalBootstrap(),
+    );
 
     const recoveryKey = await downloadPaneRecoveryKey(primaryPane);
     await generatePaneKeyPairFromMenu(recoveredPane);
@@ -143,20 +154,10 @@ test(
       "Recovered bootstrap did not rematerialize Contacts.",
       DUAL_PANE_TEST_TIMEOUT_MS,
     );
-    const recoveredContactsItemsTable =
-      await selectContainerAndWaitForItemTable(recoveredPane, "Contacts");
-    await waitForCondition(
-      () =>
-        within(recoveredContactsItemsTable).queryAllByRole("button", {
-          name: "You",
-        }).length === 1,
+    await expectSyncedSelfContact(
+      recoveredPane,
       "Recovered bootstrap did not rematerialize exactly one self contact.",
-      DUAL_PANE_TEST_TIMEOUT_MS,
     );
-    await expectAppRuntimeSettled();
-    expect(
-      (await readPaneExplorerDocumentIdentity(recoveredPane, "You")).documentId,
-    ).not.toBeNull();
     await waitForPaneFullySynced(recoveredPane);
 
     await logoutFromIdentityManager(recoveredPane);

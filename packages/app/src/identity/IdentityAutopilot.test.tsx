@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { fireEvent, waitFor, within } from "@testing-library/react";
+import { waitFor, within } from "@testing-library/react";
 import { AppTestRuntimeScopeProbe } from "../../test/helpers/appRuntimeIdle";
-import { openIdentityManagerFromPane } from "../../test/helpers/identity/identityPaneTestUtils";
+import { destroyKeyPairFromIdentityManager } from "../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -23,7 +23,6 @@ import {
 } from "../../test/helpers/pane/paneTestUtils";
 import { PaneWindowingTestProvider } from "../../test/helpers/pane/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../test/helpers/renderEmptyDesktop";
-import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../components/shared/DestroyKeyPackageConfirmationDialog";
 import type { AppHostConfig } from "../host/AppHostConfig";
 import {
   saveSystemMonitorMode,
@@ -267,16 +266,7 @@ test(
     await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
 
     // Explicitly destroy the key pair via Identity Manager + confirmation.
-    const identityManagerWindow = await openIdentityManagerFromPane(view);
-    fireEvent.click(
-      within(identityManagerWindow).getByRole("button", {
-        name: "Destroy Key Pair",
-      }),
-    );
-    fireEvent.change(view.getByLabelText(/Type Confirm delete to continue/u), {
-      target: { value: DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE },
-    });
-    fireEvent.click(view.getByRole("button", { name: "Destroy Key Package" }));
+    await destroyKeyPairFromIdentityManager(view);
 
     // "Destroy stays destroyed": the autopilot must not auto-regenerate.
     await waitFor(() => {

@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
+import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../../../src/components/shared/DestroyKeyPackageConfirmationDialog";
 import {
   clickPaneAppMenuItem,
   getPaneStatusText,
@@ -44,6 +45,21 @@ export function openIdentityManagerSection(
   fireEvent.click(
     within(identityManagerWindow).getByRole("button", { name: section }),
   );
+}
+
+export async function destroyKeyPairFromIdentityManager(
+  view: ReturnType<typeof renderPane>,
+): Promise<void> {
+  const identityManagerWindow = await openIdentityManagerFromPane(view);
+  fireEvent.click(
+    within(identityManagerWindow).getByRole("button", {
+      name: "Destroy Key Pair",
+    }),
+  );
+  fireEvent.change(view.getByLabelText(/Type Confirm delete to continue/u), {
+    target: { value: DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE },
+  });
+  fireEvent.click(view.getByRole("button", { name: "Destroy Key Package" }));
 }
 
 export async function registerAndWaitForUserId(

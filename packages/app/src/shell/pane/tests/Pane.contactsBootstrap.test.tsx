@@ -10,12 +10,14 @@ import {
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
+  openExplorerContactsTable,
+  renderPinnedDesktopPane,
+} from "../../../../test/helpers/pane/paneContactsTestKit";
+import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   generateIdentityAndWaitForDb,
-  getExplorerContainerItem,
   openContacts,
-  openExplorer,
   openNotes,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/pane/paneTestUtils";
@@ -188,39 +190,22 @@ test(
   "Contacts stays personal and Notes loads after another org becomes active",
   async () => {
     useTestApiAppHandlers();
-    saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
     const tearleadsRef: { current: Tearleads | null } = { current: null };
     const engineClientRef: { current: EngineClient | null } = { current: null };
     const apiBaseUrlRef: { current: string | undefined } = {
       current: undefined,
     };
-    const view = renderEmptyDesktop(
-      <PaneWindowingTestProvider>
-        <DeveloperModeProvider>
-          <DualPaneProvider>
-            <PaneSideProvider side="left">
-              <PaneProvider
-                autoProvisionEnabled
-                hostConfig={createTestHostConfig()}
-              >
-                <TearleadsProbe
-                  onReady={(
-                    nextTearleads,
-                    nextEngineClient,
-                    nextApiBaseUrl,
-                  ) => {
-                    tearleadsRef.current = nextTearleads;
-                    engineClientRef.current = nextEngineClient;
-                    apiBaseUrlRef.current = nextApiBaseUrl;
-                  }}
-                />
-                <Pane className="pane" />
-              </PaneProvider>
-            </PaneSideProvider>
-          </DualPaneProvider>
-        </DeveloperModeProvider>
-      </PaneWindowingTestProvider>,
-    );
+    const view = renderPinnedDesktopPane({
+      children: (
+        <TearleadsProbe
+          onReady={(nextTearleads, nextEngineClient, nextApiBaseUrl) => {
+            tearleadsRef.current = nextTearleads;
+            engineClientRef.current = nextEngineClient;
+            apiBaseUrlRef.current = nextApiBaseUrl;
+          }}
+        />
+      ),
+    });
 
     await waitFor(() => expect(tearleadsRef.current).not.toBeNull());
     const tearleads = tearleadsRef.current;
@@ -229,26 +214,10 @@ test(
     await generateIdentityAndWaitForDb(view);
     await registerAndWaitForUserId(view);
 
-    const explorerWindow = await openExplorer(view);
+    const { getTable } = await openExplorerContactsTable(view, 10_000);
     await waitFor(
       () => {
-        expect(
-          getExplorerContainerItem(explorerWindow, "Contacts"),
-        ).toBeTruthy();
-      },
-      { timeout: 10_000 },
-    );
-    act(() => {
-      fireEvent.click(getExplorerContainerItem(explorerWindow, "Contacts"));
-    });
-    await waitFor(
-      () => {
-        const contactsTable = within(explorerWindow).getByRole("table", {
-          name: "Items in Contacts",
-        });
-        expect(
-          within(contactsTable).getByRole("button", { name: "You" }),
-        ).toBeTruthy();
+        expect(getTable().getByRole("button", { name: "You" })).toBeTruthy();
       },
       { timeout: 10_000 },
     );

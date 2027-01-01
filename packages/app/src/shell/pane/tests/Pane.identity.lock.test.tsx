@@ -72,28 +72,66 @@ async function persistUnlockableBlobStoreManifest(
   globalThis.localStorage.setItem(pinCodeConfigKey(namespace), "1");
 }
 
-test("locked browser-managed pane menu offers unlock instead of key generation", async () => {
+async function withIndexedDb<T>(
+  value: unknown,
+  body: () => Promise<T>,
+): Promise<T> {
   const originalIndexedDB = globalThis.indexedDB;
   const hadIndexedDB = "indexedDB" in globalThis;
+  try {
+    Reflect.set(globalThis, "indexedDB", value);
+    return await body();
+  } finally {
+    if (hadIndexedDB) {
+      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
+    } else {
+      Reflect.deleteProperty(globalThis, "indexedDB");
+    }
+  }
+}
+
+async function renderLockedBrowserPane(localIdentityNamespace: string) {
+  const view = renderPane({
+    hostConfig: createTestHostConfig({
+      createLocalKeyring: null,
+      localIdentityNamespace,
+    }),
+  });
+  await waitFor(() => {
+    expect(
+      view.getByText(/Unlock your local keys to open System Monitor\./),
+    ).toBeTruthy();
+  });
+  return view;
+}
+
+async function waitForUnlockWindow(
+  view: ReturnType<typeof renderPane>,
+): Promise<HTMLElement> {
+  let unlockWindow: HTMLElement | null = null;
+  await waitFor(() => {
+    const closestWindow = view
+      .getAllByText("Local keychain locked")
+      .map((heading) => heading.closest(".window"))
+      .find((window): window is HTMLElement => window instanceof HTMLElement);
+    if (!(closestWindow instanceof HTMLElement)) {
+      throw new Error("Expected unlock heading to be inside a window.");
+    }
+    unlockWindow = closestWindow;
+  });
+  if (!unlockWindow) {
+    throw new Error("Expected unlock window.");
+  }
+  return unlockWindow;
+}
+
+test("locked browser-managed pane menu offers unlock instead of key generation", async () => {
   const localIdentityNamespace = `test-pane-pin-lock-${crypto.randomUUID()}`;
   const paneLocalIdentityNamespace = `${localIdentityNamespace}.left`;
 
-  try {
-    Reflect.set(globalThis, "indexedDB", originalIndexedDB ?? {});
+  await withIndexedDb(globalThis.indexedDB ?? {}, async () => {
     await persistLockedBlobStoreManifest(paneLocalIdentityNamespace);
-
-    const view = renderPane({
-      hostConfig: createTestHostConfig({
-        createLocalKeyring: null,
-        localIdentityNamespace,
-      }),
-    });
-
-    await waitFor(() => {
-      expect(
-        view.getByText(/Unlock your local keys to open System Monitor\./),
-      ).toBeTruthy();
-    });
+    const view = await renderLockedBrowserPane(localIdentityNamespace);
     expect(view.getByLabelText("PIN code")).toBeTruthy();
 
     fireEvent.click(view.getByRole("button", { name: "Menu" }));
@@ -105,22 +143,7 @@ test("locked browser-managed pane menu offers unlock instead of key generation",
     expect(view.queryByText("Generate Key Pair")).toBeNull();
 
     fireEvent.click(unlockDatabaseItem);
-
-    let unlockWindow: HTMLElement | null = null;
-    await waitFor(() => {
-      const closestWindow = view
-        .getAllByText("Local keychain locked")
-        .map((heading) => heading.closest(".window"))
-        .find((window): window is HTMLElement => window instanceof HTMLElement);
-      if (!(closestWindow instanceof HTMLElement)) {
-        throw new Error("Expected unlock heading to be inside a window.");
-      }
-      unlockWindow = closestWindow;
-      expect(unlockWindow).toBeTruthy();
-    });
-    if (!unlockWindow) {
-      throw new Error("Expected unlock window.");
-    }
+    const unlockWindow = await waitForUnlockWindow(view);
     expect(within(unlockWindow).getByLabelText("PIN code")).toBeTruthy();
 
     fireEvent.contextMenu(view.getByRole("application"), {
@@ -135,84 +158,35 @@ test("locked browser-managed pane menu offers unlock instead of key generation",
     expect(view.container.querySelector(".window-sidebar-layout")).toBeNull();
 
     view.unmount();
-  } finally {
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
+  });
 });
 
 test("unlock database floating window closes after successful unlock", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
   const localIdentityNamespace = `test-pane-pin-unlock-${crypto.randomUUID()}`;
   const paneLocalIdentityNamespace = `${localIdentityNamespace}.left`;
 
-  try {
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
+  await withIndexedDb(createFakeIndexedDb(), async () => {
     await persistUnlockableBlobStoreManifest(
       paneLocalIdentityNamespace,
       "123456",
     );
-
-    const view = renderPane({
-      hostConfig: createTestHostConfig({
-        createLocalKeyring: null,
-        localIdentityNamespace,
-      }),
-    });
-
-    await waitFor(() => {
-      expect(
-        view.getByText(/Unlock your local keys to open System Monitor\./),
-      ).toBeTruthy();
-    });
+    const view = await renderLockedBrowserPane(localIdentityNamespace);
 
     fireEvent.click(view.getByRole("button", { name: "Menu" }));
-    fireEvent.click(
-      view.getByRole("button", {
-        name: "Unlock Database",
-      }),
-    );
+    fireEvent.click(view.getByRole("button", { name: "Unlock Database" }));
 
-    let unlockWindow: HTMLElement | null = null;
-    await waitFor(() => {
-      const closestWindow = view
-        .getAllByText("Local keychain locked")
-        .map((heading) => heading.closest(".window"))
-        .find((window): window is HTMLElement => window instanceof HTMLElement);
-      if (!(closestWindow instanceof HTMLElement)) {
-        throw new Error("Expected unlock heading to be inside a window.");
-      }
-      unlockWindow = closestWindow;
-    });
-    if (!unlockWindow) {
-      throw new Error("Expected unlock window.");
-    }
-
+    const unlockWindow = await waitForUnlockWindow(view);
     const unlockWindowView = within(unlockWindow);
     fireEvent.change(unlockWindowView.getByLabelText("PIN code"), {
       target: { value: "123456" },
     });
-    fireEvent.click(
-      unlockWindowView.getByRole("button", {
-        name: "Unlock",
-      }),
-    );
+    fireEvent.click(unlockWindowView.getByRole("button", { name: "Unlock" }));
 
     await waitFor(() => {
-      expect(unlockWindow?.isConnected).toBe(false);
+      expect(unlockWindow.isConnected).toBe(false);
       expect(view.queryByText("Local database unlocked")).toBeNull();
     });
 
     view.unmount();
-  } finally {
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
+  });
 });
