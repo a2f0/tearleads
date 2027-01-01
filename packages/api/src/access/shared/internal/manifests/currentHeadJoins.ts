@@ -5,20 +5,18 @@ import {
 } from "@tearleads/api-shared/schema";
 import { and, eq, type SQL } from "drizzle-orm";
 
-/**
- * Joins a container projection (its grants, or the principal heads it cites)
- * to the container's CURRENT manifest head.
- */
-export function atCurrentContainerHead(
-  projection: Pick<
-    typeof accessManifestContainerGrantProjection,
-    "containerId" | "manifestHash"
-  > = accessManifestContainerGrantProjection,
-): SQL | undefined {
+/** Joins the container grant projection to the container's CURRENT manifest head. */
+export function atCurrentContainerHead(): SQL | undefined {
   return and(
     eq(accessManifestHeads.objectKind, "container"),
-    eq(accessManifestHeads.objectId, projection.containerId),
-    eq(accessManifestHeads.manifestHash, projection.manifestHash),
+    eq(
+      accessManifestHeads.objectId,
+      accessManifestContainerGrantProjection.containerId,
+    ),
+    eq(
+      accessManifestHeads.manifestHash,
+      accessManifestContainerGrantProjection.manifestHash,
+    ),
   );
 }
 

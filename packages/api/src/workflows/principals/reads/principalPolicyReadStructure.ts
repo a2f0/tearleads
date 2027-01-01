@@ -202,10 +202,7 @@ function listGrantingContainerRows(
       containerId: accessManifestContainerGrantProjection.containerId,
     })
     .from(accessManifestContainerGrantProjection)
-    .innerJoin(
-      accessManifestHeads,
-      atCurrentContainerHead(accessManifestContainerGrantProjection),
-    )
+    .innerJoin(accessManifestHeads, atCurrentContainerHead())
     .where(
       and(
         eq(accessManifestContainerGrantProjection.subjectType, principalType),
