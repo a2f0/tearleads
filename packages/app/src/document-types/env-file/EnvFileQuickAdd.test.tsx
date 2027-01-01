@@ -4,7 +4,7 @@ import { EnvFileQuickAdd } from "./EnvFileQuickAdd";
 
 afterEach(cleanup);
 
-test("quick-add values can be revealed without nesting the action in a label", () => {
+function renderOpenQuickAdd() {
   const view = render(
     <EnvFileQuickAdd
       controlsDisabled={false}
@@ -12,11 +12,15 @@ test("quick-add values can be revealed without nesting the action in a label", (
       onPendingChange={() => undefined}
     />,
   );
-
   fireEvent.click(view.getByRole("button", { name: "Add Variable" }));
   const value = view.getByLabelText(
     "Quick add env variable value",
   ) as HTMLInputElement;
+  return { value, view };
+}
+
+test("quick-add values can be revealed without nesting the action in a label", () => {
+  const { value, view } = renderOpenQuickAdd();
   expect(value.type).toBe("text");
   expect(value.autocomplete).toBe("off");
 
@@ -39,17 +43,7 @@ test("unsupported text masking requires Show before editing a value", () => {
   expect(CSS.supports("-webkit-text-security", "disc")).toBe(false);
 
   try {
-    const view = render(
-      <EnvFileQuickAdd
-        controlsDisabled={false}
-        onAddVariable={() => Promise.resolve("v-new")}
-        onPendingChange={() => undefined}
-      />,
-    );
-    fireEvent.click(view.getByRole("button", { name: "Add Variable" }));
-    const value = view.getByLabelText(
-      "Quick add env variable value",
-    ) as HTMLInputElement;
+    const { value, view } = renderOpenQuickAdd();
 
     expect(value.readOnly).toBe(true);
     expect(value.type).toBe("text");

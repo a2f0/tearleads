@@ -1,27 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { makeEntry } from "../../../test/helpers/trackers/trackerRowFixtures";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import { useTargetedTrackerEditing } from "../shared/tracker/useTargetedTrackerEditing";
 import { WeightFields } from "./Weight";
-import type { WeightEntryRow } from "./weightEntries";
 
 afterEach(cleanup);
 
-function makeEntry(id: string, weight: string): WeightEntryRow {
-  return {
-    id,
-    weight,
-    unit: "lb",
-    measuredAt: "",
-    notes: "",
-    createdAt: "",
-    createdBy: "",
-    createdByPeer: null,
-    updatedAt: "",
-    updatedBy: "",
-    updatedByPeer: null,
-    fieldEditors: {},
-  };
+// Fresh rows on every render, as the document store hands them over.
+function makeEntries() {
+  return [
+    makeEntry({ id: "e1", weight: "180.5" }),
+    makeEntry({ id: "e2", weight: "179" }),
+  ];
 }
 
 function StatefulWeightFields() {
@@ -36,7 +27,7 @@ function StatefulWeightFields() {
       <WithWindowToolbar>
         <WeightFields
           editingEntryId={editingRowId}
-          entries={[makeEntry("e1", "180.5"), makeEntry("e2", "179")]}
+          entries={makeEntries()}
           isEditing={isEditing}
           onAddEntry={() => Promise.resolve("new-entry")}
           onChangeUnit={() => undefined}
@@ -84,7 +75,7 @@ test("saving one row in a full-document session leaves its sibling editable", ()
   const view = render(
     <WithWindowToolbar>
       <WeightFields
-        entries={[makeEntry("e1", "180.5"), makeEntry("e2", "179")]}
+        entries={makeEntries()}
         isEditing
         onAddEntry={() => Promise.resolve("new-entry")}
         onChangeUnit={() => undefined}
