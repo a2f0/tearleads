@@ -13,8 +13,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
-use crate::crdt::{create_document_with_peer_id, export_updates_since, get_import_blob_metadata};
+use crate::crdt::{export_updates_since, get_import_blob_metadata};
 use crate::materializer::DocumentMaterializationInput;
 use crate::test_support::TestRng;
 
@@ -33,6 +32,7 @@ use crate::sync::keys::crypto_records::{DocumentUpdateRecordMeta, encrypt_docume
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
 use crate::sync::runner::fixtures::{
     added_device, chain_device, migrated_storage, note_executor, signing_key, synced_chain,
+    typed_note,
 };
 use crate::sync::trust::device_chain::{EpochSecretMap, SyncedUserDeviceChain};
 
@@ -46,9 +46,7 @@ fn build_signed_note_wire_update(
     writer_secret: &[u8],
 ) -> DocumentSyncUpdateWire {
     let (doc_id, org_id, writer_user_id) = ("doc-chain", "org-1", "alice");
-    let doc = create_document_with_peer_id(777).unwrap();
-    initialize_document_kind(&doc, "note").unwrap();
-    set_document_text(&doc, text).unwrap();
+    let doc = typed_note(777, text);
     let plaintext = export_updates_since(&doc, None).unwrap();
     let meta_vv = get_import_blob_metadata(&plaintext).unwrap();
     let env = encrypt_document_loro_update(

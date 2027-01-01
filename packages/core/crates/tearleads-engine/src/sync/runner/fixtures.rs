@@ -40,9 +40,9 @@ use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{TestRng, synced_document};
 
 /// When everything here was made.
-pub(in crate::sync) const MADE_AT: &str = "2026-04-07T00:00:00.000Z";
+const MADE_AT: &str = "2026-04-07T00:00:00.000Z";
 
-pub(in crate::sync) fn make_author(seed: u8) -> ContainerMutationAuthor {
+fn make_author(seed: u8) -> ContainerMutationAuthor {
     let (public_key, secret_key) = ml_dsa87_keygen(&[seed; 32]).unwrap();
     ContainerMutationAuthor {
         organization_id: "org-1".to_owned(),
@@ -226,7 +226,7 @@ pub(in crate::sync) fn recover_refused_push(
 /// `doc-1` in `ctr-1`. Its second manifest is the current one, and what was written under
 /// the first one cites that.
 pub(in crate::sync) struct HistoricalDocument {
-    /// Whom the folder's key reaches.
+    /// The folder key epoch that the document's content key is wrapped for.
     pub(in crate::sync) target: Value,
     pub(in crate::sync) target_hash: String,
     pub(in crate::sync) first_manifest_hash: String,
