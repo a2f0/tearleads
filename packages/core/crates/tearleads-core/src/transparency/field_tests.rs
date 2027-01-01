@@ -8,7 +8,7 @@ use super::kat_tests::hex64;
 use super::lineage_tests::assert_refused;
 use super::*;
 use crate::keying::enums::ManagedPrincipalKind;
-use crate::keying::{KeyingResult, KeyingVerificationCode, canonical_text};
+use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, canonical_text};
 use crate::pqc::ml_dsa87_keygen;
 
 /// A leaf of each kind, no two fields of which hold the same value.
@@ -110,6 +110,21 @@ fn fields(value: &Value, at: &str, found: &mut Vec<String>) {
     }
 }
 
+/// Asserts that `refused` has the code that its message calls for.
+fn assert_code_fits(refused: &KeyingRefusal) {
+    let code = match refused.message.as_str() {
+        message if message.contains(" lowercase hex hash") => KeyingVerificationCode::HashMismatch,
+        message
+            if message.ends_with(" is unsupported") || message.contains(".version must be ") =>
+        {
+            KeyingVerificationCode::InvalidDomain
+        }
+        message if message.contains(" must equal ") => KeyingVerificationCode::ObjectMismatch,
+        _ => KeyingVerificationCode::InvalidShape,
+    };
+    assert_eq!(refused.verification_code(), Some(code), "{refused:?}");
+}
+
 /// Asserts that `parse` accepts `json`, refuses it with any one field of
 /// another type by that field's name, and takes no field away from it but
 /// those at `optional`, and none beside them.
@@ -152,6 +167,7 @@ fn assert_reads_each_field<T: std::fmt::Debug>(
             _ => by_name,
         };
         assert!(named, "{place}: {refused:?}");
+        assert_code_fits(&refused);
         let missing = with(&|object| assert!(object.remove(&key).is_some()));
         assert_eq!(
             missing.is_ok(),
@@ -269,7 +285,9 @@ fn a_field_beyond_its_bounds_is_refused_by_its_name() {
         } else {
             parse_transparency_proof_envelope(&changed).map(drop)
         };
-        answer.unwrap_err().message
+        let refused = answer.unwrap_err();
+        assert_code_fits(&refused);
+        refused.message
     };
     let beyond_safe = MAX_TRANSPARENCY_SAFE_INT + 1;
     for (place, value, problem) in [
@@ -315,6 +333,24 @@ fn a_field_beyond_its_bounds_is_refused_by_its_name() {
     ] {
         assert_eq!(refused(&manifest, place, value), problem);
     }
+}
+
+/// A checkpoint and a manifest refuse an unknown witness algorithm with
+/// different codes.
+#[test]
+fn an_unknown_witness_algorithm_is_refused_as_what_names_it_says() {
+    let change = |json: &str| json.replacen("\"algorithm\":\"", "\"algorithm\":\"other-", 1);
+    let checkpoint = &proof_envelope().logs[0].witnessed_checkpoint;
+    let checkpoint = change(&checkpoint.to_canonical_json().unwrap());
+    assert_refused(
+        parse_signed_transparency_checkpoint(&checkpoint),
+        KeyingVerificationCode::InvalidDomain,
+    );
+    let manifest = serialize_transparency_trust_manifest(&trust_manifest()).unwrap();
+    assert_refused(
+        parse_transparency_trust_manifest(&change(&manifest)),
+        KeyingVerificationCode::InvalidShape,
+    );
 }
 
 #[test]
@@ -387,6 +423,7 @@ fn a_leaf_is_not_written_with_a_bad_field() {
         let leaf = leaves().into_iter().find_map(change).unwrap();
         let refused = leaf.canonical_frame_bytes().unwrap_err();
         assert_eq!(refused.message, problem, "{field}");
+        assert_code_fits(&refused);
     }
 }
 
