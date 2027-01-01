@@ -1,28 +1,28 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import type { TestUser } from "@tearleads/test-utils";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import {
   MAX_ROTATION_CONTAINER_REKEYS,
   MAX_STAGED_CARRIED_REKEYS_CHUNK,
 } from "@tearleads/validators/util";
-import { seedGrantedLeavesUnder } from "../../../../test/helpers/containers/carriedRekeyCapSeed";
 import {
-  carriedRekeyStageHeaders,
+  createChildWithState,
+  seedGrantedLeavesUnder,
+} from "../../../../test/helpers/containers/carriedRekeyCapSeed";
+import {
   createContainerRotationStage,
-  expectCarriedRekeyStageStatus,
+  postContainerAction,
   promoteContainerRotationWithStage,
-  uploadCarriedRekeyStageChunkRequest,
+  signChildRekeyAndDerive,
+  signChildRekeyRequest,
+  uploadCarriedRekeyStageChunk,
 } from "../../../../test/helpers/containers/carriedRekeyStages";
 import {
   buildMoveRequest,
   buildRekeyRequest,
   buildRevokeRequest,
 } from "../../../../test/helpers/containers/containerMutationRotations";
-import {
-  accessManifestFromResponse,
-  createChild,
-  kekStateFromResponse,
-} from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   createOwnedTree,
   isPathCurrent,
@@ -36,7 +36,6 @@ import {
   queryContainerWriterProjectionRequest,
 } from "../../../../test/helpers/servedWriterProjection";
 import { getCurrentContainerKeyEpoch } from "../../../access/read/containerKekStore";
-import { routeApp } from "../../../routeApp";
 
 async function expectProjectionForbidden(
   containerId: string,
@@ -48,6 +47,21 @@ async function expectProjectionForbidden(
   );
   const item = decodeServedContainerProjectionItem(await response.json());
   expect("failure" in item ? item.failure.status : 200).toBe(403);
+}
+
+async function buildRootRevoke(
+  rootProj: Awaited<ReturnType<typeof fetchContainerProjection>>,
+  revokedUser: TestUser,
+  signer: TestUser,
+) {
+  return buildRevokeRequest({
+    parentKekState: rootProj.parentKekState,
+    previous: rootProj.bundle,
+    previousContainerPath: rootProj.path,
+    previousKekState: rootProj.kekState,
+    revokedUser,
+    signer,
+  });
 }
 
 test("staged revoke promotes carried descendants and strips the revoked recipient", async () => {
@@ -64,14 +78,7 @@ test("staged revoke promotes carried descendants and strips the revoked recipien
   await tree.share(leaf, writer.userId);
 
   const rootProj = await fetchContainerProjection(tree.owner, tree.rootId);
-  const revokeReq = await buildRevokeRequest({
-    parentKekState: rootProj.parentKekState,
-    previous: rootProj.bundle,
-    previousContainerPath: rootProj.path,
-    previousKekState: rootProj.kekState,
-    revokedUser: revokee,
-    signer: tree.owner,
-  });
+  const revokeReq = await buildRootRevoke(rootProj, revokee, tree.owner);
   const rootRevoked = await deriveRotatedContainerState({
     parentBundle: null,
     parentKekState: null,
@@ -80,32 +87,18 @@ test("staged revoke promotes carried descendants and strips the revoked recipien
     request: revokeReq,
   });
 
-  const upperProj = await fetchContainerProjection(tree.owner, upper);
-  const upperReq = await buildRekeyRequest({
-    parentKekState: rootRevoked.kekState,
-    previous: upperProj.bundle,
-    previousContainerPath: [rootRevoked.bundle, upperProj.bundle],
-    previousKekState: upperProj.kekState,
-    signer: tree.owner,
-  });
-  const upperRotated = await deriveRotatedContainerState({
-    parentBundle: rootRevoked.bundle,
-    parentKekState: rootRevoked.kekState,
-    paths: [[rootRevoked.bundle, upperProj.bundle]],
-    previous: upperProj.bundle,
-    request: upperReq,
-  });
-
-  const middleProj = await fetchContainerProjection(tree.owner, middle);
-  const middleReq = await buildRekeyRequest({
+  const { request: upperReq, rotated: upperRotated } =
+    await signChildRekeyAndDerive({
+      childId: upper,
+      parentBundle: rootRevoked.bundle,
+      parentKekState: rootRevoked.kekState,
+      signer: tree.owner,
+    });
+  const middleReq = await signChildRekeyRequest({
+    childId: middle,
+    parentBundle: upperRotated.bundle,
     parentKekState: upperRotated.kekState,
-    previous: middleProj.bundle,
-    previousContainerPath: [
-      rootRevoked.bundle,
-      upperRotated.bundle,
-      middleProj.bundle,
-    ],
-    previousKekState: middleProj.kekState,
+    parentPathPrefix: [rootRevoked.bundle],
     signer: tree.owner,
   });
 
@@ -114,13 +107,10 @@ test("staged revoke promotes carried descendants and strips the revoked recipien
     organizationId: tree.organizationId,
     targetContainerId: tree.rootId,
   });
-  await expectCarriedRekeyStageStatus(
-    await uploadCarriedRekeyStageChunkRequest(tree.owner.token, stage.stageId, [
-      { containerId: upper, request: upperReq },
-      { containerId: middle, request: middleReq },
-    ]),
-    200,
-  );
+  await uploadCarriedRekeyStageChunk(tree.owner.token, stage.stageId, [
+    { containerId: upper, request: upperReq },
+    { containerId: middle, request: middleReq },
+  ]);
 
   await promoteContainerRotationWithStage({
     action: "revoke",
@@ -167,16 +157,11 @@ test("staged move promotes carried descendants onto the destination path", async
     request: moveReq,
   });
 
-  const upperProj = await fetchContainerProjection(tree.owner, upper);
-  const upperReq = await buildRekeyRequest({
+  const upperReq = await signChildRekeyRequest({
+    childId: upper,
+    parentBundle: movedRotated.bundle,
     parentKekState: movedRotated.kekState,
-    previous: upperProj.bundle,
-    previousContainerPath: [
-      ...destinationProj.path,
-      movedRotated.bundle,
-      upperProj.bundle,
-    ],
-    previousKekState: upperProj.kekState,
+    parentPathPrefix: destinationProj.path,
     signer: tree.owner,
   });
 
@@ -185,12 +170,9 @@ test("staged move promotes carried descendants onto the destination path", async
     organizationId: tree.organizationId,
     targetContainerId: moved,
   });
-  await expectCarriedRekeyStageStatus(
-    await uploadCarriedRekeyStageChunkRequest(tree.owner.token, stage.stageId, [
-      { containerId: upper, request: upperReq },
-    ]),
-    200,
-  );
+  await uploadCarriedRekeyStageChunk(tree.owner.token, stage.stageId, [
+    { containerId: upper, request: upperReq },
+  ]);
 
   await promoteContainerRotationWithStage({
     action: "move",
@@ -220,22 +202,15 @@ test("root revoke over 256 owed descendants reports all 257 required ids and pro
   const rootProj = await fetchContainerProjection(tree.owner, tree.rootId);
 
   const owedCount = MAX_ROTATION_CONTAINER_REKEYS + 1;
-  const children: Array<{
-    readonly bundle: ReturnType<typeof accessManifestFromResponse>;
-    readonly containerId: string;
-    readonly kekState: ReturnType<typeof kekStateFromResponse>;
-  }> = [];
+  const children: Array<Awaited<ReturnType<typeof createChildWithState>>> = [];
   for (let index = 0; index < owedCount; index += 1) {
-    const child = await createChild({
-      parent: rootProj.bundle,
-      parentKekState: rootProj.kekState,
-      signer: tree.owner,
-    });
-    children.push({
-      bundle: accessManifestFromResponse(child),
-      containerId: child.containerId,
-      kekState: kekStateFromResponse(child),
-    });
+    children.push(
+      await createChildWithState({
+        parent: rootProj.bundle,
+        parentKekState: rootProj.kekState,
+        signer: tree.owner,
+      }),
+    );
   }
 
   // Seed directly granted depth-2 leaves under the first 256 children, then
@@ -251,22 +226,16 @@ test("root revoke over 256 owed descendants reports all 257 required ids and pro
   const lastLeaf = await tree.createChild(lastChild.containerId);
   await tree.share(lastLeaf, recipient.userId);
 
-  const revokeReq = await buildRevokeRequest({
-    parentKekState: rootProj.parentKekState,
-    previous: rootProj.bundle,
-    previousContainerPath: rootProj.path,
-    previousKekState: rootProj.kekState,
-    revokedUser: revokee,
-    signer: tree.owner,
-  });
+  const revokeReq = await buildRootRevoke(rootProj, revokee, tree.owner);
   const expectedIds = children.map((child) => child.containerId).sort();
 
   // Without carried rekeys, revoking root reports all 257 owed descendant ids.
-  const refused = await routeApp.request(`/containers/${tree.rootId}/revoke`, {
-    body: JSON.stringify(revokeReq),
-    headers: carriedRekeyStageHeaders(tree.owner.token),
-    method: "POST",
-  });
+  const refused = await postContainerAction(
+    tree.owner.token,
+    tree.rootId,
+    "revoke",
+    revokeReq,
+  );
   expect(refused.status, (await refused.clone().text()).slice(0, 300)).toBe(
     409,
   );
@@ -317,13 +286,10 @@ test("root revoke over 256 owed descendants reports all 257 required ids and pro
       offset,
       offset + MAX_STAGED_CARRIED_REKEYS_CHUNK,
     );
-    const status = await expectCarriedRekeyStageStatus(
-      await uploadCarriedRekeyStageChunkRequest(
-        tree.owner.token,
-        stage.stageId,
-        chunk,
-      ),
-      200,
+    const status = await uploadCarriedRekeyStageChunk(
+      tree.owner.token,
+      stage.stageId,
+      chunk,
     );
     expect(status.stagedContainerIds).toHaveLength(offset + chunk.length);
   }

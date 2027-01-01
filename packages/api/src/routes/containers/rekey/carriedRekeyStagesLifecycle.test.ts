@@ -19,6 +19,8 @@ import { submitDeleteAccount } from "../../../../test/helpers/auth/accountDeleti
 import {
   abandonCarriedRekeyStageRequest,
   createContainerRotationStage,
+  findCarriedRekeyStageIds,
+  findOrgCarriedRekeyStageIds,
   getCarriedRekeyStageRequest,
   openContainerRotationStage,
   uploadCarriedRekeyStageChunkRequest,
@@ -140,18 +142,8 @@ test("expiry sweep, org purge, account deletion, and DB bound parity hold", asyn
     limit: 50,
   });
   expect(swept.deletedStages).toBeGreaterThanOrEqual(1);
-  expect(
-    await db
-      .select({ id: carriedRekeyStages.id })
-      .from(carriedRekeyStages)
-      .where(eq(carriedRekeyStages.id, expiredStage.stageId)),
-  ).toEqual([]);
-  expect(
-    await db
-      .select({ id: carriedRekeyStages.id })
-      .from(carriedRekeyStages)
-      .where(eq(carriedRekeyStages.id, liveStage.stageId)),
-  ).toHaveLength(1);
+  expect(await findCarriedRekeyStageIds(expiredStage.stageId)).toEqual([]);
+  expect(await findCarriedRekeyStageIds(liveStage.stageId)).toHaveLength(1);
 
   // DB CHECK constraint parity against MAX_STAGED_CARRIED_REKEYS (1,024).
   const overCapIds = Array.from({ length: MAX_STAGED_CARRIED_REKEYS + 1 }, () =>
@@ -228,26 +220,11 @@ test("expiry sweep, org purge, account deletion, and DB bound parity hold", asyn
     now,
     organizationIds: [tree.organizationId],
   });
-  expect(
-    await db
-      .select({ id: carriedRekeyStages.id })
-      .from(carriedRekeyStages)
-      .where(eq(carriedRekeyStages.organizationId, tree.organizationId)),
-  ).toEqual([]);
-  expect(
-    await db
-      .select({ id: carriedRekeyStages.id })
-      .from(carriedRekeyStages)
-      .where(eq(carriedRekeyStages.id, survivorStage.stageId)),
-  ).toHaveLength(1);
+  expect(await findOrgCarriedRekeyStageIds(tree.organizationId)).toEqual([]);
+  expect(await findCarriedRekeyStageIds(survivorStage.stageId)).toHaveLength(1);
 
   // Account deletion deletes stages owned by the deleted user.
   const deletedRes = await submitDeleteAccount(survivorTree.owner.token);
   expect(deletedRes.status).toBe(200);
-  expect(
-    await db
-      .select({ id: carriedRekeyStages.id })
-      .from(carriedRekeyStages)
-      .where(eq(carriedRekeyStages.id, survivorStage.stageId)),
-  ).toEqual([]);
+  expect(await findCarriedRekeyStageIds(survivorStage.stageId)).toEqual([]);
 }, 180_000);

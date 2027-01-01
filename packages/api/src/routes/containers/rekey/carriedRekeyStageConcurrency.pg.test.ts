@@ -9,22 +9,12 @@ import {
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import {
-  carriedRekeyStageHeaders,
-  expectCarriedRekeyStageStatus,
-  openCarriedRekeyStage,
-  uploadCarriedRekeyStageChunkRequest,
+  findCarriedRekeyStageIds,
+  rekeyContainerWithStage,
+  stageRootChildRotation,
 } from "../../../../test/helpers/containers/carriedRekeyStages";
-import { buildRekeyRequest } from "../../../../test/helpers/containers/containerMutationRotations";
 import { createOwnedTree } from "../../../../test/helpers/containers/ownedContainerTree";
-import {
-  buildBareRekeyMutation,
-  fetchContainerProjection,
-} from "../../../../test/helpers/containers/pureApiContainerOps";
-import {
-  holdAccessManifestHeadForUpdate,
-  waitForPostgresLockWait,
-} from "../../../../test/helpers/postgresConcurrency";
-import { routeApp } from "../../../routeApp";
+import { queueBehindAccessManifestHead } from "../../../../test/helpers/postgresConcurrency";
 import { cleanupExpiredCarriedRekeyStagesWorkflow } from "../../../workflows/containers/carriedRekeyStages";
 
 const concurrencyTimeoutMs = 60_000;
@@ -37,31 +27,12 @@ async function prepareStagedRootRotation() {
   const leaf = await tree.createChild(upper);
   await tree.share(leaf, writer.userId);
 
-  const rootRekey = await buildBareRekeyMutation(tree.owner, tree.rootId);
-  const upperProjection = await fetchContainerProjection(tree.owner, upper);
-  const carriedUpper = await buildRekeyRequest({
-    parentKekState: rootRekey.kekState,
-    previous: upperProjection.bundle,
-    previousContainerPath: [rootRekey.bundle, upperProjection.bundle],
-    previousKekState: upperProjection.kekState,
-    signer: tree.owner,
+  const { rootRekey, stage } = await stageRootChildRotation({
+    childId: upper,
+    organizationId: tree.organizationId,
+    owner: tree.owner,
+    rootId: tree.rootId,
   });
-
-  const stage = await expectCarriedRekeyStageStatus(
-    await openCarriedRekeyStage(tree.owner.token, {
-      expectedContainerIds: [upper],
-      organizationId: tree.organizationId,
-      targetContainerId: tree.rootId,
-      targetKind: "container_rotation",
-    }),
-    201,
-  );
-  await expectCarriedRekeyStageStatus(
-    await uploadCarriedRekeyStageChunkRequest(tree.owner.token, stage.stageId, [
-      { containerId: upper, request: carriedUpper },
-    ]),
-    200,
-  );
   return { rootRekey, stage, tree, upper };
 }
 
@@ -70,41 +41,22 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   async () => {
     const { rootRekey, stage, tree, upper } = await prepareStagedRootRotation();
     const promote = () =>
-      Promise.resolve(
-        routeApp.request(`/containers/${tree.rootId}/rekey`, {
-          body: JSON.stringify({
-            ...rootRekey.request,
-            carriedRekeyStageId: stage.stageId,
-          }),
-          headers: carriedRekeyStageHeaders(tree.owner.token),
-          method: "POST",
-        }),
+      rekeyContainerWithStage(
+        tree.owner.token,
+        tree.rootId,
+        rootRekey.request,
+        stage.stageId,
       );
 
-    const headLock = await holdAccessManifestHeadForUpdate({
+    const responses = await queueBehindAccessManifestHead({
       objectId: tree.rootId,
       objectKind: "container",
+      queryFragments: [
+        "access_manifest_heads",
+        "organization_read_model_heads",
+      ],
+      requests: [promote, promote],
     });
-    const contenders: Promise<Response>[] = [];
-    let syncError: unknown;
-    try {
-      contenders.push(promote());
-      await waitForPostgresLockWait({
-        blockerPid: headLock.backendPid,
-        queryFragment: "access_manifest_heads",
-      });
-      contenders.push(promote());
-      await waitForPostgresLockWait({
-        blockerPid: headLock.backendPid,
-        queryFragment: "organization_read_model_heads",
-      });
-    } catch (error) {
-      syncError = error;
-    } finally {
-      await headLock.release();
-    }
-    const responses = await Promise.all(contenders);
-    if (syncError) throw syncError;
 
     expect(responses.map((response) => response.status).sort()).toEqual([
       200, 409,
@@ -127,12 +79,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       CONTAINER_MUTATION_ERROR_CODES.stateStale,
     ]).toContain(Reflect.get(Object(loserBody), "code"));
 
-    expect(
-      await db
-        .select({ id: carriedRekeyStages.id })
-        .from(carriedRekeyStages)
-        .where(eq(carriedRekeyStages.id, stage.stageId)),
-    ).toEqual([]);
+    expect(await findCarriedRekeyStageIds(stage.stageId)).toEqual([]);
   },
   concurrencyTimeoutMs,
 );
@@ -169,30 +116,15 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     });
 
     expect(sweepResult?.deletedStages).toBeGreaterThanOrEqual(1);
-    expect(
-      await db
-        .select({ id: carriedRekeyStages.id })
-        .from(carriedRekeyStages)
-        .where(eq(carriedRekeyStages.id, unlockedStage.stageId)),
-    ).toEqual([]);
-    expect(
-      await db
-        .select({ id: carriedRekeyStages.id })
-        .from(carriedRekeyStages)
-        .where(eq(carriedRekeyStages.id, lockedStage.stageId)),
-    ).toHaveLength(1);
+    expect(await findCarriedRekeyStageIds(unlockedStage.stageId)).toEqual([]);
+    expect(await findCarriedRekeyStageIds(lockedStage.stageId)).toHaveLength(1);
 
     // Once released, the next sweep deletes the previously locked stage too.
     const secondSweep = await cleanupExpiredCarriedRekeyStagesWorkflow(db, {
       limit: 100,
     });
     expect(secondSweep.deletedStages).toBeGreaterThanOrEqual(1);
-    expect(
-      await db
-        .select({ id: carriedRekeyStages.id })
-        .from(carriedRekeyStages)
-        .where(eq(carriedRekeyStages.id, lockedStage.stageId)),
-    ).toEqual([]);
+    expect(await findCarriedRekeyStageIds(lockedStage.stageId)).toEqual([]);
   },
   concurrencyTimeoutMs,
 );

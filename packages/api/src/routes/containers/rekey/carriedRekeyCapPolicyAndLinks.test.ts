@@ -5,47 +5,50 @@ import {
   generateKemSeedAndKeyPair,
   makeVerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
 import {
+  bootstrapCarryCapOrg,
+  createChildWithState,
+  createMidAndLeaf,
   currentDocumentContainerIds,
   expectCarriedRekeyLimitReached,
   manifestHeadHash,
   seedCarryNodes,
 } from "../../../../test/helpers/containers/carriedRekeyCapSeed";
-import {
-  accessManifestFromResponse,
-  createChild,
-  kekStateFromResponse,
-} from "../../../../test/helpers/containers/containerMutationRoutes";
+import { carriedRekeyStageHeaders } from "../../../../test/helpers/containers/carriedRekeyStages";
+import { createChild } from "../../../../test/helpers/containers/containerMutationRoutes";
 import { buildGroupGrantRequest } from "../../../../test/helpers/containers/containerShareRequests";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
 } from "../../../../test/helpers/documents/documentLinkMutation";
 import { postDocumentPurge } from "../../../../test/helpers/documents/documentPurge";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../../test/helpers/keyingWriterProjectionKit";
+import { createDocument } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { putGroupPrincipalPolicy } from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 import {
   createSignedPrincipalState,
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
 } from "../../../../test/helpers/principals/principalPolicy";
-import { registerAndAuthenticate } from "../../../../test/helpers/registerUser";
 import { routeApp } from "../../../routeApp";
 
-test("document link enforces the 1,024 carry-node cap atomically while unlink and purge never refuse", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const organizationId = String(
-    Reflect.get(root.bundle.state, "organizationId"),
-  );
+function postDocumentAction(
+  token: string,
+  documentId: string,
+  action: "link" | "unlink",
+  body: unknown,
+) {
+  return routeApp.request(`/documents/${documentId}/${action}`, {
+    body: JSON.stringify(body),
+    headers: carriedRekeyStageHeaders(token),
+    method: "POST",
+  });
+}
 
-  const folderA = await createChild({
+test("document link enforces the 1,024 carry-node cap atomically while unlink and purge never refuse", async () => {
+  const { organizationId, owner, root } = await bootstrapCarryCapOrg();
+
+  const folderA = await createChildWithState({
     parent: root.bundle,
     parentKekState: root.kekState,
     signer: owner,
@@ -65,21 +68,17 @@ test("document link enforces the 1,024 carry-node cap atomically while unlink an
   );
 
   // 1,023 -> 1,024: linking `doc` (in root) to `folderA` adds `folderA` (+1 -> 1,024).
-  const linkARes = await routeApp.request(`/documents/${doc.id}/link`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(
-      await buildDocumentLinkRequest({
-        child: folderA,
-        createdDocument: doc,
-        owner,
-        root,
-      }),
-    ),
-  });
+  const linkARes = await postDocumentAction(
+    owner.token,
+    doc.id,
+    "link",
+    await buildDocumentLinkRequest({
+      child: folderA.response,
+      createdDocument: doc,
+      owner,
+      root,
+    }),
+  );
   expect(linkARes.status, await linkARes.clone().text()).toBe(200);
   const linkedA = (await linkARes.json()) as {
     bundleDigest: string;
@@ -95,8 +94,12 @@ test("document link enforces the 1,024 carry-node cap atomically while unlink an
   );
 
   // 1,024 -> 1,025: linking `doc` to `folderB` too would add `folderB` -> 409!
-  const folderABundle = accessManifestFromResponse(folderA);
-  const folderAKek = kekStateFromResponse(folderA);
+  const folderATarget = {
+    containerId: folderA.containerId,
+    containerKeyEpoch: folderA.kekState.containerKeyEpoch,
+    containerKeyEpochId: folderA.kekState.containerKeyEpochId,
+    containerManifestHash: folderA.bundle.manifestHash,
+  };
   const docAfterA = {
     ...doc,
     accessManifest: {
@@ -113,44 +116,26 @@ test("document link enforces the 1,024 carry-node cap atomically while unlink an
       ...doc.contentKeyBundle,
       targets: [
         ...doc.contentKeyBundle.targets,
-        {
-          ...doc.contentKeyBundle.targets[0],
-          containerId: folderA.containerId,
-          containerKeyEpoch: folderAKek.containerKeyEpoch,
-          containerKeyEpochId: folderAKek.containerKeyEpochId,
-          containerManifestHash: folderABundle.manifestHash,
-        },
+        { ...doc.contentKeyBundle.targets[0], ...folderATarget },
       ],
     },
     documentKekTargets: {
       ...doc.documentKekTargets,
-      targets: [
-        ...doc.documentKekTargets.targets,
-        {
-          containerId: folderA.containerId,
-          containerKeyEpoch: folderAKek.containerKeyEpoch,
-          containerKeyEpochId: folderAKek.containerKeyEpochId,
-          containerManifestHash: folderABundle.manifestHash,
-        },
-      ],
+      targets: [...doc.documentKekTargets.targets, folderATarget],
     },
     manifestHash: linkedA.manifestHash,
   };
-  const linkBRes = await routeApp.request(`/documents/${doc.id}/link`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(
-      await buildDocumentLinkRequest({
-        child: folderB,
-        createdDocument: docAfterA as typeof doc,
-        owner,
-        root,
-      }),
-    ),
-  });
+  const linkBRes = await postDocumentAction(
+    owner.token,
+    doc.id,
+    "link",
+    await buildDocumentLinkRequest({
+      child: folderB,
+      createdDocument: docAfterA as typeof doc,
+      owner,
+      root,
+    }),
+  );
   await expectCarriedRekeyLimitReached(linkBRes);
   // Atomic rollback: links and manifest head did not advance.
   expect(await currentDocumentContainerIds(doc.id)).toEqual(linksAfterA);
@@ -166,24 +151,20 @@ test("document link enforces the 1,024 carry-node cap atomically while unlink an
   });
   expect(purgeRes.status, await purgeRes.clone().text()).toBe(200);
 
-  const unlinkRes = await routeApp.request(`/documents/${doc.id}/unlink`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(
-      await buildDocumentUnlinkRequest({
-        child: folderA,
-        linkedDocument: {
-          ...(docAfterA as typeof doc),
-          ...linkedA,
-        },
-        owner,
-        root,
-      }),
-    ),
-  });
+  const unlinkRes = await postDocumentAction(
+    owner.token,
+    doc.id,
+    "unlink",
+    await buildDocumentUnlinkRequest({
+      child: folderA.response,
+      linkedDocument: {
+        ...(docAfterA as typeof doc),
+        ...linkedA,
+      },
+      owner,
+      root,
+    }),
+  );
   expect(unlinkRes.status, await unlinkRes.clone().text()).toBe(200);
   expect(await currentDocumentContainerIds(doc.id)).toEqual([
     root.kekState.containerId,
@@ -191,28 +172,8 @@ test("document link enforces the 1,024 carry-node cap atomically while unlink an
 }, 60_000);
 
 test("group policy grant addition enforces the 1,024 carry-node cap and rolls back policy and container atomically", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const organizationId = String(
-    Reflect.get(root.bundle.state, "organizationId"),
-  );
-
-  const mid = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
-  const midBundle = accessManifestFromResponse(mid);
-  const midKek = kekStateFromResponse(mid);
-  const target = await createChild({
-    parent: midBundle,
-    parentContainerPath: [root.bundle, midBundle],
-    parentKekState: midKek,
-    signer: owner,
-  });
-  const targetBundle = accessManifestFromResponse(target);
-  const targetKek = kekStateFromResponse(target);
+  const { organizationId, owner, root } = await bootstrapCarryCapOrg();
+  const { leaf: target, mid } = await createMidAndLeaf(root, owner);
 
   const groupId = crypto.randomUUID();
   const group = await putGroupPrincipalPolicy({
@@ -282,10 +243,10 @@ test("group policy grant addition enforces the 1,024 carry-node cap and rolls ba
     version: nextState.version,
   });
   const grantMutation = await buildGroupGrantRequest({
-    parentKekState: midKek,
-    previous: targetBundle,
-    previousContainerPath: [root.bundle, midBundle, targetBundle],
-    previousKekState: targetKek,
+    parentKekState: mid.kekState,
+    previous: target.bundle,
+    previousContainerPath: [root.bundle, mid.bundle, target.bundle],
+    previousKekState: target.kekState,
     principalPolicy: nextPolicy,
     principalReference: {
       keyEpoch: nextPolicy.keyEpoch,
