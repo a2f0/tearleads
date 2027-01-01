@@ -25,7 +25,7 @@ use crate::error::CliError;
 use crate::online_sync_containers::crawl_target_container_tree_with_refusals;
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_lanes_tests::{QueueHttp, make_authed_client, test_container_record};
-use crate::online_sync_mock_attachments::{mock_lane_page_result, mock_parent_lane_item};
+use crate::online_sync_mock_answers::{mock_lane_page_result, mock_parent_lane_item};
 use crate::online_sync_mock_crypto::{CTR_ROOT, NOW, ORG_PERSONAL};
 use crate::online_sync_refusals::{
     RefusedItemKind, cli_err_is_item_refusal, is_item_verification_refusal,

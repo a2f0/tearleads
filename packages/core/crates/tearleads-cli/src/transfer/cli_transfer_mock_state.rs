@@ -1,15 +1,19 @@
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value, json};
-use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
+use serde_json::{Value, json};
 
 use crate::cli_transfer_mock_write::{
     apply_link_document_req, build_stored_container_from_req, build_stored_doc_from_req,
     normalize_stored_update,
 };
 use crate::error::CliError;
-use crate::online_sync_mock_attachments::empty_policy_evidence;
-use crate::online_sync_mock_crypto::{CryptoFixture, NOW};
+use crate::online_sync_mock_answers::{
+    MockSignIn, ServedDocument, ServedFolder, answer_document_lanes, answer_parent_lanes,
+    answer_projections, document_sync_answer, folder_chain, mock_document_lane_item,
+    mock_parent_lane_item, project_document, project_folder,
+};
+use crate::online_sync_mock_crypto::CryptoFixture;
+use crate::online_sync_mock_docs::BuiltDoc;
 
 pub(crate) struct StoredContainer {
     pub(crate) id: String,
@@ -34,9 +38,54 @@ pub(crate) struct StoredDoc {
     pub(crate) updates: Vec<Value>,
 }
 
+impl ServedFolder for StoredContainer {
+    fn parent_id(&self) -> Option<&str> {
+        self.parent_id.as_deref()
+    }
+
+    fn organization_id(&self) -> &str {
+        &self.org_id
+    }
+
+    fn manifest_bundle(&self) -> &Value {
+        &self.bundle
+    }
+
+    fn key_level(&self) -> &Value {
+        &self.kek_level
+    }
+}
+
+impl StoredDoc {
+    fn served(&self) -> ServedDocument<'_> {
+        ServedDocument {
+            id: &self.id,
+            bundle: &self.bundle,
+            history: &self.history,
+            kek_targets: &self.kek_targets,
+            content_key_bundle: &self.content_key_bundle,
+        }
+    }
+}
+
+impl From<BuiltDoc> for StoredDoc {
+    fn from(built: BuiltDoc) -> Self {
+        Self {
+            id: built.id,
+            org_id: built.org_id,
+            container_id: built.container_id,
+            manifest_hash: built.manifest_hash,
+            bundle: built.bundle,
+            history: Vec::new(),
+            kek_targets: built.kek_targets,
+            content_key_bundle: built.content_key_bundle,
+            updates: vec![built.sync_update],
+        }
+    }
+}
+
 pub(crate) struct TransferState {
-    pub(crate) sign_origin: String,
-    pub(crate) challenge_hex: String,
+    pub(crate) sign_in: MockSignIn,
     pub(crate) fx: CryptoFixture,
     pub(crate) containers: BTreeMap<String, StoredContainer>,
     pub(crate) docs: BTreeMap<String, StoredDoc>,
@@ -55,235 +104,64 @@ pub(crate) struct TransferState {
 
 impl TransferState {
     pub(crate) fn container_chain(&self, cid: &str) -> Vec<&StoredContainer> {
-        let mut out = Vec::new();
-        let mut cur = self.containers.get(cid);
-        while let Some(c) = cur {
-            out.push(c);
-            cur = c
-                .parent_id
-                .as_deref()
-                .and_then(|pid| self.containers.get(pid));
-        }
-        out.reverse();
-        out
+        folder_chain(&self.containers, cid)
     }
 
     pub(crate) fn handle_parent_lanes(&self, body: &Value) -> Value {
-        let lanes = body
-            .get("lanes")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        let results: Vec<Value> = lanes
-            .iter()
-            .map(|lane| {
-                let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
-                let parent_id = lane.get("parentId").and_then(Value::as_str);
-                let ids_only = lane
-                    .get("idsOnly")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                if ids_only {
-                    let items: Vec<Value> = self
-                        .containers
-                        .values()
-                        .filter(|c| c.parent_id.as_deref() == parent_id)
-                        .map(|c| {
-                            json!({
-                                "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
-                                "systemSlot": c.system_slot, "effectiveAccessLevel": "admin",
-                            })
-                        })
-                        .collect();
-                    return json!({
-                        "laneId": lane_id,
-                        "idsPage": {
-                            "items": items, "hasMore": false, "nextWatermark": Value::Null,
-                        }
-                    });
-                }
-                let items: Vec<Value> = self
-                    .containers
-                    .values()
-                    .filter(|c| c.parent_id.as_deref() == parent_id)
-                    .map(|c| {
-                        json!({
-                            "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
-                            "systemSlot": c.system_slot,
-                            "metadataDocumentId": self.misnamed.get(&c.id).unwrap_or(&c.meta_doc_id),
-                            "effectiveAccessLevel": "admin", "restorationId": Value::Null,
-                            "createdAt": NOW, "updatedAt": NOW,
-                        })
-                    })
-                    .collect();
-                json!({
-                    "laneId": lane_id,
-                    "page": {
-                        "items": items, "tombstones": [], "nextCursor": Value::Null,
-                        "hasMore": false,
-                        "watermark": { "revision": "rev-1", "updatedAt": NOW, "cursor": Value::Null },
+        answer_parent_lanes(body, false, |parent_id| {
+            self.containers
+                .values()
+                .filter(|c| c.parent_id.as_deref() == parent_id)
+                .map(|c| {
+                    let name_document = self.misnamed.get(&c.id).unwrap_or(&c.meta_doc_id);
+                    let mut item =
+                        mock_parent_lane_item(&c.id, &c.org_id, parent_id, name_document);
+                    if let Some(slot) = item.get_mut("systemSlot") {
+                        *slot = json!(c.system_slot);
                     }
+                    item
                 })
-            })
-            .collect();
-        json!({ "results": results })
+                .collect()
+        })
     }
 
     pub(crate) fn handle_container_projections(&self, body: &Value) -> Value {
-        let ids = body
-            .get("containerIds")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        let mut bundles = Map::new();
-        let mut results = Vec::new();
-        for cid in ids.iter().filter_map(Value::as_str) {
-            let chain = self.container_chain(cid);
-            let Some(leaf) = chain.last().copied() else {
-                continue;
-            };
-            let path_hashes: Vec<Value> = chain
-                .iter()
-                .map(|c| {
-                    insert_served(&mut bundles, &c.bundle);
-                    Value::String(c.manifest_hash.clone())
-                })
-                .collect();
-            let keks: Vec<Value> = chain.iter().map(|c| c.kek_level.clone()).collect();
-            let meta = self.meta_docs.get(&leaf.meta_doc_id);
-            let meta_json = meta.map_or(Value::Null, |m| {
-                insert_served(&mut bundles, &m.bundle);
-                json!({
-                    "documentId": m.id,
-                    "documentManifest": m.manifest_hash,
-                    "documentManifestHistory": [],
-                    "documentContainerManifestHistory": [],
-                    "documentManifestContainerPaths": [],
-                    "documentKekTargets": m.kek_targets,
-                    "contentKeyBundle": m.content_key_bundle,
-                })
-            });
-            results.push(json!({
-                "containerId": cid,
-                "projection": {
-                    "containerId": cid, "organizationId": leaf.org_id,
-                    "path": path_hashes, "containerKeks": keks,
-                },
-                "metadataDocument": meta_json,
-            }));
-        }
-        json!({
-            "bundles": Value::Object(bundles),
-            "omittedBundles": [],
-            "policyEvidenceByOrganization": empty_policy_evidence(),
-            "results": results,
+        answer_projections(body, "containerIds", |id, bundles| {
+            let chain = self.container_chain(id);
+            let name_document = self.meta_docs.get(&chain.last()?.meta_doc_id);
+            let name_document = name_document.map(StoredDoc::served);
+            Some(project_folder(bundles, id, &chain, name_document.as_ref()))
         })
     }
 
     pub(crate) fn handle_doc_lanes(&self, body: &Value) -> Value {
-        let lanes = body
-            .get("lanes")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        let results: Vec<Value> = lanes
-            .iter()
-            .map(|lane| {
-                let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
-                let cid = lane
-                    .get("containerId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let items: Vec<Value> = self
-                    .docs
-                    .values()
-                    .filter(|d| doc_linked_container_ids(d).iter().any(|id| id == cid))
-                    .map(|d| {
-                        let linked = doc_linked_container_ids(d);
-                        let epoch = d
-                            .bundle
-                            .pointer("/state/epoch")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(1);
-                        json!({
-                            "id": d.id,
-                            "currentAccessEpoch": epoch,
-                            "currentAccessStateHash": d.manifest_hash,
-                            "effectiveAccessLevel": "admin",
-                            "linkedContainerIds": linked,
-                            "updateCount": d.updates.len(),
-                            "createdAt": NOW,
-                            "updatedAt": NOW,
-                        })
-                    })
-                    .collect();
-                json!({
-                    "laneId": lane_id,
-                    "page": {
-                        "items": items, "tombstones": [], "hasMore": false,
-                        "nextWatermark": Value::Null,
-                    }
+        answer_document_lanes(body, false, |folder_id| {
+            self.docs
+                .values()
+                .map(|d| (d, doc_linked_container_ids(d)))
+                .filter(|(_, linked)| linked.iter().any(|id| id == folder_id))
+                .map(|(d, linked)| {
+                    let epoch = d.bundle.pointer("/state/epoch").and_then(Value::as_u64);
+                    mock_document_lane_item(
+                        &d.id,
+                        &d.manifest_hash,
+                        epoch.unwrap_or(1),
+                        &linked,
+                        d.updates.len(),
+                    )
                 })
-            })
-            .collect();
-        json!({ "results": results })
+                .collect()
+        })
     }
 
     pub(crate) fn handle_doc_projections(&self, body: &Value) -> Value {
-        let ids = body
-            .get("documentIds")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        let mut bundles = Map::new();
-        let mut results = Vec::new();
-        for did in ids.iter().filter_map(Value::as_str) {
-            let Some(doc) = self.docs.get(did).or_else(|| self.meta_docs.get(did)) else {
-                continue;
-            };
-            let linked_cids = doc_linked_container_ids(doc);
-            let mut auth_paths = Vec::with_capacity(linked_cids.len());
-            for cid in &linked_cids {
-                let chain = self.container_chain(cid);
-                let path_hashes: Vec<Value> = chain
-                    .iter()
-                    .map(|c| {
-                        insert_served(&mut bundles, &c.bundle);
-                        Value::String(c.manifest_hash.clone())
-                    })
-                    .collect();
-                let keks: Vec<Value> = chain.iter().map(|c| c.kek_level.clone()).collect();
-                auth_paths.push(json!({
-                    "containerId": cid, "organizationId": doc.org_id,
-                    "path": path_hashes, "containerKeks": keks,
-                }));
-            }
-            let history_hashes: Vec<Value> = doc
-                .history
+        answer_projections(body, "documentIds", |id, bundles| {
+            let doc = self.docs.get(id).or_else(|| self.meta_docs.get(id))?;
+            let linked = doc_linked_container_ids(doc);
+            let paths = linked
                 .iter()
-                .filter_map(|hist| {
-                    insert_served(&mut bundles, hist);
-                    hist.get("manifestHash")
-                        .and_then(Value::as_str)
-                        .map(|h| Value::String(h.to_owned()))
-                })
-                .collect();
-            insert_served(&mut bundles, &doc.bundle);
-            results.push(json!({
-                "documentId": did,
-                "projection": {
-                    "documentId": did, "organizationId": doc.org_id,
-                    "authorizingContainerPaths": auth_paths,
-                    "documentManifest": doc.manifest_hash,
-                    "documentManifestHistory": history_hashes,
-                    "documentContainerManifestHistory": [],
-                    "documentManifestContainerPaths": [],
-                    "documentKekTargets": doc.kek_targets,
-                    "contentKeyBundle": doc.content_key_bundle,
-                },
-            }));
-        }
-        json!({
-            "bundles": Value::Object(bundles),
-            "omittedBundles": [],
-            "policyEvidenceByOrganization": empty_policy_evidence(),
-            "results": results,
+                .map(|folder| (folder.as_str(), self.container_chain(folder)));
+            Some(project_document(bundles, &doc.org_id, &doc.served(), paths))
         })
     }
 
@@ -397,27 +275,9 @@ impl TransferState {
             Vec::new()
         };
 
-        let through_id = updates
-            .last()
-            .and_then(|u| u.get("id"))
-            .cloned()
-            .unwrap_or(Value::Null);
         (
             200,
-            json!({
-                "documentId": doc_id,
-                "commitLsn": "0/20",
-                "commitLsnMode": "tracked",
-                "acceptedOutgoingUpdateIds": accepted,
-                "contentKeyBundles": [],
-                "pullPage": {
-                    "hasMore": false,
-                    "nextCursor": Value::Null,
-                    "throughUpdateCount": updates.len(),
-                    "throughUpdateId": through_id,
-                },
-                "updates": updates,
-            }),
+            document_sync_answer(doc_id, "0/20", &accepted, &updates),
         )
     }
 }
@@ -435,13 +295,5 @@ fn doc_linked_container_ids(doc: &StoredDoc) -> Vec<String> {
         vec![doc.container_id.clone()]
     } else {
         ids
-    }
-}
-
-fn insert_served(bundles: &mut Map<String, Value>, bundle: &Value) {
-    if let Some(h) = bundle.get("manifestHash").and_then(Value::as_str)
-        && let Ok(served) = to_served_access_manifest_bundle(bundle)
-    {
-        let _ = bundles.insert(h.to_owned(), served);
     }
 }

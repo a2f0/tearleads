@@ -10,32 +10,8 @@ use tearleads_engine::sync::ids::{BlobId, OrganizationId};
 use tearleads_host::clock_rng::NativeRng;
 
 use crate::error::CliError;
-use crate::online_sync_mock_crypto::{
-    BLOB_ATT_ID, BuiltContainer, CryptoFixture, NOW, ORG_PAUSED, ORG_PERSONAL, ORG_TEAM, USER_ID,
-};
+use crate::online_sync_mock_crypto::{BLOB_ATT_ID, BuiltContainer, CryptoFixture, NOW, USER_ID};
 use crate::online_sync_mock_docs::BuiltDoc;
-
-pub(crate) fn memberships_payload() -> Value {
-    json!({
-        "memberships": [
-            {
-                "organizationId": ORG_PERSONAL, "name": "Personal",
-                "isPersonalOrganizationOwner": true,
-                "syncPaused": false, "leaveRequestedAt": Value::Null,
-            },
-            {
-                "organizationId": ORG_TEAM, "name": "Team",
-                "isPersonalOrganizationOwner": false,
-                "syncPaused": false, "leaveRequestedAt": Value::Null,
-            },
-            {
-                "organizationId": ORG_PAUSED, "name": "Paused Org",
-                "isPersonalOrganizationOwner": false,
-                "syncPaused": true, "leaveRequestedAt": Value::Null,
-            },
-        ]
-    })
-}
 
 pub(crate) struct BuiltAttachment {
     pub(crate) list_json: Value,
@@ -184,13 +160,6 @@ pub(crate) fn damage_bundles(answer: &mut Value, damaged: &std::sync::Mutex<Vec<
     }
 }
 
-pub(crate) fn empty_policy_evidence() -> Value {
-    json!({
-        ORG_PERSONAL: { "policyStates": [], "organizationPayloads": [] },
-        ORG_TEAM: { "policyStates": [], "organizationPayloads": [] },
-    })
-}
-
 /// Corrupts the first encrypted byte of `BLOB_ATT_ID` when it is in `damaged`.
 pub(crate) fn maybe_damage_blob_bytes(
     raw: &[u8],
@@ -205,88 +174,6 @@ pub(crate) fn maybe_damage_blob_bytes(
         *first ^= 0xFF;
     }
     bytes
-}
-
-pub(crate) fn mock_parent_lane_item(
-    id: &str,
-    org_id: &str,
-    parent_id: Option<&str>,
-    meta_doc_id: &str,
-) -> Value {
-    json!({
-        "id": id, "organizationId": org_id, "parentId": parent_id,
-        "systemSlot": Value::Null, "metadataDocumentId": meta_doc_id,
-        "effectiveAccessLevel": "admin", "restorationId": Value::Null,
-        "createdAt": NOW, "updatedAt": NOW,
-    })
-}
-
-pub(crate) fn mock_lane_page_result(lane_id: &str, items: &[Value], with_watermark: bool) -> Value {
-    let next_watermark = if with_watermark {
-        items
-            .last()
-            .and_then(|item| item.get("id").and_then(Value::as_str))
-            .map_or(Value::Null, |id| json!({ "id": id, "updatedAt": NOW }))
-    } else {
-        Value::Null
-    };
-    json!({
-        "laneId": lane_id,
-        "page": {
-            "items": items, "tombstones": [], "hasMore": false,
-            "nextWatermark": next_watermark,
-        }
-    })
-}
-
-pub(crate) fn handle_parent_lanes(
-    body: &Value,
-    ds: &crate::online_sync_mock_docs::MockSyncDataset,
-) -> Value {
-    let lanes = body
-        .get("lanes")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let results: Vec<Value> = lanes
-        .iter()
-        .map(|lane| {
-            let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
-            let parent_id = lane.get("parentId").and_then(Value::as_str);
-            let ids_only = lane
-                .get("idsOnly")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if ids_only {
-                let items: Vec<Value> = ds
-                    .containers
-                    .values()
-                    .filter(|c| c.parent_id.as_deref() == parent_id)
-                    .map(|c| {
-                        json!({
-                            "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
-                            "systemSlot": Value::Null, "effectiveAccessLevel": "admin",
-                        })
-                    })
-                    .collect();
-                return json!({
-                    "laneId": lane_id,
-                    "idsPage": {
-                        "items": items, "hasMore": false, "nextWatermark": Value::Null,
-                    }
-                });
-            }
-            let items: Vec<Value> = ds
-                .containers
-                .values()
-                .filter(|c| c.parent_id.as_deref() == parent_id)
-                .map(|c| {
-                    mock_parent_lane_item(&c.id, &c.org_id, c.parent_id.as_deref(), &c.meta_doc_id)
-                })
-                .collect();
-            mock_lane_page_result(lane_id, &items, true)
-        })
-        .collect();
-    json!({ "results": results })
 }
 
 /// Serves a malformed organization policy when `org_id` is in `damaged`, or `404`.
@@ -311,43 +198,4 @@ pub(crate) fn handle_org_policy(
     } else {
         (404, json!({ "error": "not found" }))
     }
-}
-
-pub(crate) fn handle_doc_lanes(
-    body: &Value,
-    ds: &crate::online_sync_mock_docs::MockSyncDataset,
-) -> Value {
-    let lanes = body
-        .get("lanes")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let results: Vec<Value> = lanes
-        .iter()
-        .map(|lane| {
-            let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
-            let cid = lane
-                .get("containerId")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let items: Vec<Value> = ds
-                .docs
-                .values()
-                .filter(|d| d.container_id == cid)
-                .map(|d| {
-                    json!({
-                        "id": d.id,
-                        "currentAccessEpoch": 1,
-                        "currentAccessStateHash": d.manifest_hash,
-                        "effectiveAccessLevel": "admin",
-                        "linkedContainerIds": [d.container_id],
-                        "updateCount": 1,
-                        "createdAt": NOW,
-                        "updatedAt": NOW,
-                    })
-                })
-                .collect();
-            mock_lane_page_result(lane_id, &items, true)
-        })
-        .collect();
-    json!({ "results": results })
 }
