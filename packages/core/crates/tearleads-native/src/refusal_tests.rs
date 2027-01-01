@@ -126,10 +126,12 @@ fn sqlite_refuses_bad_inputs_and_leaves_the_handle_alone() {
         open(path, raw(&[1; 31])),
         invalid("A store key is 32 bytes.")
     );
-    let missing = dir.join("missing").join("store.db");
+    // The store guard does not know a path through a symlink, like `/var` on macOS, until its
+    // folder exists, and would answer `lock_lost`.
+    let missing = dir.canonicalize().unwrap().join("missing").join("store.db");
     assert_eq!(
         open(raw(missing.to_str().unwrap().as_bytes()), key),
-        r#"1 {"kind":"lock_lost","message":"Store write guard refused SQLite I/O: SQLITE_CANTOPEN: unable to open database file","sqliteMessage":"SQLITE_CANTOPEN: unable to open database file"}"#
+        r#"1 {"kind":"sqlite","message":"SQLITE_CANTOPEN: unable to open database file","sqliteMessage":"SQLITE_CANTOPEN: unable to open database file"}"#
     );
 
     let null_handle = invalid("Null out_handle pointer.");
