@@ -65,26 +65,12 @@ pub fn persist_acknowledged_container_mutations_atomically<S: StoragePort + ?Siz
             })?;
             let _ = advance_access_manifest_checkpoint(
                 tx,
-                &AccessManifestCheckpoint {
-                    object_kind: "container".to_owned(),
-                    organization_id: plan.organization_id.clone(),
-                    object_id: plan.container_id.clone(),
-                    epoch: epoch_i64,
-                    manifest_hash: plan.manifest_hash.clone(),
-                    updated_at: now_iso.to_owned(),
-                },
+                &folder_checkpoint(plan, epoch_i64, now_iso),
             )?;
             let existing = get_container(tx, &plan.container_id)?;
             upsert_container(
                 tx,
                 &ContainerRecord {
-                    id: plan.container_id.clone(),
-                    organization_id: plan.organization_id.clone(),
-                    parent_id: plan.parent_id.clone(),
-                    metadata_document_id: Some(plan.metadata_document_id.clone()),
-                    system_slot: plan.system_slot.clone(),
-                    display_name: existing.as_ref().and_then(|c| c.display_name.clone()),
-                    icon: existing.as_ref().and_then(|c| c.icon.clone()),
                     effective_access_level: existing.as_ref().map_or_else(
                         || plan.effective_access_level.clone(),
                         |c| c.effective_access_level.clone(),
@@ -92,20 +78,10 @@ pub fn persist_acknowledged_container_mutations_atomically<S: StoragePort + ?Siz
                     root_lane_member: existing
                         .as_ref()
                         .map_or(plan.parent_id.is_none(), |c| c.root_lane_member),
-                    local_created_at: existing
-                        .as_ref()
-                        .map_or_else(|| now_iso.to_owned(), |c| c.local_created_at.clone()),
-                    local_updated_at: now_iso.to_owned(),
-                    server_created_at: Some(ack.created_at.clone()),
-                    server_updated_at: Some(ack.updated_at.clone()),
+                    ..acknowledged_folder(plan, ack, existing.as_ref(), now_iso)
                 },
             )?;
-            save_signed_place(
-                tx,
-                &plan.container_id,
-                plan.parent_id.as_deref(),
-                &encode_readers_json(&parse_state_direct_grants(&plan.state)),
-            )?;
+            save_folder_place(tx, plan)?;
             if let Some(rec) = extract_access_event_from_plan_head(plan) {
                 record_container_verified_attribution(tx, &[rec])?;
             }
@@ -154,17 +130,8 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
         verified_at: now_iso.to_owned(),
     });
     run_in_savepoint(storage, "ack_container_create", |tx| {
-        let _ = advance_access_manifest_checkpoint(
-            tx,
-            &AccessManifestCheckpoint {
-                object_kind: "container".to_owned(),
-                organization_id: container_plan.organization_id.clone(),
-                object_id: container_plan.container_id.clone(),
-                epoch: 1,
-                manifest_hash: container_plan.manifest_hash.clone(),
-                updated_at: now_iso.to_owned(),
-            },
-        )?;
+        let _ =
+            advance_access_manifest_checkpoint(tx, &folder_checkpoint(container_plan, 1, now_iso))?;
         let _ = advance_access_manifest_checkpoint(
             tx,
             &AccessManifestCheckpoint {
@@ -179,30 +146,9 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
         let existing = get_container(tx, &container_plan.container_id)?;
         upsert_container(
             tx,
-            &ContainerRecord {
-                id: container_plan.container_id.clone(),
-                organization_id: container_plan.organization_id.clone(),
-                parent_id: container_plan.parent_id.clone(),
-                metadata_document_id: Some(container_plan.metadata_document_id.clone()),
-                system_slot: container_plan.system_slot.clone(),
-                display_name: existing.as_ref().and_then(|c| c.display_name.clone()),
-                icon: existing.as_ref().and_then(|c| c.icon.clone()),
-                effective_access_level: container_plan.effective_access_level.clone(),
-                root_lane_member: container_plan.parent_id.is_none(),
-                local_created_at: existing
-                    .as_ref()
-                    .map_or_else(|| now_iso.to_owned(), |c| c.local_created_at.clone()),
-                local_updated_at: now_iso.to_owned(),
-                server_created_at: Some(ack.container.created_at.clone()),
-                server_updated_at: Some(ack.container.updated_at.clone()),
-            },
+            &acknowledged_folder(container_plan, &ack.container, existing.as_ref(), now_iso),
         )?;
-        save_signed_place(
-            tx,
-            &container_plan.container_id,
-            container_plan.parent_id.as_deref(),
-            &encode_readers_json(&parse_state_direct_grants(&container_plan.state)),
-        )?;
+        save_folder_place(tx, container_plan)?;
         record_signed_access_level(
             tx,
             &container_plan.container_id,
@@ -254,46 +200,75 @@ pub fn persist_acknowledged_container_recite_atomically<S: StoragePort + ?Sized>
                 return Ok(false);
             }
         }
-        let _ = advance_access_manifest_checkpoint(
-            tx,
-            &AccessManifestCheckpoint {
-                object_kind: "container".to_owned(),
-                organization_id: plan.organization_id.clone(),
-                object_id: plan.container_id.clone(),
-                epoch: epoch_i64,
-                manifest_hash: plan.manifest_hash.clone(),
-                updated_at: now_iso.to_owned(),
-            },
-        )?;
+        let _ =
+            advance_access_manifest_checkpoint(tx, &folder_checkpoint(plan, epoch_i64, now_iso))?;
         write_verified_manifest_bundles(tx, &[bundle_row], now_iso)?;
         if let Some(rec) = extract_access_event_from_plan_head(plan) {
             record_container_verified_attribution(tx, &[rec])?;
         }
-        save_signed_place(
-            tx,
-            &plan.container_id,
-            plan.parent_id.as_deref(),
-            &encode_readers_json(&parse_state_direct_grants(&plan.state)),
-        )?;
+        save_folder_place(tx, plan)?;
         Ok(true)
     })?;
     Ok(advanced)
 }
 
+fn folder_checkpoint(
+    plan: &ContainerMutationPlanHead,
+    epoch: i64,
+    now_iso: &str,
+) -> AccessManifestCheckpoint {
+    AccessManifestCheckpoint {
+        object_kind: "container".to_owned(),
+        organization_id: plan.organization_id.clone(),
+        object_id: plan.container_id.clone(),
+        epoch,
+        manifest_hash: plan.manifest_hash.clone(),
+        updated_at: now_iso.to_owned(),
+    }
+}
+
+/// The local row of the folder in `plan`. What only this device knows about it
+/// comes from the `existing` row; the access level and the lane come from `plan`.
+fn acknowledged_folder(
+    plan: &ContainerMutationPlanHead,
+    ack: &ContainerMutationAck,
+    existing: Option<&ContainerRecord>,
+    now_iso: &str,
+) -> ContainerRecord {
+    ContainerRecord {
+        id: plan.container_id.clone(),
+        organization_id: plan.organization_id.clone(),
+        parent_id: plan.parent_id.clone(),
+        metadata_document_id: Some(plan.metadata_document_id.clone()),
+        system_slot: plan.system_slot.clone(),
+        display_name: existing.and_then(|c| c.display_name.clone()),
+        icon: existing.and_then(|c| c.icon.clone()),
+        effective_access_level: plan.effective_access_level.clone(),
+        root_lane_member: plan.parent_id.is_none(),
+        local_created_at: existing
+            .map_or_else(|| now_iso.to_owned(), |c| c.local_created_at.clone()),
+        local_updated_at: now_iso.to_owned(),
+        server_created_at: Some(ack.created_at.clone()),
+        server_updated_at: Some(ack.updated_at.clone()),
+    }
+}
+
+fn save_folder_place<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    plan: &ContainerMutationPlanHead,
+) -> Result<(), RepoError> {
+    save_signed_place(
+        storage,
+        &plan.container_id,
+        plan.parent_id.as_deref(),
+        &encode_readers_json(&parse_state_direct_grants(&plan.state)),
+    )
+}
+
 pub(super) fn served_bundle_from_plan_head(
     plan: &ContainerMutationPlanHead,
 ) -> Result<Value, SyncError> {
-    let full = crate::json_obj! {
-        "event": crate::json_obj! {
-            "body": &plan.body,
-            "event": &plan.event,
-            "eventHash": &plan.event_hash,
-        },
-        "manifest": &plan.manifest,
-        "manifestHash": &plan.manifest_hash,
-        "state": &plan.state,
-    };
-    to_served_access_manifest_bundle(&full)
+    to_served_access_manifest_bundle(&plan.manifest_bundle_json())
 }
 
 fn build_verified_manifest_bundle_row(

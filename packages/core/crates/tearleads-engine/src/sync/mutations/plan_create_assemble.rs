@@ -109,12 +109,6 @@ pub(super) struct CreatePlanParts<'a> {
 pub(super) fn assemble_create_plan(
     parts: CreatePlanParts<'_>,
 ) -> Result<ContainerCreatePlan, SyncError> {
-    let next_bundle = crate::json_obj! {
-        "event": crate::json_obj! { "body": &parts.body, "event": &parts.signed.event, "eventHash": &parts.signed.event_hash },
-        "manifest": &parts.derived.manifest,
-        "manifestHash": &parts.derived.manifest_hash,
-        "state": &parts.derived.state,
-    };
     let next_kek = build_speculative_kek_level(&SpeculativeKekLevelInput {
         container_id: &parts.container_id,
         manifest_hash: &parts.derived.manifest_hash,
@@ -126,14 +120,6 @@ pub(super) fn assemble_create_plan(
         wraps: &parts.wraps,
         history: &[],
     })?;
-    let (mut path, mut keks) = (parts.ancestor_path.to_vec(), parts.ancestor_keks.to_vec());
-    path.push(next_bundle);
-    keks.push(next_kek);
-    let writer_projection = crate::json_obj! {
-        "containerId": &parts.container_id, "organizationId": &parts.organization_id,
-        "parentContainerId": &parts.parent_id, "metadataDocumentId": &parts.metadata_document_id,
-        "path": path, "containerKeks": keks, "policyEvidence": parts.policy_evidence,
-    };
     let head = ContainerMutationPlanHead {
         container_id: parts.container_id,
         organization_id: parts.organization_id,
@@ -152,6 +138,14 @@ pub(super) fn assemble_create_plan(
         previous_keyring: None,
         wraps: parts.wraps,
         effective_access_level: parts.effective_access_level,
+    };
+    let (mut path, mut keks) = (parts.ancestor_path.to_vec(), parts.ancestor_keks.to_vec());
+    path.push(head.manifest_bundle_json());
+    keks.push(next_kek);
+    let writer_projection = crate::json_obj! {
+        "containerId": &head.container_id, "organizationId": &head.organization_id,
+        "parentContainerId": &head.parent_id, "metadataDocumentId": &head.metadata_document_id,
+        "path": path, "containerKeks": keks, "policyEvidence": parts.policy_evidence,
     };
     Ok(ContainerCreatePlan {
         head,

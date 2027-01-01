@@ -17,60 +17,51 @@ pub(crate) use super::codec::plan_parse::{ProjectionLeaf, read_projection_leaf};
 pub(super) use super::codec::plan_wire::sort_container_wraps_canonically;
 pub(crate) use super::codec::plan_wire::{SpeculativeKekLevelInput, build_speculative_kek_level};
 
+/// Sorts `values` canonically by the named string fields, joined with `:`.
+pub(super) fn sorted_by_fields(mut values: Vec<Value>, fields: &[&str]) -> Vec<Value> {
+    let key = |value: &Value| {
+        let parts = fields.iter().map(|field| value.get(field)?.as_str());
+        let parts: Vec<&str> = parts.map(Option::unwrap_or_default).collect();
+        parts.join(":")
+    };
+    tearleads_core::canonical::sort_stable_by(&mut values, |a, b| {
+        compare_canonical_strings(&key(a), &key(b))
+    });
+    values
+}
+
 pub(super) fn sort_grants_and_heads(
-    mut grants: Vec<Value>,
-    mut principal_heads: Vec<Value>,
-    mut user_heads: Vec<Value>,
+    grants: Vec<Value>,
+    principal_heads: Vec<Value>,
+    user_heads: Vec<Value>,
 ) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
-    tearleads_core::canonical::sort_stable_by(&mut grants, |a, b| {
-        let ka = format!(
-            "{}:{}",
-            a.get("subjectType")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            a.get("subjectId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-        );
-        let kb = format!(
-            "{}:{}",
-            b.get("subjectType")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            b.get("subjectId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-        );
-        compare_canonical_strings(&ka, &kb)
+    (
+        sorted_by_fields(grants, &["subjectType", "subjectId"]),
+        sorted_by_fields(principal_heads, &["principalType", "principalId"]),
+        sorted_by_fields(user_heads, &["userId"]),
+    )
+}
+
+/// `grants` without those of one user or group.
+pub(super) fn without_grants_of(
+    mut grants: Vec<Value>,
+    subject_type: &str,
+    subject_id: &str,
+) -> Vec<Value> {
+    grants.retain(|grant| {
+        grant.get("subjectType").and_then(Value::as_str) != Some(subject_type)
+            || grant.get("subjectId").and_then(Value::as_str) != Some(subject_id)
     });
-    tearleads_core::canonical::sort_stable_by(&mut principal_heads, |a, b| {
-        let ka = format!(
-            "{}:{}",
-            a.get("principalType")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            a.get("principalId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-        );
-        let kb = format!(
-            "{}:{}",
-            b.get("principalType")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            b.get("principalId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-        );
-        compare_canonical_strings(&ka, &kb)
+    grants
+}
+
+/// `heads` without that of the group `group_id`.
+pub(super) fn without_group_head(mut heads: Vec<Value>, group_id: &str) -> Vec<Value> {
+    heads.retain(|head| {
+        head.get("principalType").and_then(Value::as_str) != Some("group")
+            || head.get("principalId").and_then(Value::as_str) != Some(group_id)
     });
-    tearleads_core::canonical::sort_stable_by(&mut user_heads, |a, b| {
-        compare_canonical_strings(
-            a.get("userId").and_then(Value::as_str).unwrap_or_default(),
-            b.get("userId").and_then(Value::as_str).unwrap_or_default(),
-        )
-    });
-    (grants, principal_heads, user_heads)
+    heads
 }
 
 pub(super) fn mint_epoch_one_kek<R: RngPort + ?Sized>(
