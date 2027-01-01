@@ -1,4 +1,7 @@
-import type { createCoLocatedRustEngineWorkerHost } from "../coLocatedRustEngineWorker";
+import {
+  type CreateCoLocatedRustEngineWorkerHostOptions,
+  createCoLocatedRustEngineWorkerHost,
+} from "../coLocatedRustEngineWorker";
 import { createCoLocatedRustWorkerCommandRunner } from "../coLocatedRustWorkerCommandRunner";
 import {
   type CoLocatedRustWorkerRequest,
@@ -247,6 +250,26 @@ export function createTrackingBackend(hooks?: {
   return { backend, counts };
 }
 
+/** A host on a tracking backend that records each blob scope it purges. */
+export function createPurgeTrackingHost(
+  options: Pick<
+    CreateCoLocatedRustEngineWorkerHostOptions,
+    "blobs" | "wasmModule"
+  >,
+  hooks?: Parameters<typeof createTrackingBackend>[0],
+) {
+  const deletedScopes: string[] = [];
+  const { backend, counts } = createTrackingBackend(hooks);
+  const host = createCoLocatedRustEngineWorkerHost({
+    ...options,
+    backend,
+    deleteBlobs(scopeKey) {
+      deletedScopes.push(scopeKey);
+    },
+  });
+  return { counts, deletedScopes, host };
+}
+
 type WorkerHost = ReturnType<typeof createCoLocatedRustEngineWorkerHost>;
 
 type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
@@ -343,6 +366,14 @@ export function dispatchEngineRequest(
     hostDispatchers.set(host, dispatcher);
   }
   return dispatcher(request);
+}
+
+/** Whether `host` answered one engine request without an error. */
+export async function engineAccepts(
+  host: WorkerHost,
+  request: EngineRequestInput,
+): Promise<boolean> {
+  return (await dispatchEngineRequest(host, request)).ok;
 }
 
 export function createScopeBridge(host: WorkerHost) {

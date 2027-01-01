@@ -36,6 +36,35 @@ function flipMiddleChar(value: string): string {
   return `${value.slice(0, middle)}${replacement}${value.slice(middle + 1)}`;
 }
 
+/** The id of the one row `query` finds, and the text a scenario changes. */
+async function tamperTarget(
+  query: SQL,
+  label: string,
+): Promise<{ readonly id: string; readonly original: string }> {
+  const row = await onlyRow<"id" | "original">(query, label);
+  return {
+    id: text(row.id, `${label} id`),
+    original: text(row.original, label),
+  };
+}
+
+/** Writes `tampered`, and returns the repair that writes `original` back. */
+async function tamperWith(
+  write: (value: string) => SQL,
+  original: string,
+  tampered: string,
+): Promise<Repair> {
+  await db.execute(write(tampered));
+  return async () => {
+    await db.execute(write(original));
+  };
+}
+
+/** The signed state with a field its hash does not cover. */
+function withExtraField(state: string): string {
+  return JSON.stringify({ ...JSON.parse(state), chaos: true });
+}
+
 /**
  * Flips one character of the ciphertext inside the newest committed update's
  * encrypted envelope for `documentId`, as a write below the API would. The
@@ -43,37 +72,31 @@ function flipMiddleChar(value: string): string {
  * and hashes, so only a device that checks the ciphertext can tell.
  */
 export async function corruptNewestUpdate(documentId: string): Promise<Repair> {
-  const row = await onlyRow<"id" | "data">(
-    sql`SELECT id::text AS id, encrypted_data AS data
+  const { id, original } = await tamperTarget(
+    sql`SELECT id::text AS id, encrypted_data AS original
           FROM public.document_updates
          WHERE document_id = ${documentId}
          ORDER BY sequence DESC LIMIT 1`,
     "update",
   );
-  const id = text(row.id, "update id");
-  const original = text(row.data, "encrypted envelope");
   const ciphertext = text(
     field(JSON.parse(original), "ciphertext"),
     "envelope ciphertext",
   );
-  const middle = Math.floor(ciphertext.length / 2);
-  const flipped = `${ciphertext.slice(0, middle)}${ciphertext[middle] === "A" ? "B" : "A"}${ciphertext.slice(middle + 1)}`;
   const quoted = `"ciphertext":${JSON.stringify(ciphertext)}`;
   if (original.split(quoted).length !== 2) {
     throw new Error("Expected the ciphertext field once in the envelope");
   }
   const corrupted = original.replace(
     quoted,
-    `"ciphertext":${JSON.stringify(flipped)}`,
+    `"ciphertext":${JSON.stringify(flipMiddleChar(ciphertext))}`,
   );
-  await db.execute(
-    sql`UPDATE public.document_updates SET encrypted_data = ${corrupted} WHERE id = ${id}`,
+  return tamperWith(
+    (value) =>
+      sql`UPDATE public.document_updates SET encrypted_data = ${value} WHERE id = ${id}`,
+    original,
+    corrupted,
   );
-  return async () => {
-    await db.execute(
-      sql`UPDATE public.document_updates SET encrypted_data = ${original} WHERE id = ${id}`,
-    );
-  };
 }
 
 /**
@@ -82,24 +105,19 @@ export async function corruptNewestUpdate(documentId: string): Promise<Repair> {
  * state.
  */
 export async function tamperNewestManifest(objectId: string): Promise<Repair> {
-  const row = await onlyRow<"id" | "state">(
-    sql`SELECT id::text AS id, state::text AS state
+  const { id, original } = await tamperTarget(
+    sql`SELECT id::text AS id, state::text AS original
           FROM public.access_manifests
          WHERE object_id = ${objectId}
          ORDER BY epoch DESC LIMIT 1`,
     "access manifest",
   );
-  const id = text(row.id, "manifest id");
-  const original = text(row.state, "manifest state");
-  const tampered = JSON.stringify({ ...JSON.parse(original), chaos: true });
-  await db.execute(
-    sql`UPDATE public.access_manifests SET state = ${tampered}::jsonb WHERE id = ${id}`,
+  return tamperWith(
+    (value) =>
+      sql`UPDATE public.access_manifests SET state = ${value}::jsonb WHERE id = ${id}`,
+    original,
+    withExtraField(original),
   );
-  return async () => {
-    await db.execute(
-      sql`UPDATE public.access_manifests SET state = ${original}::jsonb WHERE id = ${id}`,
-    );
-  };
 }
 
 /**
@@ -110,24 +128,19 @@ export async function tamperNewestManifest(objectId: string): Promise<Repair> {
 export async function tamperNewestPrincipalState(
   principalId: string,
 ): Promise<Repair> {
-  const row = await onlyRow<"id" | "root">(
-    sql`SELECT id::text AS id, membership_root AS root
+  const { id, original } = await tamperTarget(
+    sql`SELECT id::text AS id, membership_root AS original
           FROM public.principal_states
          WHERE principal_id = ${principalId}
          ORDER BY version DESC LIMIT 1`,
     "principal state",
   );
-  const id = text(row.id, "principal state id");
-  const original = text(row.root, "membership root");
-  const tampered = flipMiddleChar(original);
-  await db.execute(
-    sql`UPDATE public.principal_states SET membership_root = ${tampered} WHERE id = ${id}`,
+  return tamperWith(
+    (value) =>
+      sql`UPDATE public.principal_states SET membership_root = ${value} WHERE id = ${id}`,
+    original,
+    flipMiddleChar(original),
   );
-  return async () => {
-    await db.execute(
-      sql`UPDATE public.principal_states SET membership_root = ${original} WHERE id = ${id}`,
-    );
-  };
 }
 
 /**
@@ -138,28 +151,21 @@ export async function tamperNewestPrincipalState(
 export async function tamperNewestUserDeviceState(
   userId: string,
 ): Promise<Repair> {
-  const row = await onlyRow<"version" | "state">(
-    sql`SELECT version::text AS version, state::text AS state
+  const { id, original } = await tamperTarget(
+    sql`SELECT version::text AS id, state::text AS original
           FROM public.user_device_states
          WHERE user_id = ${userId}
          ORDER BY version DESC LIMIT 1`,
     "user device state",
   );
-  const version = BigInt(text(row.version, "device state version"));
-  const original = text(row.state, "device state");
-  const tampered = JSON.stringify({ ...JSON.parse(original), chaos: true });
-  await db.execute(
-    sql`UPDATE public.user_device_states
-           SET state = ${tampered}::jsonb
-         WHERE user_id = ${userId} AND version = ${version}`,
-  );
-  return async () => {
-    await db.execute(
+  return tamperWith(
+    (value) =>
       sql`UPDATE public.user_device_states
-             SET state = ${original}::jsonb
-           WHERE user_id = ${userId} AND version = ${version}`,
-    );
-  };
+             SET state = ${value}::jsonb
+           WHERE user_id = ${userId} AND version = ${BigInt(id)}`,
+    original,
+    withExtraField(original),
+  );
 }
 
 export interface ForgedContainerKeyWrap {

@@ -243,18 +243,3 @@ export async function startAcknowledgedDeviceFirst(device: Device) {
   handle.view.updateRuntime(device.sdk.containerContents.workflowRuntime());
   return handle;
 }
-
-export async function localDocumentText(
-  device: Device,
-  documentId: string,
-): Promise<string | null> {
-  const localId =
-    await device.sdk.documents.findLocalIdByDocumentId(documentId);
-  if (!localId) return null;
-  const store = device.sdk.documents.open(
-    { documentId, localId },
-    { createIfMissing: false, remoteSyncMode: "on-demand" },
-  );
-  if (!(await store.ensureInitialized())) return null;
-  return store.getSnapshot().text;
-}

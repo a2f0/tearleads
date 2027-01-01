@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import type { Device } from "@tearleads/bob-and-alice/harness/device";
 import {
   readDocument,
   readText,
@@ -6,6 +7,7 @@ import {
 import { expectNoSecurityIncidents } from "@tearleads/bob-and-alice/harness/expectations";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import { World } from "@tearleads/bob-and-alice/harness/world";
+import type { DocumentStore } from "@tearleads/client-sdk";
 import {
   exportDeviceBackup,
   heldDocumentSummary,
@@ -18,6 +20,58 @@ afterEach(() => {
   world?.dispose();
   world = null;
 });
+
+/** What `device` gets for purging the document, or null when refused. */
+async function purge(device: Device, documentId: string) {
+  const note = await heldDocumentSummary(device, documentId);
+  return device.sdk.containerContents.documentLinks().purgeDocument({ note });
+}
+
+/** Lets the store sync once; a refusal is what some of these tests expect. */
+async function trySync(store: DocumentStore): Promise<void> {
+  await store
+    .requestRemoteSyncAndWait(new AbortController().signal)
+    .catch(() => false);
+}
+
+function localIdOf(device: Device, documentId: string) {
+  return device.sdk.documents.findLocalIdByDocumentId(documentId);
+}
+
+async function preservedLocalIdOf(
+  device: Device,
+  documentId: string,
+  expected: string,
+): Promise<string> {
+  const localId = await localIdOf(device, documentId);
+  if (!localId) throw device.failure(expected);
+  return localId;
+}
+
+function untilWiped(
+  device: Device,
+  documentId: string,
+  label: string,
+): Promise<void> {
+  return until(
+    async () => (await localIdOf(device, documentId)) === null,
+    label,
+  );
+}
+
+function untilRemotelyPurged(
+  device: Device,
+  localId: string,
+  label: string,
+): Promise<void> {
+  const queries = device.sdk.containerContents.documentQueries();
+  return until(
+    async () =>
+      (await queries.loadDocumentSyncState(localId))?.refusalCode ===
+      "remotely_purged",
+    label,
+  );
+}
 
 test("a compromised write collaborator cannot purge shared documents, while an admin purge preserves offline edits in Recovery", async () => {
   world = await World.create();
@@ -46,12 +100,7 @@ test("a compromised write collaborator cannot purge shared documents, while an a
   // Compromised write collaborator Bob tries to permanently purge both live
   // shared documents: both the API and crypto proof verifier require `admin`.
   for (const target of [cleanDoc, dirtyDoc]) {
-    const note = await heldDocumentSummary(bobDevice, target.documentId);
-    expect(
-      await bobDevice.sdk.containerContents
-        .documentLinks()
-        .purgeDocument({ note }),
-    ).toBeNull();
+    expect(await purge(bobDevice, target.documentId)).toBeNull();
   }
   await bobDevice.idle();
 
@@ -68,12 +117,7 @@ test("a compromised write collaborator cannot purge shared documents, while an a
 
   // Container admin Alice CAN purge both documents legitimately.
   for (const target of [cleanDoc, dirtyDoc]) {
-    const note = await heldDocumentSummary(aliceDevice, target.documentId);
-    expect(
-      await aliceDevice.sdk.containerContents
-        .documentLinks()
-        .purgeDocument({ note }),
-    ).not.toBeNull();
+    expect(await purge(aliceDevice, target.documentId)).not.toBeNull();
   }
   await aliceDevice.idle();
 
@@ -82,31 +126,23 @@ test("a compromised write collaborator cannot purge shared documents, while an a
   alicePhone.setOnline(true);
   phoneClean.updateRuntime(alicePhone.sdk.documents.workflowRuntime(folder.id));
   phoneDirty.updateRuntime(alicePhone.sdk.documents.workflowRuntime(folder.id));
-  await phoneClean
-    .requestRemoteSyncAndWait(new AbortController().signal)
-    .catch(() => false);
-  await phoneDirty
-    .requestRemoteSyncAndWait(new AbortController().signal)
-    .catch(() => false);
+  await trySync(phoneClean);
+  await trySync(phoneDirty);
   await alicePhone.idle();
 
-  await until(
-    async () =>
-      (await alicePhone.sdk.documents.findLocalIdByDocumentId(
-        cleanDoc.documentId,
-      )) === null,
+  await untilWiped(
+    alicePhone,
+    cleanDoc.documentId,
     "Alice's phone clean copy to auto-wipe after admin purge",
   );
-  const preservedLocalId =
-    await alicePhone.sdk.documents.findLocalIdByDocumentId(dirtyDoc.documentId);
-  if (!preservedLocalId) {
-    throw alicePhone.failure("expected dirty offline document to survive");
-  }
-  const phoneQueries = alicePhone.sdk.containerContents.documentQueries();
-  await until(
-    async () =>
-      (await phoneQueries.loadDocumentSyncState(preservedLocalId))
-        ?.refusalCode === "remotely_purged",
+  const preservedLocalId = await preservedLocalIdOf(
+    alicePhone,
+    dirtyDoc.documentId,
+    "expected dirty offline document to survive",
+  );
+  await untilRemotelyPurged(
+    alicePhone,
+    preservedLocalId,
     "dirty copy to detach read-only as remotely_purged",
   );
   expect(phoneDirty.getSnapshot().canWrite).toBe(false);
@@ -129,18 +165,11 @@ test("restoring a pre-purge backup preserves purged documents read-only in Recov
 
   // Admin Alice purges `document` (pinning `document_purge_checkpoints` on her
   // laptop) and edits `liveDoc` forward.
-  const aliceNote = await heldDocumentSummary(aliceDevice, document.documentId);
-  expect(
-    await aliceDevice.sdk.containerContents
-      .documentLinks()
-      .purgeDocument({ note: aliceNote }),
-  ).not.toBeNull();
+  expect(await purge(aliceDevice, document.documentId)).not.toBeNull();
   await aliceDevice.idle();
-  await until(
-    async () =>
-      (await aliceDevice.sdk.documents.findLocalIdByDocumentId(
-        document.documentId,
-      )) === null,
+  await untilWiped(
+    aliceDevice,
+    document.documentId,
     "Alice's laptop to wipe after admin purge",
   );
   await world.editDocument(alice, liveDoc, "living doc\npost-backup edit\n");
@@ -151,15 +180,11 @@ test("restoring a pre-purge backup preserves purged documents read-only in Recov
   const freshOnline = await world.newDevice(alice, { persistent: true });
   await restoreDeviceBackup(freshOnline, backupBytes, "backup-pass");
   const reloadedFresh = await world.reloadDevice(alice, freshOnline, true);
-  const freshPurgedLocalId =
-    await reloadedFresh.sdk.documents.findLocalIdByDocumentId(
-      document.documentId,
-    );
-  if (!freshPurgedLocalId) {
-    throw reloadedFresh.failure(
-      "expected restored backup document to exist before sync",
-    );
-  }
+  const freshPurgedLocalId = await preservedLocalIdOf(
+    reloadedFresh,
+    document.documentId,
+    "expected restored backup document to exist before sync",
+  );
   const freshStore = reloadedFresh.sdk.documents.open({
     containerId: folder.id,
     localId: freshPurgedLocalId,
@@ -168,22 +193,19 @@ test("restoring a pre-purge backup preserves purged documents read-only in Recov
     () => freshStore.getSnapshot().ready,
     "fresh restored store to load backup text",
   );
-  await freshStore
-    .requestRemoteSyncAndWait(new AbortController().signal)
-    .catch(() => false);
+  await trySync(freshStore);
   await reloadedFresh.idle();
 
-  const freshQueries = reloadedFresh.sdk.containerContents.documentQueries();
-  await until(
-    async () =>
-      (await freshQueries.loadDocumentSyncState(freshPurgedLocalId))
-        ?.refusalCode === "remotely_purged",
+  await untilRemotelyPurged(
+    reloadedFresh,
+    freshPurgedLocalId,
     "fresh online restore to detach purged backup copy into Recovery",
   );
   expect(freshStore.getSnapshot().canWrite).toBe(false);
   expect(freshStore.getSnapshot().text).toBe("seed\nimportant backup copy\n");
-  const freshSummary =
-    await freshQueries.loadDocumentSummary(freshPurgedLocalId);
+  const freshSummary = await reloadedFresh.sdk.containerContents
+    .documentQueries()
+    .loadDocumentSummary(freshPurgedLocalId);
   expect(freshSummary?.containerId).toBeNull();
   expect(await readText(reloadedFresh, liveRef)).toBe(
     "living doc\npost-backup edit\n",
@@ -194,15 +216,11 @@ test("restoring a pre-purge backup preserves purged documents read-only in Recov
   // copy into read-only Recovery instead of leaving it writable with dead sync.
   await restoreDeviceBackup(aliceDevice, backupBytes, "backup-pass");
   const reloadedLaptop = await world.reloadDevice(alice, aliceDevice, true);
-  const laptopPurgedLocalId =
-    await reloadedLaptop.sdk.documents.findLocalIdByDocumentId(
-      document.documentId,
-    );
-  if (!laptopPurgedLocalId) {
-    throw reloadedLaptop.failure(
-      "expected restored purged document to survive in Recovery",
-    );
-  }
+  const laptopPurgedLocalId = await preservedLocalIdOf(
+    reloadedLaptop,
+    document.documentId,
+    "expected restored purged document to survive in Recovery",
+  );
   const laptopQueries = reloadedLaptop.sdk.containerContents.documentQueries();
   const laptopSyncState =
     await laptopQueries.loadDocumentSyncState(laptopPurgedLocalId);

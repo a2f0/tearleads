@@ -3,6 +3,7 @@ import {
   attachAndBind,
   readAttachmentText,
 } from "@tearleads/bob-and-alice/harness/attachments";
+import type { Device } from "@tearleads/bob-and-alice/harness/device";
 import {
   readDocument,
   readText,
@@ -11,7 +12,11 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "@tearleads/bob-and-alice/harness/expectations";
-import { World } from "@tearleads/bob-and-alice/harness/world";
+import {
+  type SharedDocument,
+  type User,
+  World,
+} from "@tearleads/bob-and-alice/harness/world";
 import { sharedFolder } from "../harness/sharedFolder";
 
 let world: World | null = null;
@@ -19,6 +24,30 @@ afterEach(() => {
   world?.dispose();
   world = null;
 });
+
+/** Alice's "Aux" folder, shared with Carol, who is new to the organization. */
+async function auxFolderForCarol(world: World, alice: User) {
+  const aux = await world.createFolder(alice, world.root(alice), "Aux");
+  const carol = await world.register("carol");
+  await world.addToOrganization(alice, carol);
+  await world.shareWithUser(alice, aux, carol);
+  const carolDevice = carol.devices[0];
+  if (!carolDevice) throw new Error("Expected Carol's device");
+  return { aux, carolDevice };
+}
+
+/** The epoch of the document's content key, and whether it must be renewed. */
+async function expectContentKey(
+  device: Device,
+  { documentId }: SharedDocument,
+  expected: { readonly epoch: number; readonly stale?: true },
+): Promise<void> {
+  const projection = await device.sdk.containerContents
+    .workflowRuntime()
+    .apiClient.getDocumentWriterProjection(documentId);
+  expect(projection?.contentKeyBundleStale).toBe(expected.stale);
+  expect(projection?.contentKeyBundle.contentKeyEpoch).toBe(expected.epoch);
+}
 
 // After revoking a collaborator rotates a folder's KEK, an unedited document in
 // that folder has `contentKeyBundleStale: true`. Linking it into another folder
@@ -30,30 +59,15 @@ test("linking an unedited document in a revoke-rotated folder heals its stale bu
   world = await World.create();
   const { alice, bob, folder, document, aliceDevice } =
     await sharedFolder(world);
-  const aux = await world.createFolder(alice, world.root(alice), "Aux");
-  const carol = await world.register("carol");
-  await world.addToOrganization(alice, carol);
-  await world.shareWithUser(alice, aux, carol);
+  const { aux, carolDevice } = await auxFolderForCarol(world, alice);
 
   await world.revoke(alice, folder, bob);
-  const apiClient =
-    aliceDevice.sdk.containerContents.workflowRuntime().apiClient;
-  const staleProjection = await apiClient.getDocumentWriterProjection(
-    document.documentId,
-  );
-  expect(staleProjection?.contentKeyBundleStale).toBe(true);
-  expect(staleProjection?.contentKeyBundle.contentKeyEpoch).toBe(1);
+  await expectContentKey(aliceDevice, document, { epoch: 1, stale: true });
 
   await world.linkDocument(alice, document, aux);
 
-  const healedProjection = await apiClient.getDocumentWriterProjection(
-    document.documentId,
-  );
-  expect(healedProjection?.contentKeyBundleStale).toBeUndefined();
-  expect(healedProjection?.contentKeyBundle.contentKeyEpoch).toBe(2);
+  await expectContentKey(aliceDevice, document, { epoch: 2 });
 
-  const carolDevice = carol.devices[0];
-  if (!carolDevice) throw new Error("Expected Carol's device");
   expect(await readText(carolDevice, world.documentRef(document))).toBe(
     "seed\n",
   );
@@ -74,35 +88,20 @@ test("unlinking a stale-bundle document from a revoke-rotated folder heals clean
   world = await World.create();
   const { alice, bob, folder, document, aliceDevice } =
     await sharedFolder(world);
-  const aux = await world.createFolder(alice, world.root(alice), "Aux");
-  const carol = await world.register("carol");
-  await world.addToOrganization(alice, carol);
-  await world.shareWithUser(alice, aux, carol);
+  const { aux, carolDevice } = await auxFolderForCarol(world, alice);
 
   // Link into `Aux` first while healthy, then revoke Bob on `Shared` so the
   // document's bundle becomes stale across its linked folders, then unlink
   // `Shared` without editing first.
   await world.linkDocument(alice, document, aux);
   await world.revoke(alice, folder, bob);
-  const apiClient =
-    aliceDevice.sdk.containerContents.workflowRuntime().apiClient;
-  const staleProjection = await apiClient.getDocumentWriterProjection(
-    document.documentId,
-  );
-  expect(staleProjection?.contentKeyBundleStale).toBe(true);
-  expect(staleProjection?.contentKeyBundle.contentKeyEpoch).toBe(1);
+  await expectContentKey(aliceDevice, document, { epoch: 1, stale: true });
 
   await world.unlinkDocument(alice, document, folder);
 
-  const healedProjection = await apiClient.getDocumentWriterProjection(
-    document.documentId,
-  );
-  expect(healedProjection?.contentKeyBundleStale).toBeUndefined();
-  expect(healedProjection?.contentKeyBundle.contentKeyEpoch).toBe(2);
+  await expectContentKey(aliceDevice, document, { epoch: 2 });
 
   await world.editDocument(alice, document, "seed\nafter stale unlink\n");
-  const carolDevice = carol.devices[0];
-  if (!carolDevice) throw new Error("Expected Carol's device");
   expect(await readText(carolDevice, world.documentRef(document))).toBe(
     "seed\nafter stale unlink\n",
   );
@@ -131,16 +130,11 @@ test("linking a stale-bundle document with an active attachment rewraps the atta
     "q4 roadmap",
   );
 
-  const aux = await world.createFolder(alice, world.root(alice), "Aux");
-  const carol = await world.register("carol");
-  await world.addToOrganization(alice, carol);
-  await world.shareWithUser(alice, aux, carol);
+  const { aux, carolDevice } = await auxFolderForCarol(world, alice);
 
   await world.revoke(alice, folder, bob);
   await world.linkDocument(alice, document, aux);
 
-  const carolDevice = carol.devices[0];
-  if (!carolDevice) throw new Error("Expected Carol's device");
   expect(await readText(carolDevice, world.documentRef(document))).toBe(
     "seed\n",
   );

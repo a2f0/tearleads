@@ -83,6 +83,29 @@ function addUpdateIdsFromSyncBody(body: unknown, into: Set<string>): void {
   }
 }
 
+/**
+ * `body` with its entry for `documentId` under `key` rewritten, or `body`
+ * itself when it has no such entry.
+ */
+export function rewriteBatchEntry(
+  body: unknown,
+  key: "items" | "results",
+  documentId: string,
+  rewrite: (entry: Record<string, unknown>) => Record<string, unknown>,
+): unknown {
+  const entries = field(body, key);
+  if (!isObjectRecord(body) || !Array.isArray(entries)) return body;
+  let matched = false;
+  const rewritten = entries.map((entry) => {
+    if (!isObjectRecord(entry) || field(entry, "documentId") !== documentId) {
+      return entry;
+    }
+    matched = true;
+    return rewrite(entry);
+  });
+  return matched ? { ...body, [key]: rewritten } : body;
+}
+
 /** Collects every update ID observed for `documentId` across single and batch pulls. */
 export function observedDocumentUpdateIds(
   history: readonly Exchange[],
