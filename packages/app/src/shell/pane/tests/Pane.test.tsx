@@ -7,6 +7,7 @@ import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { openExplorerContactsTable } from "../../../../test/helpers/pane/paneContactsTestKit";
 import {
   cleanupPaneTestEnvironment,
   createExplorerChildContainer,
@@ -49,6 +50,76 @@ async function clickRoutedNetworkModeItem(
 
   fireEvent.contextMenu(systemMonitor, { clientX: 30, clientY: 30 });
   fireEvent.click(await view.findByRole("button", { name: label }));
+}
+
+async function expectNetworkStatus(
+  view: ReturnType<typeof renderPane>,
+  expected: RegExp,
+  absent?: RegExp,
+) {
+  await waitFor(() => {
+    const status = getPaneStatusText(view);
+    expect(status).toMatch(expected);
+    if (absent) {
+      expect(status).not.toMatch(absent);
+    }
+  });
+}
+
+async function assertManualNetworkOverride(
+  view: ReturnType<typeof renderPane>,
+  input: {
+    readonly manualLabel: string;
+    readonly manualPattern: RegExp;
+    readonly overrideEvent: "offline" | "online";
+    readonly restoredAbsent: RegExp;
+    readonly restoredPattern: RegExp;
+  },
+) {
+  await clickRoutedNetworkModeItem(view, input.manualLabel);
+  await expectNetworkStatus(view, input.manualPattern);
+
+  fireEvent(window, new Event(input.overrideEvent));
+  expect(getPaneStatusText(view)).toMatch(input.manualPattern);
+
+  await clickRoutedNetworkModeItem(view, "Use Automatic Network");
+  await expectNetworkStatus(view, input.restoredPattern, input.restoredAbsent);
+}
+
+async function renderBootedPane() {
+  const view = renderPane();
+  await generateIdentityAndWaitForDb(view);
+  return view;
+}
+
+async function renderRegisteredPane() {
+  useTestApiAppHandlers();
+  const view = await renderBootedPane();
+  await registerAndWaitForUserId(view);
+  return view;
+}
+
+async function expectSingleSelfContact(contactsWindow: HTMLElement) {
+  await waitFor(
+    () => {
+      expect(
+        within(contactsWindow).getAllByRole("button", { name: "You" }),
+      ).toHaveLength(1);
+    },
+    { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+  );
+}
+
+async function expectExplorerSelfContactYou(
+  view: ReturnType<typeof renderPane>,
+) {
+  const { table } = await openExplorerContactsTable(view);
+  await waitFor(
+    () => {
+      expect(table.getByRole("button", { name: "You" })).toBeTruthy();
+    },
+    { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+  );
 }
 
 async function expectExplorerSystemContainerContextMenuItems(
@@ -125,42 +196,21 @@ test("routed system monitor manually controls the app network mode", async () =>
   await openRoutedSystemMonitorStatus(view);
 
   fireEvent(window, new Event("online"));
-  await waitFor(() => {
-    expect(getPaneStatusText(view)).toMatch(/network:\s*online/);
+  await expectNetworkStatus(view, /network:\s*online/);
+
+  await assertManualNetworkOverride(view, {
+    manualLabel: "Force Online",
+    manualPattern: /network:\s*online \(manual\)/,
+    overrideEvent: "offline",
+    restoredAbsent: /network:\s*offline \(manual\)/,
+    restoredPattern: /network:\s*offline/,
   });
-
-  await clickRoutedNetworkModeItem(view, "Force Online");
-
-  await waitFor(() => {
-    expect(getPaneStatusText(view)).toMatch(/network:\s*online \(manual\)/);
-  });
-
-  fireEvent(window, new Event("offline"));
-  expect(getPaneStatusText(view)).toMatch(/network:\s*online \(manual\)/);
-
-  await clickRoutedNetworkModeItem(view, "Use Automatic Network");
-
-  await waitFor(() => {
-    expect(getPaneStatusText(view)).toMatch(/network:\s*offline/);
-    expect(getPaneStatusText(view)).not.toMatch(
-      /network:\s*offline \(manual\)/,
-    );
-  });
-
-  await clickRoutedNetworkModeItem(view, "Force Offline");
-
-  await waitFor(() => {
-    expect(getPaneStatusText(view)).toMatch(/network:\s*offline \(manual\)/);
-  });
-
-  fireEvent(window, new Event("online"));
-  expect(getPaneStatusText(view)).toMatch(/network:\s*offline \(manual\)/);
-
-  await clickRoutedNetworkModeItem(view, "Use Automatic Network");
-
-  await waitFor(() => {
-    expect(getPaneStatusText(view)).toMatch(/network:\s*online/);
-    expect(getPaneStatusText(view)).not.toMatch(/network:\s*online \(manual\)/);
+  await assertManualNetworkOverride(view, {
+    manualLabel: "Force Offline",
+    manualPattern: /network:\s*offline \(manual\)/,
+    overrideEvent: "online",
+    restoredAbsent: /network:\s*online \(manual\)/,
+    restoredPattern: /network:\s*online/,
   });
 
   view.unmount();
@@ -282,29 +332,13 @@ test(
 test(
   "system bootstrap provisions one self contact before login",
   async () => {
-    const view = renderPane();
-
-    await generateIdentityAndWaitForDb(view);
+    const view = await renderBootedPane();
 
     const contactsWindow = await openContacts(view);
-    await waitFor(
-      () => {
-        expect(
-          within(contactsWindow).getAllByRole("button", { name: "You" }),
-        ).toHaveLength(1);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await expectSingleSelfContact(contactsWindow);
 
     await registerAndWaitForUserId(view);
-    await waitFor(
-      () => {
-        expect(
-          within(contactsWindow).getAllByRole("button", { name: "You" }),
-        ).toHaveLength(1);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await expectSingleSelfContact(contactsWindow);
 
     view.unmount();
   },
@@ -314,11 +348,7 @@ test(
 test(
   "explorer labels the provisioned self contact as You",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderPane();
-
-    await generateIdentityAndWaitForDb(view);
-    await registerAndWaitForUserId(view);
+    const view = await renderRegisteredPane();
 
     const contactsWindow = await openContacts(view);
     await waitFor(
@@ -330,27 +360,7 @@ test(
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
 
-    const explorer = await openExplorer(view);
-    await waitFor(
-      () => {
-        expect(getExplorerContainerItem(explorer, "Contacts")).toBeTruthy();
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-
-    fireEvent.click(getExplorerContainerItem(explorer, "Contacts"));
-    await waitFor(
-      () => {
-        const contactsItemsTable = within(explorer).getByRole("table", {
-          name: "Items in Contacts",
-        });
-        expect(
-          within(contactsItemsTable).getByRole("button", { name: "You" }),
-        ).toBeTruthy();
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-
+    await expectExplorerSelfContactYou(view);
     view.unmount();
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
@@ -359,33 +369,8 @@ test(
 test(
   "system bootstrap provisions the self contact without opening contacts first",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderPane();
-
-    await generateIdentityAndWaitForDb(view);
-    await registerAndWaitForUserId(view);
-
-    const explorer = await openExplorer(view);
-    await waitFor(
-      () => {
-        expect(getExplorerContainerItem(explorer, "Contacts")).toBeTruthy();
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-
-    fireEvent.click(getExplorerContainerItem(explorer, "Contacts"));
-    await waitFor(
-      () => {
-        const contactsItemsTable = within(explorer).getByRole("table", {
-          name: "Items in Contacts",
-        });
-        expect(
-          within(contactsItemsTable).getByRole("button", { name: "You" }),
-        ).toBeTruthy();
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-
+    const view = await renderRegisteredPane();
+    await expectExplorerSelfContactYou(view);
     view.unmount();
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
@@ -394,8 +379,7 @@ test(
 test(
   "explorer exposes structured document creation from the file menu",
   async () => {
-    const view = renderPane();
-    await generateIdentityAndWaitForDb(view);
+    const view = await renderBootedPane();
 
     const explorer = await openExplorer(view);
 
@@ -422,45 +406,37 @@ test(
 test(
   "registered explorer shows user system containers",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderPane();
-
-    await generateIdentityAndWaitForDb(view);
-    await registerAndWaitForUserId(view);
+    const view = await renderRegisteredPane();
 
     const explorer = await openExplorer(view);
 
     await waitFor(
       () => {
-        expect(getExplorerContainerItem(explorer, "Contacts")).toBeTruthy();
-        expect(getExplorerContainerItem(explorer, "Trash")).toBeTruthy();
         const rootItemsTable = within(explorer).getByRole("table", {
           name: "Items in /",
         });
-        expect(
-          within(rootItemsTable).getByRole("button", { name: "Contacts" }),
-        ).toBeTruthy();
-        expect(
-          within(rootItemsTable).getByRole("button", { name: "Trash" }),
-        ).toBeTruthy();
+        for (const containerName of ["Contacts", "Trash"] as const) {
+          expect(
+            getExplorerContainerItem(explorer, containerName),
+          ).toBeTruthy();
+          expect(
+            within(rootItemsTable).getByRole("button", { name: containerName }),
+          ).toBeTruthy();
+        }
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
 
     await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
 
-    await expectExplorerSystemContainerContextMenuItems(
-      view,
-      explorer,
-      "Contacts",
-    );
-    await expectExplorerNewStructuredDocumentFileMenuDisabled(explorer);
-    await expectExplorerSystemContainerContextMenuItems(
-      view,
-      explorer,
-      "Trash",
-    );
-    await expectExplorerNewStructuredDocumentFileMenuDisabled(explorer);
+    for (const containerName of ["Contacts", "Trash"] as const) {
+      await expectExplorerSystemContainerContextMenuItems(
+        view,
+        explorer,
+        containerName,
+      );
+      await expectExplorerNewStructuredDocumentFileMenuDisabled(explorer);
+    }
 
     view.unmount();
   },
@@ -470,9 +446,7 @@ test(
 test(
   "device-first explorer can move a local child container under a sibling",
   async () => {
-    const view = renderPane();
-
-    await generateIdentityAndWaitForDb(view);
+    const view = await renderBootedPane();
 
     const explorer = await openExplorer(view);
 

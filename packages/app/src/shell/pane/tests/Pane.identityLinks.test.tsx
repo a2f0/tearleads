@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   cleanup,
   fireEvent,
@@ -28,26 +28,32 @@ import { mockClipboardWrites } from "../../../../test/helpers/identity/identityL
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
-  MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import {
+  installHappyDomUrlReset,
+  setHappyDomUrl,
+} from "../../../../test/helpers/pane/happyDomUrlGuard";
 
-const browser = window as typeof window & {
-  happyDOM: { setURL: (url: string) => void };
-};
-let previousUrl = window.location.href;
-beforeEach(() => {
-  previousUrl = window.location.href;
-});
+installHappyDomUrlReset(
+  () => {
+    cleanup();
+    globalThis.localStorage.clear();
+  },
+  () => resetMockServer(),
+);
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  browser.happyDOM.setURL(previousUrl);
-  window.history.replaceState(null, "", previousUrl);
-  await resetMockServer();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+async function provisionIdentityLinkDualPane() {
+  setHappyDomUrl("http://localhost/");
+  useTestApiAppHandlers();
+  const view = renderDualPane();
+  const alice = getPaneRoot(view, "left");
+  const bob = getPaneRoot(view, "right");
+  await waitForDualPaneProvisioning(alice, bob);
+  await waitForPersonalBootstrap(2);
+  return { alice, bob };
+}
 
 function mismatchedLink(link: string): string {
   const url = new URL(link);
@@ -61,13 +67,7 @@ function mismatchedLink(link: string): string {
 }
 
 test("local identity links onboard contacts and roster users; a mismatch never grants membership", async () => {
-  browser.happyDOM.setURL("http://localhost/");
-  useTestApiAppHandlers();
-  const view = renderDualPane();
-  const alice = getPaneRoot(view, "left");
-  const bob = getPaneRoot(view, "right");
-  await waitForDualPaneProvisioning(alice, bob);
-  await waitForPersonalBootstrap(2);
+  const { alice, bob } = await provisionIdentityLinkDualPane();
   const bobId = getPaneUserId(bob);
   const bobLink = await createPeerIdentityLink(bobId);
 
@@ -144,13 +144,7 @@ test("local identity links onboard contacts and roster users; a mismatch never g
 }, 120_000);
 
 test("org manager shares your own identity link from your roster row's kebab", async () => {
-  browser.happyDOM.setURL("http://localhost/");
-  useTestApiAppHandlers();
-  const view = renderDualPane();
-  const alice = getPaneRoot(view, "left");
-  const bob = getPaneRoot(view, "right");
-  await waitForDualPaneProvisioning(alice, bob);
-  await waitForPersonalBootstrap(2);
+  const { alice } = await provisionIdentityLinkDualPane();
   const aliceLink = await createPeerIdentityLink(getPaneUserId(alice));
   const clipboard = mockClipboardWrites();
   try {

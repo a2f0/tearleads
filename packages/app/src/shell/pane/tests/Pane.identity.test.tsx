@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import {
+  destroyKeyPairFromIdentityManager,
   openIdentityManagerFromPane,
   openIdentityManagerSection,
   registerAndWaitForUserId,
@@ -21,7 +22,6 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../../../test/helpers/pane/paneTestUtils";
 import { enableSystemMonitorDeveloperMode } from "../../../../test/helpers/systemMonitorTestPreferences";
-import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../../../components/shared/DestroyKeyPackageConfirmationDialog";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
@@ -79,11 +79,22 @@ function rejectAuthVerifyRequests(): {
   return { getCallCount: () => callCount, restore: restoreFetch };
 }
 
-function confirmDestroyKeyPackage(view: ReturnType<typeof renderPane>) {
-  fireEvent.change(view.getByLabelText(/Type Confirm delete to continue/u), {
-    target: { value: DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE },
+async function bootPersistedIdentityPane(namespacePrefix: string) {
+  const createSharedLocalKeyring = createSharedMemoryLocalKeyringFactory();
+  const localIdentityNamespace = `${namespacePrefix}-${crypto.randomUUID()}`;
+  const hostConfig = createTestHostConfig({
+    createLocalKeyring: createSharedLocalKeyring,
+    localIdentityNamespace,
   });
-  fireEvent.click(view.getByRole("button", { name: "Destroy Key Package" }));
+  const view = renderPane({ hostConfig });
+  await generateIdentityAndWaitForDb(view);
+  await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
+  return {
+    createSharedLocalKeyring,
+    hostConfig,
+    localIdentityNamespace,
+    view,
+  };
 }
 
 test("renders the boot prompt in the pane log", () => {
@@ -129,15 +140,8 @@ test("unbooted pane context menu can generate a key pair", async () => {
 test(
   "generated pane key pair rehydrates after remount",
   async () => {
-    const localIdentityNamespace = `test-pane-reload-${crypto.randomUUID()}`;
-    const hostConfig = createTestHostConfig({
-      createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
-      localIdentityNamespace,
-    });
-    const view = renderPane({ hostConfig });
-
-    await generateIdentityAndWaitForDb(view);
-    await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
+    const { hostConfig, view } =
+      await bootPersistedIdentityPane("test-pane-reload");
     const persistedPublicKey = getPanePublicKey(view);
     view.unmount();
 
@@ -167,15 +171,8 @@ test(
 test(
   "registered pane identity restores persisted session after remount",
   async () => {
-    const localIdentityNamespace = `test-pane-session-reload-${crypto.randomUUID()}`;
-    const hostConfig = createTestHostConfig({
-      createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
-      localIdentityNamespace,
-    });
-    const view = renderPane({ hostConfig });
-
-    await generateIdentityAndWaitForDb(view);
-    await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
+    const { hostConfig, localIdentityNamespace, view } =
+      await bootPersistedIdentityPane("test-pane-session-reload");
     const userId = await registerAndWaitForUserId(view);
     await waitFor(() => {
       expect(getPaneStatusText(view)).not.toMatch(/session:\s*none/);
@@ -207,16 +204,8 @@ test(
 test(
   "local identity restore does not overwrite generate clicks while loading",
   async () => {
-    const createSharedLocalKeyring = createSharedMemoryLocalKeyringFactory();
-    const localIdentityNamespace = `test-pane-restore-race-${crypto.randomUUID()}`;
-    const initialHostConfig = createTestHostConfig({
-      createLocalKeyring: createSharedLocalKeyring,
-      localIdentityNamespace,
-    });
-    const view = renderPane({ hostConfig: initialHostConfig });
-
-    await generateIdentityAndWaitForDb(view);
-    await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
+    const { createSharedLocalKeyring, localIdentityNamespace, view } =
+      await bootPersistedIdentityPane("test-pane-restore-race");
     const persistedPublicKey = getPanePublicKey(view);
     view.unmount();
 
@@ -390,13 +379,7 @@ test(
       expect(getPaneStatusText(view)).toContain(`userId: ${userId}`);
     });
 
-    const identityManagerWindow = await openIdentityManagerFromPane(view);
-    fireEvent.click(
-      within(identityManagerWindow).getByRole("button", {
-        name: "Destroy Key Pair",
-      }),
-    );
-    confirmDestroyKeyPackage(view);
+    await destroyKeyPairFromIdentityManager(view);
 
     await waitFor(() => {
       expect(getPaneStatusText(view)).toMatch(/userId:\s*none/);
@@ -421,13 +404,7 @@ test(
     const firstPublicKey = getPanePublicKey(view);
     await registerAndWaitForUserId(view);
 
-    const identityManagerWindow = await openIdentityManagerFromPane(view);
-    fireEvent.click(
-      within(identityManagerWindow).getByRole("button", {
-        name: "Destroy Key Pair",
-      }),
-    );
-    confirmDestroyKeyPackage(view);
+    await destroyKeyPairFromIdentityManager(view);
 
     await waitFor(() => {
       expect(view.queryByRole("dialog")).toBeNull();

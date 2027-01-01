@@ -1,37 +1,27 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
-import { WindowStateProvider } from "@tearleads/windowing";
+import type { EngineClient } from "@tearleads/client-sdk";
 import { act, waitFor } from "@testing-library/react";
 import invariant from "invariant";
 import { type ReactNode, useLayoutEffect, useState } from "react";
-import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
+  createContactAndAssertPersisted,
+  readDocumentContainerId,
+  renderWindowedMiniAppPane,
+  reopenInMemoryEngineHost,
+  resolveActiveEngineClient,
+  type SelfContactProbeBase,
+  useSelfContactProbeBase,
+} from "../../../../test/helpers/pane/paneSelfContactHarness";
+import {
   cleanupPaneTestEnvironment,
-  createTestHostConfig,
   generateIdentityAndWaitForDb,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-  renderPane,
 } from "../../../../test/helpers/pane/paneTestUtils";
-import { createPersistedPaneStorage } from "../../../../test/helpers/persistedPaneStorage";
 import { useExplorerModel } from "../../../mini-apps/explorer/hooks/useExplorerModel";
-import { MINI_APP_LAUNCHER } from "../../../mini-apps/registry";
-import { MiniAppBusProvider } from "../../../mini-apps/shared/bus/bus";
-import { sqliteDbNameForSigningFingerprint } from "../../../providers/db/sqliteDbName";
-import {
-  type EngineHostContextValue,
-  useOptionalEngineHost,
-} from "../../../providers/engine/EngineProvider";
-import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
-import {
-  useTearleads,
-  useTearleadsRuntime,
-} from "../../../providers/sdk/TearleadsProvider";
-import {
-  ContactsProvider,
-  useContacts,
-} from "../../../stores/contacts/ContactsProvider";
+import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
+import { ContactsProvider } from "../../../stores/contacts/ContactsProvider";
 import { getSelfContactLocalId } from "../../../stores/contacts/selfContact";
 import {
   ExplorerProvider,
@@ -41,75 +31,32 @@ import {
 const WAIT_OPTIONS = { timeout: PANE_ASYNC_TEST_TIMEOUT_MS };
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-type Capture = {
-  contacts: ReturnType<typeof useContacts>;
-  engineClient: EngineClient | null;
-  engineHost: EngineHostContextValue | null;
+type Capture = SelfContactProbeBase & {
   model: ReturnType<typeof useExplorerModel>;
-  sdk: Tearleads;
 };
 
-async function readDocumentContainerId(
-  client: EngineClient | null | undefined,
-  localId: string,
-): Promise<string | null> {
-  if (!client) return null;
-  const res = await client.dispatch({ method: "listAllDocuments" });
-  if (res.kind !== "allDocuments") return null;
-  return (
-    res.result.documents.find((doc) => doc.localId === localId)?.containerId ??
-    null
-  );
-}
-
 function captureExplorerModel() {
-  const storage = createPersistedPaneStorage();
-  const hostConfig = createTestHostConfig().withOverrides(
-    storage.hostOverrides(),
-  );
   const captured: { current: Capture | null } = { current: null };
   function Probe() {
-    const sdk = useTearleads();
-    const engineClient = useIdentityEngineClient();
-    const engineHost = useOptionalEngineHost();
-    const contacts = useContacts();
+    const base = useSelfContactProbeBase();
     const appData = useTearleadsRuntime();
     const explorer = useExplorer();
     const [sidebar, setSidebar] = useState<ReactNode>(null);
     const model = useExplorerModel(appData, explorer, setSidebar, false, null);
     useLayoutEffect(() => {
-      captured.current = { contacts, engineClient, engineHost, model, sdk };
-    }, [contacts, engineClient, engineHost, model, sdk]);
+      captured.current = { ...base, model };
+    }, [base, model]);
     return <section aria-label="Identity Explorer probe">{sidebar}</section>;
   }
-  const view = renderPane({
-    hostConfig,
-    children: (
-      <WindowStateProvider>
-        <AppNavigationTestProvider
-          defaultWindowEnabled={false}
-          launcher={MINI_APP_LAUNCHER}
-          mode="windowed"
-        >
-          <MiniAppBusProvider>
-            <ExplorerProvider showBuiltInSystemContainers>
-              <ContactsProvider>
-                <Probe />
-              </ContactsProvider>
-            </ExplorerProvider>
-          </MiniAppBusProvider>
-        </AppNavigationTestProvider>
-      </WindowStateProvider>
-    ),
-  });
-  const activeClient = () => {
-    const state = captured.current?.engineHost?.getHostSnapshot().engineState;
-    return state?.status === "ready"
-      ? state.client
-      : captured.current?.engineClient;
-  };
+  const { storage, view } = renderWindowedMiniAppPane(
+    <ExplorerProvider showBuiltInSystemContainers>
+      <ContactsProvider>
+        <Probe />
+      </ContactsProvider>
+    </ExplorerProvider>,
+  );
   return {
-    activeClient,
+    activeClient: () => resolveActiveEngineClient(captured.current),
     storage,
     view,
     current: () => {
@@ -248,14 +195,10 @@ test.each(["move", "purge"] as const)(
         selfId,
       );
       invariant(contactsContainerId, "Canonical Me has no persisted placement");
-      const created: { id: string | null } = { id: null };
-      await act(async () => {
-        created.id = await current().contacts.createContact({
-          firstName: "Ordinary",
-        });
-      });
-      invariant(created.id, "Ordinary contact was not persisted");
-      const id = created.id;
+      const id = await createContactAndAssertPersisted(
+        current().contacts,
+        "Ordinary",
+      );
       act(() =>
         current().model.selectDocumentProjection(id, contactsContainerId),
       );
@@ -301,15 +244,8 @@ test.each(["move", "purge"] as const)(
       const retained = await waitFor(captureEnabledAction, WAIT_OPTIONS);
       const engineHost = current().engineHost;
       invariant(engineHost, "EngineHost is missing");
-      const dbName = sqliteDbNameForSigningFingerprint(fingerprint);
       await act(async () => {
-        await engineHost.close();
-        await engineHost.open({
-          dbName,
-          key: "test",
-          persistence: "memory",
-          scopeKey: fingerprint,
-        });
+        await reopenInMemoryEngineHost(engineHost, fingerprint);
         await retained(id, sourceContainerId);
       });
       expect(effects.calls).toEqual([]);

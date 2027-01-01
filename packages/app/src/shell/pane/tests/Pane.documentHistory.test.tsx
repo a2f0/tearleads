@@ -1,31 +1,24 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { registerAndWaitForUserId } from "../../../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
+  addContactAddress,
+  createContactByFirstName,
+  openExplorerContactsTable,
+  renderRegisteredPinnedDesktopPane,
+} from "../../../../test/helpers/pane/paneContactsTestKit";
+import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
-  generateIdentityAndWaitForDb,
   getExplorerContainerItem,
   openContacts,
-  openExplorer,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/pane/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../../../test/helpers/pane/paneWindowingTestProvider";
-import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
 import { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 import { EXPLORER_LABELS } from "../../../mini-apps/explorer/labels";
-import {
-  saveSystemMonitorMode,
-  systemMonitorModeStorageKey,
-} from "../../../mini-apps/system-monitor/systemMonitorMode";
-import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
-import { DualPaneProvider, PaneSideProvider } from "../dual-pane";
-import { PaneProvider } from "../runtime/PaneProvider";
-import { Pane } from "../shell/Pane";
 
 const realNow = Date.now;
 let clockOffset = 0;
@@ -60,81 +53,39 @@ async function stepBack(window: HTMLElement, slider: HTMLInputElement) {
   });
 }
 
-async function addAddress(window: HTMLElement, label: string, street: string) {
-  const scope = within(window);
-  fireEvent.click(await scope.findByRole("button", { name: "Add address" }));
-  const form = within(
-    await scope.findByRole("form", { name: "Address editor" }),
-  );
-  fireEvent.change(form.getByLabelText("Label"), { target: { value: label } });
-  fireEvent.change(form.getByLabelText("Street address"), {
-    target: { value: street },
-  });
-  fireEvent.click(form.getByRole("button", { name: "Save address" }));
-  await waitFor(() => {
-    expect(scope.queryByRole("form", { name: "Address editor" })).toBeNull();
-    expect(scope.getByText(street)).toBeTruthy();
-  });
-}
-
 /**
  * A registered pane with a contact that gained two addresses a minute apart,
  * open in Explorer's History on its newest stop.
  */
 async function openContactHistory() {
   useTestApiAppHandlers();
-  saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
-  const view = renderEmptyDesktop(
-    <PaneWindowingTestProvider>
-      <DeveloperModeProvider>
-        <DualPaneProvider>
-          <PaneSideProvider side="left">
-            <PaneProvider
-              autoProvisionEnabled
-              hostConfig={createTestHostConfig().withOverrides(
-                // History steps by the engine's clock. The WASM engine reads
-                // Date.now(), which aMinuteLater() moves; the native engine
-                // reads the system clock.
-                createWasmPersistedPaneStorage().hostOverrides(),
-              )}
-            >
-              <Pane className="pane" />
-            </PaneProvider>
-          </PaneSideProvider>
-        </DualPaneProvider>
-      </DeveloperModeProvider>
-    </PaneWindowingTestProvider>,
+  // History steps by the engine's clock. The WASM engine reads
+  // Date.now(), which aMinuteLater() moves; the native engine
+  // reads the system clock.
+  const view = await renderRegisteredPinnedDesktopPane(
+    createTestHostConfig().withOverrides(
+      createWasmPersistedPaneStorage().hostOverrides(),
+    ),
   );
-  await generateIdentityAndWaitForDb(view);
-  await registerAndWaitForUserId(view);
   const contactsWindow = await openContacts(view);
   const contacts = within(contactsWindow);
-  fireEvent.click(await contacts.findByRole("menuitem", { name: "File" }));
-  fireEvent.click(
-    await contacts.findByRole("menuitem", { name: "New Contact" }),
-  );
-  fireEvent.change(await contacts.findByLabelText("First name"), {
-    target: { value: "History owner" },
-  });
-  fireEvent.click(contacts.getByRole("button", { name: "Create" }));
-  await contacts.findByRole("heading", { name: "History owner" });
+  await createContactByFirstName(contactsWindow, "History owner");
   fireEvent.click(await contacts.findByRole("button", { name: "Edit" }));
   aMinuteLater();
-  await addAddress(contactsWindow, "Home", "12 King Street");
+  await addContactAddress(contactsWindow, {
+    label: "Home",
+    street: "12 King Street",
+  });
   aMinuteLater();
-  await addAddress(contactsWindow, "Work", "99 Queen Street");
+  await addContactAddress(contactsWindow, {
+    label: "Work",
+    street: "99 Queen Street",
+  });
   fireEvent.click(contacts.getByRole("button", { name: "Done" }));
   fireEvent.click(contacts.getByRole("button", { name: "Close window" }));
 
-  const explorerWindow = await openExplorer(view);
-  const explorer = within(explorerWindow);
-  await waitFor(() =>
-    expect(getExplorerContainerItem(explorerWindow, "Contacts")).toBeTruthy(),
-  );
-  fireEvent.click(getExplorerContainerItem(explorerWindow, "Contacts"));
-  const table = within(
-    await explorer.findByRole("table", { name: "Items in Contacts" }),
-  );
+  const { explorer, explorerWindow, table } =
+    await openExplorerContactsTable(view);
   fireEvent.click(await table.findByRole("button", { name: "History owner" }));
   await waitFor(() =>
     expect(explorerWindow.textContent).toContain("99 Queen Street"),
