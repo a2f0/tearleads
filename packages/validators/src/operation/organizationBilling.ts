@@ -2,10 +2,6 @@ import { z } from "zod";
 import { NativeSubscriptionStoreSchema } from "../billing";
 import { organizationBillingAssignedSeatsRefinement } from "../organizationBillingRefinements";
 import {
-  isOrganizationBillingHistoryResponse,
-  isOrganizationBillingManagementUrlResponse,
-  isOrganizationBillingResponse,
-  isOrganizationNativePurchaseEligibilityResponse,
   OrganizationBillingHistoryResponseSchema,
   OrganizationBillingManagementUrlResponseSchema,
   OrganizationBillingResponseSchema,
@@ -141,16 +137,3 @@ export const claimNativeOrganizationSubscriptionOperation = defineJsonOperation(
     runtimeRefinements: [organizationBillingAssignedSeatsRefinement],
   },
 );
-
-export const isGetOrganizationBillingOperationResponse =
-  isOrganizationBillingResponse;
-export const isGetOrganizationBillingHistoryOperationResponse =
-  isOrganizationBillingHistoryResponse;
-export const isGetOrganizationBillingManagementUrlOperationResponse =
-  isOrganizationBillingManagementUrlResponse;
-export const isGetOrganizationNativePurchaseEligibilityOperationResponse =
-  isOrganizationNativePurchaseEligibilityResponse;
-export const isStartOrganizationTrialOperationResponse =
-  isOrganizationBillingResponse;
-export const isClaimNativeOrganizationSubscriptionOperationResponse =
-  isOrganizationBillingResponse;

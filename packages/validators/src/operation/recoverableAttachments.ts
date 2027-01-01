@@ -1,10 +1,7 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import { OptionalKnownTransparencyCheckpointsHeadersSchema } from "../request";
-import {
-  type ListRecoverableDocumentAttachmentsResponse,
-  ListRecoverableDocumentAttachmentsResponseSchema,
-} from "../response";
+import { ListRecoverableDocumentAttachmentsResponseSchema } from "../response";
 import {
   loosePlainObject,
   nonEmptyStringSchema,
@@ -69,13 +66,6 @@ const ListRecoverableDocumentAttachmentsQuerySchema = loosePlainObject({
 export type ListRecoverableDocumentAttachmentsQuery = z.infer<
   typeof ListRecoverableDocumentAttachmentsQuerySchema
 >;
-
-export function isListRecoverableDocumentAttachmentsOperationResponse(
-  value: unknown,
-): value is ListRecoverableDocumentAttachmentsResponse {
-  return ListRecoverableDocumentAttachmentsResponseSchema.safeParse(value)
-    .success;
-}
 
 const RecoverableDocumentAttachmentPathParamsSchema = z.strictObject({
   blobId: uuidStringSchema,

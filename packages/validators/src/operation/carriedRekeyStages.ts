@@ -1,15 +1,12 @@
 import { z } from "zod";
 import {
   CreateCarriedRekeyStageRequestSchema,
-  isCreateCarriedRekeyStageRequest,
-  isUploadCarriedRekeyStageChunkRequest,
   UploadCarriedRekeyStageChunkRequestSchema,
 } from "../request";
 import {
   CarriedRekeyStageFailureResponseSchema,
   CarriedRekeyStageNotFoundErrorResponseSchema,
   CarriedRekeyStageStatusResponseSchema,
-  isCarriedRekeyStageStatusResponse,
 } from "../response";
 import { uuidV4StringSchema } from "../schema";
 import {
@@ -94,10 +91,3 @@ export const abandonCarriedRekeyStageOperation = defineHttpOperation({
   path: "/containers/carried-rekey-stages/{stageId}",
   responses: {},
 });
-
-export const isCreateCarriedRekeyStageOperationRequest =
-  isCreateCarriedRekeyStageRequest;
-export const isUploadCarriedRekeyStageChunkOperationRequest =
-  isUploadCarriedRekeyStageChunkRequest;
-export const isCarriedRekeyStageStatusOperationResponse =
-  isCarriedRekeyStageStatusResponse;

@@ -1,14 +1,10 @@
 import { z } from "zod";
 import {
-  isQueryContainerWriterProjectionsRequest,
-  isQueryDocumentWriterProjectionsRequest,
   OptionalKnownTransparencyCheckpointsHeadersSchema,
   QueryContainerWriterProjectionsRequestSchema,
   QueryDocumentWriterProjectionsRequestSchema,
 } from "../request";
 import {
-  isQueryContainerWriterProjectionsWireResponse,
-  isQueryDocumentWriterProjectionsWireResponse,
   QueryContainerWriterProjectionsWireResponseSchema,
   QueryDocumentWriterProjectionsWireResponseSchema,
 } from "../response";
@@ -63,12 +59,3 @@ export const queryDocumentWriterProjectionsOperation = defineJsonOperation({
     ...transparencyProofOperationRefinements,
   ],
 });
-
-export const isQueryContainerWriterProjectionsOperationRequest =
-  isQueryContainerWriterProjectionsRequest;
-export const isQueryContainerWriterProjectionsOperationResponse =
-  isQueryContainerWriterProjectionsWireResponse;
-export const isQueryDocumentWriterProjectionsOperationRequest =
-  isQueryDocumentWriterProjectionsRequest;
-export const isQueryDocumentWriterProjectionsOperationResponse =
-  isQueryDocumentWriterProjectionsWireResponse;

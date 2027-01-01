@@ -12,6 +12,7 @@ import {
   ErrorResponseSchema,
   QueryDocumentPullsResponseSchema,
 } from "../response";
+import { isDocumentDekLogResponse } from "../response/documents/documentSyncSchema";
 import {
   defineJsonOperation,
   operationRequestPath,
@@ -22,7 +23,6 @@ import {
   DocumentSyncPathParamsSchema,
   documentSyncOperation,
   getDocumentDekLogOperation,
-  isGetDocumentDekLogOperationResponse,
   queryDocumentPullsOperation,
 } from "./documentSync";
 import { createOpenApiDocument } from "./openapi/openApi";
@@ -167,14 +167,14 @@ test("document DEK log operation bounds query epochs and enforces at most one se
     targets: [],
   });
   expect(
-    isGetDocumentDekLogOperationResponse({
+    isDocumentDekLogResponse({
       documentId: "doc-1",
       epochs: [epochEntry(1, null), epochEntry(2, keyring)],
       hasMore: false,
     }),
   ).toBe(true);
   expect(
-    isGetDocumentDekLogOperationResponse({
+    isDocumentDekLogResponse({
       documentId: "doc-1",
       epochs: [epochEntry(2, keyring), epochEntry(3, keyring)],
       hasMore: false,

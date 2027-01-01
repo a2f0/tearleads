@@ -1,4 +1,4 @@
-import { isListContainerDocumentLanesOperationResponse } from "@tearleads/validators/operation";
+import { listContainerDocumentLanesOperation } from "@tearleads/validators/operation";
 import type {
   ContainerDocumentHead,
   ListContainerDocumentLanesResponse,
@@ -49,11 +49,9 @@ export async function readContainerDocumentLaneResults(
       `Expected a container document-lane response, got ${response.status}`,
     );
   }
-  const body: unknown = await response.json();
-  if (!isListContainerDocumentLanesOperationResponse(body)) {
-    throw new Error("Expected a container document-lane response");
-  }
-  return body.results;
+  return listContainerDocumentLanesOperation.responses[200].parse(
+    await response.json(),
+  ).results;
 }
 
 /** Lists one container through a single-lane batch and returns its result. */

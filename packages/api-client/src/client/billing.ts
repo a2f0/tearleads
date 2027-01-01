@@ -12,32 +12,20 @@ import {
   getStripeCheckoutOptionsOperation,
   startOrganizationTrialOperation,
 } from "@tearleads/validators/operation";
+import type { OkJsonOperation } from "../operationResponse";
 import { bindPrototypeMethods } from "../requestInternals";
-import { organizationBilling } from "../routes/organizations/billing";
-import { organizationStripeCheckout } from "../routes/organizations/stripeCheckout";
+import {
+  nativeEligibilityPath,
+  nativeSubscriptionClaimPath,
+  type OrganizationBillingPath,
+  organizationBillingPath,
+} from "../routes/organizations/billing";
 import type { RequestResultOptions } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
 
-const checkout = organizationStripeCheckout;
-
-const STRIPE_CHECKOUT_OPS = {
-  checkout: {
-    operation: createStripeCheckoutOperation,
-    route: checkout.checkout,
-  },
-  checkoutSession: {
-    operation: createStripeCheckoutSessionOperation,
-    route: checkout.checkoutSession,
-  },
-  options: {
-    operation: getStripeCheckoutOptionsOperation,
-    route: checkout.options,
-  },
-  plan: {
-    operation: changeStripePlanOperation,
-    route: checkout.plan,
-  },
-} as const;
+type BillingOperation = OkJsonOperation & {
+  readonly path: OrganizationBillingPath;
+};
 
 /** Organization billing state, native store claims, and Stripe checkout. */
 export class BillingArea {
@@ -45,27 +33,43 @@ export class BillingArea {
     bindPrototypeMethods(this, BillingArea.prototype);
   }
 
-  getOrganizationBilling(organizationId: string) {
-    return this.context.send(
-      organizationBilling.get,
-      organizationBilling.get.path(organizationId),
-      getOrganizationBillingOperation,
+  private sendBilling<Operation extends BillingOperation>(
+    operation: Operation,
+    organizationId: string,
+  ) {
+    return this.context.send(operation, {
+      path: organizationBillingPath(operation, organizationId),
+    });
+  }
+
+  private sendBillingResult<Operation extends BillingOperation>(
+    operation: Operation,
+    organizationId: string,
+    body: unknown,
+    options: RequestResultOptions,
+  ) {
+    return this.context.sendResult(
+      operation,
+      { body, path: organizationBillingPath(operation, organizationId) },
+      options,
     );
   }
 
+  getOrganizationBilling(organizationId: string) {
+    return this.sendBilling(getOrganizationBillingOperation, organizationId);
+  }
+
   getOrganizationBillingHistory(organizationId: string) {
-    return this.context.send(
-      organizationBilling.history,
-      organizationBilling.history.path(organizationId),
+    return this.sendBilling(
       getOrganizationBillingHistoryOperation,
+      organizationId,
     );
   }
 
   getOrganizationBillingManagementUrl(organizationId: string) {
-    return this.context.send(
-      organizationBilling.managementUrl,
-      organizationBilling.managementUrl.path(organizationId),
+    return this.sendBilling(
       getOrganizationBillingManagementUrlOperation,
+      organizationId,
     );
   }
 
@@ -74,9 +78,8 @@ export class BillingArea {
     store: NativeSubscriptionStore,
   ) {
     return this.context.send(
-      organizationBilling.nativeEligibility,
-      organizationBilling.nativeEligibility.path(organizationId, store),
       getOrganizationNativePurchaseEligibilityOperation,
+      { path: nativeEligibilityPath(organizationId, store) },
     );
   }
 
@@ -85,38 +88,9 @@ export class BillingArea {
     store: NativeSubscriptionStore,
   ) {
     return this.context.sendResult(
-      organizationBilling.nativeClaim,
-      organizationBilling.nativeClaim.path(organizationId, store),
       claimNativeOrganizationSubscriptionOperation,
-      undefined,
+      { path: nativeSubscriptionClaimPath(organizationId, store) },
       { reportErrors: false },
-    );
-  }
-
-  private sendCheckoutResult<T>(
-    entry: {
-      readonly operation:
-        | typeof getStripeCheckoutOptionsOperation
-        | typeof createStripeCheckoutOperation
-        | typeof createStripeCheckoutSessionOperation
-        | typeof changeStripePlanOperation;
-      readonly route: {
-        readonly isResponse: (value: unknown) => value is T;
-        readonly method: "GET" | "POST";
-        readonly path: (organizationId: string) => string;
-      };
-    },
-    organizationId: string,
-    body: unknown,
-    options: RequestResultOptions,
-  ) {
-    const { operation, route } = entry;
-    return this.context.sendResult(
-      route,
-      route.path(organizationId),
-      operation,
-      body,
-      options,
     );
   }
 
@@ -125,8 +99,8 @@ export class BillingArea {
     organizationId: string,
     options: RequestResultOptions = {},
   ) {
-    return this.sendCheckoutResult(
-      STRIPE_CHECKOUT_OPS.options,
+    return this.sendBillingResult(
+      getStripeCheckoutOptionsOperation,
       organizationId,
       undefined,
       options,
@@ -143,10 +117,10 @@ export class BillingArea {
     priceId: string,
     options: RequestResultOptions = {},
   ) {
-    return this.sendCheckoutResult(
-      STRIPE_CHECKOUT_OPS.checkout,
+    return this.sendBillingResult(
+      createStripeCheckoutOperation,
       organizationId,
-      checkout.checkout.body(priceId),
+      { priceId },
       options,
     );
   }
@@ -161,22 +135,17 @@ export class BillingArea {
     returnUrl: string,
     options: RequestResultOptions = {},
   ) {
-    const body = checkout.checkoutSession.body(priceId, returnUrl);
-    return this.sendCheckoutResult(
-      STRIPE_CHECKOUT_OPS.checkoutSession,
+    return this.sendBillingResult(
+      createStripeCheckoutSessionOperation,
       organizationId,
-      body,
+      { priceId, returnUrl },
       options,
     );
   }
 
   /** Schedules period-end cancellation; any non-2xx resolves null. */
   cancelStripeSubscription(organizationId: string) {
-    return this.context.send(
-      checkout.cancel,
-      checkout.cancel.path(organizationId),
-      cancelStripeSubscriptionOperation,
-    );
+    return this.sendBilling(cancelStripeSubscriptionOperation, organizationId);
   }
 
   /**
@@ -192,19 +161,15 @@ export class BillingArea {
     currentSeatCount: number,
     options: RequestResultOptions = {},
   ) {
-    return this.sendCheckoutResult(
-      STRIPE_CHECKOUT_OPS.plan,
+    return this.sendBillingResult(
+      changeStripePlanOperation,
       organizationId,
-      checkout.plan.body(priceId, currentSeatCount),
+      { currentSeatCount, priceId },
       options,
     );
   }
 
   startOrganizationTrial(organizationId: string) {
-    return this.context.send(
-      organizationBilling.startTrial,
-      organizationBilling.startTrial.path(organizationId),
-      startOrganizationTrialOperation,
-    );
+    return this.sendBilling(startOrganizationTrialOperation, organizationId);
   }
 }

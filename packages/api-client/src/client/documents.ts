@@ -17,6 +17,7 @@ import type {
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import {
+  type DocumentPurgeProofOptions,
   getDocumentPurgeProof as readPurgeProof,
   purgeDocument as submitDocumentPurge,
 } from "../documentPurge";
@@ -26,14 +27,10 @@ import {
 } from "../requestInternals";
 import { withResourceRequestActivity } from "../resourceRequestActivity";
 import {
-  type DocumentDekLogOptions,
-  type DocumentPurgeProofOptions,
-  documentCreate,
-  documentDekLog,
-  documentLink,
-  documentUnlink,
-} from "../routes/documents/mutations";
-import type { RequestResult, RequestResultOptions } from "../types";
+  dataOrNull,
+  type RequestResult,
+  type RequestResultOptions,
+} from "../types";
 import type { ApiClientContext } from "./apiClientContext";
 import type { ApiClientSelf } from "./apiClientSelf";
 import {
@@ -42,11 +39,16 @@ import {
 } from "./documentPullBatchCoalescer";
 
 const DOCUMENT_LINK_OPS = {
-  link: { operation: linkDocumentOperation, route: documentLink },
-  unlink: { operation: unlinkDocumentOperation, route: documentUnlink },
+  link: linkDocumentOperation,
+  unlink: unlinkDocumentOperation,
 } as const;
 
 type DocumentLinkKind = keyof typeof DOCUMENT_LINK_OPS;
+
+export interface DocumentDekLogOptions {
+  readonly afterKeyEpoch?: number;
+  readonly keyringForEpoch?: number;
+}
 
 /**
  * Document creates, link-set changes, purges, syncs, and DEK log reads.
@@ -117,24 +119,20 @@ export class DocumentArea {
   }
 
   getDocumentDekLog(documentId: string, options: DocumentDekLogOptions = {}) {
-    return this.context.send(
-      documentDekLog,
-      documentDekLog.path(documentId, options),
-      getDocumentDekLogOperation,
-    );
+    return this.context.send(getDocumentDekLogOperation, {
+      params: { documentId },
+      query: {
+        afterKeyEpoch: options.afterKeyEpoch,
+        keyringForEpoch: options.keyringForEpoch,
+      },
+    });
   }
 
   createDocument(
     input: DocumentCreateRequest,
     options: RequestResultOptions = {},
   ) {
-    return this.context.send(
-      documentCreate,
-      documentCreate.path,
-      createDocumentOperation,
-      input,
-      options,
-    );
+    return this.createDocumentResult(input, options).then(dataOrNull);
   }
 
   createDocumentResult(
@@ -142,34 +140,19 @@ export class DocumentArea {
     options: RequestResultOptions = {},
   ): Promise<RequestResult<DocumentCreateResponse>> {
     return this.context.sendResult(
-      documentCreate,
-      documentCreate.path,
       createDocumentOperation,
-      input,
+      { body: input, params: {} },
       options,
     );
   }
 
   private bindLink(kind: DocumentLinkKind) {
-    const { operation, route } = DOCUMENT_LINK_OPS[kind];
-    return (
-      documentId: string,
-      input: DocumentLinkSetMutationRequest,
-      options: RequestResultOptions = {},
-    ) =>
-      this.placementWrite(documentId, () =>
-        this.context.send(
-          route,
-          route.path(documentId),
-          operation,
-          input,
-          options,
-        ),
-      );
+    const link = this.bindLinkResult(kind);
+    return (...args: Parameters<typeof link>) => link(...args).then(dataOrNull);
   }
 
   private bindLinkResult(kind: DocumentLinkKind) {
-    const { operation, route } = DOCUMENT_LINK_OPS[kind];
+    const operation = DOCUMENT_LINK_OPS[kind];
     return (
       documentId: string,
       input: DocumentLinkSetMutationRequest,
@@ -177,10 +160,8 @@ export class DocumentArea {
     ) =>
       this.placementWrite(documentId, () =>
         this.context.sendResult(
-          route,
-          route.path(documentId),
           operation,
-          input,
+          { body: input, params: { documentId } },
           options,
         ),
       );

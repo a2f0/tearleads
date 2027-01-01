@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
+  isTransparencyConsistencyProofResponse,
+  isTransparencyInclusionProofResponse,
+  isTransparencyLogCheckpointResponse,
+  isTransparencyMonitorEntriesResponse,
+  isTransparencyTileResponse,
+} from "../response/transparency";
+import {
   operationRequestPath,
   operationRequestPathWithQuery,
 } from "./definition";
@@ -8,11 +15,6 @@ import {
   getTransparencyConsistencyProofOperation,
   getTransparencyInclusionProofOperation,
   getTransparencyTileOperation,
-  isGetTransparencyCheckpointOperationResponse,
-  isGetTransparencyConsistencyProofOperationResponse,
-  isGetTransparencyInclusionProofOperationResponse,
-  isGetTransparencyTileOperationResponse,
-  isListTransparencyEntriesOperationResponse,
   listTransparencyEntriesOperation,
   TransparencyConsistencyProofQuerySchema,
   TransparencyInclusionProofQuerySchema,
@@ -201,36 +203,36 @@ describe("transparency operation contracts", () => {
       witnessedCheckpoint: makeCheckpoint(4),
       witnessedTreeSize: 4,
     };
+    expect(isTransparencyLogCheckpointResponse(validCheckpointResponse)).toBe(
+      true,
+    );
     expect(
-      isGetTransparencyCheckpointOperationResponse(validCheckpointResponse),
-    ).toBe(true);
-    expect(
-      isGetTransparencyCheckpointOperationResponse({
+      isTransparencyLogCheckpointResponse({
         ...validCheckpointResponse,
         signedTreeSize: 6,
       }),
     ).toBe(false);
     expect(
-      isGetTransparencyCheckpointOperationResponse({
+      isTransparencyLogCheckpointResponse({
         ...validCheckpointResponse,
         witnessedAt: null,
       }),
     ).toBe(false);
     expect(
-      isGetTransparencyCheckpointOperationResponse({
+      isTransparencyLogCheckpointResponse({
         ...validCheckpointResponse,
         status: "draft",
       }),
     ).toBe(false);
     expect(
-      isGetTransparencyCheckpointOperationResponse({
+      isTransparencyLogCheckpointResponse({
         ...validCheckpointResponse,
         status: "aborted",
       }),
     ).toBe(false);
 
     expect(
-      isGetTransparencyTileOperationResponse({
+      isTransparencyTileResponse({
         hashesHex: `${HASH_A}${HASH_B}`,
         logId: LOG_ID,
         tileIndex: 0,
@@ -239,7 +241,7 @@ describe("transparency operation contracts", () => {
       }),
     ).toBe(true);
     expect(
-      isGetTransparencyTileOperationResponse({
+      isTransparencyTileResponse({
         hashesHex: HASH_A,
         logId: LOG_ID,
         tileIndex: 0,
@@ -249,7 +251,7 @@ describe("transparency operation contracts", () => {
     ).toBe(false);
 
     expect(
-      isGetTransparencyInclusionProofOperationResponse({
+      isTransparencyInclusionProofResponse({
         auditPath: [HASH_B],
         leafHash: HASH_A,
         leafIndex: 0,
@@ -258,7 +260,7 @@ describe("transparency operation contracts", () => {
       }),
     ).toBe(true);
     expect(
-      isGetTransparencyInclusionProofOperationResponse({
+      isTransparencyInclusionProofResponse({
         auditPath: [],
         leafHash: HASH_A,
         leafIndex: 2,
@@ -268,7 +270,7 @@ describe("transparency operation contracts", () => {
     ).toBe(false);
 
     expect(
-      isGetTransparencyConsistencyProofOperationResponse({
+      isTransparencyConsistencyProofResponse({
         firstTreeSize: 2,
         logId: LOG_ID,
         nodeHashes: [HASH_A],
@@ -276,7 +278,7 @@ describe("transparency operation contracts", () => {
       }),
     ).toBe(true);
     expect(
-      isGetTransparencyConsistencyProofOperationResponse({
+      isTransparencyConsistencyProofResponse({
         firstTreeSize: 6,
         logId: LOG_ID,
         nodeHashes: [],
@@ -285,7 +287,7 @@ describe("transparency operation contracts", () => {
     ).toBe(false);
 
     expect(
-      isListTransparencyEntriesOperationResponse({
+      isTransparencyMonitorEntriesResponse({
         entries: [
           {
             canonicalLeafJson: '{"version":1}',
@@ -314,7 +316,7 @@ describe("transparency operation contracts", () => {
       }),
     ).toBe(true);
     expect(
-      isListTransparencyEntriesOperationResponse({
+      isTransparencyMonitorEntriesResponse({
         entries: [
           {
             leafHash: HASH_B,

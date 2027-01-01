@@ -25,14 +25,6 @@ import type {
 } from "@tearleads/validators/response";
 import { bindPrototypeMethods } from "../requestInternals";
 import {
-  containerCreateWithMetadataDocument,
-  containerMove,
-  containerRecite,
-  containerRekey,
-  containerRevoke,
-  containerShare,
-} from "../routes/containers/mutations";
-import {
   dataOrNull,
   type RequestResult,
   type RequestResultOptions,
@@ -43,11 +35,11 @@ import { bindOneArgOp, bindTwoArgOp } from "./operationBinders";
 
 const stageIdParams = (stageId: string) => ({ params: { stageId } });
 
-/** The rotations that may carry descendant rekeys, each with its operation. */
+/** The rotations that may carry descendant rekeys. */
 const CONTAINER_ROTATIONS = {
-  move: { operation: moveContainerOperation, route: containerMove },
-  rekey: { operation: rekeyContainerOperation, route: containerRekey },
-  revoke: { operation: revokeContainerOperation, route: containerRevoke },
+  move: moveContainerOperation,
+  rekey: rekeyContainerOperation,
+  revoke: revokeContainerOperation,
 } as const;
 
 /**
@@ -100,13 +92,11 @@ export class ContainerMutationArea {
     input: ContainerRotationRequest,
     options: RequestResultOptions,
   ): Promise<RequestResult<ContainerRotationResponse>> {
-    const { operation, route } = CONTAINER_ROTATIONS[rotation];
+    const operation = CONTAINER_ROTATIONS[rotation];
     try {
       return await this.context.sendResult(
-        route,
-        route.path(containerId),
         operation,
-        input,
+        { body: input, params: { containerId } },
         options,
       );
     } finally {
@@ -118,12 +108,8 @@ export class ContainerMutationArea {
     input: ContainerCreateWithMetadataDocumentRequest,
     options: RequestResultOptions = {},
   ) {
-    return this.context.send(
-      containerCreateWithMetadataDocument,
-      containerCreateWithMetadataDocument.path,
-      createContainerWithMetadataDocumentOperation,
-      input,
-      options,
+    return this.createContainerWithMetadataDocumentResult(input, options).then(
+      dataOrNull,
     );
   }
 
@@ -132,10 +118,8 @@ export class ContainerMutationArea {
     options: RequestResultOptions = {},
   ): Promise<RequestResult<ContainerCreateWithMetadataDocumentResponse>> {
     return this.context.sendResult(
-      containerCreateWithMetadataDocument,
-      containerCreateWithMetadataDocument.path,
       createContainerWithMetadataDocumentOperation,
-      input,
+      { body: input, params: {} },
       options,
     );
   }
@@ -159,10 +143,8 @@ export class ContainerMutationArea {
     const { readModelCursor, ...requestOptions } = options;
     try {
       return await this.context.sendResult(
-        containerShare,
-        containerShare.path(containerId, readModelCursor),
         shareContainerOperation,
-        input,
+        { body: input, params: { containerId }, query: { readModelCursor } },
         requestOptions,
       );
     } finally {
@@ -219,10 +201,8 @@ export class ContainerMutationArea {
   ) {
     return this.context
       .send(
-        containerRecite,
-        containerRecite.path(containerId),
         reciteContainerOperation,
-        input,
+        { body: input, params: { containerId } },
         options,
       )
       .finally(() => this.self.clearWriterProjectionCaches());

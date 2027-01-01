@@ -1,12 +1,7 @@
 import { z } from "zod";
-import {
-  InitiateMultipartBlobStageRequestSchema,
-  isInitiateMultipartBlobStageRequest,
-} from "../../request";
+import { InitiateMultipartBlobStageRequestSchema } from "../../request";
 import {
   InitiateMultipartBlobStageResponseSchema,
-  isInitiateMultipartBlobStageResponse,
-  isMultipartBlobStageStatusResponse,
   MultipartBlobStageConflictErrorResponseSchema,
   MultipartBlobStageNotFoundErrorResponseSchema,
   MultipartBlobStageStatusResponseSchema,
@@ -57,10 +52,3 @@ export const getMultipartBlobStageOperation = defineJsonOperation({
     200: MultipartBlobStageStatusResponseSchema,
   },
 });
-
-export const isInitiateMultipartBlobStageOperationRequest =
-  isInitiateMultipartBlobStageRequest;
-export const isInitiateMultipartBlobStageOperationResponse =
-  isInitiateMultipartBlobStageResponse;
-export const isGetMultipartBlobStageOperationResponse =
-  isMultipartBlobStageStatusResponse;

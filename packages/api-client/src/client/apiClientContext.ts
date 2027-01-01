@@ -1,4 +1,4 @@
-import type { HttpOperation } from "@tearleads/validators/operation";
+import { operationRequestPathForInput } from "@tearleads/validators/operation";
 import type {
   ContainerWriterProjectionResponse,
   DocumentWriterProjectionResponse,
@@ -11,6 +11,12 @@ import { BoundedCache } from "../ApiCache";
 import type { ApiRequestInstrumentation } from "../apiRequestMetrics";
 import { ApiRequestRuntime } from "../apiRequestRuntime";
 import {
+  type OkJsonOperation,
+  type OkResponse,
+  okResponseGuard,
+} from "../operationResponse";
+import type { JsonOperationRequestInput } from "../operationTransport";
+import {
   createOperationTransport,
   type OperationTransport,
 } from "../operationTransportFactory";
@@ -18,7 +24,6 @@ import { bindPrototypeMethods, normalizeApiBaseUrl } from "../requestInternals";
 import { sessionAuthOrigin } from "../sessionRenewal";
 import type { SharedRequestScope } from "../sharedRequestScope";
 import type {
-  HttpMethod,
   OperationRequestFn,
   OperationRequestResultFn,
   RequestResult,
@@ -40,14 +45,29 @@ export interface InFlightWriterProjectionResult<T> {
   readonly slot: Promise<T | null> | undefined;
 }
 
-/** A route's response guard and method; the caller supplies its path. */
-interface JsonRoute<T> {
-  readonly isResponse: (value: unknown) => value is T;
-  readonly method: HttpMethod;
-}
+/** What a call sends: the operation's own input, or a path it built itself. */
+type SentInput<Operation extends OkJsonOperation> =
+  | JsonOperationRequestInput<Operation>
+  | { readonly body?: unknown; readonly path: string };
 
-const jsonBody = (body: unknown) =>
-  body === undefined ? undefined : JSON.stringify(body);
+function requestArguments<Operation extends OkJsonOperation>(
+  operation: Operation,
+  input: SentInput<Operation>,
+  options: RequestResultOptions | undefined,
+) {
+  const path =
+    "path" in input
+      ? input.path
+      : operationRequestPathForInput(operation, input.params, input.query);
+  return [
+    path,
+    okResponseGuard(operation),
+    operation.method,
+    input.body === undefined ? undefined : JSON.stringify(input.body),
+    options,
+    operation,
+  ] as const;
+}
 
 /**
  * The request plumbing and response caches every client area shares: one
@@ -120,42 +140,22 @@ export class ApiClientContext {
     this.transport = createOperationTransport(this.runtime.responseRequest);
   }
 
-  /** One route call; a defined `body` is sent as JSON. */
-  send<T>(
-    route: JsonRoute<T>,
-    path: string,
-    operation: HttpOperation,
-    body?: unknown,
+  /** Runs one operation; a defined `body` is sent as JSON. */
+  send<Operation extends OkJsonOperation>(
+    operation: Operation,
+    input: SentInput<Operation>,
     options?: RequestResultOptions,
-  ): Promise<T | null> {
-    const { isResponse, method } = route;
-    return this.request(
-      path,
-      isResponse,
-      method,
-      jsonBody(body),
-      options,
-      operation,
-    );
+  ): Promise<OkResponse<Operation> | null> {
+    return this.request(...requestArguments(operation, input, options));
   }
 
   /** Status-bearing {@link send}. */
-  sendResult<T>(
-    route: JsonRoute<T>,
-    path: string,
-    operation: HttpOperation,
-    body?: unknown,
+  sendResult<Operation extends OkJsonOperation>(
+    operation: Operation,
+    input: SentInput<Operation>,
     options?: RequestResultOptions,
-  ): Promise<RequestResult<T>> {
-    const { isResponse, method } = route;
-    return this.requestResult(
-      path,
-      isResponse,
-      method,
-      jsonBody(body),
-      options,
-      operation,
-    );
+  ): Promise<RequestResult<OkResponse<Operation>>> {
+    return this.requestResult(...requestArguments(operation, input, options));
   }
 
   clearAuthScopedCaches(): void {

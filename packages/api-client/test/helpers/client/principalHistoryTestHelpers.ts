@@ -2,10 +2,10 @@ import { expect } from "bun:test";
 import {
   commitOrganizationGroupPolicyOperation,
   getPrincipalPolicyOperation,
-  isGetPrincipalPolicyOperationResponse,
 } from "@tearleads/validators/operation";
 import { HttpResponse, http, passthrough } from "msw";
 import type { ApiRequestRuntime } from "../../../src/apiRequestRuntime";
+import { okResponseGuard } from "../../../src/operationResponse";
 import { principalHistoryRequest } from "../../../src/principalHistoryRequest";
 import type { RequestResultOptions } from "../../../src/types";
 import { createPrincipalPolicyRequest } from "../apiClientTestFactories";
@@ -124,7 +124,7 @@ export function runPrincipalPolicyDeadlineRequest(
     options,
     path: "/principal",
     requestTimeoutMs,
-    validator: isGetPrincipalPolicyOperationResponse,
+    validator: okResponseGuard(getPrincipalPolicyOperation),
   });
 }
 
