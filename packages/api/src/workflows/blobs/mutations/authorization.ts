@@ -1,7 +1,6 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { blobAuditObjects, blobs } from "@tearleads/api-shared/schema";
 import type {
-  AccessEvent,
   PrincipalPolicyAuthorization,
   VerifiedContainerAccessManifest,
   VerifiedDocumentLinkSetManifest,
@@ -15,7 +14,7 @@ import type {
 import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { isUuidV4String } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
-import { listBlobContentWriteHeaders } from "../../../access/read/blobContentKeyStore";
+import { getBlobContentWriteHeader } from "../../../access/read/blobContentKeyStore";
 import {
   BlobKekTargetError,
   resolveCurrentBlobKekTargets,
@@ -32,17 +31,13 @@ import {
   loadCurrentDocumentManifest,
 } from "../../documents/mutations";
 import { loadPrincipalPoliciesForContainerPaths } from "../../principals/reads/principalPolicyProjection";
+import {
+  loadRequestSignerPublicKey,
+  type RequestSigner,
+} from "../../signerPublicKey";
 import { lockAttachmentAuthorizationHeadsForShare } from "./authorizationLocks";
-import {
-  readBindBodyClaim,
-  readBlobEvent,
-  readDetachBodyClaim,
-} from "./records";
-import {
-  type BindBlobAttachmentInput,
-  BlobMutationError,
-  type DetachBlobAttachmentInput,
-} from "./types";
+import { readBlobEvent } from "./records";
+import { BlobMutationError } from "./types";
 
 export interface AttachmentAuthorizationProof {
   readonly authorizingContainerPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
@@ -58,31 +53,7 @@ function staleAccessStateError(message: string): BlobMutationError {
   );
 }
 
-function assertAttachmentEventSession(input: {
-  readonly blobId: string;
-  readonly event: AccessEvent;
-  readonly expectedEventType: AccessEvent["eventType"];
-  readonly userId: string;
-}): void {
-  // The session must be the signer's; the key is resolved from the event's
-  // own signer fields, where the signature is verified.
-  if (input.event.signerUserId !== input.userId) {
-    throw new BlobMutationError("Forbidden", 403);
-  }
-
-  if (input.event.eventType !== input.expectedEventType) {
-    throw new BlobMutationError("Unexpected attachment event type", 400);
-  }
-
-  if (
-    input.event.objectKind !== "blob" ||
-    input.event.objectId !== input.blobId
-  ) {
-    throw new BlobMutationError("Blob id mismatch", 400);
-  }
-}
-
-export async function verifyAttachmentAuthorizationProof(input: {
+async function verifyAttachmentAuthorizationProof(input: {
   readonly bodyDocumentId: string;
   readonly bodyDocumentManifestHash: string;
   readonly executor: DatabaseTransaction;
@@ -140,16 +111,43 @@ export async function verifyAttachmentAuthorizationProof(input: {
   };
 }
 
-export async function assertAttachmentOrganizationCanSync(
+/**
+ * Resolves the one key that signed the attachment request, proves the
+ * document authority it cites, and refuses an organization that cannot sync.
+ * The queries share one transaction connection, so they run sequentially.
+ */
+export async function verifyAttachmentAuthorization(
   executor: DatabaseTransaction,
-  proof: AttachmentAuthorizationProof,
-  userId: string,
-): Promise<void> {
+  input: {
+    readonly claims: {
+      readonly documentId: string;
+      readonly documentManifestHash: string;
+    };
+    readonly request: BlobAttachmentBindRequest | BlobAttachmentDetachRequest;
+    readonly signers: readonly RequestSigner[];
+    readonly userId: string;
+  },
+): Promise<{
+  readonly proof: AttachmentAuthorizationProof;
+  readonly signingPublicKey: Uint8Array;
+}> {
+  const signingPublicKey = await loadRequestSignerPublicKey(executor, {
+    signers: input.signers,
+    userId: input.userId,
+    error: (message, status) => new BlobMutationError(message, status),
+  });
+  const proof = await verifyAttachmentAuthorizationProof({
+    bodyDocumentId: input.claims.documentId,
+    bodyDocumentManifestHash: input.claims.documentManifestHash,
+    executor,
+    request: input.request,
+  });
   await assertOrganizationCanSync(
     executor,
     proof.documentManifest.state.organizationId,
-    userId,
+    input.userId,
   );
+  return { proof, signingPublicKey };
 }
 
 // UUID-validated (as the sync itself does) before reaching the uuid-typed
@@ -251,9 +249,10 @@ export async function assertStoredBlobOrganizationMatches(input: {
   readonly executor: DatabaseTransaction;
   readonly expectedOrganizationId: string;
 }): Promise<void> {
-  const storedHeader = (
-    await listBlobContentWriteHeaders([input.blobId], input.executor)
-  ).get(input.blobId);
+  const storedHeader = await getBlobContentWriteHeader(
+    input.blobId,
+    input.executor,
+  );
   if (!storedHeader) {
     const [existingBlob] = await input.executor
       .select({ id: blobs.id })
@@ -462,39 +461,4 @@ export function applyAttachmentContainerRekeys(input: {
     requests: input.request.containerRekeys,
     userId: input.userId,
   });
-}
-
-export function readBindRequestSession(input: BindBlobAttachmentInput) {
-  const bindBody = readBindBodyClaim(input.request.body);
-  const event = readBlobEvent(input.request.event, "Blob event");
-  assertAttachmentEventSession({
-    blobId: input.blobId,
-    event,
-    expectedEventType: "attachment.bind",
-    userId: input.userId,
-  });
-  if (bindBody.blobId !== input.blobId) {
-    throw new BlobMutationError("Blob id mismatch", 400);
-  }
-
-  return { bindBody, event };
-}
-
-export function readDetachRequestSession(input: DetachBlobAttachmentInput) {
-  const detachBody = readDetachBodyClaim(input.request.body);
-  const event = readBlobEvent(input.request.event, "Blob event");
-  assertAttachmentEventSession({
-    blobId: input.blobId,
-    event,
-    expectedEventType: "attachment.detach",
-    userId: input.userId,
-  });
-  if (
-    detachBody.blobId !== input.blobId ||
-    detachBody.bindingId !== input.bindingId
-  ) {
-    throw new BlobMutationError("Attachment binding mismatch", 400);
-  }
-
-  return { detachBody, event };
 }

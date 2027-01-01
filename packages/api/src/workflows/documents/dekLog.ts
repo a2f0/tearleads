@@ -1,18 +1,16 @@
 import type { ApiDatabase } from "@tearleads/api-shared/postgres";
-import type { DocumentContentKeyKeyring } from "@tearleads/crypto";
 import type { DocumentDekLogResponse } from "@tearleads/validators/response";
 import { DOCUMENT_DEK_LOG_PAGE_LIMIT } from "@tearleads/validators/util";
 import {
-  type DocumentContentKeyTargetEnvelope,
   getDocumentContentKeyEpochKeyring,
   getLatestDocumentContentKeyEpoch,
   listDocumentContentKeyEpochPage,
   listDocumentContentKeyTargetsByEpochIds,
 } from "../../access/read/documentContentKeyStore";
-import { copyProjectionRecord } from "../../keyingProjectionSchemas";
 import { uniqueSortedStrings } from "../../utils/array";
 import { createContainerWriterProjectionContext } from "../containers/writerProjection";
 import { loadCurrentDocumentManifestBundle } from "./documentManifestBundle";
+import { toContentKeyEpochResponse } from "./mutations/shared/records";
 import {
   StoredDocumentManifestError,
   verifyStoredDocumentManifest,
@@ -22,46 +20,6 @@ import { DocumentWriterProjectionError } from "./writerProjectionError";
 
 function projectionError(message: string): DocumentWriterProjectionError {
   return new DocumentWriterProjectionError(message, 409);
-}
-
-function toLogEpochResponse(input: {
-  readonly epoch: Awaited<
-    ReturnType<typeof listDocumentContentKeyEpochPage>
-  >["epochs"][number];
-  readonly sealedKeyring: DocumentContentKeyKeyring | null;
-  readonly targets: readonly DocumentContentKeyTargetEnvelope[];
-}): DocumentDekLogResponse["epochs"][number] {
-  return {
-    contentKeyCommitment: input.epoch.contentKeyCommitment,
-    contentKeyEpoch: input.epoch.contentKeyEpoch,
-    linkSetManifestHash: input.epoch.linkSetManifestHash,
-    predecessorBridge: input.epoch.predecessorBridge
-      ? { ...input.epoch.predecessorBridge }
-      : null,
-    sealedKeyring: input.sealedKeyring ? { ...input.sealedKeyring } : null,
-    signedBundle: {
-      ...input.epoch.signedBundle,
-      authorizingManifestHashes: [
-        ...input.epoch.signedBundle.authorizingManifestHashes,
-      ],
-      openingContainerManifestHashes: [
-        ...input.epoch.signedBundle.openingContainerManifestHashes,
-      ],
-    },
-    targetHash: input.epoch.targetHash,
-    targets: input.targets.map((target) => ({
-      containerId: target.containerId,
-      containerManifestHash: target.containerManifestHash,
-      containerKeyEpochId: target.containerKeyEpochId,
-      containerKeyEpoch: target.containerKeyEpoch,
-      wrappedKey: target.wrappedKey,
-      wrappingMetadata: copyProjectionRecord(
-        target.wrappingMetadata,
-        "Document content-key target wrapping metadata",
-        projectionError,
-      ),
-    })),
-  };
 }
 
 /**
@@ -149,14 +107,17 @@ export async function runDocumentDekLogWorkflow(
 
     return {
       documentId: input.documentId,
-      epochs: page.map((epoch) =>
-        toLogEpochResponse({
+      epochs: page.map((epoch) => ({
+        ...toContentKeyEpochResponse(
           epoch,
-          sealedKeyring:
-            epoch.id === requestedEpoch?.id ? requestedKeyring : null,
-          targets: targetsByEpochId.get(epoch.id) ?? [],
-        }),
-      ),
+          targetsByEpochId.get(epoch.id) ?? [],
+          projectionError,
+        ),
+        sealedKeyring:
+          epoch.id === requestedEpoch?.id && requestedKeyring
+            ? { ...requestedKeyring }
+            : null,
+      })),
       hasMore,
     };
   });

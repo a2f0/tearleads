@@ -78,3 +78,10 @@ const store = createContentWriteHeaderStore<
 
 export const storeBlobContentWriteHeader = store.store;
 export const listBlobContentWriteHeaders = store.list;
+
+export async function getBlobContentWriteHeader(
+  blobId: string,
+  executor: Parameters<typeof store.list>[1],
+) {
+  return (await store.list([blobId], executor)).get(blobId);
+}

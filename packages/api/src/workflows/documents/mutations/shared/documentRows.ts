@@ -164,13 +164,7 @@ export async function assertDocumentCanRelink(input: {
     executor: input.executor,
   });
 
-  const [metadataBinding] = await input.executor
-    .select({ documentId: containerMetadataDocuments.documentId })
-    .from(containerMetadataDocuments)
-    .where(eq(containerMetadataDocuments.documentId, input.documentId))
-    .limit(1);
-
-  if (metadataBinding) {
+  if (await isContainerMetadataDocument(input)) {
     throw new DocumentMutationError(
       "Container metadata documents cannot be structurally relinked",
       409,
@@ -229,16 +223,36 @@ export async function recordDocumentLinkSetChange(input: {
   });
 }
 
-async function ensureDocumentExists(input: {
+interface DocumentLookup {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
-}): Promise<void> {
-  const [document] = await input.executor
+}
+
+export async function documentRowExists(
+  input: DocumentLookup,
+): Promise<boolean> {
+  const rows = await input.executor
     .select({ id: documents.id })
     .from(documents)
     .where(eq(documents.id, input.documentId))
     .limit(1);
-  if (!document) {
+  return rows.length > 0;
+}
+
+/** Whether the document is a container's metadata, and so stays with it. */
+export async function isContainerMetadataDocument(
+  input: DocumentLookup,
+): Promise<boolean> {
+  const rows = await input.executor
+    .select({ documentId: containerMetadataDocuments.documentId })
+    .from(containerMetadataDocuments)
+    .where(eq(containerMetadataDocuments.documentId, input.documentId))
+    .limit(1);
+  return rows.length > 0;
+}
+
+async function ensureDocumentExists(input: DocumentLookup): Promise<void> {
+  if (!(await documentRowExists(input))) {
     // The documents row is the authoritative existence signal, so this is the
     // one place the sync path may emit the coded wipe-authorizing 404.
     throw documentNotFound();

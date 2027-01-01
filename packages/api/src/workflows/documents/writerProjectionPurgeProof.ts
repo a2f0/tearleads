@@ -9,7 +9,7 @@ import {
   loadContainerDependencyPath,
   loadDocumentContainerDependencyMaterial,
   loadDocumentManifestHistory,
-  loadProjectionManifestBundleByHash,
+  loadProjectionManifestBundleOfKind,
 } from "./writerProjectionManifestDependencies";
 
 export interface DocumentPurgeAuthorizationMaterial {
@@ -44,18 +44,16 @@ async function loadDocumentPurgeAuthorizationMaterialWithCache(input: {
       leafManifestHash: manifestHash,
       state,
     });
-    const loaded = await loadProjectionManifestBundleByHash(
-      input.executor,
-      manifestHash,
-      input.manifestCache,
+    authorizingContainerPath.push(
+      await loadProjectionManifestBundleOfKind({
+        executor: input.executor,
+        manifestCache: input.manifestCache,
+        manifestHash,
+        objectKind: "container",
+        wrongKind:
+          "Document purge authorization path has the wrong object kind",
+      }),
     );
-    if (loaded.objectKind !== "container") {
-      throw new DocumentWriterProjectionError(
-        "Document purge authorization path has the wrong object kind",
-        409,
-      );
-    }
-    authorizingContainerPath.push(loaded.bundle);
   }
   return {
     authorizingContainerPath,
@@ -112,24 +110,20 @@ export async function loadDocumentPurgeProofMaterial(input: {
   readonly executor: DatabaseSession;
 }): Promise<DocumentPurgeProofMaterial> {
   const manifestCache = new Map<string, LoadedProjectionManifestBundle>();
-  const documentManifest = await loadProjectionManifestBundleByHash(
-    input.executor,
-    input.documentManifestHash,
+  const documentManifest = await loadProjectionManifestBundleOfKind({
+    executor: input.executor,
     manifestCache,
-  );
-  if (documentManifest.objectKind !== "document") {
-    throw new DocumentWriterProjectionError(
-      "Document purge predecessor has the wrong object kind",
-      409,
-    );
-  }
+    manifestHash: input.documentManifestHash,
+    objectKind: "document",
+    wrongKind: "Document purge predecessor has the wrong object kind",
+  });
   const documentManifestHistory = await loadDocumentManifestHistory({
-    documentManifest: documentManifest.bundle,
+    documentManifest,
     executor: input.executor,
     manifestCache,
   });
   const documentDependencies = await loadDocumentContainerDependencyMaterial({
-    documentManifest: documentManifest.bundle,
+    documentManifest,
     documentManifestHistory,
     executor: input.executor,
     manifestCache,
@@ -156,7 +150,7 @@ export async function loadDocumentPurgeProofMaterial(input: {
     authorizingContainerManifestHistory:
       authorizationMaterial.authorizingContainerManifestHistory,
     documentContainerManifestHistory: [...containerHistoryByHash.values()],
-    documentManifest: documentManifest.bundle,
+    documentManifest,
     documentManifestContainerPaths:
       documentDependencies.documentManifestContainerPaths,
     documentManifestHistory,

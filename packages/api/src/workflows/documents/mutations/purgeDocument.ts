@@ -2,11 +2,7 @@ import type {
   ApiDatabase,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import {
-  attachmentBindings,
-  containerMetadataDocuments,
-  documents,
-} from "@tearleads/api-shared/schema";
+import { attachmentBindings } from "@tearleads/api-shared/schema";
 import type { DocumentPurgeRequest } from "@tearleads/validators/request";
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import {
@@ -35,6 +31,10 @@ import { lockDocumentLifecycleInTransaction } from "./documentLifecycleLock";
 import { DocumentMutationError, toMutationError } from "./errors";
 import { deleteDocumentRows } from "./purgeDocumentRows";
 import { publishDocumentPurge } from "./purgePublication";
+import {
+  documentRowExists,
+  isContainerMetadataDocument,
+} from "./shared/documentRows";
 import { verifyDocumentPurgeRequest } from "./shared/purgeVerification";
 import type { PurgeDocumentInput, PurgeDocumentWorkflowResult } from "./types";
 
@@ -116,21 +116,11 @@ async function assertDocumentIsPurgeable(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
 }): Promise<void> {
-  const [document] = await input.executor
-    .select({ id: documents.id })
-    .from(documents)
-    .where(eq(documents.id, input.documentId))
-    .limit(1);
-  if (!document) {
+  if (!(await documentRowExists(input))) {
     throw new DocumentMutationError("Document not found", 404);
   }
 
-  const [metadataBinding] = await input.executor
-    .select({ documentId: containerMetadataDocuments.documentId })
-    .from(containerMetadataDocuments)
-    .where(eq(containerMetadataDocuments.documentId, input.documentId))
-    .limit(1);
-  if (metadataBinding) {
+  if (await isContainerMetadataDocument(input)) {
     throw new DocumentMutationError(
       "Container metadata documents cannot be purged",
       409,
@@ -477,12 +467,7 @@ export async function teardownContainerMetadataDocument(input: {
   // Keep the binding as a permanent ID reservation after the container row
   // disappears. Removing it would let a new document restart this history.
 
-  const [metadataDocument] = await input.executor
-    .select({ id: documents.id })
-    .from(documents)
-    .where(eq(documents.id, input.documentId))
-    .limit(1);
-  if (!metadataDocument) {
+  if (!(await documentRowExists(input))) {
     await discardPurgedDocumentReservation(input.executor, input.documentId);
     return;
   }
