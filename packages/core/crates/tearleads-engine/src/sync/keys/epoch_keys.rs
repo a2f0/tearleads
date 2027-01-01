@@ -153,7 +153,8 @@ impl KeyFamily {
         Ok(())
     }
 
-    /// Reads the keys out of an opened keyring, and checks each against its name.
+    /// Reads the keys out of a keyring that was opened with `current`, which passed
+    /// [`Self::check_keyring_key`], and checks each against its name.
     pub(super) fn decode_keyring(
         &self,
         object_id: &str,

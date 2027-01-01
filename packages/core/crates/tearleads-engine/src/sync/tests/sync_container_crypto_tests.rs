@@ -200,6 +200,20 @@ fn container_kek_seal_and_override_lineage_refusals() {
         SyncError::Keying(r) if matches!(r.kind, KeyingRefusalKind::Verification(KeyingVerificationCode::ObjectMismatch))
     ));
 
+    // An entry of another epoch -> Keying(InvalidShape), as when the keyring is sealed.
+    let other_epoch = vec![KeyringEntry {
+        epoch: 2,
+        name: ep2.clone(),
+        key: kek2.clone(),
+    }];
+    let epoch_err =
+        verify_container_kek_keyring_entries_for_seal(cid, &other_epoch, &StringSet::new())
+            .unwrap_err();
+    assert!(matches!(
+        epoch_err,
+        SyncError::Keying(r) if matches!(r.kind, KeyingRefusalKind::Verification(KeyingVerificationCode::InvalidShape))
+    ));
+
     // Corrupt material commitment in keyring entries -> Keying(HashMismatch).
     let bad_material = vec![KeyringEntry {
         epoch: 1,

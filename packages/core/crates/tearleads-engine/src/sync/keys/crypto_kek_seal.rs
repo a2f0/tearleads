@@ -73,22 +73,23 @@ impl ContainerKekPredecessorBridgeWire {
 /// present, preventing a rotation from laundering poisoned or truncated history.
 ///
 /// # Errors
-/// Returns [`SyncError::Keying`] (`HashMismatch` or `MissingDependency`) on
-/// invalid material commitments or missing signed lineage epochs.
+/// Returns [`SyncError::Keying`] (`InvalidShape`, `HashMismatch` or
+/// `MissingDependency`) on entries out of order, invalid material commitments or
+/// missing signed lineage epochs.
 pub(crate) fn verify_container_kek_keyring_entries_for_seal(
     container_id: &str,
     entries: &[KeyringEntry],
     signed_epoch_ids: &StringSet,
 ) -> Result<(), SyncError> {
     let mut entry_ids = StringSet::new();
-    for (idx, entry) in entries.iter().enumerate() {
-        let ep = u32::try_from(idx + 1).map_err(|_| {
-            refused(
+    for (epoch, entry) in (1..).zip(entries) {
+        if entry.epoch != epoch {
+            return Err(refused(
                 KeyingVerificationCode::InvalidShape,
-                "container KEK keyring entry epoch overflow",
-            )
-        })?;
-        let computed = compute_container_kek_material_id(container_id, ep, &entry.key)?;
+                "container KEK keyring entry is of another epoch",
+            ));
+        }
+        let computed = compute_container_kek_material_id(container_id, epoch, &entry.key)?;
         if computed != entry.name {
             return Err(refused(
                 KeyingVerificationCode::HashMismatch,
