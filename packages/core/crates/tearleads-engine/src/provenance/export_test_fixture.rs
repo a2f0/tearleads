@@ -36,7 +36,7 @@ use super::test_fixture_updates::{
 use super::transparency_test_fixture::build_export_transparency_state;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto_dek_seal::{
-    DocumentDekKeyringEntryInput, seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
+    seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
 };
 use crate::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, SignedDocumentContentKeyBundleResult,
@@ -50,6 +50,7 @@ use crate::sync::crypto_kek_wrap::{
     compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
 };
 use crate::sync::crypto_records::derive_document_content_key_commitment;
+use crate::sync::epoch_keys::KeyringEntry;
 use crate::sync::mutations::author::{
     ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
@@ -499,10 +500,10 @@ fn build_export_ckbs(
         2,
         &comm2,
         &dek2,
-        &[DocumentDekKeyringEntryInput {
-            content_key_epoch: 1,
-            content_key_commitment: comm1.clone(),
-            key_material: Zeroizing::new(dek1),
+        &[KeyringEntry {
+            epoch: 1,
+            name: comm1.clone(),
+            key: Zeroizing::new(dek1),
         }],
     )
     .unwrap()

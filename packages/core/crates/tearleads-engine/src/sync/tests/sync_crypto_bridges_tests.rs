@@ -9,13 +9,9 @@ use crate::sync::crypto_blobs::{
     derive_blob_base_iv, derive_blob_chunk_iv, derive_blob_content_record_key,
     encode_blob_envelope_v2_header, md5_base64, md5_bytes,
 };
-use crate::sync::crypto_dek::{
-    DocumentDekPredecessorBridgeInput, open_document_dek_keyring,
-    open_document_dek_predecessor_bridge,
-};
-use crate::sync::crypto_kek::{
-    ContainerKekPredecessorBridgeInput, open_container_kek_predecessor_bridge,
-};
+use crate::sync::crypto_dek::{open_document_dek_keyring, open_document_dek_predecessor_bridge};
+use crate::sync::crypto_kek::open_container_kek_predecessor_bridge;
+use crate::sync::keys::epoch_keys::SealedBridge;
 use crate::sync::{MAX_SAFE_JS_INTEGER, hex_lower};
 
 const TS_BLOB_BASE_IV_HEX: &str = "d67cb207518601951718673f";
@@ -31,12 +27,10 @@ fn container_kek_predecessor_bridge_matches_ts_kat_and_verifies_material_id() {
     let crypto = PureRustBulkCrypto;
     let kek1 = [0x33_u8; 32];
     let kek2 = [0x44_u8; 32];
-    let input = ContainerKekPredecessorBridgeInput {
-        container_id: "ctr-kat-1",
-        predecessor_key_epoch: 1,
-        predecessor_epoch_id: TS_KEK_EPOCH_ID_1,
-        successor_key_epoch: 2,
-        successor_epoch_id: TS_KEK_EPOCH_ID_2,
+    let input = SealedBridge {
+        object_id: "ctr-kat-1",
+        predecessor: (1, TS_KEK_EPOCH_ID_1),
+        successor: (2, TS_KEK_EPOCH_ID_2),
         iv_b64: "ZIVLtujIFitIO6t+",
         wrapped_key_b64: "42Xbah0iX4ivjrKECa9N7T80YENMcTMpuxNnzmXV6NRp/i7vE1qk01T3dO4BxgN3",
     };
@@ -47,23 +41,23 @@ fn container_kek_predecessor_bridge_matches_ts_kat_and_verifies_material_id() {
     assert!(open_container_kek_predecessor_bridge(&crypto, &input, &[0x99_u8; 32]).is_err());
 
     // Non-consecutive epochs must refuse.
-    let bad_gap = ContainerKekPredecessorBridgeInput {
-        successor_key_epoch: 3,
+    let bad_gap = SealedBridge {
+        successor: (3, TS_KEK_EPOCH_ID_2),
         ..input
     };
     assert!(open_container_kek_predecessor_bridge(&crypto, &bad_gap, &kek2).is_err());
 
-    // Wrong predecessor_key_epoch (with shifted successor_key_epoch) fails material-ID check.
-    let bad_epoch = ContainerKekPredecessorBridgeInput {
-        predecessor_key_epoch: 2,
-        successor_key_epoch: 3,
+    // Wrong predecessor epoch (with a shifted successor epoch) fails material-ID check.
+    let bad_epoch = SealedBridge {
+        predecessor: (2, TS_KEK_EPOCH_ID_1),
+        successor: (3, TS_KEK_EPOCH_ID_2),
         ..input
     };
     assert!(open_container_kek_predecessor_bridge(&crypto, &bad_epoch, &kek2).is_err());
 
     // Identical predecessor & successor epoch IDs must refuse.
-    let same_id = ContainerKekPredecessorBridgeInput {
-        predecessor_epoch_id: TS_KEK_EPOCH_ID_2,
+    let same_id = SealedBridge {
+        predecessor: (1, TS_KEK_EPOCH_ID_2),
         ..input
     };
     assert!(open_container_kek_predecessor_bridge(&crypto, &same_id, &kek2).is_err());
@@ -87,12 +81,12 @@ fn document_dek_keyring_and_predecessor_bridge_match_ts_kat_and_refuse_tampering
     let opened_kr =
         open_document_dek_keyring(&crypto, "doc-kat-1", 3, COMM3, KR_IV, KR_SEALED, &dek3).unwrap();
     assert_eq!(opened_kr.len(), 2);
-    assert_eq!(opened_kr[0].content_key_epoch, 1);
-    assert_eq!(opened_kr[0].content_key_commitment, COMM1);
-    assert_eq!(*opened_kr[0].key_material, dek1);
-    assert_eq!(opened_kr[1].content_key_epoch, 2);
-    assert_eq!(opened_kr[1].content_key_commitment, COMM2);
-    assert_eq!(*opened_kr[1].key_material, dek2);
+    assert_eq!(opened_kr[0].epoch, 1);
+    assert_eq!(opened_kr[0].name, COMM1);
+    assert_eq!(*opened_kr[0].key, dek1);
+    assert_eq!(opened_kr[1].epoch, 2);
+    assert_eq!(opened_kr[1].name, COMM2);
+    assert_eq!(*opened_kr[1].key, dek2);
 
     assert!(
         open_document_dek_keyring(&crypto, "doc-kat-1", 3, COMM2, KR_IV, KR_SEALED, &dek3).is_err()
@@ -104,12 +98,10 @@ fn document_dek_keyring_and_predecessor_bridge_match_ts_kat_and_refuse_tampering
         open_document_dek_keyring(&crypto, "doc-kat-1", 1, COMM3, KR_IV, KR_SEALED, &dek3).is_err()
     );
 
-    let bridge = DocumentDekPredecessorBridgeInput {
-        document_id: "doc-kat-1",
-        predecessor_epoch: 2,
-        predecessor_commitment: COMM2,
-        successor_epoch: 3,
-        successor_commitment: COMM3,
+    let bridge = SealedBridge {
+        object_id: "doc-kat-1",
+        predecessor: (2, COMM2),
+        successor: (3, COMM3),
         iv_b64: BR_IV,
         wrapped_key_b64: BR_WRAPPED,
     };
@@ -117,13 +109,13 @@ fn document_dek_keyring_and_predecessor_bridge_match_ts_kat_and_refuse_tampering
     assert_eq!(*unwrapped_dek2, dek2);
 
     assert!(open_document_dek_predecessor_bridge(&crypto, &bridge, &dek1).is_err());
-    let bad_gap = DocumentDekPredecessorBridgeInput {
-        predecessor_epoch: 1,
+    let bad_gap = SealedBridge {
+        predecessor: (1, COMM2),
         ..bridge
     };
     assert!(open_document_dek_predecessor_bridge(&crypto, &bad_gap, &dek3).is_err());
-    let bad_comm = DocumentDekPredecessorBridgeInput {
-        predecessor_commitment: COMM1,
+    let bad_comm = SealedBridge {
+        predecessor: (2, COMM1),
         ..bridge
     };
     assert!(open_document_dek_predecessor_bridge(&crypto, &bad_comm, &dek3).is_err());

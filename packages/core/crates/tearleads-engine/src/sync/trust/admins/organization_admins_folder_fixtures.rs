@@ -240,7 +240,7 @@ pub(in crate::sync) fn keys_in(
     let epoch = u32::try_from(rekey["keyEpoch"]["keyEpoch"].as_u64().unwrap()).unwrap();
     let mut keys = StringMap::new();
     for older in open_container_kek_keyring(&PureRustBulkCrypto, &wire, epoch, &key).unwrap() {
-        let _ = keys.insert(older.container_key_epoch_id, older.key_material);
+        let _ = keys.insert(older.name, older.key);
     }
     let _ = keys.insert(text(&rekey["keyEpoch"], "id"), key);
     keys

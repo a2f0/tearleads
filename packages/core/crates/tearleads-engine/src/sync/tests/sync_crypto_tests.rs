@@ -170,9 +170,9 @@ fn container_kek_wrapping_and_keyring_match_typescript_kat() {
     };
     let opened = open_container_kek_keyring(&crypto, &ts_kek_kr, 2, &kek2).unwrap();
     assert_eq!(opened.len(), 1);
-    assert_eq!(opened[0].key_epoch, 1);
-    assert_eq!(opened[0].container_key_epoch_id, TS_KEK_EPOCH_ID_1);
-    assert_eq!(*opened[0].key_material, kek1);
+    assert_eq!(opened[0].epoch, 1);
+    assert_eq!(opened[0].name, TS_KEK_EPOCH_ID_1);
+    assert_eq!(*opened[0].key, kek1);
 
     // Tamper / wrong-key checks on container KEK keyring.
     assert!(open_container_kek_keyring(&crypto, &ts_kek_kr, 2, &[0x99_u8; 32]).is_err());

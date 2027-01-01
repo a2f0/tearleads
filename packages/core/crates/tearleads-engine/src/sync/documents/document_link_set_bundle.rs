@@ -151,8 +151,8 @@ where
     )?;
     let prior_dek = prior_entries
         .last()
-        .filter(|e| e.content_key_epoch == spec.current_ck_epoch)
-        .map(|e| e.key_material.clone())
+        .filter(|e| e.epoch == spec.current_ck_epoch)
+        .map(|e| e.key.clone())
         .ok_or_else(|| SyncError::crypto("missing prior document DEK for link-set rotation"))?;
     let next_ck_epoch = spec
         .current_ck_epoch

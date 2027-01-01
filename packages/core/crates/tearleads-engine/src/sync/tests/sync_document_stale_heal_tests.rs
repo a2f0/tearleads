@@ -11,7 +11,7 @@ use super::sync_container_query_helpers::encode_document_query_response;
 use super::sync_container_stale_projection_helpers::assert_refused;
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor,
-    authed_mock_client, make_root_plan, status_resp,
+    authed_mock_client, make_rekey_plan, make_root_plan, status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
     CapturedHealedBundle, assert_corrupt_inline_keyring_fails_hard, dek_log_reply,
@@ -22,28 +22,25 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::crypto_dek::{
-    DocumentDekPredecessorBridgeInput, open_document_dek_keyring,
-    open_document_dek_predecessor_bridge, unwrap_document_dek_from_targets,
+    open_document_dek_keyring, open_document_dek_predecessor_bridge,
+    unwrap_document_dek_from_targets,
 };
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::is_content_key_bundle_stale;
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::ids::OrganizationId;
-use crate::sync::mutations::{
-    ContainerRotationPlanInput, build_container_rekey_plan, build_metadata_document_create_plan,
-};
+use crate::sync::keys::epoch_keys::SealedBridge;
+use crate::sync::mutations::build_metadata_document_create_plan;
 use crate::sync::projections::{
     parse_document_content_key_bundle_wire, verify_signed_document_content_key_bundle,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 #[test]
 fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     let dir = TempTestDir::new("doc-stale-heal");
-    let crypto = PureRustBulkCrypto;
     let mut key_rng = TestRng(67);
     let mut rng = SplitMixRng(0xCAFE_BABE_1234_5678);
     let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
@@ -59,22 +56,7 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     let doc_id = doc_plan.document_id.clone();
 
     // Rotate root v1 -> v2 so the document's epoch-1 contentKeyBundle is STALE!
-    let root_v2 = build_container_rekey_plan(
-        &crypto,
-        &mut rng,
-        &ContainerRotationPlanInput {
-            projection: &root.writer_projection,
-            keyring_entries_override: None,
-            author: &alice.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
-            known_keks: &known_keks,
-            signed_at: ctx.now_iso,
-            checkpoints: &RecipientCheckpoints::none(),
-        },
-    )
-    .unwrap();
+    let root_v2 = make_rekey_plan(&mut rng, &root.writer_projection, &ctx, &known_keks);
     let mut stale_ckb = doc_plan.request["contentKeyBundle"].clone();
     stale_ckb["documentId"] = Value::String(doc_id);
     let (stale_doc_proj, v2_target_hash) =
@@ -224,16 +206,14 @@ fn verify_healed_epoch2_bundle(
         &unwrapped_new,
     )
     .unwrap();
-    assert_eq!(*opened_kr[0].key_material, *doc_plan.document_dek);
+    assert_eq!(*opened_kr[0].key, *doc_plan.document_dek);
     let br = &healed2.response_bundle["predecessorBridge"];
     let bridge_dek = open_document_dek_predecessor_bridge(
         crypto,
-        &DocumentDekPredecessorBridgeInput {
-            document_id: doc_id,
-            predecessor_epoch: 1,
-            predecessor_commitment: br["predecessorCommitment"].as_str().unwrap(),
-            successor_epoch: 2,
-            successor_commitment: &healed2.content_key_commitment,
+        &SealedBridge {
+            object_id: doc_id,
+            predecessor: (1, br["predecessorCommitment"].as_str().unwrap()),
+            successor: (2, &healed2.content_key_commitment),
             iv_b64: br["iv"].as_str().unwrap(),
             wrapped_key_b64: br["wrappedKey"].as_str().unwrap(),
         },
@@ -260,22 +240,7 @@ fn verify_dek_log_fallback_epoch3(
 ) {
     let crypto = &PureRustBulkCrypto;
     let doc_id = &doc_plan.document_id;
-    let root_v3 = build_container_rekey_plan(
-        crypto,
-        rng,
-        &ContainerRotationPlanInput {
-            projection: &root_v2.writer_projection,
-            keyring_entries_override: None,
-            author: &alice.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
-            known_keks,
-            signed_at: ctx.now_iso,
-            checkpoints: &RecipientCheckpoints::none(),
-        },
-    )
-    .unwrap();
+    let root_v3 = make_rekey_plan(rng, &root_v2.writer_projection, ctx, known_keks);
     assert_corrupt_inline_keyring_fails_hard(
         rng,
         clock,
@@ -326,8 +291,8 @@ fn verify_dek_log_fallback_epoch3(
     )
     .unwrap();
     assert_eq!(opened_kr3.len(), 2);
-    assert_eq!(*opened_kr3[0].key_material, *doc_plan.document_dek);
-    assert_eq!(*opened_kr3[1].key_material, **healed2_dek);
+    assert_eq!(*opened_kr3[0].key, *doc_plan.document_dek);
+    assert_eq!(*opened_kr3[1].key, **healed2_dek);
 }
 
 fn push_again_after_409(

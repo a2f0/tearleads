@@ -14,12 +14,11 @@ use super::sync_container_test_helpers::{
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_dek::{
-    DocumentDekPredecessorBridgeInput, derive_document_content_key_commitment,
-    open_document_dek_keyring, open_document_dek_predecessor_bridge,
-    unwrap_document_dek_from_targets,
+    derive_document_content_key_commitment, open_document_dek_keyring,
+    open_document_dek_predecessor_bridge, unwrap_document_dek_from_targets,
 };
 use crate::sync::crypto_dek_seal::{
-    DocumentDekKeyringEntryInput, seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
+    seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
 };
 use crate::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
@@ -27,20 +26,19 @@ use crate::sync::crypto_dek_wrap::{
     sign_document_content_key_bundle, wrap_document_dek_for_container,
 };
 use crate::sync::crypto_kek::{
-    ContainerKekPredecessorBridgeInput, compute_container_kek_material_id,
-    derive_container_kek_wrapping_key_pair, open_container_kek_keyring,
-    open_container_kek_predecessor_bridge,
+    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
+    open_container_kek_keyring, open_container_kek_predecessor_bridge,
 };
 use crate::sync::crypto_kek_seal::{
-    ContainerKekKeyringEntryInput, assert_override_matches_signed_lineage,
-    seal_container_kek_keyring, seal_container_kek_predecessor_bridge,
-    verify_container_kek_keyring_entries_for_seal,
+    assert_override_matches_signed_lineage, seal_container_kek_keyring,
+    seal_container_kek_predecessor_bridge, verify_container_kek_keyring_entries_for_seal,
 };
 use crate::sync::crypto_kek_wrap::{
     compute_container_kek_keyring_hash, compute_container_kek_predecessor_bridge_hash,
     unwrap_container_kek_from_wrap, wrap_container_kek_for_recipient,
 };
 use crate::sync::ids::{DocumentId, OrganizationId};
+use crate::sync::keys::epoch_keys::{KeyringEntry, SealedBridge};
 use crate::sync::mutations::{ChildContainerCreateInput, recite_held_descendants};
 use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use crate::sync::proj::projections_logs_parse::parse_optional_document_dek_keyring;
@@ -92,12 +90,10 @@ fn container_kek_keyring_bridge_and_recipient_wrap_roundtrip() {
     let bridge12 = seal_test_bridge(&mut rng, cid, (1, &ep1, &kek1), (2, &ep2, &kek2)).unwrap();
     let opened_pred = open_container_kek_predecessor_bridge(
         &crypto,
-        &ContainerKekPredecessorBridgeInput {
-            container_id: cid,
-            predecessor_key_epoch: 1,
-            predecessor_epoch_id: &ep1,
-            successor_key_epoch: 2,
-            successor_epoch_id: &ep2,
+        &SealedBridge {
+            object_id: cid,
+            predecessor: (1, &ep1),
+            successor: (2, &ep2),
             iv_b64: &bridge12.iv,
             wrapped_key_b64: &bridge12.wrapped_key,
         },
@@ -113,23 +109,25 @@ fn container_kek_keyring_bridge_and_recipient_wrap_roundtrip() {
     );
 
     let entries = vec![
-        ContainerKekKeyringEntryInput {
-            container_key_epoch_id: ep1.clone(),
-            key_material: kek1.clone(),
+        KeyringEntry {
+            epoch: 1,
+            name: ep1.clone(),
+            key: kek1.clone(),
         },
-        ContainerKekKeyringEntryInput {
-            container_key_epoch_id: ep2.clone(),
-            key_material: kek2.clone(),
+        KeyringEntry {
+            epoch: 2,
+            name: ep2.clone(),
+            key: kek2.clone(),
         },
     ];
     let keyring =
         seal_container_kek_keyring(&crypto, &mut rng, cid, 3, &kek3, &ep3, &entries).unwrap();
     let reopened = open_container_kek_keyring(&crypto, &keyring, 3, &kek3).unwrap();
     assert_eq!(reopened.len(), 2);
-    assert_eq!(reopened[0].container_key_epoch_id, ep1);
-    assert_eq!(*reopened[0].key_material, *kek1);
-    assert_eq!(reopened[1].container_key_epoch_id, ep2);
-    assert_eq!(*reopened[1].key_material, *kek2);
+    assert_eq!(reopened[0].name, ep1);
+    assert_eq!(*reopened[0].key, *kek1);
+    assert_eq!(reopened[1].name, ep2);
+    assert_eq!(*reopened[1].key, *kek2);
     assert_eq!(
         compute_container_kek_keyring_hash(&keyring.to_json())
             .unwrap()
@@ -170,9 +168,10 @@ fn container_kek_seal_and_override_lineage_refusals() {
 
     // Override omitting a signed-lineage epoch -> ContainerKeyringOverrideStale (retryable, NOT Keying).
     let signed_lineage: StringSet = [ep1.clone(), ep2.clone()].into_iter().collect();
-    let stale_entries = vec![ContainerKekKeyringEntryInput {
-        container_key_epoch_id: ep1.clone(),
-        key_material: kek1.clone(),
+    let stale_entries = vec![KeyringEntry {
+        epoch: 1,
+        name: ep1.clone(),
+        key: kek1.clone(),
     }];
     assert!(matches!(
         assert_override_matches_signed_lineage(&stale_entries, &signed_lineage),
@@ -183,13 +182,15 @@ fn container_kek_seal_and_override_lineage_refusals() {
     let rogue_kek = Zeroizing::new([0x99_u8; 32]);
     let rogue_ep = compute_container_kek_material_id(cid, 2, &rogue_kek).unwrap();
     let forged_entries = vec![
-        ContainerKekKeyringEntryInput {
-            container_key_epoch_id: ep1.clone(),
-            key_material: kek1.clone(),
+        KeyringEntry {
+            epoch: 1,
+            name: ep1.clone(),
+            key: kek1.clone(),
         },
-        ContainerKekKeyringEntryInput {
-            container_key_epoch_id: rogue_ep,
-            key_material: rogue_kek,
+        KeyringEntry {
+            epoch: 2,
+            name: rogue_ep,
+            key: rogue_kek,
         },
     ];
     let forged_err =
@@ -200,9 +201,10 @@ fn container_kek_seal_and_override_lineage_refusals() {
     ));
 
     // Corrupt material commitment in keyring entries -> Keying(HashMismatch).
-    let bad_material = vec![ContainerKekKeyringEntryInput {
-        container_key_epoch_id: ep1,
-        key_material: kek2,
+    let bad_material = vec![KeyringEntry {
+        epoch: 1,
+        name: ep1,
+        key: kek2,
     }];
     let hash_err =
         verify_container_kek_keyring_entries_for_seal(cid, &bad_material, &StringSet::new())
@@ -281,12 +283,10 @@ fn document_dek_wrap_bridge_keyring_signed_bundle_and_recovery_roundtrip() {
     .unwrap();
     let opened_bridge = open_document_dek_predecessor_bridge(
         &crypto,
-        &DocumentDekPredecessorBridgeInput {
-            document_id: doc_id,
-            predecessor_epoch: 1,
-            predecessor_commitment: &comm1,
-            successor_epoch: 2,
-            successor_commitment: &comm2,
+        &SealedBridge {
+            object_id: doc_id,
+            predecessor: (1, &comm1),
+            successor: (2, &comm2),
             iv_b64: &bridge.iv,
             wrapped_key_b64: &bridge.wrapped_key,
         },
@@ -324,10 +324,10 @@ fn verify_dek_keyring_signed_bundle_and_recovery(
         2,
         comm2,
         dek2,
-        &[DocumentDekKeyringEntryInput {
-            content_key_epoch: 1,
-            content_key_commitment: comm1.to_owned(),
-            key_material: dek1.clone(),
+        &[KeyringEntry {
+            epoch: 1,
+            name: comm1.to_owned(),
+            key: dek1.clone(),
         }],
     )
     .unwrap();
@@ -335,7 +335,7 @@ fn verify_dek_keyring_signed_bundle_and_recovery(
         open_document_dek_keyring(crypto, doc_id, 2, comm2, &keyring.iv, &keyring.sealed, dek2)
             .unwrap();
     assert_eq!(reopened.len(), 1);
-    assert_eq!(*reopened[0].key_material, **dek1);
+    assert_eq!(*reopened[0].key, **dek1);
 
     let keyring_json = keyring.to_json();
     let signed = sign_document_content_key_bundle(
@@ -402,9 +402,10 @@ fn verify_dek_keyring_signed_bundle_and_recovery(
 
     let mut rnd = [0_u8; 32];
     rng.fill_bytes(&mut rnd).unwrap();
-    let entry = ContainerKekKeyringEntryInput {
-        container_key_epoch_id: "ep".to_owned(),
-        key_material: Zeroizing::new(rnd),
+    let entry = KeyringEntry {
+        epoch: 1,
+        name: "ep".to_owned(),
+        key: Zeroizing::new(rnd),
     };
     assert!(format!("{entry:?}").contains("[REDACTED]"));
     assert!(format!("{:?}", alice.author).contains("[REDACTED]"));

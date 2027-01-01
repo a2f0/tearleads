@@ -16,15 +16,14 @@ use crate::sync::SyncError;
 use crate::sync::ids::{ContainerId, DocumentId};
 pub use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::keys::crypto_dek::{
-    DocumentDekPredecessorBridgeInput, derive_document_content_key_commitment,
-    open_document_dek_keyring, open_document_dek_predecessor_bridge,
-    unwrap_document_dek_from_parsed_targets,
+    derive_document_content_key_commitment, open_document_dek_keyring,
+    open_document_dek_predecessor_bridge, unwrap_document_dek_from_parsed_targets,
 };
 use crate::sync::keys::crypto_kek::{
-    ContainerKekKeyringWire, ContainerKekPredecessorBridgeInput, compute_container_kek_material_id,
-    open_container_kek_keyring, open_container_kek_predecessor_bridge,
-    unwrap_container_kek_parent_wrap,
+    ContainerKekKeyringWire, compute_container_kek_material_id, open_container_kek_keyring,
+    open_container_kek_predecessor_bridge, unwrap_container_kek_parent_wrap,
 };
+use crate::sync::keys::epoch_keys::SealedBridge;
 use crate::sync::proj::projections_logs_parse::{
     ContainerKekLogEpochWire, DocumentDekLogEpochWire, SealedDocumentDekKeyringWire,
 };
@@ -182,15 +181,14 @@ pub(crate) fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
             open_container_kek_keyring(crypto, wire, input.current_epoch, input.current_kek)
     {
         for entry in entries {
-            let computed =
-                compute_container_kek_material_id(cid, entry.key_epoch, &entry.key_material)?;
+            let computed = compute_container_kek_material_id(cid, entry.epoch, &entry.key)?;
             insert_verified_keyring_key(
                 &mut recovered.by_epoch,
                 &by_ep,
-                entry.key_epoch,
+                entry.epoch,
                 &computed,
-                &entry.container_key_epoch_id,
-                entry.key_material,
+                &entry.name,
+                entry.key,
             );
         }
     }
@@ -225,12 +223,10 @@ pub(crate) fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
             )?;
             if let Ok(pred_kek) = open_container_kek_predecessor_bridge(
                 crypto,
-                &ContainerKekPredecessorBridgeInput {
-                    container_id: cid,
-                    predecessor_key_epoch: ep - 1,
-                    predecessor_epoch_id: &bridge.predecessor_epoch_id,
-                    successor_key_epoch: ep,
-                    successor_epoch_id: epoch_id,
+                &SealedBridge {
+                    object_id: cid,
+                    predecessor: (ep - 1, &bridge.predecessor_epoch_id),
+                    successor: (ep, epoch_id),
                     iv_b64: &bridge.iv_b64,
                     wrapped_key_b64: &bridge.wrapped_key_b64,
                 },
@@ -313,12 +309,10 @@ pub(crate) fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
             )?;
             if let Ok(pred_dek) = open_document_dek_predecessor_bridge(
                 crypto,
-                &DocumentDekPredecessorBridgeInput {
-                    document_id: doc_id,
-                    predecessor_epoch: ep - 1,
-                    predecessor_commitment: &bridge.predecessor_commitment,
-                    successor_epoch: ep,
-                    successor_commitment: commitment,
+                &SealedBridge {
+                    object_id: doc_id,
+                    predecessor: (ep - 1, &bridge.predecessor_commitment),
+                    successor: (ep, commitment),
                     iv_b64: &bridge.iv_b64,
                     wrapped_key_b64: &bridge.wrapped_key_b64,
                 },
@@ -435,18 +429,14 @@ fn merge_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
         return Ok(());
     };
     for entry in entries {
-        let computed = derive_document_content_key_commitment(
-            doc_id,
-            entry.content_key_epoch,
-            &entry.key_material,
-        )?;
+        let computed = derive_document_content_key_commitment(doc_id, entry.epoch, &entry.key)?;
         insert_verified_keyring_key(
             &mut recovered.by_epoch,
             by_ep,
-            entry.content_key_epoch,
+            entry.epoch,
             &computed,
-            &entry.content_key_commitment,
-            entry.key_material,
+            &entry.name,
+            entry.key,
         );
     }
     Ok(())

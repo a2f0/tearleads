@@ -32,6 +32,8 @@ pub mod crypto_records;
 pub(crate) mod crypto_wire;
 #[cfg(test)]
 mod crypto_wire_tests;
+/// Keyrings and predecessor bridges of documents and containers.
+pub(crate) mod epoch_keys;
 /// Opening an encrypted record, with a check of the crypto backend if it refuses.
 mod record_opening;
 /// Steps that sealing and opening user, container and document keys share.
