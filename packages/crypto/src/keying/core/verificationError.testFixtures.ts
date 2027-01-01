@@ -5,6 +5,14 @@ import {
   type KeyingVerificationResult,
 } from "../index";
 
+/** The value of a verification that must succeed, or its refusal, thrown. */
+export function expectVerified<T>(result: KeyingVerificationResult<T>): T {
+  if (!result.ok) {
+    throw result.error;
+  }
+  return result.value;
+}
+
 export function expectVerificationError<T>(
   result: KeyingVerificationResult<T>,
   code: KeyingVerificationCode,

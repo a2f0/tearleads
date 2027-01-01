@@ -1,8 +1,10 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { sameBytes } from "../../primitives/sameBytes";
 import { decryptWithDek, encryptWithDek } from "../../primitives/symmetric";
-import { serializeKeyingCanonicalJson } from "../core/canonical";
+import { keyingDomainBytes } from "../core/canonical";
 import { containerKeyingClient } from "../core/containerKeyingClient";
 import { digestHex } from "../core/coreKeying";
+import { assertDistinctBridgeKeys } from "../core/distinctKeys";
 import { throwVerification } from "../core/shared";
 import { isContainerKekMaterialId } from "./containerKekMaterial";
 import { bridgeArtifact, checkSealedArtifact } from "./containerKekSealedWire";
@@ -18,32 +20,18 @@ import { acceptedText, answerRecord, readOnce } from "./containerKekWire";
  * container's keys, which stay here.
  */
 
-const TEXT_ENCODER = new TextEncoder();
-
-function sameKeyMaterial(left: Uint8Array, right: Uint8Array): boolean {
-  return (
-    left.byteLength === right.byteLength &&
-    left.every((value, index) => value === right[index])
-  );
-}
-
 function bridgeAdditionalData(input: {
   containerId: string;
   predecessorContainerKeyEpochId: string;
   successorContainerKeyEpochId: string;
 }): Uint8Array<ArrayBuffer> {
-  return TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.container-kek-predecessor-bridge.aad",
-      payload: {
-        version: 1,
-        wrappingSuite: CONTAINER_KEK_PREDECESSOR_WRAP_SUITE,
-        containerId: input.containerId,
-        predecessorContainerKeyEpochId: input.predecessorContainerKeyEpochId,
-        successorContainerKeyEpochId: input.successorContainerKeyEpochId,
-      },
-    }),
-  );
+  return keyingDomainBytes("tearleads.container-kek-predecessor-bridge.aad", {
+    version: 1,
+    wrappingSuite: CONTAINER_KEK_PREDECESSOR_WRAP_SUITE,
+    containerId: input.containerId,
+    predecessorContainerKeyEpochId: input.predecessorContainerKeyEpochId,
+    successorContainerKeyEpochId: input.successorContainerKeyEpochId,
+  });
 }
 
 /**
@@ -129,23 +117,11 @@ export async function createContainerKekPredecessorBridge(input: {
   successorContainerKey: Uint8Array;
   successorContainerKeyEpochId: string;
 }): Promise<ContainerKekPredecessorBridge> {
-  if (
-    input.predecessorContainerKey.byteLength !== 32 ||
-    input.successorContainerKey.byteLength !== 32
-  ) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK predecessor bridge keys must be 32 bytes",
-    );
-  }
-  if (
-    sameKeyMaterial(input.predecessorContainerKey, input.successorContainerKey)
-  ) {
-    throwVerification(
-      "key_epoch_reuse",
-      "container KEK predecessor bridge must use distinct key material",
-    );
-  }
+  assertDistinctBridgeKeys(
+    "container KEK predecessor bridge",
+    input.predecessorContainerKey,
+    input.successorContainerKey,
+  );
   const metadata = {
     version: 1,
     wrappingSuite: CONTAINER_KEK_PREDECESSOR_WRAP_SUITE,
@@ -164,7 +140,7 @@ export async function createContainerKekPredecessorBridge(input: {
     input.successorContainerKey,
     bridgeAdditionalData(metadata),
   );
-  if (!sameKeyMaterial(roundTripped, input.predecessorContainerKey)) {
+  if (!sameBytes(roundTripped, input.predecessorContainerKey)) {
     throwVerification(
       "hash_mismatch",
       "container KEK predecessor bridge failed local round-trip verification",

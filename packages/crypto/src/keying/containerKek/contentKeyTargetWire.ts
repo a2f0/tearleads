@@ -1,10 +1,17 @@
 import { listArtifactBound } from "../access/accessWire";
 import { type ArtifactJson, encodeArtifactJson } from "../core/artifactJson";
+import { containerKeyingClient } from "../core/containerKeyingClient";
+import { digestHex } from "../core/coreKeying";
 import type {
   BlobContentKeyTarget,
   DocumentContentKeyTarget,
 } from "./containerKekTypes";
-import { answerList, answerText } from "./containerKekWire";
+import {
+  answerList,
+  answerOf,
+  answerRecord,
+  answerText,
+} from "./containerKekWire";
 
 /*
  * How content-key targets cross into and out of `@tearleads/core`, whose
@@ -66,4 +73,40 @@ export function blobTargetFromAnswer(value: unknown): BlobContentKeyTarget {
 /** A list of texts the core answered with. */
 export function answerTexts(value: unknown): string[] {
   return answerList(value).map(answerText);
+}
+
+/** What the core derives from `evidence`, for a document or a blob. */
+export function deriveContentKeyTargets(
+  kind: "blob" | "document",
+  evidence: unknown,
+): Readonly<Record<string, unknown>> {
+  const { outcome } = containerKeyingClient.deriveContentKeyKekTargets({
+    evidence: {
+      case: kind,
+      value: targetArtifact(evidence, `${kind} KEK target derivation`),
+    },
+  });
+  return answerRecord(answerOf(outcome));
+}
+
+/** The hash a document's or a blob's content-key targets are named by. */
+export function contentKeyTargetHash(
+  kind: "blob",
+  targets: readonly BlobContentKeyTarget[],
+): string;
+export function contentKeyTargetHash(
+  kind: "document",
+  targets: readonly DocumentContentKeyTarget[],
+): string;
+export function contentKeyTargetHash(
+  kind: "blob" | "document",
+  targets: readonly DocumentContentKeyTarget[],
+): string {
+  const { outcome } = containerKeyingClient.containerKekPartHash({
+    part: {
+      case: `${kind}ContentKeyTargets`,
+      value: targetArtifact(targets, `${kind} content-key targets`),
+    },
+  });
+  return digestHex(outcome);
 }
