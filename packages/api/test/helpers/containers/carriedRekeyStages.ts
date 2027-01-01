@@ -15,6 +15,7 @@ import {
 import { eq, inArray } from "drizzle-orm";
 import { routeApp } from "../../../src/routeApp";
 import { buildRekeyRequest } from "./containerMutationRotations";
+import { postJson } from "./containerMutationRoutes";
 import {
   buildBareRekeyMutation,
   deriveRotatedContainerState,
@@ -91,13 +92,11 @@ export function postContainerAction(
   action: "move" | "rekey" | "revoke" | "share",
   body: unknown,
 ): Promise<Response> {
-  return Promise.resolve(
-    routeApp.request(`/containers/${containerId}/${action}`, {
-      body: JSON.stringify(body),
-      headers: carriedRekeyStageHeaders(token),
-      method: "POST",
-    }),
-  );
+  return postJson({
+    path: `/containers/${containerId}/${action}`,
+    request: body,
+    token,
+  });
 }
 
 export async function rekeyContainerWithStage(
@@ -213,13 +212,16 @@ export async function signChildRekeyAndDerive(input: SignChildRekeyInput) {
   return { request, rotated };
 }
 
-export async function stageRootChildRotation(input: {
+interface RootChildRotationStageInput {
   readonly childId: string;
   readonly organizationId: string;
   readonly owner: TestUser;
   readonly rootId: string;
-  readonly upload?: boolean;
-}) {
+}
+
+export async function openRootChildRotationStage(
+  input: RootChildRotationStageInput,
+) {
   const rootRekey = await buildBareRekeyMutation(input.owner, input.rootId);
   const childReq = await signChildRekeyRequest({
     childId: input.childId,
@@ -232,13 +234,19 @@ export async function stageRootChildRotation(input: {
     organizationId: input.organizationId,
     targetContainerId: input.rootId,
   });
-  const uploaded =
-    input.upload === false
-      ? null
-      : await uploadCarriedRekeyStageChunk(input.owner.token, stage.stageId, [
-          { containerId: input.childId, request: childReq },
-        ]);
-  return { childReq, rootRekey, stage, uploaded };
+  return { childReq, rootRekey, stage };
+}
+
+export async function stageRootChildRotation(
+  input: RootChildRotationStageInput,
+) {
+  const opened = await openRootChildRotationStage(input);
+  const uploaded = await uploadCarriedRekeyStageChunk(
+    input.owner.token,
+    opened.stage.stageId,
+    [{ containerId: input.childId, request: opened.childReq }],
+  );
+  return { ...opened, uploaded };
 }
 
 export async function expectCarriedRekeyStageStatus(

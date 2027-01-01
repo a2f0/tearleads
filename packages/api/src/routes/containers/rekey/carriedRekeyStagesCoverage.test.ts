@@ -10,6 +10,7 @@ import {
   expectCarriedRekeyStageStatus,
   findCarriedRekeyStageIds,
   getCarriedRekeyStageRequest,
+  openRootChildRotationStage,
   promoteContainerRotationWithStage,
   rekeyContainerWithStage,
   signChildRekeyRequest,
@@ -193,12 +194,11 @@ test("user key-epoch staleness, group policy staleness, and malformed citation U
     childReq: upperReq,
     rootRekey,
     stage,
-  } = await stageRootChildRotation({
+  } = await openRootChildRotationStage({
     childId: upper,
     organizationId: tree.organizationId,
     owner: tree.owner,
     rootId: tree.rootId,
-    upload: false,
   });
 
   // Malformed UUIDs in parentKekRef.containerId and userRecipientKeys[].userId return 400.
@@ -326,7 +326,7 @@ test("user key-epoch staleness, group policy staleness, and malformed citation U
       owner,
       rootId: root.kekState.containerId,
     });
-  expect(beforePolicyAdvance?.staleContainerIds).toEqual([]);
+  expect(beforePolicyAdvance.staleContainerIds).toEqual([]);
 
   // Advance `groupId` to version 3 (rekeying root while leaving `childId`'s
   // manifest head untouched).
