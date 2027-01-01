@@ -58,6 +58,7 @@ mod plan_move_recite;
 mod plan_rekey;
 mod plan_revoke;
 mod plan_share;
+mod plan_sign;
 mod projection_citations;
 mod projection_replay;
 pub(in crate::sync) mod projection_signers;

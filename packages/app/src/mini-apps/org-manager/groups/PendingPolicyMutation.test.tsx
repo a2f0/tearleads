@@ -204,9 +204,9 @@ test("an unreadable saved request offers an explicit discard action", async () =
   expect(f.discard).not.toHaveBeenCalled();
   expect(view.getByText(/will not undo a change/)).toBeDefined();
   f.read.mockImplementation(async () => null);
-  fireEvent.click(
-    view.getByRole("button", { name: "Stop retrying this change" }),
-  );
+  const stop = view.getByRole("button", { name: "Stop retrying this change" });
+  fireEvent.click(stop);
+  expect(stop.getAttribute("aria-busy")).toBe("true");
   await waitFor(() => expect(f.resolved).toHaveBeenCalledTimes(1));
   expect(f.discard).toHaveBeenCalledWith({
     organizationId: "org-a",

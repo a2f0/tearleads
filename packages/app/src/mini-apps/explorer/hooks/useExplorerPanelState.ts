@@ -247,7 +247,7 @@ function useExplorerUploadAndDocumentActions(
     domainScope: params.appData.state.domainScope,
     mergeDocumentSummary: params.mergeDocumentSummary,
   });
-  const { deleteDocument, purgeDocument } = useExplorerDocumentTrashActions({
+  const trashActions = useExplorerDocumentTrashActions({
     appData: params.appData,
     beginSelectionFollowUp,
     bumpDocumentListRevision: params.bumpDocumentListRevision,
@@ -261,12 +261,11 @@ function useExplorerUploadAndDocumentActions(
   return {
     consumeInitialDocumentEditing:
       initialDocumentEditing.consumeInitialDocumentEditing,
-    deleteDocument,
+    ...trashActions,
     documentVersionCopy,
     markDocumentStartsInEditMode:
       initialDocumentEditing.markDocumentStartsInEditMode,
     openInlineDocument,
-    purgeDocument,
     selectedDocumentStartsInEditMode,
     setDocumentIcon,
     uploadManager,

@@ -1,14 +1,9 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import { containerSyncTombstones } from "@tearleads/api-shared/schema";
 import {
-  type ContainerDirectGrant,
   computeContainerKekKeyringHash,
   type VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
-import { isContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerMutationResponse } from "@tearleads/validators/response";
-import { sql } from "drizzle-orm";
-import { servedAccessManifestBundleDigest } from "../../../../access/read/accessManifestBundleDigest";
 import { storeVerifiedAccessManifestInTransaction } from "../../../../access/write/accessManifestStore";
 import { storeVerifiedContainerKekStateInTransaction } from "../../../../access/write/containerKekStore";
 import {
@@ -21,6 +16,7 @@ import {
   userIdsForGrant,
   userIdsWithReadableAccessThroughPath,
 } from "../../containerPathUsers";
+import { upsertContainerTombstones } from "../../containerTombstones";
 import { createContainerWriterProjectionContext } from "../../writerProjection";
 import { markStoredContainerManifest } from "../../writerProjection/markStoredManifest";
 import {
@@ -37,22 +33,10 @@ import {
   manifestAdvanceChangesGrantsListing,
 } from "./grantsListing";
 import {
-  directGrantKey,
+  directGrantsMissingFrom,
   pruneAccessGrantTombstones,
 } from "./grantTombstonePruning";
-
-function removedDirectGrants(input: {
-  readonly manifest: VerifiedContainerAccessManifest;
-  readonly previousManifest: VerifiedContainerAccessManifest;
-}): ContainerDirectGrant[] {
-  const nextGrantKeys = new Set(
-    input.manifest.state.directGrants.map(directGrantKey),
-  );
-
-  return input.previousManifest.state.directGrants.filter(
-    (grant) => !nextGrantKeys.has(directGrantKey(grant)),
-  );
-}
+import { containerManifestAcknowledgement } from "./manifestAcknowledgement";
 
 async function removedGrantUserIds(input: {
   readonly executor: DatabaseTransaction;
@@ -61,7 +45,10 @@ async function removedGrantUserIds(input: {
 }): Promise<string[]> {
   const userIds = new Set<string>();
 
-  for (const grant of removedDirectGrants(input)) {
+  for (const grant of directGrantsMissingFrom(
+    input.manifest,
+    input.previousManifest,
+  )) {
     for (const userId of await userIdsForGrant({
       executor: input.executor,
       grant,
@@ -135,37 +122,19 @@ async function persistAccessRevocationTombstones(input: {
     executor,
     userIds: removedUserIds,
   });
-  if (revokedUserIds.length === 0) {
-    return;
-  }
 
-  const rowUpdates = {
-    depth: container.depth,
-    organizationId: manifest.state.organizationId,
-    parentId: container.parentId,
-    reason: "access_revoked" as const,
-    rootDiscoveryVisible: true,
-    updatedAt,
-  };
-  await executor
-    .insert(containerSyncTombstones)
-    .values(
-      revokedUserIds.map((userId) => ({
-        ...rowUpdates,
-        containerId: manifest.state.containerId,
-        userId,
-      })),
-    )
-    .onConflictDoUpdate({
-      target: [
-        containerSyncTombstones.userId,
-        containerSyncTombstones.containerId,
-      ],
-      set: {
-        ...rowUpdates,
-        rootDiscoveryVisible: sql`${containerSyncTombstones.rootDiscoveryVisible} or excluded.root_discovery_visible`,
-      },
-    });
+  await upsertContainerTombstones(executor, {
+    containerId: manifest.state.containerId,
+    removal: {
+      depth: container.depth,
+      organizationId: manifest.state.organizationId,
+      parentId: container.parentId,
+      reason: "access_revoked",
+      updatedAt,
+    },
+    rootDiscoveryVisible: () => true,
+    userIds: revokedUserIds,
+  });
 }
 
 function previousContainerPathDepth(input: {
@@ -220,36 +189,21 @@ async function persistMoveAccessLossTombstones(input: {
     return;
   }
 
-  const rowUpdates = {
-    depth: previousContainerPathDepth({
-      previousContainerPath,
-      previousManifest,
-    }),
-    organizationId: manifest.state.organizationId,
-    parentId: previousManifest.state.parentContainerId,
-    reason: "access_revoked" as const,
-    rootDiscoveryVisible: false,
-    updatedAt: input.updatedAt,
-  };
-  await executor
-    .insert(containerSyncTombstones)
-    .values(
-      inaccessibleUserIds.map((userId) => ({
-        ...rowUpdates,
-        containerId: manifest.state.containerId,
-        userId,
-      })),
-    )
-    .onConflictDoUpdate({
-      target: [
-        containerSyncTombstones.userId,
-        containerSyncTombstones.containerId,
-      ],
-      set: {
-        ...rowUpdates,
-        rootDiscoveryVisible: sql`${containerSyncTombstones.rootDiscoveryVisible} or excluded.root_discovery_visible`,
-      },
-    });
+  await upsertContainerTombstones(executor, {
+    containerId: manifest.state.containerId,
+    removal: {
+      depth: previousContainerPathDepth({
+        previousContainerPath,
+        previousManifest,
+      }),
+      organizationId: manifest.state.organizationId,
+      parentId: previousManifest.state.parentContainerId,
+      reason: "access_revoked",
+      updatedAt: input.updatedAt,
+    },
+    rootDiscoveryVisible: () => false,
+    userIds: inaccessibleUserIds,
+  });
 }
 
 async function kekAcknowledgementRecord(
@@ -405,24 +359,12 @@ export async function persistVerifiedMutation(
     });
   }
 
-  const systemSlot = isContainerSystemSlot(container.systemSlot)
-    ? container.systemSlot
-    : null;
-
   return {
-    ...(systemSlot ? { systemSlot } : {}),
-    bundleDigest: await servedAccessManifestBundleDigest(manifest),
-    containerId: manifest.state.containerId,
-    createdAt: container.createdAt.toISOString(),
-    organizationId: manifest.state.organizationId,
-    parentId: manifest.state.parentContainerId,
-    updatedAt: container.updatedAt.toISOString(),
-    eventHash: manifest.event.eventHash,
-    manifestHead: {
-      epoch: manifestHead.epoch,
-      manifestHash: manifestHead.manifestHash,
-      previousManifestHash: manifest.state.previousManifestHash,
-    },
+    ...(await containerManifestAcknowledgement(
+      container,
+      manifest,
+      manifestHead,
+    )),
     containerKek: await kekAcknowledgementRecord(storedKekState, keyring),
   };
 }

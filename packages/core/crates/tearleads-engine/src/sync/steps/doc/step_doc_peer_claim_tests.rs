@@ -11,7 +11,7 @@ use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, list_document_verified_attribution,
 };
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{DocumentRecord, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
     save_history_checkpoint_cas,
@@ -40,7 +40,7 @@ use crate::sync::steps::doc::step_doc::DocumentSyncStepMachine;
 use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
 use crate::sync::steps::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
 use crate::sync::{SyncError, hex_lower};
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, synced_document};
 
 const NOW_ISO: &str = "2026-12-16T00:00:00.000Z";
 const ORG_ID: &str = "org-scoped-1";
@@ -87,23 +87,10 @@ fn make_org_scoped_peer_claim_signer(
 
 fn make_doc_row(app_kind: &str, local_id: &str, doc_id: &str, vv: String) -> DocumentRecord {
     DocumentRecord {
-        app_kind: app_kind.to_owned(),
-        local_id: local_id.to_owned(),
-        document_id: Some(doc_id.to_owned()),
-        access_epoch: 1,
-        access_state_hash: None,
         effective_access_level: "admin".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
         snapshot_end_version: vv,
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
         updated_at: NOW_ISO.to_owned(),
+        ..synced_document(app_kind, local_id, doc_id)
     }
 }
 

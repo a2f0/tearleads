@@ -25,6 +25,7 @@ function createSwitcher(
       },
     ],
     selectIdentity: async () => {},
+    switching: false,
     ...overrides,
   };
 }
@@ -50,6 +51,18 @@ test("identity switcher shows the active fingerprint and selects another identit
 
   expect(selected).toEqual(["b".repeat(64)]);
   expect(view.queryByRole("listbox")).toBeNull();
+});
+
+test("identity switcher says that the identity is changing", () => {
+  const view = render(<IdentitySwitcher switcher={createSwitcher()} />);
+  expect(view.queryByRole("status")).toBeNull();
+
+  view.rerender(
+    <IdentitySwitcher
+      switcher={createSwitcher({ busy: true, switching: true })}
+    />,
+  );
+  expect(view.getByRole("status").textContent).toBe("Changing identity...");
 });
 
 test("identity switcher creates another identity from its footer", () => {

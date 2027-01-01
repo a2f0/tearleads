@@ -5,7 +5,7 @@ import type {
 } from "@tearleads/crypto";
 import type { ContainerMutationResponse } from "@tearleads/validators/response";
 import { assertOrganizationCanSync } from "../../../billing/organizationSyncEligibility";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../../organizations/readModel/readModelChanges";
+import { requireOrganizationReadModelHeadLock } from "../../../organizations/readModel/readModelChanges";
 import { createContainerWriterProjectionContext } from "../../writerProjection";
 import { loadKekCreationCitations } from "../../writerProjection/kekCreationCitations";
 import { ContainerMutationError } from "../errors";
@@ -368,14 +368,10 @@ export async function mutateContainerWithExecutorOutcome(
       manifest: initialArtifacts.manifest,
     });
     organizationId = initialArtifacts.manifest.state.organizationId;
-    const headLocked =
-      await lockOrganizationReadModelHeadForUpdateInTransaction(
-        context.executor,
-        organizationId,
-      );
-    if (!headLocked) {
-      throw new Error("Organization read-model cursor head is missing");
-    }
+    await requireOrganizationReadModelHeadLock(
+      context.executor,
+      organizationId,
+    );
   }
 
   // Initial verification establishes a trusted group/organization lock scope.

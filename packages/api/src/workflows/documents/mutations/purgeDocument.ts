@@ -21,7 +21,7 @@ import {
 } from "../../containers/writerProjection";
 import { assertOrganizationProfileDocumentUnbound } from "../../organizations/profiles/organizationProfileBindingInvariant";
 import { assertRosterProfileDocumentUnbound } from "../../organizations/profiles/rosterProfileBindingInvariant";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../organizations/readModel/readModelChanges";
+import { requireOrganizationReadModelHeadLock } from "../../organizations/readModel/readModelChanges";
 import { runPrincipalHistoryTransaction } from "../../principals/history/principalHistoryTransaction";
 import { loadPurgePolicyEvidence } from "../../principals/projection/purgePolicyEvidence";
 import { enqueueDocumentPurgeProofLeaf } from "../../transparency/activeLog";
@@ -236,14 +236,10 @@ async function resolveLockedPurgeAuthorization(input: {
     executor: input.executor,
     userId: input.userId,
   });
-  const organizationHeadLocked =
-    await lockOrganizationReadModelHeadForUpdateInTransaction(
-      input.executor,
-      candidateOrganizationId,
-    );
-  if (!organizationHeadLocked) {
-    throw new Error("Organization read-model cursor head is missing");
-  }
+  await requireOrganizationReadModelHeadLock(
+    input.executor,
+    candidateOrganizationId,
+  );
   // A manifest-head row disappears during purge, so it cannot serialize a
   // later replayed create on its own. This stable lock is shared with create.
   await lockDocumentLifecycleInTransaction(input.executor, input.documentId);

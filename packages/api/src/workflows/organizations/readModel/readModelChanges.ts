@@ -281,6 +281,20 @@ export async function lockOrganizationReadModelHeadForUpdateInTransaction(
   return true;
 }
 
+/** The same lock, for callers whose organization must have a head. */
+export async function requireOrganizationReadModelHeadLock(
+  tx: DatabaseTransaction,
+  organizationId: string,
+): Promise<void> {
+  if (
+    !(await lockOrganizationReadModelHeadForUpdateInTransaction(
+      tx,
+      organizationId,
+    ))
+  )
+    throw new Error("Organization read-model cursor head is missing");
+}
+
 const laneStampColumns = {
   directory: "directoryCursor",
   grants: "grantsCursor",

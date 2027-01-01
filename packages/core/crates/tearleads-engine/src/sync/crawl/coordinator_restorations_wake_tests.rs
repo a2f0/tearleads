@@ -410,11 +410,7 @@ fn native_document_lane_keeps_restored_marker_until_a_page_is_applied() {
     let mut ws = MockWs::new();
     let mut blobs = MemoryBlobStore::new();
     let mut rng = TestRng(0x41);
-    let mut exec = RecordingExecutor {
-        synced_docs: Vec::new(),
-        synced_attachments: Vec::new(),
-        fail_doc_id: None,
-    };
+    let mut exec = RecordingExecutor::default();
 
     // Tombstoned crawl skips HTTP (`pages_fetched == 0`, `applied_pages == 0`),
     // so the restored wake marker must NOT be consumed and doc-note stays backed off.

@@ -30,6 +30,7 @@ import {
 import { useSubscribeAction } from "../billing/useSubscribeAction";
 import type { CheckNativePurchaseEligibility } from "./nativePurchaseEligibility";
 import {
+  type BillingOptionsRetry,
   type BillingOptionsState,
   billingOptionsErrorLabel,
   emptyOptionsState,
@@ -38,7 +39,7 @@ import { useBillingUpdateSettlement } from "./useBillingUpdateSettlement";
 import { useNativeSubscriptionMove } from "./useNativeSubscriptionMove";
 import { useResolvedBillingOptions } from "./useResolvedBillingOptions";
 
-export interface BillingActions {
+export interface BillingActions extends BillingOptionsRetry {
   readonly purchaseAvailable: boolean;
   readonly nativeStore: NativeSubscriptionStore | null;
   readonly canSubscribe: boolean;
@@ -51,7 +52,6 @@ export interface BillingActions {
   readonly subscriptionMoveOpen: boolean;
   readonly startTrial: () => void;
   readonly subscribe: (option: SyncSubscriptionOption) => void;
-  readonly retryOptions: () => void;
   /** Starts the webhook-settlement poll after an embedded checkout succeeds. */
   readonly markActivationPending: () => void;
   readonly requestSubscriptionMove: () => void;
@@ -297,8 +297,8 @@ function projectBillingActions(input: {
   readonly canSubscribe: boolean;
   readonly options: ReadonlyArray<SyncSubscriptionOption>;
   readonly optionsErrorKind: BillingOptionsState["errorKind"];
+  readonly optionsRetry: BillingOptionsRetry;
   readonly purchases: PurchasesCapability;
-  readonly retryOptions: () => void;
   readonly subscriptionMove: ReturnType<typeof useNativeSubscriptionMove>;
 }): BillingActions {
   const busy = input.actionStateMatches ? input.actionState.busy : null;
@@ -322,7 +322,7 @@ function projectBillingActions(input: {
     subscriptionMoveOpen: input.subscriptionMove.open,
     startTrial: input.actions.startTrial,
     subscribe: input.actions.subscribe,
-    retryOptions: input.retryOptions,
+    ...input.optionsRetry,
     markActivationPending: input.actions.markActivationPending,
     requestSubscriptionMove: input.subscriptionMove.request,
     dismissSubscriptionMove: input.subscriptionMove.dismiss,
@@ -405,8 +405,8 @@ export function useBillingActions({
     actionStateMatches,
     optionsErrorKind,
     optionsMatch,
+    optionsRetry,
     purchaseCanSubscribe,
-    retryOptions,
   } = useResolvedBillingOptions({
     actionState,
     canSubscribe,
@@ -451,8 +451,8 @@ export function useBillingActions({
     canSubscribe: purchaseCanSubscribe,
     options: optionsMatch ? optionsState.options : [],
     optionsErrorKind,
+    optionsRetry,
     purchases,
-    retryOptions,
     subscriptionMove,
   });
 }

@@ -9,18 +9,13 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{
     HttpPort, HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort,
 };
-use tearleads_core::canonical::{
-    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
-};
+use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync::hex_lower;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{
-    ContainerCreatePlan, SyncLanePorts, derive_document_link_set_manifest_from_state,
-};
+use crate::sync::mutations::{ContainerCreatePlan, SyncLanePorts};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
@@ -233,32 +228,6 @@ pub(super) fn unavailable_doc_projection_response(doc_id: &str, error: &str) -> 
             }]
         }),
     )
-}
-
-pub(super) fn build_doc_link_set_manifest_bundle(req: &Value) -> (String, String, Value) {
-    let ev = &req["event"];
-    let body = &req["body"];
-    let ev_hash = hex_lower(&keying_domain_hash(
-        KeyingHashDomain::AccessEvent,
-        &parse_canonical_json(&serde_json::to_string(ev).unwrap()).unwrap(),
-    ));
-    let derived = derive_document_link_set_manifest_from_state(&json!({
-        "version": 1,
-        "documentId": ev["objectId"],
-        "organizationId": ev["organizationId"],
-        "epoch": 1,
-        "previousManifestHash": Value::Null,
-        "eventHash": ev_hash,
-        "linkedContainerIds": [body["containerId"]],
-    }))
-    .unwrap();
-    let full = json!({
-        "event": { "body": body, "event": ev, "eventHash": ev_hash },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
-    (ev_hash, derived.manifest_hash, full)
 }
 
 pub(super) fn handle_create_container_with_meta_http(

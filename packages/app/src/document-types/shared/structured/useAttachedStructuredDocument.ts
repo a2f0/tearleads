@@ -103,6 +103,7 @@ export function useStructuredDocumentAttachments(
     removeAttachment,
     replaceAttachment: replaceStoredAttachment,
     requestRemoteSync,
+    syncing,
   } = useDocument();
   const {
     attach: replaceAttachment,
@@ -155,6 +156,7 @@ export function useStructuredDocumentAttachments(
       engineClient,
     },
     slots,
+    syncing,
   };
 }
 

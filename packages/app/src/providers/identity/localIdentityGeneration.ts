@@ -1,6 +1,6 @@
 import type { EngineIdentityKeys, Tearleads } from "@tearleads/client-sdk";
 import { retryWhileDatabaseBusy } from "@tearleads/client-sdk/sqlite";
-import { type MutableRefObject, useCallback } from "react";
+import { type MutableRefObject, useCallback, useState } from "react";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 
 export interface GenerateKeyOptions {
@@ -99,7 +99,11 @@ export function useGenerateKey(input: {
   ) => Promise<void>;
   readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
   readonly tearleads: Tearleads;
-}): (options?: GenerateKeyOptions) => Promise<boolean> {
+}): {
+  generateKey: (options?: GenerateKeyOptions) => Promise<boolean>;
+  generatingKey: boolean;
+} {
+  const [runs, setRuns] = useState(0);
   const {
     clearDatabase,
     ensureIdentityDatabaseReady,
@@ -111,8 +115,10 @@ export function useGenerateKey(input: {
     tearleads,
   } = input;
 
-  return useCallback(
+  const generateKey = useCallback(
     async (options?: GenerateKeyOptions) => {
+      // A refused call changes no state: a caller that tries again on every
+      // render would otherwise never stop rendering.
       if (generationInFlight.current) {
         return false;
       }
@@ -120,6 +126,7 @@ export function useGenerateKey(input: {
       const generationId = generationIdRef.current + 1;
       generationIdRef.current = generationId;
       generationInFlight.current = true;
+      setRuns((count) => count + 1);
 
       try {
         return await installGeneratedIdentity(
@@ -148,6 +155,7 @@ export function useGenerateKey(input: {
         if (generationIdRef.current === generationId) {
           generationInFlight.current = false;
         }
+        setRuns((count) => count - 1);
       }
     },
     [
@@ -161,4 +169,5 @@ export function useGenerateKey(input: {
       tearleads,
     ],
   );
+  return { generateKey, generatingKey: runs > 0 };
 }

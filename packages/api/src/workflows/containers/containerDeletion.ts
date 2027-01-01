@@ -1,8 +1,5 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import {
-  containerSyncTombstones,
-  containers,
-} from "@tearleads/api-shared/schema";
+import { containers } from "@tearleads/api-shared/schema";
 import type { VerifiedContainerAccessManifest } from "@tearleads/crypto";
 import type { ContainerDeleteResponse } from "@tearleads/validators/response";
 import { and, eq, sql } from "drizzle-orm";
@@ -18,11 +15,12 @@ import { lockDocumentLifecycleInTransaction } from "../documents/mutations/docum
 import { teardownContainerMetadataDocument } from "../documents/mutations/purgeDocument";
 import {
   appendOrganizationReadModelChangeInTransaction,
-  lockOrganizationReadModelHeadForUpdateInTransaction,
+  requireOrganizationReadModelHeadLock,
 } from "../organizations/readModel/readModelChanges";
 import { enqueueContainerDeletePurgeProofLeaves } from "../transparency/activeLog";
 import type { CanonicalTransparencyLeaf } from "../transparency/leafTypes";
 import { userIdsByContainerPath } from "./containerPathUsers";
+import { upsertContainerTombstones } from "./containerTombstones";
 
 type DeleteContainerStatus = 400 | 403 | 404 | 409;
 
@@ -80,39 +78,18 @@ async function persistDeletedContainerTombstones(input: {
   readonly updatedAt: Date;
   readonly userIds: readonly string[];
 }): Promise<void> {
-  const userIds = uniqueSortedStrings(input.userIds);
-  if (userIds.length === 0) {
-    return;
-  }
-
-  const rowUpdates = {
-    depth: input.container.depth,
-    organizationId: input.container.organizationId,
-    parentId: input.container.parentId,
-    reason: "deleted" as const,
-    updatedAt: input.updatedAt,
-  };
-
-  await input.executor
-    .insert(containerSyncTombstones)
-    .values(
-      userIds.map((userId) => ({
-        ...rowUpdates,
-        containerId: input.container.id,
-        rootDiscoveryVisible: input.rootDiscoveryUserIds.has(userId),
-        userId,
-      })),
-    )
-    .onConflictDoUpdate({
-      target: [
-        containerSyncTombstones.userId,
-        containerSyncTombstones.containerId,
-      ],
-      set: {
-        ...rowUpdates,
-        rootDiscoveryVisible: sql`${containerSyncTombstones.rootDiscoveryVisible} or excluded.root_discovery_visible`,
-      },
-    });
+  await upsertContainerTombstones(input.executor, {
+    containerId: input.container.id,
+    removal: {
+      depth: input.container.depth,
+      organizationId: input.container.organizationId,
+      parentId: input.container.parentId,
+      reason: "deleted",
+      updatedAt: input.updatedAt,
+    },
+    rootDiscoveryVisible: (userId) => input.rootDiscoveryUserIds.has(userId),
+    userIds: uniqueSortedStrings(input.userIds),
+  });
 }
 
 async function deleteLeafContainerRow(input: {
@@ -229,13 +206,7 @@ export async function lockContainerDeletion(
   executor: DatabaseTransaction,
   { containerId, organizationId }: VerifiedContainerAccessManifest["state"],
 ): Promise<void> {
-  const headLocked = await lockOrganizationReadModelHeadForUpdateInTransaction(
-    executor,
-    organizationId,
-  );
-  if (!headLocked) {
-    throw new Error("Organization read-model cursor head is missing");
-  }
+  await requireOrganizationReadModelHeadLock(executor, organizationId);
   await lockAccessManifestHeadsForUpdate("container", [containerId], executor);
 }
 

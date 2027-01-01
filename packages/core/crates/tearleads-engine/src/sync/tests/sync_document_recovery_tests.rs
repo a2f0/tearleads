@@ -4,9 +4,8 @@ use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
-    append_history_updates, list_history_tail_updates, list_queued_history_updates,
-    save_history_checkpoint_cas,
+    DocumentHistoryCheckpoint, HistoryUpdateState, SettledTailOrigin, append_history_updates,
+    list_history_tail_updates, list_queued_history_updates, save_history_checkpoint_cas,
 };
 use tearleads_client::sync::settlement::MAX_CONSECUTIVE_REKEY_ONLY_PASSES;
 use tearleads_core::pqc::ml_dsa87_keygen;
@@ -35,7 +34,9 @@ use crate::sync::peer_rebase::{
     PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds, plan_peer_refusal_recovery,
 };
 use crate::sync::tail_settlement::{TailCompactionOutcome, compact_deferred_tail_cas};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_document_stub};
+use crate::test_support::{
+    FixedClock, TempTestDir, TestRng, open_chacha_db, seed_document_stub, settled_note_update,
+};
 
 #[test]
 fn peer_refusal_recovery_rebases_unsent_ops_relays_lost_history_and_rejects_forged_cuts() {
@@ -300,17 +301,13 @@ fn compact_deferred_tail_cas_returns_cas_conflict_when_checkpoint_revision_chang
     let delta = export_updates_since(&doc, Some(&base_vv)).unwrap();
     append_history_updates(
         &mut db,
-        &[DocumentHistoryUpdate {
-            id: "remote:settled-1".to_owned(),
-            app_kind: "notes".to_owned(),
-            local_id: "loc-cas".to_owned(),
-            update_data: encode_base64(&delta),
-            created_at: "2026-04-01T00:00:01Z".to_owned(),
-            state: HistoryUpdateState::SettledTail {
-                origin: SettledTailOrigin::Remote,
-                rekey_count: 0,
-            },
-        }],
+        &[settled_note_update(
+            SettledTailOrigin::Remote,
+            "remote:settled-1",
+            "loc-cas",
+            &delta,
+            "2026-04-01T00:00:01Z",
+        )],
     )
     .unwrap();
 

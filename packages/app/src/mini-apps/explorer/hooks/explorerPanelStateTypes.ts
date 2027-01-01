@@ -77,6 +77,8 @@ export interface ExplorerPanelState {
   // folder is already under Trash.
   moveContainerToTrash: (containerId: string) => Promise<unknown>;
   purgeRun: ExplorerPurgeRun;
+  /** A document is being deleted forever, which has no run of its own. */
+  purgingDocument: boolean;
   organizationNamesById: ReadonlyMap<string, string>;
   openInlineDocument: OpenInlineDocument;
   recoveryActions: ExplorerRecoveryActions;
@@ -192,6 +194,7 @@ export interface ExplorerModel {
   modalState: ExplorerPanelState["modalState"];
   moveContainerToTrash: ExplorerPanelState["moveContainerToTrash"];
   purgeRun: ExplorerPanelState["purgeRun"];
+  purgingDocument: ExplorerPanelState["purgingDocument"];
   organizationNamesById: ExplorerPanelState["organizationNamesById"];
   openInlineDocument: ExplorerPanelState["openInlineDocument"];
   peerUserId: string | null;

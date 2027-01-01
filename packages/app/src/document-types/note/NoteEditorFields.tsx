@@ -441,6 +441,7 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
             onToggleExpanded={drawer.toggleExpanded}
             onUploadAttachment={handleUploadAttachment}
             previewNotice={props.previewNotice}
+            syncing={props.syncing}
           />
         </div>
         <NoteAttachmentFileInput

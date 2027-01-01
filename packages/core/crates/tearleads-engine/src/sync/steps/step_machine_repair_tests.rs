@@ -10,7 +10,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpResponse};
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{DocumentRecord, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates, list_queued_history_updates,
 };
@@ -22,7 +22,7 @@ use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, synced_document};
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
@@ -186,23 +186,10 @@ pub(in crate::sync) fn seed_queued_doc(
     upsert_document(
         storage,
         &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: Some(doc_id.to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
             effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
             snapshot_end_version: encode_version_vector(&doc),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
             updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
+            ..synced_document("documents", local_id, doc_id)
         },
     )
     .unwrap();

@@ -13,7 +13,8 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 
 use super::sync_document_voids_tests::{
     WireUpdateTarget, build_encrypted_wire_update, make_apply_input, make_doc_auths,
-    make_single_dek, make_valid_note_update_bytes, make_writer_keys,
+    make_single_dek, make_valid_note_update_bytes, make_writer_keys, test_doc_lane_item,
+    test_lane_page_resp,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
@@ -286,24 +287,21 @@ fn same_page_older_unlink_preserves_relink_and_paginated_log_refuses_two_keyring
     let clock = FixedClock(1_765_000_000_000);
 
     // Same page lists doc-relink updated at 00:00:05Z AND an older unlink tombstone at 00:00:02Z.
-    let relink_page = json!({
-        "results": [{
-            "laneId": "docs:ctr-1",
-            "page": {
-                "items": [{
-                    "id": "doc-relink", "currentAccessEpoch": 2,
-                    "currentAccessStateHash": "2".repeat(64), "effectiveAccessLevel": "write",
-                    "linkedContainerIds": ["ctr-1"], "updateCount": 1,
-                    "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:05Z",
-                }],
-                "tombstones": [{
-                    "containerId": "ctr-1", "documentId": "doc-relink",
-                    "updatedAt": "2026-04-01T00:00:02Z",
-                }],
-                "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
+    let relink_page = test_lane_page_resp(
+        "docs:ctr-1",
+        &json!([test_doc_lane_item(
+            "doc-relink",
+            2,
+            "2",
+            "write",
+            &["ctr-1"],
+            "2026-04-01T00:00:05Z"
+        )]),
+        &json!([{
+            "containerId": "ctr-1", "documentId": "doc-relink",
+            "updatedAt": "2026-04-01T00:00:02Z",
+        }]),
+    );
     // Two-page DEK log carrying one sealedKeyring per page (2 across the whole fetch -> Protocol error).
     let log_p1 = json!({
         "documentId": "doc-kr",

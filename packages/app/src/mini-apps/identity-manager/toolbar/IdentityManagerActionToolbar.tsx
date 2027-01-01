@@ -5,7 +5,7 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 
 export type IdentityBusyState =
-  "authenticate" | "register" | "transition" | null;
+  "authenticate" | "generate" | "register" | "transition" | null;
 
 export interface IdentityActionToolbarProps {
   /** Replaces "Login" when signing in adds this install to the account. */
@@ -36,7 +36,7 @@ export function IdentityActionToolbar({
     <MiniAppToolbar wrap>
       {canGenerateKey && !hasSigningKeyPair && (
         <MiniAppButton disabled={identityBusy !== null} onClick={generateKey}>
-          Generate Key Pair
+          {identityBusy === "generate" ? "Generating..." : "Generate Key Pair"}
         </MiniAppButton>
       )}
       {canRegisterCurrentIdentity && (
@@ -44,7 +44,7 @@ export function IdentityActionToolbar({
           disabled={identityBusy !== null}
           onClick={() => void handleRegisterIdentity()}
         >
-          Register
+          {identityBusy === "register" ? "Registering..." : "Register"}
         </MiniAppButton>
       )}
       {canAuthenticate && (

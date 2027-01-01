@@ -14,8 +14,8 @@ import {
 } from "../organizations/organizationDescriptors";
 import { isCurrentOrganizationAdminAuthority } from "../organizations/principalPolicyExternalAuthority";
 import {
-  lockOrganizationReadModelHeadForUpdateInTransaction,
   lockOrganizationReadModelHeadInTransaction,
+  requireOrganizationReadModelHeadLock,
 } from "../organizations/readModel/readModelChanges";
 import type { OrganizationPolicyTarget } from "./principalPolicyAuthorityConstraints";
 import { PrincipalPolicyError } from "./shared";
@@ -197,13 +197,7 @@ export async function lockOrganizationReadModelForPolicyMutation(
       403,
     );
   }
-  const headLocked = await lockOrganizationReadModelHeadForUpdateInTransaction(
-    tx,
-    target.organizationId,
-  );
-  if (!headLocked) {
-    throw new Error("Organization read-model cursor head is missing");
-  }
+  await requireOrganizationReadModelHeadLock(tx, target.organizationId);
   const lockedTarget = await loadRosterSyncTargetForPrincipal({ input, tx });
   if (!lockedTarget || lockedTarget.organizationId !== target.organizationId) {
     throw policyTargetChanged();

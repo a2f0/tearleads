@@ -2,7 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { World } from "@tearleads/bob-and-alice/harness/world";
 import { runSeededChaosSequence } from "../harness/seededFaults";
 
-const DEFAULT_SMOKE_SEEDS = [1337, 2026] as const;
+// In seed 1 a refused edit is sent once its writer's access is back, and in seed
+// 4 a live device meets a damaged update. Both are right, and both failed once.
+const DEFAULT_SMOKE_SEEDS = [1337, 2026, 1, 4] as const;
 const DEFAULT_SMOKE_STEPS = 12;
 
 function parseEnvInt(name: string): number | null {

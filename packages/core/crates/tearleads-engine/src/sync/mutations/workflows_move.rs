@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
 
-use super::super::{SyncError, validate_path_segment};
+use super::super::SyncError;
 use super::ancestor_repair::{fetch_single_container_projection, projection_for_wrapping};
 use super::plan_helpers::read_projection_leaf_wire;
 use super::plan_move_recite::{
@@ -13,9 +13,7 @@ use super::plan_move_recite::{
 };
 use super::projection_verify::ContainerProjectionWire;
 use super::stale_levels::StaleLevels;
-use super::workflows::{
-    ContainerMutationContext, RotatedContainerResult, finish_rotation_workflow,
-};
+use super::workflows::{ContainerMutationContext, RotatedContainerResult, submit_rotation_plan};
 use crate::sync::crawl::places::places_parse::parse_signed_child_projection_places;
 use crate::sync::crawl::signed_places::assert_signed_child_place_is_known;
 use crate::sync::transport::lane_ports::SyncLanePorts;
@@ -226,9 +224,7 @@ where
             Ok(MovedContainerOutcome::AlreadyApplied(applied))
         }
         MovePlanOutcome::Plan(plan) => {
-            validate_path_segment(&plan.head.container_id, "containerId")?;
-            let endpoint = format!("/containers/{}/move", plan.head.container_id);
-            let rotated = finish_rotation_workflow(ports, &endpoint, *plan, ctx, known_keks)?;
+            let rotated = submit_rotation_plan(ports, "move", *plan, ctx, known_keks)?;
             Ok(MovedContainerOutcome::Moved(Box::new(rotated)))
         }
     }

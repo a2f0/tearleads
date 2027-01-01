@@ -6,9 +6,9 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
+use super::super::SyncError;
 use super::super::http::SyncHttpClient;
 use super::super::step_recipient_refresh::MutationPorts;
-use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::persist_acknowledged_container_recite_atomically;
 use super::ack_verify::{ContainerMutationAckWire, parse_and_verify_container_recite_ack};
 use super::codec::wraps_parse::ContainerProjectionSliceWire;
@@ -71,8 +71,7 @@ where
     )?;
     let plan =
         build_container_recite_plan(rng, projection, ctx.author, ctx.group_policies, ctx.now_iso)?;
-    validate_path_segment(&plan.head.container_id, "containerId")?;
-    let endpoint = format!("/containers/{}/recite", plan.head.container_id);
+    let endpoint = plan.head.endpoint("recite")?;
     let resp = client
         .post_json_verified(storage, &endpoint, Some(&plan.request), true)
         .map_err(classify_container_mutation_http_error)?;
@@ -172,8 +171,7 @@ pub(in crate::sync) fn plan_best_effort_recite<R: RngPort + ?Sized>(
             }
             Err(err) => return Err(err),
         };
-    validate_path_segment(&plan.head.container_id, "containerId")?;
-    let endpoint = format!("/containers/{}/recite", plan.head.container_id);
+    let endpoint = plan.head.endpoint("recite")?;
     Ok(Some((endpoint, plan)))
 }
 

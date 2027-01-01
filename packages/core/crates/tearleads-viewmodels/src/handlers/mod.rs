@@ -9,6 +9,7 @@ mod slices;
 mod slices_history;
 mod slices_queues;
 mod viewmodel;
+mod wire;
 
 use tearleads_proto::viewmodels::v1 as proto;
 use tearleads_proto::{DecodeError, dispatch_unary_rpc, require_rpc_method};

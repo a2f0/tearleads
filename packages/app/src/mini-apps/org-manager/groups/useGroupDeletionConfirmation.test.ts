@@ -21,7 +21,7 @@ function renderConfirmation() {
     initialProps: {
       canDeleteGroup: (candidate: OrganizationGroupSummary) =>
         !candidate.isBuiltin,
-      deleteGroup: (id: string) => {
+      deleteGroup: async (id: string) => {
         deleted.push(id);
       },
       groups: [group],
@@ -37,7 +37,7 @@ test("clears confirmation when its group leaves the current organization view", 
   expect(view.result.current.group).toEqual(group);
   const props = {
     canDeleteGroup: () => true,
-    deleteGroup: (id: string) => {
+    deleteGroup: async (id: string) => {
       view.deleted.push(id);
     },
     groups: [] as OrganizationGroupSummary[],
@@ -57,7 +57,7 @@ for (const blockedBy of ["mutation", "permissions"] as const) {
     act(() => view.result.current.request(group.groupId));
     view.rerender({
       canDeleteGroup: () => blockedBy !== "permissions",
-      deleteGroup: (id) => {
+      deleteGroup: async (id) => {
         view.deleted.push(id);
       },
       groups: [group],
@@ -71,3 +71,56 @@ for (const blockedBy of ["mutation", "permissions"] as const) {
     expect(view.result.current.group).toBeNull();
   });
 }
+
+test("stays open and busy until the deletion settles", async () => {
+  const held = Promise.withResolvers<void>();
+  const deleted: string[] = [];
+  const view = renderHook(useGroupDeletionConfirmation, {
+    initialProps: {
+      canDeleteGroup: () => true,
+      deleteGroup: (id: string) => {
+        deleted.push(id);
+        return held.promise;
+      },
+      groups: [group],
+      mutating: false,
+    },
+  });
+  act(() => view.result.current.request(group.groupId));
+  expect(view.result.current.deleting).toBe(false);
+  act(() => view.result.current.confirm());
+  expect(view.result.current.group).toEqual(group);
+  expect(view.result.current.deleting).toBe(true);
+
+  act(() => {
+    view.result.current.confirm();
+    view.result.current.cancel();
+  });
+  expect(deleted).toEqual([group.groupId]);
+  expect(view.result.current.deleting).toBe(true);
+
+  // A refused deletion leaves the group in place; its error is shown behind.
+  await act(async () => held.resolve());
+  expect(view.result.current.group).toBeNull();
+  expect(view.result.current.deleting).toBe(false);
+});
+
+test("a deletion left behind does not close the next confirmation", async () => {
+  const held = Promise.withResolvers<void>();
+  const props = {
+    canDeleteGroup: () => true,
+    deleteGroup: () => held.promise,
+    groups: [group],
+    mutating: false,
+  };
+  const view = renderHook(useGroupDeletionConfirmation, {
+    initialProps: props,
+  });
+  act(() => view.result.current.request(group.groupId));
+  act(() => view.result.current.confirm());
+  const other = { ...group, groupId: "group-2" };
+  view.rerender({ ...props, groups: [other] });
+  act(() => view.result.current.request(other.groupId));
+  await act(async () => held.resolve());
+  expect(view.result.current.group).toEqual(other);
+});

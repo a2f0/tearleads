@@ -55,6 +55,9 @@ export function IdentitySwitcher({
         placeholder="Identities"
         value={switcher.activeIdentityId ?? ""}
       />
+      {switcher.switching && (
+        <MiniAppStatus busy>Changing identity...</MiniAppStatus>
+      )}
       {switcher.error && (
         <MiniAppStatus role="alert" tone="error">
           {switcher.error}

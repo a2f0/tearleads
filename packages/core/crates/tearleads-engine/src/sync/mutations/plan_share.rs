@@ -5,27 +5,31 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::{StringMap, compare_canonical_strings};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::crypto_kek_wrap::derive_user_recipient_key_epoch_id;
-use super::super::document_write::random_uuid_v4;
 use super::ancestor_repair::carries_direct_grant;
 use super::author::{
-    AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
-    DerivedAccessManifestResult, GroupPrincipalPolicyRef, SignedAccessEventResult,
-    UserEncryptionTarget, derive_container_manifest_from_state, sign_access_event,
+    ContainerDirectGrantInput, ContainerMutationAuthor, GroupPrincipalPolicyRef,
+    UserEncryptionTarget,
 };
 use super::codec::plan_wire::DerivedStateWire;
-use super::plan_helpers::{ProjectionLeaf, read_projection_leaf_wire, sort_grants_and_heads};
+use super::plan_helpers::{
+    ProjectionLeaf, read_projection_leaf_wire, sort_grants_and_heads, sorted_by_fields,
+    without_grants_of, without_group_head,
+};
+use super::plan_sign::{
+    FolderChange, NextManifest, SignedFolderChange, assert_author_access, current_kek,
+};
 use super::projection_verify::ContainerProjectionWire;
 use super::stale_levels::StaleLevels;
 use super::wire_types::ContainerMutationPlanHead;
 use super::wraps::{
-    CallerUnwrapKeys, add_recipient_wrap, assert_author_access_on_projection,
-    build_container_group_wrap, build_container_user_wrap, unwrap_container_kek_path_for_mutation,
+    CallerUnwrapKeys, add_recipient_wrap, build_container_group_wrap, build_container_user_wrap,
+    unwrap_container_kek_path_for_mutation,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::trust::people_with_newer_keys::check_named_key;
@@ -127,14 +131,11 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     input: &ContainerSharePlanInput<'_>,
 ) -> Result<ContainerSharePlan, SyncError> {
     let leaf = read_projection_leaf_wire(input.projection)?;
-    let all_policies: Vec<GroupPrincipalPolicyRef> =
-        input.group_policies.values().cloned().collect();
-    assert_author_access_on_projection(
+    assert_author_access(
         input.projection,
-        &input.author.signer_user_id,
-        &input.author.organization_id,
+        input.author,
+        input.group_policies,
         ContainerAccessLevel::Admin,
-        &all_policies,
     )?;
     let stale = StaleLevels::compared_with(input.projection, input.group_policies)?;
     if !stale.newer_group_keys.is_empty() {
@@ -156,11 +157,7 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
         input.caller_keys,
         input.known_keks,
     )?;
-    let target_kek = unwrapped.get(leaf.key_epoch_id).ok_or_else(|| {
-        SyncError::ContainerKekTargetUnreachable {
-            container_id: leaf.container_id.to_owned(),
-        }
-    })?;
+    let target_kek = current_kek(&unwrapped, &leaf)?;
     // Whoever gets the first grant here could never rekey a folder above. Later
     // grants find the path current, as no rotation may leave it outdated.
     if !carries_direct_grant(input.projection) {
@@ -168,15 +165,14 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     }
 
     let spec = ShareRecipientSpec::from_recipient(input.recipient);
-    let (body, signed, next_epoch, derived) =
-        sign_and_derive_share(rng, &leaf, &spec, input.author, input.signed_at)?;
+    let change = sign_share(rng, &leaf, &spec, input.author, input.signed_at)?;
     let (new_wrap, new_user_recipient_key) = match input.recipient {
         ContainerShareRecipient::User { target, .. } => {
             input.checkpoints.check_target(target)?;
             let (wrap, urk, _) = build_container_user_wrap(
                 rng,
                 leaf.key_epoch_id,
-                &derived.manifest_hash,
+                &change.derived.manifest_hash,
                 target,
                 target_kek,
             )?;
@@ -187,7 +183,7 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             let (wrap, _) = build_container_group_wrap(
                 rng,
                 leaf.key_epoch_id,
-                &derived.manifest_hash,
+                &change.derived.manifest_hash,
                 policy,
                 target_kek,
             )?;
@@ -198,10 +194,7 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
         leaf: &leaf,
         spec: &spec,
         group_policies: input.group_policies,
-        next_epoch,
-        body,
-        signed,
-        derived,
+        change,
         new_wrap,
         new_user_recipient_key,
     })
@@ -266,21 +259,13 @@ impl<'a> ShareRecipientSpec<'a> {
     }
 }
 
-fn sign_and_derive_share<R: RngPort + ?Sized>(
+fn sign_share<R: RngPort + ?Sized>(
     rng: &mut R,
     leaf: &ProjectionLeaf<'_>,
     spec: &ShareRecipientSpec<'_>,
     author: &ContainerMutationAuthor,
     signed_at: &str,
-) -> Result<
-    (
-        Value,
-        SignedAccessEventResult,
-        u64,
-        DerivedAccessManifestResult,
-    ),
-    SyncError,
-> {
+) -> Result<SignedFolderChange, SyncError> {
     let body = crate::json_obj! {
         "eventType": "container.grant",
         "containerKeyEpochId": leaf.key_epoch_id,
@@ -289,40 +274,16 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
         "referencedPrincipalHead": &spec.ref_principal_head,
         "referencedUserDeviceHead": &spec.ref_user_head,
     };
-    let dep_hashes = leaf.unique_sorted_path_hashes(None)?;
-    let event_id = random_uuid_v4(rng)?;
-    let signed = sign_access_event(
-        rng,
-        &AccessEventSignInput {
-            object_kind: "container",
-            object_id: leaf.container_id,
-            organization_id: leaf.organization_id,
-            event_type: "container.grant",
-            previous_manifest_hash: Some(leaf.manifest_hash),
-            dependency_manifest_hashes: &dep_hashes,
-            body: &body,
-            event_id: &event_id,
-            signed_at,
-        },
-        author,
-    )?;
-
-    let mut next_grants: Vec<Value> = leaf
-        .direct_grants_json()
-        .into_iter()
-        .filter(|g| {
-            !(g.get("subjectType").and_then(Value::as_str) == Some(spec.subject_type)
-                && g.get("subjectId").and_then(Value::as_str) == Some(spec.subject_id))
-        })
-        .collect();
+    let mut next_grants = without_grants_of(
+        leaf.direct_grants_json(),
+        spec.subject_type,
+        spec.subject_id,
+    );
     next_grants.push(spec.grant_json.clone());
 
     let mut principal_heads = leaf.referenced_principal_heads_json();
     if !spec.ref_principal_head.is_null() {
-        principal_heads.retain(|h| {
-            !(h.get("principalType").and_then(Value::as_str) == Some("group")
-                && h.get("principalId").and_then(Value::as_str) == Some(spec.subject_id))
-        });
+        principal_heads = without_group_head(principal_heads, spec.subject_id);
         principal_heads.push(spec.ref_principal_head.clone());
     }
 
@@ -334,45 +295,40 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
     let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
         sort_grants_and_heads(next_grants, principal_heads, user_heads);
 
-    let next_epoch = leaf
-        .epoch
-        .checked_add(1)
-        .ok_or_else(|| SyncError::protocol("manifest epoch overflow"))?;
-    let derived = derive_container_manifest_from_state(&crate::json_obj! {
-        "version": 1,
-        "containerId": leaf.container_id,
-        "organizationId": leaf.organization_id,
-        "epoch": next_epoch,
-        "previousManifestHash": leaf.manifest_hash,
-        "eventHash": &signed.event_hash,
-        "parentContainerId": leaf.parent_id,
-        "parentManifestHash": leaf.parent_manifest_hash_json(),
-        "metadataDocumentId": leaf.metadata_document_id,
-        "systemSlot": leaf.system_slot,
-        "containerKeyEpochId": leaf.key_epoch_id,
-        "containerKeyPublicKey": leaf.key_public_key,
-        "directGrants": direct_grants,
-        "referencedPrincipalHeads": referenced_principal_heads,
-        "referencedUserDeviceHeads": referenced_user_device_heads,
-    })?;
-    Ok((body, signed, next_epoch, derived))
+    FolderChange {
+        leaf,
+        destination: None,
+        event_type: "container.grant",
+        author,
+        signed_at,
+    }
+    .sign(
+        rng,
+        body,
+        NextManifest {
+            parent_id: leaf.parent_id,
+            parent_manifest_hash: leaf.parent_manifest_hash_json(),
+            key_epoch_id: leaf.key_epoch_id,
+            key_public_key: leaf.key_public_key,
+            direct_grants: direct_grants.into(),
+            referenced_principal_heads: referenced_principal_heads.into(),
+            referenced_user_device_heads: referenced_user_device_heads.into(),
+        },
+    )
 }
 
 struct SharePlanParts<'a> {
     leaf: &'a ProjectionLeaf<'a>,
     spec: &'a ShareRecipientSpec<'a>,
     group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
-    next_epoch: u64,
-    body: Value,
-    signed: SignedAccessEventResult,
-    derived: DerivedAccessManifestResult,
+    change: SignedFolderChange,
     new_wrap: Value,
     new_user_recipient_key: Option<(&'a str, Value)>,
 }
 
 fn assemble_share_plan(parts: SharePlanParts<'_>) -> Result<ContainerSharePlan, SyncError> {
     let user_recipient_keys = collect_share_user_recipient_keys(
-        DerivedStateWire::from_derived(&parts.derived),
+        DerivedStateWire::from_derived(&parts.change.derived),
         parts.new_user_recipient_key,
     )?;
     let mut wraps = parts.leaf.current_wraps_json();
@@ -389,10 +345,10 @@ fn assemble_share_plan(parts: SharePlanParts<'_>) -> Result<ContainerSharePlan, 
         .collect_policy_refs(None, parts.group_policies, &extra_pol_slice);
 
     let request = crate::json_obj! {
-        "body": &parts.body,
+        "body": &parts.change.body,
         "containerManifestHistoryRefs": history_refs,
-        "event": &parts.signed.event,
-        "expectedManifestHash": &parts.derived.manifest_hash,
+        "event": &parts.change.signed.event,
+        "expectedManifestHash": &parts.change.derived.manifest_hash,
         "keyEpoch": &key_epoch,
         "keyring": Value::Null,
         "parentKekRef": parent_kek_ref,
@@ -404,23 +360,12 @@ fn assemble_share_plan(parts: SharePlanParts<'_>) -> Result<ContainerSharePlan, 
         "wraps": &wraps,
     };
     let head = ContainerMutationPlanHead {
-        container_id: parts.leaf.container_id.to_owned(),
-        organization_id: parts.leaf.organization_id.to_owned(),
-        parent_id: parts.leaf.parent_id.map(str::to_owned),
-        metadata_document_id: parts.leaf.metadata_document_id.to_owned(),
-        system_slot: parts.leaf.system_slot.map(str::to_owned),
-        epoch: parts.next_epoch,
-        event_hash: parts.signed.event_hash,
-        manifest_hash: parts.derived.manifest_hash,
-        body: parts.body,
-        event: parts.signed.event,
-        manifest: parts.derived.manifest,
-        state: parts.derived.state,
         key_epoch: Some(key_epoch),
-        keyring: None,
         previous_keyring,
         wraps,
-        effective_access_level: "admin".to_owned(),
+        ..parts
+            .change
+            .into_head(parts.leaf, parts.leaf.parent_id, "admin")
     };
     Ok(ContainerSharePlan { head, request })
 }
@@ -455,12 +400,8 @@ fn collect_share_user_recipient_keys(
             )));
         }
     }
-    let mut values: Vec<Value> = by_user.into_values().collect();
-    tearleads_core::canonical::sort_stable_by(&mut values, |a, b| {
-        compare_canonical_strings(
-            a.get("userId").and_then(Value::as_str).unwrap_or_default(),
-            b.get("userId").and_then(Value::as_str).unwrap_or_default(),
-        )
-    });
-    Ok(values)
+    Ok(sorted_by_fields(
+        by_user.into_values().collect(),
+        &["userId"],
+    ))
 }

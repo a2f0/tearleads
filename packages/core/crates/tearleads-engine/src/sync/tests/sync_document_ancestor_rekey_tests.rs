@@ -10,8 +10,8 @@ use super::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
-    make_ctx, make_root_plan, signer_keys_for,
+    ContainerCtxBundle, DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request,
+    authed_mock_client, make_root_plan,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
     push_note_with_heal, queue_local_note_update, sync_ok_resp, test_pull_frontier,
@@ -219,21 +219,12 @@ fn document_push_heal_actually_rekeys_stale_ancestor_refetches_and_heals() {
     let mut rng = SplitMixRng(0xFEED_0000_0000_0009);
     let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
-    let caller_keys = alice.caller_keys();
-    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
+    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (alice, ctx) = (&bundle.alice, bundle.ctx());
     let (stale_mid, doc) = build_stale_mid_and_doc(
         crypto,
         &mut rng,
-        &alice,
+        alice,
         &root.writer_projection,
         ctx.now_iso,
     );

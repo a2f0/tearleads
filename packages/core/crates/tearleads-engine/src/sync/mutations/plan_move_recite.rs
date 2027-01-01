@@ -8,23 +8,20 @@ use tearleads_core::keying::enums::ContainerAccessLevel;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::SyncError;
-use super::super::document_write::random_uuid_v4;
-use super::author::{
-    AccessEventSignInput, ContainerMutationAuthor, GroupPrincipalPolicyRef,
-    derive_container_manifest_from_state, sign_access_event,
-};
+use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::codec::plan_wire::DirectGrantsWire;
 use super::plan_helpers::{ProjectionLeaf, read_projection_leaf_wire, sort_grants_and_heads};
 use super::plan_kek_rotate::{mint_and_seal_rotated_kek, refresh_user_device_heads_for_input};
 use super::plan_rekey::{
     ContainerRotationPlan, ContainerRotationPlanInput, MoveDestination, RotationFinalizeInput,
-    finalize_rotation_plan,
+    RotationPlace, finalize_rotation_plan,
 };
+use super::plan_sign::{FolderChange, NextManifest, assert_author_access, current_kek};
 use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{
     ContainerMutationPlanHead, MAX_CONTAINER_PATH_LENGTH, MAX_CONTAINER_RECITATION_EPOCH,
 };
-use super::wraps::{assert_author_access_on_projection, unwrap_container_kek_path_for_mutation};
+use super::wraps::unwrap_container_kek_path_for_mutation;
 
 /// Replay result when a move has already been committed under the destination parent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,21 +84,17 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
         }));
     }
     validate_move_invariants(&leaf, &dest)?;
-    let all_policies: Vec<GroupPrincipalPolicyRef> =
-        input.group_policies.values().cloned().collect();
-    assert_author_access_on_projection(
+    assert_author_access(
         source_wire,
-        &input.author.signer_user_id,
-        &input.author.organization_id,
+        input.author,
+        input.group_policies,
         ContainerAccessLevel::Admin,
-        &all_policies,
     )?;
-    assert_author_access_on_projection(
+    assert_author_access(
         dest_projection,
-        &input.author.signer_user_id,
-        &input.author.organization_id,
+        input.author,
+        input.group_policies,
         ContainerAccessLevel::Write,
-        &all_policies,
     )?;
     let unwrapped = unwrap_container_kek_path_for_mutation(
         crypto,
@@ -115,12 +108,14 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
         input.caller_keys,
         &unwrapped,
     )?;
-    let pred_kek = unwrapped_all.get(leaf.key_epoch_id).ok_or_else(|| {
-        SyncError::ContainerKekTargetUnreachable {
-            container_id: leaf.container_id.to_owned(),
-        }
-    })?;
-    let rotated = mint_and_seal_rotated_kek(crypto, rng, source_wire, &leaf, pred_kek, None)?;
+    let rotated = mint_and_seal_rotated_kek(
+        crypto,
+        rng,
+        source_wire,
+        &leaf,
+        current_kek(&unwrapped_all, &leaf)?,
+        None,
+    )?;
 
     let prev_grants = leaf.direct_grants_json();
     // `container.move` preserves `referencedPrincipalHeads` unchanged (matching
@@ -153,14 +148,16 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
             event_type: "container.move",
             body,
             rotated,
-            new_parent_id: Some(dest.container_id),
-            new_parent_manifest_hash: Some(dest.manifest_hash),
-            parent_target: Some(dest.as_parent()?),
+            place: RotationPlace {
+                parent_id: Some(dest.container_id),
+                parent_manifest_hash: Some(dest.manifest_hash),
+                parent_target: Some(dest.as_parent()?),
+                destination: Some(MoveDestination {
+                    leaf: &dest,
+                    projection: dest_projection,
+                }),
+            },
             unwrapped_keks: &unwrapped_all,
-            destination: Some(MoveDestination {
-                leaf: &dest,
-                projection: dest_projection,
-            }),
             direct_grants,
             referenced_principal_heads,
             referenced_user_device_heads,
@@ -191,87 +188,49 @@ pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
             "Container re-citation history budget is exhausted",
         )));
     }
-    let all_policies: Vec<GroupPrincipalPolicyRef> = group_policies.values().cloned().collect();
-    assert_author_access_on_projection(
+    assert_author_access(
         projection,
-        &author.signer_user_id,
-        &author.organization_id,
+        author,
+        group_policies,
         ContainerAccessLevel::Admin,
-        &all_policies,
     )?;
     let body = crate::json_obj! {
         "eventType": "container.recite",
         "containerKeyEpochId": leaf.key_epoch_id,
         "containerKeyPublicKey": leaf.key_public_key,
     };
-    let dep_hashes = leaf.unique_sorted_path_hashes(None)?;
-    let event_id = random_uuid_v4(rng)?;
-    let signed = sign_access_event(
-        rng,
-        &AccessEventSignInput {
-            object_kind: "container",
-            object_id: leaf.container_id,
-            organization_id: leaf.organization_id,
-            event_type: "container.recite",
-            previous_manifest_hash: Some(leaf.manifest_hash),
-            dependency_manifest_hashes: &dep_hashes,
-            body: &body,
-            event_id: &event_id,
-            signed_at,
-        },
+    let change = FolderChange {
+        leaf: &leaf,
+        destination: None,
+        event_type: "container.recite",
         author,
+        signed_at,
+    }
+    .sign(
+        rng,
+        body,
+        NextManifest {
+            parent_id: leaf.parent_id,
+            parent_manifest_hash: leaf.parent_manifest_hash_json(),
+            key_epoch_id: leaf.key_epoch_id,
+            key_public_key: leaf.key_public_key,
+            direct_grants: leaf.state_field_or_empty_array("directGrants"),
+            referenced_principal_heads: leaf.state_field_or_empty_array("referencedPrincipalHeads"),
+            referenced_user_device_heads: leaf
+                .state_field_or_empty_array("referencedUserDeviceHeads"),
+        },
     )?;
-    let next_epoch = leaf
-        .epoch
-        .checked_add(1)
-        .ok_or_else(|| SyncError::protocol("manifest epoch overflow"))?;
-    let derived = derive_container_manifest_from_state(&crate::json_obj! {
-        "version": 1,
-        "containerId": leaf.container_id,
-        "organizationId": leaf.organization_id,
-        "epoch": next_epoch,
-        "previousManifestHash": leaf.manifest_hash,
-        "eventHash": &signed.event_hash,
-        "parentContainerId": leaf.parent_id,
-        "parentManifestHash": leaf.parent_manifest_hash_json(),
-        "metadataDocumentId": leaf.metadata_document_id,
-        "systemSlot": leaf.system_slot,
-        "containerKeyEpochId": leaf.key_epoch_id,
-        "containerKeyPublicKey": leaf.key_public_key,
-        "directGrants": leaf.state_field_or_empty_array("directGrants"),
-        "referencedPrincipalHeads": leaf.state_field_or_empty_array("referencedPrincipalHeads"),
-        "referencedUserDeviceHeads": leaf.state_field_or_empty_array("referencedUserDeviceHeads"),
-    })?;
     let request = crate::json_obj! {
-        "body": &body,
-        "event": &signed.event,
-        "expectedManifestHash": &derived.manifest_hash,
+        "body": &change.body,
+        "event": &change.signed.event,
+        "expectedManifestHash": &change.derived.manifest_hash,
         "previousContainerPathRefs": leaf.path_refs()?,
         "previousManifestRef": leaf.manifest_ref()?,
         "principalPolicyRefs": leaf.collect_policy_refs(None, group_policies, &[]),
     };
     let expected_path_pins = leaf.collect_path_pins()?;
-    let head = ContainerMutationPlanHead {
-        container_id: leaf.container_id.to_owned(),
-        organization_id: leaf.organization_id.to_owned(),
-        parent_id: leaf.parent_id.map(str::to_owned),
-        metadata_document_id: leaf.metadata_document_id.to_owned(),
-        system_slot: leaf.system_slot.map(str::to_owned),
-        epoch: next_epoch,
-        event_hash: signed.event_hash,
-        manifest_hash: derived.manifest_hash,
-        body,
-        event: signed.event,
-        manifest: derived.manifest,
-        state: derived.state,
-        key_epoch: None,
-        keyring: None,
-        previous_keyring: None,
-        wraps: Vec::new(),
-        effective_access_level: "admin".to_owned(),
-    };
     Ok(ContainerRecitePlan {
-        head,
+        head: change.into_head(&leaf, leaf.parent_id, "admin"),
         request,
         expected_path_pins,
     })

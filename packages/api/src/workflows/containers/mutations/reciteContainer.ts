@@ -1,14 +1,12 @@
 import type { ApiDatabase } from "@tearleads/api-shared/postgres";
 import type { VerifiedContainerAccessManifest } from "@tearleads/crypto";
-import { isContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerReciteRequest } from "@tearleads/validators/request";
 import type { ContainerReciteResponse } from "@tearleads/validators/response";
-import { servedAccessManifestBundleDigest } from "../../../access/read/accessManifestBundleDigest";
 import { storeVerifiedAccessManifestInTransaction } from "../../../access/write/accessManifestStore";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
 import {
   appendOrganizationReadModelChangeInTransaction,
-  lockOrganizationReadModelHeadForUpdateInTransaction,
+  requireOrganizationReadModelHeadLock,
 } from "../../organizations/readModel/readModelChanges";
 import { enqueueContainerManifestTransparencyLeaf } from "../../transparency/activeLog";
 import { createContainerWriterProjectionContext } from "../writerProjection";
@@ -24,6 +22,7 @@ import {
   verifyMutationEvent,
 } from "./shared/events";
 import { assertVerifiedContainerGrantReferencesValid } from "./shared/groupReferences";
+import { containerManifestAcknowledgement } from "./shared/manifestAcknowledgement";
 import {
   assertCurrentContainerPath,
   assertManifestHeadCurrent,
@@ -133,23 +132,7 @@ async function persistRecitation(
       lanes: ["grants"],
     });
   }
-  return {
-    ...(isContainerSystemSlot(container.systemSlot)
-      ? { systemSlot: container.systemSlot }
-      : {}),
-    bundleDigest: await servedAccessManifestBundleDigest(manifest),
-    containerId: manifest.state.containerId,
-    organizationId: manifest.state.organizationId,
-    parentId: manifest.state.parentContainerId,
-    createdAt: container.createdAt.toISOString(),
-    updatedAt: container.updatedAt.toISOString(),
-    eventHash: manifest.event.eventHash,
-    manifestHead: {
-      epoch: manifestHead.epoch,
-      manifestHash: manifestHead.manifestHash,
-      previousManifestHash: manifest.state.previousManifestHash,
-    },
-  };
+  return containerManifestAcknowledgement(container, manifest, manifestHead);
 }
 
 export async function runReciteContainerWorkflow(
@@ -170,14 +153,10 @@ export async function runReciteContainerWorkflow(
         executor,
         manifest: initial,
       });
-      if (
-        !(await lockOrganizationReadModelHeadForUpdateInTransaction(
-          executor,
-          initial.state.organizationId,
-        ))
-      ) {
-        throw new Error("Organization read-model cursor head is missing");
-      }
+      await requireOrganizationReadModelHeadLock(
+        executor,
+        initial.state.organizationId,
+      );
       // Match other container mutations: verify mutable heads and authority
       // again after assertVerifiedContainerGrantReferencesValid acquired the
       // group locks and the organization-head lock above completed the scope.

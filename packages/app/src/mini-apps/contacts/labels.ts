@@ -9,6 +9,7 @@ export const CONTACTS_LABELS = {
   emptyState: "No contacts imported yet.",
   firstNameField: "First name",
   importContactAction: "Add by Identity Link",
+  importContactBusy: "Verifying identity and adding the contact...",
   importContactSubmitAction: "Verify and Add",
   lastNameField: "Last name",
   loadingState: "Loading contacts...",

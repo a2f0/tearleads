@@ -129,6 +129,39 @@ fn document_dek_keyring_and_predecessor_bridge_match_ts_kat_and_refuse_tampering
     assert!(open_document_dek_predecessor_bridge(&crypto, &bad_comm, &dek3).is_err());
 }
 
+fn kat_blob_header(base_iv: &[u8], byte_length: u64) -> BlobEnvelopeV2Header {
+    BlobEnvelopeV2Header {
+        blob_id: "blob-kat-1".to_owned(),
+        byte_length,
+        chunk_count: 1,
+        chunk_size: BLOB_CHUNK_SIZE_BYTES,
+        content_key_epoch: 1,
+        content_record_id: "rec-kat-1".to_owned(),
+        encryption_suite: "aes-256-gcm".to_owned(),
+        iv: encode_canonical_base64(base_iv),
+        metadata_hash: "f".repeat(64),
+        nonce_domain_hash: "1".repeat(64),
+    }
+}
+
+/// What authenticates the only chunk of a blob with `byte_length` bytes.
+fn kat_blob_chunk_aad(byte_length: u64) -> Vec<u8> {
+    blob_content_record_chunk_aad(&BlobChunkAadInput {
+        organization_id: "org-kat-1",
+        blob_id: "blob-kat-1",
+        content_key_epoch: 1,
+        content_record_id: "rec-kat-1",
+        chunk_count: 1,
+        chunk_index: 0,
+        chunk_plaintext_byte_length: byte_length,
+        chunk_size: BLOB_CHUNK_SIZE_BYTES,
+        metadata_hash: &"f".repeat(64),
+        nonce_domain_hash: &"1".repeat(64),
+        plaintext_byte_length: byte_length,
+    })
+    .unwrap()
+}
+
 #[test]
 fn blob_v2_crypto_and_record_key_match_typescript_kat() {
     let base_iv =
@@ -138,34 +171,9 @@ fn blob_v2_crypto_and_record_key_match_typescript_kat() {
         hex_lower(&derive_blob_chunk_iv(&base_iv, 5)),
         TS_BLOB_CHUNK_IV_5_HEX
     );
-    let hdr = encode_blob_envelope_v2_header(&BlobEnvelopeV2Header {
-        blob_id: "blob-kat-1".to_owned(),
-        byte_length: 1024,
-        chunk_count: 1,
-        chunk_size: BLOB_CHUNK_SIZE_BYTES,
-        content_key_epoch: 1,
-        content_record_id: "rec-kat-1".to_owned(),
-        encryption_suite: "aes-256-gcm".to_owned(),
-        iv: encode_canonical_base64(&base_iv),
-        metadata_hash: "f".repeat(64),
-        nonce_domain_hash: "1".repeat(64),
-    })
-    .unwrap();
+    let hdr = encode_blob_envelope_v2_header(&kat_blob_header(&base_iv, 1024)).unwrap();
     assert_eq!(encode_canonical_base64(&hdr), TS_BLOB_HEADER_B64);
-    let b_aad = blob_content_record_chunk_aad(&BlobChunkAadInput {
-        organization_id: "org-kat-1",
-        blob_id: "blob-kat-1",
-        content_key_epoch: 1,
-        content_record_id: "rec-kat-1",
-        chunk_count: 1,
-        chunk_index: 0,
-        chunk_plaintext_byte_length: 1024,
-        chunk_size: BLOB_CHUNK_SIZE_BYTES,
-        metadata_hash: &"f".repeat(64),
-        nonce_domain_hash: &"1".repeat(64),
-        plaintext_byte_length: 1024,
-    })
-    .unwrap();
+    let b_aad = kat_blob_chunk_aad(1024);
     assert_eq!(String::from_utf8(b_aad).unwrap(), TS_BLOB_AAD);
 
     // Real TS KAT for derive_blob_content_record_key: decrypt a chunk encrypted by
@@ -173,20 +181,7 @@ fn blob_v2_crypto_and_record_key_match_typescript_kat() {
     let blob_rec_key =
         derive_blob_content_record_key(&[0x99_u8; 32], "org-kat-1", "blob-kat-1", 1, "rec-kat-1")
             .unwrap();
-    let blob_chunk_aad = blob_content_record_chunk_aad(&BlobChunkAadInput {
-        organization_id: "org-kat-1",
-        blob_id: "blob-kat-1",
-        content_key_epoch: 1,
-        content_record_id: "rec-kat-1",
-        chunk_count: 1,
-        chunk_index: 0,
-        chunk_plaintext_byte_length: 17,
-        chunk_size: BLOB_CHUNK_SIZE_BYTES,
-        metadata_hash: &"f".repeat(64),
-        nonce_domain_hash: &"1".repeat(64),
-        plaintext_byte_length: 17,
-    })
-    .unwrap();
+    let blob_chunk_aad = kat_blob_chunk_aad(17);
     let ts_blob_ct =
         decode_canonical_base64("WeNOfpdqT3BV97+scgF6yWCNxdOUSowrFGDCo3zoQQAY").unwrap();
     let opened_chunk = PureRustBulkCrypto
@@ -195,18 +190,7 @@ fn blob_v2_crypto_and_record_key_match_typescript_kat() {
     assert_eq!(opened_chunk, b"blob-chunk-secret");
 
     // Reject integers above JS MAX_SAFE_INTEGER (2^53 - 1) rather than losing precision.
-    let overflow_hdr = BlobEnvelopeV2Header {
-        blob_id: "blob-kat-1".to_owned(),
-        byte_length: MAX_SAFE_JS_INTEGER + 1,
-        chunk_count: 1,
-        chunk_size: BLOB_CHUNK_SIZE_BYTES,
-        content_key_epoch: 1,
-        content_record_id: "rec-kat-1".to_owned(),
-        encryption_suite: "aes-256-gcm".to_owned(),
-        iv: encode_canonical_base64(&base_iv),
-        metadata_hash: "f".repeat(64),
-        nonce_domain_hash: "1".repeat(64),
-    };
+    let overflow_hdr = kat_blob_header(&base_iv, MAX_SAFE_JS_INTEGER + 1);
     assert!(encode_blob_envelope_v2_header(&overflow_hdr).is_err());
 }
 

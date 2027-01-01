@@ -1,16 +1,15 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import {
-  accessManifestContainerGrantProjection,
-  accessManifestDocumentLinkProjection,
-  accessManifestHeads,
-  containers,
-} from "@tearleads/api-shared/schema";
+import { containers } from "@tearleads/api-shared/schema";
 import { MAX_CONTAINER_PATH_LENGTH } from "@tearleads/validators/util";
 import { inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getCurrentContainerKeyEpochPins } from "../../../../access/read/containerKekStore";
 import { uuidValue } from "../../../../utils/postgresSql";
 import { ContainerMutationError, descendantRekeysRequired } from "../errors";
+import {
+  directlyGrantedContainersSql,
+  multiLinkedContainersSql,
+} from "./carriedRekeySeedSql";
 import { assertDescendantRekeysWritable } from "./descendantRekeyAccess";
 
 const ancestryRowSchema = z.object({
@@ -106,35 +105,10 @@ async function loadClosureSeeds(
 ): Promise<Array<{ readonly id: string; readonly includeSelf: boolean }>> {
   const result = await executor.execute(sql`
     select c.id as id, false as include_self
-    from ${accessManifestHeads} head
-    inner join ${accessManifestContainerGrantProjection} grant_row
-      on grant_row.manifest_hash = head.manifest_hash
-     and grant_row.container_id = head.object_id
-    inner join ${containers} c
-      on c.id = head.object_id
-    where head.organization_id = ${uuidValue(organizationId)}
-      and head.object_kind = 'container'
-      and c.organization_id = ${uuidValue(organizationId)}
-      and c.depth >= ${shallowest + 2}
+    ${directlyGrantedContainersSql(organizationId, shallowest + 2)}
     union
     select c.id as id, true as include_self
-    from ${accessManifestHeads} head
-    inner join ${accessManifestDocumentLinkProjection} link
-      on link.manifest_hash = head.manifest_hash
-     and link.document_id = head.object_id
-    inner join ${containers} c
-      on c.id = link.container_id
-    where head.organization_id = ${uuidValue(organizationId)}
-      and head.object_kind = 'document'
-      and c.organization_id = ${uuidValue(organizationId)}
-      and c.depth >= ${shallowest + 1}
-      and exists (
-        select 1
-        from ${accessManifestDocumentLinkProjection} sibling
-        where sibling.manifest_hash = head.manifest_hash
-          and sibling.document_id = head.object_id
-          and sibling.container_id <> link.container_id
-      )
+    ${multiLinkedContainersSql(organizationId, shallowest + 1)}
   `);
   const seeds: Array<{ readonly id: string; readonly includeSelf: boolean }> =
     [];

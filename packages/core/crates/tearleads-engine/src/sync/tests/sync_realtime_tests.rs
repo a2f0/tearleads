@@ -1,15 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
+use tearleads_client::ports::{HttpPort, PortError, WebSocketFrame, WebSocketPort, WebSocketState};
 use tearleads_client::subsystems::containers::TreeCatchUpStatus;
 use tearleads_client::sync::catchup::CatchUpState;
 
 use super::sync_transport_tests::{ScriptedHttp, authed_client};
-use crate::sync::http::{LoginWsTicket, SessionContext};
+use crate::sync::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use crate::sync::realtime::{
-    InterestContainerNode, RealtimeConnectionState, RealtimeController, RealtimeOutcomeKind,
-    select_declared_root_ids,
+    InterestContainerNode, RealtimeConnectionState, RealtimeController, RealtimeEffects,
+    RealtimeOutcomeKind, select_declared_root_ids,
 };
 use crate::test_support::FixedClock;
 
@@ -86,23 +86,74 @@ fn select_declared_root_ids_prioritizes_top_level_and_caps_at_256() {
     }
 }
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add() {
-    let clock = FixedClock(10_000);
-    let mut http = ScriptedHttp::new(vec![]);
-    let mut client = authed_client(&mut http, &clock);
+pub(crate) fn root_node(id: &str) -> InterestContainerNode {
+    InterestContainerNode {
+        id: id.to_owned(),
+        parent_id: None,
+        root_lane_member: true,
+    }
+}
+
+/// The session of someone who got a ticket for the socket when they signed in.
+fn sign_in_with_ticket<H: HttpPort + ?Sized>(
+    client: &mut SyncHttpClient<'_, H, FixedClock>,
+    clock: &FixedClock,
+    ticket: &str,
+) {
     client
         .set_session(SessionContext {
             user_id: "user-test".to_owned(),
             token: "tok-test".to_owned(),
             issued_at_ms: clock.0,
             login_ws_ticket: Some(LoginWsTicket {
-                ticket: "ws-tkt-1".to_owned(),
+                ticket: ticket.to_owned(),
                 issued_at_ms: clock.0,
             }),
         })
         .unwrap();
+}
+
+/// Opens the socket, and returns the folders that are then declared on it.
+pub(crate) fn declare(
+    rt: &mut RealtimeController,
+    ws: &mut MockWs,
+    nodes: &[InterestContainerNode],
+) -> Value {
+    let sent_before = ws.sent_frames.len();
+    ws.mark_open();
+    rt.on_socket_open(ws, nodes, true).unwrap();
+    assert_eq!(ws.sent_frames.len(), sent_before + 1);
+    serde_json::from_str(&ws.sent_frames[sent_before]).unwrap()
+}
+
+/// The server confirms a declaration of `ctr-1`, and names the revision of the
+/// memberships that it holds.
+pub(crate) fn acknowledge(
+    rt: &mut RealtimeController,
+    ws: &mut MockWs,
+    nodes: &[InterestContainerNode],
+    declaration: &Value,
+    memberships_revision: Option<&str>,
+) -> RealtimeEffects {
+    let mut ack = json!({
+        "type": "known_containers_ack",
+        "declarationId": declaration["declarationId"],
+        "containerIds": ["ctr-1"],
+    });
+    if let Some(revision) = memberships_revision {
+        ack["organizationMembershipsRevision"] = json!(revision);
+    }
+    rt.on_ws_frame(ws, &WebSocketFrame::Text(ack.to_string()), nodes, true)
+        .unwrap()
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add() {
+    let clock = FixedClock(10_000);
+    let mut http = ScriptedHttp::new(vec![]);
+    let mut client = authed_client(&mut http, &clock);
+    sign_in_with_ticket(&mut client, &clock, "ws-tkt-1");
 
     let mut ws = MockWs::new();
     let mut rt = RealtimeController::new();
@@ -112,18 +163,7 @@ fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add(
 
     // Socket opens while tree_ready == false -> MUST hold initial known_containers!
     ws.mark_open();
-    let nodes_v1 = vec![
-        InterestContainerNode {
-            id: "ctr-1".to_owned(),
-            parent_id: None,
-            root_lane_member: true,
-        },
-        InterestContainerNode {
-            id: "ctr-2".to_owned(),
-            parent_id: None,
-            root_lane_member: true,
-        },
-    ];
+    let nodes_v1 = vec![root_node("ctr-1"), root_node("ctr-2")];
     rt.on_socket_open(&mut ws, &nodes_v1, false).unwrap();
     assert_eq!(ws.sent_frames.len(), 0);
     assert!(matches!(
@@ -161,18 +201,7 @@ fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add(
     assert_eq!(rt.tree_catch_up_status(), TreeCatchUpStatus::Owed);
 
     // Incremental change (drop ctr-2, add ctr-3) MUST send remove strictly BEFORE add!
-    let nodes_v2 = vec![
-        InterestContainerNode {
-            id: "ctr-1".to_owned(),
-            parent_id: None,
-            root_lane_member: true,
-        },
-        InterestContainerNode {
-            id: "ctr-3".to_owned(),
-            parent_id: None,
-            root_lane_member: true,
-        },
-    ];
+    let nodes_v2 = vec![root_node("ctr-1"), root_node("ctr-3")];
     rt.sync_interest(&mut ws, &nodes_v2, true).unwrap();
     assert_eq!(ws.sent_frames.len(), 3);
     let rm_msg: Value = serde_json::from_str(&ws.sent_frames[1]).unwrap();
@@ -292,44 +321,13 @@ fn reconnect_crawl_tags_ignore_stale_finishes_and_advance_backoff_on_retry() {
     let clock = FixedClock(10_000);
     let mut http = ScriptedHttp::new(vec![]);
     let mut client = authed_client(&mut http, &clock);
-    client
-        .set_session(SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-test".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: Some(LoginWsTicket {
-                ticket: "ws-tkt-tag".to_owned(),
-                issued_at_ms: clock.0,
-            }),
-        })
-        .unwrap();
+    sign_in_with_ticket(&mut client, &clock, "ws-tkt-tag");
     let mut ws = MockWs::new();
     let mut rt = RealtimeController::new();
     let _ = rt.connect_if_due(&mut client, &mut ws, 10_000).unwrap();
-    ws.mark_open();
-    let nodes = vec![InterestContainerNode {
-        id: "ctr-1".to_owned(),
-        parent_id: None,
-        root_lane_member: true,
-    }];
-    rt.on_socket_open(&mut ws, &nodes, true).unwrap();
-    let decl: Value = serde_json::from_str(&ws.sent_frames[0]).unwrap();
-    let decl_id = decl["declarationId"].as_str().unwrap();
-    let _ = rt
-        .on_ws_frame(
-            &mut ws,
-            &WebSocketFrame::Text(
-                json!({
-                    "type": "known_containers_ack",
-                    "declarationId": decl_id,
-                    "containerIds": ["ctr-1"],
-                })
-                .to_string(),
-            ),
-            &nodes,
-            true,
-        )
-        .unwrap();
+    let nodes = vec![root_node("ctr-1")];
+    let decl = declare(&mut rt, &mut ws, &nodes);
+    let _ = acknowledge(&mut rt, &mut ws, &nodes, &decl, None);
 
     let crawl1 = rt.record_reconnect_crawl_started();
     let stale_crawl2 = rt.record_reconnect_crawl_started();
@@ -394,17 +392,7 @@ fn connect_if_due_backs_off_when_ws_ticket_fails_url_construction() {
     let clock = FixedClock(10_000);
     let mut http = ScriptedHttp::new(vec![]);
     let mut client = authed_client(&mut http, &clock);
-    client
-        .set_session(SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-test".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: Some(LoginWsTicket {
-                ticket: "bad ticket\n".to_owned(),
-                issued_at_ms: clock.0,
-            }),
-        })
-        .unwrap();
+    sign_in_with_ticket(&mut client, &clock, "bad ticket\n");
     let mut ws = MockWs::new();
     let mut rt = RealtimeController::new();
     assert!(rt.connect_if_due(&mut client, &mut ws, 10_000).is_err());
@@ -430,54 +418,18 @@ fn disconnect_reconnect_and_re_ack_before_crawl_settles_preserves_catch_up_wait_
     let mut client = authed_client(&mut http, &clock);
     let mut ws = MockWs::new();
     let mut rt = RealtimeController::new();
-    let nodes = vec![InterestContainerNode {
-        id: "ctr-1".to_owned(),
-        parent_id: None,
-        root_lane_member: true,
-    }];
+    let nodes = vec![root_node("ctr-1")];
 
     // Connection 1 acknowledges (wait_id = 1, CatchUpState::AwaitingCrawl(wait_id=1)).
     assert!(rt.connect_if_due(&mut client, &mut ws, 10_000).unwrap());
-    ws.mark_open();
-    rt.on_socket_open(&mut ws, &nodes, true).unwrap();
-    let d1: Value = serde_json::from_str(&ws.sent_frames[0]).unwrap();
-    let _ = rt
-        .on_ws_frame(
-            &mut ws,
-            &WebSocketFrame::Text(
-                json!({
-                    "type": "known_containers_ack",
-                    "declarationId": d1["declarationId"],
-                    "containerIds": ["ctr-1"],
-                })
-                .to_string(),
-            ),
-            &nodes,
-            true,
-        )
-        .unwrap();
+    let d1 = declare(&mut rt, &mut ws, &nodes);
+    let _ = acknowledge(&mut rt, &mut ws, &nodes, &d1, None);
 
     // Disconnect BEFORE crawl settles, then reconnect and re-ack!
     rt.on_socket_close(11_000);
     assert!(rt.connect_if_due(&mut client, &mut ws, 12_000).unwrap());
-    ws.mark_open();
-    rt.on_socket_open(&mut ws, &nodes, true).unwrap();
-    let d2: Value = serde_json::from_str(&ws.sent_frames[1]).unwrap();
-    let _ = rt
-        .on_ws_frame(
-            &mut ws,
-            &WebSocketFrame::Text(
-                json!({
-                    "type": "known_containers_ack",
-                    "declarationId": d2["declarationId"],
-                    "containerIds": ["ctr-1"],
-                })
-                .to_string(),
-            ),
-            &nodes,
-            true,
-        )
-        .unwrap();
+    let d2 = declare(&mut rt, &mut ws, &nodes);
+    let _ = acknowledge(&mut rt, &mut ws, &nodes, &d2, None);
 
     // Root crawl completes on connection 2 -> MUST settle CatchUpState::AwaitingCrawl -> AwaitingTurn!
     let crawl_id = rt.record_reconnect_crawl_started();

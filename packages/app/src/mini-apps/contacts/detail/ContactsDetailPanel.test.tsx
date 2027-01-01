@@ -58,6 +58,7 @@ function createContactsDetailPanelProps(
       removeContactAddress: async () => undefined,
     },
     getContactDocumentStore: () => null,
+    importing: false,
     canCreate: false,
     canImport: false,
     createDraftContact: async () => undefined,

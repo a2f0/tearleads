@@ -7,9 +7,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
 use tearleads_core::verification::KeyingVerificationCode;
 
-use super::sync_container_query_helpers::{
-    LinkedDocPairFixture, build_linked_public_path_doc_projection, build_single_root_doc_projection,
-};
+use super::sync_container_query_helpers::{LinkedDocPairFixture, build_single_root_doc_projection};
 use super::sync_container_stale_projection_helpers::rekeyed;
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, DynamicMockHttp, SplitMixRng, UserActor, alice_bob_root,
@@ -117,13 +115,7 @@ fn forged_linked_public_path_key_epoch_refused() {
     let mut fx = LinkedDocPairFixture::new(109, 0xD00D_0000_0000_0003, 14_000);
 
     // Dishonest server claims containerKeyEpoch = 99 on an epoch-1 linked public path.
-    let (_, forged_proj) = build_linked_public_path_doc_projection(
-        &mut fx.rng,
-        (&fx.alice, &fx.bob),
-        (&fx.root, &fx.other),
-        99,
-        fx.now,
-    );
+    let (_, forged_proj) = fx.linked_projection(99);
     assert!(matches!(
         push_stale_heal_for_actor(
             &mut fx.rng,
