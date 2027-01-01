@@ -125,10 +125,12 @@ export async function openExplorerContactsTable(
     { timeout },
   );
   fireEvent.click(getExplorerContainerItem(explorerWindow, "Contacts"));
-  const tableElement = await explorer.findByRole(
+  await explorer.findByRole(
     "table",
     { name: "Items in Contacts" },
     { timeout },
   );
-  return { explorer, explorerWindow, table: within(tableElement) };
+  const getTable = () =>
+    within(explorer.getByRole("table", { name: "Items in Contacts" }));
+  return { explorer, explorerWindow, getTable };
 }

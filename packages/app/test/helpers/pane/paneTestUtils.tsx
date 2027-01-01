@@ -436,6 +436,12 @@ export {
   getPaneStatusText,
 };
 
+export async function renderBootedPane(): Promise<RenderResult> {
+  const view = renderPane();
+  await generateIdentityAndWaitForDb(view);
+  return view;
+}
+
 export async function generateIdentityAndWaitForDb(
   view: ReturnType<typeof renderPane>,
 ) {

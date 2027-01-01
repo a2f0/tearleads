@@ -4,23 +4,16 @@ import invariant from "invariant";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
-  generateIdentityAndWaitForDb,
   getExplorerContainerItem,
   listExplorerNoteItems,
   openExplorer,
   openExplorerNewStructuredDocumentRoute,
   openNotes,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-  renderPane,
+  renderBootedPane,
 } from "../../../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-async function renderBootedPane() {
-  const view = renderPane();
-  await generateIdentityAndWaitForDb(view);
-  return view;
-}
 
 async function createNoteFromExplorer(explorer: HTMLElement, text: string) {
   await openExplorerNewStructuredDocumentRoute(explorer);

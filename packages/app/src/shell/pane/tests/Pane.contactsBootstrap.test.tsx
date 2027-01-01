@@ -214,13 +214,10 @@ test(
     await generateIdentityAndWaitForDb(view);
     await registerAndWaitForUserId(view);
 
-    const { table: contactsTable } = await openExplorerContactsTable(
-      view,
-      10_000,
-    );
+    const { getTable } = await openExplorerContactsTable(view, 10_000);
     await waitFor(
       () => {
-        expect(contactsTable.getByRole("button", { name: "You" })).toBeTruthy();
+        expect(getTable().getByRole("button", { name: "You" })).toBeTruthy();
       },
       { timeout: 10_000 },
     );

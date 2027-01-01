@@ -47,10 +47,10 @@ test(
     });
     fireEvent.click(contacts.getByRole("button", { name: "Done" }));
 
-    const { explorer, explorerWindow, table } =
+    const { explorer, explorerWindow, getTable } =
       await openExplorerContactsTable(view);
     fireEvent.contextMenu(
-      await table.findByRole("button", { name: "Address owner" }),
+      await getTable().findByRole("button", { name: "Address owner" }),
     );
     const menu = view.baseElement.querySelector<HTMLElement>(".menu");
     if (!menu) throw new Error("Expected the Explorer row menu.");

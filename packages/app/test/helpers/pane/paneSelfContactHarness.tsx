@@ -38,13 +38,12 @@ export function useSelfContactProbeBase(): SelfContactProbeBase {
 export async function createContactAndAssertPersisted(
   contacts: ReturnType<typeof useContacts>,
   firstName: string,
-  failureMessage = "Ordinary contact was not persisted",
 ): Promise<string> {
   let contactId: string | null = null;
   await act(async () => {
     contactId = await contacts.createContact({ firstName });
   });
-  invariant(contactId, failureMessage);
+  invariant(contactId, `Contact "${firstName}" was not persisted`);
   return contactId;
 }
 

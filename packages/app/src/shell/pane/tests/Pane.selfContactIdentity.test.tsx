@@ -198,7 +198,6 @@ test.each([false, true])(
       const id = await createContactAndAssertPersisted(
         current().contacts,
         "Late admission",
-        "Contact was not persisted",
       );
       const beforeContainerId = await readDocumentContainerId(
         activeClient(),

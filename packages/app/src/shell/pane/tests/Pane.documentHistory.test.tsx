@@ -84,9 +84,11 @@ async function openContactHistory() {
   fireEvent.click(contacts.getByRole("button", { name: "Done" }));
   fireEvent.click(contacts.getByRole("button", { name: "Close window" }));
 
-  const { explorer, explorerWindow, table } =
+  const { explorer, explorerWindow, getTable } =
     await openExplorerContactsTable(view);
-  fireEvent.click(await table.findByRole("button", { name: "History owner" }));
+  fireEvent.click(
+    await getTable().findByRole("button", { name: "History owner" }),
+  );
   await waitFor(() =>
     expect(explorerWindow.textContent).toContain("99 Queen Street"),
   );

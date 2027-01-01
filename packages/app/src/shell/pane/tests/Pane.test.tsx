@@ -20,6 +20,7 @@ import {
   openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+  renderBootedPane,
   renderPane,
   waitForPaneRuntimeToSettle,
 } from "../../../../test/helpers/pane/paneTestUtils";
@@ -86,12 +87,6 @@ async function assertManualNetworkOverride(
   await expectNetworkStatus(view, input.restoredPattern, input.restoredAbsent);
 }
 
-async function renderBootedPane() {
-  const view = renderPane();
-  await generateIdentityAndWaitForDb(view);
-  return view;
-}
-
 async function renderRegisteredPane() {
   useTestApiAppHandlers();
   const view = await renderBootedPane();
@@ -113,10 +108,10 @@ async function expectSingleSelfContact(contactsWindow: HTMLElement) {
 async function expectExplorerSelfContactYou(
   view: ReturnType<typeof renderPane>,
 ) {
-  const { table } = await openExplorerContactsTable(view);
+  const { getTable } = await openExplorerContactsTable(view);
   await waitFor(
     () => {
-      expect(table.getByRole("button", { name: "You" })).toBeTruthy();
+      expect(getTable().getByRole("button", { name: "You" })).toBeTruthy();
     },
     { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
   );
