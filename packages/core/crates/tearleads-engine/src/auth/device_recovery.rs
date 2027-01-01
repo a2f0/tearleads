@@ -16,8 +16,8 @@ use zeroize::Zeroizing;
 use super::copy_zeroized_secrets;
 use super::device_enrollment::{EnrollmentRowSpec, RootKeyMaterial, build_enrollment_row};
 use super::device_keys::UserDeviceDescriptor;
-use super::device_pairing_types::JoinedDevice;
 use super::device_recovery_enroll::{RecoveryEnrollInput, enroll_recovered_device};
+use super::joined_device::JoinedDevice;
 use crate::sync::SyncError;
 use crate::sync::auth::{
     AuthenticateOptions, AuthenticatedSession, TwoFactorCredential, authenticate_with_signing_key,

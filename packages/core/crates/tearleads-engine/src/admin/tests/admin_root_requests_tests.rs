@@ -231,12 +231,30 @@ fn root_requests_leave_out_what_is_absent_or_empty() {
         search: Some(""),
         ..PLAIN
     };
-    for requests in [CORE, OPS] {
-        for asked in [&PLAIN, &empty] {
-            let (_, paths) = requests.exchange(asked);
-            assert!(paths.iter().all(|path| !path.contains('?')), "{paths:?}");
-        }
-    }
+    let [mut core, ops] = [CORE, OPS].map(|requests| {
+        let (answers, paths) = requests.exchange(&PLAIN);
+        assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+        assert_eq!(paths.len(), answers.len());
+        assert!(paths.iter().all(|path| !path.contains('?')), "{paths:?}");
+        paths
+    });
+    let (answers, paths) = OPS.exchange(&empty);
+    assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+    assert_eq!(paths, ops);
+
+    // The list of pending blob deletions refuses an empty cursor and asks nothing.
+    let blobs = 8;
+    let mut responses = scripted_root_core_responses();
+    responses.remove(blobs);
+    core.remove(blobs);
+    let (mut answers, paths) = CORE.exchange_with(responses, &empty);
+    let refused = answers.remove(blobs).unwrap_err().to_string();
+    assert!(
+        refused.contains("cursor must be 1..=512 bytes"),
+        "{refused}"
+    );
+    assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+    assert_eq!(paths, core);
 }
 
 #[test]
@@ -304,6 +322,8 @@ fn root_answers_with_unknown_words_are_refused() {
             seats,
             "invalid seatSync condition",
         );
+        let role = "invalid RevenueCat event role 'gone'";
+        assert_refused(OPS, 4, "/events/0/role", json!("gone"), role);
     }
 }
 

@@ -15,7 +15,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use super::auth_device_enrollment_tests::gen_root_keys;
 use crate::auth::device_enrollment::RootKeyMaterial;
-use crate::auth::device_pairing_types::JoinedDevice;
+use crate::auth::joined_device::JoinedDevice;
 use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 

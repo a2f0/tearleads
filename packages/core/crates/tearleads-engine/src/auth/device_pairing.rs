@@ -32,12 +32,12 @@ pub use super::device_pairing_approver::{
 };
 pub use super::device_pairing_replace::{is_unknown_sign_in_key, require_stored_device_unknown};
 use super::device_pairing_replace::{lists_stored_device, withdraw_paired_device};
-use super::device_pairing_types::JoinedDevice;
 pub use super::device_pairing_types::{
     ApprovedPairingPayload, DevicePairingPollOutcome, FinishedDevicePairing, InitiatorPairingEvent,
     InitiatorPairingSession, InitiatorPairingState, PAIRING_STATUS_TOKEN_HEADER,
     transition_initiator_pairing,
 };
+use super::joined_device::JoinedDevice;
 use super::{
     canonical_domain_bytes, canonical_obj, canonical_u64, copy_zeroized_secrets,
     is_lower_hex_of_len, req_str, send_unauthenticated_json,
