@@ -255,6 +255,18 @@ export function encodeDomainPayload(
 }
 
 /**
+ * Canonical JSON of `{ domain, payload }` as UTF-8, for the domains the core
+ * does not frame: what a seal authenticates as additional data, a key
+ * derivation takes as its info, or a device signs.
+ */
+export function keyingDomainBytes(
+  domain: string,
+  payload: KeyingCanonicalJson,
+): Uint8Array<ArrayBuffer> {
+  return TEXT_ENCODER.encode(serializeKeyingCanonicalJson({ domain, payload }));
+}
+
+/**
  * Canonical JSON of `value`: object keys in UTF-16 code unit order, strings
  * and numbers as `JSON.stringify` spells them, and no whitespace.
  */

@@ -1,13 +1,7 @@
-import { useId, useRef } from "react";
 import {
-  MiniAppActions,
-  MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalForm,
+  MiniAppFormDialog,
   MiniAppModalHighlight,
-  MiniAppModalPanel,
   MiniAppStatus,
-  useModalEscapeAndFocusRestore,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
 import {
@@ -68,43 +62,25 @@ export function WriteQueueConfirmDialog(params: {
   /** Of a held place: the verified signed folder path to confirm sending to. */
   verifiedPath?: string | undefined;
 }) {
-  const titleId = useId();
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  useModalEscapeAndFocusRestore(params.onCancel, cancelButtonRef);
   const copy = getConfirmDialogCopy(
     params.mode,
     params.returnPath,
     params.verifiedPath,
   );
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        role="dialog"
-        aria-labelledby={titleId}
-        aria-modal="true"
-      >
-        <MiniAppModalForm
-          onSubmit={(event) => {
-            event.preventDefault();
-            params.onConfirm();
-          }}
-        >
-          <h2 id={titleId}>{copy.title}</h2>
-          <MiniAppStatus>
-            <MiniAppModalHighlight>{params.name}</MiniAppModalHighlight>
-            {" — "}
-            {copy.body}
-          </MiniAppStatus>
-          <MiniAppActions>
-            <MiniAppButton ref={cancelButtonRef} onClick={params.onCancel}>
-              {copy.dismiss}
-            </MiniAppButton>
-            <MiniAppButton type="submit" variant="danger">
-              {copy.action}
-            </MiniAppButton>
-          </MiniAppActions>
-        </MiniAppModalForm>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+    <MiniAppFormDialog
+      cancelLabel={copy.dismiss}
+      onCancel={params.onCancel}
+      onSubmit={params.onConfirm}
+      submitLabel={copy.action}
+      submitVariant="danger"
+      title={copy.title}
+    >
+      <MiniAppStatus>
+        <MiniAppModalHighlight>{params.name}</MiniAppModalHighlight>
+        {" — "}
+        {copy.body}
+      </MiniAppStatus>
+    </MiniAppFormDialog>
   );
 }

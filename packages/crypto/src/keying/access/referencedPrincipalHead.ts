@@ -1,7 +1,7 @@
 import type { ArtifactJson } from "../core/artifactJson";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { containerKeyingClient } from "../core/containerKeyingClient";
-import { recordArtifactBound } from "../core/coreKeying";
+import { outcomeValue, recordArtifactBound } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { compareCanonicalStrings } from "../core/shared";
 import { KeyingVerificationError } from "../core/verificationError";
@@ -22,9 +22,7 @@ export function normalizeReferencedPrincipalHead(
   const { outcome } = containerKeyingClient.normalizeReferencedPrincipalHead({
     head: encodeArtifactJson(value, HEAD_BOUND),
   });
-  return outcome.case === "value"
-    ? principalHeadFromValue(outcome.value)
-    : throwCoreRefusal(outcome.value);
+  return principalHeadFromValue(outcomeValue(outcome));
 }
 
 export function referencedPrincipalKey(

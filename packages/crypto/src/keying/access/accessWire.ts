@@ -191,6 +191,9 @@ export function userDeviceHeadFromValue(
   };
 }
 
+/** What an event accepted on no signature, or on another key's, would be. */
+export const UNSIGNED_EVENT = "an access event without its signer's signature";
+
 /** An access event the core normalized, without its signature. */
 export function unsignedEventFromValue(value: EventValue): UnsignedAccessEvent {
   return {

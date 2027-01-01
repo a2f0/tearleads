@@ -1,11 +1,11 @@
 import { MAX_USER_DEVICE_LABEL_BYTES } from "@tearleads/validators/util";
+import { keyingDomainBytes } from "../core/canonical";
 import { throwVerification } from "../core/shared";
 import {
   decodeUtf8OrNull,
   openDeviceField,
   readSealedDeviceField,
   sealDeviceField,
-  sealedDeviceFieldAad,
 } from "./sealedDeviceField";
 import { deriveUserDeviceLabelKey } from "./userKeyEpoch";
 
@@ -15,7 +15,7 @@ function additionalData(input: {
   readonly userId: string;
   readonly deviceId: string;
 }): Uint8Array {
-  return sealedDeviceFieldAad("tearleads.user-device-label.aad", {
+  return keyingDomainBytes("tearleads.user-device-label.aad", {
     version: 1,
     userId: input.userId,
     deviceId: input.deviceId,

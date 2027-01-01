@@ -6,17 +6,21 @@ import {
 } from "@tearleads/validators/util";
 import { bytesToHex, hexToBytes } from "../../primitives/hex";
 import {
-  AES_GCM_TAG_BYTES,
+  AES_256_KEY_BYTES,
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
 import { encodeArtifactJson } from "../core/artifactJson";
-import {
-  computeKeyingDomainHash,
-  serializeKeyingCanonicalJson,
-} from "../core/canonical";
+import { computeKeyingDomainHash, keyingDomainBytes } from "../core/canonical";
 import { containerKeyingClient } from "../core/containerKeyingClient";
 import { digestHex, recordArtifactBound } from "../core/coreKeying";
+import { createKeyReuseCheck } from "../core/distinctKeys";
+import {
+  assertKeyRecordLayout,
+  decodeKeyRecords,
+  encodeKeyRecords,
+  KEY_RECORDS_FORMAT_VERSION,
+} from "../core/keyRecords";
 import { throwVerification } from "../core/shared";
 import { asDouble } from "../documentContentKey/documentContentKeyWire";
 import {
@@ -37,8 +41,6 @@ import {
 } from "./containerKekTypes";
 import { acceptedText, answerRecord, readOnce } from "./containerKekWire";
 
-const TEXT_ENCODER = new TextEncoder();
-
 /*
  * A sealed keyring is normalized, hashed, and held to its length by
  * `@tearleads/core` (`keying/container/kek/keyring.rs`). Sealing and opening
@@ -46,25 +48,22 @@ const TEXT_ENCODER = new TextEncoder();
  */
 
 /**
- * Sealed-keyring plaintext layout, fixed width by construction:
- * an 8-byte header (u32 BE format version, u32 BE entry count) followed by one
- * 64-byte record per predecessor epoch in ascending epoch order (32-byte
- * material-id hash, 32-byte key material). Entry ordinal i therefore IS key
- * epoch i + 1, and the sealed byte length for key epoch n is an equality,
- * never a bound. The arithmetic lives in @tearleads/validators so request
- * and response guards share it.
+ * The plaintext is laid out as `keyRecords.ts` says, each record named by the
+ * hash in its epoch's material id. The arithmetic lives in
+ * @tearleads/validators so request and response guards share it.
  */
-export const CONTAINER_KEK_KEYRING_FORMAT_VERSION = 1;
+export const CONTAINER_KEK_KEYRING_FORMAT_VERSION = KEY_RECORDS_FORMAT_VERSION;
 export const CONTAINER_KEK_KEYRING_HEADER_BYTES =
   SEALED_CONTAINER_KEK_KEYRING_HEADER_BYTES;
 export const CONTAINER_KEK_KEYRING_ENTRY_BYTES =
   SEALED_CONTAINER_KEK_KEYRING_ENTRY_BYTES;
 
-if (SEALED_CONTAINER_KEK_KEYRING_AEAD_OVERHEAD_BYTES !== AES_GCM_TAG_BYTES) {
-  throw new Error(
-    "Container KEK keyring wire overhead does not match the AES-GCM tag size",
-  );
-}
+assertKeyRecordLayout("Container KEK keyring", {
+  headerBytes: CONTAINER_KEK_KEYRING_HEADER_BYTES,
+  entryBytes: CONTAINER_KEK_KEYRING_ENTRY_BYTES,
+  keyBytes: AES_256_KEY_BYTES,
+  aeadOverheadBytes: SEALED_CONTAINER_KEK_KEYRING_AEAD_OVERHEAD_BYTES,
+});
 
 /**
  * The length of a keyring sealed at `keyEpoch`, which holds one entry for
@@ -83,17 +82,12 @@ function keyringAdditionalData(input: {
   containerId: string;
   containerKeyEpochId: string;
 }): Uint8Array<ArrayBuffer> {
-  return TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.container-kek-keyring.aad",
-      payload: {
-        version: 1,
-        sealingSuite: CONTAINER_KEK_KEYRING_SEAL_SUITE,
-        containerId: input.containerId,
-        containerKeyEpochId: input.containerKeyEpochId,
-      },
-    }),
-  );
+  return keyingDomainBytes("tearleads.container-kek-keyring.aad", {
+    version: 1,
+    sealingSuite: CONTAINER_KEK_KEYRING_SEAL_SUITE,
+    containerId: input.containerId,
+    containerKeyEpochId: input.containerKeyEpochId,
+  });
 }
 
 function materialIdHashBytes(
@@ -213,27 +207,15 @@ export async function computeContainerKekKeyringHash(
 function encodeKeyringEntries(
   entries: readonly ContainerKekKeyringEntry[],
 ): Uint8Array {
-  const plaintext = new Uint8Array(
-    CONTAINER_KEK_KEYRING_HEADER_BYTES +
-      entries.length * CONTAINER_KEK_KEYRING_ENTRY_BYTES,
-  );
-  const view = new DataView(plaintext.buffer);
-  view.setUint32(0, CONTAINER_KEK_KEYRING_FORMAT_VERSION);
-  view.setUint32(4, entries.length);
-  for (const [index, entry] of entries.entries()) {
-    const offset =
-      CONTAINER_KEK_KEYRING_HEADER_BYTES +
-      index * CONTAINER_KEK_KEYRING_ENTRY_BYTES;
-    plaintext.set(
-      materialIdHashBytes(
-        entry.containerKeyEpochId,
+  return encodeKeyRecords(
+    entries.map(({ containerKeyEpochId, keyMaterial }, index) => ({
+      name: materialIdHashBytes(
+        containerKeyEpochId,
         `container KEK keyring entry ${index} epoch id`,
       ),
-      offset,
-    );
-    plaintext.set(entry.keyMaterial, offset + 32);
-  }
-  return plaintext;
+      keyMaterial,
+    })),
+  );
 }
 
 function assertSealableEntries(input: {
@@ -256,8 +238,10 @@ function assertSealableEntries(input: {
       "container KEK keyring sealing key must be 32 bytes",
     );
   }
-  const seenMaterial = new Set([bytesToHex(input.successorContainerKey)]);
-  const seenEpochIds = new Set([input.successorContainerKeyEpochId]);
+  const isReused = createKeyReuseCheck(
+    input.successorContainerKey,
+    input.successorContainerKeyEpochId,
+  );
   for (const [index, entry] of input.entries.entries()) {
     if (entry.keyMaterial.byteLength !== 32) {
       throwVerification(
@@ -265,18 +249,12 @@ function assertSealableEntries(input: {
         `container KEK keyring entry ${index} key material must be 32 bytes`,
       );
     }
-    const materialHex = bytesToHex(entry.keyMaterial);
-    if (
-      seenMaterial.has(materialHex) ||
-      seenEpochIds.has(entry.containerKeyEpochId)
-    ) {
+    if (isReused(entry.keyMaterial, entry.containerKeyEpochId)) {
       throwVerification(
         "key_epoch_reuse",
         `container KEK keyring entry ${index} reuses key material`,
       );
     }
-    seenMaterial.add(materialHex);
-    seenEpochIds.add(entry.containerKeyEpochId);
   }
 }
 
@@ -348,37 +326,13 @@ export async function openContainerKekKeyring(input: {
     input.successorContainerKey,
     keyringAdditionalData(keyring),
   );
-  const view = new DataView(
-    plaintext.buffer,
-    plaintext.byteOffset,
-    plaintext.byteLength,
-  );
-  if (view.getUint32(0) !== CONTAINER_KEK_KEYRING_FORMAT_VERSION) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK keyring format version is unsupported",
-    );
-  }
-  const entryCount = view.getUint32(4);
-  if (entryCount !== input.keyEpoch - 1) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK keyring entry count does not match its key epoch",
-    );
-  }
-  const entries: ContainerKekKeyringEntry[] = [];
-  for (let index = 0; index < entryCount; index += 1) {
-    const offset =
-      CONTAINER_KEK_KEYRING_HEADER_BYTES +
-      index * CONTAINER_KEK_KEYRING_ENTRY_BYTES;
-    entries.push({
-      containerKeyEpochId: materialIdFromHashBytes(
-        plaintext.subarray(offset, offset + 32),
-      ),
-      keyMaterial: plaintext.slice(offset + 32, offset + 64),
-    });
-  }
-  return entries;
+  return decodeKeyRecords(plaintext, input.keyEpoch - 1, {
+    version: "container KEK keyring format version is unsupported",
+    count: "container KEK keyring entry count does not match its key epoch",
+  }).map(({ keyMaterial, name }) => ({
+    containerKeyEpochId: materialIdFromHashBytes(name),
+    keyMaterial,
+  }));
 }
 
 /**

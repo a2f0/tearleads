@@ -39,6 +39,13 @@ const VECTOR_ROOT = resolve(
   "../../../../core/crates/tearleads-core/src/keying/vectors",
 );
 
+/** The header lines of a file recorded from the TypeScript the core replaced. */
+export const recordedFrom = (folder: string, commit: string) =>
+  [
+    `Recorded from packages/crypto/src/keying/${folder} at ${commit},`,
+    "before the core replaced it, under Bun 1.4.3.",
+  ] as const;
+
 /** One operation and its arguments. */
 export interface KeyingVectorCase {
   /** Names the case where a replay fails. Unique in its file. */

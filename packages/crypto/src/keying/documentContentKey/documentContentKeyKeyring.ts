@@ -1,22 +1,17 @@
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import { bytesToHex } from "../../primitives/hex";
-import {
-  AES_256_KEY_BYTES,
-  decryptWithDek,
-  encryptWithDek,
-} from "../../primitives/symmetric";
+import { bytesToBase64 } from "@tearleads/encoding";
+import { sameBytes } from "../../primitives/sameBytes";
+import { AES_256_KEY_BYTES, encryptWithDek } from "../../primitives/symmetric";
 import { encodeArtifactJson } from "../core/artifactJson";
-import {
-  computeKeyingDomainHash,
-  serializeKeyingCanonicalJson,
-} from "../core/canonical";
-import { digestHex } from "../core/coreKeying";
+import { computeKeyingDomainHash, keyingDomainBytes } from "../core/canonical";
+import { digestHex, outcomeValue } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
+import { createKeyReuseCheck } from "../core/distinctKeys";
 import { documentKeyingClient } from "../core/documentKeyingClient";
 import { throwVerification } from "../core/shared";
 import {
   assertDocumentContentKeyMatchesCommitment,
-  deriveDocumentContentKeyArtifactSealKey,
+  openDocumentContentKeyArtifact,
+  withDocumentContentKeyArtifactSealKey,
 } from "./documentContentKeyCommitment";
 import {
   decodeDocumentContentKeyKeyringPlaintext,
@@ -28,7 +23,6 @@ import {
   type DocumentContentKeyKeyringEntry,
   isVerifiedDocumentContentKeyKeyringEntryForDocument,
   makeVerifiedDocumentContentKeyKeyringEntry,
-  sameBytes,
   type VerifiedDocumentContentKeyKeyringEntry,
 } from "./documentContentKeyTypes";
 import {
@@ -36,10 +30,8 @@ import {
   type CrossedKeyring,
   crossKeyring,
   KEYRING_RECORD_BOUND,
-  type KeyringView,
   keyringFromView,
   measuredSealedText,
-  outcomeValue,
   sealedTextOf,
 } from "./documentContentKeyWire";
 
@@ -49,7 +41,6 @@ export {
   DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES,
 } from "./documentContentKeyKeyringCodec";
 
-const TEXT_ENCODER = new TextEncoder();
 const LABEL = "document content-key keyring";
 
 /*
@@ -80,18 +71,13 @@ function keyringAdditionalData(input: {
   readonly contentKeyEpoch: number;
   readonly contentKeyCommitment: string;
 }): Uint8Array<ArrayBuffer> {
-  return TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.document-content-key-keyring.aad",
-      payload: {
-        version: 1,
-        sealingSuite: DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
-        documentId: input.documentId,
-        contentKeyEpoch: input.contentKeyEpoch,
-        contentKeyCommitment: input.contentKeyCommitment,
-      },
-    }),
-  );
+  return keyingDomainBytes("tearleads.document-content-key-keyring.aad", {
+    version: 1,
+    sealingSuite: DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
+    documentId: input.documentId,
+    contentKeyEpoch: input.contentKeyEpoch,
+    contentKeyCommitment: input.contentKeyCommitment,
+  });
 }
 
 function normalizeCrossedKeyring(
@@ -101,10 +87,7 @@ function normalizeCrossedKeyring(
     keyring: crossed.keyring,
     ...measuredSealedText(crossed),
   });
-  return keyringFromView(
-    outcomeValue<KeyringView>(outcome),
-    sealedTextOf(crossed),
-  );
+  return keyringFromView(outcomeValue(outcome), sealedTextOf(crossed));
 }
 
 export function normalizeDocumentContentKeyKeyring(
@@ -180,8 +163,10 @@ async function assertSealableEntries(input: {
     contentKeyEpoch: input.contentKeyEpoch,
     documentId: input.documentId,
   });
-  const seenMaterial = new Set([bytesToHex(input.successorContentKey)]);
-  const seenCommitments = new Set([input.successorContentKeyCommitment]);
+  const isReused = createKeyReuseCheck(
+    input.successorContentKey,
+    input.successorContentKeyCommitment,
+  );
   for (const [index, entry] of input.entries.entries()) {
     const expectedEpoch = index + 1;
     if (entry.contentKeyEpoch !== expectedEpoch) {
@@ -213,37 +198,12 @@ async function assertSealableEntries(input: {
         `${LABEL} entry ${index} must be verified for this document before sealing`,
       );
     }
-    const materialHex = bytesToHex(entry.keyMaterial);
-    if (
-      seenMaterial.has(materialHex) ||
-      seenCommitments.has(entry.contentKeyCommitment)
-    ) {
+    if (isReused(entry.keyMaterial, entry.contentKeyCommitment)) {
       throwVerification(
         "key_epoch_reuse",
         `${LABEL} entry ${index} reuses key material or commitment`,
       );
     }
-    seenMaterial.add(materialHex);
-    seenCommitments.add(entry.contentKeyCommitment);
-  }
-}
-
-async function withKeyringSealKey<T>(
-  input: {
-    readonly contentKey: Uint8Array;
-    readonly contentKeyEpoch: number;
-    readonly documentId: string;
-  },
-  fn: (sealKey: Uint8Array) => Promise<T>,
-): Promise<T> {
-  const sealKey = deriveDocumentContentKeyArtifactSealKey({
-    ...input,
-    purpose: "keyring",
-  });
-  try {
-    return await fn(sealKey);
-  } finally {
-    sealKey.fill(0);
   }
 }
 
@@ -271,11 +231,12 @@ export async function sealDocumentContentKeyKeyring(input: {
   );
   let encrypted: Awaited<ReturnType<typeof encryptWithDek>>;
   try {
-    encrypted = await withKeyringSealKey(
+    encrypted = await withDocumentContentKeyArtifactSealKey(
       {
         contentKey: input.successorContentKey,
         contentKeyEpoch: input.contentKeyEpoch,
         documentId: input.documentId,
+        purpose: "keyring",
       },
       (sealKey) =>
         encryptWithDek(
@@ -336,26 +297,16 @@ export async function openDocumentContentKeyKeyring(input: {
     contentKeyEpoch: keyring.contentKeyEpoch,
     documentId: keyring.documentId,
   });
-  const plaintext = await withKeyringSealKey(
+  const plaintext = await openDocumentContentKeyArtifact(
+    LABEL,
     {
       contentKey: input.successorContentKey,
       contentKeyEpoch: keyring.contentKeyEpoch,
       documentId: keyring.documentId,
+      purpose: "keyring",
     },
-    (sealKey) =>
-      decryptWithDek(
-        {
-          iv: base64ToBytes(keyring.iv),
-          ciphertext: base64ToBytes(keyring.sealed),
-        },
-        sealKey,
-        keyringAdditionalData(keyring),
-      ).catch(() =>
-        throwVerification(
-          "hash_mismatch",
-          `${LABEL} does not authenticate for its document and content-key epoch`,
-        ),
-      ),
+    { iv: keyring.iv, ciphertext: keyring.sealed },
+    keyringAdditionalData(keyring),
   );
   try {
     return decodeDocumentContentKeyKeyringPlaintext(

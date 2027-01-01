@@ -9,14 +9,13 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use zeroize::Zeroizing;
 
 use crate::sync::keys::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32};
-use crate::sync::keys::crypto_dek::{
-    AeadRecordOpening, DOCUMENT_CONTENT_RECORD_HKDF_SALT, open_aes_gcm_record_with_canary,
-};
+use crate::sync::keys::crypto_dek::DOCUMENT_CONTENT_RECORD_HKDF_SALT;
 pub use crate::sync::keys::crypto_dek::{
     OpenedDocumentDekEntry, derive_document_content_key_commitment,
     derive_document_dek_artifact_seal_key, open_document_dek_keyring,
     open_document_dek_predecessor_bridge,
 };
+use crate::sync::keys::record_opening::{AeadRecordOpening, open_aes_gcm_record_with_canary};
 use crate::sync::{SyncError, hex_lower};
 
 /// Document & blob content-record encryption suite (`CONTENT_RECORD_ENCRYPTION_SUITE`).

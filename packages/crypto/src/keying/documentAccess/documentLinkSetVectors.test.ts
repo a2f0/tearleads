@@ -4,7 +4,10 @@ import {
   hash,
   ORGANIZATION,
 } from "../containerAccess/containerAccessVectors.testFixtures";
-import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
+import {
+  fieldProbeCases,
+  namedCases,
+} from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
@@ -98,16 +101,10 @@ const STATES: readonly (readonly [string, unknown])[] = [
 ];
 
 const structuralCases: KeyingVectorCase[] = [
-  ...STATES.map(([name, state]) => ({
-    name: `${DERIVE} of ${name}`,
-    op: DERIVE,
-    args: { state },
-  })),
+  ...namedCases(DERIVE, STATES, (state) => ({ state })),
   ...fieldProbeCases(DERIVE, "state", STATE),
-  ...LINKED.map(([name, linkedContainerIds]) => ({
-    name: `${STRUCTURAL} of ${name}`,
-    op: STRUCTURAL,
-    args: { structural: { linkedContainerIds } },
+  ...namedCases(STRUCTURAL, LINKED, (linkedContainerIds) => ({
+    structural: { linkedContainerIds },
   })),
   ...[
     ["nothing", undefined],
@@ -242,11 +239,7 @@ async function snapshotCases(): Promise<KeyingVectorCase[]> {
     ],
   ];
   return [
-    ...inputs.map(([name, input]) => ({
-      name: `${SNAPSHOT} of ${name}`,
-      op: SNAPSHOT,
-      args: { input },
-    })),
+    ...namedCases(SNAPSHOT, inputs, (input) => ({ input })),
     ...fieldProbeCases(SNAPSHOT, "state", STATE).map(
       ({ name, args: { state } }) => ({
         name,

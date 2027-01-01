@@ -21,19 +21,24 @@ interface ExpectedObject {
   readonly objectId: string;
 }
 
-export interface VerifyAccessManifestInput {
-  readonly manifest: AccessManifest;
+/** What every manifest is held to: its hash, its event, and a checkpoint. */
+interface ManifestExpectations {
   readonly expectedManifestHash: string;
   readonly event: VerifiedAccessEvent;
-  readonly expectedObject?: ExpectedObject;
-  readonly expectedPreviousManifestHash?: string | null;
   readonly localCheckpoint?: AccessManifestCheckpoint | null | undefined;
   readonly checkpointPredecessors?:
     | readonly AnyVerifiedAccessManifest[]
     | undefined;
 }
 
-export interface VerifyContainerAccessManifestInput {
+export interface VerifyAccessManifestInput extends ManifestExpectations {
+  readonly manifest: AccessManifest;
+  readonly expectedObject?: ExpectedObject;
+  readonly expectedPreviousManifestHash?: string | null;
+}
+
+/** A manifest the verifier can derive, and what authorizes its event. */
+interface DerivedManifestInput extends ManifestExpectations {
   readonly authorizationMembership?: "current" | "referenced" | undefined;
   /**
    * The manifest as received; omitted when the caller has only the expected
@@ -41,31 +46,20 @@ export interface VerifyContainerAccessManifestInput {
    * against that hash.
    */
   readonly manifest?: AccessManifest | undefined;
-  readonly expectedManifestHash: string;
-  readonly event: VerifiedAccessEvent;
-  readonly previousManifest?: VerifiedContainerAccessManifest | null;
-  readonly localCheckpoint?: AccessManifestCheckpoint | null | undefined;
-  readonly checkpointPredecessors?:
-    | readonly AnyVerifiedAccessManifest[]
-    | undefined;
-  readonly previousContainerPath?: readonly VerifiedContainerAccessManifest[];
-  readonly parentContainerPath?: readonly VerifiedContainerAccessManifest[];
-  readonly destinationParentContainerPath?: readonly VerifiedContainerAccessManifest[];
   readonly principalPolicies?: readonly PrincipalPolicyAuthorization[];
 }
 
-export interface VerifyDocumentLinkSetManifestInput {
-  readonly authorizationMembership?: "current" | "referenced" | undefined;
-  /** As for a container: omitted, the derived manifest is verified. */
-  readonly manifest?: AccessManifest | undefined;
-  readonly expectedManifestHash: string;
-  readonly event: VerifiedAccessEvent;
+export interface VerifyContainerAccessManifestInput
+  extends DerivedManifestInput {
+  readonly previousManifest?: VerifiedContainerAccessManifest | null;
+  readonly previousContainerPath?: readonly VerifiedContainerAccessManifest[];
+  readonly parentContainerPath?: readonly VerifiedContainerAccessManifest[];
+  readonly destinationParentContainerPath?: readonly VerifiedContainerAccessManifest[];
+}
+
+export interface VerifyDocumentLinkSetManifestInput
+  extends DerivedManifestInput {
   readonly previousManifest?: VerifiedDocumentLinkSetStateEvidence | null;
-  readonly localCheckpoint?: AccessManifestCheckpoint | null | undefined;
-  readonly checkpointPredecessors?:
-    | readonly AnyVerifiedAccessManifest[]
-    | undefined;
   readonly targetContainerPath?: readonly VerifiedContainerAccessManifest[];
   readonly authorizingContainerPaths?: readonly VerifiedContainerAccessManifest[][];
-  readonly principalPolicies?: readonly PrincipalPolicyAuthorization[];
 }

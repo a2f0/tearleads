@@ -5,8 +5,6 @@ import {
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
-import { serializeKeyingCanonicalJson } from "../core/canonical";
-import type { KeyingCanonicalJson } from "../core/canonicalJsonTypes";
 import { throwVerification } from "../core/shared";
 
 /**
@@ -14,16 +12,7 @@ import { throwVerification } from "../core/shared";
  * canonical base64 of the 12-byte IV followed by the ciphertext and tag. The
  * server stores it and cannot read it.
  */
-const TEXT_ENCODER = new TextEncoder();
 const SEALED_OVERHEAD_BYTES = AES_GCM_IV_BYTES + AES_GCM_TAG_BYTES;
-
-/** Associated data binding a sealed field to its purpose and owner. */
-export function sealedDeviceFieldAad(
-  domain: string,
-  payload: KeyingCanonicalJson,
-): Uint8Array {
-  return TEXT_ENCODER.encode(serializeKeyingCanonicalJson({ domain, payload }));
-}
 
 /** Canonical base64 of an IV, 1 to `maxPlaintextBytes` bytes, and a tag. */
 export function readSealedDeviceField(

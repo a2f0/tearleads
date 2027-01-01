@@ -1,8 +1,12 @@
 import { test } from "bun:test";
-import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
+import {
+  fieldProbeCases,
+  namedCases,
+} from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
+  recordedFrom,
 } from "../core/keyingVectors.testFixtures";
 import {
   normalizeIdentityStateHead,
@@ -315,25 +319,13 @@ const LOCAL_INPUTS: readonly (readonly [string, unknown])[] = [
 ];
 
 const cases: KeyingVectorCase[] = [
-  ...HEADS.map(([name, value]) => ({
-    name: `${HEAD} of ${name}`,
-    op: HEAD,
-    args: { value },
-  })),
+  ...namedCases(HEAD, HEADS, (value) => ({ value })),
   ...fieldProbeCases(HEAD, "value", head),
-  ...IDENTITY_INPUTS.map(([name, input]) => ({
-    name: `${IDENTITY} of ${name}`,
-    op: IDENTITY,
-    args: { input },
-  })),
+  ...namedCases(IDENTITY, IDENTITY_INPUTS, (input) => ({ input })),
   ...fieldProbeCases(IDENTITY, "localCheckpoint", identityCheckpoint).map(
     (probe) => ({ ...probe, args: { input: { head: second, ...probe.args } } }),
   ),
-  ...LOCAL_INPUTS.map(([name, input]) => ({
-    name: `${LOCAL} of ${name}`,
-    op: LOCAL,
-    args: { input },
-  })),
+  ...namedCases(LOCAL, LOCAL_INPUTS, (input) => ({ input })),
   ...fieldProbeCases(LOCAL, "localCheckpoint", localCheckpoint).map(
     (probe) => ({ ...probe, args: { input: { current, ...probe.args } } }),
   ),
@@ -345,8 +337,7 @@ test("checkpoints answer as their recorded vectors say", async () => {
     [
       "normalizeIdentityStateHead, verifyIdentityStateCheckpoint, and",
       "verifyAccessManifestLocalCheckpoint.",
-      "Recorded from packages/crypto/src/keying/access at 30a318fc7,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("access", "30a318fc7"),
     ],
     cases,
     {

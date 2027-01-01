@@ -5,6 +5,7 @@ import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
+  recordedFrom,
 } from "../core/keyingVectors.testFixtures";
 import { normalizeAttachmentAccessEventBody } from "./attachmentAccessEvent";
 import { normalizeDocumentAccessEventBody } from "./documentAccessBody";
@@ -330,8 +331,7 @@ test("document access bodies answer as their recorded vectors say", async () => 
     [
       "normalizeDocumentAccessEventBody, normalizeAttachmentAccessEventBody, and",
       "normalizeDocumentPurgeAccessEventBody.",
-      "Recorded from packages/crypto/src/keying/documentAccess at c03bd462e,",
-      "before the core replaced it, under Bun 1.4.3.",
+      ...recordedFrom("documentAccess", "c03bd462e"),
     ],
     [...BODIES, ...REWRAPS_CASES],
     {
