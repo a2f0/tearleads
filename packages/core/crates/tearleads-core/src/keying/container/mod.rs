@@ -31,7 +31,9 @@ const fn base64url_char(sextet: u8) -> char {
     }
 }
 
-fn format_container_system_slot(digest: &[u8; 32]) -> String {
+/// The system slot that stands for `digest`: `sys_v1_` and its URL base64 text.
+#[must_use]
+pub fn format_container_system_slot(digest: &[u8; 32]) -> String {
     let mut slot = String::with_capacity(7 + 43);
     slot.push_str("sys_v1_");
     let (triples, tail) = digest.as_chunks::<3>();

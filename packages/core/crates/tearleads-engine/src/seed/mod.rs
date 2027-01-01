@@ -97,6 +97,7 @@ mod runner_online_purge;
 mod runner_online_steps;
 mod spec_decode;
 mod spec_decode_folders;
+mod spec_fields;
 mod spec_load;
 mod todo_resolve;
 mod validate_calendar;

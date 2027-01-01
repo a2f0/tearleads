@@ -69,6 +69,21 @@ pub fn encode_lower_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// The lowercase RFC 4122 UUID of `bytes`, with the version 4 and variant bits set.
+#[must_use]
+pub fn uuid_v4_from_bytes(mut bytes: [u8; 16]) -> String {
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let mut out = String::with_capacity(36);
+    for (at, byte) in bytes.iter().enumerate() {
+        if matches!(at, 4 | 6 | 8 | 10) {
+            out.push('-');
+        }
+        out.push_str(&encode_lower_hex(&[*byte]));
+    }
+    out
+}
+
 /// Dispatches a decoded [`RpcRequest`] through the generated Protobuf service
 /// routers and returns an [`RpcResponse`].
 ///
