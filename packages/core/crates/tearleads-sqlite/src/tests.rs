@@ -12,6 +12,7 @@ use crate::{NativeSqliteConnection, NativeSqliteError, RowMode};
 mod thread_tests;
 
 /// Runs `sql`, which has to succeed, and returns each row as an array.
+#[track_caller]
 fn array_rows(conn: &mut NativeSqliteConnection, sql: &str) -> Vec<serde_json::Value> {
     conn.exec_json(sql, None, RowMode::Array).unwrap()
 }

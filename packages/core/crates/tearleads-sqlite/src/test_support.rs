@@ -15,11 +15,13 @@ use tearleads_client::schema::{
 use crate::NativeSqliteConnection;
 
 /// An in-memory database with the whole current schema.
+#[track_caller]
 pub(crate) fn open_db() -> NativeSqliteConnection {
     open_db_at(1_765_000_000_000)
 }
 
 /// [`open_db`], with its schema created at `now_ms`.
+#[track_caller]
 pub(crate) fn open_db_at(now_ms: i64) -> NativeSqliteConnection {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut conn, now_ms).unwrap();
@@ -27,6 +29,7 @@ pub(crate) fn open_db_at(now_ms: i64) -> NativeSqliteConnection {
 }
 
 /// Runs the migration steps through `version` on a new database, and none after it.
+#[track_caller]
 pub(crate) fn migrate_through(conn: &mut NativeSqliteConnection, version: u32) {
     let steps = CANONICAL_LOCAL_SCHEMA_MIGRATIONS
         .iter()
@@ -61,11 +64,13 @@ pub(crate) fn assert_schema_current(conn: &mut NativeSqliteConnection, now_ms: i
 }
 
 /// Runs `sql`, which binds nothing and has to succeed.
+#[track_caller]
 pub(crate) fn query(conn: &mut NativeSqliteConnection, sql: &str) -> SqlQueryResult {
     query_with(conn, sql, Vec::new())
 }
 
 /// Runs `sql` with `bindings`. It has to succeed.
+#[track_caller]
 pub(crate) fn query_with(
     conn: &mut NativeSqliteConnection,
     sql: &str,
@@ -79,6 +84,7 @@ pub(crate) fn query_with(
 }
 
 /// The names of the columns of `table`, in order.
+#[track_caller]
 pub(crate) fn table_columns(conn: &mut NativeSqliteConnection, table: &str) -> Vec<String> {
     let bindings = vec![SqlValue::Text(table.to_owned())];
     query_with(conn, "SELECT name FROM pragma_table_info(?1)", bindings)
