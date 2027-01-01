@@ -1,15 +1,8 @@
 import type { OrganizationBillingView } from "@tearleads/client-sdk";
 import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { type FormEvent, useCallback, useId, useRef, useState } from "react";
-import {
-  MiniAppActions,
-  MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalForm,
-  MiniAppModalPanel,
-  useModalEscapeAndFocusRestore,
-} from "../../../components/mini-app/MiniAppLayout";
+import { useCallback, useState } from "react";
+import { MiniAppConfirmDialog } from "../../../components/mini-app/MiniAppLayout";
 import { useOrganizationBilling } from "../../../providers/billing/BillingProvider";
 import { useBillingActions } from "../hooks/useBillingActions";
 import { usePurgedOrganizationRecovery } from "../hooks/usePurgedOrganizationRecovery";
@@ -67,49 +60,21 @@ function BillingSubscriptionMoveDialog({
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
-  const titleId = useId();
-  const messageId = useId();
-  const cancelRef = useRef<HTMLButtonElement | null>(null);
-  useModalEscapeAndFocusRestore(() => {
-    if (!busy) onCancel();
-  }, cancelRef);
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!busy) onConfirm();
-  };
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        aria-describedby={messageId}
-        aria-labelledby={titleId}
-        aria-modal="true"
-        role="dialog"
-      >
-        <MiniAppModalForm onSubmit={submit}>
-          <h2 id={titleId}>
-            {ORG_MANAGER_LABELS.billingSubscriptionMoveTitle}
-          </h2>
-          <p id={messageId}>
-            {getOrgManagerBillingSubscriptionMoveMessage(nativeStore)}
-          </p>
-          <MiniAppActions>
-            <MiniAppButton
-              disabled={busy}
-              onClick={onCancel}
-              ref={cancelRef}
-              type="button"
-            >
-              {ORG_MANAGER_LABELS.cancel}
-            </MiniAppButton>
-            <MiniAppButton disabled={busy} type="submit">
-              {busy
-                ? ORG_MANAGER_LABELS.billingRestoring
-                : ORG_MANAGER_LABELS.billingSubscriptionMoveConfirm}
-            </MiniAppButton>
-          </MiniAppActions>
-        </MiniAppModalForm>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+    <MiniAppConfirmDialog
+      busy={busy}
+      cancelLabel={ORG_MANAGER_LABELS.cancel}
+      onCancel={onCancel}
+      onSubmit={onConfirm}
+      submitLabel={
+        busy
+          ? ORG_MANAGER_LABELS.billingRestoring
+          : ORG_MANAGER_LABELS.billingSubscriptionMoveConfirm
+      }
+      title={ORG_MANAGER_LABELS.billingSubscriptionMoveTitle}
+    >
+      {getOrgManagerBillingSubscriptionMoveMessage(nativeStore)}
+    </MiniAppConfirmDialog>
   );
 }
 

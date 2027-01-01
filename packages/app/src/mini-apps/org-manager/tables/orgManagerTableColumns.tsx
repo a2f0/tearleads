@@ -31,7 +31,7 @@ export interface OrgManagerTableColumnsConfig<ColumnId extends string> {
 
 /**
  * A table's columns from their one list, in order. The reader may hide any but
- * the pinned one, which says what the row is. Declare it at module scope.
+ * the pinned ones, which say what the row is. Declare it at module scope.
  */
 export function defineOrgManagerTableColumns<ColumnId extends string>({
   pinnedColumnIds,

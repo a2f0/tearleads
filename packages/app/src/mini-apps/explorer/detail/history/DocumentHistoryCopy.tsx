@@ -12,6 +12,7 @@ import {
 } from "react";
 import {
   MiniAppButton,
+  MiniAppConfirmDialog,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import {
@@ -21,7 +22,6 @@ import {
   transitionDocumentHistoryCopy,
 } from "../../../../stores/document-history/documentHistoryCopyMachine";
 import { EXPLORER_LABELS } from "../../labels";
-import { DocumentHistoryConfirmation } from "./DocumentHistoryConfirmation";
 import type { ExplorerDocumentVersionCopy } from "./useExplorerDocumentVersionCopy";
 
 /** A copy's progress, and the one way to start creating it. */
@@ -192,16 +192,15 @@ export function DocumentHistoryCopy(params: {
       state.index === index &&
       offered &&
       view !== null ? (
-        <DocumentHistoryConfirmation
+        <MiniAppConfirmDialog
           cancelLabel={EXPLORER_LABELS.documentHistoryCopyCancel}
-          confirmLabel={EXPLORER_LABELS.documentHistoryCopyConfirm}
-          message={EXPLORER_LABELS.documentHistoryCopyMessage(
-            state.versionTime,
-          )}
           onCancel={() => send({ type: "cancelled" })}
-          onConfirm={() => control.confirm(documentSummary, view)}
+          onSubmit={() => control.confirm(documentSummary, view)}
+          submitLabel={EXPLORER_LABELS.documentHistoryCopyConfirm}
           title={EXPLORER_LABELS.documentHistoryCopyTitle}
-        />
+        >
+          {EXPLORER_LABELS.documentHistoryCopyMessage(state.versionTime)}
+        </MiniAppConfirmDialog>
       ) : null}
     </div>
   );

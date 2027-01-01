@@ -1,7 +1,6 @@
 import type { OrganizationGroupMember } from "@tearleads/client-sdk";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import { getOrgManagerPolicyRoleLabel, ORG_MANAGER_LABELS } from "../labels";
-
 import type { OrgManagerCell } from "../tables/OrgManagerTable";
 import { defineOrgManagerTableColumns } from "../tables/orgManagerTableColumns";
 
