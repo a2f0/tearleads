@@ -21,12 +21,11 @@ export async function currentDeviceId(device: Device): Promise<string | null> {
   return sessions.find((session) => session.isCurrent)?.deviceId ?? null;
 }
 
-export async function requireCurrentDeviceId(
-  device: Device,
-  label = device.label,
-): Promise<string> {
+export async function requireCurrentDeviceId(device: Device): Promise<string> {
   const deviceId = await currentDeviceId(device);
-  if (!deviceId) throw new Error(`expected enrolled device id for ${label}`);
+  if (!deviceId) {
+    throw new Error(`expected enrolled device id for ${device.label}`);
+  }
   return deviceId;
 }
 

@@ -88,7 +88,6 @@ test("enrolled devices sign group policies, leave requests, org-manager revokes,
     world,
     alice,
   );
-  expect(phoneDeviceId).toBeTruthy();
   const removed = await aliceLaptop.sdk.devices.remove(phoneDeviceId);
   expect(removed.status).toBe("removed");
 
