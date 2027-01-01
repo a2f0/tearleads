@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
-  organizationBillingStripeSeats,
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
@@ -10,10 +9,14 @@ import { getSyncBillingTier } from "@tearleads/validators/billing";
 import { eq } from "drizzle-orm";
 import { activeStripePrice } from "../../../test/helpers/billing/stripeCatalog";
 import {
-  PERIOD_START,
+  beginTeam10Upgrade,
+  finishTeam10Upgrade,
   readPlanState,
   subscribedOrganization,
+  syncOneStripeSeat,
+  updateStripeSeatsRow,
 } from "../../../test/helpers/billing/stripePlanChangeFixtures";
+import { seedRegisteredStripeSeatOrg } from "../../../test/helpers/billing/stripeSeatSyncFixtures";
 import {
   REVENUECAT_WEBHOOK_ENV as RC_ENV,
   STRIPE_WEBHOOK_ENV as STRIPE_ENV,
@@ -24,58 +27,42 @@ import {
   runAcquireStripeCheckoutAttemptWorkflow,
   runRequireCheckoutEligibleWorkflow,
 } from "../../workflows/billing/stripe/stripeCheckout";
-import { runBeginStripePlanChangeWorkflow } from "../../workflows/billing/stripe/stripePlanChange";
-import { runFinishStripePlanUpgradeWorkflow } from "../../workflows/billing/stripe/stripePlanUpgradeSettlement";
 import { resolveStripeSeatBindingOrder } from "../../workflows/billing/stripe/stripeSeatBindingOrder";
 import { runBindOrganizationStripeSeatsWorkflow } from "../../workflows/billing/stripe/stripeSeatState";
 import { getDefaultApiServiceRuntime } from "../runtime";
 import { createStripeCheckoutSession } from "./stripeHostedCheckout";
 import { changeStripePlan } from "./stripePlanChange";
-import { runStripeSeatSynchronization } from "./stripeSeatSync";
 
 const SOLO = getSyncBillingTier("solo");
-const TEAM_10 = getSyncBillingTier("team_10");
 
 test("paid Stripe re-subscription after early expiration supersedes expired binding inside its original period", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
   const jan1 = new Date("2026-01-01T00:00:00.000Z");
   const jan10 = new Date("2026-01-10T00:00:00.000Z");
   const jan15 = new Date("2026-01-15T00:00:00.000Z");
   const feb1 = new Date("2026-02-01T00:00:00.000Z");
   const feb15 = new Date("2026-02-15T00:00:00.000Z");
-  const oldSubId = `sub_old_${crypto.randomUUID()}`;
-  const oldItemId = `si_old_${crypto.randomUUID()}`;
   const newSubId = `sub_new_${crypto.randomUUID()}`;
   const newItemId = `si_new_${crypto.randomUUID()}`;
 
-  await db
-    .update(organizationBilling)
-    .set({
-      currentPeriodEndsAt: feb1,
-      currentPeriodStartsAt: jan1,
-      disabledAt: jan10,
-      provider: "revenuecat",
-      providerCustomerId: admin.userId,
-      providerProductId: "price_sync",
-      providerSubscriptionId: oldSubId,
-      seatCount: 0,
-      status: "disabled",
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  await db
-    .delete(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  await db.insert(organizationBillingStripeSeats).values({
-    appliedPaidCapacity: 1,
-    billingPeriodEndsAt: feb1,
-    billingPeriodStartsAt: jan1,
-    desiredPaidCapacity: 1,
-    desiredRenewalQuantity: 1,
+  const {
+    admin,
     organizationId,
-    priceId: "price_sync",
     subscriptionId: oldSubId,
     subscriptionItemId: oldItemId,
+  } = await seedRegisteredStripeSeatOrg({
+    appliedPaidCapacity: 1,
+    billingProviderProductId: "price_sync",
+    billingSeatCount: 0,
+    billingStatus: "disabled",
+    billingTracks: "subscription",
+    desiredPaidCapacity: 1,
+    desiredRenewalQuantity: 1,
+    disabledAt: jan10,
+    periodEnd: feb1,
+    periodStart: jan1,
+    provider: "revenuecat",
+    subscriptionIdPrefix: "sub_old_",
+    subscriptionItemIdPrefix: "si_old_",
   });
   await db.insert(revenuecatWebhookEvents).values({
     appUserId: admin.userId,
@@ -107,45 +94,36 @@ test("paid Stripe re-subscription after early expiration supersedes expired bind
     ),
   ).toEqual({ status: "accepted" });
 
-  // Ancient invoice ending before current started is still stale even when currentExpired is true.
-  expect(
-    resolveStripeSeatBindingOrder({
-      billingProviderSubscriptionId: oldSubId,
-      candidate: {
-        billingPeriodEndsAt: jan1,
-        billingPeriodStartsAt: new Date("2025-12-01T00:00:00.000Z"),
-        subscriptionId: "sub_ancient",
-        subscriptionItemId: "si_ancient",
-      },
-      current: {
-        billingPeriodEndsAt: feb1,
-        billingPeriodStartsAt: jan1,
-        subscriptionId: oldSubId,
-        subscriptionItemId: oldItemId,
-      },
-      currentExpired: true,
-    }),
-  ).toBe("stale");
-
-  // Overlapping invoice that started strictly before current is also stale.
-  expect(
-    resolveStripeSeatBindingOrder({
-      billingProviderSubscriptionId: oldSubId,
-      candidate: {
-        billingPeriodEndsAt: jan15,
-        billingPeriodStartsAt: new Date("2025-12-15T00:00:00.000Z"),
-        subscriptionId: "sub_older_overlap",
-        subscriptionItemId: "si_older_overlap",
-      },
-      current: {
-        billingPeriodEndsAt: feb1,
-        billingPeriodStartsAt: jan1,
-        subscriptionId: oldSubId,
-        subscriptionItemId: oldItemId,
-      },
-      currentExpired: true,
-    }),
-  ).toBe("stale");
+  // Ancient invoice ending before current started, and overlapping invoice starting strictly before current, are both stale even when currentExpired is true.
+  const currentBinding = {
+    billingPeriodEndsAt: feb1,
+    billingPeriodStartsAt: jan1,
+    subscriptionId: oldSubId,
+    subscriptionItemId: oldItemId,
+  };
+  for (const candidate of [
+    {
+      billingPeriodEndsAt: jan1,
+      billingPeriodStartsAt: new Date("2025-12-01T00:00:00.000Z"),
+      subscriptionId: "sub_ancient",
+      subscriptionItemId: "si_ancient",
+    },
+    {
+      billingPeriodEndsAt: jan15,
+      billingPeriodStartsAt: new Date("2025-12-15T00:00:00.000Z"),
+      subscriptionId: "sub_older_overlap",
+      subscriptionItemId: "si_older_overlap",
+    },
+  ]) {
+    expect(
+      resolveStripeSeatBindingOrder({
+        billingProviderSubscriptionId: oldSubId,
+        candidate,
+        current: currentBinding,
+        currentExpired: true,
+      }),
+    ).toBe("stale");
+  }
 });
 
 test("inline checkout attempt rotates at 22h before Stripe's 23h incomplete_expired cutoff", async () => {
@@ -343,56 +321,22 @@ test("lapsed-lease upgrade settlement preserves renewal plan and worker recovery
     itemSeatCount: 10,
     seatCount: 5,
   });
-  const upgrade = await runBeginStripePlanChangeWorkflow(
-    db,
-    organizationId,
-    admin.userId,
-    {
-      currentSeatCount: 5,
-      observed: {
-        billingPeriodStartsAt: PERIOD_START,
-        cancelAtPeriodEnd: false,
-        organizationId,
-        seatCount: 5,
-        status: "active",
-        subscriptionId: `sub_${organizationId}`,
-        subscriptionItemId: `si_${organizationId}`,
-      },
-      plan: TEAM_10,
-    },
-  );
-  if (upgrade.kind !== "upgrade") throw new Error("expected upgrade");
+  const upgrade = await beginTeam10Upgrade(organizationId, admin.userId);
 
   // Simulate another worker taking the lapsed lease before settlement completes.
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({
-      leaseExpiresAt: new Date("2020-01-01T00:00:00.000Z"),
-      leaseId: "worker-other",
-    })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-
-  await runFinishStripePlanUpgradeWorkflow(db, {
-    leaseId: upgrade.leaseId,
-    organizationId,
-    paidPeriodEndsAt: upgrade.paidPeriodEndsAt,
-    paidPeriodStartsAt: upgrade.paidPeriodStartsAt,
-    plan: TEAM_10,
-    priceId: "price_team_10",
-    subscriptionId: upgrade.subscriptionId,
+  await updateStripeSeatsRow(organizationId, {
+    leaseExpiresAt: new Date("2020-01-01T00:00:00.000Z"),
+    leaseId: "worker-other",
   });
+
+  await finishTeam10Upgrade(organizationId, upgrade);
 
   // Next worker sync must NOT downgrade Stripe from Team 10 back to Team 5.
   const fake = stripe();
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({ nextAttemptAt: new Date("2020-01-01T00:00:00.000Z") })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  await runStripeSeatSynchronization(
-    getDefaultApiServiceRuntime(),
-    { limit: 1 },
-    { stripe: { env: STRIPE_ENV, fetchImpl: fake.fetchImpl } },
-  );
+  await updateStripeSeatsRow(organizationId, {
+    nextAttemptAt: new Date("2020-01-01T00:00:00.000Z"),
+  });
+  await syncOneStripeSeat(fake.fetchImpl);
   expect(fake.writes).toEqual([]);
   expect(await readPlanState(organizationId)).toMatchObject({
     billing: { seatCount: 10 },
@@ -404,17 +348,10 @@ test("lapsed-lease upgrade settlement preserves renewal plan and worker recovery
     itemSeatCount: 10,
     seatCount: 5,
   });
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({ nextAttemptAt: new Date("2020-01-01T00:00:00.000Z") })
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, second.organizationId),
-    );
-  await runStripeSeatSynchronization(
-    getDefaultApiServiceRuntime(),
-    { limit: 1 },
-    { stripe: { env: STRIPE_ENV, fetchImpl: second.stripe().fetchImpl } },
-  );
+  await updateStripeSeatsRow(second.organizationId, {
+    nextAttemptAt: new Date("2020-01-01T00:00:00.000Z"),
+  });
+  await syncOneStripeSeat(second.stripe().fetchImpl);
   expect(await readPlanState(second.organizationId)).toMatchObject({
     billing: { providerProductId: "price_team_10", seatCount: 10 },
   });

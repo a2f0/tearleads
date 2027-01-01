@@ -25,6 +25,7 @@ const BINDING: StripeSubscriptionBinding = {
 
 function invoiceBody(input: {
   readonly hasMore: boolean;
+  readonly lineCurrency?: string;
   readonly price: Record<string, unknown>;
   readonly quantity?: number;
 }) {
@@ -40,7 +41,7 @@ function invoiceBody(input: {
       data: [
         {
           id: "il_1",
-          currency: "usd",
+          currency: input.lineCurrency ?? "usd",
           period: { start: 1_783_036_800, end: 1_785_715_200 },
           price: input.price,
           proration: false,
@@ -70,6 +71,35 @@ function respondingFetch(responses: unknown[], urls: string[]): typeof fetch {
     urls.push(String(input));
     return new Response(JSON.stringify(responses.shift() ?? {}));
   }) as typeof fetch;
+}
+
+function resolveMonthlyUnitPriceAudit(input: {
+  readonly env?: Record<string, string>;
+  readonly priceId: string;
+  readonly quantity: number;
+  readonly seatQuantity: number;
+}) {
+  return resolveStripeInvoiceAuditInput({
+    binding: {
+      ...BINDING,
+      priceId: input.priceId,
+      seatQuantity: input.seatQuantity,
+    },
+    invoice: parseInvoice(
+      invoiceBody({
+        hasMore: false,
+        quantity: input.quantity,
+        price: {
+          currency: "usd",
+          id: input.priceId,
+          recurring: { interval: "month", interval_count: 1 },
+          unit_amount: 1_000,
+        },
+      }),
+    ),
+    organizationId: "org-1",
+    stripeDeps: input.env ? { env: input.env } : {},
+  });
 }
 
 test("a matching line from a truncated embed is replaced by the complete list", async () => {
@@ -142,25 +172,13 @@ test("missing historical cadence and rate stay stable across binding changes", a
 });
 
 test("a rotated fixed Price keeps capacity from its historical economics", async () => {
-  const audit = await resolveStripeInvoiceAuditInput({
-    binding: { ...BINDING, priceId: "price_rotated_team_5", seatQuantity: 1 },
-    invoice: parseInvoice(
-      invoiceBody({
-        hasMore: false,
-        quantity: 1,
-        price: {
-          currency: "usd",
-          id: "price_rotated_team_5",
-          recurring: { interval: "month", interval_count: 1 },
-          unit_amount: 1_000,
-        },
-      }),
-    ),
-    organizationId: "org-1",
-    stripeDeps: {},
-  });
-
-  expect(audit).toMatchObject({
+  expect(
+    await resolveMonthlyUnitPriceAudit({
+      priceId: "price_rotated_team_5",
+      quantity: 1,
+      seatQuantity: 1,
+    }),
+  ).toMatchObject({
     priceId: "price_rotated_team_5",
     seatCount: 5,
     unitAmount: 1_000,
@@ -168,27 +186,14 @@ test("a rotated fixed Price keeps capacity from its historical economics", async
 });
 
 test("historical invoice economics override a remapped configured Price", async () => {
-  const audit = await resolveStripeInvoiceAuditInput({
-    binding: { ...BINDING, priceId: "price_remapped", seatQuantity: 1 },
-    invoice: parseInvoice(
-      invoiceBody({
-        hasMore: false,
-        quantity: 1,
-        price: {
-          currency: "usd",
-          id: "price_remapped",
-          recurring: { interval: "month", interval_count: 1 },
-          unit_amount: 1_000,
-        },
-      }),
-    ),
-    organizationId: "org-1",
-    stripeDeps: {
+  expect(
+    await resolveMonthlyUnitPriceAudit({
       env: { STRIPE_SYNC_SOLO_PRICE_ID: "price_remapped" },
-    },
-  });
-
-  expect(audit).toMatchObject({
+      priceId: "price_remapped",
+      quantity: 1,
+      seatQuantity: 1,
+    }),
+  ).toMatchObject({
     priceId: "price_remapped",
     seatCount: 5,
     unitAmount: 1_000,
@@ -196,25 +201,13 @@ test("historical invoice economics override a remapped configured Price", async 
 });
 
 test("non-unit quantity does not produce licensed seat capacity", async () => {
-  const audit = await resolveStripeInvoiceAuditInput({
-    binding: { ...BINDING, priceId: "price_legacy", seatQuantity: 3 },
-    invoice: parseInvoice(
-      invoiceBody({
-        hasMore: false,
-        price: {
-          currency: "usd",
-          id: "price_legacy",
-          recurring: { interval: "month", interval_count: 1 },
-          unit_amount: 1_000,
-        },
-        quantity: 3,
-      }),
-    ),
-    organizationId: "org-1",
-    stripeDeps: {},
-  });
-
-  expect(audit).toMatchObject({
+  expect(
+    await resolveMonthlyUnitPriceAudit({
+      priceId: "price_legacy",
+      quantity: 3,
+      seatQuantity: 3,
+    }),
+  ).toMatchObject({
     priceId: "price_legacy",
     seatCount: null,
     unitAmount: 1_000,
@@ -224,17 +217,13 @@ test("non-unit quantity does not produce licensed seat capacity", async () => {
 test("a complete invoice with invalid line attribution keeps its exact total", async () => {
   const body = invoiceBody({
     hasMore: false,
+    lineCurrency: "eur",
     price: {
       id: "price_sync",
       recurring: { interval: "month", interval_count: 1 },
       unit_amount: 499,
     },
   });
-  const [line] = body.lines.data;
-  if (!line) {
-    throw new Error("expected invoice line");
-  }
-  line.currency = "eur";
 
   const audit = await resolveStripeInvoiceAuditInput({
     binding: BINDING,
@@ -265,13 +254,9 @@ test("a complete invoice with invalid line attribution keeps its exact total", a
 test("pinned line details enrich a signed total without replacing it", async () => {
   const embeddedBody = invoiceBody({
     hasMore: false,
+    lineCurrency: "eur",
     price: { id: "price_sync" },
   });
-  const [embeddedLine] = embeddedBody.lines.data;
-  if (!embeddedLine) {
-    throw new Error("expected embedded invoice line");
-  }
-  embeddedLine.currency = "eur";
   const fetchedBody = {
     ...invoiceBody({
       hasMore: false,
@@ -311,13 +296,9 @@ test("pinned line details enrich a signed total without replacing it", async () 
 test("optional pinned enrichment cannot block an exact total-only audit", async () => {
   const body = invoiceBody({
     hasMore: false,
+    lineCurrency: "eur",
     price: { id: "price_sync" },
   });
-  const [line] = body.lines.data;
-  if (!line) {
-    throw new Error("expected invoice line");
-  }
-  line.currency = "eur";
   const warningSpy = spyOn(console, "warn").mockImplementation(() => undefined);
   try {
     const audit = await resolveStripeInvoiceAuditInput({

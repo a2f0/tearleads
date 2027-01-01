@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
-  organizationBilling,
   organizationGroupTombstones,
-  organizations,
   principalHistoryIndexNodes,
   principalHistoryProgress,
 } from "@tearleads/api-shared/schema";
@@ -11,7 +9,11 @@ import { createTestUser } from "@tearleads/test-utils";
 import { and, eq, inArray, notInArray, or } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { registerOrganization } from "../../../test/helpers/organizationPurge";
+import {
+  loadOrganizationGroupIds,
+  markOrganizationDueForPurge,
+  registerOrganization,
+} from "../../../test/helpers/organizationPurge";
 import {
   createGroupRequest,
   deleteGroupRequest,
@@ -53,14 +55,7 @@ test("organization purge removes the history progress of its principals, deleted
   const { deletedGroupId, organizationId } =
     await organizationWithDeletedGroup();
   const untouchedOrganizationId = await registerOrganization();
-  const [organization] = await db
-    .select({
-      adminGroupId: organizations.adminGroupId,
-      memberGroupId: organizations.memberGroupId,
-    })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId));
-  invariant(organization, "expected organization groups");
+  const organization = await loadOrganizationGroupIds(organizationId);
   const principalIds = [
     organizationId,
     organization.adminGroupId,
@@ -125,14 +120,10 @@ test("organization purge removes the history progress of its principals, deleted
   ).toBe(true);
   const indexNodes = await db.select().from(principalHistoryIndexNodes);
   const now = new Date("2099-08-27T12:00:00.000Z");
-  await db
-    .update(organizationBilling)
-    .set({
-      disabledAt: new Date(now.getTime() - 2_000),
-      purgeAfter: new Date(now.getTime() - 1_000),
-      status: "disabled",
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  await markOrganizationDueForPurge(organizationId, now, {
+    disabledAtOffsetMs: 2_000,
+    purgeAfterOffsetMs: 1_000,
+  });
 
   expect(
     await runOrganizationPurgeMaintenance(createServiceTestRuntime(), {
