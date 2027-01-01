@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
-import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
+import {
+  expectCheckConstraint,
+  makeManifestPrincipalHeadRow,
+  makePrincipalStateRow,
+  openMigratedPglite,
+} from "./migration.testFixtures";
 import {
   accessManifestPrincipalHeadProjection,
   principalHistoryProgress,
@@ -13,55 +15,24 @@ import {
 
 // Exercise the generated PostgreSQL baseline and Drizzle's number mapping.
 test("principal key epoch columns round-trip positive safe integers beyond int32", async () => {
-  const client = new PGlite();
+  const { client, db: database } = await openMigratedPglite();
   try {
-    const database = drizzle(client);
-    await migrate(database, {
-      migrationsFolder: fileURLToPath(new URL("../drizzle", import.meta.url)),
-    });
     const principalId = crypto.randomUUID();
     for (const keyEpoch of [16_385, 2 ** 31, Number.MAX_SAFE_INTEGER]) {
+      const row = {
+        keyEpoch,
+        principalId,
+        stateHash: String(keyEpoch),
+        version: keyEpoch,
+      };
       const [state] = await database
         .insert(principalStates)
-        .values({
-          principalType: "group",
-          principalId,
-          version: keyEpoch,
-          prevStateHash: "numeric-storage-fixture",
-          keyEpoch,
-          encapsulationPublicKey: "fixture",
-          keyFingerprint: "fixture",
-          membershipMode: "projection",
-          membershipRoot: "fixture",
-          memberEnvelopesRoot: "fixture",
-          projectionRoot: "fixture",
-          grantRoot: "fixture",
-          payloadCiphertextHash: "fixture",
-          memberCount: 1,
-          grantCount: 0,
-          containerGrants: [],
-          stateHash: String(keyEpoch),
-          signedAt: new Date(),
-          signerDeviceId: "root",
-          signerUserId: crypto.randomUUID(),
-          signerUserKeyFingerprint: "fixture",
-          signature: "fixture",
-        })
+        .values(makePrincipalStateRow(row))
         .returning();
       expect(state?.keyEpoch).toBe(keyEpoch);
       const [head] = await database
         .insert(accessManifestPrincipalHeadProjection)
-        .values({
-          manifestHash: String(keyEpoch),
-          objectKind: "container",
-          objectId: crypto.randomUUID(),
-          principalType: "group",
-          principalId,
-          version: keyEpoch,
-          keyEpoch,
-          stateHash: String(keyEpoch),
-          keyFingerprint: "fixture",
-        })
+        .values(makeManifestPrincipalHeadRow(row))
         .returning();
       expect(head?.keyEpoch).toBe(keyEpoch);
       const [envelope] = await database
@@ -70,7 +41,7 @@ test("principal key epoch columns round-trip positive safe integers beyond int32
           principalType: "group",
           principalId,
           epoch: keyEpoch,
-          stateHash: String(keyEpoch),
+          stateHash: row.stateHash,
           userId: crypto.randomUUID(),
           userDeviceStateHash: "a".repeat(64),
           userKeyEpoch: keyEpoch,
@@ -88,7 +59,7 @@ test("principal key epoch columns round-trip positive safe integers beyond int32
           principalId,
           keyEpoch,
           version: keyEpoch,
-          stateHash: String(keyEpoch),
+          stateHash: row.stateHash,
           verificationKind: "policy",
           protectionId: "fixture",
           inputHash: "fixture",
@@ -99,50 +70,33 @@ test("principal key epoch columns round-trip positive safe integers beyond int32
       expect(progress?.keyEpoch).toBe(keyEpoch);
     }
     for (const keyEpoch of [0, -1, Number.MAX_SAFE_INTEGER + 1]) {
-      await expect(
+      await expectCheckConstraint(
         database
           .update(principalStates)
           .set({ keyEpoch })
           .where(eq(principalStates.keyEpoch, 16_385))
           .execute(),
-      ).rejects.toMatchObject({
-        cause: {
-          code: "23514",
-          constraint: "principal_states_key_epoch_range",
-        },
-      });
-      await expect(
+        "principal_states_key_epoch_range",
+      );
+      await expectCheckConstraint(
         database
           .update(accessManifestPrincipalHeadProjection)
           .set({ keyEpoch })
           .where(eq(accessManifestPrincipalHeadProjection.keyEpoch, 16_385))
           .execute(),
-      ).rejects.toMatchObject({
-        cause: {
-          code: "23514",
-          constraint:
-            "access_manifest_principal_head_projection_key_epoch_range",
-        },
-      });
-      await expect(
+        "access_manifest_principal_head_projection_key_epoch_range",
+      );
+      await expectCheckConstraint(
         database
           .update(principalMemberEnvelopes)
           .set({ epoch: keyEpoch })
           .execute(),
-      ).rejects.toMatchObject({
-        cause: {
-          code: "23514",
-          constraint: "principal_member_envelopes_epoch_range",
-        },
-      });
-      await expect(
+        "principal_member_envelopes_epoch_range",
+      );
+      await expectCheckConstraint(
         database.update(principalHistoryProgress).set({ keyEpoch }).execute(),
-      ).rejects.toMatchObject({
-        cause: {
-          code: "23514",
-          constraint: "principal_history_progress_key_epoch_range",
-        },
-      });
+        "principal_history_progress_key_epoch_range",
+      );
     }
   } finally {
     await client.close();

@@ -69,6 +69,42 @@ async function settled(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+async function openSocketStream(options: {
+  readonly recordData?: boolean;
+  readonly startTls?: boolean;
+  readonly tlsOptions?: WorkersTlsOptions;
+  readonly useTls?: boolean;
+  readonly writeError?: Error;
+}) {
+  const tls = options.useTls ? fakeSocket() : undefined;
+  const plain = fakeSocket({
+    initialData: "S",
+    ...(tls ? { tls } : {}),
+    ...(options.writeError ? { writeError: options.writeError } : {}),
+  });
+  const stream = new WorkersPostgresSocket(
+    options.useTls ?? false,
+    async () => () => plain.socket,
+  );
+  const events: string[] = [];
+  const errors: string[] = [];
+  stream.on("error", (error: Error) => {
+    errors.push(error.message);
+    events.push(`error:${error.message}`);
+  });
+  stream.on("close", () => events.push("close"));
+  if (options.recordData) {
+    stream.on("data", (chunk: Buffer) => events.push(`data:${String(chunk)}`));
+  }
+  await stream.connect(5432, "db.example.test");
+  if (options.startTls) {
+    stream.startTls(
+      options.tlsOptions ?? { expectedServerHostname: "db.example.test" },
+    );
+  }
+  return { errors, events, plain, stream, tls };
+}
+
 test("one tick's protocol messages reach the socket as a single write", async () => {
   const fake = plainSocket();
   const stream = new WorkersPostgresSocket(
@@ -163,15 +199,11 @@ test("STARTTLS reads one byte on the plain socket, then moves to the TLS socket"
 });
 
 test("a second TLS upgrade is reported instead of applied", async () => {
-  const plain = fakeSocket({ initialData: "S", tls: fakeSocket() });
-  const stream = new WorkersPostgresSocket(
-    true,
-    async () => () => plain.socket,
-  );
-  const errors: string[] = [];
-  stream.on("error", (error: Error) => errors.push(error.message));
-  await stream.connect(5432, "db.example.test");
-  stream.startTls({});
+  const { errors, plain, stream } = await openSocketStream({
+    startTls: true,
+    tlsOptions: {},
+    useTls: true,
+  });
   await settled();
   stream.startTls({});
   expect(errors).toEqual(["Cannot start TLS twice on one socket"]);
@@ -190,19 +222,12 @@ test("a refused connection is reported through the error event", async () => {
 });
 
 test("a TLS socket that closes before any data names the failed negotiation", async () => {
-  const tls = fakeSocket();
-  const plain = fakeSocket({ initialData: "S", tls });
-  const stream = new WorkersPostgresSocket(
-    true,
-    async () => () => plain.socket,
-  );
-  const events: string[] = [];
-  stream.on("error", (error: Error) => events.push(`error:${error.message}`));
-  stream.on("close", () => events.push("close"));
-  await stream.connect(5432, "db.example.test");
-  stream.startTls({ expectedServerHostname: "db.example.test" });
+  const { events, tls } = await openSocketStream({
+    startTls: true,
+    useTls: true,
+  });
   await settled();
-  await tls.socket.close();
+  await tls?.socket.close();
   await settled();
   expect(events).toEqual([
     "error:TLS negotiation with the database failed: the server's certificate was not accepted or the connection closed during the handshake",
@@ -211,36 +236,21 @@ test("a TLS socket that closes before any data names the failed negotiation", as
 });
 
 test("a TLS socket that answered before closing closes quietly", async () => {
-  const tls = fakeSocket();
-  const plain = fakeSocket({ initialData: "S", tls });
-  const stream = new WorkersPostgresSocket(
-    true,
-    async () => () => plain.socket,
-  );
-  const events: string[] = [];
-  stream.on("error", (error: Error) => events.push(`error:${error.message}`));
-  stream.on("close", () => events.push("close"));
-  stream.on("data", (chunk: Buffer) => events.push(`data:${String(chunk)}`));
-  await stream.connect(5432, "db.example.test");
-  stream.startTls({ expectedServerHostname: "db.example.test" });
+  const { events, tls } = await openSocketStream({
+    recordData: true,
+    startTls: true,
+    useTls: true,
+  });
   await settled();
-  tls.push("R");
+  tls?.push("R");
   await settled();
-  await tls.socket.close();
+  await tls?.socket.close();
   await settled();
   expect(events).toEqual(["data:S", "data:R", "close"]);
 });
 
 test("a rejected closure still closes the stream, exactly once", async () => {
-  const plain = plainSocket();
-  const stream = new WorkersPostgresSocket(
-    false,
-    async () => () => plain.socket,
-  );
-  const events: string[] = [];
-  stream.on("error", (error: Error) => events.push(`error:${error.message}`));
-  stream.on("close", () => events.push("close"));
-  await stream.connect(5432, "db.example.test");
+  const { events, plain } = await openSocketStream({});
   plain.fail(new Error("network unreachable"));
   await settled();
   expect(events).toEqual(["error:network unreachable", "close"]);
@@ -251,34 +261,19 @@ test("a rejected closure still closes the stream, exactly once", async () => {
 });
 
 test("a TLS failure after the upgrade surfaces as a stream error", async () => {
-  const tls = fakeSocket();
-  const plain = fakeSocket({ initialData: "S", tls });
-  const stream = new WorkersPostgresSocket(
-    true,
-    async () => () => plain.socket,
-  );
-  const errors: string[] = [];
-  stream.on("error", (error: Error) => errors.push(error.message));
-  await stream.connect(5432, "db.example.test");
-  stream.startTls({ expectedServerHostname: "db.example.test" });
-  tls.fail(new Error("certificate name mismatch"));
+  const { errors, tls } = await openSocketStream({
+    startTls: true,
+    useTls: true,
+  });
+  tls?.fail(new Error("certificate name mismatch"));
   await settled();
   expect(errors).toEqual(["certificate name mismatch"]);
 });
 
 test("a failed write fails the stream even without write callbacks", async () => {
-  const plain = fakeSocket({
-    initialData: "S",
+  const { events, plain, stream } = await openSocketStream({
     writeError: new Error("socket reset"),
   });
-  const stream = new WorkersPostgresSocket(
-    false,
-    async () => () => plain.socket,
-  );
-  const events: string[] = [];
-  stream.on("error", (error: Error) => events.push(`error:${error.message}`));
-  stream.on("close", () => events.push("close"));
-  await stream.connect(5432, "db.example.test");
   stream.write("query");
   await settled();
   await settled();
