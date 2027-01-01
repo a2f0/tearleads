@@ -1,5 +1,6 @@
 import {
   getContainerKekLogOperation,
+  type HttpOperation,
   listContainerDocumentLanesOperation,
   listContainerParentLanesOperation,
 } from "@tearleads/validators/operation";
@@ -23,14 +24,80 @@ import {
   containerKekLog,
   containerParentLanes,
 } from "../routes/containers/reads";
-import type { RequestResultOptions } from "../types";
+import type { HttpMethod, RequestResult, RequestResultOptions } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
 import { laneListingRequest } from "./laneListingRequest";
+
+interface LaneRouteAdapter<TRequest, TResponse> {
+  readonly isResponseForRequest: (
+    request: TRequest,
+    value: unknown,
+  ) => value is TResponse;
+  readonly method: HttpMethod;
+  readonly path: string;
+  readonly settle: (
+    result: RequestResult<TResponse> | null,
+    reportErrors: boolean,
+    reportError: (message: string) => void,
+  ) => TResponse | null;
+}
+
+interface LaneListingSpec<TRequest, TResponse> {
+  readonly cache: (
+    context: ApiClientContext,
+  ) => Map<string, Promise<RequestResult<TResponse>>>;
+  readonly keyOf: (request: TRequest) => string;
+  readonly operation: HttpOperation;
+  readonly route: LaneRouteAdapter<TRequest, TResponse>;
+}
+
+const PARENT_LANES_SPEC: LaneListingSpec<
+  ListContainerParentLanesRequest,
+  ListContainerParentLanesResponse
+> = {
+  cache: (context) => context.containerParentLaneRequestsByKey,
+  keyOf: listContainerParentLanesRequestKey,
+  operation: listContainerParentLanesOperation,
+  route: containerParentLanes,
+};
+
+const DOCUMENT_LANES_SPEC: LaneListingSpec<
+  ListContainerDocumentLanesRequest,
+  ListContainerDocumentLanesResponse
+> = {
+  cache: (context) => context.containerDocumentLaneRequestsByKey,
+  keyOf: listContainerDocumentLanesRequestKey,
+  operation: listContainerDocumentLanesOperation,
+  route: containerDocumentLanes,
+};
 
 /** Container rotation logs and lane listings. */
 export class ContainerReadArea {
   constructor(private readonly context: ApiClientContext) {
     bindPrototypeMethods(this, ContainerReadArea.prototype);
+  }
+
+  private async listLanes<TRequest, TResponse>(
+    spec: LaneListingSpec<TRequest, TResponse>,
+    request: TRequest,
+    options: Pick<RequestResultOptions, "reportErrors">,
+  ): Promise<TResponse | null> {
+    const { operation, route } = spec;
+    return route.settle(
+      await dedupedRequest(spec.cache(this.context), spec.keyOf(request), () =>
+        laneListingRequest(this.context, {
+          body: JSON.stringify(request),
+          method: route.method,
+          operation,
+          path: route.path,
+          reportErrors: false,
+          validator: (value): value is TResponse =>
+            route.isResponseForRequest(request, value),
+        }),
+      ),
+      options.reportErrors ?? true,
+      (message) => this.context.runtime.reportError(message, operation),
+    );
   }
 
   /**
@@ -52,60 +119,18 @@ export class ContainerReadArea {
   }
 
   /** Batched parent-lane listing; see `containerParentLanes.settle`. */
-  async listContainerParentLanes(
+  listContainerParentLanes(
     input: ListContainerParentLanesRequest,
     options: Pick<RequestResultOptions, "reportErrors"> = {},
   ): Promise<ListContainerParentLanesResponse | null> {
-    return containerParentLanes.settle(
-      await dedupedRequest(
-        this.context.containerParentLaneRequestsByKey,
-        listContainerParentLanesRequestKey(input),
-        () =>
-          laneListingRequest(this.context, {
-            body: JSON.stringify(input),
-            method: containerParentLanes.method,
-            operation: listContainerParentLanesOperation,
-            path: containerParentLanes.path,
-            reportErrors: false,
-            validator: (value): value is ListContainerParentLanesResponse =>
-              containerParentLanes.isResponseForRequest(input, value),
-          }),
-      ),
-      options.reportErrors ?? true,
-      (message) =>
-        this.context.runtime.reportError(
-          message,
-          listContainerParentLanesOperation,
-        ),
-    );
+    return this.listLanes(PARENT_LANES_SPEC, input, options);
   }
 
   /** Batched document listing; see `containerDocumentLanes.settle`. */
-  async listContainerDocumentLanes(
+  listContainerDocumentLanes(
     input: ListContainerDocumentLanesRequest,
     options: Pick<RequestResultOptions, "reportErrors"> = {},
   ): Promise<ListContainerDocumentLanesResponse | null> {
-    return containerDocumentLanes.settle(
-      await dedupedRequest(
-        this.context.containerDocumentLaneRequestsByKey,
-        listContainerDocumentLanesRequestKey(input),
-        () =>
-          laneListingRequest(this.context, {
-            body: JSON.stringify(input),
-            method: containerDocumentLanes.method,
-            operation: listContainerDocumentLanesOperation,
-            path: containerDocumentLanes.path,
-            reportErrors: false,
-            validator: (value): value is ListContainerDocumentLanesResponse =>
-              containerDocumentLanes.isResponseForRequest(input, value),
-          }),
-      ),
-      options.reportErrors ?? true,
-      (message) =>
-        this.context.runtime.reportError(
-          message,
-          listContainerDocumentLanesOperation,
-        ),
-    );
+    return this.listLanes(DOCUMENT_LANES_SPEC, input, options);
   }
 }
