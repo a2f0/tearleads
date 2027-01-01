@@ -10,7 +10,6 @@ import {
 } from "../lib/typescriptApi";
 
 const packageRoot = "packages";
-const skippedPackageNames = new Set(["test-utils"]);
 const skippedPathParts = new Set(["test", "tests"]);
 
 interface Violation {
@@ -34,9 +33,7 @@ async function listPackageSourceRoots(): Promise<string[]> {
   );
 
   return entries
-    .filter(
-      (entry) => entry.isDirectory() && !skippedPackageNames.has(entry.name),
-    )
+    .filter((entry) => entry.isDirectory())
     .map((entry) => join(packageRoot, entry.name, "src"))
     .filter(existsSync);
 }
