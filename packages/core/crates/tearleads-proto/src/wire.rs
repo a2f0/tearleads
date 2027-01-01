@@ -24,6 +24,9 @@ pub trait WireEnum: Sized {
 /// Implements [`WireEnum`] for each Rust enum from the list of its variants. An unknown
 /// value is refused as `invalid <Rust name>`, or with the text after `else`.
 ///
+/// The list has to name every variant of the wire enum but `Unspecified`, or it does not
+/// compile. Those that the Rust enum does not have go last, after a `;`, and are refused.
+///
 /// ```ignore
 /// wire_enums! {
 ///     PaneRuntimePolicy = proto::PaneRuntimePolicy { Shared, Isolated };
@@ -32,14 +35,16 @@ pub trait WireEnum: Sized {
 #[macro_export]
 macro_rules! wire_enums {
     ($(
-        $rust:ident = $ns:ident::$wire:ident { $($variant:ident),+ $(,)? } $(else $refusal:literal)?
+        $rust:ident = $ns:ident::$wire:ident {
+            $($variant:ident),+ $(,)? $(; $($refused:ident),+ $(,)?)?
+        } $(else $refusal:literal)?
     );+ $(;)?) => {
         $(
             impl $crate::WireEnum for $rust {
                 fn from_wire(raw: i32) -> Result<Self, $crate::UnknownVariant> {
                     match $ns::$wire::try_from(raw) {
                         $(Ok($ns::$wire::$variant) => Ok(Self::$variant),)+
-                        _ => Err($crate::UnknownVariant(
+                        Ok($ns::$wire::Unspecified $($(| $ns::$wire::$refused)+)?) | Err(_) => Err($crate::UnknownVariant(
                             $crate::read_variant!(@refusal $rust $($refusal)?),
                         )),
                     }
@@ -57,6 +62,8 @@ macro_rules! wire_enums {
 
 /// Reads the variant that a wire value names, with its fields. Returns from the calling
 /// function if the value is unknown, as `invalid <wire name>` or with the text after `else`.
+/// As in [`wire_enums!`](crate::wire_enums), every wire variant has to be named, and those
+/// after a `;` are refused.
 ///
 /// ```ignore
 /// let state = read_variant!(req.status, proto::PdfPreviewStatus => PdfPreviewState {
@@ -78,17 +85,20 @@ macro_rules! read_variant {
     };
     ($raw:expr, $ns:ident::$wire:ident => $rust:ident {
         $($variant:ident $({ $($field:ident $(: $value:expr)?),+ $(,)? })?),+ $(,)?
+        $(; $($refused:ident),+ $(,)?)?
     } $(else $refusal:literal)?) => {
         $crate::read_variant!($raw, $ns::$wire {
             $($variant => $rust::$variant $({ $($field $(: $value)?),+ })?),+
+            $(; $($refused),+)?
         } $(else $refusal)?)
     };
     ($raw:expr, $ns:ident::$wire:ident {
         $($variant:ident => $value:expr),+ $(,)?
+        $(; $($refused:ident),+ $(,)?)?
     } $(else $refusal:literal)?) => {
         match $ns::$wire::try_from($raw) {
             $(Ok($ns::$wire::$variant) => $value,)+
-            _ => {
+            Ok($ns::$wire::Unspecified $($(| $ns::$wire::$refused)+)?) | Err(_) => {
                 return Err($crate::UnknownVariant(
                     $crate::read_variant!(@refusal $wire $($refusal)?),
                 )
