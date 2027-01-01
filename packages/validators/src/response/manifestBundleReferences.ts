@@ -93,7 +93,7 @@ function firstServedBundleInconsistency(
  * declared omitted, a bundle stored under a key other than its own
  * manifestHash, a served or omitted bundle no list cites, or a hash both
  * served and omitted. Whether an omission was requested is the client's
- * check. Refinements may run after field errors, so inputs are unknown.
+ * check.
  */
 export function refineManifestBundleReferences(
   projection: { readonly bundles: unknown; readonly omittedBundles: unknown },

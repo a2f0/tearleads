@@ -330,6 +330,7 @@ export const TransparencyInclusionProofResponseSchema =
             });
           }
         },
+        whenWellFormed,
       ),
       TransparencyInclusionProofResponseViewSchema,
     ),
@@ -366,6 +367,7 @@ export const TransparencyConsistencyProofResponseSchema =
             });
           }
         },
+        whenWellFormed,
       ),
       TransparencyConsistencyProofResponseViewSchema,
     ),

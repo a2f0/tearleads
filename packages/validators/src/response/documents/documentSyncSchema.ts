@@ -193,28 +193,22 @@ export type DocumentSyncPullPageResponse = z.infer<
   typeof DocumentSyncPullPageResponseSchema
 >;
 
-function contentKeyEpochOf(bundle: unknown): number | null {
-  if (typeof bundle !== "object" || bundle === null) return null;
-  const contentKeyEpoch: unknown = Reflect.get(bundle, "contentKeyEpoch");
-  return typeof contentKeyEpoch === "number" ? contentKeyEpoch : null;
-}
-
 /**
  * The client already holds the current epoch's bundle, so the array holds the
  * distinct older epochs that served updates cite; the client rejects any epoch
- * not older than the one it planned against. Field issues do not stop this
- * object refinement, so it judges only epochs that parsed.
+ * not older than the one it planned against.
  */
 function addHistoricalContentKeyBundleIssues(
-  response: { readonly contentKeyBundles: unknown },
+  response: {
+    readonly contentKeyBundles: ReadonlyArray<{
+      readonly contentKeyEpoch: number;
+    }>;
+  },
   context: z.RefinementCtx,
 ): void {
-  if (!Array.isArray(response.contentKeyBundles)) return;
   const seenEpochs = new Set<number>();
   // forEach skips holes exactly as arraySchema's item validation does.
-  response.contentKeyBundles.forEach((bundle: unknown, index: number) => {
-    const contentKeyEpoch = contentKeyEpochOf(bundle);
-    if (contentKeyEpoch === null) return;
+  response.contentKeyBundles.forEach(({ contentKeyEpoch }, index) => {
     if (seenEpochs.has(contentKeyEpoch)) {
       context.addIssue({
         code: "custom",

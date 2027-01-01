@@ -49,14 +49,6 @@ interface ContainerReadLaneRequestShape {
 }
 
 /**
- * A refinement composed onto an array runs even when an entry failed its own
- * schema, so it can be handed an entry that is not an object at all.
- */
-function isLaneShaped(lane: unknown): boolean {
-  return typeof lane === "object" && lane !== null;
-}
-
-/**
  * Batched container reads pair results to requests by lane id and bound the
  * rows one request may return to the single-page maximum.
  */
@@ -69,8 +61,6 @@ export function refineContainerReadLaneRequests(label: string) {
     let requestedPageTotal = 0;
 
     lanes.forEach((lane, index) => {
-      // The item schema already rejected a malformed entry; this runs anyway.
-      if (!isLaneShaped(lane)) return;
       if (laneIds.has(lane.laneId)) {
         context.addIssue({
           code: "custom",
@@ -103,7 +93,6 @@ export function refineContainerReadLaneResults(label: string) {
   ): void => {
     const laneIds = new Set<string>();
     results.forEach((result, index) => {
-      if (!isLaneShaped(result)) return;
       if (laneIds.has(result.laneId)) {
         context.addIssue({
           code: "custom",

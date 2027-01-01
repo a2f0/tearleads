@@ -17,6 +17,7 @@ import {
   boundedNonEmptyArraySchema,
   boundedPositiveIntegerSchema,
   uuidV4StringSchema,
+  whenWellFormed,
 } from "../schema";
 
 export {
@@ -46,6 +47,7 @@ export const ListContainerParentLanesRequestSchema =
     registerJsonSchemaView(
       ListContainerParentLanesRequestViewSchema.superRefine(
         refineContainerReadLaneRequests("Container parent lane"),
+        whenWellFormed,
       ),
       ListContainerParentLanesRequestViewSchema,
     ),

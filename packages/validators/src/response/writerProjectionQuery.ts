@@ -14,6 +14,7 @@ import {
   plainObjectSchema,
   plainRecordSchema,
   requiredUnknownSchema,
+  whenWellFormed,
 } from "../schema";
 import { MAX_CONTAINER_KEY_EPOCH } from "../util/containerKekKeyringWire";
 import {
@@ -283,6 +284,7 @@ export const QueryContainerWriterProjectionsWireResponseSchema =
     registerJsonSchemaView(
       QueryContainerWriterProjectionsWireResponseViewSchema.superRefine(
         refineContainerBatchResults,
+        whenWellFormed,
       ),
       QueryContainerWriterProjectionsWireResponseViewSchema,
     ),
@@ -361,6 +363,7 @@ export const QueryDocumentWriterProjectionsWireResponseSchema =
     registerJsonSchemaView(
       QueryDocumentWriterProjectionsWireResponseViewSchema.superRefine(
         refineDocumentBatchResults,
+        whenWellFormed,
       ),
       QueryDocumentWriterProjectionsWireResponseViewSchema,
     ),
