@@ -138,6 +138,96 @@ function buildLateralBundleSubqueries(executor: DatabaseSession) {
   return { eventLateral, headLateral, manifestLateral };
 }
 
+type LateralSubqueries = ReturnType<typeof buildLateralBundleSubqueries>;
+
+function selectManifestLateralColumns(
+  manifestLateral: LateralSubqueries["manifestLateral"],
+) {
+  const {
+    id,
+    version,
+    objectKind,
+    objectId,
+    organizationId,
+    epoch,
+    previousManifestHash,
+    eventHash,
+    structuralHash,
+    grantRoot,
+    referencedPrincipalHeads,
+    referencedUserDeviceHeads,
+    keyTargetHash,
+    manifestHash,
+    state,
+    verificationMac,
+    createdAt,
+  } = manifestLateral;
+  return {
+    id,
+    version,
+    objectKind,
+    objectId,
+    organizationId,
+    epoch,
+    previousManifestHash,
+    eventHash,
+    structuralHash,
+    grantRoot,
+    referencedPrincipalHeads,
+    referencedUserDeviceHeads,
+    keyTargetHash,
+    manifestHash,
+    state,
+    verificationMac,
+    createdAt,
+  };
+}
+
+function selectEventLateralColumns(
+  eventLateral: LateralSubqueries["eventLateral"],
+) {
+  const {
+    id,
+    version,
+    eventId,
+    eventType,
+    objectKind,
+    objectId,
+    organizationId,
+    previousManifestHash,
+    dependencyManifestHashes,
+    bodyHash,
+    body,
+    eventHash,
+    signerUserId,
+    signerDeviceId,
+    signerKeyFingerprint,
+    signature,
+    signedAt,
+    createdAt,
+  } = eventLateral;
+  return {
+    id,
+    version,
+    eventId,
+    eventType,
+    objectKind,
+    objectId,
+    organizationId,
+    previousManifestHash,
+    dependencyManifestHashes,
+    bodyHash,
+    body,
+    eventHash,
+    signerUserId,
+    signerDeviceId,
+    signerKeyFingerprint,
+    signature,
+    signedAt,
+    createdAt,
+  };
+}
+
 /**
  * Prefetch requested containers and their ancestors up to `maxDepth` in one
  * recursive statement, seeding the transaction's manifest-bundle memo.
@@ -161,45 +251,8 @@ export async function getContainerAncestorPathRowsWithBundles(
         organizationId: sql<string>`ancestor_walk.organization_id`,
         parentId: sql<string | null>`ancestor_walk.parent_id`,
       },
-      manifest: {
-        id: manifestLateral.id,
-        version: manifestLateral.version,
-        objectKind: manifestLateral.objectKind,
-        objectId: manifestLateral.objectId,
-        organizationId: manifestLateral.organizationId,
-        epoch: manifestLateral.epoch,
-        previousManifestHash: manifestLateral.previousManifestHash,
-        eventHash: manifestLateral.eventHash,
-        structuralHash: manifestLateral.structuralHash,
-        grantRoot: manifestLateral.grantRoot,
-        referencedPrincipalHeads: manifestLateral.referencedPrincipalHeads,
-        referencedUserDeviceHeads: manifestLateral.referencedUserDeviceHeads,
-        keyTargetHash: manifestLateral.keyTargetHash,
-        manifestHash: manifestLateral.manifestHash,
-        state: manifestLateral.state,
-        verificationMac: manifestLateral.verificationMac,
-        createdAt: manifestLateral.createdAt,
-      },
-      event: {
-        id: eventLateral.id,
-        version: eventLateral.version,
-        eventId: eventLateral.eventId,
-        eventType: eventLateral.eventType,
-        objectKind: eventLateral.objectKind,
-        objectId: eventLateral.objectId,
-        organizationId: eventLateral.organizationId,
-        previousManifestHash: eventLateral.previousManifestHash,
-        dependencyManifestHashes: eventLateral.dependencyManifestHashes,
-        bodyHash: eventLateral.bodyHash,
-        body: eventLateral.body,
-        eventHash: eventLateral.eventHash,
-        signerUserId: eventLateral.signerUserId,
-        signerDeviceId: eventLateral.signerDeviceId,
-        signerKeyFingerprint: eventLateral.signerKeyFingerprint,
-        signature: eventLateral.signature,
-        signedAt: eventLateral.signedAt,
-        createdAt: eventLateral.createdAt,
-      },
+      manifest: selectManifestLateralColumns(manifestLateral),
+      event: selectEventLateralColumns(eventLateral),
     })
     .from(ancestorWalk)
     .leftJoinLateral(headLateral, sql`true`)

@@ -90,39 +90,50 @@ function keyringFromRow(
   };
 }
 
+function nullableEqual<T>(
+  left: T | null,
+  right: T | null,
+  equals: (a: T, b: T) => boolean,
+): boolean {
+  if (left === null || right === null) {
+    return left === right;
+  }
+  return equals(left, right);
+}
+
 export function toStoredContainerKeyEpoch(
   row: typeof containerKeyEpochs.$inferSelect,
 ): StoredContainerKeyEpoch {
   return {
-    id: row.id,
-    containerId: row.containerId,
-    keyEpoch: row.keyEpoch,
-    accessManifestHash: row.accessManifestHash,
-    parentContainerKeyEpochId: row.parentContainerKeyEpochId,
-    createdByEventHash: row.createdByEventHash,
-    createdByManifestHash: row.createdByManifestHash,
+    ...toContainerKeyEpoch(row),
     createdAt: row.createdAt,
     keyring: keyringFromRow(row),
     predecessorBridge: predecessorBridgeFromRow(row),
   };
 }
 
+export async function firstStoredContainerKeyEpoch(
+  query: PromiseLike<readonly (typeof containerKeyEpochs.$inferSelect)[]>,
+): Promise<StoredContainerKeyEpoch | null> {
+  const [row] = await query;
+  return row ? toStoredContainerKeyEpoch(row) : null;
+}
+
 export function predecessorBridgesEqual(
   left: ContainerKekPredecessorBridge | null,
   right: ContainerKekPredecessorBridge | null,
 ): boolean {
-  if (left === null || right === null) {
-    return left === right;
-  }
-  return (
-    left.version === right.version &&
-    left.wrappingSuite === right.wrappingSuite &&
-    left.containerId === right.containerId &&
-    left.predecessorContainerKeyEpochId ===
-      right.predecessorContainerKeyEpochId &&
-    left.successorContainerKeyEpochId === right.successorContainerKeyEpochId &&
-    left.iv === right.iv &&
-    left.wrappedKey === right.wrappedKey
+  return nullableEqual(
+    left,
+    right,
+    (a, b) =>
+      a.version === b.version &&
+      a.wrappingSuite === b.wrappingSuite &&
+      a.containerId === b.containerId &&
+      a.predecessorContainerKeyEpochId === b.predecessorContainerKeyEpochId &&
+      a.successorContainerKeyEpochId === b.successorContainerKeyEpochId &&
+      a.iv === b.iv &&
+      a.wrappedKey === b.wrappedKey,
   );
 }
 
@@ -130,16 +141,16 @@ export function keyringsEqual(
   left: ContainerKekKeyring | null,
   right: ContainerKekKeyring | null,
 ): boolean {
-  if (left === null || right === null) {
-    return left === right;
-  }
-  return (
-    left.version === right.version &&
-    left.sealingSuite === right.sealingSuite &&
-    left.containerId === right.containerId &&
-    left.containerKeyEpochId === right.containerKeyEpochId &&
-    left.iv === right.iv &&
-    left.sealed === right.sealed
+  return nullableEqual(
+    left,
+    right,
+    (a, b) =>
+      a.version === b.version &&
+      a.sealingSuite === b.sealingSuite &&
+      a.containerId === b.containerId &&
+      a.containerKeyEpochId === b.containerKeyEpochId &&
+      a.iv === b.iv &&
+      a.sealed === b.sealed,
   );
 }
 
@@ -148,39 +159,49 @@ export function toStoredContainerKeyWrap(
 ): StoredContainerKeyWrap {
   return {
     id: row.id,
-    containerKeyEpochId: row.containerKeyEpochId,
-    recipientKind: row.recipientKind,
-    recipientId: row.recipientId,
-    recipientKeyEpochId: row.recipientKeyEpochId,
-    recipientKeyFingerprint: row.recipientKeyFingerprint,
-    kemCipherText: row.kemCipherText,
-    wrappedKey: row.wrappedKey,
-    wrapManifestHash: row.wrapManifestHash,
+    ...toContainerKeyWrap(row),
   };
 }
 
-export function toContainerKeyEpoch(epoch: ContainerKeyEpoch) {
+export function toContainerKeyEpoch({
+  id,
+  containerId,
+  keyEpoch,
+  accessManifestHash,
+  parentContainerKeyEpochId,
+  createdByEventHash,
+  createdByManifestHash,
+}: ContainerKeyEpoch) {
   return {
-    id: epoch.id,
-    containerId: epoch.containerId,
-    keyEpoch: epoch.keyEpoch,
-    accessManifestHash: epoch.accessManifestHash,
-    parentContainerKeyEpochId: epoch.parentContainerKeyEpochId,
-    createdByEventHash: epoch.createdByEventHash,
-    createdByManifestHash: epoch.createdByManifestHash,
+    id,
+    containerId,
+    keyEpoch,
+    accessManifestHash,
+    parentContainerKeyEpochId,
+    createdByEventHash,
+    createdByManifestHash,
   } satisfies ContainerKeyEpoch;
 }
 
-export function toContainerKeyWrap(wrap: ContainerKeyWrap) {
+export function toContainerKeyWrap({
+  containerKeyEpochId,
+  recipientKind,
+  recipientId,
+  recipientKeyEpochId,
+  recipientKeyFingerprint,
+  kemCipherText,
+  wrappedKey,
+  wrapManifestHash,
+}: ContainerKeyWrap) {
   return {
-    containerKeyEpochId: wrap.containerKeyEpochId,
-    recipientKind: wrap.recipientKind,
-    recipientId: wrap.recipientId,
-    recipientKeyEpochId: wrap.recipientKeyEpochId,
-    recipientKeyFingerprint: wrap.recipientKeyFingerprint,
-    kemCipherText: wrap.kemCipherText,
-    wrappedKey: wrap.wrappedKey,
-    wrapManifestHash: wrap.wrapManifestHash,
+    containerKeyEpochId,
+    recipientKind,
+    recipientId,
+    recipientKeyEpochId,
+    recipientKeyFingerprint,
+    kemCipherText,
+    wrappedKey,
+    wrapManifestHash,
   } satisfies ContainerKeyWrap;
 }
 

@@ -149,14 +149,6 @@ async function assertContentKeyTargetHashMatches<
   }
 }
 
-interface ContentKeyTargetPolicyMessages {
-  readonly duplicateTargets: string;
-  readonly hashMismatch: string;
-  readonly invalidEpoch: string;
-  readonly missingWrappedMaterial: string;
-  readonly targetsMismatch: string;
-}
-
 interface ContentKeyTargetPolicyOptions<
   TTarget extends ContentKeyTarget,
   TEnvelope extends TTarget & WrappedContentKeyTargetEnvelope,
@@ -164,8 +156,8 @@ interface ContentKeyTargetPolicyOptions<
   readonly computeTargetHash: (targets: readonly TTarget[]) => Promise<string>;
   readonly createError: (message: string, status: 400 | 409) => Error;
   readonly createTargetsMismatchError?: (() => Error) | undefined;
+  readonly duplicateTargetsMessage: string;
   readonly envelopeKind: ContentKeyEnvelopeKind;
-  readonly messages: ContentKeyTargetPolicyMessages;
   readonly targetIdentityEqual: (left: TTarget, right: TTarget) => boolean;
   readonly targetKey: (target: TTarget) => string;
   readonly toTargetFields: (envelope: TEnvelope) => TTarget;
@@ -214,11 +206,28 @@ function createTargetSetMatchers<
   };
 }
 
+function contentKeyTargetMessages(
+  envelopeKind: ContentKeyEnvelopeKind,
+  duplicateTargets: string,
+) {
+  return {
+    duplicateTargets,
+    hashMismatch: `${envelopeKind} content-key target hash mismatch`,
+    invalidEpoch: `${envelopeKind} content key epoch must be a positive integer`,
+    missingWrappedMaterial: `${envelopeKind} content-key target is missing wrapped key material`,
+    targetsMismatch: `${envelopeKind} content-key targets do not match current KEK targets`,
+  };
+}
+
 export function createContentKeyTargetPolicy<
   TTarget extends ContentKeyTarget,
   TEnvelope extends TTarget & WrappedContentKeyTargetEnvelope,
   TCurrentTargets extends { readonly targets: readonly TTarget[] },
 >(options: ContentKeyTargetPolicyOptions<TTarget, TEnvelope>) {
+  const messages = contentKeyTargetMessages(
+    options.envelopeKind,
+    options.duplicateTargetsMessage,
+  );
   const targetKeyMaterialEqual = (left: TTarget, right: TTarget): boolean =>
     options.targetIdentityEqual(left, right) &&
     left.containerKeyEpochId === right.containerKeyEpochId &&
@@ -265,14 +274,14 @@ export function createContentKeyTargetPolicy<
       targetKey: options.targetKey,
       targetFieldsEqual,
       createDuplicateError: () =>
-        options.createError(options.messages.duplicateTargets, 409),
+        options.createError(messages.duplicateTargets, 409),
       createMissingWrappedMaterialError: () =>
-        options.createError(options.messages.missingWrappedMaterial, 400),
+        options.createError(messages.missingWrappedMaterial, 400),
       validateEnvelope: validateSubmittedEnvelope,
       createMismatchError: () =>
         options.createTargetsMismatchError
           ? options.createTargetsMismatchError()
-          : options.createError(options.messages.targetsMismatch, 409),
+          : options.createError(messages.targetsMismatch, 409),
     });
   };
 
@@ -287,13 +296,13 @@ export function createContentKeyTargetPolicy<
         toTargetFields: options.toTargetFields,
         computeTargetHash: options.computeTargetHash,
         createHashMismatchError: () =>
-          options.createError(options.messages.hashMismatch, 409),
+          options.createError(messages.hashMismatch, 409),
         createVerificationError: (message) => options.createError(message, 409),
       });
     },
     ensurePositiveContentKeyEpoch: (contentKeyEpoch: number): void => {
       assertPositiveContentKeyEpoch(contentKeyEpoch, () =>
-        options.createError(options.messages.invalidEpoch, 400),
+        options.createError(messages.invalidEpoch, 400),
       );
     },
     sortTargetEnvelopes: (targets: readonly TEnvelope[]): TEnvelope[] =>

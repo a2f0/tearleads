@@ -36,18 +36,30 @@ export async function getLatestDocumentContentKeyBundles(
     .orderBy(desc(documentContentKeyEpochs.contentKeyEpoch))
     .limit(1)
     .as("latest_epoch");
+  const {
+    bundleHash,
+    contentKeyCommitment,
+    contentKeyEpoch,
+    documentId,
+    id,
+    linkSetManifestHash,
+    predecessorBridge,
+    sealedKeyring,
+    signedBundle,
+    targetHash,
+  } = latest;
   const rows = await executor
     .select({
-      bundleHash: latest.bundleHash,
-      contentKeyCommitment: latest.contentKeyCommitment,
-      contentKeyEpoch: latest.contentKeyEpoch,
-      documentId: latest.documentId,
-      id: latest.id,
-      linkSetManifestHash: latest.linkSetManifestHash,
-      predecessorBridge: latest.predecessorBridge,
-      sealedKeyring: latest.sealedKeyring,
-      signedBundle: latest.signedBundle,
-      targetHash: latest.targetHash,
+      bundleHash,
+      contentKeyCommitment,
+      contentKeyEpoch,
+      documentId,
+      id,
+      linkSetManifestHash,
+      predecessorBridge,
+      sealedKeyring,
+      signedBundle,
+      targetHash,
     })
     .from(accessManifestHeads)
     .innerJoinLateral(latest, sql`true`)

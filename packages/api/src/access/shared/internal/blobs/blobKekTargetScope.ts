@@ -6,13 +6,13 @@ import {
 import type { getCurrentAccessManifestHeads } from "../manifests/accessManifestHeadReads";
 import type { listAccessManifestDocumentLinkProjections } from "../manifests/accessManifestProjectionReads";
 
-type AccessManifestHeadMap = Awaited<
+export type AccessManifestHeadMap = Awaited<
   ReturnType<typeof getCurrentAccessManifestHeads>
 >;
-type ContainerKekTargetMap = Awaited<
+export type ContainerKekTargetMap = Awaited<
   ReturnType<typeof resolveCurrentContainerKekTargets>
 >;
-type DocumentLinkRows = Awaited<
+export type DocumentLinkRows = Awaited<
   ReturnType<typeof listAccessManifestDocumentLinkProjections>
 >;
 

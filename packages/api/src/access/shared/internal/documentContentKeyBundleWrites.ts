@@ -98,20 +98,28 @@ export async function insertDocumentContentKeyEpochRow(
   executor: DatabaseSession,
   preparation: PreparedDocumentContentKeyEpoch,
 ) {
-  const verified = requireNewEpochPreparation(preparation);
+  const { predecessorBridge, sealedKeyring, verifiedBundle } =
+    requireNewEpochPreparation(preparation);
+  const {
+    documentId,
+    contentKeyCommitment,
+    contentKeyEpoch,
+    linkSetManifestHash,
+    targetHash,
+  } = input;
   forgetLatestDocumentContentKeyEpochs(executor);
   const [row] = await executor
     .insert(documentContentKeyEpochs)
     .values({
-      documentId: input.documentId,
-      contentKeyCommitment: input.contentKeyCommitment,
-      contentKeyEpoch: input.contentKeyEpoch,
-      linkSetManifestHash: input.linkSetManifestHash,
-      targetHash: input.targetHash,
-      predecessorBridge: verified.predecessorBridge,
-      sealedKeyring: verified.sealedKeyring,
-      signedBundle: verified.verifiedBundle.bundle,
-      bundleHash: verified.verifiedBundle.bundleHash,
+      documentId,
+      contentKeyCommitment,
+      contentKeyEpoch,
+      linkSetManifestHash,
+      targetHash,
+      predecessorBridge,
+      sealedKeyring,
+      signedBundle: verifiedBundle.bundle,
+      bundleHash: verifiedBundle.bundleHash,
     })
     .onConflictDoNothing({ target: epochConflictTarget })
     .returning();
@@ -217,15 +225,24 @@ export async function insertDocumentContentKeyTargets(input: {
   const insert = input.executor
     .insert(documentContentKeyTargets)
     .values(
-      input.targets.map((target) => ({
-        documentContentKeyEpochId: input.documentContentKeyEpochId,
-        containerId: target.containerId,
-        containerManifestHash: target.containerManifestHash,
-        containerKeyEpochId: target.containerKeyEpochId,
-        containerKeyEpoch: target.containerKeyEpoch,
-        wrappedKey: target.wrappedKey,
-        wrappingMetadata: target.wrappingMetadata,
-      })),
+      input.targets.map(
+        ({
+          containerId,
+          containerManifestHash,
+          containerKeyEpochId,
+          containerKeyEpoch,
+          wrappedKey,
+          wrappingMetadata,
+        }) => ({
+          documentContentKeyEpochId: input.documentContentKeyEpochId,
+          containerId,
+          containerManifestHash,
+          containerKeyEpochId,
+          containerKeyEpoch,
+          wrappedKey,
+          wrappingMetadata,
+        }),
+      ),
     )
     .onConflictDoNothing({
       target: [
@@ -267,11 +284,10 @@ async function updateDocumentContentKeyTargets(input: {
   }
 }
 
-export async function addDocumentContentKeyTargetsToExistingBundle(input: {
+async function assertBundleCarryArtifactsMatch(input: {
   readonly existingBundle: StoredDocumentContentKeyBundle;
   readonly nextBundle: StoreDocumentContentKeyBundleInput;
-  readonly executor: DatabaseSession;
-}): Promise<StoredDocumentContentKeyBundle> {
+}): Promise<void> {
   await assertCarriedEpochArtifactsMatchExisting({
     existingBundle: input.existingBundle,
     onConflict: staleBundle,
@@ -279,6 +295,36 @@ export async function addDocumentContentKeyTargetsToExistingBundle(input: {
     sealedKeyring: input.nextBundle.sealedKeyring,
     signedBundle: input.nextBundle.signedBundle,
   });
+}
+
+function updateDocumentContentKeyEpochHashes(input: {
+  readonly executor: DatabaseSession;
+  readonly nextBundle: StoreDocumentContentKeyBundleInput;
+}) {
+  forgetLatestDocumentContentKeyEpochs(input.executor);
+  return input.executor
+    .update(documentContentKeyEpochs)
+    .set({
+      linkSetManifestHash: input.nextBundle.linkSetManifestHash,
+      targetHash: input.nextBundle.targetHash,
+    })
+    .where(
+      and(
+        eq(documentContentKeyEpochs.documentId, input.nextBundle.documentId),
+        eq(
+          documentContentKeyEpochs.contentKeyEpoch,
+          input.nextBundle.contentKeyEpoch,
+        ),
+      ),
+    );
+}
+
+export async function addDocumentContentKeyTargetsToExistingBundle(input: {
+  readonly existingBundle: StoredDocumentContentKeyBundle;
+  readonly nextBundle: StoreDocumentContentKeyBundleInput;
+  readonly executor: DatabaseSession;
+}): Promise<StoredDocumentContentKeyBundle> {
+  await assertBundleCarryArtifactsMatch(input);
   const existingByContainerId = new Map(
     input.existingBundle.targets.map((target) => [target.containerId, target]),
   );
@@ -307,23 +353,8 @@ export async function addDocumentContentKeyTargetsToExistingBundle(input: {
   });
   // The update returns the epoch row as stored; the target writes below do
   // not touch it, so it needs neither a load before nor a reload after.
-  forgetLatestDocumentContentKeyEpochs(input.executor);
-  const [epochRow] = await input.executor
-    .update(documentContentKeyEpochs)
-    .set({
-      linkSetManifestHash: input.nextBundle.linkSetManifestHash,
-      targetHash: input.nextBundle.targetHash,
-    })
-    .where(
-      and(
-        eq(documentContentKeyEpochs.documentId, input.nextBundle.documentId),
-        eq(
-          documentContentKeyEpochs.contentKeyEpoch,
-          input.nextBundle.contentKeyEpoch,
-        ),
-      ),
-    )
-    .returning();
+  const [epochRow] =
+    await updateDocumentContentKeyEpochHashes(input).returning();
   if (!epochRow) {
     throw new DocumentContentKeyBundleError(
       "Failed to load document content-key epoch",
@@ -349,34 +380,13 @@ export async function refreshExistingBundleMetadata(input: {
   readonly nextBundle: StoreDocumentContentKeyBundleInput;
   readonly executor: DatabaseSession;
 }): Promise<StoredDocumentContentKeyBundle> {
-  await assertCarriedEpochArtifactsMatchExisting({
-    existingBundle: input.existingBundle,
-    onConflict: staleBundle,
-    predecessorBridge: input.nextBundle.predecessorBridge,
-    sealedKeyring: input.nextBundle.sealedKeyring,
-    signedBundle: input.nextBundle.signedBundle,
-  });
+  await assertBundleCarryArtifactsMatch(input);
   if (
     input.existingBundle.targetHash !== input.nextBundle.targetHash ||
     input.existingBundle.linkSetManifestHash !==
       input.nextBundle.linkSetManifestHash
   ) {
-    forgetLatestDocumentContentKeyEpochs(input.executor);
-    await input.executor
-      .update(documentContentKeyEpochs)
-      .set({
-        linkSetManifestHash: input.nextBundle.linkSetManifestHash,
-        targetHash: input.nextBundle.targetHash,
-      })
-      .where(
-        and(
-          eq(documentContentKeyEpochs.documentId, input.nextBundle.documentId),
-          eq(
-            documentContentKeyEpochs.contentKeyEpoch,
-            input.nextBundle.contentKeyEpoch,
-          ),
-        ),
-      );
+    await updateDocumentContentKeyEpochHashes(input);
   }
 
   return {
