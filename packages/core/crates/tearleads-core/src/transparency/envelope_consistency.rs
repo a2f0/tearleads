@@ -10,6 +10,24 @@ use super::verify::rfc6962_verify_consistency;
 use super::{Checkpoint, ConsistencyProof, Digest, MAX_CONSISTENCY_PROOF_LEN};
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
 
+fn verify_rfc6962_from_checkpoint(
+    prev_cp: &Checkpoint<'_>,
+    current: &C2spCheckpointNote,
+    node_hashes: &[Digest],
+) -> KeyingResult<()> {
+    let curr_cp = Checkpoint {
+        log_id: &current.origin,
+        tree_size: current.tree_size,
+        root_hash: current.log_root,
+    };
+    let proof = ConsistencyProof {
+        previous_tree_size: prev_cp.tree_size,
+        tree_size: current.tree_size,
+        node_hashes,
+    };
+    rfc6962_verify_consistency(prev_cp, &curr_cp, &proof).map_err(map_tree_refusal)
+}
+
 pub(super) fn verify_checkpoint_pair_consistency_digests(
     trusted_log: &TrustedTransparencyLog,
     previous: &C2spCheckpointNote,
@@ -34,17 +52,7 @@ pub(super) fn verify_checkpoint_pair_consistency_digests(
         tree_size: previous.tree_size,
         root_hash: previous.log_root,
     };
-    let curr_cp = Checkpoint {
-        log_id: &current.origin,
-        tree_size: current.tree_size,
-        root_hash: current.log_root,
-    };
-    let proof = ConsistencyProof {
-        previous_tree_size: previous.tree_size,
-        tree_size: current.tree_size,
-        node_hashes,
-    };
-    rfc6962_verify_consistency(&prev_cp, &curr_cp, &proof).map_err(map_tree_refusal)
+    verify_rfc6962_from_checkpoint(&prev_cp, current, node_hashes)
 }
 
 /// Verifies directional RFC 6962 consistency (`previous -> current`) and exact
@@ -113,17 +121,7 @@ fn verify_genesis_consistency_digests(
         tree_size: genesis.tree_size,
         root_hash: genesis_root,
     };
-    let curr_cp = Checkpoint {
-        log_id: &target_note.origin,
-        tree_size: target_note.tree_size,
-        root_hash: target_note.log_root,
-    };
-    let proof = ConsistencyProof {
-        previous_tree_size: genesis.tree_size,
-        tree_size: target_note.tree_size,
-        node_hashes,
-    };
-    rfc6962_verify_consistency(&prev_cp, &curr_cp, &proof).map_err(map_tree_refusal)
+    verify_rfc6962_from_checkpoint(&prev_cp, target_note, node_hashes)
 }
 
 pub(super) fn check_floor_consistency_digests(

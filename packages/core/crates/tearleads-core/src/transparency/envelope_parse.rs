@@ -9,7 +9,10 @@ use super::c2sp::validate_c2sp_origin;
 use super::checkpoint::SignedTransparencyCheckpoint;
 use super::checkpoint_parse::parse_signed_transparency_checkpoint_value;
 use super::frame::digest_from_hex;
-use super::json_read::{expect_exact_object, read_hash, read_non_negative_u64, read_string};
+use super::json_read::{
+    expect_exact_object, read_bounded_array, read_hash, read_non_negative_u64, read_required_field,
+    read_string,
+};
 use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf, TransparencyLeafKind};
 use super::leaf_parse::parse_transparency_leaf;
 use super::leaf_validate::safe_u64_to_f64;
@@ -308,18 +311,8 @@ fn read_hex_hash_array(
     max_len: usize,
     label: &str,
 ) -> KeyingResult<Vec<String>> {
-    let Some(CanonicalJson::Array(items)) = record.get(key) else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("{label}.{key} must be an array"),
-        );
-    };
-    if items.len() > max_len {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("{label}.{key} exceeds maximum length of {max_len}"),
-        );
-    }
+    let cap_error = format!("{label}.{key} exceeds maximum length of {max_len}");
+    let items = read_bounded_array(record, key, max_len, label, &cap_error)?;
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let CanonicalJson::String(text) = item else {
@@ -388,18 +381,8 @@ fn parse_log_proof_bundle_value(
     let rec = expect_exact_object(value, &BUNDLE_KEYS, BUNDLE_LABEL)?;
     let log_id = read_string(rec, "logId", BUNDLE_LABEL)?;
     validate_c2sp_origin(&log_id)?;
-    let Some(current_val) = rec.get("currentCheckpoint") else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "transparency log proof bundle.currentCheckpoint is required",
-        );
-    };
-    let Some(witnessed_val) = rec.get("witnessedCheckpoint") else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "transparency log proof bundle.witnessedCheckpoint is required",
-        );
-    };
+    let current_val = read_required_field(rec, "currentCheckpoint", BUNDLE_LABEL)?;
+    let witnessed_val = read_required_field(rec, "witnessedCheckpoint", BUNDLE_LABEL)?;
     let current_checkpoint = parse_signed_transparency_checkpoint_value(current_val)?;
     let witnessed_checkpoint = parse_signed_transparency_checkpoint_value(witnessed_val)?;
     let witness_consistency_proof = read_hex_hash_array(
@@ -420,22 +403,17 @@ fn parse_log_proof_bundle_value(
         MAX_CONSISTENCY_PROOF_LEN,
         BUNDLE_LABEL,
     )?;
-    let Some(CanonicalJson::Array(raw_inclusions)) = rec.get("inclusions") else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "transparency log proof bundle.inclusions must be an array",
-        );
-    };
-    if raw_inclusions.len() > max_inclusions_per_log {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "transparency log proof bundle.inclusions exceeds maximum cap",
-        );
-    }
-    let mut inclusions = Vec::with_capacity(raw_inclusions.len());
-    for item in raw_inclusions {
-        inclusions.push(parse_inclusion_entry(item)?);
-    }
+    let raw_inclusions = read_bounded_array(
+        rec,
+        "inclusions",
+        max_inclusions_per_log,
+        BUNDLE_LABEL,
+        "transparency log proof bundle.inclusions exceeds maximum cap",
+    )?;
+    let inclusions = raw_inclusions
+        .iter()
+        .map(parse_inclusion_entry)
+        .collect::<KeyingResult<Vec<_>>>()?;
     Ok(LogProofBundle {
         log_id,
         current_checkpoint,
@@ -467,18 +445,13 @@ pub(crate) fn parse_transparency_proof_envelope_value_with_cap(
     max_inclusions_per_log: usize,
 ) -> KeyingResult<TransparencyProofEnvelope> {
     let rec = expect_exact_object(value, &ENVELOPE_KEYS, ENVELOPE_LABEL)?;
-    let Some(CanonicalJson::Array(items)) = rec.get("logs") else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "transparency proof envelope.logs must be an array",
-        );
-    };
-    if items.len() > MAX_ENVELOPE_LOGS {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "transparency proof envelope.logs exceeds maximum log count of 64",
-        );
-    }
+    let items = read_bounded_array(
+        rec,
+        "logs",
+        MAX_ENVELOPE_LOGS,
+        ENVELOPE_LABEL,
+        "transparency proof envelope.logs exceeds maximum log count of 64",
+    )?;
     let logs = items
         .iter()
         .map(|item| parse_log_proof_bundle_value(item, max_inclusions_per_log))

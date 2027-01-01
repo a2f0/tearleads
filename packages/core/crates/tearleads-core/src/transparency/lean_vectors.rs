@@ -187,86 +187,98 @@ fn check_outcome(name: &str, actual: &str, case: &Value, mismatches: &mut Vec<St
     }
 }
 
+type ProofGenerator = fn(&[Digest], u64, MerkleHashScheme) -> Result<Vec<Digest>, Refusal>;
+type ProofVerifier =
+    fn(&mut Ranges, &Value, u64, u64, &[Digest], MerkleHashScheme) -> Result<(), Refusal>;
+
+struct MerkleProofReplaySpec {
+    kind: &'static str,
+    expected_count: usize,
+    param_key: &'static str,
+    nodes_key: &'static str,
+    format_name: fn(MerkleHashScheme, &str, u64, u64) -> String,
+    generate: ProofGenerator,
+    verify: ProofVerifier,
+}
+
+fn replay_merkle_proof_cases(spec: &MerkleProofReplaySpec) {
+    replay_cases_both_schemes(
+        spec.kind,
+        spec.expected_count,
+        |ranges, case, mismatches| {
+            let scheme = ranges.scheme;
+            let param = case[spec.param_key].as_u64().unwrap();
+            let tree_size = case["treeSize"].as_u64().unwrap();
+            let name = (spec.format_name)(scheme, label(case), param, tree_size);
+            let nodes = ranges.roots(&case[spec.nodes_key]);
+            if label(case) == "honest" {
+                let tree = &ranges.leaves[..count(&case["treeSize"])];
+                if (spec.generate)(tree, param, scheme).as_deref() != Ok(nodes.as_slice()) {
+                    mismatches.push(format!("{name}: generated proof differs from the model"));
+                }
+            }
+            let actual = outcome((spec.verify)(
+                ranges, case, param, tree_size, &nodes, scheme,
+            ));
+            check_outcome(&name, actual, case, mismatches);
+        },
+    );
+}
+
+fn case_checkpoint<'a>(ranges: &mut Ranges, tree_size: u64, root_value: &Value) -> Checkpoint<'a> {
+    Checkpoint {
+        log_id: LOG_ID,
+        tree_size,
+        root_hash: ranges.root(root_value),
+    }
+}
+
 #[test]
 fn consistency_proofs_reach_the_lean_models_outcomes() {
-    replay_cases_both_schemes("consistency", 1902, |ranges, case, mismatches| {
-        let scheme = ranges.scheme;
-        let previous_tree_size = case["previousTreeSize"].as_u64().unwrap();
-        let tree_size = case["treeSize"].as_u64().unwrap();
-        let name = format!(
-            "[{scheme:?}] {} {previous_tree_size} to {tree_size}",
-            label(case)
-        );
-        let node_hashes = ranges.roots(&case["nodes"]);
-
-        if label(case) == "honest" {
-            let tree = &ranges.leaves[..count(&case["treeSize"])];
-            if create_consistency_proof_with_scheme(tree, previous_tree_size, scheme).as_ref()
-                != Ok(&node_hashes)
-            {
-                mismatches.push(format!("{name}: generated proof differs from the model"));
-            }
-        }
-
-        let actual = outcome(verify_consistency_with_scheme(
-            &Checkpoint {
-                log_id: LOG_ID,
-                tree_size: previous_tree_size,
-                root_hash: ranges.root(&case["previousRoot"]),
-            },
-            &Checkpoint {
-                log_id: LOG_ID,
-                tree_size,
-                root_hash: ranges.root(&case["root"]),
-            },
-            &ConsistencyProof {
-                previous_tree_size,
-                tree_size,
-                node_hashes: &node_hashes,
-            },
-            scheme,
-        ));
-        check_outcome(&name, actual, case, mismatches);
+    replay_merkle_proof_cases(&MerkleProofReplaySpec {
+        kind: "consistency",
+        expected_count: 1902,
+        param_key: "previousTreeSize",
+        nodes_key: "nodes",
+        format_name: |scheme, lbl, prev, size| format!("[{scheme:?}] {lbl} {prev} to {size}"),
+        generate: create_consistency_proof_with_scheme,
+        verify: |ranges, case, previous_tree_size, tree_size, node_hashes, scheme| {
+            verify_consistency_with_scheme(
+                &case_checkpoint(ranges, previous_tree_size, &case["previousRoot"]),
+                &case_checkpoint(ranges, tree_size, &case["root"]),
+                &ConsistencyProof {
+                    previous_tree_size,
+                    tree_size,
+                    node_hashes,
+                },
+                scheme,
+            )
+        },
     });
 }
 
 #[test]
 fn inclusion_proofs_reach_the_lean_models_outcomes() {
-    replay_cases_both_schemes("inclusion", 1809, |ranges, case, mismatches| {
-        let scheme = ranges.scheme;
-        let leaf_index = case["leafIndex"].as_u64().unwrap();
-        let tree_size = case["treeSize"].as_u64().unwrap();
-        let name = format!(
-            "[{scheme:?}] {} leaf {leaf_index} of {tree_size}",
-            label(case)
-        );
-        let audit_path = ranges.roots(&case["auditPath"]);
-
-        if label(case) == "honest" {
-            let tree = &ranges.leaves[..count(&case["treeSize"])];
-            if create_inclusion_proof_with_scheme(tree, leaf_index, scheme).as_ref()
-                != Ok(&audit_path)
-            {
-                mismatches.push(format!("{name}: generated proof differs from the model"));
-            }
-        }
-
-        let leaf_hash = ranges.leaves[count(&case["leaf"])];
-        let actual = outcome(verify_inclusion_with_scheme(
-            &leaf_hash,
-            &Checkpoint {
-                log_id: LOG_ID,
-                tree_size,
-                root_hash: ranges.root(&case["root"]),
-            },
-            &InclusionProof {
-                tree_size,
-                leaf_index,
-                audit_path: &audit_path,
-            },
-            scheme,
-        ));
-        check_outcome(&name, actual, case, mismatches);
+    replay_merkle_proof_cases(&MerkleProofReplaySpec {
+        kind: "inclusion",
+        expected_count: 1809,
+        param_key: "leafIndex",
+        nodes_key: "auditPath",
+        format_name: |scheme, lbl, idx, size| format!("[{scheme:?}] {lbl} leaf {idx} of {size}"),
+        generate: create_inclusion_proof_with_scheme,
+        verify: |ranges, case, leaf_index, tree_size, audit_path, scheme| {
+            let leaf_hash = ranges.leaves[count(&case["leaf"])];
+            verify_inclusion_with_scheme(
+                &leaf_hash,
+                &case_checkpoint(ranges, tree_size, &case["root"]),
+                &InclusionProof {
+                    tree_size,
+                    leaf_index,
+                    audit_path,
+                },
+                scheme,
+            )
+        },
     });
 }
 

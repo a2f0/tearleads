@@ -28,18 +28,77 @@ pub(super) fn expect_exact_object<'a>(
     Ok(record)
 }
 
+pub(super) fn read_required_field<'a>(
+    record: &'a CanonicalObject<'a>,
+    key: &str,
+    label: &str,
+) -> KeyingResult<&'a CanonicalJson<'a>> {
+    let Some(value) = record.get(key) else {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            format!("{label}.{key} is required"),
+        );
+    };
+    Ok(value)
+}
+
+pub(super) fn read_bounded_array<'a>(
+    record: &'a CanonicalObject<'a>,
+    key: &str,
+    max_len: usize,
+    label: &str,
+    cap_error: &str,
+) -> KeyingResult<&'a [CanonicalJson<'a>]> {
+    let Some(CanonicalJson::Array(items)) = record.get(key) else {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            format!("{label}.{key} must be an array"),
+        );
+    };
+    if items.len() > max_len {
+        return refuse(KeyingVerificationCode::InvalidShape, cap_error);
+    }
+    Ok(items)
+}
+
+fn read_matching_string(
+    record: &CanonicalObject<'_>,
+    key: &str,
+    predicate: fn(&str) -> bool,
+    code: KeyingVerificationCode,
+    message: String,
+) -> KeyingResult<String> {
+    match record.get(key) {
+        Some(CanonicalJson::String(text)) if predicate(text) => Ok(text.as_ref().to_owned()),
+        _ => refuse(code, message),
+    }
+}
+
+fn read_nullable_matching_string(
+    record: &CanonicalObject<'_>,
+    key: &str,
+    predicate: fn(&str) -> bool,
+    code: KeyingVerificationCode,
+    message: String,
+) -> KeyingResult<Option<String>> {
+    if matches!(record.get(key), Some(CanonicalJson::Null)) {
+        return Ok(None);
+    }
+    read_matching_string(record, key, predicate, code, message).map(Some)
+}
+
 pub(super) fn read_string(
     record: &CanonicalObject<'_>,
     key: &str,
     label: &str,
 ) -> KeyingResult<String> {
-    match record.get(key) {
-        Some(CanonicalJson::String(text)) if !text.is_empty() => Ok(text.as_ref().to_owned()),
-        _ => refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("{label}.{key} must be a non-empty string"),
-        ),
-    }
+    read_matching_string(
+        record,
+        key,
+        |text| !text.is_empty(),
+        KeyingVerificationCode::InvalidShape,
+        format!("{label}.{key} must be a non-empty string"),
+    )
 }
 
 pub(super) fn read_nullable_string(
@@ -47,14 +106,13 @@ pub(super) fn read_nullable_string(
     key: &str,
     label: &str,
 ) -> KeyingResult<Option<String>> {
-    match record.get(key) {
-        Some(CanonicalJson::Null) => Ok(None),
-        Some(CanonicalJson::String(text)) if !text.is_empty() => Ok(Some(text.as_ref().to_owned())),
-        _ => refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("{label}.{key} must be a non-empty string or null"),
-        ),
-    }
+    read_nullable_matching_string(
+        record,
+        key,
+        |text| !text.is_empty(),
+        KeyingVerificationCode::InvalidShape,
+        format!("{label}.{key} must be a non-empty string or null"),
+    )
 }
 
 pub(super) fn read_hash(
@@ -62,15 +120,13 @@ pub(super) fn read_hash(
     key: &str,
     label: &str,
 ) -> KeyingResult<String> {
-    match record.get(key) {
-        Some(CanonicalJson::String(text)) if digest_from_hex(text).is_some() => {
-            Ok(text.as_ref().to_owned())
-        }
-        _ => refuse(
-            KeyingVerificationCode::HashMismatch,
-            format!("{label}.{key} must be a 64-character lowercase hex hash"),
-        ),
-    }
+    read_matching_string(
+        record,
+        key,
+        |text| digest_from_hex(text).is_some(),
+        KeyingVerificationCode::HashMismatch,
+        format!("{label}.{key} must be a 64-character lowercase hex hash"),
+    )
 }
 
 pub(super) fn read_nullable_hash(
@@ -78,16 +134,13 @@ pub(super) fn read_nullable_hash(
     key: &str,
     label: &str,
 ) -> KeyingResult<Option<String>> {
-    match record.get(key) {
-        Some(CanonicalJson::Null) => Ok(None),
-        Some(CanonicalJson::String(text)) if digest_from_hex(text).is_some() => {
-            Ok(Some(text.as_ref().to_owned()))
-        }
-        _ => refuse(
-            KeyingVerificationCode::HashMismatch,
-            format!("{label}.{key} must be a 64-character lowercase hex hash or null"),
-        ),
-    }
+    read_nullable_matching_string(
+        record,
+        key,
+        |text| digest_from_hex(text).is_some(),
+        KeyingVerificationCode::HashMismatch,
+        format!("{label}.{key} must be a 64-character lowercase hex hash or null"),
+    )
 }
 
 #[allow(

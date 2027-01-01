@@ -3,40 +3,58 @@
 use std::collections::BTreeMap;
 
 use super::envelope::{
-    ExpectedLogPinAnchor, TransparencyPinAnchor, TransparencyProofFailureKind,
-    TransparencyVerificationPolicy, verify_bridge_consistency, verify_log_proof_bundle,
-    verify_transparency_proof_envelope_detailed,
+    ExpectedLogPinAnchor, TransparencyProofFailureKind, TransparencyVerificationPolicy,
+    verify_bridge_consistency, verify_log_proof_bundle,
 };
-use super::envelope_parse::TransparencyProofEnvelope;
 use super::envelope_tests::{
-    GLOBAL_LOG, SHARD_LOG, TestLogFixture, refusal_code, root_pop_leaf, unpinned_map,
+    GLOBAL_LOG, SHARD_LOG, TestLogFixture, flip_first_char, pinned_map, refusal_code,
+    root_pop_leaf, unpinned_map, verify_envelope_default,
 };
 use super::frame::rfc6962_leaf_hash;
 use super::freshness::{
     MAX_CHECKPOINT_AGE_SECONDS, MAX_WITNESS_LAG_SECONDS, TransparencyFreshnessStatus,
     UnwitnessedCheckpointEntry, UnwitnessedCheckpointQueue,
 };
-use super::manifest::{
-    GenesisSnapshotAnchor, SourceCheckpointAnchor, TRANSPARENCY_TRUST_MANIFEST_VERSION,
-    TransparencyDeploymentTier, TransparencyTrustManifest,
-};
+use super::leaf::TransparencyLeaf;
+use super::manifest::{GenesisSnapshotAnchor, SourceCheckpointAnchor};
 use super::tree::rfc6962_merkle_root;
 use crate::encode_lower_hex;
 use crate::keying::KeyingVerificationCode;
 
-#[test]
-fn strict_witnessed_policy_refuses_unwitnessed_suffix_and_accepts_witnessed_leaf() {
+fn genesis_fixture_for_two_leaves(
+    key_seed: u8,
+    witness_seed: u8,
+    leaf0: &TransparencyLeaf,
+    leaf1: &TransparencyLeaf,
+) -> TestLogFixture {
+    let h0 = rfc6962_leaf_hash(&leaf0.canonical_frame_bytes().unwrap());
+    let h1 = rfc6962_leaf_hash(&leaf1.canonical_frame_bytes().unwrap());
+    let genesis = GenesisSnapshotAnchor {
+        tree_size: 2,
+        log_root: encode_lower_hex(&rfc6962_merkle_root(&[h0, h1])),
+        source_checkpoint: Some(SourceCheckpointAnchor {
+            log_id: "transparency.tearleads.com/v1/staging/r1".to_owned(),
+            tree_size: 10,
+            log_root: encode_lower_hex(&[0x55; 32]),
+            break_glass_dr: false,
+        }),
+    };
     let mut fx = TestLogFixture::new(
         GLOBAL_LOG,
-        [0x14u8; 32],
+        [key_seed; 32],
         "w1.tearleads.com/v1",
-        [0x24u8; 32],
-        GenesisSnapshotAnchor::greenfield(),
+        [witness_seed; 32],
+        genesis,
     );
-    let leaf0 = root_pop_leaf("u0", 20);
-    let leaf1 = root_pop_leaf("u1", 21);
-    fx.append_leaf(&leaf0);
-    fx.append_leaf(&leaf1);
+    fx.append_leaf(leaf0);
+    fx.append_leaf(leaf1);
+    fx
+}
+
+#[test]
+fn strict_witnessed_policy_refuses_unwitnessed_suffix_and_accepts_witnessed_leaf() {
+    let mut fx = TestLogFixture::greenfield_global(0x14, 0x24);
+    let leaves = fx.append_root_pops(&[("u0", 20), ("u1", 21)]);
 
     // Leaf 1 is in unwitnessed suffix (seen=2, wit=1): strict_witnessed refuses!
     let suffix_bundle = fx.build_bundle((2, 1), (0, 0), 1_000, &[1], 2);
@@ -45,7 +63,7 @@ fn strict_witnessed_policy_refuses_unwitnessed_suffix_and_accepts_witnessed_leaf
             &fx.log,
             &ExpectedLogPinAnchor::default(),
             &suffix_bundle,
-            &[&leaf1],
+            &[&leaves[1]],
             TransparencyVerificationPolicy::strict_witnessed(),
             1_050,
         )
@@ -58,7 +76,7 @@ fn strict_witnessed_policy_refuses_unwitnessed_suffix_and_accepts_witnessed_leaf
         &fx.log,
         &ExpectedLogPinAnchor::default(),
         &wit_bundle,
-        &[&leaf0],
+        &[&leaves[0]],
         TransparencyVerificationPolicy::strict_witnessed(),
         1_050,
     )
@@ -69,17 +87,8 @@ fn strict_witnessed_policy_refuses_unwitnessed_suffix_and_accepts_witnessed_leaf
 
 #[test]
 fn dual_freshness_warns_past_15m_and_fails_closed_past_24h_on_either_timer() {
-    let mut fx = TestLogFixture::new(
-        GLOBAL_LOG,
-        [0x15u8; 32],
-        "w1.tearleads.com/v1",
-        [0x25u8; 32],
-        GenesisSnapshotAnchor::greenfield(),
-    );
-    let leaf0 = root_pop_leaf("u0", 30);
-    let leaf1 = root_pop_leaf("u1", 31);
-    fx.append_leaf(&leaf0);
-    fx.append_leaf(&leaf1);
+    let mut fx = TestLogFixture::greenfield_global(0x15, 0x25);
+    let leaves = fx.append_root_pops(&[("u0", 30), ("u1", 31)]);
 
     // Quorum timer degraded (> 15m, <= 24h) -> Degraded.
     let bundle = fx.build_bundle((2, 1), (0, 0), 1_000, &[0], 2);
@@ -87,7 +96,7 @@ fn dual_freshness_warns_past_15m_and_fails_closed_past_24h_on_either_timer() {
         &fx.log,
         &ExpectedLogPinAnchor::default(),
         &bundle,
-        &[&leaf0],
+        &[&leaves[0]],
         TransparencyVerificationPolicy::default(),
         1_000 + MAX_WITNESS_LAG_SECONDS + 1,
     )
@@ -104,7 +113,7 @@ fn dual_freshness_warns_past_15m_and_fails_closed_past_24h_on_either_timer() {
                 &fx.log,
                 &ExpectedLogPinAnchor::default(),
                 &bundle,
-                &[&leaf0],
+                &[&leaves[0]],
                 TransparencyVerificationPolicy::default(),
                 1_000 + MAX_CHECKPOINT_AGE_SECONDS + 1,
             )
@@ -133,7 +142,7 @@ fn dual_freshness_warns_past_15m_and_fails_closed_past_24h_on_either_timer() {
                 &fx.log,
                 &stale_queue_expected,
                 &quiet_bundle,
-                &[&leaf0],
+                &[&leaves[0]],
                 TransparencyVerificationPolicy::default(),
                 now,
             )
@@ -148,28 +157,7 @@ fn genesis_snapshot_anchor_requires_consistency_from_genesis_and_bridge_consiste
     let leaf0 = root_pop_leaf("u0", 40);
     let leaf1 = root_pop_leaf("u1", 41);
     let leaf2 = root_pop_leaf("u2", 42);
-    let h0 = rfc6962_leaf_hash(&leaf0.canonical_frame_bytes().unwrap());
-    let h1 = rfc6962_leaf_hash(&leaf1.canonical_frame_bytes().unwrap());
-    let genesis_root = encode_lower_hex(&rfc6962_merkle_root(&[h0, h1]));
-    let genesis = GenesisSnapshotAnchor {
-        tree_size: 2,
-        log_root: genesis_root,
-        source_checkpoint: Some(SourceCheckpointAnchor {
-            log_id: "transparency.tearleads.com/v1/staging/r1".to_owned(),
-            tree_size: 10,
-            log_root: encode_lower_hex(&[0x55; 32]),
-            break_glass_dr: false,
-        }),
-    };
-    let mut fx = TestLogFixture::new(
-        GLOBAL_LOG,
-        [0x16u8; 32],
-        "w1.tearleads.com/v1",
-        [0x26u8; 32],
-        genesis,
-    );
-    fx.append_leaf(&leaf0);
-    fx.append_leaf(&leaf1);
+    let mut fx = genesis_fixture_for_two_leaves(0x16, 0x26, &leaf0, &leaf1);
     fx.append_leaf(&leaf2);
 
     // Unpinned client MUST receive consistency proof from genesisTreeSize=2 -> 3.
@@ -214,33 +202,8 @@ fn genesis_snapshot_anchor_requires_consistency_from_genesis_and_bridge_consiste
 fn genesis_anchor_allows_map_root_at_genesis_and_rejects_unauthenticated_rollback() {
     let leaf0 = root_pop_leaf("u0", 50);
     let leaf1 = root_pop_leaf("u1", 51);
-    let h0 = rfc6962_leaf_hash(&leaf0.canonical_frame_bytes().unwrap());
-    let h1 = rfc6962_leaf_hash(&leaf1.canonical_frame_bytes().unwrap());
-    let genesis = GenesisSnapshotAnchor {
-        tree_size: 2,
-        log_root: encode_lower_hex(&rfc6962_merkle_root(&[h0, h1])),
-        source_checkpoint: Some(SourceCheckpointAnchor {
-            log_id: "transparency.tearleads.com/v1/staging/r1".to_owned(),
-            tree_size: 10,
-            log_root: encode_lower_hex(&[0x55; 32]),
-            break_glass_dr: false,
-        }),
-    };
-    let mut fx = TestLogFixture::new(
-        GLOBAL_LOG,
-        [0x17u8; 32],
-        "w1.tearleads.com/v1",
-        [0x27u8; 32],
-        genesis,
-    );
-    fx.append_leaf(&leaf0);
-    fx.append_leaf(&leaf1);
-    let manifest = TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Staging,
-        global_log: fx.log.clone(),
-        org_shards: BTreeMap::new(),
-    };
+    let fx = genesis_fixture_for_two_leaves(0x17, 0x27, &leaf0, &leaf1);
+    let manifest = fx.staging_manifest(&[]);
 
     // Valid Option A+/B checkpoint at genesisTreeSize=2 with mapRoot: Some MUST pass.
     let map_root = Some(encode_lower_hex(&[0xab; 32]));
@@ -248,15 +211,12 @@ fn genesis_anchor_allows_map_root_at_genesis_and_rejects_unauthenticated_rollbac
     genesis_with_map.current_checkpoint = fx.checkpoint_at(2, map_root.clone(), None);
     genesis_with_map.witnessed_checkpoint = fx.checkpoint_at(2, map_root, Some(1_000));
     let unpinned = unpinned_map(&[GLOBAL_LOG]);
-    verify_transparency_proof_envelope_detailed(
+    verify_envelope_default(
         &manifest,
         &unpinned,
-        &TransparencyProofEnvelope {
-            logs: vec![genesis_with_map],
-        },
+        vec![genesis_with_map],
         std::slice::from_ref(&leaf0),
         &[],
-        TransparencyVerificationPolicy::default(),
         1_050,
     )
     .unwrap();
@@ -264,21 +224,14 @@ fn genesis_anchor_allows_map_root_at_genesis_and_rejects_unauthenticated_rollbac
     // Unauthenticated (bad ML-DSA-87 sig) checkpoint with treeSize=0 < genesisTreeSize=2
     // MUST fail as SignatureMismatch (Other, NOT a proven Rollback violation).
     let mut forged_below_genesis = fx.build_bundle((0, 0), (0, 0), 1_000, &[], 0);
-    let mut sig_bytes = forged_below_genesis
-        .current_checkpoint
-        .signature
-        .into_bytes();
-    sig_bytes[0] = if sig_bytes[0] == b'A' { b'B' } else { b'A' };
-    forged_below_genesis.current_checkpoint.signature = String::from_utf8(sig_bytes).unwrap();
-    let err = verify_transparency_proof_envelope_detailed(
+    forged_below_genesis.current_checkpoint.signature =
+        flip_first_char(&forged_below_genesis.current_checkpoint.signature);
+    let err = verify_envelope_default(
         &manifest,
         &unpinned,
-        &TransparencyProofEnvelope {
-            logs: vec![forged_below_genesis],
-        },
+        vec![forged_below_genesis],
         &[],
         &[],
-        TransparencyVerificationPolicy::default(),
         1_050,
     )
     .unwrap_err();
@@ -292,35 +245,10 @@ fn genesis_anchor_allows_map_root_at_genesis_and_rejects_unauthenticated_rollbac
 
 #[test]
 fn consistency_failure_classification_distinguishes_root_mismatch_from_malformed_shapes() {
-    let mut fx = TestLogFixture::new(
-        GLOBAL_LOG,
-        [0x18u8; 32],
-        "w1.tearleads.com/v1",
-        [0x28u8; 32],
-        GenesisSnapshotAnchor::greenfield(),
-    );
-    let l0 = root_pop_leaf("u0", 60);
-    let l1 = root_pop_leaf("u1", 61);
-    let l2 = root_pop_leaf("u2", 62);
-    fx.append_leaf(&l0);
-    fx.append_leaf(&l1);
-    fx.append_leaf(&l2);
-    let manifest = TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Staging,
-        global_log: fx.log.clone(),
-        org_shards: BTreeMap::new(),
-    };
-    let pin2 = fx.checkpoint_at(2, None, Some(1_000));
-    let mut pinned = BTreeMap::new();
-    let _ = pinned.insert(
-        GLOBAL_LOG.to_owned(),
-        ExpectedLogPinAnchor {
-            seen: Some(TransparencyPinAnchor::from_checkpoint(&pin2)),
-            witnessed: Some(TransparencyPinAnchor::from_checkpoint(&pin2)),
-            unwitnessed_queue: UnwitnessedCheckpointQueue::new(),
-        },
-    );
+    let mut fx = TestLogFixture::greenfield_global(0x18, 0x28);
+    let leaves = fx.append_root_pops(&[("u0", 60), ("u1", 61), ("u2", 62)]);
+    let manifest = fx.staging_manifest(&[]);
+    let pinned = pinned_map(&[(GLOBAL_LOG, fx.pinned_anchor_at(2, 1_000))]);
 
     let base = fx.build_bundle((3, 3), (2, 2), 1_050, &[2], 3);
     let mut wrong_root = base.clone();
@@ -360,13 +288,12 @@ fn consistency_failure_classification_distinguishes_root_mismatch_from_malformed
             TransparencyProofFailureKind::Other,
         ),
     ] {
-        let err = verify_transparency_proof_envelope_detailed(
+        let err = verify_envelope_default(
             &manifest,
             pins,
-            &TransparencyProofEnvelope { logs: vec![bundle] },
-            std::slice::from_ref(&l2),
+            vec![bundle],
+            std::slice::from_ref(&leaves[2]),
             &[],
-            TransparencyVerificationPolicy::default(),
             1_100,
         )
         .unwrap_err();
@@ -379,15 +306,12 @@ fn consistency_failure_classification_distinguishes_root_mismatch_from_malformed
     non_empty_unpinned
         .client_consistency_proof
         .push(encode_lower_hex(&[0x22; 32]));
-    let err = verify_transparency_proof_envelope_detailed(
+    let err = verify_envelope_default(
         &manifest,
         &unpinned_map(&[GLOBAL_LOG]),
-        &TransparencyProofEnvelope {
-            logs: vec![non_empty_unpinned],
-        },
-        std::slice::from_ref(&l0),
+        vec![non_empty_unpinned],
+        std::slice::from_ref(&leaves[0]),
         &[],
-        TransparencyVerificationPolicy::default(),
         1_100,
     )
     .unwrap_err();
@@ -400,65 +324,29 @@ fn consistency_failure_classification_distinguishes_root_mismatch_from_malformed
 
 #[test]
 fn junk_duplicate_and_missing_anchor_bundles_never_hide_security_violation() {
-    let mut global_fx = TestLogFixture::new(
-        GLOBAL_LOG,
-        [0x51u8; 32],
-        "w1.tearleads.com/v1",
-        [0x61u8; 32],
-        GenesisSnapshotAnchor::greenfield(),
-    );
-    let mut shard_fx = TestLogFixture::new(
-        SHARD_LOG,
-        [0x52u8; 32],
-        "w2.tearleads.com/v1",
-        [0x62u8; 32],
-        GenesisSnapshotAnchor::greenfield(),
-    );
-    let mut unknown_fx = TestLogFixture::new(
+    let mut global_fx = TestLogFixture::greenfield_global(0x51, 0x61);
+    let mut shard_fx = TestLogFixture::greenfield(SHARD_LOG, 0x52, "w2.tearleads.com/v1", 0x62);
+    let mut unknown_fx = TestLogFixture::greenfield(
         "transparency.tearleads.com/v1/staging/unpinned",
-        [0x53u8; 32],
+        0x53,
         "w3.tearleads.com/v1",
-        [0x63u8; 32],
-        GenesisSnapshotAnchor::greenfield(),
+        0x63,
     );
-    let l0 = root_pop_leaf("u0", 71);
-    let l1 = root_pop_leaf("u1", 72);
-    global_fx.append_leaf(&l0);
-    global_fx.append_leaf(&l1);
-    shard_fx.append_leaf(&l0);
-    unknown_fx.append_leaf(&l0);
+    let leaves = global_fx.append_root_pops(&[("u0", 71), ("u1", 72)]);
+    shard_fx.append_leaf(&leaves[0]);
+    unknown_fx.append_leaf(&leaves[0]);
 
-    let mut org_shards = BTreeMap::new();
-    let _ = org_shards.insert("org-alpha".to_owned(), shard_fx.log.clone());
-    let manifest = TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Staging,
-        global_log: global_fx.log.clone(),
-        org_shards,
-    };
-
-    let pin2 = global_fx.checkpoint_at(2, None, Some(1_000));
-    let mut expected_global_only = BTreeMap::new();
-    let _ = expected_global_only.insert(
-        GLOBAL_LOG.to_owned(),
-        ExpectedLogPinAnchor {
-            seen: Some(TransparencyPinAnchor::from_checkpoint(&pin2)),
-            witnessed: Some(TransparencyPinAnchor::from_checkpoint(&pin2)),
-            unwitnessed_queue: UnwitnessedCheckpointQueue::new(),
-        },
-    );
+    let manifest = global_fx.staging_manifest(&[("org-alpha", &shard_fx.log)]);
+    let expected_global_only = pinned_map(&[(GLOBAL_LOG, global_fx.pinned_anchor_at(2, 1_000))]);
 
     // 1. Omitting expected_pins entry for a log MUST refuse MissingDependency (never silently unpinned).
     let good_global = global_fx.build_bundle((2, 2), (2, 2), 1_050, &[0], 2);
-    let missing_anchor_err = verify_transparency_proof_envelope_detailed(
+    let missing_anchor_err = verify_envelope_default(
         &manifest,
         &BTreeMap::new(),
-        &TransparencyProofEnvelope {
-            logs: vec![good_global.clone()],
-        },
+        vec![good_global.clone()],
         &[],
         &[],
-        TransparencyVerificationPolicy::default(),
         1_100,
     )
     .unwrap_err();
@@ -481,16 +369,8 @@ fn junk_duplicate_and_missing_anchor_bundles_never_hide_security_violation() {
         vec![uncaptured_shard, global_rb.clone()],
         vec![good_global, global_rb],
     ] {
-        let err = verify_transparency_proof_envelope_detailed(
-            &manifest,
-            &expected_global_only,
-            &TransparencyProofEnvelope { logs },
-            &[],
-            &[],
-            TransparencyVerificationPolicy::default(),
-            1_100,
-        )
-        .unwrap_err();
+        let err = verify_envelope_default(&manifest, &expected_global_only, logs, &[], &[], 1_100)
+            .unwrap_err();
         assert_eq!(err.log_id.as_deref(), Some(GLOBAL_LOG));
         assert_eq!(err.kind, TransparencyProofFailureKind::Rollback);
         assert!(!err.witnessed_authenticated);
