@@ -1,108 +1,39 @@
+import { modelNegativeControls } from "./protocolNegativeControlConfig";
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
 export const MEMBER_IDENTITY_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
-  {
-    id: "identity-bundle-only-binds-kem",
-    module: "formal/tla/local-trust/MemberIdentityCommitment.tla",
-    config: "formal/tla/local-trust/MemberIdentityCommitment.cfg",
-    constants: { BindCompleteBundle: "FALSE" },
-    expect: { kind: "invariant", name: "AcceptedBundleIsCommitted" },
-    why: "A KEM-only hash does not authenticate the domain, user, suites and signing key. (#2847)",
-  },
-  {
-    id: "identity-bundle-missing-projection",
-    module: "formal/tla/local-trust/MemberIdentityCommitment.tla",
-    config: "formal/tla/local-trust/MemberIdentityCommitment.cfg",
-    constants: { BindProjection: "FALSE" },
-    expect: { kind: "invariant", name: "AcceptedBundleIsCommitted" },
-    why: "A signed projection must commit the complete member identity fingerprint. (#2847)",
-  },
-  {
-    id: "identity-bundle-continuing-replacement",
-    module: "formal/tla/local-trust/MemberIdentityCommitment.tla",
-    config: "formal/tla/local-trust/MemberIdentityCommitment.cfg",
-    constants: { CheckContinuingIdentity: "FALSE" },
-    expect: { kind: "action", name: "ContinuingIdentityIsImmutable" },
-    why: "An authorized successor cannot replace a continuing member identity. (#2847)",
-  },
-  {
-    id: "identity-chain-ignores-pin",
-    module: "formal/tla/local-trust/MemberIdentityChain.tla",
-    config: "formal/tla/local-trust/MemberIdentityChain.cfg",
-    constants: { CheckPins: "FALSE" },
-    expect: { kind: "invariant", name: "AdmissionHasRootedIdentity" },
-    why: "A conflicting target, intermediate or anchor pin cannot be bypassed. (#2847)",
-  },
-  {
-    id: "identity-chain-ignores-authority",
-    module: "formal/tla/local-trust/MemberIdentityChain.tla",
-    config: "formal/tla/local-trust/MemberIdentityChain.cfg",
-    constants: { CheckAuthority: "FALSE" },
-    expect: { kind: "invariant", name: "AdmissionHasRootedIdentity" },
-    why: "Identity trust does not replace signer authorization at the membership event. (#2847)",
-  },
-  {
-    id: "identity-chain-old-membership",
-    module: "formal/tla/local-trust/MemberIdentityChain.tla",
-    config: "formal/tla/local-trust/MemberIdentityChain.cfg",
-    constants: { CheckInterval: "FALSE" },
-    expect: { kind: "invariant", name: "AdmissionHasRootedIdentity" },
-    why: "Removal and re-addition require a new admission proof, not the first ever membership. (#2847)",
-  },
-  {
-    id: "identity-chain-forward-trust",
-    module: "formal/tla/local-trust/MemberIdentityChain.tla",
-    config: "formal/tla/local-trust/MemberIdentityChain.cfg",
-    constants: { CheckHistoricalTime: "FALSE" },
-    expect: { kind: "invariant", name: "AdmissionHasRootedIdentity" },
-    why: "A later signer membership cannot authenticate an earlier event. (#2847)",
-  },
-  {
-    id: "identity-chain-repeats-user",
-    module: "formal/tla/local-trust/MemberIdentityChain.tla",
-    config: "formal/tla/local-trust/MemberIdentityChainDeeper.cfg",
-    constants: { CheckVisited: "FALSE" },
-    expect: { kind: "invariant", name: "NoRepeatedSigner" },
-    why: "A repeated user must stop traversal even across distinct membership intervals. (#2847)",
-  },
-  {
-    id: "identity-chain-self-admission",
-    module: "formal/tla/local-trust/MemberIdentityChain.tla",
-    config: "formal/tla/local-trust/MemberIdentityChain.cfg",
-    constants: { CheckSelfAdmission: "FALSE" },
-    expect: { kind: "invariant", name: "NoSelfVouch" },
-    why: "An admission event must not vouch for its own signer. (#2847)",
-  },
-  {
-    id: "identity-chain-depth-unbounded",
-    module: "formal/tla/local-trust/MemberIdentityChain.tla",
-    config: "formal/tla/local-trust/MemberIdentityChain.cfg",
-    constants: { CheckDepth: "FALSE" },
-    expect: { kind: "invariant", name: "WorkBounded" },
-    why: "Admission work must stop at the recursion-depth budget. (#2847)",
-  },
-  {
-    id: "identity-chain-scan-unbounded",
-    module: "formal/tla/local-trust/MemberIdentityChain.tla",
-    config: "formal/tla/local-trust/MemberIdentityChain.cfg",
-    constants: { CheckScan: "FALSE" },
-    expect: { kind: "invariant", name: "WorkBounded" },
-    why: "Admission history reads must stop at the scan budget. (#2847)",
-  },
-  {
-    id: "identity-chain-demands-current-signer",
-    module: "formal/tla/local-trust/MemberIdentityChain.tla",
-    config: "formal/tla/local-trust/MemberIdentityChain.cfg",
-    constants: { RequireSignerCurrent: "TRUE" },
-    expect: { kind: "liveness", name: "HonestEvidenceAdmitted" },
-    why: "A valid historical signer may have departed the current Members roster. (#2847)",
-  },
-  {
-    id: "identity-chain-always-refuses",
-    module: "formal/tla/local-trust/MemberIdentityChain.tla",
-    config: "formal/tla/local-trust/MemberIdentityChain.cfg",
-    constants: { RefuseAll: "TRUE" },
-    expect: { kind: "liveness", name: "HonestEvidenceAdmitted" },
-    why: "Safety alone must not let an always-refusing verifier pass. (#2847)",
-  },
+  ...modelNegativeControls(
+    "formal/tla/local-trust/MemberIdentityCommitment",
+    `
+    identity-bundle-only-binds-kem | BindCompleteBundle=FALSE | AcceptedBundleIsCommitted | A KEM-only hash does not authenticate the domain, user, suites and signing key. (#2847)
+    identity-bundle-missing-projection | BindProjection=FALSE | AcceptedBundleIsCommitted | A signed projection must commit the complete member identity fingerprint. (#2847)
+    identity-bundle-continuing-replacement | CheckContinuingIdentity=FALSE | action:ContinuingIdentityIsImmutable | An authorized successor cannot replace a continuing member identity. (#2847)
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/local-trust/MemberIdentityChain",
+    `
+    identity-chain-ignores-pin | CheckPins=FALSE | AdmissionHasRootedIdentity | A conflicting target, intermediate or anchor pin cannot be bypassed. (#2847)
+    identity-chain-ignores-authority | CheckAuthority=FALSE | AdmissionHasRootedIdentity | Identity trust does not replace signer authorization at the membership event. (#2847)
+    identity-chain-old-membership | CheckInterval=FALSE | AdmissionHasRootedIdentity | Removal and re-addition require a new admission proof, not the first ever membership. (#2847)
+    identity-chain-forward-trust | CheckHistoricalTime=FALSE | AdmissionHasRootedIdentity | A later signer membership cannot authenticate an earlier event. (#2847)
+    `,
+  ),
+  ...modelNegativeControls(
+    "formal/tla/local-trust/MemberIdentityChain",
+    `
+    identity-chain-repeats-user | CheckVisited=FALSE | NoRepeatedSigner | A repeated user must stop traversal even across distinct membership intervals. (#2847)
+    `,
+    "formal/tla/local-trust/MemberIdentityChainDeeper.cfg",
+  ),
+  ...modelNegativeControls(
+    "formal/tla/local-trust/MemberIdentityChain",
+    `
+    identity-chain-self-admission | CheckSelfAdmission=FALSE | NoSelfVouch | An admission event must not vouch for its own signer. (#2847)
+    identity-chain-depth-unbounded | CheckDepth=FALSE | WorkBounded | Admission work must stop at the recursion-depth budget. (#2847)
+    identity-chain-scan-unbounded | CheckScan=FALSE | WorkBounded | Admission history reads must stop at the scan budget. (#2847)
+    identity-chain-demands-current-signer | RequireSignerCurrent=TRUE | liveness:HonestEvidenceAdmitted | A valid historical signer may have departed the current Members roster. (#2847)
+    identity-chain-always-refuses | RefuseAll=TRUE | liveness:HonestEvidenceAdmitted | Safety alone must not let an always-refusing verifier pass. (#2847)
+    `,
+  ),
 ];
