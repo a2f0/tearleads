@@ -49,8 +49,10 @@ pub(crate) enum Arrival {
 
 /// The network side of one running app device.
 pub(crate) struct AppNetwork {
-    http: SimHttpPort,
+    http: Box<dyn HttpPort>,
     socket: SimWebSocketPort,
+    /// Whether a socket can open. One that cannot closes at once.
+    has_socket: bool,
     clock: SimClock,
     arrivals: VecDeque<Arrival>,
     /// Requests intercepted before hitting `SimServer`, for concurrent-race simulation.
@@ -77,8 +79,13 @@ fn http_method(method: i32) -> Result<HttpMethod, SimError> {
 impl AppNetwork {
     pub(crate) fn new(name: &str, server: &Arc<Mutex<SimServer>>, clock: &SimClock) -> Self {
         Self {
-            http: SimHttpPort::new(name.to_owned(), Arc::clone(server), clock.clone()),
+            http: Box::new(SimHttpPort::new(
+                name.to_owned(),
+                Arc::clone(server),
+                clock.clone(),
+            )),
             socket: SimWebSocketPort::new(name.to_owned(), Arc::clone(server)),
+            has_socket: true,
             clock: clock.clone(),
             arrivals: VecDeque::new(),
             held_requests: VecDeque::new(),
@@ -134,8 +141,17 @@ impl AppNetwork {
         });
     }
 
-    pub(crate) fn http(&mut self) -> &mut SimHttpPort {
-        &mut self.http
+    pub(crate) fn http(&mut self) -> &mut dyn HttpPort {
+        &mut *self.http
+    }
+
+    /// Sends every later request through `http` instead.
+    pub(crate) fn set_http(&mut self, http: Box<dyn HttpPort>) {
+        self.http = http;
+    }
+
+    pub(crate) fn disable_socket(&mut self) {
+        self.has_socket = false;
     }
 
     pub(crate) fn execute(&mut self, effect: Effect) -> Result<(), SimError> {
@@ -146,7 +162,7 @@ impl AppNetwork {
                 // A close of the socket it replaces is no news of this one.
                 self.arrivals
                     .retain(|arrival| !matches!(arrival, Arrival::SocketClosed(_)));
-                if self.socket.connect(&connect.url).is_err() {
+                if !self.has_socket || self.socket.connect(&connect.url).is_err() {
                     self.arrivals
                         .push_back(Arrival::SocketClosed(ABNORMAL_CLOSE));
                 }

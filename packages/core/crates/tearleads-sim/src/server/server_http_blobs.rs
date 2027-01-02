@@ -193,7 +193,7 @@ fn handle_stage_init(srv: &mut SimServer, device_id: &str, req: &HttpRequest) ->
         })
         .unwrap_or_default();
     json_response(
-        201,
+        200,
         &json!({
             "stageId": stage_id,
             "uploadId": upload_id,

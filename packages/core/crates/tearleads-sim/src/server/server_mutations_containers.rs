@@ -9,6 +9,7 @@ use crate::server_access::{
     sync_container_direct_grants, user_has_container_access,
 };
 use crate::server_http::{audit_org_access, json_response};
+use crate::server_key_log::log_container_key;
 use crate::server_mutations::{assert_carried_rekeys_below, check_owed_carried_rekeys};
 use crate::server_mutations_proj::{
     build_kek_and_mutation_ack, build_manifest_history, build_updated_container_projection,
@@ -434,6 +435,9 @@ fn commit_updated_container_state(
         .and_then(Value::as_str)
         .unwrap_or(&existing.key_epoch_id)
         .to_owned();
+    // A seeded folder has no log until its first change.
+    log_container_key(srv, cid, prev_kek, None);
+    log_container_key(srv, cid, &kek_level, req_body.get("predecessorBridge"));
     let next_proj = build_updated_container_projection(
         srv,
         ContainerProjectionUpdate {

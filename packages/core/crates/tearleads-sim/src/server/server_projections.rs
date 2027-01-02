@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
 
 use crate::server_http::json_response;
+use crate::server_key_log::handle_key_log_route;
 use crate::server_types::SimServer;
 
 /// One signed projection and the served manifest bundles it cites.
@@ -31,6 +32,8 @@ pub struct SimProjections {
     pub containers: BTreeMap<String, SimSignedProjection>,
     /// Document writer projections by document ID.
     pub documents: BTreeMap<String, SimSignedProjection>,
+    /// Every key a container had, oldest first, by container ID.
+    pub container_key_logs: BTreeMap<String, Vec<Value>>,
 }
 
 #[derive(Default)]
@@ -72,6 +75,9 @@ pub(crate) fn handle_projection_route(
     req: &HttpRequest,
     path: &str,
 ) -> Option<HttpResponse> {
+    if req.method == HttpMethod::Get {
+        return handle_key_log_route(srv, authed_user, path);
+    }
     if req.method != HttpMethod::Post {
         return None;
     }

@@ -10,7 +10,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use tearleads_client::ports::{HttpMethod, HttpRequest};
+use serde_json::Value;
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
 use crate::error::SimError;
 
@@ -37,10 +38,12 @@ pub struct SimRequestRecord {
     pub body: Vec<u8>,
     /// How the request ended.
     pub outcome: SimRequestOutcome,
+    /// The `code` of a refusal, when the server names one.
+    pub code: Option<String>,
 }
 
 /// Position in a [`SimRequestLog`], taken before the phase a budget covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RequestMark(usize);
 
 /// Every request the simulated server has seen, in the order devices sent them.
@@ -55,14 +58,19 @@ impl SimRequestLog {
         device_id: &str,
         request: &HttpRequest,
         path: &str,
-        outcome: SimRequestOutcome,
+        answer: &Result<HttpResponse, PortError>,
     ) {
         self.records.push(SimRequestRecord {
             device_id: device_id.to_owned(),
             route: route_key(request.method, path),
             path: path.to_owned(),
             body: request.body.clone(),
-            outcome,
+            outcome: answer
+                .as_ref()
+                .map_or(SimRequestOutcome::Unreachable, |response| {
+                    SimRequestOutcome::Answered(response.status)
+                }),
+            code: answer.as_ref().ok().and_then(refusal_code),
         });
     }
 
@@ -206,11 +214,30 @@ pub fn summarize_requests(requests: &[SimRequestRecord]) -> String {
 
 /// Origin of the object store in a logged path, whose signed URLs hold no
 /// secret here.
-pub(crate) const OBJECT_STORE: &str = "/object-store";
+const OBJECT_STORE: &str = "/object-store";
+
+/// The path to log for `url`: without the origin if it is the API's, and under
+/// [`OBJECT_STORE`] if it is any other.
+pub(crate) fn logged_path(api_origin: &str, url: &str) -> String {
+    if let Some(path) = url.strip_prefix(api_origin) {
+        return path.to_owned();
+    }
+    let host_and_path = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let path = host_and_path.split_once('/').map_or("", |(_, path)| path);
+    format!("{OBJECT_STORE}/{path}")
+}
+
+fn refusal_code(response: &HttpResponse) -> Option<String> {
+    if response.status < 400 {
+        return None;
+    }
+    let body: Value = serde_json::from_slice(&response.body).ok()?;
+    body.get("code")?.as_str().map(str::to_owned)
+}
 
 /// Paths that hold IDs. A segment that starts with a colon stands for any one
 /// segment, and every other path is its own route.
-const ROUTES: [&str; 32] = [
+const ROUTES: [&str; 33] = [
     "/auth/user-identity/:userId",
     "/auth/device-states/:userId",
     "/organizations/:organizationId/groups",
@@ -229,6 +256,7 @@ const ROUTES: [&str; 32] = [
     "/containers/:containerId/rekey",
     "/containers/:containerId/revoke",
     "/containers/:containerId/recite",
+    "/containers/:containerId/kek-log",
     "/documents/:documentId/sync",
     "/documents/:documentId/link",
     "/documents/:documentId/unlink",

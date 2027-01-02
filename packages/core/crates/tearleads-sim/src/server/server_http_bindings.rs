@@ -86,7 +86,7 @@ pub(crate) fn handle_bind(
         .insert(binding.slot_id.clone(), binding);
     // A bind adds no update, so its hint names none.
     srv.hint_document_update(doc_id, &[], device_id);
-    json_response(201, &ack_json)
+    json_response(200, &ack_json)
 }
 
 fn str_field(val: &Value, key: &str) -> String {

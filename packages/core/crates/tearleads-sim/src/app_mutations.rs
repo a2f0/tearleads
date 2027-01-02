@@ -270,10 +270,7 @@ impl AppWorld {
     /// # Errors
     /// Returns [`SimError`] if no root folder was seeded.
     pub fn root_folder_id(&self) -> Result<String, SimError> {
-        self.folders
-            .first()
-            .map(|f| f.id.clone())
-            .ok_or_else(|| SimError::Internal("world has no root folder".to_owned()))
+        Ok(self.root_folder.clone())
     }
 
     /// Delivers at most one pending arrival to `device_name`, advancing simulated

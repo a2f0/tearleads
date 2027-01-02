@@ -30,6 +30,8 @@ mod app_recovery_tests;
 #[cfg(test)]
 mod app_refresh_tests;
 #[cfg(test)]
+mod app_register_tests;
+#[cfg(test)]
 mod app_restart_tests;
 #[cfg(test)]
 mod app_scenario_fixture;
@@ -73,6 +75,7 @@ mod app_multiuser;
 mod app_mutations;
 mod app_network;
 mod app_refresh;
+mod app_register;
 mod app_rpc;
 mod app_seed;
 mod app_seed_document;
@@ -115,8 +118,12 @@ pub mod transparency;
 mod server_access;
 #[path = "server/server_discovery.rs"]
 mod server_discovery;
+#[path = "server/server_key_log.rs"]
+mod server_key_log;
 #[path = "server/server_mutations.rs"]
 mod server_mutations;
+#[path = "server/server_mutations_container_create.rs"]
+mod server_mutations_container_create;
 #[path = "server/server_mutations_containers.rs"]
 mod server_mutations_containers;
 #[path = "server/server_mutations_doc_create.rs"]
@@ -129,6 +136,8 @@ mod server_mutations_proj;
 mod server_org_policy_routes;
 #[path = "server/server_org_read_model_wire.rs"]
 mod server_org_read_model_wire;
+#[path = "server/server_register.rs"]
+mod server_register;
 #[path = "server/server_verify.rs"]
 mod server_verify;
 #[path = "server/server_ws_hints.rs"]
@@ -136,6 +145,7 @@ mod server_ws_hints;
 
 pub use app_device::AppDevice;
 pub use app_network::HttpDeliveryMode;
+pub use app_register::AppApi;
 pub use app_slices::{SliceParams, SliceSnapshot};
 pub use app_world::AppWorld;
 pub use cluster::{SIM_CONTAINER_ID, SIM_DOC_ID, SIM_ORG_ID, SimAction, SimCluster};

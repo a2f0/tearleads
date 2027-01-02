@@ -39,9 +39,10 @@ pub struct AppWorld {
     pub(crate) clock: SimClock,
     pub(crate) devices: Vec<AppDevice>,
     pub(crate) folders: Vec<SeededContainer>,
+    pub(crate) root_folder: String,
     pub(crate) user: AppUser,
-    author: ContainerMutationAuthor,
-    reader: UserEncryptionTarget,
+    pub(crate) author: ContainerMutationAuthor,
+    pub(crate) reader: UserEncryptionTarget,
     pub(crate) rng: SimRng,
     /// Dropped last, because it deletes the devices' databases.
     pub(crate) directory: TempSimDir,
@@ -109,13 +110,14 @@ impl AppWorld {
             clock,
             devices,
             folders: Vec::new(),
+            root_folder: String::new(),
             user,
             author,
             reader,
             rng,
             directory,
         };
-        world.publish_folder(None, "Home")?;
+        world.root_folder = world.publish_folder(None, "Home")?;
         Ok(world)
     }
 
@@ -443,7 +445,7 @@ pub(crate) fn root_keys(rng: &mut SimRng) -> Result<RootKeyMaterial, SimError> {
 
 /// The enrolled device that signs the world's folders, and the user
 /// encryption key they are wrapped for.
-fn seeding_identity(
+pub(crate) fn seeding_identity(
     device: &mut AppDevice,
     user: &AppUser,
 ) -> Result<(ContainerMutationAuthor, UserEncryptionTarget), SimError> {

@@ -4,6 +4,8 @@
 
 use tearleads_client::ports::{HttpMethod, HttpPort as _, HttpRequest, PortError};
 
+use crate::server_http::json_response;
+
 use crate::cluster::SimCluster;
 use crate::error::SimError;
 use crate::request_log::{RequestBudget, SimRequestLog, SimRequestOutcome, route_key};
@@ -21,7 +23,8 @@ fn log_of(entries: &[(&str, &str, usize)]) -> SimRequestLog {
             headers: Vec::new(),
             body: vec![b'x'; *bytes],
         };
-        log.record(device, &request, path, SimRequestOutcome::Answered(200));
+        let answer = Ok(json_response(200, &serde_json::Value::Null));
+        log.record(device, &request, path, &answer);
     }
     log
 }
