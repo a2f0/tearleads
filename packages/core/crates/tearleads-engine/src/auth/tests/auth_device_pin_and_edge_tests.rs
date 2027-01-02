@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::get_pending_personal_org_rotation;
+use tearleads_client::repos::identity_pins::get_user_device_chain_checkpoint;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
@@ -26,11 +28,11 @@ use crate::auth::device_pairing::{
     DevicePairingPollOutcome, InitiatorPairingState, poll_device_pairing, start_device_pairing,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::SyncError;
 use crate::sync::device_chain::USER_DEVICE_CHAIN_PAGE_LIMIT;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::sync::verified_read::run_verified_read;
+use crate::sync::{SyncError, hex_lower};
 use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -169,6 +171,41 @@ fn device_chain_fetch_refuses_mismatched_root_identity_pin() {
         err_pair,
         SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
+}
+
+/// Joining can still fail after the read, and the install must not keep anything then.
+#[test]
+fn a_read_before_joining_stores_nothing() {
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-read-before-joining", 84);
+    let uid = "21212121-2121-4121-8121-212121212121";
+    let (genesis, _) = author_genesis(&mut rng, uid, &root, &[0x22; 32]);
+    let page = json!({
+        "head": { "userId": uid, "version": 1, "stateHash": genesis.state_hash },
+        "links": [genesis.bundle_json["link"].clone()],
+    });
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &page), json_resp(200, &page)]);
+    let mut client = SyncHttpClient::new(ORIGIN, &mut http, &clock).unwrap();
+    client.set_session(make_session(uid)).unwrap();
+    let signing_fp = hex_lower(&sha256_bytes(&root.signing_public_key));
+    let recovery_fp = hex_lower(&sha256_bytes(&root.recovery_public_key));
+    let stored = |db: &mut _| {
+        get_user_device_chain_checkpoint(db, ORIGIN, uid, &signing_fp, &recovery_fp)
+            .unwrap()
+            .map(|checkpoint| checkpoint.version)
+    };
+
+    let mut joining = DeviceChainReadStep::before_joining(
+        uid,
+        &root.signing_public_key,
+        &root.recovery_public_key,
+    );
+    let read = run_verified_read(&mut joining, &mut db, &mut client, NOW).unwrap();
+    assert_eq!(read.unwrap().checkpoint.version, 1);
+    assert_eq!(stored(&mut db), None);
+
+    pin_root(&mut db, uid, &root);
+    let _ = fetch_chain(&mut db, &mut client, uid, &root).unwrap();
+    assert_eq!(stored(&mut db), Some(1));
 }
 
 #[test]
