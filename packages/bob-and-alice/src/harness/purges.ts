@@ -109,7 +109,9 @@ export async function expectPurged(
         if (await isSettled(device)) return true;
         await readText(device, { containerIds: [], documentId });
         return isSettled(device);
-      }, `${device.label} to learn that the note was purged`);
+      }, `${device.label} to learn that the note was purged`).catch(() => {
+        throw device.failure("did not learn that the note was purged");
+      });
     }
     const text = await localDocumentText(device, documentId);
     trace(`${device.label} purged read=${text}`);

@@ -211,7 +211,7 @@ test("a move does not excuse a device that says nothing of the purge", async () 
     // Only the model has it that the note was purged, and its folder moved.
     world.model.purgeDocument(note.documentId);
     world.model.moveContainer(shared.id, aux.id);
-    await expect(expectPurged(world, note)).rejects.toThrow("to learn that");
+    await expect(expectPurged(world, note)).rejects.toThrow("did not learn");
   });
 }, 120_000);
 
@@ -221,7 +221,7 @@ test("a note that is still there does not count as purged", async () => {
     const note = named(documents, "note-1");
     world.model.purgeDocument(note.documentId);
     await expect(expectPurged(world, note)).rejects.toThrow(
-      "alice to learn that the note was purged",
+      "did not learn that the note was purged",
     );
   });
 }, 120_000);
