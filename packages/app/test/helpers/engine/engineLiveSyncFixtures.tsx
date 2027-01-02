@@ -24,7 +24,8 @@ export function LiveSyncHarness({
 export function makeLiveSyncFixture(options?: {
   /** What the engine stored for this install's device, if it has one. */
   readonly deviceStatus?: "enrolled" | "pending" | "removed";
-  readonly failFirstStart?: boolean;
+  /** What the first start of sync fails with. */
+  readonly firstStartError?: Error;
   readonly startRetryBaseDelayMs?: number;
 }) {
   const dispatched: EngineClientCommand[] = [];
@@ -64,8 +65,8 @@ export function makeLiveSyncFixture(options?: {
       }
       if (command.method === "syncStart") {
         startAttempts += 1;
-        if (options?.failFirstStart && startAttempts === 1) {
-          throw new Error("transient network glitch");
+        if (options?.firstStartError && startAttempts === 1) {
+          throw options.firstStartError;
         }
       }
       return {

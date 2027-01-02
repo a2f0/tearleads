@@ -15,11 +15,10 @@ import {
   MiniAppTableRow,
   MiniAppTableText,
 } from "../../../../components/mini-app/MiniAppTable";
-import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
 import {
+  describeExplorerAttachmentEvent,
   type ExplorerAttributionUserLabelResolver,
-  formatExplorerAttachmentEventAction,
   formatExplorerVerifiedActor,
 } from "../attributionDisplay";
 import { compactId } from "../compactId";
@@ -235,20 +234,11 @@ function DocumentAttachmentHistorySection(params: {
       </MiniAppStatus>
       <MiniAppKeyValueList>
         {params.events.map((event) => {
-          const action = formatExplorerAttachmentEventAction(event, {
-            bound: EXPLORER_LABELS.blobBrowserProvenanceActionBound,
-            detached: EXPLORER_LABELS.blobBrowserProvenanceActionDetached,
-            replaced: EXPLORER_LABELS.blobBrowserProvenanceActionReplaced,
-          });
-          const binder = formatExplorerVerifiedActor(
-            {
-              deviceId: event.binderDeviceId,
-              deviceLabel: event.binderDeviceLabel,
-              keyFingerprint: event.binderKeyFingerprint,
-              userId: event.binderUserId,
-            },
-            params.attributionUserLabelResolver,
-          );
+          const { action, binderTitle, boundBy, signedAt } =
+            describeExplorerAttachmentEvent(
+              event,
+              params.attributionUserLabelResolver,
+            );
           const uploader = event.uploaderUserId
             ? formatExplorerVerifiedActor(
                 {
@@ -260,27 +250,22 @@ function DocumentAttachmentHistorySection(params: {
                 params.attributionUserLabelResolver,
               )
             : null;
-          const summaryParts = [
-            compactId(event.blobId),
-            binder.label
-              ? `${EXPLORER_LABELS.blobBrowserProvenanceBoundByPrefix} ${binder.label}`
-              : null,
-            uploader?.label
-              ? `${EXPLORER_LABELS.blobBrowserProvenanceUploadedByPrefix} ${uploader.label}`
-              : null,
-            formatMiniAppDateTime(event.binderSignedAt, { emptyFallback: "" }),
-          ].filter((part): part is string => Boolean(part));
+          const uploadedBy = uploader?.label
+            ? `${EXPLORER_LABELS.blobBrowserProvenanceUploadedByPrefix} ${uploader.label}`
+            : null;
           return (
             <MiniAppKeyValueRow
               key={event.eventHash}
               label={`${action} · ${compactId(event.slotId)}`}
               title={
-                [binder.title, uploader?.title, event.binderSignedAt]
+                [binderTitle, uploader?.title, event.binderSignedAt]
                   .filter(Boolean)
                   .join(" | ") || undefined
               }
             >
-              {summaryParts.join(" · ")}
+              {[compactId(event.blobId), boundBy, uploadedBy, signedAt]
+                .filter(Boolean)
+                .join(" · ")}
             </MiniAppKeyValueRow>
           );
         })}

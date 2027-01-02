@@ -143,13 +143,10 @@ fn carried_refusal(value: JsValue<'_>) -> KeyingResult<Option<KeyingRefusal>> {
     let (Some(Some(code)), Some(Some(message))) = (parts.next(), parts.next()) else {
         return refuse_error("document access evidence carries a refusal that is none");
     };
-    KeyingVerificationCode::ALL
-        .into_iter()
-        .find(|known| known.as_str() == code)
-        .map_or_else(
-            || refuse_error("document access evidence carries a refusal of no code"),
-            |code| Ok(Some(KeyingRefusal::verification(code, message))),
-        )
+    KeyingVerificationCode::parse(code).map_or_else(
+        || refuse_error("document access evidence carries a refusal of no code"),
+        |code| Ok(Some(KeyingRefusal::verification(code, message))),
+    )
 }
 
 /// The place `value` names among `count` values.

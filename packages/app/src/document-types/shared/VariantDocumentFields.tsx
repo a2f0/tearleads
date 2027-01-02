@@ -13,6 +13,10 @@ import {
   StructuredDocumentFields,
   StructuredDocumentReadFields,
 } from "./structured/StructuredDocument";
+import {
+  patchOf,
+  type StructuredDocumentFieldsProps,
+} from "./structured/StructuredInputFields";
 
 /** The picker that chooses a document's type, shown above its fields. */
 export interface VariantDocumentTypeField<Key extends string = string> {
@@ -23,25 +27,15 @@ export interface VariantDocumentTypeField<Key extends string = string> {
 }
 
 type FieldValues<Key extends string> = Readonly<Record<Key, string>>;
-type FieldPatch<Key extends string> = Partial<Record<Key, string>>;
 
-interface VariantFieldsViewProps<Key extends string> {
-  disabled: boolean;
-  fields: FieldValues<Key>;
+interface VariantFieldsViewProps<Key extends string>
+  extends Omit<StructuredDocumentFieldsProps<FieldValues<Key>>, "isEditing"> {
   /** The fields the type offers, each with its label for that type. */
   labeledFields: ReadonlyArray<{
     field: VariantDocumentFieldDefinition<Key>;
     label: string;
   }>;
-  onChange: (patch: FieldPatch<Key>) => void;
-  ready: boolean;
   typeField: VariantDocumentTypeField<Key>;
-}
-
-function patchOf<Key extends string>(key: Key, value: string): FieldPatch<Key> {
-  const patch: FieldPatch<Key> = {};
-  patch[key] = value;
-  return patch;
 }
 
 function optionDisplayValue(
@@ -163,17 +157,14 @@ function VariantEditFields<Key extends string>(
 export function VariantDocumentFields<
   Key extends string,
   Field extends VariantDocumentFieldDefinition<Key>,
->(params: {
-  definitions: ReadonlyArray<Field>;
-  disabled: boolean;
-  fields: FieldValues<Key>;
-  /** A field's label for the document's type; defaults to its own label. */
-  getLabel?: (field: Field, variant: string) => string;
-  isEditing: boolean;
-  onChange: (patch: FieldPatch<Key>) => void;
-  ready: boolean;
-  typeField: VariantDocumentTypeField<NoInfer<Key>>;
-}) {
+>(
+  params: StructuredDocumentFieldsProps<FieldValues<Key>> & {
+    definitions: ReadonlyArray<Field>;
+    /** A field's label for the document's type; defaults to its own label. */
+    getLabel?: (field: Field, variant: string) => string;
+    typeField: VariantDocumentTypeField<NoInfer<Key>>;
+  },
+) {
   const { fields, getLabel, isEditing, ready, typeField } = params;
   // The fields as they stood when this edit began, so an input shown only for
   // its recorded value stays put while the user clears it.

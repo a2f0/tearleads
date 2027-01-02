@@ -1,20 +1,12 @@
-import {
-  CREDIT_CARD_ATTACHMENT_SLOTS,
-  type CreditCardDocumentFields,
-  readCreditCardFields,
-} from "@tearleads/app-domain/document-types/credit-card/creditCardDocument";
+import type { CreditCardDocumentFields } from "@tearleads/app-domain/document-types/credit-card/creditCardDocument";
 import { useEffect, useId, useState } from "react";
-import type { useDocument } from "../../stores/documents/DocumentsProvider";
-import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
 import { DocumentSecretActions } from "../shared/DocumentSecretActions";
 import {
-  StructuredDocument,
   StructuredDocumentField,
   StructuredDocumentFields,
   StructuredDocumentReadFields,
-  useStructuredDocumentEditAction,
 } from "../shared/structured/StructuredDocument";
-import { useAttachedStructuredDocument } from "../shared/structured/useAttachedStructuredDocument";
+import type { StructuredDocumentFieldsProps } from "../shared/structured/StructuredInputFields";
 import {
   CREDIT_CARD_CVV_REVEAL_LABEL,
   CREDIT_CARD_NUMBER_REVEAL_LABEL,
@@ -25,18 +17,6 @@ import {
   hasCreditCardValue,
   useCreditCardReveal,
 } from "./CreditCardFieldRows";
-
-type CreditCardStructuredFieldSetter = ReturnType<
-  typeof useDocument
->["setStructuredFields"];
-
-interface CreditCardInputIds {
-  cardNumber: string;
-  cvvCode: string;
-  expirationDate: string;
-  issuer: string;
-  nameOnCard: string;
-}
 
 function useCreditCardEditReveal(
   cardNumber: string,
@@ -156,14 +136,11 @@ function CreditCardReadFields(params: { fields: CreditCardDocumentFields }) {
   );
 }
 
-function CreditCardEditFields(params: {
-  disabled: boolean;
-  fields: CreditCardDocumentFields;
-  inputIds: CreditCardInputIds;
-  onChange: (patch: Partial<CreditCardDocumentFields>) => void;
-  ready: boolean;
-}) {
-  const { disabled, fields, inputIds, onChange, ready } = params;
+function CreditCardEditFields(
+  params: StructuredDocumentFieldsProps<CreditCardDocumentFields>,
+) {
+  const { disabled, fields, onChange, ready } = params;
+  const id = useId();
   const reveal = useCreditCardEditReveal(
     fields.cardNumber,
     ready,
@@ -174,7 +151,7 @@ function CreditCardEditFields(params: {
     <StructuredDocumentFields>
       <CreditCardTextField
         disabled={disabled}
-        inputId={inputIds.issuer}
+        inputId={`${id}-issuer`}
         inputLabel="Credit card issuer"
         label="Issuer"
         onChange={(issuer) => onChange({ issuer })}
@@ -185,7 +162,7 @@ function CreditCardEditFields(params: {
       <CreditCardSecretField
         autoComplete="cc-number"
         disabled={disabled}
-        inputId={inputIds.cardNumber}
+        inputId={`${id}-cardNumber`}
         inputLabel="Credit card number"
         isRevealed={reveal.isCardNumberRevealed}
         label="Card Number"
@@ -199,7 +176,7 @@ function CreditCardEditFields(params: {
       <CreditCardTextField
         autoComplete="cc-name"
         disabled={disabled}
-        inputId={inputIds.nameOnCard}
+        inputId={`${id}-nameOnCard`}
         inputLabel="Name on card"
         label="Name on Card"
         onChange={(nameOnCard) => onChange({ nameOnCard })}
@@ -208,11 +185,11 @@ function CreditCardEditFields(params: {
         value={fields.nameOnCard}
       />
       <StructuredDocumentField
-        inputId={inputIds.expirationDate}
+        inputId={`${id}-expirationDate`}
         label="Expiration Date"
       >
         <input
-          id={inputIds.expirationDate}
+          id={`${id}-expirationDate`}
           aria-label="Credit card expiration date"
           type="month"
           value={fields.expirationDate}
@@ -224,7 +201,7 @@ function CreditCardEditFields(params: {
       <CreditCardSecretField
         autoComplete="cc-csc"
         disabled={disabled}
-        inputId={inputIds.cvvCode}
+        inputId={`${id}-cvvCode`}
         inputLabel="Credit card CVV code"
         isRevealed={reveal.isCvvCodeRevealed}
         label="CVV Code"
@@ -240,97 +217,12 @@ function CreditCardEditFields(params: {
   );
 }
 
-export function CreditCardFields(params: {
-  disabled?: boolean | undefined;
-  fields: CreditCardDocumentFields;
-  inputIds: CreditCardInputIds;
-  isEditing: boolean;
-  onChange: (patch: Partial<CreditCardDocumentFields>) => void;
-  ready: boolean;
-}) {
-  if (!params.isEditing) {
-    return <CreditCardReadFields fields={params.fields} />;
-  }
-
-  return (
-    <CreditCardEditFields
-      disabled={params.disabled ?? false}
-      fields={params.fields}
-      inputIds={params.inputIds}
-      onChange={params.onChange}
-      ready={params.ready}
-    />
-  );
-}
-
-export function CreditCardDocumentFieldsPane(params: {
-  canWrite: boolean;
-  fields: CreditCardDocumentFields;
-  inputIds: CreditCardInputIds;
-  isEditing: boolean;
-  onToggleEditing: () => void;
-  ready: boolean;
-  setStructuredFields: CreditCardStructuredFieldSetter;
-}) {
-  useStructuredDocumentEditAction({
-    disabled: !params.ready || !params.canWrite,
-    id: "credit-card-toggle-edit",
-    isEditing: params.isEditing,
-    onToggleEditing: params.onToggleEditing,
-  });
-
-  return (
-    <CreditCardFields
-      disabled={!params.ready || !params.canWrite}
-      fields={params.fields}
-      inputIds={params.inputIds}
-      isEditing={params.isEditing && params.canWrite}
-      onChange={(patch) => {
-        if (params.canWrite) {
-          params.setStructuredFields("credit_card", patch);
-        }
-      }}
-      ready={params.ready}
-    />
-  );
-}
-
-interface CreditCardProps {
-  containerId: string | null;
-  initialEditing?: boolean | undefined;
-  localId: string;
-}
-
-export function CreditCard(params: CreditCardProps) {
-  const doc = useAttachedStructuredDocument({
-    containerId: params.containerId,
-    documentLabel: "credit card",
-    initialEditing: params.initialEditing,
-    localId: params.localId,
-    readFields: readCreditCardFields,
-    slots: CREDIT_CARD_ATTACHMENT_SLOTS,
-  });
-  const inputIds = {
-    cardNumber: useId(),
-    cvvCode: useId(),
-    expirationDate: useId(),
-    issuer: useId(),
-    nameOnCard: useId(),
-  };
-  return (
-    <StructuredDocument
-      attachments={<DocumentAttachmentSlots {...doc.slotsProps} />}
-      fields={
-        <CreditCardDocumentFieldsPane
-          canWrite={doc.canWrite}
-          fields={doc.fields}
-          inputIds={inputIds}
-          isEditing={doc.isEditing}
-          onToggleEditing={doc.toggleEditing}
-          ready={doc.ready}
-          setStructuredFields={doc.setStructuredFields}
-        />
-      }
-    />
+export function CreditCardFields(
+  params: StructuredDocumentFieldsProps<CreditCardDocumentFields>,
+) {
+  return params.isEditing ? (
+    <CreditCardEditFields {...params} />
+  ) : (
+    <CreditCardReadFields fields={params.fields} />
   );
 }

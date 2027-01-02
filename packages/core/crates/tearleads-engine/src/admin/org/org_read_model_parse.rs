@@ -10,7 +10,8 @@ use tearleads_core::canonical::StringSet;
 
 use super::org_read_model::{ORGANIZATION_READ_MODEL_WIRE_VERSION, ParsedOrgReadModelPage};
 use super::wire::{
-    JsonObjReader, opt_str, req_array, req_bool, req_non_empty_str, req_obj, req_str, req_u64,
+    JsonObjReader, opt_str, req_array, req_bool, req_name, req_non_empty_str, req_obj, req_str,
+    req_u64,
 };
 use crate::sync::SyncError;
 
@@ -165,10 +166,7 @@ fn parse_directory_lane(
     let mut users = Vec::with_capacity(users_arr.len());
     for (idx, item) in users_arr.iter().enumerate() {
         let u = req_obj(item, "org_read_model.directory.user")?;
-        let raw_status = req_str(u, "status", ctx)?;
-        let status = OrgDirectoryUserStatus::parse(&raw_status).ok_or_else(|| {
-            SyncError::Protocol(format!("invalid directory user status '{raw_status}'"))
-        })?;
+        let status = req_name(u, "status", ctx, OrgDirectoryUserStatus::parse)?;
         let leave_request = match u.get("leaveRequest") {
             None | Some(Value::Null) => None,
             Some(lr) if lr.is_object() => Some(serde_json::to_string(lr).map_err(|e| {
@@ -330,10 +328,7 @@ fn parse_memberships_lane(
                     "duplicate userId '{user_id}' in group '{group_id}'"
                 )));
             }
-            let raw_role = req_str(m, "role", ctx)?;
-            let role = OrgGroupMemberRole::parse(&raw_role).ok_or_else(|| {
-                SyncError::Protocol(format!("invalid group member role '{raw_role}'"))
-            })?;
+            let role = req_name(m, "role", ctx, OrgGroupMemberRole::parse)?;
             members.push(OrgGroupMemberRow {
                 organization_id: expected_org_id.to_owned(),
                 group_id: group_id.clone(),

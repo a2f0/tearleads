@@ -174,36 +174,22 @@ pub const MAX_INCLUSION_PATH_LEN: usize = 64;
 /// starts from, then one node for each level of the larger tree.
 pub const MAX_CONSISTENCY_PROOF_LEN: usize = 65;
 
-/// Why a proof or a request was refused. Each is the keying verification code
-/// of the same name, and [`RefusalCode::as_str`] is that code's text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefusalCode {
-    /// Two checkpoints of one size disagree on the root.
-    Equivocation,
-    /// A recomputed root, or an empty tree's root, is not the committed one.
-    HashMismatch,
-    /// An index outside the tree, or a proof with nodes left over.
-    InvalidShape,
-    /// A proof that ran out of nodes.
-    MissingDependency,
-    /// A proof made for a different tree size or a different log.
-    ObjectMismatch,
-    /// A checkpoint smaller than the one it should extend.
-    Rollback,
-}
-
-impl RefusalCode {
-    /// The keying verification code this refusal is reported as.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Equivocation => "equivocation",
-            Self::HashMismatch => "hash_mismatch",
-            Self::InvalidShape => "invalid_shape",
-            Self::MissingDependency => "missing_dependency",
-            Self::ObjectMismatch => "object_mismatch",
-            Self::Rollback => "rollback",
-        }
+closed_names! {
+    /// Why a proof or a request was refused. Each is the keying verification code
+    /// of the same name, and [`RefusalCode::as_str`] is that code's text.
+    RefusalCode {
+        /// Two checkpoints of one size disagree on the root.
+        Equivocation => "equivocation",
+        /// A recomputed root, or an empty tree's root, is not the committed one.
+        HashMismatch => "hash_mismatch",
+        /// An index outside the tree, or a proof with nodes left over.
+        InvalidShape => "invalid_shape",
+        /// A proof that ran out of nodes.
+        MissingDependency => "missing_dependency",
+        /// A proof made for a different tree size or a different log.
+        ObjectMismatch => "object_mismatch",
+        /// A checkpoint smaller than the one it should extend.
+        Rollback => "rollback",
     }
 }
 

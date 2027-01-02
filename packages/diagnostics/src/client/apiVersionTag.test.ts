@@ -1,15 +1,9 @@
 import { expect, test } from "bun:test";
-import type { SentryPrivacyConfig } from "../core/privacyCore";
 import { sanitizeBrowserSentryEvent } from "./browserPrivacy";
-import { withBrowserDiagnostics } from "./browserTransport.testFixtures";
-
-const config: SentryPrivacyConfig = {
-  origin: "https://app.tearleads.com",
-  scriptPath: "/chunk-test.js",
-  environment: "production",
-  release: `tearleads-web@${"a".repeat(40)}`,
-  dist: "production-app",
-};
+import {
+  testPrivacyConfig as config,
+  withBrowserDiagnostics,
+} from "./browserTransport.testFixtures";
 
 function boundaryEvent(apiVersion: string | number) {
   return {

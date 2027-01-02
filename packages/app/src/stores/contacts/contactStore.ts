@@ -109,6 +109,7 @@ async function importUserFromRuntime(
       {
         encapsulationPublicKey: userIdentity.encapsulationPublicKey,
         localId: getSelfContactLocalId(userIdentity.signingKeyFingerprint),
+        requestedByUser: true,
         userId,
       },
       current,

@@ -1,3 +1,5 @@
+import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
+import { EXPLORER_LABELS } from "../labels";
 import { compactId } from "./compactId";
 
 const SELF_ATTRIBUTION_LABEL = "You";
@@ -112,19 +114,49 @@ export function formatExplorerVerifiedActor(
   };
 }
 
-export function formatExplorerAttachmentEventAction(
-  event: {
-    readonly eventType: "attachment.bind" | "attachment.detach";
-    readonly previousBindingId: string | null;
-  },
-  labels: {
-    readonly bound: string;
-    readonly detached: string;
-    readonly replaced: string;
-  },
-): string {
-  if (event.eventType === "attachment.detach") return labels.detached;
-  return event.previousBindingId ? labels.replaced : labels.bound;
+interface AttachmentEvent {
+  readonly binderDeviceId: string | null;
+  readonly binderDeviceLabel: string | null;
+  readonly binderKeyFingerprint: string;
+  readonly binderSignedAt: string;
+  readonly binderUserId: string;
+  readonly eventType: "attachment.bind" | "attachment.detach";
+  readonly previousBindingId: string | null;
+}
+
+function getAttachmentEventAction(event: AttachmentEvent): string {
+  if (event.eventType === "attachment.detach") {
+    return EXPLORER_LABELS.blobBrowserProvenanceActionDetached;
+  }
+  return event.previousBindingId
+    ? EXPLORER_LABELS.blobBrowserProvenanceActionReplaced
+    : EXPLORER_LABELS.blobBrowserProvenanceActionBound;
+}
+
+/** What a row says of an attachment event, whichever side lists it. */
+export function describeExplorerAttachmentEvent(
+  event: AttachmentEvent,
+  resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined,
+) {
+  const binder = formatExplorerVerifiedActor(
+    {
+      deviceId: event.binderDeviceId,
+      deviceLabel: event.binderDeviceLabel,
+      keyFingerprint: event.binderKeyFingerprint,
+      userId: event.binderUserId,
+    },
+    resolveUserLabel,
+  );
+  return {
+    action: getAttachmentEventAction(event),
+    binderTitle: binder.title,
+    boundBy: binder.label
+      ? `${EXPLORER_LABELS.blobBrowserProvenanceBoundByPrefix} ${binder.label}`
+      : null,
+    signedAt: formatMiniAppDateTime(event.binderSignedAt, {
+      emptyFallback: "",
+    }),
+  };
 }
 
 export function formatExplorerAccessEventEpoch(

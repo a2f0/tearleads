@@ -79,15 +79,20 @@ test("a refetch that discovers items replaces the empty state with rows", async 
   expect(view.queryByText(EXPLORER_LABELS.itemTableEmpty)).toBeNull();
 });
 
-test("switching containers shows the loading row, not the previous container's state", async () => {
+/** A container that holds one note, once its items are read. */
+async function renderSingleNote() {
   const { documentQueries, pending } = createDeferredDocumentQueries();
   const props = renderContainerDetail({ documentQueries });
   const view = render(containerDetailElement(props));
-
   await settlePendingItemWindow(pending, {
     rows: [alphaNoteRow],
     totalCount: 1,
   });
+  return { pending, props, view };
+}
+
+test("switching containers shows the loading row, not the previous container's state", async () => {
+  const { pending, props, view } = await renderSingleNote();
   expect(view.getByRole("button", { name: alphaNoteRow.name })).toBeTruthy();
 
   view.rerender(containerDetailElement({ ...props, selectedNode: containerB }));
@@ -252,13 +257,7 @@ async function renderSingleNoteFrame(width?: number) {
   if (width !== undefined) {
     restorers.push(mockExplorerFrameWidth(width));
   }
-  const { documentQueries, pending } = createDeferredDocumentQueries();
-  const props = renderContainerDetail({ documentQueries });
-  const view = render(containerDetailElement(props));
-  await settlePendingItemWindow(pending, {
-    rows: [alphaNoteRow],
-    totalCount: 1,
-  });
+  const { pending, view } = await renderSingleNote();
   const frame = view.container.querySelector(".explorer-item-table-wrap");
   if (!(frame instanceof HTMLElement)) {
     throw new Error("Expected the explorer item table frame.");

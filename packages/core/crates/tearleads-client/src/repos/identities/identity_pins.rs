@@ -6,7 +6,8 @@ use tearleads_core::canonical::StringSet;
 
 use super::org_identity_pins::{clear_org_observed_pins_superseded_by, pin_keys_match};
 use super::{
-    RepoError, exec_sql, query_all, query_first, req_text, run_in_savepoint, run_sql, text_binds,
+    RepoError, exec_sql, query_all, query_first, req_name, req_text, run_in_savepoint, run_sql,
+    text_binds,
 };
 
 pub use super::device_chain_checkpoints::{
@@ -19,38 +20,17 @@ pub use super::org_identity_pins::{
     get_org_observed_identity_pin, list_verified_user_identities, upsert_org_observed_identity_pin,
 };
 
-/// Monotonic provenance lattice for `trusted_user_identity_pins`
-/// (`Observed < Link < SelfPin`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum IdentityPinProvenance {
-    /// First server observation for a user named by signed state.
-    Observed = 1,
-    /// Independently exchanged identity link.
-    Link = 2,
-    /// User's own local identity keys.
-    SelfPin = 3,
-}
-
-impl IdentityPinProvenance {
-    /// Canonical SQL string representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Observed => "observed",
-            Self::Link => "link",
-            Self::SelfPin => "self",
-        }
-    }
-
-    /// Parses canonical SQL provenance value.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "observed" => Some(Self::Observed),
-            "link" => Some(Self::Link),
-            "self" => Some(Self::SelfPin),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Monotonic provenance lattice for `trusted_user_identity_pins`
+    /// (`Observed < Link < SelfPin`).
+    #[derive(PartialOrd, Ord)]
+    IdentityPinProvenance {
+        /// First server observation for a user named by signed state.
+        Observed => "observed",
+        /// Independently exchanged identity link.
+        Link => "link",
+        /// User's own local identity keys.
+        SelfPin => "self",
     }
 }
 
@@ -135,10 +115,12 @@ pub(super) fn decode_identity_pin_row(
 }
 
 pub(super) fn req_provenance(row: &SqlRow) -> Result<IdentityPinProvenance, RepoError> {
-    let (table, column) = ("trusted_user_identity_pins", "provenance");
-    let raw = req_text(row, table, column)?;
-    IdentityPinProvenance::parse(&raw)
-        .ok_or_else(|| RepoError::corrupt_row(table, column, format!("unknown provenance {raw}")))
+    req_name(
+        row,
+        "trusted_user_identity_pins",
+        "provenance",
+        IdentityPinProvenance::parse,
+    )
 }
 
 /// Lists the users whose identity this install did not just take from the server.

@@ -12,47 +12,23 @@ use super::{RepoError, binds, exec_sql, opt_text, run_sql, text_binds};
 /// trap/OOM before it becomes a final void (`MAX_LORO_RUNTIME_ATTEMPTS`).
 pub const MAX_LORO_RUNTIME_ATTEMPTS: i64 = 3;
 
-/// Stage at which a served document update can be judged void.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DocumentVoidStage {
-    /// AES-256-GCM decrypt failed under the writer-committed content key.
-    Decrypt,
-    /// Decrypted plaintext failed its keyed HMAC-SHA256 `plaintextHash`.
-    PlaintextIntegrity,
-    /// Decrypted Loro blob metadata disagreed with signed update bounds.
-    LoroMetadata,
-    /// Loro import rejected the update (reused op ID or unresolved deps).
-    LoroImport,
-    /// Loro runtime failure (becomes final at [`MAX_LORO_RUNTIME_ATTEMPTS`]).
-    LoroRuntime,
+tearleads_core::closed_names! {
+    /// Stage at which a served document update can be judged void.
+    DocumentVoidStage {
+        /// AES-256-GCM decrypt failed under the writer-committed content key.
+        Decrypt => "decrypt",
+        /// Decrypted plaintext failed its keyed HMAC-SHA256 `plaintextHash`.
+        PlaintextIntegrity => "plaintext_integrity",
+        /// Decrypted Loro blob metadata disagreed with signed update bounds.
+        LoroMetadata => "loro_metadata",
+        /// Loro import rejected the update (reused op ID or unresolved deps).
+        LoroImport => "loro_import",
+        /// Loro runtime failure (becomes final at [`MAX_LORO_RUNTIME_ATTEMPTS`]).
+        LoroRuntime => "loro_runtime",
+    }
 }
 
 impl DocumentVoidStage {
-    /// Canonical SQL stage string.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Decrypt => "decrypt",
-            Self::PlaintextIntegrity => "plaintext_integrity",
-            Self::LoroMetadata => "loro_metadata",
-            Self::LoroImport => "loro_import",
-            Self::LoroRuntime => "loro_runtime",
-        }
-    }
-
-    /// Parses canonical SQL stage string.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "decrypt" => Some(Self::Decrypt),
-            "plaintext_integrity" => Some(Self::PlaintextIntegrity),
-            "loro_metadata" => Some(Self::LoroMetadata),
-            "loro_import" => Some(Self::LoroImport),
-            "loro_runtime" => Some(Self::LoroRuntime),
-            _ => None,
-        }
-    }
-
     /// Returns `true` if the stage is decided by the Loro import judge.
     #[must_use]
     pub const fn is_import_judge_stage(self) -> bool {

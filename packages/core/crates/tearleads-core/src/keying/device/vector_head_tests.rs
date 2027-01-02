@@ -10,7 +10,7 @@ use super::pairing::{
     device_pairing_approval_tag, device_pairing_request, format_device_pairing_sas_code,
     format_device_pairing_token, parse_device_pairing_token, verify_device_pairing_approval_tag,
 };
-use super::vector_scene::{settle, spell_out};
+use super::vector_scene::{replay_scene, settle};
 use crate::encode_lower_hex;
 use crate::keying::vectors::{Arguments, replay};
 use crate::keying::{
@@ -197,11 +197,11 @@ fn chain_operation<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<Dra
 
 #[test]
 fn heads_and_lookups_answer_as_the_typescript_did() {
-    let ran = replay(
-        &spell_out(include_str!("../vectors/device/heads.jsonl")),
+    replay_scene(
+        240,
+        include_str!("../vectors/device/heads.jsonl"),
         reference_operation,
     );
-    assert!(ran > 240, "{ran} vectors ran");
 }
 
 /// A string argument a vector gives, as the adapter passes one on: a string

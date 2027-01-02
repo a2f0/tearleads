@@ -11,41 +11,19 @@ use thiserror::Error;
 pub use crate::verification::KeyingVerificationCode;
 use crate::verification::KeyingVerificationError;
 
-/// The codes of `PrincipalPolicyValidationError` in `@tearleads/crypto`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PrincipalPolicyValidationCode {
-    /// A signed artifact does not verify.
-    InvalidArtifact,
-    /// The input does not have the shape its artifact requires.
-    InvalidShape,
-    /// A state the input depends on is absent.
-    MissingState,
-    /// The input conflicts with a state already accepted.
-    StateConflict,
-    /// The signer may not sign this state.
-    UnauthorizedSigner,
-}
-
-impl PrincipalPolicyValidationCode {
-    /// Every code, in the order `@tearleads/crypto` lists them.
-    pub const ALL: [Self; 5] = [
-        Self::InvalidArtifact,
-        Self::InvalidShape,
-        Self::MissingState,
-        Self::StateConflict,
-        Self::UnauthorizedSigner,
-    ];
-
-    /// The code as `@tearleads/crypto` spells it, such as `missing_state`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::InvalidArtifact => "invalid_artifact",
-            Self::InvalidShape => "invalid_shape",
-            Self::MissingState => "missing_state",
-            Self::StateConflict => "state_conflict",
-            Self::UnauthorizedSigner => "unauthorized_signer",
-        }
+closed_names! {
+    /// The codes of `PrincipalPolicyValidationError` in `@tearleads/crypto`.
+    PrincipalPolicyValidationCode {
+        /// A signed artifact does not verify.
+        InvalidArtifact => "invalid_artifact",
+        /// The input does not have the shape its artifact requires.
+        InvalidShape => "invalid_shape",
+        /// A state the input depends on is absent.
+        MissingState => "missing_state",
+        /// The input conflicts with a state already accepted.
+        StateConflict => "state_conflict",
+        /// The signer may not sign this state.
+        UnauthorizedSigner => "unauthorized_signer",
     }
 }
 
@@ -218,7 +196,11 @@ mod tests {
                 "unauthorized_signer",
             ]
         );
-        for (index, code) in PrincipalPolicyValidationCode::ALL.into_iter().enumerate() {
+        for (index, code) in PrincipalPolicyValidationCode::ALL
+            .iter()
+            .copied()
+            .enumerate()
+        {
             let wire = proto::PrincipalPolicyValidationCode::from(code);
             assert_eq!(i32::from(wire), i32::try_from(index).unwrap() + 1);
             assert_eq!(

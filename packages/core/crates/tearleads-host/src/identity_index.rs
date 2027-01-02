@@ -16,26 +16,15 @@ pub const STORAGE_KEY_HKDF_SALT: &str = "tearleads.cli.local-storage.hkdf-salt.v
 
 const MAX_IDENTITY_LABEL_LENGTH: usize = 64;
 
-/// Purpose label for HKDF-SHA-256 local store keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StorageKeyPurpose {
-    /// 32-byte `ChaCha20` `SQLite3MultipleCiphers` key.
-    Sqlite,
-    /// 32-byte encrypted blob store AES-256-GCM key.
-    Blobs,
-    /// 32-byte HMAC-SHA-256 key deriving opaque blob filenames.
-    BlobNames,
-}
-
-impl StorageKeyPurpose {
-    /// Canonical wire/info purpose label for HKDF key derivation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sqlite => "sqlite",
-            Self::Blobs => "blobs",
-            Self::BlobNames => "blob-names",
-        }
+tearleads_core::closed_names! {
+    /// Purpose label for HKDF-SHA-256 local store keys.
+    StorageKeyPurpose {
+        /// 32-byte `ChaCha20` `SQLite3MultipleCiphers` key.
+        Sqlite => "sqlite",
+        /// 32-byte encrypted blob store AES-256-GCM key.
+        Blobs => "blobs",
+        /// 32-byte HMAC-SHA-256 key deriving opaque blob filenames.
+        BlobNames => "blob-names",
     }
 }
 

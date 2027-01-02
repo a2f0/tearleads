@@ -148,6 +148,7 @@ function createOpsContext(
       return isOpen;
     },
     openSession: lifecycle.openSession,
+    openToShow: lifecycle.openToShow,
     refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     runWithSessionHeld: lifecycle.runWithSessionHeld,
@@ -267,7 +268,7 @@ function updateEngineDocumentStoreRuntime(
       nextRuntime.auth.organizationId !== prevOrgId ||
       nextRuntime.auth.userId !== prevUserId)
   ) {
-    void lifecycle.ensureInitialized();
+    void lifecycle.openToShow();
   }
 }
 
@@ -370,7 +371,7 @@ export function getOrCreateEngineDocumentStore(
     retainSession() {
       state.retainCount += 1;
       lifecycle.ensureSubscriptions();
-      void lifecycle.ensureInitialized();
+      void lifecycle.openToShow();
       let released = false;
       return () => {
         if (released) return;

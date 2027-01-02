@@ -1,6 +1,9 @@
 import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
-import type { DocumentAttachmentStatus } from "../../stores/documents/types";
+import type {
+  DocumentAttachmentStatus,
+  DocumentInitializeOptions,
+} from "../../stores/documents/types";
 import { refreshEngineUnsavedDocuments } from "../engineDocumentWritesRegistry";
 import {
   buildOpenSessionParams,
@@ -16,6 +19,7 @@ import {
   type EngineDocumentOpenOutcome,
   type EngineDocumentStoreOptions,
   type EngineDocumentStoreState,
+  hasInitialContent,
   recordedStorageKey,
   unsavedInputOf,
   unsavedReasonOf,
@@ -268,19 +272,19 @@ function showUnconfirmedInput(
 
 interface SessionDriver {
   readonly dispatchEvent: (event: EngineDocumentSessionEvent) => void;
-  readonly ensureInitialized: () => Promise<boolean>;
+  readonly openToShow: () => Promise<boolean>;
   readonly state: EngineDocumentStoreState;
 }
 
 /** Opens the document again when another engine takes over. */
 function subscribeToEngineRestart(
   client: EngineClient,
-  { dispatchEvent, ensureInitialized, state }: SessionDriver,
+  { dispatchEvent, openToShow, state }: SessionDriver,
 ): void {
   state.unsubscribeEngineRestart ??=
     client.onEngineRestart?.(() => {
       if (state.sessionState.status === "idle" && state.retainCount > 0) {
-        void ensureInitialized();
+        void openToShow();
         return;
       }
       dispatchEvent({
@@ -296,13 +300,18 @@ function createSessionOpener(input: {
   readonly state: EngineDocumentStoreState;
 }) {
   const { dispatchEvent, scheduleCloseIfUnretainedIdle, state } = input;
-  const requestOpen = (type: "create-requested" | "open-requested") =>
+  const requestOpen = (
+    type: "create-requested" | "open-requested",
+    { nothingToLose = false }: DocumentInitializeOptions = {},
+  ) =>
     new Promise<EngineDocumentOpenOutcome>((resolve) => {
-      state.openWaiters.push(resolve);
+      state.openWaiters.push({ nothingToLose, resolve });
       dispatchEvent({ requestId: ++state.nextRequestId, type });
     });
 
-  const openSession = (): Promise<EngineDocumentOpenOutcome> => {
+  const openSession = (
+    options?: DocumentInitializeOptions,
+  ): Promise<EngineDocumentOpenOutcome> => {
     if (state.sessionState.status === "open" && state.snapshot.ready) {
       scheduleCloseIfUnretainedIdle();
       return Promise.resolve("open");
@@ -315,23 +324,36 @@ function createSessionOpener(input: {
     }
     if (state.sessionState.status === "unstored") {
       return state.config.creation === "on-opening"
-        ? requestOpen("create-requested")
+        ? requestOpen("create-requested", options)
         : Promise.resolve("unstored");
     }
-    return requestOpen("open-requested");
+    return requestOpen("open-requested", options);
   };
+
+  const ensureInitialized = async (options?: DocumentInitializeOptions) =>
+    (await openSession(options)) === "open";
 
   return {
     /** Opens the document and creates it if it is not stored. */
     createSession: () => requestOpen("create-requested"),
+    ensureInitialized,
     openSession,
+    /** Only the content that a new document starts with can be lost by this. */
+    openToShow: () =>
+      ensureInitialized({
+        nothingToLose:
+          state.config.creation === "never" ||
+          state.engineSession !== null ||
+          !hasInitialContent(state.config),
+      }),
     /** Looks whether somebody else has stored the document meanwhile. */
-    reopenUnstored: () => requestOpen("open-requested"),
+    reopenUnstored: () =>
+      requestOpen("open-requested", { nothingToLose: true }),
   };
 }
 
 async function runWhileSessionClosed<T>(
-  { dispatchEvent, ensureInitialized, state }: SessionDriver,
+  { dispatchEvent, openToShow, state }: SessionDriver,
   work: () => Promise<T>,
 ): Promise<T> {
   if (state.sessionState.status !== "suspended") {
@@ -356,7 +378,7 @@ async function runWhileSessionClosed<T>(
       type: "exclusive-released",
     });
     if (shouldReopen) {
-      await ensureInitialized();
+      await openToShow();
     }
   }
 }
@@ -397,17 +419,16 @@ export function createDocumentStoreLifecycle(
     state,
   });
 
-  const { createSession, openSession, reopenUnstored } = createSessionOpener({
+  const opener = createSessionOpener({
     dispatchEvent,
     scheduleCloseIfUnretainedIdle,
     state,
   });
-  const ensureInitialized = async () => (await openSession()) === "open";
-
-  const driver: SessionDriver = { dispatchEvent, ensureInitialized, state };
+  const { createSession, ensureInitialized, openSession, openToShow } = opener;
+  const driver: SessionDriver = { dispatchEvent, openToShow, state };
   const refreshOpenSnapshot = async (): Promise<void> => {
     await (state.sessionState.status === "unstored"
-      ? reopenUnstored()
+      ? opener.reopenUnstored()
       : refreshOpenDocumentSnapshot(
           client,
           localId,
@@ -448,6 +469,7 @@ export function createDocumentStoreLifecycle(
         type: "session-lost",
       }),
     openSession,
+    openToShow,
     refreshOpenSnapshot,
     releaseSubscriptionsIfUnused,
     requestCloseIfUnretained,

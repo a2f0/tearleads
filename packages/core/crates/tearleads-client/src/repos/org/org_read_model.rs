@@ -25,7 +25,7 @@ pub use super::org_read_model_types::{
     OrgReadModelMode, OrgReadModelRequesterRow, OrgReadModelStateRow, ReplacedGroupMembership,
 };
 use super::{
-    RepoError, TableRow, exec_sql, opt_i64, opt_text, query_first, req_text, row_exists,
+    RepoError, TableRow, exec_sql, opt_i64, opt_text, query_first, req_name, req_text, row_exists,
     run_in_savepoint, run_sql, text_binds,
 };
 
@@ -147,14 +147,7 @@ pub fn load_org_directory_users<S: StoragePort + ?Sized>(
     let table = "organization_read_model_directory_users";
     let mut out = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
-        let raw_status = req_text(row, table, "status")?;
-        let Some(status) = OrgDirectoryUserStatus::parse(&raw_status) else {
-            return Err(RepoError::corrupt_row(
-                table,
-                "status",
-                format!("invalid directory user status {raw_status}"),
-            ));
-        };
+        let status = req_name(row, table, "status", OrgDirectoryUserStatus::parse)?;
         let mut r = super::RowReader::new(row, table);
         let rec = OrgDirectoryUserRow {
             organization_id: r.req_text("organization_id"),
@@ -248,14 +241,7 @@ pub fn load_org_groups<S: StoragePort + ?Sized>(
 
 fn parse_group_member_row(row: &SqlRow) -> Result<OrgGroupMemberRow, RepoError> {
     let table = "organization_read_model_group_members";
-    let raw_role = req_text(row, table, "role")?;
-    let Some(role) = OrgGroupMemberRole::parse(&raw_role) else {
-        return Err(RepoError::corrupt_row(
-            table,
-            "role",
-            format!("invalid group member role {raw_role}"),
-        ));
-    };
+    let role = req_name(row, table, "role", OrgGroupMemberRole::parse)?;
     let mut r = super::RowReader::new(row, table);
     let rec = OrgGroupMemberRow {
         organization_id: r.req_text("organization_id"),

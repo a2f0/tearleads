@@ -10,11 +10,11 @@ use super::envelopes::{
 use super::keyring::SealedUserKeyring;
 use super::state::UserDeviceState;
 use super::vector_chain::{progress_draft, trusted_chain, trusted_state};
-use super::vector_scene::{settle, spell_out};
+use super::vector_scene::{replay_scene, settle};
 use super::vector_tests::Pinned;
 use crate::canonical::parse_canonical_json;
 use crate::encode_lower_hex;
-use crate::keying::vectors::{Arguments, replay};
+use crate::keying::vectors::Arguments;
 use crate::keying::{Draft, JsValue, KeyingResult, Obligations};
 
 /// `draft` as a value of its own, for an answer that outlives what the
@@ -158,18 +158,18 @@ fn artifact_operation<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<
 
 #[test]
 fn envelopes_and_keyrings_answer_as_the_typescript_did() {
-    let ran = replay(
-        &spell_out(include_str!("../vectors/device/artifacts.jsonl")),
+    replay_scene(
+        330,
+        include_str!("../vectors/device/artifacts.jsonl"),
         artifact_operation,
     );
-    assert!(ran > 330, "{ran} vectors ran");
 }
 
 #[test]
 fn bundles_verify_and_normalize_as_the_typescript_did() {
-    let ran = replay(
-        &spell_out(include_str!("../vectors/device/bundle.jsonl")),
+    replay_scene(
+        230,
+        include_str!("../vectors/device/bundle.jsonl"),
         artifact_operation,
     );
-    assert!(ran > 230, "{ran} vectors ran");
 }

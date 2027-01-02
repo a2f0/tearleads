@@ -404,7 +404,8 @@ function createEngineContactsRuntime(input: {
       );
       store.joinOpen(openOptions);
       store.updateRuntime(documentsRuntime);
-      void store.ensureInitialized();
+      // A write opens the contact itself before it saves anything.
+      void store.ensureInitialized({ nothingToLose: true });
       return store;
     },
     resolveTrashContainerForDocument: input.resolveTrashContainerForDocument,

@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import type { Event } from "@sentry/core";
-import { sanitizeServerSentryEvent } from "../server/serverPrivacy";
 import { sanitizeBrowserSentryEvent } from "./browserPrivacy";
 import {
   testPrivacyConfig as config,
+  expectDroppedWithTags,
+  expectRefusedByServer,
+  sentEventFields,
   sentEvents,
+  TEST_EVENT_ID,
   withBrowserDiagnostics,
 } from "./browserTransport.testFixtures";
 import {
@@ -51,7 +54,7 @@ function tagsOf(input: ThumbnailFailureInput): ThumbnailTags {
 // careless capture could add: the boundary keeps none of them.
 function reviewedEvent(input: ThumbnailFailureInput): Event {
   return {
-    event_id: "b".repeat(32),
+    event_id: TEST_EVENT_ID,
     level: "warning",
     tags: { area: "app", diagnostic_source: "thumbnail", ...tagsOf(input) },
     exception: {
@@ -81,15 +84,7 @@ function reviewedEvent(input: ThumbnailFailureInput): Event {
 test("a thumbnail failure event carries exactly the reviewed coarse fields", () => {
   const event = sanitizeBrowserSentryEvent(reviewedEvent(failure()), config);
   expect(event).toEqual({
-    type: undefined,
-    event_id: "b".repeat(32),
-    timestamp: expect.any(Number),
-    platform: "javascript",
-    level: "warning",
-    environment: "production",
-    release: config.release,
-    dist: "production-app",
-    user: { ip_address: "0.0.0.0" },
+    ...sentEventFields,
     tags: {
       area: "app",
       diagnostic_source: "thumbnail",
@@ -180,35 +175,22 @@ test("an unknown trigger or stage is never reported", () => {
 });
 
 test("the event boundary drops a thumbnail event whose tags leave the vocabulary", () => {
-  for (const [name, value] of [
-    ["thumbnail_source", "image/x-quarterly-results"],
-    ["thumbnail_error", secret],
-    ["thumbnail_message", secret],
-    ["thumbnail_bytes", "3300000"],
-    ["thumbnail_stage", "upload"],
-  ] as const) {
-    const event = reviewedEvent(failure());
-    event.tags = { ...event.tags, [name]: value };
-    expect(sanitizeBrowserSentryEvent(event, config)).toBeNull();
-  }
-  const missing = reviewedEvent(failure());
-  missing.tags = Object.fromEntries(
-    Object.entries(missing.tags ?? {}).filter(
-      ([name]) => name !== "thumbnail_elapsed",
-    ),
+  expectDroppedWithTags(
+    reviewedEvent(failure()),
+    [
+      ["thumbnail_source", "image/x-quarterly-results"],
+      ["thumbnail_error", secret],
+      ["thumbnail_message", secret],
+      ["thumbnail_bytes", "3300000"],
+      ["thumbnail_stage", "upload"],
+    ],
+    "thumbnail_elapsed",
+    config,
   );
-  expect(sanitizeBrowserSentryEvent(missing, config)).toBeNull();
 });
 
 test("server runtimes never admit thumbnail events", () => {
-  expect(
-    sanitizeServerSentryEvent(reviewedEvent(failure()), {
-      ...config,
-      dist: "production",
-      runtime: "api",
-      serverSourceRoot: "/srv",
-    }),
-  ).toBeNull();
+  expectRefusedByServer(reviewedEvent(failure()), config);
 });
 
 test("one event per kind of failure per page load", () => {

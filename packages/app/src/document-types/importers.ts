@@ -137,126 +137,81 @@ async function readAttachmentUpload(
   };
 }
 
-const noteFileImporter: DocumentFileImporter = {
-  documentKind: APP_DEFAULT_DOCUMENT_KIND,
-  importFile: async (file) => ({
-    attachment: null,
-    documentKind: APP_DEFAULT_DOCUMENT_KIND,
-    initialText: await file.text(),
-    structuredFields: {},
-  }),
-  maxByteLength: TEXT_FILE_IMPORT_MAX_BYTES,
-};
+/** A file whose content becomes the document itself. */
+function createTextImporter(
+  documentKind: StoredDocumentKind,
+  readContent: (
+    text: string,
+    fileName: string,
+  ) => Pick<
+    DocumentFileImportResult,
+    "initialText" | "rows" | "structuredFields"
+  >,
+): DocumentFileImporter {
+  return {
+    documentKind,
+    importFile: async (file) => ({
+      attachment: null,
+      documentKind,
+      ...readContent(await file.text(), file.name),
+    }),
+    maxByteLength: TEXT_FILE_IMPORT_MAX_BYTES,
+  };
+}
 
-const envFileImporter: DocumentFileImporter = {
-  documentKind: ENV_FILE_DOCUMENT_KIND,
-  importFile: async (file) => ({
-    attachment: null,
-    documentKind: ENV_FILE_DOCUMENT_KIND,
-    initialText: "",
-    rows: parseEnvFileText(await file.text()).map((variable) => ({
-      [ENV_FILE_VARIABLE_KEY_FIELD]: variable.key,
-      [ENV_FILE_VARIABLE_VALUE_FIELD]: variable.value,
+/** A file kept as it is, with fields that describe it. */
+function createBinaryImporter(
+  documentKind: StoredDocumentKind,
+  readKindFields: (
+    file: File,
+  ) => Record<string, string> | Promise<Record<string, string>> = () => ({}),
+): DocumentFileImporter {
+  return {
+    documentKind,
+    importFile: async (file) => ({
+      attachment: await readAttachmentUpload(file),
+      documentKind,
+      initialText: "",
+      structuredFields: {
+        ...createCommonMetadata(file),
+        ...(await readKindFields(file)),
+      },
+    }),
+    maxByteLength: BINARY_FILE_IMPORT_MAX_BYTES,
+  };
+}
+
+const genericFileImporter = createBinaryImporter(GENERIC_FILE_DOCUMENT_KIND);
+
+const IMPORTER_BY_KIND = new Map<string, DocumentFileImporter>(
+  [
+    createTextImporter(APP_DEFAULT_DOCUMENT_KIND, (text) => ({
+      initialText: text,
+      structuredFields: {},
     })),
-    structuredFields: {
-      fileName: file.name,
-    },
-  }),
-  maxByteLength: TEXT_FILE_IMPORT_MAX_BYTES,
-};
-
-const jsonFileImporter: DocumentFileImporter = {
-  documentKind: JSON_FILE_DOCUMENT_KIND,
-  importFile: async (file) => ({
-    attachment: null,
-    documentKind: JSON_FILE_DOCUMENT_KIND,
-    initialText: await file.text(),
-    structuredFields: {
-      fileName: file.name,
-    },
-  }),
-  maxByteLength: TEXT_FILE_IMPORT_MAX_BYTES,
-};
-
-const imageFileImporter: DocumentFileImporter = {
-  documentKind: IMAGE_DOCUMENT_KIND,
-  importFile: async (file) => ({
-    attachment: await readAttachmentUpload(file),
-    documentKind: IMAGE_DOCUMENT_KIND,
-    initialText: "",
-    structuredFields: {
-      ...createCommonMetadata(file),
-      ...(await readImageDimensions(file)),
-    },
-  }),
-  maxByteLength: BINARY_FILE_IMPORT_MAX_BYTES,
-};
-
-const audioFileImporter: DocumentFileImporter = {
-  documentKind: AUDIO_DOCUMENT_KIND,
-  importFile: async (file) => ({
-    attachment: await readAttachmentUpload(file),
-    documentKind: AUDIO_DOCUMENT_KIND,
-    initialText: "",
-    structuredFields: {
-      ...createCommonMetadata(file),
-      durationMs: "",
-    },
-  }),
-  maxByteLength: BINARY_FILE_IMPORT_MAX_BYTES,
-};
-
-const videoFileImporter: DocumentFileImporter = {
-  documentKind: VIDEO_DOCUMENT_KIND,
-  importFile: async (file) => ({
-    attachment: await readAttachmentUpload(file),
-    documentKind: VIDEO_DOCUMENT_KIND,
-    initialText: "",
-    structuredFields: {
-      ...createCommonMetadata(file),
+    createTextImporter(ENV_FILE_DOCUMENT_KIND, (text, fileName) => ({
+      initialText: "",
+      rows: parseEnvFileText(text).map((variable) => ({
+        [ENV_FILE_VARIABLE_KEY_FIELD]: variable.key,
+        [ENV_FILE_VARIABLE_VALUE_FIELD]: variable.value,
+      })),
+      structuredFields: { fileName },
+    })),
+    createTextImporter(JSON_FILE_DOCUMENT_KIND, (text, fileName) => ({
+      initialText: text,
+      structuredFields: { fileName },
+    })),
+    createBinaryImporter(IMAGE_DOCUMENT_KIND, readImageDimensions),
+    createBinaryImporter(AUDIO_DOCUMENT_KIND, () => ({ durationMs: "" })),
+    createBinaryImporter(VIDEO_DOCUMENT_KIND, () => ({
       durationMs: "",
       height: "",
       width: "",
-    },
-  }),
-  maxByteLength: BINARY_FILE_IMPORT_MAX_BYTES,
-};
-
-const pdfFileImporter: DocumentFileImporter = {
-  documentKind: PDF_DOCUMENT_KIND,
-  importFile: async (file) => ({
-    attachment: await readAttachmentUpload(file),
-    documentKind: PDF_DOCUMENT_KIND,
-    initialText: "",
-    structuredFields: {
-      ...createCommonMetadata(file),
-      pageCount: "",
-    },
-  }),
-  maxByteLength: BINARY_FILE_IMPORT_MAX_BYTES,
-};
-
-const genericFileImporter: DocumentFileImporter = {
-  documentKind: GENERIC_FILE_DOCUMENT_KIND,
-  importFile: async (file) => ({
-    attachment: await readAttachmentUpload(file),
-    documentKind: GENERIC_FILE_DOCUMENT_KIND,
-    initialText: "",
-    structuredFields: createCommonMetadata(file),
-  }),
-  maxByteLength: BINARY_FILE_IMPORT_MAX_BYTES,
-};
-
-const IMPORTER_BY_KIND = new Map<string, DocumentFileImporter>([
-  [APP_DEFAULT_DOCUMENT_KIND, noteFileImporter],
-  [ENV_FILE_DOCUMENT_KIND, envFileImporter],
-  [JSON_FILE_DOCUMENT_KIND, jsonFileImporter],
-  [IMAGE_DOCUMENT_KIND, imageFileImporter],
-  [AUDIO_DOCUMENT_KIND, audioFileImporter],
-  [VIDEO_DOCUMENT_KIND, videoFileImporter],
-  [PDF_DOCUMENT_KIND, pdfFileImporter],
-  [GENERIC_FILE_DOCUMENT_KIND, genericFileImporter],
-]);
+    })),
+    createBinaryImporter(PDF_DOCUMENT_KIND, () => ({ pageCount: "" })),
+    genericFileImporter,
+  ].map((importer) => [importer.documentKind, importer]),
+);
 
 export function getDocumentFileImporter(file: File): DocumentFileImporter {
   const { documentKind } =

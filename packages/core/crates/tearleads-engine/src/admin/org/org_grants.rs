@@ -9,7 +9,7 @@ pub use super::org_leave::{
     sign_organization_leave_request, verify_organization_leave_request,
     withdraw_organization_leave_request,
 };
-use super::wire::{opt_str, req_array, req_non_empty_str, req_obj};
+use super::wire::{opt_str, org_path, req_list, req_non_empty_str, req_obj};
 use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, validate_path_segment};
 
@@ -87,8 +87,7 @@ pub fn update_organization_profile<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     organization_id: &str,
     profile_document_id: Option<&str>,
 ) -> Result<OrganizationProfileBinding, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    let path = format!("/organizations/{organization_id}/profile");
+    let path = org_path(organization_id, "/profile")?;
     let body = crate::json_obj! { "profileDocumentId": profile_document_id };
     let resp = client.put_json(&path, &body, true)?;
     let root = req_obj(&resp, "org_profile")?;
@@ -109,12 +108,9 @@ pub fn update_organization_roster_profile<H: HttpPort + ?Sized, K: ClockPort + ?
     user_id: &str,
     profile_document_id: Option<&str>,
 ) -> Result<OrganizationRosterUser, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    validate_path_segment(user_id, "userId")?;
-    let path = format!("/organizations/{organization_id}/roster/{user_id}");
+    let path = roster_user_path(organization_id, user_id)?;
     let body = crate::json_obj! { "profileDocumentId": profile_document_id };
-    let resp = client.put_json(&path, &body, true)?;
-    parse_roster_user(&resp)
+    parse_roster_user(&client.put_json(&path, &body, true)?)
 }
 
 /// Toggles whether a roster member must sign in with two-factor authentication
@@ -128,12 +124,15 @@ pub fn set_organization_roster_two_factor<H: HttpPort + ?Sized, K: ClockPort + ?
     user_id: &str,
     required: bool,
 ) -> Result<OrganizationRosterUser, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    validate_path_segment(user_id, "userId")?;
-    let path = format!("/organizations/{organization_id}/roster/{user_id}/two-factor");
+    let path = roster_user_path(organization_id, user_id)? + "/two-factor";
     let body = crate::json_obj! { "required": required };
-    let resp = client.put_json(&path, &body, true)?;
-    parse_roster_user(&resp)
+    parse_roster_user(&client.put_json(&path, &body, true)?)
+}
+
+fn roster_user_path(organization_id: &str, user_id: &str) -> Result<String, SyncError> {
+    let roster = org_path(organization_id, "/roster/")?;
+    validate_path_segment(user_id, "userId")?;
+    Ok(roster + user_id)
 }
 
 /// Lists the caller's active organization memberships via `GET /organization-memberships`.
@@ -144,16 +143,11 @@ pub fn list_organization_memberships<H: HttpPort + ?Sized, K: ClockPort + ?Sized
     client: &mut SyncHttpClient<'_, H, K>,
 ) -> Result<OrganizationMembershipsList, SyncError> {
     let resp = client.get_json("/organization-memberships", true)?;
-    let root = req_obj(&resp, "organization_memberships")?;
-    let arr = req_array(root, "memberships", "organization_memberships")?;
-    let mut memberships = Vec::with_capacity(arr.len());
-    for item in arr {
-        memberships.push(parse_membership(item)?);
-    }
-    let revision = req_non_empty_str(root, "revision", "organization_memberships")?;
+    let ctx = "organization_memberships";
+    let root = req_obj(&resp, ctx)?;
     Ok(OrganizationMembershipsList {
-        memberships,
-        revision,
+        memberships: req_list(root, "memberships", ctx, parse_membership)?,
+        revision: req_non_empty_str(root, "revision", ctx)?,
     })
 }
 

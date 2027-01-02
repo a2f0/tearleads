@@ -40,9 +40,7 @@ function ContactsDetailRoute({
       : null;
   useEffect(() => {
     if (!selectedStore || !isEngineDocumentStore(selectedStore)) return;
-    const release = selectedStore.retainSession();
-    void selectedStore.ensureInitialized();
-    return release;
+    return selectedStore.retainSession();
   }, [selectedStore]);
   const resolveAddressWriter = useRowWritersForDocument({
     currentAuthorId: model.currentUserId,

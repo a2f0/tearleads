@@ -13,8 +13,9 @@ import {
 import { compactId } from "../compactId";
 import {
   type ExplorerInfoRowDetail,
-  type ExplorerInfoRowDetailField,
   formatExplorerInfoRowDetailTime,
+  rowDetailId,
+  rowDetailText,
 } from "../row-detail/ExplorerInfoRowDetail";
 
 export type OpenBlobBrowserRoute = (input?: {
@@ -98,14 +99,17 @@ export function getExplorerDocumentInfoAttachmentRows(input: {
   };
 }
 
-export interface AttachmentProvenanceSummary {
-  readonly binderLabel: string | null;
-  readonly binderDevice: string | null;
-  readonly binderSignedAt: string | null;
-  readonly previousBindingId: string | null;
-  readonly uploaderLabel: string | null;
-  readonly uploaderDevice: string | null;
-  readonly uploaderSignedAt: string | null;
+/** Who signed one step of an attachment, from which device, and when. */
+interface AttachmentSigner {
+  readonly device: string | null;
+  readonly label: string | null;
+  readonly signedAt: string | null | undefined;
+}
+
+interface AttachmentProvenanceSummary {
+  readonly binder: AttachmentSigner;
+  readonly previousBindingId: string | null | undefined;
+  readonly uploader: AttachmentSigner;
 }
 
 /** One attachment row as shown, whichever side (local or remote) it came from. */
@@ -122,11 +126,37 @@ export interface AttachmentDisplayRow {
   key: string;
   kind: { text: string; title?: string | undefined };
   name: { text: string; title: string };
-  provenance: AttachmentProvenanceSummary | null;
+  provenance: AttachmentProvenanceSummary;
   size: string;
   slot: { text: string; title: string };
   storageKey: string | null;
   time: { text: string; title?: string | undefined };
+}
+
+function describeAttachmentSigner(
+  signer: {
+    readonly deviceId: string | null | undefined;
+    readonly deviceLabel: string | null | undefined;
+    readonly keyFingerprint: string | null | undefined;
+    readonly signedAt: string | null | undefined;
+    readonly userId: string | null | undefined;
+  },
+  resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined,
+): AttachmentSigner {
+  const known = signer.userId || signer.keyFingerprint;
+  return {
+    device: formatExplorerVerifiedDevice(signer.deviceLabel, signer.deviceId),
+    label: known
+      ? getExplorerAttributionWriterLabel(
+          {
+            writerKeyFingerprint: signer.keyFingerprint,
+            writerUserId: signer.userId,
+          },
+          resolveUserLabel,
+        )
+      : null,
+    signedAt: signer.signedAt,
+  };
 }
 
 function buildAttachmentProvenance(
@@ -144,57 +174,29 @@ function buildAttachmentProvenance(
     readonly uploaderUserId?: string | null | undefined;
   },
   resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined,
-): AttachmentProvenanceSummary | null {
-  const binderLabel =
-    input.binderUserId || input.binderKeyFingerprint
-      ? getExplorerAttributionWriterLabel(
-          {
-            writerKeyFingerprint: input.binderKeyFingerprint,
-            writerUserId: input.binderUserId,
-          },
-          resolveUserLabel,
-        ) || null
-      : null;
-  const uploaderLabel =
-    input.uploaderUserId || input.uploaderKeyFingerprint
-      ? getExplorerAttributionWriterLabel(
-          {
-            writerKeyFingerprint: input.uploaderKeyFingerprint,
-            writerUserId: input.uploaderUserId,
-          },
-          resolveUserLabel,
-        ) || null
-      : null;
-  const binderDevice = formatExplorerVerifiedDevice(
-    input.binderDeviceLabel,
-    input.binderDeviceId,
-  );
-  const uploaderDevice = formatExplorerVerifiedDevice(
-    input.uploaderDeviceLabel,
-    input.uploaderDeviceId,
-  );
-  const previousBindingId = input.previousBindingId ?? null;
-  const binderSignedAt = input.binderSignedAt ?? null;
-  const uploaderSignedAt = input.uploaderSignedAt ?? null;
-  if (
-    !binderLabel &&
-    !binderDevice &&
-    !binderSignedAt &&
-    !previousBindingId &&
-    !uploaderLabel &&
-    !uploaderDevice &&
-    !uploaderSignedAt
-  ) {
-    return null;
-  }
+): AttachmentProvenanceSummary {
   return {
-    binderDevice,
-    binderLabel,
-    binderSignedAt,
-    previousBindingId,
-    uploaderDevice,
-    uploaderLabel,
-    uploaderSignedAt,
+    binder: describeAttachmentSigner(
+      {
+        deviceId: input.binderDeviceId,
+        deviceLabel: input.binderDeviceLabel,
+        keyFingerprint: input.binderKeyFingerprint,
+        signedAt: input.binderSignedAt,
+        userId: input.binderUserId,
+      },
+      resolveUserLabel,
+    ),
+    previousBindingId: input.previousBindingId,
+    uploader: describeAttachmentSigner(
+      {
+        deviceId: input.uploaderDeviceId,
+        deviceLabel: input.uploaderDeviceLabel,
+        keyFingerprint: input.uploaderKeyFingerprint,
+        signedAt: input.uploaderSignedAt,
+        userId: input.uploaderUserId,
+      },
+      resolveUserLabel,
+    ),
   };
 }
 
@@ -202,7 +204,7 @@ function mergeLocalAttachmentProvenance(
   attachment: DocumentInfoAttachment,
   remoteBinding: DocumentInfoRemoteAttachmentBinding | null,
   resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined,
-): AttachmentProvenanceSummary | null {
+): AttachmentProvenanceSummary {
   return buildAttachmentProvenance(
     {
       binderDeviceId:
@@ -304,99 +306,63 @@ export function getRemoteAttachmentDisplayRow(
   };
 }
 
+function getSignerFields(
+  signer: AttachmentSigner,
+  labels: { readonly at: string; readonly by: string; readonly device: string },
+) {
+  return [
+    rowDetailText(labels.by, signer.label),
+    rowDetailText(labels.device, signer.device),
+    rowDetailText(labels.at, formatExplorerInfoRowDetailTime(signer.signedAt)),
+  ];
+}
+
 export function getAttachmentDetail(
   row: AttachmentDisplayRow,
 ): ExplorerInfoRowDetail {
-  const fields: ExplorerInfoRowDetailField[] = [
-    {
-      id: "name",
-      label: EXPLORER_LABELS.documentInfoAttachmentNameColumn,
-      value: row.name.text,
-    },
-    {
-      id: "kind",
-      label: EXPLORER_LABELS.documentInfoAttachmentKindColumn,
-      value: row.kind.text,
-    },
-    {
-      copyable: true,
-      id: "slot",
-      label: EXPLORER_LABELS.documentInfoAttachmentSlotColumn,
-      value: row.slot.title,
-    },
-    {
-      copyable: true,
-      id: "blob",
-      label: EXPLORER_LABELS.documentInfoAttachmentBlobColumn,
-      value: row.blob.title,
-    },
-    {
-      copyable: true,
-      id: "storageKey",
-      label: EXPLORER_LABELS.infoRowDetailStorageKeyRow,
-      value: row.storageKey,
-    },
-    {
-      copyable: true,
-      id: "binding",
-      label: EXPLORER_LABELS.infoRowDetailBindingRow,
-      value: row.bindingId,
-    },
-    {
-      id: "size",
-      label: EXPLORER_LABELS.documentInfoAttachmentSizeColumn,
-      value: row.size,
-    },
-    {
-      id: "time",
-      label: EXPLORER_LABELS.documentInfoAttachmentTimeColumn,
-      value: formatExplorerInfoRowDetailTime(row.time.title),
-    },
+  const { provenance } = row;
+  const fields = [
+    rowDetailText(
+      EXPLORER_LABELS.documentInfoAttachmentNameColumn,
+      row.name.text,
+    ),
+    rowDetailText(
+      EXPLORER_LABELS.documentInfoAttachmentKindColumn,
+      row.kind.text,
+    ),
+    rowDetailId(
+      EXPLORER_LABELS.documentInfoAttachmentSlotColumn,
+      row.slot.title,
+    ),
+    rowDetailId(
+      EXPLORER_LABELS.documentInfoAttachmentBlobColumn,
+      row.blob.title,
+    ),
+    rowDetailId(EXPLORER_LABELS.infoRowDetailStorageKeyRow, row.storageKey),
+    rowDetailId(EXPLORER_LABELS.infoRowDetailBindingRow, row.bindingId),
+    rowDetailText(EXPLORER_LABELS.documentInfoAttachmentSizeColumn, row.size),
+    rowDetailText(
+      EXPLORER_LABELS.documentInfoAttachmentTimeColumn,
+      formatExplorerInfoRowDetailTime(row.time.title),
+    ),
   ];
-  const provenance = row.provenance;
-  if (provenance) {
-    const optionalFields: ReadonlyArray<ExplorerInfoRowDetailField> = [
-      {
-        id: "uploadedBy",
-        label: EXPLORER_LABELS.infoRowDetailUploadedByRow,
-        value: provenance.uploaderLabel,
-      },
-      {
-        id: "uploadedDevice",
-        label: EXPLORER_LABELS.infoRowDetailUploadedDeviceRow,
-        value: provenance.uploaderDevice,
-      },
-      {
-        id: "uploadedAt",
-        label: EXPLORER_LABELS.infoRowDetailUploadedAtRow,
-        value: formatExplorerInfoRowDetailTime(provenance.uploaderSignedAt),
-      },
-      {
-        id: "boundBy",
-        label: EXPLORER_LABELS.infoRowDetailBoundByRow,
-        value: provenance.binderLabel,
-      },
-      {
-        id: "boundDevice",
-        label: EXPLORER_LABELS.infoRowDetailBoundDeviceRow,
-        value: provenance.binderDevice,
-      },
-      {
-        id: "boundAt",
-        label: EXPLORER_LABELS.infoRowDetailBoundAtRow,
-        value: formatExplorerInfoRowDetailTime(provenance.binderSignedAt),
-      },
-      {
-        copyable: true,
-        id: "replacesBinding",
-        label: EXPLORER_LABELS.infoRowDetailReplacesBindingRow,
-        value: provenance.previousBindingId,
-      },
-    ];
-    for (const field of optionalFields) {
-      if (field.value) fields.push(field);
-    }
-  }
+  // Only what is known of who uploaded and bound it.
+  const provenanceFields = [
+    ...getSignerFields(provenance.uploader, {
+      at: EXPLORER_LABELS.infoRowDetailUploadedAtRow,
+      by: EXPLORER_LABELS.infoRowDetailUploadedByRow,
+      device: EXPLORER_LABELS.infoRowDetailUploadedDeviceRow,
+    }),
+    ...getSignerFields(provenance.binder, {
+      at: EXPLORER_LABELS.infoRowDetailBoundAtRow,
+      by: EXPLORER_LABELS.infoRowDetailBoundByRow,
+      device: EXPLORER_LABELS.infoRowDetailBoundDeviceRow,
+    }),
+    rowDetailId(
+      EXPLORER_LABELS.infoRowDetailReplacesBindingRow,
+      provenance.previousBindingId,
+    ),
+  ].filter((field) => field.value);
   return {
     // Folded there is no Blob column, so the detail carries the same
     // open-in-blob-browser action the unfolded Blob button does.
@@ -406,7 +372,7 @@ export function getAttachmentDetail(
           label: EXPLORER_LABELS.infoRowDetailOpenBlobAction,
           run: row.blob.open,
         },
-    fields,
+    fields: [...fields, ...provenanceFields],
     title: EXPLORER_LABELS.infoRowDetailAttachmentTitle,
   };
 }

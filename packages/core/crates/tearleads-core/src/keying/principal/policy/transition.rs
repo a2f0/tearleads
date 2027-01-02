@@ -9,49 +9,33 @@ use super::stream_store::{drop_detached_handle, take_detached_diff};
 use crate::canonical::compare_canonical_strings;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse_error};
 
-/// `PrincipalPolicyTransitionMismatchCode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransitionMismatchCode {
-    /// The key epoch advanced and the key did not change.
-    EpochAdvanceWithoutKeyMaterial,
-    /// A container grant was dropped at the same key epoch.
-    GrantRemovalWithoutKeyRotation,
-    /// The key changed at the same key epoch.
-    KeyChangeWithoutEpoch,
-    /// The key epoch went back.
-    KeyEpochDecrease,
-    /// The key epoch advanced by more than one.
-    KeyEpochJump,
-    /// A continuing member has another identity.
-    MemberIdentityChanged,
-    /// The state does not name the state before as its predecessor.
-    PreviousHashMismatch,
-    /// The states are of two principals.
-    PrincipalMismatch,
-    /// A member was dropped or demoted without a new key epoch and key.
-    ShrinkWithoutKeyRotation,
-    /// The state's version is not the next.
-    VersionNotContiguous,
+closed_names! {
+    /// `PrincipalPolicyTransitionMismatchCode`.
+    TransitionMismatchCode {
+        /// The key epoch advanced and the key did not change.
+        EpochAdvanceWithoutKeyMaterial => "epoch_advance_without_key_material",
+        /// A container grant was dropped at the same key epoch.
+        GrantRemovalWithoutKeyRotation => "grant_removal_without_key_rotation",
+        /// The key changed at the same key epoch.
+        KeyChangeWithoutEpoch => "key_change_without_epoch",
+        /// The key epoch went back.
+        KeyEpochDecrease => "key_epoch_decrease",
+        /// The key epoch advanced by more than one.
+        KeyEpochJump => "key_epoch_jump",
+        /// A continuing member has another identity.
+        MemberIdentityChanged => "member_identity_changed",
+        /// The state does not name the state before as its predecessor.
+        PreviousHashMismatch => "previous_hash_mismatch",
+        /// The states are of two principals.
+        PrincipalMismatch => "principal_mismatch",
+        /// A member was dropped or demoted without a new key epoch and key.
+        ShrinkWithoutKeyRotation => "shrink_without_key_rotation",
+        /// The state's version is not the next.
+        VersionNotContiguous => "version_not_contiguous",
+    }
 }
 
 impl TransitionMismatchCode {
-    /// The code as `@tearleads/crypto` spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::EpochAdvanceWithoutKeyMaterial => "epoch_advance_without_key_material",
-            Self::GrantRemovalWithoutKeyRotation => "grant_removal_without_key_rotation",
-            Self::KeyChangeWithoutEpoch => "key_change_without_epoch",
-            Self::KeyEpochDecrease => "key_epoch_decrease",
-            Self::KeyEpochJump => "key_epoch_jump",
-            Self::MemberIdentityChanged => "member_identity_changed",
-            Self::PreviousHashMismatch => "previous_hash_mismatch",
-            Self::PrincipalMismatch => "principal_mismatch",
-            Self::ShrinkWithoutKeyRotation => "shrink_without_key_rotation",
-            Self::VersionNotContiguous => "version_not_contiguous",
-        }
-    }
-
     /// The transition's message.
     #[must_use]
     pub const fn message(self) -> &'static str {

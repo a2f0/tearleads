@@ -162,38 +162,23 @@ function ExplorerDocumentInfoTabPanel(params: DocumentInfoTabPanelProps) {
       idPrefix={params.idPrefix}
     >
       {params.activeTab === "general" ? (
-        <ExplorerDocumentInfoGeneralSection
-          containerName={params.containerName}
-          documentInfo={params.documentInfo}
-          localId={params.localId}
-          openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
-        />
+        <ExplorerDocumentInfoGeneralSection {...params} />
       ) : null}
       {params.activeTab === "icon" ? (
         <ExplorerIconTab
+          {...params}
           avatarPrecedenceNotice={
             EXPLORER_LABELS.documentIconAvatarPrecedenceNotice
           }
-          canManageIcon={params.canManageIcon}
-          defaultIcon={params.defaultIcon}
-          hasAvatar={params.hasAvatar}
           heading={EXPLORER_LABELS.documentIconHeading}
           onSelectIcon={params.handleSelectIcon}
           readOnlyNotice={EXPLORER_LABELS.documentIconReadOnlyNotice}
-          selectedIcon={params.selectedIcon}
           subjectKey={params.localId}
           updateFailureLabel={EXPLORER_LABELS.documentIconUpdateFailure}
         />
       ) : null}
       {params.activeTab === "attribution" ? (
-        <ExplorerDocumentInfoAttributionSections
-          attributionUserLabelResolver={params.attributionUserLabelResolver}
-          documentInfo={params.documentInfo}
-          requestAttributionProfileHydration={
-            params.requestAttributionProfileHydration
-          }
-          showDocumentEditRanges={params.showDocumentEditRanges}
-        />
+        <ExplorerDocumentInfoAttributionSections {...params} />
       ) : null}
       {params.activeTab === "links" ? (
         <>
@@ -202,17 +187,11 @@ function ExplorerDocumentInfoTabPanel(params: DocumentInfoTabPanelProps) {
             isLoadingDocumentSummary={params.isLoadingDocumentSummary}
           />
           <ExplorerLinkedContainerSection
-            activeContainerId={params.activeContainerId}
-            activateLinkedContainer={params.activateLinkedContainer}
+            {...params}
             canActivateSelectedDocument={params.canActivateLinkedContainer}
             canUnlinkSelectedDocument={params.canUnlinkLinkedContainer}
-            linkedContainerIds={params.linkedContainerIds}
-            logError={params.logError}
-            nodes={params.nodes}
             selectedDocumentId={params.localId}
-            setSelectedId={params.setSelectedId}
             showActivationControls={params.showLinkedDocumentActivationControls}
-            unlinkDocument={params.unlinkDocument}
           />
           {params.documentInfo ? (
             <>
@@ -407,10 +386,9 @@ export function ExplorerDocumentInfoPanel(params: Props) {
           <MiniAppStatus tone="error">{model.documentInfoError}</MiniAppStatus>
         ) : null}
         <ExplorerDocumentInfoTabPanel
+          {...params}
           activeTab={model.activeTab}
           activeContainerId={model.activeContainerId}
-          attributionUserLabelResolver={params.attributionUserLabelResolver}
-          activateLinkedContainer={params.activateLinkedContainer}
           canActivateLinkedContainer={model.canActivateDocumentLink}
           canManageIcon={iconState.canManageIcon}
           canUnlinkLinkedContainer={model.canUnlinkDocumentLink}
@@ -424,21 +402,7 @@ export function ExplorerDocumentInfoPanel(params: Props) {
           idPrefix={model.tabIdPrefix}
           isLoadingDocumentSummary={model.isLoadingDocumentSummary}
           linkedContainerIds={model.linkedContainerIds}
-          localId={params.localId}
-          logError={params.logError}
-          nodes={params.nodes}
-          openBlobBrowserRoute={params.openBlobBrowserRoute}
-          openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
-          requestAttributionProfileHydration={
-            params.requestAttributionProfileHydration
-          }
           selectedIcon={iconState.selectedIcon}
-          setSelectedId={params.setSelectedId}
-          showDocumentEditRanges={params.showDocumentEditRanges}
-          showLinkedDocumentActivationControls={
-            params.showLinkedDocumentActivationControls
-          }
-          unlinkDocument={params.unlinkDocument}
         />
       </div>
     </MiniAppPanel>

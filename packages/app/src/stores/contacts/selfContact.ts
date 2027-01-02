@@ -6,6 +6,11 @@ export interface EnsureSelfContactInput {
   readonly encapsulationPublicKey?: string | null | undefined;
   /** When supplied, must be the current signing identity's canonical local id. */
   readonly localId?: string | null | undefined;
+  /**
+   * The user asked for it just now. Otherwise it is made again with the next
+   * engine, and so is not logged if this one is closed first.
+   */
+  readonly requestedByUser?: boolean | undefined;
   readonly userId?: string | null | undefined;
 }
 
