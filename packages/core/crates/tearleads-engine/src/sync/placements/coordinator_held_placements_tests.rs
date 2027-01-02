@@ -11,7 +11,7 @@ use tearleads_client::repos::history::{
 use tearleads_client::repos::tombstone_holds::{
     list_tombstone_holds_of_document, save_tombstone_hold,
 };
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 
 use super::super::evidence::PlacementEvidence;
 use super::super::fixtures::{Device, HOME, Note, OTHER, heads_of, refuses, shown, takes_text};
@@ -61,7 +61,7 @@ fn signed_in() -> SyncEngine {
             login_ws_ticket: Some(ticket),
         })
         .unwrap();
-    engine.load_organization_pauses(StringSet::new(), StringMap::new());
+    engine.load_organization_pauses(StringSet::new());
     engine
 }
 

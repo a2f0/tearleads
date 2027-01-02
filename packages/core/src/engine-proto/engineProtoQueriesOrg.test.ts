@@ -264,14 +264,12 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
     pausedCount: 1,
   });
   expect(engine.listOrgSyncPauses().pausedOrganizationIds).toEqual(["org-qo"]);
-  expect(engine.setOrgSyncPause("org-qo", false, "nonce-1")).toEqual({
+  expect(engine.setOrgSyncPause("org-qo", false)).toEqual({
     organizationId: "org-qo",
     paused: false,
     pausedCount: 0,
   });
-  expect(engine.listOrgSyncPauses().resumeResets).toMatchObject({
-    "org-qo": "nonce-1",
-  });
+  expect(engine.listOrgSyncPauses().pausedOrganizationIds).toEqual([]);
 
   const intents = engine.listLocalIntents();
   expect(intents).toHaveLength(1);

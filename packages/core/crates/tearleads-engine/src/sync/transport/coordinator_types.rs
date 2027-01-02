@@ -8,11 +8,6 @@ use tearleads_client::ports::{
 };
 use tearleads_client::repos::containers::list_all_containers;
 use tearleads_client::sync::attention::{SyncRefusalCode, classify_sync_submit_refusal};
-use tearleads_client::sync::pauses::{
-    OrganizationSyncPauseEntry, OrganizationSyncPauseEvent, OrganizationSyncPauseMap,
-    OrganizationSyncPauseRead, OrganizationSyncPauseReadEvent, transition_org_sync_pause_map,
-    transition_org_sync_pause_read,
-};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::transparency::TransparencyTrustManifest;
 
@@ -377,75 +372,54 @@ pub(in crate::sync) struct LaneFailure {
     pub(in crate::sync) failed_at_ms: Option<u64>,
 }
 
+/// The organizations whose sync is paused. Until they are read, sync holds every
+/// organization.
+#[derive(Debug)]
+enum OrganizationPauses {
+    Unread,
+    Failed,
+    Read { paused: StringSet },
+}
+
 #[derive(Debug)]
 pub(in crate::sync) struct OrganizationPauseGate {
-    read: OrganizationSyncPauseRead,
-    pauses: OrganizationSyncPauseMap,
+    pauses: OrganizationPauses,
     parked_lanes: StringMap<SyncLaneKind>,
 }
 
 impl OrganizationPauseGate {
     pub(in crate::sync) fn new() -> Self {
         Self {
-            read: OrganizationSyncPauseRead::Unread,
-            pauses: OrganizationSyncPauseMap::new(),
+            pauses: OrganizationPauses::Unread,
             parked_lanes: StringMap::new(),
         }
     }
 
-    pub(in crate::sync) const fn read_state(&self) -> OrganizationSyncPauseRead {
-        self.read
+    pub(in crate::sync) const fn is_unread(&self) -> bool {
+        matches!(self.pauses, OrganizationPauses::Unread)
     }
 
-    pub(in crate::sync) fn load(&mut self, paused: StringSet, resume_resets: StringMap<String>) {
-        self.read =
-            transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Start);
-        self.pauses = transition_org_sync_pause_map(
-            &self.pauses,
-            &OrganizationSyncPauseEvent::Loaded {
-                paused,
-                resume_resets,
-            },
-        );
-        self.read =
-            transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Succeed);
+    pub(in crate::sync) const fn paused(&self) -> Option<&StringSet> {
+        match &self.pauses {
+            OrganizationPauses::Read { paused } => Some(paused),
+            OrganizationPauses::Unread | OrganizationPauses::Failed => None,
+        }
     }
 
+    pub(in crate::sync) fn load(&mut self, paused: StringSet) {
+        self.pauses = OrganizationPauses::Read { paused };
+    }
+
+    /// Keeps the pauses of an earlier read.
     pub(in crate::sync) fn mark_read_failed(&mut self) {
-        self.read =
-            transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Start);
-        self.read = transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Fail);
+        if self.is_unread() {
+            self.pauses = OrganizationPauses::Failed;
+        }
     }
 
     /// Starts over for replaced rows. The parked lanes wait for them to be read.
     pub(in crate::sync) fn forget(&mut self) {
-        self.read = OrganizationSyncPauseRead::Unread;
-        self.pauses = OrganizationSyncPauseMap::new();
-    }
-
-    pub(in crate::sync) fn is_blocked(&self, organization_id: &str) -> bool {
-        if !matches!(self.read, OrganizationSyncPauseRead::Read) {
-            return true;
-        }
-        matches!(
-            self.pauses.get(organization_id),
-            Some(OrganizationSyncPauseEntry::Paused)
-        )
-    }
-
-    pub(in crate::sync) fn has_any_paused(&self) -> bool {
-        self.pauses
-            .values()
-            .any(|entry| matches!(entry, OrganizationSyncPauseEntry::Paused))
-    }
-
-    pub(in crate::sync) fn paused_organization_ids(&self) -> StringSet {
-        tearleads_core::canonical::StringSet::from_iter(
-            self.pauses
-                .iter()
-                .filter(|&(_, entry)| matches!(entry, OrganizationSyncPauseEntry::Paused))
-                .map(|(org_id, _)| org_id.clone()),
-        )
+        self.pauses = OrganizationPauses::Unread;
     }
 
     pub(in crate::sync) fn park(&mut self, key: String, kind: SyncLaneKind) {
@@ -484,7 +458,7 @@ impl std::fmt::Debug for super::coordinator::SyncEngine {
             .field("lifecycle", &self.lifecycle)
             .field("session", &self.session)
             .field("realtime_state", self.realtime().connection_state())
-            .field("pause_read", &self.pause_gate.read_state())
+            .field("pauses", &self.pause_gate.pauses)
             .field("tree_ready", &self.tree_ready)
             .finish_non_exhaustive()
     }

@@ -14,7 +14,6 @@ use tearleads_client::repos::history::{
 };
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_client::sync::attention::{SyncRefusalCode, pick_primary_sync_refusal_code};
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_client::sync::reconciliation::{
     OwedDiscoveryResumeEvent, OwedDiscoveryResumeState, transition_owed_discovery_resume,
 };
@@ -178,10 +177,17 @@ impl SyncEngine {
         self.tree_ready
     }
 
-    /// Current fail-closed organization sync pause read state.
+    /// Whether the engine knows which organizations are paused. Until it does, sync
+    /// holds every organization.
     #[must_use]
-    pub const fn pause_read_state(&self) -> OrganizationSyncPauseRead {
-        self.pause_gate.read_state()
+    pub const fn has_read_organization_pauses(&self) -> bool {
+        self.pause_gate.paused().is_some()
+    }
+
+    /// Whether nothing has tried to read the pauses yet.
+    #[must_use]
+    pub const fn organization_pauses_are_unread(&self) -> bool {
+        self.pause_gate.is_unread()
     }
 
     /// Highest-precedence active refusal code across all sync lanes.
@@ -197,13 +203,15 @@ impl SyncEngine {
     /// Returns `true` when at least one organization is currently paused.
     #[must_use]
     pub fn has_any_paused_organization(&self) -> bool {
-        self.pause_gate.has_any_paused()
+        self.pause_gate
+            .paused()
+            .is_some_and(|paused| !paused.is_empty())
     }
 
     /// Returns the set of currently paused organization IDs.
     #[must_use]
     pub fn paused_organization_ids(&self) -> StringSet {
-        self.pause_gate.paused_organization_ids()
+        self.pause_gate.paused().cloned().unwrap_or_default()
     }
 
     /// Already-tried un-clearable `AccessRevoked` fence generations skipped by
@@ -213,18 +221,14 @@ impl SyncEngine {
         &self.attempted_fenced_root_fallbacks
     }
 
-    /// Loads authoritative organization sync pause rows into the disjoint pause map
-    /// and replays any lanes that were parked while paused or unreadable.
-    pub fn load_organization_pauses(
-        &mut self,
-        paused: StringSet,
-        resume_resets: StringMap<String>,
-    ) {
+    /// Loads the organizations whose sync is paused, and replays any lanes that
+    /// were parked while paused or unreadable.
+    pub fn load_organization_pauses(&mut self, paused: StringSet) {
         if self.lifecycle == SyncEngineLifecycle::LoggedOut {
             return;
         }
         self.attempted_fenced_root_fallbacks.clear();
-        self.pause_gate.load(paused, resume_resets);
+        self.pause_gate.load(paused);
         self.replay_parked_lanes();
     }
 
@@ -238,7 +242,9 @@ impl SyncEngine {
     /// a read failed, or `organization_id` is paused).
     #[must_use]
     pub fn is_organization_sync_blocked(&self, organization_id: &str) -> bool {
-        self.pause_gate.is_blocked(organization_id)
+        self.pause_gate
+            .paused()
+            .is_none_or(|paused| paused.contains(organization_id))
     }
 
     /// Signals local container hydration; resumes owed document lanes when

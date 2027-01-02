@@ -377,54 +377,70 @@ fn count(conn: &mut NativeSqliteConnection, sql: &str) -> usize {
     query(conn, sql).rows.len()
 }
 
+/// Runs `setup` on a database at version `from`, upgrades it, and counts the rows of each query.
+fn rows_after_upgrade<const N: usize>(from: u32, setup: &[&str], queries: [&str; N]) -> [usize; N] {
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    migrate_through(&mut conn, from);
+    for sql in setup {
+        query(&mut conn, sql);
+    }
+    assert_upgrades_from(&mut conn, from, 2000);
+    queries.map(|sql| count(&mut conn, sql))
+}
+
 #[test]
 fn step_42_drops_archive_table_and_missing_names_index() {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    migrate_through(&mut conn, 41);
-    query(
-        &mut conn,
-        r#"CREATE TABLE "principal_key_envelope_archive" ("organization_id" TEXT PRIMARY KEY)"#,
+    let left = rows_after_upgrade(
+        41,
+        &[
+            r#"CREATE TABLE "principal_key_envelope_archive" ("organization_id" TEXT PRIMARY KEY)"#,
+            r#"CREATE TABLE "document_projection_text" ("local_id" TEXT PRIMARY KEY, "text" TEXT NOT NULL, "attachment_names" TEXT)"#,
+            r#"CREATE INDEX "document_projection_text_missing_names_idx" ON "document_projection_text" ("local_id") WHERE "attachment_names" IS NULL"#,
+        ],
+        [
+            "SELECT name FROM sqlite_master WHERE name IN ('principal_key_envelope_archive', 'document_projection_text_missing_names_idx')",
+        ],
     );
-    query(
-        &mut conn,
-        r#"CREATE TABLE "document_projection_text" ("local_id" TEXT PRIMARY KEY, "text" TEXT NOT NULL, "attachment_names" TEXT)"#,
-    );
-    query(
-        &mut conn,
-        r#"CREATE INDEX "document_projection_text_missing_names_idx" ON "document_projection_text" ("local_id") WHERE "attachment_names" IS NULL"#,
-    );
-
-    assert_upgrades_from(&mut conn, 41, 2000);
-    let remaining = count(
-        &mut conn,
-        "SELECT name FROM sqlite_master WHERE name IN ('principal_key_envelope_archive', 'document_projection_text_missing_names_idx')",
-    );
-    assert_eq!(remaining, 0);
+    assert_eq!(left, [0]);
 }
 
 #[test]
 fn step_43_drops_the_discovery_tables_and_keeps_the_owed_reads() {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    migrate_through(&mut conn, 42);
-    for sql in [
-        r#"CREATE TABLE "document_discovery_heads" ("document_id" TEXT, "organization_id" TEXT)"#,
-        r#"CREATE TABLE "document_discovery_sequence" ("id" TEXT PRIMARY KEY)"#,
-        r#"CREATE TABLE "pending_document_discoveries" ("container_id" TEXT, "document_id" TEXT)"#,
-        r#"CREATE INDEX "pending_document_discoveries_document_idx" ON "pending_document_discoveries" ("document_id", "container_id")"#,
-        r#"CREATE TABLE "document_listing_revalidations" ("local_id" TEXT PRIMARY KEY)"#,
-        r#"INSERT INTO "document_discovery_sequence" VALUES ('requests')"#,
-        r#"INSERT INTO "document_listing_revalidations" VALUES ('doc-1')"#,
-    ] {
-        query(&mut conn, sql);
-    }
+    let left = rows_after_upgrade(
+        42,
+        &[
+            r#"CREATE TABLE "document_discovery_heads" ("document_id" TEXT, "organization_id" TEXT)"#,
+            r#"CREATE TABLE "document_discovery_sequence" ("id" TEXT PRIMARY KEY)"#,
+            r#"CREATE TABLE "pending_document_discoveries" ("container_id" TEXT, "document_id" TEXT)"#,
+            r#"CREATE INDEX "pending_document_discoveries_document_idx" ON "pending_document_discoveries" ("document_id", "container_id")"#,
+            r#"CREATE TABLE "document_listing_revalidations" ("local_id" TEXT PRIMARY KEY)"#,
+            r#"INSERT INTO "document_discovery_sequence" VALUES ('requests')"#,
+            r#"INSERT INTO "document_listing_revalidations" VALUES ('doc-1')"#,
+        ],
+        [
+            "SELECT name FROM sqlite_master WHERE name LIKE '%discover%'",
+            "SELECT local_id FROM document_listing_revalidations",
+        ],
+    );
+    assert_eq!(left, [0, 1]);
+}
 
-    assert_upgrades_from(&mut conn, 42, 2000);
-    let found = [
-        "SELECT name FROM sqlite_master WHERE name LIKE '%discover%'",
-        "SELECT local_id FROM document_listing_revalidations",
-    ]
-    .map(|sql| count(&mut conn, sql));
-    assert_eq!(found, [0, 1]);
+#[test]
+fn step_44_drops_the_owed_resumes_and_keeps_the_pauses() {
+    let left = rows_after_upgrade(
+        43,
+        &[
+            r#"CREATE TABLE "organization_sync_pauses" ("organization_id" TEXT PRIMARY KEY)"#,
+            r#"CREATE TABLE "organization_sync_resume_resets" ("organization_id" TEXT PRIMARY KEY, "resume_nonce" TEXT)"#,
+            r#"INSERT INTO "organization_sync_pauses" VALUES ('org-1')"#,
+            r#"INSERT INTO "organization_sync_resume_resets" VALUES ('org-2', 'nonce')"#,
+        ],
+        [
+            "SELECT name FROM sqlite_master WHERE name = 'organization_sync_resume_resets'",
+            "SELECT organization_id FROM organization_sync_pauses",
+        ],
+    );
+    assert_eq!(left, [0, 1]);
 }
 
 #[test]

@@ -6,7 +6,7 @@ use tearleads_client::repos::org_read_model::{
     OrgGroupMemberRole, OrgGroupMemberRow, OrgGroupRow, ReplacedGroupMembership,
     apply_org_read_model_response,
 };
-use tearleads_proto::engine::v1::{GetOrgReadModelRequest, GetOrgReadModelResponse, OrgReadModel};
+use tearleads_proto::engine::v1::OrgReadModel;
 
 use super::stored_read_model;
 use crate::containers::tests_proto_containers::TestRes;
@@ -148,14 +148,7 @@ fn person(id: &str) -> OrgContainerGrantSubject {
 }
 
 fn view(h: &mut ProtoHarness, user_id: Option<&str>) -> TestRes<OrgReadModel> {
-    let response: GetOrgReadModelResponse = h.call(
-        "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
-        &GetOrgReadModelRequest {
-            organization_id: ORG.to_owned(),
-            requester_user_id: user_id.map(str::to_owned),
-        },
-    )?;
-    response.read_model.ok_or_else(|| "no read model".into())
+    h.org_read_model(ORG, user_id)
 }
 
 /// Each grant's folder ID, folder name and group name.

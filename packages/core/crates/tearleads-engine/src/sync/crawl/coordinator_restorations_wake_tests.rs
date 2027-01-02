@@ -11,7 +11,7 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -383,7 +383,7 @@ fn native_document_lane_keeps_restored_marker_until_a_page_is_applied() {
             }),
         })
         .unwrap();
-    engine.load_organization_pauses(StringSet::new(), StringMap::new());
+    engine.load_organization_pauses(StringSet::new());
     put_in_backoff(
         &mut engine,
         doc_lane("local-note", "doc-note"),

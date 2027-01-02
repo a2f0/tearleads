@@ -247,10 +247,8 @@ pub(crate) fn acknowledged_runtime(org_id: &str) -> WasmSyncRuntime {
             login_ws_ticket: None,
         })
         .unwrap();
-    rt.engine.load_organization_pauses(
-        tearleads_core::canonical::StringSet::new(),
-        tearleads_core::canonical::StringMap::new(),
-    );
+    rt.engine
+        .load_organization_pauses(tearleads_core::canonical::StringSet::new());
     rt.executor = Some(DefaultSyncLaneExecutor::new(
         ContainerMutationAuthor {
             organization_id: org_id.to_owned(),
@@ -469,10 +467,9 @@ fn restore_remote_reset_and_unread_group_names_error_keep_bg_sync_and_warmer_con
             .unwrap();
     }
     let sync_b = state_b.sync.as_mut().unwrap();
-    sync_b.engine.load_organization_pauses(
-        tearleads_core::canonical::StringSet::new(),
-        tearleads_core::canonical::StringMap::new(),
-    );
+    sync_b
+        .engine
+        .load_organization_pauses(tearleads_core::canonical::StringSet::new());
     acknowledge_realtime_ws(sync_b);
     assert!(sync_b.is_realtime_acknowledged());
     let now_ms = host_b.now_ms();

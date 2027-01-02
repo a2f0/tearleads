@@ -9,8 +9,7 @@ use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    LocalSyncNoticeRecord, record_local_sync_notice, upsert_local_intent,
+    LocalIntentLane, LocalSyncNoticeRecord, record_local_sync_notice, upsert_local_intent,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
@@ -24,7 +23,7 @@ use crate::test_host::{
     NativeCallbackHost, assert_proto_cmd_err_tag, attachment_input_proto, call_proto_ok,
     delete_document_proto, deliver_http_json_proto, explorer_folder_hits, find_send_http_effect,
     get_container_proto, init_sync_session, install_blob_key_proto, last_remote_workflow_result,
-    nullable_fields, purge_container_proto, queue_doc_sync_proto, read_blob_proto,
+    nullable_fields, pending_intent, purge_container_proto, queue_doc_sync_proto, read_blob_proto,
     save_doc_proto_req, save_document_proto, save_test_device_enrollment, set_org_sync_pause_proto,
     setup_migrated_host, sync_step_proto, upsert_child_container_proto, upsert_container_proto,
     write_blob_proto,
@@ -198,26 +197,13 @@ fn seed_org_runtime_fixtures(host: &NativeCallbackHost) {
     let mut storage = HostStoragePort::new(host);
     upsert_local_intent(
         &mut storage,
-        &LocalIntentRecord {
-            id: "int-1".to_owned(),
-            lane: LocalIntentLane::ContainerCreate,
-            intent_type: "container.create".to_owned(),
-            subject_id: "ctr-1".to_owned(),
-            local_id: None,
-            target_container_id: "root".to_owned(),
-            source_container_id: None,
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: LocalIntentSyncStatus::Pending,
-            hold: LocalIntentHold::None,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            created_at: "2026-04-01T00:00:00Z".to_owned(),
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
+        &pending_intent(
+            "int-1",
+            (LocalIntentLane::ContainerCreate, "container.create"),
+            "ctr-1",
+            "root",
+            "2026-04-01T00:00:00Z",
+        ),
     )
     .unwrap();
     record_local_sync_notice(
@@ -260,24 +246,35 @@ fn seed_org_runtime_fixtures(host: &NativeCallbackHost) {
     );
 }
 
+/// Calls a method of the organization service.
+fn org_call<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    op: &str,
+    request: &Req,
+) -> Resp {
+    let method = format!("tearleads.engine.v1.EngineOrgService/{op}");
+    call_proto_ok(host, state, &method, request)
+}
+
 #[test]
 fn org_pauses_intents_incidents_and_redacted_device_enrollment() {
     let (host, mut state) = setup_host_with_blob_key();
     seed_org_runtime_fixtures(&host);
 
     set_org_sync_pause_proto(&host, &mut state, "org-1", true);
-    let pauses: pb::ListOrgSyncPausesResponse = call_proto_ok(
+    let pauses: pb::ListOrgSyncPausesResponse = org_call(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineOrgService/ListOrgSyncPauses",
+        "ListOrgSyncPauses",
         &pb::ListOrgSyncPausesRequest {},
     );
     assert_eq!(pauses.paused_organization_ids, vec!["org-1"]);
 
-    let rm: pb::GetOrgReadModelResponse = call_proto_ok(
+    let rm: pb::GetOrgReadModelResponse = org_call(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
+        "GetOrgReadModel",
         &pb::GetOrgReadModelRequest {
             organization_id: "org-1".to_owned(),
             requester_user_id: None,
@@ -285,34 +282,34 @@ fn org_pauses_intents_incidents_and_redacted_device_enrollment() {
     );
     assert!(rm.read_model.unwrap().paused);
 
-    let intents: pb::ListLocalIntentsResponse = call_proto_ok(
+    let intents: pb::ListLocalIntentsResponse = org_call(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineOrgService/ListLocalIntents",
+        "ListLocalIntents",
         &pb::ListLocalIntentsRequest::default(),
     );
     assert_eq!(intents.intents.len(), 1);
 
-    let notices: pb::ListLocalSyncNoticesResponse = call_proto_ok(
+    let notices: pb::ListLocalSyncNoticesResponse = org_call(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineOrgService/ListLocalSyncNotices",
+        "ListLocalSyncNotices",
         &pb::ListLocalSyncNoticesRequest {},
     );
     assert_eq!(notices.notices.len(), 1);
 
-    let incidents: pb::ListSecurityIncidentsResponse = call_proto_ok(
+    let incidents: pb::ListSecurityIncidentsResponse = org_call(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineOrgService/ListSecurityIncidents",
+        "ListSecurityIncidents",
         &pb::ListSecurityIncidentsRequest { limit: None },
     );
     assert_eq!(incidents.incidents.len(), 1);
 
-    let enroll: pb::GetDeviceEnrollmentResponse = call_proto_ok(
+    let enroll: pb::GetDeviceEnrollmentResponse = org_call(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineOrgService/GetDeviceEnrollment",
+        "GetDeviceEnrollment",
         &pb::GetDeviceEnrollmentRequest {
             identity_trust_domain: "https://api.example".to_owned(),
             user_id: "alice".to_owned(),

@@ -8,9 +8,10 @@ use tearleads_viewmodels::slice::SliceId;
 
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, call_proto, call_proto_err, list_slice_revisions_proto, nullable_fields,
-    save_doc_proto_req, save_document_proto, save_note_proto, set_org_sync_pause_proto,
-    setup_migrated_host, slice_rev, sync_step_proto, upsert_container_proto,
+    NativeCallbackHost, call_proto, call_proto_err, clear_session_proto,
+    list_slice_revisions_proto, migrate_schema_proto, nullable_fields, save_doc_proto_req,
+    save_document_proto, save_note_proto, set_org_sync_pause_proto, setup_migrated_host, slice_rev,
+    sync_step_proto, upsert_container_proto,
 };
 
 fn rev_of(revs: &[pb::SliceRevisionEntry], key: &str) -> u64 {
@@ -45,13 +46,7 @@ fn slice_revisions_isolate_unrelated_mutations_and_reads_never_bump() {
     assert_eq!(rev_of(&initial, "explorer"), 0);
 
     // migrateSchema bumps all 10 slices once.
-    let _: pb::MigrateSchemaResponse = call_proto(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
-        &pb::MigrateSchemaRequest {},
-    )
-    .unwrap();
+    migrate_schema_proto(&host, &mut state);
     let after_migrate = list_slice_revisions_proto(&host, &mut state);
     for slice in SliceId::ALL {
         assert_eq!(rev_of(&after_migrate, slice.key()), 1);
@@ -85,13 +80,7 @@ fn slice_revisions_isolate_unrelated_mutations_and_reads_never_bump() {
     assert_eq!(after_read, after_pause);
 
     // clearSession keeps slice revisions strictly monotonic and bumps all 10 slices.
-    let _: pb::ClearSessionResponse = call_proto(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineSystemService/ClearSession",
-        &pb::ClearSessionRequest {},
-    )
-    .unwrap();
+    clear_session_proto(&host, &mut state);
     let cleared = list_slice_revisions_proto(&host, &mut state);
     for slice in SliceId::ALL {
         assert_eq!(

@@ -109,7 +109,7 @@ fn coordinator_pauses_fail_closed_when_unread_or_org_unresolved_and_replay() {
     // 2. When at least one org is paused, unresolved container/links STILL park fail-closed!
     let mut paused = StringSet::new();
     paused.insert("org-paused".to_owned());
-    engine.load_organization_pauses(paused, tearleads_core::canonical::StringMap::new());
+    engine.load_organization_pauses(paused);
     for _ in 0..3 {
         let r = engine
             .step(&mut deps, &mut exec, "2026-04-01T00:00:02Z")
@@ -120,10 +120,7 @@ fn coordinator_pauses_fail_closed_when_unread_or_org_unresolved_and_replay() {
     assert_eq!(deps.http.seen.len(), 0);
 
     // 3. Clearing all pauses replays every parked lane!
-    engine.load_organization_pauses(
-        StringSet::new(),
-        tearleads_core::canonical::StringMap::new(),
-    );
+    engine.load_organization_pauses(StringSet::new());
     for _ in 0..3 {
         let r = engine
             .step(&mut deps, &mut exec, "2026-04-01T00:00:03Z")

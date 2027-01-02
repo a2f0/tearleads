@@ -6,7 +6,7 @@
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, SqlQuery, SqlValue, StoragePort};
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::editing::DocumentSessionManager;
 
 use super::*;
@@ -306,8 +306,7 @@ fn paused_org_stops_multipage_background_read_model_mid_flight() {
 
     let mut paused = StringSet::new();
     paused.insert("org-1".to_owned());
-    h.rt.engine
-        .load_organization_pauses(paused, StringMap::new());
+    h.rt.engine.load_organization_pauses(paused);
     assert_eq!(
         h.deliver(req_id, delta_page_response("org-1", "cur-2", true)),
         Vec::new(),

@@ -2,7 +2,6 @@
 //! again, and notes that it says have left a folder.
 
 use tearleads_client::ports::{ClockPort, HttpResponse, PortError, WebSocketPort};
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 
 use crate::blobs::BlobStorePort;
 use crate::sync::SyncError;
@@ -112,7 +111,7 @@ impl SyncEngine {
         B: BlobStorePort + ?Sized,
         E: SyncLaneExecutor<P, B> + ?Sized,
     {
-        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
+        if !self.has_read_organization_pauses() {
             return Ok(false);
         }
         let paused = self.paused_organization_ids();

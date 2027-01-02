@@ -16,11 +16,10 @@ use tearleads_client::repos::org_read_model::{
 };
 use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, replace_own_device_labels};
 use tearleads_proto::engine::v1::{
-    GetOrgReadModelRequest, GetOrgReadModelResponse, OrgDeviceDocumentUsageCategory,
-    RemoteRootAdminRequest, RemoteRootAdminResponse, RemoteWorkflowKind,
-    ResolveDisplayIdentitiesRequest, ResolveDisplayIdentitiesResponse, RootAdminOperation,
-    SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse, SyncHttpHeader,
-    SyncHttpMethod, host_effect, sync_workflow_result,
+    OrgDeviceDocumentUsageCategory, RemoteRootAdminRequest, RemoteRootAdminResponse,
+    RemoteWorkflowKind, ResolveDisplayIdentitiesRequest, ResolveDisplayIdentitiesResponse,
+    RootAdminOperation, SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse,
+    SyncHttpHeader, SyncHttpMethod, host_effect, sync_workflow_result,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -54,16 +53,9 @@ fn org_service_typed_category_breakdown_round_trips() -> TestRes<()> {
             refreshed_at: "2026-07-01T00:00:00.000Z".to_owned(),
         },
     )?;
-    let rm: GetOrgReadModelResponse = h.call(
-        "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
-        &GetOrgReadModelRequest {
-            organization_id: "org-typed".to_owned(),
-            requester_user_id: Some("user-1".to_owned()),
-        },
-    )?;
-    let usage = rm
-        .read_model
-        .and_then(|model| model.data_usage)
+    let usage = h
+        .org_read_model("org-typed", Some("user-1"))?
+        .data_usage
         .ok_or("expected data_usage in OrgReadModel")?;
     assert_eq!(usage.category_breakdown.len(), 2);
     assert_eq!(
@@ -261,15 +253,7 @@ fn the_read_model_sends_what_is_stored_of_members_groups_and_grants() -> TestRes
         apply_org_read_model_response(&mut HostStoragePort::new(&h.host), &stored_read_model())?;
     assert_eq!(applied, ApplyOrgReadModelOutcome::Applied);
 
-    let response: GetOrgReadModelResponse = h.call(
-        "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
-        &GetOrgReadModelRequest {
-            organization_id: "org-stored".to_owned(),
-            requester_user_id: Some("alice".to_owned()),
-        },
-    )?;
-
-    let model = response.read_model.ok_or("no read model")?;
+    let model = h.org_read_model("org-stored", Some("alice"))?;
     let user = model.directory_users.first().ok_or("no user")?;
     assert_eq!(user.created_at, "2026-04-01T00:00:00.000Z");
     assert_eq!(user.joined_at.as_deref(), Some("2026-04-02T00:00:00.000Z"));
@@ -341,16 +325,8 @@ fn org_service_resolves_display_identities_and_read_model_display_names() -> Tes
         )?;
     }
 
-    let read_model_resp: GetOrgReadModelResponse = h.call(
-        "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
-        &GetOrgReadModelRequest {
-            organization_id: "org-stored".to_owned(),
-            requester_user_id: Some("bob".to_owned()),
-        },
-    )?;
-    let user = read_model_resp
-        .read_model
-        .ok_or("no read model")?
+    let user = h
+        .org_read_model("org-stored", Some("bob"))?
         .directory_users
         .into_iter()
         .next()

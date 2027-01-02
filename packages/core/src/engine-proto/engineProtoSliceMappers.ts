@@ -317,9 +317,6 @@ function mapValidatedSliceState(
         readModel: state.value.readModel
           ? mapOrgReadModel(state.value.readModel)
           : null,
-        resumeResets: Object.fromEntries(
-          Object.entries(state.value.resumeResets),
-        ),
       });
     case "runtime":
       return sliceSnapshot(

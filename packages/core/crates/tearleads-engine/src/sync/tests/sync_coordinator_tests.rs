@@ -110,10 +110,7 @@ fn a_folder_whose_name_document_was_corrected_is_asked_for_again() {
 
     let mut engine = test_engine();
     sign_in(&mut engine, &clock);
-    engine.load_organization_pauses(
-        StringSet::new(),
-        tearleads_core::canonical::StringMap::new(),
-    );
+    engine.load_organization_pauses(StringSet::new());
     engine.request_metadata_document_sync("ctr".to_owned(), "meta-listed".to_owned());
 
     let mut exec = RecordingExecutor::default();
@@ -214,9 +211,13 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
 
     let mut paused = StringSet::new();
     paused.insert("org-paused".to_owned());
-    engine.load_organization_pauses(paused, tearleads_core::canonical::StringMap::new());
-    assert!(!engine.is_organization_sync_blocked("org-active"));
-    assert!(engine.is_organization_sync_blocked("org-paused"));
+    engine.load_organization_pauses(paused);
+    // A later read that fails keeps what the earlier one found.
+    for _ in 0..2 {
+        assert!(!engine.is_organization_sync_blocked("org-active"));
+        assert!(engine.is_organization_sync_blocked("org-paused"));
+        engine.mark_organization_pauses_read_failed();
+    }
 
     // 2. Local edit rejects malformed non-Loro bytes and records PartialVersionRange for valid deltas.
     assert!(
@@ -353,10 +354,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
     assert_eq!(exec.synced_attachments, vec!["doc-b"]);
 
     // Unpausing org-paused replays parked doc-p automatically!
-    engine.load_organization_pauses(
-        StringSet::new(),
-        tearleads_core::canonical::StringMap::new(),
-    );
+    engine.load_organization_pauses(StringSet::new());
     let r6 = engine
         .step(&mut deps, &mut exec, "2026-04-01T00:00:06Z")
         .unwrap();
