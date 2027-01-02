@@ -15,18 +15,17 @@ use tearleads_core::pqc::{
 
 use crate::sync::{SyncError, hex_lower};
 
-/// Policy governing how [`verify_root_identity_pin`] treats an absent
-/// `trusted_user_identity_pins` row.
+/// What a read of a device chain asks of the stored pin of the user's root keys, and
+/// whether it stores what it verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RootPinPolicy {
-    /// Fail closed unless `(api_origin, user_id)` already has a matching pin
-    /// (matching `sync/trust/device_chain.rs` so alternate root keys cannot silently
-    /// reset rollback/equivocation protection).
+    /// The root keys have to match a stored pin, so that other keys cannot take away the
+    /// protection against an older or second history. The verified head is stored.
     RequirePinned,
-    /// Used exclusively by `finish_device_pairing` on a fresh device before
-    /// persisting its pin atomically inside a `SAVEPOINT`: an absent pin is
-    /// permitted, while any *existing* pin must still match (refusing equivocation).
-    AllowUnpinnedForPairing,
+    /// For a device that is about to join, by pairing or from a seed phrase. A pin may be
+    /// missing, but one that exists has to match. Nothing is stored: the caller commits the
+    /// pin, the checkpoint and its enrollment in one step.
+    BeforeJoining,
 }
 
 /// Validates root ML-DSA-87 + ML-KEM-1024 public keys and upserts a
@@ -85,8 +84,6 @@ pub fn pinned_root_keys<S: StoragePort + ?Sized>(
 
 /// Verifies caller-supplied root key fingerprints against
 /// `trusted_user_identity_pins` before reading checkpoints or fetching links.
-/// Mirrors `sync/trust/device_chain.rs::verify_root_identity_pin` (`sync/` is kept
-/// untouched in this PR to preserve module non-overlap).
 pub(super) fn verify_root_identity_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
@@ -97,7 +94,7 @@ pub(super) fn verify_root_identity_pin<S: StoragePort + ?Sized>(
 ) -> Result<(), SyncError> {
     let Some(pin) = get_trusted_user_identity_pin(storage, api_origin, user_id)? else {
         return match policy {
-            RootPinPolicy::AllowUnpinnedForPairing => Ok(()),
+            RootPinPolicy::BeforeJoining => Ok(()),
             RootPinPolicy::RequirePinned => Err(SyncError::Protocol(format!(
                 "user root identity for {user_id} is not pinned in trusted_user_identity_pins; pin identity before syncing device chain"
             ))),

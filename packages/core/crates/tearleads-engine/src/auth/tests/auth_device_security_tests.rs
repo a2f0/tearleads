@@ -13,6 +13,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
 use super::auth_device_enrollment_tests::StatefulDeviceChainHttp;
+use crate::auth::device_change::DeviceListEdit;
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, enroll_user_device,
     fetch_optional_verified_device_chain, self_pin_root_identity,
@@ -20,11 +21,12 @@ use crate::auth::device_enrollment::{
 use crate::auth::device_keys::{
     AuthorDeviceStateInput, author_user_device_state, generate_user_device_keys,
 };
+use crate::auth::device_management::DeviceMutationActor;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
-use crate::test_support::{FixedClock, TestRng};
+use crate::test_support::{FixedClock, TestRng, device_list_change};
 
 #[test]
 fn device_chain_read_refuses_rollback_equivocation_and_server_head_mismatch() {
@@ -441,4 +443,54 @@ fn device_enrollment_non_conflict_409_is_not_retried() {
     .unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 409));
     assert_eq!(client.http().seen.len(), 3); // 1 GET states + 1 GET keys + 1 PUT (NO retry!)
+}
+
+/// A new device cannot come in under an id that the list has, or had before.
+#[test]
+fn a_new_device_cannot_take_the_id_of_another() {
+    const NOW: &str = "2026-06-01T00:00:00.000Z";
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-device-id-taken", 74);
+    let origin = "https://api.tearleads.test";
+    let uid = "99999999-9999-4999-8999-999999999999";
+    let mut http = StatefulDeviceChainHttp::new();
+    let input = EnrollUserDeviceInput {
+        user_id: uid,
+        root_keys: &root,
+        label: None,
+        descriptor: None,
+        now_iso: NOW,
+    };
+    let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } =
+        http.seed_genesis_for_db(&mut db, origin, &mut rng, &input)
+    else {
+        panic!("expected Enrolled");
+    };
+    let mut client = SyncHttpClient::new(origin, &mut http, &clock).unwrap();
+    client.set_session(make_session(uid)).unwrap();
+    let change = device_list_change(uid, &root, DeviceMutationActor::Root(&root), NOW);
+    let [second, mut third] = [(); 2].map(|()| generate_user_device_keys(&mut rng).unwrap());
+    for edit in [
+        DeviceListEdit::Add(second.as_new_device(None, None)),
+        DeviceListEdit::Remove {
+            device_id: &second.device_id,
+            owes_org_rotation: false,
+        },
+    ] {
+        change
+            .commit(&mut db, &mut client, &PureRustBulkCrypto, &mut rng, &edit)
+            .unwrap();
+    }
+    let sent = client.http().put_count;
+
+    for (taken, reason) in [
+        (&enrollment.device_id, "mismatched key fingerprints"),
+        (&second.device_id, "already removed"),
+    ] {
+        third.device_id.clone_from(taken);
+        let edit = DeviceListEdit::Add(third.as_new_device(None, None));
+        let refused = change.commit(&mut db, &mut client, &PureRustBulkCrypto, &mut rng, &edit);
+        let message = refused.err().unwrap().to_string();
+        assert!(message.contains(reason), "{message}");
+    }
+    assert_eq!(client.http().put_count, sent);
 }

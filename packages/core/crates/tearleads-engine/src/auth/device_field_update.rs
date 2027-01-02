@@ -99,9 +99,9 @@ where
     C: BulkCryptoPort + ?Sized,
 {
     let update = update.normalized()?;
-    let edit = DeviceListEdit {
-        updates: Some((target_device_id, &update)),
-        ..DeviceListEdit::default()
+    let edit = DeviceListEdit::Update {
+        device_id: target_device_id,
+        field: &update,
     };
     let list = change.commit(storage, client, crypto, rng, &edit)?;
     Ok(UpdateUserDeviceFieldOutcome {

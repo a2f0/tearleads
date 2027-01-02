@@ -268,11 +268,9 @@ where
         );
     let removes_itself =
         change.actor.acting_device_id() == Some(target_device_id) || stored_is_target;
-    let edit = DeviceListEdit {
-        removes: Some(target_device_id),
-        opens_key_epoch: true,
+    let edit = DeviceListEdit::Remove {
+        device_id: target_device_id,
         owes_org_rotation: !removes_itself,
-        ..DeviceListEdit::default()
     };
     let list = change.commit(storage, client, crypto, rng, &edit)?;
     Ok(RemoveUserDeviceOutcome {
@@ -305,10 +303,5 @@ where
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let edit = DeviceListEdit {
-        opens_key_epoch: true,
-        owes_org_rotation: true,
-        ..DeviceListEdit::default()
-    };
-    change.commit(storage, client, crypto, rng, &edit)
+    change.commit(storage, client, crypto, rng, &DeviceListEdit::RotateKey)
 }

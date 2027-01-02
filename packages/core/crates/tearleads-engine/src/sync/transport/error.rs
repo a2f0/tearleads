@@ -215,6 +215,12 @@ pub enum SyncError {
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<SyncError>() <= 24);
 
+impl tearleads_client::repos::SavepointError for SyncError {
+    fn is_storage_full(&self) -> bool {
+        Self::is_storage_full(self)
+    }
+}
+
 impl From<KeyingRefusal> for SyncError {
     fn from(refusal: KeyingRefusal) -> Self {
         Self::Keying(refusal)

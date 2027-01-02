@@ -134,18 +134,61 @@ pub struct DeviceListChange<'a> {
 tearleads_core::debug_fields! { DeviceListChange<'_> { user_id, actor, now_iso, .. } }
 
 /// What the change does to the list.
-#[derive(Default)]
-pub(super) struct DeviceListEdit<'a> {
-    /// A device that joins. An earlier attempt can have added it already.
-    pub(super) adds: Option<AuthoredDeviceSpec<'a>>,
-    /// A device that leaves.
-    pub(super) removes: Option<&'a str>,
-    /// A new label or descriptor for one device.
-    pub(super) updates: Option<(&'a str, &'a DeviceFieldUpdate)>,
-    /// The change starts a new key epoch.
-    pub(super) opens_key_epoch: bool,
-    /// The user's own organization has to move to the new key epoch.
-    pub(super) owes_org_rotation: bool,
+pub(super) enum DeviceListEdit<'a> {
+    /// A device joins. An earlier attempt can have added it already.
+    Add(AuthoredDeviceSpec<'a>),
+    /// A device leaves, and the user gets a new key that it does not know.
+    Remove {
+        device_id: &'a str,
+        /// The user's own organization has to move to the new key.
+        owes_org_rotation: bool,
+    },
+    /// A device gets a new label or descriptor.
+    Update {
+        device_id: &'a str,
+        field: &'a DeviceFieldUpdate,
+    },
+    /// The user gets a new key, and every device stays.
+    #[cfg(test)]
+    RotateKey,
+}
+
+impl DeviceListEdit<'_> {
+    const fn added(&self) -> Option<&AuthoredDeviceSpec<'_>> {
+        match self {
+            Self::Add(device) => Some(device),
+            _ => None,
+        }
+    }
+
+    const fn removed(&self) -> Option<&str> {
+        match self {
+            Self::Remove { device_id, .. } => Some(device_id),
+            _ => None,
+        }
+    }
+
+    const fn updated(&self) -> Option<(&str, &DeviceFieldUpdate)> {
+        match self {
+            Self::Update { device_id, field } => Some((device_id, field)),
+            _ => None,
+        }
+    }
+
+    const fn opens_key_epoch(&self) -> bool {
+        !matches!(self, Self::Add(_) | Self::Update { .. })
+    }
+
+    const fn owes_org_rotation(&self) -> bool {
+        match self {
+            Self::Add(_) | Self::Update { .. } => false,
+            Self::Remove {
+                owes_org_rotation, ..
+            } => *owes_org_rotation,
+            #[cfg(test)]
+            Self::RotateKey => true,
+        }
+    }
 }
 
 /// The list as a change left it.
@@ -177,16 +220,16 @@ impl DeviceListChange<'_> {
     {
         retry_while_list_changes(|can_retry| {
             let snap = self.read_list(storage, client)?;
-            let is_listed = match &edit.adds {
+            let is_listed = match edit.added() {
                 Some(device) => lists_new_device(&snap, device)?,
                 None => false,
             };
             let signer = if is_listed {
                 None
             } else {
-                let adds = edit.adds.is_some();
+                let adds = edit.added().is_some();
                 let actor = self.actor;
-                Some(actor.state_signer(&snap.chain, edit.opens_key_epoch, adds)?)
+                Some(actor.state_signer(&snap.chain, edit.opens_key_epoch(), adds)?)
             };
             let unwrap_key = self.actor.unwrap_secret_key();
             let Some(mut secrets) =
@@ -195,7 +238,7 @@ impl DeviceListChange<'_> {
                 return Ok(None);
             };
             let (head, version, key_epoch) = if let Some(signer) = signer {
-                if edit.opens_key_epoch {
+                if edit.opens_key_epoch() {
                     open_next_epoch(rng, &mut secrets)?;
                 }
                 let authored = author_user_device_state(
@@ -206,9 +249,9 @@ impl DeviceListChange<'_> {
                         root_signing_public_key: self.root_signing_public_key,
                         root_recovery_public_key: self.root_recovery_public_key,
                         previous: Some(snap.as_previous_context()),
-                        add_devices: edit.adds.as_slice(),
-                        remove_device_ids: edit.removes.as_slice(),
-                        update_field: edit.updates,
+                        add_devices: edit.added().map_or(&[], std::slice::from_ref),
+                        remove_device_ids: edit.removed().as_slice(),
+                        update_field: edit.updated(),
                         key_epoch_secrets: &secrets,
                         signer,
                         signed_at: self.now_iso,
@@ -216,7 +259,7 @@ impl DeviceListChange<'_> {
                 )?;
                 // Recorded before the commit, so that a crash or a lost answer leaves the
                 // rotation owed. It is compared with the live list when it runs.
-                if edit.owes_org_rotation {
+                if edit.owes_org_rotation() {
                     mark_pending_personal_org_rotation(
                         storage,
                         client.api_origin(),
@@ -241,7 +284,7 @@ impl DeviceListChange<'_> {
                 };
                 (head, version, key_epoch)
             };
-            let removed_own_device = store_list_head(storage, &head, &secrets, edit.removes)?;
+            let removed_own_device = store_list_head(storage, &head, &secrets, edit.removed())?;
             Ok(Some(ChangedDeviceList {
                 version,
                 key_epoch,

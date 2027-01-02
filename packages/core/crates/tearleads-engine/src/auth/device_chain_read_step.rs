@@ -89,7 +89,7 @@ impl DeviceChainReadStep {
         root_signing_public_key: &[u8],
         root_recovery_public_key: &[u8],
     ) -> Self {
-        let policy = RootPinPolicy::AllowUnpinnedForPairing;
+        let policy = RootPinPolicy::BeforeJoining;
         Self::new(
             user_id,
             root_signing_public_key,

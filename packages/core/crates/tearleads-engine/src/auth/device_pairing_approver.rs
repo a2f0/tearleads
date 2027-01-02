@@ -194,16 +194,13 @@ where
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let edit = DeviceListEdit {
-        adds: Some(AuthoredDeviceSpec {
-            device_id: &candidate.device_id,
-            signing_public_key: &candidate.signing_public_key,
-            encapsulation_public_key: &candidate.encapsulation_public_key,
-            label,
-            descriptor: candidate.descriptor.as_ref(),
-        }),
-        ..DeviceListEdit::default()
-    };
+    let edit = DeviceListEdit::Add(AuthoredDeviceSpec {
+        device_id: &candidate.device_id,
+        signing_public_key: &candidate.signing_public_key,
+        encapsulation_public_key: &candidate.encapsulation_public_key,
+        label,
+        descriptor: candidate.descriptor.as_ref(),
+    });
     let list = change.commit(storage, client, crypto, rng, &edit)?;
 
     let root_sign_b64 = encode_canonical_base64(change.root_signing_public_key);
