@@ -229,42 +229,42 @@ pub(in crate::sync) fn decode_projection_query_result(
     held: &HeldProjectionCitations,
 ) -> Result<DecodedProjectionQuery, SyncError> {
     let ids = target.queried_ids();
-    if let ProjectionTarget::Documents { primary_id, .. } = target {
-        let batch = decode_document_writer_projections_batch(resp.as_value(), &ids, held)?;
-        let answers = batch
-            .results
-            .into_iter()
-            .map(DecodedDocumentProjectionItem::into_answer);
-        let (primary, extras) = split_answers(answers, primary_id)?;
-        return Ok((primary, extras, batch.used_citations));
-    }
-    let batch = decode_container_writer_projections_batch(resp.as_value(), &ids, held)?;
-    let (primary, extras) = match target {
-        ProjectionTarget::ContainerMetadata {
-            container_id,
-            document_id,
-            extra_containers,
-        } => {
-            return decode_container_metadata_result(
-                container_id,
-                document_id,
-                extra_containers,
-                batch,
-            );
+    let containers = || decode_container_writer_projections_batch(resp.as_value(), &ids, held);
+    match target {
+        ProjectionTarget::Documents { primary_id, .. } => {
+            let batch = decode_document_writer_projections_batch(resp.as_value(), &ids, held)?;
+            let answers = batch
+                .results
+                .into_iter()
+                .map(DecodedDocumentProjectionItem::into_answer);
+            let (primary, extras) = split_answers(answers, primary_id)?;
+            Ok((primary, extras, batch.used_citations))
         }
-        ProjectionTarget::DeletedContainer(folder) => {
-            (extract_deletion(batch.results, &folder.id)?, Vec::new())
-        }
-        ProjectionTarget::Containers { primary_id, .. }
-        | ProjectionTarget::Documents { primary_id, .. } => {
+        ProjectionTarget::Containers { primary_id, .. } => {
+            let batch = containers()?;
             let answers = batch
                 .results
                 .into_iter()
                 .map(DecodedContainerProjectionItem::into_answer);
-            split_answers(answers, primary_id)?
+            let (primary, extras) = split_answers(answers, primary_id)?;
+            Ok((primary, extras, batch.used_citations))
         }
-    };
-    Ok((primary, extras, batch.used_citations))
+        ProjectionTarget::DeletedContainer(folder) => {
+            let batch = containers()?;
+            let proof = extract_deletion(batch.results, &folder.id)?;
+            Ok((proof, Vec::new(), batch.used_citations))
+        }
+        ProjectionTarget::ContainerMetadata {
+            container_id,
+            document_id,
+            extra_containers,
+        } => decode_container_metadata_result(
+            container_id,
+            document_id,
+            extra_containers,
+            containers()?,
+        ),
+    }
 }
 
 /// The extras that name only groups of their own organization, and whether any

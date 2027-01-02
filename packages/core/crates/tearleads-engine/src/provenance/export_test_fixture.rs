@@ -612,7 +612,7 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
     let author = author_with_keys(
         ORG_ID,
         ALICE_ID,
-        &alice.dev_signer_id.clone(),
+        &alice.dev_signer_id,
         (alice.dev_pub.clone(), alice.dev_sec.clone()),
     );
     let alice_target = UserEncryptionTarget {
