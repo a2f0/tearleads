@@ -8,12 +8,12 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_core::canonical::StringSet;
 
-use crate::blobs::PureRustBulkCrypto;
 use crate::sync::executor_peer_warmup::PeerChainWarmupStep;
 use crate::sync::executor_trust::NoopRng;
 use crate::sync::held_people_fixtures::Person;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::step_http::{StepHttpEnv, SyncStepProgress};
+use crate::test_support::step_deps;
 
 use super::*;
 
@@ -38,24 +38,18 @@ fn step_warmup(
 ) -> Result<SyncStepProgress<()>, SyncError> {
     let mut held = HeldProjectionCitations::default();
     let mut rng = NoopRng;
-    let mut deps: StepRuntimeDeps<
-        '_,
-        ConcreteStepPorts<tearleads_sqlite::NativeSqliteConnection, PureRustBulkCrypto, NoopRng>,
-    > = StepRuntimeDeps {
-        exec: &mut here.lane,
-        storage: &mut here.org.storage,
-        blob_store: None,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held_citations: &mut held,
-        editing_sessions: None,
-        env: StepHttpEnv {
+    let mut deps = step_deps(
+        &mut here.lane,
+        &mut here.org.storage,
+        &mut rng,
+        &mut held,
+        StepHttpEnv {
             api_origin: ORIGIN,
             bearer_token: Some("test-token"),
             now_ms: 1_770_000_000_000,
             now_iso: SIGNED_AT,
         },
-    };
+    );
     step.step(&mut deps, incoming.map(Ok), attempted)
 }
 

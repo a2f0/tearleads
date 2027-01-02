@@ -29,7 +29,7 @@ use crate::auth::device_keys::{
     AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, author_user_device_state,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::test_support::{TestRng, synced_document};
+use crate::test_support::{TestRng, author_with_keys, step_deps, synced_document};
 
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::hex_lower;
@@ -41,19 +41,11 @@ use crate::sync::runner::executor_doc_pull::{
     derive_record_peer_id, resolve_document_peer_id, resolve_document_peer_id_with_seed,
 };
 use crate::sync::runner::executor_peer_warmup::PeerChainWarmupStep;
-use crate::sync::steps::step_http::{
-    ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
-};
+use crate::sync::steps::step_http::{StepHttpEnv, SyncStepProgress};
 
 fn make_author(seed: u8) -> ContainerMutationAuthor {
     let (pk, sk) = ml_dsa87_keygen(&[seed; 32]).unwrap();
-    ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "user-self".to_owned(),
-        signer_device_id: "dev-self".to_owned(),
-        signer_public_key: pk,
-        signer_secret_key: Zeroizing::new(sk),
-    }
+    author_with_keys("org-1", "user-self", "dev-self", (pk, sk))
 }
 
 fn json_ok(body: &Value) -> HttpResponse {
@@ -258,18 +250,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
 
     // Step 1: emits GET /auth/user-identity/{userId}
     let req1 = {
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
-        > {
-            exec: &mut exec,
-            storage: &mut storage,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env,
-        };
+        let mut deps = step_deps(&mut exec, &mut storage, &mut rng, &mut held, env);
         match step.step(&mut deps, None, &mut attempted).unwrap() {
             SyncStepProgress::NeedHttp(req) => req,
             SyncStepProgress::Done(()) => panic!("expected user-identity HTTP request"),
@@ -283,18 +264,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
 
     // Step 2: deliver identity -> pins identity and emits GET /auth/device-states/{userId}
     let req2 = {
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
-        > {
-            exec: &mut exec,
-            storage: &mut storage,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env,
-        };
+        let mut deps = step_deps(&mut exec, &mut storage, &mut rng, &mut held, env);
         match step
             .step(
                 &mut deps,
@@ -314,18 +284,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
 
     // Step 3: deliver device-states -> verifies chain, persists checkpoint, registers signers
     {
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
-        > {
-            exec: &mut exec,
-            storage: &mut storage,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env,
-        };
+        let mut deps = step_deps(&mut exec, &mut storage, &mut rng, &mut held, env);
         let done = step
             .step(
                 &mut deps,
@@ -377,18 +336,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
     let mut attempted2 = StringSet::new();
     let mut step2 = PeerChainWarmupStep::new_in(None, vec![peer.user_id.clone()], &attempted2);
     let next_req = {
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
-        > {
-            exec: &mut exec,
-            storage: &mut storage,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env,
-        };
+        let mut deps = step_deps(&mut exec, &mut storage, &mut rng, &mut held, env);
         match step2.step(&mut deps, None, &mut attempted2).unwrap() {
             SyncStepProgress::NeedHttp(req) => req,
             SyncStepProgress::Done(()) => panic!("expected incremental device-states request"),
@@ -403,17 +351,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
     let missing_uid = "99999999-8888-4777-8666-555555555555";
     let mut attempted3 = StringSet::new();
     let mut step3 = PeerChainWarmupStep::new_in(None, vec![missing_uid.to_owned()], &attempted3);
-    let mut deps =
-        StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
-            exec: &mut exec,
-            storage: &mut storage,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env,
-        };
+    let mut deps = step_deps(&mut exec, &mut storage, &mut rng, &mut held, env);
     let req_missing = step3.step(&mut deps, None, &mut attempted3).unwrap();
     assert!(matches!(req_missing, SyncStepProgress::NeedHttp(_)));
     let not_found = HttpResponse {

@@ -14,7 +14,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, author_with_keys};
 
 use crate::sync::hex_lower;
 use crate::sync::keys::crypto_dek::derive_document_content_key_commitment;
@@ -49,13 +49,7 @@ impl TestActor {
         let mut user_sks = tearleads_core::canonical::StringMap::new();
         user_sks.insert(kem_fp.clone(), Zeroizing::new(kem_sk));
         Self {
-            author: ContainerMutationAuthor {
-                organization_id: org_id.to_owned(),
-                signer_user_id: user_id.to_owned(),
-                signer_device_id: dev_id.to_owned(),
-                signer_public_key: pk,
-                signer_secret_key: Zeroizing::new(sk),
-            },
+            author: author_with_keys(org_id, user_id, dev_id, (pk, sk)),
             target: UserEncryptionTarget {
                 user_id: user_id.to_owned(),
                 user_device_state_hash: hex_lower(&sha256_bytes(b"dev-head-repair-test")),

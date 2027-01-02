@@ -16,22 +16,19 @@ use tearleads_client::repos::history::{
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
 use crate::test_support::json_resp;
-use crate::test_support::{TestRng, synced_document};
+use crate::test_support::{TestRng, step_deps, synced_document};
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::doc::step_doc::DocumentSyncStepMachine;
-use crate::sync::steps::step_http::{
-    ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
-};
+use crate::sync::steps::step_http::{StepHttpEnv, SyncStepProgress};
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_repair_sequence,
 };
@@ -249,18 +246,7 @@ fn sync_below_a_closed_folder(
     let mut incoming = None;
     let (mut pushes, mut closed_fetches, mut doc_fetches) = (0_usize, 0_usize, 0_usize);
     for _ in 0..24 {
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
-        > {
-            exec: &mut exec,
-            storage: &mut storage,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env,
-        };
+        let mut deps = step_deps(&mut exec, &mut storage, &mut rng, &mut held, env);
         let req = match machine.step(&mut deps, incoming.take()) {
             Ok(SyncStepProgress::NeedHttp(req)) => req,
             Ok(SyncStepProgress::Done(())) => panic!("the edit was sent for an outdated key"),

@@ -1,7 +1,6 @@
 //! Pull-page DEK unwrapping, page application, and frontier request builder
 //! helpers for [`crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep`].
 
-use serde_json::Value;
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 use zeroize::Zeroizing;
 
@@ -421,16 +420,11 @@ pub(in crate::sync) enum CommittedFrontierState {
 }
 
 impl DrainPullPagesStep {
+    /// Asks for the version of all that the server holds too.
     #[must_use]
-    pub(in crate::sync) fn fetch_committed_frontier(
-        app_kind: String,
-        local_id: String,
-        document_id: String,
-        doc_projection: Value,
-    ) -> Self {
-        let mut step = Self::pull_all(app_kind, local_id, document_id, doc_projection);
-        step.committed_frontier = CommittedFrontierState::Requested;
-        step
+    pub(in crate::sync) fn with_committed_frontier(mut self) -> Self {
+        self.committed_frontier = CommittedFrontierState::Requested;
+        self
     }
 
     pub(in crate::sync) fn take_server_committed_vv(&mut self) -> Option<String> {

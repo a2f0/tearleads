@@ -20,7 +20,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::sync::tests::sync_realtime_tests::MockWs;
-use crate::test_support::seed_container;
+use crate::test_support::{seed_container, step_deps};
 
 use super::repair_tests::{
     BROKEN_BINDING, BROKEN_BLOB, PAYLOAD, broken_listing, dummy_summary, run_broken_repair_pass,
@@ -33,9 +33,7 @@ use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor_attach::execute_attachment_sync;
 use crate::sync::steps::attach::step_attach::AttachmentSyncStepMachine;
 use crate::sync::steps::doc::step_doc_refused_fixtures::Note;
-use crate::sync::steps::step_http::{
-    ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
-};
+use crate::sync::steps::step_http::{StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::transport::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
 use crate::sync::transport::http::SessionContext;
 
@@ -446,20 +444,20 @@ fn concurrent_remark_during_inflight_repair_is_not_cleared_by_cas() {
     let mut incoming = None;
     let mut remarked = false;
     loop {
-        let mut deps = StepRuntimeDeps::<ConcreteStepPorts<_, PureRustBulkCrypto, SplitMixRng>> {
-            exec: &mut note.device.exec,
-            storage: &mut note.device.storage,
+        let mut deps = StepRuntimeDeps {
             blob_store: Some(&mut blobs),
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env: StepHttpEnv {
-                api_origin: "https://api.tearleads.test",
-                bearer_token: Some("tok-1"),
-                now_iso: SIGNED_AT,
-                now_ms: CLOCK.0,
-            },
+            ..step_deps(
+                &mut note.device.exec,
+                &mut note.device.storage,
+                &mut rng,
+                &mut held,
+                StepHttpEnv {
+                    api_origin: "https://api.tearleads.test",
+                    bearer_token: Some("tok-1"),
+                    now_iso: SIGNED_AT,
+                    now_ms: CLOCK.0,
+                },
+            )
         };
         match machine.step(&mut deps, incoming.take()).unwrap() {
             SyncStepProgress::Done(()) => break,

@@ -39,15 +39,13 @@ use super::export_test_fixture::{
 };
 use super::test_fixture::{ALICE_ID, API_ORIGIN, DOC_ID, LOG_ID, ORG_ID};
 use super::verify::verify_provenance_bundle_offline;
-use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
-use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
-use crate::test_support::TestRng;
+use crate::sync::step_http::{StepHttpEnv, SyncStepProgress};
+use crate::test_support::{TestRng, author_with_keys, step_deps};
 
 fn user_identity_wire(user_id: &str, user: &UserWorld) -> Value {
     json!({
@@ -190,23 +188,18 @@ fn run_export_step_loop(world: &ExportTestWorld, rng: &mut TestRng) -> (Value, V
     let mut sent_policy_202 = false;
     let mut incoming = None;
     let done_val = loop {
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
-        > {
-            exec: &mut exec,
-            storage: &mut conn,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
+        let mut deps = step_deps(
+            &mut exec,
+            &mut conn,
             rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env: StepHttpEnv {
+            &mut held,
+            StepHttpEnv {
                 api_origin: API_ORIGIN,
                 bearer_token: Some("tok-export"),
                 now_ms: NOW_MS,
                 now_iso: NOW_ISO,
             },
-        };
+        );
         match machine.step(&mut deps, incoming.take()).unwrap() {
             SyncStepProgress::Done(val) => break val,
             SyncStepProgress::NeedHttp(req) => {
@@ -326,13 +319,7 @@ fn assert_policy_prep_exhaustion(work: &mut ExportWork) {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, i64::try_from(NOW_MS).unwrap()).unwrap();
     let mut exec = DefaultSyncLaneExecutor::new(
-        ContainerMutationAuthor {
-            organization_id: ORG_ID.to_owned(),
-            signer_user_id: ALICE_ID.to_owned(),
-            signer_device_id: "root".to_owned(),
-            signer_public_key: Vec::new(),
-            signer_secret_key: Zeroizing::new(Vec::new()),
-        },
+        author_with_keys(ORG_ID, ALICE_ID, "root", (Vec::new(), Vec::new())),
         CallerUnwrapKeys {
             user_secret_keys_by_fingerprint: StringMap::new(),
             group_secret_keys_by_epoch_id: StringMap::new(),
@@ -342,23 +329,18 @@ fn assert_policy_prep_exhaustion(work: &mut ExportWork) {
     );
     let mut held = HeldProjectionCitations::default();
     let mut rng = TestRng(0x41);
-    let crypto = PureRustBulkCrypto;
-    let deps =
-        StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
-            exec: &mut exec,
-            storage: &mut db,
-            blob_store: None,
-            crypto: &crypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env: StepHttpEnv {
-                api_origin: API_ORIGIN,
-                bearer_token: Some("tok-1"),
-                now_ms: NOW_MS,
-                now_iso: NOW_ISO,
-            },
-        };
+    let deps = step_deps(
+        &mut exec,
+        &mut db,
+        &mut rng,
+        &mut held,
+        StepHttpEnv {
+            api_origin: API_ORIGIN,
+            bearer_token: Some("tok-1"),
+            now_ms: NOW_MS,
+            now_iso: NOW_ISO,
+        },
+    );
     let expected_url = format!("{API_ORIGIN}/principals/history?grant=grant-org-1&afterVersion=0");
     for attempt in 1..=MAX_POLICY_PREP_ATTEMPTS {
         let req = advance_policy_history_step(&deps, work, None)

@@ -15,7 +15,7 @@ use crate::crdt::{
     decode_base64, encode_base64, encode_version_vector, export_full_history_snapshot,
     export_updates_since, get_import_blob_metadata, list_version_vector_spans,
 };
-use crate::sync::steps::doc::step_doc_pull_dek::key_pin::tests::{make_test_exec, with_step_deps};
+use crate::sync::steps::doc::step_doc_fixtures::{lane_in, with_step_deps};
 use crate::sync::tail_settlement::{TailCompactionOutcome, compact_deferred_tail_cas};
 use crate::test_support::{TempTestDir, open_chacha_db, seed_document_stub};
 
@@ -253,7 +253,7 @@ fn durable_reconcile_marker_persists_across_incomplete_wait_and_partial_relay() 
     let (_dir, mut db) = open_seeded_db("lost-ops-durable", 0x62);
     set_document_reconcile_lost_ops(&mut db, "documents", "loc-1", "doc-1", true).unwrap();
 
-    let mut exec = make_test_exec();
+    let mut exec = lane_in("org-1", "documents");
     let peer = exec
         .peer_id_for_document(&mut db, "documents", "loc-1")
         .unwrap();
@@ -316,7 +316,7 @@ fn durable_reconcile_marker_persists_across_incomplete_wait_and_partial_relay() 
 #[test]
 fn persisted_own_peers_survive_compaction_and_peer_salt_rotation_for_relay() {
     let (_dir, mut db) = open_seeded_db("lost-ops-peer-rotation", 0x63);
-    let mut exec = make_test_exec();
+    let mut exec = lane_in("org-1", "documents");
     let peer_a = exec
         .peer_id_for_document(&mut db, "documents", "loc-1")
         .unwrap();
@@ -395,7 +395,7 @@ fn read_only_device_with_no_own_ops_clears_reconcile_marker() {
     let remote = new_doc(777, "remote-only\n");
     let _ = save_doc_checkpoint(&mut db, &remote, "rev-0", "2026-04-01T00:00:00.000Z");
 
-    let mut exec = make_test_exec();
+    let mut exec = lane_in("org-1", "documents");
     let mut machine = DocumentSyncStepMachine::new("documents", "loc-1", "doc-1");
     machine.doc_projection = Some(json!({ "effectiveAccessLevel": "read" }));
     machine.outgoing = OutgoingWrites::ReadOnly;
@@ -410,7 +410,7 @@ fn read_only_device_with_no_own_ops_clears_reconcile_marker() {
 #[test]
 fn inline_and_fallback_committed_frontier_reconcile_transitions() {
     let (_dir, mut db) = open_seeded_db("lost-ops-frontier", 0x65);
-    let mut exec = make_test_exec();
+    let mut exec = lane_in("org-1", "documents");
     let peer = exec
         .peer_id_for_document(&mut db, "documents", "loc-1")
         .unwrap();

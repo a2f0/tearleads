@@ -31,15 +31,14 @@ use crate::admin::tests::admin_roster_vouching_fixtures::ORIGIN;
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::test_support::json_resp;
 use crate::test_support::{
-    AttachmentBindingIds, AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
-    raw_resp, seed_document_stub,
+    AttachmentBindingIds, AttachmentTestFixture, TestRng, author_with_keys,
+    build_signed_attachment_summary_json, raw_resp, seed_document_stub,
 };
 
 use crate::sync::attachments::prepare_blob_encryption;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::hex_lower;
 use crate::sync::keys::crypto_kek::compute_container_kek_material_id;
-use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -81,13 +80,12 @@ impl RecoveryHarness {
         let mut rng = TestRng(seed);
         let fx = AttachmentTestFixture::new(&mut rng);
         let (doc_mh, ctr_mh) = ("a".repeat(64), "b".repeat(64));
-        let author = ContainerMutationAuthor {
-            organization_id: "org-1".to_owned(),
-            signer_user_id: "user-test".to_owned(),
-            signer_device_id: "dev-test".to_owned(),
-            signer_public_key: fx.dsa_pk.clone(),
-            signer_secret_key: Zeroizing::new(fx.dsa_sk.clone()),
-        };
+        let author = author_with_keys(
+            "org-1",
+            "user-test",
+            "dev-test",
+            (fx.dsa_pk.clone(), fx.dsa_sk.clone()),
+        );
         let mut exec =
             DefaultSyncLaneExecutor::new(author, CallerUnwrapKeys::default(), "note", 77);
         exec.register_trusted_signer_key(

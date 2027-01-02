@@ -9,8 +9,9 @@ use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
 };
-use crate::sync::step_http::{ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress};
-use crate::sync::steps::doc::step_doc_pull::{DrainPullPagesStep, PullPhase};
+use crate::sync::step_http::SyncStepProgress;
+use crate::sync::steps::doc::step_doc_fixtures::{SYNC, lane_in, with_step_deps};
+use crate::sync::steps::doc::step_doc_pull::PullPhase;
 use crate::sync::steps::doc::step_doc_push::RewindAuditState;
 use crate::sync::steps::doc::step_doc_refused::WriteAccessCheck;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
@@ -19,11 +20,9 @@ use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_repair_sequence,
 };
 use crate::test_support::SyncPage;
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{TempTestDir, TestRng, open_chacha_db, step_deps};
 
-use super::tests::{
-    bundle_json, doc_projection_with_bundle, make_test_exec, seed_doc_row, with_step_deps,
-};
+use super::tests::{bundle_json, doc_projection_with_bundle, seed_doc_row};
 use super::*;
 
 const REF_ORG_ID: &str = "11111111-2222-4333-8444-555555555555";
@@ -175,12 +174,7 @@ fn cached_pass_audits_live_epoch1_refetch_in_stale_pull() {
     seed_ref_doc(&mut db3, &bundle_json(2, "a"));
     let mut m3 = DocumentSyncStepMachine::new("documents", "loc-1", REF_DOC_ID);
     m3.doc_projection = Some(cached_epoch2.clone());
-    let mut pull = DrainPullPagesStep::pull_all(
-        "documents".to_owned(),
-        "loc-1".to_owned(),
-        REF_DOC_ID.to_owned(),
-        cached_epoch2,
-    );
+    let mut pull = m3.read_pages(cached_epoch2);
     pull.phase = PullPhase::RefreshStaleProjection {
         next_stale_attempt: 1,
         sub: Box::new(FetchVerifiedProjectionStep::document(REF_DOC_ID)),
@@ -222,7 +216,7 @@ fn after_409_repair_dedupes_with_link_set_rewind_and_write_error_preserves_pendi
     let mut db = open_chacha_db(&dir, "pin.db", 0x54);
     seed_doc_row(&mut db, "loc-1", Some(&bundle_json(2, "a")));
 
-    let mut exec = make_test_exec();
+    let mut exec = lane_in("org-1", "documents");
     let mut machine = DocumentSyncStepMachine::new("documents", "loc-1", "doc-1");
     machine.doc_projection = Some(doc_projection_with_bundle(&bundle_json(1, "1")));
     machine.budget.rewind_audit.note_live_projection();
@@ -272,21 +266,17 @@ fn after_409_repair_dedupes_with_link_set_rewind_and_write_error_preserves_pendi
     let mut failing_db = FailIncidentInsert(db);
     let mut held_citations =
         crate::sync::proj::projections_citations::HeldProjectionCitations::default();
-    let crypto = crate::blobs::PureRustBulkCrypto;
     let mut rng = TestRng(11);
     let mut m = DocumentSyncStepMachine::new("documents", "loc-1", "doc-1");
     m.doc_projection = Some(doc_projection_with_bundle(&bundle_json(1, "1")));
     m.budget.rewind_audit.note_live_projection();
-    let mut deps = StepRuntimeDeps::<ConcreteStepPorts<_, _, _>> {
-        exec: &mut exec,
-        storage: &mut failing_db,
-        blob_store: None,
-        crypto: &crypto,
-        rng: &mut rng,
-        held_citations: &mut held_citations,
-        editing_sessions: None,
-        env: super::tests::test_env(),
-    };
+    let mut deps = step_deps(
+        &mut exec,
+        &mut failing_db,
+        &mut rng,
+        &mut held_citations,
+        SYNC,
+    );
     let err = m.audit_pending_live_rewind(&mut deps).unwrap_err();
     assert!(matches!(err, SyncError::Repo(_)));
     assert_eq!(

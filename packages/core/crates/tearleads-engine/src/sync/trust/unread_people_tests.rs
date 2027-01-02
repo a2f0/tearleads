@@ -26,11 +26,10 @@ use crate::sync::tests::sync_device_chain_tests::{
     device_chain_fixture_for, pin_fixture_root_identity,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
-use crate::test_support::{TestRng, seed_container};
+use crate::test_support::{TestRng, author_with_keys, seed_container};
 
 use crate::sync::mutations::{
-    ContainerMutationAuthor, ContainerShareRecipient, UserEncryptionTarget,
-    replay_container_move_intent,
+    ContainerShareRecipient, UserEncryptionTarget, replay_container_move_intent,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::repair::step_recipient_refresh_fixtures::{CLOCK, Repaired, stop};
@@ -76,13 +75,15 @@ fn at_her_device(dana: &DeviceChainFixture) -> UserActor {
     let signing = device["signingPublicKey"].as_str().unwrap();
     let id = device["deviceId"].as_str().unwrap();
     UserActor {
-        author: ContainerMutationAuthor {
-            organization_id: ORG.to_owned(),
-            signer_user_id: dana.user_id.to_owned(),
-            signer_device_id: format!("device:{id}:{}", dana.hash1),
-            signer_public_key: decode_canonical_base64(signing).unwrap(),
-            signer_secret_key: Zeroizing::new(dana.dev_sign_priv.clone()),
-        },
+        author: author_with_keys(
+            ORG,
+            dana.user_id,
+            &format!("device:{id}:{}", dana.hash1),
+            (
+                decode_canonical_base64(signing).unwrap(),
+                dana.dev_sign_priv.clone(),
+            ),
+        ),
         target: target_of(dana),
         kem_sk: Zeroizing::new(
             derive_user_encryption_key_pair(&dana.ep1_secret)

@@ -28,7 +28,7 @@ use crate::sync::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::hex_lower;
-use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
+use crate::sync::mutations::ContainerCreatePlan;
 use crate::sync::steps::repair::step_recipient_refresh_user_tests::{answer, target_of};
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 use crate::sync::tests::sync_container_query_helpers::{
@@ -39,8 +39,7 @@ use crate::sync::tests::sync_container_test_helpers::{
 };
 use crate::sync::tests::sync_device_chain_tests::{DeviceChainFixture, device_chain_fixture_for};
 use crate::sync::tests::sync_transport_tests::json_resp;
-use crate::test_support::TestRng;
-use zeroize::Zeroizing;
+use crate::test_support::{TestRng, author_with_keys};
 
 pub(in crate::sync) const NOW: &str = "2026-04-01T00:00:00.000Z";
 pub(in crate::sync) const STRANGER: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
@@ -130,13 +129,12 @@ pub(in crate::sync) fn root_of_stranger(
     let chain = stranger_device_chain();
     let stranger_enc = derive_user_encryption_key_pair(&chain.ep1_secret).unwrap();
     let stranger = UserActor {
-        author: ContainerMutationAuthor {
-            organization_id: organization_id.to_owned(),
-            signer_user_id: STRANGER.to_owned(),
-            signer_device_id: "root".to_owned(),
-            signer_public_key: chain.root_sign_pk.clone(),
-            signer_secret_key: Zeroizing::new(chain.root_sign_priv.clone()),
-        },
+        author: author_with_keys(
+            organization_id,
+            STRANGER,
+            "root",
+            (chain.root_sign_pk.clone(), chain.root_sign_priv.clone()),
+        ),
         target: target_of(&chain),
         kem_sk: stranger_enc.secret_key,
     };

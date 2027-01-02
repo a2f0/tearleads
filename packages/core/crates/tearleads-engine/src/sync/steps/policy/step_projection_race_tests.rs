@@ -27,9 +27,7 @@ use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_peer_warmup::PeerChainWarmupStep;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::repair::step_repair_carried::commit_rotation_ack;
-use crate::sync::steps::step_http::{
-    ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
-};
+use crate::sync::steps::step_http::{StepHttpEnv, SyncStepProgress};
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_repair_sequence,
 };
@@ -41,16 +39,13 @@ use crate::sync::tests::sync_device_chain_tests::{
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::sync::transport::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, TestStepDeps, step_deps};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const ORG_ID: &str = "11111111-2222-4333-8444-555555555555";
 const USER_ID: &str = "44444444-5555-4666-8777-888888888888";
 const DEVICE_ID: &str = "55555555-6666-4777-8888-999999999999";
 const DOCUMENT_ID: &str = "33333333-4444-4555-8666-777777777777";
-
-type Deps<'a> =
-    StepRuntimeDeps<'a, ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>>;
 
 struct Fetch {
     storage: NativeSqliteConnection,
@@ -120,23 +115,20 @@ impl Fetch {
 
     fn run<T>(
         &mut self,
-        body: impl FnOnce(&mut Deps<'_>, &mut FetchVerifiedProjectionStep, &mut StringSet) -> T,
+        body: impl FnOnce(&mut TestStepDeps<'_>, &mut FetchVerifiedProjectionStep, &mut StringSet) -> T,
     ) -> T {
-        let mut deps = Deps {
-            exec: &mut self.exec,
-            storage: &mut self.storage,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut self.rng,
-            held_citations: &mut self.held,
-            editing_sessions: None,
-            env: StepHttpEnv {
+        let mut deps = step_deps(
+            &mut self.exec,
+            &mut self.storage,
+            &mut self.rng,
+            &mut self.held,
+            StepHttpEnv {
                 api_origin: ORIGIN,
                 bearer_token: Some("tok-1"),
                 now_ms: 1_775_044_800_000,
                 now_iso: "2026-04-07T00:00:05.000Z",
             },
-        };
+        );
         body(&mut deps, &mut self.step, &mut self.warmed_users)
     }
 

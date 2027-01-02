@@ -36,14 +36,14 @@ use crate::sync::tests::sync_container_test_helpers::{
     authed_mock_client,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, author_with_keys, open_chacha_db};
 
 use crate::sync::folders::folder_key_currency::new_document::extract_target_container;
 use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::keys::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use crate::sync::mutations::{
-    ContainerMutationAuthor, ContainerShareRecipient, DocumentCreatePlan, GroupPrincipalPolicyRef,
-    UserEncryptionTarget, build_new_document_plan,
+    ContainerShareRecipient, DocumentCreatePlan, GroupPrincipalPolicyRef, UserEncryptionTarget,
+    build_new_document_plan,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -63,13 +63,15 @@ pub(in crate::sync) const FOLDER: &str = "ctr-shared";
 
 pub(in crate::sync) fn actor(user: &RosterUser) -> UserActor {
     UserActor {
-        author: ContainerMutationAuthor {
-            organization_id: ORG_ID.to_owned(),
-            signer_user_id: user.user_id.to_owned(),
-            signer_device_id: "root".to_owned(),
-            signer_public_key: user.root.signing_public_key.clone(),
-            signer_secret_key: Zeroizing::new(user.root.signing_secret_key.to_vec()),
-        },
+        author: author_with_keys(
+            ORG_ID,
+            user.user_id,
+            "root",
+            (
+                user.root.signing_public_key.clone(),
+                user.root.signing_secret_key.to_vec(),
+            ),
+        ),
         target: UserEncryptionTarget {
             user_id: user.user_id.to_owned(),
             user_device_state_hash: user.chain_state_hash.clone(),

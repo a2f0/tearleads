@@ -466,12 +466,7 @@ impl DocumentSyncStepMachine {
         }
         let proj = self.take_projection()?;
         self.phase = DocSyncPhase::DrainPull {
-            sub: Box::new(DrainPullPagesStep::fetch_committed_frontier(
-                self.app_kind.clone(),
-                self.local_id.clone(),
-                self.document_id.clone(),
-                proj,
-            )),
+            sub: Box::new(self.read_pages(proj).with_committed_frontier()),
             after: PullFinishAction::ReconcileLostOwnOps,
         };
         Ok(true)
