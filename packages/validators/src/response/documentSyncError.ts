@@ -126,10 +126,6 @@ export const isDocumentSyncStateStaleErrorResponse = schemaGuard(
   DocumentSyncStateStaleErrorResponseSchema,
 );
 
-export type DocumentSyncStateStaleErrorResponse = z.infer<
-  typeof DocumentSyncStateStaleErrorResponseSchema
->;
-
 /**
  * Positive server-verified "this document does not exist" signal. Clients run a
  * destructive local teardown when the upstream document is deleted, so that

@@ -64,10 +64,6 @@ export const StripeCheckoutErrorResponseSchema = loosePlainObject({
   error: z.string(),
 });
 
-export type StripeCheckoutErrorResponse = z.infer<
-  typeof StripeCheckoutErrorResponseSchema
->;
-
 /** Unix seconds when sync ends, or null for an already-cancelling subscription. */
 export const StripeCancelResponseSchema = loosePlainObject({
   cancelAt: z.number().nullable(),
@@ -88,10 +84,6 @@ export const StripePlanChangeResponseSchema = loosePlainObject({
   change: StripePlanChangeSchema,
 });
 
-export type StripePlanChangeResponse = z.infer<
-  typeof StripePlanChangeResponseSchema
->;
-
 /** Why the plan was not changed. */
 const StripePlanChangeErrorCodeSchema = z.literal([
   BILLING_ERROR_CODES.planChangePaymentFailed,
@@ -102,14 +94,6 @@ export const StripePlanChangeErrorResponseSchema = loosePlainObject({
   code: StripePlanChangeErrorCodeSchema.optional(),
   error: z.string(),
 });
-
-export type StripePlanChangeErrorResponse = z.infer<
-  typeof StripePlanChangeErrorResponseSchema
->;
-
-export const isStripePlanChangeResponse = schemaGuard(
-  StripePlanChangeResponseSchema,
-);
 
 /** Hosted Stripe Checkout URL, or null when unavailable or ineligible. */
 export const StripeCheckoutSessionResponseSchema = loosePlainObject({

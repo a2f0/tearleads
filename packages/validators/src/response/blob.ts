@@ -23,10 +23,6 @@ export const MultipartBlobStagePartSchema = loosePlainObject({
   partNumber: positiveIntegerSchema,
 });
 
-export type MultipartBlobStagePart = z.infer<
-  typeof MultipartBlobStagePartSchema
->;
-
 export const InitiateMultipartBlobStageResponseSchema = loosePlainObject({
   organizationId: nonEmptyStringSchema,
   byteLength: boundedPositiveIntegerSchema(MAX_BLOB_ENCRYPTED_BYTES),

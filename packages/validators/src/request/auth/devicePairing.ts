@@ -3,7 +3,6 @@ import { registerJsonSchemaFragment } from "../../jsonSchema";
 import {
   fixedLengthBase64BytesSchema,
   loosePlainObject,
-  schemaGuard,
   sha256HexStringSchema,
   uuidV4StringSchema,
 } from "../../schema";
@@ -49,10 +48,6 @@ export type CreateDevicePairingRequest = z.infer<
   typeof CreateDevicePairingRequestSchema
 >;
 
-export const isCreateDevicePairingRequest = schemaGuard(
-  CreateDevicePairingRequestSchema,
-);
-
 /** Authenticated request from an existing device completing a pairing session. */
 export const CompleteDevicePairingRequestSchema = loosePlainObject({
   approvalTag: sha256HexStringSchema,
@@ -67,7 +62,3 @@ export const CompleteDevicePairingRequestSchema = loosePlainObject({
 export type CompleteDevicePairingRequest = z.infer<
   typeof CompleteDevicePairingRequestSchema
 >;
-
-export const isCompleteDevicePairingRequest = schemaGuard(
-  CompleteDevicePairingRequestSchema,
-);

@@ -24,7 +24,6 @@ import {
 } from "./documentCreateSeed";
 import {
   ContainerManifestPathSchema,
-  type ContainerManifestRef,
   ContainerManifestRefArrayArraySchema,
   type DocumentContentKeyBundleRequest,
   DocumentContentKeyBundleRequestSchema,
@@ -145,12 +144,6 @@ export const DocumentPurgeRequestSchema = loosePlainObject({
 });
 
 export type DocumentPurgeRequest = z.infer<typeof DocumentPurgeRequestSchema>;
-
-export function isContainerManifestRefArrayArray(
-  value: unknown,
-): value is ContainerManifestRef[][] {
-  return ContainerManifestRefArrayArraySchema.safeParse(value).success;
-}
 
 export function isDocumentContentKeyBundleRequest(
   value: unknown,

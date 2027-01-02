@@ -50,10 +50,6 @@ export const DocumentContentKeyTargetEnvelopeResponseSchema = loosePlainObject({
   wrappingMetadata: plainObjectSchema,
 });
 
-export type DocumentContentKeyTargetEnvelopeResponse = z.infer<
-  typeof DocumentContentKeyTargetEnvelopeResponseSchema
->;
-
 const DocumentContentKeyTargetResponseSchema = loosePlainObject({
   containerId: nonEmptyStringSchema,
   containerKeyEpoch: positiveIntegerSchema,
@@ -106,10 +102,6 @@ export const DocumentDekLogEpochResponseSchema = loosePlainObject({
     MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
   ),
 });
-
-export type DocumentDekLogEpochResponse = z.infer<
-  typeof DocumentDekLogEpochResponseSchema
->;
 
 export const DocumentDekLogResponseSchema = refinedSchema(
   loosePlainObject({

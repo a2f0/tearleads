@@ -70,10 +70,6 @@ export const DocumentContentKeyKeyringWireRecordSchema = loosePlainObject({
   version: DocumentContentKeyArtifactVersionSchema,
 });
 
-export type DocumentContentKeyKeyringWireRecord = z.infer<
-  typeof DocumentContentKeyKeyringWireRecordSchema
->;
-
 /**
  * Structural bound applied before any allocation-heavy or cryptographic work.
  * Exact length for the epoch, AEAD authentication, and per-entry commitment
@@ -95,10 +91,6 @@ export const DocumentContentKeyPredecessorBridgeWireRecordSchema =
     wrappedKey: boundedStringSchema(AES_GCM_WRAPPED_DEK_BASE64_LENGTH),
     wrappingSuite: z.string(),
   });
-
-export type DocumentContentKeyPredecessorBridgeWireRecord = z.infer<
-  typeof DocumentContentKeyPredecessorBridgeWireRecordSchema
->;
 
 export const isDocumentContentKeyPredecessorBridgeWireRecord = schemaGuard(
   DocumentContentKeyPredecessorBridgeWireRecordSchema,

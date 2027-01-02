@@ -20,10 +20,6 @@ export const DevicePairingPathParamsSchema = z.strictObject({
   pairingId: devicePairingIdSchema,
 });
 
-export type DevicePairingPathParams = z.infer<
-  typeof DevicePairingPathParamsSchema
->;
-
 export const devicePairingWireHeaderNames = {
   statusToken: "X-Pairing-Status-Token",
 } as const;
@@ -35,10 +31,6 @@ export const devicePairingWireHeaderKeys = {
 export const DevicePairingStatusRequestHeadersSchema = z.looseObject({
   [devicePairingWireHeaderKeys.statusToken]: devicePairingStatusTokenSchema,
 });
-
-export type DevicePairingStatusRequestHeaders = z.infer<
-  typeof DevicePairingStatusRequestHeadersSchema
->;
 
 export const createDevicePairingOperation = defineJsonOperation({
   auth: "none",

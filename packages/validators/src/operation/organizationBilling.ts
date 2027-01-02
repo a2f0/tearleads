@@ -24,16 +24,6 @@ export const OrganizationBillingNativeEligibilityQuerySchema = z.strictObject({
   store: NativeSubscriptionStoreSchema,
 });
 
-export type OrganizationBillingPathParams = z.infer<
-  typeof OrganizationBillingPathParamsSchema
->;
-export type OrganizationBillingNativeClaimPathParams = z.infer<
-  typeof OrganizationBillingNativeClaimPathParamsSchema
->;
-export type OrganizationBillingNativeEligibilityQuery = z.infer<
-  typeof OrganizationBillingNativeEligibilityQuerySchema
->;
-
 function defineOrganizationBillingReadOperation<
   const Id extends string,
   const Path extends `/${string}`,

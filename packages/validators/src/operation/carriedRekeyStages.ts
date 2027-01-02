@@ -21,10 +21,6 @@ export const CarriedRekeyStagePathParamsSchema = z.strictObject({
   stageId: uuidV4StringSchema,
 });
 
-export type CarriedRekeyStagePathParams = z.infer<
-  typeof CarriedRekeyStagePathParamsSchema
->;
-
 const carriedRekeyStageFailures = operationFailures(
   [400, 401, 402, 403, 404, 409, 500],
   {

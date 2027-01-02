@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loosePlainObject, schemaGuard } from "../schema";
+import { loosePlainObject } from "../schema";
 
 export const SyncWatermarkSchema = loosePlainObject({
   id: z.string(),
@@ -7,5 +7,3 @@ export const SyncWatermarkSchema = loosePlainObject({
 });
 
 export type SyncWatermark = z.infer<typeof SyncWatermarkSchema>;
-
-export const isSyncWatermark = schemaGuard(SyncWatermarkSchema);

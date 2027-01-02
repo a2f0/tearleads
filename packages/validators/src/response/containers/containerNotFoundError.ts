@@ -11,7 +11,3 @@ export const ContainerNotFoundErrorResponseSchema = z.looseObject({
   code: z.literal(CONTAINER_NOT_FOUND_ERROR_CODE),
   error: z.string().min(1),
 });
-
-export type ContainerNotFoundErrorResponse = z.infer<
-  typeof ContainerNotFoundErrorResponseSchema
->;

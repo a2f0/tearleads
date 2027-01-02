@@ -28,16 +28,6 @@ export const DocumentAttachmentsPathParamsSchema = z.strictObject({
   documentId: z.string(),
 });
 
-export type BlobAttachmentPathParams = z.infer<
-  typeof BlobAttachmentPathParamsSchema
->;
-export type BlobAttachmentBindingPathParams = z.infer<
-  typeof BlobAttachmentBindingPathParamsSchema
->;
-export type DocumentAttachmentsPathParams = z.infer<
-  typeof DocumentAttachmentsPathParamsSchema
->;
-
 export const bindBlobAttachmentOperation = defineJsonOperation({
   auth: "session",
   body: BlobAttachmentBindRequestSchema,

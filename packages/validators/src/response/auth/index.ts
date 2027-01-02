@@ -12,11 +12,8 @@ export {
   DeleteAccountErrorResponseSchema,
   type DeleteAccountResponse,
   DeleteAccountResponseSchema,
-  type DeleteAccountUnauthorizedResponse,
   DeleteAccountUnauthorizedResponseSchema,
-  isAccountDeletionStatusResponse,
   isDeleteAccountErrorResponse,
-  isDeleteAccountResponse,
 } from "./accountDeletion";
 export {
   type ChallengeErrorResponse,
@@ -38,11 +35,6 @@ export {
   DevicePairingStatusResponseSchema,
   type GetDevicePairingResponse,
   GetDevicePairingResponseSchema,
-  isCancelDevicePairingResponse,
-  isCompleteDevicePairingResponse,
-  isCreateDevicePairingResponse,
-  isDevicePairingStatusResponse,
-  isGetDevicePairingResponse,
   PendingDevicePairingStatusResponseSchema,
 } from "./devicePairing";
 export {
@@ -52,8 +44,6 @@ export {
 export {
   isSessionRefreshRequiredFailure,
   SESSION_ERROR_CODES,
-  type SessionErrorCode,
-  SessionErrorCodeSchema,
   type SessionFailureResponse,
   SessionFailureResponseSchema,
 } from "./sessionFailure";
@@ -69,10 +59,6 @@ export {
   UserSessionResponseSchema,
 } from "./sessions";
 export {
-  isTwoFactorEnableResponse,
-  isTwoFactorRecoveryCodesResponse,
-  isTwoFactorSetupResponse,
-  isTwoFactorStatusResponse,
   TWO_FACTOR_ERROR_CODES,
   type TwoFactorEnableResponse,
   TwoFactorEnableResponseSchema,
@@ -92,9 +78,7 @@ export {
 export {
   type CommitUserDeviceStateResponse,
   CommitUserDeviceStateResponseSchema,
-  isCommitUserDeviceStateResponse,
   isUserDeviceChainResponse,
-  isUserDeviceKeysResponse,
   type UserDeviceChainResponse,
   UserDeviceChainResponseSchema,
   type UserDeviceKeysResponse,

@@ -6,7 +6,6 @@ import {
 import {
   boundedNonEmptyArraySchema,
   loosePlainObject,
-  schemaGuard,
   uuidV4StringSchema,
 } from "../schema";
 import {
@@ -67,11 +66,3 @@ export const UploadCarriedRekeyStageChunkRequestSchema = loosePlainObject({
 export type UploadCarriedRekeyStageChunkRequest = z.infer<
   typeof UploadCarriedRekeyStageChunkRequestSchema
 >;
-
-export const isCreateCarriedRekeyStageRequest = schemaGuard(
-  CreateCarriedRekeyStageRequestSchema,
-);
-
-export const isUploadCarriedRekeyStageChunkRequest = schemaGuard(
-  UploadCarriedRekeyStageChunkRequestSchema,
-);

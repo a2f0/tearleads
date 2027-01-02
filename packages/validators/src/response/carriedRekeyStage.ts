@@ -92,10 +92,6 @@ export const CarriedRekeyStageFailureResponseSchema = z.union([
   ErrorResponseSchema,
 ]);
 
-export type CarriedRekeyStageFailureResponse = z.infer<
-  typeof CarriedRekeyStageFailureResponseSchema
->;
-
 export const isCarriedRekeyStageStatusResponse = schemaGuard(
   CarriedRekeyStageStatusResponseSchema,
 );

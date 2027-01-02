@@ -17,10 +17,6 @@ export const OrganizationMembershipPathParamsSchema = z.strictObject({
   organizationId: uuidV4StringSchema,
 });
 
-export type OrganizationMembershipPathParams = z.infer<
-  typeof OrganizationMembershipPathParamsSchema
->;
-
 export const listOrganizationMembershipsOperation = defineJsonOperation({
   auth: "session",
   ...operationFailures([401, 500]),

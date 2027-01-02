@@ -18,20 +18,12 @@ export const OrganizationBillingHistoryOutcomeSchema = z.literal([
   "ignored",
 ]);
 
-export type OrganizationBillingHistoryOutcome = z.infer<
-  typeof OrganizationBillingHistoryOutcomeSchema
->;
-
 /** The billing concern represented by one history entry. */
 export const OrganizationBillingHistoryCategorySchema = z.literal([
   "lifecycle",
   "seat",
   "invoice",
 ]);
-
-export type OrganizationBillingHistoryCategory = z.infer<
-  typeof OrganizationBillingHistoryCategorySchema
->;
 
 /** The system that supplied the durable history record. */
 export const OrganizationBillingHistoryProviderSchema = z.literal([
@@ -40,19 +32,11 @@ export const OrganizationBillingHistoryProviderSchema = z.literal([
   "internal",
 ]);
 
-export type OrganizationBillingHistoryProvider = z.infer<
-  typeof OrganizationBillingHistoryProviderSchema
->;
-
 /** RevenueCat billing environment associated with a lifecycle audit row. */
 export const OrganizationBillingHistoryEnvironmentSchema = z.literal([
   "sandbox",
   "production",
 ]);
-
-export type OrganizationBillingHistoryEnvironment = z.infer<
-  typeof OrganizationBillingHistoryEnvironmentSchema
->;
 
 const nullableStringSchema = z.string().nullable();
 const nullableSafeNonNegativeIntegerSchema =
