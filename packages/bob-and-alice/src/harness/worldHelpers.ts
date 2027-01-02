@@ -68,6 +68,11 @@ export async function createFoldersBatch(
   return created;
 }
 
+/** How a user names `group` to the SDK: as their device shows it. */
+export function asShown(group: Group) {
+  return { expectedGroupName: group.name, groupId: group.id };
+}
+
 /** Links `document` into every folder in `folders` and settles once. */
 export async function linkDocumentToFoldersBatch(
   world: ModelOwner,
