@@ -26,7 +26,7 @@ use crate::keepass::streams::{
     InnerStreamCipher, MAX_KDBX_STREAM_BYTES, compute_kdbx4_header_hmac,
     decode_hashed_block_stream, decode_hmac_block_stream, encode_hmac_block_stream,
 };
-use crate::keepass::{KeepassError, KeepassErrorKind, KeepassOutputGroup, KeepassWriteOptions};
+use crate::keepass::{KeepassError, KeepassOutputGroup, KeepassWriteOptions};
 
 /// Decrypted KDBX inner payload ready for XML parsing.
 pub(crate) struct DecryptedKdbx {
@@ -48,12 +48,9 @@ pub(crate) fn decrypt_kdbx(
     composite_key: &[u8; 32],
 ) -> Result<DecryptedKdbx, KeepassError> {
     let header = parse_outer_header(bytes)?;
-    let raw_header = bytes.get(..header.raw_header_len).ok_or_else(|| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: the file is cut off or damaged.",
-        )
-    })?;
+    let raw_header = bytes
+        .get(..header.raw_header_len)
+        .ok_or_else(KeepassError::cut_off)?;
     let header_sha256_digest = Sha256::digest(raw_header);
     let mut header_sha256 = [0_u8; 32];
     header_sha256.copy_from_slice(&header_sha256_digest);
@@ -72,38 +69,24 @@ fn decrypt_kdbx3(
     composite_key: &[u8; 32],
     header_sha256: [u8; 32],
 ) -> Result<DecryptedKdbx, KeepassError> {
-    let seed = header.transform_seed.as_deref().ok_or_else(|| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: missing KDBX 3 TransformSeed.",
-        )
-    })?;
-    let rounds = header.transform_rounds.ok_or_else(|| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: missing KDBX 3 TransformRounds.",
-        )
-    })?;
-    let expected_start = header.stream_start_bytes.ok_or_else(|| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: missing KDBX 3 StreamStartBytes.",
-        )
-    })?;
+    let seed = header
+        .transform_seed
+        .as_deref()
+        .ok_or_else(|| KeepassError::unreadable("missing KDBX 3 TransformSeed"))?;
+    let rounds = header
+        .transform_rounds
+        .ok_or_else(|| KeepassError::unreadable("missing KDBX 3 TransformRounds"))?;
+    let expected_start = header
+        .stream_start_bytes
+        .ok_or_else(|| KeepassError::unreadable("missing KDBX 3 StreamStartBytes"))?;
     let transformed = derive_aes_kdf(composite_key, seed, rounds)?;
     let (master_key, _) = derive_master_and_hmac_keys(&header.master_seed, &transformed);
     let decrypted = decrypt_outer_payload(header.cipher, &master_key, &header.encryption_iv, body)?;
     let Some((start, rest)) = decrypted.split_at_checked(32) else {
-        return Err(KeepassError::new(
-            KeepassErrorKind::WrongKey,
-            "The master password or key file is wrong.",
-        ));
+        return Err(KeepassError::wrong_key());
     };
     if !bool::from(start.ct_eq(&expected_start)) {
-        return Err(KeepassError::new(
-            KeepassErrorKind::WrongKey,
-            "The master password or key file is wrong.",
-        ));
+        return Err(KeepassError::wrong_key());
     }
     let assembled = Zeroizing::new(decode_hashed_block_stream(rest)?);
     let xml_bytes = if header.compressed {
@@ -111,12 +94,10 @@ fn decrypt_kdbx3(
     } else {
         assembled
     };
-    let xml = Zeroizing::new(String::from_utf8(xml_bytes.to_vec()).map_err(|_| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: decrypted XML is not valid UTF-8.",
-        )
-    })?);
+    let xml = Zeroizing::new(
+        String::from_utf8(xml_bytes.to_vec())
+            .map_err(|_| KeepassError::unreadable("decrypted XML is not valid UTF-8"))?,
+    );
     let stream_id = header.inner_stream_id.unwrap_or(0);
     let stream_key = header.protected_stream_key.as_deref().unwrap_or(&[]);
     let inner_stream = InnerStreamCipher::new(stream_id, stream_key)?;
@@ -137,34 +118,23 @@ fn decrypt_kdbx4(
     header_sha256: [u8; 32],
 ) -> Result<DecryptedKdbx, KeepassError> {
     if body.len() < 64 {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: the file is cut off or damaged.",
-        ));
+        return Err(KeepassError::cut_off());
     }
     let stored_sha = body.get(..32).unwrap_or(&[]);
     let stored_hmac = body.get(32..64).unwrap_or(&[]);
     let block_stream = body.get(64..).unwrap_or(&[]);
     if !bool::from(stored_sha.ct_eq(&header_sha256)) {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: outer header SHA-256 mismatch.",
-        ));
+        return Err(KeepassError::unreadable("outer header SHA-256 mismatch"));
     }
-    let kdf_map = header.kdf_params.as_ref().ok_or_else(|| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: missing KDBX 4 KDF parameters.",
-        )
-    })?;
+    let kdf_map = header
+        .kdf_params
+        .as_ref()
+        .ok_or_else(|| KeepassError::unreadable("missing KDBX 4 KDF parameters"))?;
     let transformed = derive_kdbx4_kdf(composite_key, kdf_map)?;
     let (master_key, hmac_key_64) = derive_master_and_hmac_keys(&header.master_seed, &transformed);
     let expected_hmac = compute_kdbx4_header_hmac(&hmac_key_64, raw_header)?;
     if !bool::from(expected_hmac.ct_eq(stored_hmac)) {
-        return Err(KeepassError::new(
-            KeepassErrorKind::WrongKey,
-            "The master password or key file is wrong.",
-        ));
+        return Err(KeepassError::wrong_key());
     }
     let ciphertext = decode_hmac_block_stream(block_stream, &hmac_key_64)?;
     let decrypted = decrypt_outer_payload(
@@ -179,12 +149,10 @@ fn decrypt_kdbx4(
         decrypted
     };
     let (inner_stream, inner_binary_lengths, xml_slice) = parse_kdbx4_inner_header(&inner_payload)?;
-    let xml = Zeroizing::new(String::from_utf8(xml_slice.to_vec()).map_err(|_| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: decrypted XML is not valid UTF-8.",
-        )
-    })?);
+    let xml = Zeroizing::new(
+        String::from_utf8(xml_slice.to_vec())
+            .map_err(|_| KeepassError::unreadable("decrypted XML is not valid UTF-8"))?,
+    );
     Ok(DecryptedKdbx {
         major_version: 4,
         header_sha256,
@@ -207,13 +175,13 @@ pub(crate) fn encrypt_kdbx4<R: RngPort + ?Sized>(
     let mut kdf_salt = [0_u8; 32];
     let mut inner_key = Zeroizing::new([0_u8; 64]);
     rng.fill_bytes(&mut *master_seed)
-        .map_err(|e| KeepassError::new(KeepassErrorKind::Corrupt, e.to_string()))?;
+        .map_err(|e| KeepassError::corrupt(e.to_string()))?;
     rng.fill_bytes(&mut encryption_iv)
-        .map_err(|e| KeepassError::new(KeepassErrorKind::Corrupt, e.to_string()))?;
+        .map_err(|e| KeepassError::corrupt(e.to_string()))?;
     rng.fill_bytes(&mut kdf_salt)
-        .map_err(|e| KeepassError::new(KeepassErrorKind::Corrupt, e.to_string()))?;
+        .map_err(|e| KeepassError::corrupt(e.to_string()))?;
     rng.fill_bytes(&mut *inner_key)
-        .map_err(|e| KeepassError::new(KeepassErrorKind::Corrupt, e.to_string()))?;
+        .map_err(|e| KeepassError::corrupt(e.to_string()))?;
 
     let mut inner_cipher = InnerStreamCipher::new(3, &*inner_key)?;
     let xml = Zeroizing::new(build_kdbx4_xml(
@@ -279,16 +247,10 @@ fn gunzip_bounded(input: &[u8]) -> Result<Zeroizing<Vec<u8>>, KeepassError> {
     decoder
         .take(cap.saturating_add(1))
         .read_to_end(&mut out)
-        .map_err(|err| {
-            KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                format!("The database could not be read: gzip decompression failed ({err})."),
-            )
-        })?;
+        .map_err(|err| KeepassError::unreadable(format!("gzip decompression failed ({err})")))?;
     if out.len() > MAX_KDBX_STREAM_BYTES {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: decompressed payload exceeds maximum safety limit.",
+        return Err(KeepassError::unreadable(
+            "decompressed payload exceeds maximum safety limit",
         ));
     }
     Ok(out)
@@ -296,16 +258,8 @@ fn gunzip_bounded(input: &[u8]) -> Result<Zeroizing<Vec<u8>>, KeepassError> {
 
 fn gzip_bytes(input: &[u8]) -> Result<Vec<u8>, KeepassError> {
     let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-    enc.write_all(input).map_err(|err| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            format!("gzip compression failed: {err}"),
-        )
-    })?;
-    enc.finish().map_err(|err| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            format!("gzip finish failed: {err}"),
-        )
-    })
+    enc.write_all(input)
+        .map_err(|err| KeepassError::corrupt(format!("gzip compression failed: {err}")))?;
+    enc.finish()
+        .map_err(|err| KeepassError::corrupt(format!("gzip finish failed: {err}")))
 }

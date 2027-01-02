@@ -36,8 +36,9 @@ for (const lies of [true, false]) {
     );
     const note = await world.createDocument(alice, secret, "for me only");
 
-    const second = await world.newDevice(alice);
-    const edited = lies ? listSlotOn(second, slot, shared.id) : () => 0;
+    const [second, edited] = await world.newPreparedDevice(alice, (device) =>
+      lies ? listSlotOn(device, slot, shared.id) : () => 0,
+    );
     expect(await readText(second, world.documentRef(note))).toBe("for me only");
     await second.holdFolder(shared.id);
     await second.holdFolder(signed);
@@ -72,8 +73,9 @@ for (const lies of [true, false]) {
       "Contacts",
     );
 
-    const second = await world.newDevice(alice);
-    const edited = lies ? listSlotOn(second, slot, shared.id) : () => 0;
+    const [second, edited] = await world.newPreparedDevice(alice, (device) =>
+      lies ? listSlotOn(device, slot, shared.id) : () => 0,
+    );
     await second.holdFolder(shared.id);
     await second.holdFolder(signed);
     await second.idle();
@@ -111,15 +113,19 @@ for (const lies of [true, false]) {
 test("a new install makes no second Contacts while the listed one is unproven", async () => {
   world = await World.create();
   const { alice, signed, slot } = await shareFolder(world, "Contacts");
-  const second = await world.newDevice(alice, { persistent: true });
   let isWithheld = true;
   let refused = 0;
-  second.transport.overrideResponses(
-    ({ path }) => isWithheld && path === PROJECTIONS_PATH,
-    () => {
-      refused += 1;
-      return Response.json({ error: "unavailable" }, { status: 503 });
-    },
+  const [second] = await world.newPreparedDevice(
+    alice,
+    ({ transport }) =>
+      transport.overrideResponses(
+        ({ path }) => isWithheld && path === PROJECTIONS_PATH,
+        () => {
+          refused += 1;
+          return Response.json({ error: "unavailable" }, { status: 503 });
+        },
+      ),
+    { persistent: true },
   );
   const confirmListing = async (device: Device) =>
     (await device.tree()).refreshRootLane({

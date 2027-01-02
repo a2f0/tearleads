@@ -26,8 +26,9 @@ test("a document that the server lists in Trash is shown where it is signed", as
   const setup = await setUpTrash();
   const { alice, home, laptop, trash, world } = setup;
   const document = await world.createDocument(alice, home, "never trashed");
-  const phone = await world.newDevice(alice);
-  const lies = listDocumentIn(phone, document, home, trash);
+  const [phone, lies] = await world.newPreparedDevice(alice, (device) =>
+    listDocumentIn(device, document, home, trash),
+  );
   await phone.holdFolder(trash.id);
   const list = async () => {
     await phone.sdk.containerContents.discoverContainerDocuments(home.id);
@@ -107,8 +108,9 @@ test("a folder that the server lists in Trash is shown where it is signed", asyn
   const setup = await setUpTrash();
   const { alice, home, laptop, trash, world } = setup;
   const document = await world.createDocument(alice, home, "never trashed");
-  const phone = await world.newDevice(alice);
-  const lies = listFolderIn(phone, home, world.root(alice), trash);
+  const [phone, lies] = await world.newPreparedDevice(alice, (device) =>
+    listFolderIn(device, home, world.root(alice), trash),
+  );
   await phone.holdFolder(trash.id);
   const tree = await phone.tree();
   const shownParent = () =>
@@ -160,11 +162,12 @@ async function phoneWithFalseTrash(source: "listed" | "stored") {
   const { systemSlot } =
     laptopTree.getSnapshot().nodes.find(({ id }) => id === trash.id) ?? {};
   if (!systemSlot) throw new Error("Expected the Trash to have a slot");
-  const phone = await world.newDevice(alice, {
-    persistent: source === "stored",
-  });
-  const listedRoles =
-    source === "listed" ? listSlotOn(phone, systemSlot, home.id) : () => 0;
+  const [phone, listedRoles] = await world.newPreparedDevice(
+    alice,
+    (device) =>
+      source === "listed" ? listSlotOn(device, systemSlot, home.id) : () => 0,
+    { persistent: source === "stored" },
+  );
   await phone.holdFolder(home.id);
   await phone.holdFolder(folder.id);
   expect(await readText(phone, world.documentRef(document))).not.toBeNull();
@@ -273,8 +276,7 @@ test("a head older than the one this device has verified is refused before signi
   const setup = await setUpTrash();
   const { alice, home, laptop, trash, world } = setup;
   const document = await world.createDocument(alice, trash, "restored");
-  const phone = await world.newDevice(alice);
-  const heads = recordHeads(phone);
+  const [phone, heads] = await world.newPreparedDevice(alice, recordHeads);
   expect(await readText(phone, world.documentRef(document))).toBe("restored");
   await moveDocument(world, laptop, document, trash, home);
   await moveDocument(world, laptop, document, home, trash);

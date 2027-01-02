@@ -17,6 +17,15 @@ use super::{
 };
 
 impl World {
+    /// A settled note whose file is gone from this device, and the answers that serve it.
+    fn with_lost_file(seed: u8) -> (Self, Vec<HttpResponse>) {
+        let mut world = Self::new(seed);
+        world.note("a", SHARED);
+        world.row("a", SHARED, Some(SHARED_BLOB), &local_key(SHARED));
+        let served = world.served("a", SHARED_BLOB, SHARED);
+        (world, served)
+    }
+
     pub(super) fn try_download_pass_with(
         &mut self,
         name: &str,
@@ -70,10 +79,7 @@ fn assert_rehydrates_shared(world: &mut World, served: &[HttpResponse]) {
 
 #[test]
 fn a_settled_attachment_whose_file_is_gone_is_fetched_again() {
-    let mut world = World::new(0x33);
-    world.note("a", SHARED);
-    world.row("a", SHARED, Some(SHARED_BLOB), &local_key(SHARED));
-    let served = world.served("a", SHARED_BLOB, SHARED);
+    let (mut world, served) = World::with_lost_file(0x33);
     let asked = world.download_pass("a", &served);
     assert_eq!(
         asked.last().map(String::as_str),
@@ -120,10 +126,7 @@ fn a_settled_attachment_whose_file_opens_is_not_fetched() {
 
 #[test]
 fn a_lost_file_that_the_server_does_not_have_is_asked_for_once() {
-    let mut world = World::new(0x36);
-    world.note("a", SHARED);
-    world.row("a", SHARED, Some(SHARED_BLOB), &local_key(SHARED));
-    let mut served = world.served("a", SHARED_BLOB, SHARED);
+    let (mut world, mut served) = World::with_lost_file(0x36);
     served[1] = sec_json_resp(404, &json!({ "error": "Blob not found" }));
     let (asked, result) = world.try_download_pass("a", &served);
     assert_eq!(asked.len(), 2, "{asked:?}");
@@ -170,10 +173,7 @@ fn a_refused_version_is_not_downloaded_again_on_every_pass() {
 
 #[test]
 fn a_retry_asks_once_more_for_the_lost_files_of_its_note() {
-    let mut world = World::new(0x38);
-    world.note("a", SHARED);
-    world.row("a", SHARED, Some(SHARED_BLOB), &local_key(SHARED));
-    let served = world.served("a", SHARED_BLOB, SHARED);
+    let (mut world, served) = World::with_lost_file(0x38);
     let mut gone = served.clone();
     gone[1] = sec_json_resp(404, &json!({ "error": "Blob not found" }));
     let (_, refused) = world.try_download_pass("a", &gone);
@@ -193,10 +193,7 @@ fn a_retry_asks_once_more_for_the_lost_files_of_its_note() {
 
 #[test]
 fn a_lost_file_is_asked_for_again_after_a_server_failure() {
-    let mut world = World::new(0x37);
-    world.note("a", SHARED);
-    world.row("a", SHARED, Some(SHARED_BLOB), &local_key(SHARED));
-    let served = world.served("a", SHARED_BLOB, SHARED);
+    let (mut world, served) = World::with_lost_file(0x37);
     let mut failing = served.clone();
     failing[1] = sec_json_resp(503, &json!({ "error": "try later" }));
     let (_, result) = world.try_download_pass("a", &failing);
@@ -207,10 +204,7 @@ fn a_lost_file_is_asked_for_again_after_a_server_failure() {
 
 #[test]
 fn a_lost_file_is_asked_for_again_after_storage_full() {
-    let mut world = World::new(0x38);
-    world.note("a", SHARED);
-    world.row("a", SHARED, Some(SHARED_BLOB), &local_key(SHARED));
-    let served = world.served("a", SHARED_BLOB, SHARED);
+    let (mut world, served) = World::with_lost_file(0x38);
 
     // Fail blob persistence with StorageFull after the bytes finish downloading.
     let mut full_blobs = StorageFullBlobStore {

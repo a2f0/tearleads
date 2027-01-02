@@ -8,51 +8,20 @@ import {
   DOCUMENT_CONTENT_RECORD_HKDF_SALT,
   DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT,
   deriveDocumentContentKeyCommitment,
-  type KeyingCanonicalJson,
   serializeKeyingCanonicalJson,
   signWriteHeader,
 } from "@tearleads/crypto";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import type { ForgedSpanEntry } from "./engineDeviceTypes";
+import { readField, readNum, readStr } from "./recordFields";
 
 const TEXT_ENCODER = new TextEncoder();
-
-function readField(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
-}
-
-function readStr(obj: Record<string, unknown>, key: string): string | null {
-  const val = obj[key];
-  return typeof val === "string" && val.length > 0 ? val : null;
-}
-
-function readNum(obj: Record<string, unknown>, key: string): number | null {
-  const val = obj[key];
-  return typeof val === "number" && Number.isSafeInteger(val) ? val : null;
-}
 
 function toArrayBufferView(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
   copy.set(bytes);
   return copy;
-}
-
-function derivationPayload(input: {
-  readonly contentKeyEpoch: number;
-  readonly contentRecordId: string;
-  readonly documentId: string;
-  readonly organizationId: string;
-}): Record<string, KeyingCanonicalJson> {
-  return {
-    contentKeyEpoch: input.contentKeyEpoch,
-    contentRecordId: input.contentRecordId,
-    encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
-    objectId: input.documentId,
-    objectKind: "document",
-    organizationId: input.organizationId,
-    version: 1,
-  };
 }
 
 interface ParsedOriginalHeader {
@@ -125,12 +94,15 @@ async function deriveContentRecordKeys(
   header: ParsedOriginalHeader,
   updateId: string,
 ) {
-  const basePayload = derivationPayload({
+  const basePayload = {
     contentKeyEpoch: header.contentKeyEpoch,
     contentRecordId: updateId,
-    documentId: header.documentId,
+    encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
+    objectId: header.documentId,
+    objectKind: "document",
     organizationId: header.organizationId,
-  });
+    version: 1,
+  } as const;
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
     toArrayBufferView(dek),
@@ -138,54 +110,41 @@ async function deriveContentRecordKeys(
     false,
     ["deriveKey"],
   );
+  const deriveRecordKey = (
+    domain: string,
+    algorithm: AesKeyGenParams | HmacKeyGenParams,
+    usage: "encrypt" | "sign",
+  ) =>
+    crypto.subtle.deriveKey(
+      {
+        hash: "SHA-256",
+        info: TEXT_ENCODER.encode(
+          serializeKeyingCanonicalJson({ domain, payload: basePayload }),
+        ),
+        name: "HKDF",
+        salt: DOCUMENT_CONTENT_RECORD_HKDF_SALT,
+      },
+      keyMaterial,
+      algorithm,
+      false,
+      [usage],
+    );
   const [commitment, nonceDomainHash, recordKey, macKey] = await Promise.all([
     deriveDocumentContentKeyCommitment({
       contentKey: dek,
       contentKeyEpoch: header.contentKeyEpoch,
       documentId: header.documentId,
     }),
-    computeContentRecordNonceDomainHash({
-      contentKeyEpoch: header.contentKeyEpoch,
-      contentRecordId: updateId,
-      encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
-      objectId: header.documentId,
-      objectKind: "document",
-      organizationId: header.organizationId,
-      version: 1,
-    }),
-    crypto.subtle.deriveKey(
-      {
-        hash: "SHA-256",
-        info: TEXT_ENCODER.encode(
-          serializeKeyingCanonicalJson({
-            domain: "tearleads.document.content-record-key-info",
-            payload: basePayload,
-          }),
-        ),
-        name: "HKDF",
-        salt: DOCUMENT_CONTENT_RECORD_HKDF_SALT,
-      },
-      keyMaterial,
+    computeContentRecordNonceDomainHash(basePayload),
+    deriveRecordKey(
+      "tearleads.document.content-record-key-info",
       { length: 256, name: "AES-GCM" },
-      false,
-      ["encrypt"],
+      "encrypt",
     ),
-    crypto.subtle.deriveKey(
-      {
-        hash: "SHA-256",
-        info: TEXT_ENCODER.encode(
-          serializeKeyingCanonicalJson({
-            domain: "tearleads.document.content-record-plaintext-hash-key-info",
-            payload: basePayload,
-          }),
-        ),
-        name: "HKDF",
-        salt: DOCUMENT_CONTENT_RECORD_HKDF_SALT,
-      },
-      keyMaterial,
+    deriveRecordKey(
+      "tearleads.document.content-record-plaintext-hash-key-info",
       { hash: "SHA-256", length: 256, name: "HMAC" },
-      false,
-      ["sign"],
+      "sign",
     ),
   ]);
   return { basePayload, commitment, macKey, nonceDomainHash, recordKey };

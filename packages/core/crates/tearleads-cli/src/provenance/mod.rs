@@ -260,17 +260,3 @@ pub(super) fn load_own_device_labels<S: StoragePort + ?Sized>(
     }
     out
 }
-
-pub(super) fn format_actor(
-    user_id: &str,
-    device_id: &str,
-    device_label: Option<&str>,
-    key_fingerprint: &str,
-) -> String {
-    let fp_short: String = key_fingerprint.chars().take(12).collect();
-    match device_label {
-        Some(lbl) => format!("{user_id} [{lbl} ({device_id})] ({fp_short})"),
-        None if !device_id.is_empty() => format!("{user_id} [{device_id}] ({fp_short})"),
-        None => format!("{user_id} ({fp_short})"),
-    }
-}

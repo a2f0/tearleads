@@ -64,66 +64,73 @@ fn validate_offline_flag(p: &FlagValues, command: &Command) -> Result<(), CliErr
     Ok(())
 }
 
+/// Commands that sync an organization into the saved store, or into an empty one on request.
+const fn syncs_into_saved_store(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Ls { .. }
+            | Command::Backup { .. }
+            | Command::Attribution { .. }
+            | Command::History(_)
+            | Command::Provenance(ProvenanceCommand::Export { .. })
+            | Command::Seed { .. }
+            | Command::RestoreMatrixSecrets { .. }
+            | Command::RestoreKeepass { .. }
+    )
+}
+
+/// Commands that sync an organization and always start from an empty store.
+const fn syncs_into_empty_store(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::VerifySeed { .. }
+            | Command::SeedSyncRefusals { .. }
+            | Command::ExportMatrixSecrets { .. }
+            | Command::ExportKeepass { .. }
+    )
+}
+
+/// Commands that sign in and take no organization.
+const fn signs_in_without_org(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Register { .. }
+            | Command::Whoami
+            | Command::Orgs
+            | Command::Transparency(TransparencyCommand::Audit { .. })
+    )
+}
+
+const fn takes_org(command: &Command) -> bool {
+    syncs_into_saved_store(command) || syncs_into_empty_store(command)
+}
+
+/// Commands that sign in with a recovery key, and so can read it from stdin.
+const fn is_online(command: &Command) -> bool {
+    takes_org(command) || signs_in_without_org(command)
+}
+
+const fn moves_secrets(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::RestoreMatrixSecrets { .. }
+            | Command::ExportMatrixSecrets { .. }
+            | Command::RestoreKeepass { .. }
+            | Command::ExportKeepass { .. }
+    )
+}
+
 fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
     refuse_if(
-        p.global.ephemeral
-            && !matches!(
-                command,
-                Command::Register { .. }
-                    | Command::Whoami
-                    | Command::Orgs
-                    | Command::Ls { .. }
-                    | Command::Backup { .. }
-                    | Command::Attribution { .. }
-                    | Command::History(_)
-                    | Command::Provenance(ProvenanceCommand::Export { .. })
-                    | Command::Transparency(TransparencyCommand::Audit { .. })
-                    | Command::Seed { .. }
-                    | Command::RestoreMatrixSecrets { .. }
-                    | Command::RestoreKeepass { .. }
-            ),
+        p.global.ephemeral && !syncs_into_saved_store(command) && !signs_in_without_org(command),
         "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, restore-keepass, and restore-matrix-secrets",
     )?;
     refuse_if(
-        p.global.key_stdin
-            && !matches!(
-                command,
-                Command::Register { .. }
-                    | Command::Whoami
-                    | Command::Orgs
-                    | Command::Ls { .. }
-                    | Command::Backup { .. }
-                    | Command::Attribution { .. }
-                    | Command::History(_)
-                    | Command::Provenance(ProvenanceCommand::Export { .. })
-                    | Command::Transparency(TransparencyCommand::Audit { .. })
-                    | Command::Seed { .. }
-                    | Command::VerifySeed { .. }
-                    | Command::SeedSyncRefusals { .. }
-                    | Command::RestoreMatrixSecrets { .. }
-                    | Command::ExportMatrixSecrets { .. }
-                    | Command::RestoreKeepass { .. }
-                    | Command::ExportKeepass { .. }
-            ),
+        p.global.key_stdin && !is_online(command),
         "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
     )?;
     refuse_if(
-        p.global.org.is_some()
-            && !matches!(
-                command,
-                Command::Ls { .. }
-                    | Command::Backup { .. }
-                    | Command::Attribution { .. }
-                    | Command::History(_)
-                    | Command::Provenance(ProvenanceCommand::Export { .. })
-                    | Command::Seed { .. }
-                    | Command::VerifySeed { .. }
-                    | Command::SeedSyncRefusals { .. }
-                    | Command::RestoreMatrixSecrets { .. }
-                    | Command::ExportMatrixSecrets { .. }
-                    | Command::RestoreKeepass { .. }
-                    | Command::ExportKeepass { .. }
-            ),
+        p.global.org.is_some() && !takes_org(command),
         "--org is only supported on ls, backup, attribution, history, provenance export, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets",
     )?;
     Ok(())
@@ -178,14 +185,7 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
         )?;
     }
     refuse_if(
-        p.name.is_some()
-            && !matches!(
-                command,
-                Command::RestoreMatrixSecrets { .. }
-                    | Command::ExportMatrixSecrets { .. }
-                    | Command::RestoreKeepass { .. }
-                    | Command::ExportKeepass { .. }
-            ),
+        p.name.is_some() && !moves_secrets(command),
         "--name is only supported on restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets",
     )?;
     refuse_if(
@@ -279,39 +279,22 @@ fn validate_seed_and_terms_flags(p: &FlagValues, command: &Command) -> Result<()
 }
 
 fn validate_identity_flag(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    if p.global.identity.is_some() {
-        match command {
-            Command::Whoami
-            | Command::Orgs
-            | Command::Ls { .. }
-            | Command::Backup { .. }
-            | Command::Restore { inspect: false, .. }
-            | Command::Seed { .. }
-            | Command::VerifySeed { .. }
-            | Command::SeedSyncRefusals { .. }
-            | Command::RestoreMatrixSecrets { .. }
-            | Command::ExportMatrixSecrets { .. }
-            | Command::RestoreKeepass { .. }
-            | Command::ExportKeepass { .. }
-            | Command::Fs(_)
-            | Command::Attribution { .. }
-            | Command::History(_)
-            | Command::Provenance(ProvenanceCommand::Export { .. })
-            | Command::Transparency(
-                TransparencyCommand::Pins { .. } | TransparencyCommand::Audit { .. },
-            )
-            | Command::Logout {
-                selector: None,
-                all: false,
-            } => {}
-            _ => {
-                return Err(CliError::Usage(
-                    "--identity is not supported with this command or flag combination".to_owned(),
-                ));
-            }
-        }
-    }
-    Ok(())
+    let uses_saved_identity = match command {
+        // Registering makes the identity that later commands name.
+        Command::Register { .. } => false,
+        Command::Restore { inspect: false, .. }
+        | Command::Fs(_)
+        | Command::Transparency(TransparencyCommand::Pins { .. })
+        | Command::Logout {
+            selector: None,
+            all: false,
+        } => true,
+        _ => is_online(command),
+    };
+    refuse_if(
+        p.global.identity.is_some() && !uses_saved_identity,
+        "--identity is not supported with this command or flag combination",
+    )
 }
 
 /// Refuses the command line with `message` when `refused` holds.

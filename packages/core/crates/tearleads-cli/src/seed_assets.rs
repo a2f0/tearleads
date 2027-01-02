@@ -6,9 +6,12 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use tearleads_engine::seed::SeedError;
-use tearleads_engine::seed::spec::SeedAssetSource;
+use tearleads_engine::seed::spec::{
+    LoadedContinuityAssets, SeedAssetSource, load_continuity_assets,
+};
 
 use crate::error::CliError;
+use crate::trace::Tracer;
 
 /// Environment variable overriding the Continuity dataset directory.
 pub(crate) const CONTINUITY_DIR_ENV: &str = "TEARLEADS_CONTINUITY_DIR";
@@ -44,6 +47,21 @@ impl FsSeedAssetSource {
             ))
         })?;
         Ok(Self { root: canonical })
+    }
+
+    /// Discovers the Continuity dataset as [`Self::discover`] does, and reads it.
+    ///
+    /// # Errors
+    /// Returns [`CliError`] if there is no dataset, or if it is damaged.
+    pub(crate) fn load(
+        explicit: Option<&Path>,
+        tracer: &Tracer,
+    ) -> Result<(Self, LoadedContinuityAssets), CliError> {
+        let mut source = Self::discover(explicit)?;
+        let assets = tracer.span("load Continuity dataset", || {
+            load_continuity_assets(&mut source).map_err(CliError::from)
+        })?;
+        Ok((source, assets))
     }
 
     /// Discovers the Continuity dataset using (in order):
