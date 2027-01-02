@@ -44,6 +44,17 @@ fn history_viewer_causal_ordering_view_diff_and_hostile_clock_skew()
     assert_eq!(stops.first().map(|s| s.peer_id), Some(10));
     assert_eq!(stops.get(1).map(|s| s.peer_id), Some(20));
 
+    // Without a dependency the recorded time decides, not the peer's number.
+    let doc_c = create_document_with_peer_id(30)?;
+    doc_c.get_text("text").insert(0, "Earlier")?;
+    doc_c.commit_with(CommitOptions::new().timestamp(200));
+    import_updates(&doc_c, &[u1.as_slice()])?;
+    let peers: Vec<_> = order_history_stops(&doc_c)?
+        .iter()
+        .map(|s| s.peer_id)
+        .collect();
+    assert_eq!(peers, [30, 10]);
+
     let mut viewer = DocumentHistoryViewer::from_doc(merged)?;
     let empty_view = viewer.view_at(-1)?;
     assert_eq!(empty_view.text, "");

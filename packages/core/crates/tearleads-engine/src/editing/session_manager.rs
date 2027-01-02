@@ -429,7 +429,8 @@ impl DocumentSessionManager {
         Ok(session.snapshot(queued_update_id, slice_changes))
     }
 
-    /// Like [`Self::flush_session`], recording `at_ms` for idle FTS5 flush scheduling.
+    /// Stores the edits that a session has not stored yet, as one queued update.
+    /// Records `at_ms` for idle FTS5 flush scheduling.
     ///
     /// # Errors
     /// Returns [`EditingError`] if the session is not open, read-only, or SQLite fails.

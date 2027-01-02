@@ -65,8 +65,7 @@ The two destinations are distinct, and each replay completes before another
 begins. Read sets abstract membership while `readSummary` models a separately
 loaded preferred placement. Production emits explicit placement metadata for
 creates, identity changes, and structural relinks, including those that keep the
-same preferred container. Reconciliation reads capture a local write revision in
-`load_container_delta`; `apply_reconciled` refuses a delta if a write or runtime
-reset intervened and schedules a fresh local read. This model does not claim
-liveness without network recovery or authority, or model arbitrary later moves
-by other devices.
+same preferred container. The view publishes what each pass read, and a change
+during a pass asks for one more, so the last read starts after the last write.
+This model does not claim liveness without network recovery or authority, or
+model arbitrary later moves by other devices.

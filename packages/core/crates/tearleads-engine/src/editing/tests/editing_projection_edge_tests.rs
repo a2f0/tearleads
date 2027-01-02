@@ -122,6 +122,10 @@ fn metadata_tail_rows_preserved_by_primary_doc_container_load_and_recovery()
     let record = get_container(&mut conn, "c-tail")?.ok_or("missing container")?;
     let node = container_node_from_record(&mut conn, &record)?;
     assert_eq!(node.primary_document_id.as_deref(), Some("srv-1"));
+    assert!(node.metadata_ready);
+    insert_container(&mut conn, "c-unread", "org-1", "Unread")?;
+    let unread = get_container(&mut conn, "c-unread")?.ok_or("missing container")?;
+    assert!(!container_node_from_record(&mut conn, &unread)?.metadata_ready);
 
     // 2. set_container_primary_document with SAME peer_id (801) reconstructs tail,
     // preserves "icon", advances past peer 801's counter, and wins LWW with "srv-2"!

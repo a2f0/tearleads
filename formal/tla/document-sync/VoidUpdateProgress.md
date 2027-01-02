@@ -214,7 +214,7 @@ again (after an upgrade or a replaced state) would accept while a device
 judging in server order voided it. [PeerOwnership](./PeerOwnership.md) models
 that rule.
 
-History verification (`verify_remote_history_against_local`, #2970) has no
+History verification (`compare_local_and_signed_docs`, #2970) has no
 action in the model, and prose is enough for it. Each of its pages reads raw
 history in a `history` window. The process outliving that window clears no
 attempt, and the process dying in it leaves a row the next claim deletes

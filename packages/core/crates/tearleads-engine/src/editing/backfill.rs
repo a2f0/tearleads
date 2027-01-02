@@ -1,5 +1,5 @@
 //! Bounded incremental FTS5 search, calendar, and container-search lazy
-//! backfill coordinator (`run_index_backfill_batch`).
+//! backfill ([`run_index_backfill_batch_with_cursor`]).
 
 use tearleads_client::persistence::projections::{
     DOCUMENT_SEARCH_MAX_TITLE_CHARS, normalize_document_search_text,
@@ -40,8 +40,7 @@ use super::local_projection_queries::{col_str, query_rows};
 /// `BACKFILL_BATCH_SIZE` (`16`).
 pub const DEFAULT_BACKFILL_BATCH_LIMIT: usize = 16;
 
-/// Result returned by [`run_index_backfill_batch`] and
-/// [`run_index_backfill_batch_with_cursor`].
+/// Result returned by [`run_index_backfill_batch_with_cursor`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IndexBackfillBatchResult {
     /// Number of stale/missing documents rebuilt in this batch.

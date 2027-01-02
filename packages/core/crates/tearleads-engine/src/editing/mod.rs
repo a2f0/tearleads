@@ -1,7 +1,7 @@
 //! Interactive CRDT document editing sessions across all 26 kinds, document
-//! history timeline replay / founding-update inspection / scratch verification
-//! / field & text blame, bounded FTS5/calendar/container lazy backfill, and
-//! device-first local projection coordination.
+//! history timeline replay / founding-update inspection / verification / field
+//! & text blame, bounded FTS5/calendar/container lazy backfill, and local
+//! changes of folders.
 
 /// Bounded incremental FTS5 search, calendar, and container-search lazy backfill.
 pub mod backfill;
