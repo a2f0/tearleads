@@ -20,8 +20,12 @@ class FakeDirectory {
 
   async getFileHandle(name: string, options?: FileSystemGetFileOptions) {
     const { files } = this;
-    if (!files.has(name) && !options?.create) {
-      throw new DOMException("File not found", "NotFoundError");
+    if (!files.has(name)) {
+      if (!options?.create) {
+        throw new DOMException("File not found", "NotFoundError");
+      }
+      // A browser creates the empty file here, not when it is written.
+      files.set(name, new Uint8Array());
     }
     return {
       async createWritable() {
@@ -50,8 +54,8 @@ class FakeDirectory {
   }
 
   async removeEntry(name: string): Promise<void> {
-    if (!this.files.delete(name)) {
-      throw new DOMException("File not found", "NotFoundError");
+    if (!this.files.delete(name) && !this.directories.delete(name)) {
+      throw new DOMException("Entry not found", "NotFoundError");
     }
   }
 }

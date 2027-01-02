@@ -70,7 +70,7 @@ async function change(kind: Kind, setup: Setup = {}, engineBacked = false) {
   });
   const loadTarget = () => {
     steps.push("target");
-    setup.onTarget?.(action.refs);
+    setup.onTarget?.(refs);
   };
   const repository = {
     findKeyPackage: async () => {
@@ -92,23 +92,27 @@ async function change(kind: Kind, setup: Setup = {}, engineBacked = false) {
     skipLegacyDatabaseBootstrap: engineBacked,
     tearleads,
   };
-  const switching = renderSwitchLocalIdentityAction(host);
-  const importing = renderImportLocalIdentityAction({
-    ...host,
-    identityKeys: {
-      checkPackage: (keyPackage) => {
-        loadTarget();
-        return testEngineIdentityKeys.checkPackage(keyPackage);
+  const renderAction = () => {
+    if (kind === "switch") {
+      const { refs, switchIdentity } = renderSwitchLocalIdentityAction(host);
+      return { refs, run: () => switchIdentity(setup.to ?? TARGET) };
+    }
+    const { importIdentity, refs } = renderImportLocalIdentityAction({
+      ...host,
+      identityKeys: {
+        checkPackage: (keyPackage) => {
+          loadTarget();
+          return testEngineIdentityKeys.checkPackage(keyPackage);
+        },
       },
-    },
-  });
-  const action = kind === "switch" ? switching : importing;
-  setup.prepare?.(action.refs);
-  const answer = await (kind === "switch"
-    ? switching.switchIdentity(setup.to ?? TARGET)
-    : importing.importIdentity(target));
+    });
+    return { refs, run: () => importIdentity(target) };
+  };
+  const { refs, run } = renderAction();
+  setup.prepare?.(refs);
+  const answer = await run();
   const active = tearleads.identity.signingFingerprint;
-  return { active, answer, client, errors, logs, refs: action.refs, steps };
+  return { active, answer, client, errors, logs, refs, steps };
 }
 
 const NOTHING = { active: CURRENT, errors: [], logs: [], steps: [] };
