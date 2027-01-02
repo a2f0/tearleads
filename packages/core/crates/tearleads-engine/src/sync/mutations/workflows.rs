@@ -17,8 +17,7 @@ use super::ack_persist::{
 };
 use super::ack_verify::{ContainerMutationAckWire, parse_and_verify_container_mutation_ack};
 use super::ancestor_repair::{
-    RotationLeaf, fetch_single_container_projection, projection_for_rotation,
-    projection_with_current_ancestors,
+    RotationLeaf, projection_for_rotation, projection_with_current_ancestors,
 };
 use super::carried_rekeys::{CarriedRekeyPorts, submit_rotation_carrying_descendants};
 use super::plan_helpers::read_projection_leaf_wire;
@@ -51,7 +50,7 @@ pub struct RotatedContainerResult {
 }
 
 tearleads_core::debug_fields! { |it| RotatedContainerResult {
-    container_id = it.ack.primary.container_id, carried_count = it.ack.carried_rekeys.len(),
+    container_id = it.ack.primary.head.container_id, carried_count = it.ack.carried_rekeys.len(),
     container_key_epoch_id, container_kek: "[REDACTED]", ..
 } }
 
@@ -165,13 +164,7 @@ where
                     && attempt == ShareAttempt::Initial =>
             {
                 attempt = ShareAttempt::AfterAncestor409;
-                current_projection = fetch_single_container_projection(
-                    ports.storage,
-                    ports.client,
-                    ports.held_citations,
-                    container_id,
-                    ctx,
-                )?;
+                current_projection = ports.fetch_container(container_id, ctx)?;
             }
             Err(err) => return Err(err),
         }
@@ -200,7 +193,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let accepted = ctx.accept_held_on_lane(ports, Cow::Borrowed(projection.as_raw()))?;
+    let accepted = ports.accept_held(Cow::Borrowed(projection.as_raw()), ctx)?;
     let leaf = RotationLeaf::AncestorsOnly;
     let projection = projection_for_rotation(ports, accepted, leaf, ctx, known_keks)?;
     let checkpoints = ctx.load_checkpoints(ports.storage)?;
@@ -246,7 +239,7 @@ where
         .container_id
         .to_owned();
     let outdated = || SyncError::RecipientBehind(Recipient::Folder(container_id.clone()));
-    let accepted = ctx.accept_held_on_lane(ports, Cow::Borrowed(projection.as_raw()))?;
+    let accepted = ports.accept_held(Cow::Borrowed(projection.as_raw()), ctx)?;
     if matches!(accepted, Cow::Owned(_)) {
         return Err(outdated());
     }

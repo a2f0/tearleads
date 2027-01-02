@@ -79,7 +79,7 @@ fn create_container_with_metadata_document_verifies_and_persists_atomically() {
         )
         .unwrap()
     };
-    assert_eq!(created.ack.container.container_id, "ctr-child");
+    assert_eq!(created.ack.container.head.container_id, "ctr-child");
     assert_eq!(created.ack.metadata_document.id, "doc-meta-child");
     verify_created_container_and_persistence(
         &mut env.db,
@@ -193,7 +193,10 @@ fn verify_created_container_and_persistence(
         .unwrap()
         .unwrap();
     let row = get_container(db, "ctr-child").unwrap().unwrap();
-    assert_eq!(cp_ctr.manifest_hash, created.ack.container.manifest_hash);
+    assert_eq!(
+        cp_ctr.manifest_hash,
+        created.ack.container.head.manifest_hash
+    );
     assert_eq!(
         cp_doc.manifest_hash,
         created.ack.metadata_document.manifest_hash
@@ -312,7 +315,7 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
         )
         .unwrap()
     };
-    assert_eq!(share_ack.manifest_epoch, 2);
+    assert_eq!(share_ack.head.manifest_epoch, 2);
     assert!(
         http.requests[0]
             .url
@@ -442,7 +445,7 @@ fn verify_group_share_and_bob_revoke(
     )
     .unwrap();
     shared_proj["path"] = json!([share_bundle]);
-    shared_proj["containerKeks"][0]["accessManifestHash"] = json!(share_ack.manifest_hash);
+    shared_proj["containerKeks"][0]["accessManifestHash"] = json!(share_ack.head.manifest_hash);
     shared_proj["containerKeks"][0]["containerManifestHistory"] =
         json!([root.writer_projection["path"][0].clone()]);
     shared_proj["containerKeks"][0]["keyTargetHash"] =
@@ -471,7 +474,7 @@ fn verify_group_share_and_bob_revoke(
         )
         .unwrap()
     };
-    assert_eq!(revoked.ack.primary.manifest_epoch, 3);
+    assert_eq!(revoked.ack.primary.head.manifest_epoch, 3);
     assert_eq!(revoked.ack.primary.container_kek.container_key_epoch, 2);
     let rev_sent = http_rev.requests[0].body.clone().unwrap();
     let wraps = rev_sent["wraps"].as_array().unwrap();

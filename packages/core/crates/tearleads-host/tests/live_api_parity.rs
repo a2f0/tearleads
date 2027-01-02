@@ -42,7 +42,7 @@ use tearleads_engine::sync::mutations::workflows::{
     create_container, rekey_container, share_container,
 };
 use tearleads_engine::sync::mutations::workflows_move_recite::{
-    MovedContainerOutcome, move_container,
+    MoveMode, MovedContainerOutcome, move_container,
 };
 
 use self::harness::{LiveClient, NOW_ISO, load_provision_data};
@@ -166,8 +166,8 @@ fn live_api_02_containers_create_share_move_and_rekey() {
     let folder_a = create_child(&mut alice, root_proj.projection.clone());
     let folder_b = create_child(&mut alice, root_proj.projection);
     let sub = create_child(&mut alice, folder_a.writer_projection.clone());
-    let sub_id = sub.ack.container.container_id.clone();
-    let folder_b_id = folder_b.ack.container.container_id.clone();
+    let sub_id = sub.ack.container.head.container_id.clone();
+    let folder_b_id = folder_b.ack.container.head.container_id.clone();
 
     // Move Sub from Folder A to Folder B via real POST /containers/{id}/move!
     let moved = {
@@ -192,7 +192,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(
                 &folder_b.writer_projection,
             ),
-            false,
+            MoveMode::Direct,
             &ctx,
             &mut known,
         )
@@ -247,7 +247,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
     // Create Grandchild under Sub and share Grandchild directly with Bob so Sub sits
     // on a granted path below Folder B -> rotating Folder B must carry Sub!
     let grandchild = create_child(&mut alice, fresh_sub_proj.projection);
-    let grandchild_id = grandchild.ack.container.container_id.clone();
+    let grandchild_id = grandchild.ack.container.head.container_id.clone();
     {
         let mut client = alice
             .engine
@@ -313,7 +313,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
         out
     };
     assert_eq!(rotated.ack.carried_rekeys.len(), 1);
-    assert_eq!(rotated.ack.carried_rekeys[0].container_id, sub_id);
+    assert_eq!(rotated.ack.carried_rekeys[0].head.container_id, sub_id);
 
     // Bob verifies rotated Folder B & recovers historical KEK log!
     let bob_verified_b2 = {

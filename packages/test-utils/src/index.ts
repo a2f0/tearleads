@@ -4,6 +4,7 @@ export {
 } from "./builtArtifactGuards";
 export { createTestUser, type TestUser } from "./createTestUser";
 export { readEngineWasm } from "./engineWasmGuard";
+export { installFakeOpfs } from "./fakeOpfs";
 export {
   createMemberIdentityCommitmentTraceRecorder,
   MEMBER_IDENTITY_BUNDLE_VARIANTS,

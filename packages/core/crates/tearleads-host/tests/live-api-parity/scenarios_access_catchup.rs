@@ -26,6 +26,7 @@ fn create_subfolder(alice: &mut LiveClient, parent_id: &str) -> String {
         .create_child_container(parent_proj)
         .ack
         .container
+        .head
         .container_id
 }
 

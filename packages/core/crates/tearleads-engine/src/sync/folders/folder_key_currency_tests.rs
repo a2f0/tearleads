@@ -10,8 +10,8 @@ use tearleads_core::hash::sha256_bytes;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::{
-    create_container, move_container, rebase_container_writer_projection, rekey_container,
-    revoke_container,
+    MoveMode, create_container, move_container, rebase_container_writer_projection,
+    rekey_container, revoke_container,
 };
 use crate::sync::tests::sync_container_query_helpers::share_container_with_writer;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
@@ -319,7 +319,7 @@ fn change_key(
             &mut lane,
             crate::sync::mutations::ContainerProjectionWire::from_wire(child),
             crate::sync::mutations::ContainerProjectionWire::from_wire(above),
-            false,
+            MoveMode::Direct,
             &ctx,
             keks,
         )

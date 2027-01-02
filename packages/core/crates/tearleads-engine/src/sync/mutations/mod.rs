@@ -51,9 +51,9 @@ pub mod move_intent_replay;
 mod plan_create;
 mod plan_create_assemble;
 mod plan_delete;
+mod plan_document;
 pub(crate) mod plan_helpers;
 mod plan_kek_rotate;
-mod plan_metadata_doc;
 mod plan_move_recite;
 mod plan_rekey;
 mod plan_revoke;
@@ -147,9 +147,10 @@ pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
 pub(crate) use self::plan_create::{
     build_child_container_create_plan, build_root_container_create_plan,
 };
-pub use self::plan_metadata_doc::MetadataDocumentCreatePlan;
+pub use self::plan_document::DocumentCreatePlan;
 #[cfg(test)]
-pub(crate) use self::plan_metadata_doc::build_metadata_document_create_plan;
+pub(crate) use self::plan_document::build_metadata_document_create_plan;
+pub(crate) use self::plan_document::build_new_document_plan;
 #[cfg(test)]
 pub(crate) use self::plan_move_recite::build_container_move_plan;
 pub use self::plan_move_recite::{AppliedContainerMove, ContainerRecitePlan, MovePlanOutcome};
@@ -183,7 +184,7 @@ pub use self::wire_types::{
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
     CODE_CONTAINER_MUTATION_STATE_STALE, CODE_CONTAINER_PATH_TOO_DEEP,
     CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ContainerCreateWithMetadataAck,
-    ContainerMutationAck, ContainerMutationKekAck, ContainerMutationPlanHead, ContainerReciteAck,
+    ContainerHeadAck, ContainerMutationAck, ContainerMutationKekAck, ContainerMutationPlanHead,
     ContainerRotationAck, MAX_CONTAINER_PATH_LENGTH, MAX_CONTAINER_RECITATION_EPOCH,
     MAX_INLINE_CONTAINER_REKEYS, MAX_RECITES_PER_PASS, MAX_ROTATION_CONTAINER_REKEYS,
     MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
@@ -195,10 +196,10 @@ pub use self::workflows::{
     create_container, rekey_container, revoke_container, share_container,
 };
 pub use self::workflows_move_recite::{
-    MovedContainerOutcome, move_container, recite_container, recite_held_descendants,
-    recite_held_pinned_descendants, recite_pinned_descendants_best_effort, replay_move_container,
-    rotation_changed_ids,
+    MoveMode, MovedContainerOutcome, move_container, recite_container, recite_held_descendants,
+    recite_held_pinned_descendants, recite_pinned_descendants_best_effort, rotation_changed_ids,
 };
+pub use self::workflows_recite_pinned::PinnedReciteScope;
 pub use self::wraps::{
     CallerUnwrapKeys, ParentContainerWrapTarget, assert_author_access_on_projection,
     assert_parent_public_key_matches_held_kek, build_container_group_wrap,

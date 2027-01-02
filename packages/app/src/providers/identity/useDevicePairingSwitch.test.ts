@@ -121,7 +121,7 @@ test("switchActiveIdentity rolls back to the previous identity and session on Tw
   const readyDbs: string[] = [];
 
   const { result } = renderPairingAndRecoveryActions({
-    clearDatabase: () => undefined,
+    clearDatabase: () => readyDbs.push("cleared"),
     ensureIdentityDatabaseReady: async (fp) => {
       readyDbs.push(fp);
     },
@@ -138,7 +138,13 @@ test("switchActiveIdentity rolls back to the previous identity and session on Tw
     }),
   ).rejects.toBeInstanceOf(TwoFactorLoginError);
   expect(mockSdk.getLiveFingerprint()).toBe(oldFingerprint);
-  expect(readyDbs).toEqual([newFingerprint, oldFingerprint]);
+  // The new account's database is closed before the previous one opens again.
+  expect(readyDbs).toEqual([
+    "cleared",
+    newFingerprint,
+    "cleared",
+    oldFingerprint,
+  ]);
   expect(setActive).toHaveBeenCalledWith(oldFingerprint);
   expect(mockSdk.restoredSessions.at(-1)).toMatchObject({
     authToken: "old-token",
@@ -158,7 +164,13 @@ test("switchActiveIdentity rolls back to the previous identity and session on Tw
     status: "unavailable",
   });
   expect(mockSdk.getLiveFingerprint()).toBe(oldFingerprint);
-  expect(readyDbs).toEqual([newFingerprint, oldFingerprint]);
+  // The new account's database is closed before the previous one opens again.
+  expect(readyDbs).toEqual([
+    "cleared",
+    newFingerprint,
+    "cleared",
+    oldFingerprint,
+  ]);
 });
 
 test("switchActiveIdentity restores the previous identity if clearing keys fails mid-teardown", async () => {
@@ -202,4 +214,57 @@ test("switchActiveIdentity restores the previous identity if clearing keys fails
     isAuthenticated: true,
     userId: "u-old",
   });
+});
+
+test("a switch that can't store the previous session leaves that identity alone", async () => {
+  const oldFingerprint = "7".repeat(64);
+  const cleared = mock(() => undefined);
+  const mockSdk = createMockPairingSwitchTearleads({
+    finishPairing: async () => ({ reason: "", status: "unavailable" }),
+    oldFingerprint,
+    onSetKeyPairs: cleared,
+  });
+  const { result } = renderPairingAndRecoveryActions({
+    clearDatabase: cleared,
+    ensureIdentityDatabaseReady: async () => cleared(),
+    persistLocalIdentity: async () => undefined,
+    persistSessionBeforeIdentityTransition: async () => {
+      throw new Error("Session not stored");
+    },
+    tearleads: mockSdk.tearleads,
+  });
+
+  await expect(
+    result.current.completeDevicePairing("pairing-1", "8".repeat(64), {
+      switchActiveIdentity: true,
+    }),
+  ).rejects.toThrow("Session not stored");
+  expect(mockSdk.getLiveFingerprint()).toBe(oldFingerprint);
+  expect(cleared).not.toHaveBeenCalled();
+});
+
+test("a rollback stops as soon as a newer identity change has started", async () => {
+  const generationIdRef = { current: 1 };
+  let clears = 0;
+  const mockSdk = createMockPairingSwitchTearleads({
+    finishPairing: async () => ({ reason: "", status: "unavailable" }),
+    oldFingerprint: "7".repeat(64),
+    onSetKeyPairs: () => {
+      clears += 1;
+      if (clears === 2) generationIdRef.current += 1;
+    },
+  });
+  const { result } = renderPairingAndRecoveryActions({
+    ensureIdentityDatabaseReady: async () => undefined,
+    generationIdRef,
+    persistLocalIdentity: async () => undefined,
+    tearleads: mockSdk.tearleads,
+  });
+
+  await result.current.completeDevicePairing("pairing-1", "8".repeat(64), {
+    switchActiveIdentity: true,
+  });
+  expect(clears).toBe(2);
+  expect(mockSdk.getLiveFingerprint()).toBeNull();
+  expect(mockSdk.tearleads.identity.importKeyPackage).not.toHaveBeenCalled();
 });

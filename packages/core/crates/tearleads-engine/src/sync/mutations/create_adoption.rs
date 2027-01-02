@@ -234,10 +234,10 @@ fn settle_created_container<S: StoragePort + ?Sized>(
             container_id: &container_id,
             expected_id: &intent.id,
             expected_updated_at: &intent.updated_at,
-            remote_container_id: &created.ack.container.container_id,
+            remote_container_id: &created.ack.container.head.container_id,
             remote_metadata_document_id: &created.ack.metadata_document.id,
             remote_metadata_access_state_hash: &created.ack.metadata_document.manifest_hash,
-            server_timestamp: &created.ack.container.created_at,
+            server_timestamp: &created.ack.container.head.created_at,
             now_iso,
             adoption_placement: None,
         },
@@ -292,7 +292,10 @@ where
         now_iso,
     ) {
         Ok(pair) => pair,
-        Err(err) => return park_or_propagate_create_error(ports.storage, intent, err, now_iso),
+        Err(err) => {
+            park_or_propagate_intent_http_error(ports.storage, intent, err, now_iso)?;
+            return Ok(ContainerCreateReplayOutcome::Parked);
+        }
     };
     let mut create_res = submit_container_create(
         ports,
@@ -319,7 +322,10 @@ where
             now_iso,
         ) {
             Ok(pair) => pair,
-            Err(err) => return park_or_propagate_create_error(ports.storage, intent, err, now_iso),
+            Err(err) => {
+                park_or_propagate_intent_http_error(ports.storage, intent, err, now_iso)?;
+                return Ok(ContainerCreateReplayOutcome::Parked);
+            }
         };
         create_res = submit_container_create(
             ports,
@@ -404,7 +410,10 @@ where
             try_adopt_existing_container_create(ports, container, intent, now_iso)
         }
         SyncError::HeldByPlace => Ok(ContainerCreateReplayOutcome::Parked),
-        other => park_or_propagate_create_error(ports.storage, intent, other, now_iso),
+        other => {
+            park_or_propagate_intent_http_error(ports.storage, intent, other, now_iso)?;
+            Ok(ContainerCreateReplayOutcome::Parked)
+        }
     }
 }
 
@@ -441,23 +450,6 @@ fn park_path_too_deep_create<S: StoragePort + ?Sized>(
         "path_too_deep",
         "Folder depth exceeds maximum server path length",
         Some(&depth_hold),
-        now_iso,
-    )?;
-    Ok(ContainerCreateReplayOutcome::Parked)
-}
-
-fn park_or_propagate_create_error<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    intent: &LocalIntentRecord,
-    err: SyncError,
-    now_iso: &str,
-) -> Result<ContainerCreateReplayOutcome, SyncError> {
-    let _ = park_or_propagate_intent_http_error(
-        storage,
-        LocalIntentLane::ContainerCreate,
-        intent,
-        err,
-        "write_access_denied",
         now_iso,
     )?;
     Ok(ContainerCreateReplayOutcome::Parked)

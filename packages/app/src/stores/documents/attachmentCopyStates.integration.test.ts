@@ -5,9 +5,9 @@ import {
   localAttachmentStorageKey,
 } from "@tearleads/client-sdk/engine-workflows";
 import { sha256Hex } from "@tearleads/crypto";
+import { engineWithDispatch } from "../../../test/helpers/engine/engineWith";
 import {
   createNoteVault,
-  engineWithDispatch,
   type NoteVault,
 } from "../../../test/helpers/noteVault";
 

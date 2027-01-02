@@ -1,23 +1,24 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type {
   RemoveUserDeviceOutcome,
   RenameUserDeviceOutcome,
   Tearleads,
   UserDeviceSummary,
 } from "@tearleads/client-sdk";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import {
-  cleanupIdentityManagerTestEnvironment,
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-  TestWebSocket,
-} from "../../../../test/helpers/identity/identityManagerTestRuntime";
-import "../../../../test/helpers/msw/server";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+  act,
+  fireEvent,
+  type RenderResult,
+  waitFor,
+} from "@testing-library/react";
+import { createDeferred } from "../../../../test/helpers/deferred";
+import {
+  isolateIdentityRuntime,
+  renderInIdentityRuntime,
+} from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import { IdentityManagerDevicesSection } from "./IdentityManagerDevicesSection";
 
-const TEST_HOST_CONFIG = createIdentityManagerHostConfig();
-const originalWebSocket = globalThis.WebSocket;
+isolateIdentityRuntime();
 
 const laptop: UserDeviceSummary = {
   addedAt: "2026-12-04T01:00:00.000Z",
@@ -27,60 +28,40 @@ const laptop: UserDeviceSummary = {
   label: "Old laptop",
 };
 
-beforeEach(() => {
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
-});
-
-afterEach(async () => {
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  await cleanupIdentityManagerTestEnvironment();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-/** A promise the test settles, standing in for a commit still in flight. */
-function deferred<T>() {
-  let settle: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((resolve) => {
-    settle = resolve;
-  });
-  return { promise, settle };
-}
-
 /**
  * Renders the section over an SDK whose list answers `listed()` and counts its
  * reads, so a test can see the list read again.
  */
-function renderSection(
+async function renderSection(
   listed: () => UserDeviceSummary[],
   stub: (sdk: Tearleads) => void,
 ) {
   const reads = { count: 0 };
-  const view = render(
-    <IdentityManagerTestRuntime
-      hostConfig={TEST_HOST_CONFIG}
-      onTearleadsReady={(sdk) => {
+  const { view } = await renderInIdentityRuntime(
+    <IdentityManagerDevicesSection />,
+    {
+      onSdk: (sdk) => {
         spyOn(sdk, "requestWebSocketTicket").mockResolvedValue(null);
         spyOn(sdk.devices, "list").mockImplementation(async () => {
           reads.count += 1;
           return listed();
         });
         stub(sdk);
-      }}
-    >
-      <IdentityManagerDevicesSection />
-    </IdentityManagerTestRuntime>,
+      },
+    },
   );
   return { reads, view };
 }
 
-function saveButton(view: ReturnType<typeof render>): HTMLButtonElement {
+function saveButton(view: RenderResult): HTMLButtonElement {
   return view.getByRole("button", { name: "Save" }) as HTMLButtonElement;
 }
 
 test("renames once per submit, only when the name changes, and rereads a removed device", async () => {
   let devices = [laptop];
   const renames: Array<string | null> = [];
-  const pending = deferred<RenameUserDeviceOutcome>();
-  const { reads, view } = renderSection(
+  const pending = createDeferred<RenameUserDeviceOutcome>();
+  const { reads, view } = await renderSection(
     () => devices,
     (sdk) => {
       spyOn(sdk.devices, "rename").mockImplementation((_deviceId, label) => {
@@ -124,7 +105,7 @@ test("renames once per submit, only when the name changes, and rereads a removed
   const readsBefore = reads.count;
   devices = [];
   await act(async () => {
-    pending.settle({ status: "not_active" });
+    pending.resolve({ status: "not_active" });
   });
   await waitFor(() => {
     expect(view.getByText("No active devices found.")).toBeTruthy();
@@ -137,7 +118,7 @@ test("renames once per submit, only when the name changes, and rereads a removed
 });
 
 /** Removes the listed laptop, and confirms it. */
-async function removeOldLaptop(view: ReturnType<typeof render>) {
+async function removeOldLaptop(view: RenderResult) {
   await waitFor(() => {
     expect(view.getByText("Old laptop")).toBeTruthy();
   });
@@ -150,8 +131,8 @@ async function removeOldLaptop(view: ReturnType<typeof render>) {
 test("removes once per confirm and rereads a device already removed", async () => {
   let devices = [laptop];
   const removals: string[] = [];
-  const pending = deferred<RemoveUserDeviceOutcome>();
-  const { reads, view } = renderSection(
+  const pending = createDeferred<RemoveUserDeviceOutcome>();
+  const { reads, view } = await renderSection(
     () => devices,
     (sdk) => {
       spyOn(sdk.devices, "remove").mockImplementation((deviceId) => {
@@ -180,7 +161,7 @@ test("removes once per confirm and rereads a device already removed", async () =
   const readsBefore = reads.count;
   devices = [];
   await act(async () => {
-    pending.settle({ status: "not_active" });
+    pending.resolve({ status: "not_active" });
   });
   await waitFor(() => {
     expect(view.getByText("No active devices found.")).toBeTruthy();
@@ -198,7 +179,7 @@ for (const [name, canList] of [
 ] as const) {
   test(`a removal without an answer says what happens next, ${name}`, async () => {
     let listed = () => [laptop];
-    const { view } = renderSection(
+    const { view } = await renderSection(
       () => listed(),
       (sdk) => {
         spyOn(sdk.devices, "remove").mockImplementation(async () => {
@@ -226,7 +207,7 @@ for (const [name, canList] of [
 
 test("a platform save that finds the device gone reads the list again", async () => {
   let devices = [laptop];
-  const { reads, view } = renderSection(
+  const { reads, view } = await renderSection(
     () => devices,
     (sdk) => {
       spyOn(sdk.devices, "updateDescriptor").mockImplementation(async () => {
@@ -256,8 +237,8 @@ test("a platform save that finds the device gone reads the list again", async ()
 });
 
 test("a rename that finishes after the section unmounts changes nothing", async () => {
-  const pending = deferred<RenameUserDeviceOutcome>();
-  const { reads, view } = renderSection(
+  const pending = createDeferred<RenameUserDeviceOutcome>();
+  const { reads, view } = await renderSection(
     () => [laptop],
     (sdk) => {
       spyOn(sdk.devices, "rename").mockReturnValue(pending.promise);
@@ -276,14 +257,14 @@ test("a rename that finishes after the section unmounts changes nothing", async 
   const readsBefore = reads.count;
   view.unmount();
   await act(async () => {
-    pending.settle({ label: "Work laptop", status: "renamed" });
+    pending.resolve({ label: "Work laptop", status: "renamed" });
   });
   // A rename still current would read the list again.
   expect(reads.count).toBe(readsBefore);
 });
 
 test("a commit that throws shows why and leaves the row editable", async () => {
-  const { view } = renderSection(
+  const { view } = await renderSection(
     () => [laptop],
     (sdk) => {
       spyOn(sdk.devices, "remove").mockRejectedValue(new Error("Network down"));

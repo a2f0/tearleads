@@ -4,8 +4,8 @@ use serde_json::Value;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::mutations::{
-    ContainerMutationAck, ContainerRotationAck, recite_pinned_descendants_best_effort,
-    revoke_container, rotation_changed_ids,
+    ContainerMutationAck, ContainerRotationAck, PinnedReciteScope,
+    recite_pinned_descendants_best_effort, revoke_container, rotation_changed_ids,
 };
 
 use crate::containers::commands_remote_containers::{
@@ -71,14 +71,17 @@ pub(crate) fn execute_revoke<H: EngineHostCallbacks>(
         env.storage,
         env.client,
         env.rng,
-        &env.ctx.author.organization_id,
-        &changed,
+        &PinnedReciteScope::below(&env.ctx.author.organization_id, &changed),
         env.ctx,
     )?;
-    let mut evict_container_ids =
-        tearleads_core::canonical::StringSet::from_iter([rot.ack.primary.container_id.clone()]);
+    let mut evict_container_ids = tearleads_core::canonical::StringSet::from_iter([rot
+        .ack
+        .primary
+        .head
+        .container_id
+        .clone()]);
     for carried in &rot.ack.carried_rekeys {
-        let _ = evict_container_ids.insert(carried.container_id.clone());
+        let _ = evict_container_ids.insert(carried.head.container_id.clone());
     }
     for cid in recited_ids {
         let _ = evict_container_ids.insert(cid);
@@ -91,7 +94,7 @@ pub(crate) fn execute_revoke<H: EngineHostCallbacks>(
     let cache_update = MutationCacheUpdate {
         evict_container_ids,
         prime_projection: Some((
-            rot.ack.primary.container_id.clone(),
+            rot.ack.primary.head.container_id.clone(),
             rot.writer_projection.clone(),
         )),
     };
@@ -122,16 +125,16 @@ pub(crate) fn encode_rotation_result(
 
 pub(crate) fn encode_mutation_ack(ack: &ContainerMutationAck) -> Value {
     tearleads_engine::json_obj! {
-        "bundleDigest": &ack.bundle_digest,
-        "containerId": &ack.container_id,
-        "organizationId": &ack.organization_id,
-        "parentId": &ack.parent_id,
-        "systemSlot": &ack.system_slot,
-        "manifestEpoch": ack.manifest_epoch,
-        "manifestHash": &ack.manifest_hash,
-        "eventHash": &ack.event_hash,
-        "createdAt": &ack.created_at,
-        "updatedAt": &ack.updated_at,
+        "bundleDigest": &ack.head.bundle_digest,
+        "containerId": &ack.head.container_id,
+        "organizationId": &ack.head.organization_id,
+        "parentId": &ack.head.parent_id,
+        "systemSlot": &ack.head.system_slot,
+        "manifestEpoch": ack.head.manifest_epoch,
+        "manifestHash": &ack.head.manifest_hash,
+        "eventHash": &ack.head.event_hash,
+        "createdAt": &ack.head.created_at,
+        "updatedAt": &ack.head.updated_at,
         "containerKek": tearleads_engine::json_obj! {
             "containerKeyEpoch": ack.container_kek.container_key_epoch,
             "containerKeyEpochId": &ack.container_kek.container_key_epoch_id,
