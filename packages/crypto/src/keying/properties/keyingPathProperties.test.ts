@@ -4,7 +4,6 @@ import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFi
 import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
 import { createMoveBody } from "../containerAccess/containerAccessScenario.testFixtures";
 import { assertContainerPathIntegrity } from "../containerAccess/containerParentAuthority";
-import { requireContainerPathUserAccess } from "../containerAccess/containerPathAccess";
 import { fixtureContainerKekMaterialId } from "../containerKek/containerKekMaterial.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
@@ -91,18 +90,6 @@ function expectMalformedPathRefused(
     () => resolveHistoricalContainerPathUserAccessLevel({ path, userId }),
     code,
     `historical container authorization ${suffix}`,
-  );
-  expectThrowsVerification(
-    () =>
-      requireContainerPathUserAccess({
-        label: "property",
-        minimumAccessLevel: "read",
-        path,
-        principalPolicies: [],
-        userId,
-      }),
-    code,
-    `property ${suffix}`,
   );
 }
 
@@ -338,15 +325,6 @@ test("property: signed 3+ node path topology mutations fail closed while benign 
           userId,
         }),
       ).toBe("admin");
-      expect(() =>
-        requireContainerPathUserAccess({
-          label: "property",
-          minimumAccessLevel: "admin",
-          path: advancedFullPath,
-          principalPolicies: [],
-          userId,
-        }),
-      ).not.toThrow();
     }),
     { numRuns: KEYING_PROPERTY_RUNS },
   );

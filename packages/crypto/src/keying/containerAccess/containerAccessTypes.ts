@@ -121,10 +121,6 @@ const verifiedContainerAccessManifestBrand: unique symbol = Symbol(
   "verifiedContainerAccessManifest",
 );
 
-const verifiedContainerParentEdgeBrand: unique symbol = Symbol(
-  "verifiedContainerParentEdge",
-);
-
 export interface VerifiedContainerAccessManifest {
   readonly manifest: ContainerAccessManifest;
   readonly manifestHash: string;
@@ -132,14 +128,6 @@ export interface VerifiedContainerAccessManifest {
   readonly state: ContainerAccessManifestState;
   readonly checkpoint: AccessManifestCheckpoint;
   readonly [verifiedContainerAccessManifestBrand]: true;
-}
-
-export interface VerifiedContainerParentEdge {
-  readonly childContainerId: string;
-  readonly childManifestHash: string;
-  readonly parentContainerId: string;
-  readonly parentManifestHash: string;
-  readonly [verifiedContainerParentEdgeBrand]: true;
 }
 
 export function makeVerifiedContainerAccessManifest(
@@ -152,21 +140,4 @@ export function makeVerifiedContainerAccessManifest(
     ...value,
     [verifiedContainerAccessManifestBrand]: verifiedBrandValue,
   };
-}
-
-export function makeVerifiedContainerParentEdge(
-  value: Omit<
-    VerifiedContainerParentEdge,
-    typeof verifiedContainerParentEdgeBrand
-  >,
-): VerifiedContainerParentEdge {
-  return {
-    ...value,
-    [verifiedContainerParentEdgeBrand]: verifiedBrandValue,
-  };
-}
-
-export interface VerifyContainerParentEdgeInput {
-  readonly child: VerifiedContainerAccessManifest;
-  readonly parentHistory: readonly VerifiedContainerAccessManifest[];
 }

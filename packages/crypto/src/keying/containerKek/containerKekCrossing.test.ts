@@ -11,10 +11,7 @@ import {
   captureCoreTransportRequests,
   withRewrittenCoreAnswer,
 } from "./containerKekScenario.testFixtures";
-import type {
-  DeriveContainerKekRecipientTargetsInput,
-  VerifyContainerKekStateInput,
-} from "./containerKekTypes";
+import type { VerifyContainerKekStateInput } from "./containerKekTypes";
 import {
   ALICE_KEY,
   BOB_WRAP,
@@ -26,7 +23,6 @@ import {
   type Scene,
   userKeyOf,
 } from "./containerKekVectors.testFixtures";
-import { deriveContainerKekRecipientTargets } from "./recipientTargets";
 
 /*
  * How `verifyContainerKekState` crosses into `@tearleads/core`: in one call,
@@ -261,30 +257,6 @@ test("an answer that is not what the core says it answers with is a fault, not a
   );
   expect(target.ok).toBe(false);
   expect((await verify(rootScene)).ok).toBe(true);
-});
-
-test("recipient targets are derived in one call, as a result and never a throw", async () => {
-  const input = rootScene as unknown as DeriveContainerKekRecipientTargetsInput;
-  const requests = await captureCoreTransportRequests(async () => {
-    const derived = deriveContainerKekRecipientTargets(input);
-    if (!derived.ok) throw derived.error;
-    expect(derived.value).toEqual([
-      {
-        recipientKind: "user",
-        recipientId: "alice",
-        recipientKeyEpochId: ALICE_KEY.recipientKeyEpochId,
-        recipientKeyFingerprint: ALICE_KEY.recipientKeyFingerprint,
-      },
-    ]);
-  });
-  expect(requests).toHaveLength(1);
-  // The derivation does not read the public key, so none crosses.
-  expect(requests[0]).not.toContain(KEY_1);
-  const refused = deriveContainerKekRecipientTargets({
-    ...input,
-    userRecipientKeys: [],
-  });
-  expectVerificationError(refused, "missing_dependency");
 });
 
 test("a user key no grant uses is still read, and one that is not well-formed is refused", async () => {

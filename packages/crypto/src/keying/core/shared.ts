@@ -1,8 +1,4 @@
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
-import {
-  isCanonicalSignedAt,
-  SIGNED_AT_CONTRACT,
-} from "@tearleads/validators/util";
 import { compareCanonicalStrings } from "../../primitives/canonicalOrdering";
 import type {
   AccessEventType,
@@ -15,11 +11,6 @@ import type {
 import type { KekRecipientKind } from "../containerKek/containerKekTypes";
 import type { ManagedPrincipalKind } from "../principalPolicy/principalPolicyTypes";
 import {
-  CONTENT_RECORD_ENCRYPTION_SUITE,
-  type ContentObjectKind,
-  type ContentRecordEncryptionSuite,
-} from "../writeHeader/writeHeaderTypes";
-import {
   type KeyingVerificationCode,
   KeyingVerificationError,
   type KeyingVerificationResult,
@@ -29,7 +20,7 @@ import {
 // canonicalOrdering.ts so principal-state modules share it without a cycle.
 export { compareCanonicalStrings } from "../../primitives/canonicalOrdering";
 
-export function ok<T>(value: T): KeyingVerificationResult<T> {
+function ok<T>(value: T): KeyingVerificationResult<T> {
   return { ok: true, value };
 }
 
@@ -115,27 +106,6 @@ export function readString(
   return value;
 }
 
-export function readNullableString(
-  record: Record<string, unknown>,
-  key: string,
-  label: string,
-): string | null {
-  const value = record[key];
-
-  if (value === null) {
-    return null;
-  }
-
-  if (typeof value !== "string" || value.length === 0) {
-    throwVerification(
-      "invalid_shape",
-      `${label}.${key} must be null or string`,
-    );
-  }
-
-  return value;
-}
-
 export function readHashString(
   record: Record<string, unknown>,
   key: string,
@@ -147,27 +117,6 @@ export function readHashString(
     throwVerification(
       "hash_mismatch",
       `${label}.${key} must be a 64-character lowercase hex hash`,
-    );
-  }
-
-  return value;
-}
-
-export function readContentRecordId(
-  record: Record<string, unknown>,
-  key: string,
-  label: string,
-): string {
-  const value = readString(record, key, label).toLowerCase();
-
-  if (
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
-      value,
-    )
-  ) {
-    throwVerification(
-      "invalid_shape",
-      `${label}.${key} must be a UUIDv4 content record id`,
     );
   }
 
@@ -242,74 +191,6 @@ export function readVersion(
   return 1;
 }
 
-export function readSignedAt(
-  record: Record<string, unknown>,
-  key: string,
-  label: string,
-): string {
-  const value = readString(record, key, label);
-  if (!isCanonicalSignedAt(value)) {
-    throwVerification(
-      "invalid_shape",
-      `${label}.${key} must be ${SIGNED_AT_CONTRACT}`,
-    );
-  }
-
-  return value;
-}
-
-export function readStringArray(
-  record: Record<string, unknown>,
-  key: string,
-  label: string,
-): string[] {
-  const value = record[key];
-
-  if (!Array.isArray(value)) {
-    throwVerification("invalid_shape", `${label}.${key} must be an array`);
-  }
-
-  return value.map((item, index) => {
-    if (typeof item !== "string" || item.length === 0) {
-      throwVerification(
-        "invalid_shape",
-        `${label}.${key}[${index}] must be a string`,
-      );
-    }
-
-    return item;
-  });
-}
-
-export function normalizeUniqueSortedStrings(
-  values: readonly string[],
-  label: string,
-): string[] {
-  const sortedValues = [...values].sort(compareCanonicalStrings);
-
-  for (let index = 1; index < sortedValues.length; index += 1) {
-    if (sortedValues[index - 1] === sortedValues[index]) {
-      throwVerification("duplicate_entry", `${label} contains a duplicate`);
-    }
-  }
-
-  return sortedValues;
-}
-
-export function expectedObjectKindForEventType(
-  eventType: AccessEventType,
-): AccessObjectKind {
-  if (eventType.startsWith("container.")) {
-    return "container";
-  }
-
-  if (eventType.startsWith("document.")) {
-    return "document";
-  }
-
-  return "blob";
-}
-
 /** Reads a field whose value is one of a closed set of names. */
 function nameReader<Name extends string>(
   field: string,
@@ -353,16 +234,6 @@ export const normalizeKekRecipientKind = nameReader<KekRecipientKind>(
   ["container", "group", "user"],
 );
 
-export const normalizeContentObjectKind = nameReader<ContentObjectKind>(
-  "objectKind",
-  ["blob", "document"],
-);
-
-export const normalizeContentRecordEncryptionSuite =
-  nameReader<ContentRecordEncryptionSuite>("encryptionSuite", [
-    CONTENT_RECORD_ENCRYPTION_SUITE,
-  ]);
-
 export const normalizeContainerAccessLevel = nameReader<ContainerAccessLevel>(
   "accessLevel",
   ["admin", "read", "write"],
@@ -386,26 +257,4 @@ export function readHashArray(value: unknown, label: string): string[] {
 
     return item;
   });
-}
-
-export function normalizeSortedUniqueArray<T>(
-  values: readonly unknown[],
-  normalize: (value: unknown) => T,
-  key: (value: T) => string,
-  label: string,
-): T[] {
-  const normalizedValues = values
-    .map(normalize)
-    .sort((left, right) => compareCanonicalStrings(key(left), key(right)));
-
-  let previousKey: string | null = null;
-  for (const normalizedValue of normalizedValues) {
-    const normalizedKey = key(normalizedValue);
-    if (previousKey === normalizedKey) {
-      throwVerification("duplicate_entry", `${label} contains a duplicate`);
-    }
-    previousKey = normalizedKey;
-  }
-
-  return normalizedValues;
 }

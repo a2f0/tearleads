@@ -89,7 +89,7 @@ the core boundary (`StepPrincipalPolicy`). Each entry point returns
 `{ ok: false, error: KeyingVerificationError }`.
 
 ```text
-verifyIdentityStateCheckpoint(input) -> VerifiedIdentityState;
+verifyUserDeviceChain(input) -> UserDeviceChainProgress;
 verifyPrincipalPolicyBundle(input) -> VerifiedPrincipalPolicy;
 verifyAccessManifest(input) -> VerifiedAccessManifest;
 verifyContainerKekState(input) -> VerifiedContainerKekState;
@@ -128,10 +128,11 @@ decisions by type accident.
 
 Proof obligations:
 
-- [`VerifiedIdentityState`](../../packages/crypto/src/keying/access/checkpointTypes.ts)
- proves that an identity state head is not older than, and extends, the client's
- local checkpoint. It does not bind that head to an identity trust root;
- first-contact trust remains a deployment boundary.
+- [`UserDeviceChainProgress`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTypes.ts)
+ proves that a user's device states form one chain, each signed by the pinned
+ root identity or by a device that the state before it held active. It does not
+ prove whose root identity was pinned; first-contact trust remains a deployment
+ boundary.
 - [`VerifiedPrincipalPolicy`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTypes.ts)
  proves the group/org policy chain is signed, contiguous, projection-bound,
  payload-bound, and key-epoch-correct for any shrink transition.

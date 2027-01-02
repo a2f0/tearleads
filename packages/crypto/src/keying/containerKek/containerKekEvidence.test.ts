@@ -6,15 +6,9 @@ import {
 import { MAX_KEYING_ARTIFACT_JSON_LENGTH } from "../core/artifactJson";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { verifyContainerKekState } from "./containerKek";
-import {
-  containerKekRecipientEvidence,
-  containerKekStateEvidence,
-} from "./containerKekEvidence";
+import { containerKekStateEvidence } from "./containerKekEvidence";
 import { captureCoreTransportRequests } from "./containerKekScenario.testFixtures";
-import type {
-  DeriveContainerKekRecipientTargetsInput,
-  VerifyContainerKekStateInput,
-} from "./containerKekTypes";
+import type { VerifyContainerKekStateInput } from "./containerKekTypes";
 import {
   ALICE,
   BOB_WRAP,
@@ -312,11 +306,12 @@ test("no lineage is gathered where the core reads none", () => {
 });
 
 test("a principal head crosses raw beside stripped verified policy heads", () => {
+  const evidenceOf = (scene: object) => {
+    const input = scene as VerifyContainerKekStateInput;
+    return containerKekStateEvidence(input, input.keyEpoch, input.wraps);
+  };
   const evidence = (principalPolicies: unknown) =>
-    containerKekRecipientEvidence({
-      ...childScene,
-      principalPolicies,
-    } as unknown as DeriveContainerKekRecipientTargetsInput) as {
+    evidenceOf({ ...childScene, principalPolicies }) as unknown as {
       containerManifest: { recipients: { principals: unknown[] } };
       parentKekState: Scene;
       principalPolicies?: unknown;
@@ -334,10 +329,10 @@ test("a principal head crosses raw beside stripped verified policy heads", () =>
   // A verified state anchors a historical epoch; a cited binding does not.
   expect(at(withoutPolicy.parentKekState, "anchored")).toBe(true);
   const { accessManifestHash: _, ...binding } = ROOT_KEK;
-  const cited = containerKekRecipientEvidence({
+  const cited = evidenceOf({
     ...childScene,
     parentKekState: binding,
-  } as unknown as DeriveContainerKekRecipientTargetsInput) as {
+  }) as unknown as {
     parentKekState: Scene;
   };
   expect(at(cited.parentKekState, "anchored")).toBe(false);

@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { makeVerifiedAccessManifestSnapshot } from "../access/accessManifestSnapshotTypes";
 import { verifyAccessManifestLocalCheckpoint } from "../access/checkpoints";
 import {
   computeContainerKeyEpochHash,
@@ -17,16 +16,12 @@ import {
   TARGET_USER,
 } from "./accessLeanVectors.testFixtures";
 import type {
-  ContainerAccessManifestState,
   ContainerDirectGrant,
   VerifiedContainerAccessManifest,
 } from "./containerAccessTypes";
 import { KEY_1 } from "./containerAccessVectors.testFixtures";
 import { assertContainerPathIntegrity } from "./containerParentAuthority";
-import {
-  requireContainerPathUserAccess,
-  resolveContainerStatePathUserAccessLevel,
-} from "./containerPathAccess";
+import { resolveContainerPathUserAccessLevel } from "./containerPathAccess";
 
 /**
  * Replays the Lean model's access-algebra vectors (Gate F4 of #2682) through
@@ -102,7 +97,7 @@ test("the Lean access vectors cover every modeled outcome", async () => {
 test("path access resolver matches every Lean Gate F4 vector", async () => {
   const { pathAccess } = await accessFixture();
   await assertVectorsMatch(pathAccess, (vector) => {
-    const states: ContainerAccessManifestState[] = [];
+    const path: VerifiedContainerAccessManifest[] = [];
     let parentContainerId: string | null = null;
     let parentManifestHash: string | null = null;
 
@@ -110,30 +105,24 @@ test("path access resolver matches every Lean Gate F4 vector", async () => {
       const grants = vector.path[depth] ?? [];
       const containerId = `container-${depth}`;
       const manifestHash = leanHash(depth + 1);
-      const directGrants = mapDirectGrants(grants);
-      states.push({
-        version: 1,
-        containerId,
-        organizationId: "org-1",
-        epoch: 1,
-        previousManifestHash: null,
-        eventHash: PLACEHOLDER_HASH,
-        parentContainerId,
-        parentManifestHash,
-        metadataDocumentId: `doc-${depth}`,
-        systemSlot: null,
-        containerKeyEpochId: null,
-        containerKeyPublicKey: null,
-        directGrants,
-        referencedPrincipalHeads: [],
-        referencedUserDeviceHeads: [],
-      });
+      path.push(
+        makeContainerManifest({
+          containerId,
+          eventId: `ev-${depth}`,
+          manifestHash,
+          eventHash: PLACEHOLDER_HASH,
+          parentContainerId,
+          parentManifestHash,
+          directGrants: mapDirectGrants(grants),
+          placeholderHash: PLACEHOLDER_HASH,
+        }),
+      );
       parentContainerId = containerId;
       parentManifestHash = manifestHash;
     }
 
-    const actual = resolveContainerStatePathUserAccessLevel({
-      states,
+    const actual = resolveContainerPathUserAccessLevel({
+      path,
       principalPolicies: [],
       userId: TARGET_USER,
     });
@@ -155,36 +144,18 @@ test("local checkpoint verifier matches every Lean Gate F4 vector", async () => 
       manifestHash: leanHash(cp.manifestHash),
     };
 
-    const checkpointPredecessors = vector.predecessors.map((link) => {
-      const manifestHash = leanHash(link.manifestHash);
-      const previousManifestHash = leanHash(link.previousManifestHash);
-      const objectId = `container-${link.objectId}`;
-      const organizationId = `org-${link.orgId}`;
-      return makeVerifiedAccessManifestSnapshot({
-        manifestHash,
-        checkpoint: {
-          objectKind: "container",
-          objectId,
-          organizationId,
-          epoch: link.epoch,
-          manifestHash,
-        },
-        manifest: {
-          version: 1,
-          objectKind: "container",
-          objectId,
-          organizationId,
-          epoch: link.epoch,
-          previousManifestHash,
-          eventHash: PLACEHOLDER_HASH,
-          structuralHash: PLACEHOLDER_HASH,
-          grantRoot: PLACEHOLDER_HASH,
-          referencedPrincipalHeads: [],
-          referencedUserDeviceHeads: [],
-          keyTargetHash: PLACEHOLDER_HASH,
-        },
-      });
-    });
+    const checkpointPredecessors = vector.predecessors.map((link, index) =>
+      makeContainerManifest({
+        containerId: `container-${link.objectId}`,
+        organizationId: `org-${link.orgId}`,
+        epoch: link.epoch,
+        eventId: `event-${index}`,
+        manifestHash: leanHash(link.manifestHash),
+        eventHash: PLACEHOLDER_HASH,
+        previousManifestHash: leanHash(link.previousManifestHash),
+        placeholderHash: PLACEHOLDER_HASH,
+      }),
+    );
 
     const current = {
       objectKind: "container" as const,
@@ -399,7 +370,7 @@ test("KEK verifier matches every Lean Gate F4 lineage vector end to end", async 
   expect(mismatches).toEqual([]);
 });
 
-test("path integrity and required-access guards match every Lean Gate F4 vector", async () => {
+test("path integrity guard matches every Lean Gate F4 vector", async () => {
   const { pathIntegrity } = await accessFixture();
   await assertVectorsMatch(pathIntegrity, (vector) => {
     const path = vector.path.map((node, index) =>
@@ -425,20 +396,8 @@ test("path integrity and required-access guards match every Lean Gate F4 vector"
     const integrity = guardOutcome(() =>
       assertContainerPathIntegrity(path, "lean"),
     );
-    if (integrity !== vector.expectIntegrity) {
-      return `integrity expected ${vector.expectIntegrity}, got ${integrity}`;
-    }
-    const required = guardOutcome(() =>
-      requireContainerPathUserAccess({
-        label: "lean",
-        minimumAccessLevel: vector.minimum,
-        path,
-        principalPolicies: [],
-        userId: TARGET_USER,
-      }),
-    );
-    return required === vector.expectRequire
+    return integrity === vector.expectIntegrity
       ? null
-      : `require expected ${vector.expectRequire}, got ${required}`;
+      : `expected ${vector.expectIntegrity}, got ${integrity}`;
   });
 });

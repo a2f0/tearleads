@@ -5,11 +5,11 @@ import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { computeAccessManifestHash } from "../access/accessEvent";
 import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
 import {
-  computeContainerAccessKeyTargetHash,
   deriveContainerAccessManifest,
   verifyContainerAccessManifest,
 } from "../containerAccess/containerAccess";
 import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
+import type { ContainerAccessKeyState } from "../containerAccess/containerAccessTypes";
 import {
   deriveContainerKekWrappingPublicKey,
   unwrapContainerKekParentWrap,
@@ -22,11 +22,23 @@ const parent = {
 };
 
 /**
- * The key target hash of a key state that publishes `publicKey`: the core
- * normalizes the key as an ML-KEM-1024 wrapping key before it hashes.
+ * The key target hash of a container whose state holds `keyState`: the core
+ * normalizes its key as an ML-KEM-1024 wrapping key before it hashes.
  */
+async function keyTargetHashIn(keyState: ContainerAccessKeyState) {
+  const { state } = await createContainerManifestFixture({
+    containerId: "fixture",
+    directGrants: [],
+  });
+  const manifest = await deriveContainerAccessManifest({
+    ...state,
+    ...keyState,
+  });
+  return manifest.keyTargetHash;
+}
+
 const keyTargetHashOf = (publicKey: string | undefined) =>
-  computeContainerAccessKeyTargetHash({
+  keyTargetHashIn({
     containerKeyEpochId: "key-epoch",
     containerKeyPublicKey: publicKey as string,
   });
@@ -109,7 +121,7 @@ test("signed public keys require canonical encodings and FIPS 203 modulus checks
     );
   }
   expect(
-    await computeContainerAccessKeyTargetHash({
+    await keyTargetHashIn({
       containerKeyEpochId: null,
       containerKeyPublicKey: null,
     }),

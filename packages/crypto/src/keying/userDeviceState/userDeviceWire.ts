@@ -276,15 +276,11 @@ function heldSigningKey(signingPublicKey: string | null): SigningKey {
 }
 
 /**
- * A verified chain as the core's rules read it. With `signers`, each device
- * that may sign a next state carries its signing key: a device the chain
- * holds active, read where the verifier finds a signer, at the first device
- * of its id.
+ * A verified chain as the core's rules read it. Each device that may sign a
+ * next state carries its signing key: a device the chain holds active, read
+ * where the verifier finds a signer, at the first device of its id.
  */
-export function trustedUserDeviceChain(
-  progress: UserDeviceChainProgress,
-  signers: boolean,
-) {
+export function trustedUserDeviceChain(progress: UserDeviceChainProgress) {
   const what = "a field";
   const active = new Set(
     progress.devices
@@ -312,9 +308,7 @@ export function trustedUserDeviceChain(
         ...trustedDevice(device, what),
         active: device.removedVersion === null,
         signingKey: heldSigningKey(
-          signers && first && active.has(device.deviceId)
-            ? device.signingPublicKey
-            : null,
+          first && active.has(device.deviceId) ? device.signingPublicKey : null,
         ),
       };
     }),

@@ -4,10 +4,7 @@ import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
 import { MAX_SIGNATURE_BATCH_ITEMS } from "../../signing/verifyBatch";
 import { MAX_KEYING_ARTIFACT_JSON_LENGTH } from "../core/artifactJson";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
-import {
-  advanceUserDeviceChain,
-  verifyUserDeviceChain,
-} from "./userDeviceChain";
+import { verifyUserDeviceChain } from "./userDeviceChain";
 import { normalizeSignedUserDeviceState } from "./userDeviceState";
 import {
   createUserDevices,
@@ -224,10 +221,9 @@ test("a link too large to cross is refused in its turn", async () => {
   ).toEqual(refusal);
   expect(
     outcome(
-      await advanceUserDeviceChain({
+      await verifyUserDeviceChain({
         identity,
-        progress: null,
-        link: { ...oversized, state: linkAt(links, 0).state },
+        links: [{ ...oversized, state: linkAt(links, 0).state }],
       }),
     ),
   ).toEqual(refusal);
@@ -285,10 +281,10 @@ test("a restored chain that is not what its type says is a fault, and never a ch
   const [, paired] = chain.links;
   if (!paired) throw new Error("missing link");
   const advance = (progress: UserDeviceChainProgress) =>
-    advanceUserDeviceChain({
+    verifyUserDeviceChain({
       identity: chain.identity,
       progress,
-      link: paired,
+      links: [paired],
     });
   const [device] = genesis.devices;
   if (!device) throw new Error("missing device");

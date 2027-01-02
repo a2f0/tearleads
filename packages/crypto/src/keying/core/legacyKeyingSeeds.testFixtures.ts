@@ -1,4 +1,3 @@
-import { isContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { sha256 } from "../../primitives/hashClient";
 import { bytesToHex } from "../../primitives/hex";
 import {
@@ -8,11 +7,6 @@ import {
 import type { KeyingCanonicalJson } from "./canonicalJsonTypes";
 import {
   assertExactKeys,
-  normalizeContentObjectKind,
-  normalizeContentRecordEncryptionSuite,
-  readContentRecordId,
-  readNullableHashString,
-  readNullableString,
   readPositiveInteger,
   readString,
   readVersion,
@@ -26,6 +20,37 @@ import {
  */
 
 const NONCE_DOMAIN = "content record nonce domain";
+
+/** Reads a field whose value is one of `names`. */
+function readName(
+  record: Record<string, unknown>,
+  key: string,
+  names: readonly string[],
+): string {
+  return (
+    names.find((name) => name === record[key]) ??
+    throwVerification("invalid_domain", `${NONCE_DOMAIN}.${key} is unsupported`)
+  );
+}
+
+function readContentRecordId(record: Record<string, unknown>): string {
+  const value = readString(
+    record,
+    "contentRecordId",
+    NONCE_DOMAIN,
+  ).toLowerCase();
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+      value,
+    )
+  ) {
+    throwVerification(
+      "invalid_shape",
+      `${NONCE_DOMAIN}.contentRecordId must be a UUIDv4 content record id`,
+    );
+  }
+  return value;
+}
 
 export function legacyContentRecordNonceDomainHash(
   value: unknown,
@@ -48,86 +73,17 @@ export function legacyContentRecordNonceDomainHash(
     {
       version: readVersion(record, NONCE_DOMAIN),
       organizationId: readString(record, "organizationId", NONCE_DOMAIN),
-      objectKind: normalizeContentObjectKind(record.objectKind, NONCE_DOMAIN),
+      objectKind: readName(record, "objectKind", ["blob", "document"]),
       objectId: readString(record, "objectId", NONCE_DOMAIN),
       contentKeyEpoch: readPositiveInteger(
         record,
         "contentKeyEpoch",
         NONCE_DOMAIN,
       ),
-      encryptionSuite: normalizeContentRecordEncryptionSuite(
-        record.encryptionSuite,
-        NONCE_DOMAIN,
-      ),
-      contentRecordId: readContentRecordId(
-        record,
-        "contentRecordId",
-        NONCE_DOMAIN,
-      ),
-    },
-  );
-}
-
-const STRUCTURAL = "container access structural state";
-const METADATA = "container access metadata state";
-
-function legacyStructural(parentId: unknown, parentHash: unknown) {
-  const parentContainerId = readNullableString(
-    { parentContainerId: parentId },
-    "parentContainerId",
-    STRUCTURAL,
-  );
-  const parentManifestHash = readNullableHashString(
-    { parentManifestHash: parentHash },
-    "parentManifestHash",
-    STRUCTURAL,
-  );
-  if ((parentContainerId === null) !== (parentManifestHash === null)) {
-    throwVerification(
-      "invalid_shape",
-      "container access parent id and parent manifest hash must both be present or both be null",
-    );
-  }
-  return { parentContainerId, parentManifestHash };
-}
-
-function legacyMetadata(documentId: unknown, slot: unknown) {
-  const systemSlot = readNullableString(
-    { systemSlot: slot },
-    "systemSlot",
-    METADATA,
-  );
-  if (systemSlot !== null && !isContainerSystemSlot(systemSlot)) {
-    throwVerification("invalid_shape", "container system slot is invalid");
-  }
-  return {
-    systemSlot,
-    metadataDocumentId: readString(
-      { metadataDocumentId: documentId },
-      "metadataDocumentId",
-      METADATA,
-    ),
-  };
-}
-
-export function legacyContainerAccessStructuralHash(
-  value: unknown,
-): Promise<string> {
-  const record = assertExactKeys(
-    value,
-    [
-      "metadataDocumentId",
-      "systemSlot",
-      "parentContainerId",
-      "parentManifestHash",
-    ],
-    "container access structural state",
-  );
-  return computeKeyingDomainHash(
-    "tearleads.keying.container-access-structural",
-    {
-      ...legacyStructural(record.parentContainerId, record.parentManifestHash),
-      ...legacyMetadata(record.metadataDocumentId, record.systemSlot),
+      encryptionSuite: readName(record, "encryptionSuite", [
+        "aes-256-gcm-hkdf-sha256-record-key",
+      ]),
+      contentRecordId: readContentRecordId(record),
     },
   );
 }

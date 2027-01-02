@@ -1,9 +1,3 @@
-import { encodeArtifactJson } from "../core/artifactJson";
-import { containerKeyingClient } from "../core/containerKeyingClient";
-import { outcomeValue, recordArtifactBound } from "../core/coreKeying";
-import { throwCoreRefusal } from "../core/coreRefusal";
-import { runVerifier } from "../core/shared";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import {
   checkLocalCheckpoint,
   checkpointPathLinks,
@@ -14,101 +8,8 @@ import type {
   AccessManifest,
   AccessManifestCheckpoint,
 } from "./accessManifestTypes";
-import {
-  checkpointToCross,
-  encodeIfItFits,
-  listArtifactBound,
-} from "./accessWire";
-import type {
-  IdentityStateHead,
-  VerifiedIdentityState,
-  VerifyIdentityStateCheckpointInput,
-} from "./checkpointTypes";
-import { makeVerifiedIdentityState } from "./checkpointTypes";
 
 export type { VerifiedAccessManifestCheckpointEvidence } from "./accessManifestSnapshotTypes";
-
-type IdentityStateHeadValue = Extract<
-  ReturnType<
-    (typeof containerKeyingClient)["normalizeIdentityStateHead"]
-  >["outcome"],
-  { case: "value" }
->["value"];
-
-const HEAD_BOUND = recordArtifactBound("identity state head");
-const IDENTITY_CHECKPOINT_BOUND = recordArtifactBound(
-  "identity state checkpoint",
-);
-const PREDECESSORS_BOUND = listArtifactBound(
-  "identity state checkpoint predecessors",
-);
-
-function identityStateHeadFromValue(
-  value: IdentityStateHeadValue,
-): IdentityStateHead {
-  return {
-    identityId: value.identityId,
-    version: value.version,
-    stateHash: value.stateHash,
-    previousStateHash: value.previousStateHash ?? null,
-  };
-}
-
-/** The head `value` holds, as `@tearleads/core` normalizes one. */
-export function normalizeIdentityStateHead(value: unknown): IdentityStateHead {
-  const { outcome } = containerKeyingClient.normalizeIdentityStateHead({
-    head: encodeArtifactJson(value, HEAD_BOUND),
-  });
-  return identityStateHeadFromValue(outcomeValue(outcome));
-}
-
-/**
- * Holds an identity's head to the local checkpoint, in one call into
- * `@tearleads/core`.
- */
-export async function verifyIdentityStateCheckpoint({
-  checkpointPredecessors,
-  head,
-  localCheckpoint,
-}: VerifyIdentityStateCheckpointInput): Promise<
-  KeyingVerificationResult<VerifiedIdentityState>
-> {
-  return runVerifier(async () => {
-    // Predecessors too long to cross are left out, and the core answers
-    // what the head and its checkpoint decide without them. Only a head
-    // that needs them is then refused for their length, where the
-    // TypeScript read them: after everything else.
-    const predecessors = encodeIfItFits(checkpointPredecessors);
-    const { outcome } = containerKeyingClient.verifyIdentityStateCheckpoint({
-      head: encodeArtifactJson(head, HEAD_BOUND),
-      localCheckpoint: encodeArtifactJson(
-        checkpointToCross(localCheckpoint),
-        IDENTITY_CHECKPOINT_BOUND,
-      ),
-      ...(predecessors && { checkpointPredecessors: predecessors }),
-    });
-    if (outcome.case === "chainPending") {
-      if (predecessors) {
-        throw new Error(
-          "@tearleads/core left an identity state chain it was given unread",
-        );
-      }
-      return PREDECESSORS_BOUND.refuseOversize();
-    }
-    if (outcome.case !== "value") {
-      return throwCoreRefusal(outcome.value);
-    }
-    const normalizedHead = identityStateHeadFromValue(outcome.value);
-    const { identityId, version, stateHash } = normalizedHead;
-    return makeVerifiedIdentityState({
-      identityId,
-      version,
-      stateHash,
-      head: normalizedHead,
-      checkpoint: { identityId, version, stateHash },
-    });
-  });
-}
 
 export function accessManifestCheckpointFromManifest(input: {
   readonly manifest: AccessManifest;

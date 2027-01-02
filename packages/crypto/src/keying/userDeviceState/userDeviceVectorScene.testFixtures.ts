@@ -449,32 +449,3 @@ export function sceneCases<
 >(cases: readonly C[]): C[] {
   return cases.map((vector) => ({ ...vector, args: shrinkBlobs(vector.args) }));
 }
-
-/** `count` devices a chain held and removed, the same in every replay. */
-function retiredDevices(count: number): UserDeviceChainProgress["devices"] {
-  return Array.from({ length: count }, (_, index) => {
-    const hex = index.toString(16);
-    return {
-      deviceId: `00000000-0000-4000-8000-${hex.padStart(12, "0")}`,
-      signingPublicKey: "",
-      signingKeyFingerprint: `a${hex.padStart(63, "0")}`,
-      encapsulationPublicKey: "",
-      encapsulationKeyFingerprint: `b${hex.padStart(63, "0")}`,
-      addedAt: "2026-01-01T00:00:00.000Z",
-      addedVersion: 1,
-      removedVersion: 1,
-    };
-  });
-}
-
-/** `progress` with `retired` removed devices ahead of its own. */
-export function withRetiredDevices(
-  progress: UserDeviceChainProgress | null,
-  retired: number | undefined,
-): UserDeviceChainProgress | null {
-  if (!progress || !retired) return progress;
-  return {
-    ...progress,
-    devices: [...retiredDevices(retired), ...progress.devices],
-  };
-}

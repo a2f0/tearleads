@@ -1,6 +1,5 @@
 import type { SignatureObligation } from "@tearleads/core";
 import { base64ToBytes } from "@tearleads/encoding";
-import { MAX_USER_DEVICE_STATE_VERSION } from "@tearleads/validators/util";
 import { bytesToHex } from "../../primitives/hex";
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
 import {
@@ -13,27 +12,17 @@ import {
   MAX_KEYING_ARTIFACT_JSON_LENGTH,
   MAX_KEYING_ARTIFACT_NOTES,
 } from "../core/artifactJson";
+import { type KeyingOutcome, settleKeyingOutcome } from "../core/coreKeying";
 import {
-  type KeyingOutcome,
-  type SignatureDischarge,
-  settleKeyingOutcome,
-} from "../core/coreKeying";
-import {
-  assertExactKeys,
-  readHashString,
-  readPositiveInteger,
   runVerifier,
   throwVerification,
   toVerificationResult,
 } from "../core/shared";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import { historySignaturePrefix } from "./userDeviceState";
-import { readUuid } from "./userDeviceStateFields";
 import type {
   UserDeviceChainDevice,
   UserDeviceChainProgress,
-  UserDeviceStateCheckpoint,
   UserDeviceStateLink,
   UserRootIdentity,
 } from "./userDeviceStateTypes";
@@ -56,9 +45,6 @@ interface ChainRun {
   readonly identity: UserRootIdentity;
   readonly progress: UserDeviceChainProgress | null;
   readonly links: Iterable<unknown>;
-  /** The links are a chain's, read with `verifyUserDeviceChain`'s rules. */
-  readonly wholeChain: boolean;
-  readonly discharge: SignatureDischarge;
 }
 
 /**
@@ -218,9 +204,7 @@ function readLinks(
   readonly progress: UserDeviceChainProgress | null;
 } {
   const chainRules =
-    first &&
-    run.wholeChain &&
-    (window.status !== "refused" || progress !== null);
+    first && (window.status !== "refused" || progress !== null);
   if (window.links.length === 0 && !chainRules) {
     return { obligations: [], outcome: NOTHING_ASKED, progress };
   }
@@ -228,9 +212,9 @@ function readLinks(
     userId: trustedText(run.identity.userId, "the pinned root identity"),
     rootSigningPublicKey: run.identity.rootSigningPublicKey,
     rootRecoveryPublicKey: run.identity.rootRecoveryPublicKey,
-    progress: progress ? trustedUserDeviceChain(progress, true) : undefined,
+    progress: progress ? trustedUserDeviceChain(progress) : undefined,
     links: window.links,
-    wholeChain: first && run.wholeChain,
+    wholeChain: first,
   });
   return {
     obligations,
@@ -272,7 +256,11 @@ async function runChain(run: ChainRun): Promise<UserDeviceChainProgress> {
       window.status !== "more" ||
       held.length >= MAX_SIGNATURE_BATCH_ITEMS;
     if (settles) {
-      await settleKeyingOutcome(held, read.outcome, run.discharge);
+      await settleKeyingOutcome(
+        held,
+        read.outcome,
+        historySignatureBatchPrefix,
+      );
       held = [];
     }
     if (window.status === "refused") throw window.error;
@@ -282,26 +270,6 @@ async function runChain(run: ChainRun): Promise<UserDeviceChainProgress> {
     throw new Error("@tearleads/core accepted a user device chain of no state");
   }
   return progress;
-}
-
-/**
- * Verifies one link against the pinned root identity and the chain verified so
- * far (`null` to verify genesis), and returns the chain extended by it.
- */
-export function advanceUserDeviceChain(input: {
-  readonly identity: UserRootIdentity;
-  readonly progress: UserDeviceChainProgress | null;
-  readonly link: UserDeviceStateLink;
-}): Promise<KeyingVerificationResult<UserDeviceChainProgress>> {
-  return runVerifier(() =>
-    runChain({
-      identity: input.identity,
-      progress: input.progress,
-      links: [input.link],
-      wholeChain: false,
-      discharge: historySignaturePrefix,
-    }),
-  );
 }
 
 /** Verifies `links` in order, starting from genesis or from `progress`. */
@@ -315,62 +283,8 @@ export function verifyUserDeviceChain(input: {
       identity: input.identity,
       progress: input.progress ?? null,
       links: input.links,
-      wholeChain: true,
-      discharge: historySignatureBatchPrefix,
     }),
   );
-}
-
-export function userDeviceStateCheckpoint(
-  progress: UserDeviceChainProgress,
-): UserDeviceStateCheckpoint {
-  return {
-    userId: progress.userId,
-    version: progress.head.version,
-    stateHash: progress.stateHashes.at(-1) ?? "",
-  };
-}
-
-/**
- * A verified chain must contain the state this device last accepted for the
- * user: an older head is a rollback, and a different state at the remembered
- * version is a fork.
- */
-export function assertUserDeviceChainExtendsCheckpoint(
-  progress: UserDeviceChainProgress,
-  checkpoint: UserDeviceStateCheckpoint | null,
-): void {
-  if (!checkpoint) return;
-  const label = "user device state checkpoint";
-  const record = assertExactKeys(
-    checkpoint,
-    ["stateHash", "userId", "version"],
-    label,
-  );
-  const userId = readUuid(record, "userId", label);
-  const version = readPositiveInteger(record, "version", label);
-  if (version > MAX_USER_DEVICE_STATE_VERSION) {
-    throwVerification("invalid_shape", `${label}.version is out of range`);
-  }
-  const stateHash = readHashString(record, "stateHash", label);
-  if (userId !== progress.userId) {
-    throwVerification(
-      "object_mismatch",
-      "user device state checkpoint belongs to another user",
-    );
-  }
-  if (version > progress.head.version) {
-    throwVerification(
-      "rollback",
-      "user device chain is older than the local checkpoint",
-    );
-  }
-  if (progress.stateHashes[version - 1] !== stateHash) {
-    throwVerification(
-      "equivocation",
-      "user device chain conflicts with the local checkpoint",
-    );
-  }
 }
 
 /**
@@ -430,23 +344,4 @@ export function resolveUserDeviceSigner(input: {
   } catch (error) {
     return toVerificationResult(error);
   }
-}
-
-/** The user encryption key of `keyEpoch`, or of the head when omitted. */
-export function resolveUserEncryptionKey(
-  progress: UserDeviceChainProgress,
-  keyEpoch = progress.head.keyEpoch,
-): {
-  readonly keyEpoch: number;
-  readonly userEncryptionKeyFingerprint: string;
-  readonly userEncryptionPublicKey: Uint8Array;
-} | null {
-  const epoch = progress.keyEpochs[keyEpoch - 1];
-  return epoch
-    ? {
-        keyEpoch: epoch.keyEpoch,
-        userEncryptionKeyFingerprint: epoch.userEncryptionKeyFingerprint,
-        userEncryptionPublicKey: base64ToBytes(epoch.userEncryptionPublicKey),
-      }
-    : null;
 }
