@@ -4,6 +4,7 @@ use tearleads_client::backup::table::{BackupRow, BackupSqlValue, BackupTable};
 use tearleads_client::schema::{LOCAL_SCHEMA_MIGRATIONS_DDL, LOCAL_SCHEMA_MIGRATIONS_TABLE};
 
 pub(crate) mod backup_e2e_tests;
+pub(crate) mod backup_file_fixture;
 pub(crate) mod backup_refusal_tests;
 pub(crate) mod backup_repair_tests;
 pub(crate) mod backup_stream_large_tests;

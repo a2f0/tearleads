@@ -28,7 +28,7 @@ use crate::sync::trust::organization_admins_tests::{
 };
 use crate::sync::verified_read::{is_rollback_refusal, run_verified_read};
 use crate::sync::{SyncError, hex_lower};
-use crate::test_support::{FixedClock, TestRng, open_chacha_db};
+use crate::test_support::{TestRng, open_chacha_db};
 
 #[path = "organization_admins_restored_tests.rs"]
 mod restored;
