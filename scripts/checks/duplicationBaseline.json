@@ -56,7 +56,7 @@
     "packages/core/crates/tearleads-engine/src/sync/steps/attach": 168,
     "packages/core/crates/tearleads-engine/src/sync/steps/doc": 152,
     "packages/core/crates/tearleads-engine/src/sync/steps/repair": 130,
-    "packages/core/crates/tearleads-engine/src/sync/tests": 447,
+    "packages/core/crates/tearleads-engine/src/sync/tests": 437,
     "packages/core/crates/tearleads-engine/src/sync/transport": 232,
     "packages/core/crates/tearleads-engine/src/sync/trust": 160,
     "packages/core/crates/tearleads-fuzz/src": 213,
