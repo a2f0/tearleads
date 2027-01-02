@@ -39,7 +39,7 @@ pub(crate) struct ContainerKekLogEpochWire {
     pub(crate) container_key_epoch_id: Option<String>,
     /// Optional parent container key epoch ID for backstop unwrapping.
     pub(crate) parent_container_key_epoch_id: Option<String>,
-    /// Parsed `recipientType == "parent_container"` wraps on this epoch.
+    /// Parsed `recipientKind == "container"` wraps on this epoch.
     pub(crate) parent_wraps: Vec<ParentContainerKekWrapWire>,
     /// Optional predecessor bridge envelope.
     pub(crate) bridge: Option<KeyLogBridgeWire>,
