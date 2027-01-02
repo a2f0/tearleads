@@ -3,24 +3,20 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 
-use tearleads_host::identity_index::SavedIdentity;
-use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
-use zeroize::Zeroizing;
 
 use crate::args::GlobalOptions;
+use crate::cli_online_sync_tests::make_loopback_env;
 use crate::cli_transfer_mock_server::TransferMockServer;
 use crate::cmd_keepass_export::{KeepassCommandArgs, run_export_keepass_with_kdf};
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
 use crate::keepass::{KeepassOutputGroup, KeepassWriteOptions, write_keepass_database};
 use crate::keepass_tests::{FAST_TEST_KDF, custom_field, first, login, open_with};
-use crate::online_sync_mock_crypto::{ORG_TEAM, USER_ID};
+use crate::online_sync_mock_crypto::ORG_TEAM;
 use crate::runner::run_cli;
-use crate::test_support::{
-    LoopbackHttpFactory, MockIo, TempDirGuard, argv, env_with_keys, make_identity,
-};
+use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv};
 use crate::trace::Tracer;
 
 fn make_transfer_env(
@@ -28,25 +24,7 @@ fn make_transfer_env(
     server: &TransferMockServer,
     fill: u8,
 ) -> Result<CliEnv<MemoryKeychain, LoopbackHttpFactory>, CliError> {
-    let id = make_identity(fill)?;
-    let key_store = RecoveryKeyStore::new(MemoryKeychain::default());
-    let _ = key_store.save_identity(
-        TargetName::Development,
-        SavedIdentity {
-            signing_fingerprint: id.fingerprint,
-            user_id: USER_ID.to_owned(),
-            label: Some("alice".to_owned()),
-        },
-        &Zeroizing::new(id.phrase),
-    )?;
-    Ok(env_with_keys(
-        key_store,
-        LoopbackHttpFactory {
-            loopback_origin: server.origin.clone(),
-            expected_origin: TargetName::Development.api_origin().to_owned(),
-        },
-        data_dir,
-    ))
+    Ok(make_loopback_env(data_dir, &server.origin, fill)?.0)
 }
 
 /// A signed-in account of the development environment on a mock server.

@@ -55,7 +55,7 @@ struct Held {
 }
 
 fn run(server: &OnlineSyncMockServer, data_dir: &Path, args: &[&str]) -> Result<Ran, CliError> {
-    let (mut env, _) = make_loopback_env(Some(data_dir.to_path_buf()), server, FILL)?;
+    let (mut env, _) = make_loopback_env(Some(data_dir.to_path_buf()), &server.origin, FILL)?;
     let mut io = MockIo::new();
     let mut args = args.to_vec();
     args.extend(["--env", "development"]);
@@ -180,8 +180,7 @@ fn back_up_with_damaged(
     damaged: &str,
     also_damaged: &[&str],
 ) -> Result<DamagedBackupRun, CliError> {
-    let server =
-        OnlineSyncMockServer::start(FILL, TargetName::Development.api_origin().to_owned())?;
+    let server = OnlineSyncMockServer::start_development(FILL)?;
     let (tmp, data_dir) = TempDirGuard::with_data_dir("damaged-item")?;
     let mut all_damaged = vec![damaged];
     all_damaged.extend_from_slice(also_damaged);
@@ -407,8 +406,7 @@ fn a_damaged_attachment_does_not_stop_the_backup_of_notes() -> Result<(), CliErr
 #[test]
 fn repaired_items_sync_cleanly_and_verified_data_survives_later_tampering() -> Result<(), CliError>
 {
-    let server =
-        OnlineSyncMockServer::start(FILL, TargetName::Development.api_origin().to_owned())?;
+    let server = OnlineSyncMockServer::start_development(FILL)?;
     let (tmp, data_dir) = TempDirGuard::with_data_dir("repair-and-keep")?;
 
     // 1. First backup with CTR_TEAM damaged: backs up personal vault only, exits non-zero.
@@ -448,8 +446,7 @@ fn repaired_items_sync_cleanly_and_verified_data_survives_later_tampering() -> R
 
 #[test]
 fn backup_prunes_unverified_folder_left_by_earlier_failed_ls() -> Result<(), CliError> {
-    let server =
-        OnlineSyncMockServer::start(FILL, TargetName::Development.api_origin().to_owned())?;
+    let server = OnlineSyncMockServer::start_development(FILL)?;
     let (tmp, data_dir) = TempDirGuard::with_data_dir("ls-then-backup")?;
     set_damaged(&server, &[CTR_TEAM]);
 

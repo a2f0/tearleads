@@ -2,10 +2,8 @@
 //! command implementations (`restoreMatrixSecrets.ts` and
 //! `exportMatrixSecrets.ts` parity).
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
-use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_host::keychain::KeychainBackend;
 
 use crate::args::GlobalOptions;
@@ -15,8 +13,7 @@ use crate::io_ctx::{
     resolve_credential,
 };
 use crate::secrets::documents::{
-    ExportSecretDocument, RestoreDocumentSpec, SecretFileResult, secret_document_from_file,
-    secret_file_from_document,
+    RestoreDocumentSpec, SecretFileResult, secret_document_from_file, secret_file_from_document,
 };
 use crate::secrets::env_file::env_lines_left_out;
 use crate::secrets::read::read_matrix_secrets;
@@ -27,8 +24,10 @@ use crate::secrets::{
 };
 use crate::store_session::with_store_session;
 use crate::sync_transfer::{api_label, plural, refuse_unwritable};
-use crate::sync_transfer_doc_read::{PulledDocumentSnapshot, read_export_folder};
-use crate::sync_transfer_restore::{RestoreSource, RestoredTree, restore_tree};
+use crate::sync_transfer_doc_read::{
+    ExportedFolder, PulledDocumentSnapshot, path_below, read_export_folder,
+};
+use crate::sync_transfer_restore::{RestoreSource, RestoredTree, name_or, restore_tree};
 use crate::trace::Tracer;
 
 const DEFAULT_FOLDER_NAME: &str = "matrix-secrets";
@@ -68,7 +67,7 @@ pub(crate) fn run_restore_matrix_secrets<K: KeychainBackend, F: HttpPortFactory,
                 folder_name,
                 root: &tree.root,
                 children_of: |folder: &MatrixSecretsFolder| folder.folders.as_slice(),
-                child_name_of: matrix_folder_name,
+                child_name_of: |folder| name_or(&folder.name, UNNAMED_FOLDER),
                 documents_of: matrix_folder_documents,
                 noun: "file",
                 scope: "tearleads.matrix-secrets",
@@ -88,15 +87,6 @@ fn matrix_folder_documents(
         .iter()
         .map(|file| secret_document_from_file(folder_id, file))
         .collect()
-}
-
-fn matrix_folder_name(folder: &MatrixSecretsFolder) -> String {
-    let trimmed = folder.name.trim();
-    if trimmed.is_empty() {
-        UNNAMED_FOLDER.to_owned()
-    } else {
-        trimmed.to_owned()
-    }
 }
 
 #[derive(Default)]
@@ -216,7 +206,7 @@ pub(crate) fn run_export_matrix_secrets<K: KeychainBackend, F: HttpPortFactory, 
     let cred = resolve_credential(env, global, io)?;
     let selector = folder_name_override.unwrap_or(&target.name);
     // The store starts empty, so that every folder is listed completely.
-    let exported = with_store_session(
+    let (folder, exported) = with_store_session(
         env,
         global,
         &cred,
@@ -226,7 +216,8 @@ pub(crate) fn run_export_matrix_secrets<K: KeychainBackend, F: HttpPortFactory, 
         |store, client, rng, session| {
             let command = "export-matrix-secrets";
             let folder = read_export_folder(store, client, rng, session, command, selector)?;
-            build_exported_tree(&folder.subtree, &folder.documents)
+            let built = build_exported_tree(&folder)?;
+            Ok((folder, built))
         },
     )?;
 
@@ -234,7 +225,7 @@ pub(crate) fn run_export_matrix_secrets<K: KeychainBackend, F: HttpPortFactory, 
     tracer.span("write matrix-secrets", || {
         write_matrix_secrets(&abs_dir, &exported.root)
     })?;
-    report_export(io, global, &abs_dir, &exported)
+    report_export(io, global, &abs_dir, &folder, &exported)
 }
 
 #[derive(Default)]
@@ -246,95 +237,65 @@ struct ExportCounts {
 }
 
 struct ExportedMatrixTree {
-    folder_id: String,
-    folder_name: String,
     root: MatrixSecretsOutputFolder,
     counts: ExportCounts,
     problems: Vec<String>,
 }
 
-fn build_exported_tree(
-    subtree: &[ContainerRecord],
-    docs_by_folder: &BTreeMap<String, Vec<PulledDocumentSnapshot>>,
-) -> Result<ExportedMatrixTree, CliError> {
-    let top = subtree
-        .first()
-        .ok_or_else(|| CliError::Runtime("The export has no folder.".to_owned()))?;
+fn build_exported_tree(folder: &ExportedFolder) -> Result<ExportedMatrixTree, CliError> {
     let mut counts = ExportCounts::default();
     let mut problems = Vec::new();
-    let root = build_output_folder(top, "", subtree, docs_by_folder, &mut counts, &mut problems);
+    let root = folder.convert(
+        |node, path, documents| {
+            counts.folders += 1;
+            MatrixSecretsOutputFolder {
+                name: node.display_name.clone().unwrap_or_default(),
+                files: output_files(documents, path, &mut counts, &mut problems),
+                folders: Vec::new(),
+            }
+        },
+        |output| &mut output.folders,
+    )?;
     Ok(ExportedMatrixTree {
-        folder_id: top.id.clone(),
-        folder_name: top.display_name.clone().unwrap_or_default(),
         root,
         counts,
         problems,
     })
 }
 
-fn build_output_folder(
-    node: &ContainerRecord,
-    rel_path: &str,
-    subtree: &[ContainerRecord],
-    docs_by_folder: &BTreeMap<String, Vec<PulledDocumentSnapshot>>,
+/// The files that the documents of the folder at `path` are written to.
+fn output_files(
+    documents: &[PulledDocumentSnapshot],
+    path: &str,
     counts: &mut ExportCounts,
     problems: &mut Vec<String>,
-) -> MatrixSecretsOutputFolder {
-    counts.folders += 1;
-    let mut files: Vec<MatrixSecretsOutputFile> = Vec::new();
-    if let Some(snaps) = docs_by_folder.get(&node.id) {
-        for snap in snaps {
-            let doc = ExportSecretDocument {
-                kind: snap.kind.clone(),
-                fields: snap.fields.clone(),
-                rows: snap.rows.clone(),
-            };
-            match secret_file_from_document(&doc) {
-                SecretFileResult::EnvFile(file) => {
-                    counts.env_files += 1;
-                    files.push(file);
-                }
-                SecretFileResult::Passcode(file) => {
-                    counts.passcodes += 1;
-                    files.push(file);
-                }
-                SecretFileResult::NotAFile => counts.not_files += 1,
-                SecretFileResult::Unwritable { name, problem } => {
-                    let display = if name.is_empty() { "(no name)" } else { &name };
-                    let at = if rel_path.is_empty() {
-                        display.to_owned()
-                    } else {
-                        format!("{rel_path}/{display}")
-                    };
-                    problems.push(format!("{at}: {problem}."));
-                }
+) -> Vec<MatrixSecretsOutputFile> {
+    let mut files = Vec::new();
+    for document in documents {
+        match secret_file_from_document(document) {
+            SecretFileResult::EnvFile(file) => {
+                counts.env_files += 1;
+                files.push(file);
+            }
+            SecretFileResult::Passcode(file) => {
+                counts.passcodes += 1;
+                files.push(file);
+            }
+            SecretFileResult::NotAFile => counts.not_files += 1,
+            SecretFileResult::Unwritable { name, problem } => {
+                let name = if name.is_empty() { "(no name)" } else { &name };
+                problems.push(format!("{}: {problem}.", path_below(path, name)));
             }
         }
     }
-    let folders = subtree
-        .iter()
-        .filter(|child| child.parent_id.as_deref() == Some(node.id.as_str()))
-        .map(|child| {
-            let cname = child.display_name.as_deref().unwrap_or("");
-            let next = if rel_path.is_empty() {
-                cname.to_owned()
-            } else {
-                format!("{rel_path}/{cname}")
-            };
-            build_output_folder(child, &next, subtree, docs_by_folder, counts, problems)
-        })
-        .collect();
-    MatrixSecretsOutputFolder {
-        name: node.display_name.clone().unwrap_or_default(),
-        files,
-        folders,
-    }
+    files
 }
 
 fn report_export<I: CliIo>(
     io: &mut I,
     global: &GlobalOptions,
     directory: &Path,
+    folder: &ExportedFolder,
     exported: &ExportedMatrixTree,
 ) -> Result<(), CliError> {
     io.write_stdout_line(&printable(&format!(
@@ -342,8 +303,8 @@ fn report_export<I: CliIo>(
         plural(exported.counts.env_files, ".env file", None),
         plural(exported.counts.passcodes, "other file", None),
         plural(exported.counts.folders, "folder", None),
-        exported.folder_name,
-        exported.folder_id,
+        folder.name,
+        folder.id,
         api_label(global),
         directory.display(),
     )))?;

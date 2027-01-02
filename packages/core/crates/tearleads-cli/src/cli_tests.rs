@@ -12,8 +12,8 @@ use crate::error::CliError;
 use crate::io_ctx::{CliEnv, format_bytes, printable};
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{
-    LoopbackHttpFactory, MockAuthServer, MockIo, TempDirGuard, TestIdentity, argv, empty_env,
-    env_with_keys, local_folder, make_identity, run_stdout, run_with_secret,
+    LoopbackHttpFactory, MockAuthServer, MockIo, TempDirGuard, TestIdentity, argv, assert_refused,
+    empty_env, env_with_keys, local_folder, make_identity, run_stdout, run_with_secret,
 };
 
 #[test]
@@ -154,10 +154,7 @@ fn verify_local_ls_storage_and_lock_safe_logout(
         &mut busy_io,
     )
     .err();
-    assert!(
-        matches!(busy_err, Some(CliError::Runtime(ref msg)) if msg.contains("storage clear --env development")),
-        "expected recovery hint on busy store after logout, got {busy_err:?}"
-    );
+    assert_refused(busy_err.as_ref(), "storage clear --env development");
     assert!(
         env.key_store
             .read_recovery_key(TargetName::Development, &alice.fingerprint)?
@@ -173,10 +170,7 @@ fn verify_local_ls_storage_and_lock_safe_logout(
     // `logout --all` must also remove remaining Keychain keys BEFORE failing on
     // a locked local store, reporting the `storage clear` recovery command.
     let logout_all_err = run_stdout(env, &["logout", "--all", "--env", "development"]).err();
-    assert!(
-        matches!(logout_all_err, Some(CliError::Runtime(ref msg)) if msg.contains("storage clear --env development")),
-        "expected recovery hint on busy store during logout --all, got {logout_all_err:?}"
-    );
+    assert_refused(logout_all_err.as_ref(), "storage clear --env development");
     assert_eq!(
         env.key_store
             .read_index(TargetName::Development)?
@@ -287,34 +281,20 @@ fn archive_regular_file_guard_and_stdin_size_cap_enforce_limits_before_locking()
 
     // Non-regular paths (directory and symlink) must be refused cleanly.
     let dir_err = open_regular_archive_source(tmp.path()).err();
-    assert!(
-        matches!(dir_err, Some(CliError::Runtime(ref m)) if m.contains("non-regular")),
-        "expected non-regular refusal on directory, got {dir_err:?}"
-    );
+    assert_refused(dir_err.as_ref(), "non-regular");
     #[cfg(unix)]
     {
         let link = tmp.path().join("link.tbu");
         std::os::unix::fs::symlink(&real_file, &link)?;
         let link_err = open_regular_archive_source(&link).err();
-        assert!(
-            matches!(link_err, Some(CliError::Runtime(ref m)) if m.contains("non-regular")),
-            "expected symlink refusal, got {link_err:?}"
-        );
+        assert_refused(link_err.as_ref(), "non-regular");
     }
 
     // Prove `fs update-note` enforces stdin cap BEFORE acquiring StoreLock.
     let data_dir = tmp.path().join("data");
     std::fs::create_dir_all(&data_dir)?;
     let key_store = RecoveryKeyStore::new(MemoryKeychain::default());
-    let _ = key_store.save_identity(
-        TargetName::Production,
-        tearleads_host::identity_index::SavedIdentity {
-            signing_fingerprint: id.fingerprint.clone(),
-            user_id: "user-cap".to_owned(),
-            label: Some("cap".to_owned()),
-        },
-        &zeroize::Zeroizing::new(id.phrase.clone()),
-    )?;
+    id.save_in(&key_store, TargetName::Production, "user-cap", "cap")?;
     let mut env = env_with_keys(key_store, NativeHttpFactory, Some(data_dir.clone()));
     let mut held_lock = id.open_store(&data_dir, TargetName::Production)?;
     let mut huge_io = MockIo::new();
@@ -326,9 +306,6 @@ fn archive_regular_file_guard_and_stdin_size_cap_enforce_limits_before_locking()
     )
     .err();
     held_lock.close_now();
-    assert!(
-        matches!(huge_err, Some(CliError::Runtime(ref m)) if m.contains("exceeds maximum supported size")),
-        "expected stdin cap error before StoreLock, got {huge_err:?}"
-    );
+    assert_refused(huge_err.as_ref(), "exceeds maximum supported size");
     Ok(())
 }

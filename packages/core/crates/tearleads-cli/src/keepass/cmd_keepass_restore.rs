@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use tearleads_host::keychain::KeychainBackend;
-use zeroize::Zeroizing;
 
 use crate::args::GlobalOptions;
 use crate::cmd_keepass_export::KeepassCommandArgs;
@@ -15,13 +14,13 @@ use crate::io_ctx::{
 use crate::keepass::file_io::read_local_keepass_file;
 use crate::keepass::passcode_map::passcode_from_entry;
 use crate::keepass::{
-    KEEPASS_KEY_FILE_MAX_BYTES, KEEPASS_MAX_FILE_BYTES, KeepassCredentials, KeepassDatabase,
-    KeepassGroup, read_keepass_database,
+    KEEPASS_MAX_FILE_BYTES, KeepassCredentials, KeepassDatabase, KeepassGroup,
+    read_keepass_database,
 };
 use crate::secrets::documents::RestoreDocumentSpec;
 use crate::store_session::with_store_session;
 use crate::sync_transfer::{api_label, plural};
-use crate::sync_transfer_restore::{RestoreSource, RestoredTree, restore_tree};
+use crate::sync_transfer_restore::{RestoreSource, RestoredTree, name_or, restore_tree};
 use crate::trace::Tracer;
 
 const UNNAMED_GROUP: &str = "Untitled group";
@@ -42,14 +41,7 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
     let cred = resolve_credential(env, global, io)?;
     let kdbx_bytes =
         read_local_keepass_file(args.file, "KeePass database", KEEPASS_MAX_FILE_BYTES)?;
-    let key_file_bytes = match args.key_file_path {
-        Some(kf) => Some(Zeroizing::new(read_local_keepass_file(
-            kf,
-            "key file",
-            KEEPASS_KEY_FILE_MAX_BYTES,
-        )?)),
-        None => None,
-    };
+    let key_file_bytes = args.read_key_file()?;
     let password = io.read_secret("Master password: ")?;
     // Decrypt before signing in, so a wrong password costs no session.
     let database = tracer.span("decrypt KeePass database", || {
@@ -79,7 +71,7 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
                 folder_name: &folder_name,
                 root: &database.root,
                 children_of: |group: &KeepassGroup| group.groups.as_slice(),
-                child_name_of: keepass_group_name,
+                child_name_of: |group| name_or(&group.name, UNNAMED_GROUP),
                 documents_of: keepass_group_documents,
                 noun: "passcode",
                 scope: "tearleads.keepass",
@@ -88,15 +80,6 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
         },
     )?;
     report_keepass_restore(io, global, &database, &restored)
-}
-
-fn keepass_group_name(group: &KeepassGroup) -> String {
-    let trimmed = group.name.trim();
-    if trimmed.is_empty() {
-        UNNAMED_GROUP.to_owned()
-    } else {
-        trimmed.to_owned()
-    }
 }
 
 fn keepass_group_documents(folder_id: &str, group: &KeepassGroup) -> Vec<RestoreDocumentSpec> {

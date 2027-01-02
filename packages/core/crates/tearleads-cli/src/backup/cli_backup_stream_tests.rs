@@ -8,19 +8,19 @@ use tearleads_engine::crdt::create_document_with_peer_id;
 use tearleads_engine::crdt::document_shape::{
     add_document_attachments, initialize_document_kind, set_document_text,
 };
-use tearleads_host::disk_paths::{clear_store, store_location};
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
 
 use crate::cli_backup_fs_tests::{
-    binary_attachment, make_saved_env, record_stored_blob, store_synced_doc,
+    binary_attachment, make_saved_env, record_stored_blob, restore_over_cleared_store,
+    store_synced_doc,
 };
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{
-    MockIo, TempDirGuard, TestIdentity, argv, local_folder, make_identity, run_on, run_stdout,
-    run_with_secret,
+    MockIo, TempDirGuard, TestIdentity, argv, assert_refused, local_folder, make_identity, run_on,
+    run_stdout, run_with_secret,
 };
 
 const NOW: &str = "2026-04-01T12:00:00.000Z";
@@ -66,16 +66,10 @@ fn verify_path_refusals(
             &["backup", &link_s, "--offline", "--no-password", "--force"],
         )
         .err();
-        assert!(
-            matches!(bk_err, Some(CliError::Runtime(ref m)) if m.contains("non-regular")),
-            "expected symlink refusal on backup, got {bk_err:?}"
-        );
+        assert_refused(bk_err.as_ref(), "non-regular");
 
         let rst_err = run_stdout(env, &["restore", &link_s, "--inspect"]).err();
-        assert!(
-            matches!(rst_err, Some(CliError::Runtime(ref m)) if m.contains("non-regular")),
-            "expected symlink refusal on restore, got {rst_err:?}"
-        );
+        assert_refused(rst_err.as_ref(), "non-regular");
     }
     #[cfg(not(unix))]
     let _ = archive;
@@ -160,13 +154,7 @@ fn cli_streaming_multi_chunk_backup_dir_output_inspect_and_restore_roundtrip()
     verify_path_refusals(tmp.path(), &archive, &mut env)?;
 
     // 4. Clear store, stream restore --force, and verify every byte of the 6 MiB attachment!
-    let loc = store_location(&data_dir, TargetName::Production, &id.fingerprint)?;
-    assert!(clear_store(&loc)?);
-    let restore_io = run_with_secret(
-        &mut env,
-        "stream-pw-123",
-        &["restore", &archive_s, "--force"],
-    )?;
+    let restore_io = restore_over_cleared_store(&mut env, &id, &archive_s, "stream-pw-123")?;
     assert!(restore_io.stdout_str().contains("1 blobs"));
 
     let cat_io = run_on(
@@ -198,9 +186,6 @@ fn cli_backup_refuses_existing_file_without_force_before_acquiring_lock() -> Res
     )
     .err();
     held.close_now();
-    assert!(
-        matches!(err, Some(CliError::Runtime(ref msg)) if msg.contains("already exists; pass --force to overwrite")),
-        "expected pre-lock overwrite refusal, got {err:?}"
-    );
+    assert_refused(err.as_ref(), "already exists; pass --force to overwrite");
     Ok(())
 }

@@ -110,10 +110,9 @@ fn online_sync_fails_closed_on_container_and_document_projection_failures() -> R
 fn online_ls_persistent_store_prunes_out_of_scope_roots_and_resets_watermark()
 -> Result<(), CliError> {
     let fill = 0x54_u8;
-    let server =
-        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
+    let server = OnlineSyncMockServer::start_development(fill)?;
     let (_tmp, data_dir) = TempDirGuard::with_data_dir("ls-persist")?;
-    let (mut env, _) = make_loopback_env(Some(data_dir), &server, fill)?;
+    let (mut env, _) = make_loopback_env(Some(data_dir), &server.origin, fill)?;
 
     // 1. Online `ls --org org-team` against a persistent store writes ONLY Team Space
     // and prunes out-of-scope `ctr-root` + resets the root parent-lane watermark.
@@ -299,10 +298,9 @@ fn backup_and_ls_are_pull_and_hydrate_only_with_queued_edits_and_pending_attachm
 -> Result<(), CliError> {
     let fill = 0x58_u8;
     let id = make_identity(fill)?;
-    let server =
-        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
+    let server = OnlineSyncMockServer::start_development(fill)?;
     let (tmp, data_dir) = TempDirGuard::with_data_dir("pull-only")?;
-    let (mut env, _) = make_loopback_env(Some(data_dir.clone()), &server, fill)?;
+    let (mut env, _) = make_loopback_env(Some(data_dir.clone()), &server.origin, fill)?;
 
     let tbu1 = tmp.path().join("first.tbu");
     let tbu1_s = tbu1.to_string_lossy().into_owned();

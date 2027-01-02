@@ -9,15 +9,18 @@ use crate::error::CliError;
 use crate::keepass::KeepassEntry;
 use crate::keepass::file_io::{check_keepass_target, write_keepass_file};
 use crate::keepass::passcode_map::{
-    ExportFolderNode, ExportPasscodeDocument, PasscodeEntryResult, build_keepass_export_tree,
-    entry_from_passcode, keepass_uuid_from_tearleads_id, passcode_from_entry,
+    PasscodeEntryResult, build_keepass_export_tree, entry_from_passcode,
+    keepass_uuid_from_tearleads_id, passcode_from_entry,
 };
 use crate::keepass_tests::custom_field;
 use crate::secrets::documents::{
     PASSCODE_ATTRIBUTE_NAME_FIELD, PASSCODE_ATTRIBUTE_PROTECTED,
     PASSCODE_ATTRIBUTE_PROTECTED_FIELD, PASSCODE_ATTRIBUTE_VALUE_FIELD, PASSCODE_DOCUMENT_KIND,
 };
-use crate::test_support::TempDirGuard;
+use crate::sync_transfer_doc_read::{ExportedFolder, PulledDocumentSnapshot};
+use crate::test_support::{TempDirGuard, local_folder, pulled_document};
+
+const FOLDER_ID: &str = "11111111-2222-4333-8444-555555555555";
 
 #[test]
 fn passcode_mapping_and_validation() {
@@ -50,13 +53,10 @@ fn passcode_mapping_and_validation() {
         Some("2028-06-30")
     );
 
-    let mapped = entry_from_passcode(&ExportPasscodeDocument {
-        document_id: Some("11111111-2222-4333-8444-555555555555".to_owned()),
-        kind: spec.kind.clone(),
-        title: "Bank".to_owned(),
-        fields: spec.fields.clone(),
-        rows: spec.rows.clone(),
+    let mapped = entry_from_passcode(&PulledDocumentSnapshot {
+        document_id: "11111111-2222-4333-8444-555555555555".to_owned(),
         attachment_count: 1,
+        ..pulled_document(&spec.kind, "Bank", spec.fields.clone(), spec.rows.clone())
     });
     assert!(matches!(
         mapped,
@@ -64,22 +64,19 @@ fn passcode_mapping_and_validation() {
     ));
 
     // Invalid expiry date and invalid protected flag produce Unwritable.
-    let bad_date = entry_from_passcode(&ExportPasscodeDocument {
-        document_id: None,
-        kind: PASSCODE_DOCUMENT_KIND.to_owned(),
-        title: "Broken".to_owned(),
-        fields: BTreeMap::from([("expirationDate".to_owned(), "2026-02-30".to_owned())]),
-        rows: Vec::new(),
-        attachment_count: 0,
-    });
+    let bad_date = entry_from_passcode(&pulled_document(
+        PASSCODE_DOCUMENT_KIND,
+        "Broken",
+        BTreeMap::from([("expirationDate".to_owned(), "2026-02-30".to_owned())]),
+        Vec::new(),
+    ));
     assert!(matches!(bad_date, PasscodeEntryResult::Unwritable(_)));
 
-    let bad_prot = entry_from_passcode(&ExportPasscodeDocument {
-        document_id: None,
-        kind: PASSCODE_DOCUMENT_KIND.to_owned(),
-        title: "BrokenFlag".to_owned(),
-        fields: BTreeMap::new(),
-        rows: vec![BTreeMap::from([
+    let bad_prot = entry_from_passcode(&pulled_document(
+        PASSCODE_DOCUMENT_KIND,
+        "BrokenFlag",
+        BTreeMap::new(),
+        vec![BTreeMap::from([
             (PASSCODE_ATTRIBUTE_NAME_FIELD.to_owned(), "PIN".to_owned()),
             (PASSCODE_ATTRIBUTE_VALUE_FIELD.to_owned(), "1234".to_owned()),
             (
@@ -87,60 +84,53 @@ fn passcode_mapping_and_validation() {
                 "maybe".to_owned(),
             ),
         ])],
-        attachment_count: 0,
-    });
+    ));
     assert!(matches!(bad_prot, PasscodeEntryResult::Unwritable(_)));
 }
 
 #[test]
 fn keepass_export_tree_builder_and_safe_0600_kdbx_file_io() -> Result<(), CliError> {
     // Tree builder counts non-passcodes and preserves deterministic UUIDs.
-    let tree = build_keepass_export_tree(
-        &[ExportFolderNode {
-            id: "11111111-2222-4333-8444-555555555555".to_owned(),
-            parent_id: None,
-            name: "Vault".to_owned(),
-        }],
-        &BTreeMap::from([(
-            "11111111-2222-4333-8444-555555555555".to_owned(),
+    let tree = build_keepass_export_tree(&ExportedFolder {
+        id: FOLDER_ID.to_owned(),
+        name: "Vault".to_owned(),
+        subtree: vec![local_folder(
+            FOLDER_ID,
+            "org-1",
+            "Vault",
+            "2026-04-01T12:00:00.000Z",
+        )],
+        documents: BTreeMap::from([(
+            FOLDER_ID.to_owned(),
             vec![
-                ExportPasscodeDocument {
-                    document_id: Some("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_owned()),
-                    kind: PASSCODE_DOCUMENT_KIND.to_owned(),
-                    title: "Ok".to_owned(),
-                    fields: BTreeMap::new(),
-                    rows: vec![BTreeMap::from([
-                        (
-                            PASSCODE_ATTRIBUTE_NAME_FIELD.to_owned(),
-                            "Secret".to_owned(),
-                        ),
-                        (PASSCODE_ATTRIBUTE_VALUE_FIELD.to_owned(), "val".to_owned()),
-                        (
-                            PASSCODE_ATTRIBUTE_PROTECTED_FIELD.to_owned(),
-                            PASSCODE_ATTRIBUTE_PROTECTED.to_owned(),
-                        ),
-                    ])],
+                PulledDocumentSnapshot {
+                    document_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_owned(),
                     attachment_count: 2,
+                    ..pulled_document(
+                        PASSCODE_DOCUMENT_KIND,
+                        "Ok",
+                        BTreeMap::new(),
+                        vec![BTreeMap::from([
+                            (
+                                PASSCODE_ATTRIBUTE_NAME_FIELD.to_owned(),
+                                "Secret".to_owned(),
+                            ),
+                            (PASSCODE_ATTRIBUTE_VALUE_FIELD.to_owned(), "val".to_owned()),
+                            (
+                                PASSCODE_ATTRIBUTE_PROTECTED_FIELD.to_owned(),
+                                PASSCODE_ATTRIBUTE_PROTECTED.to_owned(),
+                            ),
+                        ])],
+                    )
                 },
-                ExportPasscodeDocument {
-                    document_id: None,
-                    kind: "note".to_owned(),
-                    title: "Ignored".to_owned(),
-                    fields: BTreeMap::new(),
-                    rows: Vec::new(),
-                    attachment_count: 0,
-                },
+                pulled_document("note", "Ignored", BTreeMap::new(), Vec::new()),
             ],
         )]),
-    )
-    .ok_or_else(|| CliError::Runtime("empty export tree".to_owned()))?;
+    })?;
     assert_eq!(tree.counts.passcodes, 1);
     assert_eq!(tree.counts.not_passcodes, 1);
     assert_eq!(tree.counts.attachments, 2);
-    assert_eq!(
-        tree.root.id,
-        keepass_uuid_from_tearleads_id(Some("11111111-2222-4333-8444-555555555555"))
-    );
+    assert_eq!(tree.root.id, keepass_uuid_from_tearleads_id(FOLDER_ID));
 
     // Safe 0600 file writer refuses existing files.
     let tmp = TempDirGuard::new("kdbx-io")?;

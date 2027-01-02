@@ -55,10 +55,9 @@ struct Account {
 
 impl Account {
     fn backed_up(fill: u8, tag: &str) -> Result<Self, CliError> {
-        let origin = TargetName::Development.api_origin().to_owned();
-        let server = OnlineSyncMockServer::start(fill, origin)?;
+        let server = OnlineSyncMockServer::start_development(fill)?;
         let (tmp, data_dir) = TempDirGuard::with_data_dir(tag)?;
-        let (env, _) = make_loopback_env(Some(data_dir.clone()), &server, fill)?;
+        let (env, _) = make_loopback_env(Some(data_dir.clone()), &server.origin, fill)?;
         let mut account = Self {
             fill,
             tmp,

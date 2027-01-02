@@ -29,6 +29,12 @@ pub(crate) struct RestoreSource<'a, T> {
     pub(crate) scope: &'a str,
 }
 
+/// `name` without the space around it, or `fallback` if nothing is left.
+pub(crate) fn name_or(name: &str, fallback: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() { fallback } else { name }.to_owned()
+}
+
 /// The folder a restore made.
 pub(crate) struct RestoredTree {
     pub(crate) folder_id: String,

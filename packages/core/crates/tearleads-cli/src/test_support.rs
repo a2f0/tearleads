@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,11 +14,13 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
+use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::{KeychainBackend, MemoryKeychain};
 use tearleads_host::targets::TargetName;
 use zeroize::Zeroizing;
 
+use crate::args::parse_cli_args;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
 use crate::mock_http::{
@@ -26,6 +28,7 @@ use crate::mock_http::{
     sign_in_answer, sign_in_fingerprint,
 };
 use crate::runner::run_cli;
+use crate::sync_transfer_doc_read::PulledDocumentSnapshot;
 
 pub(crate) struct MockIo {
     pub(crate) secrets: VecDeque<String>,
@@ -185,6 +188,23 @@ pub(crate) struct TestIdentity {
 }
 
 impl TestIdentity {
+    /// Saves this identity under `label`, as signing in does.
+    pub(crate) fn save_in(
+        &self,
+        key_store: &RecoveryKeyStore<MemoryKeychain>,
+        target: TargetName,
+        user_id: &str,
+        label: &str,
+    ) -> Result<(), CliError> {
+        let saved = SavedIdentity {
+            signing_fingerprint: self.fingerprint.clone(),
+            user_id: user_id.to_owned(),
+            label: Some(label.to_owned()),
+        };
+        let _ = key_store.save_identity(target, saved, &Zeroizing::new(self.phrase.clone()))?;
+        Ok(())
+    }
+
     /// Opens this identity's store in `data_dir`.
     pub(crate) fn open_store(
         &self,
@@ -217,6 +237,49 @@ pub(crate) fn memory_store(fingerprint: &str, now_ms: i64) -> Result<NativeAccou
         fingerprint,
         now_ms,
     )?)
+}
+
+/// A document to export, without attachments.
+pub(crate) fn pulled_document(
+    kind: &str,
+    title: &str,
+    fields: BTreeMap<String, String>,
+    rows: Vec<BTreeMap<String, String>>,
+) -> PulledDocumentSnapshot {
+    PulledDocumentSnapshot {
+        document_id: String::new(),
+        kind: kind.to_owned(),
+        title: title.to_owned(),
+        fields,
+        rows,
+        attachment_count: 0,
+    }
+}
+
+/// Checks that a command failed with a message that contains `text`.
+#[track_caller]
+pub(crate) fn assert_refused(err: Option<&CliError>, text: &str) {
+    assert!(
+        matches!(err, Some(CliError::Runtime(message)) if message.contains(text)),
+        "expected a refusal that says {text:?}, got {err:?}"
+    );
+}
+
+/// Checks that `args` are refused with exit code 2 and a message that contains `text`.
+#[track_caller]
+pub(crate) fn assert_usage_err(args: &[&str], text: &str) {
+    let err = parse_cli_args(&argv(args)).err();
+    assert!(
+        matches!(err, Some(CliError::Usage(_))),
+        "expected a usage error for {args:?}, got {err:?}"
+    );
+    if let Some(err) = err {
+        assert_eq!(err.exit_code(), 2);
+        assert!(
+            err.to_string().contains(text),
+            "expected an error that says {text:?}, got: {err}"
+        );
+    }
 }
 
 pub(crate) fn make_identity(fill: u8) -> Result<TestIdentity, CliError> {

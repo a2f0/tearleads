@@ -66,6 +66,58 @@ pub(crate) struct ExportedFolder {
     pub(crate) documents: BTreeMap<String, Vec<PulledDocumentSnapshot>>,
 }
 
+impl ExportedFolder {
+    /// Turns the folder and everything under it into what an export writes.
+    ///
+    /// `convert` gets every folder, parents first, with its path below the exported folder and
+    /// its documents. What it makes of the folders under it goes into `subfolders`.
+    ///
+    /// # Errors
+    /// Returns [`CliError::Runtime`] if there is no folder to export.
+    pub(crate) fn convert<T>(
+        &self,
+        mut convert: impl FnMut(&ContainerRecord, &str, &[PulledDocumentSnapshot]) -> T,
+        subfolders: fn(&mut T) -> &mut Vec<T>,
+    ) -> Result<T, CliError> {
+        let top = self
+            .subtree
+            .first()
+            .ok_or_else(|| CliError::Runtime("The export has no folder.".to_owned()))?;
+        Ok(self.convert_folder(top, "", &mut convert, subfolders))
+    }
+
+    fn convert_folder<T>(
+        &self,
+        folder: &ContainerRecord,
+        path: &str,
+        convert: &mut impl FnMut(&ContainerRecord, &str, &[PulledDocumentSnapshot]) -> T,
+        subfolders: fn(&mut T) -> &mut Vec<T>,
+    ) -> T {
+        let documents = self
+            .documents
+            .get(&folder.id)
+            .map_or(&[][..], Vec::as_slice);
+        let mut converted = convert(folder, path, documents);
+        for child in &self.subtree {
+            if child.parent_id.as_deref() == Some(folder.id.as_str()) {
+                let child_path = path_below(path, child.display_name.as_deref().unwrap_or(""));
+                let below = self.convert_folder(child, &child_path, convert, subfolders);
+                subfolders(&mut converted).push(below);
+            }
+        }
+        converted
+    }
+}
+
+/// The path of `name` in the folder at `path`, which is empty for the exported folder.
+pub(crate) fn path_below(path: &str, name: &str) -> String {
+    if path.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{path}/{name}")
+    }
+}
+
 /// Reads the folder that `selector` names, or has as its id, for `command_name`.
 ///
 /// # Errors

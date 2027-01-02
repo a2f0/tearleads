@@ -10,10 +10,10 @@ use tearleads_host::targets::TargetName;
 use crate::args::{Command, parse_cli_args};
 use crate::cli_transfer_mock_server::TransferMockServer;
 use crate::cli_transfer_tests::TransferBench;
-use crate::cmd_register_mock_server::assert_usage_err;
 use crate::error::CliError;
 use crate::runner::run_cli;
 use crate::seed_assets::FsSeedAssetSource;
+use crate::test_support::assert_usage_err;
 use crate::test_support::{MockIo, TempDirGuard, argv, run_on, run_stdout, write_seed_dataset};
 
 #[test]

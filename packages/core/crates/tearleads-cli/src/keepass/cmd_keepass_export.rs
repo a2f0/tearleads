@@ -1,9 +1,7 @@
 //! `tearleads export-keepass` command implementation (`exportKeepass.ts` parity).
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
-use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_host::keychain::KeychainBackend;
 use zeroize::Zeroizing;
 
@@ -14,9 +12,7 @@ use crate::io_ctx::{
     resolve_credential,
 };
 use crate::keepass::file_io::{check_keepass_target, read_local_keepass_file, write_keepass_file};
-use crate::keepass::passcode_map::{
-    BuiltKeepassExport, ExportFolderNode, ExportPasscodeDocument, build_keepass_export_tree,
-};
+use crate::keepass::passcode_map::{BuiltKeepassExport, build_keepass_export_tree};
 use crate::keepass::{
     KEEPASS_KEY_FILE_MAX_BYTES, KEEPASS_WRITE_KDF, KeepassKdfConfig, KeepassWriteOptions,
     write_keepass_database,
@@ -24,7 +20,7 @@ use crate::keepass::{
 use crate::secrets::write::resolve_abs_path;
 use crate::store_session::with_store_session;
 use crate::sync_transfer::{api_label, plural, refuse_unwritable};
-use crate::sync_transfer_doc_read::{ExportedFolder, PulledDocumentSnapshot, read_export_folder};
+use crate::sync_transfer_doc_read::{ExportedFolder, read_export_folder};
 use crate::trace::Tracer;
 
 /// Common CLI arguments shared by `export-keepass` and `restore-keepass`.
@@ -32,6 +28,16 @@ pub(crate) struct KeepassCommandArgs<'a> {
     pub(crate) file: &'a Path,
     pub(crate) folder_name_override: Option<&'a str>,
     pub(crate) key_file_path: Option<&'a Path>,
+}
+
+impl KeepassCommandArgs<'_> {
+    pub(super) fn read_key_file(&self) -> Result<Option<Zeroizing<Vec<u8>>>, CliError> {
+        let Some(path) = self.key_file_path else {
+            return Ok(None);
+        };
+        let bytes = read_local_keepass_file(path, "key file", KEEPASS_KEY_FILE_MAX_BYTES)?;
+        Ok(Some(Zeroizing::new(bytes)))
+    }
 }
 
 /// `tearleads export-keepass <file.kdbx> [--name <folder>] [--key-file <path>]`.
@@ -63,14 +69,7 @@ pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory
     let abs_file = resolve_abs_path(args.file)?;
     // Check before signing in, so an existing file costs no session.
     check_keepass_target(&abs_file)?;
-    let key_file_bytes = match args.key_file_path {
-        Some(kf) => Some(Zeroizing::new(read_local_keepass_file(
-            kf,
-            "key file",
-            KEEPASS_KEY_FILE_MAX_BYTES,
-        )?)),
-        None => None,
-    };
+    let key_file_bytes = args.read_key_file()?;
     refuse_two_piped_secrets(global, io, "export-keepass", "new master password")?;
     let cred = resolve_credential(env, global, io)?;
     // Ask before signing in, so a mistyped confirmation costs no session.
@@ -93,7 +92,7 @@ pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory
         |store, client, rng, session| {
             let command = "export-keepass";
             let folder = read_export_folder(store, client, rng, session, command, selector)?;
-            let built = build_export_database(&folder.subtree, &folder.documents)?;
+            let built = build_keepass_export_tree(&folder)?;
             Ok((folder, built, session.now_iso.to_owned()))
         },
     )?;
@@ -141,39 +140,6 @@ fn read_new_master_password<I: CliIo>(
         }
     }
     Ok(password)
-}
-
-fn build_export_database(
-    subtree: &[ContainerRecord],
-    docs_by_folder: &BTreeMap<String, Vec<PulledDocumentSnapshot>>,
-) -> Result<BuiltKeepassExport, CliError> {
-    let nodes: Vec<ExportFolderNode> = subtree
-        .iter()
-        .map(|c| ExportFolderNode {
-            id: c.id.clone(),
-            parent_id: c.parent_id.clone(),
-            name: c.display_name.clone().unwrap_or_default(),
-        })
-        .collect();
-    let mapped_docs: BTreeMap<String, Vec<ExportPasscodeDocument>> = docs_by_folder
-        .iter()
-        .map(|(cid, snaps)| {
-            let list = snaps
-                .iter()
-                .map(|s| ExportPasscodeDocument {
-                    document_id: Some(s.document_id.clone()),
-                    kind: s.kind.clone(),
-                    title: s.title.clone(),
-                    fields: s.fields.clone(),
-                    rows: s.rows.clone(),
-                    attachment_count: s.attachment_count,
-                })
-                .collect();
-            (cid.clone(), list)
-        })
-        .collect();
-    build_keepass_export_tree(&nodes, &mapped_docs)
-        .ok_or_else(|| CliError::Runtime("The export has no folder.".to_owned()))
 }
 
 fn report_keepass_export<I: CliIo>(

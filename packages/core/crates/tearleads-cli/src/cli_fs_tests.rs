@@ -15,7 +15,9 @@ use crate::cli_backup_fs_tests::{make_saved_env, seed_rich_account_store};
 use crate::error::CliError;
 use crate::io_ctx::{format_cli_error, read_bounded_secret, read_bounded_utf8};
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, TempDirGuard, argv, local_folder, make_identity, run_stdout};
+use crate::test_support::{
+    MockIo, TempDirGuard, argv, assert_refused, local_folder, make_identity, run_stdout,
+};
 
 #[test]
 fn fs_ls_stat_cat_tree_export_and_update_note_end_to_end() -> Result<(), CliError> {
@@ -105,15 +107,9 @@ fn bounded_reader_helpers_and_error_sanitization_guard_untrusted_inputs() -> Res
     // 1. Bounded UTF-8 reader enforces exact byte cap and UTF-8 validity.
     assert_eq!(read_bounded_utf8(Cursor::new(b"hello"), 5)?, "hello");
     let over_utf8 = read_bounded_utf8(Cursor::new(b"hello!"), 5).err();
-    assert!(
-        matches!(over_utf8, Some(CliError::Runtime(ref m)) if m.contains("exceeds maximum supported size")),
-        "expected bounded UTF-8 size refusal, got {over_utf8:?}"
-    );
+    assert_refused(over_utf8.as_ref(), "exceeds maximum supported size");
     let bad_utf8 = read_bounded_utf8(Cursor::new(&[0xFF_u8, 0xFE_u8]), 8).err();
-    assert!(
-        matches!(bad_utf8, Some(CliError::Runtime(ref m)) if m.contains("not valid UTF-8")),
-        "expected UTF-8 refusal, got {bad_utf8:?}"
-    );
+    assert_refused(bad_utf8.as_ref(), "not valid UTF-8");
 
     // 2. Bounded secret reader trims CRLF, rejects EOF, and rejects oversized lines.
     assert_eq!(
@@ -122,10 +118,7 @@ fn bounded_reader_helpers_and_error_sanitization_guard_untrusted_inputs() -> Res
     );
     assert!(read_bounded_secret(Cursor::new(b""), 16).is_err());
     let over_secret = read_bounded_secret(Cursor::new(b"1234567\n"), 6).err();
-    assert!(
-        matches!(over_secret, Some(CliError::Runtime(ref m)) if m.contains("exceeds maximum supported size")),
-        "expected secret size refusal, got {over_secret:?}"
-    );
+    assert_refused(over_secret.as_ref(), "exceeds maximum supported size");
 
     // 3. Final error formatter escapes ESC & bidi overrides from both server errors
     // and malicious `.tbu` manifest fingerprints (even with multi-byte UTF-8).

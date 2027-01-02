@@ -3,11 +3,9 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use tearleads_host::disk_paths::store_location;
-use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
-use zeroize::Zeroizing;
 
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
@@ -17,13 +15,13 @@ use crate::online_sync_mock_crypto::{
 use crate::online_sync_mock_server::OnlineSyncMockServer;
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{
-    LoopbackHttpFactory, MockIo, TempDirGuard, argv, env_with_keys, make_identity, run_on,
-    run_stdout, run_with_secret,
+    LoopbackHttpFactory, MockIo, TempDirGuard, argv, assert_refused, env_with_keys, make_identity,
+    run_on, run_stdout, run_with_secret,
 };
 
 pub(crate) fn make_loopback_env(
     data_dir: Option<PathBuf>,
-    server: &OnlineSyncMockServer,
+    server_origin: &str,
     fill: u8,
 ) -> Result<
     (
@@ -34,19 +32,11 @@ pub(crate) fn make_loopback_env(
 > {
     let id = make_identity(fill)?;
     let key_store = RecoveryKeyStore::new(MemoryKeychain::default());
-    let _ = key_store.save_identity(
-        TargetName::Development,
-        SavedIdentity {
-            signing_fingerprint: id.fingerprint.clone(),
-            user_id: USER_ID.to_owned(),
-            label: Some("alice".to_owned()),
-        },
-        &Zeroizing::new(id.phrase.clone()),
-    )?;
+    id.save_in(&key_store, TargetName::Development, USER_ID, "alice")?;
     let env = env_with_keys(
         key_store,
         LoopbackHttpFactory {
-            loopback_origin: server.origin.clone(),
+            loopback_origin: server_origin.to_owned(),
             expected_origin: TargetName::Development.api_origin().to_owned(),
         },
         data_dir,
@@ -57,10 +47,9 @@ pub(crate) fn make_loopback_env(
 #[test]
 fn online_backup_syncs_decrypts_hydrates_blobs_skips_paused_and_restores() -> Result<(), CliError> {
     let fill = 0x4A;
-    let server =
-        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
+    let server = OnlineSyncMockServer::start_development(fill)?;
     let (tmp, data_dir) = TempDirGuard::with_data_dir("online-bk")?;
-    let (mut env, id) = make_loopback_env(Some(data_dir.clone()), &server, fill)?;
+    let (mut env, id) = make_loopback_env(Some(data_dir.clone()), &server.origin, fill)?;
 
     let archive = tmp.path().join("online-full.tbu");
     let archive_s = archive.to_string_lossy().into_owned();
@@ -130,7 +119,7 @@ fn verify_restored_online_backup(
 ) -> Result<(), CliError> {
     let restore_dir = tmp_dir.join("restored");
     fs::create_dir_all(&restore_dir)?;
-    let (mut restore_env, _) = make_loopback_env(Some(restore_dir), server, fill)?;
+    let (mut restore_env, _) = make_loopback_env(Some(restore_dir), &server.origin, fill)?;
     let _ = run_with_secret(
         &mut restore_env,
         "online-passphrase-1",
@@ -217,10 +206,9 @@ fn verify_offline_backups_after_sync(
 #[test]
 fn online_backup_no_blobs_and_org_filter_and_paused_org_refusal() -> Result<(), CliError> {
     let fill = 0x4B;
-    let server =
-        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
+    let server = OnlineSyncMockServer::start_development(fill)?;
     let tmp = TempDirGuard::new("online-opts")?;
-    let (mut env, _) = make_loopback_env(None, &server, fill)?;
+    let (mut env, _) = make_loopback_env(None, &server.origin, fill)?;
 
     // 1. --no-blobs skips attachment/blob downloads completely (0 requests) and omits blobs.
     let no_blobs_tbu = tmp.path().join("no-blobs.tbu");
@@ -272,7 +260,7 @@ fn online_backup_no_blobs_and_org_filter_and_paused_org_refusal() -> Result<(), 
 
     let team_restore_dir = tmp.path().join("team-restored");
     fs::create_dir_all(&team_restore_dir)?;
-    let (mut team_env, _) = make_loopback_env(Some(team_restore_dir), &server, fill)?;
+    let (mut team_env, _) = make_loopback_env(Some(team_restore_dir), &server.origin, fill)?;
     let _ = run_stdout(
         &mut team_env,
         &["restore", &team_s, "--env", "development", "--force"],
@@ -299,10 +287,7 @@ fn online_backup_no_blobs_and_org_filter_and_paused_org_refusal() -> Result<(), 
         ],
     )
     .err();
-    assert!(
-        matches!(paused_err, Some(CliError::Runtime(ref m)) if m.contains("is paused for your devices")),
-        "expected paused org refusal, got {paused_err:?}"
-    );
+    assert_refused(paused_err.as_ref(), "is paused for your devices");
     assert!(!paused_tbu.exists());
     assert_eq!(server.counters.logout_calls.load(Ordering::Relaxed), 1);
     Ok(())
@@ -320,15 +305,7 @@ fn ephemeral_and_key_stdin_never_touch_persistent_store_and_enforce_stdin_guard(
     // NOT block on or touch the persistent store.
     let mut held_store = id.open_store(&data_dir, TargetName::Production)?;
     let key_store = RecoveryKeyStore::new(MemoryKeychain::default());
-    let _ = key_store.save_identity(
-        TargetName::Production,
-        SavedIdentity {
-            signing_fingerprint: id.fingerprint.clone(),
-            user_id: USER_ID.to_owned(),
-            label: Some("prod".to_owned()),
-        },
-        &Zeroizing::new(id.phrase.clone()),
-    )?;
+    id.save_in(&key_store, TargetName::Production, USER_ID, "prod")?;
     let mut env = env_with_keys(key_store, NativeHttpFactory, Some(data_dir.clone()));
 
     // 1. Piped `backup --key-stdin` without `--no-password` refuses BEFORE any HTTP call.
@@ -347,10 +324,7 @@ fn ephemeral_and_key_stdin_never_touch_persistent_store_and_enforce_stdin_guard(
         ],
     )
     .err();
-    assert!(
-        matches!(piped_err, Some(CliError::Runtime(ref m)) if m.contains("needs a terminal")),
-        "expected stdin-conflict refusal, got {piped_err:?}"
-    );
+    assert_refused(piped_err.as_ref(), "needs a terminal");
     assert_eq!(server.counters.total_requests.load(Ordering::Relaxed), 0);
 
     // 2. Piped `backup --key-stdin --no-password` succeeds despite held persistent lock!
@@ -424,9 +398,9 @@ fn verify_ephemeral_and_key_stdin_ls(
     );
     assert!(!ls_out.contains("Team Space"), "ls_out: {ls_out}");
 
-    let dev_server =
-        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let (mut dev_env, _) = make_loopback_env(Some(data_dir.to_path_buf()), &dev_server, fill)?;
+    let dev_server = OnlineSyncMockServer::start_development(fill)?;
+    let (mut dev_env, _) =
+        make_loopback_env(Some(data_dir.to_path_buf()), &dev_server.origin, fill)?;
     let mut held_dev = id.open_store(data_dir, TargetName::Development)?;
     let ls_eph_out = run_stdout(&mut dev_env, &["ls", "--ephemeral", "--env", "development"])?;
     assert!(ls_eph_out.contains("My Vault  (ctr-root)"));

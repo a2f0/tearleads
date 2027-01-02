@@ -28,6 +28,17 @@ fn assert_has_audit_incident(env: &MonitorEnv, code: &str) {
     );
 }
 
+/// Logs a third device state, and answers with `fault` when asked how the log got there.
+fn grow_log(state: &Mutex<MockServerState>, fault: ConsistencyFault) {
+    let mut s = state.lock().unwrap();
+    let prev = s.commitment_at(1);
+    s.push_visible(device_leaf(3, Some(&prev), 'c'));
+    s.faults = Faults {
+        consistency_fault: fault,
+        ..Faults::default()
+    };
+}
+
 fn device_leaf_keyed(
     version: u64,
     prev: Option<&str>,
@@ -232,15 +243,7 @@ fn rollback_equivocation_and_consistency_failures_persist_security_incidents() {
     assert_has_audit_incident(&env, "equivocation");
 
     // 3. Forged consistency proof -> durable security_incidents row with code="hash_mismatch".
-    {
-        let mut s = state.lock().unwrap();
-        let prev = s.commitment_at(1);
-        s.push_visible(device_leaf(3, Some(&prev), 'c'));
-        s.faults = Faults {
-            consistency_fault: ConsistencyFault::Corrupt,
-            ..Faults::default()
-        };
-    }
+    grow_log(&state, ConsistencyFault::Corrupt);
     assert_audit_refused(&mut env, &args, "consistency proof failed", Some(2));
     assert_has_audit_incident(&env, "hash_mismatch");
 }
@@ -295,15 +298,7 @@ fn adversarial_attacks_fail_closed_and_leave_durable_pins_unchanged() {
     }
 
     // Grow log 3 -> 4 and verify forged consistency and Merkle root mismatches are refused.
-    {
-        let mut s = state.lock().unwrap();
-        let prev = s.commitment_at(1);
-        s.push_visible(device_leaf(3, Some(&prev), 'c'));
-        s.faults = Faults {
-            consistency_fault: ConsistencyFault::Corrupt,
-            ..Faults::default()
-        };
-    }
+    grow_log(&state, ConsistencyFault::Corrupt);
     assert_audit_refused(&mut env, &args, "consistency proof failed", Some(3));
 
     state.lock().unwrap().faults = Faults {
@@ -407,12 +402,7 @@ fn truncated_consistency_proof_fails_closed_without_writing_security_incident() 
     let (mut env, _tmp, args) = audited_env(&state);
     assert_eq!(current_incidents(&env).len(), 0);
 
-    {
-        let mut s = state.lock().unwrap();
-        let prev = s.commitment_at(1);
-        s.push_visible(device_leaf(3, Some(&prev), 'c'));
-        s.faults.consistency_fault = ConsistencyFault::Truncate;
-    }
+    grow_log(&state, ConsistencyFault::Truncate);
     assert_audit_refused(&mut env, &args, "consistency proof failed", Some(2));
     assert_eq!(
         current_incidents(&env).len(),

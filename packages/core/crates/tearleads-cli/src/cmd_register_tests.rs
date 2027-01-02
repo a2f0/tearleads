@@ -4,23 +4,22 @@ use serde_json::Value;
 use tearleads_engine::auth::derive_system_container_id;
 use tearleads_engine::auth::register::LEGAL_TERMS_VERSION;
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
-use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::targets::TargetName;
-use zeroize::Zeroizing;
 
 use crate::args::{Command, parse_cli_args};
 use crate::cmd_register::{
     LEGAL_TERMS_REQUIRED_MESSAGE, PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL, cli_device_descriptor,
 };
 use crate::cmd_register_mock_server::{
-    ProbeFault, RegisterServerMode, RegisteredAccountRecord, assert_usage_err, lock_state,
-    make_register_env, make_unavailable_keychain_env, req_field,
+    ProbeFault, RegisterServerMode, RegisteredAccountRecord, lock_state, make_register_env,
+    make_unavailable_keychain_env, req_field,
 };
 use crate::error::CliError;
 use crate::io_ctx::short_fingerprint;
 use crate::runner::run_cli;
 use crate::test_support::{
-    MockIo, TempDirGuard, argv, make_identity, memory_store, run_with_secret,
+    MockIo, TempDirGuard, argv, assert_refused, assert_usage_err, make_identity, memory_store,
+    run_with_secret,
 };
 
 #[test]
@@ -408,9 +407,7 @@ fn handles_legal_terms_outdated_duplicate_conflict_label_conflict_and_probe_faul
         &["register", "--env", "development", "--accept-terms"],
     )
     .err();
-    assert!(
-        matches!(dup_err, Some(CliError::Runtime(ref msg)) if msg.contains("already registered"))
-    );
+    assert_refused(dup_err.as_ref(), "already registered");
 
     // 3. Non-404 probe errors (503 / 2FA) fail fast without prompting terms or registering.
     for fault in [ProbeFault::ServerError, ProbeFault::TwoFactorRequired] {
@@ -431,15 +428,7 @@ fn handles_legal_terms_outdated_duplicate_conflict_label_conflict_and_probe_faul
     }
 
     // 4. Label conflict fails before probing the API or prompting for legal terms.
-    let _ = env.key_store.save_identity(
-        TargetName::Development,
-        SavedIdentity {
-            signing_fingerprint: bob.fingerprint,
-            user_id: "user-bob".to_owned(),
-            label: Some("work".to_owned()),
-        },
-        &Zeroizing::new(bob.phrase),
-    )?;
+    bob.save_in(&env.key_store, TargetName::Development, "user-bob", "work")?;
     let prior_challenges = lock_state(&state)?.challenge_calls;
     let mut label_io = MockIo::with_secret(&alice.phrase);
     let label_err = run_cli(
@@ -455,9 +444,7 @@ fn handles_legal_terms_outdated_duplicate_conflict_label_conflict_and_probe_faul
         &mut label_io,
     )
     .err();
-    assert!(
-        matches!(label_err, Some(CliError::Runtime(ref msg)) if msg.contains("already used by another identity"))
-    );
+    assert_refused(label_err.as_ref(), "already used by another identity");
     assert_eq!(label_io.stderr.len(), 0);
     assert_eq!(lock_state(&state)?.challenge_calls, prior_challenges);
 

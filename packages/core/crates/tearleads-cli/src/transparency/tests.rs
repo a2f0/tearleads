@@ -24,11 +24,9 @@ use tearleads_core::transparency::{
 use tearleads_engine::keyring::format_unix_ms_iso8601;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
-use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
-use zeroize::Zeroizing;
 
 use crate::args::{Command, TransparencyCommand, parse_cli_args};
 use crate::error::CliError;
@@ -523,15 +521,12 @@ fn setup_saved_env(state: Arc<Mutex<MockServerState>>) -> (MonitorEnv, TempDirGu
     let ident = make_identity(0x5a).unwrap();
     let keychain = MemoryKeychain::new();
     let key_store = RecoveryKeyStore::new(keychain);
-    key_store
-        .save_identity(
+    ident
+        .save_in(
+            &key_store,
             TargetName::Development,
-            SavedIdentity {
-                signing_fingerprint: ident.fingerprint.clone(),
-                user_id: "user-monitor".to_owned(),
-                label: Some("monitor".to_owned()),
-            },
-            &Zeroizing::new(ident.phrase.clone()),
+            "user-monitor",
+            "monitor",
         )
         .unwrap();
     let manifest_json =

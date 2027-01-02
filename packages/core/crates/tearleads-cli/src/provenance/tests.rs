@@ -428,10 +428,9 @@ fn corrupt_local_doc_history(data_dir: &Path, id: &TestIdentity) -> Result<(), C
 fn online_history_verify_passes_on_clean_sync_and_fails_nonzero_on_mismatch() -> Result<(), CliError>
 {
     let fill = 0x4B;
-    let server =
-        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
+    let server = OnlineSyncMockServer::start_development(fill)?;
     let (tmp, data_dir) = TempDirGuard::with_data_dir("hist-verify")?;
-    let (mut env, id) = make_loopback_env(Some(data_dir.clone()), &server, fill)?;
+    let (mut env, id) = make_loopback_env(Some(data_dir.clone()), &server.origin, fill)?;
 
     let archive = tmp.path().join("seed.tbu");
     let archive_s = archive.to_string_lossy().into_owned();
@@ -488,9 +487,8 @@ fn online_history_verify_passes_on_clean_sync_and_fails_nonzero_on_mismatch() ->
 fn online_ephemeral_attribution_verifies_blob_metadata_and_history_verify_syncs_target()
 -> Result<(), CliError> {
     let fill = 0x4C;
-    let server =
-        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let (mut env, _id) = make_loopback_env(None, &server, fill)?;
+    let server = OnlineSyncMockServer::start_development(fill)?;
+    let (mut env, _id) = make_loopback_env(None, &server.origin, fill)?;
 
     // 1. Online ephemeral `attribution <blob-id>` verifies remote attachment bindings
     // without downloading encrypted blob bytes.

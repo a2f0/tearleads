@@ -28,18 +28,16 @@ use tearleads_engine::materializer::{
 use tearleads_engine::sync::hex_lower;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::disk_paths::{clear_store, store_location};
-use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
-use zeroize::Zeroizing;
 
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{
-    MockIo, TempDirGuard, TestIdentity, argv, env_with_keys, local_document, local_folder,
-    make_identity, run_on, run_stdout, run_with_secret,
+    MockIo, TempDirGuard, TestIdentity, argv, assert_refused, env_with_keys, local_document,
+    local_folder, make_identity, run_on, run_stdout, run_with_secret,
 };
 
 const NOW: &str = "2026-04-01T12:00:00.000Z";
@@ -122,6 +120,19 @@ pub(crate) fn record_stored_blob(
         },
     )?;
     Ok(())
+}
+
+/// Deletes the saved store of `id`, and restores the archive in its place.
+pub(crate) fn restore_over_cleared_store(
+    env: &mut CliEnv<MemoryKeychain, NativeHttpFactory>,
+    id: &TestIdentity,
+    archive: &str,
+    password: &str,
+) -> Result<MockIo, CliError> {
+    let data_dir = env.data_dir.as_deref().unwrap_or(Path::new(""));
+    let store = store_location(data_dir, TargetName::Production, &id.fingerprint)?;
+    assert!(clear_store(&store)?);
+    run_with_secret(env, password, &["restore", archive, "--force"])
 }
 
 struct SeedDocSpec<'a> {
@@ -221,15 +232,7 @@ pub(crate) fn make_saved_env(
     id: &TestIdentity,
 ) -> Result<CliEnv<MemoryKeychain, NativeHttpFactory>, CliError> {
     let key_store = RecoveryKeyStore::new(MemoryKeychain::default());
-    let _ = key_store.save_identity(
-        TargetName::Production,
-        SavedIdentity {
-            signing_fingerprint: id.fingerprint.clone(),
-            user_id: "user-1".to_owned(),
-            label: Some("main".to_owned()),
-        },
-        &Zeroizing::new(id.phrase.clone()),
-    )?;
+    id.save_in(&key_store, TargetName::Production, "user-1", "main")?;
     Ok(env_with_keys(key_store, NativeHttpFactory, Some(data_dir)))
 }
 
@@ -293,9 +296,9 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
         &["backup", &archive_s, "--offline"],
     )
     .err();
-    assert!(
-        matches!(no_force_err, Some(CliError::Runtime(ref msg)) if msg.contains("already exists; pass --force to overwrite")),
-        "expected overwrite refusal, got {no_force_err:?}"
+    assert_refused(
+        no_force_err.as_ref(),
+        "already exists; pass --force to overwrite",
     );
 
     let _ = run_with_secret(
@@ -340,14 +343,8 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
     assert!(matches!(err, Some(CliError::Usage(_))));
 
     // 6. Clear local store, restore --force, and verify restored SQLite + blob bytes!
-    let loc = store_location(&data_dir, TargetName::Production, &id.fingerprint)?;
-    assert!(clear_store(&loc)?);
-
-    let restore_io = run_with_secret(
-        &mut env,
-        "correct horse battery staple",
-        &["restore", &archive_s, "--force"],
-    )?;
+    let restore_io =
+        restore_over_cleared_store(&mut env, &id, &archive_s, "correct horse battery staple")?;
     assert!(restore_io.stdout_str().contains("Restored "));
     for left_out in [
         "Left out 1 move or link not sent before the backup.",
@@ -372,15 +369,7 @@ fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Re
     let (tmp, data_dir) = TempDirGuard::with_data_dir("cross-id")?;
     seed_rich_account_store(&data_dir, &alice)?;
     let mut env = make_saved_env(data_dir.clone(), &alice)?;
-    let _ = env.key_store.save_identity(
-        TargetName::Production,
-        SavedIdentity {
-            signing_fingerprint: bob.fingerprint.clone(),
-            user_id: "user-bob".to_owned(),
-            label: Some("bob".to_owned()),
-        },
-        &Zeroizing::new(bob.phrase.clone()),
-    )?;
+    bob.save_in(&env.key_store, TargetName::Production, "user-bob", "bob")?;
 
     let archive = tmp.path().join("alice.tbu");
     let archive_s = archive.to_string_lossy().into_owned();
@@ -393,10 +382,7 @@ fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Re
         &mut mismatch_io,
     )
     .err();
-    assert!(
-        matches!(mismatch_err, Some(CliError::Runtime(ref m)) if m.contains("do not match")),
-        "expected password mismatch refusal, got {mismatch_err:?}"
-    );
+    assert_refused(mismatch_err.as_ref(), "do not match");
     assert!(!archive.exists());
 
     // 2. Matching TTY confirmation writes Alice's archive (unencrypted for fast cross-id check).
@@ -420,10 +406,7 @@ fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Re
         &mut cross_refuse_io,
     )
     .err();
-    assert!(
-        matches!(cross_err, Some(CliError::Runtime(ref m)) if m.contains("backup belongs to identity")),
-        "expected cross-identity refusal, got {cross_err:?}"
-    );
+    assert_refused(cross_err.as_ref(), "backup belongs to identity");
 
     // 3b. Interactive restore of Alice's backup into Alice cancelled on "no".
     let mut cancel_io = MockIo::on_terminal(&[], &["no"]);
@@ -433,10 +416,7 @@ fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Re
         &mut cancel_io,
     )
     .err();
-    assert!(
-        matches!(cancel_err, Some(CliError::Runtime(ref m)) if m.contains("cancelled")),
-        "expected interactive restore cancellation, got {cancel_err:?}"
-    );
+    assert_refused(cancel_err.as_ref(), "cancelled");
 
     // 4. Forced restore of Alice's backup into Bob warns loudly on stderr and succeeds.
     let cross_force_io = run_on(

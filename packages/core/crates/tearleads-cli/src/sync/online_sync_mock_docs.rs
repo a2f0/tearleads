@@ -70,6 +70,24 @@ pub(crate) struct BuildDocSpec<'a> {
     pub(crate) update_id: &'a str,
 }
 
+impl<'a> BuildDocSpec<'a> {
+    /// A document in `container`, still without an id and content.
+    fn in_container(container: &'a BuiltContainer) -> Self {
+        Self {
+            doc_id: "",
+            org_id: &container.org_id,
+            container_id: &container.id,
+            container_manifest_hash: &container.manifest_hash,
+            container_kek_epoch_id: &container.kek_epoch_id,
+            container_kek_pk: &container.kek_pk,
+            authorizing_hashes: &[],
+            dek_seed: 0,
+            loro_bytes: &[],
+            update_id: "",
+        }
+    }
+}
+
 pub(crate) struct MockSyncDataset {
     pub(crate) sign_in: MockSignIn,
     pub(crate) fx: CryptoFixture,
@@ -113,15 +131,11 @@ pub(crate) fn build_dataset(
         &fx,
         &BuildDocSpec {
             doc_id: DOC_NOTE,
-            org_id: ORG_PERSONAL,
-            container_id: CTR_CHILD,
-            container_manifest_hash: &ctr_child.manifest_hash,
-            container_kek_epoch_id: &ctr_child.kek_epoch_id,
-            container_kek_pk: &ctr_child.kek_pk,
             authorizing_hashes: &auth_child,
             dek_seed: 0x71,
             loro_bytes: &note_bytes,
             update_id: "33333333-3333-4333-8333-333333333301",
+            ..BuildDocSpec::in_container(&ctr_child)
         },
     )?;
 
@@ -131,15 +145,11 @@ pub(crate) fn build_dataset(
         &fx,
         &BuildDocSpec {
             doc_id: DOC_TEAM,
-            org_id: ORG_TEAM,
-            container_id: CTR_TEAM,
-            container_manifest_hash: &ctr_team.manifest_hash,
-            container_kek_epoch_id: &ctr_team.kek_epoch_id,
-            container_kek_pk: &ctr_team.kek_pk,
             authorizing_hashes: &auth_team,
             dek_seed: 0x72,
             loro_bytes: &team_bytes,
             update_id: "33333333-3333-4333-8333-333333333302",
+            ..BuildDocSpec::in_container(&ctr_team)
         },
     )?;
 
