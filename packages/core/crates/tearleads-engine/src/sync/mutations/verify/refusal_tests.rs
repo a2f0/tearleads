@@ -20,7 +20,7 @@ use crate::sync::SyncError;
 use crate::sync::crypto_kek_wrap::compute_container_kek_recipient_target_hash;
 use crate::sync::tests::fixtures::served_folder::{accept_change, change_ack};
 use crate::sync::tests::sync_container_test_helpers::{
-    alice_root, make_child_plan, make_rekey_plan, make_root_plan,
+    ContainerCtxBundle, alice_root, make_child_plan, make_rekey_plan, make_root_plan,
 };
 use crate::test_support::TestRng;
 
@@ -207,23 +207,32 @@ fn a_list_of_answers_has_to_have_one_for_each_change() {
     );
 }
 
+/// A folder below the root folder that got a new key, as the server shows it.
+fn rekeyed_folder(rng: &mut TestRng) -> (ContainerCtxBundle, Value) {
+    let (bundle, root) = alice_root(rng);
+    let (ctx, keks) = (bundle.ctx(), StringMap::new());
+    let plan = make_child_plan(rng, &root.writer_projection, FOLDER, &ctx, &keks).unwrap();
+    let mut folder = plan.writer_projection;
+    let rekey = make_rekey_plan(rng, &folder, &ctx, &keks);
+    let _ = accept_change(&mut folder, &rekey.request);
+    (bundle, folder)
+}
+
+/// Reads `folder`. The root folder of `good` stays known if `folder` does not show it.
+fn read_folder(bundle: &ContainerCtxBundle, good: &Value, folder: &Value) -> Result<(), SyncError> {
+    let history = [good["path"][0].clone()];
+    verify_container_writer_projection(
+        ContainerProjectionWire::from_wire(folder),
+        ManifestBundleSliceWire::from_wire(&history),
+        &bundle.signer_keys,
+        &bundle.group_policies,
+    )
+}
+
 #[test]
 fn a_folder_that_does_not_follow_from_its_signed_changes_is_refused() {
-    let mut rng = TestRng(43);
-    let (bundle, root) = alice_root(&mut rng);
-    let (ctx, keks) = (bundle.ctx(), StringMap::new());
-    let plan = make_child_plan(&mut rng, &root.writer_projection, FOLDER, &ctx, &keks).unwrap();
-    let mut good = plan.writer_projection;
-    let rekey = make_rekey_plan(&mut rng, &good, &ctx, &keks);
-    let _ = accept_change(&mut good, &rekey.request);
-    // Keeps the root folder known where a case below takes it off the path.
-    let history = [good["path"][0].clone()];
-    let read = |folder: &Value| {
-        let folder = ContainerProjectionWire::from_wire(folder);
-        let history = ManifestBundleSliceWire::from_wire(&history);
-        let (signers, groups) = (&bundle.signer_keys, &bundle.group_policies);
-        verify_container_writer_projection(folder, history, signers, groups)
-    };
+    let (bundle, good) = rekeyed_folder(&mut TestRng(43));
+    let read = |folder: &Value| read_folder(&bundle, &good, folder);
     read(&good).unwrap();
 
     let root_kek = good["containerKeks"][0].clone();
@@ -314,7 +323,13 @@ fn a_folder_that_does_not_follow_from_its_signed_changes_is_refused() {
     let fitting = compute_container_kek_recipient_target_hash(&json!(targets)).unwrap();
     level["keyTargetHash"] = json!(fitting);
     assert_refused(read(&fewer), "wraps recipient set disagrees", "a recipient");
+}
 
+#[test]
+fn a_folder_that_is_shown_in_another_place_is_refused() {
+    let mut rng = TestRng(46);
+    let (bundle, good) = rekeyed_folder(&mut rng);
+    let read = |folder: &Value| read_folder(&bundle, &good, folder);
     let mut alone = good.clone();
     for list in ["path", "containerKeks"] {
         let _ = alone[list].as_array_mut().unwrap().remove(0);
@@ -322,7 +337,7 @@ fn a_folder_that_does_not_follow_from_its_signed_changes_is_refused() {
     let why = "root carries unexpected parentContainerId";
     assert_refused(read(&alone), why, "without its root folder");
 
-    // The folder is shown in another root folder, of the same or of another organization.
+    // In another root folder, of the same or of another organization.
     for (organization, why) in [
         ("org-1", "linkage mismatch"),
         ("org-2", "multiple organizations"),
