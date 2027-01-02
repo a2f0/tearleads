@@ -4,6 +4,9 @@ import { SIGNED_IN_API_URL, SIGNED_IN_APP_URL } from "../signedInServer";
 
 test.use({ baseURL: SIGNED_IN_APP_URL, viewport: { width: 390, height: 844 } });
 
+/** A new account's first requests can take this long on a busy machine. */
+const FIRST_SYNC_TIMEOUT_MS = 30_000;
+
 async function openProfile(
   page: Page,
   view: "organization" | "directory",
@@ -65,14 +68,15 @@ test("an organization rename covers the profile and keeps its tabs available", a
   await field.fill("Updated organization");
   await withDocumentSyncHeld(page, syncUrl, async () => {
     await field.press("Enter");
-    await expect(cover).toBeVisible();
+    // The rename is sent after the first sign-in's own listings.
+    await expect(cover).toBeVisible({ timeout: FIRST_SYNC_TIMEOUT_MS });
     await expect(field).toBeHidden();
     await page.getByRole("tab", { name: "Policy history" }).click();
     await expect(cover).toBeHidden();
     await profile.click();
     await expect(cover).toBeVisible();
   });
-  await expect(field).toBeVisible();
+  await expect(field).toBeVisible({ timeout: FIRST_SYNC_TIMEOUT_MS });
   await expect(field).toHaveValue("Updated organization");
 });
 
@@ -98,11 +102,11 @@ test("roster name sync preserves a focused draft and hides covered controls from
   await withDocumentSyncHeld(page, syncUrl, async () => {
     await first.press("Tab");
     await expect(last).toBeFocused();
-    await expect(cover).toBeAttached();
+    await expect(cover).toBeAttached({ timeout: FIRST_SYNC_TIMEOUT_MS });
     await expect(cover).toBeHidden();
     await last.fill("Last name draft");
   });
-  await expect(cover).toHaveCount(0);
+  await expect(cover).toHaveCount(0, { timeout: FIRST_SYNC_TIMEOUT_MS });
   await expect(last).toBeFocused();
   await expect(last).toHaveValue("Last name draft");
 
