@@ -4,9 +4,9 @@ import { until } from "@tearleads/bob-and-alice/harness/until";
 import { expectFiles } from "@tearleads/bob-and-alice/harness/worldAttachments";
 import { applyOperation } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
-import { type ChaosState, createChaosState, named } from "./chaosState";
-import { withChaosWorld } from "./chaosWorld";
+import { named } from "./chaosState";
 import { filesOf } from "./fileHandlers";
+import { inRun } from "./runSteps.testUtils";
 
 const VERIFY: ChaosOperation = { kind: "verify" };
 const AT = { document: "note-1" } as const;
@@ -16,26 +16,8 @@ function attach(device: string, file: string): ChaosOperation {
   return { ...AT, device, file, kind: "attachFile", line };
 }
 
-/** Starts a run, and gives what applies operations that must all mean something. */
-function inRun(
-  use: (
-    state: ChaosState,
-    apply: (...operations: readonly ChaosOperation[]) => Promise<void>,
-  ) => Promise<void>,
-): Promise<void> {
-  return withChaosWorld(async (world, cleanups) => {
-    const state = await createChaosState(world, cleanups);
-    await use(state, async (...operations) => {
-      for (const operation of operations) {
-        const applied = await applyOperation(state, operation);
-        expect({ applied, operation }).toEqual({ applied: true, operation });
-      }
-    });
-  });
-}
-
 test("files follow who may read and write the note", async () => {
-  await inRun(async (state, apply) => {
+  await inRun([], async (state, apply) => {
     const bob = { actor: "alice", folder: "Shared", user: "bob" } as const;
     await apply(attach("bob", "first"), attach("alice", "second"), VERIFY);
     // The name is taken, and Carol has no access.
@@ -61,7 +43,7 @@ test("files follow who may read and write the note", async () => {
 }, 120_000);
 
 test("a file that is missing, damaged, or leaked fails the check", async () => {
-  await inRun(async ({ documents, world }, apply) => {
+  await inRun([], async ({ documents, world }, apply) => {
     const note = named(documents, "note-1");
     const { documentId } = note;
     const check = () => expectFiles(world, note);
@@ -79,7 +61,7 @@ test("a file that is missing, damaged, or leaked fails the check", async () => {
 }, 180_000);
 
 test("whoever lost access may not show a file that came later", async () => {
-  await inRun(async ({ documents, peers, world }, apply) => {
+  await inRun([], async ({ documents, peers, world }, apply) => {
     const note = named(documents, "note-1");
     const [bob] = peers;
     const device = bob?.devices[0];

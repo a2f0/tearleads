@@ -171,7 +171,22 @@ export async function loseEditToRestore(
   const { alice, world } = state;
   const epochBefore = await world.contentKeyEpoch(alice, document);
   const backup = await snapshotDatabase();
+  const requests = allDevices(state).map(({ transport }) => ({
+    from: transport.history.length,
+    transport,
+  }));
   await edits.lose();
+  const hasNewFolderKey = requests.some(({ from, transport }) =>
+    transport.history
+      .slice(from)
+      .some(({ path }) => /^\/containers\/[^/]+\/rekey$/.test(path)),
+  );
+  if (hasNewFolderKey) {
+    // After a device was removed, the next edit gives the folder a new key. The
+    // device that made it refuses a server without it, for good, so this is not
+    // a fault to recover from: see restoreRevocation.test.ts.
+    return edits.resend();
+  }
   const epochAfter = await world.contentKeyEpoch(alice, document);
   expectNoUnexpectedIncidents(state);
   const from = Date.now();

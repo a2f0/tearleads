@@ -58,10 +58,11 @@ again inside the atomic local-deletion transaction, so a checkpoint that moves
 in between rolls back the teardown.
 
 Some honest deletions stay unproven, and their copy stays until the user removes
-it: one by a person who had lost access by the time this device read the folder,
-one authorized only by a group that this device has never verified, and one
-whose full history the server does not serve to a device that never pinned the
-document.
+it: one from a folder that somebody has moved since, or moved a folder above it,
+if this device learns of the move first, one by a person who had lost access by
+the time this device read the folder, one authorized only by a group that this
+device has never verified, and one whose full history the server does not serve
+to a device that never pinned the document.
 
 A deletion that the client makes itself goes by the same rules. Once the folder
 of a document is deleted too, the server has no projection of it left to serve,

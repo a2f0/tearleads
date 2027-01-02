@@ -44,6 +44,10 @@ interface ModelDocument {
   }[];
   /** Who learns that the document was purged, if it was. */
   purgedFor?: ReadonlySet<string>;
+  /** The containers it was in then, and every one above them. */
+  purgedFrom?: ReadonlySet<string>;
+  /** Whether one of these has moved since. */
+  isPurgePathMoved?: boolean;
 }
 
 const LEVEL_RANK: Record<AccessLevel, number> = { read: 1, write: 2, admin: 3 };
@@ -81,6 +85,11 @@ export class AccessModel {
   moveContainer(containerId: string, parentId: string): void {
     this.requireContainer(containerId).parentId = parentId;
     this.moved.add(containerId);
+    for (const document of this.documents.values()) {
+      if (document.purgedFrom?.has(containerId)) {
+        document.isPurgePathMoved = true;
+      }
+    }
     this.observeCurrentAccess();
   }
 
@@ -151,6 +160,9 @@ export class AccessModel {
         places.every((id) => this.containerLevel(userId, id) !== null),
       ),
     );
+    document.purgedFrom = new Set(
+      places.flatMap((id) => this.containerPath(id)),
+    );
     document.containerIds.clear();
   }
 
@@ -181,6 +193,16 @@ export class AccessModel {
   /** Who learns that the document was purged, or null if it was not. */
   purgedFor(documentId: string): ReadonlySet<string> | null {
     return this.requireDocument(documentId).purgedFor ?? null;
+  }
+
+  /**
+   * Whether a device may refuse the proof that the document was purged, because a
+   * folder that it was in, or one above, has moved since. The device cannot tell
+   * which came first: a server could hold a proof back until somebody has taken
+   * the folder out of the Trash.
+   */
+  mayRefusePurge(documentId: string): boolean {
+    return this.requireDocument(documentId).isPurgePathMoved ?? false;
   }
 
   /** Whether the container ever moved, or the document changed containers. */

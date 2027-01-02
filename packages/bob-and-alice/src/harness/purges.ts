@@ -71,9 +71,22 @@ async function knowsOfPurge(
   return state?.refusalCode === "remotely_purged";
 }
 
+const UNPROVEN = "Remote document deletion is missing its signed purge proof";
+
+/** Whether `device` says that the server calls `documentId` gone without proof. */
+async function saysUnproven(
+  device: Device,
+  documentId: string,
+): Promise<boolean> {
+  const reply = await device.engine.dispatch({ method: "syncStatus" });
+  if (reply.kind !== "syncStatus") return false;
+  return reply.status.lastLaneErrors?.[`doc:${documentId}`] === UNPROVEN;
+}
+
 /**
  * Every device whose user learns that `document` was purged loses its copy, unless
  * it has an edit that it did not send: then it keeps that text, and never sends it.
+ * One that may refuse the proof can keep its copy too, but has to report that.
  * Anyone else, and a device that `isAway` names, may still have what its user could
  * read before.
  */
@@ -85,13 +98,17 @@ export async function expectPurged(
   const { documentId } = document;
   const readers = world.model.purgedFor(documentId);
   if (!readers) throw new Error("The note was not purged");
+  const mayRefuse = world.model.mayRefusePurge(documentId);
+  const isSettled = async (device: Device) =>
+    (await knowsOfPurge(device, documentId)) ||
+    (mayRefuse && (await saysUnproven(device, documentId)));
   for (const device of world.allUsers.flatMap(({ devices }) => devices)) {
     const isTold = readers.has(device.userId) && !isAway(device);
     if (isTold) {
       await until(async () => {
-        if (await knowsOfPurge(device, documentId)) return true;
+        if (await isSettled(device)) return true;
         await readText(device, { containerIds: [], documentId });
-        return knowsOfPurge(device, documentId);
+        return isSettled(device);
       }, `${device.label} to learn that the note was purged`);
     }
     const text = await localDocumentText(device, documentId);
@@ -106,7 +123,7 @@ export async function expectPurged(
       lost: [...kept.lines].filter((line) => !lines.has(line)),
     }).toEqual({
       device: device.label,
-      hasCopy: kept.texts.size > 0,
+      hasCopy: mayRefuse ? text !== null : kept.texts.size > 0,
       lost: [],
     });
   }

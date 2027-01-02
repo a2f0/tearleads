@@ -99,6 +99,23 @@ test("who cannot read every place of a note may not learn of its purge", () => {
   expect(model.purgedFor("doc")).toEqual(new Set(["alice", "bob"]));
 });
 
+test("only a move on the path of a purged note lets a device refuse the proof", () => {
+  const model = tree();
+  model.addContainer({ containerId: "other", parentId: "root" });
+  model.addDocument("doc", "b", "v1");
+  model.addDocument("kept", "b", "v1");
+  // What moved before the purge is where the proof has it.
+  model.moveContainer("a", "other");
+  model.purgeDocument("doc");
+  expect(model.mayRefusePurge("doc")).toBe(false);
+  model.addContainer({ containerId: "aside", parentId: "b" });
+  model.moveContainer("aside", "root");
+  expect(model.mayRefusePurge("doc")).toBe(false);
+  model.moveContainer("a", "root");
+  expect(model.mayRefusePurge("doc")).toBe(true);
+  expect(model.mayRefusePurge("kept")).toBe(false);
+});
+
 test("a reader admitted late may keep the history that predates it", () => {
   const model = tree();
   model.addDocument("doc", "b", "v1");

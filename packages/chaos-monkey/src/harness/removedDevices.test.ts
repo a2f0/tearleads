@@ -6,13 +6,8 @@ import {
 import { localDocumentText } from "@tearleads/bob-and-alice/harness/documentReads";
 import { applyOperation } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
-import {
-  type ChaosState,
-  createChaosState,
-  named,
-  namedUser,
-} from "./chaosState";
-import { withChaosWorld } from "./chaosWorld";
+import { named, namedUser } from "./chaosState";
+import { inRun } from "./runSteps.testUtils";
 
 const VERIFY: ChaosOperation = { kind: "verify" };
 const ADD_PHONE: ChaosOperation = { kind: "newDevice", user: "bob" };
@@ -22,28 +17,8 @@ function edit(device: string, line: string): ChaosOperation {
   return { device, document: "note-1", kind: "editDocument", line };
 }
 
-/** Starts a run in which Bob has a phone too, and every step means something. */
-function withPhone(
-  use: (
-    state: ChaosState,
-    apply: (...operations: readonly ChaosOperation[]) => Promise<void>,
-  ) => Promise<void>,
-): Promise<void> {
-  return withChaosWorld(async (world, cleanups) => {
-    const state = await createChaosState(world, cleanups);
-    const apply = async (...operations: readonly ChaosOperation[]) => {
-      for (const operation of operations) {
-        const applied = await applyOperation(state, operation);
-        expect({ applied, operation }).toEqual({ applied: true, operation });
-      }
-    };
-    await apply(ADD_PHONE, VERIFY);
-    await use(state, apply);
-  });
-}
-
 test("a removed device gets nothing new, and its name is not used again", async () => {
-  await withPhone(async (state, apply) => {
+  await inRun([ADD_PHONE, VERIFY], async (state, apply) => {
     await apply(
       { by: "bob", device: PHONE, kind: "removeDevice" },
       edit("alice", "after the removal\n"),
@@ -67,7 +42,7 @@ test("a removed device gets nothing new, and its name is not used again", async 
 }, 120_000);
 
 test("what a removed device had not sent stays on it", async () => {
-  await withPhone(async (state, apply) => {
+  await inRun([ADD_PHONE, VERIFY], async (state, apply) => {
     await apply(
       { device: PHONE, kind: "goOffline" },
       edit(PHONE, "only on the phone\n"),
@@ -86,7 +61,7 @@ test("what a removed device had not sent stays on it", async () => {
 }, 120_000);
 
 test("the first device can go too, and one can remove itself", async () => {
-  await withPhone(async (state, apply) => {
+  await inRun([ADD_PHONE, VERIFY], async (state, apply) => {
     await apply(
       { by: PHONE, device: "bob", kind: "removeDevice" },
       { device: PHONE, kind: "dropRealtimeHub" },
@@ -118,8 +93,24 @@ test("the first device can go too, and one can remove itself", async () => {
   });
 }, 120_000);
 
+test("a restore does not undo the key that a removal brings the folder", async () => {
+  await inRun([ADD_PHONE, VERIFY], async (state, apply) => {
+    const lost = (line: string): ChaosOperation => ({
+      document: "note-1",
+      kind: "restoreLostEdit",
+      lostLine: `${line} lost\n`,
+      resentLine: `${line} resent\n`,
+    });
+    const { documentId } = named(state.documents, "note-1");
+    await apply({ by: "bob", device: PHONE, kind: "removeDevice" });
+    // The first edit gives the folder its key, and the second one is only an edit.
+    await apply(lost("first"), lost("second"), VERIFY);
+    expect(state.world.model.latestText(documentId)).toBe("second resent\n");
+  });
+}, 180_000);
+
 test("a device that is still signed in does not count as removed", async () => {
-  await withPhone(async ({ documents, world }) => {
+  await inRun([ADD_PHONE, VERIFY], async ({ documents, world }) => {
     const note = named(documents, "note-1");
     const bob = world.allUsers.find(({ name }) => name === "bob");
     const phone = bob?.devices[1];
@@ -136,7 +127,7 @@ test("a device that is still signed in does not count as removed", async () => {
 }, 120_000);
 
 test("a removed device that shows something newer fails the check", async () => {
-  await withPhone(async ({ documents, world }, apply) => {
+  await inRun([ADD_PHONE, VERIFY], async ({ documents, world }, apply) => {
     const note = named(documents, "note-1");
     await apply(
       edit("alice", "newer\n"),

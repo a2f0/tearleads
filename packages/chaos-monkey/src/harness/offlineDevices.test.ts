@@ -1,13 +1,8 @@
 import { expect, spyOn, test } from "bun:test";
 import { applyOperation } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
-import {
-  type ChaosState,
-  createChaosState,
-  named,
-  offlineDevices,
-} from "./chaosState";
-import { withChaosWorld } from "./chaosWorld";
+import { type ChaosState, named, offlineDevices } from "./chaosState";
+import { inRun } from "./runSteps.testUtils";
 
 const LEAVE: ChaosOperation = { device: "bob", kind: "goOffline" };
 const RETURN: ChaosOperation = { device: "bob", kind: "goOnline" };
@@ -19,28 +14,6 @@ function edit(device: string): ChaosOperation {
   return { device, document: "note-1", kind: "editDocument", line };
 }
 
-/**
- * Starts a run in which every device has opened the note, and gives what applies
- * operations that must all mean something.
- */
-function inRun(
-  use: (
-    state: ChaosState,
-    apply: (...operations: readonly ChaosOperation[]) => Promise<void>,
-  ) => Promise<void>,
-): Promise<void> {
-  return withChaosWorld(async (world, cleanups) => {
-    const state = await createChaosState(world, cleanups);
-    await applyOperation(state, VERIFY);
-    await use(state, async (...operations) => {
-      for (const operation of operations) {
-        const applied = await applyOperation(state, operation);
-        expect({ applied, operation }).toEqual({ applied: true, operation });
-      }
-    });
-  });
-}
-
 /** The lines that everyone who may read the note must see. */
 function lines({ documents, world }: ChaosState): readonly string[] {
   const { documentId } = named(documents, "note-1");
@@ -48,7 +21,7 @@ function lines({ documents, world }: ChaosState): readonly string[] {
 }
 
 test("an edit made offline survives a restart and reaches everyone later", async () => {
-  await inRun(async (state, apply) => {
+  await inRun([VERIFY], async (state, apply) => {
     await apply(LEAVE, edit("alice"), edit("bob"), VERIFY);
     await apply({ device: "bob", kind: "restartDevice" }, VERIFY);
     expect(offlineDevices(state).map(({ label }) => label)).toEqual(["bob"]);
@@ -60,7 +33,7 @@ test("an edit made offline survives a restart and reaches everyone later", async
 }, 120_000);
 
 test("an edit made offline waits for the access its user lost meanwhile", async () => {
-  await inRun(async (state, apply) => {
+  await inRun([VERIFY], async (state, apply) => {
     await apply(LEAVE, edit("bob"), { ...SHARED, kind: "revokeUser" });
     await apply(edit("alice"), RETURN, VERIFY);
     expect(lines(state)).not.toContain("bob");
@@ -71,7 +44,7 @@ test("an edit made offline waits for the access its user lost meanwhile", async 
 }, 120_000);
 
 test("an edit made offline waits for its user if its folder moved to new readers", async () => {
-  await inRun(async (state, apply) => {
+  await inRun([VERIFY], async (state, apply) => {
     await apply({
       ...SHARED,
       folder: "Aux",
@@ -94,7 +67,7 @@ test("an edit made offline waits for its user if its folder moved to new readers
 }, 120_000);
 
 test("an offline device only edits, and the one that runs the organization stays", async () => {
-  await inRun(async (state, apply) => {
+  await inRun([VERIFY], async (state, apply) => {
     const refuses = async (operation: ChaosOperation) =>
       expect(await applyOperation(state, operation)).toBe(false);
     await refuses({ device: "alice", kind: "goOffline" });
