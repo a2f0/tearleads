@@ -118,6 +118,11 @@ is in one folder only. Every device whose user could read a purged note must the
 lose its copy. One that has an unsent edit of it keeps the text, and may never
 send it. A run always keeps a note and a folder to go on with.
 
+Users take a device off their account, from another one or from the device itself.
+It keeps running and goes online, as a stolen one would. It must be signed out
+then, also after all sessions ended, and may never show anything newer or send
+what it still had. The user must have a new key that it did not hold.
+
 Devices also lose their network and get it back, except Alice's first one, which
 manages the organization and makes the faults. An offline device can only edit
 and restart. Nobody waits for it: a check reads what it still has, and nobody
