@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { installRecoveryQrCamera } from "../../../../test/helpers/identity/recoveryQrCameraTestKit";
 import { RecoveryKeyScanControl } from "./RecoveryKeyScanControl";
 
@@ -9,50 +10,56 @@ afterEach(() => {
   camera?.restore();
 });
 
-test("locking during a scan releases the camera and does not restart on unlock", async () => {
-  camera = installRecoveryQrCamera("unrelated QR");
-  const onScan = mock(() => undefined);
-  const view = render(
+function scanControl(
+  props: Partial<ComponentProps<typeof RecoveryKeyScanControl>>,
+) {
+  return (
     <RecoveryKeyScanControl
       label="Scan QR Code"
       disabled={false}
-      onScan={onScan}
-    />,
+      onScan={() => undefined}
+      {...props}
+    />
   );
+}
+
+/** A scanner that has been opened and is looking at what the camera shows. */
+function renderOpenScanner() {
+  const onScan = mock((_phrase: string) => undefined);
+  const view = render(scanControl({ onScan }));
   fireEvent.click(view.getByRole("button", { name: "Scan QR Code" }));
-  await view.findByText(/does not contain a valid recovery key/u);
-  view.rerender(
-    <RecoveryKeyScanControl label="Scan QR Code" disabled onScan={onScan} />,
-  );
+  const overlay = () =>
+    view.container.querySelector(".recovery-key-scan-overlay");
+  const outline = () =>
+    view.container.querySelector(".recovery-key-scan-outline");
+  return { onScan, outline, overlay, view };
+}
+
+/** The same, once the scanner has refused a code that is no recovery key. */
+async function renderBusyScanner() {
+  const opened = installRecoveryQrCamera("unrelated QR");
+  camera = opened;
+  const scanner = renderOpenScanner();
+  await scanner.view.findByText(/does not contain a valid recovery key/u);
+  return { ...scanner, camera: opened };
+}
+
+test("locking during a scan releases the camera and does not restart on unlock", async () => {
+  const { camera, onScan, view } = await renderBusyScanner();
+  view.rerender(scanControl({ disabled: true, onScan }));
   expect(camera.stopTrack).toHaveBeenCalledTimes(1);
   expect(
     (view.getByRole("button", { name: "Scan QR Code" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
-  view.rerender(
-    <RecoveryKeyScanControl
-      label="Scan QR Code"
-      disabled={false}
-      onScan={onScan}
-    />,
-  );
+  view.rerender(scanControl({ onScan }));
   expect(view.queryByLabelText("Recovery QR code camera")).toBeNull();
   expect(camera.getUserMedia).toHaveBeenCalledTimes(1);
   expect(onScan).not.toHaveBeenCalled();
 });
 
 test("leaving the page releases the camera", async () => {
-  camera = installRecoveryQrCamera("unrelated QR");
-  const onScan = mock(() => undefined);
-  const view = render(
-    <RecoveryKeyScanControl
-      label="Scan QR Code"
-      disabled={false}
-      onScan={onScan}
-    />,
-  );
-  fireEvent.click(view.getByRole("button", { name: "Scan QR Code" }));
-  await view.findByText(/does not contain a valid recovery key/u);
+  const { camera, onScan, view } = await renderBusyScanner();
   fireEvent(window, new Event("pagehide"));
   expect(camera.stopTrack).toHaveBeenCalledTimes(1);
   expect(view.queryByLabelText("Recovery QR code camera")).toBeNull();
@@ -60,32 +67,13 @@ test("leaving the page releases the camera", async () => {
 });
 
 test("unmounting a scanner releases the camera", async () => {
-  camera = installRecoveryQrCamera("unrelated QR");
-  const view = render(
-    <RecoveryKeyScanControl
-      label="Scan QR Code"
-      disabled={false}
-      onScan={() => undefined}
-    />,
-  );
-  fireEvent.click(view.getByRole("button", { name: "Scan QR Code" }));
-  await view.findByText(/does not contain a valid recovery key/u);
+  const { camera, view } = await renderBusyScanner();
   view.unmount();
   expect(camera.stopTrack).toHaveBeenCalledTimes(1);
 });
 
 test("backgrounding the app releases the camera without restarting on return", async () => {
-  camera = installRecoveryQrCamera("unrelated QR");
-  const onScan = mock(() => undefined);
-  const view = render(
-    <RecoveryKeyScanControl
-      label="Scan QR Code"
-      disabled={false}
-      onScan={onScan}
-    />,
-  );
-  fireEvent.click(view.getByRole("button", { name: "Scan QR Code" }));
-  await view.findByText(/does not contain a valid recovery key/u);
+  const { camera, onScan, view } = await renderBusyScanner();
   const original = Object.getOwnPropertyDescriptor(document, "visibilityState");
   try {
     Object.defineProperty(document, "visibilityState", {
@@ -107,23 +95,6 @@ test("backgrounding the app releases the camera without restarting on return", a
     else Reflect.deleteProperty(document, "visibilityState");
   }
 });
-
-function renderOpenScanner() {
-  const onScan = mock((_phrase: string) => undefined);
-  const view = render(
-    <RecoveryKeyScanControl
-      label="Scan QR Code"
-      disabled={false}
-      onScan={onScan}
-    />,
-  );
-  fireEvent.click(view.getByRole("button", { name: "Scan QR Code" }));
-  const overlay = () =>
-    view.container.querySelector(".recovery-key-scan-overlay");
-  const outline = () =>
-    view.container.querySelector(".recovery-key-scan-outline");
-  return { onScan, outline, overlay, view };
-}
 
 test("an empty view shows the viewfinder and asks for the code", async () => {
   camera = installRecoveryQrCamera("unrelated QR");

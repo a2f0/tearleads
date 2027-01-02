@@ -25,6 +25,19 @@ async function flush(): Promise<void> {
   await jest.advanceTimersByTimeAsync(0);
 }
 
+/** Scans with every code refused, and collects the frames that are reported. */
+async function reportUnreadFrames() {
+  const onFrame = mock((_frame: RecoveryQrFrame) => undefined);
+  cancel = startRecoveryKeyCamera(document.createElement("video"), {
+    onDecode: () => false,
+    onError: () => undefined,
+    onFrame,
+  });
+  await flush();
+  expect(onFrame).toHaveBeenCalled();
+  return onFrame;
+}
+
 beforeAll(async () => {
   // Preload the lazy decoder module once so fake timers never wait on module I/O.
   await import("qr/decode.js");
@@ -80,14 +93,7 @@ test("decodes frames once and releases the camera after acceptance", async () =>
 
 test("reports each unfinished frame with the code it located", async () => {
   camera = installRecoveryQrCamera("unrelated QR");
-  const onFrame = mock((_frame: RecoveryQrFrame) => undefined);
-  cancel = startRecoveryKeyCamera(document.createElement("video"), {
-    onDecode: () => false,
-    onError: () => undefined,
-    onFrame,
-  });
-  await flush();
-  expect(onFrame).toHaveBeenCalled();
+  const onFrame = await reportUnreadFrames();
   const rejected = onFrame.mock.calls[0]?.[0];
   expect(rejected?.rejected).toBe(true);
   expect(rejected?.outline).toHaveLength(4);
@@ -109,14 +115,7 @@ test("outlines are in the decoded frame's own pixels on a wide frame", async () 
   const side = recoveryQrSide("unrelated QR");
   const placement = { width: 480, height: 320, x: 320, y: 120 };
   camera.setCodeInFrame("unrelated QR", placement);
-  const onFrame = mock((_frame: RecoveryQrFrame) => undefined);
-  cancel = startRecoveryKeyCamera(document.createElement("video"), {
-    onDecode: () => false,
-    onError: () => undefined,
-    onFrame,
-  });
-  await flush();
-  expect(onFrame).toHaveBeenCalled();
+  const onFrame = await reportUnreadFrames();
   const reported = onFrame.mock.calls[0]?.[0];
   expect(reported).toMatchObject({ width: 480, height: 320, rejected: true });
   for (const point of reported?.outline ?? []) {

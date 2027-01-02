@@ -5,34 +5,16 @@ import type {
   PendingWriteQueueOperation,
   SyncLaneSnapshot,
 } from "@tearleads/client-sdk";
-import type { SystemStatusSnapshot } from "../../../shell/pane/status/useSystemStatusSnapshot";
 import {
-  formatSystemMonitorReport,
-  MAX_REPORT_WRITE_QUEUE_ITEMS,
-} from "./systemMonitorReport";
+  createReport,
+  expectRows,
+} from "../../../../test/helpers/systemMonitorReport";
+import { MAX_REPORT_WRITE_QUEUE_ITEMS } from "./systemMonitorReport";
 
-const CAPTURED_AT = "2026-07-17T14:32:11.000Z";
 const LOCAL_ID = "11111111-1111-4111-8111-111111111111";
 const REMOTE_ID = "22222222-2222-4222-8222-222222222222";
 const CONTAINER_ID = "33333333-3333-4333-8333-333333333333";
 const ORGANIZATION_ID = "44444444-4444-4444-8444-444444444444";
-
-// The write-queue and sync-lane sections do not read the status, so a minimal
-// valid snapshot is enough for these cases; the status rendering itself is
-// covered in systemMonitorReport.test.ts.
-function createStatus(): SystemStatusSnapshot {
-  return {
-    events: [],
-    id: "db-1",
-    network: "online",
-    peerUserId: null,
-    publicKey: "fp-abc",
-    session: "tok123...",
-    sqliteWorker: "ready",
-    userId: "user-1",
-    ws: "connected",
-  };
-}
 
 function createOperation(
   overrides: Partial<PendingWriteQueueOperation> = {},
@@ -115,43 +97,35 @@ function createSyncSnapshot(
   };
 }
 
+const reportWrites = (...items: PendingWriteQueueItem[]) =>
+  createReport({ writeQueue: { items, status: "available" } });
+
+const reportLanes = (...lanes: SyncLaneSnapshot[]) =>
+  createReport({ syncLanes: createSyncSnapshot({ lanes }) });
+
 test("report omits the queue sections when the caller does not gather them", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
-  });
+  const report = createReport({});
 
   expect(report).not.toContain("## Write Queue");
   expect(report).not.toContain("## Sync Lanes");
 });
 
 test("report serializes write-queue item and operation detail", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
-    writeQueue: {
-      status: "available",
-      items: [
-        createWriteItem({
-          status: "error",
-          operations: [
-            createOperation({
-              byteLength: 2048,
-              count: 4,
-              kind: "attachment",
-              lastAttemptedAt: "2026-07-17T11:30:00.000Z",
-              lastError: "upload rejected",
-              status: "blocked",
-            }),
-          ],
+  const report = reportWrites(
+    createWriteItem({
+      status: "error",
+      operations: [
+        createOperation({
+          byteLength: 2048,
+          count: 4,
+          kind: "attachment",
+          lastAttemptedAt: "2026-07-17T11:30:00.000Z",
+          lastError: "upload rejected",
+          status: "blocked",
         }),
       ],
-    },
-  });
+    }),
+  );
 
   expect(report).toContain("## Write Queue");
   expect(report).toContain(
@@ -159,11 +133,13 @@ test("report serializes write-queue item and operation detail", () => {
   );
   expect(report).toContain(`### document ${LOCAL_ID}`);
   expect(report).not.toContain("Quarterly Plan");
-  expect(report).toContain("| Status | error |");
-  expect(report).toContain("| Category | - |");
-  expect(report).toContain("| Primary Refusal | - |");
-  expect(report).toContain(`| Local ID | ${LOCAL_ID} |`);
-  expect(report).toContain(`| Organization ID | ${ORGANIZATION_ID} |`);
+  expectRows(report, {
+    Status: "error",
+    Category: "-",
+    "Primary Refusal": "-",
+    "Local ID": LOCAL_ID,
+    "Organization ID": ORGANIZATION_ID,
+  });
   expect(report).not.toContain("upload rejected");
   expect(report).toContain(
     "| attachment | blocked | - | - | 4 | 2048 | - | - | 2026-07-17T11:30:00.000Z | - | [redacted] |",
@@ -171,67 +147,42 @@ test("report serializes write-queue item and operation detail", () => {
 });
 
 test("report gives a size only for an attachment", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
-    writeQueue: {
-      status: "available",
-      items: [
-        createWriteItem({
-          operations: [createOperation({ count: 2, kind: "update" })],
-        }),
-      ],
-    },
-  });
+  const report = reportWrites(
+    createWriteItem({
+      operations: [createOperation({ count: 2, kind: "update" })],
+    }),
+  );
 
   expect(report).toContain("| update | pending | - | - | 2 | - |");
 });
 
 test("report identifies unnamed queued objects by opaque id", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
-    writeQueue: {
-      status: "available",
-      items: [createWriteItem({ name: null })],
-    },
-  });
+  const report = reportWrites(createWriteItem({ name: null }));
 
   expect(report).toContain(`### document ${LOCAL_ID}`);
 });
 
 test("report redacts caller-controlled queue identifiers and namespaces", () => {
   const privateText = "PRIVATE cardiology scan.pdf";
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
-    writeQueue: {
-      status: "available",
-      items: [
-        createWriteItem({
-          containerId: `${privateText} container`,
-          localId: `${privateText}\r\nheading`,
-          namespace: `${privateText} namespace`,
-          operations: [
-            createOperation({ targetContainerId: `${privateText} target` }),
-          ],
-          organizationId: `${privateText} organization`,
-          remoteId: `${privateText} remote`,
-        }),
+  const report = reportWrites(
+    createWriteItem({
+      containerId: `${privateText} container`,
+      localId: `${privateText}\r\nheading`,
+      namespace: `${privateText} namespace`,
+      operations: [
+        createOperation({ targetContainerId: `${privateText} target` }),
       ],
-    },
-  });
+      organizationId: `${privateText} organization`,
+      remoteId: `${privateText} remote`,
+    }),
+  );
 
   expect(report).not.toContain(privateText);
   expect(report).toContain("### document [redacted]");
-  expect(report).toContain("| Namespace | [redacted] |");
-  expect(report).toContain("| Local ID | [redacted] |");
+  expectRows(report, {
+    Namespace: "[redacted]",
+    "Local ID": "[redacted]",
+  });
   expect(report).toContain(
     "| update | pending | - | - | 1 | - | - | - | - | [redacted] | - |",
   );
@@ -240,20 +191,11 @@ test("report redacts caller-controlled queue identifiers and namespaces", () => 
 test.each(["lastError", "lastTryError"])(
   "report redacts the free text of a queued operation's %s",
   (field) => {
-    const report = formatSystemMonitorReport({
-      capturedAt: CAPTURED_AT,
-      environment: [],
-      logEntries: [],
-      status: createStatus(),
-      writeQueue: {
-        status: "available",
-        items: [
-          createWriteItem({
-            operations: [createOperation({ [field]: "429 | rate limited" })],
-          }),
-        ],
-      },
-    });
+    const report = reportWrites(
+      createWriteItem({
+        operations: [createOperation({ [field]: "429 | rate limited" })],
+      }),
+    );
 
     expect(report).not.toContain("429 | rate limited");
     expect(report).toContain("| [redacted] |");
@@ -261,32 +203,20 @@ test.each(["lastError", "lastTryError"])(
 );
 
 test("report distinguishes an unavailable or unreadable write queue from an empty one", () => {
-  const unavailable = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
+  const unavailable = createReport({
     writeQueue: { status: "unavailable" },
   });
   expect(unavailable).toContain(
     "_The local database is not ready, so the write queue is unavailable._",
   );
 
-  const failed = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
+  const failed = createReport({
     writeQueue: { status: "failed" },
   });
   expect(failed).toContain("_The write queue could not be read._");
   expect(failed).not.toContain("not ready");
 
-  const empty = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
+  const empty = createReport({
     writeQueue: { status: "available", items: [] },
   });
   expect(empty).toContain("_No pending writes._");
@@ -304,11 +234,7 @@ test("report caps the write queue and says so rather than truncating silently", 
       }),
   );
 
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
+  const report = createReport({
     writeQueue: { status: "available", items },
   });
 
@@ -323,11 +249,7 @@ test("report caps the write queue and says so rather than truncating silently", 
 });
 
 test("report serializes sync-lane state without free-text diagnostics", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
+  const report = createReport({
     syncLanes: createSyncSnapshot({
       hasPendingWork: true,
       lanes: [
@@ -355,10 +277,12 @@ test("report serializes sync-lane state without free-text diagnostics", () => {
   expect(report).toContain("| Pending Work | yes |");
   expect(report).toContain("### blob lane 0");
   expect(report).not.toContain("PRIVATE cardiology scan.pdf");
-  expect(report).toContain("| Status | error |");
-  expect(report).toContain("| Last Error | [redacted] |");
-  expect(report).toContain("| Error Count | 2 |");
-  expect(report).toContain("| Progress | 10 / 100 bytes, 1 / 4 parts |");
+  expectRows(report, {
+    Status: "error",
+    "Last Error": "[redacted]",
+    "Error Count": "2",
+    Progress: "10 / 100 bytes, 1 / 4 parts",
+  });
   expect(report).toContain(
     "| Run Durations | last 120 ms, average 810 ms, max 1.5 s, total 1.6 s over 2 timed run(s) |",
   );
@@ -367,15 +291,7 @@ test("report serializes sync-lane state without free-text diagnostics", () => {
 
 test("report names a lane's refusal code but redacts text that only contains one", () => {
   const reportFor = (lastError: string) =>
-    formatSystemMonitorReport({
-      capturedAt: CAPTURED_AT,
-      environment: [],
-      logEntries: [],
-      status: createStatus(),
-      syncLanes: createSyncSnapshot({
-        lanes: [createLane({ lastError, status: "error" })],
-      }),
-    });
+    reportLanes(createLane({ lastError, status: "error" }));
 
   expect(reportFor("server_rejected")).toContain(
     "| Last Error | server_rejected |",
@@ -386,32 +302,21 @@ test("report names a lane's refusal code but redacts text that only contains one
 });
 
 test("report distinguishes unavailable sync lanes from an empty coordinator", () => {
-  const unavailable = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
+  const unavailable = createReport({
     syncLanes: null,
   });
   expect(unavailable).toContain(
     "_The local database is not ready, so sync lanes are unavailable._",
   );
 
-  const empty = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
+  const empty = createReport({
     syncLanes: createSyncSnapshot(),
   });
   expect(empty).toContain("_No active sync lanes._");
 });
 
 test("report includes Recovery counts and non-PII refusal metadata", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
+  const report = createReport({
     recovery: {
       status: "available",
       summary: {
@@ -424,7 +329,6 @@ test("report includes Recovery counts and non-PII refusal metadata", () => {
         totalCount: 6,
       },
     },
-    status: createStatus(),
     writeQueue: {
       status: "available",
       items: [
@@ -446,15 +350,17 @@ test("report includes Recovery counts and non-PII refusal metadata", () => {
   });
 
   expect(report).toContain("## Recovery");
-  expect(report).toContain("| Total Items | 6 |");
-  expect(report).toContain("| Active Organization Items | 4 |");
-  expect(report).toContain("| Detached Organization Items | 2 |");
-  expect(report).toContain("| Orphaned Documents | 1 |");
-  expect(report).toContain("| Retained Folders | 1 |");
-  expect(report).toContain("| Pending Folder Moves | 1 |");
-  expect(report).toContain("| Local Notices | 3 |");
-  expect(report).toContain("| Category | access-lost |");
-  expect(report).toContain("| Primary Refusal | write_access_denied |");
+  expectRows(report, {
+    "Total Items": "6",
+    "Active Organization Items": "4",
+    "Detached Organization Items": "2",
+    "Orphaned Documents": "1",
+    "Retained Folders": "1",
+    "Pending Folder Moves": "1",
+    "Local Notices": "3",
+    Category: "access-lost",
+    "Primary Refusal": "write_access_denied",
+  });
   expect(report).toContain(
     "| update | blocked | access-lost | write_access_denied |",
   );

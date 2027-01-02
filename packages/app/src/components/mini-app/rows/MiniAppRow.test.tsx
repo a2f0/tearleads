@@ -6,8 +6,8 @@ import { MiniAppRow, MiniAppRowButton, MiniAppRowText } from "./MiniAppRow";
 afterEach(() => cleanup());
 
 test("mini app row preserves classes and forwards refs for div and li rows", () => {
-  const divRef = createRef<HTMLElement>();
-  const listItemRef = createRef<HTMLElement>();
+  const divRef = createRef<HTMLDivElement>();
+  const listItemRef = createRef<HTMLLIElement>();
   const view = render(
     <>
       <MiniAppRow
@@ -27,12 +27,14 @@ test("mini app row preserves classes and forwards refs for div and li rows", () 
     </>,
   );
 
-  expect(divRef.current).toBe(view.getByText("Div row"));
+  expect<HTMLElement | null>(divRef.current).toBe(view.getByText("Div row"));
   expect(divRef.current?.tagName).toBe("DIV");
   expect(divRef.current?.className).toBe(
     "mini-app-row mini-app-row--compact mini-app-row--framed mini-app-row--selected custom-row",
   );
-  expect(listItemRef.current).toBe(view.getByText("List row"));
+  expect<HTMLElement | null>(listItemRef.current).toBe(
+    view.getByText("List row"),
+  );
   expect(listItemRef.current?.tagName).toBe("LI");
   expect(listItemRef.current?.className).toBe(
     "mini-app-row mini-app-row--header",

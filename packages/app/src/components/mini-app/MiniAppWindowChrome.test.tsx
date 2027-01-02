@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   useWindowActions,
   useWindowSidebar,
@@ -7,37 +7,16 @@ import {
   Window,
   WindowStateProvider,
 } from "@tearleads/windowing";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { useEffect, useMemo, useState } from "react";
+import { installClipboard } from "../../../test/helpers/clipboard";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import { MiniAppClipboardButton, MiniAppImageViewer } from "./MiniAppLayout";
 
 // Mini-app chrome rendered inside a real window: status-bar feedback from the
 // clipboard button, and the image viewer's toolbar suppression and placement.
 
-const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
-  Navigator.prototype,
-  "clipboard",
-);
-
-afterEach(() => {
-  cleanup();
-  if (originalClipboardDescriptor) {
-    Object.defineProperty(
-      Navigator.prototype,
-      "clipboard",
-      originalClipboardDescriptor,
-    );
-  } else {
-    delete (Navigator.prototype as { clipboard?: Clipboard }).clipboard;
-  }
-});
-
-function installClipboard(writeText: Clipboard["writeText"]): void {
-  Object.defineProperty(Navigator.prototype, "clipboard", {
-    configurable: true,
-    get: () => ({ writeText }),
-  });
-}
+const restores = undoAfterEach();
 
 function WindowClipboardHarness() {
   const { windows } = useWindowStateData();
@@ -141,7 +120,7 @@ function WindowViewerHarness({
 }
 
 test("clipboard actions publish status bar feedback", async () => {
-  installClipboard(() => Promise.resolve());
+  installClipboard(restores, { writeText: () => Promise.resolve() });
   const view = render(
     <WindowStateProvider>
       <WindowClipboardHarness />
@@ -162,7 +141,9 @@ test("clipboard actions publish status bar feedback", async () => {
 });
 
 test("a denied clipboard write publishes failure feedback", async () => {
-  installClipboard(() => Promise.reject(new Error("denied")));
+  installClipboard(restores, {
+    writeText: () => Promise.reject(new Error("denied")),
+  });
   const view = render(
     <WindowStateProvider>
       <WindowClipboardHarness />

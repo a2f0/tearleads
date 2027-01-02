@@ -137,51 +137,66 @@ function isPrintableTypeaheadKey(event: KeyboardEvent<HTMLButtonElement>) {
   );
 }
 
-function runKeyboardAction<TElement>(
-  event: KeyboardEvent<TElement>,
-  action: () => void,
-) {
-  event.preventDefault();
-  action();
+type KeyboardAction = (() => void) | undefined;
+
+function runKeyboardAction(event: KeyboardEvent, action: KeyboardAction): void {
+  if (action) {
+    event.preventDefault();
+    action();
+  }
+}
+
+/** The keys that work alike on the trigger and in the search field. */
+function getListKeyAction(
+  key: string,
+  controls: Pick<
+    MiniAppSelectMenuKeyControls,
+    "closeAndFocusTrigger" | "commitSelection" | "moveHighlight"
+  >,
+): KeyboardAction {
+  switch (key) {
+    case "ArrowDown":
+      return () => controls.moveHighlight(1);
+    case "ArrowUp":
+      return () => controls.moveHighlight(-1);
+    case "Enter":
+      return controls.commitSelection;
+    case "Escape":
+      return controls.closeAndFocusTrigger;
+    default:
+      return undefined;
+  }
+}
+
+function getTriggerKeyAction(
+  event: KeyboardEvent<HTMLButtonElement>,
+  controls: MiniAppSelectMenuKeyControls,
+): KeyboardAction {
+  const { key } = event;
+  const { highlightEdge, open, openList, optionCount, searchable } = controls;
+  if (key === "Enter" || key === " ") {
+    return open ? controls.commitSelection : () => openList();
+  }
+  if (key === "Home" && optionCount > 0) {
+    return () => highlightEdge("start");
+  }
+  if (key === "End" && optionCount > 0) {
+    return () => highlightEdge("end");
+  }
+  if (key === "Escape" && !open) {
+    return undefined;
+  }
+  if (searchable && !open && isPrintableTypeaheadKey(event)) {
+    return () => openList(key);
+  }
+  return getListKeyAction(key, controls);
 }
 
 export function handleSelectMenuKeyDown(
   event: KeyboardEvent<HTMLButtonElement>,
   controls: MiniAppSelectMenuKeyControls,
 ): void {
-  if (event.key === "ArrowDown") {
-    runKeyboardAction(event, () => controls.moveHighlight(1));
-    return;
-  }
-  if (event.key === "ArrowUp") {
-    runKeyboardAction(event, () => controls.moveHighlight(-1));
-    return;
-  }
-  if (event.key === "Home" && controls.optionCount > 0) {
-    runKeyboardAction(event, () => controls.highlightEdge("start"));
-    return;
-  }
-  if (event.key === "End" && controls.optionCount > 0) {
-    runKeyboardAction(event, () => controls.highlightEdge("end"));
-    return;
-  }
-  if (event.key === "Enter" || event.key === " ") {
-    runKeyboardAction(event, () => {
-      if (controls.open) {
-        controls.commitSelection();
-      } else {
-        controls.openList();
-      }
-    });
-    return;
-  }
-  if (event.key === "Escape" && controls.open) {
-    runKeyboardAction(event, controls.closeAndFocusTrigger);
-    return;
-  }
-  if (controls.searchable && !controls.open && isPrintableTypeaheadKey(event)) {
-    runKeyboardAction(event, () => controls.openList(event.key));
-  }
+  runKeyboardAction(event, getTriggerKeyAction(event, controls));
 }
 
 function focusVisibleSearchInput(input: HTMLInputElement): boolean {
@@ -243,24 +258,7 @@ export function observeSearchInputVisibility(
 
 export function handleSearchInputKeyDown(
   event: KeyboardEvent<HTMLInputElement>,
-  controls: Pick<
-    MiniAppSelectMenuKeyControls,
-    "closeAndFocusTrigger" | "commitSelection" | "moveHighlight"
-  >,
+  controls: Parameters<typeof getListKeyAction>[1],
 ): void {
-  if (event.key === "ArrowDown") {
-    runKeyboardAction(event, () => controls.moveHighlight(1));
-    return;
-  }
-  if (event.key === "ArrowUp") {
-    runKeyboardAction(event, () => controls.moveHighlight(-1));
-    return;
-  }
-  if (event.key === "Enter") {
-    runKeyboardAction(event, controls.commitSelection);
-    return;
-  }
-  if (event.key === "Escape") {
-    runKeyboardAction(event, controls.closeAndFocusTrigger);
-  }
+  runKeyboardAction(event, getListKeyAction(event.key, controls));
 }

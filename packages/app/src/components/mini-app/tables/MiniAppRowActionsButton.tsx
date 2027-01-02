@@ -1,4 +1,4 @@
-import { type ButtonHTMLAttributes, forwardRef } from "react";
+import type { ComponentProps } from "react";
 import { DotsThreeVerticalIcon } from "../../icons/themedIcons";
 import { classNames } from "../../shared/classNames";
 import "./MiniAppRowActionsButton.css";
@@ -15,17 +15,15 @@ import "./MiniAppRowActionsButton.css";
  * accessible name.
  */
 interface MiniAppRowActionsButtonProps
-  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> {
+  extends Omit<ComponentProps<"button">, "aria-label"> {
   "aria-label": string;
 }
 
-export const MiniAppRowActionsButton = forwardRef<
-  HTMLButtonElement,
-  MiniAppRowActionsButtonProps
->(function MiniAppRowActionsButton(
-  { className, type = "button", ...props },
-  ref,
-) {
+export function MiniAppRowActionsButton({
+  className,
+  type = "button",
+  ...props
+}: MiniAppRowActionsButtonProps) {
   return (
     <button
       aria-haspopup="menu"
@@ -35,10 +33,9 @@ export const MiniAppRowActionsButton = forwardRef<
         "mini-app-row-actions-button",
         className,
       )}
-      ref={ref}
       type={type}
     >
       <DotsThreeVerticalIcon aria-hidden="true" size={18} />
     </button>
   );
-});
+}
