@@ -13,6 +13,7 @@ use tearleads_engine::sync::attachments::{
 use tearleads_engine::sync::ids::{BlobId, OrganizationId};
 
 use crate::server_http::json_response;
+use crate::server_http_bindings::build_projection_targets;
 use crate::server_types::{SimAttachmentBinding, SimServer};
 
 fn text(value: &Value, name: &str) -> String {
@@ -168,39 +169,36 @@ fn targets_json(
     manifest_hash: &str,
     targets: &[BlobContentKeyTargetRef],
 ) -> Result<Value, SyncError> {
-    let sorted = |of: fn(&BlobContentKeyTargetRef) -> &String| {
-        let mut values: Vec<String> = targets.iter().map(of).cloned().collect();
-        values.sort();
-        values.dedup();
-        values
-    };
-    let folder_states = sorted(|target| &target.container_manifest_hash);
-    let epochs = sorted(|target| &target.container_key_epoch_id);
-    let bindings = [binding.binding_id.clone()];
-    let documents = [manifest_hash.to_owned()];
     let target_hash = compute_blob_target_hash(targets)?;
-    let access_hash = compute_blob_access_manifest_hash(&BlobAccessManifestInput {
-        blob_id: BlobId::new(&binding.blob_id),
-        organization_id: OrganizationId::new(organization_id),
-        active_binding_ids: &bindings,
-        document_manifest_hashes: &documents,
-        linked_container_manifest_hashes: &folder_states,
-        linked_container_key_epoch_ids: &epochs,
-        blob_key_target_hash: &target_hash,
-    })?;
     let targets: Vec<Value> = targets
         .iter()
         .map(BlobContentKeyTargetRef::to_json)
         .collect();
-    Ok(json!({
-        "blobId": binding.blob_id,
-        "organizationId": organization_id,
-        "activeBindingIds": bindings,
-        "documentManifestHashes": documents,
-        "linkedContainerManifestHashes": folder_states,
-        "linkedContainerKeyEpochIds": epochs,
-        "blobKeyTargetHash": target_hash,
-        "blobAccessManifestHash": access_hash,
-        "targets": targets,
-    }))
+    let access_hash = compute_blob_access_manifest_hash(&BlobAccessManifestInput {
+        blob_id: BlobId::new(&binding.blob_id),
+        organization_id: OrganizationId::new(organization_id),
+        active_binding_ids: std::slice::from_ref(&binding.binding_id),
+        document_manifest_hashes: &[manifest_hash.to_owned()],
+        linked_container_manifest_hashes: &sorted_texts(&targets, "containerManifestHash"),
+        linked_container_key_epoch_ids: &sorted_texts(&targets, "containerKeyEpochId"),
+        blob_key_target_hash: &target_hash,
+    })?;
+    let (current, _) = build_projection_targets(
+        &binding.blob_id,
+        organization_id,
+        &binding.binding_id,
+        manifest_hash,
+        &access_hash,
+        &target_hash,
+        &targets,
+    );
+    Ok(current)
+}
+
+/// The different values of `field` in `targets`, sorted.
+pub(crate) fn sorted_texts(targets: &[Value], field: &str) -> Vec<String> {
+    let mut values: Vec<String> = targets.iter().map(|target| text(target, field)).collect();
+    values.sort();
+    values.dedup();
+    values
 }

@@ -7,7 +7,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::hex_lower;
 
 use crate::server_access::{authorize_doc_sync_access, user_can_read_document};
-use crate::server_attachment_keys::attachment_json;
+use crate::server_attachment_keys::{attachment_json, sorted_texts};
 use crate::server_http::{SIM_R2_ORIGIN, audit_org_access, json_response};
 use crate::server_http_blobs::maybe_tamper_blob_bytes;
 use crate::server_types::{SimAttachmentBinding, SimServer};
@@ -173,7 +173,8 @@ fn build_binding_and_ack(
     (binding, ack)
 }
 
-fn build_projection_targets(
+/// The `blobKekTargets` and the `writeAuthorization` of a file.
+pub(crate) fn build_projection_targets(
     blob_id: &str,
     org_id: &str,
     binding_id: &str,
@@ -182,16 +183,8 @@ fn build_projection_targets(
     target_hash: &str,
     target_entries: &[Value],
 ) -> (Value, Value) {
-    let linked_cm: Vec<String> = target_entries
-        .iter()
-        .filter_map(|t| t.get("containerManifestHash").and_then(Value::as_str))
-        .map(str::to_owned)
-        .collect();
-    let linked_ke: Vec<String> = target_entries
-        .iter()
-        .filter_map(|t| t.get("containerKeyEpochId").and_then(Value::as_str))
-        .map(str::to_owned)
-        .collect();
+    let linked_cm = sorted_texts(target_entries, "containerManifestHash");
+    let linked_ke = sorted_texts(target_entries, "containerKeyEpochId");
     let write_auth = json!({
         "blobId": blob_id,
         "organizationId": org_id,

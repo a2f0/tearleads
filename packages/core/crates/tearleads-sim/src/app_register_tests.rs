@@ -15,14 +15,24 @@ use crate::server_attachment_keys::{attachment_json, check_blob_rewraps};
 
 const START_MS: u64 = 1_775_000_000_000;
 
-#[test]
-fn a_registered_user_finds_their_notes_on_a_second_device() -> Result<(), SimError> {
+/// A user with a laptop and a phone, their root folder, and new folders in it.
+fn registered<const N: usize>(
+    seed: u64,
+    titles: [&str; N],
+) -> Result<(AppWorld, String, [String; N]), SimError> {
     let api = AppApi::simulated();
-    let mut world = AppWorld::register(0x51, &["laptop", "phone"], START_MS, &api)?;
+    let mut world = AppWorld::register(seed, &["laptop", "phone"], START_MS, &api)?;
     world.start_all()?;
     let root = world.root_folder_id()?;
     let laptop = world.device("laptop")?;
-    let plans = laptop.create_folder(&root, "Plans")?;
+    let folders = titles.map(|title| laptop.create_folder(&root, title).expect("a folder"));
+    Ok((world, root, folders))
+}
+
+#[test]
+fn a_registered_user_finds_their_notes_on_a_second_device() -> Result<(), SimError> {
+    let (mut world, _, [plans]) = registered(0x51, ["Plans"])?;
+    let laptop = world.device("laptop")?;
     laptop.create_note(&plans, "Groceries\nmilk")?;
     world.settle()?;
     world.device("phone")?.sync_now()?;
@@ -37,15 +47,9 @@ fn a_registered_user_finds_their_notes_on_a_second_device() -> Result<(), SimErr
 /// the note also cites the state that it was created in.
 #[test]
 fn a_note_that_left_a_moved_folder_shows_on_the_other_device() -> Result<(), SimError> {
-    let api = AppApi::simulated();
-    let mut world = AppWorld::register(0x52, &["laptop", "phone"], START_MS, &api)?;
-    world.start_all()?;
-    let root = world.root_folder_id()?;
+    let titles_of = ["Plans", "Archive", "Trips"];
+    let (mut world, root, [plans, archive, trips]) = registered(0x52, titles_of)?;
     let laptop = world.device("laptop")?;
-    let [plans, archive, trips] = ["Plans", "Archive", "Trips"].map(|title| {
-        let created = laptop.create_folder(&root, title);
-        created.expect("a new folder")
-    });
     let note = laptop.create_note(&plans, "Groceries\nmilk")?;
     sync_both(&mut world)?;
     for parent in [&archive, &root] {
@@ -65,14 +69,9 @@ fn a_note_that_left_a_moved_folder_shows_on_the_other_device() -> Result<(), Sim
 /// which the phone finds in the folder's key log.
 #[test]
 fn a_file_opens_after_its_folder_got_a_new_key() -> Result<(), SimError> {
-    let api = AppApi::simulated();
-    let mut world = AppWorld::register(0x53, &["laptop", "phone"], START_MS, &api)?;
-    world.start_all()?;
+    let (mut world, _, [plans, archive]) = registered(0x53, ["Plans", "Archive"])?;
     world.device("phone")?.go_offline()?;
-    let root = world.root_folder_id()?;
     let laptop = world.device("laptop")?;
-    let plans = laptop.create_folder(&root, "Plans")?;
-    let archive = laptop.create_folder(&root, "Archive")?;
     let note = laptop.create_note(&plans, "Groceries\nmilk")?;
     laptop.attach_file(&note, "list.txt", b"milk")?;
     world.settle()?;
@@ -98,13 +97,8 @@ fn a_file_opens_after_its_folder_got_a_new_key() -> Result<(), SimError> {
 /// key, and refuses a move that leaves it out.
 #[test]
 fn a_moved_note_brings_the_key_of_its_file() -> Result<(), SimError> {
-    let api = AppApi::simulated();
-    let mut world = AppWorld::register(0x54, &["laptop", "phone"], START_MS, &api)?;
-    world.start_all()?;
-    let root = world.root_folder_id()?;
+    let (mut world, _, [plans, trips]) = registered(0x54, ["Plans", "Trips"])?;
     let laptop = world.device("laptop")?;
-    let plans = laptop.create_folder(&root, "Plans")?;
-    let trips = laptop.create_folder(&root, "Trips")?;
     let note = laptop.create_note(&plans, "Groceries\nmilk")?;
     laptop.attach_file(&note, "list.txt", b"milk")?;
     sync_both(&mut world)?;
@@ -138,13 +132,8 @@ fn a_moved_note_brings_the_key_of_its_file() -> Result<(), SimError> {
 /// the folder that it left.
 #[test]
 fn a_moved_folder_is_listed_with_its_contents() -> Result<(), SimError> {
-    let api = AppApi::simulated();
-    let mut world = AppWorld::register(0x55, &["laptop"], START_MS, &api)?;
-    world.start_all()?;
-    let root = world.root_folder_id()?;
+    let (mut world, root, [plans, archive]) = registered(0x55, ["Plans", "Archive"])?;
     let laptop = world.device("laptop")?;
-    let plans = laptop.create_folder(&root, "Plans")?;
-    let archive = laptop.create_folder(&root, "Archive")?;
     let drafts = laptop.create_folder(&plans, "Drafts")?;
     let old = laptop.create_folder(&drafts, "Old")?;
     world.settle()?;

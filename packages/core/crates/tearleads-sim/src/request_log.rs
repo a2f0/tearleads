@@ -257,8 +257,8 @@ fn listed_items(response: &HttpResponse) -> Vec<String> {
                 .pointer(&format!("/page/{kind}"))
                 .and_then(Value::as_array);
             for item in named.into_iter().flatten() {
-                let mut names = ["id", "documentId", "containerId"].into_iter();
-                if let Some(id) = names.find_map(|name| text(item, name)) {
+                let mut id_fields = ["id", "documentId", "containerId"].into_iter();
+                if let Some(id) = id_fields.find_map(|field| text(item, field)) {
                     listed.push(format!("{lane_id} {kind} {id}"));
                 }
             }
