@@ -168,7 +168,10 @@ export async function requireWriteReachedApi(
   for (;;) {
     const queued = await unsentChanges(device, objectId);
     if (queued.length === 0) return;
+    const isOnline =
+      device.sdk.network.online && device.sdk.session.syncEnabled;
     const isAgreed =
+      isOnline &&
       world.options.agreesToMoves === true &&
       (await agreeToMoves(world.model, device, queued));
     const changes = queued.flatMap(({ operations }) => operations);
@@ -176,8 +179,7 @@ export async function requireWriteReachedApi(
       [lastError, lastTryError].flatMap((error) => error ?? []),
     );
     const isPreparing =
-      device.sdk.network.online &&
-      device.sdk.session.syncEnabled &&
+      isOnline &&
       changes.every(
         ({ lastError, refusalCode, status }) =>
           lastError !== null || (!refusalCode && status !== "blocked"),
