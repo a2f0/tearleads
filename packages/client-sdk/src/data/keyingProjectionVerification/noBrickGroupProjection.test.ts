@@ -27,7 +27,7 @@ import {
 
 /**
  * Projects a group-authored late-delivery scenario onto NoBrickedDevice using
- * the real Rust `GroupPolicyWarmupStep` + `verify_container_writer_projection`
+ * the real Rust `GroupPolicyWarmupStep` + `verify_container_writer_projection_with_memo`
  * + `enforce_and_advance_projection_checkpoints` inside `tearleads-engine-wasm`.
  */
 

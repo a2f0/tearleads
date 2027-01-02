@@ -27,7 +27,7 @@ import {
 
 /**
  * Projects runs of the real Rust container-path verifier
- * (`tearleads-engine`'s `verify_container_writer_projection` +
+ * (`tearleads-engine`'s `verify_container_writer_projection_with_memo` +
  * `enforce_and_advance_projection_checkpoints` inside `tearleads-engine-wasm`)
  * onto the NoBrickedDevice model's action vocabulary. Replayed through TLC by
  * `scripts/protocol/checkNoBrickProjection.ts`.

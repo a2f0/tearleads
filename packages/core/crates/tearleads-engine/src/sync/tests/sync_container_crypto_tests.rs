@@ -8,9 +8,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
-use super::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
-};
+use super::sync_container_test_helpers::{UserActor, make_root_plan};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_dek::{
@@ -39,7 +37,7 @@ use crate::sync::crypto_kek_wrap::{
 };
 use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::keys::epoch_keys::{KeyringEntry, SealedBridge};
-use crate::sync::mutations::{ChildContainerCreateInput, recite_held_descendants};
+use crate::sync::mutations::ChildContainerCreateInput;
 use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use crate::sync::proj::projections_logs_parse::parse_optional_document_dek_keyring;
 use crate::sync::projections::{
@@ -48,7 +46,7 @@ use crate::sync::projections::{
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::sealing::{EpochKey, SealBridgeInput};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::TestRng;
 
 fn seal_test_bridge(
     rng: &mut TestRng,
@@ -426,9 +424,7 @@ fn verify_dek_keyring_signed_bundle_and_recovery(
 }
 
 #[test]
-fn child_create_input_debug_redacts_known_keks_and_recite_rejects_malformed() {
-    let dir = TempTestDir::new("ctr-r8-redaction");
-    let mut db = open_chacha_db(&dir, "client.db", 18);
+fn child_create_input_debug_redacts_known_keks() {
     let mut rng = TestRng(141);
     let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
@@ -451,41 +447,4 @@ fn child_create_input_debug_redacts_known_keks_and_recite_rejects_malformed() {
     let debug_str = format!("{child_input:?}");
     assert!(debug_str.contains("known_keks_count: 1"));
     assert!(!debug_str.contains("222, 222, 222"));
-
-    let user_targets = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice]);
-    let ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
-    let clock = FixedClock(18_000);
-    let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
-    let mut client = authed_mock_client(&mut http_noop, &clock);
-
-    // Malformed candidate missing containerId or path MUST fail hard (never silently skipped).
-    let mut no_cid = root.writer_projection;
-    no_cid.as_object_mut().unwrap().remove("containerId");
-    assert!(matches!(
-        recite_held_descendants(
-            &mut db,
-            &mut client,
-            &mut rng,
-            crate::sync::mutations::ContainerProjectionSliceWire::from_slice(&[no_cid]),
-            &ctx,
-        ),
-        Err(SyncError::Protocol(_))
-    ));
-    assert!(matches!(
-        recite_held_descendants(
-            &mut db,
-            &mut client,
-            &mut rng,
-            crate::sync::mutations::ContainerProjectionSliceWire::from_slice(&[json!({})]),
-            &ctx,
-        ),
-        Err(SyncError::Protocol(_))
-    ));
 }

@@ -12,7 +12,7 @@ use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, User
 
 use crate::sync::tests::sync_container_test_helpers::UserActor;
 use crate::sync::tests::sync_device_chain_tests::build_device_chain_fixture;
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, read_from_the_start};
 
 use super::vouching_regression_tests::{lane_for_alice, make_doc_fixture, make_signed_update};
 use crate::sync::WriterKeyMap;
@@ -53,7 +53,7 @@ fn device_signer_lookup_rejects_mismatched_state_hash_across_all_verifiers() {
         }],
         key_epoch_fingerprints: vec!["b".repeat(64)],
     };
-    exec.register_trusted_user_chain(&fx.root_sign_pk, chain)
+    exec.register_synced_user_chain(&fx.root_sign_pk, &read_from_the_start(chain, &[]))
         .unwrap();
 
     let good_did = device_signer_name(dev_id, &fx.hash1).unwrap();

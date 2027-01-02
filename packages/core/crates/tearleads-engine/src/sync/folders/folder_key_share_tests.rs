@@ -159,7 +159,7 @@ fn a_question_for_somebody_unknown_was_not_answered() {
     exec.has_asked("org-1", []);
     let sent = shared.case.run(exec, &server, |l| {
         let mut ports = ports_of(l);
-        assert!(ports.newest_key_of("dana", NOW).is_err());
+        assert!(ports.newest_key_of_in(Some("org-1"), "dana", NOW).is_err());
         let asked = &ports.exec.asked_people;
         assert!(asked.is_due("dana", "org-1", None, u64::MAX));
         Ok(())

@@ -294,18 +294,6 @@ impl RealtimeController {
         Ok(())
     }
 
-    /// Declares active organization read-model interest (`known_organizations`).
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] on invalid frame or socket send error.
-    pub fn declare_organization<W: WebSocketPort + ?Sized>(
-        &mut self,
-        ws: &mut W,
-        organization_id: Option<&str>,
-    ) -> Result<Option<String>, SyncError> {
-        self.declare_organization_with_cursor(ws, organization_id, None)
-    }
-
     /// Updates the desired organization read-model subscription and immediately
     /// sends `known_organizations` when the socket is already open and the
     /// declared organization differs.

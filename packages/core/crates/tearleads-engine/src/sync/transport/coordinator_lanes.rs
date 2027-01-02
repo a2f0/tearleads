@@ -489,10 +489,4 @@ impl SyncLaneScheduler {
             })
             .min()
     }
-
-    /// Returns the number of lanes currently occupying an active worker slot.
-    #[must_use]
-    pub fn active_worker_count(&self) -> usize {
-        self.lanes.values().filter(|l| l.is_running()).count()
-    }
 }

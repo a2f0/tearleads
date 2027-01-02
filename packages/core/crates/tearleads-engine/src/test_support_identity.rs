@@ -3,12 +3,17 @@
 //! Root-identity `PoP` and `/auth/user-identity/:userId` JSON test helpers.
 
 use serde_json::{Value, json};
+use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::device::progress::{
+    AddedDevice, ChainAdvance, HeldSigningKey, UserDeviceChain,
+};
 use tearleads_core::transparency::{UnsignedRootIdentityPop, sign_root_identity_pop};
 
 use crate::auth::device_enrollment::RootKeyMaterial;
-use crate::sync::hex_lower;
+use crate::sync::device_chain::SyncedUserDeviceChain;
+use crate::sync::{decode_sha256_hex, hex_lower};
 
 pub(crate) fn test_signed_root_identity_pop(
     api_origin: &str,
@@ -62,4 +67,54 @@ pub(crate) fn test_signed_root_identity_json(
         &root.signing_secret_key,
         &root.recovery_public_key,
     )
+}
+
+/// `chain` as it stands after a sync that read it from its first link. Its devices came with
+/// that link, and those that are not active left with the last one. `earlier` has the hashes
+/// of the states before the head.
+pub(crate) fn read_from_the_start(
+    chain: UserDeviceChain,
+    earlier: &[String],
+) -> SyncedUserDeviceChain {
+    let head_hash = chain.head_state_hash.clone().unwrap();
+    let added_devices = chain
+        .devices
+        .iter()
+        .map(|device| {
+            let HeldSigningKey::Bytes(key) = &device.signing_public_key else {
+                panic!("the key of {} is not held", device.device_id);
+            };
+            AddedDevice {
+                device_id: device.device_id.clone(),
+                signing_public_key: encode_canonical_base64(key),
+                signing_key_fingerprint: device.signing_key_fingerprint.clone(),
+                encapsulation_public_key: String::new(),
+                encapsulation_key_fingerprint: device.encapsulation_key_fingerprint.clone(),
+                added_at: device.added_at.clone(),
+                added_version: 1.0,
+                removed_version: (!device.active).then_some(chain.head_version),
+            }
+        })
+        .collect();
+    SyncedUserDeviceChain {
+        advance: ChainAdvance {
+            state_hashes: earlier
+                .iter()
+                .chain([&head_hash])
+                .map(|hash| decode_sha256_hex(hash).unwrap())
+                .collect(),
+            added_devices,
+            ..ChainAdvance::default()
+        },
+        checkpoint: UserDeviceChainCheckpoint {
+            identity_trust_domain: "http://127.0.0.1".to_owned(),
+            user_id: chain.user_id.clone(),
+            root_signing_key_fingerprint: chain.root_signing_key_fingerprint.clone(),
+            root_recovery_key_fingerprint: chain.root_recovery_key_fingerprint.clone(),
+            version: i64::try_from(earlier.len()).unwrap() + 1,
+            state_hash: head_hash,
+            updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
+        },
+        chain,
+    }
 }

@@ -84,7 +84,7 @@ mod workflows_delete;
 #[cfg(test)]
 mod workflows_delete_tests;
 mod workflows_move;
-/// Imperative HTTP + SQLite container move, replay-move, and recite workflows.
+/// Re-citation of folders below and above a change.
 pub mod workflows_move_recite;
 mod workflows_recite_pinned;
 /// Recipient KEK wrapping, KEK path unwrapping, and author path access verification.
@@ -131,7 +131,6 @@ pub use self::carried_rekeys::{
 pub use self::codec::ack_parse::{
     ContainerMutationAckSliceWire, ContainerMutationAckWire, MetadataDocumentBundleWire,
 };
-pub use self::codec::wraps_parse::ContainerProjectionSliceWire;
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{
     DeleteContainerOutcome, DeleteContainerTarget, PurgeContainerOutcome,
@@ -186,18 +185,17 @@ pub use self::wire_types::{
     CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ContainerCreateWithMetadataAck,
     ContainerHeadAck, ContainerMutationAck, ContainerMutationKekAck, ContainerMutationPlanHead,
     ContainerRotationAck, MAX_CONTAINER_PATH_LENGTH, MAX_CONTAINER_RECITATION_EPOCH,
-    MAX_INLINE_CONTAINER_REKEYS, MAX_RECITES_PER_PASS, MAX_ROTATION_CONTAINER_REKEYS,
-    MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
-    classify_container_mutation_http_error, is_retryable_stage_conflict, is_retryable_stage_status,
-    parse_descendant_rekeys_required,
+    MAX_RECITES_PER_PASS, MAX_ROTATION_CONTAINER_REKEYS, MAX_STAGED_CARRIED_REKEYS,
+    MAX_STAGED_CARRIED_REKEYS_CHUNK, classify_container_mutation_http_error,
+    is_retryable_stage_conflict, is_retryable_stage_status, parse_descendant_rekeys_required,
 };
 pub use self::workflows::{
     ContainerMutationContext, CreateContainerSpec, CreatedContainerResult, RotatedContainerResult,
     create_container, rekey_container, revoke_container, share_container,
 };
 pub use self::workflows_move_recite::{
-    MoveMode, MovedContainerOutcome, move_container, recite_container, recite_held_descendants,
-    recite_held_pinned_descendants, recite_pinned_descendants_best_effort, rotation_changed_ids,
+    MoveMode, MovedContainerOutcome, move_container, recite_held_pinned_descendants,
+    recite_pinned_descendants_best_effort, rotation_changed_ids,
 };
 pub use self::workflows_recite_pinned::PinnedReciteScope;
 pub use self::wraps::{

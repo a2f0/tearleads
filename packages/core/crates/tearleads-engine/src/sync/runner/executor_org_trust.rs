@@ -341,18 +341,6 @@ impl DefaultSyncLaneExecutor {
         c.get(user_id).filter(|_| h.contains_key(user_id))
     }
 
-    /// Effective verified device-chain snapshots for `organization_id`.
-    #[must_use]
-    pub fn trusted_user_chains_for_org(
-        &self,
-        organization_id: Option<&str>,
-    ) -> Cow<'_, StringMap<UserDeviceChain>> {
-        let org = self
-            .org_scope(organization_id)
-            .map(|s| &s.trusted_user_chains);
-        Self::merge_org_map(&self.trusted_user_chains, org)
-    }
-
     /// Effective user encryption target for `user_id` inside `organization_id`.
     #[must_use]
     pub fn user_target_for_org(

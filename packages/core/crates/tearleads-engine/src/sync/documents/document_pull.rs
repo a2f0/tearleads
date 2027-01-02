@@ -1,5 +1,4 @@
-//! Batched and single-document pull (`POST /documents/pulls/query`,
-//! `POST /documents/{id}/sync`), sendable processed-cursor resolution,
+//! Single-document pull (`POST /documents/{id}/sync`), sendable processed-cursor resolution,
 //! durable tail persistence, and atomic projection materialization.
 
 use loro::PeerID;
@@ -9,7 +8,7 @@ use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::verdicts::{
     RecordedDocumentVoid, get_document_sync_progress, list_recorded_import_voids,
 };
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::{export_full_history_snapshot, satisfies_version_vector};
 use crate::materializer::DocumentMaterializationInput;
@@ -23,16 +22,12 @@ use crate::sync::documents::document_pull_judge::{
     JudgePageContext, judge_pulled_updates_on_scratch,
 };
 use crate::sync::documents::document_pull_settle::commit_pulled_page_to_storage;
-pub use crate::sync::documents::document_sync_types::{
-    AppliedPullPageOutcome, DocumentPullBatchResult,
-};
+pub use crate::sync::documents::document_sync_types::AppliedPullPageOutcome;
 use crate::sync::documents::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, DocumentWriteAuthorizationEvidence,
-    MAX_DOCUMENT_PULL_BATCH_ITEMS, parse_document_sync_response, parse_pull_item_failure,
+    parse_document_sync_response,
 };
-pub use crate::sync::documents::document_sync_wire::{
-    DocumentPullItemFailure, WriterKeyIdentity, WriterKeyMap,
-};
+pub use crate::sync::documents::document_sync_wire::{WriterKeyIdentity, WriterKeyMap};
 use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
 use crate::sync::transport::http::SyncHttpClient;
@@ -73,105 +68,6 @@ pub fn read_sendable_processed_cursor<S: StoragePort + ?Sized>(
     } else {
         Ok(None)
     }
-}
-
-/// Queries `POST /documents/pulls/query` for up to 32 unique documents.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid request, HTTP failure, or malformed batch.
-pub fn query_document_pulls<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
->(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    items: &[DocumentPullFrontier],
-) -> Result<Vec<DocumentPullBatchResult>, SyncError> {
-    if items.is_empty() || items.len() > MAX_DOCUMENT_PULL_BATCH_ITEMS {
-        return Err(SyncError::Protocol(format!(
-            "document pulls batch size must be 1..={MAX_DOCUMENT_PULL_BATCH_ITEMS}"
-        )));
-    }
-    let mut planned_epochs: StringMap<u32> = StringMap::new();
-    let mut req_items = Vec::with_capacity(items.len());
-    for item in items {
-        if item.document_id.is_empty()
-            || planned_epochs
-                .insert(item.document_id.clone(), item.content_key_epoch)
-                .is_some()
-        {
-            return Err(SyncError::protocol(
-                "document pulls batch has empty or duplicate documentId",
-            ));
-        }
-        let mut obj = Map::new();
-        obj.insert(
-            "documentId".to_owned(),
-            Value::String(item.document_id.clone()),
-        );
-        item.write_fields_into(&mut obj)?;
-        req_items.push(Value::Object(obj));
-    }
-
-    let resp = client.post_json_verified(
-        storage,
-        "/documents/pulls/query",
-        Some(&crate::json_obj! { "items": req_items }),
-        true,
-    )?;
-    let raw_results = resp
-        .get("results")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty() && a.len() <= MAX_DOCUMENT_PULL_BATCH_ITEMS)
-        .ok_or_else(|| SyncError::protocol("document pulls response missing results"))?;
-
-    let mut seen = StringSet::new();
-    let mut out = Vec::with_capacity(raw_results.len());
-    for entry in raw_results {
-        let doc_id = entry
-            .get("documentId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| SyncError::protocol("document pull result missing documentId"))?
-            .to_owned();
-        if !seen.insert(doc_id.clone()) {
-            return Err(SyncError::Protocol(format!(
-                "duplicate documentId in pulls response: {doc_id}"
-            )));
-        }
-        let Some(&planned_epoch) = planned_epochs.get(doc_id.as_str()) else {
-            return Err(SyncError::Protocol(format!(
-                "unrequested documentId in pulls response: {doc_id}"
-            )));
-        };
-        if entry.get("deferred").and_then(Value::as_bool) == Some(true) {
-            out.push(DocumentPullBatchResult::Deferred {
-                document_id: doc_id,
-            });
-        } else if let Some(sync_val) = entry.get("sync") {
-            let response = parse_document_sync_response(sync_val, &doc_id, planned_epoch)?;
-            out.push(DocumentPullBatchResult::Sync {
-                document_id: doc_id,
-                response,
-            });
-        } else if let Some(fail_val) = entry.get("failure") {
-            out.push(DocumentPullBatchResult::Failure {
-                document_id: doc_id,
-                failure: parse_pull_item_failure(fail_val)?,
-            });
-        } else {
-            return Err(SyncError::protocol(
-                "document pull result missing sync, deferred, and failure",
-            ));
-        }
-    }
-    if seen.len() != planned_epochs.len() {
-        return Err(SyncError::protocol(
-            "document pulls response omitted requested documentIds",
-        ));
-    }
-    Ok(out)
 }
 
 /// Fetches a single read-only pull page via `POST /documents/{documentId}/sync`.

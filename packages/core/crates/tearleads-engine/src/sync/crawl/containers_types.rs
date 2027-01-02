@@ -68,14 +68,6 @@ pub struct ContainerLaneFailure {
     pub error: String,
 }
 
-impl ContainerLaneFailure {
-    /// Returns `true` ONLY for an authoritative `404 container_not_found`.
-    #[must_use]
-    pub fn is_authoritative_not_found(&self) -> bool {
-        self.status == 404 && self.code.as_deref() == Some("container_not_found")
-    }
-}
-
 /// Container summary item returned by `POST /containers/parent-lanes/query`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerSummaryWire {
