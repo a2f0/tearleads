@@ -153,7 +153,7 @@ function mountChange(input: {
       App: () => <div data-testid="document-at-stop" />,
     } as unknown as ReturnType<typeof Registry.getDocumentTypeDefinition>),
   ];
-  restorers.push(...spies.map((spy) => spy));
+  restorers.push(...spies);
   const versionCopy = {
     canSave: () => input.copyable === true,
     open: () => undefined,

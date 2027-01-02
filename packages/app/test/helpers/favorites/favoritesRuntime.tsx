@@ -190,12 +190,15 @@ export function mockFavoritesRuntime(
       spyOn(
         DeviceFirstProvider,
         "useOptionalDeviceFirstContainerContents",
-      ).mockReturnValue({
-        containerStore,
-        documentQueries: reads.queries,
-      } as unknown as ReturnType<
-        typeof DeviceFirstProvider.useOptionalDeviceFirstContainerContents
-      >),
+      ).mockImplementation(
+        () =>
+          ({
+            containerStore,
+            documentQueries: reads.queries,
+          }) as unknown as ReturnType<
+            typeof DeviceFirstProvider.useOptionalDeviceFirstContainerContents
+          >,
+      ),
     );
   }
 
