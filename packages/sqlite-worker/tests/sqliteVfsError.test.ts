@@ -3,11 +3,8 @@ import {
   closeDatabase,
   deleteDatabase,
   initDatabase,
+  loadSqlite3,
 } from "../src/loadSqlite3";
-import {
-  AUTO_OPFS_VFS_WARNING,
-  isIgnorableAutoOpfsVfsWarning,
-} from "../src/sqliteBootstrapWarnings";
 import {
   clearLastSqliteVfsError,
   recordSqliteVfsErrorFromArgs,
@@ -25,58 +22,23 @@ afterEach(() => {
   uninstallOpfsMemoryShim();
 });
 
-test("recognizes benign auto OPFS VFS bootstrap warnings", () => {
-  expect(
-    isIgnorableAutoOpfsVfsWarning([
-      AUTO_OPFS_VFS_WARNING,
-      "Cannot install OPFS: Missing SharedArrayBuffer and/or Atomics.",
-    ]),
-  ).toBe(true);
-  expect(
-    isIgnorableAutoOpfsVfsWarning([
-      AUTO_OPFS_VFS_WARNING,
-      new Error(
-        "Cannot install OPFS: Missing SharedArrayBuffer and/or Atomics.",
-      ),
-    ]),
-  ).toBe(true);
-  expect(
-    isIgnorableAutoOpfsVfsWarning([
-      `${AUTO_OPFS_VFS_WARNING} Cannot install OPFS: Missing SharedArrayBuffer and/or Atomics.`,
-    ]),
-  ).toBe(true);
-  expect(
-    isIgnorableAutoOpfsVfsWarning([
-      AUTO_OPFS_VFS_WARNING,
-      "The OPFS sqlite3_vfs cannot run in the main thread.",
-    ]),
-  ).toBe(true);
-});
-
-test("keeps non-benign OPFS VFS bootstrap warnings", () => {
-  expect(
-    isIgnorableAutoOpfsVfsWarning([
-      AUTO_OPFS_VFS_WARNING,
-      "Cannot install OPFS: sqlite3.wasm failed to load.",
-    ]),
-  ).toBe(false);
-  expect(
-    isIgnorableAutoOpfsVfsWarning([
-      "Cannot install OPFS: Missing SharedArrayBuffer and/or Atomics.",
-    ]),
-  ).toBe(false);
-});
-
-test("keeps arbitrary warning values without throwing", () => {
-  const nullPrototypeValue = Object.create(null);
-  const throwingToStringValue = {
-    toString() {
-      throw new Error("string conversion failed");
-    },
-  };
-
-  expect(isIgnorableAutoOpfsVfsWarning([nullPrototypeValue])).toBe(false);
-  expect(isIgnorableAutoOpfsVfsWarning([throwingToStringValue])).toBe(false);
+// This is the first test because SQLite loads once in a file. The real one logs
+// when it cannot install one of its VFSes.
+test("loading SQLite in a page without its OPFS VFSes logs nothing", async () => {
+  const hadLocation = Reflect.has(globalThis, "location");
+  const location: unknown = Reflect.get(globalThis, "location");
+  const logs = [spyOn(console, "warn"), spyOn(console, "error")];
+  for (const log of logs) log.mockImplementation(() => undefined);
+  Reflect.set(globalThis, "location", new URL("https://app.example.com/"));
+  try {
+    await loadSqlite3();
+    expect(logs.flatMap((log) => log.mock.calls)).toEqual([]);
+    expect(Reflect.has(globalThis, "sqlite3ApiConfig")).toBe(false);
+  } finally {
+    for (const log of logs) log.mockRestore();
+    if (hadLocation) Reflect.set(globalThis, "location", location);
+    else Reflect.deleteProperty(globalThis, "location");
+  }
 });
 
 test("captures synchronous VFS QuotaExceededError and preserves it across follow-up rollback logs", () => {

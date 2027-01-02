@@ -12,7 +12,7 @@ import {
   SAHPOOL_DIRECTORY_ROOT,
   SAHPOOL_VFS_NAME_PREFIX,
 } from "./sahPoolStorage";
-import { loadSqlite3WithFilteredWarnings } from "./sqliteBootstrapWarnings";
+import { loadSqlite3RecordingVfsErrors } from "./sqliteVfsError";
 import type {
   DatabasePersistenceMode,
   DatabaseWorkerInitOptions,
@@ -178,7 +178,7 @@ export async function loadSqlite3(): Promise<Sqlite3Static> {
 
   if (!sqlite3Promise) {
     sqlite3Promise = runWithBunFetchLock(async () => {
-      const instance = await loadSqlite3WithFilteredWarnings();
+      const instance = await loadSqlite3RecordingVfsErrors();
       sqlite3 = instance;
       return instance;
     });
