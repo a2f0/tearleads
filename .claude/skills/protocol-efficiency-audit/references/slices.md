@@ -115,11 +115,11 @@ carries the last sync failure, #2539), `document_history_checkpoints`,
 Tables: API `container_sync_tombstones`,
 `container_document_sync_tombstones`, `organization_group_tombstones`,
 `container_metadata_documents`. SDK `container_sync_watermarks` (cursor and
-lane check share one row, #2537), `document_lane_revalidations`,
-`document_listing_revalidations`, `container_hydration_tombstones`,
-`container_document_tombstone_holds`, `dormant_container_metadata`,
-`document_container_projection`, and `containers` (which carries display name and
-icon since #2539).
+lane check share one row, #2537), `document_discovery_heads`,
+`document_discovery_sequence`, `pending_document_discoveries`,
+`container_hydration_tombstones`, `container_document_tombstone_holds`,
+`dormant_container_metadata`, `document_container_projection`, and
+`containers` (which carries display name and icon since #2539).
 
 - A hint carries ids only, so each costs a listing, a projection, and a sync.
   Every artifact is signed and self-verifying: what could a hint carry (the

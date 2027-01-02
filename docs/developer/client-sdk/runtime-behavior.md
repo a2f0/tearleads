@@ -443,41 +443,22 @@ and
 
 ## Runtime restart
 
-A Loro runtime failure, such as a WebAssembly trap, can leave the module
-unusable for the rest of the page, and only a new page loads a fresh one
+A WebAssembly trap leaves the engine's module unusable, and only a new instance
+of it works again
 ([Loro runtime failures](../../sync/advisory-op-spans.md#loro-runtime-failures)).
-The update that failed waits for this device's next lifetime, so the SDK asks
-its host for a restart. The Loro runtime health state machine
-([`subsystems/loro.rs`](../../../packages/core/crates/tearleads-client/src/subsystems/loro.rs))
-tracks `healthy`, then `restartRequired` after the first failure, `draining`,
-and `ready`.
+The page stays open, and its user has nothing to do:
 
-The SDK never restarts the page itself. When the user asks to, the host drains
-active Loro read windows
-([`transition_loro_runtime_health`](../../../packages/core/crates/tearleads-client/src/subsystems/loro.rs))
-and then reloads at once. It moves to `draining`, admits no new Loro read window
-until the open ones close, or until a 10-second wait ends, and resolves at
-`ready`. It still admits none for a 5-second hold, so the reload finds no window
-open. It never rejects, a second call while one drains joins it, and in a
-healthy page it resolves at once. A window still open at the reload ends with
-the page hidden, so the next lifetime counts nothing for it. A window asked for
-meanwhile waits at most the window gate's 30 seconds and then opens. A host that
-keeps the page after `ready`, as a browser does when its user cancels the unload
-prompt, admits windows again once the hold ends, and the status returns to
-`restartRequired`, so the host may prepare again.
+1. The worker that holds the engine reports the trap, closes the database and
+   stops syncing
+   ([`coLocatedRustEngineWorker.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts)).
+2. The tab that owns the worker records that this lifetime crashed, ends the
+   worker, gives up the leader lock, and fails the calls that still wait for an
+   answer.
+3. After a delay, a tab takes the lock again and opens the database in a new
+   worker
+   ([`engineWorkerLeaderMachine.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerLeaderMachine.ts)).
+   The delay grows while workers keep failing.
 
-The app shows a notice with a Reload button and reloads only on that press.
-It first waits up to 10 seconds for open documents to write their edits to
-SQLite
-([`hasPendingEngineDocumentWrites`](../../../packages/client-sdk/src/engine-workflows/engineDocumentWritesRegistry.ts),
-for every runtime in the page), and looks again once the SDK has drained, since
-the user may type meanwhile. Native shells ignore the unload prompt, so if edits
-are still unsaved it asks before reloading and losing them. Once its user
-chooses to reload anyway, that reload skips the page's own unload prompt in
-browsers that dispatch it inside `location.reload()` (Chromium and Firefox;
-Safari dispatches it later, so it still asks). A step that throws offers the
-press again or a reload anyway. `location.reload()` returns before the page
-unloads, so the notice waits on "Reloading…" until the status returns to
-`restartRequired`. The notice takes its own row above any billing warning, so
-both show. The command line runs one lifetime per command, so its next command
-is fresh.
+The new lifetime decides what the trap counts toward. A native app process ends
+at a Rust panic, so there the next launch of the app is the next lifetime. The
+command line runs one lifetime per command.

@@ -298,10 +298,13 @@ Fairness ==
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
-\* Any lane behind the version its tree crawl observed still owes a listing. So
-\* a settled lane without a pending revalidation holds every version that the
-\* crawl observed.
+\* Any lane behind the version its tree crawl observed still owes a listing.
 UnappliedLaneIsOwed == \A l \in Lanes : applied[l] < treeCursor[l] => Owed(l)
+
+\* A settled lane without a pending revalidation holds every version its tree
+\* crawl observed.
+SettledLaneIsApplied ==
+  \A l \in Lanes : (settled[l] /\ ~revalOwed[l]) => applied[l] >= treeCursor[l]
 
 \* An attempt's catch-up never re-lists what the same start's resume listed
 \* while that attempt was pending. A later connection may list it again.

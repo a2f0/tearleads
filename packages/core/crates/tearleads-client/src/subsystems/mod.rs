@@ -1,38 +1,13 @@
-//! Sans-I/O stateful client subsystem machines covering documents/Loro,
-//! container hydration & connect-attempt waiting, and principal/org/session/
-//! keyring lifecycles.
+//! Pure state machines that the sync engine drives.
 
-/// Container hydration, reconnect refresh, tree catch-up, and connect-attempt
-/// wait state machines.
+/// Reconnect refresh and tree catch-up state machines.
 pub mod containers;
-/// Document attachment held-copy, owed listing read, and removed-slot detach
-/// state machines.
+/// Removed-slot detach state machine.
 pub mod documents;
-/// Principal held-head, organization creation, and device pairing initiator
-/// state machines.
+/// Organization creation state machine.
 pub mod identity;
-/// Active install user-encryption-keys scope tracking state machine.
-pub mod keyring;
-/// Loro runtime health, window drain gate, orphan window judgement, and
-/// single-update isolation state machines (`#3194`).
+/// Orphan window judgement and single-update isolation state machine (`#3194`).
 pub mod loro;
 
 #[cfg(test)]
 mod tests;
-
-const POS_ZERO_BITS: u64 = 0.0_f64.to_bits();
-const NEG_ZERO_BITS: u64 = (-0.0_f64).to_bits();
-
-/// Exact ECMAScript `===` equality for IEEE-754 `f64` tokens (`-0.0 === +0.0`,
-/// `NaN !== NaN`).
-#[must_use]
-pub(crate) fn same_js_number(left: f64, right: f64) -> bool {
-    if left.is_nan() || right.is_nan() {
-        return false;
-    }
-    let l = left.to_bits();
-    let r = right.to_bits();
-    l == r
-        || ((l == POS_ZERO_BITS || l == NEG_ZERO_BITS)
-            && (r == POS_ZERO_BITS || r == NEG_ZERO_BITS))
-}

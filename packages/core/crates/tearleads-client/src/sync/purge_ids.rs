@@ -107,30 +107,6 @@ pub fn derive_purge_replacement_id(
     derive_with_prk(&prk, domain, previous_id)
 }
 
-/// Derives a batch of replacement `UUIDv4` identifiers under one shared
-/// `(organization_id, secret)` HKDF-SHA256 extraction.
-///
-/// # Errors
-/// Returns [`ClientError::InvalidArgument`] if `secret` is empty.
-pub fn derive_purge_replacement_ids_batch(
-    organization_id: &str,
-    secret: &[u8],
-    items: &[(PurgeReplacementDomain, &str)],
-) -> Result<Vec<String>, ClientError> {
-    if secret.is_empty() {
-        return Err(ClientError::InvalidArgument(
-            "Purge replacement ID derivation requires a non-empty secret".to_owned(),
-        ));
-    }
-    let salt = encode_length_prefixed(&[HKDF_SALT_PREFIX.as_bytes(), organization_id.as_bytes()])?;
-    let prk = hkdf_sha256_extract(&salt, secret);
-    let mut out = Vec::with_capacity(items.len());
-    for &(domain, previous_id) in items {
-        out.push(derive_with_prk(&prk, domain, previous_id)?);
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,23 +141,6 @@ mod tests {
         assert_eq!(c1.len(), 36);
         assert_eq!(&c1[14..15], "4");
         assert!(matches!(&c1[19..20], "8" | "9" | "a" | "b"));
-
-        let batch = derive_purge_replacement_ids_batch(
-            "org-1",
-            &secret,
-            &[
-                (
-                    PurgeReplacementDomain::Container,
-                    "00000000-0000-4000-8000-000000000001",
-                ),
-                (
-                    PurgeReplacementDomain::Document,
-                    "00000000-0000-4000-8000-000000000001",
-                ),
-            ],
-        )
-        .unwrap();
-        assert_eq!(batch, vec![c1, d1]);
 
         // Known-answer vectors pinned from packages/client-sdk/src/workflows/sync/purgeReplacementIds.test.ts.
         let kat_secret: [u8; 32] = std::array::from_fn(|idx| u8::try_from(idx + 1).unwrap());

@@ -13,9 +13,9 @@
 //!   listing that names a folder behind an `AccessRevoked` fence only asks for
 //!   its signed state (`step_container_restore`), which alone lifts the fence.
 //! - `DiscoveryLaneResumption.tla`: discovered containers record owed
-//!   `document_lane_revalidations` BEFORE advancing the parent
-//!   watermark, and document lanes settle their revalidation
-//!   revision atomically with the final page (`UnappliedLaneIsOwed`).
+//!   `document_lane_revalidations` BEFORE advancing the parent watermark
+//!   (`UnappliedLaneIsOwed`), and document lanes settle their revalidation
+//!   revision atomically with the final page (`SettledLaneIsApplied`).
 
 /// What a listing may say about a folder's role and name.
 #[path = "roles/container_roles.rs"]

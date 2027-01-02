@@ -3,61 +3,25 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { BuildBackupChunkAadResponse, DeriveBackupChunkIvResponse, EncodeBackupChunkHeaderResponse, EncodeBackupFileHeaderResponse, MergeSecurityAnchorTableResponse, ParseBackupChunkHeaderResponse, ParseBackupFileHeaderResponse, ValidateBackupCreateStatementResponse, ValidateSecurityIncidentIdentityResponse } from "./backup_pb";
-import { BuildBackupChunkAadRequestSchema, BuildBackupChunkAadResponseSchema, DeriveBackupChunkIvRequestSchema, DeriveBackupChunkIvResponseSchema, EncodeBackupChunkHeaderRequestSchema, EncodeBackupChunkHeaderResponseSchema, EncodeBackupFileHeaderRequestSchema, EncodeBackupFileHeaderResponseSchema, MergeSecurityAnchorTableRequestSchema, MergeSecurityAnchorTableResponseSchema, ParseBackupChunkHeaderRequestSchema, ParseBackupChunkHeaderResponseSchema, ParseBackupFileHeaderRequestSchema, ParseBackupFileHeaderResponseSchema, ValidateBackupCreateStatementRequestSchema, ValidateBackupCreateStatementResponseSchema, ValidateSecurityIncidentIdentityRequestSchema, ValidateSecurityIncidentIdentityResponseSchema } from "./backup_pb";
+import type { ParseBackupFileHeaderResponse } from "./backup_pb";
+import { ParseBackupFileHeaderRequestSchema, ParseBackupFileHeaderResponseSchema } from "./backup_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
 /**
- * Sans-I/O local `.tbu` v19 backup container framing, SQLite DDL schema
- * validation, and monotonic security-anchor restore merge service.
- *
- * Bulk PBKDF2/AES-256-GCM and gzip stream transforms remain on the host's
- * `BulkCryptoPort` fast path (WebCrypto / CompressionStream on web; native Rust
- * on native hosts).
+ * Reads the header of a `.tbu` v19 backup file. The engine writes and restores
+ * backups.
  *
  * @generated from service tearleads.client.v1.ClientBackupService
  */
 export interface ClientBackupServiceClient {
-  readonly encodeBackupFileHeader: (request?: MessageInitShape<typeof EncodeBackupFileHeaderRequestSchema>) => EncodeBackupFileHeaderResponse;
   readonly parseBackupFileHeader: (request?: MessageInitShape<typeof ParseBackupFileHeaderRequestSchema>) => ParseBackupFileHeaderResponse;
-  readonly encodeBackupChunkHeader: (request?: MessageInitShape<typeof EncodeBackupChunkHeaderRequestSchema>) => EncodeBackupChunkHeaderResponse;
-  readonly parseBackupChunkHeader: (request?: MessageInitShape<typeof ParseBackupChunkHeaderRequestSchema>) => ParseBackupChunkHeaderResponse;
-  readonly deriveBackupChunkIv: (request?: MessageInitShape<typeof DeriveBackupChunkIvRequestSchema>) => DeriveBackupChunkIvResponse;
-  readonly buildBackupChunkAad: (request?: MessageInitShape<typeof BuildBackupChunkAadRequestSchema>) => BuildBackupChunkAadResponse;
-  readonly validateBackupCreateStatement: (request?: MessageInitShape<typeof ValidateBackupCreateStatementRequestSchema>) => ValidateBackupCreateStatementResponse;
-  readonly mergeSecurityAnchorTable: (request?: MessageInitShape<typeof MergeSecurityAnchorTableRequestSchema>) => MergeSecurityAnchorTableResponse;
-  readonly validateSecurityIncidentIdentity: (request?: MessageInitShape<typeof ValidateSecurityIncidentIdentityRequestSchema>) => ValidateSecurityIncidentIdentityResponse;
 }
 
 export function createClientBackupServiceClient(transport: CoreWasmTransport): ClientBackupServiceClient {
   return {
-    encodeBackupFileHeader(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/EncodeBackupFileHeader", EncodeBackupFileHeaderRequestSchema, EncodeBackupFileHeaderResponseSchema, request);
-    },
     parseBackupFileHeader(request) {
       return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/ParseBackupFileHeader", ParseBackupFileHeaderRequestSchema, ParseBackupFileHeaderResponseSchema, request);
-    },
-    encodeBackupChunkHeader(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/EncodeBackupChunkHeader", EncodeBackupChunkHeaderRequestSchema, EncodeBackupChunkHeaderResponseSchema, request);
-    },
-    parseBackupChunkHeader(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/ParseBackupChunkHeader", ParseBackupChunkHeaderRequestSchema, ParseBackupChunkHeaderResponseSchema, request);
-    },
-    deriveBackupChunkIv(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/DeriveBackupChunkIv", DeriveBackupChunkIvRequestSchema, DeriveBackupChunkIvResponseSchema, request);
-    },
-    buildBackupChunkAad(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/BuildBackupChunkAad", BuildBackupChunkAadRequestSchema, BuildBackupChunkAadResponseSchema, request);
-    },
-    validateBackupCreateStatement(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/ValidateBackupCreateStatement", ValidateBackupCreateStatementRequestSchema, ValidateBackupCreateStatementResponseSchema, request);
-    },
-    mergeSecurityAnchorTable(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/MergeSecurityAnchorTable", MergeSecurityAnchorTableRequestSchema, MergeSecurityAnchorTableResponseSchema, request);
-    },
-    validateSecurityIncidentIdentity(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/ValidateSecurityIncidentIdentity", ValidateSecurityIncidentIdentityRequestSchema, ValidateSecurityIncidentIdentityResponseSchema, request);
     },
   };
 }

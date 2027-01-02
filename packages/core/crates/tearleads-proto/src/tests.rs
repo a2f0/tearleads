@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use prost::Message as _;
 use zeroize::{Zeroize as _, ZeroizeOnDrop};
 
-use super::client::v1 as client_v1;
 use super::engine::v1::{
     self as engine_v1, DocumentRawFieldValue, DocumentSessionSnapshot, EngineSliceServiceHandler,
     ExportBackupRequest, GetSliceSnapshotRequest, GetSliceSnapshotResponse,
@@ -97,7 +96,7 @@ fn engine_service_codegen_dispatches_mutably() -> Result<(), Box<dyn std::error:
 fn assert_zeroize_on_drop<T: zeroize::Zeroize + ZeroizeOnDrop>() {}
 
 #[test]
-fn proto_zeroize_option_generates_zeroize_on_drop_for_core_and_client_messages() {
+fn proto_zeroize_option_generates_zeroize_on_drop_for_core_messages() {
     assert_zeroize_on_drop::<core_v1::RpcRequest>();
     assert_zeroize_on_drop::<core_v1::RpcResponse>();
     assert_zeroize_on_drop::<core_v1::Sha256Request>();
@@ -141,9 +140,6 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_core_and_client_messages()
     assert_zeroize_on_drop::<core_v1::DevicePairingApprovalTagRequest>();
     assert_zeroize_on_drop::<core_v1::SignRootIdentityPopRequest>();
     assert_zeroize_on_drop::<core_v1::SignTransparencyCheckpointRequest>();
-
-    assert_zeroize_on_drop::<client_v1::DerivePurgeReplacementIdRequest>();
-    assert_zeroize_on_drop::<client_v1::DerivePurgeReplacementIdsBatchRequest>();
 }
 
 #[test]

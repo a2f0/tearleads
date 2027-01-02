@@ -147,8 +147,7 @@ macro_rules! write_variant {
 /// ```ignore
 /// forward_rpcs! {
 ///     proto;
-///     transition_held_head(TransitionHeldHeadRequest) -> TransitionHeldHeadResponse
-///         = subsystems_identity::handle_held_head;
+///     fold_search_text(FoldSearchTextRequest) -> FoldSearchTextResponse = fold;
 /// }
 /// ```
 #[macro_export]

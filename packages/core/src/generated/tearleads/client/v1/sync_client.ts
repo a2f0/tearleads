@@ -3,33 +3,22 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { ClassifySyncRefusalResponse, ClassifySyncSubmitRefusalResponse, DerivePurgeReplacementIdResponse, DerivePurgeReplacementIdsBatchResponse, PickPrimarySyncRefusalResponse, SelectCoordinatorLaneResponse, SettleOutgoingPassResponse, TransitionCatchUpResponse, TransitionOrgSyncPauseMapResponse, TransitionOrgSyncPauseReadResponse, TransitionOwedDiscoveryResumeResponse, TransitionSharedRefreshResponse, TransitionSyncLaneRequestResponse, TransitionSyncLaneRunResponse, TransitionUnacknowledgedCatchUpResponse } from "./sync_pb";
-import { ClassifySyncRefusalRequestSchema, ClassifySyncRefusalResponseSchema, ClassifySyncSubmitRefusalRequestSchema, ClassifySyncSubmitRefusalResponseSchema, DerivePurgeReplacementIdRequestSchema, DerivePurgeReplacementIdResponseSchema, DerivePurgeReplacementIdsBatchRequestSchema, DerivePurgeReplacementIdsBatchResponseSchema, PickPrimarySyncRefusalRequestSchema, PickPrimarySyncRefusalResponseSchema, SelectCoordinatorLaneRequestSchema, SelectCoordinatorLaneResponseSchema, SettleOutgoingPassRequestSchema, SettleOutgoingPassResponseSchema, TransitionCatchUpRequestSchema, TransitionCatchUpResponseSchema, TransitionOrgSyncPauseMapRequestSchema, TransitionOrgSyncPauseMapResponseSchema, TransitionOrgSyncPauseReadRequestSchema, TransitionOrgSyncPauseReadResponseSchema, TransitionOwedDiscoveryResumeRequestSchema, TransitionOwedDiscoveryResumeResponseSchema, TransitionSharedRefreshRequestSchema, TransitionSharedRefreshResponseSchema, TransitionSyncLaneRequestRequestSchema, TransitionSyncLaneRequestResponseSchema, TransitionSyncLaneRunRequestSchema, TransitionSyncLaneRunResponseSchema, TransitionUnacknowledgedCatchUpRequestSchema, TransitionUnacknowledgedCatchUpResponseSchema } from "./sync_pb";
+import type { ClassifySyncRefusalResponse, ClassifySyncSubmitRefusalResponse, TransitionSyncLaneRequestResponse, TransitionSyncLaneRunResponse } from "./sync_pb";
+import { ClassifySyncRefusalRequestSchema, ClassifySyncRefusalResponseSchema, ClassifySyncSubmitRefusalRequestSchema, ClassifySyncSubmitRefusalResponseSchema, TransitionSyncLaneRequestRequestSchema, TransitionSyncLaneRequestResponseSchema, TransitionSyncLaneRunRequestSchema, TransitionSyncLaneRunResponseSchema } from "./sync_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
 /**
- * Sans-I/O sync coordination, pause/resume, attention classification,
- * reconciliation state machines, and deterministic purge replacement IDs.
+ * The engine's state machines for a sync lane and its classification of
+ * refusals. Tests compare them with the TLA+ models and the TypeScript lists.
  *
  * @generated from service tearleads.client.v1.ClientSyncService
  */
 export interface ClientSyncServiceClient {
   readonly transitionSyncLaneRun: (request?: MessageInitShape<typeof TransitionSyncLaneRunRequestSchema>) => TransitionSyncLaneRunResponse;
   readonly transitionSyncLaneRequest: (request?: MessageInitShape<typeof TransitionSyncLaneRequestRequestSchema>) => TransitionSyncLaneRequestResponse;
-  readonly selectCoordinatorLane: (request?: MessageInitShape<typeof SelectCoordinatorLaneRequestSchema>) => SelectCoordinatorLaneResponse;
-  readonly transitionOrgSyncPauseRead: (request?: MessageInitShape<typeof TransitionOrgSyncPauseReadRequestSchema>) => TransitionOrgSyncPauseReadResponse;
-  readonly transitionOrgSyncPauseMap: (request?: MessageInitShape<typeof TransitionOrgSyncPauseMapRequestSchema>) => TransitionOrgSyncPauseMapResponse;
-  readonly settleOutgoingPass: (request?: MessageInitShape<typeof SettleOutgoingPassRequestSchema>) => SettleOutgoingPassResponse;
   readonly classifySyncRefusal: (request?: MessageInitShape<typeof ClassifySyncRefusalRequestSchema>) => ClassifySyncRefusalResponse;
-  readonly pickPrimarySyncRefusal: (request?: MessageInitShape<typeof PickPrimarySyncRefusalRequestSchema>) => PickPrimarySyncRefusalResponse;
   readonly classifySyncSubmitRefusal: (request?: MessageInitShape<typeof ClassifySyncSubmitRefusalRequestSchema>) => ClassifySyncSubmitRefusalResponse;
-  readonly transitionCatchUp: (request?: MessageInitShape<typeof TransitionCatchUpRequestSchema>) => TransitionCatchUpResponse;
-  readonly transitionSharedRefresh: (request?: MessageInitShape<typeof TransitionSharedRefreshRequestSchema>) => TransitionSharedRefreshResponse;
-  readonly transitionUnacknowledgedCatchUp: (request?: MessageInitShape<typeof TransitionUnacknowledgedCatchUpRequestSchema>) => TransitionUnacknowledgedCatchUpResponse;
-  readonly transitionOwedDiscoveryResume: (request?: MessageInitShape<typeof TransitionOwedDiscoveryResumeRequestSchema>) => TransitionOwedDiscoveryResumeResponse;
-  readonly derivePurgeReplacementId: (request?: MessageInitShape<typeof DerivePurgeReplacementIdRequestSchema>) => DerivePurgeReplacementIdResponse;
-  readonly derivePurgeReplacementIdsBatch: (request?: MessageInitShape<typeof DerivePurgeReplacementIdsBatchRequestSchema>) => DerivePurgeReplacementIdsBatchResponse;
 }
 
 export function createClientSyncServiceClient(transport: CoreWasmTransport): ClientSyncServiceClient {
@@ -40,44 +29,11 @@ export function createClientSyncServiceClient(transport: CoreWasmTransport): Cli
     transitionSyncLaneRequest(request) {
       return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/TransitionSyncLaneRequest", TransitionSyncLaneRequestRequestSchema, TransitionSyncLaneRequestResponseSchema, request);
     },
-    selectCoordinatorLane(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/SelectCoordinatorLane", SelectCoordinatorLaneRequestSchema, SelectCoordinatorLaneResponseSchema, request);
-    },
-    transitionOrgSyncPauseRead(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/TransitionOrgSyncPauseRead", TransitionOrgSyncPauseReadRequestSchema, TransitionOrgSyncPauseReadResponseSchema, request);
-    },
-    transitionOrgSyncPauseMap(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/TransitionOrgSyncPauseMap", TransitionOrgSyncPauseMapRequestSchema, TransitionOrgSyncPauseMapResponseSchema, request);
-    },
-    settleOutgoingPass(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/SettleOutgoingPass", SettleOutgoingPassRequestSchema, SettleOutgoingPassResponseSchema, request);
-    },
     classifySyncRefusal(request) {
       return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/ClassifySyncRefusal", ClassifySyncRefusalRequestSchema, ClassifySyncRefusalResponseSchema, request);
     },
-    pickPrimarySyncRefusal(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/PickPrimarySyncRefusal", PickPrimarySyncRefusalRequestSchema, PickPrimarySyncRefusalResponseSchema, request);
-    },
     classifySyncSubmitRefusal(request) {
       return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/ClassifySyncSubmitRefusal", ClassifySyncSubmitRefusalRequestSchema, ClassifySyncSubmitRefusalResponseSchema, request);
-    },
-    transitionCatchUp(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/TransitionCatchUp", TransitionCatchUpRequestSchema, TransitionCatchUpResponseSchema, request);
-    },
-    transitionSharedRefresh(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/TransitionSharedRefresh", TransitionSharedRefreshRequestSchema, TransitionSharedRefreshResponseSchema, request);
-    },
-    transitionUnacknowledgedCatchUp(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/TransitionUnacknowledgedCatchUp", TransitionUnacknowledgedCatchUpRequestSchema, TransitionUnacknowledgedCatchUpResponseSchema, request);
-    },
-    transitionOwedDiscoveryResume(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/TransitionOwedDiscoveryResume", TransitionOwedDiscoveryResumeRequestSchema, TransitionOwedDiscoveryResumeResponseSchema, request);
-    },
-    derivePurgeReplacementId(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/DerivePurgeReplacementId", DerivePurgeReplacementIdRequestSchema, DerivePurgeReplacementIdResponseSchema, request);
-    },
-    derivePurgeReplacementIdsBatch(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSyncService/DerivePurgeReplacementIdsBatch", DerivePurgeReplacementIdsBatchRequestSchema, DerivePurgeReplacementIdsBatchResponseSchema, request);
     },
   };
 }
