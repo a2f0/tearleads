@@ -7,7 +7,7 @@ use tearleads_engine::blobs::BlobStorePort;
 use zeroize::Zeroizing;
 
 use crate::account_store::NativeAccountStore;
-use crate::clock_rng::{NativeClock, NativeRng, format_utc_iso_ms};
+use crate::clock_rng::{NativeClock, NativeRng};
 use crate::disk_blobs::{
     BLOB_FILE_SUFFIX, BLOB_TEMP_MARK, DiskBlobStore, derive_blob_file_name,
     open_encrypted_disk_blob_store,
@@ -95,11 +95,6 @@ fn target_and_origin_validation_enforces_https_except_loopback() {
 
 #[test]
 fn clock_formatting_and_rng_produce_valid_values() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(format_utc_iso_ms(0), "1970-01-01T00:00:00.000Z");
-    assert_eq!(
-        format_utc_iso_ms(1_709_164_800_123),
-        "2024-02-29T00:00:00.123Z"
-    );
     let now = NativeClock.now_ms();
     assert!(now > 1_700_000_000_000);
     assert!(NativeClock.now_iso().ends_with('Z'));

@@ -288,7 +288,7 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     // repos/org/org_anchors.rs (2)
     "organization_founders",
     "principal_grant_retirements",
-    // repos/org/org_ops.rs + org_data_usage.rs (4)
+    // repos/org/org_ops.rs + org_data_usage.rs (3)
     "organization_data_usage_snapshots",
     "organization_provisioning_attempts",
     "organization_sync_pauses",

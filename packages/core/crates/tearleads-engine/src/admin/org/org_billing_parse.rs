@@ -1,6 +1,7 @@
 //! Strict JSON parsers and RFC-3339 timestamp helper for organization billing.
 
 use serde_json::Value;
+use tearleads_core::dates::{days_in_month, ymd_to_unix_days};
 
 use super::org_billing_types::{
     OrganizationBilling, OrganizationBillingHistory, OrganizationBillingHistoryEntry,
@@ -197,13 +198,7 @@ pub(crate) fn parse_iso_ms(raw: &str) -> Option<i64> {
     let hour = parse_ascii_digits_i64(raw.get(11..13)?)?;
     let min = parse_ascii_digits_i64(raw.get(14..16)?)?;
     let sec = parse_ascii_digits_i64(raw.get(17..19)?)?;
-    if !(1..=12).contains(&month)
-        || day == 0
-        || day > days_in_month(year, month)
-        || hour > 23
-        || min > 59
-        || sec > 59
-    {
+    if !(1..=days_in_month(year, month)).contains(&day) || hour > 23 || min > 59 || sec > 59 {
         return None;
     }
     let mut rest = raw.get(19..)?;
@@ -241,7 +236,7 @@ pub(crate) fn parse_iso_ms(raw: &str) -> Option<i64> {
         }
         sign * (oh * 3600 + om * 60)
     };
-    let days = days_from_civil(year, month, day);
+    let days = ymd_to_unix_days(year, month, day);
     let secs = days * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_secs;
     Some(secs * 1000 + millis)
 }
@@ -258,28 +253,4 @@ fn parse_ascii_digits_u32(slice: &str) -> Option<u32> {
         return None;
     }
     slice.parse().ok()
-}
-
-const fn is_leap_year(year: i64) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-const fn days_in_month(year: i64, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if is_leap_year(year) => 29,
-        2 => 28,
-        _ => 0,
-    }
-}
-
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let m = i64::from(month);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }

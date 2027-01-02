@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::transparency_pins::list_transparency_log_pins;
+use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::canonical_text;
 use tearleads_core::pqc::ml_dsa87_keygen;
@@ -21,7 +22,6 @@ use tearleads_core::transparency::{
     serialize_transparency_trust_manifest, sign_transparency_checkpoint,
     sign_witness_cosignature_ed25519,
 };
-use tearleads_engine::keyring::format_unix_ms_iso8601;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::identity_index::SavedIdentity;
@@ -199,7 +199,7 @@ impl MockServerState {
             last[0] ^= s;
         }
         let root_hex = encode_lower_hex(&rfc6962_merkle_root(&hashes));
-        let issued_at = format_unix_ms_iso8601(self.now_secs * 1_000);
+        let issued_at = format_epoch_ms_iso(self.now_secs * 1_000);
         let unsigned = UnsignedTransparencyCheckpoint {
             log_id: self.log_id.clone(),
             tree_size: size as u64,
