@@ -213,11 +213,15 @@ impl WriteHeaderCheck<'_> {
             artifact_from_json(self.header)?,
             artifact_from_json(&self.paths)?,
         );
-        let mut evidence = Map::new();
-        let (kind, authorization) = match self.blob_targets {
-            Some(targets) => ("blob", crate::json_obj! { "blobKekTargets": targets }),
-            None => ("document", self.paths),
+        let (kind, paths_label, authorization) = match self.blob_targets {
+            Some(targets) => (
+                "blob",
+                "blobPaths",
+                crate::json_obj! { "blobKekTargets": targets },
+            ),
+            None => ("document", "documentPaths", self.paths),
         };
+        let mut evidence = Map::new();
         evidence.insert(format!("{kind}Authorization"), authorization);
         evidence.extend([
             (
@@ -242,14 +246,7 @@ impl WriteHeaderCheck<'_> {
             [
                 (Some(&header), "header"),
                 (Some(&evidence), "evidence"),
-                (
-                    Some(&paths),
-                    if is_blob {
-                        "blobPaths"
-                    } else {
-                        "documentPaths"
-                    },
-                ),
+                (Some(&paths), paths_label),
                 (Some(&undefined), "undef"),
             ],
             |[header, evidence, paths, undefined]| {
