@@ -9,10 +9,14 @@
 
 use tearleads_proto::v1 as proto;
 
+use super::limits::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SIGNATURE_BYTES};
 use super::{
-    Draft, JsRecord, JsValue, KeyingRefusal, KeyingRefusalKind, KeyingResult, read_artifact,
+    Draft, JsRecord, JsValue, KeyingRefusal, KeyingRefusalKind, KeyingResult, SignatureObligation,
+    read_artifact,
 };
 use crate::canonical::{CanonicalJson, CanonicalObject, parse_canonical_json};
+use crate::encode_lower_hex;
+use crate::hash::sha256_bytes;
 
 /// The arguments of one vector, by name.
 #[derive(Debug, Clone, Copy)]
@@ -167,6 +171,51 @@ pub(crate) fn replay(
             }
         })
         .count()
+}
+
+/// The keys a vector spells as a length and the byte it is filled with.
+pub(crate) fn public_keys(signers: JsValue<'_>) -> Vec<Vec<u8>> {
+    let signers = signers.as_array().unwrap().iter();
+    signers
+        .map(|signer| {
+            let signer = signer.as_record().unwrap();
+            let number = |field| format!("{}", signer.get(field).as_number().unwrap());
+            vec![
+                number("publicKeyFill").parse().unwrap();
+                number("publicKeyBytes").parse().unwrap()
+            ]
+        })
+        .collect()
+}
+
+/// Stands in for the signature mathematics, as the vector test's stand-in
+/// does: a signature or key of the wrong length is refused unasked, and
+/// every other signature verifies or does not as `signatures_verify` says.
+/// Returns what was asked about.
+pub(crate) fn discharge<'t>(
+    obligations: &[SignatureObligation],
+    signatures_verify: bool,
+) -> KeyingResult<Vec<Draft<'t>>> {
+    let length = |bytes: &[u8]| u32::try_from(bytes.len()).unwrap();
+    let asked: Vec<Draft<'t>> = obligations
+        .iter()
+        .filter(|obligation| {
+            obligation.signature.len() == ML_DSA87_SIGNATURE_BYTES
+                && obligation.public_key.len() == ML_DSA87_PUBLIC_KEY_BYTES
+        })
+        .map(|obligation| {
+            let message_hash = encode_lower_hex(&sha256_bytes(&obligation.message));
+            Draft::object([
+                ("messageHash", message_hash.into()),
+                ("signatureBytes", length(&obligation.signature).into()),
+                ("publicKeyBytes", length(&obligation.public_key).into()),
+            ])
+        })
+        .collect();
+    if !signatures_verify || asked.len() != obligations.len() {
+        return Err(obligations.first().unwrap().failure.clone());
+    }
+    Ok(asked)
 }
 
 /// What answers one operation of a vector file.
