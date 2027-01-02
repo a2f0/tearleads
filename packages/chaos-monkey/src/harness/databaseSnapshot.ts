@@ -159,6 +159,13 @@ export async function restoreDatabase(
   });
 }
 
+/** Forgets a snapshot that nothing will be restored from. */
+export async function dropSnapshot({
+  schema,
+}: DatabaseSnapshot): Promise<void> {
+  await db.execute(`DROP SCHEMA ${identifier(schema)} CASCADE`);
+}
+
 /** Rows a table holds now, for checking a restore. */
 export async function countRows(
   schema: string,

@@ -80,6 +80,22 @@ pub struct SqlQueryResult {
     pub rows_affected: u64,
 }
 
+/// Runs one statement. [`binds!`](crate::binds) lists its values.
+///
+/// # Errors
+/// As [`StoragePort::exec`].
+#[inline(never)]
+pub fn exec_sql<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    sql: &str,
+    bindings: Vec<SqlValue>,
+) -> Result<SqlQueryResult, PortError> {
+    storage.exec(&SqlQuery {
+        sql: sql.to_owned(),
+        bindings,
+    })
+}
+
 /// Target-neutral SQLite storage port (`ExecSqlClientLike` on Web, native
 /// `SQLite3MultipleCiphers` on native hosts).
 pub trait StoragePort {

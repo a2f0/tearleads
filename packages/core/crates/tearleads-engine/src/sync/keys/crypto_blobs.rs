@@ -6,7 +6,9 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
-use crate::sync::keys::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32};
+use crate::sync::keys::crypto::{
+    canonical, canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32,
+};
 use crate::sync::keys::crypto_records::content_record_entries;
 use crate::sync::{SyncError, is_sha256_hex};
 
@@ -38,11 +40,11 @@ pub fn derive_blob_base_iv(
     let chunk_size_u64 =
         u64::try_from(chunk_size).map_err(|_| SyncError::crypto("chunkSize exceeds u64"))?;
     let seed_b64 = encode_canonical_base64(nonce_seed);
-    let payload = canonical_obj(vec![
-        ("chunkSize", canonical_u64(chunk_size_u64)?),
-        ("nonceSeed", CanonicalJson::from(seed_b64.as_str())),
-        ("plaintextSha256", CanonicalJson::from(plaintext_sha256)),
-    ])?;
+    let payload = canonical! {
+        "chunkSize": canonical_u64(chunk_size_u64)?,
+        "nonceSeed": seed_b64.as_str(),
+        "plaintextSha256": plaintext_sha256,
+    }?;
     let frame = canonical_domain_bytes("tearleads.blob.content-record-nonce", payload)?;
     let digest = sha256_bytes(&frame);
     let mut out = [0_u8; 12];
@@ -95,35 +97,20 @@ pub struct BlobEnvelopeV2Header {
 pub fn encode_blob_envelope_v2_header(header: &BlobEnvelopeV2Header) -> Result<Vec<u8>, SyncError> {
     let chunk_size_u64 =
         u64::try_from(header.chunk_size).map_err(|_| SyncError::crypto("chunkSize exceeds u64"))?;
-    let obj = canonical_obj(vec![
-        ("blobId", CanonicalJson::from(header.blob_id.as_str())),
-        ("byteLength", canonical_u64(header.byte_length)?),
-        ("chunkCount", canonical_u64(u64::from(header.chunk_count))?),
-        ("chunkSize", canonical_u64(chunk_size_u64)?),
-        (
-            "contentKeyEpoch",
-            canonical_u64(u64::from(header.content_key_epoch))?,
-        ),
-        (
-            "contentRecordId",
-            CanonicalJson::from(header.content_record_id.as_str()),
-        ),
-        (
-            "encryptionSuite",
-            CanonicalJson::from(header.encryption_suite.as_str()),
-        ),
-        ("format", CanonicalJson::from(BLOB_ENCRYPTED_BYTES_FORMAT)),
-        ("iv", CanonicalJson::from(header.iv.as_str())),
-        (
-            "metadataHash",
-            CanonicalJson::from(header.metadata_hash.as_str()),
-        ),
-        (
-            "nonceDomainHash",
-            CanonicalJson::from(header.nonce_domain_hash.as_str()),
-        ),
-        ("version", canonical_u64(2)?),
-    ])?;
+    let obj = canonical! {
+        "blobId": header.blob_id.as_str(),
+        "byteLength": canonical_u64(header.byte_length)?,
+        "chunkCount": header.chunk_count,
+        "chunkSize": canonical_u64(chunk_size_u64)?,
+        "contentKeyEpoch": header.content_key_epoch,
+        "contentRecordId": header.content_record_id.as_str(),
+        "encryptionSuite": header.encryption_suite.as_str(),
+        "format": BLOB_ENCRYPTED_BYTES_FORMAT,
+        "iv": header.iv.as_str(),
+        "metadataHash": header.metadata_hash.as_str(),
+        "nonceDomainHash": header.nonce_domain_hash.as_str(),
+        "version": 2_u32,
+    }?;
     let json_bytes = CanonicalJson::Object(obj)
         .to_canonical_string()
         .into_bytes();

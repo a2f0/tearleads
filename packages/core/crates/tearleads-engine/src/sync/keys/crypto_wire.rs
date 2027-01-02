@@ -20,9 +20,8 @@ use tearleads_core::keying::document::{
     document_content_key_predecessor_bridge_hash,
 };
 use tearleads_core::keying::{JsValue, KeyingRefusal, KeyingResult, read_artifact};
-use tearleads_core::pqc::ml_dsa87_sign;
-use zeroize::Zeroizing;
 
+use crate::sync::keys::crypto::sign_hedged;
 use crate::sync::keys::crypto_dek_wrap::SignedDocumentContentKeyBundleResult;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
@@ -60,9 +59,7 @@ pub fn sign_document_content_key_bundle<R: RngPort + ?Sized>(
         let bundle = DocumentContentKeyBundle::normalize_unsigned(v)?;
         bundle.signing_bytes()
     })??;
-    let mut hedge = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *hedge)?;
-    let sig = ml_dsa87_sign(&signing_bytes, signer_secret_key, &*hedge, &[], false)?;
+    let sig = sign_hedged(rng, signer_secret_key, &signing_bytes)?;
     let mut obj = unsigned_bundle_json
         .as_object()
         .cloned()

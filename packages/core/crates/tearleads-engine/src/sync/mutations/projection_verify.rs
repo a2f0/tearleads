@@ -4,7 +4,7 @@
 //! memoization by `manifestHash`.
 
 use serde_json::Value;
-use tearleads_core::canonical::{ArtifactSigner, StringMap, StringSet, parse_artifact_signer};
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_access_event};
 use tearleads_core::keying::{Obligations, read_artifacts};
@@ -25,7 +25,6 @@ use super::projection_replay::{
 };
 pub use super::projection_verify_doc::verify_document_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
-use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::transport::fields_parse::req_str;
 
 /// Shared cryptographic trust context for container and document projection verification.
@@ -395,17 +394,9 @@ pub(in crate::sync) fn resolve_signer_pk<'a>(
     signer_public_keys: &'a super::super::WriterKeyMap,
 ) -> Result<&'a [u8], SyncError> {
     let (uid, did, fp) = signed_obj.signer_identity()?;
-    let pk = signer_public_keys
-        .get(&WriterKeyIdentity::new(uid, did, fp))
-        .or_else(|| match parse_artifact_signer(did) {
-            ArtifactSigner::Device { .. } => None,
-            ArtifactSigner::Root => {
-                signer_public_keys.get(&WriterKeyIdentity::new(uid, "root", fp))
-            }
-        })
-        .ok_or_else(|| {
-            SyncError::Crypto(format!("{MISSING_TRUSTED_SIGNER_PREFIX}{uid}/{did}/{fp}"))
-        })?;
+    let pk = signer_public_keys.signer_key(uid, did, fp).ok_or_else(|| {
+        SyncError::Crypto(format!("{MISSING_TRUSTED_SIGNER_PREFIX}{uid}/{did}/{fp}"))
+    })?;
     if hex_lower(&sha256_bytes(pk)) != fp {
         return Err(SyncError::Crypto(format!(
             "trusted public key fingerprint mismatch for signer {uid}/{did}"

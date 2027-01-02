@@ -167,12 +167,13 @@ pub(in crate::sync) fn settle_pulled_verdicts_and_loro_window<S: StoragePort + ?
             .accepted
             .iter()
             .map(|acc| (acc.partial_start_vv.as_str(), acc.partial_end_vv.as_str()));
-        let verified_claims = super::peer_claim::resolve_verified_peer_claims_for_ranges(
+        let verified_claims = super::peer_claim::read_peer_claims_in(
+            &mut ranges,
             &judged.scratch,
             &response.document_id,
-            &mut ranges,
             input.writer_public_keys,
-        );
+        )
+        .verified;
         let mut incoming = Vec::with_capacity(judged.accepted.len());
         for acc in &judged.accepted {
             let coords = ctx.transparency_coords.map(|c| {
@@ -313,12 +314,13 @@ pub(in crate::sync) fn collect_unwarmed_claim_authors(
         .accepted
         .iter()
         .map(|u| (u.partial_start_vv.as_str(), u.partial_end_vv.as_str()));
-    super::peer_claim::collect_missing_peer_claim_authors_for_ranges(
+    super::peer_claim::read_peer_claims_in(
+        &mut ranges,
         &judged.scratch,
         document_id,
-        &mut ranges,
         writer_public_keys,
     )
+    .into_missing_authors()
     .into_iter()
     .filter(|uid| !warmed.contains(&crate::sync::runner::executor::scoped_user_key(org_id, uid)))
     .collect()

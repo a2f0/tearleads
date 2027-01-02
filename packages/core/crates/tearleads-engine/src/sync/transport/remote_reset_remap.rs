@@ -3,9 +3,11 @@
 //! [`crate::sync::transport::remote_reset::clear_remote_sync_state`].
 
 use loro::{LoroDoc, LoroValue};
-use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::binds;
+use tearleads_client::ports::{RngPort, SqlValue, StoragePort, exec_sql};
 use tearleads_client::repos::calendar::delete_document_calendar;
 use tearleads_client::repos::documents::delete_contact_projection;
+use tearleads_client::repos::in_placeholders;
 use tearleads_client::repos::search::delete_document_search_entry;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -20,8 +22,16 @@ use crate::sync::transport::remote_reset_plans::{
     import_history_blobs_into_doc, load_record_history_blobs,
 };
 use crate::sync::transport::remote_reset_scope::{
-    CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, col_text,
+    CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, OF_DOCUMENT, col_text, delete_from,
 };
+
+/// A document itself and its history.
+const HISTORY_TABLES: &[&str] = &[
+    "document_history_updates",
+    "document_history_checkpoints",
+    "document_verified_attribution",
+    "documents",
+];
 
 #[derive(Debug, Clone, Default)]
 pub(in crate::sync) enum MergedIconPatch {
@@ -47,17 +57,15 @@ pub(in crate::sync) fn find_existing_replacement_container_ids<S: StoragePort + 
         if chunk.is_empty() {
             continue;
         }
-        let placeholders = (1..=chunk.len())
-            .map(|i| format!("?{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let placeholders = in_placeholders(1, chunk.len());
         let bindings = chunk.iter().cloned().map(SqlValue::Text).collect();
-        let res = tx.exec(&SqlQuery {
-            sql: format!(
+        let res = exec_sql(
+            tx,
+            &format!(
                 r#"SELECT "id", "organization_id" FROM "containers" WHERE "id" IN ({placeholders})"#
             ),
             bindings,
-        })?;
+        )?;
         for row in &res.rows {
             let Some(cid) = col_text(row, "id") else {
                 continue;
@@ -100,40 +108,34 @@ where
     let end_vv = encode_version_vector(&doc);
     let rev1 = random_uuid_v4(rng)?;
     let rev2 = random_uuid_v4(rng)?;
-    tx.exec(&SqlQuery {
-        sql: r#"INSERT INTO "document_history_checkpoints"
+    exec_sql(
+        tx,
+        r#"INSERT INTO "document_history_checkpoints"
                 ("app_kind", "local_id", "snapshot", "end_version_vector", "revision", "updated_at")
                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                 ON CONFLICT("app_kind", "local_id") DO UPDATE SET
                   "snapshot" = excluded."snapshot",
                   "end_version_vector" = excluded."end_version_vector",
                   "revision" = ?7,
-                  "updated_at" = excluded."updated_at""#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(existing_local_id.to_owned()),
-            SqlValue::Text(snapshot_b64),
-            SqlValue::Text(end_vv.clone()),
-            SqlValue::Text(rev1),
-            SqlValue::Text(now_iso.to_owned()),
-            SqlValue::Text(rev2),
+                  "updated_at" = excluded."updated_at""#,
+        binds![
+            app_kind,
+            existing_local_id,
+            snapshot_b64,
+            &end_vv,
+            rev1,
+            now_iso,
+            rev2
         ],
-    })?;
+    )?;
     let next_salt = random_uuid_v4(rng)?;
-    tx.exec(&SqlQuery {
-        sql: r#"UPDATE "documents"
+    exec_sql(
+        tx,
+        r#"UPDATE "documents"
                 SET "snapshot_end_version" = ?1, "peer_salt" = ?2, "updated_at" = ?3
-                WHERE "app_kind" = ?4 AND "local_id" = ?5"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(end_vv),
-            SqlValue::Text(next_salt),
-            SqlValue::Text(now_iso.to_owned()),
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(existing_local_id.to_owned()),
-        ],
-    })?;
+                WHERE "app_kind" = ?4 AND "local_id" = ?5"#,
+        binds![end_vv, next_salt, now_iso, app_kind, existing_local_id],
+    )?;
     Ok(Some(doc))
 }
 
@@ -190,20 +192,12 @@ where
         }
     }
     for lid in &merged_old_ids {
-        for table in [
-            "document_history_updates",
-            "document_history_checkpoints",
-            "document_verified_attribution",
-            "documents",
-        ] {
-            tx.exec(&SqlQuery {
-                sql: format!(r#"DELETE FROM "{table}" WHERE "app_kind" = ?1 AND "local_id" = ?2"#),
-                bindings: vec![
-                    SqlValue::Text(CONTAINER_METADATA_APP_KIND.to_owned()),
-                    SqlValue::Text(lid.clone()),
-                ],
-            })?;
-        }
+        delete_from(
+            tx,
+            HISTORY_TABLES,
+            OF_DOCUMENT,
+            &[CONTAINER_METADATA_APP_KIND, lid],
+        )?;
     }
     for batch in remapped_ids.chunks(50) {
         let next_salt = random_uuid_v4(rng)?;
@@ -223,13 +217,15 @@ fn remap_metadata_batch<S: StoragePort + ?Sized>(
         return Ok(());
     }
     let mut case_parts = Vec::with_capacity(batch.len());
-    let mut bindings = Vec::with_capacity(batch.len() * 3 + 3);
+    let mut in_parts = Vec::with_capacity(batch.len());
+    let mut bindings = Vec::with_capacity(batch.len() * 2 + 3);
     for old_id in batch {
         let next_id = replacement_container_ids.get(old_id).unwrap_or(old_id);
         let match_idx = bindings.len() + 1;
         bindings.push(SqlValue::Text(old_id.clone()));
         let target_idx = bindings.len() + 1;
         bindings.push(SqlValue::Text(next_id.clone()));
+        in_parts.push(format!("?{match_idx}"));
         case_parts.push(format!("WHEN ?{match_idx} THEN ?{target_idx}"));
     }
     let case_expr = format!(
@@ -240,18 +236,13 @@ fn remap_metadata_batch<S: StoragePort + ?Sized>(
     bindings.push(SqlValue::Text(now_iso.to_owned()));
     let p_kind = bindings.len() + 1;
     bindings.push(SqlValue::Text(CONTAINER_METADATA_APP_KIND.to_owned()));
-    let mut in_parts = Vec::with_capacity(batch.len());
-    for old_id in batch {
-        let p = bindings.len() + 1;
-        bindings.push(SqlValue::Text(old_id.clone()));
-        in_parts.push(format!("?{p}"));
-    }
     let in_clause = in_parts.join(", ");
     let mut doc_bindings = bindings.clone();
     let p_salt = doc_bindings.len() + 1;
     doc_bindings.push(SqlValue::Text(peer_salt.to_owned()));
-    tx.exec(&SqlQuery {
-        sql: format!(
+    exec_sql(
+        tx,
+        &format!(
             r#"UPDATE "documents" SET
                "access_epoch" = 1, "access_state_hash" = NULL, "committed_version" = NULL,
                "content_key_bundle" = NULL, "document_id" = NULL, "document_kek_targets" = NULL,
@@ -260,16 +251,17 @@ fn remap_metadata_batch<S: StoragePort + ?Sized>(
                "peer_salt" = ?{p_salt}, "local_id" = {case_expr}, "recovery_document_id" = {case_expr}, "updated_at" = ?{p_now}
                WHERE "app_kind" = ?{p_kind} AND "local_id" IN ({in_clause})"#
         ),
-        bindings: doc_bindings,
-    })?;
+        doc_bindings,
+    )?;
     for table in ["document_history_checkpoints", "document_history_updates"] {
-        tx.exec(&SqlQuery {
-            sql: format!(
+        exec_sql(
+            tx,
+            &format!(
                 r#"UPDATE "{table}" SET "local_id" = {case_expr}
                    WHERE "app_kind" = ?{p_kind} AND "local_id" IN ({in_clause})"#
             ),
-            bindings: bindings.clone(),
-        })?;
+            bindings.clone(),
+        )?;
     }
     Ok(())
 }
@@ -296,20 +288,18 @@ where
     let mut existing_by_doc_id: StringMap<(String, Option<String>, Option<String>)> =
         StringMap::new();
     for chunk in derived_ids.chunks(200) {
-        let placeholders = (1..=chunk.len())
-            .map(|i| format!("?{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let placeholders = in_placeholders(1, chunk.len());
         let bindings = chunk.iter().cloned().map(SqlValue::Text).collect();
-        let res = tx.exec(&SqlQuery {
-            sql: format!(
+        let res = exec_sql(
+            tx,
+            &format!(
                 r#"SELECT d."document_id", d."local_id", p."organization_id", p."container_id", p."icon"
                    FROM "documents" d
                    LEFT JOIN "document_projection" p ON p."local_id" = d."local_id"
                    WHERE d."app_kind" = 'documents' AND d."document_id" IN ({placeholders})"#
             ),
             bindings,
-        })?;
+        )?;
         for row in &res.rows {
             let (Some(doc_id), Some(local_id)) =
                 (col_text(row, "document_id"), col_text(row, "local_id"))
@@ -369,40 +359,25 @@ fn delete_folded_old_document_rows<S: StoragePort + ?Sized>(
     old_local_id: &str,
 ) -> Result<(), SyncError> {
     delete_document_projections(tx, old_local_id)?;
-    tx.exec(&SqlQuery {
-        sql: r#"DELETE FROM "document_recorded_attachment_slots" WHERE "app_kind" = ?1 AND "local_id" = ?2"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(DOCUMENTS_APP_KIND.to_owned()),
-            SqlValue::Text(old_local_id.to_owned()),
+    let document = [DOCUMENTS_APP_KIND, old_local_id];
+    delete_from(
+        tx,
+        &["document_recorded_attachment_slots"],
+        OF_DOCUMENT,
+        &document,
+    )?;
+    delete_from(
+        tx,
+        &[
+            "blob_verified_attribution",
+            "document_attachment_blob_projection",
+            "document_avatar_projection",
+            "document_pending_attachments",
         ],
-    })?;
-    for table in [
-        "blob_verified_attribution",
-        "document_attachment_blob_projection",
-        "document_avatar_projection",
-        "document_pending_attachments",
-    ] {
-        tx.exec(&SqlQuery {
-            sql: format!(r#"DELETE FROM "{table}" WHERE "local_id" = ?1"#),
-            bindings: vec![SqlValue::Text(old_local_id.to_owned())],
-        })?;
-    }
-    for table in [
-        "document_history_updates",
-        "document_history_checkpoints",
-        "document_verified_attribution",
-        "documents",
-    ] {
-        tx.exec(&SqlQuery {
-            sql: format!(r#"DELETE FROM "{table}" WHERE "app_kind" = ?1 AND "local_id" = ?2"#),
-            bindings: vec![
-                SqlValue::Text(DOCUMENTS_APP_KIND.to_owned()),
-                SqlValue::Text(old_local_id.to_owned()),
-            ],
-        })?;
-    }
-    Ok(())
+        r#""local_id" = ?1"#,
+        &[old_local_id],
+    )?;
+    delete_from(tx, HISTORY_TABLES, OF_DOCUMENT, &document)
 }
 
 pub(in crate::sync) fn remap_archived_canonical_document_local_ids<S: StoragePort + ?Sized>(
@@ -425,16 +400,13 @@ pub(in crate::sync) fn remap_archived_canonical_document_local_ids<S: StoragePor
             "document_recorded_attachment_slots",
             "document_verified_attribution",
         ] {
-            tx.exec(&SqlQuery {
-                sql: format!(
+            exec_sql(
+                tx,
+                &format!(
                     r#"UPDATE "{table}" SET "local_id" = ?1 WHERE "app_kind" = ?2 AND "local_id" = ?3"#
                 ),
-                bindings: vec![
-                    SqlValue::Text(next_local_id.clone()),
-                    SqlValue::Text(DOCUMENTS_APP_KIND.to_owned()),
-                    SqlValue::Text(old_local_id.clone()),
-                ],
-            })?;
+                binds![&next_local_id, DOCUMENTS_APP_KIND, &old_local_id],
+            )?;
         }
         for table in [
             "blob_verified_attribution",
@@ -444,13 +416,11 @@ pub(in crate::sync) fn remap_archived_canonical_document_local_ids<S: StoragePor
             "document_attachment_blob_projection",
             "document_pending_attachments",
         ] {
-            tx.exec(&SqlQuery {
-                sql: format!(r#"UPDATE "{table}" SET "local_id" = ?1 WHERE "local_id" = ?2"#),
-                bindings: vec![
-                    SqlValue::Text(next_local_id.clone()),
-                    SqlValue::Text(old_local_id.clone()),
-                ],
-            })?;
+            exec_sql(
+                tx,
+                &format!(r#"UPDATE "{table}" SET "local_id" = ?1 WHERE "local_id" = ?2"#),
+                binds![&next_local_id, &old_local_id],
+            )?;
         }
         let _ = effective.insert(old_local_id.clone(), next_local_id.clone());
     }

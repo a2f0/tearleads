@@ -389,11 +389,7 @@ fn resolve_seed_peer_claims<S: StoragePort + ?Sized>(
         ),
         attr.writer_public_key.clone(),
     );
-    let verified = super::peer_claim::resolve_verified_peer_claims_in_doc(
-        &recon.doc,
-        document_id,
-        &peers,
-        &keys,
-    );
+    let verified =
+        super::peer_claim::read_peer_claims(&recon.doc, document_id, &peers, &keys).verified;
     (!verified.is_empty()).then_some(verified)
 }

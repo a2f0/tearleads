@@ -30,6 +30,7 @@ use crate::sync::crawl::containers::container_roles::{
 };
 use crate::sync::documents::document_attribution::build_verified_incoming_updates_from_credited;
 use crate::sync::documents::document_write::random_uuid_v4;
+use crate::sync::documents::peer_claim::{credited_ranges, read_peer_claims_in};
 use crate::sync::documents::tail_settlement::{
     import_history_tail_updates, reconstruct_document_from_storage,
 };
@@ -232,14 +233,13 @@ impl DocumentSyncStepMachine {
             )
         });
         let signers = scratch.held.effective_signers_for_org(deps.exec, org_id);
-        let verified_claims =
-            crate::sync::documents::peer_claim::resolve_verified_peer_claims_for_credited(
-                &scratch.signed,
-                &self.document_id,
-                &scratch.credited,
-                &signers,
-            );
-        build_verified_incoming_updates_from_credited(&scratch.credited, Some(&verified_claims))
+        let claims = read_peer_claims_in(
+            &mut credited_ranges(&scratch.credited),
+            &scratch.signed,
+            &self.document_id,
+            &signers,
+        );
+        build_verified_incoming_updates_from_credited(&scratch.credited, Some(&claims.verified))
             .map_err(SyncError::from)
     }
 

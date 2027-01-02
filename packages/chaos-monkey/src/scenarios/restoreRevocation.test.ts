@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "@tearleads/bob-and-alice/harness/device";
+import { removeDevice } from "@tearleads/bob-and-alice/harness/deviceRemoval";
 import { readText } from "@tearleads/bob-and-alice/harness/documentReads";
 import { readServedKeyEpoch } from "@tearleads/bob-and-alice/harness/servedFolder";
 import { until } from "@tearleads/bob-and-alice/harness/until";
@@ -85,6 +86,39 @@ test("gap (#3625): a restore that undoes a revocation strands the revoking devic
       "rollback principal.grant.revoke",
     ]),
   );
+}, 120_000);
+
+// Gap (#3625): nobody has to revoke anything for that. After a user removes one
+// of their devices, the next edit of anybody gives the folder a new key. Each
+// device that has seen that key refuses a server that lost it, writer or not.
+test("gap (#3625): a restore that undoes the folder key after a device removal strands all who saw it", async () => {
+  const current = await World.create();
+  world = current;
+  const { alice, bob, document, aliceDevice, bobDevice } = await sharedFolder(
+    current,
+    { persistentBob: true },
+  );
+  const phone = await current.newDevice(bob, { persistent: true });
+  await phone.idle();
+  await removeDevice(current, bob, phone, bobDevice);
+  const ref = current.documentRef(document);
+  await undoByRestore(async () => {
+    await current.editDocument(alice, document, "seed\nlost\n");
+    expect(await readText(bobDevice, ref)).toBe("seed\nlost\n");
+  });
+
+  await expect(
+    current.editDocument(alice, document, "seed\nafter restore\n"),
+  ).rejects.toThrow(STALE_MANIFEST);
+  expect(incidentCodes(aliceDevice)).toContain("rollback document.sync");
+
+  const laptop = await current.newDevice(alice);
+  await current.editDocument(alice, document, "seed\nfrom laptop\n", laptop);
+  expect(await readText(bobDevice, ref)).toBe("seed\nlost\n");
+  // By now the folder has another key of the same epoch.
+  expect(incidentCodes(bobDevice)).toContain("equivocation document.sync");
+  const bobLaptop = await current.newDevice(bob);
+  expect(await readText(bobLaptop, ref)).toBe("seed\nfrom laptop\n");
 }, 120_000);
 
 // Gap (#3625): every device that never saw the revocation trusts the

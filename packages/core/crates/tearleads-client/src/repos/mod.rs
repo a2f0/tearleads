@@ -198,9 +198,10 @@ pub use self::error::{
 pub(crate) use self::row_reader::{
     Column, RowReader, TableRow, WritableRow, table_row, writable_row,
 };
+pub(crate) use crate::binds;
+
 pub(crate) use self::sql::{
-    binds, exec_changed, exec_sql, in_batches, query_all, query_first, row_exists, run_sql,
-    text_binds,
+    exec_changed, exec_sql, in_batches, query_all, query_first, row_exists, run_sql, text_binds,
 };
 pub(crate) use self::upserts::{insert_sql, overwrite_clause, upsert, upsert_sql};
 use crate::ports::{PortError, SqlQuery, SqlRow, SqlValue, StoragePort, StorageRef};
@@ -352,7 +353,9 @@ where
 /// `SQLITE_MAX_VARIABLE_NUMBER` (`999`).
 pub(crate) const SQLITE_IN_BATCH_SIZE: usize = 400;
 
-pub(crate) fn in_placeholders(start_index: usize, count: usize) -> String {
+/// `count` placeholders for an `IN` list. The first has the number `start_index`.
+#[must_use]
+pub fn in_placeholders(start_index: usize, count: usize) -> String {
     let mut out = String::with_capacity(count.saturating_mul(4));
     for offset in 0..count {
         if offset > 0 {

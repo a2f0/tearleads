@@ -2,14 +2,13 @@
 //! transport part repartitioning (`encryptedUploadParts.ts` parity).
 
 use sha2::{Digest as _, Sha256};
-use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
 use crate::blobs::BlobByteSource;
 use crate::blobs::envelope::AES_GCM_TAG_BYTES;
 
-use super::super::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64};
+use super::super::crypto::{canonical, canonical_domain_bytes, canonical_u64};
 use super::super::crypto_blobs::{BLOB_ENCRYPTED_BYTES_FORMAT, MAX_BLOB_CHUNK_COUNT};
 use super::super::{SyncError, hex_lower};
 
@@ -35,19 +34,16 @@ pub fn compute_blob_content_metadata_hash(
     }
     let chunk_size_u64 =
         u64::try_from(chunk_size).map_err(|_| SyncError::crypto("chunkSize exceeds u64"))?;
-    let payload = canonical_obj(vec![
-        ("blobId", CanonicalJson::from(blob_id)),
-        ("byteLength", canonical_u64(byte_length)?),
-        ("chunkCount", canonical_u64(u64::from(chunk_count))?),
-        ("chunkSize", canonical_u64(chunk_size_u64)?),
-        (
-            "contentKeyEpoch",
-            canonical_u64(u64::from(content_key_epoch))?,
-        ),
-        ("format", CanonicalJson::from(BLOB_ENCRYPTED_BYTES_FORMAT)),
-        ("recordKind", CanonicalJson::from("blob_bytes")),
-        ("version", canonical_u64(2)?),
-    ])?;
+    let payload = canonical! {
+        "blobId": blob_id,
+        "byteLength": canonical_u64(byte_length)?,
+        "chunkCount": chunk_count,
+        "chunkSize": canonical_u64(chunk_size_u64)?,
+        "contentKeyEpoch": content_key_epoch,
+        "format": BLOB_ENCRYPTED_BYTES_FORMAT,
+        "recordKind": "blob_bytes",
+        "version": 2_u32,
+    }?;
     let frame = canonical_domain_bytes("tearleads.blob.content-record-metadata", payload)?;
     Ok(hex_lower(&sha256_bytes(&frame)))
 }

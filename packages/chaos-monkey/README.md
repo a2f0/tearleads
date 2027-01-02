@@ -118,6 +118,10 @@ is in one folder only. Every device whose user could read a purged note must the
 lose its copy. One that has an unsent edit of it keeps the text, and may never
 send it. A run always keeps a note and a folder to go on with.
 
+Writers attach files to the notes and detach them, on any device that is online.
+Every current reader must then have just these files, with every byte. Anyone else
+may have only files that were there while they could read the note.
+
 Users take a device off their account, from another one or from the device itself.
 It keeps running and goes online, as a stolen one would. It must be signed out
 then, also after all sessions ended, and may never show anything newer or send

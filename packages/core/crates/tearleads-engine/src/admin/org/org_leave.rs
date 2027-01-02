@@ -7,12 +7,12 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::principal::organization_leave_request_frame;
 use tearleads_core::keying::read_artifact;
-use tearleads_core::pqc::{ml_dsa87_sign, ml_dsa87_verify};
-use zeroize::Zeroizing;
+use tearleads_core::pqc::ml_dsa87_verify;
 
 use super::org_create::parse::parse_membership;
 use super::org_grants::OrganizationMembership;
 use super::policy_types::PrincipalSigner;
+use crate::sync::crypto::sign_hedged;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, validate_path_segment};
 
@@ -105,9 +105,7 @@ pub fn sign_organization_leave_request<R: RngPort + ?Sized>(
         "organizationLeaveRequest",
         organization_leave_request_frame,
     )??;
-    let mut sig_rnd = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *sig_rnd)?;
-    let sig = ml_dsa87_sign(&frame, signer.signing_secret_key, &*sig_rnd, &[], false)?;
+    let sig = sign_hedged(rng, signer.signing_secret_key, &frame)?;
     Ok(OrganizationLeaveRequest {
         organization_id: organization_id.to_owned(),
         user_id: signer.user_id.to_owned(),

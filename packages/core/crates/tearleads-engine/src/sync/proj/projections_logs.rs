@@ -135,6 +135,21 @@ pub(crate) fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
     Ok(RecoveredDocumentDeks { by_epoch })
 }
 
+/// The bridge that a log holds from the key before `successor` to it.
+fn sealed_bridge<'a>(
+    object_id: &'a str,
+    bridge: &'a KeyLogBridgeWire,
+    successor: &EpochKey<'a>,
+) -> SealedBridge<'a> {
+    SealedBridge {
+        object_id,
+        predecessor: (successor.epoch - 1, &bridge.predecessor_tag),
+        successor: (successor.epoch, successor.name),
+        iv_b64: &bridge.iv_b64,
+        wrapped_key_b64: &bridge.wrapped_key_b64,
+    }
+}
+
 struct ContainerKekLog<'a, C: ?Sized> {
     crypto: &'a C,
     input: &'a ContainerKekRecoveryInput<'a>,
@@ -211,13 +226,7 @@ impl<C: BulkCryptoPort + ?Sized> LoggedKeys for ContainerKekLog<'_, C> {
     ) -> Result<RecoveredKey, SyncError> {
         open_container_kek_predecessor_bridge(
             self.crypto,
-            &SealedBridge {
-                object_id: self.input.container_id.as_str(),
-                predecessor: (successor.epoch - 1, &bridge.predecessor_tag),
-                successor: (successor.epoch, successor.name),
-                iv_b64: &bridge.iv_b64,
-                wrapped_key_b64: &bridge.wrapped_key_b64,
-            },
+            &sealed_bridge(self.input.container_id.as_str(), bridge, successor),
             successor.key,
         )
     }
@@ -296,13 +305,7 @@ impl<C: BulkCryptoPort + ?Sized> LoggedKeys for DocumentDekLog<'_, C> {
     ) -> Result<RecoveredKey, SyncError> {
         open_document_dek_predecessor_bridge(
             self.crypto,
-            &SealedBridge {
-                object_id: self.input.document_id.as_str(),
-                predecessor: (successor.epoch - 1, &bridge.predecessor_tag),
-                successor: (successor.epoch, successor.name),
-                iv_b64: &bridge.iv_b64,
-                wrapped_key_b64: &bridge.wrapped_key_b64,
-            },
+            &sealed_bridge(self.input.document_id.as_str(), bridge, successor),
             successor.key,
         )
     }

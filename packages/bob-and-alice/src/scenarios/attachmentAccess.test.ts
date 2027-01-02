@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   attachAndBind,
   bytesOf,
+  detachAttachmentAndWait,
   listServerAttachmentSlotIds,
   readAttachmentText,
 } from "../harness/attachments";
@@ -10,7 +11,6 @@ import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { primary } from "../harness/world";
 import {
-  detachAttachmentAndWait,
   openSharedDocumentForBob,
   openSharedDocumentForBobAndCarol,
   useScenarioWorld,

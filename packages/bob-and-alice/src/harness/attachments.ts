@@ -26,6 +26,23 @@ export async function openNote(
   return store;
 }
 
+/** Detaches the file in `slotId` and waits until the API has no binding of it. */
+export async function detachAttachmentAndWait(
+  device: Device,
+  store: Pick<DocumentStore, "removeAttachment">,
+  documentId: string,
+  slotId: string,
+  label: string,
+): Promise<void> {
+  store.removeAttachment(slotId);
+  await until(
+    async () =>
+      !(await listServerAttachmentSlotIds(device, documentId)).includes(slotId),
+    label,
+  );
+  await device.idle();
+}
+
 /** The attachment slots the API holds bindings for. */
 export async function listServerAttachmentSlotIds(
   device: Device,

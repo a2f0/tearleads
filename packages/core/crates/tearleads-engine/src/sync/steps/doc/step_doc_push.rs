@@ -13,13 +13,12 @@ use crate::sync::documents::document_push::{
     DocumentPushOutcome, DocumentPushRequest, SentUpdateMeta, build_push_body,
     encrypt_outgoing_batch, settle_push_refusal, settle_push_success,
 };
-use crate::sync::documents::document_stale_heal::{
-    ResolvedStaleHealMaterial, StaleHealTarget, finish_stale_heal_with_prior_entries,
-};
+use crate::sync::documents::document_stale_heal::ResolvedStaleHealMaterial;
 use crate::sync::documents::document_stale_heal_parse::{
     parse_push_projection, parse_stale_heal_wrap_plan,
 };
 use crate::sync::documents::document_stale_heal_seal::build_refreshed_frontier;
+use crate::sync::documents::document_stale_heal_seal::{DekRotation, rotate_document_dek};
 use crate::sync::documents::document_stale_heal_support::collect_document_container_keks;
 use crate::sync::documents::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncConflictKind, parse_document_sync_response,
@@ -194,22 +193,24 @@ pub(in crate::sync) fn build_stale_heal_push_request<P: StepPorts>(
     state: StaleHealDekFetchState,
     prior_entries: &[KeyringEntry],
 ) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
-    let healed = finish_stale_heal_with_prior_entries(
+    let plan = parse_stale_heal_wrap_plan(target.doc_head.as_projection())?;
+    let healed = rotate_document_dek(
         deps.crypto,
         deps.rng,
-        parse_stale_heal_wrap_plan(target.doc_head.as_projection())?,
-        &StaleHealTarget {
+        &DekRotation {
             document_id: DocumentId::new(target.document_id),
             organization_id: OrganizationId::new(&state.organization_id),
             link_set_manifest_hash: ManifestHash::new(&state.link_set_manifest_hash),
-            expected_target_hash: &state.expected_target_hash,
             stale_epoch: state.stale_epoch,
             stale_commitment: &state.stale_commitment,
+            prior_entries,
+            targets: &plan.verified_targets,
+            target_hash: &state.expected_target_hash,
+            collected_keks: &state.collected_keks,
+            auth_hashes: &plan.auth_hashes,
             author: deps.exec.author(),
             signed_at: deps.env.now_iso,
         },
-        prior_entries,
-        &state.collected_keks,
     )?;
     let dek = healed.new_dek.clone();
     let epoch = healed.content_key_epoch;

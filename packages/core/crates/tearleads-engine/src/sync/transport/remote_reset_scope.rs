@@ -1,7 +1,8 @@
 //! Scope loading and deterministic HKDF replacement-ID derivation for
 //! [`crate::sync::transport::remote_reset::clear_remote_sync_state`].
 
-use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
+use tearleads_client::binds;
+use tearleads_client::ports::{SqlRow, SqlValue, StoragePort, exec_sql};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
@@ -11,6 +12,8 @@ pub(in crate::sync) const SELF_CONTACT_DOCUMENT_ID_PREFIX: &str = "self_contact_
 pub(in crate::sync) const DOCUMENTS_APP_KIND: &str = "documents";
 pub(in crate::sync) const CONTAINER_METADATA_APP_KIND: &str = "container-metadata";
 pub(in crate::sync) const CONTAINER_PARENT_LANE: &str = "container_parent";
+/// The rows of one document in a table that is keyed by the kind of app.
+pub(in crate::sync) const OF_DOCUMENT: &str = r#""app_kind" = ?1 AND "local_id" = ?2"#;
 pub(in crate::sync) const ROOT_LANE_ID: &str = "root";
 pub(in crate::sync) const PARENT_LANE_PREFIX: &str = "parent:";
 pub(in crate::sync) const CONTAINER_ID_LANES: &[&str] = &[
@@ -124,6 +127,24 @@ pub(in crate::sync) fn col_text(row: &SqlRow, col: &str) -> Option<String> {
     }
 }
 
+/// Deletes the rows that meet `condition` from each of `tables`.
+pub(in crate::sync) fn delete_from<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    tables: &[&str],
+    condition: &str,
+    values: &[&str],
+) -> Result<(), SyncError> {
+    for table in tables {
+        let sql = format!(r#"DELETE FROM "{table}" WHERE {condition}"#);
+        exec_sql(
+            tx,
+            &sql,
+            values.iter().copied().map(SqlValue::from).collect(),
+        )?;
+    }
+    Ok(())
+}
+
 pub(in crate::sync) fn col_i64(row: &SqlRow, col: &str) -> Option<i64> {
     match row.columns.get(col) {
         Some(SqlValue::Integer(n)) => Some(*n),
@@ -154,11 +175,11 @@ fn load_container_scope<S: StoragePort + ?Sized>(
     tx: &mut S,
     organization_id: &str,
 ) -> Result<(Vec<String>, Vec<ResetContainerRow>), SyncError> {
-    let live = tx.exec(&SqlQuery {
-        sql: r#"SELECT "id", "parent_id" FROM "containers" WHERE "organization_id" = ?1"#
-            .to_owned(),
-        bindings: vec![SqlValue::Text(organization_id.to_owned())],
-    })?;
+    let live = exec_sql(
+        tx,
+        r#"SELECT "id", "parent_id" FROM "containers" WHERE "organization_id" = ?1"#,
+        binds![organization_id],
+    )?;
     let mut container_rows = Vec::with_capacity(live.rows.len());
     let mut id_set = StringSet::new();
     for row in &live.rows {
@@ -168,11 +189,11 @@ fn load_container_scope<S: StoragePort + ?Sized>(
             container_rows.push(ResetContainerRow { id, parent_id });
         }
     }
-    let dormant = tx.exec(&SqlQuery {
-        sql: r#"SELECT "container_id" FROM "dormant_container_metadata" WHERE "organization_id" = ?1"#
-            .to_owned(),
-        bindings: vec![SqlValue::Text(organization_id.to_owned())],
-    })?;
+    let dormant = exec_sql(
+        tx,
+        r#"SELECT "container_id" FROM "dormant_container_metadata" WHERE "organization_id" = ?1"#,
+        binds![organization_id],
+    )?;
     for row in &dormant.rows {
         if let Some(id) = col_text(row, "container_id").filter(|s| !s.is_empty()) {
             let _ = id_set.insert(id);
@@ -193,11 +214,11 @@ fn load_document_scope<S: StoragePort + ?Sized>(
     organization_id: &str,
     container_id_set: &StringSet,
 ) -> Result<LoadedDocumentScope, SyncError> {
-    let placements = tx.exec(&SqlQuery {
-        sql: r#"SELECT "container_id", "document_id" FROM "document_container_projection""#
-            .to_owned(),
-        bindings: Vec::new(),
-    })?;
+    let placements = exec_sql(
+        tx,
+        r#"SELECT "container_id", "document_id" FROM "document_container_projection""#,
+        Vec::new(),
+    )?;
     let mut linked_doc_ids = StringSet::new();
     for row in &placements.rows {
         if let (Some(cid), Some(did)) =
@@ -207,11 +228,11 @@ fn load_document_scope<S: StoragePort + ?Sized>(
             let _ = linked_doc_ids.insert(did);
         }
     }
-    let projections = tx.exec(&SqlQuery {
-        sql: r#"SELECT "local_id", "document_id", "container_id", "organization_id" FROM "document_projection""#
-            .to_owned(),
-        bindings: Vec::new(),
-    })?;
+    let projections = exec_sql(
+        tx,
+        r#"SELECT "local_id", "document_id", "container_id", "organization_id" FROM "document_projection""#,
+        Vec::new(),
+    )?;
     let mut projected_local_ids = StringSet::new();
     let mut proj_containers_all: StringMap<Option<String>> = StringMap::new();
     for row in &projections.rows {
@@ -231,11 +252,11 @@ fn load_document_scope<S: StoragePort + ?Sized>(
         }
         let _ = proj_containers_all.insert(local_id, cid);
     }
-    let docs = tx.exec(&SqlQuery {
-        sql: r#"SELECT "app_kind", "local_id", "document_id", "recovery_document_id" FROM "documents""#
-            .to_owned(),
-        bindings: Vec::new(),
-    })?;
+    let docs = exec_sql(
+        tx,
+        r#"SELECT "app_kind", "local_id", "document_id", "recovery_document_id" FROM "documents""#,
+        Vec::new(),
+    )?;
     let mut document_rows = Vec::new();
     let mut local_id_set = StringSet::new();
     let mut old_doc_set = StringSet::new();
@@ -287,11 +308,11 @@ fn load_principal_scope<S: StoragePort + ?Sized>(
     tx: &mut S,
     organization_id: &str,
 ) -> Result<(usize, Vec<ResetPrincipalKey>), SyncError> {
-    let ownership = tx.exec(&SqlQuery {
-        sql: r#"SELECT "principal_type", "principal_id", "organization_id" FROM "principal_policy_checkpoints""#
-            .to_owned(),
-        bindings: Vec::new(),
-    })?;
+    let ownership = exec_sql(
+        tx,
+        r#"SELECT "principal_type", "principal_id", "organization_id" FROM "principal_policy_checkpoints""#,
+        Vec::new(),
+    )?;
     let mut owners: StringMap<StringMap<String>> = StringMap::new();
     let mut keys: StringMap<StringSet> = StringMap::new();
     if let Some(org_keys) = keys.get_or_insert_default("organization") {
@@ -326,11 +347,11 @@ fn load_principal_scope<S: StoragePort + ?Sized>(
         }
     }
 
-    let current_policies = tx.exec(&SqlQuery {
-        sql: r#"SELECT "principal_type", "principal_id" FROM "principal_policy_bundles" WHERE "is_current" = 1"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })?;
+    let current_policies = exec_sql(
+        tx,
+        r#"SELECT "principal_type", "principal_id" FROM "principal_policy_bundles" WHERE "is_current" = 1"#,
+        Vec::new(),
+    )?;
     let mut current_pairs = Vec::with_capacity(current_policies.rows.len());
     for row in &current_policies.rows {
         if let (Some(pt), Some(pid)) = (
@@ -345,10 +366,7 @@ fn load_principal_scope<S: StoragePort + ?Sized>(
         r#"SELECT DISTINCT "principal_type", "principal_id" FROM "principal_policy_bundles""#,
         r#"SELECT DISTINCT "principal_type", "principal_id" FROM "principal_policy_bundle_references""#,
     ] {
-        let res = tx.exec(&SqlQuery {
-            sql: sql.to_owned(),
-            bindings: Vec::new(),
-        })?;
+        let res = exec_sql(tx, sql, Vec::new())?;
         for row in &res.rows {
             if let (Some(pt), Some(pid)) = (
                 col_text(row, "principal_type"),
@@ -411,10 +429,11 @@ pub(in crate::sync) fn load_remote_sync_state_snapshot<S: StoragePort + ?Sized>(
     let (cleared_principal_policy_count, principal_keys) =
         load_principal_scope(tx, organization_id)?;
 
-    let intents = tx.exec(&SqlQuery {
-        sql: r#"SELECT "lane", "subject_id", "local_id" FROM "local_intents""#.to_owned(),
-        bindings: Vec::new(),
-    })?;
+    let intents = exec_sql(
+        tx,
+        r#"SELECT "lane", "subject_id", "local_id" FROM "local_intents""#,
+        Vec::new(),
+    )?;
     let mut cleared_create = 0_usize;
     let mut cleared_move = 0_usize;
     let mut cleared_doc_move = 0_usize;
@@ -438,10 +457,11 @@ pub(in crate::sync) fn load_remote_sync_state_snapshot<S: StoragePort + ?Sized>(
         }
     }
 
-    let cursors = tx.exec(&SqlQuery {
-        sql: r#"SELECT "lane_kind", "lane_id" FROM "container_sync_watermarks""#.to_owned(),
-        bindings: Vec::new(),
-    })?;
+    let cursors = exec_sql(
+        tx,
+        r#"SELECT "lane_kind", "lane_id" FROM "container_sync_watermarks""#,
+        Vec::new(),
+    )?;
     let cleared_sync_cursor_count = cursors
         .rows
         .iter()
