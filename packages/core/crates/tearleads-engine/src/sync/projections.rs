@@ -21,13 +21,8 @@ pub(crate) use super::projections_logs::{
     recover_document_dek_epochs,
 };
 pub use super::projections_logs::{RecoveredDocumentDeks, unwrap_document_dek_from_targets};
+pub use super::projections_verify::VerifiedDocumentKeyBundleSummary;
 pub(crate) use super::projections_verify::verify_signed_document_content_key_bundle;
-pub use super::projections_verify::{
-    ContainerBundleVerificationContext, DocumentBundleVerificationContext,
-    VerifiedContainerManifestSummary, VerifiedDocumentKeyBundleSummary,
-    VerifiedDocumentManifestSummary, verify_container_manifest_bundle,
-    verify_document_link_set_bundle,
-};
 use super::projections_wire::{
     DecodedContainerProjectionBatch, DecodedDocumentProjectionBatch, DecodedProjectionBatch,
     HeldProjectionCitations, MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations,

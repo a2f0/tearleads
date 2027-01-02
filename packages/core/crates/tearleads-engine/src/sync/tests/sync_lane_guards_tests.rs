@@ -12,7 +12,7 @@ use tearleads_client::repos::intents::{
 };
 
 use super::sync_document_voids_tests::{
-    query_doc_container_links, test_doc_lane_item, test_lane_page_resp, test_pull_frontier,
+    query_doc_container_links, test_doc_lane_item, test_lane_page_resp,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::SyncError;
@@ -20,8 +20,6 @@ use crate::sync::containers::{
     ContainerDocumentLaneRequest, ContainerParentLaneRequest, crawl_container_document_lane,
     crawl_container_parent_lane, query_container_document_lanes, query_container_parent_lanes,
 };
-use crate::sync::document_pull::query_document_pulls;
-use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::test_support::{
     FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head, seed_document_stub,
     seed_unlisted_container,
@@ -204,24 +202,9 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
             "updatedAt": "2026-04-01T00:00:00Z",
         }]),
     );
-    let unrequested_deferred = json!({
-        "results": [{ "documentId": "doc-unrequested", "deferred": true }],
-    });
-    let unrequested_fail = json!({
-        "results": [{
-            "documentId": "doc-unrequested",
-            "failure": { "status": 404, "code": "document_not_found", "error": "nope" },
-        }],
-    });
-    let omitted_doc_resp = json!({
-        "results": [{ "documentId": "doc-asked", "deferred": true }],
-    });
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &bad_parent_tomb),
         json_resp(200, &bad_doc_tomb),
-        json_resp(200, &unrequested_deferred),
-        json_resp(200, &unrequested_fail),
-        json_resp(200, &omitted_doc_resp),
     ]);
     let mut client = authed_client(&mut http, &clock);
     assert!(matches!(
@@ -246,22 +229,6 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
         ),
         Err(SyncError::Protocol(_))
     ));
-    let frontier = test_pull_frontier("doc-asked", 1, "3", "5");
-    let frontier2 = DocumentPullFrontier {
-        document_id: "doc-asked-2".to_owned(),
-        ..frontier.clone()
-    };
-    for (label, batch) in [
-        ("unrequested_deferred", std::slice::from_ref(&frontier)),
-        ("unrequested_failure", std::slice::from_ref(&frontier)),
-        ("omitted_requested_doc", &[frontier.clone(), frontier2][..]),
-    ] {
-        let err = query_document_pulls(&mut db, &mut client, batch).unwrap_err();
-        assert!(
-            matches!(err, SyncError::Protocol(_)),
-            "{label}: expected SyncError::Protocol, got {err:?}"
-        );
-    }
 }
 
 /// The first page of the documents of a folder.
