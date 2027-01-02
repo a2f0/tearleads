@@ -293,10 +293,5 @@ impl World {
 }
 
 pub(crate) fn session(user_id: &str) -> SessionContext {
-    SessionContext {
-        user_id: user_id.to_owned(),
-        token: "tok".to_owned(),
-        issued_at_ms: 1_775_000_000_000,
-        login_ws_ticket: None,
-    }
+    crate::test_support::test_session(user_id, 1_775_000_000_000)
 }

@@ -15,14 +15,13 @@ use zeroize::Zeroizing;
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{export_updates_since, get_import_blob_metadata};
 use crate::materializer::DocumentMaterializationInput;
+use crate::sync::tests::written_document::single_page_resp;
 use crate::test_support::TestRng;
 
 use crate::sync::documents::document_pull::{
     ApplyPulledPageInput, document_authorization_key, judge_and_apply_pulled_document_page,
 };
-use crate::sync::documents::document_sync_types::{
-    DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire, WriterKeyIdentity,
-};
+use crate::sync::documents::document_sync_types::{DocumentSyncUpdateWire, WriterKeyIdentity};
 use crate::sync::documents::document_sync_wire::{
     DocumentWriteAuthorizationEvidence, WriterKeyMap,
 };
@@ -184,27 +183,6 @@ pub(in crate::sync) fn build_chain_fixture() -> ChainFixture {
     }
 }
 
-fn make_single_update_page(update: DocumentSyncUpdateWire) -> DocumentSyncResponseWire {
-    let uid = update.id.clone();
-    DocumentSyncResponseWire {
-        document_id: "doc-chain".to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        accepted_outgoing_update_created_at: None,
-        commit_lsn: Some("0/1".to_owned()),
-        commit_lsn_tracked: true,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            has_more: false,
-            next_cursor: None,
-            processed_cursor_missing: false,
-            committed_version_vector: None,
-            through_update_count: 1,
-            through_update_id: Some(uid),
-        },
-        updates: vec![update],
-    }
-}
-
 fn make_doc_auths() -> StringMap<DocumentWriteAuthorizationEvidence> {
     StringMap::from([(
         document_authorization_key(&"3".repeat(64), &"5".repeat(64)),
@@ -259,7 +237,7 @@ fn run_single_update_pull(
     judge_and_apply_pulled_document_page(
         storage,
         &PureRustBulkCrypto,
-        &make_single_update_page(update),
+        &single_page_resp("doc-chain", "0/1", vec![update]),
         &apply_input,
     )
 }

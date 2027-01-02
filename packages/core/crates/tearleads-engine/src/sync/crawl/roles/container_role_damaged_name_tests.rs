@@ -18,11 +18,12 @@ use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::{ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress};
-use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_json_resp};
+use crate::sync::steps::step_machine_attach_security_tests::SEC_ENV;
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_repair_sequence,
 };
 use crate::sync::{RecordWriter, SyncError, resolve_record_writer};
+use crate::test_support::json_resp;
 use crate::test_support::{TestRng, seed_container};
 
 pub(super) const KIND: &str = CONTAINER_METADATA_APP_KIND;
@@ -109,7 +110,7 @@ impl Server {
             && let Some((_, status)) = self.refuses.take_if(|(read, _)| *read == self.reads)
         {
             let code = (status == 409).then_some("document_sync_state_stale");
-            return sec_json_resp(status, &json!({ "error": "refused", "code": code }));
+            return json_resp(status, &json!({ "error": "refused", "code": code }));
         }
         let answer = if url.ends_with(&format!("/documents/{NAME}/sync")) {
             self.sync(&body)
@@ -122,7 +123,7 @@ impl Server {
             );
             as_name_answer(self.answer.clone())
         };
-        sec_json_resp(200, &answer)
+        json_resp(200, &answer)
     }
 }
 

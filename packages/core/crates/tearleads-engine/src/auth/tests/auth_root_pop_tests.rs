@@ -16,7 +16,7 @@ use crate::auth::register::{
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::auth::fetch_and_pin_user_identity_for_org;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -141,12 +141,7 @@ fn register_emits_verified_root_identity_pop_and_identity_read_enforces_it() {
         .unwrap()
         .remove("rootIdentityPop");
 
-    let peer_session = SessionContext {
-        user_id: "peer-user".to_owned(),
-        token: "test-token".to_owned(),
-        issued_at_ms: 1_765_000_000_000,
-        login_ws_ticket: None,
-    };
+    let peer_session = crate::test_support::test_session("peer-user", 1_765_000_000_000);
 
     for (bad_resp, expected_code) in [
         (swapped_kem, KeyingVerificationCode::ObjectMismatch),

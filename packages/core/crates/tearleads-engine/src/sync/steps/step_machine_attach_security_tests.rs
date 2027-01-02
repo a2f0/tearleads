@@ -11,7 +11,7 @@
 )]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpHeader, HttpResponse};
+use tearleads_client::ports::HttpResponse;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections,
     upsert_attachment_blob_projection, upsert_pending_attachment,
@@ -31,6 +31,7 @@ use crate::crdt::document_shape::{
     DocumentAttachment, add_document_attachments, initialize_document_kind,
 };
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
+use crate::test_support::json_resp;
 use crate::test_support::{
     AttachmentBindingIds, AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
     make_bind_ack_from_request, raw_resp, seed_document_stub, staged_pending_attachment,
@@ -92,17 +93,6 @@ pub(in crate::sync) fn sec_deps<'a>(
         held_citations,
         editing_sessions: None,
         env: SEC_ENV,
-    }
-}
-
-pub(in crate::sync) fn sec_json_resp(status: u16, body: &Value) -> HttpResponse {
-    HttpResponse {
-        status,
-        headers: vec![HttpHeader {
-            name: "content-type".to_owned(),
-            value: "application/json".to_owned(),
-        }],
-        body: serde_json::to_vec(body).unwrap(),
     }
 }
 
@@ -238,7 +228,7 @@ fn step_attach_bind_rejects_grant_etag_ack_and_forged_adoption() {
         ("stg-wrong", part_md5.as_str(), "stage/upload mismatch"),
         ("stg-1", "AAAAAAAAAAAAAAAAAAAAAA==", "metadata mismatch"),
     ] {
-        let resp = sec_json_resp(
+        let resp = json_resp(
             200,
             &json!({ "stageId": sid, "uploadId": "upl-1", "partNumber": 1, "byteLength": part.len(), "contentMd5": md5_val, "source": src }),
         );
@@ -253,12 +243,12 @@ fn step_attach_bind_rejects_grant_etag_ack_and_forged_adoption() {
     assert!(etag_err.to_string().contains("missing ETag"));
 
     // 3. Mismatched bind ack & forged non-self-authored adoption fail without persisting.
-    let bind_resp = Ok(sec_json_resp(200, &bad_ack));
+    let bind_resp = Ok(json_resp(200, &bad_ack));
     let bind_err = settle_bind_post_response(&mut deps, &mut active, &prepared, bind_resp)
         .err()
         .expect("bad bind ack must fail");
     assert!(bind_err.to_string().contains("bind ack did not match"));
-    let adopt_resp = Ok(sec_json_resp(200, &forged_summary));
+    let adopt_resp = Ok(json_resp(200, &forged_summary));
     let adopt_err =
         settle_adopt_bindings_response(&mut deps, "doc-1", &mut active, adopt_resp).unwrap_err();
     assert!(
@@ -422,7 +412,7 @@ fn step_attach_hydrate_skips_oversized_slot_and_protects_held_intent_mismatch() 
     let mut warmed = StringSet::new();
     let mut incoming = None;
     let desc_resp = |bid: &str, len: u64, sha: &str| {
-        sec_json_resp(
+        json_resp(
             200,
             &json!({ "blobId": bid, "byteLength": len, "sha256": sha, "source": { "kind": "api" } }),
         )
@@ -430,7 +420,7 @@ fn step_attach_hydrate_skips_oversized_slot_and_protects_held_intent_mismatch() 
     let routes: Vec<(String, HttpResponse)> = vec![
         (
             "/documents/doc-hyd/attachments".to_owned(),
-            sec_json_resp(
+            json_resp(
                 200,
                 &json!({ "attachments": [sum_big, sum_small, sum_held] }),
             ),

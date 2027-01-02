@@ -14,14 +14,14 @@ use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::trust::organization_admins::{
     OrganizationAdmins, PolicyBundleWire, VerifiedPolicyBundleRef,
     expected_bundle_signer_identities,
 };
 use crate::sync::trust::principal_sync::{
-    ExpectedPrincipalHead, PrincipalPolicySignerKey, PrincipalPolicySyncOutcome,
-    verify_principal_policy_bundle_json,
+    PrincipalPolicySignerKey, PrincipalPolicySyncOutcome, verify_principal_policy_bundle_json,
 };
 use crate::sync::{SyncError, is_sha256_hex, validate_path_segment};
 
@@ -39,7 +39,7 @@ pub struct PrincipalPolicyResolveSyncRequest<'a> {
     /// Principal identifier.
     pub principal_id: &'a str,
     /// Optional expected head reference that the fetched policy chain must satisfy.
-    pub expected_reference: Option<&'a ExpectedPrincipalHead>,
+    pub expected_reference: Option<&'a PrincipalHeadRef>,
     /// When `true`, skips conditional `ifVersion`/`ifStateHash` headers and
     /// refuses `{ unchanged: true }` so callers without a local cached bundle
     /// always hydrate the full verified bundle.

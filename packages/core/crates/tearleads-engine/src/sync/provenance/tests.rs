@@ -33,7 +33,7 @@ use crate::sync::steps::attach::step_attach_detach::DetachRemovedSlotsStep;
 use crate::sync::steps::policy::step_projection_checkpoints::accept_container_projection;
 use crate::sync::steps::repair::step_left_out_folder_attach_tests::upload_in_progress;
 use crate::sync::steps::step_machine_attach_security_tests::{
-    SEC_ENV, fixture_exec, sec_deps, sec_json_resp, seed_loro_doc,
+    SEC_ENV, fixture_exec, sec_deps, seed_loro_doc,
 };
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
@@ -47,6 +47,7 @@ use crate::sync::trust::served_organization_tests::{
     DOCUMENT, FOLDER, HOME, World as OrgWorld, document_in,
 };
 use crate::sync::trust::vouched_users::accept_signed_document;
+use crate::test_support::json_resp;
 use crate::test_support::{
     AttachmentBindingIds, AttachmentTestFixture, FixedClock, TestRng,
     build_signed_attachment_summary_json, seed_document_stub, staged_pending_attachment,
@@ -293,10 +294,10 @@ fn detach_step_persists_verified_detach_row_in_blob_attribution_ledger() {
         match step.step(&mut deps, incoming.take(), &mut warmed).unwrap() {
             SyncStepProgress::Done(_) => break,
             SyncStepProgress::NeedHttp(req) if req.url.ends_with("/detach") => {
-                incoming = Some(Ok(sec_json_resp(200, &ack)));
+                incoming = Some(Ok(json_resp(200, &ack)));
             }
             SyncStepProgress::NeedHttp(_) => {
-                incoming = Some(Ok(sec_json_resp(200, &listing)));
+                incoming = Some(Ok(json_resp(200, &listing)));
             }
         }
     }
@@ -428,13 +429,9 @@ fn assert_adopted_bind_rejects_tampered_fields(
         ("previousBindingId", tampered_prev),
         ("documentManifestHash", tampered_mh),
     ] {
-        let err = settle_adopt_bindings_response(
-            deps,
-            "doc-adopt",
-            active,
-            Ok(sec_json_resp(200, &resp)),
-        )
-        .unwrap_err();
+        let err =
+            settle_adopt_bindings_response(deps, "doc-adopt", active, Ok(json_resp(200, &resp)))
+                .unwrap_err();
         assert!(
             err.to_string().contains("bindingEvent body"),
             "{label}: {err}"
@@ -503,7 +500,7 @@ fn adopted_bind_persists_verified_row_and_rejects_tampered_unsigned_wire_fields(
         &mut deps,
         "doc-adopt",
         &mut active,
-        Ok(sec_json_resp(200, &genuine)),
+        Ok(json_resp(200, &genuine)),
     )
     .unwrap();
     assert!(!retry);

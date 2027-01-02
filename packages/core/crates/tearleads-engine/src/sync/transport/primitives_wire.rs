@@ -29,6 +29,11 @@ pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
     })
 }
 
+/// The artifact of `value`, or `undefined` for none.
+pub(crate) fn opt_artifact(value: Option<&Value>) -> Result<ArtifactJson, SyncError> {
+    value.map_or_else(|| Ok(artifact_undefined()), artifact_from_json)
+}
+
 /// Constructs an [`ArtifactJson`] whose root reads as JavaScript `undefined`.
 #[inline(never)]
 #[must_use]

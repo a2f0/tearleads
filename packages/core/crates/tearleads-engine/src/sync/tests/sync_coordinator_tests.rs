@@ -193,12 +193,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
     let mut engine = test_engine();
     // Reject mismatched initial session actor against config.user_id.
     let wrong_actor = engine
-        .set_session(SessionContext {
-            user_id: "user-other".to_owned(),
-            token: "tok-wrong".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session("user-other", clock.0))
         .unwrap_err();
     assert!(matches!(wrong_actor, SyncError::SessionActorChanged(_)));
 

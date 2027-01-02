@@ -14,6 +14,7 @@ use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
 };
 use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan, status_resp};
+use crate::test_support::SyncPage;
 use crate::test_support::{TestRng, seed_founder};
 
 use crate::sync::SyncError;
@@ -293,21 +294,13 @@ pub(in crate::sync) fn answer_sync(
     if refuses && carries_an_edit(body) {
         return status_resp(403, &json!({ "error": "Forbidden" }));
     }
-    let through = newer.map(|update| &update["id"]);
-    let is_known = body["processedThroughUpdateId"].is_string();
-    let updates: Vec<&Value> = newer.into_iter().filter(|_| !is_known).collect();
-    let edits = body["outgoingUpdates"].as_array().into_iter().flatten();
-    status_resp(
-        200,
-        &json!({
-            "documentId": document_id,
-            "commitLsn": "0/0", "commitLsnMode": "untracked",
-            "acceptedOutgoingUpdateIds": edits.map(|edit| edit["id"].clone()).collect::<Value>(),
-            "contentKeyBundles": [], "updates": updates,
-            "pullPage": {
-                "hasMore": false, "nextCursor": Value::Null,
-                "throughUpdateCount": usize::from(newer.is_some()), "throughUpdateId": through,
-            },
-        }),
-    )
+    let mut page = SyncPage::of(document_id)
+        .accepting_sent(body)
+        .holding(newer.into_iter().cloned().collect())
+        .json();
+    // A device that names the last update it has gets its place again, without the update.
+    if body["processedThroughUpdateId"].is_string() {
+        page["updates"] = json!([]);
+    }
+    status_resp(200, &page)
 }

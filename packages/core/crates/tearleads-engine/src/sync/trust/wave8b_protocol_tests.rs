@@ -34,14 +34,14 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore};
 use crate::crdt::document_shape::{
-    DocumentAttachment, add_document_attachments, initialize_document_kind, read_document_text,
-    set_document_text,
+    initialize_document_kind, read_document_text, set_document_text,
 };
 use crate::crdt::{
     create_document_with_peer_id, decode_base64, encode_base64, encode_version_vector,
     export_updates_since, get_import_blob_metadata, import_updates,
 };
 use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+use crate::sync::trust::wave8b_more_tests::queue_note_with_file;
 use crate::test_support::{FixedClock, TestRng, seed_document_stub};
 
 use crate::sync::crawl::container_restorations::containers_batch_entry::LatePages;
@@ -320,55 +320,33 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
     };
     let empty_paused = StringSet::new();
     let root_lane = ContainerSyncLane::Parent(None);
-    let mut out1 = ParentLaneCrawlOutcome::default();
-    let _ = apply_parent_lane_page(
-        &mut db,
-        &ParentLanePageApplyOptions {
-            lane_key: &root_lane,
-            expected_parent_id: None,
-            next_watermark: None,
-            revalidation_revision: "rev-1",
-            now_iso: SEC_ENV.now_iso,
-            skip_watermark_write: false,
-            paused_org_ids: &empty_paused,
-            extra_preserved_root_ids: &empty_paused,
-            removals_at_request: None,
-            late_pages: LatePages::AskAgain(0),
-        },
-        &[make_item(2)],
-        &[],
-        &mut out1,
-        &mut Vec::new(),
-    )
-    .unwrap();
+    let mut queued_by = |revalidation_revision: &str, metadata_updates: i64| {
+        let mut outcome = ParentLaneCrawlOutcome::default();
+        let _ = apply_parent_lane_page(
+            &mut db,
+            &ParentLanePageApplyOptions {
+                lane_key: &root_lane,
+                expected_parent_id: None,
+                next_watermark: None,
+                revalidation_revision,
+                now_iso: SEC_ENV.now_iso,
+                skip_watermark_write: false,
+                paused_org_ids: &empty_paused,
+                extra_preserved_root_ids: &empty_paused,
+                removals_at_request: None,
+                late_pages: LatePages::AskAgain(0),
+            },
+            &[make_item(metadata_updates)],
+            &[],
+            &mut outcome,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        outcome.metadata_sync_container_ids
+    };
+    assert_eq!(queued_by("rev-1", 2), Vec::<(String, String)>::new());
     assert_eq!(
-        out1.metadata_sync_container_ids,
-        Vec::<(String, String)>::new()
-    );
-
-    let mut out2 = ParentLaneCrawlOutcome::default();
-    let _ = apply_parent_lane_page(
-        &mut db,
-        &ParentLanePageApplyOptions {
-            lane_key: &root_lane,
-            expected_parent_id: None,
-            next_watermark: None,
-            revalidation_revision: "rev-2",
-            now_iso: SEC_ENV.now_iso,
-            skip_watermark_write: false,
-            paused_org_ids: &empty_paused,
-            extra_preserved_root_ids: &empty_paused,
-            removals_at_request: None,
-            late_pages: LatePages::AskAgain(0),
-        },
-        &[make_item(3)],
-        &[],
-        &mut out2,
-        &mut Vec::new(),
-    )
-    .unwrap();
-    assert_eq!(
-        out2.metadata_sync_container_ids,
+        queued_by("rev-2", 3),
         vec![("c-meta".to_owned(), "doc-meta".to_owned())]
     );
 }
@@ -384,43 +362,14 @@ fn frozen_initial_seed_and_hydrate_local_hold_skip_work_without_network() {
             .is_none()
     );
 
-    let doc = create_document_with_peer_id(11).unwrap();
-    initialize_document_kind(&doc, "note").unwrap();
     let payload = b"already held attachment bytes";
     let sha = hex_lower(&sha256_bytes(payload));
-    add_document_attachments(
-        &doc,
-        &[DocumentAttachment {
-            slot_id: "slot-held".to_owned(),
-            name: "a.bin".to_owned(),
-            mime_type: Some("application/octet-stream".to_owned()),
-            byte_length: payload.len() as u64,
-            content_sha256: sha.clone(),
-        }],
-    )
-    .unwrap();
-    let blob = export_updates_since(&doc, None).unwrap();
+    let doc = queue_note_with_file(&mut db, "loc-seed", "slot-held", payload);
     let vv = encode_version_vector(&doc);
-    append_history_updates(
-        &mut db,
-        &[DocumentHistoryUpdate {
-            id: "row-seed-1".to_owned(),
-            app_kind: "note".to_owned(),
-            local_id: "loc-seed".to_owned(),
-            update_data: encode_base64(&blob),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: "seed-u1".to_owned(),
-                partial: None,
-                rekey_count: 0,
-            },
-            created_at: SEC_ENV.now_iso.to_owned(),
-        }],
-    )
-    .unwrap();
     let frozen = snapshot_initial_seed_for_local_doc(&mut db, "note", "loc-seed")
         .unwrap()
         .expect("single queued update produces frozen seed");
-    assert_eq!(frozen.update_id, "seed-u1");
+    assert_eq!(frozen.update_id, "u1");
 
     settle_committed_initial_seed_update(
         &mut db,
@@ -428,7 +377,7 @@ fn frozen_initial_seed_and_hydrate_local_hold_skip_work_without_network() {
             app_kind: "note",
             local_id: "loc-seed",
             document_id: crate::sync::ids::DocumentId::new("doc-seed"),
-            seed_update_id: "seed-u1",
+            seed_update_id: "u1",
             frontier_vv: &vv,
             commit_lsn: Some("lsn-1"),
             attribution: None,

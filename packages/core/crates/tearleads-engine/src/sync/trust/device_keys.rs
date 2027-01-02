@@ -307,31 +307,64 @@ fn assert_head_state_matches_chain(
         .ok_or_else(|| SyncError::protocol("verified head_key_epoch out of u32 range"))
 }
 
+/// Unwraps the secret that one of `envelopes` holds for `secret_key`. Each is the fingerprint of
+/// its recipient, the KEM ciphertext and the wrapped key, the last two as base64.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`], which starts with `invalid` for a field that is not base64
+/// and with `failed` if nothing is for the key.
+pub(crate) fn unwrap_base64_dek<'e>(
+    envelopes: impl Iterator<Item = (&'e String, &'e String, &'e String)>,
+    secret_key: &[u8],
+    invalid: &str,
+    failed: &str,
+) -> Result<Zeroizing<Vec<u8>>, SyncError> {
+    let decode = |text: &str, field: &str| {
+        decode_canonical_base64(text).ok_or_else(|| SyncError::Crypto(format!("{invalid} {field}")))
+    };
+    let mut decoded = Vec::new();
+    for (fingerprint, kem, wrapped) in envelopes {
+        decoded.push((
+            fingerprint,
+            decode(kem, "kemCipherText")?,
+            decode(wrapped, "wrappedKey")?,
+        ));
+    }
+    let refs: Vec<WrappedDekRef<'_>> = decoded
+        .iter()
+        .map(|(fingerprint, kem, wrapped)| WrappedDekRef {
+            key_fingerprint: fingerprint,
+            kem_ciphertext: kem,
+            wrapped_key: wrapped,
+        })
+        .collect();
+    unwrap_dek(refs, secret_key).map_err(|err| SyncError::Crypto(format!("{failed}: {err}")))
+}
+
 fn unwrap_head_epoch_secret(
     verified_envs: &[UserKeyEnvelope],
     device_encapsulation_secret_key: &[u8],
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
-    let mut decoded = Vec::with_capacity(verified_envs.len());
-    for env in verified_envs {
-        let kem = decode_canonical_base64(&env.kem_cipher_text)
-            .ok_or_else(|| SyncError::crypto("invalid base64 keyEnvelope kemCipherText"))?;
-        let wrapped = decode_canonical_base64(&env.wrapped_key)
-            .ok_or_else(|| SyncError::crypto("invalid base64 keyEnvelope wrappedKey"))?;
-        decoded.push((env.recipient_key_fingerprint.as_str(), kem, wrapped));
-    }
-    let refs: Vec<WrappedDekRef<'_>> = decoded
-        .iter()
-        .map(|(fp, kem, wrapped)| WrappedDekRef {
-            key_fingerprint: fp,
-            kem_ciphertext: kem.as_slice(),
-            wrapped_key: wrapped.as_slice(),
-        })
-        .collect();
-    let unwrapped = unwrap_dek(refs, device_encapsulation_secret_key)
-        .map_err(|err| SyncError::Crypto(format!("failed to unwrap head user key epoch: {err}")))?;
+    let envelopes = verified_envs.iter().map(|it| {
+        (
+            &it.recipient_key_fingerprint,
+            &it.kem_cipher_text,
+            &it.wrapped_key,
+        )
+    });
+    let unwrapped = unwrap_base64_dek(
+        envelopes,
+        device_encapsulation_secret_key,
+        "invalid base64 keyEnvelope",
+        "failed to unwrap head user key epoch",
+    )?;
     let head_secret_arr: [u8; 32] = unwrapped
         .as_slice()
         .try_into()
         .map_err(|_| SyncError::crypto("unwrapped user key epoch secret is not 32 bytes"))?;
     Ok(Zeroizing::new(head_secret_arr))
 }
+
+#[cfg(test)]
+#[path = "device_keys_tests.rs"]
+mod tests;

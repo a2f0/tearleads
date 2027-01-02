@@ -37,6 +37,7 @@ use crate::sync::mutations::{
     ContainerMutationContext, ContainerRotationPlan, DocumentCreatePlan, Ports,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::test_support::SyncPage;
 use crate::test_support::{FixedClock, seed_founder};
 
 /// Healed `contentKeyBundle` observed on the outgoing `POST /documents/{id}/sync`
@@ -86,20 +87,10 @@ pub(crate) fn queue_local_note_update(
 pub(crate) fn sync_ok_resp(document_id: &str, update_id: &str, commit_lsn: &str) -> HttpResponse {
     json_resp(
         200,
-        &json!({
-            "documentId": document_id,
-            "acceptedOutgoingUpdateIds": [update_id],
-            "commitLsn": commit_lsn,
-            "commitLsnMode": "tracked",
-            "contentKeyBundles": [],
-            "pullPage": {
-                "hasMore": false,
-                "nextCursor": Value::Null,
-                "throughUpdateCount": 0,
-                "throughUpdateId": Value::Null,
-            },
-            "updates": [],
-        }),
+        &SyncPage::of(document_id)
+            .at_lsn(commit_lsn)
+            .accepting(json!([update_id]))
+            .json(),
     )
 }
 

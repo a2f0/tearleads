@@ -19,7 +19,7 @@ use crate::sync::SyncError;
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::held_people_fixtures::has_seen_other_devices;
 use crate::sync::hex_lower;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{SyncLanePorts, unwrap_container_kek_path_for_mutation};
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
@@ -105,12 +105,7 @@ const CLOCK: FixedClock = FixedClock(1_775_100_000_000);
 fn signed_in(server: &mut MockRosterHttp) -> SyncHttpClient<'_, MockRosterHttp, FixedClock> {
     let mut client = SyncHttpClient::new(ORIGIN, server, &CLOCK).unwrap();
     client
-        .set_session(SessionContext {
-            user_id: ALICE.to_owned(),
-            token: "tok".to_owned(),
-            issued_at_ms: CLOCK.0,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session(ALICE, CLOCK.0))
         .unwrap();
     client
 }

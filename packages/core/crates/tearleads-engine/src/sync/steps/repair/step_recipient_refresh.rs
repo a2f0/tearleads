@@ -5,6 +5,7 @@ use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_client::subsystems::identity::USER_KEY_EPOCH_STALE_ERROR_CODE;
 use tearleads_core::canonical::{StringMap, StringSet};
 
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::mutations::{CODE_CARRIED_REKEY_STAGE_STALE, GroupPrincipalPolicyRef};
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -21,7 +22,6 @@ use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress
 use crate::sync::transport::verified_read::{MAX_VERIFIED_READ_RESTARTS, as_contradiction};
 use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::trust::named_identity::have_had;
-use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 use crate::sync::trust::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
 const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
@@ -241,7 +241,7 @@ impl OutdatedRecipients {
     fn add_cited<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        head: ExpectedPrincipalHead,
+        head: PrincipalHeadRef,
     ) -> Result<(), SyncError> {
         if let Some(known) = get_principal_policy_checkpoint(storage, "group", &head.principal_id)?
         {
@@ -313,7 +313,7 @@ pub(in crate::sync) fn held_group(
 ) -> ReferencedGroupTarget {
     ReferencedGroupTarget {
         organization_id: organization_id.to_owned(),
-        head: ExpectedPrincipalHead {
+        head: PrincipalHeadRef {
             principal_type: "group".to_owned(),
             principal_id: held.principal_id.clone(),
             version: held.version,

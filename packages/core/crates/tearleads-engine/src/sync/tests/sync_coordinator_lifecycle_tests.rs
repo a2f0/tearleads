@@ -274,12 +274,7 @@ fn coordinator_authenticate_pins_actor_and_logout_enters_terminal_logged_out_sta
     );
     assert!(
         engine
-            .set_session(SessionContext {
-                user_id: "user-expected".to_owned(),
-                token: "tok-new".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
+            .set_session(crate::test_support::test_session("user-expected", clock.0))
             .is_err()
     );
 }
@@ -295,12 +290,7 @@ fn coordinator_step_surfaces_realtime_connect_error_and_clears_on_recovery() {
     let mut exec = RecordingExecutor::default();
     let mut engine = notes_engine("user-test", "dev-1");
     engine
-        .set_session(SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-test".to_owned(),
-            issued_at_ms: 100_000,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session("user-test", 100_000))
         .unwrap();
 
     let mut http = ScriptedHttp::new(vec![

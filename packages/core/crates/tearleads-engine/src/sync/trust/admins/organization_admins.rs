@@ -17,9 +17,7 @@ pub use crate::sync::trust::parse::principal_policy_parse::VerifiedPolicyBundleR
 pub(in crate::sync) use crate::sync::trust::parse::principal_policy_parse::{
     BundleSignerIdentity, PolicyBundleWire,
 };
-use crate::sync::trust::principal_sync::{
-    ExpectedPrincipalHead, PrincipalPolicySignerKey, VerifiedPrincipalPolicyHead,
-};
+use crate::sync::trust::principal_sync::{PrincipalPolicySignerKey, VerifiedPrincipalPolicyHead};
 use crate::sync::trust::principal_sync_resume::verify_principal_policy_bundle_with_resume;
 
 #[cfg(test)]
@@ -73,7 +71,7 @@ pub(in crate::sync) struct OrganizationDirectory {
     head: VerifiedPrincipalPolicyHead,
     /// Signer of the policy's first state.
     founder_user_id: String,
-    admins: ExpectedPrincipalHead,
+    admins: PrincipalHeadRef,
 }
 
 impl OrganizationDirectory {
@@ -136,7 +134,7 @@ impl OrganizationDirectory {
         Ok(Self {
             head,
             founder_user_id,
-            admins: expected(admins),
+            admins,
         })
     }
 
@@ -151,7 +149,7 @@ impl OrganizationDirectory {
     }
 
     /// The Admins group's state that the directory records.
-    pub(in crate::sync) const fn admins_head(&self) -> &ExpectedPrincipalHead {
+    pub(in crate::sync) const fn admins_head(&self) -> &PrincipalHeadRef {
         &self.admins
     }
 
@@ -303,17 +301,6 @@ pub(in crate::sync) fn expected_bundle_signer_identities<'a>(
     admins: Option<&'a OrganizationAdmins>,
 ) -> Vec<BundleSignerIdentity<'a>> {
     bundle.as_wire().parse_signer_identities(admins)
-}
-
-fn expected(head: PrincipalHeadRef) -> ExpectedPrincipalHead {
-    ExpectedPrincipalHead {
-        principal_type: head.principal_type,
-        principal_id: head.principal_id,
-        version: head.version,
-        key_epoch: head.key_epoch,
-        key_fingerprint: head.key_fingerprint,
-        state_hash: head.state_hash,
-    }
 }
 
 /// Builds a `PrincipalPolicyExternalAuthority` JSON object from a verified

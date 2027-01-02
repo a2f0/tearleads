@@ -107,10 +107,18 @@ impl HeldPeople {
         organization_id: Option<&str>,
         known: &'k WriterKeyMap,
     ) -> Cow<'k, WriterKeyMap> {
+        self.with_signers_for_org(organization_id, Cow::Borrowed(known))
+    }
+
+    fn with_signers_for_org<'k>(
+        &self,
+        organization_id: Option<&str>,
+        known: Cow<'k, WriterKeyMap>,
+    ) -> Cow<'k, WriterKeyMap> {
         if self.is_empty() {
-            return Cow::Borrowed(known);
+            return known;
         }
-        let mut signers = known.clone();
+        let mut signers = known.into_owned();
         for person in self.0.iter().filter(|p| p.belongs_to(organization_id)) {
             signers.extend(person.signers.clone());
         }
@@ -123,15 +131,7 @@ impl HeldPeople {
         exec: &'a DefaultSyncLaneExecutor,
         organization_id: Option<&str>,
     ) -> Cow<'a, WriterKeyMap> {
-        let base = exec.signers_for_org(organization_id);
-        if self.is_empty() {
-            return base;
-        }
-        let mut signers = base.into_owned();
-        for person in self.0.iter().filter(|p| p.belongs_to(organization_id)) {
-            signers.extend(person.signers.clone());
-        }
-        Cow::Owned(signers)
+        self.with_signers_for_org(organization_id, exec.signers_for_org(organization_id))
     }
 
     /// The device chains in `known` and those of everyone here scoped to `organization_id`.

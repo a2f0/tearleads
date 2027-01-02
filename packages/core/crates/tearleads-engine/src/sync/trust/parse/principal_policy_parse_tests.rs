@@ -8,8 +8,9 @@ use super::super::principal_policy_wire::{
     MemberEnvelopesResponseWire, resumed_entry_matches_expected_head,
 };
 use super::{ExternalAuthorityCitation, PolicyBundleWire};
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
-use crate::sync::trust::principal_sync::{ExpectedPrincipalHead, PrincipalPolicySignerKey};
+use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
 
 #[test]
 fn parse_state_citations_and_unchanged_head_refuse_malformed_wire_fields() {
@@ -144,7 +145,7 @@ fn build_artifacts_rejects_signer_fingerprint_mismatch_and_head_matching_works()
     assert!(ids[0].is_root_signer);
     assert_eq!(ids[0].signer_user_key_fingerprint, Some("root-fp"));
 
-    let exp = ExpectedPrincipalHead {
+    let exp = PrincipalHeadRef {
         principal_type: "group".to_owned(),
         principal_id: "grp-1".to_owned(),
         version: 1,

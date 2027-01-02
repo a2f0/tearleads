@@ -26,7 +26,7 @@ use crate::auth::device_enrollment::{
 use crate::auth::device_keys::UserDeviceDescriptor;
 use crate::auth::device_recovery::{SeedPhraseRecoveryOptions, recover_with_seed_phrase};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -131,12 +131,7 @@ impl StatefulDeviceChainHttp {
         }
         let mut client = SyncHttpClient::new(origin, self, clock).unwrap();
         client
-            .set_session(SessionContext {
-                user_id: input.user_id.to_owned(),
-                token: "tok".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
+            .set_session(crate::test_support::test_session(input.user_id, clock.0))
             .unwrap();
         enroll_user_device(db, &mut client, &PureRustBulkCrypto, rng, input).unwrap()
     }
@@ -152,12 +147,7 @@ fn enroll_user_device_refuses_empty_chain_without_creating_pending_or_genesis() 
 
     let mut client = SyncHttpClient::new(origin, &mut http, &clock).unwrap();
     client
-        .set_session(SessionContext {
-            user_id: uid.to_owned(),
-            token: "tok-empty".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session(uid, clock.0))
         .unwrap();
     let err = enroll_user_device(
         &mut db,

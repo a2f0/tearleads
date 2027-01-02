@@ -46,12 +46,7 @@ pub(crate) fn pin_fixture_root_identity<S: StoragePort + ?Sized>(
 }
 
 pub(crate) fn make_session(user_id: &str) -> SessionContext {
-    SessionContext {
-        user_id: user_id.to_owned(),
-        token: "tok-test".to_owned(),
-        issued_at_ms: 100_000,
-        login_ws_ticket: None,
-    }
+    crate::test_support::test_session(user_id, 100_000)
 }
 
 pub(crate) fn sign_device_state(unsigned: &Value, signer_sk: &[u8]) -> (Value, String) {

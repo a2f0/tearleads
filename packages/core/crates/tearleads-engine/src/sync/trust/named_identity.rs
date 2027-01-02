@@ -177,18 +177,11 @@ impl UnstoredIdentity {
         if pages.links.is_empty() {
             return Ok(());
         }
-        let pin_scope = match self.organization_id.as_ref() {
-            Some(org) => crate::sync::trust::device_chain_step::PinScope::Org(org.clone()),
-            None => crate::sync::trust::device_chain_step::PinScope::Global,
-        };
-        let prep = PreparedDeviceChainSync {
-            root_signing_fp: self.pin.signing_key_fingerprint.clone(),
-            root_recovery_fp: self.pin.encapsulation_key_fingerprint.clone(),
-            pin_scope,
-            stored_cp: None,
-            start_version: 0,
-            starting_head_hash: None,
-        };
+        let prep = PreparedDeviceChainSync::from_genesis(
+            self.pin.signing_key_fingerprint.clone(),
+            self.pin.encapsulation_key_fingerprint.clone(),
+            None,
+        );
         let params = SyncUserDeviceChainParams {
             user_id: &self.pin.user_id,
             root_signing_public_key: &self.root_signing_pk,

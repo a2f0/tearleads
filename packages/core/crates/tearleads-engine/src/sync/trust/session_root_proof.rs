@@ -296,34 +296,6 @@ pub(in crate::sync) fn extract_personal_root_proof_from_projection<S: StoragePor
     build_verified_personal_root_proof(organization_id, root_id, &pk, wire, now_iso)
 }
 
-/// Extracts and stores the root-key-signed epoch-1 `container.create` proof
-/// from an already-verified `ContainerWriterProjection` for a personal root.
-///
-/// # Errors
-/// Returns [`SyncError`] on SQLite failure.
-pub(in crate::sync) fn record_personal_root_proof_from_projection<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    trust_domain: &str,
-    projection: VerifiedContainerProjectionRef<'_>,
-    organization_id: &str,
-    root_id: &str,
-    owner_user_id: &str,
-    now_iso: &str,
-) -> Result<(), SyncError> {
-    if let Some(proof) = extract_personal_root_proof_from_projection(
-        storage,
-        trust_domain,
-        projection,
-        organization_id,
-        root_id,
-        owner_user_id,
-        now_iso,
-    )? {
-        upsert_personal_root_proof(storage, &proof)?;
-    }
-    Ok(())
-}
-
 /// Extracts the personal-root proof when `verified` is a root folder (no parent
 /// and no system slot) so [`crate::sync::crawl::local_root_reconcile_fold::fold_local_container`]
 /// can commit it in the same savepoint as `verified_session_roots`.

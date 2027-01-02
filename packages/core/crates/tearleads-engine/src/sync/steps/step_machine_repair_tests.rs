@@ -9,7 +9,6 @@
 )]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::documents::{DocumentRecord, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates, list_queued_history_updates,
@@ -22,6 +21,7 @@ use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
+use crate::test_support::json_resp;
 use crate::test_support::{TestRng, synced_document};
 
 use crate::sync::SyncError;
@@ -35,17 +35,6 @@ use crate::sync::steps::step_http::{
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_repair_sequence,
 };
-
-fn json_resp(status: u16, body: &Value) -> HttpResponse {
-    HttpResponse {
-        status,
-        headers: vec![HttpHeader {
-            name: "content-type".to_owned(),
-            value: "application/json".to_owned(),
-        }],
-        body: serde_json::to_vec(body).unwrap(),
-    }
-}
 
 /// Seeds `document_typed_places` from `projection`'s folder paths when an isolated
 /// engine test fixture didn't populate `containers` before queuing edits/uploads.
