@@ -342,12 +342,15 @@ pub struct AccessEventSignInput<'a> {
 }
 
 /// Who signs an access event.
-pub(crate) struct AccessEventSigner<'a> {
-    pub(crate) user_id: &'a str,
-    pub(crate) device_id: &'a str,
+pub struct AccessEventSigner<'a> {
+    /// The signing user.
+    pub user_id: &'a str,
+    /// The signing device.
+    pub device_id: &'a str,
     /// The lowercase 64-hex SHA-256 of the public key.
-    pub(crate) key_fingerprint: &'a str,
-    pub(crate) secret_key: &'a [u8],
+    pub key_fingerprint: &'a str,
+    /// The ML-DSA-87 secret key of the device.
+    pub secret_key: &'a [u8],
 }
 
 tearleads_core::debug_fields! { AccessEventSigner<'_> {
@@ -374,8 +377,11 @@ pub fn sign_access_event<R: RngPort + ?Sized>(
 }
 
 /// [`sign_access_event`] for a signer that is not a [`ContainerMutationAuthor`].
+///
+/// # Errors
+/// Those of [`sign_access_event`].
 #[inline(never)]
-pub(crate) fn sign_access_event_as(
+pub fn sign_access_event_as(
     rng: &mut dyn RngPort,
     input: &AccessEventSignInput<'_>,
     signer: &AccessEventSigner<'_>,

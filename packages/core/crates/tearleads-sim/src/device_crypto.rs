@@ -5,21 +5,17 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::RngPort;
-use tearleads_core::canonical::parse_canonical_json;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::keying::container::access::{
-    AccessEvent, UnsignedAccessEvent, access_event_body_hash, access_event_hash,
-    access_event_signing_bytes, hash_access_manifest,
-};
+use tearleads_core::keying::container::access::hash_access_manifest;
 use tearleads_core::keying::container::grants::ContainerAccessManifestState;
 use tearleads_core::keying::document::access::DocumentLinkSetManifestState;
 use tearleads_core::keying::read_artifact;
-use tearleads_core::pqc::ml_dsa87_sign;
 use tearleads_engine::sync::attachments::{AttachmentAccessMaterial, BlobContentKeyTargetRef};
 use tearleads_engine::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use tearleads_engine::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use tearleads_engine::sync::folder_key_currency::FolderPublicKey;
+use tearleads_engine::sync::mutations::{AccessEventSignInput, sign_access_event_as};
 use tearleads_engine::sync::projections_logs::RecoveredDocumentDeks;
 use tearleads_engine::sync::{artifact_from_json, hex_lower};
 use zeroize::Zeroizing;
@@ -114,19 +110,20 @@ impl ClusterTrustPlane {
             "containerKeyEpochId": "cke-sim-1",
             "containerKeyPublicKey": kem_pk_b64,
         });
-        let (_ev, event_hash) = sign_access_event(
+        let signed = sign_access_event_as(
             rng,
-            admin,
-            &SimAccessEventSpec {
+            &AccessEventSignInput {
                 object_kind: "container",
                 object_id: container_id,
                 organization_id,
                 event_type: "container.create",
+                event_id: &format!("ev-container.create-{container_id}"),
                 previous_manifest_hash: None,
                 dependency_manifest_hashes: &[],
                 body: &create_body,
                 signed_at: "2026-04-01T00:00:00.000Z",
             },
+            &admin.event_signer(),
         )?;
         let ctr_state = json!({
             "version": 1,
@@ -134,7 +131,7 @@ impl ClusterTrustPlane {
             "organizationId": organization_id,
             "epoch": 1,
             "previousManifestHash": Value::Null,
-            "eventHash": event_hash,
+            "eventHash": signed.event_hash,
             "metadataDocumentId": format!("meta-{container_id}"),
             "parentContainerId": Value::Null,
             "parentManifestHash": Value::Null,
@@ -194,19 +191,20 @@ impl ClusterTrustPlane {
             "containerManifestHash": self.container_manifest_hash,
             "blobRewraps": [],
         });
-        let (_ev, event_hash) = sign_access_event(
+        let signed = sign_access_event_as(
             rng,
-            admin,
-            &SimAccessEventSpec {
+            &AccessEventSignInput {
                 object_kind: "document",
                 object_id: document_id,
                 organization_id: &self.organization_id,
                 event_type: "document.link",
+                event_id: &format!("ev-document.link-{document_id}"),
                 previous_manifest_hash: None,
-                dependency_manifest_hashes: &[self.container_manifest_hash.as_str()],
+                dependency_manifest_hashes: std::slice::from_ref(&self.container_manifest_hash),
                 body: &link_body,
                 signed_at: "2026-04-01T00:00:00.000Z",
             },
+            &admin.event_signer(),
         )?;
         let doc_state = json!({
             "version": 1,
@@ -214,7 +212,7 @@ impl ClusterTrustPlane {
             "organizationId": self.organization_id,
             "epoch": 1,
             "previousManifestHash": Value::Null,
-            "eventHash": event_hash,
+            "eventHash": signed.event_hash,
             "linkedContainerIds": [self.container_id],
         });
         let doc_art = artifact_from_json(&doc_state)?;
@@ -354,94 +352,26 @@ impl ClusterTrustPlane {
             "documentManifestHash": manifest_hash,
             "authorizingContainerManifestHashes": [self.container_manifest_hash],
         });
-        let (ev, _) = sign_access_event(
+        let signed = sign_access_event_as(
             rng,
-            admin,
-            &SimAccessEventSpec {
+            &AccessEventSignInput {
                 object_kind: "document",
                 object_id: document_id,
                 organization_id: &self.organization_id,
                 event_type: "document.purge",
+                event_id: &format!("ev-document.purge-{document_id}"),
                 previous_manifest_hash: Some(manifest_hash.as_str()),
-                dependency_manifest_hashes: &[self.container_manifest_hash.as_str()],
+                dependency_manifest_hashes: std::slice::from_ref(&self.container_manifest_hash),
                 body: &purge_body,
                 signed_at,
             },
+            &admin.event_signer(),
         )?;
         Ok(json!({
             "documentId": document_id,
-            "purgeEvent": { "event": ev, "body": purge_body },
+            "purgeEvent": { "event": signed.event, "body": purge_body },
             "documentManifest": { "manifestHash": manifest_hash, "state": doc_state },
             "reclaimedBlobStorageKeys": [],
         }))
     }
-}
-
-struct SimAccessEventSpec<'a> {
-    object_kind: &'a str,
-    object_id: &'a str,
-    organization_id: &'a str,
-    event_type: &'a str,
-    previous_manifest_hash: Option<&'a str>,
-    dependency_manifest_hashes: &'a [&'a str],
-    body: &'a Value,
-    signed_at: &'a str,
-}
-
-fn sign_access_event(
-    rng: &mut SimRng,
-    signer: &DeviceIdentityKeys,
-    spec: &SimAccessEventSpec<'_>,
-) -> Result<(Value, String), SimError> {
-    let body_text = serde_json::to_string(spec.body)
-        .map_err(|e| SimError::Internal(format!("serialize access event body: {e}")))?;
-    let body_canon = parse_canonical_json(&body_text)
-        .map_err(|e| SimError::Internal(format!("canonical access event body: {e}")))?;
-    let body_hash = hex_lower(&access_event_body_hash(&body_canon));
-    let mut ev = json!({
-        "version": 1,
-        "eventId": format!("ev-{}-{}", spec.event_type, spec.object_id),
-        "objectKind": spec.object_kind,
-        "objectId": spec.object_id,
-        "organizationId": spec.organization_id,
-        "eventType": spec.event_type,
-        "previousManifestHash": spec.previous_manifest_hash,
-        "bodyHash": body_hash,
-        "dependencyManifestHashes": spec.dependency_manifest_hashes,
-        "signerUserId": signer.user_id,
-        "signerDeviceId": signer.device_id,
-        "signerKeyFingerprint": signer.signing_fingerprint,
-        "signedAt": spec.signed_at,
-    });
-    let u_art = artifact_from_json(&ev)?;
-    let signing_bytes = read_artifact(Some(&u_art), "unsignedEvent", |v| {
-        let u = UnsignedAccessEvent::normalize(v)?;
-        access_event_signing_bytes(&u)
-    })
-    .map_err(|e| SimError::Internal(format!("unsigned event read: {e}")))?
-    .map_err(|e| SimError::Internal(format!("unsigned event bytes: {e}")))?;
-    let mut sign_rnd = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *sign_rnd)?;
-    let sig = ml_dsa87_sign(
-        &signing_bytes,
-        &signer.signing_secret_key,
-        &*sign_rnd,
-        &[],
-        false,
-    )
-    .map_err(|e| SimError::Internal(format!("ml_dsa87_sign event: {e}")))?;
-    if let Some(obj) = ev.as_object_mut() {
-        obj.insert(
-            "signature".to_owned(),
-            Value::String(encode_canonical_base64(&sig)),
-        );
-    }
-    let s_art = artifact_from_json(&ev)?;
-    let ev_hash = read_artifact(Some(&s_art), "signedEvent", |v| {
-        let verified = AccessEvent::normalize(v)?;
-        access_event_hash(&verified)
-    })
-    .map_err(|e| SimError::Internal(format!("signed event read: {e}")))?
-    .map_err(|e| SimError::Internal(format!("signed event hash: {e}")))?;
-    Ok((ev, hex_lower(&ev_hash)))
 }

@@ -6,6 +6,7 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::sync::attachments::AttachmentEventSigner;
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::mutations::AccessEventSigner;
 use zeroize::Zeroizing;
 
 use crate::error::SimError;
@@ -32,6 +33,16 @@ tearleads_core::debug_fields! { |it| DeviceIdentityKeys {
 } }
 
 impl DeviceIdentityKeys {
+    /// This device as the signer of an access event.
+    pub(crate) fn event_signer(&self) -> AccessEventSigner<'_> {
+        AccessEventSigner {
+            user_id: &self.user_id,
+            device_id: &self.device_id,
+            key_fingerprint: &self.signing_fingerprint,
+            secret_key: &self.signing_secret_key,
+        }
+    }
+
     /// Generates a deterministic ML-DSA-87 identity from `rng`.
     ///
     /// # Errors
