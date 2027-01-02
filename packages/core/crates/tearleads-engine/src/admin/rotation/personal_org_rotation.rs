@@ -30,10 +30,9 @@ use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 use crate::sync::mutations::{
-    CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
-    is_stage_overtaken_conflict,
+    CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH, PortTypes,
+    SyncLanePorts, is_stage_overtaken_conflict,
 };
-use crate::sync::mutations::{PortTypes, SyncLanePorts};
 
 /// Authenticated signing & unwrap credentials for rotating a personal organization.
 pub struct PersonalOrgRotationActor<'a> {

@@ -13,13 +13,15 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_engine::crdt::create_document_with_peer_id;
 use tearleads_engine::crdt::document_shape::{initialize_document_kind, set_document_text};
+use tearleads_engine::sync::coordinator::SyncLaneExecutor;
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::executor::VerifiedContainerProjection;
 use tearleads_engine::sync::mutations::workflows::{
     CreatedContainerResult, create_container, share_container,
 };
-use tearleads_engine::sync::mutations::{ContainerShareRecipient, Ports, SyncLanePorts};
+use tearleads_engine::sync::mutations::{ContainerShareRecipient, SyncLanePorts};
 use tearleads_engine::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
+use tearleads_host::account_store::AccountBlobStore;
 
 use super::harness::{APP_KIND, LiveClient, NOW_ISO, ProvisionData};
 
@@ -412,9 +414,15 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
     ));
 
     let mut client = bob.engine.http_client(&mut bob.http, &bob.clock).unwrap();
-    let refused = <tearleads_engine::sync::executor::DefaultSyncLaneExecutor as tearleads_engine::sync::coordinator::SyncLaneExecutor<Ports<tearleads_sqlite::NativeSqliteConnection, tearleads_host::http_port::NativeHttpPort, tearleads_engine::blobs::PureRustBulkCrypto, tearleads_host::clock_rng::NativeClock, tearleads_host::clock_rng::NativeRng>, tearleads_host::account_store::AccountBlobStore>>::sync_document(
+    let refused = SyncLaneExecutor::<_, AccountBlobStore>::sync_document(
         &mut bob.executor,
-        tearleads_engine::sync::coordinator::SyncLanePorts::new(bob.store.db_mut(), &mut client, &bob.crypto, &mut bob.rng, bob.engine.held_citations_mut()),
+        SyncLanePorts::new(
+            bob.store.db_mut(),
+            &mut client,
+            &bob.crypto,
+            &mut bob.rng,
+            bob.engine.held_citations_mut(),
+        ),
         tearleads_engine::sync::coordinator::DocumentSyncTarget {
             app_kind: APP_KIND,
             local_id: &local_id_bob,

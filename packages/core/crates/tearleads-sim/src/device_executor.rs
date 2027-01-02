@@ -31,13 +31,13 @@ use tearleads_engine::sync::document_push::{
 use tearleads_engine::sync::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, DocumentWriteAuthorizationEvidence,
 };
+use tearleads_engine::sync::mutations::PortTypes;
 use tearleads_engine::sync::projections_logs::RecoveredDocumentDeks;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroizing;
 
 use crate::device_crypto::{ClusterTrustPlane, DeviceIdentityKeys};
 use crate::device_rebase::{PeerRefusalRebaseTarget, apply_peer_refusal_rebase};
-use tearleads_engine::sync::mutations::PortTypes;
 
 /// Real production [`SyncLaneExecutor`] driving document pull/push/rebase
 /// and attachment upload/hydration/detach inside one simulated device.

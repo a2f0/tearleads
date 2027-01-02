@@ -38,9 +38,8 @@ use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use crate::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
-    GroupPrincipalPolicyRef,
+    GroupPrincipalPolicyRef, PortTypes, SyncLanePorts,
 };
-use crate::sync::mutations::{PortTypes, SyncLanePorts};
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::recipient_checkpoints::extract_member_identities;
 use crate::sync::{SyncError, hex_lower};

@@ -26,10 +26,9 @@ use crate::sync::mutations::carried_rekey_stages_policy::{
     should_stage_policy_mutations,
 };
 use crate::sync::mutations::{
-    ContainerMutationContext, MAX_STAGED_CARRIED_REKEYS, build_container_rekey_plan,
-    parse_descendant_rekeys_required,
+    ContainerMutationContext, MAX_STAGED_CARRIED_REKEYS, PortTypes, SyncLanePorts,
+    build_container_rekey_plan, parse_descendant_rekeys_required,
 };
-use crate::sync::mutations::{PortTypes, SyncLanePorts};
 use crate::sync::projections::deletion::ProvenDeletions;
 
 const MAX_CARRIED_REKEY_ROUNDS: usize = 4;

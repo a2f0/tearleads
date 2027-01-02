@@ -29,14 +29,12 @@ use self::parse::UnverifiedContainerProjectionWire;
 
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::VerifiedWriterProjection;
 use crate::sync::mutations::ancestor_repair::{RepairPurpose, repair_held_projection};
 use crate::sync::mutations::stale_levels::{StaleLevels, report_older_group_keys};
 use crate::sync::mutations::{
-    ContainerMutationContext, GroupPrincipalPolicyRef, ancestor_projection, is_forbidden_error,
-    path_container_ids,
+    ContainerMutationContext, GroupPrincipalPolicyRef, PortTypes, SyncLanePorts,
+    VerifiedWriterProjection, ancestor_projection, is_forbidden_error, path_container_ids,
 };
-use crate::sync::mutations::{PortTypes, SyncLanePorts};
 use crate::sync::projections::deletion::{FolderDeletions, missing_deletion_proof};
 use crate::sync::projections::{query_container_writer_projections, query_containers_or_deletions};
 use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};

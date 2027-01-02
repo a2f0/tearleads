@@ -11,6 +11,7 @@ use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::false_deletions::DeletionCheckOutcome;
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::mutations::{PortTypes, Ports};
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
 
 use crate::error::CliError;
@@ -19,7 +20,6 @@ use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_refusals::{
     ContainerBatchSyncOutcome, RefusedItemKind, RefusedSyncItem, cli_err_is_item_refusal,
 };
-use tearleads_engine::sync::mutations::{PortTypes, Ports};
 
 const CONTAINER_PROJECTION_BATCH_SIZE: usize = 24;
 

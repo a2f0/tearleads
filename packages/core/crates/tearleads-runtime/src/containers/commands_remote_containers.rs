@@ -14,9 +14,9 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use tearleads_engine::sync::{MutationPorts, SyncError};
 use tearleads_engine::sync::{
-    ProjectionSignerWarmup, ProjectionWireSlice, warm_missing_projection_device_signers_for_org,
+    MutationPorts, ProjectionSignerWarmup, ProjectionWireSlice, SyncError,
+    warm_missing_projection_device_signers_for_org,
 };
 
 pub(crate) use crate::containers::commands_remote_containers_parse::{

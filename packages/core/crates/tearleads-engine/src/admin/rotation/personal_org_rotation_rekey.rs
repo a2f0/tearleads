@@ -32,9 +32,9 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::PrincipalId;
 use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use crate::sync::mutations::{
-    ContainerMutationContext, build_container_rekey_plan, path_container_ids,
+    ContainerMutationContext, PortTypes, SyncLanePorts, build_container_rekey_plan,
+    path_container_ids,
 };
-use crate::sync::mutations::{PortTypes, SyncLanePorts};
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 

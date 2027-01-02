@@ -23,7 +23,10 @@ use tearleads_core::canonical::StringMap;
 use crate::admin::granted_folders::renew_returned_ancestor;
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::move_container as queue_move_container;
-use crate::sync::mutations::VerifiedWriterProjection;
+use crate::sync::mutations::{
+    ContainerMoveReplayOutcome, ContainerMutationContext, SyncLanePorts, VerifiedWriterProjection,
+    projection_with_current_ancestors, rekey_container, replay_container_move_intent,
+};
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{
@@ -36,10 +39,6 @@ use crate::test_support::{FixedClock, TestRng};
 use crate::sync::SyncError;
 use crate::sync::mutations::ancestor_repair::{
     RotationLeaf, projection_for_rotation, projection_for_wrapping,
-};
-use crate::sync::mutations::{
-    ContainerMoveReplayOutcome, ContainerMutationContext, SyncLanePorts,
-    projection_with_current_ancestors, rekey_container, replay_container_move_intent,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;

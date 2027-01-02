@@ -12,6 +12,7 @@ use tearleads_engine::sync::coordinator::{
     AttachmentSyncTarget, DocumentSyncTarget, SyncLanePorts,
 };
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::mutations::PortTypes;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
 use tearleads_host::account_store::NativeAccountStore;
@@ -26,7 +27,6 @@ use crate::online_sync_refusals::{
     DocumentBatchSyncOutcome, RefusedItemKind, RefusedSyncItem, is_item_verification_refusal,
 };
 use crate::trace::Tracer;
-use tearleads_engine::sync::mutations::PortTypes;
 
 const DOCUMENT_PROJECTION_BATCH_SIZE: usize = 32;
 

@@ -16,6 +16,7 @@ use tearleads_engine::seed::roster::{
     MemberRegistrar, RegisteredSeedMember, RosterOnlineMutationState, admit_member_to_roster_online,
 };
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::mutations::SyncLanePorts;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
@@ -36,7 +37,6 @@ use crate::sync_transfer::{
 };
 use crate::trace::Tracer;
 use crate::trace_http::TracingHttpPort;
-use tearleads_engine::sync::mutations::SyncLanePorts;
 
 pub(crate) struct RefusalsSeedTarget {
     pub(crate) organization_id: String,

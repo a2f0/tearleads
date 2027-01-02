@@ -26,6 +26,7 @@ use tearleads_engine::seed::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
 };
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::mutations::SyncLanePorts;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_host::account_store::NativeAccountStore;
@@ -41,7 +42,6 @@ use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::CliMemberRegistrar;
 use crate::sync_transfer::PersonalAccountContext;
 use crate::trace::{Tracer, TracingHttpPort};
-use tearleads_engine::sync::mutations::SyncLanePorts;
 
 pub(crate) const ORG_METADATA_SLOT_NAMESPACE: &str = "tearleads.organization-metadata";
 
