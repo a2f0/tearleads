@@ -100,14 +100,20 @@ test("another engine's organizations do not stay until the new one answers", asy
       { name: "Team", organizationId: "org-team", rootContainerId: "r2" },
     ],
   });
-  const { result, rerender } = renderHook(() => useAccessibleOrganizationIds());
+  const returned: Array<ReadonlyArray<string> | undefined> = [];
+  const { result, rerender } = renderHook(() => {
+    const ids = useAccessibleOrganizationIds();
+    returned.push(ids);
+    return ids;
+  });
   await waitFor(() =>
     expect(result.current).toEqual(["org-personal", "org-team"]),
   );
 
   first.swapEngine(() => new Promise(() => undefined));
+  returned.length = 0;
   rerender();
-  expect(result.current).toBeUndefined();
+  expect(new Set(returned)).toEqual(new Set([undefined]));
 });
 
 test("includes only workspace roots, coalesces sync bursts, and drops stale responses", async () => {

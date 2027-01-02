@@ -13,9 +13,14 @@ import { useTearleadsRuntime } from "./TearleadsProvider";
 
 const LOCAL_ORGS_COALESCE_MS = 350;
 
+interface RootOrganizations {
+  readonly engineClient: EngineClient;
+  readonly ids: ReadonlyArray<string>;
+}
+
 /**
- * The organizations whose workspace root this device holds, or null until it
- * has read them. Reads that bursts of sync ask for are joined into one, and an
+ * The organizations whose workspace root this device holds, or null until the
+ * current engine has listed them. Reads that bursts of sync ask for are joined into one, and an
  * answer that a later read overtook is dropped. An organization of which only
  * other folders or `container_recovery_folders` rows are left is not among
  * them, so what it left behind shows in Recovery.
@@ -25,13 +30,13 @@ function useRootOrganizationIds(params: {
   readonly engineClient: EngineClient | null;
 }): ReadonlyArray<string> | null {
   const { enabled, engineClient } = params;
-  const [rootOrgIds, setRootOrgIds] = useState<ReadonlyArray<string> | null>(
-    null,
-  );
+  const [listed, setListed] = useState<RootOrganizations | null>(null);
 
   useEffect(() => {
-    setRootOrgIds(null);
-    if (!enabled || !engineClient) return;
+    if (!enabled || !engineClient) {
+      setListed(null);
+      return;
+    }
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -42,17 +47,11 @@ function useRootOrganizationIds(params: {
       void listEngineLocalOrganizations(engineClient)
         .then((organizations) => {
           if (cancelled || version !== requestVersion) return;
-          const next = organizations
+          const ids = organizations
             .filter((org) => org.rootContainerId !== null)
             .map((org) => org.organizationId)
             .sort();
-          setRootOrgIds((current) =>
-            current !== null &&
-            current.length === next.length &&
-            current.every((id, index) => id === next[index])
-              ? current
-              : next,
-          );
+          setListed({ engineClient, ids });
         })
         .catch(() => undefined);
     };
@@ -80,7 +79,7 @@ function useRootOrganizationIds(params: {
     };
   }, [enabled, engineClient]);
 
-  return rootOrgIds;
+  return enabled && listed?.engineClient === engineClient ? listed.ids : null;
 }
 
 /**
