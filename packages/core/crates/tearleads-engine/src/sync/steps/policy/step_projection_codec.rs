@@ -397,3 +397,7 @@ pub(in crate::sync) fn verify_and_filter_staged_batch_with_signatures<
         extras: verified_extras,
     })
 }
+
+#[cfg(test)]
+#[path = "step_projection_codec_tests.rs"]
+mod tests;

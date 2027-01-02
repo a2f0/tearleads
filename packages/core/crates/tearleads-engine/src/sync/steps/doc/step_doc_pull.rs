@@ -421,3 +421,7 @@ impl DrainPullPagesStep {
         Ok(Some(req))
     }
 }
+
+#[cfg(test)]
+#[path = "step_doc_pull_tests.rs"]
+mod tests;
