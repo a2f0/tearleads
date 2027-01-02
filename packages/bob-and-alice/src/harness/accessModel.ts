@@ -25,7 +25,7 @@ interface ModelDocument {
    * history, so any of them may have it.
    */
   readonly versions: { text: string; observers: Set<string> }[];
-  /** Who could read the document when it was purged, if it was. */
+  /** Who learns that the document was purged, if it was. */
   purgedFor?: ReadonlySet<string>;
 }
 
@@ -116,11 +116,19 @@ export class AccessModel {
     this.moved.add(documentId);
   }
 
-  /** Deletes the document for good. Nobody can read or write it any more. */
+  /**
+   * Deletes the document for good. Nobody can read or write it any more. It is
+   * taken out of all its containers but one first, in any order, and only who can
+   * read that one learns of the purge: surely those who can read each of them.
+   */
   purgeDocument(documentId: string): void {
     const document = this.requireDocument(documentId);
+    if (document.purgedFor) throw new Error(`${documentId} is purged already`);
+    const places = [...document.containerIds];
     document.purgedFor = new Set(
-      [...this.users].filter((userId) => this.canRead(userId, documentId)),
+      [...this.users].filter((userId) =>
+        places.every((id) => this.containerLevel(userId, id) !== null),
+      ),
     );
     document.containerIds.clear();
   }
@@ -130,6 +138,7 @@ export class AccessModel {
    * another one too stays there.
    */
   purgeContainer(containerId: string): void {
+    this.requireContainer(containerId);
     const gone = new Set(
       [...this.containers.keys()].filter((id) =>
         this.containerPath(id).includes(containerId),
@@ -148,7 +157,7 @@ export class AccessModel {
     return this.containers.has(containerId);
   }
 
-  /** Who could read the document when it was purged, or null if it was not. */
+  /** Who learns that the document was purged, or null if it was not. */
   purgedFor(documentId: string): ReadonlySet<string> | null {
     return this.requireDocument(documentId).purgedFor ?? null;
   }

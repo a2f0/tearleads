@@ -2,7 +2,7 @@ import {
   purgeDocument,
   purgeFolder,
 } from "@tearleads/bob-and-alice/harness/purges";
-import { mayUse, seeFolder, seeNote } from "./actors";
+import { mayUse, seeFolder, seeInside, seeNote } from "./actors";
 import { type ChaosState, named, namedUser, placesOf } from "./chaosState";
 import type { OperationHandlers } from "./operationHandler";
 
@@ -15,6 +15,14 @@ export function foldersIn(
   if (!top) return [];
   return [...folders].flatMap(([name, { id }]) =>
     world.model.containerPath(id).includes(top.id) ? [name] : [],
+  );
+}
+
+/** The names of the folders that `document` is in. */
+function namedPlacesOf(state: ChaosState, document: string): readonly string[] {
+  const places = placesOf(state, document);
+  return [...state.folders].flatMap(([name, { id }]) =>
+    places.includes(id) ? [name] : [],
   );
 }
 
@@ -45,21 +53,18 @@ export const purgeHandlers: OperationHandlers<"purgeDocument" | "purgeFolder"> =
     purgeDocument: {
       canApply(state, { actor, document }) {
         // Whoever purges a note takes it out of every other folder first.
-        const [place, ...others] = placesOf(state, document);
+        const [place, ...others] = namedPlacesOf(state, document);
         return (
+          place !== undefined &&
           others.length === 0 &&
-          [...state.folders].some(
-            ([name, { id }]) =>
-              id === place && mayUse(state, actor, name, "admin"),
-          )
+          mayUse(state, actor, place, "admin")
         );
       },
       async run(state, operation) {
         const actor = namedUser(state, operation.actor);
         const note = named(state.documents, operation.document);
-        const [place] = placesOf(state, operation.document);
-        for (const folder of state.folders.values()) {
-          if (folder.id === place) await seeFolder(state.world, actor, folder);
+        for (const place of namedPlacesOf(state, operation.document)) {
+          await seeFolder(state.world, actor, named(state.folders, place));
         }
         await seeNote(state.world, actor, note);
         await purgeDocument(state.world, actor, note);
@@ -67,8 +72,20 @@ export const purgeHandlers: OperationHandlers<"purgeDocument" | "purgeFolder"> =
       },
     },
     purgeFolder: {
-      canApply: (state, { actor, folder }) =>
-        mayUse(state, actor, folder, "admin"),
+      canApply(state, { actor, folder }) {
+        if (!mayUse(state, actor, folder, "admin")) return false;
+        const inside = foldersIn(state, folder);
+        // Whoever takes a note out of a folder may write to it in another one.
+        return [...state.documents.keys()].every((document) => {
+          const places = namedPlacesOf(state, document);
+          const others = places.filter((name) => !inside.includes(name));
+          return (
+            others.length === 0 ||
+            others.length === places.length ||
+            others.some((name) => mayUse(state, actor, name, "write"))
+          );
+        });
+      },
       async run(state, operation) {
         const actor = namedUser(state, operation.actor);
         const inside = foldersIn(state, operation.folder).map((name) =>
@@ -78,13 +95,14 @@ export const purgeHandlers: OperationHandlers<"purgeDocument" | "purgeFolder"> =
         for (const folder of inside) {
           await seeFolder(state.world, actor, folder);
         }
+        const folder = named(state.folders, operation.folder);
+        await seeInside(actor, folder, inside);
         const ids = inside.map(({ id }) => id);
         for (const [name, note] of state.documents) {
           if (placesOf(state, name).some((id) => ids.includes(id))) {
             await seeNote(state.world, actor, note);
           }
         }
-        const folder = named(state.folders, operation.folder);
         await purgeFolder(state.world, actor, folder);
         forgetPurged(state);
       },

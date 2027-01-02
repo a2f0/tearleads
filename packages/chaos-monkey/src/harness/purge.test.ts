@@ -12,7 +12,7 @@ function create(document: string, folder: string): ChaosOperation {
   return { actor: "alice", document, folder, kind: "createDocument", line };
 }
 
-/** A run with `note-2` in Aux too, and what applies operations that all matter. */
+/** Starts a run, and gives what applies operations that must all mean something. */
 function inRun(
   use: (
     state: ChaosState,
@@ -82,6 +82,54 @@ test("a purged folder takes along only what is nowhere else", async () => {
     expect([...state.purged.documents.keys()]).toEqual(["note-1"]);
     expect([...state.directGrants]).toEqual([]);
     await apply(VERIFY, purge, VERIFY);
+  });
+}, 120_000);
+
+test("an admin purges a folder only if they may write where its notes stay", async () => {
+  await inRun(async (state, apply) => {
+    const group = { group: "Group-1" } as const;
+    await apply(
+      { ...group, kind: "createGroup" },
+      { ...group, kind: "addToGroup", user: "bob" },
+      { ...group, folder: "Shared", kind: "shareWithGroup", level: "admin" },
+      {
+        actor: "alice",
+        document: "note-1",
+        folder: "Aux",
+        kind: "linkDocument",
+      },
+    );
+    const purge: ChaosOperation = {
+      actor: "bob",
+      folder: "Shared",
+      kind: "purgeFolder",
+    };
+    expect(await applyOperation(state, purge)).toBe(false);
+    await apply(
+      { actor: "alice", folder: "Aux", kind: "shareWithUser", user: "bob" },
+      purge,
+      VERIFY,
+    );
+    expect([...state.documents.keys()]).toEqual(["note-1"]);
+  });
+}, 120_000);
+
+test("a folder is purged with what somebody else moved into it", async () => {
+  await inRun(async (state, apply) => {
+    const group = { group: "Group-1" } as const;
+    await apply(
+      { ...group, kind: "createGroup" },
+      { ...group, kind: "addToGroup", user: "bob" },
+      { ...group, folder: "Shared", kind: "shareWithGroup", level: "admin" },
+      { ...group, folder: "Aux", kind: "shareWithGroup", level: "admin" },
+      create("note-2", "Aux"),
+      VERIFY,
+      { actor: "alice", folder: "Aux", kind: "moveFolder", parent: "Shared" },
+      { actor: "bob", folder: "Shared", kind: "purgeFolder" },
+      VERIFY,
+    );
+    expect([...state.purged.folders.keys()].sort()).toEqual(["Aux", "Shared"]);
+    expect(state.documents.size).toBe(0);
   });
 }, 120_000);
 

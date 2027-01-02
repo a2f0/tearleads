@@ -60,10 +60,10 @@ async function knowsOfPurge(
 }
 
 /**
- * Every device whose user could read `document` when it was purged loses its copy,
- * unless it has an edit that it did not send: then it keeps that text, and never
- * sends it. Anyone else, and a device that `isAway` names, may still have what its
- * user could read before.
+ * Every device whose user learns that `document` was purged loses its copy, unless
+ * it has an edit that it did not send: then it keeps that text, and never sends it.
+ * Anyone else, and a device that `isAway` names, may still have what its user could
+ * read before.
  */
 export async function expectPurged(
   world: World,
@@ -86,13 +86,17 @@ export async function expectPurged(
     trace(`${device.label} purged read=${text}`);
     assertNoLeak(world, document, device, text);
     if (!isTold) continue;
-    const kept = [...world.refusedEdits.on(device, documentId).lines];
+    const kept = world.refusedEdits.on(device, documentId);
     const lines = new Set(text?.split("\n"));
     expect({
       device: device.label,
       hasCopy: text !== null,
-      lost: kept.filter((line) => !lines.has(line)),
-    }).toEqual({ device: device.label, hasCopy: kept.length > 0, lost: [] });
+      lost: [...kept.lines].filter((line) => !lines.has(line)),
+    }).toEqual({
+      device: device.label,
+      hasCopy: kept.texts.size > 0,
+      lost: [],
+    });
   }
 }
 

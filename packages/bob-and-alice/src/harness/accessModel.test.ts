@@ -60,6 +60,18 @@ test("a purge takes a folder with all that is nowhere else", () => {
   expect(model.purgedFor("both")).toBeNull();
   expect(model.documentContainers("both")).toEqual(["elsewhere"]);
   expect(model.canRead("bob", "both")).toBe(false);
+  expect(() => model.purgeContainer("a")).toThrow("Unknown container");
+  expect(() => model.purgeDocument("inside")).toThrow("is purged already");
+});
+
+test("who cannot read every place of a note may not learn of its purge", () => {
+  const model = tree();
+  model.grant("a", { kind: "user", id: "bob" }, "read");
+  model.grant("b", { kind: "user", id: "carol" }, "read");
+  model.addDocument("doc", "b", "v1");
+  model.linkDocument("doc", "a");
+  model.purgeContainer("a");
+  expect(model.purgedFor("doc")).toEqual(new Set(["alice", "bob"]));
 });
 
 test("a reader admitted late may keep the history that predates it", () => {

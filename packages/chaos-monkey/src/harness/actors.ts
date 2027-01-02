@@ -56,6 +56,36 @@ export async function seeFolder(
   );
 }
 
+/**
+ * Waits until the first device of `actor` shows just `inside` in `folder`, at any
+ * depth and with the folder itself. Somebody else may have moved one in or out.
+ */
+export async function seeInside(
+  actor: User,
+  folder: Folder,
+  inside: readonly Folder[],
+): Promise<void> {
+  const device = primary(actor);
+  const tree = await device.tree();
+  const isCurrent = () => {
+    const { nodes } = tree.getSnapshot();
+    const shown = new Set([folder.id]);
+    for (let size = 0; size < shown.size; ) {
+      size = shown.size;
+      for (const { id, parentId } of nodes) {
+        if (parentId !== null && shown.has(parentId)) shown.add(id);
+      }
+    }
+    return (
+      shown.size === inside.length && inside.every(({ id }) => shown.has(id))
+    );
+  };
+  await until(
+    async () => isCurrent() || ((await tree.refresh()) && isCurrent()),
+    `${device.label} to show what is in ${folder.name}`,
+  );
+}
+
 /** Opens `note` on the first device of `actor`, which may not have it yet. */
 export async function seeNote(
   world: World,
