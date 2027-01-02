@@ -60,9 +60,12 @@ test(
       if (performance.now() > deadline) return false;
       const found = await firstFailure(candidate, wanted);
       if (!found) return false;
-      smallest = found;
-      path = await save(found);
-      console.log(`Still fails with ${found.operations.length} operations`);
+      // One that failed sooner may have left a shorter record already.
+      if (found.operations.length < smallest.operations.length) {
+        smallest = found;
+        path = await save(found);
+        console.log(`Still fails with ${found.operations.length} operations`);
+      }
       return true;
     });
     console.log(

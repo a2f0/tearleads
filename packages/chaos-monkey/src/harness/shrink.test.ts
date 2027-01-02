@@ -54,6 +54,25 @@ test("a headline leaves the log out and keeps quoted text whole", () => {
   expect(headline("could not create it")).toBe("could not create it");
 });
 
+test("two failed assertions are two kinds, also once shortened", () => {
+  const message = (difference: object) => {
+    try {
+      expect({ device: "bob", leaked: false, lost: 0, ...difference }).toEqual({
+        device: "bob",
+        leaked: false,
+        lost: 0,
+      });
+    } catch (error) {
+      if (error instanceof Error) return error.message;
+    }
+    throw new Error("The assertion passed");
+  };
+  const leak = message({ leaked: true });
+  expect(failureKind(leak)).toEndWith("toEqual(expected) leaked");
+  expect(failureKind(message({ lost: 1 }))).not.toBe(failureKind(leak));
+  expect(failureKind(headline(leak))).toBe(failureKind(leak));
+});
+
 test("the same failure is one kind on any device and with any text", () => {
   const kind = failureKind('bob: shows "a\\n\\"b" instead of "c" after 31 ms');
   expect(kind).toBe("DEVICE: shows TEXT instead of TEXT after N ms");

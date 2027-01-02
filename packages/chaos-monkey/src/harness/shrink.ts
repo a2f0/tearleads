@@ -30,11 +30,17 @@ export async function shrink<Item>(
 
 /**
  * The first line of `message` that says anything, without what it adds in
- * brackets: the requests and errors on the way there, which differ every time.
+ * brackets: the requests and errors on the way there, which differ every time. All
+ * failed assertions begin alike, so theirs also names the fields that differed.
  */
 export function headline(message: string): string {
   const line = message.split("\n").find((each) => each.trim() !== "") ?? "";
-  return line.replace(/^((?:"(?:[^"\\]|\\.)*"|[^"])*?) \(.*$/, "$1");
+  const short = line.replace(/^((?:"(?:[^"\\]|\\.)*"|[^"])*?) \(.*$/, "$1");
+  if (!line.startsWith("expect(")) return short;
+  const fields = [...message.matchAll(/^[-+]\s+"(\w+)":/gm)].map(
+    ([, name]) => name,
+  );
+  return [short, ...new Set(fields)].join(" ");
 }
 
 /**
@@ -44,7 +50,8 @@ export function headline(message: string): string {
  * failure that is being shrunk.
  */
 export function failureKind(message: string): string {
-  return headline(message.replace(/"(?:[^"\\]|\\.)*"/g, "TEXT"))
+  return headline(message)
+    .replace(/"(?:[^"\\]|\\.)*"/g, "TEXT")
     .replace(/\b(?:alice|bob|carol)(?:-device-\d+)?\b/g, "DEVICE")
     .replace(/\b(?:note|Folder|Group|id)-\d+\b/g, "NAME")
     .replace(/\d+/g, "N");
