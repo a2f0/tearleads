@@ -223,19 +223,12 @@ pub(super) fn v9_folder_record(
     server_at: Option<&str>,
 ) -> ContainerRecord {
     ContainerRecord {
-        id: id.to_owned(),
-        organization_id: "org-1".to_owned(),
         parent_id: Some(parent_id.to_owned()),
-        system_slot: None,
         metadata_document_id,
-        effective_access_level: "admin".to_owned(),
         display_name: display_name.map(str::to_owned),
-        icon: None,
-        root_lane_member: false,
-        local_created_at: local_at.to_owned(),
-        local_updated_at: local_at.to_owned(),
         server_created_at: server_at.map(str::to_owned),
         server_updated_at: server_at.map(str::to_owned),
+        ..ContainerRecord::new(id, "org-1", "admin", local_at)
     }
 }
 
@@ -247,23 +240,9 @@ pub(super) fn v9_base_doc_record(
     updated_at: &str,
 ) -> DocumentRecord {
     DocumentRecord {
-        app_kind: app_kind.to_owned(),
-        local_id: local_id.to_owned(),
         document_id,
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: "admin".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
         snapshot_end_version: vv,
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: updated_at.to_owned(),
+        ..DocumentRecord::new(app_kind, local_id, "admin", updated_at)
     }
 }
 

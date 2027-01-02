@@ -16,8 +16,7 @@ use tearleads_client::repos::containers::{
     ContainerRecord, get_personal_root_proof, list_verified_organization_roots, upsert_container,
 };
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, find_document_by_server_id,
-    upsert_document,
+    DocumentProjectionRecord, DocumentRecord, find_document_by_server_id, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
@@ -275,19 +274,9 @@ pub(crate) fn staged_pending_attachment(
 /// A folder at the top of `org-1` that this device made and has not sent yet.
 pub(crate) fn local_folder(id: &str) -> ContainerRecord {
     ContainerRecord {
-        id: id.to_owned(),
-        organization_id: "org-1".to_owned(),
-        parent_id: None,
-        metadata_document_id: None,
-        system_slot: None,
         display_name: Some(id.to_owned()),
-        icon: None,
-        effective_access_level: "admin".to_owned(),
         root_lane_member: true,
-        local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-        local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        server_created_at: None,
-        server_updated_at: None,
+        ..ContainerRecord::new(id, "org-1", "admin", "2026-04-01T00:00:00Z")
     }
 }
 
@@ -395,23 +384,8 @@ pub(crate) fn note_projection(
 /// The row of a document that this device has synced and not changed since.
 pub(crate) fn synced_document(app_kind: &str, local_id: &str, document_id: &str) -> DocumentRecord {
     DocumentRecord {
-        app_kind: app_kind.to_owned(),
-        local_id: local_id.to_owned(),
         document_id: Some(document_id.to_owned()),
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: "write".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
-        snapshot_end_version: String::new(),
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: "2026-04-01T00:00:00Z".to_owned(),
+        ..DocumentRecord::new(app_kind, local_id, "write", "2026-04-01T00:00:00Z")
     }
 }
 

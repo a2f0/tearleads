@@ -105,6 +105,40 @@ pub struct LocalIntentRecord {
     pub updated_at: String,
 }
 
+impl LocalIntentRecord {
+    /// An intent that waits for its first attempt.
+    #[must_use]
+    pub fn new(
+        id: &str,
+        lane: LocalIntentLane,
+        intent_type: &str,
+        subject_id: &str,
+        target_container_id: &str,
+        now_iso: &str,
+    ) -> Self {
+        Self {
+            id: id.to_owned(),
+            lane,
+            intent_type: intent_type.to_owned(),
+            subject_id: subject_id.to_owned(),
+            local_id: None,
+            target_container_id: target_container_id.to_owned(),
+            source_container_id: None,
+            replace_linked_containers: false,
+            remote_container_id: None,
+            remote_metadata_document_id: None,
+            remote_metadata_access_state_hash: None,
+            sync_status: LocalIntentSyncStatus::Pending,
+            hold: LocalIntentHold::None,
+            failure_code: None,
+            last_error: None,
+            last_attempted_at: None,
+            created_at: now_iso.to_owned(),
+            updated_at: now_iso.to_owned(),
+        }
+    }
+}
+
 pub(super) fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, RepoError> {
     let lane = req_name(row, "local_intents", "lane", LocalIntentLane::parse)?;
     let sync_status = req_name(

@@ -190,6 +190,35 @@ pub struct DocumentRecord {
 }
 
 impl DocumentRecord {
+    /// The row of a document that is not on the server yet and has no content.
+    #[must_use]
+    pub fn new(
+        app_kind: &str,
+        local_id: &str,
+        effective_access_level: &str,
+        now_iso: &str,
+    ) -> Self {
+        Self {
+            app_kind: app_kind.to_owned(),
+            local_id: local_id.to_owned(),
+            document_id: None,
+            access_epoch: 1,
+            access_state_hash: None,
+            effective_access_level: effective_access_level.to_owned(),
+            last_commit_lsn: None,
+            pending_base_version: None,
+            pull_continuation: None,
+            peer_salt: None,
+            committed_version: None,
+            recovery_generation: 0,
+            recovery_document_id: None,
+            snapshot_end_version: String::new(),
+            restored_from_backup: false,
+            sync_failure: DocumentSyncFailure::None,
+            updated_at: now_iso.to_owned(),
+        }
+    }
+
     /// Returns `true` when this document has never completed a server sync
     /// commit or pull (`last_commit_lsn` and `committed_version` both absent),
     /// including a `409`-adopted document before its first sync completes.

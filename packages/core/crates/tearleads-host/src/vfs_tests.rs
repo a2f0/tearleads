@@ -4,7 +4,7 @@ use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
 use tearleads_client::repos::containers::upsert_container;
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{DocumentRecord, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
@@ -39,23 +39,9 @@ pub(super) fn document_record(
     snapshot_end_version: String,
 ) -> DocumentRecord {
     DocumentRecord {
-        app_kind: "documents".to_owned(),
-        local_id: local_id.to_owned(),
         document_id: document_id.map(str::to_owned),
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: access_level.to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
         snapshot_end_version,
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: NOW.to_owned(),
+        ..DocumentRecord::new("documents", local_id, access_level, NOW)
     }
 }
 

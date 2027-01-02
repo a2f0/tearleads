@@ -271,21 +271,14 @@ mod tests {
         let folder = world.folder("ctr-gone", &root);
         let dir = TempTestDir::new("ctr-delete-ancestor");
         let mut db = open_chacha_db(&dir, "client.db", 11);
-        let now = SIGNED_AT.to_owned();
+        let now = SIGNED_AT;
         let row = ContainerRecord {
-            id: "ctr-gone".to_owned(),
-            organization_id: "org-1".to_owned(),
             parent_id: Some("ctr-trash".to_owned()),
             metadata_document_id: Some("meta-ctr-gone".to_owned()),
-            system_slot: None,
             display_name: Some("Gone".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: false,
-            local_created_at: now.clone(),
-            local_updated_at: now.clone(),
-            server_created_at: Some(now.clone()),
-            server_updated_at: Some(now),
+            server_created_at: Some(now.to_owned()),
+            server_updated_at: Some(now.to_owned()),
+            ..ContainerRecord::new("ctr-gone", "org-1", "admin", now)
         };
         upsert_container(&mut db, &row).unwrap();
         let (mut exec, clock) = (world.alice_executor(), FixedClock(3_000));

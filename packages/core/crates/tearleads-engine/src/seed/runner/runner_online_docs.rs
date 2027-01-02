@@ -313,23 +313,13 @@ pub(super) fn persist_online_seeded_document<S: StoragePort + ?Sized>(
         upsert_document(
             tx,
             &DocumentRecord {
-                app_kind: "documents".to_owned(),
-                local_id: doc.local_id.to_owned(),
                 document_id: Some(doc.document_id.to_owned()),
-                access_epoch: 1,
                 access_state_hash: Some(doc.manifest_hash.to_owned()),
-                effective_access_level: "admin".to_owned(),
                 last_commit_lsn: doc.seed_commit_lsn.map(str::to_owned),
                 pending_base_version: Some(built.version_vector.clone()),
-                pull_continuation: None,
-                peer_salt: None,
                 committed_version: Some(built.version_vector.clone()),
-                recovery_generation: 0,
-                recovery_document_id: None,
                 snapshot_end_version: built.version_vector.clone(),
-                restored_from_backup: false,
-                sync_failure: DocumentSyncFailure::None,
-                updated_at: timestamp_iso.to_owned(),
+                ..DocumentRecord::new("documents", doc.local_id, "admin", timestamp_iso)
             },
         )?;
         let saved = save_history_checkpoint_cas(

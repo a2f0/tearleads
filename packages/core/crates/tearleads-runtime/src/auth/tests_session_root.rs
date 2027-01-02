@@ -64,19 +64,12 @@ pub(crate) fn name_root(state: &mut WasmEngineState, root_id: &str) {
 
 pub(crate) fn remote_root_row(id: &str, organization_id: &str) -> ContainerRecord {
     ContainerRecord {
-        id: id.to_owned(),
-        parent_id: None,
-        organization_id: organization_id.to_owned(),
-        system_slot: None,
         display_name: Some("Root".to_owned()),
-        icon: None,
         metadata_document_id: Some(format!("meta-{id}")),
         root_lane_member: true,
-        local_created_at: NOW.to_owned(),
-        local_updated_at: NOW.to_owned(),
         server_created_at: Some(NOW.to_owned()),
         server_updated_at: Some(NOW.to_owned()),
-        effective_access_level: "admin".to_owned(),
+        ..ContainerRecord::new(id, organization_id, "admin", NOW)
     }
 }
 

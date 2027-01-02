@@ -13,8 +13,8 @@ use super::documents::{delete_document_local_records, get_document};
 use super::history::list_queued_history_updates;
 use super::intent_ops::{cas_intent_binds, delete_local_intent_by_lane_subject, get_local_intent};
 use super::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    RESTORED_CREATE_TYPE, upsert_local_intent,
+    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, RESTORED_CREATE_TYPE,
+    upsert_local_intent,
 };
 use super::search::delete_container_search_entry;
 use super::{RepoError, exec_changed, exec_sql, run_in_savepoint, run_sql, text_binds};
@@ -61,7 +61,7 @@ pub struct SettleContainerCreateInput<'a> {
 /// Builds a `container.move` [`LocalIntentRecord`] with canonical defaults.
 #[must_use]
 pub fn new_container_move_intent(
-    id: String,
+    id: &str,
     subject_id: &str,
     target_container_id: &str,
     source_container_id: String,
@@ -70,28 +70,21 @@ pub fn new_container_move_intent(
     updated_at: &str,
 ) -> LocalIntentRecord {
     LocalIntentRecord {
-        id,
-        lane: LocalIntentLane::ContainerMove,
-        intent_type: "container.move".to_owned(),
-        subject_id: subject_id.to_owned(),
-        local_id: None,
-        target_container_id: target_container_id.to_owned(),
         source_container_id: Some(source_container_id),
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
         sync_status: if target_is_local_only {
             LocalIntentSyncStatus::Blocked
         } else {
             LocalIntentSyncStatus::Pending
         },
-        hold: LocalIntentHold::None,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
         created_at,
-        updated_at: updated_at.to_owned(),
+        ..LocalIntentRecord::new(
+            id,
+            LocalIntentLane::ContainerMove,
+            "container.move",
+            subject_id,
+            target_container_id,
+            updated_at,
+        )
     }
 }
 
@@ -156,7 +149,7 @@ fn reconcile_adopted_create_placement<S: StoragePort + ?Sized>(
         ));
     };
     let owed_move = new_container_move_intent(
-        owed_id.to_owned(),
+        owed_id,
         input.container_id,
         placement.desired_parent_id,
         placement.remote_parent_id.to_owned(),

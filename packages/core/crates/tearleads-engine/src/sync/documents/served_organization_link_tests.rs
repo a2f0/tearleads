@@ -11,7 +11,7 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
@@ -336,26 +336,14 @@ fn a_link_without_write_access_is_parked_and_sends_nothing() {
 }
 
 fn placement() -> LocalIntentRecord {
-    LocalIntentRecord {
-        id: "intent-1".to_owned(),
-        lane: LocalIntentLane::DocumentPlacement,
-        intent_type: "document.link".to_owned(),
-        subject_id: DOCUMENT.to_owned(),
-        local_id: None,
-        target_container_id: TARGET.to_owned(),
-        source_container_id: None,
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: LocalIntentSyncStatus::Pending,
-        hold: LocalIntentHold::None,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
-        created_at: NOW.to_owned(),
-        updated_at: NOW.to_owned(),
-    }
+    LocalIntentRecord::new(
+        "intent-1",
+        LocalIntentLane::DocumentPlacement,
+        "document.link",
+        DOCUMENT,
+        TARGET,
+        NOW,
+    )
 }
 
 /// Bob let Alice write there after this device last looked.

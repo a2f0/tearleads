@@ -6,9 +6,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{
     ContainerRecord, get_container, list_all_containers, upsert_container,
 };
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
-};
+use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
@@ -64,23 +62,15 @@ fn ensure_container_metadata_doc<S: tearleads_client::ports::StoragePort + ?Size
     all_updates.zeroize();
     let end_vv = encode_version_vector(&doc);
     let record = DocumentRecord {
-        app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-        local_id: container.id.clone(),
         document_id: container.metadata_document_id.clone(),
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: container.effective_access_level.clone(),
-        last_commit_lsn: None,
         pending_base_version: Some(end_vv.clone()),
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
         snapshot_end_version: end_vv.clone(),
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: now_iso.to_owned(),
+        ..DocumentRecord::new(
+            CONTAINER_METADATA_APP_KIND,
+            &container.id,
+            &container.effective_access_level,
+            now_iso,
+        )
     };
     let cp = DocumentHistoryCheckpoint {
         app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
@@ -162,19 +152,9 @@ pub(crate) fn bootstrap_local_root_container_core<H: EngineHostCallbacks>(
             }
         }
         let record = ContainerRecord {
-            id: candidate_id.clone(),
-            organization_id: target_org_id.to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
-            system_slot: None,
             display_name: Some("/".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
             root_lane_member: true,
-            local_created_at: now_iso.clone(),
-            local_updated_at: now_iso.clone(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..ContainerRecord::new(&candidate_id, target_org_id, "admin", &now_iso)
         };
         upsert_container(tx, &record)?;
         let normalized = normalize_document_search_text("/", 512);
