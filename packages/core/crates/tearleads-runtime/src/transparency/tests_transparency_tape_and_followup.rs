@@ -26,9 +26,9 @@ use tearleads_core::transparency::{
 use tearleads_engine::sync::artifact_from_json;
 
 #[cfg(feature = "dev-services")]
-use super::tests_proto_transparency::LOG_ID;
+use super::tests_proto_transparency::{LOG_ID, leaf_proof};
 use super::tests_proto_transparency::{
-    advance_pin, bundle_envelope_json, leaf_proof, pinned_tree_size, staging_log, trusting,
+    advance_pin, bundle_envelope_json, pinned_tree_size, staging_log, trusting,
 };
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, PERSONAL_ORG, RootKeys, TEST_USER_ID, answer_request, drive_workflow,
