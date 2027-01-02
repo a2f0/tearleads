@@ -1,5 +1,9 @@
 import { afterEach, expect, jest, mock, spyOn, test } from "bun:test";
-import type { LocalOrganizationSummary } from "@tearleads/client-sdk";
+import type {
+  EngineClient,
+  EngineSliceId,
+  LocalOrganizationSummary,
+} from "@tearleads/client-sdk";
 import * as EngineOrgQueries from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
@@ -24,10 +28,18 @@ function setupScope(params: {
   const listLocalOrganizations =
     params.listLocalOrganizations ?? mock(async () => []);
   const mockEngine = createMockEngineClient();
+  const notices = new Set<(slices: ReadonlyArray<EngineSliceId>) => void>();
+  const client: EngineClient = {
+    ...mockEngine.client,
+    onSlicesInvalidated: (listener) => {
+      notices.add(listener);
+      return () => notices.delete(listener);
+    },
+  };
 
   spies.push(
     spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      mockEngine.client,
+      client,
     ),
     spyOn(EngineOrgQueries, "listEngineLocalOrganizations").mockImplementation(
       () => listLocalOrganizations(),
@@ -43,8 +55,10 @@ function setupScope(params: {
   );
 
   return {
-    listLocalOrganizations,
-    mockEngine,
+    /** The engine reports the change of folders that a sync made. */
+    reportFolderChange: () => {
+      for (const notify of notices) notify(["explorer", "sync-queues"]);
+    },
   };
 }
 
@@ -66,7 +80,7 @@ test("an organization whose root left the device counts as detached", async () =
 
   organizations = [personal];
   await act(async () => {
-    ctx.mockEngine.emitSlice("org-manager");
+    ctx.reportFolderChange();
     jest.advanceTimersByTime(500);
   });
   expect(result.current).toEqual(["org-personal"]);
@@ -93,7 +107,7 @@ test("includes only workspace roots, coalesces sync bursts, and drops stale resp
   // into a single follow-up read.
   act(() => {
     for (let index = 0; index < 4; index += 1) {
-      ctx.mockEngine.emitSlice("org-manager");
+      ctx.reportFolderChange();
     }
   });
   act(() => {

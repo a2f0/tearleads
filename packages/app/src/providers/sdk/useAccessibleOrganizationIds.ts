@@ -1,5 +1,8 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import { listEngineLocalOrganizations } from "@tearleads/client-sdk/engine-workflows";
+import {
+  listEngineLocalOrganizations,
+  subscribeEngineSliceInvalidations,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useState } from "react";
 import {
   buildAccessibleOrganizationIds,
@@ -65,7 +68,13 @@ function useRootOrganizationIds(params: {
     };
 
     loadRoots();
-    const unsubEngine = engineClient.subscribe("org-manager", scheduleReload);
+    // The engine reports a root that it takes off the device, or puts on it,
+    // as a change of the folders and not of the organizations.
+    const unsubEngine = subscribeEngineSliceInvalidations(
+      engineClient,
+      ["explorer"],
+      scheduleReload,
+    );
     return () => {
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
