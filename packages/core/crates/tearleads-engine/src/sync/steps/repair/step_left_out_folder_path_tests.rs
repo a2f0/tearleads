@@ -20,7 +20,7 @@ use crate::test_support::TestRng;
 use crate::sync::SyncError;
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::{
-    ContainerProjectionWire, ContainerSharePlanInput, ContainerShareRecipient,
+    ContainerProjectionWire, ContainerSharePlanInput, ContainerShareRecipient, SyncLanePorts,
     build_container_share_plan, projection_with_current_ancestors,
 };
 use crate::sync::proj::projection_cache_stale_tests::document_in;
@@ -91,13 +91,7 @@ pub(in crate::sync) fn write(left_out: &mut LeftOut, need: Need) -> Result<(), S
             return create_document_in_container(&mut team.lane, storage, client, rng, held, input)
                 .map(drop);
         }
-        let mut lane_ports = crate::sync::mutations::SyncLanePorts::new(
-            storage,
-            client,
-            &PureRustBulkCrypto,
-            rng,
-            held,
-        );
+        let mut lane_ports = SyncLanePorts::new(storage, client, &PureRustBulkCrypto, rng, held);
         projection_with_current_ancestors(
             &mut lane_ports,
             FOLDER,

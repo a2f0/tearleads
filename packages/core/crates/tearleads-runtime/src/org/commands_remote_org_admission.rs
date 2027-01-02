@@ -9,7 +9,7 @@ use tearleads_engine::admin::key_look_schedule::{
 };
 use tearleads_engine::admin::personal_org_rotation::{
     OrgRotationContext, PendingPersonalOrgRotationFlushOutcome, PersonalOrgRotationActor,
-    PersonalOrgRotationEffects, RotationPorts, flush_pending_personal_org_rotation,
+    PersonalOrgRotationEffects, flush_pending_personal_org_rotation,
 };
 use tearleads_engine::admin::roster_vouching::{
     RosterRecipientAdmission, VerifyRosterRecipientInput, verify_roster_vouched_recipient,
@@ -24,7 +24,7 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::ids::OrganizationId;
-use tearleads_engine::sync::mutations::CallerUnwrapKeys;
+use tearleads_engine::sync::mutations::{CallerUnwrapKeys, SyncLanePorts};
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 use zeroize::Zeroizing;
 
@@ -276,13 +276,13 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
     session.evict_stale_key_look_chains_for_org(&spec.organization_id, &facts.reasons);
     let look = session.unfinished_key_look_mut();
     let actor = rotation_actor(spec, &signer);
-    let mut ports = RotationPorts {
-        storage: ctx.storage,
-        client: ctx.client,
-        crypto: &PureRustBulkCrypto,
-        rng: ctx.rng,
-        held: ctx.held,
-    };
+    let mut ports = SyncLanePorts::new(
+        ctx.storage,
+        ctx.client,
+        &PureRustBulkCrypto,
+        ctx.rng,
+        ctx.held,
+    );
     let outcome = rotate_stale_shared_org_groups(
         &mut ports,
         look,
@@ -327,13 +327,13 @@ pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
     let api_origin = ctx.client.api_origin().to_owned();
     let signer = collect_rotation_signer(ctx.storage, &api_origin, spec, ctx.executor.as_deref())?;
     let actor = rotation_actor(spec, &signer);
-    let mut ports = RotationPorts {
-        storage: ctx.storage,
-        client: ctx.client,
-        crypto: &PureRustBulkCrypto,
-        rng: ctx.rng,
-        held: ctx.held,
-    };
+    let mut ports = SyncLanePorts::new(
+        ctx.storage,
+        ctx.client,
+        &PureRustBulkCrypto,
+        ctx.rng,
+        ctx.held,
+    );
     let outcome = flush_pending_personal_org_rotation(
         &mut ports,
         &OrgRotationContext {

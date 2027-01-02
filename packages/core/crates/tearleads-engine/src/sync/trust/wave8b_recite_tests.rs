@@ -343,14 +343,14 @@ fn step_repair_yield_on_people_target_still_recites_both_folders_on_replay() {
         ]);
         step.phase = RepairPhase::NextTarget;
         let step_res: Result<Value, RepoError> = run_in_savepoint(&mut world.db, "tape", |tx| {
-            let mut ports = MutationPorts {
-                exec: &mut exec,
-                storage: tx,
-                client: &mut client,
-                crypto: &PureRustBulkCrypto,
-                rng: &mut rng,
-                held: &mut held,
-            };
+            let mut ports = MutationPorts::new(
+                &mut exec,
+                tx,
+                &mut client,
+                &PureRustBulkCrypto,
+                &mut rng,
+                &mut held,
+            );
             match ports.run_repair(step, NOW) {
                 Ok(val) => Ok(val),
                 Err(err) if err.is_step_http_yield() => Err(RepoError::Storage(PortError::Io(

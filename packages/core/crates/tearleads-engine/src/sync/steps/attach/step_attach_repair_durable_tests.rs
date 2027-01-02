@@ -253,15 +253,15 @@ fn durable_repair_obligation_survives_multipage_crawl_failure_and_restart() {
     engine.request_document_lane_crawl(ctr_id.clone());
     let mut ws = MockWs::new();
     let mut rng = SplitMixRng(0xD0C2);
-    let mut deps = SyncEngineDeps {
-        storage: &mut note.device.storage,
-        http: &mut http,
-        ws: &mut ws,
-        blob_store: &mut blobs,
-        crypto: &PureRustBulkCrypto,
-        clock: &CLOCK,
-        rng: &mut rng,
-    };
+    let mut deps = SyncEngineDeps::new(
+        &mut note.device.storage,
+        &mut http,
+        &mut ws,
+        &mut blobs,
+        &PureRustBulkCrypto,
+        &CLOCK,
+        &mut rng,
+    );
     let report = engine
         .step(&mut deps, &mut note.device.exec, SIGNED_AT)
         .unwrap();

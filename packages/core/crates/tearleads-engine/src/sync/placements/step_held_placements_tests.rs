@@ -27,6 +27,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::test_support::FixedClock;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -440,7 +441,7 @@ fn a_run_looks_up_only_the_notes_that_it_asks_for() {
     let mut looked_up = None;
     let _ = run_step_machine_blocking(
         &mut device.lane,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut storage,
             &mut authed_mock_client(&mut http, &FixedClock(2_000)),
             &PureRustBulkCrypto,

@@ -3,9 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, HttpResponse, RngPort, SqlQuery, StoragePort,
-};
+use tearleads_client::ports::{HttpResponse, SqlQuery, StoragePort};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint,
     record_document_purge_checkpoint,
@@ -40,6 +38,7 @@ use crate::sync::false_deletions::DoubtfulCheckTarget;
 use crate::sync::http::{LoginWsTicket, SessionContext};
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
+use crate::sync::transport::lane_ports::PortTypes;
 use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
@@ -148,15 +147,15 @@ fn blocking_coordinator_skips_paused_orgs_during_doubtful_deletion_check() {
     );
     engine.request_document_sync(DOC_ID.to_owned(), DOC_ID.to_owned());
 
-    let mut deps = SyncEngineDeps {
-        storage: &mut storage,
-        http: &mut http,
-        ws: &mut ws,
-        blob_store: &mut blobs,
-        crypto: &PureRustBulkCrypto,
-        clock: &clock,
-        rng: &mut rng,
-    };
+    let mut deps = SyncEngineDeps::new(
+        &mut storage,
+        &mut http,
+        &mut ws,
+        &mut blobs,
+        &PureRustBulkCrypto,
+        &clock,
+        &mut rng,
+    );
     let report = engine.step(&mut deps, &mut exec, NOW).unwrap();
     // Paused org remains pending, so the lane is parked for replay on unpause.
     assert_eq!(report.lane_succeeded, None);
@@ -195,18 +194,10 @@ fn blocking_coordinator_skips_paused_orgs_during_doubtful_deletion_check() {
 
 struct ReversingExecutor;
 
-impl<S, H, B, C, K, R> SyncLaneExecutor<S, H, B, C, K, R> for ReversingExecutor
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+impl<P: PortTypes, B: BlobStorePort + ?Sized> SyncLaneExecutor<P, B> for ReversingExecutor {
     fn sync_document(
         &mut self,
-        _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        _ports: SyncLanePorts<'_, '_, P>,
         _target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
         Ok(())
@@ -214,7 +205,7 @@ where
 
     fn check_doubtful_deletions(
         &mut self,
-        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        ports: SyncLanePorts<'_, '_, P>,
         target: DoubtfulCheckTarget<'_>,
     ) -> Result<(), SyncError> {
         let _ = settle_contradicted_deletions(ports.storage, ACTIVE_ORG, true, target.now_iso)?;
@@ -223,7 +214,7 @@ where
 
     fn sync_attachments(
         &mut self,
-        _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        _ports: SyncLanePorts<'_, '_, P>,
         _blob_store: &mut B,
         _target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
@@ -243,15 +234,15 @@ fn step_and_drain<S: StoragePort + ?Sized>(
     let mut blobs = MemoryBlobStore::default();
     let clock = FixedClock(1_000);
     let mut rng = TestRng(7);
-    let mut deps = SyncEngineDeps {
+    let mut deps = SyncEngineDeps::new(
         storage,
-        http: &mut http,
-        ws: &mut ws,
-        blob_store: &mut blobs,
-        crypto: &PureRustBulkCrypto,
-        clock: &clock,
-        rng: &mut rng,
-    };
+        &mut http,
+        &mut ws,
+        &mut blobs,
+        &PureRustBulkCrypto,
+        &clock,
+        &mut rng,
+    );
     let report = engine.step(&mut deps, &mut ReversingExecutor, NOW).unwrap();
     assert_eq!(report.lane_succeeded, Some(true));
     let mut queued = Vec::new();

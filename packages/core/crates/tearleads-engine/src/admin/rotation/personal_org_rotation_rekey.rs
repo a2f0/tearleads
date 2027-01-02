@@ -7,10 +7,8 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::StringSet;
 
-use super::granted_folders::{
-    FoldersRead, RenewAncestorPorts, query_folders_to_rewrite, renew_returned_ancestor,
-};
-use super::personal_org_rotation::{PersonalOrgRotationActor, RotationPorts};
+use super::granted_folders::{FoldersRead, query_folders_to_rewrite, renew_returned_ancestor};
+use super::personal_org_rotation::PersonalOrgRotationActor;
 pub(super) use super::personal_org_rotation_acks::{
     AncestorRenewalState, GroupRotationTarget, PersonalRotationRun,
 };
@@ -36,45 +34,36 @@ use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutatio
 use crate::sync::mutations::{
     ContainerMutationContext, build_container_rekey_plan, path_container_ids,
 };
-use crate::sync::projections::deletion::{FolderDeletionProvePorts, GroupsNow, ProvenDeletions};
+use crate::sync::mutations::{PortTypes, SyncLanePorts};
+use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
 /// Max behind-recipient refresh retries per group rotation.
 const MAX_BEHIND_RETRIES: usize = 2;
 
 /// Reads and verifies `ids`, omitting proven deletions from `may_be_deleted`.
-pub(super) fn fetch_verified_projections<S, H, K, C, R>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+pub(super) fn fetch_verified_projections<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     ids: &[String],
     may_be_deleted: &StringSet,
     groups_now: Option<GroupsNow<'_>>,
     proven: &mut ProvenDeletions,
     ctx: &ContainerMutationContext<'_>,
-) -> Result<BTreeMap<String, VerifiedRotationProjection>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let sync = &mut *ports.client;
-    let FoldersRead { served, deletions } =
-        query_folders_to_rewrite(ports.storage, sync, ports.held, ids, may_be_deleted)?;
+) -> Result<BTreeMap<String, VerifiedRotationProjection>, SyncError> {
+    let FoldersRead { served, deletions } = query_folders_to_rewrite(
+        ports.storage,
+        ports.client,
+        ports.held_citations,
+        ids,
+        may_be_deleted,
+    )?;
     // First, as a proof can make this device read a newer state of a folder above.
     let mut verified = BTreeMap::new();
     for (id, projection) in served {
         let accepted = VerifiedRotationProjection::accept(ports.storage, ctx, projection)?;
         let _ = verified.insert(id, accepted);
     }
-    let mut del_ports = FolderDeletionProvePorts {
-        storage: ports.storage,
-        client: sync,
-        crypto: ports.crypto,
-        rng: ports.rng,
-        held: ports.held,
-    };
-    deletions.prove(&mut del_ports, ctx, groups_now, proven)?;
+    deletions.prove(ports, ctx, groups_now, proven)?;
     Ok(verified)
 }
 
@@ -83,21 +72,14 @@ where
 ///
 /// Only groups as they stand before this commit (`before`) are used. If this user
 /// may not give the ancestor a new key, the rotation goes on without it.
-pub(super) fn renew_returned_ancestors<S, H, K, R, C>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+pub(super) fn renew_returned_ancestors<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     ctx: &ContainerMutationContext<'_>,
     ids: &[String],
     may_be_deleted: &StringSet,
     before: GroupsNow<'_>,
     state: &mut AncestorRenewalState<'_>,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<(), SyncError> {
     let before_ctx = ContainerMutationContext {
         group_policies: before.policies,
         ..*ctx
@@ -110,19 +92,7 @@ where
         let Some(index) = path.iter().rposition(|cid| !may_be_deleted.contains(cid)) else {
             continue;
         };
-        if !renew_returned_ancestor(
-            &mut RenewAncestorPorts {
-                storage: ports.storage,
-                client: ports.client,
-                crypto: ports.crypto,
-                rng: ports.rng,
-                held: ports.held,
-            },
-            folder,
-            index,
-            &before_ctx,
-            state.known_keks,
-        )? {
+        if !renew_returned_ancestor(ports, folder, index, &before_ctx, state.known_keks)? {
             continue;
         }
         state.evicted.extend(path.iter().cloned());
@@ -337,18 +307,11 @@ fn sign_rotated_policies<R: RngPort + ?Sized>(
 
 /// Gives one group a new key. The policy is signed a second time if the group can give up
 /// the grant of a deleted folder, which only reading its folders shows.
-pub(super) fn rotate_one_personal_group<S, H, K, R, C>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+pub(super) fn rotate_one_personal_group<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     run: &mut PersonalRotationRun<'_>,
     target: &GroupRotationTarget<'_>,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<(), SyncError> {
     let org_snap = parse_snapshot_from_summary(target.org_summary)?;
     let admins_snap = parse_snapshot_from_summary(target.admins_summary)?;
     let mut target_snap = parse_snapshot_from_summary(target.target_summary)?;

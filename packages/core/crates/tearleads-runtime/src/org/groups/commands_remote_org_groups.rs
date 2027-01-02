@@ -319,14 +319,14 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
         };
         // The folders may have got new keys already, which makes the copies of them older.
         ports.exec.clear_prefetched_doc_caches();
-        let mut mports = MutationPorts {
-            exec: ports.exec,
-            storage: ports.storage,
-            client: ports.client,
-            crypto: &PureRustBulkCrypto,
-            rng: ports.rng,
-            held: ports.held,
-        };
+        let mut mports = MutationPorts::new(
+            ports.exec,
+            ports.storage,
+            ports.client,
+            &PureRustBulkCrypto,
+            ports.rng,
+            ports.held,
+        );
         let is_refreshed = mports.refresh_named_by_in(
             Some(&spec.scope.organization_id),
             &err,

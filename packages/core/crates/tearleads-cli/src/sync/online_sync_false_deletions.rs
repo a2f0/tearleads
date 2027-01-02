@@ -42,15 +42,15 @@ impl CliSyncSession {
             .into_iter()
             .find(|it| unasked.remove(&it.known_organization_id))
         {
-            SyncLaneExecutor::<S, H, AccountBlobStore, _, K, R>::check_doubtful_deletions(
+            SyncLaneExecutor::<_, AccountBlobStore>::check_doubtful_deletions(
                 &mut self.executor,
-                SyncLanePorts {
+                SyncLanePorts::new(
                     storage,
                     client,
-                    crypto: &PureRustBulkCrypto,
+                    &PureRustBulkCrypto,
                     rng,
-                    held_citations: &mut self.held_citations,
-                },
+                    &mut self.held_citations,
+                ),
                 DoubtfulCheckTarget {
                     app_kind: DOCUMENTS_APP_KIND,
                     local_id: "",

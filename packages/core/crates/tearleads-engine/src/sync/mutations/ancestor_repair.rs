@@ -4,7 +4,6 @@
 use std::borrow::Cow;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
@@ -16,7 +15,7 @@ use super::stale_levels::{StaleLevels, report_older_group_keys};
 use super::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
 use super::workflows::{ContainerMutationContext, rekey_container};
 use super::workflows_move_recite::{finish_repaired_ancestors, rotation_changed_ids};
-use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 
 /// Returns `true` when the leaf container in `projection` carries at least one
 /// direct grant (`carriesDirectGrant` in `shareAncestorRepair.ts`).
@@ -36,20 +35,13 @@ pub fn carries_direct_grant(projection: ContainerProjectionWire<'_>) -> bool {
 /// # Errors
 /// Returns [`SyncError::ContainerKekRepairInaccessible`], [`SyncError::Protocol`],
 /// or an HTTP/storage error.
-pub fn projection_with_current_ancestors<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn projection_with_current_ancestors<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     container_id: &str,
     initial_projection: Value,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Value, SyncError> {
     let projection = ports
         .accept_held(Cow::Owned(initial_projection), ctx)?
         .into_owned();
@@ -66,19 +58,12 @@ where
 /// The verified `projection` of a folder with all keys on its path current, for a new key
 /// or new content in the folder. Refuses if one of them stays outdated. Returns `None`,
 /// and sends nothing, if they are current already.
-pub(crate) fn projection_for_wrapping<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(crate) fn projection_for_wrapping<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     projection: ContainerProjectionWire<'_>,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<Option<Value>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Option<Value>, SyncError> {
     let stale = StaleLevels::of(ports.storage, projection, ctx.group_policies)?;
     if stale.container_ids.is_empty() {
         return Ok(None);
@@ -130,20 +115,13 @@ pub(in crate::sync) enum RotationLeaf {
 }
 
 /// `projection` with keys on its path current before a rotation.
-pub(in crate::sync) fn projection_for_rotation<'p, S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(in crate::sync) fn projection_for_rotation<'p, P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     projection: Cow<'p, Value>,
     leaf: RotationLeaf,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<Cow<'p, Value>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Cow<'p, Value>, SyncError> {
     let proj_wire = ContainerProjectionWire::from_wire(&projection);
     if leaf == RotationLeaf::RenewLeaf {
         let stale = StaleLevels::of(ports.storage, proj_wire, ctx.group_policies)?;
@@ -201,21 +179,14 @@ where
 }
 
 /// [`repair_projection_ancestors`] for a verified copy that this device holds.
-pub(crate) fn repair_held_projection<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(crate) fn repair_held_projection<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     container_id: &str,
     mut projection: Value,
     purpose: RepairPurpose,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Value, SyncError> {
     let known = StaleLevels::of(
         ports.storage,
         ContainerProjectionWire::from_wire(&projection),
@@ -245,21 +216,14 @@ enum InaccessiblePolicy {
     Refuse,
 }
 
-fn repair_projection_ancestors<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn repair_projection_ancestors<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     container_id: &str,
     mut projection: Value,
     purpose: RepairPurpose,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<(Value, Vec<String>), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(Value, Vec<String>), SyncError> {
     let mut repaired_set = StringSet::new();
     let mut repaired_order = Vec::new();
     let mut changed_ids = Vec::new();
@@ -359,20 +323,13 @@ fn extend_unique(dst: &mut Vec<String>, ids: Vec<String>) {
 /// # Errors
 /// Returns [`SyncError::ContainerKekRepairInaccessible`] if a stale level cannot
 /// be repaired by this caller, or [`SyncError`] on HTTP/storage/crypto failure.
-pub fn repair_document_ancestors_standalone<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn repair_document_ancestors_standalone<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     doc_projection: DocumentProjectionWire<'_>,
     explicit_container_ids: Option<&[String]>,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<Vec<String>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Vec<String>, SyncError> {
     let mut targets =
         StaleDocumentFolders::of(ports.storage, doc_projection, ctx.group_policies)?.linked;
     targets.extend(explicit_container_ids.into_iter().flatten().cloned());

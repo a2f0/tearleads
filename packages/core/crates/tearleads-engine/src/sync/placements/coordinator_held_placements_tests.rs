@@ -26,6 +26,7 @@ use crate::sync::tests::sync_container_test_helpers::DynamicMockHttp;
 use crate::sync::tests::sync_realtime_tests::MockWs;
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::sync::transport::coordinator_types::SyncStepReport;
+use crate::sync::transport::lane_ports::Ports;
 use crate::test_support::{FixedClock, TestRng};
 
 const LANE: &str = "held:placements";
@@ -122,7 +123,7 @@ fn work(
 ) -> (Vec<String>, Vec<SyncStepReport>) {
     let mut http = DynamicMockHttp::new(answer);
     let (mut ws, mut blobs) = (MockWs::new(), MemoryBlobStore::new());
-    let mut deps = SyncEngineDeps {
+    let mut deps: SyncEngineDeps<'_, Ports<_, _, _, _, _>, _, _> = SyncEngineDeps {
         storage: &mut device.world.db,
         http: &mut http,
         ws: &mut ws,

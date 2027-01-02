@@ -1,9 +1,7 @@
 //! Lane execution and realtime-effect dispatch for
 //! [`crate::sync::transport::coordinator::SyncEngine`].
 
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
-};
+use tearleads_client::ports::{StoragePort, WebSocketPort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
@@ -29,6 +27,7 @@ use crate::sync::transport::coordinator_types::{
     AttachmentSyncTarget, DocumentSyncTarget, SyncEngineDeps, SyncEngineLifecycle,
     SyncLaneExecutor, SyncLanePorts, load_interest_nodes,
 };
+use crate::sync::transport::lane_ports::PortTypes;
 use crate::sync::trust::auth::{
     AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
 };
@@ -42,21 +41,16 @@ impl SyncEngine {
     /// # Errors
     /// Returns [`SyncError`] if logged out, on auth failure, or on actor mismatch
     /// against `config().user_id`.
-    pub fn authenticate<S, H, W, B, C, K, R>(
+    pub fn authenticate<P: PortTypes, W, B>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         signing_public_key: &[u8],
         signing_secret_key: &[u8],
         options: &AuthenticateOptions<'_>,
     ) -> Result<AuthenticatedSession, SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         self.ensure_active()?;
         if let Some(requested_user_id) = options.user_id
@@ -89,18 +83,13 @@ impl SyncEngine {
     ///
     /// # Errors
     /// Returns [`SyncError`] if server logout fails (engine still transitions to `LoggedOut`).
-    pub fn logout<S, H, W, B, C, K, R>(
+    pub fn logout<P: PortTypes, W, B>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
     ) -> Result<(), SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         if self.lifecycle() == SyncEngineLifecycle::LoggedOut {
             return Ok(());
@@ -123,41 +112,31 @@ impl SyncEngine {
     ///
     /// # Errors
     /// Returns [`SyncError`] if logged out or on HTTP, verification, or rollback failure.
-    pub fn sync_principal<S, H, W, B, C, K, R>(
+    pub fn sync_principal<P: PortTypes, W, B>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         req: &PrincipalPolicySyncRequest<'_>,
     ) -> Result<PrincipalPolicySyncOutcome, SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         self.ensure_active()?;
         let mut client = self.http_client(deps.http, deps.clock)?;
         sync_principal_policy(deps.storage, &mut client, req)
     }
 
-    pub(in crate::sync) fn execute_admitted_lane<S, H, W, B, C, K, R, E>(
+    pub(in crate::sync) fn execute_admitted_lane<P: PortTypes, W, B, E>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         executor: &mut E,
         admitted: &AdmittedLane,
         now_iso: &str,
     ) -> Result<bool, SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
+        E: SyncLaneExecutor<P, B> + ?Sized,
     {
         match &admitted.kind {
             SyncLaneKind::ContainerParent { parent_id } => {
@@ -237,23 +216,18 @@ impl SyncEngine {
         }
     }
 
-    fn execute_attachment_lane<S, H, W, B, C, K, R, E>(
+    fn execute_attachment_lane<P: PortTypes, W, B, E>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         executor: &mut E,
         local_id: &str,
         document_id: &str,
         now_iso: &str,
     ) -> Result<bool, SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
+        E: SyncLaneExecutor<P, B> + ?Sized,
     {
         if self.is_document_keys_org_blocked(deps.storage, local_id, document_id)? {
             return Ok(false);
@@ -283,20 +257,15 @@ impl SyncEngine {
         Ok(true)
     }
 
-    fn execute_parent_lane<S, H, W, B, C, K, R>(
+    fn execute_parent_lane<P: PortTypes, W, B>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         parent_id: Option<&str>,
         now_iso: &str,
     ) -> Result<(bool, bool), SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         // Fail closed on ALL lanes (including root) until pause rows have been read.
         // Once read, the root lane (`parent_id: None`) stays runnable even when an
@@ -390,17 +359,12 @@ impl SyncEngine {
         Ok((true, invalidate_caches))
     }
 
-    pub(in crate::sync) fn declare_interest<S, H, W, B, C, K, R>(
+    pub(in crate::sync) fn declare_interest<P: PortTypes, W, B>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
     ) where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         let ready = self.is_tree_ready();
         match load_interest_nodes(deps.storage)
@@ -411,20 +375,15 @@ impl SyncEngine {
         }
     }
 
-    fn execute_document_lane<S, H, W, B, C, K, R>(
+    fn execute_document_lane<P: PortTypes, W, B>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         container_id: &str,
         now_iso: &str,
     ) -> Result<bool, SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         if self.is_container_org_blocked(deps.storage, container_id)? {
             return Ok(false);

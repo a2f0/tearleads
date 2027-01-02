@@ -2,14 +2,14 @@
 //! document upload orchestration for [`super::runner_online`].
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_core::canonical::StringMap;
 
 use crate::blobs::BlobStorePort;
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
+use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef, PortTypes};
 
 use super::SeedError;
 use super::container_metadata::{
@@ -61,23 +61,18 @@ struct FolderGrantTarget<'a> {
     projection: &'a mut Value,
 }
 
-pub(super) fn seed_folders_online<S, B, H, HA, C, R, K, A>(
-    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
+pub(super) fn seed_folders_online<P: PortTypes, B, HA, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
     folders: &[ContinuityFolder],
     scope: FolderTreeScope<'_>,
     resolver: &OnlineAccountResolver<'_>,
-    grants: &mut OnlineFolderGrantState<'_, '_, '_, HA, K>,
+    grants: &mut OnlineFolderGrantState<'_, '_, '_, HA, P::Clock>,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
     for (folder_idx, folder) in folders.iter().enumerate() {
@@ -147,8 +142,8 @@ where
     Ok(())
 }
 
-fn seed_folder_documents_online<S, B, H, C, R, K, A>(
-    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
+fn seed_folder_documents_online<P: PortTypes, B, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
     folder: &ContinuityFolder,
     folder_id: &str,
     folder_doc_total: usize,
@@ -157,12 +152,7 @@ fn seed_folder_documents_online<S, B, H, C, R, K, A>(
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
     let docs_iter = folder
@@ -204,21 +194,16 @@ where
     Ok(())
 }
 
-fn apply_online_folder_grants<S, H, HA, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn apply_online_folder_grants<P: PortTypes, HA>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     target: &mut FolderGrantTarget<'_>,
-    grants: &mut OnlineFolderGrantState<'_, '_, '_, HA, K>,
+    grants: &mut OnlineFolderGrantState<'_, '_, '_, HA, P::Clock>,
     input: &mut SeedContinuityOnlineInput<'_>,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let Some((admin_client, roster_ctx)) = grants.roster_opt.as_mut() else {
         return Ok(());
@@ -295,22 +280,15 @@ where
     )
 }
 
-fn apply_owner_user_grants<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn apply_owner_user_grants<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     target: &mut FolderGrantTarget<'_>,
     owner_user_grants: &[(&str, super::spec::SeedFolderAccess)],
     group_policies_by_name: &StringMap<GroupPrincipalPolicyRef>,
     roster_ctx: &mut RosterProvisioningContext<'_>,
     input: &mut SeedContinuityOnlineInput<'_>,
     report: &mut SeedContinuityOnlineReport,
-) -> Result<(), SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(), SeedError> {
     for &(contact_id, access) in owner_user_grants {
         let member = report
             .roster
@@ -350,22 +328,15 @@ where
     Ok(())
 }
 
-fn ensure_online_folder<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn ensure_online_folder<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     folder: &ContinuityFolder,
     parent_id: &str,
     group_policies_by_name: &StringMap<GroupPrincipalPolicyRef>,
     input: &mut SeedContinuityOnlineInput<'_>,
     warmed_signers: &mut Option<crate::sync::WriterKeyMap>,
     report: &mut SeedContinuityOnlineReport,
-) -> Result<Option<(String, Value)>, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Option<(String, Value)>, SeedError> {
     let merged_policies =
         merge_group_policies_with_named(input.mutation_ctx.group_policies, group_policies_by_name);
     let effective_ctx = ContainerMutationContext {

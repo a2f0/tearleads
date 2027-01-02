@@ -14,7 +14,7 @@
 use std::borrow::Cow;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::list_synced_containers_below;
 use tearleads_client::repos::local_sync_notices::record_folders_left_out;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
@@ -36,44 +36,10 @@ use crate::sync::mutations::{
     ContainerMutationContext, GroupPrincipalPolicyRef, ancestor_projection, is_forbidden_error,
     path_container_ids,
 };
+use crate::sync::mutations::{PortTypes, SyncLanePorts};
 use crate::sync::projections::deletion::{FolderDeletions, missing_deletion_proof};
 use crate::sync::projections::{query_container_writer_projections, query_containers_or_deletions};
 use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
-
-/// Host I/O ports required by [`renew_returned_ancestor`].
-pub struct RenewAncestorPorts<
-    'a,
-    'c,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-> {
-    /// Local client SQLite storage port.
-    pub storage: &'a mut S,
-    /// Authenticated sync HTTP client.
-    pub client: &'a mut SyncHttpClient<'c, H, K>,
-    /// Bulk symmetric/PQC crypto port.
-    pub crypto: &'a C,
-    /// Cryptographic RNG port.
-    pub rng: &'a mut R,
-    /// Held projection citations accumulated across queries in this pass.
-    pub held: &'a mut HeldProjectionCitations,
-}
-
-impl<S, H, K, C, R> std::fmt::Debug for RenewAncestorPorts<'_, '_, S, H, K, C, R>
-where
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RenewAncestorPorts").finish_non_exhaustive()
-    }
-}
 
 /// What the server has of the folders that a change rewrites. Nothing has verified it.
 #[derive(Debug, Default)]
@@ -264,20 +230,13 @@ fn key_epoch_before<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP, crypto, verification, or storage failure.
-pub fn renew_returned_ancestor<S, H, K, C, R>(
-    ports: &mut RenewAncestorPorts<'_, '_, S, H, K, C, R>,
+pub fn renew_returned_ancestor<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     folder: &VerifiedWriterProjection,
     index: usize,
     before_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<bool, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<bool, SyncError> {
     let raw = folder.as_value();
     let path = path_container_ids(raw);
     let (Some(id), Some(target)) = (path.get(index), ancestor_projection(raw, index)) else {
@@ -296,17 +255,15 @@ where
     let keks_before = known_keks.len();
     let repaired = (|| {
         let accepted = before_ctx
-            .accept_held(ports.storage, ports.client, ports.held, Cow::Owned(target))?
+            .accept_held(
+                ports.storage,
+                ports.client,
+                ports.held_citations,
+                Cow::Owned(target),
+            )?
             .into_owned();
-        let mut lane_ports = crate::sync::mutations::SyncLanePorts::new(
-            ports.storage,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            ports.held,
-        );
         repair_held_projection(
-            &mut lane_ports,
+            ports,
             id,
             accepted,
             RepairPurpose::RenewAncestor,

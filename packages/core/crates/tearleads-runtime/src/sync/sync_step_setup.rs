@@ -100,15 +100,15 @@ impl WasmSyncRuntime {
             let mut http = StepHttpPort::capture();
             let mut blobs = HostBlobStore::new(host);
             let clock = FixedClock(host.now_ms());
-            let mut deps = SyncEngineDeps {
-                storage: &mut storage,
-                http: &mut http,
-                ws: &mut ws,
-                blob_store: &mut blobs,
-                crypto: &PureRustBulkCrypto,
-                clock: &clock,
-                rng: &mut rng,
-            };
+            let mut deps = SyncEngineDeps::new(
+                &mut storage,
+                &mut http,
+                &mut ws,
+                &mut blobs,
+                &PureRustBulkCrypto,
+                &clock,
+                &mut rng,
+            );
             let _ = self.engine.on_local_tree_hydrated(&mut deps);
             let (ws_state, ws_effects) = ws.into_parts();
             self.driver

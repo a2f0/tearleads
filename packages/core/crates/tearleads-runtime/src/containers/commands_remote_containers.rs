@@ -23,7 +23,7 @@ pub(crate) use crate::containers::commands_remote_containers_parse::{
     ContainerMutationOp, ContainerMutationSpec,
 };
 use crate::containers::commands_remote_containers_rotate::{execute_revoke, revoke_person};
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostPorts, HostRng, HostStoragePort};
 use crate::org::groups::commands_remote_org_group_keys::open_missing_group_keys;
 use crate::sync::sync_effects::StepHttpPort;
 
@@ -118,15 +118,7 @@ pub(crate) struct MutationCacheUpdate {
 pub(crate) use tearleads_engine::sync::mutations::path_container_ids;
 
 /// The engine with the host's ports, for a change that may have to read people again.
-pub(crate) type HostMutationPorts<'a, 'c, 's, 'r, H> = MutationPorts<
-    'a,
-    'c,
-    HostStoragePort<'s, H>,
-    StepHttpPort,
-    FixedClock,
-    PureRustBulkCrypto,
-    HostRng<'r, H>,
->;
+pub(crate) type HostMutationPorts<'a, 'c, 's, 'r, H> = MutationPorts<'a, 'c, HostPorts<'s, 'r, H>>;
 
 pub(crate) struct ContainerMutationExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) storage: &'a mut HostStoragePort<'s, H>,
@@ -148,14 +140,14 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     let exec = ctx.executor.ok_or_else(|| {
         SyncError::protocol("a folder can be read only with installed sync credentials")
     })?;
-    let mut ports = MutationPorts {
+    let mut ports = MutationPorts::new(
         exec,
-        storage: ctx.storage,
-        client: ctx.client,
-        crypto: &PureRustBulkCrypto,
-        rng: ctx.rng,
-        held: ctx.held,
-    };
+        ctx.storage,
+        ctx.client,
+        &PureRustBulkCrypto,
+        ctx.rng,
+        ctx.held,
+    );
     match &spec.op {
         ContainerMutationOp::ShareWithPerson { .. } => {
             share_with_person(&mut ports, spec, refused, now_iso)

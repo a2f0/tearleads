@@ -3,7 +3,7 @@
 //! refetch-and-retry, and verified `systemSlotTaken` parent-lane adoption.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::container_roles::find_container_role_claim;
 use tearleads_client::repos::containers::list_child_containers;
 use tearleads_core::canonical::StringMap;
@@ -15,7 +15,8 @@ use crate::sync::document_write::{DocumentCreateAck, create_document_on_server};
 use crate::sync::error::HttpStatusError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationContext, ContainerProjectionWire, DocumentCreatePlan, projection_for_wrapping,
+    ContainerMutationContext, ContainerProjectionWire, DocumentCreatePlan, PortTypes,
+    projection_for_wrapping,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{
@@ -161,14 +162,8 @@ pub(in crate::seed) fn adopt_taken_system_slot<
 /// Refetches a container's verified projection (warming newly enrolled pinned
 /// device signers) after a `409` stale conflict, repairing stale ancestor KEKs
 /// via [`projection_for_wrapping`] when `repair_ancestors` is set.
-pub(in crate::seed) fn refresh_container_projection_after_stale<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(in crate::seed) fn refresh_container_projection_after_stale<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     container_id: &str,
     repair_ancestors: bool,
     ctx: &ContainerMutationContext<'_>,
@@ -201,14 +196,8 @@ pub(in crate::seed) fn refresh_container_projection_after_stale<
 /// Builds a signed `POST /documents` plan for `target` in `container_proj`,
 /// repairing stale folder KEKs on the path via [`projection_for_wrapping`] if
 /// [`build_seeded_document_create_plan`] reports [`SyncError::ContainerKekRepairRequired`].
-pub(in crate::seed) fn build_create_plan_with_kek_repair<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(in crate::seed) fn build_create_plan_with_kek_repair<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     container_proj: &mut Value,
     target: &SeededDocCreateTarget<'_>,
     ctx: &ContainerMutationContext<'_>,
@@ -259,14 +248,8 @@ pub(in crate::seed) fn build_create_plan_with_kek_repair<
 /// Builds and submits `POST /documents` for a seeded document, repairing stale
 /// folder KEKs on demand and retrying bounded `409` stale-state conflicts after
 /// refetching the target container's verified projection.
-pub(in crate::seed) fn create_seeded_document_with_recovery<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(in crate::seed) fn create_seeded_document_with_recovery<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     container_id: &str,
     mut container_proj: Value,
     target: &SeededDocCreateTarget<'_>,
@@ -333,14 +316,8 @@ pub(in crate::seed) fn create_seeded_document_with_recovery<
 
 /// Recovers an existing container on `409 AlreadyExists` or
 /// `409 { systemSlotTaken: true }` during [`crate::seed::container_metadata::create_or_fetch_named_container`].
-pub(in crate::seed) fn recover_named_container_conflict<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(in crate::seed) fn recover_named_container_conflict<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     expected_parent_id: Option<&str>,
     target: &crate::seed::container_metadata::NamedContainerTarget<'_>,
     system_slot_taken: bool,

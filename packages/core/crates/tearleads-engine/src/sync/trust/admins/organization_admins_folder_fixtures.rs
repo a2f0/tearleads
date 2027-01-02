@@ -42,7 +42,7 @@ use crate::sync::mutations::wraps::{
     build_container_group_wrap, build_container_parent_wrap, build_container_user_wrap,
 };
 use crate::sync::mutations::{
-    AccessEventSignInput, DocumentCreatePlan, GroupPrincipalPolicyRef,
+    AccessEventSignInput, DocumentCreatePlan, GroupPrincipalPolicyRef, SyncLanePorts,
     build_container_key_epoch_json, derive_container_manifest_from_state,
     derive_document_link_set_manifest_from_state, sign_access_event,
 };
@@ -380,7 +380,7 @@ impl Install {
             .with_pull_only(pull_only);
         let result = run_step_machine_blocking(
             &mut self.lane,
-            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut SyncLanePorts::new(
                 &mut self.db,
                 &mut authed_mock_client(&mut http, &CLOCK),
                 &PureRustBulkCrypto,

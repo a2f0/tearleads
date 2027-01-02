@@ -22,7 +22,7 @@ use crate::sync::mutations::projection_verify::parse::{
     ContainerProjectionWire, ManifestBundleSliceWire,
 };
 use crate::sync::mutations::{
-    ContainerCreatePlan, ContainerShareRecipient, build_container_share_plan,
+    ContainerCreatePlan, ContainerShareRecipient, SyncLanePorts, build_container_share_plan,
     derive_container_manifest_from_state, plan_carried_descendant_rekeys, rekey_container,
     unwrap_container_kek_path_for_mutation, verify_container_writer_projection,
 };
@@ -219,13 +219,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     let mut http_unused = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     {
         let mut cu = authed_mock_client(&mut http_unused, &env.clock);
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(
-            &mut env.db,
-            &mut cu,
-            &crypto,
-            &mut rng,
-            &mut env.held,
-        );
+        let mut lane = SyncLanePorts::new(&mut env.db, &mut cu, &crypto, &mut rng, &mut env.held);
         assert!(matches!(
             rekey_container(
                 &mut lane,
@@ -242,13 +236,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
         DynamicMockHttp::new(move |_| encode_container_query_response(&[&fr_replay]));
     {
         let mut cr = authed_mock_client(&mut http_replay, &env.clock);
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(
-            &mut env.db,
-            &mut cr,
-            &crypto,
-            &mut rng,
-            &mut env.held,
-        );
+        let mut lane = SyncLanePorts::new(&mut env.db, &mut cr, &crypto, &mut rng, &mut env.held);
         assert!(matches!(
             replay_move(
                 &mut lane,
@@ -293,7 +281,7 @@ fn assert_forged_carried_and_missing_grant_history_refused(
     let mut cc = authed_mock_client(&mut http_carried, clock);
     assert!(matches!(
         plan_carried_descendant_rekeys(
-            &mut crate::sync::mutations::CarriedRekeyPorts::new(db, &mut cc, &crypto, rng, held),
+            &mut SyncLanePorts::new(db, &mut cc, &crypto, rng, held),
             &primary,
             &["ctr-child".to_owned()],
             ctx,
@@ -306,7 +294,7 @@ fn assert_forged_carried_and_missing_grant_history_refused(
     let mut cc_self = authed_mock_client(&mut http_self, clock);
     assert!(matches!(
         plan_carried_descendant_rekeys(
-            &mut crate::sync::mutations::CarriedRekeyPorts::new(
+            &mut SyncLanePorts::new(
                 db,
                 &mut cc_self,
                 &crypto,

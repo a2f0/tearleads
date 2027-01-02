@@ -31,6 +31,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use crate::sync::SyncError;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::run_step_machine_blocking;
 
@@ -79,13 +80,7 @@ impl DefaultSyncLaneExecutor {
             document_id: params.document_id.to_owned(),
             trust_manifest_json: params.trust_manifest_json.map(ToOwned::to_owned),
         });
-        let mut ports = crate::sync::mutations::SyncLanePorts::new(
-            storage,
-            client,
-            crypto,
-            rng,
-            held_citations,
-        );
+        let mut ports = SyncLanePorts::new(storage, client, crypto, rng, held_citations);
         run_step_machine_blocking(self, &mut ports, params.now_iso, |deps, incoming| {
             machine.step(deps, incoming)
         })

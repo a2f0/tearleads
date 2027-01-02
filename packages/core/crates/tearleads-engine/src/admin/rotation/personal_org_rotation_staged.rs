@@ -2,12 +2,10 @@
 //! for [`super::personal_org_rotation_remat`].
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::StringSet;
 
-use super::personal_org_rotation::{
-    PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
-};
+use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_acks::{
     CommittedRotationResponse, SignedPolicyRequest, VerifiedRotationProjection,
 };
@@ -31,6 +29,7 @@ use crate::sync::mutations::{
     ContainerMutationContext, MAX_STAGED_CARRIED_REKEYS, build_container_rekey_plan,
     parse_descendant_rekeys_required,
 };
+use crate::sync::mutations::{PortTypes, SyncLanePorts};
 use crate::sync::projections::deletion::ProvenDeletions;
 
 const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
@@ -54,19 +53,12 @@ struct CompoundPolicySubmit<'a> {
     requests: Vec<Value>,
 }
 
-fn resign_stale_personal_entries<S, H, K, R, C>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+fn resign_stale_personal_entries<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     ctx: &ContainerMutationContext<'_>,
     to_resign: &[String],
     plan_state: &mut RekeyPlanState,
-) -> Result<Vec<(String, Value)>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<Vec<(String, Value)>, SyncError> {
     let none = StringSet::new();
     let refreshed = fetch_verified_projections(
         ports,
@@ -116,17 +108,8 @@ where
     Ok(to_upload)
 }
 
-struct PersonalPolicyStageDriver<
-    'a,
-    'p,
-    'c,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: ?Sized,
-    C: ?Sized,
-> {
-    ports: &'a mut RotationPorts<'p, 'c, S, H, K, R, C>,
+struct PersonalPolicyStageDriver<'a, 'p, 'c, P: PortTypes> {
+    ports: &'a mut SyncLanePorts<'p, 'c, P>,
     actor: &'a PersonalOrgRotationActor<'a>,
     scope: &'a PrincipalMutationJournalScope,
     group_id: PrincipalId<'a>,
@@ -138,20 +121,12 @@ struct PersonalPolicyStageDriver<
     effects: &'a mut PersonalOrgRotationEffects,
 }
 
-impl<'c, S, H, K, R, C> PolicyStageDriver<'c>
-    for PersonalPolicyStageDriver<'_, '_, 'c, S, H, K, R, C>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
-    type Http = H;
-    type Clock = K;
+impl<'c, P: PortTypes> PolicyStageDriver<'c> for PersonalPolicyStageDriver<'_, '_, 'c, P> {
+    type Http = P::Http;
+    type Clock = P::Clock;
     type Outcome = JournalSubmitOutcome;
 
-    fn sync_client_mut(&mut self) -> &mut SyncHttpClient<'c, H, K> {
+    fn sync_client_mut(&mut self) -> &mut SyncHttpClient<'c, P::Http, P::Clock> {
         self.ports.client
     }
 
@@ -248,20 +223,13 @@ where
     Ok(outcome)
 }
 
-pub(super) fn submit_with_carried_rekeys<S, H, K, R, C>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+pub(super) fn submit_with_carried_rekeys<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     ctx: &ContainerMutationContext<'_>,
     mut input: CarriedRekeySubmitInput<'_>,
     plan_state: &mut RekeyPlanState,
     effects: &mut PersonalOrgRotationEffects,
-) -> Result<CommittedRotationResponse, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<CommittedRotationResponse, SyncError> {
     let scope = build_rotation_journal_scope(
         ports.client.api_origin(),
         input.organization_id.as_str(),

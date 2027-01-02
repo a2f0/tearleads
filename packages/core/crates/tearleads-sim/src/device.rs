@@ -40,15 +40,15 @@ use crate::server_ws::SimWebSocketPort;
 
 macro_rules! device_deps {
     ($dev:expr) => {
-        SyncEngineDeps {
-            storage: &mut $dev.db,
-            http: &mut $dev.http,
-            ws: &mut $dev.ws,
-            blob_store: &mut $dev.blob_store,
-            crypto: &$dev.crypto,
-            clock: &$dev.clock,
-            rng: &mut $dev.rng,
-        }
+        SyncEngineDeps::new(
+            &mut $dev.db,
+            &mut $dev.http,
+            &mut $dev.ws,
+            &mut $dev.blob_store,
+            &$dev.crypto,
+            &$dev.clock,
+            &mut $dev.rng,
+        )
     };
 }
 

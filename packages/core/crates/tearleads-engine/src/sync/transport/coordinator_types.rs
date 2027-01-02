@@ -23,6 +23,7 @@ use crate::sync::deletions::purge_standing::is_refused_deletion;
 use crate::sync::ids::DocumentId;
 use crate::sync::transport::coordinator_lanes::SyncLaneKind;
 pub use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::transport::lane_ports::{PortTypes, Ports};
 use crate::sync::transport::realtime_interest::InterestContainerNode;
 use crate::sync::transport::signed_reads::{SignedReadOutcome, SignedReadStep};
 
@@ -79,33 +80,24 @@ pub struct SyncEngineConfig {
 }
 
 /// Borrowed host I/O ports passed into each imperative [`crate::sync::transport::coordinator::SyncEngine`] call.
-pub struct SyncEngineDeps<'a, S, H, W, B, C, K, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    W: WebSocketPort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+pub struct SyncEngineDeps<'a, P: PortTypes, W: ?Sized, B: ?Sized> {
     /// Local SQLite persistence port.
-    pub storage: &'a mut S,
+    pub storage: &'a mut P::Storage,
     /// HTTP transport port.
-    pub http: &'a mut H,
+    pub http: &'a mut P::Http,
     /// Realtime WebSocket port.
     pub ws: &'a mut W,
     /// Local encrypted blob store port.
     pub blob_store: &'a mut B,
     /// Bulk AES-256-GCM / SHA-256 crypto port.
-    pub crypto: &'a C,
+    pub crypto: &'a P::Crypto,
     /// Deterministic wall-clock port.
-    pub clock: &'a K,
+    pub clock: &'a P::Clock,
     /// Cryptographic RNG port.
-    pub rng: &'a mut R,
+    pub rng: &'a mut P::Rng,
 }
 
-impl<S, H, W, B, C, K, R> std::fmt::Debug for SyncEngineDeps<'_, S, H, W, B, C, K, R>
+impl<'a, S, H, W, B, C, K, R> SyncEngineDeps<'a, Ports<S, H, C, K, R>, W, B>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -115,6 +107,30 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    /// Bundles borrowed host ports for one call.
+    #[inline]
+    pub const fn new(
+        storage: &'a mut S,
+        http: &'a mut H,
+        ws: &'a mut W,
+        blob_store: &'a mut B,
+        crypto: &'a C,
+        clock: &'a K,
+        rng: &'a mut R,
+    ) -> Self {
+        Self {
+            storage,
+            http,
+            ws,
+            blob_store,
+            crypto,
+            clock,
+            rng,
+        }
+    }
+}
+
+impl<P: PortTypes, W: ?Sized, B: ?Sized> std::fmt::Debug for SyncEngineDeps<'_, P, W, B> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SyncEngineDeps").finish_non_exhaustive()
     }
@@ -176,22 +192,14 @@ impl<'a> AttachmentSyncTarget<'a> {
 
 /// Callback interface executed when [`crate::sync::transport::coordinator::SyncEngine::step`]
 /// admits a `DocumentSync` or `AttachmentSync` lane.
-pub trait SyncLaneExecutor<S, H, B, C, K, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+pub trait SyncLaneExecutor<P: PortTypes, B: BlobStorePort + ?Sized> {
     /// Executes one pull/push/tail-settlement pass for `target`.
     ///
     /// # Errors
     /// Returns [`SyncError`] on sync failure (triggers lane-local backoff & attention code).
     fn sync_document(
         &mut self,
-        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        ports: SyncLanePorts<'_, '_, P>,
         target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError>;
 
@@ -202,7 +210,7 @@ where
     /// Returns [`SyncError`] on sync failure.
     fn check_doubtful_deletions(
         &mut self,
-        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        ports: SyncLanePorts<'_, '_, P>,
         target: crate::sync::transport::false_deletions::DoubtfulCheckTarget<'_>,
     ) -> Result<(), SyncError> {
         self.sync_document(
@@ -223,7 +231,7 @@ where
     /// Returns [`SyncError`] if the local database fails.
     fn read_signed_state(
         &mut self,
-        _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        _ports: SyncLanePorts<'_, '_, P>,
         step: &mut SignedReadStep,
         _now_iso: &str,
     ) -> Result<SignedReadOutcome, SyncError> {
@@ -239,7 +247,7 @@ where
     /// Returns [`SyncError`] on attachment sync failure.
     fn sync_attachments(
         &mut self,
-        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        ports: SyncLanePorts<'_, '_, P>,
         blob_store: &mut B,
         target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError>;

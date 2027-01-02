@@ -3,15 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
 use super::granted_folders::report_returned_folders;
-use super::personal_org_rotation::{
-    PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
-};
+use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_acks::{
     CommittedAckContext, GroupSummaryRead, SignedPolicyRequest, VerifiedRotationProjection,
     persist_committed_acks,
@@ -42,6 +40,7 @@ use crate::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
     GroupPrincipalPolicyRef,
 };
+use crate::sync::mutations::{PortTypes, SyncLanePorts};
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::recipient_checkpoints::extract_member_identities;
 use crate::sync::{SyncError, hex_lower};
@@ -295,20 +294,13 @@ fn policies_with_target(
 ///
 /// Does not commit the group if it can give up grants of deleted folders, and returns these.
 /// Its policy has to be signed again without them.
-pub(super) fn commit_rotated_group_with_rekeys<S, H, K, R, C>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+pub(super) fn commit_rotated_group_with_rekeys<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     actor: &PersonalOrgRotationActor<'_>,
     trust: &ResolvedRotationTrust,
     input: CommitRotatedGroupInput<'_>,
     effects: &mut PersonalOrgRotationEffects,
-) -> Result<StringSet, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<StringSet, SyncError> {
     let author = author_of(actor, input.organization_id);
     let sink = std::cell::RefCell::default();
     let ctx = ContainerMutationContext {

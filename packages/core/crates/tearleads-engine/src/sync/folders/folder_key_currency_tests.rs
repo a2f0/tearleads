@@ -10,7 +10,7 @@ use tearleads_core::hash::sha256_bytes;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::{
-    MoveMode, create_container, move_container, rebase_container_writer_projection,
+    MoveMode, SyncLanePorts, create_container, move_container, rebase_container_writer_projection,
     rekey_container, revoke_container,
 };
 use crate::sync::tests::sync_container_query_helpers::share_container_with_writer;
@@ -235,13 +235,7 @@ fn bob_gets_no_key_of_a_new_folder() {
         let sent = case.run(lane, &server, |l| {
             let author = l.exec.author_for_organization("org-1");
             let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
-            let mut lane = crate::sync::mutations::SyncLanePorts::new(
-                l.db,
-                l.client,
-                &PureRustBulkCrypto,
-                l.rng,
-                l.held,
-            );
+            let mut lane = SyncLanePorts::new(l.db, l.client, &PureRustBulkCrypto, l.rng, l.held);
             let spec = crate::sync::mutations::CreateContainerSpec {
                 container_id: Some("ctr-new"),
                 metadata_document_id: Some("meta-new"),
@@ -310,7 +304,7 @@ fn change_key(
     let aes = &PureRustBulkCrypto;
     let author = l.exec.author_for_organization("org-1");
     let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
-    let mut lane = crate::sync::mutations::SyncLanePorts::new(l.db, l.client, aes, l.rng, l.held);
+    let mut lane = SyncLanePorts::new(l.db, l.client, aes, l.rng, l.held);
     let deep_wire = crate::sync::mutations::ContainerProjectionWire::from_wire(deep);
     match op {
         "revoke" => revoke_container(&mut lane, deep_wire, "user", "bob", &ctx, keks).map(drop),

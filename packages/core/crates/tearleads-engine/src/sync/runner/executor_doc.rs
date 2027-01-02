@@ -3,27 +3,20 @@
 //! [`crate::sync::transport::http::SyncHttpClient`] so `DefaultSyncLaneExecutor` (native/live-API
 //! parity) and `tearleads-engine-wasm` share the same step-machine path.
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-
 use crate::sync::SyncError;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::doc::step_doc::DocumentSyncStepMachine;
 use crate::sync::steps::step_http::run_step_machine_blocking;
 use crate::sync::transport::coordinator_types::{DocumentSyncTarget, SyncLanePorts};
+use crate::sync::transport::lane_ports::PortTypes;
 
 pub(in crate::sync) const MAX_STATE_STALE_RETRIES: u32 = 3;
 
 /// Executes one complete `DocumentSync` lane pass by driving
 /// [`DocumentSyncStepMachine`] synchronously over `ports.client`.
-pub(in crate::sync) fn execute_document_sync<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
->(
+pub(in crate::sync) fn execute_document_sync<P: PortTypes>(
     exec: &mut DefaultSyncLaneExecutor,
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    ports: &mut SyncLanePorts<'_, '_, P>,
     target: DocumentSyncTarget<'_>,
 ) -> Result<(), SyncError> {
     let mut machine = DocumentSyncStepMachine::new(

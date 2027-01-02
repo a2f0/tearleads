@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
@@ -16,7 +16,7 @@ use super::stale_levels::StaleLevels;
 use super::workflows::{ContainerMutationContext, RotatedContainerResult, submit_rotation_plan};
 use crate::sync::crawl::places::places_parse::parse_signed_child_projection_places;
 use crate::sync::crawl::signed_places::assert_signed_child_place_is_known;
-use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 
 /// Outcome of [`move_container`].
 #[derive(Debug)]
@@ -44,21 +44,14 @@ pub enum MoveMode {
 /// # Errors
 /// Returns [`SyncError`] on path depth limit, cycle/root/system refusal, HTTP
 /// error, ack mismatch, or SQLite persistence failure.
-pub fn move_container<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn move_container<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     source_projection: ContainerProjectionWire<'_>,
     dest_projection: ContainerProjectionWire<'_>,
     mode: MoveMode,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<MovedContainerOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<MovedContainerOutcome, SyncError> {
     let mut src = ports.accept_held(Cow::Borrowed(source_projection.as_raw()), ctx)?;
     let mut dst = ports.accept_held(Cow::Borrowed(dest_projection.as_raw()), ctx)?;
     let signer = &ctx.author.signer_user_id;

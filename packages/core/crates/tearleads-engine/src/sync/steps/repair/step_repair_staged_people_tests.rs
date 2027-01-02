@@ -16,7 +16,9 @@ use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, au
 use crate::test_support::{FixedClock, TestRng};
 
 use super::{Mode, StagedRepairTree, Trace, build_staged_repair_tree_from, make_repair_http};
-use crate::sync::mutations::{ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS};
+use crate::sync::mutations::{
+    ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS, SyncLanePorts,
+};
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_chains::TrustedUserChainHistory;
@@ -93,7 +95,7 @@ fn run_people_step(
     let mut warmed = StringSet::new();
     let res = run_step_machine_blocking(
         &mut fx.exec,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut fx.tree.world.db,
             &mut authed_mock_client(&mut http, &clock),
             &PureRustBulkCrypto,

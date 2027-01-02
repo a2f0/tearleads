@@ -69,15 +69,15 @@ pub struct LiveClient {
 macro_rules! with_deps {
     ($self:ident, |$deps:ident| $body:expr) => {{
         let (db, blobs) = $self.store.split_mut();
-        let mut $deps = SyncEngineDeps {
-            storage: db,
-            http: &mut $self.http,
-            ws: &mut $self.ws,
-            blob_store: blobs,
-            crypto: &$self.crypto,
-            clock: &$self.clock,
-            rng: &mut $self.rng,
-        };
+        let mut $deps = SyncEngineDeps::new(
+            db,
+            &mut $self.http,
+            &mut $self.ws,
+            blobs,
+            &$self.crypto,
+            &$self.clock,
+            &mut $self.rng,
+        );
         $body
     }};
 }
@@ -125,15 +125,8 @@ impl LiveClient {
 
         {
             let (db, blobs) = store.split_mut();
-            let mut deps = SyncEngineDeps {
-                storage: db,
-                http: &mut http,
-                ws: &mut ws,
-                blob_store: blobs,
-                crypto: &crypto,
-                clock: &clock,
-                rng: &mut rng,
-            };
+            let mut deps =
+                SyncEngineDeps::new(db, &mut http, &mut ws, blobs, &crypto, &clock, &mut rng);
             let _authed = engine
                 .authenticate(
                     &mut deps,

@@ -18,6 +18,7 @@ use crate::sync::tests::sync_container_query_helpers::{
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client,
 };
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 use super::{CLOCK, Repaired};
 
@@ -111,7 +112,7 @@ fn repair_step_while(
     let mut warmed = StringSet::new();
     let result = run_step_machine_blocking(
         lane,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             storage,
             &mut authed_mock_client(&mut http, &CLOCK),
             &PureRustBulkCrypto,

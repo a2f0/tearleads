@@ -18,7 +18,9 @@ use crate::admin::policy_types::{
 };
 use crate::sync::hex_lower;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget};
+use crate::sync::mutations::{
+    GroupPrincipalPolicyRef, PortTypes, SyncLanePorts, UserEncryptionTarget,
+};
 use crate::sync::validate_path_segment;
 
 use super::SeedError;
@@ -397,20 +399,13 @@ pub struct FolderUserGrantRequest<'a> {
 ///
 /// # Errors
 /// Returns [`SeedError`] if the user target is invalid or `share_container` fails.
-pub fn grant_folder_user_online<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn grant_folder_user_online<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     state: &mut RosterOnlineMutationState<'_>,
     request: &FolderUserGrantRequest<'_>,
     folder_projection: &mut Value,
     roster_ctx: &RosterProvisioningContext<'_>,
-) -> Result<bool, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<bool, SeedError> {
     if folder_user_grant_already_held(
         request.existing_grants,
         request.folder_id,

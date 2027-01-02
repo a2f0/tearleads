@@ -2,7 +2,7 @@
 //! auto-flush (port of `deviceRemovalRotation.ts`).
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     clear_pending_personal_org_rotation, get_pending_personal_org_rotation,
     get_user_device_enrollment,
@@ -10,11 +10,11 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
+pub use super::personal_org_rotation_acks::OrgRotationContext;
 use super::personal_org_rotation_acks::{
     GroupRotationState, GroupRotationTarget, GroupSummaryRead, PersonalRotationRun,
     RotationProgress, should_rotate_group,
 };
-pub use super::personal_org_rotation_acks::{OrgRotationContext, RotationPorts};
 use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_remat::is_rotation_pending;
 use super::personal_org_rotation_trust::{
@@ -33,6 +33,7 @@ use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
     is_stage_overtaken_conflict,
 };
+use crate::sync::mutations::{PortTypes, SyncLanePorts};
 
 /// Authenticated signing & unwrap credentials for rotating a personal organization.
 pub struct PersonalOrgRotationActor<'a> {
@@ -147,18 +148,11 @@ fn finish_personal_outcome(
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, verification refusal, or storage error.
-pub fn rotate_personal_org_after_device_removal<S, H, K, R, C>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+pub fn rotate_personal_org_after_device_removal<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     params: &OrgRotationContext<'_>,
     min_user_key_epoch: Option<u64>,
-) -> Result<PersonalOrgRotationOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<PersonalOrgRotationOutcome, SyncError> {
     let organization_id = params.organization_id;
     let org_id_str = organization_id.as_str();
     let now_epoch_ms = i64::try_from(params.now_ms).unwrap_or(i64::MAX);
@@ -260,19 +254,12 @@ where
     }
 }
 
-fn execute_selected_personal_rotations<S, H, K, R, C>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+fn execute_selected_personal_rotations<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     run: &mut PersonalRotationRun<'_>,
     mut selected: SelectedPersonalRotations,
     progress: &mut RotationProgress,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<(), SyncError> {
     if selected.rotate_admins {
         rotate_one_personal_group(
             ports,
@@ -356,18 +343,11 @@ where
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, verification refusal, or storage error.
-pub fn flush_pending_personal_org_rotation<S, H, K, R, C>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+pub fn flush_pending_personal_org_rotation<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     params: &OrgRotationContext<'_>,
     explicit_current_key_epoch: Option<u64>,
-) -> Result<PendingPersonalOrgRotationFlushOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<PendingPersonalOrgRotationFlushOutcome, SyncError> {
     let api_origin = ports.client.api_origin().to_owned();
     let current_key_epoch = if let Some(ep) = explicit_current_key_epoch {
         ep
