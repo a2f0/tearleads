@@ -41,6 +41,7 @@ use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 pub(super) const FOLDER_QUERY: &str = "/containers/writer-projections/query";
 
@@ -281,7 +282,7 @@ impl Device {
         let mut step = ContainerRestorationStep::new(paused_org_ids, "shown".to_owned());
         let outcome = run_step_machine_blocking(
             &mut self.lane,
-            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut SyncLanePorts::new(
                 &mut self.db,
                 &mut authed_mock_client(&mut http, &FixedClock(2_000)),
                 &PureRustBulkCrypto,

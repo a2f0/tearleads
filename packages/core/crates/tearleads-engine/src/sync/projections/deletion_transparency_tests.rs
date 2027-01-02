@@ -6,13 +6,14 @@ use tearleads_client::ports::{HttpPort, HttpRequest};
 use tearleads_core::canonical::StringMap;
 
 use super::{
-    ALICE_, CAROL_, DynamicMockHttp, FolderDeletionProvePorts, FolderDeletions,
-    HeldProjectionCitations, ProvenDeletions, PureRustBulkCrypto, SUB, SplitMixRng, SyncError,
-    UsedHeldCitations, World, authed_mock_client, deleted_by, make_ctx, signer_keys_for,
+    ALICE_, CAROL_, DynamicMockHttp, FolderDeletions, HeldProjectionCitations, ProvenDeletions,
+    PureRustBulkCrypto, SUB, SplitMixRng, SyncError, UsedHeldCitations, World, authed_mock_client,
+    deleted_by, make_ctx, signer_keys_for,
 };
 use crate::sync::transparency_gate::{
     KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER, transparency_gate_tests::setup_log,
 };
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::test_support::FixedClock;
 
 #[test]
@@ -47,13 +48,13 @@ fn deletion_proof_enforces_client_transparency_manifest_for_unknown_signer() {
     let id = proof["containerId"].as_str().unwrap().to_owned();
     let mut rng = SplitMixRng(0xDE3);
     let mut held = HeldProjectionCitations::default();
-    let mut del_ports = FolderDeletionProvePorts {
-        storage: &mut world.db,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held: &mut held,
-    };
+    let mut del_ports = SyncLanePorts::new(
+        &mut world.db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
     let err = FolderDeletions::new(vec![(id.clone(), proof)], UsedHeldCitations::default())
         .prove(&mut del_ports, &ctx, None, &mut proven)
         .expect_err("unknown deletion signer without transparencyProof must be refused");

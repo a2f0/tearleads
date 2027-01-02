@@ -37,13 +37,13 @@ use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::document_pull::WriterKeyIdentity;
 use tearleads_engine::sync::hex_lower;
-use tearleads_engine::sync::mutations::ContainerShareRecipient;
 use tearleads_engine::sync::mutations::workflows::{
     create_container, rekey_container, share_container,
 };
 use tearleads_engine::sync::mutations::workflows_move_recite::{
     MoveMode, MovedContainerOutcome, move_container,
 };
+use tearleads_engine::sync::mutations::{ContainerShareRecipient, SyncLanePorts};
 
 use self::harness::{LiveClient, NOW_ISO, load_provision_data};
 
@@ -177,7 +177,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+        let mut lane = SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,
@@ -221,7 +221,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+        let mut lane = SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,
@@ -255,7 +255,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+        let mut lane = SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,
@@ -292,7 +292,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+        let mut lane = SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,
@@ -405,7 +405,7 @@ fn create_child(
         .unwrap();
     let ctx = alice.executor.mutation_context(&NOW_ISO);
     let mut known = alice.executor.known_container_keks().clone();
-    let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+    let mut lane = SyncLanePorts::new(
         alice.store.db_mut(),
         &mut client,
         &alice.crypto,

@@ -11,6 +11,7 @@ import type {
   ForgeryInterceptorState,
 } from "./engineDeviceTypes";
 import { encryptAndSignForgedUpdate } from "./forgeOutgoingUpdateCrypto";
+import { readField, readNum, readStr } from "./recordFields";
 
 export type { ForgedSpanEntry, ForgeryInterceptorState };
 
@@ -21,20 +22,6 @@ export function createForgeryInterceptorState(): ForgeryInterceptorState {
     forgedByUpdateId: new Map(),
     groupMemberEnvelopes: [],
   };
-}
-
-function readField(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
-}
-
-function readStr(obj: Record<string, unknown>, key: string): string | null {
-  const val = obj[key];
-  return typeof val === "string" && val.length > 0 ? val : null;
-}
-
-function readNum(obj: Record<string, unknown>, key: string): number | null {
-  const val = obj[key];
-  return typeof val === "number" && Number.isSafeInteger(val) ? val : null;
 }
 
 function recordContainerKeks(
@@ -76,16 +63,21 @@ function recordContentKeyBundle(
   });
 }
 
+/** The results that carry a projection, each with it. */
+function projectedResults(results: ReadonlyArray<unknown>) {
+  return results.filter(isPlainObject).flatMap((item) => {
+    const projection = readField(item, "projection");
+    return isPlainObject(projection) ? [{ item, projection }] : [];
+  });
+}
+
 function recordDocumentProjectionResults(
   state: ForgeryInterceptorState,
   results: ReadonlyArray<unknown>,
 ): void {
-  for (const item of results) {
-    if (!isPlainObject(item)) continue;
-    const proj = readField(item, "projection");
-    if (!isPlainObject(proj)) continue;
-    recordContentKeyBundle(state, readField(proj, "contentKeyBundle"));
-    const paths = readField(proj, "authorizingContainerPaths");
+  for (const { projection } of projectedResults(results)) {
+    recordContentKeyBundle(state, readField(projection, "contentKeyBundle"));
+    const paths = readField(projection, "authorizingContainerPaths");
     if (!Array.isArray(paths)) continue;
     for (const path of paths) {
       if (isPlainObject(path)) {
@@ -99,11 +91,8 @@ function recordContainerProjectionResults(
   state: ForgeryInterceptorState,
   results: ReadonlyArray<unknown>,
 ): void {
-  for (const item of results) {
-    if (!isPlainObject(item)) continue;
-    const proj = readField(item, "projection");
-    if (!isPlainObject(proj)) continue;
-    recordContainerKeks(state, readField(proj, "containerKeks"));
+  for (const { item, projection } of projectedResults(results)) {
+    recordContainerKeks(state, readField(projection, "containerKeks"));
     const metaDoc = readField(item, "metadataDocument");
     if (isPlainObject(metaDoc)) {
       recordContentKeyBundle(state, readField(metaDoc, "contentKeyBundle"));
@@ -154,35 +143,39 @@ export function recordGroupPolicyResponseForForgery(
   }
 }
 
+/** Opens a wrapped key with the first secret key that fits it. */
+async function tryUnwrapKey(
+  wrap: Record<string, unknown>,
+  fingerprintField: string,
+  secretKeys: ReadonlyArray<Uint8Array>,
+): Promise<Uint8Array | null> {
+  const keyFingerprint = readStr(wrap, fingerprintField);
+  const kemCipherText = readStr(wrap, "kemCipherText");
+  const wrappedKey = readStr(wrap, "wrappedKey");
+  if (!keyFingerprint || !kemCipherText || !wrappedKey) return null;
+  const entry = {
+    kemCipherText: base64ToBytes(kemCipherText),
+    keyFingerprint,
+    wrappedKey: base64ToBytes(wrappedKey),
+  };
+  for (const secretKey of secretKeys) {
+    try {
+      return await unwrapDek([entry], secretKey);
+    } catch {
+      // Try next secret key.
+    }
+  }
+  return null;
+}
+
 async function unwrapGroupSecretKeys(
   state: ForgeryInterceptorState,
   userSecretKeys: ReadonlyArray<Uint8Array>,
 ): Promise<Uint8Array[]> {
   const out: Uint8Array[] = [];
   for (const env of state.groupMemberEnvelopes) {
-    const keyFingerprint = readStr(env, "memberKeyFingerprint");
-    const kemCipherText = readStr(env, "kemCipherText");
-    const wrappedKey = readStr(env, "wrappedKey");
-    if (!keyFingerprint || !kemCipherText || !wrappedKey) continue;
-    for (const secretKey of userSecretKeys) {
-      try {
-        out.push(
-          await unwrapDek(
-            [
-              {
-                kemCipherText: base64ToBytes(kemCipherText),
-                keyFingerprint,
-                wrappedKey: base64ToBytes(wrappedKey),
-              },
-            ],
-            secretKey,
-          ),
-        );
-        break;
-      } catch {
-        // Try next secret key.
-      }
-    }
+    const key = await tryUnwrapKey(env, "memberKeyFingerprint", userSecretKeys);
+    if (key) out.push(key);
   }
   return out;
 }
@@ -195,23 +188,7 @@ async function tryUnwrapDirectWrap(
   if (recipientKind !== "user" && recipientKind !== "group") {
     return null;
   }
-  const keyFingerprint = readStr(wrap, "recipientKeyFingerprint");
-  const kemCipherText = readStr(wrap, "kemCipherText");
-  const wrappedKey = readStr(wrap, "wrappedKey");
-  if (!keyFingerprint || !kemCipherText || !wrappedKey) return null;
-  const entry = {
-    kemCipherText: base64ToBytes(kemCipherText),
-    keyFingerprint,
-    wrappedKey: base64ToBytes(wrappedKey),
-  };
-  for (const secretKey of directSecretKeys) {
-    try {
-      return await unwrapDek([entry], secretKey);
-    } catch {
-      // Try next secret key.
-    }
-  }
-  return null;
+  return tryUnwrapKey(wrap, "recipientKeyFingerprint", directSecretKeys);
 }
 
 async function tryUnwrapParentWrap(

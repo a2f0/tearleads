@@ -37,7 +37,7 @@ use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::SyncError;
 use crate::sync::mutations::{
-    ContainerCreatePlan, ContainerShareRecipient, GroupPrincipalPolicyRef,
+    ContainerCreatePlan, ContainerShareRecipient, GroupPrincipalPolicyRef, Ports, SyncLanePorts,
     rebase_container_writer_projection, share_container,
 };
 use crate::sync::proj::projection_cache_stale_tests::document_in;
@@ -416,7 +416,7 @@ pub(in crate::sync) fn read_folders(
     let mut warmed = StringSet::new();
     run_step_machine_blocking(
         lane,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             db,
             &mut authed_mock_client(http, &CLOCK),
             &PureRustBulkCrypto,
@@ -437,7 +437,7 @@ pub(in crate::sync) fn share_from_the_page(
     folder: &Value,
     recipient: &ContainerShareRecipient<'_>,
 ) -> Result<(), SyncError> {
-    let mut ports = MutationPorts {
+    let mut ports: MutationPorts<'_, '_, Ports<_, _, _, _, _>> = MutationPorts {
         exec: lane,
         storage: db,
         client: &mut authed_mock_client(http, &CLOCK),
@@ -448,7 +448,7 @@ pub(in crate::sync) fn share_from_the_page(
     ports.retry_with_current(SIGNED_AT, |ports| {
         let ctx = ports.exec.mutation_context(SIGNED_AT);
         share_container(
-            &mut crate::sync::mutations::SyncLanePorts::new(
+            &mut SyncLanePorts::new(
                 ports.storage,
                 ports.client,
                 ports.crypto,

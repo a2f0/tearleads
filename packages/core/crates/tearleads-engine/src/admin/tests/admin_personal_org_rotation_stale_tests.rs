@@ -19,16 +19,15 @@ use super::admin_personal_org_rotation_tests::{
     DeviceActorMaterial, build_user_keys_map, remove_device, run_flush, setup_with_admin_grants,
 };
 use crate::admin::member_key_look::UnfinishedKeyLook;
-use crate::admin::personal_org_rotation::{
-    OrgRotationContext, PersonalOrgRotationActor, RotationPorts,
-};
+use crate::admin::personal_org_rotation::{OrgRotationContext, PersonalOrgRotationActor};
 use crate::admin::policy_types::PrincipalGrantEntry;
 use crate::admin::shared_org_rotation::rotate_stale_shared_org_groups;
 use crate::auth::device_enrollment::RootKeyMaterial;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::{
-    ContainerShareRecipient, GroupPrincipalPolicyRef, rebase_container_writer_projection,
+    ContainerShareRecipient, GroupPrincipalPolicyRef, SyncLanePorts,
+    rebase_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::share_container_to;
@@ -108,13 +107,7 @@ fn rotate(
     let clock = FixedClock(NOW_MS);
     let mut client = super::test_admin_client(http, &clock, ALICE, "tok");
     let mut held = HeldProjectionCitations::default();
-    let mut ports = RotationPorts {
-        storage: db,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng,
-        held: &mut held,
-    };
+    let mut ports = SyncLanePorts::new(db, &mut client, &PureRustBulkCrypto, rng, &mut held);
     rotate_stale_shared_org_groups(
         &mut ports,
         &mut UnfinishedKeyLook::default(),

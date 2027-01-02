@@ -14,7 +14,7 @@ use tearleads_engine::seed::{ContainerDisplayTarget, push_created_container_disp
 use tearleads_engine::sync::document_push::DocumentPushOutcome;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::mutations::create_container;
+use tearleads_engine::sync::mutations::{SyncLanePorts, create_container};
 use tearleads_host::account_store::NativeAccountStore;
 use zeroize::Zeroizing;
 
@@ -146,7 +146,7 @@ where
             &trust_scope,
             env.now_iso,
         );
-        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+        let mut lane = SyncLanePorts::new(
             env.store.db_mut(),
             env.client,
             &crypto,

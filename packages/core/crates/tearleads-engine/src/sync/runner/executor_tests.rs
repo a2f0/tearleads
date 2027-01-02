@@ -37,6 +37,7 @@ use crate::sync::transport::coordinator::{
     AttachmentSyncTarget, DocumentSyncTarget, SyncLaneExecutor, SyncLanePorts,
 };
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::Ports;
 
 struct UnusedHttp(VecDeque<HttpResponse>);
 impl HttpPort for UnusedHttp {
@@ -131,21 +132,11 @@ fn executor_refuses_sync_and_attachments_for_terminally_purged_document() {
     let mut held = HeldProjectionCitations::default();
 
     let doc_err = <DefaultSyncLaneExecutor as SyncLaneExecutor<
-        NativeSqliteConnection,
-        UnusedHttp,
+        Ports<NativeSqliteConnection, UnusedHttp, PureRustBulkCrypto, FixedClock, TestRng>,
         MemoryBlobStore,
-        PureRustBulkCrypto,
-        FixedClock,
-        TestRng,
     >>::sync_document(
         &mut exec,
-        SyncLanePorts {
-            storage: &mut storage,
-            client: &mut client,
-            crypto: &crypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-        },
+        SyncLanePorts::new(&mut storage, &mut client, &crypto, &mut rng, &mut held),
         DocumentSyncTarget {
             app_kind: "note",
             local_id: "local-1",
@@ -158,13 +149,7 @@ fn executor_refuses_sync_and_attachments_for_terminally_purged_document() {
 
     let att_err = exec
         .sync_attachments(
-            SyncLanePorts {
-                storage: &mut storage,
-                client: &mut client,
-                crypto: &crypto,
-                rng: &mut rng,
-                held_citations: &mut held,
-            },
+            SyncLanePorts::new(&mut storage, &mut client, &crypto, &mut rng, &mut held),
             &mut blobs,
             AttachmentSyncTarget {
                 local_id: "local-1",

@@ -14,7 +14,7 @@ use crate::sync::document_pull::{
 };
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::ContainerMutationContext;
+use crate::sync::mutations::{ContainerMutationContext, PortTypes};
 use crate::sync::{SyncError, build_document_write_authorizations_for_updates, draw_new_row_salt};
 
 use super::SeedError;
@@ -301,19 +301,12 @@ fn extract_first_accepted_writer(
         .map(str::to_owned)
 }
 
-pub(super) fn pull_remote_container_metadata<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn pull_remote_container_metadata<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     target: &ContainerMetadataPullTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<(Option<String>, Option<String>), SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(Option<String>, Option<String>), SeedError> {
     let _ = pull_and_apply_verified_doc_pages(
         lane.storage,
         lane.client,

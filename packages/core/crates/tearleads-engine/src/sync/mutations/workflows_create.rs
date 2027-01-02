@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
@@ -34,7 +34,7 @@ use crate::sync::documents::document_push_seed::{
 };
 use crate::sync::ids::DocumentId;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 
 /// Output of [`create_container`].
 pub struct CreatedContainerResult {
@@ -79,20 +79,13 @@ tearleads_core::debug_fields! { CreateContainerSpec<'_> { container_id, .. } }
 /// # Errors
 /// Returns [`SyncError`] on ancestor repair refusal, HTTP error, ack mismatch,
 /// or SQLite persistence failure.
-pub fn create_container<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn create_container<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     parent_projection: Value,
     spec: &CreateContainerSpec<'_>,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<CreatedContainerResult, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<CreatedContainerResult, SyncError> {
     let parent = ports
         .accept_held(Cow::Owned(parent_projection), ctx)?
         .into_owned();

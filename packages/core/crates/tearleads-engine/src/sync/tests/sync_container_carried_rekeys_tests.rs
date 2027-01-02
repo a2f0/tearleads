@@ -19,9 +19,9 @@ use crate::sync::SyncError;
 use crate::sync::mutations::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
     CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ContainerShareRecipient,
-    MAX_STAGED_CARRIED_REKEYS, VerifiedWriterProjection, build_metadata_document_create_plan,
-    parse_descendant_rekeys_required, plan_carried_descendant_rekeys, rekey_container,
-    share_container,
+    MAX_STAGED_CARRIED_REKEYS, SyncLanePorts, VerifiedWriterProjection,
+    build_metadata_document_create_plan, parse_descendant_rekeys_required,
+    plan_carried_descendant_rekeys, rekey_container, share_container,
 };
 use crate::test_support::{FixedClock, TestRng};
 
@@ -80,13 +80,7 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
     let mut client = authed_mock_client(&mut http, &env.clock);
 
     let rotated = rekey_container(
-        &mut crate::sync::mutations::SyncLanePorts::new(
-            &mut env.db,
-            &mut client,
-            &crypto,
-            &mut rng,
-            &mut env.held,
-        ),
+        &mut SyncLanePorts::new(&mut env.db, &mut client, &crypto, &mut rng, &mut env.held),
         crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
         None,
         &ctx,
@@ -134,7 +128,7 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
         .map(|i| format!("ctr-d-{i}"))
         .collect();
     let cap_err = plan_carried_descendant_rekeys(
-        &mut crate::sync::mutations::CarriedRekeyPorts::new(db, client, crypto, rng, held),
+        &mut SyncLanePorts::new(db, client, crypto, rng, held),
         &primary_plan,
         &too_many,
         ctx,
@@ -154,13 +148,7 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
         let mut http = DynamicMockHttp::new(move |_| encode_container_query_response(&[&served]));
         let mut mock_client = authed_mock_client(&mut http, clock);
         let refused = plan_carried_descendant_rekeys(
-            &mut crate::sync::mutations::CarriedRekeyPorts::new(
-                db,
-                &mut mock_client,
-                crypto,
-                rng,
-                held,
-            ),
+            &mut SyncLanePorts::new(db, &mut mock_client, crypto, rng, held),
             &primary_plan,
             &[required.to_owned()],
             ctx,
@@ -237,7 +225,7 @@ fn descendant_409_parser_and_share_target_mismatch_refused() {
     let mut client = authed_mock_client(&mut http_noop, &env.clock);
     assert!(matches!(
         share_container(
-            &mut crate::sync::mutations::SyncLanePorts::new(
+            &mut SyncLanePorts::new(
                 &mut env.db,
                 &mut client,
                 &crypto,
@@ -288,13 +276,7 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
     {
         let mut c = authed_mock_client(&mut http_403, &env.clock);
         let err = plan_carried_descendant_rekeys(
-            &mut crate::sync::mutations::CarriedRekeyPorts::new(
-                &mut env.db,
-                &mut c,
-                &crypto,
-                &mut rng,
-                &mut env.held,
-            ),
+            &mut SyncLanePorts::new(&mut env.db, &mut c, &crypto, &mut rng, &mut env.held),
             &root_v2,
             &["ctr-mid".to_owned()],
             &ctx,
@@ -325,13 +307,7 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
     });
     let mut c_share = authed_mock_client(&mut http_share_409, &env.clock);
     let share_ack = share_container(
-        &mut crate::sync::mutations::SyncLanePorts::new(
-            &mut env.db,
-            &mut c_share,
-            &crypto,
-            &mut rng,
-            &mut env.held,
-        ),
+        &mut SyncLanePorts::new(&mut env.db, &mut c_share, &crypto, &mut rng, &mut env.held),
         "ctr-root",
         root.writer_projection,
         &ContainerShareRecipient::User {

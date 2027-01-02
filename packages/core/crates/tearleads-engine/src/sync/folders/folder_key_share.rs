@@ -4,7 +4,6 @@
 //! folder still says that a removed device opens its key.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
 use crate::sync::folders::folder_key_parse::{
     FolderShareProjection, projection_leaf_names_older_key,
@@ -16,6 +15,7 @@ use crate::sync::steps::repair::step_recipient_refresh::{
 };
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
+use crate::sync::transport::lane_ports::PortTypes;
 use crate::sync::transport::verified_read::as_contradiction;
 use crate::sync::trust::people_with_newer_keys::AskedPeopleEvent;
 use crate::sync::trust::recipient_checkpoints::Recipient;
@@ -68,14 +68,7 @@ fn without_a_key(
     }
 }
 
-impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+impl<P: PortTypes> MutationPorts<'_, '_, P> {
     /// The folder `container_id` with a new key, if `projection` names an older key of
     /// `user` than this one. That copy may be unverified. It is shared as it is if it names
     /// none, and also if the folder got no key but `projection.lowers_access()` holds.

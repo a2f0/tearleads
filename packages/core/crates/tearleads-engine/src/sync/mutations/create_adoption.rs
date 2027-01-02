@@ -2,7 +2,7 @@
 //! conflict adoption, `#3946` system-slot hold, and permanent 4xx parking.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, get_container_tombstone,
 };
@@ -30,7 +30,7 @@ use crate::sync::crawl::places::places_parse::parse_signed_child_projection_plac
 use crate::sync::crawl::refuted_roles::fetch_and_verify_destination;
 use crate::sync::crawl::signed_places::would_wait_for_signed_child_place;
 use crate::sync::step_recipient_refresh::MutationPorts;
-use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 
 const CODE_CONTAINER_ALREADY_EXISTS: &str = "container_already_exists";
 const CODE_SYSTEM_SLOT_EXISTS: &str = "container_system_slot_exists";
@@ -129,20 +129,13 @@ fn prepare_create_replay<S: StoragePort + ?Sized>(
     })
 }
 
-fn fetch_or_prime_parent_projection<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn fetch_or_prime_parent_projection<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     target_container_id: &str,
     allow_cached: bool,
     child_id: Option<&str>,
     now_iso: &str,
-) -> Result<(Value, bool), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(Value, bool), SyncError> {
     if allow_cached
         && let Some(cached) = ports
             .exec
@@ -173,20 +166,13 @@ where
     Ok((proj, false))
 }
 
-fn submit_container_create<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn submit_container_create<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     parent_org_id: &str,
     container: &ContainerRecord,
     parent_proj: ContainerProjectionWire<'_>,
     now_iso: &str,
-) -> Result<CreatedContainerResult, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<CreatedContainerResult, SyncError> {
     let author = ports.exec.author_for_organization(parent_org_id);
     ports.retry_with_current_in(Some(parent_org_id), now_iso, |ports| {
         // The attempt before may have shown that the parent has changed.
@@ -260,19 +246,12 @@ fn settle_created_container<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] only on transient network/5xx/storage failures.
-pub fn replay_container_create_intent<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub fn replay_container_create_intent<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     intent: &LocalIntentRecord,
     adopt_hydrated: bool,
     now_iso: &str,
-) -> Result<ContainerCreateReplayOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
     let (container, parent_org_id) =
         match prepare_create_replay(ports.storage, intent, adopt_hydrated, now_iso)? {
             CreateReplayPrep::Outcome(outcome) => return Ok(outcome),
@@ -348,20 +327,13 @@ where
     }
 }
 
-fn handle_create_replay_error<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn handle_create_replay_error<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     container: &ContainerRecord,
     intent: &LocalIntentRecord,
     err: SyncError,
     now_iso: &str,
-) -> Result<ContainerCreateReplayOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
     match err {
         SyncError::HttpStatus(ref http)
             if http.status == 409

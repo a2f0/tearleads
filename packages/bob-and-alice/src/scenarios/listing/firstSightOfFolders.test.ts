@@ -68,11 +68,12 @@ async function appearsAfterFailedPolicyReads(
   text: string,
   status: number,
 ): Promise<Device> {
-  const fresh = await current.newDevice(user);
   let failing = true;
-  fresh.transport.overrideResponses(
-    ({ path }) => isOrganizationPolicyRead(path),
-    () => (failing ? new Response("Unavailable", { status }) : null),
+  const [fresh] = await current.newPreparedDevice(user, ({ transport }) =>
+    transport.overrideResponses(
+      ({ path }) => isOrganizationPolicyRead(path),
+      () => (failing ? new Response("Unavailable", { status }) : null),
+    ),
   );
   await goOnline(fresh);
   await until(() => policyReads(fresh) > 0, `a policy read with ${status}`);

@@ -312,8 +312,14 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".to_owned(),
             updated_at: "2026-01-01T00:00:00Z".to_owned(),
         };
-        assert_eq!(rt.record_refused_move_retry(&move_intent, 20_000), 20_100);
-        assert_eq!(rt.record_refused_move_retry(&move_intent, 20_100), 20_300);
+        assert_eq!(
+            rt.record_refused_move_retry(&move_intent, 20_000, None),
+            20_100
+        );
+        assert_eq!(
+            rt.record_refused_move_retry(&move_intent, 20_100, None),
+            20_300
+        );
 
         assert_control_ok(
             &mut state,

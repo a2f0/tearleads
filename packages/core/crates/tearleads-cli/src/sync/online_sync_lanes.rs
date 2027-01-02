@@ -11,6 +11,7 @@ use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::false_deletions::DeletionCheckOutcome;
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::mutations::{PortTypes, Ports, SyncLanePorts};
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
 
 use crate::error::CliError;
@@ -23,30 +24,20 @@ use crate::online_sync_refusals::{
 const CONTAINER_PROJECTION_BATCH_SIZE: usize = 24;
 
 /// Borrowed storage, HTTP client, bulk crypto, and RNG ports for [`CliSyncSession`] lanes.
-pub(crate) struct CliSyncPorts<
-    'a,
-    'c,
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-> {
-    pub(crate) storage: &'a mut S,
-    pub(crate) client: &'a mut SyncHttpClient<'c, H, K>,
-    pub(crate) crypto: &'a C,
-    pub(crate) rng: &'a mut R,
+pub(crate) struct CliSyncPorts<'a, 'c, P: PortTypes> {
+    pub(crate) storage: &'a mut P::Storage,
+    pub(crate) client: &'a mut SyncHttpClient<'c, P::Http, P::Clock>,
+    pub(crate) crypto: &'a P::Crypto,
+    pub(crate) rng: &'a mut P::Rng,
 }
 
-impl<
-    'a,
-    'c,
+impl<'a, 'c, S, H, K, C, R> CliSyncPorts<'a, 'c, Ports<S, H, C, K, R>>
+where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
-> CliSyncPorts<'a, 'c, S, H, K, C, R>
 {
     pub(crate) fn new(
         storage: &'a mut S,
@@ -110,20 +101,13 @@ impl CliSyncSession {
     /// Verifies container projections, unwraps container KEKs, and pulls
     /// container metadata documents (`display_name`, `icon`) via the shared
     /// [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`] step machine.
-    pub(crate) fn sync_containers_and_metadata<S, H, K, C, R>(
+    pub(crate) fn sync_containers_and_metadata<P: PortTypes>(
         &mut self,
-        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
+        ports: &mut CliSyncPorts<'_, '_, P>,
         containers: &[ContainerRecord],
         now_iso: &str,
         deadline: Option<Instant>,
-    ) -> Result<(BTreeMap<String, Value>, BTreeSet<String>), CliError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<(BTreeMap<String, Value>, BTreeSet<String>), CliError> {
         let out = self.sync_containers_and_metadata_with_refusals(
             ports, containers, now_iso, deadline, false,
         )?;
@@ -133,21 +117,14 @@ impl CliSyncSession {
     /// Variant of [`Self::sync_containers_and_metadata`] that can skip folders
     /// failing cryptographic/integrity verification when `continue_on_refusal`
     /// is set, recording each refusal while continuing to verify the rest.
-    pub(crate) fn sync_containers_and_metadata_with_refusals<S, H, K, C, R>(
+    pub(crate) fn sync_containers_and_metadata_with_refusals<P: PortTypes>(
         &mut self,
-        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
+        ports: &mut CliSyncPorts<'_, '_, P>,
         containers: &[ContainerRecord],
         now_iso: &str,
         deadline: Option<Instant>,
         continue_on_refusal: bool,
-    ) -> Result<ContainerBatchSyncOutcome, CliError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<ContainerBatchSyncOutcome, CliError> {
         let mut out = ContainerBatchSyncOutcome::default();
         for chunk in containers.chunks(CONTAINER_PROJECTION_BATCH_SIZE) {
             for (idx, ctr) in chunk.iter().enumerate() {
@@ -181,22 +158,15 @@ impl CliSyncSession {
         Ok(out)
     }
 
-    fn sync_one_container_in_chunk<S, H, K, C, R>(
+    fn sync_one_container_in_chunk<P: PortTypes>(
         &mut self,
-        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
+        ports: &mut CliSyncPorts<'_, '_, P>,
         chunk: &[ContainerRecord],
         idx: usize,
         ctr: &ContainerRecord,
         now_iso: &str,
         continue_on_refusal: bool,
-    ) -> Result<(Value, bool), CliError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<(Value, bool), CliError> {
         let Some(mut meta_doc_id) = ctr.metadata_document_id.clone().filter(|s| !s.is_empty())
         else {
             let proj = self.verify_container_fallback(
@@ -372,26 +342,19 @@ impl CliSyncSession {
     }
 
     /// Pulls one document in read-only mode (no push of queued local edits).
-    pub(crate) fn pull_single_document<S, H, K, C, R>(
+    pub(crate) fn pull_single_document<P: PortTypes>(
         &mut self,
-        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
+        ports: &mut CliSyncPorts<'_, '_, P>,
         local_id: &str,
         document_id: &str,
         now_iso: &str,
-    ) -> Result<DocumentSyncPassOutcome, CliError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<DocumentSyncPassOutcome, CliError> {
         if get_document_purge_checkpoint(ports.storage, document_id)?.is_some() {
             return Ok(DocumentSyncPassOutcome::TerminallyPurged);
         }
         self.executor
             .sync_document_with_prefetch(
-                &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
+                &mut SyncLanePorts::new(
                     ports.storage,
                     ports.client,
                     ports.crypto,
@@ -414,23 +377,16 @@ impl CliSyncSession {
 
     /// Syncs one document (pushing queued local edits and pulling remote updates)
     /// via [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`].
-    pub(crate) fn sync_single_document<S, H, K, C, R>(
+    pub(crate) fn sync_single_document<P: PortTypes>(
         &mut self,
-        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
+        ports: &mut CliSyncPorts<'_, '_, P>,
         local_id: &str,
         document_id: &str,
         now_iso: &str,
-    ) -> Result<DocumentSyncPassOutcome, CliError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<DocumentSyncPassOutcome, CliError> {
         self.executor
             .sync_document_with_prefetch(
-                &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
+                &mut SyncLanePorts::new(
                     ports.storage,
                     ports.client,
                     ports.crypto,

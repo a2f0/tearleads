@@ -7,8 +7,8 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::{
-    ContainerShareRecipient, UserEncryptionTarget, rebase_container_writer_projection,
-    share_container,
+    ContainerShareRecipient, SyncLanePorts, UserEncryptionTarget,
+    rebase_container_writer_projection, share_container,
 };
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::test_support::TestRng;
@@ -59,7 +59,7 @@ pub(super) fn share_at(
     };
     let aes = &PureRustBulkCrypto;
     share_container(
-        &mut crate::sync::mutations::SyncLanePorts::new(l.db, l.client, aes, l.rng, l.held),
+        &mut SyncLanePorts::new(l.db, l.client, aes, l.rng, l.held),
         id,
         held,
         &recipient,

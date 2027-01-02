@@ -2,7 +2,6 @@
 //! `POST /documents/{id}/unlink`) over verified container/document projections.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
 #[path = "document_link_set_attachments.rs"]
 pub(in crate::sync) mod attachments;
@@ -47,6 +46,7 @@ use crate::sync::ids::{ContainerId, DocumentId, ManifestHash, OrganizationId};
 use crate::sync::mutations::DocumentProjectionWire;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::PortTypes;
 use crate::sync::trust::recipient_checkpoints::Recipient;
 use crate::sync::validate_path_segment;
 
@@ -83,20 +83,13 @@ pub(in crate::sync) struct PreparedLinkSetSubmission {
     pub(in crate::sync) primed_projection: VerifiedLinkSetDocument,
 }
 
-fn prepare_link_set_target_and_attachments<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn prepare_link_set_target_and_attachments<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     t: &LinkSetAttemptTarget<'_>,
     mut target_proj: VerifiedLinkSetContainer,
     attachments: &mut LinkedAttachments,
     ask_again: bool,
-) -> Result<VerifiedLinkSetContainer, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<VerifiedLinkSetContainer, SyncError> {
     // Nothing is encrypted for a folder that the document leaves.
     if t.op == DocumentLinkSetOp::Link {
         target_proj = target_proj.renew_for_moved_note(ports, t.document_id, t.now_iso)?;
@@ -124,20 +117,13 @@ where
     Ok(target_proj)
 }
 
-fn prepare_link_set_submission<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn prepare_link_set_submission<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     t: &LinkSetAttemptTarget<'_>,
     target_proj: VerifiedLinkSetContainer,
     attachments: &mut LinkedAttachments,
     ask_again: bool,
-) -> Result<PreparedLinkSetSubmission, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<PreparedLinkSetSubmission, SyncError> {
     let target_proj =
         prepare_link_set_target_and_attachments(ports, t, target_proj, attachments, ask_again)?;
     let target_wrap = target_wrap_from_container_projection(target_proj.as_raw())?;
@@ -236,38 +222,30 @@ where
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP refusal, verification failure, crypto error, or SQLite error.
-pub fn mutate_document_link_set<'w, S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub fn mutate_document_link_set<'w, P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     document_id: &str,
     target_container_id: &str,
-    change: impl Into<DocumentLinkSetChange<'w, S>>,
+    change: impl Into<DocumentLinkSetChange<'w, P::Storage>>,
     now_iso: &str,
 ) -> Result<DocumentLinkSetOutcome, SyncError>
 where
-    S: StoragePort + ?Sized + 'w,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
+    P::Storage: 'w,
 {
     let change = change.into();
     mutate_document_link_set_inner(ports, document_id, target_container_id, &change, now_iso)
 }
 
 #[inline(never)]
-fn mutate_document_link_set_inner<'w, S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn mutate_document_link_set_inner<'w, P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     document_id: &str,
     target_container_id: &str,
-    change: &DocumentLinkSetChange<'w, S>,
+    change: &DocumentLinkSetChange<'w, P::Storage>,
     now_iso: &str,
 ) -> Result<DocumentLinkSetOutcome, SyncError>
 where
-    S: StoragePort + ?Sized + 'w,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
+    P::Storage: 'w,
 {
     validate_path_segment(document_id, "documentId")?;
     validate_path_segment(target_container_id, "targetContainerId")?;
@@ -368,19 +346,12 @@ struct LinkSetAttemptTarget<'a> {
     now_iso: &'a str,
 }
 
-fn build_link_set_attempt<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn build_link_set_attempt<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     t: &LinkSetAttemptTarget<'_>,
     attempts: &mut LinkSetAttempts<'_>,
     attachments: &mut LinkedAttachments,
-) -> Result<Option<PreparedLinkSetSubmission>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Option<PreparedLinkSetSubmission>, SyncError> {
     let may_use_cache = attempts.evidence == Evidence::Cached;
     let (target_proj, target_from_cache) = load_target_container_projection(
         ports,

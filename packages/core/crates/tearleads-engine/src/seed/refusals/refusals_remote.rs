@@ -8,7 +8,8 @@ use zeroize::Zeroizing;
 
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationContext, MoveMode, SyncLanePorts, UserEncryptionTarget, move_container,
+    ContainerMutationContext, MoveMode, PortTypes, SyncLanePorts, UserEncryptionTarget,
+    move_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -142,19 +143,12 @@ where
     })
 }
 
-fn seed_owner_trash_fixtures<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn seed_owner_trash_fixtures<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     trash_id: &str,
     ts: &str,
     input: &mut SeedSyncRefusalsRemoteInput<'_>,
-) -> Result<(String, String, String), SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(String, String, String), SeedError> {
     let trashed_note_document_id = ensure_remote_refusal_note(
         lane,
         &RemoteRefusalNoteTarget {
@@ -274,18 +268,13 @@ tearleads_core::debug_fields! { |it| SeedReadOnlyCollaboratorInput<'_> {
 /// # Errors
 /// Returns [`SeedError`] on owner/collaborator database isolation violations,
 /// registration, container create, note create, or share failure.
-pub fn seed_read_only_collaborator_refusal_share<S, H, K, C, R, M>(
-    collab_lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn seed_read_only_collaborator_refusal_share<P: PortTypes, M>(
+    collab_lane: &mut SyncLanePorts<'_, '_, P>,
     registrar: &mut M,
     input: &SeedReadOnlyCollaboratorInput<'_>,
     collab_known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<SeedReadOnlyCollaboratorResult, SeedError>
 where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
     if input.owner_target.user_id == input.collab_mutation_ctx.author.signer_user_id {

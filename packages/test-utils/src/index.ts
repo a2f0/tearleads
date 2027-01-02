@@ -2,6 +2,11 @@ export {
   assertBuiltWorkspaceDepsFresh,
   assertNativeCoreLibraryFresh,
 } from "./builtArtifactGuards";
+export {
+  type BunSqliteBinding,
+  createBunSqliteAdapter,
+  createMemoryEngineBlobStore,
+} from "./bunSqliteEngineHost";
 export { createTestUser, type TestUser } from "./createTestUser";
 export { readEngineWasm } from "./engineWasmGuard";
 export { createFakeIndexedDb } from "./fakeIndexedDb.testFixtures";
