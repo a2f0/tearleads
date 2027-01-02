@@ -5,7 +5,6 @@
 
 use serde_json::{Value, json};
 use tearleads_core::canonical::StringMap;
-use zeroize::Zeroizing;
 
 use super::fixture::{
     Asked, Planning, StageTrace, Submitted, TEST_ORG_ID, TEST_USER_ID, carry_folder, submit_staged,
@@ -29,17 +28,17 @@ use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutatio
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
     CODE_CARRIED_REKEY_STAGE_STALE, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
-    ContainerRotationPlan, ContainerRotationPlanInput, ContainerShareRecipient,
-    MAX_ROTATION_CONTAINER_REKEYS, SyncLanePorts, build_container_rekey_plan,
+    ContainerRotationPlan, ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS, SyncLanePorts,
     rebase_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_to,
 };
 use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
-use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, make_root_plan, status_resp};
+use crate::sync::tests::sync_container_test_helpers::{
+    SplitMixRng, make_rekey_plan, make_root_plan, status_resp,
+};
 use crate::test_support::{FixedClock, TestRng};
 
 /// The plans of a root, a parent in it and a child in that one, and the parent and the child
@@ -71,20 +70,6 @@ fn plan_folders(
         share_container_to(rng, &parent, alice, &recipient, "2026-12-28T19:59:00.000Z");
     let child = folder_in(rng, &parent, "ctr-child", alice);
 
-    let mut plan_next = |projection: &Value, known_keks: &StringMap<Zeroizing<[u8; 32]>>| {
-        let input = ContainerRotationPlanInput {
-            projection,
-            keyring_entries_override: None,
-            author: ctx.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
-            checkpoints: &RecipientCheckpoints::none(),
-            known_keks,
-            signed_at: ctx.now_iso,
-        };
-        build_container_rekey_plan(&PureRustBulkCrypto, rng, &input).unwrap()
-    };
     let mut plan_state = RekeyPlanState::default();
     let mut above: Option<Value> = None;
     for (folder, held) in [
@@ -93,11 +78,11 @@ fn plan_folders(
         ("ctr-child", &child),
     ] {
         let plan = match &above {
-            None => plan_next(held, &plan_state.temp_keks),
+            None => make_rekey_plan(rng, held, ctx, &plan_state.temp_keks),
             Some(above) => {
                 let _ = plan_state.carried_container_ids.insert(folder.to_owned());
                 let held = rebase_container_writer_projection(held, above).unwrap();
-                plan_next(&held, &plan_state.temp_keks)
+                make_rekey_plan(rng, &held, ctx, &plan_state.temp_keks)
             }
         };
         let _ = plan_state.temp_keks.insert(
@@ -117,7 +102,7 @@ fn plan_folders(
             .mutations
             .push(PlannedContainerMutation::new(plan.head, plan.request));
     }
-    let advanced_parent = plan_next(&parent, &StringMap::new());
+    let advanced_parent = make_rekey_plan(rng, &parent, ctx, &StringMap::new());
     let advanced_child =
         rebase_container_writer_projection(&child, &advanced_parent.writer_projection).unwrap();
     for i in 0..(MAX_ROTATION_CONTAINER_REKEYS - 1) {

@@ -17,7 +17,8 @@ use crate::sync::tests::sync_container_test_helpers::{
 use crate::sync::tests::sync_device_chain_tests::build_device_chain_fixture;
 use crate::test_support::FixedClock;
 
-/// The server must not choose which version of a group a rotation goes by.
+/// A rotation asks for the version of a group that the organization lists. For a group that
+/// it does not list, there is no version to ask for.
 #[test]
 fn a_group_is_read_as_the_organization_lists_it() {
     let listed = "ab".repeat(32);
