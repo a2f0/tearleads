@@ -26,8 +26,9 @@ export function createBunSqliteAdapter(db: Database) {
       }
       counts.last = 0;
       options?.columnNames?.push(...statement.columnNames);
-      const rows = statement.values(...bindings);
-      options?.resultRows?.push(...rows);
+      for (const row of statement.values(...bindings)) {
+        options?.resultRows?.push(row);
+      }
     },
   };
 }
