@@ -9,8 +9,8 @@ use tearleads_client::ports::HttpResponse;
 use self::fixture::{Asked, STAGE_ID, Submitted, carry_folder, plan_folder, submit_staged};
 use super::super::personal_org_rotation_remat::RekeyPlanState;
 use crate::sync::mutations::{
-    CODE_CARRIED_REKEY_STAGE_NOT_FOUND, MAX_ROTATION_CONTAINER_REKEYS, is_retryable_stage_conflict,
-    is_stage_overtaken_conflict,
+    CODE_CARRIED_REKEY_STAGE_NOT_FOUND, CODE_CARRIED_REKEY_STAGE_STALE,
+    MAX_ROTATION_CONTAINER_REKEYS, is_retryable_stage_conflict, is_stage_overtaken_conflict,
 };
 use crate::sync::tests::sync_container_test_helpers::status_resp;
 
@@ -40,11 +40,31 @@ fn personal_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_out
     assert_eq!(commit["carriedRekeyStageId"], STAGE_ID);
     assert_eq!(commit["containerMutations"].as_array().unwrap().len(), 1);
     assert_eq!(done.trace.abandoned, 0);
+    let [(request, _)] = done.effects.committed_requests.as_slice() else {
+        panic!("expected one committed request");
+    };
+    assert_eq!(&request["groupPolicy"], commit);
 
     let conflict = json!({ "code": "principal_policy_conflict", "error": "conflict" });
     let refused = submit_257(Asked::Commit, Some(status_resp(409, &conflict)));
     assert!(refused.result.is_err());
     assert_eq!(refused.trace.abandoned, 1);
+    assert_eq!(refused.effects.committed_requests, []);
+
+    // Only the folders of the stage can be stale in it.
+    let strange = json!({
+        "code": CODE_CARRIED_REKEY_STAGE_STALE,
+        "error": "stale",
+        "staleContainerIds": ["ctr-direct"]
+    });
+    let strange = submit_257(Asked::Commit, Some(status_resp(409, &strange)));
+    let err = strange.result.unwrap_err().to_string();
+    assert!(
+        err.contains("unexpected stale containerId ctr-direct"),
+        "{err}"
+    );
+    assert_eq!(strange.trace.commits.len(), 1);
+    assert_eq!(strange.trace.abandoned, 1);
 
     let broken = Some(status_resp(500, &json!({ "error": "server error" })));
     let unknown = submit_257(Asked::Commit, broken.clone());

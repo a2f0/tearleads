@@ -213,6 +213,7 @@ pub(super) struct Planning<'a> {
 pub(super) struct Submitted {
     pub(super) result: Result<(), SyncError>,
     pub(super) plan_state: RekeyPlanState,
+    pub(super) effects: PersonalOrgRotationEffects,
     pub(super) trace: StageTrace,
 }
 
@@ -297,6 +298,7 @@ where
     Submitted {
         result: result.map(|_| ()),
         plan_state,
+        effects,
         trace,
     }
 }
