@@ -97,7 +97,8 @@ jobs:
     name: Nightly libFuzzer
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A slow runner needs about 40. A run that times out does not keep its corpus.
+    timeout-minutes: 75
     permissions:
       actions: read
       contents: read
