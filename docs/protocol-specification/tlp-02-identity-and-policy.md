@@ -53,7 +53,7 @@ not only an account create call.
   ([`TLP-03`](./tlp-03-container-access.md#acknowledgements-and-conflict-codes)).
   Clients **MUST** verify every acknowledged hash against their signed request
   before pinning a local [checkpoint](../glossary/sync.md#checkpoint).
-  Acknowledged roster/profile heads seed discovery evidence and founding policy
+  Those checkpoints prove the listed roster and profile heads, and founding policy
   heads seed the [saved policy
   histories](../developer/principals/principal-history-recovery.md#what-is-saved),
   avoiding redundant initial fetches. Matching epoch-1 creates seed immutable

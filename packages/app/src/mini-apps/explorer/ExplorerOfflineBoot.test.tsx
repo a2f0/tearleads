@@ -39,6 +39,25 @@ async function persistIdentityOnline(
   online.unmount();
 }
 
+/** Signs in online, then reloads with the same storage and no network. */
+async function reloadOffline(
+  createOfflineHostConfig: (
+    stored: Parameters<typeof createTestHostConfig>[0],
+  ) => ReturnType<typeof createTestHostConfig> = createTestHostConfig,
+) {
+  useTestApiAppHandlers();
+  // One keyring for both sessions, so that the second can decrypt the identity
+  // that the first stored.
+  const createLocalKeyring = createSharedMemoryLocalKeyringFactory();
+  await persistIdentityOnline(createLocalKeyring);
+  return renderPane({
+    hostConfig: createOfflineHostConfig({
+      createLocalKeyring,
+      localIdentityNamespace: OFFLINE_NAMESPACE,
+    }),
+  });
+}
+
 /** Waits for the stored identity and for the SQLite worker to settle. */
 async function waitForRestoredIdentity(
   view: ReturnType<typeof renderPane>,
@@ -90,27 +109,16 @@ test(
   "explorer surfaces a database error with retry (not an endless spinner) when the worker fails to boot offline",
   async () => {
     const bootFailureDiagnostics = createBootFailureDiagnostics();
-    useTestApiAppHandlers();
-    // One shared keyring instance so the persisted identity from phase 1 can be
-    // decrypted when it is restored in phase 2.
-    const createLocalKeyring = createSharedMemoryLocalKeyringFactory();
-
-    // Phase 1 — a healthy online session that persists a local identity.
-    await persistIdentityOnline(createLocalKeyring);
-
-    // Phase 2 — simulate an offline reload: same identity storage + keyring, but
-    // the SQLite worker cannot boot.
-    const offline = renderPane({
-      hostConfig: createTestHostConfig({
-        createLocalKeyring,
+    const offline = await reloadOffline((stored) =>
+      createTestHostConfig({
+        ...stored,
         diagnostics: bootFailureDiagnostics.diagnostics,
-        localIdentityNamespace: OFFLINE_NAMESPACE,
       }).withOverrides({
         createEngineClient: async () => {
           throw new Error("simulated offline boot failure");
         },
       }),
-    });
+    );
 
     // The identity restores from storage with no network, but the DB boot fails.
     await waitForRestoredIdentity(offline, /sqlite worker:\s*error/);
@@ -164,19 +172,8 @@ test(
 test(
   "explorer renders offline (not stuck) when the identity restores and the SQLite worker boots",
   async () => {
-    useTestApiAppHandlers();
-    const createLocalKeyring = createSharedMemoryLocalKeyringFactory();
-
-    await persistIdentityOnline(createLocalKeyring);
-
-    // Same restore path, but the worker boots (no network is required to reach a
-    // ready local database).
-    const offline = renderPane({
-      hostConfig: createTestHostConfig({
-        createLocalKeyring,
-        localIdentityNamespace: OFFLINE_NAMESPACE,
-      }),
-    });
+    // No network is required to reach a ready local database.
+    const offline = await reloadOffline();
     await waitForRestoredIdentity(offline, /sqlite worker:\s*ready/);
 
     const explorerWindow = await openExplorerWindow(offline);

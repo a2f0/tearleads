@@ -269,3 +269,18 @@ pub(super) fn step_42_drop_legacy_archive_and_projection_index<S: StoragePort + 
         r#"DROP INDEX IF EXISTS "document_projection_text_missing_names_idx""#,
     )
 }
+
+/// Drops three tables that nothing filled: an applied listing keeps what it still owes
+/// in `document_lane_revalidations` and `document_listing_revalidations`.
+pub(super) fn step_43_drop_document_discovery_evidence<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    for table in [
+        "document_discovery_heads",
+        "document_discovery_sequence",
+        "pending_document_discoveries",
+    ] {
+        exec_plain(storage, &format!(r#"DROP TABLE IF EXISTS "{table}""#))?;
+    }
+    Ok(())
+}

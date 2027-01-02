@@ -58,7 +58,9 @@ can only do and observe what a deployed client could.
 - [`expectAccess`](src/harness/expectations.ts) reads a document on every device
   of every user and compares the result with the model. A current reader must
   see the latest text. Anyone else may see nothing written after they lost
-  access, apart from the lines of their own refused edits of that document.
+  access. A device whose user may not write may also show the lines of its own
+  refused edits of that document, but a reader's device must show them together
+  with the latest text, never in its place.
   Restored writers must converge again. While the server answers a reader with
   `202` because it is preparing policy history, the reader comes back a limited
   number of times.

@@ -2,14 +2,15 @@
 (***************************************************************************)
 (* A device signs in and lists the document lanes of the containers it     *)
 (* learns about. One batched listing pages every queued lane from its      *)
-(* cursor; the lanes then verify and apply one at a time. Verification may *)
-(* defer a document whose signed head is not yet available: the candidate  *)
-(* is staged durably and an in-memory timer retries the lane. A reload can *)
-(* stop the process anywhere: the queue, the listing in flight, the timers *)
-(* and the socket are lost; the projection, the cursor, the lane's settled *)
-(* mark, the tree watermark, revalidation requests, and staged candidates  *)
-(* survive. A later start publishes the cached tree and raises no hint for *)
-(* a lane the tree already holds.                                          *)
+(* cursor; the lanes then apply one at a time. A listing may name a        *)
+(* document that has to wait, because this device has yet to send its own  *)
+(* create or move of it. The lane then keeps its cursor and records a      *)
+(* durable request, and is listed again once that write has settled. A     *)
+(* reload can stop the process anywhere: the queue, the listing in flight, *)
+(* the lanes that wait and the socket are lost; the projection, the        *)
+(* cursor, the lane's settled mark, the tree watermark, and revalidation   *)
+(* requests survive. A later start publishes the cached tree and raises no *)
+(* hint for a lane the tree already holds.                                 *)
 (*                                                                         *)
 (* Peers may also write new documents or edits after a lane settles. When  *)
 (* the socket is acknowledged, realtime hints queue the lane; otherwise    *)
@@ -26,7 +27,7 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS Lanes,
   MaxCrashes,
-  \* Times verification may defer a candidate before its head is available.
+  \* Times a listing may name a document that has to wait.
   MaxDeferrals,
   \* Peer writes committed to the server after sign-in.
   MaxPeerWrites,
@@ -36,8 +37,8 @@ CONSTANTS Lanes,
   DeferToAcknowledgement,
   \* The settled mark is written with the applied listing, not on receipt.
   SettleWithApply,
-  \* An applied listing that deferred a candidate does not settle its lane.
-  SettleOnlyWhenComplete,
+  \* An applied listing that deferred a document asks for another listing.
+  OweDeferredListing,
   \* An unacknowledged start crawls the tree from its watermark before listing.
   CatchUpSettledOnUnacknowledgedStart,
   \* While unacknowledged after startup, periodic catch-up crawls the tree.
@@ -45,7 +46,7 @@ CONSTANTS Lanes,
 
 ASSUME /\ MaxCrashes \in Nat /\ MaxDeferrals \in Nat /\ MaxPeerWrites \in Nat
        /\ ResumeOwedOnStart \in BOOLEAN /\ DeferToAcknowledgement \in BOOLEAN
-       /\ SettleWithApply \in BOOLEAN /\ SettleOnlyWhenComplete \in BOOLEAN
+       /\ SettleWithApply \in BOOLEAN /\ OweDeferredListing \in BOOLEAN
        /\ CatchUpSettledOnUnacknowledgedStart \in BOOLEAN
        /\ PollWhileUnacknowledged \in BOOLEAN
 
@@ -56,11 +57,11 @@ VARIABLES
   \* Server-side version per lane (starts at 1 for initial account content).
   serverDoc,
   \* Durable, per lane: highest version applied to projection; document lane
-  \* cursor; lane settled mark; staged candidate version; tree watermark;
-  \* durable document_lane_revalidations request.
-  applied, cursor, settled, staged, treeCursor, revalOwed,
+  \* cursor; lane settled mark; tree watermark; durable
+  \* document_lane_revalidations request.
+  applied, cursor, settled, treeCursor, revalOwed,
   \* Process-local: process runs; start published the tree; reconcile queue;
-  \* lanes of listing in flight and version each page held; armed retry timers.
+  \* lanes of listing in flight and version each page held; lanes that wait.
   up, started, queued, listed, page, retry,
   \* Process-local: socket ("none", "pending", "open"); latched ack before
   \* start; resume machine; whether resume listed while an attempt was pending.
@@ -70,23 +71,23 @@ VARIABLES
   listedTwice, startMissedMove,
   crashes, deferrals, peerWrites
 
-durableVars == <<applied, cursor, settled, staged, treeCursor, revalOwed>>
+durableVars == <<applied, cursor, settled, treeCursor, revalOwed>>
 processVars == <<up, started, queued, listed, page, retry>>
 connVars == <<conn, ackLatched, resume, resumedDuringAttempt>>
 historyVars == <<listedTwice, startMissedMove>>
 budgetVars == <<crashes, deferrals, peerWrites>>
 vars == <<serverDoc, durableVars, processVars, connVars, historyVars, budgetVars>>
 
-\* The lane still owes a listing: never settled, holding a staged candidate,
-\* or requested by a tree crawl that saw its server container row move.
-Owed(l) == ~settled[l] \/ staged[l] > 0 \/ revalOwed[l]
+\* The lane still owes a listing: never settled, or requested by a tree crawl
+\* that saw its server container row move or by a listing that deferred one.
+Owed(l) == ~settled[l] \/ revalOwed[l]
 OwedLanes == {l \in Lanes : Owed(l)}
 MovedLanes == {l \in Lanes : serverDoc[l] > treeCursor[l]}
 
 TypeOK ==
   /\ serverDoc \in [Lanes -> ServerVersions]
   /\ applied \in [Lanes -> Versions] /\ cursor \in [Lanes -> Versions]
-  /\ settled \in [Lanes -> BOOLEAN] /\ staged \in [Lanes -> Versions]
+  /\ settled \in [Lanes -> BOOLEAN]
   /\ treeCursor \in [Lanes -> ServerVersions]
   /\ revalOwed \in [Lanes -> BOOLEAN]
   /\ up \in BOOLEAN /\ started \in BOOLEAN
@@ -104,7 +105,7 @@ TypeOK ==
 Init ==
   /\ serverDoc = [l \in Lanes |-> 1]
   /\ applied = [l \in Lanes |-> 0] /\ cursor = [l \in Lanes |-> 0]
-  /\ settled = [l \in Lanes |-> FALSE] /\ staged = [l \in Lanes |-> 0]
+  /\ settled = [l \in Lanes |-> FALSE]
   /\ treeCursor = [l \in Lanes |-> 1] /\ revalOwed = [l \in Lanes |-> FALSE]
   /\ up = TRUE /\ started = TRUE /\ queued = Lanes /\ listed = {}
   /\ page = [l \in Lanes |-> 0] /\ retry = {}
@@ -151,7 +152,7 @@ Start ==
                              resumedDuringAttempt, startMissedMove>>
          ELSE /\ resume' = "done" /\ ResumeOwed(conn = "pending")
               /\ UNCHANGED ackLatched
-  /\ UNCHANGED <<serverDoc, applied, cursor, settled, staged, up, listed,
+  /\ UNCHANGED <<serverDoc, applied, cursor, settled, up, listed,
                  page, retry, conn, listedTwice, budgetVars>>
 
 \* A connect attempt starts. Nothing obliges a device to connect.
@@ -175,7 +176,7 @@ Acknowledge ==
        ELSE /\ ackLatched' = TRUE
             /\ UNCHANGED <<treeCursor, revalOwed, queued, resume, listedTwice>>
   /\ resumedDuringAttempt' = FALSE
-  /\ UNCHANGED <<serverDoc, applied, cursor, settled, staged, up, started,
+  /\ UNCHANGED <<serverDoc, applied, cursor, settled, up, started,
                  listed, page, retry, startMissedMove, budgetVars>>
 
 \* The attempt ends without an acknowledgement: a ticket or socket failure,
@@ -187,7 +188,7 @@ AttemptEnds ==
        THEN /\ resume' = "done" /\ ResumeOwed(FALSE)
        ELSE /\ resumedDuringAttempt' = FALSE
             /\ UNCHANGED <<treeCursor, revalOwed, queued, resume, startMissedMove>>
-  /\ UNCHANGED <<serverDoc, applied, cursor, settled, staged, up, started,
+  /\ UNCHANGED <<serverDoc, applied, cursor, settled, up, started,
                  listed, page, retry, ackLatched, listedTwice, budgetVars>>
 
 Disconnect ==
@@ -216,7 +217,7 @@ PollUnacknowledged ==
   /\ MovedLanes # {}
   /\ CrawlTreeVars
   /\ queued' = queued \cup {l \in Lanes : Owed(l) \/ l \in MovedLanes}
-  /\ UNCHANGED <<serverDoc, applied, cursor, settled, staged, up, started,
+  /\ UNCHANGED <<serverDoc, applied, cursor, settled, up, started,
                  listed, page, retry, connVars, historyVars, budgetVars>>
 
 \* One batched listing pages every queued lane from its cursor.
@@ -229,34 +230,30 @@ BeginListing ==
          ELSE page[l]]
   /\ settled' = IF SettleWithApply THEN settled
                 ELSE [l \in Lanes |-> settled[l] \/ l \in queued]
-  /\ UNCHANGED <<serverDoc, applied, cursor, staged, treeCursor, revalOwed,
-                 up, started, retry, connVars, historyVars, budgetVars>>
+  /\ UNCHANGED <<serverDoc, applied, cursor, treeCursor, revalOwed, up,
+                 started, retry, connVars, historyVars, budgetVars>>
 
-\* Verification covers the listed document and any staged candidate. When it
-\* does not `accept`, the candidate is deferred durably and retried via timer.
-Candidate(l) == IF page[l] >= staged[l] THEN page[l] ELSE staged[l]
-
+\* A page whose document has to wait is not `accept`ed: the cursor stays, so
+\* that the next listing serves the document again.
 ApplyLane(l, accept) ==
   /\ up /\ l \in listed
-  /\ accept \/ (Candidate(l) > 0 /\ deferrals < MaxDeferrals)
-  /\ LET cand == Candidate(l)
-         pending == cand > 0 /\ ~accept
-         nextCursor == IF page[l] > cursor[l] THEN page[l] ELSE cursor[l]
+  /\ accept \/ (page[l] > 0 /\ deferrals < MaxDeferrals)
+  /\ LET nextCursor == IF accept /\ page[l] > cursor[l]
+                       THEN page[l] ELSE cursor[l]
      IN /\ applied' = [applied EXCEPT ![l] =
-              IF cand > 0 /\ accept /\ cand > @ THEN cand ELSE @]
-        /\ staged' = [staged EXCEPT ![l] = IF pending THEN cand ELSE 0]
+              IF accept /\ page[l] > @ THEN page[l] ELSE @]
         /\ cursor' = [cursor EXCEPT ![l] = nextCursor]
-        /\ settled' = [settled EXCEPT ![l] =
-             settled[l] \/ (SettleWithApply /\ (~pending \/ ~SettleOnlyWhenComplete))]
+        /\ settled' = [settled EXCEPT ![l] = @ \/ SettleWithApply]
         /\ revalOwed' = [revalOwed EXCEPT ![l] =
-             IF ~pending /\ nextCursor >= treeCursor[l] THEN FALSE ELSE @]
-        /\ retry' = IF pending THEN retry \cup {l} ELSE retry
-        /\ deferrals' = IF pending THEN deferrals + 1 ELSE deferrals
+             IF accept THEN @ /\ nextCursor < treeCursor[l]
+                       ELSE OweDeferredListing]
+        /\ retry' = IF accept THEN retry ELSE retry \cup {l}
+        /\ deferrals' = IF accept THEN deferrals ELSE deferrals + 1
   /\ listed' = listed \ {l}
   /\ UNCHANGED <<serverDoc, treeCursor, up, started, queued, page, connVars,
                  historyVars, crashes, peerWrites>>
 
-\* The in-memory retry timer for a deferred candidate fires.
+\* The write that a deferred document waited for has settled.
 RetryLane(l) ==
   /\ up /\ l \in retry
   /\ retry' = retry \ {l} /\ queued' = queued \cup {l}
@@ -301,13 +298,10 @@ Fairness ==
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
-\* Any lane behind the version its tree crawl observed still owes a listing.
-UnappliedLaneIsOwed == \A l \in Lanes : applied[l] < treeCursor[l] => Owed(l)
-
-\* A settled lane without a pending revalidation holds every version its tree
+\* Any lane behind the version its tree crawl observed still owes a listing. So
+\* a settled lane without a pending revalidation holds every version that the
 \* crawl observed.
-SettledLaneIsApplied ==
-  \A l \in Lanes : (settled[l] /\ ~revalOwed[l]) => applied[l] >= treeCursor[l]
+UnappliedLaneIsOwed == \A l \in Lanes : applied[l] < treeCursor[l] => Owed(l)
 
 \* An attempt's catch-up never re-lists what the same start's resume listed
 \* while that attempt was pending. A later connection may list it again.

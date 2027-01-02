@@ -242,9 +242,7 @@ fn intent_replay_savepoint_storage_full_does_not_record_server_rejected() {
     use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
     use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-    use crate::sync::tests_live_sync_fixtures::{
-        deliver_http_json, find_http_effect, sync_step_json,
-    };
+    use crate::sync::tests_live_sync_fixtures::{deliver_http_json, expect_post, sync_step_json};
 
     let (host, mut state, _) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
@@ -258,11 +256,7 @@ fn intent_replay_savepoint_storage_full_does_not_record_server_rejected() {
     );
 
     let step1 = sync_step_json(&host, &mut state);
-    let (req_id, _, url, _) = find_http_effect(&step1).expect("parent projection fetch");
-    assert!(
-        url.contains("/containers/writer-projections/query"),
-        "{url}"
-    );
+    let req_id = expect_post(&step1, "/containers/writer-projections/query");
 
     // Return a settled 404 failure so the intent lane finishes ok=true (parking
     // the intent) and hits RELEASE SAVEPOINT tearleads_remote_wf_step under SQLITE_FULL.

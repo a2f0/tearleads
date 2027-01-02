@@ -1,29 +1,23 @@
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useState } from "react";
 import { useKeyboardListNavigation } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
-  MiniAppButton,
   MiniAppSection,
   MiniAppSectionHeading,
   MiniAppStatus,
-  MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppColumnSetCells,
-  MiniAppTable,
   MiniAppTableActionButton,
-  MiniAppTableEmptyRow,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
   useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
-import { formatRootTimestamp } from "../identities/rootDisplay";
 import { OrganizationSearchForm } from "../reports/OrganizationSearchForm";
+import { RootLoadMore, RootTable, RootTimestamp } from "../tables/RootTable";
 import { ROOT_ORGANIZATION_COLUMNS } from "../tables/rootTableColumns";
-import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
-import { useRootPage } from "./useRootPage";
+import { useRootRefresh } from "../tables/useRootRefresh";
+import { type RootPageQuery, toRootPage, useRootPage } from "./useRootPage";
 
 export function OrganizationsView({
   onSelectOrganization,
@@ -33,25 +27,15 @@ export function OrganizationsView({
   const root = useRootAdminClient();
   const [search, setSearch] = useState("");
   const request = useCallback(
-    async (cursor: string | null) => {
-      const result = await root.listOrganizations({
-        search,
-        ...(cursor === null ? {} : { cursor }),
-      });
-      return result.ok
-        ? {
-            ok: true as const,
-            data: {
-              items: result.data.organizations,
-              nextCursor: result.data.nextCursor,
-            },
-          }
-        : result;
-    },
+    async (query: RootPageQuery) =>
+      toRootPage(
+        await root.listOrganizations({ search, ...query }),
+        ({ organizations }) => ({ items: organizations }),
+      ),
     [root, search],
   );
-  const { items, error, loading, nextCursor, loadMore, refresh } =
-    useRootPage(request);
+  const page = useRootPage(request);
+  const { items, error, loading, refresh } = page;
   const keyboard = useKeyboardListNavigation({
     getItemKey: (org) => org.organizationId,
     items,
@@ -60,11 +44,7 @@ export function OrganizationsView({
   const { columns, visibleColumnIds } = useMiniAppColumnSet(
     ROOT_ORGANIZATION_COLUMNS,
   );
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: refresh,
-    refreshing: loading,
-  });
+  useRootRefresh({ loading, refresh });
   return (
     <MiniAppSection>
       <MiniAppSectionHeading>
@@ -77,64 +57,47 @@ export function OrganizationsView({
         onRefresh={refresh}
       />
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
-      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
-        <MiniAppTable
-          {...keyboard.containerProps}
-          aria-label="Organizations"
-          columns={columns}
-          ref={keyboard.setContainerNode}
-        >
-          {items.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={columns.length}>
-              {loading ? "Loading organizations..." : "No organizations found."}
-            </MiniAppTableEmptyRow>
-          ) : (
-            items.map((org, index) => (
-              <MiniAppTableRow
-                key={org.organizationId}
-                interactive
-                onActivate={() => onSelectOrganization(org.organizationId)}
-              >
-                <MiniAppColumnSetCells
-                  cells={{
-                    id: (
-                      <MiniAppTableActionButton
-                        {...keyboard.getItemProps({
-                          index,
-                          key: org.organizationId,
-                          onActivate: () =>
-                            onSelectOrganization(org.organizationId),
-                        })}
-                        onClick={() => onSelectOrganization(org.organizationId)}
-                      >
-                        {org.organizationId}
-                      </MiniAppTableActionButton>
-                    ),
-                    billing: (
-                      <MiniAppTableText>
-                        {org.billingStatus ?? "Missing"}
-                      </MiniAppTableText>
-                    ),
-                    created: (
-                      <MiniAppTableText truncate={false}>
-                        {formatRootTimestamp(org.createdAt)}
-                      </MiniAppTableText>
-                    ),
-                  }}
-                  columnIds={visibleColumnIds}
-                />
-              </MiniAppTableRow>
-            ))
-          )}
-        </MiniAppTable>
-      </MiniAppTableFrame>
-      {nextCursor !== null && (
-        <MiniAppToolbar>
-          <MiniAppButton disabled={loading} onClick={loadMore}>
-            Load more
-          </MiniAppButton>
-        </MiniAppToolbar>
-      )}
+      <RootTable
+        columns={columns}
+        empty={loading ? "Loading organizations..." : "No organizations found."}
+        frame="list"
+        keyboard={keyboard}
+        label="Organizations"
+      >
+        {items.map((org, index) => (
+          <MiniAppTableRow
+            key={org.organizationId}
+            interactive
+            onActivate={() => onSelectOrganization(org.organizationId)}
+          >
+            <MiniAppColumnSetCells
+              cells={{
+                id: (
+                  <MiniAppTableActionButton
+                    {...keyboard.getItemProps({
+                      index,
+                      key: org.organizationId,
+                      onActivate: () =>
+                        onSelectOrganization(org.organizationId),
+                    })}
+                    onClick={() => onSelectOrganization(org.organizationId)}
+                  >
+                    {org.organizationId}
+                  </MiniAppTableActionButton>
+                ),
+                billing: (
+                  <MiniAppTableText>
+                    {org.billingStatus ?? "Missing"}
+                  </MiniAppTableText>
+                ),
+                created: <RootTimestamp value={org.createdAt} />,
+              }}
+              columnIds={visibleColumnIds}
+            />
+          </MiniAppTableRow>
+        ))}
+      </RootTable>
+      <RootLoadMore page={page} />
     </MiniAppSection>
   );
 }

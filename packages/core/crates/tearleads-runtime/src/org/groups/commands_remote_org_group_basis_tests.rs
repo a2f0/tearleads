@@ -29,6 +29,22 @@ impl RngPort for FixedRng {
     }
 }
 
+/// Changes the version and the state hash that are pinned for a group.
+fn pin_group_at(db: &mut NativeSqliteConnection, group_id: &str, version: i64, hash_digit: &str) {
+    let _ = db
+        .exec(&SqlQuery {
+            sql: "UPDATE principal_policy_checkpoints SET version = ?1, state_hash = ?2
+                  WHERE principal_type = 'group' AND principal_id = ?3"
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Integer(version),
+                SqlValue::Text(hash_digit.repeat(64)),
+                SqlValue::Text(group_id.to_owned()),
+            ],
+        })
+        .unwrap();
+}
+
 #[test]
 fn each_run_reads_somebody() {
     for (read, sent, expected) in [
@@ -160,34 +176,14 @@ fn reset_if_organization_moved_checks_group_pin_vs_held_directory() {
     );
 
     // 2. Group pin behind held directory (simulated v0 < v1) -> Unchanged.
-    let _ = db
-        .exec(&SqlQuery {
-            sql: "UPDATE principal_policy_checkpoints SET version = 0, state_hash = ?1
-                  WHERE principal_type = 'group' AND principal_id = ?2"
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text("e".repeat(64)),
-                SqlValue::Text(admin.head.principal_id.clone()),
-            ],
-        })
-        .unwrap();
+    pin_group_at(&mut db, &admin.head.principal_id, 0, "e");
     assert_eq!(
         basis.reset_if_organization_moved(&mut db, org_id).unwrap(),
         OrgBasisCheck::Unchanged
     );
 
     // 3. Group pin at same version (v1) with different hash -> Reset.
-    let _ = db
-        .exec(&SqlQuery {
-            sql: "UPDATE principal_policy_checkpoints SET version = 1, state_hash = ?1
-                  WHERE principal_type = 'group' AND principal_id = ?2"
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text("c".repeat(64)),
-                SqlValue::Text(admin.head.principal_id.clone()),
-            ],
-        })
-        .unwrap();
+    pin_group_at(&mut db, &admin.head.principal_id, 1, "c");
     assert_eq!(
         basis.reset_if_organization_moved(&mut db, org_id).unwrap(),
         OrgBasisCheck::Reset

@@ -4,7 +4,7 @@ import { useIdentityLinks } from "../providers/identity-links/useIdentityLinks";
 import { useLog } from "../providers/logging/LogProvider";
 import { useTearleadsRuntime } from "../providers/sdk/TearleadsProvider";
 import { usePeerIdentityLink, usePeerUserId } from "../shell/pane/dual-pane";
-import { demoAttemptsAfterFailure } from "./demoPeerRosterSeed";
+import { demoAttemptsAfterFailure } from "./demoPeerSeedLoop";
 
 // The peer pane publishes its link as soon as its keys exist, which can be
 // before the server answers for that identity, so verification retries.

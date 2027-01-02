@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::document_discovery::{
+use tearleads_client::repos::document_listing_revalidations::{
     DocumentListingRevalidation, request_document_listing_revalidations,
 };
 use tearleads_client::repos::documents::{
@@ -25,7 +25,7 @@ use crate::sync::intents::tests_intent_replay_holds::{
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
+    build_doc_projection_fixture, deliver_http_json, expect_post, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -350,14 +350,9 @@ fn a_listing_does_not_break_off_an_own_move_that_is_on_its_way() {
     let mut storage = HostStoragePort::new(&host);
     request_document_listing_revalidations(&mut storage, &[owed]).unwrap();
     let step = deliver_http_json(&host, &mut state, link, 200, &json!({ "ok": true }));
-    let (read, _, url, _) = find_http_effect(&step).unwrap();
-    assert!(
-        url.contains("/containers/writer-projections/query"),
-        "{url}"
-    );
+    let read = expect_post(&step, "/containers/writer-projections/query");
     let step = deliver_container_batch(&host, &mut state, read, &home, MOVE_F1);
-    let (unlink, _, url, _) = find_http_effect(&step).unwrap();
-    assert!(url.ends_with("/unlink"), "{url}");
+    let unlink = expect_post(&step, "/unlink");
     let _ = deliver_http_json(&host, &mut state, unlink, 200, &json!({ "ok": true }));
     assert_no_placement_intent(&host, MOVE_DOC_ID);
 }

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ContainerDocumentQueries } from "@tearleads/client-sdk";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { DESTROYED_WORKER_ERROR_MESSAGE } from "../../../../test/helpers/explorer-hooks/documentActionTestFixtures";
 import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../stores/explorer/orphanedDocuments";
 import {
   useExplorerNodesWithOrphanedDocuments,
@@ -76,6 +77,71 @@ test("the Explorer logs an orphan visibility query failure", async () => {
     ]);
   });
   expect(view.result.current).toEqual([]);
+});
+
+/** Recovery for an organization whose query the test answers when it likes. */
+function renderPendingRecovery(organizationId: string) {
+  const answers = new Map<string | null, PromiseWithResolvers<boolean>>();
+  const logged: unknown[] = [];
+  const documentQueries = {
+    hasOrphanedDocuments: ({
+      currentOrganizationId,
+    }: {
+      currentOrganizationId: string | null;
+    }) => {
+      const answer = Promise.withResolvers<boolean>();
+      answers.set(currentOrganizationId, answer);
+      return answer.promise;
+    },
+  } as unknown as ContainerDocumentQueries;
+  const view = renderHook(
+    (props: { organizationId: string }) =>
+      useExplorerNodesWithOrphanedDocuments({
+        dbReady: true,
+        documentLinkProjectionVersion: 0,
+        documentListRevision: 0,
+        documentQueries,
+        logError: (_message, cause) => logged.push(cause),
+        nodes: [],
+        organizationId: props.organizationId,
+        ready: true,
+      }),
+    { initialProps: { organizationId } },
+  );
+  const settle = (id: string, answer: boolean | Error) =>
+    act(async () => {
+      const pending = answers.get(id);
+      if (!pending) throw new Error(`No query for ${id}`);
+      if (answer instanceof Error) pending.reject(answer);
+      else pending.resolve(answer);
+      await Bun.sleep(0);
+    });
+  return { logged, settle, view };
+}
+
+test("a late answer for an earlier organization changes nothing", async () => {
+  const { settle, view } = renderPendingRecovery("org-1");
+  view.rerender({ organizationId: "org-2" });
+  await settle("org-2", true);
+  expect(view.result.current).toHaveLength(1);
+
+  await settle("org-1", false);
+  expect(view.result.current).toHaveLength(1);
+});
+
+test("only a failure that the viewer still waits for, and can act on, is logged", async () => {
+  const failure = new Error("query failed");
+  const replaced = renderPendingRecovery("org-1");
+  replaced.view.rerender({ organizationId: "org-2" });
+  await replaced.settle("org-1", failure);
+  expect(replaced.logged).toEqual([]);
+  await replaced.settle("org-2", failure);
+  expect(replaced.logged).toEqual([failure]);
+
+  const closing = renderPendingRecovery("org-1");
+  await closing.settle("org-1", new Error(DESTROYED_WORKER_ERROR_MESSAGE));
+  expect(closing.logged).toEqual([]);
+  expect(closing.view.result.current).toEqual([]);
 });
 
 test("a local folder with a missing parent makes Recovery reachable", async () => {

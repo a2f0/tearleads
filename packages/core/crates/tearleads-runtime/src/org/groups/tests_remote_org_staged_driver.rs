@@ -65,6 +65,26 @@ const STAGE_GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
 const STAGE_MEMBER_GROUP_ID: &str = "44444444-4444-4444-8444-444444444444";
 pub(super) const STAGE_USER_ID: &str = "33333333-3333-4333-8333-333333333333";
 
+/// What the server has of the stage once the chunk with the only folder is there or not.
+fn stage_answer(status: u16, is_staged: bool) -> HttpResponse {
+    let (staged, missing) = if is_staged {
+        (json!(["ctr-carried"]), json!([]))
+    } else {
+        (json!([]), json!(["ctr-carried"]))
+    };
+    json_http_resp(
+        status,
+        &json!({
+            "stageId": "stage-grp-1",
+            "expectedContainerIds": ["ctr-carried"],
+            "stagedContainerIds": staged,
+            "missingContainerIds": missing,
+            "staleContainerIds": [],
+            "expiresAt": "2026-12-28T20:15:00.000Z"
+        }),
+    )
+}
+
 fn answer_group_stage_req(req: &HttpRequest, case: GroupDriverCase) -> HttpResponse {
     let body: Value = if req.body.is_empty() {
         Value::Null
@@ -74,33 +94,13 @@ fn answer_group_stage_req(req: &HttpRequest, case: GroupDriverCase) -> HttpRespo
     if req.method == HttpMethod::Post && req.url.ends_with("/containers/carried-rekey-stages") {
         assert_eq!(body["targetKind"], "principal_policy");
         assert_eq!(body["targetPrincipalId"], STAGE_GROUP_ID);
-        return json_http_resp(
-            201,
-            &json!({
-                "stageId": "stage-grp-1",
-                "expectedContainerIds": ["ctr-carried"],
-                "stagedContainerIds": [],
-                "missingContainerIds": ["ctr-carried"],
-                "staleContainerIds": [],
-                "expiresAt": "2026-12-28T20:15:00.000Z"
-            }),
-        );
+        return stage_answer(201, false);
     }
     if req.method == HttpMethod::Put && req.url.ends_with("/stage-grp-1/chunks") {
         if matches!(case, GroupDriverCase::Chunk500) {
             return json_http_resp(500, &json!({ "error": "chunk failed" }));
         }
-        return json_http_resp(
-            200,
-            &json!({
-                "stageId": "stage-grp-1",
-                "expectedContainerIds": ["ctr-carried"],
-                "stagedContainerIds": ["ctr-carried"],
-                "missingContainerIds": [],
-                "staleContainerIds": [],
-                "expiresAt": "2026-12-28T20:15:00.000Z"
-            }),
-        );
+        return stage_answer(200, true);
     }
     if req.method == HttpMethod::Delete && req.url.ends_with("/stage-grp-1") {
         return json_http_resp(204, &Value::Null);
@@ -357,6 +357,11 @@ fn run_group_driver_case(
     }
 }
 
+fn abandoned(seen: &[(HttpMethod, String)]) -> usize {
+    let deletes = seen.iter().filter(|(m, _)| *m == HttpMethod::Delete);
+    deletes.count()
+}
+
 #[test]
 fn group_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_outcome_unknown() {
     let (ok, seen) = run_group_driver_case(GroupDriverCase::Commit);
@@ -364,19 +369,14 @@ fn group_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_outcom
         ok.unwrap(),
         JournalSubmitOutcome::Committed { .. }
     ));
-    assert!(!seen.iter().any(|(m, _)| *m == HttpMethod::Delete));
+    assert_eq!(abandoned(&seen), 0);
 
     let (refused, seen) = run_group_driver_case(GroupDriverCase::Refuse409);
     assert!(matches!(
         refused.unwrap(),
         JournalSubmitOutcome::InitialRefusal { .. }
     ));
-    assert_eq!(
-        seen.iter()
-            .filter(|(m, _)| *m == HttpMethod::Delete)
-            .count(),
-        1
-    );
+    assert_eq!(abandoned(&seen), 1);
 
     let (unknown, seen) = run_group_driver_case(GroupDriverCase::Unknown500);
     assert!(matches!(
@@ -384,9 +384,7 @@ fn group_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_outcom
         JournalSubmitOutcome::OutcomeUnknown { .. }
     ));
     assert_eq!(
-        seen.iter()
-            .filter(|(m, _)| *m == HttpMethod::Delete)
-            .count(),
+        abandoned(&seen),
         0,
         "OutcomeUnknown must leave stage alive for journal replay"
     );
@@ -394,9 +392,7 @@ fn group_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_outcom
     let (chunk_err, seen) = run_group_driver_case(GroupDriverCase::Chunk500);
     assert!(chunk_err.is_err());
     assert_eq!(
-        seen.iter()
-            .filter(|(m, _)| *m == HttpMethod::Delete)
-            .count(),
+        abandoned(&seen),
         1,
         "chunk 500 must still abandon stage-grp-1"
     );

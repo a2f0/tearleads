@@ -8,7 +8,7 @@ use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
 };
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
-use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
+use tearleads_client::repos::document_listing_revalidations::find_document_listing_revalidation;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, get_document_projection, list_document_container_links,

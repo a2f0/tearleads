@@ -1,10 +1,10 @@
 import type { ContainerNode } from "@tearleads/client-sdk";
-import {
-  classifyDatabaseFailure,
-  retryWhileDatabaseBusy,
-} from "@tearleads/client-sdk/sqlite";
-import { KeyingVerificationError } from "@tearleads/crypto";
 import type { PaneSide } from "../shell/pane/dual-pane";
+import {
+  attemptDemoSeed,
+  type DemoSeedLogger,
+  type DemoSeedOutcome,
+} from "./demoPeerSeedLoop";
 
 // Demo-only root-share seeding. After Peer 1 admits Peer 2 onto Peer 1's
 // personal organization roster, Peer 1 grants Peer 2 read-only access to Peer 1's
@@ -85,8 +85,6 @@ export function hasDirectUserGrant(
   );
 }
 
-export type PeerRootShareSeedOutcome = "settled" | "unsettled" | "busy";
-
 export interface PeerRootShareSeedActions {
   /** The folder's own grants, or `null` if they cannot be read yet. */
   readonly readDirectGrants: (
@@ -137,31 +135,15 @@ export async function attemptPeerRootShareSeed(
   actions: PeerRootShareSeedActions,
   rootContainerId: string,
   peerUserId: string,
-  logger: {
-    readonly log: (message: string) => void;
-    readonly logError: (message: string, error: unknown) => void;
-  },
+  logger: DemoSeedLogger,
   isCurrent?: () => boolean,
-): Promise<PeerRootShareSeedOutcome> {
+): Promise<DemoSeedOutcome> {
   const guardedActions = guardRootShareSeedActions(actions, isCurrent);
-  try {
-    const settled = await retryWhileDatabaseBusy(
-      () => seedPeerRootReadGrant(guardedActions, rootContainerId, peerUserId),
-      { isCurrent },
-    );
-    return settled ? "settled" : "unsettled";
-  } catch (error) {
-    if (error instanceof KeyingVerificationError) {
-      throw error;
-    }
-    const message =
-      "Demo peer bootstrap: failed to share Peer 1 root with Peer 2.";
-    // A refusal behind another tab's transaction is retried, not reported.
-    if (classifyDatabaseFailure(error) === "busy") {
-      logger.log(`${message} The database is busy in another tab.`);
-      return "busy";
-    }
-    logger.logError(message, error);
-    return "unsettled";
-  }
+  return attemptDemoSeed({
+    failure: "Demo peer bootstrap: failed to share Peer 1 root with Peer 2.",
+    isCurrent,
+    logger,
+    seed: () =>
+      seedPeerRootReadGrant(guardedActions, rootContainerId, peerUserId),
+  });
 }

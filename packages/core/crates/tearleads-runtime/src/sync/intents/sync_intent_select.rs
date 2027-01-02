@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
+use tearleads_client::repos::document_listing_revalidations::find_document_listing_revalidation;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_engine::blobs::PureRustBulkCrypto;

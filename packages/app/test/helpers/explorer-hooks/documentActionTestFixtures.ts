@@ -67,6 +67,8 @@ export async function createExplorerRulesContextFixture(
 }
 
 export function renderSelectedDocumentActionsHarness(params: {
+  /** What the data layer allows or answers, where a test needs its own. */
+  appData?: Partial<ContainerDocumentLinks> | undefined;
   documentSummaries: ReadonlyArray<DocumentSummary>;
   linkedContainerIdsByDocumentId?:
     | ReadonlyMap<string, ReadonlyArray<string>>
@@ -78,6 +80,7 @@ export function renderSelectedDocumentActionsHarness(params: {
     | ((localId: string) => Promise<DocumentSummary | null>)
     | undefined;
   nodes: ReadonlyArray<ContainerNode>;
+  onDocumentLinksChanged?: ((ids: Iterable<string>) => void) | undefined;
   rulesContext: ExplorerContainerRulesContext;
 }) {
   const { documentSummaries, nodes, rulesContext } = params;
@@ -115,6 +118,7 @@ export function renderSelectedDocumentActionsHarness(params: {
         reclaimedBlobStorageKeys: [],
       };
     },
+    ...params.appData,
   } as unknown as ContainerDocumentLinks;
 
   const view = renderHook(() =>
@@ -135,7 +139,8 @@ export function renderSelectedDocumentActionsHarness(params: {
           null),
       mergeDocumentSummary: () => undefined,
       nodes,
-      onDocumentLinksChanged: () => undefined,
+      onDocumentLinksChanged:
+        params.onDocumentLinksChanged ?? (() => undefined),
       rulesContext,
       setLinkedContainerIdsForDocument: () => undefined,
     }),

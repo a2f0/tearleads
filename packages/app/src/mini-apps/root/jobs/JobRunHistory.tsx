@@ -1,23 +1,20 @@
 import type { RootJobRunSummary } from "@tearleads/client-sdk";
 import type { RootJobRunFilter } from "@tearleads/validators/response";
 import {
-  MiniAppButton,
   MiniAppSelect,
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
   MINI_APP_TABLE_DATE_COLUMN_WIDTH,
-  MiniAppTable,
   MiniAppTableActionButton,
   MiniAppTableCell,
   type MiniAppTableColumn,
-  MiniAppTableEmptyRow,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
 } from "../../../components/mini-app/MiniAppTable";
 import { formatRootTimestamp } from "../identities/rootDisplay";
-import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
+import type { useRootPage } from "../organizations/useRootPage";
+import { RootLoadMore, RootTable } from "../tables/RootTable";
 import { formatJobDuration, JOB_RUN_STATUS_LABELS } from "./jobDisplay";
 
 export type JobRunHistoryFilter = RootJobRunFilter | "all";
@@ -53,20 +50,14 @@ function problem(run: RootJobRunSummary): string | null {
 /** A job's runs, newest first, each opening its steps and output. */
 export function JobRunHistory({
   filter,
-  loading,
-  nextCursor,
+  history,
   onFilterChange,
-  onLoadMore,
   onSelectRun,
-  runs,
 }: {
   filter: JobRunHistoryFilter;
-  loading: boolean;
-  nextCursor: string | null;
+  history: ReturnType<typeof useRootPage<RootJobRunSummary>>;
   onFilterChange: (filter: JobRunHistoryFilter) => void;
-  onLoadMore: () => void;
   onSelectRun: (runId: string) => void;
-  runs: ReadonlyArray<RootJobRunSummary>;
 }) {
   return (
     <>
@@ -86,60 +77,51 @@ export function JobRunHistory({
           ))}
         </MiniAppSelect>
       </MiniAppToolbar>
-      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.inset}>
-        <MiniAppTable aria-label="Run history" columns={COLUMNS}>
-          {runs.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={COLUMNS.length}>
-              {loading ? "Loading runs..." : "No runs recorded."}
-            </MiniAppTableEmptyRow>
-          ) : (
-            runs.map((run) => {
-              const issue = problem(run);
-              return (
-                <MiniAppTableRow
-                  interactive
-                  key={run.id}
-                  onActivate={() => onSelectRun(run.id)}
+      <RootTable
+        columns={COLUMNS}
+        empty={history.loading ? "Loading runs..." : "No runs recorded."}
+        frame="inset"
+        label="Run history"
+      >
+        {history.items.map((run) => {
+          const issue = problem(run);
+          return (
+            <MiniAppTableRow
+              interactive
+              key={run.id}
+              onActivate={() => onSelectRun(run.id)}
+            >
+              <MiniAppTableCell>
+                <MiniAppTableActionButton
+                  onClick={() => onSelectRun(run.id)}
+                  title={`Scheduled for ${formatRootTimestamp(run.scheduledAt)}`}
                 >
-                  <MiniAppTableCell>
-                    <MiniAppTableActionButton
-                      onClick={() => onSelectRun(run.id)}
-                      title={`Scheduled for ${formatRootTimestamp(run.scheduledAt)}`}
-                    >
-                      {formatRootTimestamp(run.startedAt)}
-                    </MiniAppTableActionButton>
-                  </MiniAppTableCell>
-                  <MiniAppTableCell>
-                    <MiniAppTableText>
-                      {JOB_RUN_STATUS_LABELS[run.status]}
-                    </MiniAppTableText>
-                  </MiniAppTableCell>
-                  <MiniAppTableCell>
-                    <MiniAppTableText>
-                      {formatJobDuration(run.durationMs)}
-                    </MiniAppTableText>
-                  </MiniAppTableCell>
-                  <MiniAppTableCell>
-                    <MiniAppTableText
-                      muted={issue === null}
-                      title={issue ?? undefined}
-                    >
-                      {issue ?? "None"}
-                    </MiniAppTableText>
-                  </MiniAppTableCell>
-                </MiniAppTableRow>
-              );
-            })
-          )}
-        </MiniAppTable>
-      </MiniAppTableFrame>
-      {nextCursor !== null && (
-        <MiniAppToolbar>
-          <MiniAppButton disabled={loading} onClick={onLoadMore}>
-            Load more runs
-          </MiniAppButton>
-        </MiniAppToolbar>
-      )}
+                  {formatRootTimestamp(run.startedAt)}
+                </MiniAppTableActionButton>
+              </MiniAppTableCell>
+              <MiniAppTableCell>
+                <MiniAppTableText>
+                  {JOB_RUN_STATUS_LABELS[run.status]}
+                </MiniAppTableText>
+              </MiniAppTableCell>
+              <MiniAppTableCell>
+                <MiniAppTableText>
+                  {formatJobDuration(run.durationMs)}
+                </MiniAppTableText>
+              </MiniAppTableCell>
+              <MiniAppTableCell>
+                <MiniAppTableText
+                  muted={issue === null}
+                  title={issue ?? undefined}
+                >
+                  {issue ?? "None"}
+                </MiniAppTableText>
+              </MiniAppTableCell>
+            </MiniAppTableRow>
+          );
+        })}
+      </RootTable>
+      <RootLoadMore label="Load more runs" page={history} />
     </>
   );
 }

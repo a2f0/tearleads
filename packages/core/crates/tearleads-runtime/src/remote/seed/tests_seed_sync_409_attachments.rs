@@ -9,7 +9,7 @@ use tearleads_client::repos::attachments::{
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::crdt::document_shape::{
-    RawFieldValue, list_document_attachments, list_document_rows, read_raw_structured_fields,
+    list_document_attachments, list_document_rows, read_raw_structured_fields,
 };
 
 use crate::host_bridge::HostStoragePort;
@@ -65,20 +65,11 @@ fn owner_reseed_after_409_adopt_and_503_before_first_sync_preserves_edits() {
     // Retry sync and pull onto Device A.
     let _ = crate::test_host::sync_reset_crawl_proto(&env.host_b, &mut env.state_b);
     env.sync_b_and_pull_a();
+    env.assert_self_fields(&[("firstName", "Maya-A"), ("bio", "After 409 adopt")]);
 
     for (label, host) in [("dev_a", &env.host_a), ("dev_b", &env.host_b)] {
         let doc = load_doc(host, &env.self_local);
         let fields = read_raw_structured_fields(&doc);
-        assert_eq!(
-            fields.get("firstName"),
-            Some(&RawFieldValue::String("Maya-A".to_owned())),
-            "{label} lost Device A's customization after B's adopt->503->reseed: {fields:?}"
-        );
-        assert_eq!(
-            fields.get("bio"),
-            Some(&RawFieldValue::String("After 409 adopt".to_owned())),
-            "{label} lost Device B's edit after adopt->503->reseed: {fields:?}"
-        );
         assert_eq!(
             fields.get("company"),
             None,

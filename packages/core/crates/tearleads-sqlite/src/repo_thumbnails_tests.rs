@@ -2,7 +2,7 @@
 
 use tearleads_client::repos::blob_thumbnails::{
     BlobThumbnailStatus, MAX_THUMBNAIL_RETRY_ATTEMPTS, THUMBNAIL_RETRY_DELAYS_MS,
-    clear_blob_thumbnails, count_blobs_needing_thumbnails, get_blob_thumbnail,
+    count_blobs_needing_thumbnails, delete_blob_thumbnail, get_blob_thumbnail,
     list_blobs_needing_thumbnails, mark_blob_thumbnail_non_ready, record_blob_thumbnail_outcome,
 };
 
@@ -95,8 +95,7 @@ fn blob_thumbnails_retry_budget_renderer_version_and_clear() {
         1
     );
 
-    assert_eq!(clear_blob_thumbnails(&mut db).unwrap(), 1);
-    assert_eq!(clear_blob_thumbnails(&mut db).unwrap(), 0);
+    assert!(delete_blob_thumbnail(&mut db, "k-pdf").unwrap());
     assert_eq!(
         count_blobs_needing_thumbnails(&mut db, 1, t3 + 1).unwrap(),
         1

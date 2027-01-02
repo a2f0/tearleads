@@ -1,6 +1,5 @@
 import { MIN_ROOT_FINGERPRINT_PREFIX_LENGTH } from "@tearleads/validators/operation";
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import {
   MiniAppButton,
   MiniAppCheckbox,
@@ -10,12 +9,19 @@ import {
   MiniAppStatus,
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
+import {
+  type RootPageQuery,
+  toRootPage,
+  useRootPage,
+} from "../organizations/useRootPage";
+import { RootLoadMore } from "../tables/RootTable";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import { IdentitiesTable } from "./IdentitiesTable";
 import {
   normalizeIdentityFilterDraft,
   parseIdentityFilter,
 } from "./rootDisplay";
-import { useRootIdentities } from "./useRootIdentities";
 
 export function IdentitiesView({
   onSelectIdentity,
@@ -34,13 +40,22 @@ export function IdentitiesView({
     () => parseIdentityFilter(appliedDraft) ?? null,
     [appliedDraft],
   );
-  const { error, identities, loadMore, loading, nextCursor, refresh } =
-    useRootIdentities(filter, rootOnly);
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: refresh,
-    refreshing: loading,
-  });
+  const root = useRootAdminClient();
+  const request = useCallback(
+    async (query: RootPageQuery) =>
+      toRootPage(
+        await root.listIdentities({
+          ...query,
+          ...filter,
+          ...(rootOnly ? { rootOnly } : {}),
+        }),
+        ({ identities }) => ({ items: identities }),
+      ),
+    [filter, root, rootOnly],
+  );
+  const page = useRootPage(request);
+  const { error, items, loading, refresh } = page;
+  useRootRefresh({ loading, refresh });
 
   return (
     <MiniAppSection>
@@ -93,17 +108,11 @@ export function IdentitiesView({
       )}
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
       <IdentitiesTable
-        identities={identities}
+        identities={items}
         loading={loading}
         onSelect={onSelectIdentity}
       />
-      {nextCursor !== null && (
-        <MiniAppToolbar>
-          <MiniAppButton disabled={loading} onClick={loadMore}>
-            Load more
-          </MiniAppButton>
-        </MiniAppToolbar>
-      )}
+      <RootLoadMore page={page} />
     </MiniAppSection>
   );
 }

@@ -25,7 +25,7 @@ use crate::sync::tests_live_sync::{
     ORG_ID, RUNTIME_SEED, empty_sync_ok_response, setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, deliver_http_json, find_http_effect, sync_step_json,
+    DocProjectionFixture, deliver_http_json, expect_post, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -69,20 +69,16 @@ fn warm_cache_move_does_not_diverge_when_doc_hash_updates_mid_flight() {
 
     // Warm, fresh cache goes straight to F2's container projection.
     let s1 = sync_step_json(&host, &mut state);
-    let (r1, _, url1, _) = find_http_effect(&s1).expect("f2 ctr proj");
-    assert!(url1.contains("/containers/writer-projections/query"));
+    let r1 = expect_post(&s1, "/containers/writer-projections/query");
     let s2 = deliver_container_batch(&host, &mut state, r1, &f2_fix, MOVE_F2);
-    let (r2, _, url2, _) = find_http_effect(&s2).expect("POST /link");
-    assert!(url2.contains("/link"));
+    let r2 = expect_post(&s2, "/link");
 
     // Update access_state_hash mid-flight; tape replay must not diverge.
     set_doc_access_hash(&host, MOVE_DOC_ID, "newer-hash-landed-mid-flight");
     let s3 = deliver_http_json(&host, &mut state, r2, 200, &json!({ "ok": true }));
-    let (r3, _, url3, _) = find_http_effect(&s3).expect("F1 proj without divergence");
-    assert!(url3.contains("/containers/writer-projections/query"));
+    let r3 = expect_post(&s3, "/containers/writer-projections/query");
     let s4 = deliver_container_batch(&host, &mut state, r3, &doc_fix, MOVE_F1);
-    let (r4, _, url4, _) = find_http_effect(&s4).expect("POST /unlink");
-    assert!(url4.contains("/unlink"));
+    let r4 = expect_post(&s4, "/unlink");
     let s5 = deliver_http_json(&host, &mut state, r4, 200, &json!({ "ok": true }));
     assert!(s5["pendingHttpRequestId"].is_null());
     assert_no_placement_intent(&host, MOVE_DOC_ID);
@@ -96,13 +92,11 @@ fn stale_cache_evicts_before_403_and_unreconciled_park_survives_noop_relink() {
     // Stale access_state_hash evicts warm cache before dispatch.
     set_doc_access_hash(&host, MOVE_DOC_ID, "newer-peer-move-hash");
     let s1 = sync_step_json(&host, &mut state);
-    let (r1, _, url1, _) = find_http_effect(&s1).expect("doc proj refetch");
-    assert!(url1.contains("/documents/writer-projections/query"));
+    let r1 = expect_post(&s1, "/documents/writer-projections/query");
 
     // 403 parks unreconciled, keeps targets, and requests recovery revalidation.
     let s2 = deliver_http_json(&host, &mut state, r1, 403, &json!({ "error": "denied" }));
-    let (_, _, reval_url, _) = find_http_effect(&s2).expect("recovery revalidation crawl");
-    assert!(reval_url.contains("/containers/documents/query"));
+    let _ = expect_post(&s2, "/containers/documents/query");
     assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
     assert!(
         !placement_intent_targets(&host, MOVE_DOC_ID).is_empty(),
@@ -147,12 +141,10 @@ fn moving_back_pending_placement_wakes_owed_doc_revalidation() {
     assert!(back.intent_enqueued);
 
     let read = sync_step_json(&host, &mut state);
-    let (head, _, url, _) = find_http_effect(&read).expect("doc head");
-    assert!(url.contains("/documents/writer-projections/query"), "{url}");
+    let head = expect_post(&read, "/documents/writer-projections/query");
     let s1 = deliver_http_json(&host, &mut state, head, 200, &doc.projection);
     assert_no_placement_intent(&host, MOVE_DOC_ID);
-    let (_, _, url1, _) = find_http_effect(&s1).expect("owed crawl");
-    assert!(url1.contains("/containers/documents/query"), "{url1}");
+    let _ = expect_post(&s1, "/containers/documents/query");
     let body = first_http_body_utf8(&s1);
     assert!(body.contains(MOVE_F3), "{body}");
 }
@@ -196,8 +188,7 @@ fn realtime_eviction_during_move_replay_is_not_re_primed_on_park() {
 
     // Warm cache starts replay directly at F2's container projection query.
     let s1 = sync_step_json(&host, &mut state);
-    let (r1, _, url1, _) = find_http_effect(&s1).expect("f2 ctr proj");
-    assert!(url1.contains("/containers/writer-projections/query"));
+    let r1 = expect_post(&s1, "/containers/writer-projections/query");
     assert_mid_flight_document_link_eviction_skips_reconcile(&host, &mut state, r1);
 }
 
@@ -268,8 +259,7 @@ fn start_pending_doc_crawl_page(
         .engine
         .request_document_lane_crawl(MOVE_F1.to_owned());
     let s1 = sync_step_json(&host, &mut state);
-    let (r1, _, url1, _) = find_http_effect(&s1).expect("doc lane page 1");
-    assert!(url1.contains("/containers/documents/query"), "url={url1}");
+    let r1 = expect_post(&s1, "/containers/documents/query");
     let page = make_f1_doc_lane_page(&srv_id, hash, update_count, has_more);
     let s2 = deliver_http_json(&host, &mut state, r1, 200, &page);
     assert!(has_slice(&s2, "contacts"));
@@ -288,17 +278,11 @@ fn page_one_deferred_create_retry_still_wakes_replay_when_page_two_fails() {
         1,
         true,
     );
-    let (r2, _, url2, _) = find_http_effect(&s2).expect("doc lane page 2");
-    assert!(url2.contains("/containers/documents/query"), "url={url2}");
+    let r2 = expect_post(&s2, "/containers/documents/query");
 
     // Page 2 fails with 500; LocalIntents replay requested on page 1 MUST still run next!
     let s3 = deliver_http_json(&host, &mut state, r2, 500, &json!({ "error": "boom" }));
-    let (_, _, url3, _) = find_http_effect(&s3)
-        .unwrap_or_else(|| panic!("expected LocalIntents create retry after page-2 failure: {s3}"));
-    assert!(
-        url3.contains("/containers/writer-projections/query"),
-        "expected container projection fetch for create retry, got {url3}"
-    );
+    let _ = expect_post(&s3, "/containers/writer-projections/query");
     let body3 = first_http_body_utf8(&s3);
     assert!(
         body3.contains(MOVE_F3),
@@ -318,12 +302,7 @@ fn a_listing_of_a_seedless_create_wakes_its_retry() {
         0,
         false,
     );
-    let (_, _, url2, _) = find_http_effect(&s2)
-        .unwrap_or_else(|| panic!("expected the create to be sent again after the listing: {s2}"));
-    assert!(
-        url2.contains("/containers/writer-projections/query"),
-        "expected the projection of the create's folder, got {url2}"
-    );
+    let _ = expect_post(&s2, "/containers/writer-projections/query");
 }
 
 fn deliver_ws_during_move_403(
@@ -457,11 +436,9 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
         let page = make_f1_doc_lane_page(MOVE_DOC_ID, "mh-recovered", 1, false);
         let listed = deliver_http_json(&host, &mut state, reval_rid, 200, &page);
         assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
-        let (head, _, url, _) = find_http_effect(&listed).expect("the note's head");
-        assert!(url.contains("/documents/writer-projections/query"), "{url}");
+        let head = expect_post(&listed, "/documents/writer-projections/query");
         let read = deliver_http_json(&host, &mut state, head, 200, &in_f1.projection);
-        let (sync, _, url, _) = find_http_effect(&read).expect("the note's content");
-        assert!(url.ends_with("/sync"), "{url}");
+        let sync = expect_post(&read, "/sync");
         let mut unchanged = empty_sync_ok_response(&[]);
         unchanged["documentId"] = json!(MOVE_DOC_ID);
         let _ = deliver_http_json(&host, &mut state, sync, 200, &unchanged);

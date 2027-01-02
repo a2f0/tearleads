@@ -2,9 +2,7 @@
 //! [`super::overlay_local_uncommitted_spans`].
 
 use super::*;
-use crate::repos::document_attribution::{
-    overlay_local_uncommitted_spans, overlay_local_uncommitted_spans_with_baseline,
-};
+use crate::repos::document_attribution::overlay_local_uncommitted_spans;
 
 fn direct_update(
     update_id: &str,
@@ -186,6 +184,7 @@ fn overlay_local_uncommitted_synthesizes_gaps_and_hydrates_blank_author() {
     };
     let effective = overlay_local_uncommitted_spans(
         &persisted,
+        &[],
         &[("7".to_owned(), 9), ("99".to_owned(), 2)],
         &author,
     );
@@ -244,12 +243,7 @@ fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
         writer_device_id: "dev-a".to_owned(),
         writer_key_fingerprint: "fp-a".to_owned(),
     };
-    let view = overlay_local_uncommitted_spans_with_baseline(
-        &rows,
-        &baseline,
-        &[("10".to_owned(), 10)],
-        &author,
-    );
+    let view = overlay_local_uncommitted_spans(&rows, &baseline, &[("10".to_owned(), 10)], &author);
     assert_eq!(view.len(), 2);
     assert_eq!(
         (

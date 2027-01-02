@@ -5,20 +5,20 @@ import {
 } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppColumnSetCells,
-  MiniAppTable,
-  MiniAppTableActionButton,
-  MiniAppTableEmptyRow,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
   useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
 import {
+  RootIdentityLink,
+  RootTable,
+  RootTimestamp,
+} from "../tables/RootTable";
+import {
   ROOT_IDENTITY_COLUMNS,
   type RootIdentityColumnId,
 } from "../tables/rootTableColumns";
-import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
-import { compactRootIdentifier, formatRootTimestamp } from "./rootDisplay";
+import { compactRootIdentifier } from "./rootDisplay";
 
 function IdentityRow({
   columnIds,
@@ -36,30 +36,19 @@ function IdentityRow({
       <MiniAppColumnSetCells
         cells={{
           "signing-key": (
-            <MiniAppTableActionButton
-              {...keyboardProps}
-              aria-label={`Open identity ${identity.signingKeyFingerprint}`}
-              onClick={() => onSelect(identity.userId)}
-              title={identity.signingKeyFingerprint}
-            >
-              {compactRootIdentifier(identity.signingKeyFingerprint)}
-            </MiniAppTableActionButton>
+            <RootIdentityLink
+              identity={identity}
+              keyboardProps={keyboardProps}
+              onSelect={onSelect}
+            />
           ),
           "user-id": (
             <MiniAppTableText title={identity.userId}>
               {compactRootIdentifier(identity.userId)}
             </MiniAppTableText>
           ),
-          registered: (
-            <MiniAppTableText truncate={false}>
-              {formatRootTimestamp(identity.createdAt)}
-            </MiniAppTableText>
-          ),
-          "last-active": (
-            <MiniAppTableText truncate={false}>
-              {formatRootTimestamp(identity.lastActiveAt)}
-            </MiniAppTableText>
-          ),
+          registered: <RootTimestamp value={identity.createdAt} />,
+          "last-active": <RootTimestamp value={identity.lastActiveAt} />,
           root: (
             <MiniAppTableText muted={!identity.isRoot}>
               {identity.isRoot ? "Yes" : "No"}
@@ -91,33 +80,26 @@ export function IdentitiesTable({
   );
 
   return (
-    <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
-      <MiniAppTable
-        {...keyboard.containerProps}
-        aria-label="Identities"
-        columns={columns}
-        ref={keyboard.setContainerNode}
-      >
-        {identities.length === 0 ? (
-          <MiniAppTableEmptyRow colSpan={columns.length}>
-            {loading ? "Loading identities..." : "No identities found."}
-          </MiniAppTableEmptyRow>
-        ) : (
-          identities.map((identity, index) => (
-            <IdentityRow
-              columnIds={visibleColumnIds}
-              identity={identity}
-              key={identity.userId}
-              keyboardProps={keyboard.getItemProps({
-                index,
-                key: identity.userId,
-                onActivate: () => onSelect(identity.userId),
-              })}
-              onSelect={onSelect}
-            />
-          ))
-        )}
-      </MiniAppTable>
-    </MiniAppTableFrame>
+    <RootTable
+      columns={columns}
+      empty={loading ? "Loading identities..." : "No identities found."}
+      frame="list"
+      keyboard={keyboard}
+      label="Identities"
+    >
+      {identities.map((identity, index) => (
+        <IdentityRow
+          columnIds={visibleColumnIds}
+          identity={identity}
+          key={identity.userId}
+          keyboardProps={keyboard.getItemProps({
+            index,
+            key: identity.userId,
+            onActivate: () => onSelect(identity.userId),
+          })}
+          onSelect={onSelect}
+        />
+      ))}
+    </RootTable>
   );
 }

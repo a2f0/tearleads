@@ -16,7 +16,7 @@ use crate::sync::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, seed_synced_note, setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
+    build_doc_projection_fixture, deliver_http_json, expect_post, find_http_effect, sync_step_json,
 };
 use crate::test_host::{NativeCallbackHost, list_security_incidents_proto};
 use crate::tests_proto_dispatch::ProtoHarness;
@@ -75,8 +75,7 @@ fn reconnect_to_lane_retry(host: &NativeCallbackHost, state: &mut WasmEngineStat
         200,
         &json!({ "ticket": "ws-2" }),
     );
-    let (_, _, url, _) = find_http_effect(&retry).expect("immediate lane retry");
-    assert!(url.contains("/containers/parent-lanes/query"), "{url}");
+    let _ = expect_post(&retry, "/containers/parent-lanes/query");
     retry
 }
 
@@ -87,11 +86,7 @@ fn a_refused_live_sync_makes_the_page_read_its_folders_again() {
     let mut served = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor).projection;
     seed_synced_note(&host, &mut state, "local-doc-1", "Hello from Alice");
     let step = sync_step_json(&host, &mut state);
-    let (request_id, _, url, _) = find_http_effect(&step).expect("projection query");
-    assert!(
-        url.ends_with("/documents/writer-projections/query"),
-        "{url}"
-    );
+    let request_id = expect_post(&step, "/documents/writer-projections/query");
 
     let key = &mut served["results"][0]["projection"]["contentKeyBundle"];
     key["signedBundle"]["contentKeyCommitment"] = json!("a".repeat(64));

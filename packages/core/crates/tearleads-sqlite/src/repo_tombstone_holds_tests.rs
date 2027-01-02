@@ -198,7 +198,10 @@ const NAMES_ALL_LINKS: [(&str, usize); 27] = [
     ("tearleads-client/src/repos/container_hierarchy.rs", 2),
     ("tearleads-client/src/repos/container_organization.rs", 1),
     ("tearleads-client/src/repos/containers_removal.rs", 1),
-    ("tearleads-client/src/repos/document_discovery_heads.rs", 1),
+    (
+        "tearleads-client/src/repos/document_listing_revalidations.rs",
+        1,
+    ),
     ("tearleads-client/src/repos/document_projections.rs", 7),
     ("tearleads-client/src/repos/documents.rs", 3),
     ("tearleads-client/src/repos/intents/intent_ops.rs", 1),

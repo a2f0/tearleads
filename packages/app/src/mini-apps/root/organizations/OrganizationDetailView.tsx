@@ -1,6 +1,5 @@
 import type { RootOrganizationDetail } from "@tearleads/client-sdk";
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useId } from "react";
 import {
   MiniAppSection,
   MiniAppSectionHeading,
@@ -9,9 +8,10 @@ import {
   MiniAppTabPanel,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
-import { describeRootFailure, describeThrown } from "../identities/rootDisplay";
+import { useRootRequest } from "../jobs/useRootRequest";
 import { OrganizationRevenuecatEvents } from "../revenuecat/OrganizationRevenuecatEvents";
 import { ROOT_ORGANIZATION_TABS, type RootOrganizationTab } from "../routes";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import { OrganizationBilling } from "./OrganizationBilling";
 import { OrganizationBillingHistory } from "./OrganizationBillingHistory";
 import { OrganizationDataUsage } from "./OrganizationDataUsage";
@@ -71,39 +71,16 @@ export function OrganizationDetailView({
 }) {
   const root = useRootAdminClient();
   const idPrefix = useId();
-  const [detail, setDetail] = useState<RootOrganizationDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const sequence = useRef(0);
-  const load = useCallback(async () => {
-    const started = ++sequence.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await root.loadOrganization(organizationId);
-      if (started !== sequence.current) return;
-      if (result.ok) setDetail(result.data);
-      else setError(describeRootFailure(result));
-    } catch (error) {
-      if (started === sequence.current) setError(describeThrown(error));
-    } finally {
-      if (started === sequence.current) setLoading(false);
-    }
-  }, [organizationId, root]);
-  useEffect(() => {
-    void load();
-    return () => {
-      sequence.current += 1;
-    };
-  }, [load]);
-  const refresh = useCallback(() => void load(), [load]);
+  const load = useCallback(
+    () => root.loadOrganization(organizationId),
+    [organizationId, root],
+  );
+  const { refresh, state } = useRootRequest(load);
+  const detail = state.data;
+  const loading = state.status === "loading";
   // The Identities and Data Usage tabs, and the Billing tab's deliveries,
   // register their own Refresh above this one while open.
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: refresh,
-    refreshing: loading,
-  });
+  useRootRefresh({ loading, refresh });
   return (
     <MiniAppSection>
       <MiniAppSectionHeading>
@@ -126,7 +103,9 @@ export function OrganizationDetailView({
           />
         ) : (
           <>
-            {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
+            {state.status === "failed" && (
+              <MiniAppStatus tone="error">{state.message}</MiniAppStatus>
+            )}
             {detail ? (
               <OrganizationDetailTabs
                 activeTab={activeTab}
