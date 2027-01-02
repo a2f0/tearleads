@@ -30,6 +30,7 @@ use crate::crdt::document_shape::{
     DocumentAttachment, add_document_attachments, initialize_document_kind,
 };
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
+use crate::test_support::json_resp;
 use crate::test_support::{TestRng, seed_document_stub};
 
 use crate::sync::attachments::AttachmentAccessMaterial;
@@ -40,7 +41,7 @@ use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::attach::step_attach_upload::{UploadPendingAttachmentsStep, UploadPhase};
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::step_http::SyncStepProgress;
-use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps, sec_json_resp};
+use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps};
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_doc_fixture,
 };
@@ -232,11 +233,7 @@ fn projection_batch_targets_verify_container_batch_and_container_metadata() {
     };
     assert!(req_cb.url.ends_with("/containers/writer-projections/query"));
     let SyncStepProgress::Done(primary_c) = step_cb
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(200, &cbatch))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(200, &cbatch))), &mut warmed)
         .unwrap()
     else {
         panic!("expected verified primary container projection");
@@ -281,7 +278,7 @@ fn projection_batch_targets_verify_container_batch_and_container_metadata() {
     let SyncStepProgress::Done(meta_proj) = step_cm
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &meta_batch))),
+            Some(Ok(json_resp(200, &meta_batch))),
             &mut warmed,
         )
         .unwrap()

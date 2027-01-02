@@ -16,13 +16,9 @@ use tearleads_client::repos::{
     verdicts::{DocumentSyncProgress, get_document_sync_progress, list_final_void_update_ids},
 };
 use tearleads_core::canonical::StringMap;
-use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::sync_document_voids_tests::{
-    WireUpdateTarget, build_encrypted_wire_update, make_apply_input, make_doc_auths,
-    make_single_dek, make_writer_keys,
-};
+use super::written_document::{WrittenDocument, single_page_resp};
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{
     create_document_with_peer_id,
@@ -35,20 +31,15 @@ use crate::sync::{
         AppliedPullPageOutcome, ApplyPulledPageInput, DOCUMENT_VERDICT_JUDGE,
         judge_and_apply_pulled_document_page,
     },
-    document_sync_wire::{
-        DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire,
-        DocumentWriteAuthorizationEvidence, WriterKeyMap,
-    },
-    projections_logs::RecoveredDocumentDeks,
+    document_sync_wire::{DocumentSyncResponseWire, DocumentSyncUpdateWire},
     tail_settlement::reconstruct_document_from_storage,
 };
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{TempTestDir, open_chacha_db};
 
 const APP: &str = "notes";
 const DOC: &str = "doc-idle";
 const LOCAL: &str = "loc-idle";
-const DEK: [u8; 32] = [0x8c; 32];
-/// The peer the reader writes as, which `make_apply_input` applies pages with.
+/// The peer the reader writes as, which `WrittenDocument::input` applies pages with.
 const OWN_PEER: u64 = 999;
 const FIRST_UPDATE: &str = "11111111-1111-4111-8111-111111111111";
 const SECOND_UPDATE: &str = "22222222-2222-4222-8222-222222222222";
@@ -59,12 +50,7 @@ const HOME: (&str, &str) = ("ctr-home", "org-1");
 struct Reader {
     _dir: TempTestDir,
     db: NativeSqliteConnection,
-    rng: TestRng,
-    writer_public: Vec<u8>,
-    writer_secret: Vec<u8>,
-    deks: RecoveredDocumentDeks,
-    writer_keys: WriterKeyMap,
-    auths: StringMap<DocumentWriteAuthorizationEvidence>,
+    doc: WrittenDocument,
     author: loro::LoroDoc,
     clock: u32,
 }
@@ -74,7 +60,6 @@ impl Reader {
     fn new(kind: &str, text: &str) -> Self {
         let dir = TempTestDir::new("idle-pull");
         let db = open_chacha_db(&dir, "idle.db", 0x59);
-        let (writer_public, writer_secret) = ml_dsa87_keygen(&[0x67; 32]).unwrap();
         let author = create_document_with_peer_id(303).unwrap();
         initialize_document_kind(&author, kind).unwrap();
         if kind == "contact" {
@@ -87,31 +72,15 @@ impl Reader {
         let mut reader = Self {
             _dir: dir,
             db,
-            rng: TestRng(31),
-            writer_keys: make_writer_keys("writer-1", "dev-1", writer_public.clone()),
-            writer_public,
-            writer_secret,
-            deks: make_single_dek(DEK),
-            auths: make_doc_auths(DOC, "org-1", "writer-1", "write"),
+            doc: WrittenDocument::new(DOC, 0x67),
             author,
             clock: 0,
         };
         let first = export_updates_since(&reader.author, None).unwrap();
-        let first = reader.seal(FIRST_UPDATE, &first, false);
+        let first = reader.doc.seal(FIRST_UPDATE, &first);
         let applied = reader.apply(&page(vec![first], (FIRST_UPDATE, 1), "0/10"), HOME);
         assert_eq!(applied.accepted_update_ids, vec![FIRST_UPDATE]);
         reader
-    }
-
-    fn seal(&mut self, id: &str, update: &[u8], tampered: bool) -> DocumentSyncUpdateWire {
-        build_encrypted_wire_update(
-            &mut self.rng,
-            WireUpdateTarget::new(DOC, "org-1", id, 1),
-            &DEK,
-            update,
-            (&self.writer_public, &self.writer_secret),
-            tampered,
-        )
     }
 
     /// The author's next update, which makes the document's text `text`.
@@ -119,7 +88,11 @@ impl Reader {
         let held = encode_version_vector(&self.author);
         set_document_text(&self.author, text).unwrap();
         let update = export_updates_since(&self.author, Some(&held)).unwrap();
-        self.seal(SECOND_UPDATE, &update, tampered)
+        if tampered {
+            self.doc.seal_corrupt(SECOND_UPDATE, &update)
+        } else {
+            self.doc.seal(SECOND_UPDATE, &update)
+        }
     }
 
     /// Applies `response` a second after the page before it, as the sync step
@@ -133,12 +106,8 @@ impl Reader {
         let now_iso = format!("2026-04-01T00:00:{:02}.000Z", self.clock);
         let sent = self.progress().and_then(|row| row.through_update_id);
         let placement = DocumentMaterializationInput {
-            local_id: LOCAL,
-            document_id: Some(DOC),
-            container_id: Some(container_id),
             organization_id: Some(organization_id),
-            icon: None,
-            updated_at: &now_iso,
+            ..self.doc.placed_in(container_id, LOCAL, &now_iso)
         };
         judge_and_apply_pulled_document_page(
             &mut self.db,
@@ -147,14 +116,7 @@ impl Reader {
             &ApplyPulledPageInput {
                 sent_processed_cursor: sent.as_deref(),
                 projection_metadata: Some(&placement),
-                ..make_apply_input(
-                    LOCAL,
-                    &self.deks,
-                    &self.writer_keys,
-                    &self.auths,
-                    None,
-                    &now_iso,
-                )
+                ..self.doc.input(LOCAL, &now_iso)
             },
         )
         .unwrap()
@@ -246,20 +208,10 @@ fn page(
     (through_update_id, through_update_count): (&str, i64),
     commit_lsn: &str,
 ) -> DocumentSyncResponseWire {
-    DocumentSyncResponseWire {
-        document_id: DOC.to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        accepted_outgoing_update_created_at: None,
-        commit_lsn: Some(commit_lsn.to_owned()),
-        commit_lsn_tracked: true,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            through_update_count,
-            through_update_id: Some(through_update_id.to_owned()),
-            ..DocumentSyncPullPageWire::default()
-        },
-        updates,
-    }
+    let mut page = single_page_resp(DOC, commit_lsn, updates);
+    page.pull_page.through_update_count = through_update_count;
+    page.pull_page.through_update_id = Some(through_update_id.to_owned());
+    page
 }
 
 /// The page a server answers with when the reader already has everything.

@@ -31,6 +31,7 @@ use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::test_support::json_resp;
 use crate::test_support::{AttachmentTestFixture, TestRng};
 
 use crate::sync::attachments::{
@@ -46,9 +47,7 @@ use crate::sync::steps::attach::step_attach_hydrate_download::{
 };
 use crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep;
 use crate::sync::steps::step_http::SyncStepProgress;
-use crate::sync::steps::step_machine_attach_security_tests::{
-    SEC_ENV, sec_deps, sec_json_resp, seed_loro_doc,
-};
+use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps, seed_loro_doc};
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_doc_fixture,
 };
@@ -133,22 +132,14 @@ fn step_attach_detach_rejects_bad_ack_and_org_change_restoring_slot_states() {
     );
     let _ = step_a.step(&mut deps, None, &mut warmed).unwrap();
     let _ = step_a
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(200, &list_body))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(200, &list_body))), &mut warmed)
         .unwrap();
     let bad_ack = json!({
         "bindingId": "wrong", "blobId": "blob-rm", "documentId": doc_id,
         "slotId": "slot-rm", "eventHash": "f".repeat(64),
     });
     let err_a = step_a
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(200, &bad_ack))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(200, &bad_ack))), &mut warmed)
         .unwrap_err();
     assert!(
         err_a
@@ -163,24 +154,16 @@ fn step_attach_detach_rejects_bad_ack_and_org_change_restoring_slot_states() {
         DetachRemovedSlotsStep::new("loc-det".to_owned(), doc_id.to_owned(), Value::Null, access);
     let _ = step_b.step(&mut deps, None, &mut warmed).unwrap();
     let _ = step_b
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(200, &list_body))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(200, &list_body))), &mut warmed)
         .unwrap();
     let stale_409 = json!({ "code": "attachment_access_state_stale", "error": "stale" });
     let _ = step_b
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(409, &stale_409))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(409, &stale_409))), &mut warmed)
         .unwrap();
     let err_b = step_b
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &org2_batch))),
+            Some(Ok(json_resp(200, &org2_batch))),
             &mut warmed,
         )
         .unwrap_err();
@@ -298,7 +281,7 @@ fn step_policy_warmup_rejects_unchanged_and_tampered_member_envelopes_root() {
     let err_a = step_a
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &json!({ "unchanged": true })))),
+            Some(Ok(json_resp(200, &json!({ "unchanged": true })))),
             &mut warmed,
         )
         .unwrap_err();
@@ -308,17 +291,13 @@ fn step_policy_warmup_rejects_unchanged_and_tampered_member_envelopes_root() {
     let mut step_b = GroupPolicyWarmupStep::for_projection(&deps, &citing_proj);
     let _ = step_b.step(&mut deps, None, &mut warmed).unwrap();
     let SyncStepProgress::NeedHttp(env_req) = step_b
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(200, &bundle))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(200, &bundle))), &mut warmed)
         .unwrap()
     else {
         panic!("expected historical member-envelopes request");
     };
     assert!(env_req.url.contains("/policy/member-envelopes?stateHash="));
-    let tampered_envs = sec_json_resp(
+    let tampered_envs = json_resp(
         200,
         &json!({
             "principalType": "group", "principalId": "grp-1", "epoch": 1,

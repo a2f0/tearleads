@@ -31,7 +31,7 @@ use crate::sync::steps::{
         step_projection::{FetchVerifiedProjectionStep, ProjectionTarget},
         step_projection_codec::decode_projection_query_result,
     },
-    step_machine_attach_security_tests::{sec_deps, sec_json_resp},
+    step_machine_attach_security_tests::sec_deps,
     step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture},
 };
 use crate::sync::{
@@ -39,7 +39,7 @@ use crate::sync::{
     containers_wire::ContainerSummaryWire, executor::DefaultSyncLaneExecutor,
     step_doc::DocumentSyncStepMachine, step_http::SyncStepProgress,
 };
-use crate::test_support::{TestRng, seed_container, seed_document_stub};
+use crate::test_support::{TestRng, json_resp, seed_container, seed_document_stub};
 
 pub(super) const NOW: &str = "2026-12-19T00:00:00.000Z";
 pub(super) const TRASH: &str = "sys_v1_trash";
@@ -420,7 +420,7 @@ fn an_answer_for_the_wrong_document_still_corrects_the_folder() {
     );
     let asked = step.step(&mut deps, None, &mut warmed).unwrap();
     assert!(matches!(asked, SyncStepProgress::NeedHttp(_)));
-    let answer = sec_json_resp(200, &batch);
+    let answer = json_resp(200, &batch);
     let done = step.step(&mut deps, Some(Ok(answer)), &mut warmed).unwrap();
     let SyncStepProgress::Done(projection) = done else {
         panic!("expected the verified folder");

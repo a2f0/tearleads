@@ -1,9 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{
-    HttpHeader, HttpPort, HttpRequest, HttpResponse, PortError, RngPort,
-};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError, RngPort};
 use tearleads_core::canonical::{
     KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
 };
@@ -21,7 +19,6 @@ use crate::sync::crypto_kek_wrap::{
 };
 use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::hex_lower;
-use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::{
     CallerUnwrapKeys, ChildContainerCreateInput, ContainerCreatePlan, ContainerMutationAuthor,
     ContainerMutationContext, ContainerRotationPlan, ContainerRotationPlanInput,
@@ -35,6 +32,9 @@ use crate::sync::projections_wire::{
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+pub(crate) use crate::test_support::{
+    authed_client as authed_mock_client, json_resp as status_resp,
+};
 
 pub(crate) struct SplitMixRng(pub(crate) u64);
 
@@ -90,22 +90,6 @@ where
         });
         Ok((self.handler)(request))
     }
-}
-
-pub(crate) fn authed_mock_client<'a, H: HttpPort + ?Sized>(
-    http: &'a mut H,
-    clock: &'a FixedClock,
-) -> SyncHttpClient<'a, H, FixedClock> {
-    let mut client = SyncHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-test".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    client
 }
 
 pub(crate) struct UserActor {
@@ -536,17 +520,6 @@ impl<'a, R> ContainerTestEnv<'a, R> {
         &'a FixedClock,
     ) {
         (self.db, self.rng, self.held, self.clock)
-    }
-}
-
-pub(crate) fn status_resp(status: u16, body: &Value) -> HttpResponse {
-    HttpResponse {
-        status,
-        headers: vec![HttpHeader {
-            name: "X-Tearleads-Api-Version".to_owned(),
-            value: "7".to_owned(),
-        }],
-        body: serde_json::to_vec(body).unwrap(),
     }
 }
 

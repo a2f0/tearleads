@@ -19,12 +19,13 @@ use crate::sync::auth::{
 };
 use crate::sync::crypto::auth_challenge_signing_bytes;
 use crate::sync::hex_lower;
-use crate::sync::http::{SessionContext, SyncHttpClient, canonical_auth_origin};
+use crate::sync::http::{SyncHttpClient, canonical_auth_origin};
 use crate::sync::ws_codec::{
     DocumentMutationHintKind, MAX_WS_KNOWN_CONTAINERS, WsClientDeclaration, WsServerMessage,
     build_events_ws_url, parse_ws_server_message, resolve_ws_ticket,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+pub(crate) use crate::test_support::{authed_client, json_resp};
 
 pub(crate) struct ScriptedHttp {
     pub(crate) seen: Vec<HttpRequest>,
@@ -47,33 +48,6 @@ impl HttpPort for ScriptedHttp {
             .pop_front()
             .ok_or_else(|| PortError::Io(format!("no scripted HTTP response for {}", request.url)))
     }
-}
-
-pub(crate) fn json_resp(status: u16, body: &Value) -> HttpResponse {
-    HttpResponse {
-        status,
-        headers: vec![HttpHeader {
-            name: "X-Tearleads-Api-Version".to_owned(),
-            value: "7".to_owned(),
-        }],
-        body: serde_json::to_vec(body).unwrap(),
-    }
-}
-
-pub(crate) fn authed_client<'a, H: HttpPort + ?Sized>(
-    http: &'a mut H,
-    clock: &'a FixedClock,
-) -> SyncHttpClient<'a, H, FixedClock> {
-    let mut client = SyncHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-test".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    client
 }
 
 struct MutableClock(Cell<u64>);
@@ -278,12 +252,7 @@ fn authenticate_verifies_ml_dsa_87_enforces_actor_binding_and_handles_ws_tickets
     assert_eq!(authed.root_container_id.as_deref(), Some("ctr-root-alice"));
 
     // SessionRetryIdentity: switching actor without logout must fail closed.
-    let wrong_actor = SessionContext {
-        user_id: "user-bob".to_owned(),
-        token: "tok-bob".to_owned(),
-        issued_at_ms: 100_001,
-        login_ws_ticket: None,
-    };
+    let wrong_actor = crate::test_support::test_session("user-bob", 100_001);
     assert!(matches!(
         client.set_session(wrong_actor),
         Err(SyncError::SessionActorChanged(_))
@@ -434,12 +403,7 @@ fn fetch_and_pin_user_identity_pins_and_refuses_key_equivocation() {
     let clock = FixedClock(50_000);
     let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
     client
-        .set_session(SessionContext {
-            user_id: "user-alice".to_owned(),
-            token: "tok".to_owned(),
-            issued_at_ms: 50_000,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session("user-alice", 50_000))
         .unwrap();
 
     let p1 = fetch_and_pin_user_identity(

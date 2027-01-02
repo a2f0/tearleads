@@ -18,6 +18,7 @@ use crate::sync::steps::repair::step_repair::{RepairDocumentAncestorsStep, Repai
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_repair_sequence,
 };
+use crate::test_support::SyncPage;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 use super::tests::{
@@ -184,20 +185,7 @@ fn cached_pass_audits_live_epoch1_refetch_in_stale_pull() {
         next_stale_attempt: 1,
         sub: Box::new(FetchVerifiedProjectionStep::document(REF_DOC_ID)),
     };
-    let empty_pull_resp = json!({
-        "documentId": REF_DOC_ID,
-        "acceptedOutgoingUpdateIds": [],
-        "commitLsn": "0/0",
-        "commitLsnMode": "untracked",
-        "contentKeyBundles": [],
-        "pullPage": {
-            "hasMore": false,
-            "nextCursor": Value::Null,
-            "throughUpdateCount": 0,
-            "throughUpdateId": Value::Null,
-        },
-        "updates": [],
-    });
+    let empty_pull_resp = SyncPage::of(REF_DOC_ID).json();
     with_step_deps(&mut exec3, &mut db3, |deps| {
         assert!(matches!(
             m3.step_drain_pull(deps, Box::new(pull), PullFinishAction::FinalizeSync, None)

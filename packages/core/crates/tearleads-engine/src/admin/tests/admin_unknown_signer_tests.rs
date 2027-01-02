@@ -22,7 +22,7 @@ use crate::admin::policy_history::{PrincipalHistoryFetchRequest, read_principal_
 use crate::admin::policy_types::{PrincipalSigner, SignedPrincipalPolicyOutput};
 use crate::sync::SyncError;
 use crate::sync::held_people_fixtures::has_seen_other_devices;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -175,12 +175,7 @@ impl Device {
     ) -> Result<Vec<String>, SyncError> {
         let clock = FixedClock(1_775_100_000_000);
         let mut client = SyncHttpClient::new(ORIGIN, http, &clock)?;
-        client.set_session(SessionContext {
-            user_id: ALICE.to_owned(),
-            token: "tok".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })?;
+        client.set_session(crate::test_support::test_session(ALICE, clock.0))?;
         let signers = [signer_key(alice)];
         let request = PrincipalHistoryFetchRequest {
             organization_id: ORG_ID,

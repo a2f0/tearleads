@@ -19,7 +19,7 @@ use crate::auth::device_management::{
     list_user_devices, rotate_user_device_key_epoch, update_user_device_field,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{OwnDeviceFault, SyncError};
 use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TestRng};
@@ -51,12 +51,10 @@ fn client<'a>(
 ) -> SyncHttpClient<'a, StatefulDeviceChainHttp, FixedClock> {
     let mut client = SyncHttpClient::new(ORIGIN, http, clock).unwrap();
     client
-        .set_session(SessionContext {
-            user_id: USER_ID.to_owned(),
-            token: "tok-field-update".to_owned(),
-            issued_at_ms: 1_765_000_000_000,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session(
+            USER_ID,
+            1_765_000_000_000,
+        ))
         .unwrap();
     client
 }

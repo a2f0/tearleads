@@ -35,13 +35,14 @@ use crate::admin::policy_types::{
 };
 use crate::admin::tests::admin_roster_vouching_fixtures::MockRosterHttp;
 use crate::test_support::TestRng;
+use crate::test_support::json_resp;
 
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep;
 use crate::sync::steps::step_http::SyncStepProgress;
-use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps, sec_json_resp};
+use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps};
 use crate::sync::steps::step_machine_repair_fixture::TestActor;
 use crate::sync::trust::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{artifact_from_json, hex_lower};
@@ -260,7 +261,7 @@ fn policy_warmup_uses_sqlite_cache_and_enforces_external_authority() {
     let err_self = step_self
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &cites_itself.served()))),
+            Some(Ok(json_resp(200, &cites_itself.served()))),
             &mut warmed,
         )
         .unwrap_err();
@@ -342,7 +343,7 @@ fn policy_warmup_reads_the_authority_that_the_organization_names() {
     let SyncStepProgress::NeedHttp(req2) = step
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &custom.served()))),
+            Some(Ok(json_resp(200, &custom.served()))),
             &mut warmed,
         )
         .unwrap()
@@ -352,11 +353,7 @@ fn policy_warmup_reads_the_authority_that_the_organization_names() {
     assert!(req2.url.contains("/principals/organization/org-1/policy"));
 
     let SyncStepProgress::NeedHttp(req3) = step
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(200, org_bundle))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(200, org_bundle))), &mut warmed)
         .unwrap()
     else {
         panic!("expected fetch for the Admins group that the policy names");
@@ -366,7 +363,7 @@ fn policy_warmup_reads_the_authority_that_the_organization_names() {
     let SyncStepProgress::Done(staged) = step
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &admins.served()))),
+            Some(Ok(json_resp(200, &admins.served()))),
             &mut warmed,
         )
         .unwrap()

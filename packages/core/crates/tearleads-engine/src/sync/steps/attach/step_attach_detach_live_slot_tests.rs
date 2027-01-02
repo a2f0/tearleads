@@ -13,12 +13,13 @@ use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::crdt::document_shape::DocumentAttachment;
+use crate::test_support::json_resp;
 use crate::test_support::{AttachmentTestFixture, TestRng};
 
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_http::SyncStepProgress;
 use crate::sync::steps::step_machine_attach_security_tests::{
-    SEC_ENV, fixture_exec, sec_deps, sec_json_resp, seed_loro_doc,
+    SEC_ENV, fixture_exec, sec_deps, seed_loro_doc,
 };
 
 use super::DetachRemovedSlotsStep;
@@ -93,11 +94,11 @@ fn detach_pass(live: bool, seen: bool, memory: Option<RemovedSlotDetachState>) -
             SyncStepProgress::Done(_) => return requests,
             SyncStepProgress::NeedHttp(req) if req.url.ends_with("/detach") => {
                 requests.push(req.url);
-                incoming = Some(Ok(sec_json_resp(409, &refusal)));
+                incoming = Some(Ok(json_resp(409, &refusal)));
             }
             SyncStepProgress::NeedHttp(req) => {
                 requests.push(req.url);
-                incoming = Some(Ok(sec_json_resp(200, &listing)));
+                incoming = Some(Ok(json_resp(200, &listing)));
             }
         }
     }

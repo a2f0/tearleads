@@ -58,3 +58,4 @@ pub(crate) mod sync_transport_tests;
 pub(crate) mod sync_version_vector_catchup_tests;
 pub(crate) mod tail_import_tests;
 pub(crate) mod verified_read_race_tests;
+pub(crate) mod written_document;
