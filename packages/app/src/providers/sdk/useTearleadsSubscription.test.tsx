@@ -85,13 +85,25 @@ describe("live EngineClient ViewModel slice subscriptions", () => {
 
     const client = createEngineClient(transport);
     try {
-      let explorerRenders = 0;
-      let queuesRenders = 0;
+      const renders = { explorer: 0, "sync-queues": 0 };
+      /** Invalidates one slice: the subscriber of the other must not render. */
+      const invalidate = async (
+        slice: keyof typeof renders,
+        other: keyof typeof renders,
+        expectUpdated: () => void,
+      ) => {
+        const otherRenders = renders[other];
+        act(() => {
+          pushHandlers?.onInvalidateSlices?.([slice]);
+        });
+        await waitFor(expectUpdated);
+        expect(renders[other]).toBe(otherRenders);
+      };
 
       const explorerHook = renderHook(
         ({ tick }: { readonly tick: number }) => {
           void tick;
-          explorerRenders += 1;
+          renders.explorer += 1;
           return useEngineSliceSnapshot(client, "explorer", {
             limit: 10,
             organizationId: "org-1",
@@ -100,7 +112,7 @@ describe("live EngineClient ViewModel slice subscriptions", () => {
         { initialProps: { tick: 0 } },
       );
       const queuesHook = renderHook(() => {
-        queuesRenders += 1;
+        renders["sync-queues"] += 1;
         return useEngineSliceSnapshot(client, "sync-queues");
       });
 
@@ -113,33 +125,20 @@ describe("live EngineClient ViewModel slice subscriptions", () => {
       explorerHook.rerender({ tick: 1 });
       expect(requestedKeys.length).toBe(snapshotCountAfterLoad);
 
-      const queuesRendersBeforeExplorerBump = queuesRenders;
       explorerRevision = 2;
       explorerContainerCount = 2;
-      act(() => {
-        pushHandlers?.onInvalidateSlices?.(["explorer"]);
-      });
-
-      await waitFor(() => {
+      await invalidate("explorer", "sync-queues", () => {
         expect(explorerHook.result.current?.revision).toBe(2);
         expect(explorerHook.result.current?.state?.containers).toHaveLength(2);
       });
-      // Unrelated sync-queues subscriber did not re-render.
-      expect(queuesRenders).toBe(queuesRendersBeforeExplorerBump);
       expect(queuesHook.result.current?.revision).toBe(1);
 
-      const explorerRendersBeforeQueuesBump = explorerRenders;
       queuesRevision = 2;
       queueNoticeCount = 3;
-      act(() => {
-        pushHandlers?.onInvalidateSlices?.(["sync-queues"]);
-      });
-
-      await waitFor(() => {
+      await invalidate("sync-queues", "explorer", () => {
         expect(queuesHook.result.current?.revision).toBe(2);
         expect(queuesHook.result.current?.state?.notices).toHaveLength(3);
       });
-      expect(explorerRenders).toBe(explorerRendersBeforeQueuesBump);
     } finally {
       await client.close();
     }

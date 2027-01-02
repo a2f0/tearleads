@@ -14,20 +14,22 @@ export interface GenerateKeyOptions {
     | undefined;
 }
 
+interface IdentityGenerationDependencies {
+  readonly clearDatabase?: (() => void) | undefined;
+  readonly ensureIdentityDatabaseReady: (
+    signingFingerprint: string,
+  ) => Promise<void>;
+  readonly identityKeys: EngineIdentityKeys;
+  readonly persistLocalIdentity: (
+    shouldPersist?: () => boolean,
+  ) => Promise<void>;
+  readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
+  readonly tearleads: Tearleads;
+}
+
 /** Generates and installs new identity keys; false once superseded. */
 async function installGeneratedIdentity(
-  input: {
-    readonly clearDatabase?: (() => void) | undefined;
-    readonly ensureIdentityDatabaseReady: (
-      signingFingerprint: string,
-    ) => Promise<void>;
-    readonly identityKeys: EngineIdentityKeys;
-    readonly persistLocalIdentity: (
-      shouldPersist?: () => boolean,
-    ) => Promise<void>;
-    readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
-    readonly tearleads: Tearleads;
-  },
+  input: IdentityGenerationDependencies,
   isCurrent: () => boolean,
   options: GenerateKeyOptions | undefined,
 ): Promise<boolean> {
@@ -86,20 +88,12 @@ async function installGeneratedIdentity(
   return isCurrent();
 }
 
-export function useGenerateKey(input: {
-  readonly clearDatabase?: (() => void) | undefined;
-  readonly ensureIdentityDatabaseReady: (
-    signingFingerprint: string,
-  ) => Promise<void>;
-  readonly generationIdRef: MutableRefObject<number>;
-  readonly generationInFlight: MutableRefObject<boolean>;
-  readonly identityKeys: EngineIdentityKeys;
-  readonly persistLocalIdentity: (
-    shouldPersist?: () => boolean,
-  ) => Promise<void>;
-  readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
-  readonly tearleads: Tearleads;
-}): {
+export function useGenerateKey(
+  input: IdentityGenerationDependencies & {
+    readonly generationIdRef: MutableRefObject<number>;
+    readonly generationInFlight: MutableRefObject<boolean>;
+  },
+): {
   generateKey: (options?: GenerateKeyOptions) => Promise<boolean>;
   generatingKey: boolean;
 } {

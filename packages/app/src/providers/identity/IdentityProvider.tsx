@@ -10,7 +10,6 @@ import type {
 import type { EncapsulationKeyPair, SigningKeyPair } from "@tearleads/crypto";
 import {
   createContext,
-  type MutableRefObject,
   type PropsWithChildren,
   useCallback,
   useContext,
@@ -53,6 +52,7 @@ import {
   useImportLocalIdentity,
   useSwitchLocalIdentity,
 } from "./localIdentitySwitching";
+import type { IdentitySwitchDependencies } from "./localIdentityTransition";
 import { type DestroyKeyOptions, useDestroyKey } from "./useDestroyKey";
 import {
   type CompleteDevicePairingOptions,
@@ -113,35 +113,13 @@ export interface IdentityContextValue {
 
 const IdentityContext = createContext<IdentityContextValue | null>(null);
 
-interface IdentityProviderActionsInput {
+interface IdentityProviderActionsInput extends IdentitySwitchDependencies {
   readonly apiBaseUrl: string;
-  readonly purgeIdentityDatabase: (signingFingerprint: string) => Promise<void>;
-  /**
-   * Close the current database ahead of a transition to a different one while
-   * keeping a healthy physical worker alive under host reuse.
-   */
-  readonly clearDatabaseForIdentitySwitch: () => void;
-  readonly ensureIdentityDatabaseReady: (
-    signingFingerprint: string,
-  ) => Promise<void>;
-  readonly generationIdRef: MutableRefObject<number>;
-  readonly generationInFlight: MutableRefObject<boolean>;
-  readonly getEngineClient: (
-    expectedSigningFingerprint?: string,
-  ) => EngineClient | null;
   readonly identityKeys: EngineIdentityKeys;
   readonly isKeyringLocked: () => boolean;
-  readonly localPersistence: ReturnType<typeof useLocalIdentityPersistence>;
   readonly localIdentityNamespace: string | null;
-  readonly onIdentitiesChanged: (
-    identities: readonly LocalIdentitySummary[],
-  ) => void;
-  readonly persistSessionBeforeIdentityTransition: () => Promise<void>;
-  readonly rustEngineBacked?: boolean | undefined;
-  readonly setTransitionInFlight: (inFlight: boolean) => void;
-  readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
-  readonly tearleads: ReturnType<typeof useTearleads>;
-  readonly transitionInFlightRef: MutableRefObject<boolean>;
+  readonly purgeIdentityDatabase: (signingFingerprint: string) => Promise<void>;
+  readonly rustEngineBacked: boolean;
 }
 
 function useLocalIdentitySwitcherActions(
@@ -149,37 +127,9 @@ function useLocalIdentitySwitcherActions(
     readonly generateKey: () => Promise<boolean>;
   },
 ) {
-  const identityTransitionInput = {
-    clearDatabase: input.clearDatabaseForIdentitySwitch,
-    ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
-    generationIdRef: input.generationIdRef,
-    generationInFlight: input.generationInFlight,
-    getEngineClient: input.getEngineClient,
-    localPersistence: input.localPersistence,
-    onIdentitiesChanged: input.onIdentitiesChanged,
-    persistSessionBeforeIdentityTransition:
-      input.persistSessionBeforeIdentityTransition,
-    setTransitionInFlight: input.setTransitionInFlight,
-    skipLegacyDatabaseBootstrap: input.skipLegacyDatabaseBootstrap,
-    tearleads: input.tearleads,
-    transitionInFlightRef: input.transitionInFlightRef,
-  };
-  const switchIdentity = useSwitchLocalIdentity(identityTransitionInput);
-  const importIdentityPackage = useImportLocalIdentity({
-    ...identityTransitionInput,
-    identityKeys: input.identityKeys,
-  });
-  const createIdentity = useCreateLocalIdentity({
-    clearDatabase: input.clearDatabaseForIdentitySwitch,
-    generateKey: input.generateKey,
-    generationInFlight: input.generationInFlight,
-    persistSessionBeforeIdentityTransition:
-      input.persistSessionBeforeIdentityTransition,
-    setTransitionInFlight: input.setTransitionInFlight,
-    switchIdentity,
-    tearleads: input.tearleads,
-    transitionInFlightRef: input.transitionInFlightRef,
-  });
+  const switchIdentity = useSwitchLocalIdentity(input);
+  const importIdentityPackage = useImportLocalIdentity(input);
+  const createIdentity = useCreateLocalIdentity({ ...input, switchIdentity });
   return useMemo(
     () => ({ createIdentity, importIdentityPackage, switchIdentity }),
     [createIdentity, importIdentityPackage, switchIdentity],
@@ -203,24 +153,15 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
   );
   const { generateKey, generatingKey } = useGenerateKey({
     ...input,
-    clearDatabase: input.clearDatabaseForIdentitySwitch,
     persistLocalIdentity,
   });
   const { destroyKey, identityDestroyed } = useDestroyKey({
-    generationIdRef: input.generationIdRef,
-    generationInFlight: input.generationInFlight,
-    isKeyringLocked: input.isKeyringLocked,
-    localPersistence,
-    onIdentitiesChanged,
+    ...input,
     onIdentityRemoved: (signingFingerprint) =>
       clearPersistedIdentityArtifacts(
         input.localIdentityNamespace,
         signingFingerprint,
       ),
-    purgeIdentityDatabase: input.purgeIdentityDatabase,
-    setTransitionInFlight: input.setTransitionInFlight,
-    tearleads,
-    transitionInFlightRef: input.transitionInFlightRef,
   });
   const { createIdentity, importIdentityPackage, switchIdentity } =
     useLocalIdentitySwitcherActions({ ...input, generateKey });
@@ -230,24 +171,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
     restoreKeyPackage,
   });
   const { completeDevicePairing, recoverWithSeedPhrase } =
-    useDevicePairingAndRecoveryActions({
-      apiBaseUrl: input.apiBaseUrl,
-      clearDatabase: input.clearDatabaseForIdentitySwitch,
-      ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
-      generationIdRef: input.generationIdRef,
-      generationInFlight: input.generationInFlight,
-      getEngineClient: input.getEngineClient,
-      identityKeys: input.identityKeys,
-      localPersistence,
-      onIdentitiesChanged,
-      persistLocalIdentity,
-      persistSessionBeforeIdentityTransition:
-        input.persistSessionBeforeIdentityTransition,
-      rustEngineBacked: input.rustEngineBacked,
-      setTransitionInFlight: input.setTransitionInFlight,
-      tearleads,
-      transitionInFlightRef: input.transitionInFlightRef,
-    });
+    useDevicePairingAndRecoveryActions({ ...input, persistLocalIdentity });
 
   return useMemo(
     () => ({
@@ -381,7 +305,9 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     status: databaseStatus,
     rustEngineBacked,
     purgeIdentityDatabase,
-    clearWorker: clearDatabaseForIdentitySwitch,
+    // Closes the database of the identity that is being left, and keeps a
+    // healthy worker alive where the host reuses it.
+    clearWorker: clearDatabase,
     ensureIdentityReady: ensureIdentityDatabaseReady,
   } = useDatabase();
   const tearleads = useTearleads();
@@ -427,8 +353,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
   });
   const identityActions = useIdentityProviderActions({
     apiBaseUrl: hostConfig.apiBaseUrl,
-    purgeIdentityDatabase,
-    clearDatabaseForIdentitySwitch,
+    clearDatabase,
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
@@ -439,6 +364,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
     onIdentitiesChanged: setIdentities,
     persistSessionBeforeIdentityTransition,
+    purgeIdentityDatabase,
     rustEngineBacked: Boolean(rustEngineBacked),
     setTransitionInFlight: setIdentityTransitionInFlight,
     skipLegacyDatabaseBootstrap:
