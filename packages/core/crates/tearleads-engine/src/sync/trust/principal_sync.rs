@@ -1,6 +1,5 @@
-//! Principal policy synchronization (`GET /principals/{type}/{id}/policy`,
-//! `GET /principals/{type}/{id}/policy/member-envelopes`), full cryptographic
-//! chain & ML-DSA-87 signature verification via
+//! Principal policy synchronization (`GET /principals/{type}/{id}/policy`), verification of
+//! member envelopes, full cryptographic chain & ML-DSA-87 signature verification via
 //! [`tearleads_core::keying::principal::policy::verify_principal_policy`],
 //! and monotonic anti-rollback checkpointing in `principal_policy_checkpoints`.
 

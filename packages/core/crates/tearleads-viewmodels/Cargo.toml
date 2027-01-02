@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 tearleads-client = { path = "../tearleads-client", default-features = false }
+tearleads-core = { path = "../tearleads-core", default-features = false }
 tearleads-proto = { path = "../tearleads-proto", default-features = false }
 thiserror.workspace = true
 

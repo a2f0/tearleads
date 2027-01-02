@@ -2,6 +2,7 @@
 
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_verify};
+use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::{
@@ -124,7 +125,7 @@ fn user_key_epoch_and_sealed_user_keyring_match_typescript_kat() {
         &mut rng,
         "11111111-1111-4111-8111-111111111111",
         &secret3,
-        &[secret1, secret2],
+        &[secret1, secret2].map(Zeroizing::new),
     )
     .unwrap();
     let reopened = open_user_keyring(&crypto, &sealed, &secret3).unwrap();
@@ -137,7 +138,7 @@ fn user_key_epoch_and_sealed_user_keyring_match_typescript_kat() {
             &mut rng,
             "11111111-1111-4111-8111-111111111111",
             &secret2,
-            &[secret2],
+            &[Zeroizing::new(secret2)],
         )
         .is_err()
     );

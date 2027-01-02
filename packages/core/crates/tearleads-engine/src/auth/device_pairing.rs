@@ -21,14 +21,14 @@ use tearleads_core::pqc::{
 };
 use zeroize::Zeroizing;
 
-use super::device_chain_read::fetch_optional_verified_device_chain_unpersisted;
-use super::device_enrollment::{EnrollmentIdentity, EnrollmentRowSpec, build_enrollment_row};
+use super::device_chain_read_step::DeviceChainReadStep;
+use super::device_enrollment_helpers::enrollment_row;
 use super::device_keys::{
     UserDeviceDescriptor, generate_user_device_keys, seal_device_pairing_descriptor,
 };
 pub use super::device_pairing_approver::{
-    ApproveDevicePairingInput, ApprovedDevicePairingOutcome, DevicePairingCandidate,
-    approve_device_pairing, inspect_device_pairing,
+    ApprovedDevicePairingOutcome, DevicePairingCandidate, approve_device_pairing,
+    inspect_device_pairing,
 };
 pub use super::device_pairing_replace::{is_unknown_sign_in_key, require_stored_device_unknown};
 use super::device_pairing_replace::{lists_stored_device, withdraw_paired_device};
@@ -39,12 +39,13 @@ pub use super::device_pairing_types::{
 };
 use super::joined_device::JoinedDevice;
 use super::{
-    canonical_domain_bytes, canonical_obj, canonical_u64, copy_zeroized_secrets,
-    is_lower_hex_of_len, req_str, send_unauthenticated_json,
+    canonical_domain_bytes, canonical_obj, canonical_u64, is_lower_hex_of_len, req_str,
+    send_unauthenticated_json,
 };
 use crate::sync::auth::{AuthenticateOptions, authenticate_with_signing_key};
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::verified_read::run_verified_read;
 use crate::sync::{OwnDeviceFault, SyncError, artifact_from_json, hex_lower, is_sha256_hex};
 
 /// Starts a multi-device pairing rendezvous on a new device via unauthenticated
@@ -371,15 +372,12 @@ where
 
     // Verify chain read-only before any SQLite mutation so failed finish leaves
     // zero pin, checkpoint, or enrollment writes behind.
-    let Some(snap) = fetch_optional_verified_device_chain_unpersisted(
-        storage,
-        client,
+    let mut read = DeviceChainReadStep::before_joining(
         &approved.user_id,
         &approved.root_signing_public_key,
         &approved.root_recovery_public_key,
-        now_iso,
-    )?
-    else {
+    );
+    let Some(snap) = run_verified_read(&mut read, storage, client, now_iso)? else {
         return Err(SyncError::protocol(
             "paired device expected non-empty device chain",
         ));
@@ -393,12 +391,7 @@ where
             "verified device chain does not contain pairing approval headStateHash",
         ));
     }
-    let active = snap
-        .chain
-        .devices
-        .iter()
-        .any(|d| d.device_id == session.device_keys.device_id && d.active);
-    if !active {
+    if !snap.has_active(&session.device_keys.device_id) {
         return Err(SyncError::protocol(
             "paired device is not active in the verified device chain",
         ));
@@ -423,20 +416,14 @@ where
         &session.device_keys.encapsulation_secret_key,
     )?;
     let secrets: Vec<Zeroizing<[u8; 32]>> = recovered.secrets_by_epoch.into_values().collect();
-    let raw = copy_zeroized_secrets(&secrets);
-    let version = u32::try_from(snap.checkpoint.version)
-        .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))?;
-    let row = build_enrollment_row(&EnrollmentRowSpec::at_checkpoint(
-        EnrollmentIdentity {
-            api_origin: &api_origin,
-            user_id: &approved.user_id,
-        },
+    let version = snap.version()?;
+    let row = enrollment_row(
+        &snap.checkpoint,
         DeviceEnrollmentStatus::Enrolled,
         &session.device_keys,
-        &raw,
-        &snap.checkpoint,
+        &secrets,
         now_iso,
-    ))?;
+    )?;
 
     let joined = JoinedDevice {
         root_signing_public_key: &approved.root_signing_public_key,

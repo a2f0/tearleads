@@ -404,13 +404,34 @@ fn open_device_field<C: BulkCryptoPort + ?Sized>(
     Ok(crypto.aes_256_gcm_open(key, iv, aad, ct)?)
 }
 
+impl GeneratedDeviceKeys {
+    /// This device as one that joins the list.
+    #[must_use]
+    pub fn as_new_device<'a>(
+        &'a self,
+        label: Option<&'a str>,
+        descriptor: Option<&'a UserDeviceDescriptor>,
+    ) -> AuthoredDeviceSpec<'a> {
+        AuthoredDeviceSpec {
+            device_id: &self.device_id,
+            signing_public_key: &self.signing_public_key,
+            encapsulation_public_key: &self.encapsulation_public_key,
+            label,
+            descriptor,
+        }
+    }
+}
+
 /// Encodes ordered 32-byte user key-epoch secrets into the canonical JSON array
 /// stored in `user_device_enrollments.key_epoch_secrets`.
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if serialization fails.
-pub fn encode_key_epoch_secrets(secrets: &[[u8; 32]]) -> Result<String, SyncError> {
-    let encoded: Vec<String> = secrets.iter().map(|s| encode_canonical_base64(s)).collect();
+pub fn encode_key_epoch_secrets(secrets: &[Zeroizing<[u8; 32]>]) -> Result<String, SyncError> {
+    let encoded: Vec<String> = secrets
+        .iter()
+        .map(|s| encode_canonical_base64(&**s))
+        .collect();
     serde_json::to_string(&encoded)
         .map_err(|err| SyncError::Protocol(format!("failed to encode key_epoch_secrets: {err}")))
 }

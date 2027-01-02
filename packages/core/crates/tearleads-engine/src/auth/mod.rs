@@ -7,11 +7,10 @@
 
 pub(crate) mod current_enrollment;
 mod device_chain_pins;
+mod device_change;
 pub use device_chain_pins::pinned_root_keys;
 mod device_chain_read;
 mod device_chain_read_step;
-#[cfg(test)]
-pub(crate) use device_chain_read::fetch_optional_verified_device_chain_unpersisted;
 pub use device_chain_read_step::DeviceChainReadStep;
 /// User device enrollment and verified chain persistence (`PUT /auth/device-state`).
 pub mod device_enrollment;
@@ -23,7 +22,6 @@ mod device_list_read;
 pub use device_list_read::{DeviceListRead, DeviceListReadStep};
 /// Device listing, label and descriptor updates, and removal (with key-epoch rotation).
 pub mod device_management;
-mod device_management_ops;
 /// Multi-device pairing initiator and approver workflows.
 pub mod device_pairing;
 mod device_pairing_approver;
@@ -55,19 +53,19 @@ pub mod sessions;
 pub mod two_factor;
 pub mod unanswered_rotation;
 
-use std::borrow::Cow;
-
 use serde_json::Value;
-use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse};
-use tearleads_core::canonical::{CanonicalJson, CanonicalNumber, CanonicalObject};
-use tearleads_core::hash::{hkdf_sha256, sha256_bytes};
+use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort, HttpRequest};
+use tearleads_core::canonical::CanonicalJson;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::uuid_v4_from_bytes;
-use zeroize::Zeroizing;
 
-use crate::sync::error::find_header;
+pub(crate) use crate::sync::crypto::{
+    canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32,
+};
+use crate::sync::error::HttpErrorParts;
 use crate::sync::http::canonical_auth_origin;
-use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, hex_nibble};
+use crate::sync::{SyncError, hex_nibble};
 
 /// Namespace UUID used by `deriveRegistrationOrganizationId` (`bootstrapRootContainer.ts`).
 pub(crate) const PERSONAL_ORG_NAMESPACE: [u8; 16] = [
@@ -83,64 +81,6 @@ pub(crate) const STABLE_DOCUMENT_ID_NAMESPACE: [u8; 16] = [
 pub(crate) const SYSTEM_CONTAINER_ID_NAMESPACE: [u8; 16] = [
     0xc5, 0x5e, 0x8f, 0x2e, 0x3d, 0x82, 0x4b, 0x4d, 0x8d, 0xbd, 0x0d, 0xd2, 0xd3, 0x60, 0xb3, 0x6d,
 ];
-
-/// Builds a canonical JSON object from `(key, value)` pairs.
-#[inline(never)]
-pub(crate) fn canonical_obj<'a>(
-    entries: Vec<(&'a str, CanonicalJson<'a>)>,
-) -> Result<CanonicalObject<'a>, SyncError> {
-    let pairs = entries
-        .into_iter()
-        .map(|(k, v)| (Cow::Borrowed(k), v))
-        .collect();
-    CanonicalObject::from_entries(pairs)
-        .map_err(|err| SyncError::Crypto(format!("invalid canonical object: {err}")))
-}
-
-/// Encodes a domain-separated canonical JSON envelope `{ domain, payload }` as UTF-8 bytes.
-#[inline(never)]
-pub(crate) fn canonical_domain_bytes(
-    domain: &str,
-    payload: CanonicalObject<'_>,
-) -> Result<Vec<u8>, SyncError> {
-    let root = canonical_obj(vec![
-        ("domain", CanonicalJson::from(domain)),
-        ("payload", CanonicalJson::Object(payload)),
-    ])?;
-    Ok(CanonicalJson::Object(root)
-        .to_canonical_string()
-        .into_bytes())
-}
-
-/// Encodes a JS-safe non-negative integer as [`CanonicalJson`].
-#[inline(never)]
-pub(crate) fn canonical_u64(val: u64) -> Result<CanonicalJson<'static>, SyncError> {
-    if val > MAX_SAFE_JS_INTEGER {
-        return Err(SyncError::Crypto(format!(
-            "canonical integer {val} exceeds JS MAX_SAFE_INTEGER ({MAX_SAFE_JS_INTEGER})"
-        )));
-    }
-    #[allow(clippy::cast_precision_loss)]
-    let f = val as f64;
-    CanonicalNumber::new(f)
-        .map(CanonicalJson::Number)
-        .map_err(|err| SyncError::Crypto(format!("invalid canonical integer: {err}")))
-}
-
-/// Derives a 32-byte HKDF-SHA-256 key wrapped in [`Zeroizing`].
-#[inline(never)]
-pub(crate) fn hkdf_32(
-    ikm: &[u8],
-    salt: &[u8],
-    info: &[u8],
-) -> Result<Zeroizing<[u8; 32]>, SyncError> {
-    let raw = hkdf_sha256(ikm, salt, info, 32)?;
-    let arr: [u8; 32] = raw
-        .as_slice()
-        .try_into()
-        .map_err(|_| SyncError::crypto("HKDF-SHA256 did not return 32 bytes"))?;
-    Ok(Zeroizing::new(arr))
-}
 
 /// Returns `true` iff `value` is a lowercase hexadecimal string of exact `len` characters.
 pub(crate) fn is_lower_hex_of_len(value: &str, len: usize) -> bool {
@@ -349,25 +289,19 @@ pub(crate) fn send_unauthenticated_json<H: HttpPort + ?Sized>(
         return crate::json_build::parse_json_slice(&resp.body)
             .map_err(|err| SyncError::Protocol(format!("invalid JSON response body: {err}")));
     }
-    Err(classify_http_response(&resp))
-}
-
-fn classify_http_response(resp: &HttpResponse) -> SyncError {
-    let parsed_body = crate::json_build::parse_json_slice(&resp.body).ok();
-    let code = parsed_body
-        .as_ref()
-        .and_then(|v| v.get("code"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let message = parsed_body
-        .as_ref()
-        .and_then(|v| v.get("error").or_else(|| v.get("message")))
-        .and_then(Value::as_str)
-        .map_or_else(|| format!("HTTP {}", resp.status), str::to_owned);
-    let retry_after_ms = find_header(&resp.headers, "retry-after")
-        .and_then(|raw| raw.trim().parse::<u64>().ok())
-        .map(|secs| secs.saturating_mul(1_000));
-    SyncError::http_status(resp.status, code, message, retry_after_ms, parsed_body)
+    let HttpErrorParts {
+        code,
+        message,
+        retry_after_ms,
+        body,
+    } = HttpErrorParts::read(&resp);
+    Err(SyncError::http_status(
+        resp.status,
+        code,
+        message,
+        retry_after_ms,
+        body,
+    ))
 }
 
 #[inline(never)]
@@ -384,13 +318,6 @@ pub(crate) fn opt_str(val: &Value, field: &str) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-}
-
-/// Copies a slice of `Zeroizing<[u8; 32]>` user key-epoch secrets into a
-/// contiguous `Zeroizing<Vec<[u8; 32]>>` so temporary raw-key slices are wiped
-/// on drop.
-pub(crate) fn copy_zeroized_secrets(secrets: &[Zeroizing<[u8; 32]>]) -> Zeroizing<Vec<[u8; 32]>> {
-    Zeroizing::new(secrets.iter().map(|s| **s).collect())
 }
 
 /// Returns `true` when `fetch_and_open_user_device_keys` (`sync/trust/device_keys.rs`)

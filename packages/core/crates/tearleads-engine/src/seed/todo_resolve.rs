@@ -1,11 +1,10 @@
 //! Continuity v9 `todo_list` symbolic row ID, subtask parent, assignee, and
 //! relative `dueOffsetDays` resolution.
 
-use tearleads_client::persistence::calendar::is_valid_iso_calendar_date;
 use tearleads_core::canonical::StringSet;
+use tearleads_core::dates::{add_days_iso, is_valid_iso_calendar_date};
 
 use super::SeedError;
-use super::calendar_resolve::add_days_iso;
 use super::deterministic::derive_stable_document_id;
 use super::ordered_json::{OrderedFields, OrderedJson};
 

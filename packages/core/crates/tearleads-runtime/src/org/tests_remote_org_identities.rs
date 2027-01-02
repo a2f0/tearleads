@@ -6,7 +6,6 @@ use tearleads_client::repos::identity_pins::{
     advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
 };
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{ContainerMutationAuthor, UserEncryptionTarget};
 use zeroize::Zeroizing;
@@ -50,19 +49,14 @@ impl TestKeys {
         provenance: IdentityPinProvenance,
     ) {
         let recovery_fp = hex_lower(&sha256_bytes(&self.recovery_key));
-        let pin = TrustedUserIdentityPin {
-            identity_trust_domain: trust_domain.to_owned(),
-            user_id: user_id.to_owned(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&self.verify_key),
-            signing_key_fingerprint: self.signing_fp.clone(),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&self.recovery_key),
-            encapsulation_key_fingerprint: recovery_fp.clone(),
-            first_seen_at: NOW_ISO.to_owned(),
+        let pin = TrustedUserIdentityPin::of_root_keys(
+            trust_domain,
+            user_id,
+            &self.verify_key,
+            &self.recovery_key,
             provenance,
-        };
+            NOW_ISO,
+        );
         let checkpoint = UserDeviceChainCheckpoint {
             identity_trust_domain: trust_domain.to_owned(),
             user_id: user_id.to_owned(),

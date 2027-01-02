@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::transparency_pins::list_transparency_log_pins;
+use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::canonical_text;
 use tearleads_core::transparency::test_log::TestLog;
@@ -17,7 +18,6 @@ use tearleads_core::transparency::{
     TransparencyLeaf, TransparencyTrustManifest, UserDeviceStateHeadLeaf, rfc6962_leaf_hash,
     rfc6962_merkle_root, serialize_transparency_trust_manifest,
 };
-use tearleads_engine::keyring::format_unix_ms_iso8601;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::identity_store::RecoveryKeyStore;
@@ -164,7 +164,7 @@ impl MockServerState {
             last[0] ^= s;
         }
         let root_hex = encode_lower_hex(&rfc6962_merkle_root(&hashes));
-        let issued_at = format_unix_ms_iso8601(self.now_secs * 1_000);
+        let issued_at = format_epoch_ms_iso(self.now_secs * 1_000);
         let cosig_ts = self
             .now_secs
             .saturating_sub(self.faults.witness_age_override_secs.unwrap_or(5));

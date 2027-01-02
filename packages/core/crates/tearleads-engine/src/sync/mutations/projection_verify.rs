@@ -62,14 +62,7 @@ pub(super) struct VerifiedSignedAccessBundle<'a> {
     pub(super) event_hash: String,
 }
 
-/// Cryptographically verifies every manifest bundle and KEK-epoch binding in a
-/// `ContainerWriterProjection` against `signer_public_keys` and `group_policies`
-/// via `tearleads-core`, enforcing signer `admin`/`write` access, full state
-/// derivation, and `containerKeks` identity + `parentContainerKeyEpochId` parity.
-///
-/// # Errors
-/// Returns [`SyncError::Crypto`], [`SyncError::Keying`], or [`SyncError::Protocol`]
-/// if any signature, signer access, transition, or KEK level binding fails.
+/// [`verify_container_writer_projection_with_memo`] with nothing verified before.
 #[cfg(test)]
 pub(crate) fn verify_container_writer_projection(
     projection: ContainerProjectionWire<'_>,
@@ -82,6 +75,14 @@ pub(crate) fn verify_container_writer_projection(
     verify_container_writer_projection_with_memo(projection, extra_history, trust, &mut memo)
 }
 
+/// Cryptographically verifies every manifest bundle and KEK-epoch binding in a
+/// `ContainerWriterProjection` against the signer keys and group policies of `trust`
+/// via `tearleads-core`, enforcing signer `admin`/`write` access, full state
+/// derivation, and `containerKeks` identity + `parentContainerKeyEpochId` parity.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`], [`SyncError::Keying`], or [`SyncError::Protocol`]
+/// if any signature, signer access, transition, or KEK level binding fails.
 pub(super) fn verify_container_writer_projection_with_memo(
     projection: ContainerProjectionWire<'_>,
     extra_history: ManifestBundleSliceWire<'_>,

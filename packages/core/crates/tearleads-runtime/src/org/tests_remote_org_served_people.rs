@@ -90,9 +90,8 @@ impl TestKeys {
             }),
             add_devices: &[],
             remove_device_ids: &[],
-            update_device_labels: &StringMap::new(),
-            update_device_descriptors: &StringMap::new(),
-            key_epoch_secrets: &[[epoch_secret; 32], [renewed; 32]],
+            update_field: None,
+            key_epoch_secrets: &[epoch_secret, renewed].map(|byte| Zeroizing::new([byte; 32])),
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &self.sign_key,
             },

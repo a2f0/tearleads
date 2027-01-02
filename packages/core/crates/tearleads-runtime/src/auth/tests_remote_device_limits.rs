@@ -2,7 +2,6 @@
 //! stolen device could use up the rest, and the root key has to be able to remove it.
 
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
-use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey};
 use tearleads_core::keying::limits::MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ml_kem1024_keygen};
@@ -10,11 +9,11 @@ use tearleads_engine::auth::device_enrollment::{
     RootKeyMaterial, VerifiedDeviceChainSnapshot, fetch_optional_verified_device_chain,
 };
 use tearleads_engine::auth::device_keys::{
-    AuthorDeviceStateInput, AuthoredDeviceSpec, DevicePublicKeys, DeviceStateSigner,
-    author_user_device_state,
+    AuthorDeviceStateInput, AuthoredDeviceSpec, DevicePublicKeys, author_user_device_state,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
+use zeroize::Zeroizing;
 
 use super::*;
 use crate::host_bridge::{FixedClock, HostRng};
@@ -132,8 +131,7 @@ fn fill_chain(
     let mut known = read_chain(newest, server, &root);
     let (public_key, _) = ml_kem1024_keygen(&[0x43; 64]).unwrap();
     let sealed = enrollment(newest).key_epoch_secrets;
-    let opened = decode_key_epoch_secrets(&sealed).unwrap();
-    let mut secrets: Vec<[u8; 32]> = opened.iter().map(|secret| **secret).collect();
+    let mut secrets = decode_key_epoch_secrets(&sealed).unwrap();
     let mut leaving = vec![removed];
     while !leaving.is_empty() {
         let listed = known.chain.devices.len();
@@ -141,24 +139,16 @@ fn fill_chain(
         let added: Vec<ListedDevice> = (listed..lifetime.min(listed + 30))
             .map(|number| ListedDevice::new(number, &public_key))
             .collect();
-        secrets.push([u8::try_from(secrets.len()).unwrap(); 32]);
+        secrets.push(Zeroizing::new([u8::try_from(secrets.len()).unwrap(); 32]));
         let authored = author_user_device_state(
             &PureRustBulkCrypto,
             &mut rng,
             &AuthorDeviceStateInput {
-                user_id: TEST_USER_ID,
-                root_signing_public_key: &root.signing_public_key,
-                root_recovery_public_key: &root.recovery_public_key,
                 previous: Some(known.as_previous_context()),
                 add_devices: &added.iter().map(ListedDevice::spec).collect::<Vec<_>>(),
                 remove_device_ids: &leaving.iter().map(String::as_str).collect::<Vec<_>>(),
-                update_device_labels: &StringMap::new(),
-                update_device_descriptors: &StringMap::new(),
                 key_epoch_secrets: &secrets,
-                signer: DeviceStateSigner::Root {
-                    signing_secret_key: &root.signing_secret_key,
-                },
-                signed_at: NOW_ISO,
+                ..AuthorDeviceStateInput::signed_by_root(TEST_USER_ID, &root, NOW_ISO)
             },
         )
         .unwrap();

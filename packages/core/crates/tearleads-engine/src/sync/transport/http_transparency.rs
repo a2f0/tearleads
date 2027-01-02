@@ -6,6 +6,7 @@ use serde_json::Value;
 use tearleads_client::ports::{
     ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, StoragePort,
 };
+use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::TransparencyTrustManifest;
 
@@ -126,7 +127,7 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
             let parsed = parse_json_response_body(&resp)?;
             let now_ms = self.answered_at_ms();
             let iso = if now_iso.is_empty() {
-                crate::keyring::format_unix_ms_iso8601(now_ms)
+                format_epoch_ms_iso(now_ms)
             } else {
                 now_iso.to_owned()
             };
@@ -321,7 +322,7 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
         let parsed = parse_json_response_body(&resp)?;
         if let Some(flight) = in_flight {
             let now_ms = self.answered_at_ms();
-            let now_iso = crate::keyring::format_unix_ms_iso8601(now_ms);
+            let now_iso = format_epoch_ms_iso(now_ms);
             self.drive_transparency_verify_blocking(
                 storage,
                 manifest,
