@@ -16,11 +16,7 @@ import {
   CheckIcon,
   PencilSimpleIcon,
 } from "../../../components/icons/themedIcons";
-import {
-  MiniAppRow,
-  MiniAppRowStack,
-  MiniAppRowText,
-} from "../../../components/mini-app/rows/MiniAppRow";
+import { classNames } from "../../../components/shared/classNames";
 import {
   DocumentContext,
   useDocumentReadOnly,
@@ -29,6 +25,7 @@ import { useDocumentRowPlace } from "../DocumentRowPlace";
 import { DocumentFind } from "../find/DocumentFind";
 import { useDomDocumentFind } from "../find/useDomDocumentFind";
 import "./StructuredDocument.css";
+import "./StructuredDocumentFields.css";
 import { useInlineDocumentBlame } from "../blame/useInlineDocumentBlame";
 import {
   buildStructuredDocumentBlameContext,
@@ -40,13 +37,15 @@ import {
   initialStructuredDocumentEditingState,
   transitionStructuredDocumentEditing,
 } from "./structuredDocumentEditingMachine";
+import type { StructuredFieldSpan } from "./structuredDocumentLayout";
 
-interface StructuredDocumentReadFieldDescriptor {
+export interface StructuredDocumentReadFieldDescriptor {
   readonly action?: ReactNode;
   readonly displayValue?: string | undefined;
   readonly fieldKey?: string | undefined;
   readonly label: string;
   readonly masked?: boolean | undefined;
+  readonly span?: StructuredFieldSpan | undefined;
   readonly title?: string | undefined;
   readonly value: string | null | undefined;
 }
@@ -146,8 +145,14 @@ export function StructuredDocument(params: StructuredDocumentProps) {
             state={inlineBlame.state}
           />
         ) : null}
-        {leading ?? null}
-        {fields}
+        {leading ? (
+          <div className="structured-document-lead-band">
+            <div className="structured-document-lead">{leading}</div>
+            <div className="structured-document-lead-body">{fields}</div>
+          </div>
+        ) : (
+          fields
+        )}
         {attachments ?? null}
       </div>
     </StructuredDocumentBlameContext.Provider>
@@ -211,35 +216,69 @@ export function useStructuredDocumentEditAction(params: {
   useWindowTitleBarAction(readOnly || hidden || isRowShown ? null : editAction);
 }
 
-function StructuredDocumentReadField(
+function resolveReadFieldDisplay(
+  params: StructuredDocumentReadFieldDescriptor,
+): {
+  readonly displayValue: string;
+  readonly isEmpty: boolean;
+  readonly title: string | undefined;
+} {
+  const value = params.value ?? "";
+  const trimmed = value.trim();
+  const isEmpty =
+    trimmed.length === 0 &&
+    (params.displayValue === undefined ||
+      params.displayValue === STRUCTURED_DOCUMENT_EMPTY_VALUE);
+  const displayValue =
+    params.displayValue ??
+    (trimmed.length > 0 ? value : STRUCTURED_DOCUMENT_EMPTY_VALUE);
+  const rawTitle =
+    params.title ?? (params.displayValue === undefined ? trimmed : undefined);
+  return {
+    displayValue,
+    isEmpty,
+    title: rawTitle && rawTitle.length > 0 ? rawTitle : undefined,
+  };
+}
+
+export function StructuredDocumentReadField(
   params: StructuredDocumentReadFieldDescriptor,
 ) {
   const blame = useStructuredDocumentBlameContext();
   const writerBadge = blame.active
     ? blame.resolveFieldWriter(params.fieldKey)
     : null;
-  const value = params.value ?? "";
-  const trimmed = value.trim();
-  const displayValue =
-    params.displayValue ??
-    (trimmed.length > 0 ? value : STRUCTURED_DOCUMENT_EMPTY_VALUE);
-  const title =
-    params.title ?? (params.displayValue === undefined ? trimmed : undefined);
+  const { displayValue, isEmpty, title } = resolveReadFieldDisplay(params);
 
   return (
-    <MiniAppRow density="roomy">
-      <MiniAppRowStack>
-        <strong>{params.label}</strong>
-        <MiniAppRowText
-          muted
-          title={title && title.length > 0 ? title : undefined}
-        >
-          {params.masked ? (
-            <span data-find-ignore="true">{displayValue}</span>
-          ) : (
-            displayValue
-          )}
-        </MiniAppRowText>
+    <div
+      className={classNames(
+        "structured-document-read-field",
+        params.span && `structured-document-read-field--${params.span}`,
+      )}
+    >
+      <dt className="structured-document-read-field-label">{params.label}</dt>
+      <dd className="structured-document-read-field-body">
+        <div className="structured-document-read-field-row">
+          <span
+            className={classNames(
+              "structured-document-read-field-value",
+              isEmpty && "structured-document-read-field-value--empty",
+            )}
+            title={title}
+          >
+            {params.masked ? (
+              <span data-find-ignore="true">{displayValue}</span>
+            ) : (
+              displayValue
+            )}
+          </span>
+          {params.action ? (
+            <span className="structured-document-read-field-actions">
+              {params.action}
+            </span>
+          ) : null}
+        </div>
         {writerBadge ? (
           <span
             className="structured-document-field-writer"
@@ -248,9 +287,8 @@ function StructuredDocumentReadField(
             {writerBadge.label}
           </span>
         ) : null}
-      </MiniAppRowStack>
-      {params.action ?? null}
-    </MiniAppRow>
+      </dd>
+    </div>
   );
 }
 
@@ -259,18 +297,21 @@ export function StructuredDocumentReadFields(params: {
 }) {
   return (
     <div className="structured-document-read-fields">
-      {params.fields.map((field) => (
-        <StructuredDocumentReadField
-          key={field.label}
-          action={field.action}
-          displayValue={field.displayValue}
-          fieldKey={field.fieldKey}
-          label={field.label}
-          masked={field.masked}
-          title={field.title}
-          value={field.value}
-        />
-      ))}
+      <dl className="structured-document-property-grid structured-document-property-grid--ruled">
+        {params.fields.map((field) => (
+          <StructuredDocumentReadField
+            key={field.fieldKey ?? field.label}
+            action={field.action}
+            displayValue={field.displayValue}
+            fieldKey={field.fieldKey}
+            label={field.label}
+            masked={field.masked}
+            span={field.span}
+            title={field.title}
+            value={field.value}
+          />
+        ))}
+      </dl>
     </div>
   );
 }
@@ -281,7 +322,7 @@ export function StructuredDocumentFields({ children }: PropsWithChildren) {
       {...{ [KEYBOARD_TAB_SCOPE_ATTR]: "true" }}
       className="structured-document-fields"
     >
-      {children}
+      <div className="structured-document-edit-grid">{children}</div>
     </div>
   );
 }
@@ -291,13 +332,18 @@ export function StructuredDocumentField(
     action?: ReactNode;
     inputId: string;
     label: string;
+    span?: StructuredFieldSpan | undefined;
   }>,
 ) {
-  const { action, children, inputId, label } = params;
+  const { action, children, inputId, label, span } = params;
+  const fieldClassName = classNames(
+    "structured-document-field",
+    span && `structured-document-field--${span}`,
+  );
 
   if (action === undefined) {
     return (
-      <label className="structured-document-field" htmlFor={inputId}>
+      <label className={fieldClassName} htmlFor={inputId}>
         {label}
         {children}
       </label>
@@ -308,7 +354,7 @@ export function StructuredDocumentField(
   // element, so nesting it there is invalid and its clicks would also trigger
   // the label's own focus-the-input behavior.
   return (
-    <div className="structured-document-field">
+    <div className={fieldClassName}>
       <label htmlFor={inputId}>{label}</label>
       <div className="structured-document-field-control">
         {children}

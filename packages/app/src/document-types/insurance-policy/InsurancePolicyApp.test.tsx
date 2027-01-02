@@ -134,7 +134,18 @@ test("read mode shows the type's label and skips other variants' empty fields", 
   expect(view.getByText("Acme Mutual")).toBeTruthy();
   expect(view.getByText("Insured Property")).toBeTruthy();
   expect(view.queryByText("Rx BIN")).toBeNull();
+  expect(view.queryByRole("region", { name: "Member & Pharmacy" })).toBeNull();
   expect(view.queryByRole("combobox")).toBeNull();
+});
+
+test("health policy groups member and pharmacy fields into their own section", () => {
+  const view = renderFields(
+    { insurer: "Acme Mutual", policyType: "health", rxBin: "610014" },
+    { isEditing: false },
+  );
+  expect(view.getByRole("region", { name: "Policy" })).toBeTruthy();
+  expect(view.getByRole("region", { name: "Member & Pharmacy" })).toBeTruthy();
+  expect(view.getByRole("region", { name: "Coverage & Contact" })).toBeTruthy();
 });
 
 test(

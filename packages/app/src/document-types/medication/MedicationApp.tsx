@@ -13,11 +13,36 @@ import { RowLogDocument } from "../shared/RowLogDocument";
 import {
   StructuredDocument,
   StructuredDocumentField,
-  StructuredDocumentFields,
-  StructuredDocumentReadFields,
 } from "../shared/structured/StructuredDocument";
+import { StructuredDocumentFieldSheet } from "../shared/structured/StructuredDocumentFieldSheet";
+import type { StructuredDocumentLayout } from "../shared/structured/structuredDocumentLayout";
 import { useStructuredDocumentAttachments } from "../shared/structured/useAttachedStructuredDocument";
 import { useTrackerDocument } from "../shared/tracker/useTrackerDocument";
+
+type MedicationFieldKey = keyof MedicationDocumentFields;
+
+const MEDICATION_LAYOUT: StructuredDocumentLayout<MedicationFieldKey> = {
+  sections: [
+    {
+      fields: ["medicationName", "strength", "dosageForm", "directions"],
+      title: "Prescription",
+    },
+    {
+      fields: [
+        "patientName",
+        "prescriber",
+        "pharmacy",
+        "prescriptionNumber",
+        "startDate",
+        "endDate",
+      ],
+      title: "Dispensing",
+    },
+  ],
+  spans: {
+    directions: "full",
+  },
+};
 
 /** What was prescribed, read or edited. */
 function MedicationFields(params: {
@@ -30,27 +55,20 @@ function MedicationFields(params: {
   const { disabled, fields, isEditing, onChange, ready } = params;
   const id = useId();
 
-  if (!isEditing) {
-    return (
-      <StructuredDocumentReadFields
-        fields={MEDICATION_FIELDS.map((field) => ({
-          fieldKey: field.key,
-          label: field.label,
-          value: fields[field.key],
-        }))}
-      />
-    );
-  }
-
   return (
-    <StructuredDocumentFields>
-      {MEDICATION_FIELDS.map((field) => {
+    <StructuredDocumentFieldSheet
+      getKey={(field) => field.key}
+      isEditing={isEditing}
+      items={MEDICATION_FIELDS}
+      layout={MEDICATION_LAYOUT}
+      renderEditField={(field, span) => {
         const inputId = `${id}-${field.key}`;
         return (
           <StructuredDocumentField
             key={field.key}
             inputId={inputId}
             label={field.label}
+            span={span}
           >
             <input
               id={inputId}
@@ -71,8 +89,14 @@ function MedicationFields(params: {
             />
           </StructuredDocumentField>
         );
+      }}
+      renderReadField={(field, span) => ({
+        fieldKey: field.key,
+        label: field.label,
+        span,
+        value: fields[field.key],
       })}
-    </StructuredDocumentFields>
+    />
   );
 }
 
@@ -107,14 +131,11 @@ function Medication(params: {
         <RowLogDocument
           definition={MEDICATION_INTAKE_LOG}
           editActionId="medication-toggle-edit"
-          readSummary={
-            <MedicationFields {...fieldProps} disabled isEditing={false} />
-          }
-          renderEditFields={(controlsDisabled) => (
+          renderFields={({ controlsDisabled, isEditing }) => (
             <MedicationFields
               {...fieldProps}
-              disabled={controlsDisabled}
-              isEditing
+              disabled={isEditing ? controlsDisabled : true}
+              isEditing={isEditing}
             />
           )}
           tracker={tracker}

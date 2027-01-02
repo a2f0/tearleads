@@ -1,0 +1,327 @@
+/*
+ * Responsive property sheets and edit grids for structured documents.
+ *
+ * Container queries size columns from the document surface itself rather than
+ * the viewport, so floating desktop windows, routed tablets, and phones share
+ * one set of rules. Sections and span hints are presentation-only and never
+ * affect stored field schemas.
+ */
+
+.structured-document-read-fields,
+.structured-document-fields {
+  container: structured-fields / inline-size;
+  width: 100%;
+  min-width: 0;
+}
+
+.structured-document-sheet {
+  container: structured-sheet / inline-size;
+  width: 100%;
+  min-width: 0;
+}
+
+.structured-document-lead-band {
+  container: structured-lead-band / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  width: 100%;
+  min-width: 0;
+}
+
+.structured-document-lead,
+.structured-document-lead-body {
+  min-width: 0;
+}
+
+/* On wide panes in read mode, place a leading avatar beside the fields instead
+   of giving a 96px circle its own full-width band. When edit buttons appear
+   beside the avatar, stay stacked so neither the actions nor the inputs cramp. */
+@container structured-lead-band (width >= 42rem) {
+  .structured-document-lead-band:not(:has(.document-avatar-control-actions)) {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.structured-document-sections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+@container structured-sheet (width >= 44rem) {
+  .structured-document-sections {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  /* When an odd number of sections (1, 3, 5, ...) fills a 2-column grid, let
+     the primary/identity section span the full width so the remaining sections
+     pair cleanly beneath it without an orphaned card on the last row. */
+  .structured-document-sections
+    > .structured-document-section:first-child:nth-last-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+.structured-document-section {
+  container: structured-section / inline-size;
+  min-width: 0;
+  padding: var(--panel-padding);
+  border: var(--border-width) solid var(--color-hairline);
+  border-radius: var(--app-radius-control);
+  background: color-mix(in srgb, var(--color-muted) 35%, var(--color-light));
+}
+
+.structured-document-section-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.structured-document-section-leading {
+  min-width: 0;
+}
+
+@container structured-section (width >= 38rem) {
+  .structured-document-section--with-leading:not(
+      :has(.document-avatar-control-actions)
+    )
+    > .structured-document-section-layout {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.structured-document-section-body {
+  container: structured-fields / inline-size;
+  display: grid;
+  gap: var(--space-sm);
+  width: 100%;
+  min-width: 0;
+}
+
+.structured-document-section-heading {
+  margin: 0;
+  padding-bottom: var(--space-xs);
+  border-bottom: var(--border-width) solid var(--color-hairline);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: var(--opacity-heading);
+}
+
+/* Read-only property sheet: container-query column tracks keep values scannable
+   across phones, tablets, desktop panes, and floating windows without stretching
+   a 1-2 field document across the full viewport. */
+.structured-document-property-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm) var(--space-md);
+  align-items: start;
+  margin: 0;
+  min-width: 0;
+}
+
+@container structured-fields (width >= 26rem) {
+  .structured-document-property-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .structured-document-read-field--wide,
+  .structured-document-read-field--full {
+    grid-column: 1 / -1;
+  }
+}
+
+@container structured-fields (width >= 44rem) {
+  .structured-document-property-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .structured-document-read-field--wide {
+    grid-column: span 2;
+  }
+}
+
+@container structured-fields (width >= 62rem) {
+  .structured-document-property-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.structured-document-read-field {
+  display: grid;
+  gap: var(--space-2xs);
+  align-content: start;
+  min-width: 0;
+}
+
+/* A solo field (e.g. a JSON file's name) keeps a readable measure rather than
+   wrapping prematurely inside a quarter-width track. */
+.structured-document-read-field:only-child {
+  grid-column: 1 / -1;
+  max-width: var(--form-measure);
+}
+
+.structured-document-property-grid--ruled > .structured-document-read-field {
+  padding-block: var(--space-2xs) var(--space-sm);
+  border-bottom: var(--border-width) solid var(--color-hairline);
+}
+
+.structured-document-read-field-label {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+  overflow-wrap: break-word;
+}
+
+.structured-document-read-field-body {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  min-width: 0;
+}
+
+.structured-document-read-field-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.structured-document-read-field-value {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.structured-document-read-field-value--empty {
+  opacity: var(--opacity-faint);
+}
+
+.structured-document-read-field-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+:root[data-navigation-mode="routed"] .structured-document-read-field-actions {
+  gap: var(--space-xs);
+}
+
+.structured-document-edit-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  min-width: 0;
+  /* Every field in a row shares the row's height, so a label that wraps to two
+     columns-worth of lines would otherwise leave its neighbours' controls
+     floating. Align the fields to the row end so the controls — always the last
+     thing in a field — stay on one line across the row. */
+  align-items: end;
+}
+
+@container structured-fields (width >= 28rem) {
+  .structured-document-edit-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .structured-document-field--wide,
+  .structured-document-field--full {
+    grid-column: 1 / -1;
+  }
+}
+
+@container structured-fields (width >= 48rem) {
+  .structured-document-edit-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .structured-document-field--wide {
+    grid-column: span 2;
+  }
+}
+
+@container structured-fields (width >= 68rem) {
+  .structured-document-edit-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.structured-document-field {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  /* Terminate the same stretch cascade guarded against above: a field handed
+     more height than it needs must not hand it to its control. Without this the
+     plain fields' inputs grew to fill while the fields carrying a trailing
+     action kept their `--control-height` (their control sits in a centered flex
+     row), so the two halves of a card's field row rendered at different
+     heights. */
+  align-content: start;
+}
+
+/* A solo edit input (e.g. JSON File Name or Tracker Name) stops at the shared
+   form measure instead of stretching into a full-screen rule. */
+.structured-document-field:only-child {
+  grid-column: 1 / -1;
+  max-width: var(--form-measure);
+}
+
+.structured-document-field-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.structured-document-field-control > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Native text controls only — aligned with MiniAppInput / MiniAppTextarea so
+   structured fields match adjacent MiniAppSelectMenu controls across Light,
+   Dark, and Dusk. Exclude checkboxes and radios (such as the calendar color
+   swatches) so they keep their own geometry and styling. */
+.structured-document-field input:where(:not([type="checkbox"], [type="radio"])),
+.structured-document-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 0 var(--space-sm);
+  border: var(--border);
+  border-color: var(--app-control-border);
+  border-radius: var(--app-radius-control);
+  background: var(--color-light);
+  color: inherit;
+  font: inherit;
+}
+
+.structured-document-field
+  input:where(:not([type="checkbox"], [type="radio"])):disabled,
+.structured-document-field textarea:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+.structured-document-field
+  input:where(:not([type="checkbox"], [type="radio"]))[aria-invalid="true"],
+.structured-document-field textarea[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.structured-document-field textarea {
+  min-height: 5lh;
+  padding: var(--space-sm);
+  resize: vertical;
+}

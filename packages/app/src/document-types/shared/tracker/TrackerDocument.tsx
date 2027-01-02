@@ -63,21 +63,37 @@ interface TrackerDocumentProps<Row extends TrackerRow, QuickEntry>
   graph?: ReactNode;
   listLabel: string;
   /**
+   * The document's own fields, mounted in one persistent slot across read and
+   * edit transitions so stateful leading media (such as a vehicle avatar) never
+   * remounts when toggling edit mode.
+   */
+  renderDocumentFields?: (state: {
+    controlsDisabled: boolean;
+    isEditing: boolean;
+  }) => ReactNode;
+  /**
    * The document's own fields in read mode, above the graph and entries. Edit
    * mode shows them through `renderEditFields`.
    */
   readSummary?: ReactNode;
-  renderEditFields: (controlsDisabled: boolean) => ReactNode;
+  renderEditFields?: (controlsDisabled: boolean) => ReactNode;
   renderEditRow: (props: TrackerEditRowProps<Row>) => ReactNode;
   renderQuickAdd: (props: TrackerQuickAddProps<QuickEntry>) => ReactNode;
   renderReadRow: (props: TrackerReadRowProps<Row>) => ReactNode;
   renderReadTable: (props: TrackerReadTableProps<Row>) => ReactNode;
 }
 
-function TrackerEditFields<Row extends TrackerRow, QuickEntry>(
+function TrackerEditEntryList<Row extends TrackerRow, QuickEntry>(
   params: Omit<
     TrackerDocumentProps<Row, QuickEntry>,
-    "disabled" | "editActionId" | "isEditing" | "onToggleEditing" | "ready"
+    | "disabled"
+    | "editActionId"
+    | "isEditing"
+    | "onToggleEditing"
+    | "readSummary"
+    | "ready"
+    | "renderDocumentFields"
+    | "renderEditFields"
   > & {
     controlsDisabled: boolean;
     editingRowId: string | null;
@@ -97,7 +113,6 @@ function TrackerEditFields<Row extends TrackerRow, QuickEntry>(
     onRemoveRow,
     onUpdateRow,
     renderEditRow,
-    renderEditFields,
     renderQuickAdd,
     renderReadRow,
     resolveRowWriter,
@@ -109,57 +124,53 @@ function TrackerEditFields<Row extends TrackerRow, QuickEntry>(
   );
 
   return (
-    <div className="tracker-document-fields">
-      {renderEditFields(controlsDisabled)}
-      <section className="tracker-entry-list">
-        <strong>{listLabel}</strong>
-        {renderQuickAdd({
-          controlsDisabled,
-          onAddRow: (entry) => {
-            const addedRow = onAddRow(entry);
-            void saveAddedRow(addedRow);
-            return addedRow;
-          },
-          onPendingChange,
-        })}
-        {rows.length === 0 && !entryPending ? (
-          <div className="tracker-empty-state">{emptyLabel}</div>
-        ) : null}
-        {rows.map((row, index) => (
-          <Fragment key={row.id}>
-            {isRowSaved(row.id)
-              ? renderReadRow({
-                  currentAuthorId,
-                  index,
-                  onEnterEdit: () => setRowSaved(row.id, false),
-                  previous: rows[index - 1],
-                  resolveRowWriter,
-                  row,
-                })
-              : renderEditRow({
-                  controlsDisabled,
-                  index,
-                  onRemove: () => onRemoveRow(row.id),
-                  onSave: () => setRowSaved(row.id, true),
-                  onUpdate: (field, value) => onUpdateRow(row.id, field, value),
-                  row,
-                })}
-          </Fragment>
-        ))}
-        <div className="tracker-entry-list-footer">{rows.length} entries</div>
-      </section>
-    </div>
+    <section className="tracker-entry-list">
+      <strong>{listLabel}</strong>
+      {renderQuickAdd({
+        controlsDisabled,
+        onAddRow: (entry) => {
+          const addedRow = onAddRow(entry);
+          void saveAddedRow(addedRow);
+          return addedRow;
+        },
+        onPendingChange,
+      })}
+      {rows.length === 0 && !entryPending ? (
+        <div className="tracker-empty-state">{emptyLabel}</div>
+      ) : null}
+      {rows.map((row, index) => (
+        <Fragment key={row.id}>
+          {isRowSaved(row.id)
+            ? renderReadRow({
+                currentAuthorId,
+                index,
+                onEnterEdit: () => setRowSaved(row.id, false),
+                previous: rows[index - 1],
+                resolveRowWriter,
+                row,
+              })
+            : renderEditRow({
+                controlsDisabled,
+                index,
+                onRemove: () => onRemoveRow(row.id),
+                onSave: () => setRowSaved(row.id, true),
+                onUpdate: (field, value) => onUpdateRow(row.id, field, value),
+                row,
+              })}
+        </Fragment>
+      ))}
+      <div className="tracker-entry-list-footer">{rows.length} entries</div>
+    </section>
   );
 }
 
-function TrackerReadFields<Row extends TrackerRow, QuickEntry>(
+function TrackerReadEntryList<Row extends TrackerRow, QuickEntry>(
   params: Pick<
     TrackerDocumentProps<Row, QuickEntry>,
     | "graph"
     | "listLabel"
     | "onAddRow"
     | "onEnterEdit"
-    | "readSummary"
     | "renderQuickAdd"
     | "renderReadTable"
     | "resolveRowWriter"
@@ -185,8 +196,7 @@ function TrackerReadFields<Row extends TrackerRow, QuickEntry>(
     rows,
   } = params;
   return (
-    <div className="tracker-document-fields">
-      {params.readSummary ?? null}
+    <>
       {params.graph}
       <section className="tracker-entry-list">
         <strong>{listLabel}</strong>
@@ -207,7 +217,7 @@ function TrackerReadFields<Row extends TrackerRow, QuickEntry>(
             })}
         <div className="tracker-entry-list-footer">{rows.length} entries</div>
       </section>
-    </div>
+    </>
   );
 }
 
@@ -226,7 +236,10 @@ export function TrackerDocument<Row extends TrackerRow, QuickEntry>(
     onAddRow,
     onEnterEdit,
     onToggleEditing,
+    readSummary,
     ready,
+    renderDocumentFields,
+    renderEditFields,
     renderQuickAdd,
     renderReadTable,
     resolveRowWriter,
@@ -242,39 +255,52 @@ export function TrackerDocument<Row extends TrackerRow, QuickEntry>(
     onToggleEditing,
   });
 
-  if (!isEditing) {
-    return (
-      <TrackerReadFields
-        controlsDisabled={controlsDisabled}
-        currentAuthorId={currentAuthorId}
-        entryPending={entryPending}
-        graph={ready ? params.graph : null}
-        listLabel={listLabel}
-        onAddRow={onAddRow}
-        onEnterEdit={onEnterEdit}
-        onPendingChange={onPendingChange}
-        readSummary={params.readSummary}
-        renderQuickAdd={renderQuickAdd}
-        renderReadTable={renderReadTable}
-        resolveRowWriter={resolveRowWriter}
-        rows={rows}
-      />
-    );
-  }
+  const documentFields = renderDocumentFields
+    ? renderDocumentFields({ controlsDisabled, isEditing })
+    : isEditing
+      ? (renderEditFields?.(controlsDisabled) ?? null)
+      : (readSummary ?? null);
 
   return (
-    <TrackerEditFields
-      key={editingRowId ?? "document"}
-      {...params}
-      controlsDisabled={controlsDisabled}
-      editingRowId={editingRowId}
-      emptyLabel={emptyLabel}
-      entryPending={entryPending}
-      listLabel={listLabel}
-      onAddRow={onAddRow}
-      onPendingChange={onPendingChange}
-      renderQuickAdd={renderQuickAdd}
-      rows={rows}
-    />
+    <div className="tracker-document-fields">
+      {documentFields}
+      {isEditing ? (
+        <TrackerEditEntryList
+          key={editingRowId ?? "document"}
+          controlsDisabled={controlsDisabled}
+          currentAuthorId={currentAuthorId}
+          editingRowId={editingRowId}
+          emptyLabel={emptyLabel}
+          entryPending={entryPending}
+          listLabel={listLabel}
+          onAddRow={onAddRow}
+          onEnterEdit={onEnterEdit}
+          onPendingChange={onPendingChange}
+          onRemoveRow={params.onRemoveRow}
+          onUpdateRow={params.onUpdateRow}
+          renderEditRow={params.renderEditRow}
+          renderQuickAdd={renderQuickAdd}
+          renderReadRow={params.renderReadRow}
+          renderReadTable={renderReadTable}
+          resolveRowWriter={resolveRowWriter}
+          rows={rows}
+        />
+      ) : (
+        <TrackerReadEntryList
+          controlsDisabled={controlsDisabled}
+          currentAuthorId={currentAuthorId}
+          entryPending={entryPending}
+          graph={ready ? params.graph : null}
+          listLabel={listLabel}
+          onAddRow={onAddRow}
+          onEnterEdit={onEnterEdit}
+          onPendingChange={onPendingChange}
+          renderQuickAdd={renderQuickAdd}
+          renderReadTable={renderReadTable}
+          resolveRowWriter={resolveRowWriter}
+          rows={rows}
+        />
+      )}
+    </div>
   );
 }

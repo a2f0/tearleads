@@ -9,6 +9,7 @@ import {
 } from "@tearleads/app-domain/document-types/insurance-policy/insurancePolicyDocumentDefinition";
 import { createAttachedDocumentApp } from "../shared/structured/createAttachedDocumentApp";
 import type { StructuredDocumentFieldsProps } from "../shared/structured/StructuredInputFields";
+import type { StructuredDocumentLayout } from "../shared/structured/structuredDocumentLayout";
 import {
   VariantDocumentFields,
   type VariantDocumentTypeField,
@@ -21,6 +22,32 @@ const POLICY_TYPE_FIELD: VariantDocumentTypeField<"policyType"> = {
   options: INSURANCE_POLICY_TYPE_OPTIONS,
 };
 
+const INSURANCE_POLICY_LAYOUT: StructuredDocumentLayout<
+  keyof InsurancePolicyDocumentFields
+> = {
+  sections: [
+    {
+      fields: [
+        "policyType",
+        "insurer",
+        "planName",
+        "policyNumber",
+        "policyholder",
+        "insured",
+      ],
+      title: "Policy",
+    },
+    {
+      fields: ["memberId", "groupNumber", "rxBin", "rxPcn", "rxGroup"],
+      title: "Member & Pharmacy",
+    },
+    {
+      fields: ["effectiveDate", "expirationDate", "agentName", "agentPhone"],
+      title: "Coverage & Contact",
+    },
+  ],
+};
+
 /** The policy's fields, read or edited; the type decides the variant fields. */
 export function InsurancePolicyFields(
   params: StructuredDocumentFieldsProps<InsurancePolicyDocumentFields>,
@@ -30,6 +57,7 @@ export function InsurancePolicyFields(
       {...params}
       definitions={INSURANCE_POLICY_FIELDS}
       getLabel={getInsurancePolicyFieldLabel}
+      layout={INSURANCE_POLICY_LAYOUT}
       typeField={POLICY_TYPE_FIELD}
     />
   );
