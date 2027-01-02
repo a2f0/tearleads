@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { parseApiDocument } from "./apiReference/openApiDocument";
+import { buildSite, builtPages, stageSiteAssets } from "./buildSite.testUtils";
 import { parseDatabaseDocument } from "./databaseReference/databaseDocument";
 import {
   apiReferenceListing,
@@ -30,47 +31,14 @@ import {
 const website = resolve(import.meta.dir, "..");
 let output = "";
 const pages = new Map<string, string>();
-const apiPages = new Map<string, string>();
-const databasePages = new Map<string, string>();
+let apiPages = new Map<string, string>();
+let databasePages = new Map<string, string>();
 const openApiSource = resolve(website, "../../generated/openapi.json");
 
 beforeAll(async () => {
-  // Direct Astro builds skip prebuild; stage what it would (seoBuild.test.ts).
-  for (const command of [
-    [process.execPath, "run", "images"],
-    [process.execPath, "run", "screenshots"],
-  ]) {
-    const preparation = Bun.spawnSync(command, {
-      cwd: website,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(preparation.exitCode, preparation.stderr.toString()).toBe(0);
-  }
+  await stageSiteAssets();
   output = await mkdtemp(resolve(tmpdir(), "tearleads-docs-build-"));
-  const child = Bun.spawn(
-    [resolve(website, "node_modules/.bin/astro"), "build", "--outDir", output],
-    {
-      cwd: website,
-      env: {
-        ...process.env,
-        NODE_ENV: "production",
-        PUBLIC_ENVIRONMENT: "production",
-        PUBLIC_STRIPE_CUSTOMER_PORTAL_URL:
-          "https://billing.stripe.com/p/login/test",
-        ASTRO_TELEMETRY_DISABLED: "1",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  // Drain both pipes so a full stdout buffer cannot stall the build.
-  const [code, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  expect(code, `${stdout}\n${stderr}`).toBe(0);
+  await buildSite(output, { PUBLIC_ENVIRONMENT: "production" });
   for (const path of [
     "/",
     "/docs/",
@@ -86,18 +54,8 @@ beforeAll(async () => {
       ).text(),
     );
   }
-  const apiRoot = resolve(output, "docs/api");
-  for (const file of await readdir(apiRoot, { recursive: true })) {
-    if (!file.endsWith("index.html")) continue;
-    const path = `/docs/api/${file.slice(0, -"index.html".length)}`;
-    apiPages.set(path, await Bun.file(resolve(apiRoot, file)).text());
-  }
-  const databaseRoot = resolve(output, "docs/database");
-  for (const file of await readdir(databaseRoot, { recursive: true })) {
-    if (!file.endsWith("index.html")) continue;
-    const path = `/docs/database/${file.slice(0, -"index.html".length)}`;
-    databasePages.set(path, await Bun.file(resolve(databaseRoot, file)).text());
-  }
+  apiPages = await builtPages(output, "/docs/api/");
+  databasePages = await builtPages(output, "/docs/database/");
 }, 120_000);
 
 afterAll(async () => {
