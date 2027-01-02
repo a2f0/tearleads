@@ -446,7 +446,11 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Runs `work`, and undoes all its writes if it fails.
+/// Runs `work`, and undoes all its writes if it fails or if they cannot be released.
+///
+/// # Errors
+/// Returns the error of `work`, or `RepoError::SavepointRollbackFailed` in its place if the
+/// writes could not be undone.
 pub(crate) fn run_sync_savepoint<S, T, F>(
     storage: &mut S,
     name: &str,

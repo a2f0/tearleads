@@ -114,7 +114,8 @@ tearleads_core::debug_fields! { |it| AuthorDeviceStateInput<'_> {
 } }
 
 impl<'a> AuthorDeviceStateInput<'a> {
-    /// A first state that the root key signs, without devices or key epochs so far.
+    /// A state that the root key signs, which changes nothing yet. It is the first one unless
+    /// the caller sets `previous`.
     #[must_use]
     pub fn signed_by_root(user_id: &'a str, root: &'a RootKeyMaterial, signed_at: &'a str) -> Self {
         Self {
