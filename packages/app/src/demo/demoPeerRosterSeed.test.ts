@@ -9,9 +9,9 @@ import {
 } from "../stores/org-manager/rosterSeed.testUtils";
 import {
   attemptPeerRosterSeed,
-  demoAttemptsAfterFailure,
   shouldAttemptRosterSeed,
 } from "./demoPeerRosterSeed";
+import { demoAttemptsAfterFailure } from "./demoPeerSeedLoop";
 
 test("shouldAttemptRosterSeed requires write access, auth, personal org, and a peer id", () => {
   expect(
