@@ -197,6 +197,18 @@ function openSyncStore(initialText = "in Inside") {
   return { apiClient: runtime.apiClient, fake, store };
 }
 
+/** Opens a session that is kept, and starts waiting for its sync. */
+async function startRetainedSync() {
+  const { fake, store } = openSyncStore();
+  const release = store.retainSession();
+  expect(await store.ensureInitialized()).toBe(true);
+  const syncPromise = store.requestRemoteSyncAndWait(
+    new AbortController().signal,
+  );
+  await flushMicrotasks();
+  return { fake, release, store, syncPromise };
+}
+
 test("unretained requestRemoteSyncAndWait refreshes snapshot after sync and closes cleanly", async () => {
   const { fake, store } = openSyncStore();
 
@@ -268,14 +280,7 @@ test("unretained requestRemoteSyncAndWait releases and closes cleanly when abort
 });
 
 test("retained requestRemoteSyncAndWait refreshes snapshot without closing the retained session", async () => {
-  const { fake, store } = openSyncStore();
-  const release = store.retainSession();
-  expect(await store.ensureInitialized()).toBe(true);
-
-  const syncPromise = store.requestRemoteSyncAndWait(
-    new AbortController().signal,
-  );
-  await flushMicrotasks();
+  const { fake, release, store, syncPromise } = await startRetainedSync();
   fake.completeRemoteSync("written without Bob");
   expect(await syncPromise).toBe(true);
   expect(store.getSnapshot().text).toBe("written without Bob");
@@ -292,13 +297,7 @@ test("retained requestRemoteSyncAndWait refreshes snapshot without closing the r
 
 /** Has a change event read the note again while the forced read is under way. */
 async function forceSyncWithOvertakingRead() {
-  const { fake, store } = openSyncStore();
-  const release = store.retainSession();
-  expect(await store.ensureInitialized()).toBe(true);
-  const syncPromise = store.requestRemoteSyncAndWait(
-    new AbortController().signal,
-  );
-  await flushMicrotasks();
+  const { fake, release, store, syncPromise } = await startRetainedSync();
   const reads = fake.holdReads();
   fake.completeRemoteSync("written without Bob");
   await flushMicrotasks();

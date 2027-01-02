@@ -83,30 +83,27 @@ function hashParameters(key: Buffer, parameters: readonly unknown[]): string {
   return createHmac("sha256", key).update(json).digest("hex").slice(0, 12);
 }
 
+/** Numbers objects from 1 in the order they first appear. */
+function createObjectNumbering(): (object: object) => number {
+  const numbers = new WeakMap<object, number>();
+  let count = 0;
+  return (object) => {
+    const known = numbers.get(object);
+    if (known !== undefined) return known;
+    count += 1;
+    numbers.set(object, count);
+    return count;
+  };
+}
+
 export function createStatementRecorder(
   options: RecorderOptions,
 ): StatementRecorder {
   const hashKey = randomBytes(32);
   let testNumber = 0;
   let written = 0;
-  const requests = new WeakMap<object, number>();
-  let requestCount = 0;
-  const requestNumber = (scope: object): number => {
-    const known = requests.get(scope);
-    if (known !== undefined) return known;
-    requestCount += 1;
-    requests.set(scope, requestCount);
-    return requestCount;
-  };
-  const transactions = new WeakMap<object, number>();
-  let transactionCount = 0;
-  const transactionNumber = (transaction: object): number => {
-    const known = transactions.get(transaction);
-    if (known !== undefined) return known;
-    transactionCount += 1;
-    transactions.set(transaction, transactionCount);
-    return transactionCount;
-  };
+  const requestNumber = createObjectNumbering();
+  const transactionNumber = createObjectNumbering();
   const record = (entry: CaptureRecord) => {
     if (written > options.limit) return;
     written += 1;
@@ -152,18 +149,25 @@ export function createStatementRecorder(
 const metricsMarker = "[dual-pane-request-metrics] ";
 const phaseStartMarker = "[dual-pane-request-phase-start] ";
 
-/** The phase label a `[dual-pane-request-phase-start]` line opens, or null. */
-export function phaseStartFromConsole(args: readonly unknown[]): string | null {
+/** What a console line that starts with `marker` carries after it, or null. */
+function markedPayload(
+  args: readonly unknown[],
+  marker: string,
+): object | null {
   const [first] = args;
-  if (typeof first !== "string" || !first.startsWith(phaseStartMarker))
-    return null;
-  let payload: unknown;
+  if (typeof first !== "string" || !first.startsWith(marker)) return null;
   try {
-    payload = JSON.parse(first.slice(phaseStartMarker.length));
+    const payload: unknown = JSON.parse(first.slice(marker.length));
+    return typeof payload === "object" ? payload : null;
   } catch {
     return null;
   }
-  if (typeof payload !== "object" || payload === null) return null;
+}
+
+/** The phase label a `[dual-pane-request-phase-start]` line opens, or null. */
+export function phaseStartFromConsole(args: readonly unknown[]): string | null {
+  const payload = markedPayload(args, phaseStartMarker);
+  if (payload === null) return null;
   const label: unknown = Reflect.get(payload, "label");
   return typeof label === "string" ? label : null;
 }
@@ -176,16 +180,8 @@ export function phaseStartFromConsole(args: readonly unknown[]): string | null {
 export function phaseFromConsole(
   args: readonly unknown[],
 ): { label: string; requests: number } | null {
-  const [first] = args;
-  if (typeof first !== "string" || !first.startsWith(metricsMarker))
-    return null;
-  let metrics: unknown;
-  try {
-    metrics = JSON.parse(first.slice(metricsMarker.length));
-  } catch {
-    return null;
-  }
-  if (typeof metrics !== "object" || metrics === null) return null;
+  const metrics = markedPayload(args, metricsMarker);
+  if (metrics === null) return null;
   const label: unknown = Reflect.get(metrics, "label");
   const requests: unknown = Reflect.get(metrics, "total");
   return typeof label === "string" && typeof requests === "number"

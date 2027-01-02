@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { runInWebsite } from "./buildSite.testUtils";
 
 const website = resolve(import.meta.dir, "..");
 const repositoryRoot = resolve(website, "../..");
@@ -53,24 +54,16 @@ export async function stageScreenshots(
   }
   const publicDir = join(root, "public");
   const output = join(publicDir, "screenshot-gallery");
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      agentTool,
-      "--repo",
-      root,
-      "screenshots",
-      "build",
-      "website",
-      "--out",
-      output,
-    ],
-    { cwd: website, stdout: "pipe", stderr: "pipe" },
-  );
-  const [code, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
+  const { code, log } = await runInWebsite([
+    process.execPath,
+    agentTool,
+    "--repo",
+    root,
+    "screenshots",
+    "build",
+    "website",
+    "--out",
+    output,
   ]);
-  return { code, root, log: `${stdout}\n${stderr}`, output, publicDir };
+  return { code, root, log, output, publicDir };
 }

@@ -23,7 +23,6 @@
     "packages/client-sdk/src/data/blobs": 118,
     "packages/client-sdk/src/engine": 110,
     "packages/client-sdk/src/engine-workflows/auth": 114,
-    "packages/client-sdk/src/engine-workflows/documents": 124,
     "packages/client-sdk/src/engine-workflows/org": 140,
     "packages/client-sdk/src/sqlite/engine-worker": 184,
     "packages/client-sdk/src/sqlite/engine-worker/dispatch": 155,
@@ -115,7 +114,6 @@
     "packages/performance/src/epoch": 118,
     "packages/performance/src/rustCore": 115,
     "packages/performance/src/rustCore/suites": 247,
-    "packages/performance/src/statements": 120,
     "packages/validators/src": 237,
     "packages/validators/src/operation": 1367,
     "packages/validators/src/operation/blobs": 152,
@@ -123,7 +121,6 @@
     "packages/validators/src/request": 198,
     "packages/validators/src/response": 362,
     "packages/validators/src/schemaDescriptions": 1931,
-    "packages/website/src": 129,
     "terraform/scripts": 258
   }
 }

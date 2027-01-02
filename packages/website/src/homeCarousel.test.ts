@@ -1,37 +1,22 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { ScreenshotGalleryElement } from "@a2f0/agent-tool/screenshots/gallery";
 import { parseScreenshotManifest } from "@a2f0/agent-tool/screenshots/manifest";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { buildSite } from "./buildSite.testUtils";
 import { releaseNotice } from "./config";
 import { pngHeader, stageScreenshots } from "./stageScreenshots.testUtils";
 
 // Builds the site against a fixture gallery (WEBSITE_PUBLIC_DIR), staged by
 // agent-tool with this repository's configuration, so the Home carousel and
 // the gallery render from a populated manifest without touching public/.
-const website = resolve(import.meta.dir, "..");
 let root = "";
 let home = "";
 let gallery = "";
 let screen = "";
 let homeScreen = "";
 let output = "";
-
-async function run(command: string[], env: NodeJS.ProcessEnv): Promise<void> {
-  const child = Bun.spawn(command, {
-    cwd: website,
-    env: { ...process.env, ...env },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [code, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  expect(code, `${stdout}\n${stderr}`).toBe(0);
-}
 
 beforeAll(async () => {
   // Mobile captures: light and dark explorer, light notes, and contacts in
@@ -47,15 +32,10 @@ beforeAll(async () => {
   root = staged.root;
   expect(staged.code, staged.log).toBe(0);
   output = join(root, "dist");
-  await run(
-    [resolve(website, "node_modules/.bin/astro"), "build", "--outDir", output],
-    {
-      ASTRO_TELEMETRY_DISABLED: "1",
-      NODE_ENV: "production",
-      PUBLIC_ENVIRONMENT: "",
-      WEBSITE_PUBLIC_DIR: staged.publicDir,
-    },
-  );
+  await buildSite(output, {
+    PUBLIC_ENVIRONMENT: "",
+    WEBSITE_PUBLIC_DIR: staged.publicDir,
+  });
   home = await Bun.file(join(output, "index.html")).text();
   gallery = await Bun.file(join(output, "screenshots", "index.html")).text();
   screen = await Bun.file(
