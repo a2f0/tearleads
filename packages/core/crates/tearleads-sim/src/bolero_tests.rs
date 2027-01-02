@@ -2,20 +2,21 @@
 //! safety invariants across concurrent edits, partitions, org pauses, tail
 //! compaction, cold restarts, and WebSocket hint delivery.
 
+use crate::bolero_seeds_tests::RANDOM_SCHEDULES_BY_DEFAULT;
 use crate::{SIM_DOC_ID, SimAction, SimCluster, SimError};
 
 #[test]
 fn bolero_randomized_multi_device_schedule_preserves_all_invariants() {
     bolero::check!()
         .with_type::<(u64, [u8; 16])>()
-        .with_iterations(6)
+        .with_iterations(RANDOM_SCHEDULES_BY_DEFAULT)
         .for_each(|(seed, schedule)| {
             let run = run_randomized_schedule(*seed, schedule);
             assert!(run.is_ok(), "randomized schedule failed: {run:?}");
         });
 }
 
-fn run_randomized_schedule(seed: u64, schedule: &[u8; 16]) -> Result<(), SimError> {
+pub(crate) fn run_randomized_schedule(seed: u64, schedule: &[u8; 16]) -> Result<(), SimError> {
     let mut cluster = SimCluster::new(seed, 3)?;
     cluster.bootstrap_all()?;
     for (step_idx, &op) in schedule.iter().enumerate() {
