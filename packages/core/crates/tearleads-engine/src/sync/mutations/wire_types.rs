@@ -14,16 +14,14 @@ use tearleads_client::repos::intents::{
 use super::super::SyncError;
 use super::super::document_write::DocumentCreateAck;
 
+/// Maximum container path length (`MAX_CONTAINER_PATH_LENGTH`), re-exported from `tearleads-client`.
+pub use tearleads_client::repos::container_hierarchy::MAX_CONTAINER_PATH_LENGTH;
 /// Maximum carried descendant rekeys permitted in one inline rotation request
 /// (`MAX_ROTATION_CONTAINER_REKEYS` in `@tearleads/validators`), chunk size,
 /// and staged ceiling (`MAX_STAGED_CARRIED_REKEYS`).
 pub use tearleads_core::keying::limits::{
     MAX_ROTATION_CONTAINER_REKEYS, MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
 };
-/// Maximum inline container rekeys carried inside a document/blob write.
-pub const MAX_INLINE_CONTAINER_REKEYS: usize = 16;
-/// Maximum container path length (`MAX_CONTAINER_PATH_LENGTH`), re-exported from `tearleads-client`.
-pub use tearleads_client::repos::container_hierarchy::MAX_CONTAINER_PATH_LENGTH;
 /// Last manifest epoch at which `POST /containers/{id}/recite` is permitted.
 pub const MAX_CONTAINER_RECITATION_EPOCH: u32 = 512;
 /// Maximum best-effort descendant re-citations per mutation pass.

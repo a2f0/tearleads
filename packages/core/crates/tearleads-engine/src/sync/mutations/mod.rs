@@ -186,10 +186,9 @@ pub use self::wire_types::{
     CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ContainerCreateWithMetadataAck,
     ContainerHeadAck, ContainerMutationAck, ContainerMutationKekAck, ContainerMutationPlanHead,
     ContainerRotationAck, MAX_CONTAINER_PATH_LENGTH, MAX_CONTAINER_RECITATION_EPOCH,
-    MAX_INLINE_CONTAINER_REKEYS, MAX_RECITES_PER_PASS, MAX_ROTATION_CONTAINER_REKEYS,
-    MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
-    classify_container_mutation_http_error, is_retryable_stage_conflict, is_retryable_stage_status,
-    parse_descendant_rekeys_required,
+    MAX_RECITES_PER_PASS, MAX_ROTATION_CONTAINER_REKEYS, MAX_STAGED_CARRIED_REKEYS,
+    MAX_STAGED_CARRIED_REKEYS_CHUNK, classify_container_mutation_http_error,
+    is_retryable_stage_conflict, is_retryable_stage_status, parse_descendant_rekeys_required,
 };
 pub use self::workflows::{
     ContainerMutationContext, CreateContainerSpec, CreatedContainerResult, RotatedContainerResult,

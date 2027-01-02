@@ -28,9 +28,7 @@ use crate::sync::mutations::author::{
 use crate::sync::mutations::workflows::ContainerMutationContext;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 pub use crate::sync::runner::executor_cache_eviction::PinnedProjections;
-use crate::sync::runner::executor_chains::{
-    TrustedUserChainHistory, register_chain_snapshot_signers,
-};
+use crate::sync::runner::executor_chains::TrustedUserChainHistory;
 pub use crate::sync::runner::executor_doc_promote::LocalDocumentPromoteOutcome;
 use crate::sync::runner::executor_doc_pull::resolve_document_peer_id_with_seed;
 pub use crate::sync::runner::executor_types::{
@@ -163,9 +161,8 @@ impl DefaultSyncLaneExecutor {
 
     /// Registers one trusted `(userId, deviceId, keyFingerprint) -> publicKey` binding,
     /// verifying that the SHA-256 fingerprint of `public_key` matches `identity`.
-    /// Note: later calls to [`Self::register_synced_user_chain`] or
-    /// [`Self::register_trusted_user_chain`] for the same `user_id` atomically replace
-    /// all trusted signers for that user so revoked device keys cannot linger.
+    /// Note: a later call to [`Self::register_synced_user_chain`] for the same `user_id`
+    /// replaces all trusted signers of that user, so revoked device keys cannot linger.
     ///
     /// # Errors
     /// Returns [`SyncError::Crypto`] if `public_key` disagrees with `identity.writer_key_fingerprint`.
@@ -210,34 +207,6 @@ impl DefaultSyncLaneExecutor {
             synced,
         )?;
         self.clear_org_observed_user(&synced.chain.user_id);
-        Ok(())
-    }
-
-    /// Registers a verified [`UserDeviceChain`] snapshot and its pinned root signing
-    /// public key, preserving prior verified heads when advancing to a newer version.
-    /// Note: standalone snapshots check monotonic version and same-version hash
-    /// agreement but cannot verify intermediate link hashes across multi-version
-    /// jumps; prefer [`Self::register_synced_user_chain`] when a
-    /// [`SyncedUserDeviceChain`] from [`crate::sync::trust::device_chain::sync_user_device_chain`]
-    /// is available. Atomically replaces all trusted signers for `chain.user_id`.
-    ///
-    /// # Errors
-    /// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if any public key
-    /// disagrees with its signed fingerprint or the snapshot rolls back / equivocates.
-    pub fn register_trusted_user_chain(
-        &mut self,
-        root_signing_public_key: &[u8],
-        chain: UserDeviceChain,
-    ) -> Result<(), SyncError> {
-        register_chain_snapshot_signers(
-            &mut self.trusted_chain_histories,
-            &mut self.signer_public_keys,
-            root_signing_public_key,
-            &chain,
-        )?;
-        let user_id = chain.user_id.clone();
-        let _ = self.trusted_user_chains.insert(user_id.clone(), chain);
-        self.clear_org_observed_user(&user_id);
         Ok(())
     }
 
@@ -383,12 +352,6 @@ impl DefaultSyncLaneExecutor {
             &mut self.group_policies,
             &mut self.caller_keys,
         )
-    }
-
-    /// Verified user device-chain snapshot for `user_id`, if already synced.
-    #[must_use]
-    pub fn trusted_user_chain(&self, user_id: &str) -> Option<&UserDeviceChain> {
-        self.trusted_user_chains.get(user_id)
     }
 
     /// Verified device-chain state histories indexed by `userId`.

@@ -185,13 +185,6 @@ impl RecoverDetachedAttachmentsStepMachine {
         self
     }
 
-    /// Configures the per-request byte chunk size for ranged signed-URL downloads.
-    #[must_use]
-    pub const fn with_range_chunk_bytes(mut self, chunk_bytes: u64) -> Self {
-        self.limits.range_chunk_bytes = if chunk_bytes == 0 { 1 } else { chunk_bytes };
-        self
-    }
-
     /// Advances recovery until the next HTTP boundary or completion.
     ///
     /// # Errors

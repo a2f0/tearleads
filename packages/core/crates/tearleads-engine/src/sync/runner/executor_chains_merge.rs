@@ -7,9 +7,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::{AddedDevice, UserDeviceChain};
 
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
-use crate::sync::runner::executor_chains::{
-    SnapshotDevice, TrackedChainDevice, TrustedUserChainHistory, put_version_hash,
-};
+use crate::sync::runner::executor_chains::{TrackedChainDevice, TrustedUserChainHistory};
 use crate::sync::{SyncError, f64_to_u64, hex_lower};
 
 pub(in crate::sync) fn decode_added_device(
@@ -63,48 +61,6 @@ pub(in crate::sync) fn validate_history_matches_chain(
         }
     }
     Ok(())
-}
-
-pub(in crate::sync) fn merge_snapshot_into_history(
-    prev: &TrustedUserChainHistory,
-    head_version: u64,
-    chain: &UserDeviceChain,
-    verified_devices: Vec<SnapshotDevice>,
-) -> TrustedUserChainHistory {
-    let mut next = prev.clone();
-    if let Some(ref head_sh) = chain.head_state_hash {
-        put_version_hash(
-            &mut next.state_hashes_by_version,
-            head_version,
-            head_sh.clone(),
-        );
-    }
-    for existing in &mut next.devices {
-        if existing.removed_version.is_none()
-            && !verified_devices.iter().any(|d| {
-                d.active
-                    && d.device_id == existing.device_id
-                    && d.signing_key_fingerprint == existing.signing_key_fingerprint
-            })
-        {
-            existing.removed_version = Some(head_version);
-        }
-    }
-    for dev in verified_devices {
-        if !next.devices.iter().any(|d| {
-            d.device_id == dev.device_id && d.signing_key_fingerprint == dev.signing_key_fingerprint
-        }) {
-            next.devices.push(TrackedChainDevice {
-                device_id: dev.device_id,
-                signing_key_fingerprint: dev.signing_key_fingerprint,
-                signing_public_key: dev.signing_public_key,
-                added_version: head_version,
-                removed_version: if dev.active { None } else { Some(head_version) },
-            });
-        }
-    }
-    next.head_version = head_version;
-    next
 }
 
 pub(in crate::sync) fn rebuild_user_signers_from_history(
