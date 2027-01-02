@@ -132,6 +132,8 @@ where
         &meta_plan,
         ctx,
     )?;
+    // The folder's request carries the first update, not that of its document, but the
+    // answer has to name it all the same (`expectation`).
     meta_plan.seed_update_id = meta_seed.as_ref().map(|seed| seed.update_id.clone());
     let payload =
         build_create_container_payload(&ctr_plan, &meta_plan, spec.system_slot, meta_seed.as_ref());
