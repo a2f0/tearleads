@@ -235,10 +235,12 @@ test("a move does not excuse a copy on a device that accepted the purge", async 
     world.model.moveContainer(shared, aux);
     await expectPurged(world, note);
     // His device keeps the note for the unsent edit alone.
-    const spy = spyOn(world.refusedEdits, "on");
-    spy.mockReturnValue({ lines: new Set(), texts: new Set() });
+    const edits = spyOn(world.refusedEdits, "on");
+    edits.mockReturnValue({ lines: new Set(), texts: new Set() });
+    const texts = spyOn(world.model, "textsVisibleWithoutAccess");
+    texts.mockReturnValue(["seed-0\n", "seed-0\nfrom bob\n"]);
     await expect(expectPurged(world, note)).rejects.toThrow("hasCopy");
-    spy.mockRestore();
+    for (const spy of [edits, texts]) spy.mockRestore();
   });
 }, 120_000);
 
