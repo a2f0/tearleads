@@ -40,8 +40,9 @@ use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json
 use crate::sync::user_identity_step::UserIdentityReadStep;
 use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
 use crate::test_support::{FixedClock, TestRng};
-use crate::transparency::transparency_enforce_tests::{EngineLogFixture, enforce_single};
+use crate::transparency::transparency_enforce_tests::enforce_single;
 use crate::transparency::{TransparencyLogScope, capture_expected_transparency_pins};
+use tearleads_core::transparency::test_log::TestLog;
 
 type TestDeps<'a> =
     StepRuntimeDeps<'a, ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>>;
@@ -93,7 +94,7 @@ fn prepare_retry_fixture(
     seed: u8,
 ) -> (
     NativeSqliteConnection,
-    EngineLogFixture,
+    TestLog,
     TransparencyTrustManifest,
     FixedClock,
     [IdentityProofFixture; FIXTURE_USERS],
@@ -136,13 +137,13 @@ fn make_deps<'a>(
 }
 
 fn concurrent_advances<'a>(
-    fx: &EngineLogFixture,
+    fx: &TestLog,
     users: &'a [IdentityProofFixture; FIXTURE_USERS],
     indices: [usize; FIXTURE_USERS],
 ) -> [(LogProofBundle, &'a TransparencyLeaf); EXHAUST_ATTEMPTS] {
     std::array::from_fn(|i| {
         (
-            fx.bundle((i + 1, i + 1), (i, i), now_unix(), &[indices[i]], i + 1),
+            fx.bundle((i + 1, i + 1), (i, i), now_unix(), &[indices[i]]),
             &users[i].leaf,
         )
     })
@@ -186,7 +187,6 @@ fn user_identity_read_step_exhausts_concurrent_pin_retries() {
             (attempt, attempt),
             now_unix(),
             &[idx[EXHAUST_ATTEMPTS]],
-            FIXTURE_USERS,
         ));
         let res = step.step(&mut db, ORIGIN, NOW_ISO, Some(Ok(resp)));
         if attempt < usize::from(MAX_TRANSPARENCY_CONCURRENT_RETRIES) {
@@ -214,7 +214,6 @@ fn fetch_user_identity_unpinned_recaptures_retries_and_exhausts() {
                 (0, 0),
                 now_unix(),
                 &[idx[EXHAUST_ATTEMPTS]],
-                FIXTURE_USERS,
             )),
         ),
         json_resp(
@@ -224,7 +223,6 @@ fn fetch_user_identity_unpinned_recaptures_retries_and_exhausts() {
                 (1, 1),
                 now_unix(),
                 &[idx[EXHAUST_ATTEMPTS]],
-                FIXTURE_USERS,
             )),
         ),
     ]);
@@ -233,7 +231,7 @@ fn fetch_user_identity_unpinned_recaptures_retries_and_exhausts() {
             inner: &mut db,
             manifest: manifest.clone(),
             pending: VecDeque::from([(
-                fx.bundle((1, 1), (0, 0), now_unix(), &[idx[0]], 1),
+                fx.bundle((1, 1), (0, 0), now_unix(), &[idx[0]]),
                 users[0].leaf.clone(),
             )]),
         };
@@ -272,7 +270,6 @@ fn fetch_user_identity_unpinned_recaptures_retries_and_exhausts() {
                         (a, a),
                         now_unix(),
                         &[idx2[EXHAUST_ATTEMPTS]],
-                        FIXTURE_USERS,
                     )),
                 )
             })
@@ -312,7 +309,7 @@ fn fetch_user_identity_unpinned_recaptures_retries_and_exhausts() {
 }
 
 struct StepRetryCase<'a>(
-    &'a EngineLogFixture,
+    &'a TestLog,
     &'a TransparencyTrustManifest,
     &'a [IdentityProofFixture; FIXTURE_USERS],
     [usize; FIXTURE_USERS],
@@ -343,7 +340,6 @@ fn drive_step_machine_retry<T>(
             (0, 0),
             now_unix(),
             &[idx[EXHAUST_ATTEMPTS]],
-            FIXTURE_USERS,
         )));
         let SyncStepProgress::NeedHttp(req1) = step_fn(deps, Some(Ok(resp0))).unwrap() else {
             panic!("expected retry identity request");
@@ -354,7 +350,6 @@ fn drive_step_machine_retry<T>(
             (1, 1),
             now_unix(),
             &[idx[EXHAUST_ATTEMPTS]],
-            FIXTURE_USERS,
         )));
         return Some(step_fn(deps, Some(Ok(resp1))).unwrap());
     }
@@ -370,7 +365,6 @@ fn drive_step_machine_retry<T>(
             (attempt, attempt),
             now_unix(),
             &[idx[EXHAUST_ATTEMPTS]],
-            FIXTURE_USERS,
         )));
         let res = step_fn(deps, Some(Ok(resp)));
         if attempt < usize::from(MAX_TRANSPARENCY_CONCURRENT_RETRIES) {
@@ -487,7 +481,7 @@ fn step_ask_person_preserves_recorded_transparency_violation_refusal() {
     use crate::sync::steps::repair::step_repair::{RepairDocumentAncestorsStep, RepairPhase};
 
     let (mut db, fx, manifest, _, users, idx) = prepare_retry_fixture(0x39);
-    let b2 = fx.bundle((2, 2), (0, 0), now_unix(), &[idx[0]], 2);
+    let b2 = fx.bundle((2, 2), (0, 0), now_unix(), &[idx[0]]);
     advance_durable_pin(&mut db, &manifest, b2, &users[0].leaf);
     let mut exec = make_executor(manifest);
     let question = exec.asked_people.question(
@@ -527,7 +521,6 @@ fn step_ask_person_preserves_recorded_transparency_violation_refusal() {
         (0, 0),
         now_unix(),
         &[idx[0]],
-        1,
     )));
     let next = step
         .step_ask_person(&mut deps, question, refresh, *then, Some(Ok(rb)))

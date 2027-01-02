@@ -39,6 +39,8 @@ mod lineage_transition;
 mod manifest;
 mod manifest_parse;
 mod root_identity_pop;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_log;
 mod tree;
 mod verify;
 mod witness;

@@ -16,9 +16,7 @@ use tearleads_core::transparency::{
 };
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, bundle_proof, make_ctx, open_db,
-};
+use super::transparency_enforce_tests::{GLOBAL_LOG, bundle_proof, make_ctx, open_db, trusted_log};
 use super::transparency_wire_tests::{
     NOW_UNIX, build_user_identity_payload, json_resp, prepare_request, wire_meta,
 };
@@ -27,6 +25,7 @@ use crate::transparency::{
     WireVerifyStep, capture_all_manifest_transparency_pins, enforce_transparency_proof_and_commit,
     start_transparency_response_verify_dyn,
 };
+use tearleads_core::transparency::test_log::TestLog;
 
 struct MixedBridgeCase {
     pin_sizes: (usize, usize),
@@ -39,7 +38,7 @@ struct MixedBridgeCase {
 /// Pins `sizes`, the newest and the witnessed size, after `prev`.
 pub(super) fn seed_pin_pair(
     db: &mut NativeSqliteConnection,
-    fx: &EngineLogFixture,
+    fx: &TestLog,
     manifest: &TransparencyTrustManifest,
     sizes: (usize, usize),
     prev: (usize, usize),
@@ -48,7 +47,7 @@ pub(super) fn seed_pin_pair(
 ) {
     let cap = capture_all_manifest_transparency_pins(db, manifest).unwrap();
     let env = TransparencyProofEnvelope {
-        logs: vec![fx.bundle(sizes, prev, NOW_UNIX - 30, &[idx], sizes.0)],
+        logs: vec![fx.bundle(sizes, prev, NOW_UNIX - 30, &[idx])],
     };
     let ctx = make_ctx(
         manifest,
@@ -77,7 +76,7 @@ fn parse_consistency_pair(url: &str) -> (usize, usize) {
 
 fn drive_consistency_bridges(
     db: &mut NativeSqliteConnection,
-    fx: &EngineLogFixture,
+    fx: &TestLog,
     manifest: &Arc<TransparencyTrustManifest>,
     path: &str,
     resp_body: &Value,
@@ -92,7 +91,7 @@ fn drive_consistency_bridges(
     while let WireVerifyStep::NeedFollowup { request, machine } = step {
         let (first, second) = parse_consistency_pair(&request.url);
         fetched.push((first, second));
-        let bridge_body = json!({ "nodeHashes": fx.consistency_proof_hex(first, second) });
+        let bridge_body = json!({ "nodeHashes": fx.consistency(first, second) });
         step = machine.advance(db, &json_resp(200, &bridge_body))?;
     }
     assert!(matches!(step, WireVerifyStep::Complete { .. }));
@@ -105,11 +104,11 @@ type LoggedUser = (Value, TransparencyLeaf, usize);
 /// A log of six users, and a database that pins its first leaf.
 fn build_six_leaf_fixture() -> (
     NativeSqliteConnection,
-    EngineLogFixture,
+    TestLog,
     Arc<TransparencyTrustManifest>,
     Vec<LoggedUser>,
 ) {
-    let (mut fx, manifest) = EngineLogFixture::trusted(0xa1, 0xa2);
+    let (mut fx, manifest) = trusted_log(0xa1, 0xa2);
     let mut items = Vec::new();
     for i in 1_u8..=6 {
         let (body, leaf) = build_user_identity_payload(&format!("u-mix-{i}"), [0xb0 + i; 32]);
@@ -140,13 +139,8 @@ fn run_honest_mixed_case(case: &MixedBridgeCase) {
     let pin_slot = case.pin_sizes.0 - 1;
     let resp_idx = items[resp_slot].2;
     let path = format!("/auth/user-identity/u-mix-{}", case.resp_sizes.0);
-    items[resp_slot].0["transparencyProof"] = bundle_proof(fx.bundle(
-        case.resp_sizes,
-        (1, 1),
-        NOW_UNIX - 5,
-        &[resp_idx],
-        case.resp_sizes.0,
-    ));
+    items[resp_slot].0["transparencyProof"] =
+        bundle_proof(fx.bundle(case.resp_sizes, (1, 1), NOW_UNIX - 5, &[resp_idx]));
     let (pin_leaf, pin_idx) = (items[pin_slot].1.clone(), items[pin_slot].2);
     let mut fetched =
         drive_consistency_bridges(&mut db, &fx, &manifest, &path, &items[resp_slot].0, |db| {
@@ -225,7 +219,7 @@ fn mixed_axis_concurrent_pin_advances_reconcile_without_false_refusal() {
 fn equal_size_witness_equivocation_on_advancing_seen_records_security_violation() {
     let (mut db, fx, manifest, mut items) = build_six_leaf_fixture();
     let idx4 = items[3].2;
-    let mut bundle = fx.bundle((4, 2), (1, 1), NOW_UNIX - 5, &[idx4], 4);
+    let mut bundle = fx.bundle((4, 2), (1, 1), NOW_UNIX - 5, &[idx4]);
     // Signed equivocating witnessed checkpoint at treeSize=2 with differing mapRoot.
     bundle.witnessed_checkpoint = fx.checkpoint(2, Some("f".repeat(64)), Some(NOW_UNIX - 5));
     items[3].0["transparencyProof"] = bundle_proof(bundle);
@@ -253,7 +247,7 @@ fn dominated_log_with_stale_witness_returns_transient_freshness_expired() {
     let idx2 = items[1].2;
     // Dominated response (2, 2) whose witness cosignature is >24h stale (90,000s old).
     items[1].0["transparencyProof"] =
-        bundle_proof(fx.bundle((2, 2), (1, 1), NOW_UNIX - 90_000, &[idx2], 2));
+        bundle_proof(fx.bundle((2, 2), (1, 1), NOW_UNIX - 90_000, &[idx2]));
     let (leaf3, idx3) = (items[2].1.clone(), items[2].2);
     let err = drive_consistency_bridges(
         &mut db,
@@ -273,7 +267,7 @@ fn dominated_log_with_stale_witness_returns_transient_freshness_expired() {
 }
 
 fn build_adopted_replacement_fixture() -> (
-    EngineLogFixture,
+    TestLog,
     Arc<TransparencyTrustManifest>,
     Vec<usize>,
     Value,
@@ -286,7 +280,7 @@ fn build_adopted_replacement_fixture() -> (
     use tearleads_core::keying::enums::ManagedPrincipalKind;
     use tearleads_core::transparency::TransparencyManifestObjectKind;
 
-    let (mut fx, manifest) = EngineLogFixture::trusted(0xc1, 0xc2);
+    let (mut fx, manifest) = trusted_log(0xc1, 0xc2);
     let (win_org, win_root, win_adm, win_mem) =
         ("org-winner", "ctr-winner", "grp-win-a", "grp-win-m");
     let (win_org_sh, win_adm_sh, win_mem_sh) = (h("win-org-sh"), h("win-adm-sh"), h("win-mem-sh"));
@@ -444,7 +438,7 @@ fn group_create_missing_summary_fails_closed() {
     };
     use tearleads_core::keying::enums::ManagedPrincipalKind;
 
-    let (mut fx, manifest) = EngineLogFixture::trusted(0xc5, 0xc6);
+    let (mut fx, manifest) = trusted_log(0xc5, 0xc6);
     let org_sh = h("grp-missing-org-sh");
     let i_org = fx.append(&make_policy_leaf(
         "org-1",

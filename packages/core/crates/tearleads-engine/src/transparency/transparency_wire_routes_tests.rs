@@ -21,7 +21,7 @@ use tearleads_core::transparency::{
     TransparencyTrustManifest, UserDeviceStateHeadLeaf, compute_attachment_slot_id_hash,
 };
 
-use super::transparency_enforce_tests::{EngineLogFixture, GLOBAL_LOG, bundle_proof, open_db};
+use super::transparency_enforce_tests::{GLOBAL_LOG, bundle_proof, open_db, trusted_log};
 use super::transparency_wire_matrix_tests::{make_genesis_policy_state, make_signed_device_state};
 use super::transparency_wire_tests::{
     API_ORIGIN, NOW_ISO, NOW_UNIX, build_user_identity_payload, json_resp, wire_meta,
@@ -30,6 +30,7 @@ use crate::sync::{SyncError, artifact_from_json};
 use crate::transparency::{
     WireVerifyStep, prepare_transparency_request_dyn, start_transparency_response_verify_dyn,
 };
+use tearleads_core::transparency::test_log::TestLog;
 
 pub(super) fn h(tag: &str) -> String {
     encode_lower_hex(&sha256_bytes(tag.as_bytes()))
@@ -161,13 +162,13 @@ pub(super) fn verify_single_response(
     )
 }
 
-pub(super) fn proof_json(fx: &EngineLogFixture, idxs: &[usize]) -> Value {
-    let ts = fx.tree_size();
-    bundle_proof(fx.bundle((ts, ts), (0, 0), NOW_UNIX - 5, idxs, ts))
+pub(super) fn proof_json(fx: &TestLog, idxs: &[usize]) -> Value {
+    let ts = fx.size();
+    bundle_proof(fx.bundle((ts, ts), (0, 0), NOW_UNIX - 5, idxs))
 }
 
 fn append_provisioning_leaves(
-    fx: &mut EngineLogFixture,
+    fx: &mut TestLog,
     user_id: &str,
     pop_leaf: &TransparencyLeaf,
     dev_sh: &str,
@@ -232,7 +233,7 @@ fn append_provisioning_leaves(
 
 #[test]
 fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest() {
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x11, 0x12);
+    let (mut fx, manifest) = trusted_log(0x11, 0x12);
     let alice_uid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let (id_body, pop_leaf) = build_user_identity_payload(alice_uid, [0x13; 32]);
     let (root_mh, org_meta_mh, sys_mh, doc_mh) = (
@@ -337,7 +338,7 @@ fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest()
 
 #[test]
 fn container_writer_projection_deletion_verifies_real_wire_shape_and_refuses_tamper() {
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x21, 0x22);
+    let (mut fx, manifest) = trusted_log(0x21, 0x22);
     let (anc_mh, term_mh) = (h("anc-ctr"), h("term-ctr"));
     let (del_event, del_ev_hash) = make_signed_access_event(
         "container.delete",
@@ -416,7 +417,7 @@ fn container_writer_projection_deletion_verifies_real_wire_shape_and_refuses_tam
 
 #[test]
 fn org_policy_history_succeeds_without_group_leaves() {
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x31, 0x32);
+    let (mut fx, manifest) = trusted_log(0x31, 0x32);
     let (org_sh1, org_sh2, grp_sh1) = (h("org-v1"), h("org-v2"), h("grp-v1"));
     let i_org1 = fx.append(&make_policy_leaf(
         "org-1",
@@ -468,7 +469,7 @@ fn org_policy_history_succeeds_without_group_leaves() {
 
 #[test]
 fn policy_commit_enforces_container_mutation_manifest_head_fail_closed() {
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x33, 0x34);
+    let (mut fx, manifest) = trusted_log(0x33, 0x34);
     let (org_sh1, org_sh2, grp_sh1, ctr_mh1, ctr_mh2) = (
         h("org-v1"),
         h("org-v2"),
@@ -540,17 +541,15 @@ fn policy_commit_enforces_container_mutation_manifest_head_fail_closed() {
 }
 
 fn drive_overflow_inclusions(
-    fx: &EngineLogFixture,
+    fx: &TestLog,
     manifest: &Arc<TransparencyTrustManifest>,
     method: HttpMethod,
     path: &str,
     resp: &Value,
     overflow_indices: std::ops::Range<usize>,
 ) -> usize {
-    let total = fx.tree_size();
-    let proofs: Vec<_> = overflow_indices
-        .map(|i| fx.inclusion_proof_hex(total, i))
-        .collect();
+    let total = fx.size();
+    let proofs: Vec<_> = overflow_indices.map(|i| fx.inclusion(i, total)).collect();
     let mut db = open_db();
     let mut req = HttpRequest {
         method,
@@ -571,14 +570,14 @@ fn drive_overflow_inclusions(
     .unwrap();
     let mut fetched = 0_usize;
     while let WireVerifyStep::NeedFollowup { request, machine } = step {
-        let (lh, li, audit) = proofs
+        let proof = proofs
             .iter()
-            .find(|(lh, _, _)| request.url.contains(lh))
+            .find(|proof| request.url.contains(&proof.leaf_hash))
             .expect("expected overflow inclusion query");
         fetched += 1;
         let body = json!({
-            "logId": GLOBAL_LOG, "treeSize": total, "leafHash": lh,
-            "leafIndex": li, "auditPath": audit,
+            "logId": GLOBAL_LOG, "treeSize": total, "leafHash": proof.leaf_hash,
+            "leafIndex": proof.leaf_index, "auditPath": proof.audit_path,
         });
         step = machine.advance(&mut db, &json_resp(200, &body)).unwrap();
     }
@@ -588,7 +587,7 @@ fn drive_overflow_inclusions(
 
 #[test]
 fn container_mutation_overflow_1025_manifests_verifies_via_inclusion_followup() {
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x41, 0x42);
+    let (mut fx, manifest) = trusted_log(0x41, 0x42);
     let (primary_prev, primary_mh) = (h("primary-ep1"), h("primary-ep2"));
     let _ = fx.append(&make_manifest_leaf(
         TransparencyManifestObjectKind::Container,
@@ -640,7 +639,7 @@ fn container_mutation_overflow_1025_manifests_verifies_via_inclusion_followup() 
 
 #[test]
 fn attachment_list_overflow_verifies_replacement_and_post_detach_rebind_via_followup() {
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x45, 0x46);
+    let (mut fx, manifest) = trusted_log(0x45, 0x46);
     let doc_mh = h("att-doc-mh");
     let mut items = Vec::with_capacity(MAX_ENVELOPE_INCLUSIONS + 2);
     let mut push_item =
@@ -718,7 +717,7 @@ fn attachment_list_overflow_verifies_replacement_and_post_detach_rebind_via_foll
 
 #[test]
 fn policy_evidence_v2_overflow_verifies_via_inclusion_followup_and_refuses_missing_hint() {
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x47, 0x48);
+    let (mut fx, manifest) = trusted_log(0x47, 0x48);
     let mut payloads = Vec::with_capacity(MAX_ENVELOPE_INCLUSIONS + 1);
     let mut prev = h("org-v1");
     for i in 0..=MAX_ENVELOPE_INCLUSIONS {

@@ -13,8 +13,8 @@ use tearleads_core::transparency::{
 };
 
 use super::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, commit_bundle, enforce_single, make_ctx, make_manifest, open_db,
-    user_leaf,
+    GLOBAL_LOG, commit_bundle, enforce_single, global_log, global_log_with_users, make_ctx,
+    make_manifest, open_db, shard_log, user_leaf,
 };
 use crate::backup::IncidentRecordingOutcome;
 use crate::sync::SyncError;
@@ -30,22 +30,21 @@ use crate::transparency::{
 #[test]
 fn concurrent_pin_advance_has_zero_false_incidents_while_concurrent_fork_records_equivocation() {
     let mut db = open_db();
-    let (fx, manifest, [l0, l1, l2]) =
-        EngineLogFixture::global_with_users(0x14, 0x24, [20, 21, 22]);
+    let (fx, manifest, [l0, l1, l2]) = global_log_with_users(0x14, 0x24, [20, 21, 22]);
     let default_policy = TransparencyVerificationPolicy::default();
 
     // Seed durable pin at (1, 1).
     commit_bundle(
         &mut db,
         &manifest,
-        fx.bundle((1, 1), (0, 0), 1_000, &[0], 1),
+        fx.bundle((1, 1), (0, 0), 1_000, &[0]),
         &l0,
         1_050,
     );
 
     // Request A and Request B both capture (1, 1); Request B commits (3, 3) first.
     let stale_cap_a = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
-    let b3 = fx.bundle((3, 3), (1, 1), 1_100, &[2], 3);
+    let b3 = fx.bundle((3, 3), (1, 1), 1_100, &[2]);
     assert!(matches!(
         enforce_single(
             &mut db,
@@ -61,7 +60,7 @@ fn concurrent_pin_advance_has_zero_false_incidents_while_concurrent_fork_records
     ));
 
     // Request A arrives with honest (2, 2) -> ConcurrentPinAdvance, ZERO incidents.
-    let b2 = fx.bundle((2, 2), (1, 1), 1_080, &[1], 2);
+    let b2 = fx.bundle((2, 2), (1, 1), 1_080, &[1]);
     assert_eq!(
         enforce_single(
             &mut db,
@@ -81,7 +80,7 @@ fn concurrent_pin_advance_has_zero_false_incidents_while_concurrent_fork_records
 
     // Request C with stale cap (1, 1) receives FORKED treeSize=3 against durable pin 3 ->
     // MUST report SecurityViolation(Equivocation) and persist a security incident.
-    let mut fork3 = fx.bundle((3, 2), (1, 1), 1_100, &[2], 3);
+    let mut fork3 = fx.bundle((3, 2), (1, 1), 1_100, &[2]);
     fork3.current_checkpoint = fx.checkpoint(3, Some(encode_lower_hex(&[0xdd; 32])), None);
     let TransparencyEnforcementError::SecurityViolation { incident, .. } = enforce_single(
         &mut db,
@@ -102,14 +101,14 @@ fn concurrent_pin_advance_has_zero_false_incidents_while_concurrent_fork_records
 #[test]
 fn freshness_degrades_expires_without_false_incidents_and_recovers_on_witness_catchup() {
     let mut db = open_db();
-    let (fx, manifest, [_, l1, l2]) = EngineLogFixture::global_with_users(0x15, 0x25, [30, 31, 32]);
+    let (fx, manifest, [_, l1, l2]) = global_log_with_users(0x15, 0x25, [30, 31, 32]);
     let default_policy = TransparencyVerificationPolicy::default();
 
     // t=1000: seen=2, wit=1 -> Fresh; queues unwitnessed (2, 1000).
     commit_bundle(
         &mut db,
         &manifest,
-        fx.bundle((2, 1), (0, 0), 1_000, &[1], 2),
+        fx.bundle((2, 1), (0, 0), 1_000, &[1]),
         &l1,
         1_000,
     );
@@ -117,7 +116,7 @@ fn freshness_degrades_expires_without_false_incidents_and_recovers_on_witness_ca
     // t=1000+15m+10s: quiet-log re-cosign -> Degraded warning.
     let t_deg = 1_000 + MAX_WITNESS_LAG_SECONDS + 10;
     let cap1 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
-    let b_deg = fx.bundle((2, 1), (2, 1), t_deg - 10, &[1], 2);
+    let b_deg = fx.bundle((2, 1), (2, 1), t_deg - 10, &[1]);
     let TransparencyEnforcementOutcome::Committed { verified, .. } =
         enforce_single(&mut db, &manifest, &cap1, b_deg, &l1, default_policy, t_deg).unwrap()
     else {
@@ -135,7 +134,7 @@ fn freshness_degrades_expires_without_false_incidents_and_recovers_on_witness_ca
     let t_exp = 1_000 + MAX_CHECKPOINT_AGE_SECONDS + 10;
     let cap2 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
     let env_exp = TransparencyProofEnvelope {
-        logs: vec![fx.bundle((3, 1), (2, 1), t_exp - 10, &[2], 3)],
+        logs: vec![fx.bundle((3, 1), (2, 1), t_exp - 10, &[2])],
     };
     let ctx_exp = make_ctx(
         &manifest,
@@ -166,7 +165,7 @@ fn freshness_degrades_expires_without_false_incidents_and_recovers_on_witness_ca
 
     // Witness catches up to 3: queue prunes and strict_witnessed policy succeeds as Fresh!
     let cap3 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
-    let b_catchup = fx.bundle((3, 3), (3, 1), t_exp, &[2], 3);
+    let b_catchup = fx.bundle((3, 3), (3, 1), t_exp, &[2]);
     let TransparencyEnforcementOutcome::Committed {
         verified: caught, ..
     } = enforce_single(
@@ -192,11 +191,11 @@ fn freshness_degrades_expires_without_false_incidents_and_recovers_on_witness_ca
 #[test]
 fn uncaptured_log_refuses_explicitly_and_corrupt_durable_pin_marks_incident_evidence() {
     let mut db = open_db();
-    let (fx, manifest, [l0, _]) = EngineLogFixture::global_with_users(0x16, 0x26, [40, 41]);
+    let (fx, manifest, [l0, _]) = global_log_with_users(0x16, 0x26, [40, 41]);
     let default_policy = TransparencyVerificationPolicy::default();
 
     // Passing empty CapturedTransparencyPins refuses with UncapturedLog (never infinite CAS loop).
-    let b1 = fx.bundle((1, 1), (0, 0), 1_000, &[0], 1);
+    let b1 = fx.bundle((1, 1), (0, 0), 1_000, &[0]);
     let err = enforce_single(
         &mut db,
         &manifest,
@@ -217,7 +216,7 @@ fn uncaptured_log_refuses_explicitly_and_corrupt_durable_pin_marks_incident_evid
     commit_bundle(
         &mut db,
         &manifest,
-        fx.bundle((2, 2), (0, 0), 1_000, &[0, 1], 2),
+        fx.bundle((2, 2), (0, 0), 1_000, &[0, 1]),
         &l0,
         1_050,
     );
@@ -228,7 +227,7 @@ fn uncaptured_log_refuses_explicitly_and_corrupt_durable_pin_marks_incident_evid
             bindings: vec![SqlValue::Text(GLOBAL_LOG.to_owned())],
         })
         .unwrap();
-    let rb = fx.bundle((1, 1), (0, 0), 1_100, &[0], 1);
+    let rb = fx.bundle((1, 1), (0, 0), 1_100, &[0]);
     let TransparencyEnforcementError::SecurityViolation { incident, .. } =
         enforce_single(&mut db, &manifest, &cap2, rb, &l0, default_policy, 1_150).unwrap_err()
     else {
@@ -355,8 +354,8 @@ impl<S: StoragePort> StoragePort for FailRollbackStorage<'_, S> {
 #[test]
 fn unauthenticated_witnessed_noise_dedups_and_rollback_abort_propagates() {
     let mut db = open_db();
-    let mut global_fx = EngineLogFixture::global(0x55, 0x65);
-    let mut shard_fx = EngineLogFixture::shard(0x56, 0x66);
+    let mut global_fx = global_log(0x55, 0x65);
+    let mut shard_fx = shard_log(0x56, 0x66);
     let l0 = user_leaf("u0", 60);
     let l1 = user_leaf("u1", 61);
     global_fx.append(&l0);
@@ -369,7 +368,7 @@ fn unauthenticated_witnessed_noise_dedups_and_rollback_abort_propagates() {
     let cap0 =
         capture_expected_transparency_pins(&mut db, &manifest, &[TransparencyLogScope::Global])
             .unwrap();
-    let b2 = global_fx.bundle((2, 2), (0, 0), 1_000, &[0, 1], 2);
+    let b2 = global_fx.bundle((2, 2), (0, 0), 1_000, &[0, 1]);
     assert!(matches!(
         enforce_single(&mut db, &manifest, &cap0, b2, &l0, policy, 1_050).unwrap(),
         TransparencyEnforcementOutcome::Committed { .. }
@@ -381,7 +380,7 @@ fn unauthenticated_witnessed_noise_dedups_and_rollback_abort_propagates() {
     // 1. Replay the SAME signed currentCheckpoint rollback with two different
     // unauthenticated witnessedCheckpoint payloads -> candidateWitnessed* MUST
     // be omitted so both collapse into ONE incident row with occurrence_count=2.
-    let mut rb1 = global_fx.bundle((1, 1), (0, 0), 1_050, &[0], 1);
+    let mut rb1 = global_fx.bundle((1, 1), (0, 0), 1_050, &[0]);
     rb1.witnessed_checkpoint.unsigned.issued_at = "2026-12-29T00:00:01.000Z".to_owned();
     rb1.witnessed_checkpoint.signature = "junk-sig-a".to_owned();
     let mut rb2 = rb1.clone();
@@ -416,10 +415,10 @@ fn unauthenticated_witnessed_noise_dedups_and_rollback_abort_propagates() {
 
     // 2. Pairing an uncaptured shard bundle with a forked global bundle MUST
     // still surface SecurityViolation (not mask it behind UncapturedLog).
-    let mut global_fork = global_fx.bundle((2, 2), (2, 2), 1_050, &[0], 2);
+    let mut global_fork = global_fx.bundle((2, 2), (2, 2), 1_050, &[0]);
     global_fork.current_checkpoint =
         global_fx.checkpoint(2, Some(encode_lower_hex(&[0xee; 32])), None);
-    let uncaptured_shard = shard_fx.bundle((1, 1), (0, 0), 1_050, &[0], 1);
+    let uncaptured_shard = shard_fx.bundle((1, 1), (0, 0), 1_050, &[0]);
     let env = TransparencyProofEnvelope {
         logs: vec![uncaptured_shard, global_fork],
     };
@@ -431,7 +430,7 @@ fn unauthenticated_witnessed_noise_dedups_and_rollback_abort_propagates() {
 
     // 3. When ROLLBACK TO SAVEPOINT fails while rolling back a caller error,
     // RepoError::SavepointRollbackFailed MUST propagate instead of CommitFailed.
-    let good2 = global_fx.bundle((2, 2), (2, 2), 1_060, &[0], 2);
+    let good2 = global_fx.bundle((2, 2), (2, 2), 1_060, &[0]);
     let env_ok = TransparencyProofEnvelope { logs: vec![good2] };
     let ctx_ok = make_ctx(&manifest, &cap2, &env_ok, &[], policy, 1_100);
     let mut failing_storage = FailRollbackStorage { inner: &mut db };
