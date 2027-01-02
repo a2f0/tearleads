@@ -18,14 +18,14 @@ pub(crate) struct ParentContainerKekWrapWire {
     pub(crate) wrapped_key_b64: String,
 }
 
-/// Parsed predecessor bridge from a container KEK log epoch.
+/// Parsed predecessor bridge from an epoch of a KEK or DEK log.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub(crate) struct ContainerKekBridgeWire {
-    /// Claimed predecessor `containerKeyEpochId`.
-    pub(crate) predecessor_epoch_id: String,
+pub(crate) struct KeyLogBridgeWire {
+    /// Claimed `containerKeyEpochId` or `contentKeyCommitment` of the predecessor.
+    pub(crate) predecessor_tag: String,
     /// Canonical base64 12-byte AES-GCM IV.
     pub(crate) iv_b64: String,
-    /// Canonical base64 wrapped predecessor KEK.
+    /// Canonical base64 wrapped predecessor key.
     pub(crate) wrapped_key_b64: String,
 }
 
@@ -41,7 +41,7 @@ pub(crate) struct ContainerKekLogEpochWire {
     /// Parsed `recipientType == "parent_container"` wraps on this epoch.
     pub(crate) parent_wraps: Vec<ParentContainerKekWrapWire>,
     /// Optional predecessor bridge envelope.
-    pub(crate) bridge: Option<ContainerKekBridgeWire>,
+    pub(crate) bridge: Option<KeyLogBridgeWire>,
 }
 
 /// Parsed sealed document DEK keyring envelope (`{ iv, sealed }`).
@@ -51,17 +51,6 @@ pub(crate) struct SealedDocumentDekKeyringWire {
     pub(crate) iv_b64: String,
     /// Canonical base64 AES-GCM sealed keyring payload.
     pub(crate) sealed_b64: String,
-}
-
-/// Parsed predecessor bridge from a document DEK log epoch.
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub(crate) struct DocumentDekBridgeWire {
-    /// Claimed predecessor `contentKeyCommitment`.
-    pub(crate) predecessor_commitment: String,
-    /// Canonical base64 12-byte AES-GCM IV.
-    pub(crate) iv_b64: String,
-    /// Canonical base64 wrapped predecessor DEK.
-    pub(crate) wrapped_key_b64: String,
 }
 
 /// Parsed ML-KEM target wrap from a document DEK bundle or log epoch.
@@ -87,7 +76,7 @@ pub(crate) struct DocumentDekLogEpochWire {
     /// Parsed ML-KEM target wraps (`None` when the epoch omitted `targets`).
     pub(crate) targets: Option<Vec<DocumentDekTargetWire>>,
     /// Optional predecessor bridge envelope.
-    pub(crate) predecessor_bridge: Option<DocumentDekBridgeWire>,
+    pub(crate) predecessor_bridge: Option<KeyLogBridgeWire>,
 }
 
 /// Parses an optional raw container KEK keyring JSON value into [`ContainerKekKeyringWire`].
@@ -95,15 +84,14 @@ pub(crate) struct DocumentDekLogEpochWire {
 pub(crate) fn parse_optional_container_kek_keyring(
     val: Option<&Value>,
 ) -> Option<ContainerKekKeyringWire> {
-    let kr = val.filter(|v| !v.is_null())?;
-    let version = u32::try_from(kr.get("version")?.as_u64()?).ok()?;
+    let keyring = val?;
     Some(ContainerKekKeyringWire {
-        version,
-        sealing_suite: kr.get("sealingSuite")?.as_str()?.to_owned(),
-        container_id: kr.get("containerId")?.as_str()?.to_owned(),
-        container_key_epoch_id: kr.get("containerKeyEpochId")?.as_str()?.to_owned(),
-        iv: kr.get("iv")?.as_str()?.to_owned(),
-        sealed: kr.get("sealed")?.as_str()?.to_owned(),
+        version: u32::try_from(keyring.get("version")?.as_u64()?).ok()?,
+        sealing_suite: optional_text(keyring, "sealingSuite")?,
+        container_id: optional_text(keyring, "containerId")?,
+        container_key_epoch_id: optional_text(keyring, "containerKeyEpochId")?,
+        iv: optional_text(keyring, "iv")?,
+        sealed: optional_text(keyring, "sealed")?,
     })
 }
 
@@ -112,10 +100,10 @@ pub(crate) fn parse_optional_container_kek_keyring(
 pub(crate) fn parse_optional_document_dek_keyring(
     val: Option<&Value>,
 ) -> Option<SealedDocumentDekKeyringWire> {
-    let kr = val.filter(|v| !v.is_null())?;
+    let keyring = val?;
     Some(SealedDocumentDekKeyringWire {
-        iv_b64: kr.get("iv")?.as_str()?.to_owned(),
-        sealed_b64: kr.get("sealed")?.as_str()?.to_owned(),
+        iv_b64: optional_text(keyring, "iv")?,
+        sealed_b64: optional_text(keyring, "sealed")?,
     })
 }
 
@@ -179,38 +167,19 @@ pub(crate) fn parse_container_kek_log_epochs(
                             return None;
                         }
                         Some(ParentContainerKekWrapWire {
-                            kem_ciphertext_b64: wrap
-                                .get("kemCipherText")
-                                .and_then(Value::as_str)?
-                                .to_owned(),
-                            wrapped_key_b64: wrap
-                                .get("wrappedKey")
-                                .and_then(Value::as_str)?
-                                .to_owned(),
+                            kem_ciphertext_b64: optional_text(wrap, "kemCipherText")?,
+                            wrapped_key_b64: optional_text(wrap, "wrappedKey")?,
                         })
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let bridge = parse_bridge_fields(entry, "bridge", "predecessorContainerKeyEpochId").map(
-            |(predecessor_epoch_id, iv_b64, wrapped_key_b64)| ContainerKekBridgeWire {
-                predecessor_epoch_id,
-                iv_b64,
-                wrapped_key_b64,
-            },
-        );
         out.push(ContainerKekLogEpochWire {
             container_key_epoch: epoch,
-            container_key_epoch_id: entry
-                .get("containerKeyEpochId")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            parent_container_key_epoch_id: entry
-                .get("parentContainerKeyEpochId")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            container_key_epoch_id: optional_text(entry, "containerKeyEpochId"),
+            parent_container_key_epoch_id: optional_text(entry, "parentContainerKeyEpochId"),
             parent_wraps,
-            bridge,
+            bridge: parse_bridge(entry, "bridge", "predecessorContainerKeyEpochId"),
         });
     }
     Ok(out)
@@ -231,38 +200,28 @@ pub(crate) fn parse_document_dek_log_epochs(
             Some(raw_targets) => Some(parse_document_dek_targets(raw_targets)?),
             None => None,
         };
-        let predecessor_bridge =
-            parse_bridge_fields(entry, "predecessorBridge", "predecessorCommitment").map(
-                |(predecessor_commitment, iv_b64, wrapped_key_b64)| DocumentDekBridgeWire {
-                    predecessor_commitment,
-                    iv_b64,
-                    wrapped_key_b64,
-                },
-            );
         out.push(DocumentDekLogEpochWire {
             content_key_epoch: epoch,
-            content_key_commitment: entry
-                .get("contentKeyCommitment")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            content_key_commitment: optional_text(entry, "contentKeyCommitment"),
             targets,
-            predecessor_bridge,
+            predecessor_bridge: parse_bridge(entry, "predecessorBridge", "predecessorCommitment"),
         });
     }
     Ok(out)
 }
 
-fn parse_bridge_fields(
-    entry: &Value,
-    bridge_field: &str,
-    pred_field: &str,
-) -> Option<(String, String, String)> {
-    let b = entry.get(bridge_field).filter(|v| !v.is_null())?;
-    Some((
-        b.get(pred_field)?.as_str()?.to_owned(),
-        b.get("iv")?.as_str()?.to_owned(),
-        b.get("wrappedKey")?.as_str()?.to_owned(),
-    ))
+fn optional_text(entry: &Value, field: &str) -> Option<String> {
+    Some(entry.get(field)?.as_str()?.to_owned())
+}
+
+/// Reads the bridge of a log entry. `tag_field` names the tag of the predecessor in it.
+fn parse_bridge(entry: &Value, bridge_field: &str, tag_field: &str) -> Option<KeyLogBridgeWire> {
+    let bridge = entry.get(bridge_field)?;
+    Some(KeyLogBridgeWire {
+        predecessor_tag: optional_text(bridge, tag_field)?,
+        iv_b64: optional_text(bridge, "iv")?,
+        wrapped_key_b64: optional_text(bridge, "wrappedKey")?,
+    })
 }
 
 fn parse_u32_field(obj: &Value, field: &str, label: &str) -> Result<u32, SyncError> {
