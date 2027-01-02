@@ -85,7 +85,11 @@ test("files are for current readers, and for who could read while they were ther
     { name: "a.txt", text: "second" },
   ]);
   expect(model.filesVisibleWithoutAccess("bob", "doc")).toEqual([file]);
-  expect(model.filesVisibleWithoutAccess("carol", "doc")).toEqual([]);
+  // Who can read the note only now never had the first one.
+  model.grant("b", { kind: "user", id: "carol" }, "read");
+  expect(model.filesVisibleWithoutAccess("carol", "doc")).toEqual([
+    { name: "a.txt", text: "second" },
+  ]);
   expect(() => model.detachFile("doc", "b.txt")).toThrow("has no b.txt");
 });
 

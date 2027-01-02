@@ -1,13 +1,9 @@
 import { expect } from "bun:test";
 import type { DocumentStore } from "@tearleads/client-sdk";
 import type { AttachedFile } from "./accessModel";
-import {
-  attachAndBind,
-  detachAttachmentAndWait,
-  openNote,
-} from "./attachments";
+import { attachAndBind, detachAttachmentAndWait } from "./attachments";
 import type { Device } from "./device";
-import { openLocalCopy } from "./documentReads";
+import { openLocalCopy, readPreparedDocument } from "./documentReads";
 import { trace } from "./trace";
 import { until } from "./until";
 import type { SharedDocument, World } from "./world";
@@ -34,6 +30,18 @@ async function heldFiles(
   );
 }
 
+/** Opens the note on `device`, also if the server has to prepare it first. */
+async function openPrepared(
+  world: World,
+  device: Device,
+  document: SharedDocument,
+): Promise<DocumentStore> {
+  const ref = world.documentRef(document);
+  const store = await readPreparedDocument(device, ref);
+  if (!store) throw device.failure("cannot open the document");
+  return store;
+}
+
 /** Pulls the note until `isDone`, or for as long as a read may take. */
 function pullUntil(
   store: DocumentStore,
@@ -58,7 +66,7 @@ export async function attachFile(
 ): Promise<void> {
   trace("attachFile");
   const { documentId } = document;
-  const store = await openNote(world, device, document);
+  const store = await openPrepared(world, device, document);
   await pullUntil(
     store,
     () => store.getSnapshot().canAttach,
@@ -77,7 +85,7 @@ export async function detachFile(
 ): Promise<void> {
   trace("detachFile");
   const { documentId } = document;
-  const store = await openNote(world, device, document);
+  const store = await openPrepared(world, device, document);
   const slot = () =>
     store.getSnapshot().attachments.find((item) => item.name === name);
   await pullUntil(
@@ -126,11 +134,16 @@ export async function expectFiles(
   const { model } = world;
   const files = model.attachedFiles(documentId);
   const check = async (device: Device): Promise<void> => {
-    if (isAway(device) || !model.canRead(device.userId, documentId)) {
+    const isReader = model.canRead(device.userId, documentId);
+    if (isAway(device) || !isReader) {
+      // Whoever lost access asks the server for the note once more.
+      if (!isAway(device)) {
+        await readPreparedDocument(device, world.documentRef(document));
+      }
       const seen = model.filesVisibleWithoutAccess(device.userId, documentId);
       return expectNoFileLeak(device, document, seen);
     }
-    const store = await openNote(world, device, document);
+    const store = await openPrepared(world, device, document);
     let held: readonly HeldFile[] = [];
     await pullUntil(
       store,

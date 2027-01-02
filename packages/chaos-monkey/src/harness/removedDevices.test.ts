@@ -7,11 +7,18 @@ import { localDocumentText } from "@tearleads/bob-and-alice/harness/documentRead
 import { applyOperation } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
 import { named, namedUser } from "./chaosState";
+import { selectValue } from "./databaseSnapshot";
 import { inRun } from "./runSteps.testUtils";
 
 const VERIFY: ChaosOperation = { kind: "verify" };
 const ADD_PHONE: ChaosOperation = { kind: "newDevice", user: "bob" };
 const PHONE = "bob-device-2";
+
+function countSnapshots(): Promise<unknown> {
+  return selectValue(
+    "SELECT count(*)::int FROM pg_namespace WHERE nspname LIKE 'chaos_snapshot_%'",
+  );
+}
 
 function edit(device: string, line: string): ChaosOperation {
   return { device, document: "note-1", kind: "editDocument", line };
@@ -103,9 +110,11 @@ test("a restore does not undo the key that a removal brings the folder", async (
     });
     const { documentId } = named(state.documents, "note-1");
     await apply({ by: "bob", device: PHONE, kind: "removeDevice" });
+    const snapshotsBefore = await countSnapshots();
     // The first edit gives the folder its key, and the second one is only an edit.
     await apply(lost("first"), lost("second"), VERIFY);
     expect(state.world.model.latestText(documentId)).toBe("second resent\n");
+    expect(await countSnapshots()).toBe(snapshotsBefore);
   });
 }, 180_000);
 

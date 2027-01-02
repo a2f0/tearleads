@@ -5,6 +5,7 @@ import { assertNoLeak } from "./expectations";
 import { trace } from "./trace";
 import { until } from "./until";
 import type { Folder, SharedDocument, User, World } from "./world";
+import { expectNoFileLeak } from "./worldAttachments";
 import { heldSummary, primary } from "./worldHelpers";
 
 /** Deletes `document` for good, as an admin of the only folder it is in. */
@@ -116,8 +117,14 @@ export async function expectPurged(
     const text = await localDocumentText(device, documentId);
     trace(`${device.label} purged read=${text}`);
     assertNoLeak(world, document, device, text);
+    const files = world.model.filesVisibleWithoutAccess(
+      device.userId,
+      documentId,
+    );
+    await expectNoFileLeak(device, document, files);
     if (!isTold) continue;
     const kept = world.refusedEdits.on(device, documentId);
+    const isRefused = mayRefuse && (await saysUnproven(device, documentId));
     const lines = new Set(text?.split("\n"));
     expect({
       device: device.label,
@@ -125,7 +132,7 @@ export async function expectPurged(
       lost: [...kept.lines].filter((line) => !lines.has(line)),
     }).toEqual({
       device: device.label,
-      hasCopy: mayRefuse ? text !== null : kept.texts.size > 0,
+      hasCopy: kept.texts.size > 0 || (isRefused && text !== null),
       lost: [],
     });
   }

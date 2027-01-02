@@ -28,6 +28,15 @@ export interface KnownContent {
   readonly texts: readonly string[];
 }
 
+interface Purge {
+  /** Who learns of it. */
+  readonly readers: ReadonlySet<string>;
+  /** The containers the document was in, and every one above them. */
+  readonly from: ReadonlySet<string>;
+  /** Whether one of these has moved since. */
+  readonly isPathMoved: boolean;
+}
+
 interface ModelDocument {
   readonly containerIds: Set<string>;
   /**
@@ -42,12 +51,8 @@ interface ModelDocument {
     isAttached: boolean;
     readonly observers: Set<string>;
   }[];
-  /** Who learns that the document was purged, if it was. */
-  purgedFor?: ReadonlySet<string>;
-  /** The containers it was in then, and every one above them. */
-  purgedFrom?: ReadonlySet<string>;
-  /** Whether one of these has moved since. */
-  isPurgePathMoved?: boolean;
+  /** Null while nobody has purged the document. */
+  purge: Purge | null;
 }
 
 const LEVEL_RANK: Record<AccessLevel, number> = { read: 1, write: 2, admin: 3 };
@@ -86,8 +91,8 @@ export class AccessModel {
     this.requireContainer(containerId).parentId = parentId;
     this.moved.add(containerId);
     for (const document of this.documents.values()) {
-      if (document.purgedFrom?.has(containerId)) {
-        document.isPurgePathMoved = true;
+      if (document.purge?.from.has(containerId)) {
+        document.purge = { ...document.purge, isPathMoved: true };
       }
     }
     this.observeCurrentAccess();
@@ -122,6 +127,7 @@ export class AccessModel {
     this.documents.set(documentId, {
       containerIds: new Set([containerId]),
       files: [],
+      purge: null,
       versions: [],
     });
     this.recordVersion(documentId, text);
@@ -130,15 +136,15 @@ export class AccessModel {
   linkDocument(documentId: string, containerId: string): void {
     this.requireContainer(containerId);
     const document = this.requireDocument(documentId);
-    if (document.purgedFor) throw new Error(`${documentId} is purged already`);
+    if (document.purge) throw new Error(`${documentId} is purged already`);
     document.containerIds.add(containerId);
     this.moved.add(documentId);
     this.observeCurrentAccess();
   }
 
   unlinkDocument(documentId: string, containerId: string): void {
-    const { containerIds, purgedFor } = this.requireDocument(documentId);
-    if (purgedFor) throw new Error(`${documentId} is purged already`);
+    const { containerIds, purge } = this.requireDocument(documentId);
+    if (purge) throw new Error(`${documentId} is purged already`);
     if (containerIds.size === 1 && containerIds.has(containerId)) {
       throw new Error("A document keeps at least one link");
     }
@@ -153,16 +159,16 @@ export class AccessModel {
    */
   purgeDocument(documentId: string): void {
     const document = this.requireDocument(documentId);
-    if (document.purgedFor) throw new Error(`${documentId} is purged already`);
+    if (document.purge) throw new Error(`${documentId} is purged already`);
     const places = [...document.containerIds];
-    document.purgedFor = new Set(
-      [...this.users].filter((userId) =>
-        places.every((id) => this.containerLevel(userId, id) !== null),
-      ),
+    const readers = [...this.users].filter((userId) =>
+      places.every((id) => this.containerLevel(userId, id) !== null),
     );
-    document.purgedFrom = new Set(
-      places.flatMap((id) => this.containerPath(id)),
-    );
+    document.purge = {
+      from: new Set(places.flatMap((id) => this.containerPath(id))),
+      isPathMoved: false,
+      readers: new Set(readers),
+    };
     document.containerIds.clear();
   }
 
@@ -192,7 +198,7 @@ export class AccessModel {
 
   /** Who learns that the document was purged, or null if it was not. */
   purgedFor(documentId: string): ReadonlySet<string> | null {
-    return this.requireDocument(documentId).purgedFor ?? null;
+    return this.requireDocument(documentId).purge?.readers ?? null;
   }
 
   /**
@@ -202,7 +208,7 @@ export class AccessModel {
    * the folder out of the Trash.
    */
   mayRefusePurge(documentId: string): boolean {
-    return this.requireDocument(documentId).isPurgePathMoved ?? false;
+    return this.requireDocument(documentId).purge?.isPathMoved ?? false;
   }
 
   /** Whether the container ever moved, or the document changed containers. */
@@ -349,12 +355,15 @@ export class AccessModel {
 
   /** Every current reader may now hold every version written so far. */
   private observeCurrentAccess(): void {
-    for (const [documentId, document] of this.documents) {
+    for (const [documentId, { files, versions }] of this.documents) {
+      // Only the text has a history that later readers get.
+      const shown = [
+        ...versions,
+        ...files.filter(({ isAttached }) => isAttached),
+      ];
       for (const userId of this.users) {
         if (!this.canRead(userId, documentId)) continue;
-        for (const { observers } of [...document.versions, ...document.files]) {
-          observers.add(userId);
-        }
+        for (const { observers } of shown) observers.add(userId);
       }
     }
   }

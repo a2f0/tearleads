@@ -12,7 +12,11 @@ import { until } from "@tearleads/bob-and-alice/harness/until";
 import type { SharedDocument } from "@tearleads/bob-and-alice/harness/world";
 import { expectFiles } from "@tearleads/bob-and-alice/harness/worldAttachments";
 import { type ChaosState, isOffline } from "./chaosState";
-import { restoreDatabase, snapshotDatabase } from "./databaseSnapshot";
+import {
+  dropSnapshot,
+  restoreDatabase,
+  snapshotDatabase,
+} from "./databaseSnapshot";
 import { unexpectedIncidents } from "./expectedIncidents";
 import { connectRealtimeSocket } from "./realtimeClient";
 import { dropRealtimeHub } from "./serverFaults";
@@ -170,11 +174,11 @@ export async function loseEditToRestore(
 ): Promise<void> {
   const { alice, world } = state;
   const epochBefore = await world.contentKeyEpoch(alice, document);
-  const backup = await snapshotDatabase();
   const requests = allDevices(state).map(({ transport }) => ({
     from: transport.history.length,
     transport,
   }));
+  const backup = await snapshotDatabase();
   await edits.lose();
   const hasNewFolderKey = requests.some(({ from, transport }) =>
     transport.history
@@ -185,6 +189,7 @@ export async function loseEditToRestore(
     // After a device was removed, the next edit gives the folder a new key. The
     // device that made it refuses a server without it, for good, so this is not
     // a fault to recover from: see restoreRevocation.test.ts.
+    await dropSnapshot(backup);
     return edits.resend();
   }
   const epochAfter = await world.contentKeyEpoch(alice, document);

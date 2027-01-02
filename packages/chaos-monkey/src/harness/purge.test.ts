@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { localDocumentText } from "@tearleads/bob-and-alice/harness/documentReads";
 import { expectPurged } from "@tearleads/bob-and-alice/harness/purges";
 import { until } from "@tearleads/bob-and-alice/harness/until";
@@ -212,6 +212,61 @@ test("a move does not excuse a device that says nothing of the purge", async () 
     world.model.purgeDocument(note.documentId);
     world.model.moveContainer(shared.id, aux.id);
     await expect(expectPurged(world, note)).rejects.toThrow("did not learn");
+  });
+}, 120_000);
+
+test("a move does not excuse a copy on a device that accepted the purge", async () => {
+  await inRun([VERIFY], async ({ documents, folders, world }, apply) => {
+    const note = named(documents, "note-1");
+    await apply(
+      { device: "bob", kind: "goOffline" },
+      {
+        device: "bob",
+        document: "note-1",
+        kind: "editDocument",
+        line: "from bob\n",
+      },
+      { actor: "alice", document: "note-1", kind: "purgeDocument" },
+      { device: "bob", kind: "goOnline" },
+      VERIFY,
+    );
+    const ids = ["Shared", "Aux"].map((name) => named(folders, name).id);
+    const [shared = "", aux = ""] = ids;
+    world.model.moveContainer(shared, aux);
+    await expectPurged(world, note);
+    // His device keeps the note for the unsent edit alone.
+    const spy = spyOn(world.refusedEdits, "on");
+    spy.mockReturnValue({ lines: new Set(), texts: new Set() });
+    await expect(expectPurged(world, note)).rejects.toThrow("hasCopy");
+    spy.mockRestore();
+  });
+}, 120_000);
+
+test("a file of a purged note may not be where nobody could read it", async () => {
+  await inRun([VERIFY], async ({ documents, purged, world }, apply) => {
+    const note = named(documents, "note-1");
+    const offline = { device: "bob", kind: "goOffline" } as const;
+    const file = { name: "secret", text: "for alice\n" };
+    await apply(
+      {
+        device: "alice",
+        document: "note-1",
+        file: file.name,
+        kind: "attachFile",
+        line: file.text,
+      },
+      VERIFY,
+      offline,
+      { actor: "alice", document: "note-1", kind: "purgeDocument" },
+      VERIFY,
+    );
+    expect(purged.documents.has("note-1")).toBe(true);
+    // Bob's device is away, and has the file that he could read.
+    const spy = spyOn(world.model, "filesVisibleWithoutAccess");
+    spy.mockReturnValue([]);
+    const isAway = ({ label }: { label: string }) => label === "bob";
+    await expect(expectPurged(world, note, isAway)).rejects.toThrow("secret");
+    spy.mockRestore();
   });
 }, 120_000);
 
