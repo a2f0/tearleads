@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{HttpRequest, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
@@ -15,13 +15,15 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode, read_art
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
+use super::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
 use super::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::{
     compute_user_encryption_key_fingerprint, derive_user_encryption_key_pair, seal_user_keyring,
 };
 use crate::sync::device_chain::{
-    SyncUserDeviceChainParams, fetch_and_open_user_device_keys, sync_user_device_chain,
+    SyncUserDeviceChainParams, SyncedUserDeviceChain, fetch_and_open_user_device_keys,
+    sync_user_device_chain,
 };
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
@@ -395,6 +397,39 @@ pub(crate) fn device_chain_fixture_for(user_id: &'static str, seed: u8) -> Devic
     }
 }
 
+impl DeviceChainFixture {
+    /// How to read the devices of this user from the first on.
+    pub(crate) fn chain_params<'a>(&'a self, now_iso: &'a str) -> SyncUserDeviceChainParams<'a> {
+        SyncUserDeviceChainParams {
+            user_id: self.user_id,
+            root_signing_public_key: &self.root_sign_pk,
+            root_recovery_public_key: &self.root_rec_pk,
+            starting_chain: None,
+            now_iso,
+        }
+    }
+
+    /// Pins this user and reads their devices from a server that holds `links`, of which
+    /// the last has the hash `state_hash`.
+    pub(crate) fn pin_and_sync<S: StoragePort + ?Sized>(
+        &self,
+        db: &mut S,
+        links: &[&Value],
+        state_hash: &str,
+    ) -> SyncedUserDeviceChain {
+        pin_fixture_root_identity(db, self);
+        let body = json!({
+            "head": { "userId": self.user_id, "version": links.len(), "stateHash": state_hash },
+            "links": links,
+        });
+        let mut http = DynamicMockHttp::new(move |_: &HttpRequest| json_resp(200, &body));
+        let clock = FixedClock(1_780_358_400_000);
+        let mut client = authed_mock_client(&mut http, &clock);
+        let params = self.chain_params("2026-06-02T00:00:00.000Z");
+        sync_user_device_chain(db, &mut client, params).unwrap()
+    }
+}
+
 #[test]
 fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_or_rollback() {
     let fx = build_device_chain_fixture();
@@ -428,17 +463,7 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     client.set_session(make_session(fx.user_id)).unwrap();
 
     let sync_once = |conn: &mut _, client: &mut _, ts: &str| {
-        sync_user_device_chain(
-            conn,
-            client,
-            SyncUserDeviceChainParams {
-                user_id: fx.user_id,
-                root_signing_public_key: &fx.root_sign_pk,
-                root_recovery_public_key: &fx.root_rec_pk,
-                starting_chain: None,
-                now_iso: ts,
-            },
-        )
+        sync_user_device_chain(conn, client, fx.chain_params(ts))
     };
 
     let synced = sync_once(&mut conn, &mut client, "2026-06-02T00:00:00.000Z").unwrap();

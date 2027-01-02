@@ -172,32 +172,13 @@ fn a_bad_signature_with_a_stray_signer_reads_nobody() {
 /// `version >= named_version` and never treats a missing `named_epoch` as older than the target.
 #[test]
 fn target_has_named_state_checks_chain_version_order_and_missing_epoch() {
-    use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
     use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-    use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
     use tearleads_core::canonical::StringMap;
 
     let dana = build_device_chain_fixture();
     let (l2, h2) = same_epoch_v2_link(&dana);
     let mut here = Here::new();
-    pin_fixture_root_identity(&mut here.org.storage, &dana);
-    let body = json!({
-        "head": { "userId": dana.user_id, "version": 2, "stateHash": h2 },
-        "links": [dana.link1, l2],
-    });
-    let mut http = DynamicMockHttp::new(move |_: &HttpRequest| json_resp(200, &body));
-    let synced = sync_user_device_chain(
-        &mut here.org.storage,
-        &mut authed_mock_client(&mut http, &CLOCK),
-        SyncUserDeviceChainParams {
-            user_id: dana.user_id,
-            root_signing_public_key: &dana.root_sign_pk,
-            root_recovery_public_key: &dana.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-02T00:00:00.000Z",
-        },
-    )
-    .unwrap();
+    let synced = dana.pin_and_sync(&mut here.org.storage, &[&dana.link1, &l2], &h2);
     let mut histories = StringMap::new();
     let mut signers = WriterKeyMap::new();
     crate::sync::register_synced_chain_signers(

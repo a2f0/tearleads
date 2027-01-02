@@ -53,6 +53,37 @@ fn policy_page_wire_parses_final_page_and_cursor_mismatch() {
 }
 
 #[test]
+fn policy_page_wire_names_a_part_that_is_missing_or_of_another_kind() {
+    let page = json!({
+        "currentState": sample_state(1, &valid_state_hash()),
+        "currentProjection": [],
+        "currentGrants": [],
+        "currentPayload": "text",
+        "currentMemberEnvelopes": [],
+        "previousStates": [],
+        "historyPage": { "afterVersion": 0, "nextAfterVersion": null },
+    });
+    let slice = PolicyPageWire::from_wire(&page).parse_page(0).unwrap();
+    assert_eq!(slice.current_payload, None);
+    assert_eq!(slice.current_member_envelopes, None);
+
+    for name in ["currentState", "currentProjection", "currentGrants"] {
+        for other in [None, Some(json!("text"))] {
+            let mut page = page.clone();
+            let parts = page.as_object_mut().unwrap();
+            let _ = parts.remove(name);
+            parts.extend(other.map(|other| (name.to_owned(), other)));
+            let refused = PolicyPageWire::from_wire(&page).parse_page(0);
+            let text = refused.err().unwrap().to_string();
+            assert!(
+                text.contains(&format!("principal_policy_page missing {name}")),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn policy_page_wire_omits_head_when_more_pages_remain() {
     let hash = valid_state_hash();
     let paged_body = json!({

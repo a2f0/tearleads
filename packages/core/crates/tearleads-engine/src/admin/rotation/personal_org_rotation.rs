@@ -12,14 +12,14 @@ use zeroize::Zeroizing;
 
 pub use super::personal_org_rotation_acks::OrgRotationContext;
 use super::personal_org_rotation_acks::{
-    GroupRotationState, GroupRotationTarget, GroupSummaryRead, PersonalRotationRun,
+    GroupRotationState, GroupRotationTarget, PersonalRotationRun, PolicyReadScope,
     RotationProgress, should_rotate_group,
 };
 use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_remat::is_rotation_pending;
 use super::personal_org_rotation_trust::{
-    ResolvedRotationTrust, find_group_head_hash, load_group_summary, load_org_and_descriptor,
-    refresh_own_devices, trust_own_devices,
+    ResolvedRotationTrust, load_group_summary, load_org_and_descriptor, refresh_own_devices,
+    trust_own_devices,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal_settlement::resend_before_rotation;
@@ -28,7 +28,6 @@ use super::policy_snapshot::parse_snapshot_from_summary;
 use crate::auth::device_enrollment::decode_key_epoch_secrets;
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH, PortTypes,
     SyncLanePorts, is_stage_overtaken_conflict,
@@ -155,6 +154,11 @@ pub fn rotate_personal_org_after_device_removal<P: PortTypes>(
     let organization_id = params.organization_id;
     let org_id_str = organization_id.as_str();
     let now_epoch_ms = i64::try_from(params.now_ms).unwrap_or(i64::MAX);
+    let scope = PolicyReadScope {
+        organization_id,
+        now_iso: params.now_iso,
+        now_epoch_ms,
+    };
     let mut effects = PersonalOrgRotationEffects::default();
     let mut trust = trust_own_devices(ports.storage, ports.client, params.actor, params.now_iso)?;
     let resent = resend_before_rotation(
@@ -166,14 +170,7 @@ pub fn rotate_personal_org_after_device_removal<P: PortTypes>(
     )?;
 
     let (mut cur_org, mut cur_desc, mut cur_admins, mut members_summary) =
-        load_initial_personal_groups(
-            ports.storage,
-            ports.client,
-            &trust,
-            organization_id,
-            params.now_iso,
-            now_epoch_ms,
-        )?;
+        load_initial_personal_groups(ports.storage, ports.client, &trust, scope)?;
     let api_origin = ports.client.api_origin().to_owned();
     effects.settled_change = resent.settle(
         ports.storage,
@@ -239,14 +236,8 @@ pub fn rotate_personal_org_after_device_removal<P: PortTypes>(
                     &mut trust,
                     params.now_iso,
                 )?;
-                (cur_org, cur_desc, cur_admins, members_summary) = load_initial_personal_groups(
-                    ports.storage,
-                    ports.client,
-                    &trust,
-                    organization_id,
-                    params.now_iso,
-                    now_epoch_ms,
-                )?;
+                (cur_org, cur_desc, cur_admins, members_summary) =
+                    load_initial_personal_groups(ports.storage, ports.client, &trust, scope)?;
             }
             Err(err) => return Err(err),
         }
@@ -259,6 +250,7 @@ fn execute_selected_personal_rotations<P: PortTypes>(
     mut selected: SelectedPersonalRotations,
     progress: &mut RotationProgress,
 ) -> Result<(), SyncError> {
+    let scope = run.read_scope();
     if selected.rotate_admins {
         rotate_one_personal_group(
             ports,
@@ -285,18 +277,7 @@ fn execute_selected_personal_rotations<P: PortTypes>(
                 ports.storage,
                 ports.client,
                 run.trust,
-                &GroupSummaryRead {
-                    organization_id: run.organization_id,
-                    group_id: PrincipalId::new(&selected.cur_desc.admin_group_id),
-                    pinned_state_hash: find_group_head_hash(
-                        &selected.cur_desc,
-                        &selected.cur_desc.admin_group_id,
-                    )
-                    .map(StateHash::new),
-                    external_authority: None,
-                    now_iso: run.now_iso,
-                    now_epoch_ms: run.now_epoch_ms,
-                },
+                &scope.group(&selected.cur_desc, &selected.cur_desc.admin_group_id, None),
             )?;
         }
     }
@@ -305,18 +286,11 @@ fn execute_selected_personal_rotations<P: PortTypes>(
             ports.storage,
             ports.client,
             run.trust,
-            &GroupSummaryRead {
-                organization_id: run.organization_id,
-                group_id: PrincipalId::new(&selected.cur_desc.member_group_id),
-                pinned_state_hash: find_group_head_hash(
-                    &selected.cur_desc,
-                    &selected.cur_desc.member_group_id,
-                )
-                .map(StateHash::new),
-                external_authority: Some(&selected.cur_admins),
-                now_iso: run.now_iso,
-                now_epoch_ms: run.now_epoch_ms,
-            },
+            &scope.group(
+                &selected.cur_desc,
+                &selected.cur_desc.member_group_id,
+                Some(&selected.cur_admins),
+            ),
         )?;
         let ext_head = selected.cur_admins.head.clone();
         rotate_one_personal_group(
@@ -393,9 +367,7 @@ fn load_initial_personal_groups<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
-    organization_id: OrganizationId<'_>,
-    now_iso: &str,
-    now_epoch_ms: i64,
+    scope: PolicyReadScope<'_>,
 ) -> Result<
     (
         VerifiedPrincipalHistorySummary,
@@ -414,23 +386,15 @@ where
         storage,
         client,
         trust,
-        organization_id.as_str(),
-        now_iso,
-        now_epoch_ms,
+        scope.organization_id.as_str(),
+        scope.now_iso,
+        scope.now_epoch_ms,
     )?;
     let cur_admins = load_group_summary(
         storage,
         client,
         trust,
-        &GroupSummaryRead {
-            organization_id,
-            group_id: PrincipalId::new(&cur_desc.admin_group_id),
-            pinned_state_hash: find_group_head_hash(&cur_desc, &cur_desc.admin_group_id)
-                .map(StateHash::new),
-            external_authority: None,
-            now_iso,
-            now_epoch_ms,
-        },
+        &scope.group(&cur_desc, &cur_desc.admin_group_id, None),
     )?;
     let members_summary = if cur_desc.member_group_id == cur_desc.admin_group_id {
         cur_admins.clone()
@@ -439,15 +403,7 @@ where
             storage,
             client,
             trust,
-            &GroupSummaryRead {
-                organization_id,
-                group_id: PrincipalId::new(&cur_desc.member_group_id),
-                pinned_state_hash: find_group_head_hash(&cur_desc, &cur_desc.member_group_id)
-                    .map(StateHash::new),
-                external_authority: Some(&cur_admins),
-                now_iso,
-                now_epoch_ms,
-            },
+            &scope.group(&cur_desc, &cur_desc.member_group_id, Some(&cur_admins)),
         )?
     };
     Ok((cur_org, cur_desc, cur_admins, members_summary))

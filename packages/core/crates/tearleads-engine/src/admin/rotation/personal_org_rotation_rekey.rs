@@ -366,15 +366,13 @@ pub(super) fn rotate_one_personal_group<P: PortTypes>(
             run.trust,
             run.actor,
             LoadOrgGroupMapsInput {
-                organization_id: run.organization_id,
+                scope: run.read_scope(),
                 descriptor: target.descriptor,
                 admins_summary: target.admins_summary,
                 target_summary: target.target_summary,
                 rotated_head: &signed.rotated_head,
                 next_enc_pk: &signed.next_enc_pk,
                 new_group_sk: signed.rotated_group_sk,
-                now_iso: run.now_iso,
-                now_epoch_ms: run.now_epoch_ms,
             },
         )?;
         let target_policy_before = build_group_policy_ref(target.target_summary, None);

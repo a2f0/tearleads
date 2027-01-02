@@ -18,7 +18,9 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::fixtures::served_folder::change_ack;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
-use crate::sync::tests::sync_container_test_helpers::UserActor;
+use crate::sync::tests::sync_container_test_helpers::{
+    UserActor, make_stage_status_json, opened_stage_json,
+};
 use crate::sync::tests::sync_folder_deletion_helpers::encode_deletions;
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -28,6 +30,7 @@ pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 pub(crate) const ADMIN_GRP: &str = "22222222-2222-4222-8222-222222222222";
 pub(crate) const MEMBER_GRP: &str = "33333333-3333-4333-8333-333333333333";
 pub(crate) const ALICE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const STAGE_ID: &str = "stage-pers-rot-1";
 pub(crate) const NOW_ISO: &str = "2026-04-02T12:00:00.000Z";
 pub(crate) const NOW_MS: u64 = 1_775_100_000_000;
 
@@ -184,18 +187,7 @@ impl StatefulPersonalOrgHttp {
                 ));
             }
             let body: Value = serde_json::from_slice(&request.body).unwrap();
-            let ids = body["expectedContainerIds"].clone();
-            return Some(json_resp(
-                201,
-                &json!({
-                    "stageId": "stage-pers-rot-1",
-                    "expectedContainerIds": ids,
-                    "stagedContainerIds": [],
-                    "missingContainerIds": ids,
-                    "staleContainerIds": [],
-                    "expiresAt": "2026-12-28T20:15:00.000Z"
-                }),
-            ));
+            return Some(json_resp(201, &opened_stage_json(STAGE_ID, &body)));
         }
         if request.method == HttpMethod::Put
             && base.starts_with("/containers/carried-rekey-stages/")
@@ -213,17 +205,8 @@ impl StatefulPersonalOrgHttp {
             for entry in body["entries"].as_array().unwrap() {
                 self.staged_mutations.push(entry["request"].clone());
             }
-            return Some(json_resp(
-                200,
-                &json!({
-                    "stageId": "stage-pers-rot-1",
-                    "expectedContainerIds": [],
-                    "stagedContainerIds": [],
-                    "missingContainerIds": [],
-                    "staleContainerIds": [],
-                    "expiresAt": "2026-12-28T20:15:00.000Z"
-                }),
-            ));
+            let status = make_stage_status_json::<&str>(STAGE_ID, &[], &[], &[]);
+            return Some(json_resp(200, &status));
         }
         if request.method == HttpMethod::Delete
             && base.starts_with("/containers/carried-rekey-stages/")

@@ -11,7 +11,8 @@ use super::fixtures::served_folder::change_ack;
 use super::sync_container_query_helpers::encode_container_query_response;
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, DynamicMockHttp, SplitMixRng, alice_root,
-    authed_mock_client, make_mid_leaf_plans, make_rekey_plan, make_stage_status_json, status_resp,
+    authed_mock_client, make_mid_leaf_plans, make_rekey_plan, make_stage_status_json, request_json,
+    status_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -67,11 +68,7 @@ fn make_resign_stage_http(
     let staged_reqs: Arc<Mutex<BTreeMap<String, Value>>> = Arc::new(Mutex::new(BTreeMap::new()));
     let promote_attempt = Arc::new(Mutex::new(0_usize));
     DynamicMockHttp::new(move |req| {
-        let body: Value = if req.body.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&req.body).unwrap()
-        };
+        let body = request_json(req);
         if req.method == HttpMethod::Post && req.url.ends_with("/containers/carried-rekey-stages") {
             assert_eq!(body["targetKind"], "container_rotation");
             assert_eq!(body["targetContainerId"], "ctr-root");

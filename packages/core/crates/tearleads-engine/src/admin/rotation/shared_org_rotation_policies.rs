@@ -2,15 +2,15 @@
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
-use super::personal_org_rotation_acks::GroupSummaryRead;
+use super::personal_org_rotation_acks::PolicyReadScope;
 use super::personal_org_rotation_trust::{
-    ResolvedRotationTrust, find_group_head_hash, load_group_summary, load_org_and_descriptor,
+    ResolvedRotationTrust, load_group_summary, load_org_and_descriptor,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_types::OrganizationAuthorityDescriptor;
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
+use crate::sync::ids::OrganizationId;
 
 pub(super) struct LoadedOrganization {
     pub(super) summary: VerifiedPrincipalHistorySummary,
@@ -50,19 +50,16 @@ where
             error,
         })
     })?;
+    let scope = PolicyReadScope {
+        organization_id: OrganizationId::new(organization_id),
+        now_iso,
+        now_epoch_ms,
+    };
     let admins = load_group_summary(
         storage,
         client,
         trust,
-        &GroupSummaryRead {
-            organization_id: OrganizationId::new(organization_id),
-            group_id: PrincipalId::new(&descriptor.admin_group_id),
-            pinned_state_hash: find_group_head_hash(&descriptor, &descriptor.admin_group_id)
-                .map(StateHash::new),
-            external_authority: None,
-            now_iso,
-            now_epoch_ms,
-        },
+        &scope.group(&descriptor, &descriptor.admin_group_id, None),
     )
     .map_err(|error| {
         Box::new(LoadOrganizationError {
@@ -94,18 +91,19 @@ where
     if group_id == organization.descriptor.admin_group_id {
         return Ok(organization.admins.clone());
     }
+    let scope = PolicyReadScope {
+        organization_id: OrganizationId::new(&organization.summary.head.principal_id),
+        now_iso,
+        now_epoch_ms,
+    };
     load_group_summary(
         storage,
         client,
         trust,
-        &GroupSummaryRead {
-            organization_id: OrganizationId::new(&organization.summary.head.principal_id),
-            group_id: PrincipalId::new(group_id),
-            pinned_state_hash: find_group_head_hash(&organization.descriptor, group_id)
-                .map(StateHash::new),
-            external_authority: Some(&organization.admins),
-            now_iso,
-            now_epoch_ms,
-        },
+        &scope.group(
+            &organization.descriptor,
+            group_id,
+            Some(&organization.admins),
+        ),
     )
 }

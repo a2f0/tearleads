@@ -180,41 +180,6 @@ fn other_root_keys_than_the_pinned_ones_are_no_refusal_of_the_server() {
     assert!(why.contains("trusted_user_identity_pins"), "{why}");
 }
 
-fn sync_same_epoch_v2(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    dana: &crate::sync::tests::sync_device_chain_tests::DeviceChainFixture,
-) -> (crate::sync::device_chain::SyncedUserDeviceChain, String) {
-    use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
-    use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
-    use crate::sync::tests::sync_device_chain_tests::pin_fixture_root_identity;
-    use crate::sync::tests::sync_transport_tests::json_resp;
-    use crate::sync::unread_people_tests::guards::same_epoch_v2_link;
-    use crate::test_support::FixedClock;
-
-    pin_fixture_root_identity(db, dana);
-    let (l2, h2) = same_epoch_v2_link(dana);
-    let body = serde_json::json!({
-        "head": { "userId": dana.user_id, "version": 2, "stateHash": h2 },
-        "links": [dana.link1, l2],
-    });
-    let mut http =
-        DynamicMockHttp::new(move |_: &tearleads_client::ports::HttpRequest| json_resp(200, &body));
-    let clock = FixedClock(1_780_358_400_000);
-    let synced = sync_user_device_chain(
-        db,
-        &mut authed_mock_client(&mut http, &clock),
-        SyncUserDeviceChainParams {
-            user_id: dana.user_id,
-            root_signing_public_key: &dana.root_sign_pk,
-            root_recovery_public_key: &dana.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-02T00:00:00.000Z",
-        },
-    )
-    .unwrap();
-    (synced, h2)
-}
-
 /// A personal-org rotation rekeys folders shared with another member whose device chain
 /// advanced within the same `userKeyEpoch` (e.g. enrolling a second device).
 #[test]
@@ -227,11 +192,13 @@ fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() 
     };
     use crate::sync::tests::sync_container_query_helpers::share_container_to;
     use crate::sync::tests::sync_device_chain_tests::build_device_chain_fixture;
+    use crate::sync::unread_people_tests::guards::same_epoch_v2_link;
 
     let mut world = World::new();
     let alice = &world.alice;
     let dana = build_device_chain_fixture();
-    let (synced, h2) = sync_same_epoch_v2(&mut world.db, &dana);
+    let (link2, h2) = same_epoch_v2_link(&dana);
+    let synced = dana.pin_and_sync(&mut world.db, &[&dana.link1, &link2], &h2);
 
     let mut trust = ResolvedRotationTrust::new();
     trust

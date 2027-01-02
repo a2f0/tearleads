@@ -355,15 +355,15 @@ where
         client,
         trust,
         &PrincipalHistoryFetchRequest {
-            organization_id: read.organization_id.as_str(),
+            organization_id: read.scope.organization_id.as_str(),
             principal_type: "group",
             principal_id: read.group_id.as_str(),
             pinned_state_hash: read.pinned_state_hash.map(StateHash::as_str),
             signers: &trust.policy_signers,
             external_authority: ext_auth.as_ref(),
             expected_references: &[],
-            now_iso: read.now_iso,
-            now_epoch_ms: read.now_epoch_ms,
+            now_iso: read.scope.now_iso,
+            now_epoch_ms: read.scope.now_epoch_ms,
             stage_id: None,
         },
     )
@@ -394,96 +394,5 @@ pub(super) fn find_group_head_hash<'a>(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use tearleads_client::schema::ensure_all_client_tables;
-    use tearleads_sqlite::NativeSqliteConnection;
-
-    use super::*;
-    use crate::sync::device_chain::sync_user_device_chain;
-    use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
-    use crate::sync::tests::sync_device_chain_tests::{
-        build_device_chain_fixture, pin_fixture_root_identity,
-    };
-    use crate::sync::tests::sync_transport_tests::json_resp;
-    use crate::test_support::FixedClock;
-
-    #[test]
-    fn remove_target_purges_policy_writer_and_chain_history_trust() {
-        let mut db = NativeSqliteConnection::open_memory().unwrap();
-        ensure_all_client_tables(&mut db, 1).unwrap();
-        let dana = build_device_chain_fixture();
-        pin_fixture_root_identity(&mut db, &dana);
-        let body = serde_json::json!({
-            "head": { "userId": dana.user_id, "version": 1, "stateHash": dana.hash1 },
-            "links": [dana.link1],
-        });
-        let mut http = DynamicMockHttp::new(move |_: &tearleads_client::ports::HttpRequest| {
-            json_resp(200, &body)
-        });
-        let clock = FixedClock(1_780_358_400_000);
-        let synced = sync_user_device_chain(
-            &mut db,
-            &mut authed_mock_client(&mut http, &clock),
-            SyncUserDeviceChainParams {
-                user_id: dana.user_id,
-                root_signing_public_key: &dana.root_sign_pk,
-                root_recovery_public_key: &dana.root_rec_pk,
-                starting_chain: None,
-                now_iso: "2026-06-02T00:00:00.000Z",
-            },
-        )
-        .unwrap();
-
-        let mut trust = ResolvedRotationTrust::new();
-        trust
-            .register_verified_user_chain(dana.user_id, &dana.root_sign_pk, &synced)
-            .unwrap();
-        trust.add_policy_signer("other-user", "fp-other", vec![1, 2, 3]);
-
-        assert!(trust.member_targets.contains_key(dana.user_id));
-        assert!(trust.user_targets.contains_key(dana.user_id));
-        assert!(
-            trust
-                .policy_signers
-                .iter()
-                .any(|s| s.user_id == dana.user_id)
-        );
-        assert!(
-            trust
-                .writer_signers
-                .iter()
-                .any(|(id, _)| id.writer_user_id == dana.user_id)
-        );
-        assert!(trust.user_chain_histories.contains_key(dana.user_id));
-
-        trust.remove_target(dana.user_id);
-
-        assert!(!trust.member_targets.contains_key(dana.user_id));
-        assert!(!trust.user_targets.contains_key(dana.user_id));
-        assert!(
-            !trust
-                .policy_signers
-                .iter()
-                .any(|s| s.user_id == dana.user_id),
-            "refused user remained in policy_signers"
-        );
-        assert!(
-            !trust
-                .writer_signers
-                .iter()
-                .any(|(id, _)| id.writer_user_id == dana.user_id),
-            "refused user remained in writer_signers"
-        );
-        assert!(
-            !trust.user_chain_histories.contains_key(dana.user_id),
-            "refused user remained in user_chain_histories"
-        );
-        assert!(
-            trust
-                .policy_signers
-                .iter()
-                .any(|s| s.user_id == "other-user")
-        );
-    }
-}
+#[path = "personal_org_rotation_trust_tests.rs"]
+mod tests;
