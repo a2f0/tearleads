@@ -12,8 +12,8 @@
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.75rem 1rem;
-  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.25));
-  border-radius: var(--radius-md, 0.5rem);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--app-radius-control);
 }
 
 .identity-manager-device-header {
@@ -36,7 +36,7 @@
   font-weight: 600;
   padding: 0.125rem 0.5rem;
   border-radius: 999px;
-  background: var(--accent-soft, rgba(59, 130, 246, 0.15));
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .identity-manager-device-meta {
