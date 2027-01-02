@@ -126,17 +126,18 @@ export async function settleOrganizationMutation(
 /**
  * A write the actor may make settles with nothing of it left queued. One
  * that is still queued once the device is idle never reached the API: it
- * was refused, or it is too large for one request and is never sent.
+ * was refused, it waits to be tried again, or it is too large for one request
+ * and is never sent.
  */
 export async function requireWriteReachedApi(
   device: Device,
-  documentId: string,
-  write: "create" | "edit",
+  remoteId: string,
+  write: "create" | "edit" | "link" | "move" | "unlink",
 ): Promise<void> {
   const pending = await device.sdk.containerContents
     .documentQueries()
     .listPendingWrites();
-  if (pending.some((item) => item.remoteId === documentId)) {
+  if (pending.some((item) => item.remoteId === remoteId)) {
     throw device.failure(`${write} did not reach the API`);
   }
 }

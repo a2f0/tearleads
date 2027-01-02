@@ -47,8 +47,9 @@ pub(in crate::sync) struct ProjectionCacheState {
 /// server answers. A workflow that starts over after every answer would then ask for
 /// something else than before, and fail although the server has done what it asked.
 /// To go by what it held is safe: the server refuses what is out of date, as it does
-/// if the message comes a moment later. Pinning relies on the exclusive slot of
-/// `ContainerDeletePurge`, which admits no concurrent workflow while the run is active.
+/// if the message comes a moment later. Pinning relies on nothing else adding to these
+/// copies meanwhile: a delete or purge runs alone, and beside a queued change run only
+/// reads and one listing crawl, which at most make the executor forget.
 #[derive(Clone, Debug)]
 pub struct PinnedProjections {
     containers: StringMap<Value>,
@@ -67,14 +68,19 @@ impl DefaultSyncLaneExecutor {
         }
     }
 
-    /// Goes back to what was held when the workflow began.
+    /// Goes back to what was held when the workflow began. Until the release, a refused
+    /// change is not settled by a copy that the device was told to forget since.
     pub fn restore_pinned_projections(&mut self, pinned: &PinnedProjections) {
-        self.verified_container_projections = pinned.containers.clone();
-        self.verified_doc_projections = pinned.documents.clone();
+        if self.cache_eviction_epoch() != pinned.eviction_epoch {
+            self.verified_container_projections = pinned.containers.clone();
+            self.verified_doc_projections = pinned.documents.clone();
+        }
+        self.projection_cache_state.replay_eviction_since = Some(pinned.eviction_epoch);
     }
 
     /// Forgets what the device was told to forget since the workflow began.
     pub fn release_pinned_projections(&mut self, pinned: &PinnedProjections) {
+        self.projection_cache_state.replay_eviction_since = None;
         self.replay_evictions_since(pinned.eviction_epoch);
     }
 }

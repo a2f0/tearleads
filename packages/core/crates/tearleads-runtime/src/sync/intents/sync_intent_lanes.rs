@@ -28,8 +28,7 @@ use crate::remote::remote_tape_transparency::{
     finish_intent_tape_phase, run_in_transparency_savepoint, settle_rolled_back_taped_violations,
 };
 use crate::sync::intents::sync_intent_eligible::{
-    apply_placement_doc_projection_snapshot, record_intent_keying_incident,
-    record_pre_post_intent_markers, snapshot_placement_doc_projection,
+    pin_replay_projections, record_intent_keying_incident, record_pre_post_intent_markers,
 };
 pub(crate) use crate::sync::intents::sync_intent_roots::ReplayWorkItem;
 use crate::sync::intents::sync_intent_select::{
@@ -77,9 +76,7 @@ impl WasmSyncRuntime {
             return Ok(LaneStartOutcome::Settled);
         }
         if self.executor.is_none() {
-            self.intent_replay_wait = IntentReplayWaitState::WaitingCredentials;
-            self.engine.settle_lane(&admitted.key, admitted.token);
-            return Ok(LaneStartOutcome::Settled);
+            return Ok(self.wait_for_credentials(admitted));
         }
         self.intent_replay_wait = IntentReplayWaitState::Idle;
 
@@ -128,12 +125,10 @@ impl WasmSyncRuntime {
             }
             _ => false,
         };
-        let initial_doc_projection_cache =
-            snapshot_placement_doc_projection(self.executor.as_mut(), &mut storage, &work);
-        let initial_cache_eviction_epoch = self.executor.as_ref().map_or(
-            0,
-            tearleads_engine::sync::executor::DefaultSyncLaneExecutor::cache_eviction_epoch,
-        );
+        let Some(exec) = self.executor.as_mut() else {
+            return Ok(self.wait_for_credentials(admitted));
+        };
+        let pinned_projections = Box::new(pin_replay_projections(exec, &mut storage, &work));
         let op = IntentReplayOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
@@ -148,12 +143,17 @@ impl WasmSyncRuntime {
             pending_request_digest: [0_u8; 32],
             pending_request_mutating: false,
             initial_held_citations: Box::new(self.engine.held_citations_mut().clone()),
-            initial_doc_projection_cache,
-            initial_cache_eviction_epoch,
+            pinned_projections,
             initial_create_adopt_hydrated,
             initial_hinted_user_key_epochs: self.hinted_user_key_epochs.clone(),
         };
         Ok(self.advance_intent_replay(host, op, effects))
+    }
+
+    fn wait_for_credentials(&mut self, admitted: &AdmittedLane) -> LaneStartOutcome {
+        self.intent_replay_wait = IntentReplayWaitState::WaitingCredentials;
+        self.engine.settle_lane(&admitted.key, admitted.token);
+        LaneStartOutcome::Settled
     }
 
     pub(crate) fn finish_intent_replay<H: EngineHostCallbacks>(
@@ -385,11 +385,7 @@ impl WasmSyncRuntime {
                 None,
             );
         };
-        apply_placement_doc_projection_snapshot(
-            &mut scratch_exec,
-            op.initial_doc_projection_cache.as_ref(),
-            op.initial_cache_eviction_epoch,
-        );
+        scratch_exec.restore_pinned_projections(&op.pinned_projections);
         scratch_exec.replace_hinted_user_key_epochs(op.initial_hinted_user_key_epochs.clone());
         let may_have_committed =
             crate::remote::remote_tape::steps_may_have_committed(&completed_in);
@@ -482,8 +478,7 @@ impl WasmSyncRuntime {
             &op.initial_held_citations,
             held,
         );
-        exec.set_replay_eviction_since(None);
-        exec.replay_evictions_since(op.initial_cache_eviction_epoch);
+        exec.release_pinned_projections(&op.pinned_projections);
         exec.note_trust_commit();
         exec.merge_transparency_coords(&self.verified_transparency_coords);
         exec.replace_hinted_user_key_epochs(self.hinted_user_key_epochs.clone());
