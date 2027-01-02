@@ -22,22 +22,13 @@ use super::session_types::DOCUMENTS_APP_KIND;
 /// another folder only claimed the role. The copy that `input` names takes the role or
 /// folds into the folder that has it, unless that folder's role is not proven yet.
 ///
+/// An existing folder that lacks the name or the icon gets them as in
+/// [`super::rename_container`], with the same use of `claim_signer`. A new folder gets no
+/// claim here.
+///
 /// # Errors
 /// Returns [`EditingError`] on invalid slot/parent/org or SQLite error.
 pub fn ensure_system_container<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    rng: &mut dyn RngPort,
-    input: &EnsureSystemContainerInput<'_>,
-) -> Result<EnsureSystemContainerResult, EditingError> {
-    ensure_system_container_with_signer(storage, rng, input, None)
-}
-
-/// Like [`ensure_system_container`], deriving HKDF peer IDs and embedding a
-/// signed `PeerClaim` on metadata backfills when `claim_signer` is provided.
-///
-/// # Errors
-/// As for [`ensure_system_container`].
-pub fn ensure_system_container_with_signer<S: StoragePort + ?Sized>(
     storage: &mut S,
     rng: &mut dyn RngPort,
     input: &EnsureSystemContainerInput<'_>,

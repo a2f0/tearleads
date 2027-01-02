@@ -163,6 +163,7 @@ fn rename_while_the_note_is_listed(seed: u8, is_note_held: bool) {
             peer_salt: None,
             new_row_salt: None,
         },
+        None,
         now,
     )
     .unwrap();

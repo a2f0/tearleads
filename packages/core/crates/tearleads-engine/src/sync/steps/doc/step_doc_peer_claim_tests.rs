@@ -17,8 +17,7 @@ use tearleads_client::repos::history::{
     save_history_checkpoint_cas,
 };
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::{StringMap, device_signer_name};
-use tearleads_core::hash::sha256_bytes;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::document::peer_claim::derive_peer_claim_peer_id;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -30,6 +29,7 @@ use crate::crdt::{
     export_all_updates,
 };
 use crate::editing::{CONTAINER_METADATA_APP_KIND, CreditedHistoryUpdate, DOCUMENTS_APP_KIND};
+use crate::sync::SyncError;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::documents::peer_claim::{PeerClaimSigner, ensure_peer_claim_in_doc};
 use crate::sync::mutations::author::ContainerMutationAuthor;
@@ -39,8 +39,7 @@ use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::doc::step_doc::DocumentSyncStepMachine;
 use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
 use crate::sync::steps::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
-use crate::sync::{SyncError, hex_lower};
-use crate::test_support::{TestRng, synced_document};
+use crate::test_support::{TestRng, peer_claim_signer, synced_document};
 
 const NOW_ISO: &str = "2026-12-16T00:00:00.000Z";
 const ORG_ID: &str = "org-scoped-1";
@@ -66,23 +65,19 @@ fn make_org_scoped_peer_claim_signer(
     user_id: &str,
     seed_byte: u8,
 ) -> PeerClaimSigner {
-    let (pk, sk) = ml_dsa87_keygen(&[seed_byte; 32]).unwrap();
-    let fp = hex_lower(&sha256_bytes(&pk));
-    let device_id =
-        device_signer_name("11111111-1111-4111-8111-111111111111", &"a".repeat(64)).unwrap();
+    let signer = peer_claim_signer(
+        seed_byte,
+        user_id,
+        "11111111-1111-4111-8111-111111111111",
+        &"a".repeat(64),
+    );
     exec.register_org_trusted_signer_key(
         ORG_ID,
-        WriterKeyIdentity::new(user_id, &device_id, &fp),
-        pk.clone(),
+        WriterKeyIdentity::new(user_id, &signer.device_id, &signer.key_fingerprint),
+        signer.public_key.clone(),
     )
     .unwrap();
-    PeerClaimSigner {
-        user_id: user_id.to_owned(),
-        device_id,
-        public_key: pk,
-        secret_key: Zeroizing::new(sk),
-        key_fingerprint: fp,
-    }
+    signer
 }
 
 fn make_doc_row(app_kind: &str, local_id: &str, doc_id: &str, vv: String) -> DocumentRecord {

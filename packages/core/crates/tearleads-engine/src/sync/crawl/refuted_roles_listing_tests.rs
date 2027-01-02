@@ -108,7 +108,7 @@ fn look_up(db: &mut NativeSqliteConnection) -> Result<String, String> {
         user_id: None,
         now_iso: LATER,
     };
-    ensure_system_container(db, &mut TestRng(3), &input)
+    ensure_system_container(db, &mut TestRng(3), &input, None)
         .map(|found| found.container.id)
         .map_err(|err| err.to_string())
 }

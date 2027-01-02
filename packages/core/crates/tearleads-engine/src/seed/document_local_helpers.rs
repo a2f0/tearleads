@@ -442,6 +442,7 @@ fn backfill_seeded_folder_icon<S: StoragePort + ?Sized>(
         folder_id,
         icon,
         &writer,
+        None,
         ctx.timestamp_iso,
     )
     .map_err(|err| {

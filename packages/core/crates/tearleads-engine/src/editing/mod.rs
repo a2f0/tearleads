@@ -84,9 +84,7 @@ pub use container_mutations::{
     EnsureSystemContainerInput, EnsureSystemContainerResult, create_child_container,
 };
 pub use container_primary_doc::{
-    rename_container, rename_container_with_signer, set_container_icon,
-    set_container_icon_with_signer, set_container_primary_document,
-    set_container_primary_document_with_signer,
+    rename_container, set_container_icon, set_container_primary_document,
 };
 pub use document_relink::{RelinkDocumentInput, RelinkDocumentResult, relink_document};
 pub use document_restore::{
@@ -95,10 +93,7 @@ pub use document_restore::{
 };
 pub use error::EditingError;
 pub use held_births::{MAX_BIRTH_HOLD_MS, release_held_birth};
-pub use held_documents::{
-    SystemFolder, ensure_system_container, ensure_system_container_with_signer,
-    release_held_documents,
-};
+pub use held_documents::{SystemFolder, ensure_system_container, release_held_documents};
 pub use history::{
     DocumentHistoryStop, DocumentHistoryViewer, HistoryVersionEntry, order_history_stops,
     read_document_history_view,
