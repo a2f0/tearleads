@@ -127,8 +127,9 @@ test("a note in a folder never names the folder", async () => {
   await modified.idle();
   expect(await modified.queuedDocumentUpdates(note.documentId)).toEqual([]);
 
-  const scout = await world.newDevice(alice);
-  const projectionOf = watchProjection(scout, note.documentId);
+  const [scout, projectionOf] = await world.newPreparedDevice(alice, (device) =>
+    watchProjection(device, note.documentId),
+  );
   const read = await readDocument(scout, ref);
   expect(read?.getSnapshot().text).toBe("hello");
   await scout.idle();

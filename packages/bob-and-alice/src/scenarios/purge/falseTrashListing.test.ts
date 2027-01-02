@@ -276,8 +276,7 @@ test("a head older than the one this device has verified is refused before signi
   const setup = await setUpTrash();
   const { alice, home, laptop, trash, world } = setup;
   const document = await world.createDocument(alice, trash, "restored");
-  const phone = await world.newDevice(alice);
-  const heads = recordHeads(phone);
+  const [phone, heads] = await world.newPreparedDevice(alice, recordHeads);
   expect(await readText(phone, world.documentRef(document))).toBe("restored");
   await moveDocument(world, laptop, document, trash, home);
   await moveDocument(world, laptop, document, home, trash);

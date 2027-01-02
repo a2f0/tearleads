@@ -111,6 +111,8 @@ export class World {
   ): Promise<[Device, T]> {
     const label = `${user.name}-device-${user.devices.length + 1}`;
     const device = await this.openBlankDevice(label, user, overrides);
+    // The world disposes of it even if it cannot sign in.
+    user.devices.push(device);
     const prepared = prepare(device);
     if (!(await device.addDeviceSignIn())) {
       throw new Error(`${label} could not log in`);
