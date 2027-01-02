@@ -5,12 +5,13 @@
 //! never answers with a citation of a bundle the client already holds, so
 //! response sizes here say nothing about the real ones.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
 
 use crate::server_http::json_response;
+use crate::server_key_log::handle_key_log_route;
 use crate::server_types::SimServer;
 
 /// One signed projection and the served manifest bundles it cites.
@@ -31,6 +32,8 @@ pub struct SimProjections {
     pub containers: BTreeMap<String, SimSignedProjection>,
     /// Document writer projections by document ID.
     pub documents: BTreeMap<String, SimSignedProjection>,
+    /// Every key a container had, oldest first, by container ID.
+    pub container_key_logs: BTreeMap<String, Vec<Value>>,
 }
 
 #[derive(Default)]
@@ -72,6 +75,9 @@ pub(crate) fn handle_projection_route(
     req: &HttpRequest,
     path: &str,
 ) -> Option<HttpResponse> {
+    if req.method == HttpMethod::Get {
+        return handle_key_log_route(srv, authed_user, path);
+    }
     if req.method != HttpMethod::Post {
         return None;
     }
@@ -108,6 +114,48 @@ fn forbidden(id_field: &str, id: &str) -> Value {
     })
 }
 
+/// A document's projection, with every folder state behind the ones it cites. A
+/// client checks each of them, also for a folder that the document has left.
+fn served_document(signed: &SimSignedProjection) -> Value {
+    let mut served = signed.projection.clone();
+    let paths = served.get("documentManifestContainerPaths");
+    let mut pending: Vec<String> = paths
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .flat_map(hashes)
+        .collect();
+    let mut behind = BTreeSet::new();
+    while let Some(hash) = pending.pop() {
+        let Some(bundle) = signed.bundles.get(&hash) else {
+            continue;
+        };
+        if behind.insert(hash) {
+            for cited in [
+                "/event/event/previousManifestHash",
+                "/event/event/dependencyManifestHashes",
+                "/event/body/parentManifestHash",
+            ] {
+                pending.extend(bundle.pointer(cited).into_iter().flat_map(hashes));
+            }
+        }
+    }
+    if let Some(fields) = served.as_object_mut() {
+        let history = "documentContainerManifestHistory".to_owned();
+        fields.insert(history, json!(behind));
+    }
+    served
+}
+
+/// One manifest hash, or a list of them.
+fn hashes(value: &Value) -> Vec<String> {
+    let listed = value
+        .as_array()
+        .map_or(std::slice::from_ref(value), Vec::as_slice);
+    let texts = listed.iter().filter_map(Value::as_str);
+    texts.map(str::to_owned).collect()
+}
+
 fn document_projections(srv: &SimServer, authed_user: &str, body: &Value) -> HttpResponse {
     let mut batch = Batch::default();
     let tracked = srv.has_tracked_container_grants();
@@ -124,7 +172,7 @@ fn document_projections(srv: &SimServer, authed_user: &str, body: &Value) -> Htt
         }
         let result = if let Some(signed) = srv.projections.documents.get(id) {
             batch.cite(signed);
-            json!({ "documentId": id, "projection": signed.projection })
+            json!({ "documentId": id, "projection": served_document(signed) })
         } else {
             missing("documentId", id)
         };
@@ -157,7 +205,7 @@ fn container_projections(srv: &SimServer, authed_user: &str, body: &Value) -> Ht
             && let Some(fields) = result.as_object_mut()
         {
             batch.cite(metadata);
-            let mut document = metadata.projection.clone();
+            let mut document = served_document(metadata);
             if let Some(document) = document.as_object_mut() {
                 // The result's own projection is the authorizing path.
                 document.remove("authorizingContainerPaths");

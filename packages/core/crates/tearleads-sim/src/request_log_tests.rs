@@ -4,9 +4,13 @@
 
 use tearleads_client::ports::{HttpMethod, HttpPort as _, HttpRequest, PortError};
 
+use crate::server_http::json_response;
+
 use crate::cluster::SimCluster;
 use crate::error::SimError;
-use crate::request_log::{RequestBudget, SimRequestLog, SimRequestOutcome, route_key};
+use crate::request_log::{
+    RequestBudget, SimRequestLog, SimRequestOutcome, listed_items, route_key,
+};
 use crate::server_http::{SIM_API_ORIGIN, SIM_R2_ORIGIN, SimHttpPort};
 
 const SYNC: &str = "POST /documents/:documentId/sync";
@@ -21,7 +25,8 @@ fn log_of(entries: &[(&str, &str, usize)]) -> SimRequestLog {
             headers: Vec::new(),
             body: vec![b'x'; *bytes],
         };
-        log.record(device, &request, path, SimRequestOutcome::Answered(200));
+        let answer = Ok(json_response(200, &serde_json::Value::Null));
+        log.record(device, &request, path, &answer);
     }
     log
 }
@@ -182,4 +187,23 @@ fn server_logs_answered_and_unreachable_requests() {
     assert_eq!(last.route, "GET /object-store/blob/:blobId");
     assert_eq!(seen[0].route, "POST /auth/challenge");
     assert_eq!(seen[0].body, b"{}");
+}
+
+#[test]
+fn a_listing_names_every_kind_of_lane() {
+    let body = serde_json::json!({ "results": [
+        { "laneId": "a", "page": { "items": [{ "id": "1" }], "tombstones": [{ "containerId": "2" }] } },
+        { "laneId": "b", "page": { "heads": [{ "documentId": "3" }] } },
+        { "laneId": "c", "idsPage": { "items": [{ "id": "4" }] } },
+        { "laneId": "d", "failure": { "status": 403, "error": "Forbidden" } },
+    ] });
+    let listed = listed_items(&json_response(200, &body));
+    let expected = [
+        "a items 1",
+        "a tombstones 2",
+        "b heads 3",
+        "c ids 4",
+        "d failure 403",
+    ];
+    assert_eq!(listed, expected);
 }
