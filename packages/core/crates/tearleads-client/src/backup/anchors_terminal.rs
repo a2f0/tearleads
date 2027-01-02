@@ -10,29 +10,33 @@ use tearleads_core::canonical::{
 };
 use tearleads_core::hash::sha256_bytes;
 
-use super::table::{
-    BackupRow, BackupSqlValue, BackupTable, finish_backup_table, is_canonical_iso_timestamp,
-    project_backup_row, read_scoped_backup_rows, require_hash, require_positive_integer,
-    require_string, require_timestamp_ms,
-};
+use super::anchor_table::AnchorTable;
+use super::table::{BackupRow, BackupSqlValue, BackupTable, is_canonical_iso_timestamp};
 use super::{BackupError, DocumentPurgeConflict};
 use crate::repos::checkpoints::{
     DocumentPurgeCheckpointDecision, DocumentPurgeCheckpointRef,
     decide_document_purge_checkpoint_transition,
 };
 
-const PURGE_TABLE: &str = "document_purge_checkpoints";
-const PURGE_LABEL: &str = "Document purge checkpoint";
-const PURGE_COLUMNS: &[&str] = &[
-    "document_id",
-    "organization_id",
-    "document_manifest_hash",
-    "purge_event_hash",
-    "updated_at",
-];
+const PURGES: AnchorTable = AnchorTable {
+    name: "document_purge_checkpoints",
+    label: "Document purge checkpoint",
+    columns: &[
+        "document_id",
+        "organization_id",
+        "document_manifest_hash",
+        "purge_event_hash",
+        "updated_at",
+    ],
+    key: &["document_id"],
+    validate: |row| {
+        PURGES.text(row, "document_id")?;
+        read_purge(row)?;
+        PURGES.time_ms(row, "updated_at")?;
+        Ok(())
+    },
+};
 
-const INCIDENT_TABLE: &str = "security_incidents";
-const INCIDENT_LABEL: &str = "Security incident";
 const INCIDENT_IDENTITY_COLUMNS: &[&str] = &[
     "trust_domain",
     "code",
@@ -42,19 +46,25 @@ const INCIDENT_IDENTITY_COLUMNS: &[&str] = &[
     "organization_id",
     "evidence_hashes",
 ];
-const INCIDENT_COLUMNS: &[&str] = &[
-    "id",
-    "trust_domain",
-    "code",
-    "operation",
-    "object_kind",
-    "object_id",
-    "organization_id",
-    "evidence_hashes",
-    "detected_at",
-    "last_detected_at",
-    "occurrence_count",
-];
+const INCIDENTS: AnchorTable = AnchorTable {
+    name: "security_incidents",
+    label: "Security incident",
+    columns: &[
+        "id",
+        "trust_domain",
+        "code",
+        "operation",
+        "object_kind",
+        "object_id",
+        "organization_id",
+        "evidence_hashes",
+        "detected_at",
+        "last_detected_at",
+        "occurrence_count",
+    ],
+    key: &["id"],
+    validate: validate_incident_row,
+};
 
 const FUTURE_CLOCK_TOLERANCE_MS: f64 = 5.0 * 60.0 * 1000.0;
 const MAX_RETAINED_INCIDENTS_PER_DOMAIN: usize = 1_000;
@@ -70,19 +80,16 @@ fn hex_lower(bytes: &[u8]) -> String {
 fn read_incident_text<'a>(row: &'a BackupRow, column: &str) -> Result<&'a str, BackupError> {
     match row.get(column) {
         Some(BackupSqlValue::String(text)) => Ok(text.as_str()),
-        _ => Err(BackupError::invalid(format!(
-            "{INCIDENT_LABEL} backup has an invalid {column} value"
-        ))),
+        _ => Err(INCIDENTS.invalid_value(column)),
     }
 }
 
-fn validate_purge_row(row: &BackupRow) -> Result<(), BackupError> {
-    let _ = require_string(row, "document_id", PURGE_LABEL)?;
-    let _ = require_string(row, "organization_id", PURGE_LABEL)?;
-    let _ = require_hash(row, "document_manifest_hash", PURGE_LABEL)?;
-    let _ = require_hash(row, "purge_event_hash", PURGE_LABEL)?;
-    let _ = require_timestamp_ms(row, "updated_at", PURGE_LABEL)?;
-    Ok(())
+fn read_purge(row: &BackupRow) -> Result<DocumentPurgeCheckpointRef<'_>, BackupError> {
+    Ok(DocumentPurgeCheckpointRef {
+        organization_id: PURGES.text(row, "organization_id")?,
+        document_manifest_hash: PURGES.hash(row, "document_manifest_hash")?,
+        purge_event_hash: PURGES.hash(row, "purge_event_hash")?,
+    })
 }
 
 /// Monotonically merges `document_purge_checkpoints`, returning structured
@@ -97,66 +104,24 @@ pub fn merge_document_purge_checkpoints(
     current: Option<&BackupTable>,
     restored: Option<&BackupTable>,
 ) -> Result<Option<BackupTable>, BackupError> {
-    let Some(template) = current.or(restored) else {
-        return Ok(None);
-    };
-    let mut rows = read_scoped_backup_rows(
-        current,
-        PURGE_TABLE,
-        PURGE_LABEL,
-        PURGE_COLUMNS,
-        &["document_id"],
-        validate_purge_row,
-    )?;
-    for (key, restored_row) in read_scoped_backup_rows(
-        restored,
-        PURGE_TABLE,
-        PURGE_LABEL,
-        PURGE_COLUMNS,
-        &["document_id"],
-        validate_purge_row,
-    )?
-    .into_entries()
-    {
-        let Some(current_row) = rows.get(&key) else {
-            rows.insert(
-                key,
-                project_backup_row(&template.columns, &restored_row, None),
-            );
-            continue;
-        };
-        let current_org = require_string(current_row, "organization_id", PURGE_LABEL)?;
-        let current_doc_hash = require_hash(current_row, "document_manifest_hash", PURGE_LABEL)?;
-        let current_purge_hash = require_hash(current_row, "purge_event_hash", PURGE_LABEL)?;
-        let restored_org = require_string(&restored_row, "organization_id", PURGE_LABEL)?;
-        let restored_doc_hash = require_hash(&restored_row, "document_manifest_hash", PURGE_LABEL)?;
-        let restored_purge_hash = require_hash(&restored_row, "purge_event_hash", PURGE_LABEL)?;
-        if decide_document_purge_checkpoint_transition(
-            Some(DocumentPurgeCheckpointRef {
-                organization_id: current_org,
-                document_manifest_hash: current_doc_hash,
-                purge_event_hash: current_purge_hash,
-            }),
-            DocumentPurgeCheckpointRef {
-                organization_id: restored_org,
-                document_manifest_hash: restored_doc_hash,
-                purge_event_hash: restored_purge_hash,
-            },
-        ) == DocumentPurgeCheckpointDecision::Equivocation
+    PURGES.merge(current, restored, |own, from_file| {
+        let (purge, restored) = (read_purge(own)?, read_purge(from_file)?);
+        if decide_document_purge_checkpoint_transition(Some(purge), restored)
+            == DocumentPurgeCheckpointDecision::Equivocation
         {
-            let conflict = DocumentPurgeConflict {
-                document_id: require_string(current_row, "document_id", PURGE_LABEL)?.to_owned(),
-                organization_id: current_org.to_owned(),
-                current_document_manifest_hash: current_doc_hash.to_owned(),
-                current_purge_event_hash: current_purge_hash.to_owned(),
-                restored_document_manifest_hash: restored_doc_hash.to_owned(),
-                restored_purge_event_hash: restored_purge_hash.to_owned(),
-            };
-            return Err(BackupError::PurgeConflict(Box::new(conflict)));
+            return Err(BackupError::PurgeConflict(Box::new(
+                DocumentPurgeConflict {
+                    document_id: PURGES.text(own, "document_id")?.to_owned(),
+                    organization_id: purge.organization_id.to_owned(),
+                    current_document_manifest_hash: purge.document_manifest_hash.to_owned(),
+                    current_purge_event_hash: purge.purge_event_hash.to_owned(),
+                    restored_document_manifest_hash: restored.document_manifest_hash.to_owned(),
+                    restored_purge_event_hash: restored.purge_event_hash.to_owned(),
+                },
+            )));
         }
-    }
-
-    Ok(Some(finish_backup_table(template, rows.into_rows())))
+        Ok(None)
+    })
 }
 
 fn opt_canonical_str(value: Option<&str>) -> CanonicalJson<'_> {
@@ -196,7 +161,7 @@ pub fn derive_security_incident_id(
 /// Returns [`BackupError::Invalid`] if `evidence_hashes` is not a canonical
 /// `Record<string, string>` or `id` does not match the hashed identity tuple.
 pub fn validate_security_incident_identity(row: &BackupRow) -> Result<(), BackupError> {
-    let evidence = require_string(row, "evidence_hashes", INCIDENT_LABEL)?;
+    let evidence = INCIDENTS.text(row, "evidence_hashes")?;
     let parsed = parse_canonical_json(evidence).map_err(|_| {
         BackupError::invalid("Security incident backup has invalid evidence hashes")
     })?;
@@ -267,7 +232,7 @@ pub fn validate_restored_incident_times(
     let latest_allowed = now_ms + FUTURE_CLOCK_TOLERANCE_MS;
     for row in rows {
         for &column in &["detected_at", "last_detected_at"] {
-            let timestamp = require_timestamp_ms(row, column, INCIDENT_LABEL)? as f64;
+            let timestamp = INCIDENTS.time_ms(row, column)? as f64;
             if timestamp > latest_allowed {
                 return Err(BackupError::invalid(
                     "Security incident backup observation is too far in the future",
@@ -292,8 +257,8 @@ pub fn retain_security_incident_rows(
     let mut indexed: Vec<(bool, &str, &str, Option<&str>, &BackupRow)> =
         Vec::with_capacity(rows.len());
     for row in rows {
-        let id = require_string(row, "id", INCIDENT_LABEL)?;
-        let last_detected_at = require_string(row, "last_detected_at", INCIDENT_LABEL)?;
+        let id = INCIDENTS.text(row, "id")?;
+        let last_detected_at = INCIDENTS.text(row, "last_detected_at")?;
         let domain = match row.get("trust_domain") {
             None | Some(BackupSqlValue::Null) => None,
             Some(_) => Some(read_incident_text(row, "trust_domain")?),
@@ -331,7 +296,7 @@ pub fn retain_security_incident_rows(
 
 fn validate_incident_row(row: &BackupRow) -> Result<(), BackupError> {
     for &col in &["id", "code", "object_kind", "evidence_hashes"] {
-        let _ = require_string(row, col, INCIDENT_LABEL)?;
+        let _ = INCIDENTS.text(row, col)?;
     }
     let _ = read_incident_text(row, "operation")?;
     for &col in &["trust_domain", "object_id", "organization_id"] {
@@ -340,23 +305,62 @@ fn validate_incident_row(row: &BackupRow) -> Result<(), BackupError> {
         }
     }
     for &col in &["detected_at", "last_detected_at"] {
-        let _ = require_timestamp_ms(row, col, INCIDENT_LABEL)?;
-        let value = require_string(row, col, INCIDENT_LABEL)?;
+        let _ = INCIDENTS.time_ms(row, col)?;
+        let value = INCIDENTS.text(row, col)?;
         if !is_canonical_iso_timestamp(value) {
             return Err(BackupError::invalid(format!(
                 "Security incident backup has a non-canonical {col}"
             )));
         }
     }
-    let detected = require_string(row, "detected_at", INCIDENT_LABEL)?;
-    let last_detected = require_string(row, "last_detected_at", INCIDENT_LABEL)?;
+    let detected = INCIDENTS.text(row, "detected_at")?;
+    let last_detected = INCIDENTS.text(row, "last_detected_at")?;
     if compare_canonical_strings(detected, last_detected) == Ordering::Greater {
         return Err(BackupError::invalid(
             "Security incident backup observation times are reversed",
         ));
     }
-    let _ = require_positive_integer(row, "occurrence_count", INCIDENT_LABEL)?;
+    let _ = INCIDENTS.positive(row, "occurrence_count")?;
     Ok(())
+}
+
+/// One incident that this device and the file both have: seen first at the earlier time,
+/// last at the later one, and as often as the higher count says.
+#[allow(clippy::cast_precision_loss)]
+fn merge_incident(
+    own: &BackupRow,
+    from_file: &BackupRow,
+) -> Result<Option<BackupRow>, BackupError> {
+    if INCIDENT_IDENTITY_COLUMNS
+        .iter()
+        .any(|column| own.get(column) != from_file.get(column))
+    {
+        return Err(BackupError::invalid(
+            "Backup conflicts with security incident",
+        ));
+    }
+    let time = |row, column| INCIDENTS.time_ms(row, column);
+    let mut merged = own.clone();
+    for (column, from_file_wins) in [
+        (
+            "detected_at",
+            time(from_file, "detected_at")? < time(own, "detected_at")?,
+        ),
+        (
+            "last_detected_at",
+            time(from_file, "last_detected_at")? > time(own, "last_detected_at")?,
+        ),
+    ] {
+        if from_file_wins {
+            let text = INCIDENTS.text(from_file, column)?.to_owned();
+            merged.set(column, BackupSqlValue::String(text));
+        }
+    }
+    let count = INCIDENTS
+        .positive(own, "occurrence_count")?
+        .max(INCIDENTS.positive(from_file, "occurrence_count")?);
+    merged.set("occurrence_count", BackupSqlValue::Number(count as f64));
+    Ok(Some(merged))
 }
 
 /// Monotonically merges `security_incidents` tables, validating observation
@@ -373,95 +377,23 @@ pub fn merge_security_incidents(
     restored: Option<&BackupTable>,
     now_ms: f64,
 ) -> Result<Option<BackupTable>, BackupError> {
-    let Some(template) = current.or(restored) else {
+    let Some(mut merged) = INCIDENTS.merge(current, restored, merge_incident)? else {
         return Ok(None);
     };
-    let mut rows = read_scoped_backup_rows(
-        current,
-        INCIDENT_TABLE,
-        INCIDENT_LABEL,
-        INCIDENT_COLUMNS,
-        &["id"],
-        validate_incident_row,
-    )?;
-    for (key, restored_row) in read_scoped_backup_rows(
-        restored,
-        INCIDENT_TABLE,
-        INCIDENT_LABEL,
-        INCIDENT_COLUMNS,
-        &["id"],
-        validate_incident_row,
-    )?
-    .into_entries()
-    {
-        let Some(current_row) = rows.get(&key).cloned() else {
-            rows.insert(
-                key,
-                project_backup_row(&template.columns, &restored_row, None),
-            );
-            continue;
-        };
-        let disagrees = INCIDENT_IDENTITY_COLUMNS
-            .iter()
-            .any(|&col| current_row.get(col) != restored_row.get(col));
-        if disagrees {
-            return Err(BackupError::invalid(
-                "Backup conflicts with security incident",
-            ));
-        }
-
-        let current_det_ms = require_timestamp_ms(&current_row, "detected_at", INCIDENT_LABEL)?;
-        let restored_det_ms = require_timestamp_ms(&restored_row, "detected_at", INCIDENT_LABEL)?;
-        let min_detected = if current_det_ms <= restored_det_ms {
-            require_string(&current_row, "detected_at", INCIDENT_LABEL)?.to_owned()
-        } else {
-            require_string(&restored_row, "detected_at", INCIDENT_LABEL)?.to_owned()
-        };
-
-        let current_last_ms =
-            require_timestamp_ms(&current_row, "last_detected_at", INCIDENT_LABEL)?;
-        let restored_last_ms =
-            require_timestamp_ms(&restored_row, "last_detected_at", INCIDENT_LABEL)?;
-        let max_last_detected = if current_last_ms >= restored_last_ms {
-            require_string(&current_row, "last_detected_at", INCIDENT_LABEL)?.to_owned()
-        } else {
-            require_string(&restored_row, "last_detected_at", INCIDENT_LABEL)?.to_owned()
-        };
-
-        let max_count =
-            require_positive_integer(&current_row, "occurrence_count", INCIDENT_LABEL)?.max(
-                require_positive_integer(&restored_row, "occurrence_count", INCIDENT_LABEL)?,
-            );
-
-        let mut merged_row = current_row;
-        merged_row.set("detected_at", BackupSqlValue::String(min_detected));
-        merged_row.set(
-            "last_detected_at",
-            BackupSqlValue::String(max_last_detected),
-        );
-        merged_row.set("occurrence_count", BackupSqlValue::Number(max_count as f64));
-        rows.insert(
-            key,
-            project_backup_row(&template.columns, &merged_row, Some(&restored_row)),
-        );
-    }
-
     if let Some(restored_table) = restored {
         validate_restored_incident_times(&restored_table.rows, now_ms)?;
     }
 
-    let merged_rows = rows.into_rows();
-    for row in &merged_rows {
+    for row in &merged.rows {
         validate_security_incident_identity(row)?;
     }
 
     let mut local_ids = StringSet::new();
     if let Some(current_table) = current {
         for row in &current_table.rows {
-            local_ids.insert_str(require_string(row, "id", INCIDENT_LABEL)?);
+            local_ids.insert_str(INCIDENTS.text(row, "id")?);
         }
     }
-    let retained = retain_security_incident_rows(&merged_rows, &local_ids)?;
-
-    Ok(Some(finish_backup_table(template, retained)))
+    merged.rows = retain_security_incident_rows(&merged.rows, &local_ids)?;
+    Ok(Some(merged))
 }

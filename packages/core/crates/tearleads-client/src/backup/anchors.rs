@@ -5,11 +5,8 @@
 //! says beyond them only goes to `restored_checkpoints`, and refuses nothing.
 
 use super::BackupError;
-use super::table::{
-    BackupRow, BackupSqlValue, BackupTable, ScopeRowMap, finish_backup_table,
-    read_scoped_backup_rows, require_hash, require_positive_integer, require_string,
-    require_timestamp_ms,
-};
+use super::anchor_table::AnchorTable;
+use super::table::{BackupRow, BackupSqlValue, BackupTable, finish_backup_table};
 use crate::repos::checkpoints::{
     AccessManifestCheckpointDecision, PrincipalPolicyCheckpointDecision, PrincipalPolicyPinRef,
     PrincipalPolicyStateRef, decide_access_manifest_checkpoint_transition,
@@ -26,57 +23,62 @@ pub struct MergedCheckpoints {
     pub from_file: Vec<RestoredCheckpoint>,
 }
 
-/// The table that a restore writes: `rows` of this device, defined as `template` is.
-fn own_table(template: Option<&BackupTable>, rows: ScopeRowMap) -> Option<BackupTable> {
-    template.map(|template| finish_backup_table(template, rows.into_rows()))
-}
-
-const ACCESS_MANIFEST_TABLE: &str = "access_manifest_checkpoints";
-const ACCESS_MANIFEST_LABEL: &str = "Access manifest checkpoint";
-const ACCESS_MANIFEST_COLUMNS: &[&str] = &[
-    "object_kind",
-    "organization_id",
-    "object_id",
-    "epoch",
-    "manifest_hash",
-    "updated_at",
-];
-
-const PRINCIPAL_POLICY_TABLE: &str = "principal_policy_checkpoints";
-const PRINCIPAL_POLICY_LABEL: &str = "Principal policy checkpoint";
-const PRINCIPAL_POLICY_COLUMNS: &[&str] = &[
-    "principal_type",
-    "principal_id",
-    "organization_id",
-    "version",
-    "state_hash",
-    "updated_at",
-];
-
-fn validate_access_manifest_row(row: &BackupRow) -> Result<(), BackupError> {
-    let kind = require_string(row, "object_kind", ACCESS_MANIFEST_LABEL)?;
-    if !matches!(kind, "blob" | "container" | "document") {
-        return Err(BackupError::invalid(
-            "Access manifest checkpoint backup has an invalid object_kind value",
-        ));
+/// Compares the checkpoints of a file with those of this device.
+///
+/// `beyond` gets the row of this device, if it has one, and the one of the file. It returns
+/// what the file says beyond this device.
+fn compare(
+    table: &AnchorTable,
+    current: Option<&BackupTable>,
+    restored: Option<&BackupTable>,
+    beyond: fn(Option<&BackupRow>, &BackupRow) -> Result<Option<RestoredCheckpoint>, BackupError>,
+) -> Result<MergedCheckpoints, BackupError> {
+    let own = table.rows(current)?;
+    let mut from_file = Vec::new();
+    for (key, row) in table.rows(restored)?.into_entries() {
+        from_file.extend(beyond(own.get(&key), &row)?);
     }
-    let _ = require_string(row, "organization_id", ACCESS_MANIFEST_LABEL)?;
-    let _ = require_string(row, "object_id", ACCESS_MANIFEST_LABEL)?;
-    let _ = require_positive_integer(row, "epoch", ACCESS_MANIFEST_LABEL)?;
-    let _ = require_hash(row, "manifest_hash", ACCESS_MANIFEST_LABEL)?;
-    let _ = require_timestamp_ms(row, "updated_at", ACCESS_MANIFEST_LABEL)?;
-    Ok(())
+    Ok(MergedCheckpoints {
+        own: current
+            .or(restored)
+            .map(|template| finish_backup_table(template, own.into_rows())),
+        from_file,
+    })
 }
 
-fn read_access_manifest_epoch(row: &BackupRow) -> Result<i64, BackupError> {
-    i64::try_from(require_positive_integer(
-        row,
+const MANIFESTS: AnchorTable = AnchorTable {
+    name: "access_manifest_checkpoints",
+    label: "Access manifest checkpoint",
+    columns: &[
+        "object_kind",
+        "organization_id",
+        "object_id",
         "epoch",
-        ACCESS_MANIFEST_LABEL,
-    )?)
-    .map_err(|_| {
-        BackupError::invalid("Access manifest checkpoint backup has an invalid epoch value")
-    })
+        "manifest_hash",
+        "updated_at",
+    ],
+    key: &["object_kind", "organization_id", "object_id"],
+    validate: |row| {
+        if !matches!(
+            MANIFESTS.text(row, "object_kind")?,
+            "blob" | "container" | "document"
+        ) {
+            return Err(MANIFESTS.invalid_value("object_kind"));
+        }
+        MANIFESTS.text(row, "organization_id")?;
+        MANIFESTS.text(row, "object_id")?;
+        read_manifest(row)?;
+        MANIFESTS.time_ms(row, "updated_at")?;
+        Ok(())
+    },
+};
+
+/// The epoch and the hash of a manifest.
+fn read_manifest(row: &BackupRow) -> Result<(i64, &str), BackupError> {
+    Ok((
+        MANIFESTS.positive(row, "epoch")?,
+        MANIFESTS.hash(row, "manifest_hash")?,
+    ))
 }
 
 /// Compares the `access_manifest_checkpoints` of a file with those of this device.
@@ -89,62 +91,58 @@ pub fn merge_access_manifest_checkpoints(
     current: Option<&BackupTable>,
     restored: Option<&BackupTable>,
 ) -> Result<MergedCheckpoints, BackupError> {
-    let own = read_scoped_backup_rows(
-        current,
-        ACCESS_MANIFEST_TABLE,
-        ACCESS_MANIFEST_LABEL,
-        ACCESS_MANIFEST_COLUMNS,
-        &["object_kind", "organization_id", "object_id"],
-        validate_access_manifest_row,
-    )?;
-    let mut from_file = Vec::new();
-    for (key, restored_row) in read_scoped_backup_rows(
-        restored,
-        ACCESS_MANIFEST_TABLE,
-        ACCESS_MANIFEST_LABEL,
-        ACCESS_MANIFEST_COLUMNS,
-        &["object_kind", "organization_id", "object_id"],
-        validate_access_manifest_row,
-    )?
-    .into_entries()
-    {
-        let text = |column| require_string(&restored_row, column, ACCESS_MANIFEST_LABEL);
-        let epoch = read_access_manifest_epoch(&restored_row)?;
-        let hash = require_hash(&restored_row, "manifest_hash", ACCESS_MANIFEST_LABEL)?;
-        let known = match own.get(&key) {
-            Some(row) => Some((
-                read_access_manifest_epoch(row)?,
-                require_hash(row, "manifest_hash", ACCESS_MANIFEST_LABEL)?,
-            )),
-            None => None,
-        };
+    compare(&MANIFESTS, current, restored, |own, from_file| {
+        let known = own.map(read_manifest).transpose()?;
+        let (epoch, hash) = read_manifest(from_file)?;
         match decide_access_manifest_checkpoint_transition(known, epoch, hash) {
-            AccessManifestCheckpointDecision::Advance => from_file.push(RestoredCheckpoint {
-                object_kind: text("object_kind")?.to_owned(),
-                object_id: text("object_id")?.to_owned(),
-                organization_id: text("organization_id")?.to_owned(),
-                position: epoch,
-                hash: hash.to_owned(),
-            }),
+            AccessManifestCheckpointDecision::Advance => {
+                let text = |column| MANIFESTS.text(from_file, column).map(str::to_owned);
+                Ok(Some(RestoredCheckpoint {
+                    object_kind: text("object_kind")?,
+                    object_id: text("object_id")?,
+                    organization_id: text("organization_id")?,
+                    position: epoch,
+                    hash: hash.to_owned(),
+                }))
+            }
             AccessManifestCheckpointDecision::KeepExisting
-            | AccessManifestCheckpointDecision::Rollback { .. } => {}
-            AccessManifestCheckpointDecision::Equivocation { .. } => {
-                return Err(BackupError::invalid(
-                    "Backup conflicts with an access manifest checkpoint",
-                ));
-            }
-            AccessManifestCheckpointDecision::InvalidEpoch => {
-                return Err(BackupError::invalid(
-                    "Access manifest checkpoint backup has an invalid epoch value",
-                ));
-            }
+            | AccessManifestCheckpointDecision::Rollback { .. } => Ok(None),
+            AccessManifestCheckpointDecision::Equivocation { .. } => Err(BackupError::invalid(
+                "Backup conflicts with an access manifest checkpoint",
+            )),
+            AccessManifestCheckpointDecision::InvalidEpoch => Err(MANIFESTS.invalid_value("epoch")),
         }
-    }
-    Ok(MergedCheckpoints {
-        own: own_table(current.or(restored), own),
-        from_file,
     })
 }
+
+const POLICIES: AnchorTable = AnchorTable {
+    name: "principal_policy_checkpoints",
+    label: "Principal policy checkpoint",
+    columns: &[
+        "principal_type",
+        "principal_id",
+        "organization_id",
+        "version",
+        "state_hash",
+        "updated_at",
+    ],
+    key: &["principal_type", "principal_id"],
+    validate: |row| {
+        let principal_type = POLICIES.text(row, "principal_type")?;
+        let principal_id = POLICIES.text(row, "principal_id")?;
+        let owner = POLICIES.text(row, "organization_id")?;
+        if !matches!(principal_type, "group" | "organization") {
+            return Err(POLICIES.invalid_value("principal_type"));
+        }
+        if principal_type == "organization" && principal_id != owner {
+            return Err(BackupError::invalid(
+                "Principal policy checkpoint backup conflicts with organization identity",
+            ));
+        }
+        read_policy_pin_ref(row)?;
+        Ok(())
+    },
+};
 
 fn read_policy_pin_ref(row: &BackupRow) -> Result<PrincipalPolicyPinRef<'_>, BackupError> {
     let all_null = ["version", "state_hash", "updated_at"]
@@ -153,43 +151,18 @@ fn read_policy_pin_ref(row: &BackupRow) -> Result<PrincipalPolicyPinRef<'_>, Bac
     if all_null {
         return Ok(PrincipalPolicyPinRef::OwnerOnly);
     }
-    let version = i64::try_from(require_positive_integer(
-        row,
-        "version",
-        PRINCIPAL_POLICY_LABEL,
-    )?)
-    .map_err(|_| {
-        BackupError::invalid("Principal policy checkpoint backup has an invalid version value")
-    })?;
-    let state_hash = require_hash(row, "state_hash", PRINCIPAL_POLICY_LABEL)?;
-    let _ = require_timestamp_ms(row, "updated_at", PRINCIPAL_POLICY_LABEL)?;
+    let version = POLICIES.positive(row, "version")?;
+    let state_hash = POLICIES.hash(row, "state_hash")?;
+    POLICIES.time_ms(row, "updated_at")?;
     Ok(PrincipalPolicyPinRef::Pinned {
         version,
         state_hash,
     })
 }
 
-fn validate_principal_policy_row(row: &BackupRow) -> Result<(), BackupError> {
-    let principal_type = require_string(row, "principal_type", PRINCIPAL_POLICY_LABEL)?;
-    let principal_id = require_string(row, "principal_id", PRINCIPAL_POLICY_LABEL)?;
-    let owner = require_string(row, "organization_id", PRINCIPAL_POLICY_LABEL)?;
-    if !matches!(principal_type, "group" | "organization") {
-        return Err(BackupError::invalid(
-            "Principal policy checkpoint backup has an invalid principal_type value",
-        ));
-    }
-    if principal_type == "organization" && principal_id != owner {
-        return Err(BackupError::invalid(
-            "Principal policy checkpoint backup conflicts with organization identity",
-        ));
-    }
-    let _ = read_policy_pin_ref(row)?;
-    Ok(())
-}
-
 fn read_policy_state_ref(row: &BackupRow) -> Result<PrincipalPolicyStateRef<'_>, BackupError> {
     Ok(PrincipalPolicyStateRef {
-        organization_id: require_string(row, "organization_id", PRINCIPAL_POLICY_LABEL)?,
+        organization_id: POLICIES.text(row, "organization_id")?,
         pin: read_policy_pin_ref(row)?,
     })
 }
@@ -204,69 +177,39 @@ pub fn merge_principal_policy_checkpoints(
     current: Option<&BackupTable>,
     restored: Option<&BackupTable>,
 ) -> Result<MergedCheckpoints, BackupError> {
-    let own = read_scoped_backup_rows(
-        current,
-        PRINCIPAL_POLICY_TABLE,
-        PRINCIPAL_POLICY_LABEL,
-        PRINCIPAL_POLICY_COLUMNS,
-        &["principal_type", "principal_id"],
-        validate_principal_policy_row,
-    )?;
-    let mut from_file = Vec::new();
-    for (key, restored_row) in read_scoped_backup_rows(
-        restored,
-        PRINCIPAL_POLICY_TABLE,
-        PRINCIPAL_POLICY_LABEL,
-        PRINCIPAL_POLICY_COLUMNS,
-        &["principal_type", "principal_id"],
-        validate_principal_policy_row,
-    )?
-    .into_entries()
-    {
-        let restored_state = read_policy_state_ref(&restored_row)?;
-        let known = own.get(&key).map(read_policy_state_ref).transpose()?;
-        match decide_principal_policy_checkpoint_transition(known, restored_state) {
-            PrincipalPolicyCheckpointDecision::OwnershipMismatch => {
-                return Err(BackupError::invalid(
-                    "Backup conflicts with principal policy organization ownership",
-                ));
-            }
-            PrincipalPolicyCheckpointDecision::Equivocation { .. } => {
-                return Err(BackupError::invalid(
-                    "Backup conflicts with a principal policy checkpoint",
-                ));
-            }
+    compare(&POLICIES, current, restored, |own, from_file| {
+        let known = own.map(read_policy_state_ref).transpose()?;
+        let state = read_policy_state_ref(from_file)?;
+        match decide_principal_policy_checkpoint_transition(known, state) {
+            PrincipalPolicyCheckpointDecision::OwnershipMismatch => Err(BackupError::invalid(
+                "Backup conflicts with principal policy organization ownership",
+            )),
+            PrincipalPolicyCheckpointDecision::Equivocation { .. } => Err(BackupError::invalid(
+                "Backup conflicts with a principal policy checkpoint",
+            )),
             PrincipalPolicyCheckpointDecision::InvalidVersion => {
-                return Err(BackupError::invalid(
-                    "Principal policy checkpoint backup has an invalid version value",
-                ));
-            }
-            PrincipalPolicyCheckpointDecision::Advance => {
-                // A row without a version names no state that could be compared.
-                if let PrincipalPolicyPinRef::Pinned {
-                    version,
-                    state_hash,
-                } = restored_state.pin
-                {
-                    let text = |column| {
-                        require_string(&restored_row, column, PRINCIPAL_POLICY_LABEL)
-                            .map(str::to_owned)
-                    };
-                    from_file.push(RestoredCheckpoint {
-                        object_kind: text("principal_type")?,
-                        object_id: text("principal_id")?,
-                        organization_id: text("organization_id")?,
-                        position: version,
-                        hash: state_hash.to_owned(),
-                    });
-                }
+                Err(POLICIES.invalid_value("version"))
             }
             PrincipalPolicyCheckpointDecision::KeepExisting
-            | PrincipalPolicyCheckpointDecision::Rollback { .. } => {}
+            | PrincipalPolicyCheckpointDecision::Rollback { .. } => Ok(None),
+            PrincipalPolicyCheckpointDecision::Advance => {
+                // A row without a version names no state that could be compared.
+                let PrincipalPolicyPinRef::Pinned {
+                    version,
+                    state_hash,
+                } = state.pin
+                else {
+                    return Ok(None);
+                };
+                let text = |column| POLICIES.text(from_file, column).map(str::to_owned);
+                Ok(Some(RestoredCheckpoint {
+                    object_kind: text("principal_type")?,
+                    object_id: text("principal_id")?,
+                    organization_id: text("organization_id")?,
+                    position: version,
+                    hash: state_hash.to_owned(),
+                }))
+            }
         }
-    }
-    Ok(MergedCheckpoints {
-        own: own_table(current.or(restored), own),
-        from_file,
     })
 }

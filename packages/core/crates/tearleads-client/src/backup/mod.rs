@@ -1,6 +1,7 @@
 //! Sans-I/O local `.tbu` v19 backup container framing, SQLite DDL schema
 //! validation, and security-anchor restore merge logic that never goes back.
 
+mod anchor_table;
 /// Keeps the checkpoints of this device, and what a file says beyond them apart.
 pub mod anchors;
 mod anchors_org;

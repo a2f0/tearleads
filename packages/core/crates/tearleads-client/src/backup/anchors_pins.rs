@@ -9,15 +9,12 @@ use crate::repos::org_identity_pins::{
 };
 
 use super::BackupError;
+use super::anchor_table::AnchorTable;
 pub use super::anchors_org::{merge_organization_founders, merge_principal_grant_retirements};
 use super::table::{
     BackupRow, BackupSqlValue, BackupTable, finish_backup_table, project_backup_row,
-    read_scoped_backup_rows, require_hash, require_positive_integer, require_string,
-    require_timestamp_ms,
 };
 
-const IDENTITY_PIN_TABLE: &str = "trusted_user_identity_pins";
-const IDENTITY_PIN_LABEL: &str = "Trusted identity pin";
 const IDENTITY_PIN_IMMUTABLE: &[&str] = &[
     "format_version",
     "signing_suite",
@@ -27,35 +24,54 @@ const IDENTITY_PIN_IMMUTABLE: &[&str] = &[
     "encapsulation_public_key",
     "encapsulation_key_fingerprint",
 ];
-const IDENTITY_PIN_COLUMNS: &[&str] = &[
-    "identity_trust_domain",
-    "user_id",
-    "format_version",
-    "signing_suite",
-    "signing_public_key",
-    "signing_key_fingerprint",
-    "encapsulation_suite",
-    "encapsulation_public_key",
-    "encapsulation_key_fingerprint",
-    "first_seen_at",
-    "provenance",
-];
+const PINS: AnchorTable = AnchorTable {
+    name: "trusted_user_identity_pins",
+    label: "Trusted identity pin",
+    columns: &[
+        "identity_trust_domain",
+        "user_id",
+        "format_version",
+        "signing_suite",
+        "signing_public_key",
+        "signing_key_fingerprint",
+        "encapsulation_suite",
+        "encapsulation_public_key",
+        "encapsulation_key_fingerprint",
+        "first_seen_at",
+        "provenance",
+    ],
+    key: &["identity_trust_domain", "user_id"],
+    validate: |row| {
+        validate_identity_pin_fields(&PINS, row)?;
+        if IdentityPinProvenance::parse(PINS.text(row, "provenance")?).is_none() {
+            return Err(PINS.unsupported_value("provenance"));
+        }
+        Ok(())
+    },
+};
 
-const ORG_IDENTITY_PIN_TABLE: &str = "organization_observed_identity_pins";
-const ORG_IDENTITY_PIN_LABEL: &str = "Organization observed identity pin";
-const ORG_IDENTITY_PIN_COLUMNS: &[&str] = &[
-    "identity_trust_domain",
-    "organization_id",
-    "user_id",
-    "format_version",
-    "signing_suite",
-    "signing_public_key",
-    "signing_key_fingerprint",
-    "encapsulation_suite",
-    "encapsulation_public_key",
-    "encapsulation_key_fingerprint",
-    "first_seen_at",
-];
+const ORG_PINS: AnchorTable = AnchorTable {
+    name: "organization_observed_identity_pins",
+    label: "Organization observed identity pin",
+    columns: &[
+        "identity_trust_domain",
+        "organization_id",
+        "user_id",
+        "format_version",
+        "signing_suite",
+        "signing_public_key",
+        "signing_key_fingerprint",
+        "encapsulation_suite",
+        "encapsulation_public_key",
+        "encapsulation_key_fingerprint",
+        "first_seen_at",
+    ],
+    key: &["identity_trust_domain", "organization_id", "user_id"],
+    validate: |row| {
+        ORG_PINS.text(row, "organization_id")?;
+        validate_identity_pin_fields(&ORG_PINS, row)
+    },
+};
 
 /// How this device treats a person it knows only from a file: as one that a server
 /// named. Nobody has checked their keys here.
@@ -75,50 +91,30 @@ fn composite_key(parts: &[&str]) -> String {
 }
 
 #[inline(never)]
-fn unsupported_field(label: &str, field: &str) -> BackupError {
-    BackupError::invalid(format!("{label} backup has an unsupported {field} value"))
-}
-
-#[inline(never)]
-fn validate_identity_pin_fields(row: &BackupRow, label: &str) -> Result<(), BackupError> {
-    for col in ["identity_trust_domain", "user_id"] {
-        let _ = require_string(row, col, label)?;
+fn validate_identity_pin_fields(pins: &AnchorTable, row: &BackupRow) -> Result<(), BackupError> {
+    for column in ["identity_trust_domain", "user_id"] {
+        pins.text(row, column)?;
     }
-    if require_positive_integer(row, "format_version", label)? != 1 {
-        return Err(unsupported_field(label, "format_version"));
+    if pins.positive(row, "format_version")? != 1 {
+        return Err(pins.unsupported_value("format_version"));
     }
-    for (col, expected) in [
+    for (column, expected) in [
         ("signing_suite", "ML-DSA-87"),
         ("encapsulation_suite", "ML-KEM-1024"),
     ] {
-        if require_string(row, col, label)? != expected {
-            return Err(unsupported_field(label, col));
+        if pins.text(row, column)? != expected {
+            return Err(pins.unsupported_value(column));
         }
     }
-    for (pk, fp) in [
+    for (key, fingerprint) in [
         ("signing_public_key", "signing_key_fingerprint"),
         ("encapsulation_public_key", "encapsulation_key_fingerprint"),
     ] {
-        let _ = require_string(row, pk, label)?;
-        let _ = require_hash(row, fp, label)?;
+        pins.text(row, key)?;
+        pins.hash(row, fingerprint)?;
     }
-    let _ = require_timestamp_ms(row, "first_seen_at", label)?;
+    pins.time_ms(row, "first_seen_at")?;
     Ok(())
-}
-
-fn validate_identity_pin_row(row: &BackupRow) -> Result<(), BackupError> {
-    validate_identity_pin_fields(row, IDENTITY_PIN_LABEL)?;
-    if IdentityPinProvenance::parse(require_string(row, "provenance", IDENTITY_PIN_LABEL)?)
-        .is_none()
-    {
-        return Err(unsupported_field(IDENTITY_PIN_LABEL, "provenance"));
-    }
-    Ok(())
-}
-
-fn validate_org_identity_pin_row(row: &BackupRow) -> Result<(), BackupError> {
-    let _ = require_string(row, "organization_id", ORG_IDENTITY_PIN_LABEL)?;
-    validate_identity_pin_fields(row, ORG_IDENTITY_PIN_LABEL)
 }
 
 #[inline(never)]
@@ -174,18 +170,8 @@ pub fn merge_trusted_identity_pins(
     let Some(template) = current.or(restored) else {
         return Ok(None);
     };
-    let read_rows = |table| {
-        read_scoped_backup_rows(
-            table,
-            IDENTITY_PIN_TABLE,
-            IDENTITY_PIN_LABEL,
-            IDENTITY_PIN_COLUMNS,
-            &["identity_trust_domain", "user_id"],
-            validate_identity_pin_row,
-        )
-    };
 
-    let mut current_rows = read_rows(current)?;
+    let mut current_rows = PINS.rows(current)?;
     let mut verified_keys = StringSet::new();
     for row in current_rows.values() {
         if matches!(col_str(row, "provenance"), "link" | "self") {
@@ -195,7 +181,7 @@ pub fn merge_trusted_identity_pins(
             ]));
         }
     }
-    for (key, restored_row) in read_rows(restored)?.into_entries() {
+    for (key, restored_row) in PINS.rows(restored)?.into_entries() {
         let restored_observed = col_str(&restored_row, "provenance") == FROM_A_FILE;
         let domain = col_str(&restored_row, "identity_trust_domain");
         let signing_key = col_str(&restored_row, "signing_key_fingerprint");
@@ -236,7 +222,7 @@ pub fn merge_trusted_identity_pins(
     )))
 }
 
-pub(super) fn col_str<'a>(row: &'a BackupRow, col: &str) -> &'a str {
+fn col_str<'a>(row: &'a BackupRow, col: &str) -> &'a str {
     match row.get(col) {
         Some(BackupSqlValue::String(s)) => s.as_str(),
         _ => "",
@@ -352,19 +338,9 @@ pub fn merge_organization_observed_identity_pins(
     let Some(template) = current.or(restored) else {
         return Ok(None);
     };
-    let read_rows = |table| {
-        read_scoped_backup_rows(
-            table,
-            ORG_IDENTITY_PIN_TABLE,
-            ORG_IDENTITY_PIN_LABEL,
-            ORG_IDENTITY_PIN_COLUMNS,
-            &["identity_trust_domain", "organization_id", "user_id"],
-            validate_org_identity_pin_row,
-        )
-    };
 
-    let mut current_rows = read_rows(current)?;
-    for (key, restored_row) in read_rows(restored)?.into_entries() {
+    let mut current_rows = ORG_PINS.rows(current)?;
+    for (key, restored_row) in ORG_PINS.rows(restored)?.into_entries() {
         if org_pin_superseded_by_global(
             merged_global_pins,
             &restored_row,

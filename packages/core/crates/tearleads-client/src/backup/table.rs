@@ -3,10 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_core::canonical::{CanonicalJson, StringSet};
 use tearleads_core::dates::{days_in_month, ymd_to_unix_days};
-
-use super::BackupError;
 
 /// SQL scalar value stored in a `.tbu` backup table row.
 #[derive(Debug, Clone, PartialEq)]
@@ -116,59 +113,6 @@ impl ScopeRowMap {
 }
 
 pub use super::device_tables::is_security_anchor_table_name;
-
-pub(crate) fn require_string<'a>(
-    row: &'a BackupRow,
-    column: &str,
-    label: &str,
-) -> Result<&'a str, BackupError> {
-    match row.get(column) {
-        Some(BackupSqlValue::String(text)) if !text.trim().is_empty() => Ok(text.as_str()),
-        _ => Err(BackupError::invalid(format!(
-            "{label} backup has an invalid {column} value"
-        ))),
-    }
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub(crate) fn require_positive_integer(
-    row: &BackupRow,
-    column: &str,
-    label: &str,
-) -> Result<u64, BackupError> {
-    const MAX_SAFE_INT_F64: f64 = 9_007_199_254_740_991.0;
-    match row.get(column) {
-        Some(BackupSqlValue::Number(value))
-            if value.is_finite()
-                && value.fract() == 0.0
-                && *value >= 1.0
-                && *value <= MAX_SAFE_INT_F64 =>
-        {
-            Ok(*value as u64)
-        }
-        _ => Err(BackupError::invalid(format!(
-            "{label} backup has an invalid {column} value"
-        ))),
-    }
-}
-
-pub(crate) fn require_hash<'a>(
-    row: &'a BackupRow,
-    column: &str,
-    label: &str,
-) -> Result<&'a str, BackupError> {
-    let value = require_string(row, column, label)?;
-    let valid_hex = value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-    if !valid_hex {
-        return Err(BackupError::invalid(format!(
-            "{label} backup has an invalid {column} value"
-        )));
-    }
-    Ok(value)
-}
 
 fn parse_ascii_digits(bytes: &[u8]) -> Option<u32> {
     if bytes.is_empty() {
@@ -288,51 +232,6 @@ pub fn is_canonical_iso_timestamp(value: &str) -> bool {
         && parse_iso_timestamp_ms(value).is_some()
 }
 
-pub(crate) fn require_timestamp_ms(
-    row: &BackupRow,
-    column: &str,
-    label: &str,
-) -> Result<i64, BackupError> {
-    let value = require_string(row, column, label)?;
-    parse_iso_timestamp_ms(value).ok_or_else(|| {
-        BackupError::invalid(format!("{label} backup has an invalid {column} value"))
-    })
-}
-
-pub(crate) fn validate_backup_table_columns(
-    table: &BackupTable,
-    table_name: &str,
-    label: &str,
-    required_columns: &[&str],
-) -> Result<(), BackupError> {
-    if table.name != table_name {
-        return Err(BackupError::invalid(format!(
-            "{label} backup table name is invalid"
-        )));
-    }
-    let exact: tearleads_core::canonical::StringSet =
-        table.columns.iter().map(String::as_str).collect();
-    let folded: StringSet = tearleads_core::canonical::StringSet::from_iter(
-        table
-            .columns
-            .iter()
-            .map(|column| column.to_ascii_lowercase()),
-    );
-    if exact.len() != table.columns.len() || folded.len() != table.columns.len() {
-        return Err(BackupError::invalid(format!(
-            "{label} backup columns are invalid"
-        )));
-    }
-    for &column in required_columns {
-        if !exact.contains(column) {
-            return Err(BackupError::invalid(format!(
-                "{label} backup is missing the {column} column"
-            )));
-        }
-    }
-    Ok(())
-}
-
 #[must_use]
 pub(crate) fn project_backup_row(
     columns: &[String],
@@ -350,48 +249,6 @@ pub(crate) fn project_backup_row(
         }
     }
     BackupRow { fields }
-}
-
-#[inline(never)]
-pub(crate) fn map_backup_rows_by_scope(
-    table: &BackupTable,
-    label: &str,
-    scope_columns: &[&str],
-    validate_row: fn(&BackupRow) -> Result<(), BackupError>,
-) -> Result<ScopeRowMap, BackupError> {
-    let mut map = ScopeRowMap::default();
-    for row in &table.rows {
-        validate_row(row)?;
-        let mut scope_items = Vec::with_capacity(scope_columns.len());
-        for &column in scope_columns {
-            let text = require_string(row, column, label)?;
-            scope_items.push(CanonicalJson::from(text));
-        }
-        let key = CanonicalJson::Array(scope_items).to_canonical_string();
-        if map.contains_key(&key) {
-            return Err(BackupError::invalid(format!(
-                "{label} backup contains a duplicate scope"
-            )));
-        }
-        map.insert(key, row.clone());
-    }
-    Ok(map)
-}
-
-#[inline(never)]
-pub(crate) fn read_scoped_backup_rows(
-    table: Option<&BackupTable>,
-    table_name: &str,
-    label: &str,
-    columns: &[&str],
-    key_columns: &[&str],
-    validate: fn(&BackupRow) -> Result<(), BackupError>,
-) -> Result<ScopeRowMap, BackupError> {
-    let Some(table) = table else {
-        return Ok(ScopeRowMap::default());
-    };
-    validate_backup_table_columns(table, table_name, label, columns)?;
-    map_backup_rows_by_scope(table, label, key_columns, validate)
 }
 
 #[inline(never)]

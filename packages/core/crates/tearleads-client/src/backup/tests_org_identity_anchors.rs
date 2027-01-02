@@ -2,34 +2,6 @@ use super::anchors_pins::{merge_organization_observed_identity_pins, merge_trust
 use super::table::BackupRow;
 use super::tests_anchors::{make_row, make_table, num_val, str_val};
 
-const ORG_PIN_COLS: &[&str] = &[
-    "identity_trust_domain",
-    "organization_id",
-    "user_id",
-    "format_version",
-    "signing_suite",
-    "signing_public_key",
-    "signing_key_fingerprint",
-    "encapsulation_suite",
-    "encapsulation_public_key",
-    "encapsulation_key_fingerprint",
-    "first_seen_at",
-];
-
-const GLOBAL_PIN_COLS: &[&str] = &[
-    "identity_trust_domain",
-    "user_id",
-    "format_version",
-    "signing_suite",
-    "signing_public_key",
-    "signing_key_fingerprint",
-    "encapsulation_suite",
-    "encapsulation_public_key",
-    "encapsulation_key_fingerprint",
-    "first_seen_at",
-    "provenance",
-];
-
 fn pin_row(
     org: Option<&str>,
     prov: Option<&str>,
@@ -70,7 +42,6 @@ fn global_pin_row(user: &str, sig_pk: &str, sig_fp: &str, enc_fp: &str, prov: &s
 fn org_tbl(org: &str, user: &str, pk: &str, fp: &str, enc_fp: &str) -> super::table::BackupTable {
     make_table(
         "organization_observed_identity_pins",
-        ORG_PIN_COLS,
         vec![org_pin_row(org, user, pk, fp, enc_fp)],
     )
 }
@@ -84,7 +55,6 @@ fn global_tbl(
 ) -> super::table::BackupTable {
     make_table(
         "trusted_user_identity_pins",
-        GLOBAL_PIN_COLS,
         vec![global_pin_row(user, pk, fp, enc_fp, prov)],
     )
 }
