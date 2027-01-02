@@ -3,7 +3,9 @@
 
 use loro::LoroDoc;
 use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
-use tearleads_core::keying::document::peer_claim::peer_claim_metadata_key;
+use tearleads_core::keying::document::peer_claim::{
+    parse_signed_document_peer_claim, peer_claim_metadata_key,
+};
 
 use super::session_fixture::{CREATED_AT, EditingDevice, TestResult};
 use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
@@ -21,12 +23,16 @@ const SYSTEM_SLOT: &str = "sys_v1_contacts";
 
 /// A root with a folder in it that the server knows, and that has no icon.
 fn device_with_folder(access: &str) -> TestResult<EditingDevice> {
+    device_with(access, Some("meta-folder"))
+}
+
+fn device_with(access: &str, metadata_document_id: Option<&str>) -> TestResult<EditingDevice> {
     let mut device = EditingDevice::new("folder-metadata", 61, &["root"])?;
     upsert_container(
         &mut device.conn,
         &ContainerRecord {
             parent_id: Some("root".to_owned()),
-            metadata_document_id: Some("meta-folder".to_owned()),
+            metadata_document_id: metadata_document_id.map(str::to_owned),
             system_slot: Some(SYSTEM_SLOT.to_owned()),
             display_name: Some("Plans".to_owned()),
             effective_access_level: access.to_owned(),
@@ -34,6 +40,11 @@ fn device_with_folder(access: &str) -> TestResult<EditingDevice> {
         },
     )?;
     Ok(device)
+}
+
+fn signer_with(seed: u8) -> PeerClaimSigner {
+    let uuid = "11111111-1111-4111-8111-111111111111";
+    peer_claim_signer(seed, "alice", uuid, &"a".repeat(64))
 }
 
 /// The writer of `device` in the metadata of the folder.
@@ -77,15 +88,21 @@ fn metadata_of(device: &mut EditingDevice) -> TestResult<LoroDoc> {
     Ok(stored.doc)
 }
 
-/// How many peers say in the folder's metadata document which device they are.
-fn claims(device: &mut EditingDevice) -> TestResult<usize> {
+/// The document and the user of each claim in the folder's metadata document.
+fn claims(device: &mut EditingDevice) -> TestResult<Vec<(String, String)>> {
     let doc = metadata_of(device)?;
     let metadata = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
-    let peers = doc.oplog_vv();
-    Ok(peers
-        .iter()
-        .filter(|(peer, _)| metadata.get(&peer_claim_metadata_key(**peer)).is_some())
-        .count())
+    let mut claims = Vec::new();
+    for peer in doc.oplog_vv().keys() {
+        if let Some(stored) = metadata.get(&peer_claim_metadata_key(*peer)) {
+            let json = stored.into_value().map_err(|_| "not a value")?;
+            let text = json.as_string().ok_or("not a text")?;
+            let claim = parse_signed_document_peer_claim(text)?.payload;
+            assert_eq!(claim.peer_id, peer.to_string());
+            claims.push((claim.document_id, claim.author_user_id));
+        }
+    }
+    Ok(claims)
 }
 
 #[test]
@@ -176,15 +193,36 @@ fn every_change_of_a_folder_says_which_device_made_it() -> TestResult {
             ensure_system_container(&mut it.conn, &mut it.rng, &input, signer).map(drop)
         }),
     ];
-    let uuid = "11111111-1111-4111-8111-111111111111";
-    let signer = peer_claim_signer(7, "alice", uuid, &"a".repeat(64));
+    let signer = signer_with(7);
     for (what, change) in changes {
-        for (claim_signer, expected) in [(Some(&signer), 1), (None, 0)] {
-            let mut device = device_with_folder("write")?;
-            let writer = writer_of(&mut device, &signer)?;
-            change(&mut device, &writer, claim_signer)?;
-            assert_eq!(claims(&mut device)?, expected, "{what}");
-        }
+        let mut device = device_with_folder("write")?;
+        let writer = writer_of(&mut device, &signer)?;
+        change(&mut device, &writer, Some(&signer))?;
+        let expected = [("meta-folder".to_owned(), "alice".to_owned())];
+        assert_eq!(claims(&mut device)?, expected, "{what}");
+
+        let mut device = device_with_folder("write")?;
+        change(&mut device, &writer, None)?;
+        assert_eq!(claims(&mut device)?, [], "{what}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_is_saved_without_a_claim_that_would_not_hold() -> TestResult {
+    let signer = signer_with(7);
+    for (what, metadata_document_id, writer_key) in [
+        ("another key", Some("meta-folder"), signer_with(8)),
+        ("no metadata document", None, signer_with(7)),
+    ] {
+        let mut device = device_with("write", metadata_document_id)?;
+        let writer = writer_of(&mut device, &writer_key)?;
+        let (conn, rng) = (&mut device.conn, &mut device.rng);
+        let renamed =
+            rename_container(conn, rng, "folder", "Budget", &writer, Some(&signer), LATER)?;
+        assert_eq!(renamed.name, "Budget", "{what}");
+        assert_eq!(metadata_of(&mut device)?.len_ops(), 2, "{what}");
+        assert_eq!(claims(&mut device)?, [], "{what}");
     }
     Ok(())
 }
