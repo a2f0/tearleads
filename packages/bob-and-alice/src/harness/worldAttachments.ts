@@ -145,16 +145,16 @@ export async function expectFiles(
     }
     const store = await openPrepared(world, device, document);
     // Null until they could be read, which is not the same as none.
-    let held: readonly HeldFile[] | null = null;
+    const held: { files: readonly HeldFile[] | null } = { files: null };
     await pullUntil(
       store,
       async () => {
-        held = await heldFiles(device, store);
-        return Bun.deepEquals(held, files);
+        held.files = await heldFiles(device, store);
+        return Bun.deepEquals(held.files, files);
       },
       "the files",
     ).catch(() => undefined);
-    expect({ device: device.label, files: held }).toEqual({
+    expect({ device: device.label, files: held.files }).toEqual({
       device: device.label,
       files: [...files],
     });

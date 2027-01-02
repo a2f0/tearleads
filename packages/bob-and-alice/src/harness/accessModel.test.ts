@@ -65,6 +65,8 @@ test("a purge takes a folder with all that is nowhere else", () => {
     () => model.purgeDocument("inside"),
     () => model.linkDocument("inside", "elsewhere"),
     () => model.unlinkDocument("inside", "elsewhere"),
+    () => model.attachFile("inside", { name: "late", text: "" }),
+    () => model.detachFile("inside", "late"),
   ]) {
     expect(change).toThrow("is purged already");
   }
