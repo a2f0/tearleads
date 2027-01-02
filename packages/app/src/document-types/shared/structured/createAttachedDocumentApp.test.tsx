@@ -33,6 +33,7 @@ function OwnerFields(params: StructuredDocumentFieldsProps<Fields>) {
 
 function renderFields(
   overrides: Partial<AttachedStructuredDocument<Fields>> = {},
+  Fields = OwnerFields,
 ) {
   const writes: unknown[] = [];
   let toggles = 0;
@@ -52,7 +53,7 @@ function renderFields(
           },
           ...overrides,
         }}
-        Fields={OwnerFields}
+        Fields={Fields}
         kind="passport"
       />
     </WithWindowToolbar>,
@@ -92,6 +93,20 @@ test("a document that cannot be written is only read, with its toggle disabled",
 
   expect(view.queryByRole("textbox")).toBeNull();
   expect(isToolbarToggleDisabled(view)).toBe(true);
+});
+
+test("an edit that arrives once the document is read-only is not written", () => {
+  const LateEdit = ({ onChange }: StructuredDocumentFieldsProps<Fields>) => (
+    <button type="button" onClick={() => onChange({ owner: "Grace" })}>
+      Edit late
+    </button>
+  );
+  for (const canWrite of [true, false]) {
+    const { view, writes } = renderFields({ canWrite }, LateEdit);
+    fireEvent.click(view.getByRole("button", { name: "Edit late" }));
+    expect(writes).toHaveLength(canWrite ? 1 : 0);
+    view.unmount();
+  }
 });
 
 test("a document that is still loading cannot be edited yet", () => {

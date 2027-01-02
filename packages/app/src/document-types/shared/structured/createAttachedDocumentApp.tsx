@@ -47,7 +47,10 @@ export function AttachedDocumentFields<Fields extends FieldValues>(params: {
       disabled={disabled}
       fields={doc.fields}
       isEditing={isEditing && canWrite}
-      onChange={(patch) => doc.setStructuredFields(kind, patch)}
+      onChange={(patch) => {
+        // A late edit must not reach a document that became read-only.
+        if (canWrite) void doc.setStructuredFields(kind, patch);
+      }}
       ready={ready}
     />
   );
