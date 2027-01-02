@@ -6,10 +6,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest};
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
-use tearleads_client::repos::document_runtime::{
-    get_document_attachment_repair_requested, list_document_attachment_repairs_requested,
-    mark_document_attachment_repair_requested,
-};
+use tearleads_client::repos::document_runtime::get_document_attachment_repair_requested;
 use tearleads_client::repos::documents::{DocumentSyncFailure, get_document};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_core::canonical::StringSet;
@@ -20,10 +17,11 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::sync::tests::sync_realtime_tests::MockWs;
-use crate::test_support::seed_container;
+use crate::test_support::{seed_container, step_deps};
 
 use super::repair_tests::{
-    BROKEN_BINDING, BROKEN_BLOB, PAYLOAD, broken_listing, dummy_summary, run_broken_repair_pass,
+    BROKEN_BINDING, BROKEN_BLOB, PAYLOAD, assert_repaired_by_next_pass, broken_listing,
+    dummy_summary, durable_repairs, mark_durable_repair, run_broken_repair_pass,
     run_part_put_status_pass, run_repair_pass, seed_held_slot, writable_repair_note,
 };
 use super::{CLOCK, replace_loro_slots};
@@ -33,9 +31,7 @@ use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor_attach::execute_attachment_sync;
 use crate::sync::steps::attach::step_attach::AttachmentSyncStepMachine;
 use crate::sync::steps::doc::step_doc_refused_fixtures::Note;
-use crate::sync::steps::step_http::{
-    ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
-};
+use crate::sync::steps::step_http::{StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::transport::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
 use crate::sync::transport::http::SessionContext;
 
@@ -57,20 +53,6 @@ fn new_test_engine(note: &Note) -> SyncEngine {
         .unwrap();
     engine.load_organization_pauses(StringSet::new());
     engine
-}
-
-fn durable_repairs(note: &mut Note) -> Vec<(String, String)> {
-    list_document_attachment_repairs_requested(&mut note.device.storage, "documents", 10).unwrap()
-}
-
-fn mark_durable_repair(note: &mut Note, token: &str) {
-    mark_document_attachment_repair_requested(
-        &mut note.device.storage,
-        "documents",
-        note.device.local_id,
-        token,
-    )
-    .unwrap();
 }
 
 fn run_stage_error_pass(
@@ -146,11 +128,7 @@ fn part_put_403_re_verifies_access_and_retries_next_pass() {
     );
     assert_eq!(durable_repairs(&mut note).len(), 1);
 
-    let pass2 = run_broken_repair_pass(&mut note, &mut blobs, &proj);
-    pass2.result.unwrap();
-    assert!(!pass2.needs_retry);
-    assert_eq!(pass2.bind_posts, 1);
-    assert_eq!(durable_repairs(&mut note), Vec::<(String, String)>::new());
+    assert_repaired_by_next_pass(&mut note, &mut blobs, &proj);
 }
 
 #[test]
@@ -425,11 +403,7 @@ fn two_factor_required_during_repair_preserves_durable_obligation() {
     assert_eq!(durable_repairs(&mut note).len(), 1);
 
     // 3. Once 2FA is satisfied, the next pass repairs and clears the durable request.
-    let pass3 = run_broken_repair_pass(&mut note, &mut blobs, &proj);
-    pass3.result.unwrap();
-    assert!(!pass3.needs_retry);
-    assert_eq!(pass3.bind_posts, 1);
-    assert_eq!(durable_repairs(&mut note), Vec::<(String, String)>::new());
+    assert_repaired_by_next_pass(&mut note, &mut blobs, &proj);
 }
 
 #[test]
@@ -446,20 +420,20 @@ fn concurrent_remark_during_inflight_repair_is_not_cleared_by_cas() {
     let mut incoming = None;
     let mut remarked = false;
     loop {
-        let mut deps = StepRuntimeDeps::<ConcreteStepPorts<_, PureRustBulkCrypto, SplitMixRng>> {
-            exec: &mut note.device.exec,
-            storage: &mut note.device.storage,
+        let mut deps = StepRuntimeDeps {
             blob_store: Some(&mut blobs),
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env: StepHttpEnv {
-                api_origin: "https://api.tearleads.test",
-                bearer_token: Some("tok-1"),
-                now_iso: SIGNED_AT,
-                now_ms: CLOCK.0,
-            },
+            ..step_deps(
+                &mut note.device.exec,
+                &mut note.device.storage,
+                &mut rng,
+                &mut held,
+                StepHttpEnv {
+                    api_origin: "https://api.tearleads.test",
+                    bearer_token: Some("tok-1"),
+                    now_iso: SIGNED_AT,
+                    now_ms: CLOCK.0,
+                },
+            )
         };
         match machine.step(&mut deps, incoming.take()).unwrap() {
             SyncStepProgress::Done(()) => break,

@@ -38,9 +38,11 @@ export async function fillTextbox(
   await waitFor(() => expect(input.value).toBe(value));
 }
 
-/** The text of the read-only row under that label, the label included. */
+/** The text of the read-only field or row under that label, the label included. */
 export function getReadRowText(panel: ExplorerPanel, label: string) {
-  return panel.getByText(label).closest(".mini-app-row")?.textContent;
+  return panel
+    .getByText(label)
+    .closest(".structured-document-read-field, .mini-app-row")?.textContent;
 }
 
 /**

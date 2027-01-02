@@ -43,19 +43,15 @@ pub(in crate::sync) fn list_holds_known_to<S: StoragePort + ?Sized>(
     query: &ProjectionTarget,
     now_iso: &str,
 ) -> Result<Vec<ContainerDocumentTombstoneHold>, RepoError> {
-    let (first, along) = match query {
-        ProjectionTarget::Document(id) => (id, &[][..]),
-        ProjectionTarget::DocumentBatch {
-            primary_id,
-            extra_ids,
-        } => (primary_id, extra_ids.as_slice()),
-        ProjectionTarget::Container(_)
-        | ProjectionTarget::DeletedContainer(_)
-        | ProjectionTarget::ContainerBatch { .. }
-        | ProjectionTarget::ContainerMetadata { .. } => return Ok(Vec::new()),
+    let ProjectionTarget::Documents {
+        primary_id,
+        extra_ids,
+    } = query
+    else {
+        return Ok(Vec::new());
     };
     let mut known = Vec::new();
-    for id in std::iter::once(first).chain(along) {
+    for id in std::iter::once(primary_id).chain(extra_ids) {
         known.extend(list_known_holds(storage, id, now_iso)?);
     }
     Ok(known)

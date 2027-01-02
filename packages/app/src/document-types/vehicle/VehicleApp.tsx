@@ -8,7 +8,7 @@ import {
   vehicleDocumentProjectorDefinition,
 } from "@tearleads/app-domain/document-types/vehicle/vehicleDocumentDefinition";
 import { VEHICLE_SERVICE_LOG } from "@tearleads/app-domain/document-types/vehicle/vehicleServiceLog";
-import { useContext, useId, useMemo } from "react";
+import { type ReactNode, useContext, useId, useMemo } from "react";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import { DocumentAvatar } from "../shared/avatar/DocumentAvatar";
@@ -18,44 +18,55 @@ import { RowLogDocument } from "../shared/RowLogDocument";
 import {
   StructuredDocument,
   StructuredDocumentField,
-  StructuredDocumentFields,
-  StructuredDocumentReadFields,
 } from "../shared/structured/StructuredDocument";
+import { StructuredDocumentFieldSheet } from "../shared/structured/StructuredDocumentFieldSheet";
+import type { StructuredDocumentLayout } from "../shared/structured/structuredDocumentLayout";
 import { useStructuredDocumentAttachments } from "../shared/structured/useAttachedStructuredDocument";
 import { useTrackerDocument } from "../shared/tracker/useTrackerDocument";
+
+type VehicleFieldKey = keyof VehicleDocumentFields;
+
+const VEHICLE_LAYOUT: StructuredDocumentLayout<VehicleFieldKey> = {
+  sections: [
+    { fields: ["year", "make", "model", "vin"], title: "Vehicle" },
+    {
+      fields: ["licensePlate", "registrationRegion", "expirationDate"],
+      title: "Registration",
+    },
+    {
+      fields: ["purchaseDate", "purchasePrice", "purchaseCurrency", "seller"],
+      title: "Purchase",
+    },
+  ],
+};
 
 /** The vehicle's own fields, read or edited. */
 export function VehicleFields(params: {
   disabled: boolean;
   fields: VehicleDocumentFields;
   isEditing: boolean;
+  leading?: ReactNode;
   onChange: (patch: Partial<VehicleDocumentFields>) => void;
   ready: boolean;
 }) {
-  const { disabled, fields, isEditing, onChange, ready } = params;
+  const { disabled, fields, isEditing, leading, onChange, ready } = params;
   const id = useId();
 
-  if (!isEditing) {
-    return (
-      <StructuredDocumentReadFields
-        fields={VEHICLE_FIELDS.map((field) => ({
-          fieldKey: field.key,
-          label: field.label,
-          value: fields[field.key],
-        }))}
-      />
-    );
-  }
-
   return (
-    <StructuredDocumentFields>
-      {VEHICLE_FIELDS.map((field) => {
+    <StructuredDocumentFieldSheet
+      getKey={(field) => field.key}
+      isEditing={isEditing}
+      items={VEHICLE_FIELDS}
+      layout={VEHICLE_LAYOUT}
+      leading={leading}
+      renderEditField={(field, span) => {
         const inputId = `${id}-${field.key}`;
         return (
           <StructuredDocumentField
             key={field.key}
             inputId={inputId}
             label={field.label}
+            span={span}
           >
             <input
               id={inputId}
@@ -83,8 +94,14 @@ export function VehicleFields(params: {
             />
           </StructuredDocumentField>
         );
+      }}
+      renderReadField={(field, span) => ({
+        fieldKey: field.key,
+        label: field.label,
+        span,
+        value: fields[field.key],
       })}
-    </StructuredDocumentFields>
+    />
   );
 }
 
@@ -114,19 +131,20 @@ function Vehicle(params: {
     ready: tracker.ready,
   };
 
+  const avatar = (
+    <DocumentAvatar
+      blobStore={infra.blobStore}
+      definition={vehicleDocumentProjectorDefinition}
+      displayName={
+        [fields.make, fields.model].filter(Boolean).join(" ") || "Vehicle"
+      }
+      imageUrlBySlotId={slotsProps.imageUrlBySlotId}
+      isEditing={tracker.isEditing}
+    />
+  );
+
   return (
     <StructuredDocument
-      leading={
-        <DocumentAvatar
-          blobStore={infra.blobStore}
-          definition={vehicleDocumentProjectorDefinition}
-          displayName={
-            [fields.make, fields.model].filter(Boolean).join(" ") || "Vehicle"
-          }
-          imageUrlBySlotId={slotsProps.imageUrlBySlotId}
-          isEditing={tracker.isEditing}
-        />
-      }
       attachments={
         <DocumentAttachmentSlots
           {...slotsProps}
@@ -145,14 +163,12 @@ function Vehicle(params: {
         <RowLogDocument
           definition={VEHICLE_SERVICE_LOG}
           editActionId="vehicle-toggle-edit"
-          readSummary={
-            <VehicleFields {...fieldProps} disabled isEditing={false} />
-          }
-          renderEditFields={(controlsDisabled) => (
+          renderFields={({ controlsDisabled, isEditing }) => (
             <VehicleFields
               {...fieldProps}
-              disabled={controlsDisabled}
-              isEditing
+              disabled={isEditing ? controlsDisabled : true}
+              isEditing={isEditing}
+              leading={avatar}
             />
           )}
           tracker={tracker}

@@ -2,10 +2,17 @@
 #![allow(clippy::unwrap_used)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpHeader, HttpPort, HttpResponse};
+use tearleads_client::ports::{HttpHeader, HttpPort, HttpResponse, RngPort, StoragePort};
+use tearleads_sqlite::NativeSqliteConnection;
 
-use super::FixedClock;
+use super::{FixedClock, TestRng};
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::projections_wire::{
+    HeldProjectionCitations, decode_document_writer_projections_batch,
+};
+use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
 
 /// An answer of the API, with the header that names its version.
 pub(crate) fn raw_resp(status: u16, body: Vec<u8>) -> HttpResponse {
@@ -102,5 +109,40 @@ impl<'a> SyncPage<'a> {
             },
             "updates": self.updates,
         })
+    }
+}
+
+/// The projection of `document_id` in `answer` to a query for it alone.
+pub(crate) fn served_document(
+    answer: &Value,
+    document_id: &str,
+    held: &HeldProjectionCitations,
+) -> Value {
+    let ids = [document_id.to_owned()];
+    let batch = decode_document_writer_projections_batch(answer, &ids, held).unwrap();
+    let (_, projection) = batch.results.into_iter().next().unwrap().into_answer();
+    projection.unwrap()
+}
+
+/// What a step works with that reads no files, and with no document open.
+pub(crate) type TestStepDeps<'a, S = NativeSqliteConnection, R = TestRng> =
+    StepRuntimeDeps<'a, ConcreteStepPorts<S, PureRustBulkCrypto, R>>;
+
+pub(crate) fn step_deps<'a, S: StoragePort, R: RngPort>(
+    exec: &'a mut DefaultSyncLaneExecutor,
+    storage: &'a mut S,
+    rng: &'a mut R,
+    held_citations: &'a mut HeldProjectionCitations,
+    env: StepHttpEnv<'a>,
+) -> TestStepDeps<'a, S, R> {
+    StepRuntimeDeps {
+        exec,
+        storage,
+        blob_store: None,
+        crypto: &PureRustBulkCrypto,
+        rng,
+        held_citations,
+        editing_sessions: None,
+        env,
     }
 }

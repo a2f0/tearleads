@@ -44,11 +44,10 @@ invalidation between move steps, and reuse when a document returns to an earlier
 destination. The route regression covers link, unlink, and relink at an
 unchanged KEK epoch, including a conflicting active wrap that must still return
 409.
-[`moveAttachmentCache.test.ts`](../../../packages/api/src/routes/documents/moveAttachmentCache.test.ts)
-additionally exercises a warm
-[`ApiClient`](../../../packages/api-client/src/ApiClient.ts) against the real API:
-link commits a destination envelope and unlink must retain that exact envelope
-on the first attempt. Disabling cache invalidation gives the model the same
+[`moveAttachment.test.ts`](../../../packages/api/src/routes/documents/moveAttachment.test.ts)
+additionally moves an attachment through the real API: link commits a
+destination envelope, the next listing serves it, and unlink retains that exact
+envelope. Disabling cache invalidation gives the model the same
 pre-link cache on unlink and violates `MovePreservesCommittedEnvelopes`.
 Envelope bytes and random generation are abstracted as a conflict when a
 retained destination is missing from that cache. Mutation response failures and

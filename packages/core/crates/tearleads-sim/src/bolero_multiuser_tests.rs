@@ -9,6 +9,7 @@ use tearleads_proto::engine::v1 as pb;
 use crate::AppWorld;
 use crate::app_mutation_tests::folder_names;
 use crate::app_network::HttpDeliveryMode;
+use crate::bolero_seeds_tests::RANDOM_SCHEDULES_BY_DEFAULT;
 use crate::error::SimError;
 use crate::rng::SimRng;
 
@@ -21,7 +22,7 @@ const ALL_DEVICES: [&str; 3] = [ALICE_A, ALICE_B, BOB_A];
 fn bolero_multiuser_mutations_and_crash_at_http_steps_preserve_invariants() {
     bolero::check!()
         .with_type::<(u64, [u8; 10])>()
-        .with_iterations(6)
+        .with_iterations(RANDOM_SCHEDULES_BY_DEFAULT)
         .for_each(|(seed, schedule)| {
             let res = run_multiuser_schedule(*seed, schedule);
             assert!(
@@ -154,7 +155,7 @@ fn apply_bolero_step(
     Ok(())
 }
 
-fn run_multiuser_schedule(seed: u64, schedule: &[u8; 10]) -> Result<(), SimError> {
+pub(crate) fn run_multiuser_schedule(seed: u64, schedule: &[u8; 10]) -> Result<(), SimError> {
     let mut world = AppWorld::new(seed ^ 0x51A7_0001, &[ALICE_A, ALICE_B])?;
     let alice_root = world.root_folder_id()?;
     let bob_uid = world.add_member_user(&[BOB_A])?;

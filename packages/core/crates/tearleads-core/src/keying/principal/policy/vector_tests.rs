@@ -2,11 +2,8 @@
 //! the core replaced it.
 
 use super::super::*;
-use crate::encode_lower_hex;
-use crate::hash::sha256_bytes;
-use crate::keying::limits::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SIGNATURE_BYTES};
 use crate::keying::principal::{PrincipalContainerGrant, PrincipalProjectionMember};
-use crate::keying::vectors::{Arguments, replay};
+use crate::keying::vectors::{Arguments, discharge, public_keys, replay};
 use crate::keying::{Draft, JsValue, KeyingResult, Obligations, refuse_error};
 
 fn member<'t>(member: &PrincipalProjectionMember<'t>) -> Draft<'t> {
@@ -39,57 +36,6 @@ fn grants<'t>(entry: &PolicyChainEntry<'t>) -> Draft<'t> {
         panic!("expected inline grants");
     };
     Draft::Array(grants.iter().map(grant).collect())
-}
-
-/// Stands in for the signature mathematics, as the vector test's stand-in
-/// does: a signature or key of the wrong length is refused unasked, and
-/// every other signature verifies or does not as `signatures_verify` says.
-fn discharge<'t>(obligations: &Obligations, signatures_verify: bool) -> KeyingResult<Draft<'t>> {
-    let obligations = obligations.as_slice();
-    let asked: Vec<Draft<'t>> = obligations
-        .iter()
-        .filter(|obligation| {
-            obligation.signature.len() == ML_DSA87_SIGNATURE_BYTES
-                && obligation.public_key.len() == ML_DSA87_PUBLIC_KEY_BYTES
-        })
-        .map(|obligation| {
-            Draft::object([
-                (
-                    "messageHash",
-                    encode_lower_hex(&sha256_bytes(&obligation.message)).into(),
-                ),
-                (
-                    "signatureBytes",
-                    u32::try_from(obligation.signature.len()).unwrap().into(),
-                ),
-                (
-                    "publicKeyBytes",
-                    u32::try_from(obligation.public_key.len()).unwrap().into(),
-                ),
-            ])
-        })
-        .collect();
-    if !signatures_verify || asked.len() != obligations.len() {
-        return Err(obligations.first().unwrap().failure.clone());
-    }
-    Ok(Draft::Array(asked))
-}
-
-/// The keys a vector spells as a length and the byte it is filled with.
-pub(super) fn public_keys(signers: JsValue<'_>) -> Vec<Vec<u8>> {
-    signers
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|signer| {
-            let signer = signer.as_record().unwrap();
-            let number = |field| format!("{}", signer.get(field).as_number().unwrap());
-            vec![
-                number("publicKeyFill").parse().unwrap();
-                number("publicKeyBytes").parse().unwrap()
-            ]
-        })
-        .collect()
 }
 
 /// What a vector's arguments give the verifier: `get` reads an argument,
@@ -138,9 +84,9 @@ fn verify<'t>(
     let mut obligations = Obligations::new();
     let outcome = verify_principal_policy(&input, &mut obligations);
     let asked = if obligations.as_slice().is_empty() {
-        Draft::Array(Vec::new())
+        Vec::new()
     } else {
-        discharge(&obligations, signatures_verify)?
+        discharge(obligations.as_slice(), signatures_verify)?
     };
     let chain = outcome?.entries;
     let current = chain.last().unwrap();
@@ -177,7 +123,7 @@ fn verify<'t>(
                     .collect(),
             ),
         ),
-        ("asked", asked),
+        ("asked", Draft::Array(asked)),
     ]))
 }
 

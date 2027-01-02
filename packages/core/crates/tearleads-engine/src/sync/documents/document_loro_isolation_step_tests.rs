@@ -24,7 +24,7 @@ use crate::sync::documents::document_loro_isolation_tests::{
 use crate::sync::documents::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::ids::DocumentId;
 use crate::sync::steps::doc::step_doc::{DocSyncPhase, DocumentSyncStepMachine, PassEntry};
-use crate::sync::steps::doc::step_doc_pull_dek::key_pin::tests::{make_test_exec, with_step_deps};
+use crate::sync::steps::doc::step_doc_fixtures::{lane_in, with_step_deps};
 use crate::sync::steps::doc::step_doc_verify::VerifyDocumentHistoryStepMachine;
 use crate::sync::steps::step_http::SyncStepProgress;
 use crate::sync::transport::remote_reset_clear::queue_whole_document;
@@ -158,8 +158,8 @@ fn step_machine_claims_orphan_sends_max_page_updates_1_and_verify_skips_isolatin
             "targetHash": "c".repeat(64),
         },
     });
-    let mut exec = make_test_exec().with_loro_lifetime_id("fresh-life");
-    let mut carried = make_test_exec();
+    let mut exec = lane_in("org-1", "documents").with_loro_lifetime_id("fresh-life");
+    let mut carried = lane_in("org-1", "documents");
     carried.carry_over_caches_from(&exec);
     assert_eq!(carried.loro_lifetime_id(), Some("fresh-life"));
 
@@ -208,7 +208,7 @@ fn loro_window_policy_and_lifetime_machine_enforce_hidden_failed_and_disabled_ru
 
     // Safe default policy is IsolateOnly: read windows open non-counting so
     // hosts without hidden-exit markers never void an honest update on close.
-    let mut iso_exec = make_test_exec().with_loro_lifetime_id("life-iso");
+    let mut iso_exec = lane_in("org-1", "documents").with_loro_lifetime_id("life-iso");
     assert_eq!(iso_exec.loro_window_policy(), LoroWindowPolicy::IsolateOnly);
     let w_iso = iso_exec.begin_loro_read_window(10).unwrap();
     assert!(!w_iso.as_ref().counts);
@@ -216,8 +216,9 @@ fn loro_window_policy_and_lifetime_machine_enforce_hidden_failed_and_disabled_ru
 
     // Disabled policy (CLI): opens no windows, skips orphan claiming, and
     // carries over policy even while status is still Unassigned.
-    let mut cli_exec = make_test_exec().with_loro_window_policy(LoroWindowPolicy::Disabled);
-    let mut cli_carried = make_test_exec();
+    let mut cli_exec =
+        lane_in("org-1", "documents").with_loro_window_policy(LoroWindowPolicy::Disabled);
+    let mut cli_carried = lane_in("org-1", "documents");
     cli_carried.carry_over_caches_from(&cli_exec);
     assert_eq!(cli_carried.loro_window_policy(), LoroWindowPolicy::Disabled);
     cli_exec.set_loro_lifetime_id("life-cli");
@@ -246,7 +247,7 @@ fn loro_window_policy_and_lifetime_machine_enforce_hidden_failed_and_disabled_ru
 
     // CountVisibleDeaths: first window counts, concurrent window does not,
     // and closing returns to Idle.
-    let mut vis_exec = make_test_exec()
+    let mut vis_exec = lane_in("org-1", "documents")
         .with_loro_lifetime_id("life-vis")
         .with_loro_window_policy(LoroWindowPolicy::CountVisibleDeaths);
     let w1 = vis_exec.begin_loro_read_window(20).unwrap();
@@ -261,7 +262,7 @@ fn loro_window_policy_and_lifetime_machine_enforce_hidden_failed_and_disabled_ru
     ));
 
     // carry_over_caches_from preserves CountVisibleDeaths policy and lifetime status.
-    let mut carried = make_test_exec();
+    let mut carried = lane_in("org-1", "documents");
     carried.carry_over_caches_from(&vis_exec);
     assert_eq!(
         carried.loro_window_policy(),
@@ -274,7 +275,7 @@ fn loro_window_policy_and_lifetime_machine_enforce_hidden_failed_and_disabled_ru
 fn isolate_only_claim_downgrades_foreign_counting_window_without_recording_attempts() {
     let dir = TempTestDir::new("loro-iso-no-charge");
     let mut db = open_chacha_db(&dir, "loro.db", 0x66);
-    let mut iso_exec = make_test_exec().with_loro_lifetime_id("life-iso");
+    let mut iso_exec = lane_in("org-1", "documents").with_loro_lifetime_id("life-iso");
     assert_eq!(iso_exec.loro_window_policy(), LoroWindowPolicy::IsolateOnly);
 
     // Prior CountVisibleDeaths session left a counts=true row (e.g. HiddenKill
@@ -308,7 +309,7 @@ fn isolate_only_claim_downgrades_foreign_counting_window_without_recording_attem
     );
 
     // Under CountVisibleDeaths, a confirmed visible counts=true row DOES charge 1 attempt.
-    let mut vis_exec = make_test_exec()
+    let mut vis_exec = lane_in("org-1", "documents")
         .with_loro_lifetime_id("life-vis")
         .with_loro_window_policy(LoroWindowPolicy::CountVisibleDeaths);
     seed_window(
@@ -345,7 +346,7 @@ fn verify_claims_foreign_orphan_before_sending_http() {
         r#"["u-1","u-2"]"#,
         false,
     );
-    let mut verify_exec = make_test_exec().with_loro_lifetime_id("verify-life");
+    let mut verify_exec = lane_in("org-1", "documents").with_loro_lifetime_id("verify-life");
     let mut verify = VerifyDocumentHistoryStepMachine::new("documents", "loc-unclaimed", DOC_ID);
     let verify_out =
         with_step_deps(&mut verify_exec, &mut db, |deps| verify.step(deps, None)).unwrap();

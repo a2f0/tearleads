@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   principalHistoryIndexNodes,
@@ -28,7 +27,9 @@ import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "../principalPolicyReadFixtures";
+import { followPreparedProjectionResponse } from "../projectionRouteHistory";
 import { recoverRegisteredRootKek } from "../registeredRootKek";
+import { decodeServedDocumentProjectionItem } from "../servedWriterProjection";
 import { clearAccessManifestVerificationMarkers } from "../verificationMarkers";
 import { seedLongPrincipalHistory } from "./longPrincipalHistory";
 import {
@@ -44,6 +45,25 @@ import {
 
 // Both chains really contain every version from genesis; no forged high head
 // or shortened prefix can stand in for the cold recovery availability claim.
+/** What the probe's API serves its user of the document, once it is prepared. */
+async function probeDocument(
+  probe: { readonly token: string; readonly url: URL },
+  documentId: string,
+) {
+  const response = await followPreparedProjectionResponse(() =>
+    fetch(new URL("/documents/writer-projections/query", probe.url), {
+      body: JSON.stringify({ documentIds: [documentId] }),
+      headers: {
+        Authorization: `Bearer ${probe.token}`,
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    }),
+  );
+  expect(response.status).toBe(200);
+  return decodeServedDocumentProjectionItem(await response.json());
+}
+
 export async function assertPrincipalHistoryAvailability(
   throughVersion: number,
   onProgress: (stage: string) => void = () => {},
@@ -236,16 +256,11 @@ export async function assertPrincipalHistoryAvailability(
   onProgress("revocation committed");
 
   const deniedServer = await startPrincipalHistoryProbe(removed);
-  const deniedClient = new ApiClient(deniedServer.url.origin);
-  deniedClient.setAuthToken(deniedServer.token);
   try {
-    const denied = await deniedClient.getDocumentWriterProjectionResult(
-      document.documentId,
-      { reportErrors: false },
-    );
-    expect(denied.ok).toBe(false);
-    if (denied.ok) throw new Error("Revoked reader retained document access");
-    expect(denied.status).toBe(403);
+    const denied = await probeDocument(deniedServer, document.documentId);
+    if (!("failure" in denied))
+      throw new Error("Revoked reader retained document access");
+    expect(denied.failure.status).toBe(403);
   } finally {
     await deniedServer.stop();
     onProgress(
@@ -262,14 +277,11 @@ export async function assertPrincipalHistoryAvailability(
   await db.delete(principalHistoryIndexNodes);
   clearProjectionDirectoryBindingsCache();
   const coldServer = await startPrincipalHistoryProbe(owner);
-  const coldClient = new ApiClient(coldServer.url.origin);
-  coldClient.setAuthToken(coldServer.token);
   try {
-    const projection = await coldClient.getDocumentWriterProjection(
-      document.documentId,
-    );
-    expect(projection).not.toBeNull();
-    if (!projection) throw new Error("Expected document writer projection");
+    const served = await probeDocument(coldServer, document.documentId);
+    if (!("projection" in served))
+      throw new Error("Expected document writer projection");
+    const { projection } = served;
     let pageCount = 0;
     const sources = [
       ...(projection.policyEvidence.organization
@@ -317,7 +329,6 @@ export async function assertPrincipalHistoryAvailability(
     expect(pullBody.updates.map((u) => u.id)).toContain(initialSync.updateId);
     onProgress("cold recovery complete");
   } finally {
-    coldClient.clearWriterProjectionCaches();
     await coldServer.stop();
     onProgress(`cold HTTP metrics ${JSON.stringify(coldServer.metrics)}`);
   }

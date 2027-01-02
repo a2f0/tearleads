@@ -409,9 +409,9 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
                     }
                 }
                 let of_this = if is_served_document(target, true, extra_ref) {
-                    ProjectionTarget::Document(id)
+                    ProjectionTarget::document(id)
                 } else {
-                    ProjectionTarget::Container(id)
+                    ProjectionTarget::container(id)
                 };
                 record_projection_incident(storage, &of_this, env.api_origin, &err, env.now_iso);
             }

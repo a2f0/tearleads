@@ -1,4 +1,4 @@
-import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient } from "@tearleads/client-sdk";
 import {
   type AccountDeletionStatus,
   loadEngineBillingManagementUrl,
@@ -15,7 +15,6 @@ import { capacitorNativePlatform } from "../../../host/isCapacitor";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { isSafeHttpsUrl } from "../../../utils/safeHttpsUrl";
 import { useOptionalMiniAppBusActions } from "../../shared/bus/bus";
 import { compactIdentifier } from "../sessions/IdentityManagerSessionDisplay";
@@ -35,18 +34,13 @@ function resolveNativeSubscriptionManagementFallbackUrl(): string | null {
 
 async function loadNativeManagementUrl(input: {
   readonly defaultOrganizationId: string;
-  readonly engineClient: EngineClient | null;
-  readonly tearleads: Pick<Tearleads, "organizations">;
+  readonly engineClient: EngineClient;
 }): Promise<string | null> {
   try {
-    const result = input.engineClient
-      ? await loadEngineBillingManagementUrl(
-          input.engineClient,
-          input.defaultOrganizationId,
-        )
-      : await input.tearleads.organizations.loadBillingManagementUrl(
-          input.defaultOrganizationId,
-        );
+    const result = await loadEngineBillingManagementUrl(
+      input.engineClient,
+      input.defaultOrganizationId,
+    );
     const url = result?.managementUrl ?? null;
     if (url && isSafeHttpsUrl(url)) return url;
   } catch {
@@ -60,7 +54,6 @@ function useNativeSubscriptionManagement(input: {
   readonly onNativeClosed: () => void;
 }) {
   const { deletionStatus, onNativeClosed } = input;
-  const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
   const hostConfig = useOptionalAppHostConfig();
   const { logError } = useLog();
@@ -83,17 +76,17 @@ function useNativeSubscriptionManagement(input: {
     }
     let cancelled = false;
     setManagementUrl(resolveNativeSubscriptionManagementFallbackUrl());
+    if (!engineClient) return;
     void loadNativeManagementUrl({
       defaultOrganizationId: deletionStatus.defaultOrganizationId,
       engineClient,
-      tearleads,
     }).then((resolved) => {
       if (!cancelled) setManagementUrl(resolved);
     });
     return () => {
       cancelled = true;
     };
-  }, [deletionStatus, engineClient, tearleads]);
+  }, [deletionStatus, engineClient]);
 
   const openManageSubscription = useCallback(() => {
     if (!managementUrl || !isSafeHttpsUrl(managementUrl)) return;

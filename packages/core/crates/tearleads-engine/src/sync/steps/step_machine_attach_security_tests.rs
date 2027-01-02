@@ -33,8 +33,9 @@ use crate::crdt::document_shape::{
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::test_support::json_resp;
 use crate::test_support::{
-    AttachmentBindingIds, AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
-    make_bind_ack_from_request, raw_resp, seed_document_stub, staged_pending_attachment,
+    AttachmentBindingIds, AttachmentTestFixture, TestRng, TestStepDeps, author_with_keys,
+    build_signed_attachment_summary_json, make_bind_ack_from_request, raw_resp, seed_document_stub,
+    staged_pending_attachment, step_deps,
 };
 
 use crate::sync::attachments::{
@@ -45,7 +46,6 @@ use crate::sync::hex_lower;
 use crate::sync::ids::DocumentId;
 use crate::sync::keys::crypto_blobs::md5_base64;
 use crate::sync::keys::crypto_kek::compute_container_kek_material_id;
-use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -58,9 +58,7 @@ use crate::sync::steps::attach::step_attach_hydrate_download::{
     HydrateDownloadLimits, MAX_HYDRATE_BLOB_BYTES,
 };
 use crate::sync::steps::repair::step_left_out_folder_attach_tests::upload_in_progress;
-use crate::sync::steps::step_http::{
-    ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
-};
+use crate::sync::steps::step_http::{StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 
 #[path = "sync_signer_regression_tests.rs"]
 mod signer_regression_tests;
@@ -74,36 +72,26 @@ pub(in crate::sync) const SEC_ENV: StepHttpEnv<'static> = StepHttpEnv {
     now_iso: "2026-04-07T00:00:05.000Z",
 };
 
-pub(in crate::sync) type TestDeps<'a> =
-    StepRuntimeDeps<'a, ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>>;
-
 pub(in crate::sync) fn sec_deps<'a>(
     exec: &'a mut DefaultSyncLaneExecutor,
     storage: &'a mut NativeSqliteConnection,
     blob_store: Option<&'a mut dyn BlobStorePort>,
     rng: &'a mut TestRng,
     held_citations: &'a mut HeldProjectionCitations,
-) -> TestDeps<'a> {
+) -> TestStepDeps<'a> {
     StepRuntimeDeps {
-        exec,
-        storage,
         blob_store,
-        crypto: &PureRustBulkCrypto,
-        rng,
-        held_citations,
-        editing_sessions: None,
-        env: SEC_ENV,
+        ..step_deps(exec, storage, rng, held_citations, SEC_ENV)
     }
 }
 
 pub(in crate::sync) fn fixture_exec(fx: &AttachmentTestFixture) -> DefaultSyncLaneExecutor {
-    let author = ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "user-test".to_owned(),
-        signer_device_id: "dev-test".to_owned(),
-        signer_public_key: fx.dsa_pk.clone(),
-        signer_secret_key: Zeroizing::new(fx.dsa_sk.clone()),
-    };
+    let author = author_with_keys(
+        "org-1",
+        "user-test",
+        "dev-test",
+        (fx.dsa_pk.clone(), fx.dsa_sk.clone()),
+    );
     let mut exec = DefaultSyncLaneExecutor::new(author, CallerUnwrapKeys::default(), "note", 77);
     exec.register_trusted_signer_key(
         WriterKeyIdentity::new("user-test", "dev-test", &fx.dsa_fp),

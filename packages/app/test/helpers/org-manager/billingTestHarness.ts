@@ -12,12 +12,16 @@ import {
   OPTION,
   renderBillingActions,
 } from "../billing/billingActionsTestKit";
+import {
+  type BillingAnswers,
+  stubBillingEngine,
+} from "../billing/billingEngine";
 
 export interface BillingSpyScope {
   readonly restore: () => void;
   readonly stubLog: () => [string | Error, unknown][];
-  readonly stubOrganizations: (
-    organizations: Record<string, unknown>,
+  readonly stubBilling: (
+    answers: BillingAnswers,
     online?: boolean,
   ) => [string | Error, unknown][];
 }
@@ -46,11 +50,11 @@ export function createBillingSpyScope(): BillingSpyScope {
       }
     },
     stubLog,
-    stubOrganizations(organizations, online = true) {
+    stubBilling(answers, online = true) {
       spies.push(
+        stubBillingEngine(answers),
         spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
           network: { online },
-          organizations,
         } as never),
       );
       return stubLog();

@@ -24,7 +24,7 @@ use crate::test_support::{FixedClock, TestRng};
 use crate::sync::deletions::purge_claim::fetch_and_commit_claim;
 use crate::sync::deletions::purge_types::FetchPurgeClaimContext;
 use crate::sync::deletions::purge_world::{
-    ALICE_, CAROL_, DAVE_, DEEP, OLD, Person, SUB, TRASH, World, WorldPorts, forge_signature,
+    ALICE_, CAROL_, DAVE_, DEEP, OLD, Person, SUB, TRASH, World, WorldDeps, forge_signature,
 };
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::ids::{DocumentId, OrganizationId};
@@ -340,7 +340,7 @@ fn ask_for_proof_with_sessions(
     let mut warmed = StringSet::new();
     world
         .run(|d, incoming| {
-            let mut sd: StepRuntimeDeps<'_, WorldPorts> = StepRuntimeDeps {
+            let mut sd: WorldDeps<'_> = StepRuntimeDeps {
                 exec: d.exec,
                 storage: d.storage,
                 blob_store: None,

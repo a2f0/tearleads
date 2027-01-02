@@ -19,19 +19,16 @@ test.each([
   ["failed", () => Promise.reject(new Error("500"))],
 ])(
   "a lapsed Stripe subscription needs no management request (%s mock)",
-  async (_state, loadBillingManagementUrl) => {
+  async (_state, answerManagementUrl) => {
     // The renewal webhook is late: the read path projects the lapse as
     // `disabled`, but the snapshot still names Stripe as the owner. The
     // checkout gate comes from the snapshot, so a management lookup that never
     // answers, or fails, cannot open a second checkout against the renewal.
-    const loadManagementUrl = mock(loadBillingManagementUrl);
-    const loadStripeCheckoutOptions = mock(() =>
-      Promise.resolve({ options: [OPTION] }),
-    );
+    const getManagementUrl = mock(answerManagementUrl);
+    const getStripeOptions = mock(() => ({ options: [OPTION] }));
     stubEnvironment(false, {
+      answers: { getManagementUrl, getStripeOptions },
       canCancelDirectly: true,
-      loadBillingManagementUrl: loadManagementUrl,
-      loadStripeCheckoutOptions,
       status: "disabled",
       subscriptionSource: "stripe",
     });
@@ -50,7 +47,7 @@ test.each([
         name: ORG_MANAGER_LABELS.billingCancelSubscription,
       }),
     ).toBeDefined();
-    expect(loadStripeCheckoutOptions).not.toHaveBeenCalled();
-    expect(loadManagementUrl).not.toHaveBeenCalled();
+    expect(getStripeOptions).not.toHaveBeenCalled();
+    expect(getManagementUrl).not.toHaveBeenCalled();
   },
 );

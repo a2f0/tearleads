@@ -1,21 +1,13 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
 use tearleads_client::repos::incidents::list_security_incidents;
-use tearleads_core::canonical::StringMap;
-use tearleads_core::pqc::ml_dsa87_keygen;
-use zeroize::Zeroizing;
 
-use crate::blobs::PureRustBulkCrypto;
-use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
-use crate::sync::mutations::author::ContainerMutationAuthor;
-use crate::sync::mutations::wraps::CallerUnwrapKeys;
-use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
-use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
+use crate::sync::steps::doc::step_doc_fixtures::{lane_in, with_step_deps};
 use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
 use crate::sync::steps::doc::step_doc_push::RewindAuditState;
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db, seed_document_stub};
+use crate::test_support::{TempTestDir, open_chacha_db, seed_document_stub};
 
 use super::*;
 
@@ -58,52 +50,6 @@ pub(super) fn doc_projection_with_bundle(bundle: &Value) -> Value {
         },
         "contentKeyBundle": bundle,
     })
-}
-
-pub(super) fn test_env() -> StepHttpEnv<'static> {
-    StepHttpEnv {
-        api_origin: "https://api.tearleads.test",
-        bearer_token: Some("tok-1"),
-        now_ms: 1_775_044_800_000,
-        now_iso: "2026-04-01T00:05:00.000Z",
-    }
-}
-
-pub(in crate::sync) fn make_test_exec() -> DefaultSyncLaneExecutor {
-    let (pk, sk) = ml_dsa87_keygen(&[0x55; 32]).unwrap();
-    let author = ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "u-1".to_owned(),
-        signer_device_id: "dev-1".to_owned(),
-        signer_public_key: pk,
-        signer_secret_key: Zeroizing::new(sk),
-    };
-    let caller_keys = CallerUnwrapKeys {
-        user_secret_keys_by_fingerprint: StringMap::new(),
-        group_secret_keys_by_epoch_id: StringMap::new(),
-    };
-    DefaultSyncLaneExecutor::new(author, caller_keys, "documents", 1)
-}
-
-pub(in crate::sync) fn with_step_deps<S: StoragePort, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    db: &mut S,
-    f: impl FnOnce(&mut StepRuntimeDeps<'_, ConcreteStepPorts<S, PureRustBulkCrypto, TestRng>>) -> R,
-) -> R {
-    let mut held_citations = HeldProjectionCitations::default();
-    let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(9);
-    let mut deps = StepRuntimeDeps::<ConcreteStepPorts<_, _, _>> {
-        exec,
-        storage: db,
-        blob_store: None,
-        crypto: &crypto,
-        rng: &mut rng,
-        held_citations: &mut held_citations,
-        editing_sessions: None,
-        env: test_env(),
-    };
-    f(&mut deps)
 }
 
 #[test]
@@ -209,7 +155,7 @@ fn cached_lower_epoch_projection_skips_false_rollback_and_live_rewind_audits_onc
     let epoch2_pin = bundle_json(2, "a");
     let epoch1_proj = doc_projection_with_bundle(&bundle_json(1, "1"));
     seed_doc_row(&mut db, "loc-1", Some(&epoch2_pin));
-    let mut exec = make_test_exec();
+    let mut exec = lane_in("org-1", "documents");
 
     // Cached lagging projection is dropped in favor of a live fetch.
     exec.insert_verified_doc_projection("doc-1".to_owned(), epoch1_proj.clone());

@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import type { DocumentStore } from "@tearleads/client-sdk";
 import type { Device } from "./device";
 import { readDocument } from "./documentReads";
+import { servedAttachments } from "./servedState";
 import { until } from "./until";
 import type { SharedDocument, World } from "./world";
 
@@ -42,15 +43,13 @@ export async function detachAttachmentAndWait(
   await device.idle();
 }
 
-/** The attachment slots the API holds bindings for, read past any cache. */
+/** The attachment slots the API holds bindings for. */
 export async function listServerAttachmentSlotIds(
   device: Device,
   documentId: string,
 ): Promise<string[]> {
-  const listed = await device.sdk.documents
-    .workflowRuntime()
-    .apiClient.listDocumentAttachments(documentId, { refresh: true });
-  return (listed?.attachments ?? []).map(({ slotId }) => slotId);
+  const attachments = await servedAttachments(device, documentId);
+  return (attachments ?? []).map(({ slotId }) => slotId);
 }
 
 /** Attaches one UTF-8 file to `store` and waits until the API holds its binding. */

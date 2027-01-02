@@ -47,32 +47,22 @@ pub fn transition_device_reset_gate(
     state: DeviceResetGateState,
     event: DeviceResetGateEvent,
 ) -> (DeviceResetGateState, bool) {
-    match event {
-        DeviceResetGateEvent::PageLockHeld { reset_requested } => {
-            if state != DeviceResetGateState::Joining {
-                return (state, false);
-            }
+    use DeviceResetGateEvent as Event;
+    use DeviceResetGateState as State;
+
+    let next = match (state, event) {
+        (State::Joining, Event::PageLockHeld { reset_requested }) => {
             if reset_requested {
-                (DeviceResetGateState::ResetElsewhere, true)
+                State::ResetElsewhere
             } else {
-                (DeviceResetGateState::Ready, true)
+                State::Ready
             }
         }
-        DeviceResetGateEvent::ResetCompleted => {
-            if state == DeviceResetGateState::Resetting {
-                (DeviceResetGateState::Joining, true)
-            } else {
-                (state, false)
-            }
-        }
-        DeviceResetGateEvent::ResetFailed { message } => {
-            if state == DeviceResetGateState::Resetting {
-                (DeviceResetGateState::Failed { message }, true)
-            } else {
-                (state, false)
-            }
-        }
-    }
+        (State::Resetting, Event::ResetCompleted) => State::Joining,
+        (State::Resetting, Event::ResetFailed { message }) => State::Failed { message },
+        (state, _) => return (state, false),
+    };
+    (next, true)
 }
 
 /// Root container bootstrap phase (`rootBootstrapMachine.ts`).
@@ -144,103 +134,36 @@ pub fn transition_root_bootstrap(
     wanted: bool,
     event: RootBootstrapEvent,
 ) -> RootBootstrapTransition {
-    let stay = RootBootstrapTransition {
+    use RootBootstrapEvent as Event;
+    use RootBootstrapStatus as Status;
+
+    let next = match (status, event) {
+        (_, Event::Start) | (Status::WaitingBusy, Event::BusyPauseEnded { same_attempt: true }) => {
+            Some((Status::Running, true))
+        }
+        (Status::Running, Event::Wanted { same_attempt: true }) if !wanted => {
+            Some((Status::Running, true))
+        }
+        (Status::Running, Event::Lapse) => Some((Status::Running, false)),
+        (Status::Running, Event::Settled { same_attempt: true }) => Some((Status::Settled, false)),
+        (Status::Running, Event::Busy { same_attempt: true }) if wanted => {
+            Some((Status::WaitingBusy, false))
+        }
+        (_, Event::Reset)
+        | (Status::WaitingBusy, Event::Lapse)
+        | (
+            Status::Running,
+            Event::Busy { same_attempt: true } | Event::Failed { same_attempt: true },
+        ) => Some((Status::Idle, false)),
+        _ => None,
+    };
+    let changed = next.is_some();
+    let (status, wanted) = next.unwrap_or((status, wanted));
+    RootBootstrapTransition {
         status,
         wanted,
-        use_event_attempt: false,
-        changed: false,
-    };
-    match event {
-        RootBootstrapEvent::Start => RootBootstrapTransition {
-            status: RootBootstrapStatus::Running,
-            wanted: true,
-            use_event_attempt: true,
-            changed: true,
-        },
-        RootBootstrapEvent::Wanted { same_attempt } => {
-            if status == RootBootstrapStatus::Running && same_attempt && !wanted {
-                RootBootstrapTransition {
-                    status: RootBootstrapStatus::Running,
-                    wanted: true,
-                    use_event_attempt: false,
-                    changed: true,
-                }
-            } else {
-                stay
-            }
-        }
-        RootBootstrapEvent::Lapse => match status {
-            RootBootstrapStatus::Running => RootBootstrapTransition {
-                status: RootBootstrapStatus::Running,
-                wanted: false,
-                use_event_attempt: false,
-                changed: true,
-            },
-            RootBootstrapStatus::WaitingBusy => RootBootstrapTransition {
-                status: RootBootstrapStatus::Idle,
-                wanted: false,
-                use_event_attempt: false,
-                changed: true,
-            },
-            RootBootstrapStatus::Idle | RootBootstrapStatus::Settled => stay,
-        },
-        RootBootstrapEvent::Reset => RootBootstrapTransition {
-            status: RootBootstrapStatus::Idle,
-            wanted: false,
-            use_event_attempt: false,
-            changed: true,
-        },
-        RootBootstrapEvent::Settled { same_attempt } => {
-            if status == RootBootstrapStatus::Running && same_attempt {
-                RootBootstrapTransition {
-                    status: RootBootstrapStatus::Settled,
-                    wanted: false,
-                    use_event_attempt: false,
-                    changed: true,
-                }
-            } else {
-                stay
-            }
-        }
-        RootBootstrapEvent::Busy { same_attempt } => {
-            if status != RootBootstrapStatus::Running || !same_attempt {
-                return stay;
-            }
-            RootBootstrapTransition {
-                status: if wanted {
-                    RootBootstrapStatus::WaitingBusy
-                } else {
-                    RootBootstrapStatus::Idle
-                },
-                wanted: false,
-                use_event_attempt: false,
-                changed: true,
-            }
-        }
-        RootBootstrapEvent::Failed { same_attempt } => {
-            if status == RootBootstrapStatus::Running && same_attempt {
-                RootBootstrapTransition {
-                    status: RootBootstrapStatus::Idle,
-                    wanted: false,
-                    use_event_attempt: false,
-                    changed: true,
-                }
-            } else {
-                stay
-            }
-        }
-        RootBootstrapEvent::BusyPauseEnded { same_attempt } => {
-            if status == RootBootstrapStatus::WaitingBusy && same_attempt {
-                RootBootstrapTransition {
-                    status: RootBootstrapStatus::Running,
-                    wanted: true,
-                    use_event_attempt: false,
-                    changed: true,
-                }
-            } else {
-                stay
-            }
-        }
+        use_event_attempt: matches!(event, Event::Start),
+        changed,
     }
 }
 
@@ -348,9 +271,10 @@ const fn settle_or_abandon_pull(
         return Some(pull_transition(ProvisionedPullStatus::Settled, 0, false, 0));
     }
     if pull_budget_spent(listings, ticks) {
-        let mut out = pull_transition(ProvisionedPullStatus::Abandoned, listings, false, 0);
-        out.use_event_missing_slots = true;
-        return Some(out);
+        return Some(ProvisionedPullTransition {
+            use_event_missing_slots: true,
+            ..pull_transition(ProvisionedPullStatus::Abandoned, listings, false, 0)
+        });
     }
     None
 }
@@ -364,80 +288,59 @@ pub fn transition_provisioned_pull(
     ticks: u32,
     event: ProvisionedPullEvent,
 ) -> ProvisionedPullTransition {
-    let mut stay = pull_transition(status, listings, has_pull, ticks);
-    stay.changed = false;
-    match event {
-        ProvisionedPullEvent::Start => match status {
-            ProvisionedPullStatus::Abandoned => stay,
-            ProvisionedPullStatus::Settled => {
-                let mut out = pull_transition(ProvisionedPullStatus::Surfacing, 0, false, 0);
-                out.use_event_sequence = true;
-                out
-            }
-            ProvisionedPullStatus::Idle
-            | ProvisionedPullStatus::Surfacing
-            | ProvisionedPullStatus::Polling => {
-                let mut out =
-                    pull_transition(ProvisionedPullStatus::Surfacing, listings, has_pull, ticks);
-                out.use_event_sequence = true;
-                out
-            }
+    use ProvisionedPullEvent as Event;
+    use ProvisionedPullStatus as Status;
+    use ProvisionedPullTransition as Transition;
+
+    let enter = |status| pull_transition(status, listings, has_pull, ticks);
+    match (status, event) {
+        (Status::Settled, Event::Start) => Transition {
+            use_event_sequence: true,
+            ..pull_transition(Status::Surfacing, 0, false, 0)
         },
-        ProvisionedPullEvent::Cancel { same_sequence } => {
-            if matches!(
-                status,
-                ProvisionedPullStatus::Surfacing | ProvisionedPullStatus::Polling
-            ) && same_sequence
-            {
-                pull_transition(ProvisionedPullStatus::Idle, listings, has_pull, ticks)
-            } else {
-                stay
+        (Status::Idle | Status::Surfacing | Status::Polling, Event::Start) => Transition {
+            use_event_sequence: true,
+            ..enter(Status::Surfacing)
+        },
+        (
+            Status::Surfacing | Status::Polling,
+            Event::Cancel {
+                same_sequence: true,
+            },
+        ) => enter(Status::Idle),
+        (
+            Status::Surfacing,
+            Event::Surfaced {
+                same_sequence: true,
+                has_missing_slots,
+            },
+        ) => settle_or_abandon_pull(listings, ticks, has_missing_slots)
+            .unwrap_or_else(|| enter(Status::Polling)),
+        (
+            Status::Polling,
+            Event::Tick {
+                same_sequence: true,
+                has_missing_slots,
+            },
+        ) => settle_or_abandon_pull(listings, ticks, has_missing_slots).unwrap_or_else(|| {
+            Transition {
+                use_event_pull: !has_pull,
+                ..pull_transition(Status::Polling, listings, true, ticks.saturating_add(1))
             }
+        }),
+        (
+            Status::Idle | Status::Surfacing | Status::Polling,
+            Event::PullSettled {
+                same_pull: true,
+                listed,
+            },
+        ) if has_pull => {
+            let listings = listings.saturating_add(u32::from(listed));
+            pull_transition(status, listings, false, ticks)
         }
-        ProvisionedPullEvent::Surfaced {
-            same_sequence,
-            has_missing_slots,
-        } => {
-            if status != ProvisionedPullStatus::Surfacing || !same_sequence {
-                return stay;
-            }
-            settle_or_abandon_pull(listings, ticks, has_missing_slots).unwrap_or_else(|| {
-                pull_transition(ProvisionedPullStatus::Polling, listings, has_pull, ticks)
-            })
-        }
-        ProvisionedPullEvent::Tick {
-            same_sequence,
-            has_missing_slots,
-        } => {
-            if status != ProvisionedPullStatus::Polling || !same_sequence {
-                return stay;
-            }
-            settle_or_abandon_pull(listings, ticks, has_missing_slots).unwrap_or_else(|| {
-                let mut out = pull_transition(
-                    ProvisionedPullStatus::Polling,
-                    listings,
-                    true,
-                    ticks.saturating_add(1),
-                );
-                out.use_event_pull = !has_pull;
-                out
-            })
-        }
-        ProvisionedPullEvent::PullSettled { same_pull, listed } => {
-            if matches!(
-                status,
-                ProvisionedPullStatus::Settled | ProvisionedPullStatus::Abandoned
-            ) || !has_pull
-                || !same_pull
-            {
-                return stay;
-            }
-            pull_transition(
-                status,
-                listings.saturating_add(u32::from(listed)),
-                false,
-                ticks,
-            )
-        }
+        _ => Transition {
+            changed: false,
+            ..enter(status)
+        },
     }
 }

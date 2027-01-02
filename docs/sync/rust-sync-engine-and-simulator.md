@@ -133,6 +133,17 @@ in a deterministic seeded multi-device cluster:
   across fuzzed schedules, and `bolero_multiuser_tests.rs` fuzzes multi-user
   `AppWorld` sharing/revocation, mutations, HTTP reordering, and cold crashes
   interleaved at individual HTTP delivery steps (`deliver_one_step`).
+  `cargo test` runs only the schedules committed in `bolero_seeds_tests.rs`. The
+  nightly simulator job in
+  [`kani-and-fuzz.yml`](../../.github/workflows/kani-and-fuzz.yml) gives each
+  fuzzer 20 minutes of new random ones. A schedule that fails there is added to
+  the committed list with its fix. To search locally, in
+  [`packages/core`](../../packages/core/):
+
+  ```sh
+  BOLERO_RANDOM_ITERATIONS=200 cargo test --profile fuzz \
+    -p tearleads-sim bolero_ -- --nocapture
+  ```
 
 ### The app's runtime on the simulator
 

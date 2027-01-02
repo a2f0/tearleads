@@ -10,7 +10,6 @@ use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{create_document_with_peer_id, decode_base64, import_update_slice};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
 use crate::sync::documents::document_sync_types::{
@@ -23,12 +22,12 @@ use crate::sync::steps::doc::step_doc_pull_dek::{
 };
 use crate::sync::steps::doc::step_doc_verify::build_raw_pull_frontier;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync::steps::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
+use crate::sync::steps::step_http::StepHttpEnv;
 use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan};
 use crate::sync::trust::served_organization_tests::fixtures::NOW;
 use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, document_in};
 use crate::sync::{RecordWriter, derive_record_peer_id, resolve_record_writer};
-use crate::test_support::{TestRng, seed_container};
+use crate::test_support::{TestRng, seed_container, step_deps};
 
 const SEED: &str = "the seed that the browser kept";
 const PARENT: &str = "ctr-parent";
@@ -81,23 +80,20 @@ impl Name {
             held: crate::sync::trust::held_people::HeldPeople::default(),
             warmed_claim_authors: false,
         };
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
-        > {
-            exec: &mut lane_of(&self.owner).with_runtime_peer_seed(SEED),
-            storage: db,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut TestRng(random),
-            held_citations: &mut HeldProjectionCitations::default(),
-            editing_sessions: None,
-            env: StepHttpEnv {
+        let mut exec = lane_of(&self.owner).with_runtime_peer_seed(SEED);
+        let (mut rng, mut held) = (TestRng(random), HeldProjectionCitations::default());
+        let mut deps = step_deps(
+            &mut exec,
+            db,
+            &mut rng,
+            &mut held,
+            StepHttpEnv {
                 api_origin: "https://api.tearleads.test",
                 bearer_token: None,
                 now_ms: 1_000,
                 now_iso: NOW,
             },
-        };
+        );
         let doc = PulledDocScope {
             app_kind: CONTAINER_METADATA_APP_KIND,
             local_id: FOLDER,

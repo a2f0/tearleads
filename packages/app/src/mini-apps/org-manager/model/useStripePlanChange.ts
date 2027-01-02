@@ -3,9 +3,9 @@ import { changeEngineStripePlan } from "@tearleads/client-sdk/engine-workflows";
 import { BILLING_ERROR_CODES } from "@tearleads/validators/billing";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
 import { type MutableRefObject, useCallback, useEffect, useRef } from "react";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useMachine } from "../../../utils/useMachine";
 import {
   PLAN_CHANGE_LABELS,
@@ -48,24 +48,17 @@ async function requestPlanChange(input: {
   readonly engineClient: EngineClient | null;
   readonly logError: (message: string, error: unknown) => void;
   readonly organizationId: string;
-  readonly tearleads: ReturnType<typeof useTearleads>;
 }): Promise<{
   readonly event: StripePlanChangeEvent;
   readonly reloadPlans: boolean;
 }> {
   try {
-    const change = input.engineClient
-      ? await changeEngineStripePlan(
-          input.engineClient,
-          input.organizationId,
-          input.changing.option.priceId,
-          input.changing.fromSeatCount,
-        )
-      : await input.tearleads.organizations.changeStripePlan(
-          input.changing.option.priceId,
-          input.changing.fromSeatCount,
-          input.organizationId,
-        );
+    const change = await changeEngineStripePlan(
+      requireEngineClient(input.engineClient),
+      input.organizationId,
+      input.changing.option.priceId,
+      input.changing.fromSeatCount,
+    );
     return {
       event: change
         ? { type: "changed", change }
@@ -124,7 +117,6 @@ export function useStripePlanChange(input: {
   /** The paid capacity the switcher shows the plans against. */
   readonly seatCount: number;
 }): StripePlanChangeFlow {
-  const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const { offer, reload } = useCheckoutOption(
@@ -132,7 +124,6 @@ export function useStripePlanChange(input: {
     true,
     true,
     input.organizationId,
-    tearleads,
     engineClient,
   );
   const {
@@ -178,7 +169,6 @@ export function useStripePlanChange(input: {
       engineClient,
       logError,
       organizationId,
-      tearleads,
     })
       .then(async ({ event, reloadPlans }) => {
         if (generation.current !== request) return;
@@ -189,15 +179,6 @@ export function useStripePlanChange(input: {
       .catch((error: unknown) => {
         logError("Failed to refresh billing after a plan change", error);
       });
-  }, [
-    engineClient,
-    logError,
-    machine,
-    organizationId,
-    refresh,
-    reload,
-    send,
-    tearleads,
-  ]);
+  }, [engineClient, logError, machine, organizationId, refresh, reload, send]);
   return { choose, confirm, dismiss, offer, retryOptions: reload, state };
 }

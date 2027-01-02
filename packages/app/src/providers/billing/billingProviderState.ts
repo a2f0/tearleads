@@ -15,14 +15,12 @@ export type BillingLogError = (
   cause?: unknown,
 ) => void;
 
-/** The billing methods this provider needs from the SDK facade. */
+/** Reads one organization's billing, and starts its trial. */
 export interface BillingClient {
+  readonly loadBilling: () => Promise<OrganizationBilling | null>;
   /** Connectivity, so an offline read failure is not reported as a defect. */
   readonly network: { readonly online: boolean };
-  readonly organizations: {
-    readonly loadBilling: () => Promise<OrganizationBilling | null>;
-    readonly startTrial: () => Promise<OrganizationBilling | null>;
-  };
+  readonly startTrial: () => Promise<OrganizationBilling | null>;
 }
 
 export interface ScopedBillingState {

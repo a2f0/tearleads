@@ -1,23 +1,11 @@
 import type { ContainerGrantSubjectType } from "@tearleads/crypto";
-import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import type { PendingBlobDeletionsQuery } from "@tearleads/validators/operation";
 import type {
   ContainerMutationResponse,
   PendingBlobDeletionsResponse,
   PrincipalPolicyMutationResponse,
-  StripeCancelResponse,
-  StripeCheckoutSessionResponse,
-  StripePlanChange,
 } from "@tearleads/validators/response";
 import type { AuthoredPrincipalMutation } from "../../data/principals/principalMutationJournalShape";
-import type {
-  OrganizationBilling,
-  OrganizationBillingHistory,
-  OrganizationBillingManagementUrl,
-  OrganizationNativePurchaseEligibility,
-  StripeCheckoutIntent,
-  StripeCheckoutOptions,
-} from "../../workflows/organizations/billing";
 import type {
   LocalOrganizationSummary,
   OrganizationContainerGrants,
@@ -139,44 +127,6 @@ export interface Organizations {
       Pick<OrganizationGroupMutationResult, "directoryAndGroups">
   >;
   deleteGroup: (groupId: string) => Promise<OrganizationGroupDeleteResult>;
-  loadBilling: () => Promise<OrganizationBilling | null>;
-  loadBillingForOrganization: (
-    organizationId: string,
-  ) => Promise<OrganizationBilling | null>;
-  loadBillingHistory: (
-    organizationId?: string,
-  ) => Promise<OrganizationBillingHistory | null>;
-  loadBillingManagementUrl: (
-    organizationId?: string,
-  ) => Promise<OrganizationBillingManagementUrl | null>;
-  loadStripeCheckoutOptions: (
-    organizationId?: string,
-  ) => Promise<StripeCheckoutOptions | null>;
-  createStripeCheckout: (
-    priceId: string,
-    organizationId?: string,
-  ) => Promise<StripeCheckoutIntent | null>;
-  createStripeCheckoutSession: (
-    priceId: string,
-    returnUrl: string,
-    organizationId?: string,
-  ) => Promise<StripeCheckoutSessionResponse | null>;
-  cancelStripeSubscription: (
-    organizationId?: string,
-  ) => Promise<StripeCancelResponse | null>;
-  changeStripePlan: (
-    priceId: string,
-    currentSeatCount: number,
-    organizationId?: string,
-  ) => Promise<StripePlanChange | null>;
-  claimNativeSubscription: (
-    organizationId: string,
-    store: NativeSubscriptionStore,
-  ) => Promise<OrganizationBilling | null>;
-  checkNativePurchaseEligibility: (
-    organizationId: string,
-    store: NativeSubscriptionStore,
-  ) => Promise<OrganizationNativePurchaseEligibility | null>;
   loadDataUsage: () => Promise<OrganizationDataUsage | null>;
   loadLocalDataUsage: () => Promise<OrganizationDataUsage | null>;
   loadDeviceDataUsage: () => Promise<OrganizationDeviceDataUsage | null>;
@@ -236,5 +186,4 @@ export interface Organizations {
   ) => Promise<
     ContainerMutationResponse | OrganizationGroupMutationReceipt | null
   >;
-  startTrial: (organizationId?: string) => Promise<OrganizationBilling | null>;
 }

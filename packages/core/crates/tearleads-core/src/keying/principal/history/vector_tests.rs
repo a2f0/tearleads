@@ -8,10 +8,8 @@ use core::cmp::Ordering;
 use super::super::*;
 use crate::canonical::compare_canonical_strings;
 use crate::encode_lower_hex;
-use crate::hash::sha256_bytes;
-use crate::keying::limits::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SIGNATURE_BYTES};
 use crate::keying::principal::policy::PolicyChainPrincipal;
-use crate::keying::vectors::{Arguments, replay};
+use crate::keying::vectors::{Arguments, discharge, public_keys, replay};
 use crate::keying::{
     Draft, JsRecord, JsValue, KeyingRefusal, KeyingResult, Obligations, SignatureObligation,
 };
@@ -19,61 +17,6 @@ use crate::transparency::Digest;
 
 pub(super) fn hex<'t>(digest: &Digest) -> Draft<'t> {
     encode_lower_hex(digest).into()
-}
-
-/// The keys a vector spells as a length and the byte it is filled with.
-pub(super) fn public_keys(signers: JsValue<'_>) -> Vec<Vec<u8>> {
-    signers
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|signer| {
-            let signer = signer.as_record().unwrap();
-            let number = |field| format!("{}", signer.get(field).as_number().unwrap());
-            vec![
-                number("publicKeyFill").parse().unwrap();
-                number("publicKeyBytes").parse().unwrap()
-            ]
-        })
-        .collect()
-}
-
-/// Stands in for the signature mathematics, as the vector test's stand-in
-/// does: a signature or key of the wrong length is refused unasked, and
-/// every other signature verifies or does not as `signatures_verify` says.
-pub(super) fn discharge<'t>(
-    obligations: &[SignatureObligation],
-    signatures_verify: bool,
-    asked: &mut Vec<Draft<'t>>,
-) -> KeyingResult<()> {
-    let checked: Vec<Draft<'t>> = obligations
-        .iter()
-        .filter(|obligation| {
-            obligation.signature.len() == ML_DSA87_SIGNATURE_BYTES
-                && obligation.public_key.len() == ML_DSA87_PUBLIC_KEY_BYTES
-        })
-        .map(|obligation| {
-            Draft::object([
-                (
-                    "messageHash",
-                    encode_lower_hex(&sha256_bytes(&obligation.message)).into(),
-                ),
-                (
-                    "signatureBytes",
-                    u32::try_from(obligation.signature.len()).unwrap().into(),
-                ),
-                (
-                    "publicKeyBytes",
-                    u32::try_from(obligation.public_key.len()).unwrap().into(),
-                ),
-            ])
-        })
-        .collect();
-    if !signatures_verify || checked.len() != obligations.len() {
-        return Err(obligations.first().unwrap().failure.clone());
-    }
-    asked.extend(checked);
-    Ok(())
 }
 
 /// A signer a verifier records: its user, device, key, and bundle.
@@ -287,7 +230,7 @@ fn append<'t>(
     if let Some(refusal) = unsigned {
         return Err(refusal);
     }
-    discharge(&obligations, signatures_verify, asked)?;
+    asked.extend(discharge(&obligations, signatures_verify)?);
     if let Some(refusal) = after_signatures {
         return Err(refusal);
     }

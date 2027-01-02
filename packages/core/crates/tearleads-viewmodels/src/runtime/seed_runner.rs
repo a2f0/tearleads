@@ -131,160 +131,109 @@ pub enum SeedRunnerEvent {
     Reset,
 }
 
-const fn seed_busy_run_id(state: &SeedRunnerState) -> Option<f64> {
-    match state {
-        SeedRunnerState::Running { run_id, .. }
-        | SeedRunnerState::Cancelling { run_id, .. }
-        | SeedRunnerState::Settling { run_id } => Some(*run_id),
-        _ => None,
-    }
-}
-
 /// Pure transition for [`SeedRunnerState`]. Returns `(next, changed)`.
 #[must_use]
 pub fn transition_seed_runner(
     state: SeedRunnerState,
     event: SeedRunnerEvent,
 ) -> (SeedRunnerState, bool) {
-    match event {
-        SeedRunnerEvent::Start { kind, run_id, step } => {
-            if seed_busy_run_id(&state).is_some() {
-                (state, false)
-            } else {
-                (
-                    SeedRunnerState::Running {
-                        kind,
-                        run_id,
-                        step,
-                        completed: None,
-                        total: None,
-                    },
-                    true,
-                )
-            }
-        }
-        SeedRunnerEvent::Progress {
+    use SeedRunnerEvent as Event;
+    use SeedRunnerState as State;
+
+    let next = match (state, event) {
+        (
+            State::Idle | State::Completed { .. } | State::Cancelled { .. } | State::Failed { .. },
+            Event::Start { kind, run_id, step },
+        ) => State::Running {
+            kind,
+            run_id,
+            step,
+            completed: None,
+            total: None,
+        },
+        (
+            State::Running { kind, run_id, .. },
+            Event::Progress {
+                run_id: of,
+                step,
+                completed,
+                total,
+            },
+        ) if same_js_number(run_id, of) => State::Running {
+            kind,
             run_id,
             step,
             completed,
             total,
-        } => match state {
-            SeedRunnerState::Running {
-                kind, run_id: cur, ..
-            } if same_js_number(cur, run_id) => (
-                SeedRunnerState::Running {
-                    kind,
-                    run_id: cur,
-                    step,
-                    completed,
-                    total,
-                },
-                true,
-            ),
-            SeedRunnerState::Cancelling {
-                kind, run_id: cur, ..
-            } if same_js_number(cur, run_id) => (
-                SeedRunnerState::Cancelling {
-                    kind,
-                    run_id: cur,
-                    step,
-                    completed,
-                    total,
-                },
-                true,
-            ),
-            _ => (state, false),
         },
-        SeedRunnerEvent::Cancel { run_id } => match state {
-            SeedRunnerState::Running {
+        (
+            State::Running {
                 kind,
-                run_id: cur,
+                run_id,
                 step,
                 completed,
                 total,
-            } if same_js_number(cur, run_id) => (
-                SeedRunnerState::Cancelling {
-                    kind,
-                    run_id: cur,
-                    step,
-                    completed,
-                    total,
-                },
-                true,
-            ),
-            _ => (state, false),
+            },
+            Event::Cancel { run_id: of },
+        )
+        | (
+            State::Cancelling { kind, run_id, .. },
+            Event::Progress {
+                run_id: of,
+                step,
+                completed,
+                total,
+            },
+        ) if same_js_number(run_id, of) => State::Cancelling {
+            kind,
+            run_id,
+            step,
+            completed,
+            total,
         },
-        SeedRunnerEvent::IdentityChanged => {
-            if let Some(run_id) = seed_busy_run_id(&state) {
-                (SeedRunnerState::Settling { run_id }, true)
-            } else if matches!(state, SeedRunnerState::Idle) {
-                (state, false)
-            } else {
-                (SeedRunnerState::Idle, true)
-            }
-        }
-        SeedRunnerEvent::Reset => {
-            if seed_busy_run_id(&state).is_some() || matches!(state, SeedRunnerState::Idle) {
-                (state, false)
-            } else {
-                (SeedRunnerState::Idle, true)
-            }
-        }
-        settlement => transition_seed_settlement(state, settlement),
-    }
-}
 
-fn transition_seed_settlement(
-    state: SeedRunnerState,
-    event: SeedRunnerEvent,
-) -> (SeedRunnerState, bool) {
-    let event_run_id = match &event {
-        SeedRunnerEvent::Complete { run_id, .. }
-        | SeedRunnerEvent::Cancelled { run_id, .. }
-        | SeedRunnerEvent::Fail { run_id, .. } => *run_id,
-        _ => return (state, false),
-    };
-    if let SeedRunnerState::Settling { run_id } = state {
-        return if same_js_number(run_id, event_run_id) {
-            (SeedRunnerState::Idle, true)
-        } else {
-            (state, false)
-        };
-    }
-    let active_kind = match state {
-        SeedRunnerState::Running { kind, run_id, .. }
-        | SeedRunnerState::Cancelling { kind, run_id, .. }
-            if same_js_number(run_id, event_run_id) =>
-        {
-            kind
-        }
-        _ => return (state, false),
-    };
-    match event {
-        SeedRunnerEvent::Complete {
-            summary, details, ..
-        } => (
-            SeedRunnerState::Completed {
-                kind: active_kind,
+        (
+            State::Running { run_id, .. }
+            | State::Cancelling { run_id, .. }
+            | State::Settling { run_id },
+            Event::IdentityChanged,
+        ) => State::Settling { run_id },
+        (
+            State::Completed { .. } | State::Cancelled { .. } | State::Failed { .. },
+            Event::IdentityChanged | Event::Reset,
+        ) => State::Idle,
+
+        // The run of an earlier identity ends without a result.
+        (
+            State::Settling { run_id },
+            Event::Complete { run_id: of, .. }
+            | Event::Cancelled { run_id: of, .. }
+            | Event::Fail { run_id: of, .. },
+        ) if same_js_number(run_id, of) => State::Idle,
+        (
+            State::Running { kind, run_id, .. } | State::Cancelling { kind, run_id, .. },
+            Event::Complete {
+                run_id: of,
                 summary,
                 details,
             },
-            true,
-        ),
-        SeedRunnerEvent::Cancelled { summary, .. } => (
-            SeedRunnerState::Cancelled {
-                kind: active_kind,
+        ) if same_js_number(run_id, of) => State::Completed {
+            kind,
+            summary,
+            details,
+        },
+        (
+            State::Running { kind, run_id, .. } | State::Cancelling { kind, run_id, .. },
+            Event::Cancelled {
+                run_id: of,
                 summary,
             },
-            true,
-        ),
-        SeedRunnerEvent::Fail { error, .. } => (
-            SeedRunnerState::Failed {
-                kind: active_kind,
-                error,
-            },
-            true,
-        ),
-        _ => (state, false),
-    }
+        ) if same_js_number(run_id, of) => State::Cancelled { kind, summary },
+        (
+            State::Running { kind, run_id, .. } | State::Cancelling { kind, run_id, .. },
+            Event::Fail { run_id: of, error },
+        ) if same_js_number(run_id, of) => State::Failed { kind, error },
+        (state, _) => return (state, false),
+    };
+    (next, true)
 }

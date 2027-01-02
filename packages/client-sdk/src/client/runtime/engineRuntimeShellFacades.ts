@@ -108,24 +108,6 @@ function createRetiredOrganizationMemberships(): OrganizationMemberships {
   };
 }
 
-function createRetiredOrganizationBillingMethods() {
-  const m = (name: string) => shellMethodUnavailable("organizations", name);
-  return {
-    cancelStripeSubscription: m("cancelStripeSubscription"),
-    changeStripePlan: m("changeStripePlan"),
-    checkNativePurchaseEligibility: m("checkNativePurchaseEligibility"),
-    claimNativeSubscription: m("claimNativeSubscription"),
-    createStripeCheckout: m("createStripeCheckout"),
-    createStripeCheckoutSession: m("createStripeCheckoutSession"),
-    loadBilling: m("loadBilling"),
-    loadBillingForOrganization: m("loadBillingForOrganization"),
-    loadBillingHistory: m("loadBillingHistory"),
-    loadBillingManagementUrl: m("loadBillingManagementUrl"),
-    loadStripeCheckoutOptions: m("loadStripeCheckoutOptions"),
-    startTrial: m("startTrial"),
-  };
-}
-
 /**
  * Plain-object `Organizations` facade: idle read methods return empty results
  * while `EngineProvider` is opening/closed, and engine-only methods are own
@@ -134,7 +116,6 @@ function createRetiredOrganizationBillingMethods() {
 export function createRetiredOrganizationsFacade(): Organizations {
   const m = (name: string) => shellMethodUnavailable("organizations", name);
   return {
-    ...createRetiredOrganizationBillingMethods(),
     abandonPendingPolicyMutation: m("abandonPendingPolicyMutation"),
     addUserToGroup: m("addUserToGroup"),
     createGroup: m("createGroup"),

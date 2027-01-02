@@ -28,24 +28,20 @@ use super::transparency_gate_tests::{
     IdentityProofFixture, NOW_ISO, ORIGIN, assert_no_incidents, has_pin, known_sizes_from_request,
     now_unix, pinned_sizes, setup_log,
 };
-use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::auth::ExpectedUserIdentityFingerprints;
 use crate::sync::device_chain_history::fetch_user_identity_unpinned;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::executor_peer_warmup::PeerChainWarmupStep;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
-use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::step_http::{StepHttpEnv, SyncStepProgress};
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::user_identity_step::UserIdentityReadStep;
 use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
-use crate::test_support::{FixedClock, TestRng};
+use crate::test_support::{FixedClock, TestRng, TestStepDeps, step_deps};
 use crate::transparency::transparency_enforce_tests::enforce_single;
 use crate::transparency::{TransparencyLogScope, capture_expected_transparency_pins};
 use tearleads_core::transparency::test_log::TestLog;
-
-type TestDeps<'a> =
-    StepRuntimeDeps<'a, ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>>;
 
 fn advance_durable_pin(
     db: &mut NativeSqliteConnection,
@@ -118,22 +114,19 @@ fn make_deps<'a>(
     db: &'a mut NativeSqliteConnection,
     rng: &'a mut TestRng,
     held: &'a mut HeldProjectionCitations,
-) -> TestDeps<'a> {
-    StepRuntimeDeps {
+) -> TestStepDeps<'a> {
+    step_deps(
         exec,
-        storage: db,
-        blob_store: None,
-        crypto: &PureRustBulkCrypto,
+        db,
         rng,
-        held_citations: held,
-        editing_sessions: None,
-        env: StepHttpEnv {
+        held,
+        StepHttpEnv {
             api_origin: ORIGIN,
             bearer_token: Some("tok"),
             now_ms: now_unix() * 1_000,
             now_iso: NOW_ISO,
         },
-    }
+    )
 }
 
 fn concurrent_advances<'a>(
@@ -316,11 +309,11 @@ struct StepRetryCase<'a>(
 );
 
 fn drive_step_machine_retry<T>(
-    deps: &mut TestDeps<'_>,
+    deps: &mut TestStepDeps<'_>,
     case: &StepRetryCase<'_>,
     exhaust: bool,
     mut step_fn: impl FnMut(
-        &mut TestDeps<'_>,
+        &mut TestStepDeps<'_>,
         Option<Result<tearleads_client::ports::HttpResponse, tearleads_client::ports::PortError>>,
     ) -> Result<SyncStepProgress<T>, SyncError>,
 ) -> Option<SyncStepProgress<T>> {

@@ -7,6 +7,7 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../../harness/expectations";
+import { servedDocument } from "../../harness/servedState";
 import type { ObservedRequest } from "../../harness/transport";
 import { until } from "../../harness/until";
 import {
@@ -231,11 +232,7 @@ export async function committedLinks(
   device: Device,
   document: SharedDocument,
 ): Promise<string[]> {
-  const { apiClient } = device.sdk.containerContents.workflowRuntime();
-  apiClient.evictDocumentWriterProjection(document.documentId);
-  const projection = await apiClient.getDocumentWriterProjection(
-    document.documentId,
-  );
+  const projection = await servedDocument(device, document.documentId);
   if (!projection) throw device.failure("no document writer projection");
   return projection.contentKeyBundle.targets
     .map((target) => target.containerId)

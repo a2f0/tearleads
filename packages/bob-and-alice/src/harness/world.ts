@@ -9,6 +9,7 @@ import { Device } from "./device";
 import { readPreparedDocument } from "./documentReads";
 import { RefusedEdits } from "./refusedEdits";
 import { readServedKeyEpoch } from "./servedFolder";
+import { servedDocument } from "./servedState";
 import { trace } from "./trace";
 import {
   asShown,
@@ -476,9 +477,10 @@ export class World {
     actor: User,
     document: SharedDocument,
   ): Promise<number[]> {
-    const projection = await primary(actor)
-      .sdk.containerContents.workflowRuntime()
-      .apiClient.getDocumentWriterProjection(document.documentId);
+    const projection = await servedDocument(
+      primary(actor),
+      document.documentId,
+    );
     if (!projection) throw new Error("No document writer projection");
     return projection.contentKeyBundle.targets.map(
       (target) => target.containerKeyEpoch,

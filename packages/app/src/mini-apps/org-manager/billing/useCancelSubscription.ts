@@ -1,9 +1,9 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import { cancelEngineStripeSubscription } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
 import {
   type CancelSubscriptionEvent,
@@ -66,43 +66,19 @@ async function executeStripeCancellation(input: {
   readonly engineClient: EngineClient | null;
   readonly generationRef: { readonly current: number };
   readonly logError: (message: string, cause?: unknown) => void;
-  readonly organizationId: string | undefined;
+  readonly organizationId: string;
   readonly refresh: () => Promise<void>;
   readonly requestGeneration: number;
   readonly send: (
     event: CancelSubscriptionEvent,
   ) => CancelSubscriptionMachineState;
-  readonly tearleads: ReturnType<typeof useTearleads>;
 }): Promise<void> {
   try {
-    let result: Awaited<
-      ReturnType<typeof input.tearleads.organizations.cancelStripeSubscription>
-    >;
-    if (input.engineClient) {
-      const resolvedOrgId =
-        input.organizationId ?? input.tearleads.session.organizationId ?? null;
-      result = resolvedOrgId
-        ? await cancelEngineStripeSubscription(
-            input.engineClient,
-            resolvedOrgId,
-          )
-        : null;
-    } else {
-      result =
-        input.organizationId === undefined
-          ? await input.tearleads.organizations.cancelStripeSubscription()
-          : await input.tearleads.organizations.cancelStripeSubscription(
-              input.organizationId,
-            );
-    }
+    const result = await cancelEngineStripeSubscription(
+      requireEngineClient(input.engineClient),
+      input.organizationId,
+    );
     if (input.generationRef.current !== input.requestGeneration) {
-      return;
-    }
-    if (!result) {
-      input.send({
-        error: ORG_MANAGER_LABELS.billingCancelFailed,
-        type: "failed",
-      });
       return;
     }
     input.send({ cancelAt: result.cancelAt, type: "scheduled" });
@@ -127,16 +103,15 @@ async function executeStripeCancellation(input: {
 }
 
 export function useCancelSubscription(input: {
-  readonly organizationId?: string;
+  readonly organizationId: string;
   /** Re-reads billing so the panel reflects the scheduled end. */
   readonly refresh: () => Promise<void>;
   readonly userId?: string | null;
 }): CancelSubscriptionState {
-  const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const { organizationId, refresh, userId } = input;
-  const scopeKey = `${userId ?? ""}:${organizationId ?? ""}`;
+  const scopeKey = `${userId ?? ""}:${organizationId}`;
   const [scopedState, setScopedState] = useState<{
     readonly scopeKey: string;
     readonly state: CancelSubscriptionMachineState;
@@ -191,9 +166,8 @@ export function useCancelSubscription(input: {
       refresh,
       requestGeneration: generationRef.current,
       send,
-      tearleads,
     });
-  }, [engineClient, logError, organizationId, refresh, send, tearleads]);
+  }, [engineClient, logError, organizationId, refresh, send]);
 
   const current =
     scopedState.scopeKey === scopeKey

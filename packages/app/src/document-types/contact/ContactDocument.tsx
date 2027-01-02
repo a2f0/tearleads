@@ -117,8 +117,8 @@ export function ContactDocument(params: {
           values={values}
         />
       }
-      // Heads the document, matching the Contacts mini-app's detail panel,
-      // which puts the avatar above the fields.
+      // Heads the document; wide read-mode panes place the avatar beside the
+      // fields, while edit mode and narrow screens stack it above them.
       leading={photos.avatar}
     />
   );

@@ -31,15 +31,17 @@ export function EnvFileFields(
       editActionId="env-file-toggle-edit"
       emptyLabel="No variables"
       listLabel="Variables"
-      renderEditFields={(controlsDisabled) => (
-        <TrackerNameEditFields
-          ariaLabel=".env file name"
-          controlsDisabled={controlsDisabled}
-          label="File Name"
-          placeholder=".env"
-          tracker={params}
-        />
-      )}
+      renderDocumentFields={({ controlsDisabled, isEditing }) =>
+        isEditing ? (
+          <TrackerNameEditFields
+            ariaLabel=".env file name"
+            controlsDisabled={controlsDisabled}
+            label="File Name"
+            placeholder=".env"
+            tracker={params}
+          />
+        ) : null
+      }
       renderEditRow={(row) => <EnvFileVariableEditRow {...row} />}
       renderQuickAdd={(form) => <EnvFileQuickAdd {...form} />}
       renderReadRow={(row) => <EnvFileVariableReadRow {...row} />}

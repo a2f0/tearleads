@@ -11,7 +11,7 @@ use tearleads_client::repos::document_runtime::{
 };
 use tearleads_client::repos::verdicts::MAX_LORO_RUNTIME_ATTEMPTS;
 
-use super::super::{DEVICE_ID, NOW, ORG_ID, Ports, Storage, TestActor, USER_ID};
+use super::super::{DEVICE_ID, NOW, ORG_ID, Storage, TestActor, USER_ID};
 use super::{
     DAMAGE, Device, FOLDER, KIND, NAME, Server, expect_untouched, name_sync, read_pages,
     renamed_elsewhere, with_new_document,
@@ -61,8 +61,7 @@ fn history_with_a_reused_number(seed: u8) -> (Server, Device, Device) {
 }
 
 fn whole_read(rebuild_budget: Option<usize>) -> DrainPullPagesStep {
-    let [kind, folder, name] = [KIND, FOLDER, NAME].map(str::to_owned);
-    let mut read = DrainPullPagesStep::verify_raw(kind, folder, name, Value::Null);
+    let mut read = DrainPullPagesStep::pull_all(KIND, FOLDER, NAME, Value::Null).verifying();
     read.verify.as_mut().unwrap().rebuild_budget_bytes = rebuild_budget;
     read
 }
@@ -322,19 +321,17 @@ fn an_isolating_sync_pull_crosses_64_single_update_pages() {
     let mut incoming = None;
     let mut finished = false;
     for _ in 0..80 {
-        let mut deps = crate::sync::step_http::StepRuntimeDeps::<Ports<'_>> {
-            exec: &mut reader.exec,
-            storage: &mut Storage {
-                db: &mut reader.db,
-                busy_after: &mut reader.busy_after,
-            },
-            blob_store: None,
-            crypto: &crate::blobs::PureRustBulkCrypto,
-            rng: &mut reader.rng,
-            held_citations: &mut reader.held,
-            editing_sessions: None,
-            env: crate::sync::steps::step_machine_attach_security_tests::SEC_ENV,
+        let mut storage = Storage {
+            db: &mut reader.db,
+            busy_after: &mut reader.busy_after,
         };
+        let mut deps = crate::test_support::step_deps(
+            &mut reader.exec,
+            &mut storage,
+            &mut reader.rng,
+            &mut reader.held,
+            crate::sync::steps::step_machine_attach_security_tests::SEC_ENV,
+        );
         match sync.step(&mut deps, incoming.take()).unwrap() {
             crate::sync::step_http::SyncStepProgress::NeedHttp(req) => {
                 if server.reads >= 66 {

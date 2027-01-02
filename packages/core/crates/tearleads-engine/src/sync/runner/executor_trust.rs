@@ -10,8 +10,7 @@ use tearleads_core::canonical::StringSet;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::held_placements as held;
 use crate::sync::proj::projections_citations::{
-    DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
-    MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations,
+    HeldProjectionCitations, MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations,
 };
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 pub(crate) use crate::sync::runner::parse::keys_parse::{
@@ -324,56 +323,6 @@ pub(in crate::sync) fn used_citations_non_empty(used: &UsedHeldCitations) -> boo
     !used.bundle_hashes.is_empty()
         || !used.kek_level_digests.is_empty()
         || !used.directory_state_hashes.is_empty()
-}
-
-pub(in crate::sync) fn extract_container_projection_item(
-    results: Vec<DecodedContainerProjectionItem>,
-    container_id: &str,
-) -> Result<Value, SyncError> {
-    for item in results {
-        match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id: cid,
-                projection,
-                ..
-            } if cid == container_id => return Ok(projection),
-            DecodedContainerProjectionItem::Failure {
-                container_id: cid,
-                failure,
-                ..
-            } if cid == container_id => {
-                return Err(failure.into());
-            }
-            _ => {}
-        }
-    }
-    Err(SyncError::Protocol(format!(
-        "container projection query omitted {container_id}"
-    )))
-}
-
-pub(in crate::sync) fn extract_document_projection_item(
-    results: Vec<DecodedDocumentProjectionItem>,
-    document_id: &str,
-) -> Result<Value, SyncError> {
-    for item in results {
-        match item {
-            DecodedDocumentProjectionItem::Projection {
-                document_id: did,
-                projection,
-            } if did == document_id => return Ok(projection),
-            DecodedDocumentProjectionItem::Failure {
-                document_id: did,
-                failure,
-            } if did == document_id => {
-                return Err(failure.into());
-            }
-            _ => {}
-        }
-    }
-    Err(SyncError::Protocol(format!(
-        "document projection query omitted {document_id}"
-    )))
 }
 
 impl DefaultSyncLaneExecutor {

@@ -14,8 +14,10 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, author_with_keys};
 
+use crate::sync::documents::document_sync_types::WriterKeyIdentity;
+use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::hex_lower;
 use crate::sync::keys::crypto_dek::derive_document_content_key_commitment;
 use crate::sync::keys::crypto_dek_wrap::{
@@ -49,13 +51,7 @@ impl TestActor {
         let mut user_sks = tearleads_core::canonical::StringMap::new();
         user_sks.insert(kem_fp.clone(), Zeroizing::new(kem_sk));
         Self {
-            author: ContainerMutationAuthor {
-                organization_id: org_id.to_owned(),
-                signer_user_id: user_id.to_owned(),
-                signer_device_id: dev_id.to_owned(),
-                signer_public_key: pk,
-                signer_secret_key: Zeroizing::new(sk),
-            },
+            author: author_with_keys(org_id, user_id, dev_id, (pk, sk)),
             target: UserEncryptionTarget {
                 user_id: user_id.to_owned(),
                 user_device_state_hash: hex_lower(&sha256_bytes(b"dev-head-repair-test")),
@@ -69,6 +65,23 @@ impl TestActor {
             },
             signer_fp,
         }
+    }
+
+    /// This device's lane. It trusts the signing key as the one of `target`, whoever the
+    /// author writes as.
+    pub(in crate::sync) fn lane(&self, app_kind: &str) -> DefaultSyncLaneExecutor {
+        let keys = self.caller_keys.clone();
+        let mut lane = DefaultSyncLaneExecutor::new(self.author.clone(), keys, app_kind, 77);
+        lane.register_trusted_signer_key(
+            WriterKeyIdentity::new(
+                &self.target.user_id,
+                &self.author.signer_device_id,
+                &self.signer_fp,
+            ),
+            self.author.signer_public_key.clone(),
+        )
+        .unwrap();
+        lane
     }
 }
 

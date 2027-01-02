@@ -240,12 +240,7 @@ impl DocumentSyncStepMachine {
             return Ok(false);
         };
         let proj = self.current_projection()?.clone();
-        let sub = DrainPullPagesStep::verify_raw(
-            self.app_kind.clone(),
-            self.local_id.clone(),
-            self.document_id.clone(),
-            proj,
-        );
+        let sub = self.read_pages(proj).verifying();
         self.phase = DocSyncPhase::DrainPull {
             sub: Box::new(sub),
             after: PullFinishAction::ReconcileAdoptedSeed {

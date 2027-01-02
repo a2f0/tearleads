@@ -23,7 +23,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, signer_keys_for, status_resp,
 };
 use crate::test_support::SyncPage;
-use crate::test_support::{FixedClock, seed_document_stub};
+use crate::test_support::{FixedClock, seed_document_stub, step_deps};
 
 use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use crate::sync::hex_lower;
@@ -35,9 +35,7 @@ use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
 use crate::sync::steps::attach::step_attach::AttachmentSyncStepMachine;
 use crate::sync::steps::doc::step_doc::DocumentSyncStepMachine;
 use crate::sync::steps::policy::step_projection_checkpoints::advance_document_manifest_checkpoint;
-use crate::sync::steps::step_http::{
-    ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking,
-};
+use crate::sync::steps::step_http::{StepHttpEnv, SyncStepProgress, run_step_machine_blocking};
 use crate::sync::steps::step_machine_repair_tests::{
     seed_typed_places_from_projection, seed_typed_places_from_query_response,
 };
@@ -328,23 +326,18 @@ impl Device {
         let mut incoming = None;
         let mut pushed = Vec::new();
         for _ in 0..24 {
-            let mut deps = StepRuntimeDeps::<
-                ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, SplitMixRng>,
-            > {
-                exec: &mut self.exec,
-                storage: &mut self.storage,
-                blob_store: None,
-                crypto: &PureRustBulkCrypto,
-                rng: &mut rng,
-                held_citations: &mut self.held,
-                editing_sessions: None,
-                env: StepHttpEnv {
+            let mut deps = step_deps(
+                &mut self.exec,
+                &mut self.storage,
+                &mut rng,
+                &mut self.held,
+                StepHttpEnv {
                     api_origin: "https://api.example",
                     bearer_token: Some("tok-1"),
                     now_ms: NOW_MS,
                     now_iso: "2026-04-07T00:00:05.000Z",
                 },
-            };
+            );
             let request = match machine.step(&mut deps, incoming.take()) {
                 Ok(SyncStepProgress::NeedHttp(request)) => request,
                 Ok(SyncStepProgress::Done(())) => {

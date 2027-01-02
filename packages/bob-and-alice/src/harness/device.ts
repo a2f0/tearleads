@@ -61,7 +61,7 @@ export class Device {
     readonly sdk: Tearleads,
     readonly engine: EngineClient,
     readonly storage: EngineDeviceStorage,
-    private readonly origin: string,
+    readonly origin: string,
     private readonly keys: DeviceKeys | null,
     private readonly options: WorldOptions,
   ) {

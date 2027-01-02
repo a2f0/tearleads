@@ -11,11 +11,12 @@ import { LogProvider } from "../../../src/providers/logging/LogProvider";
 import { PurchasesProvider } from "../../../src/providers/purchases/PurchasesProvider";
 import * as TearleadsProvider from "../../../src/providers/sdk/TearleadsProvider";
 import { createHostConfigForTest } from "../testHostConfig";
+import { type BillingAnswers, stubBillingEngine } from "./billingEngine";
 import { billingFixture } from "./organizationBillingTestFixtures";
 
 /**
  * Shared harness for the billing panel tests: stubs the billing snapshot, the
- * identity session, and the SDK facade, and builds the provider wrapper the
+ * identity session, and the billing engine, and builds the provider wrapper the
  * panel needs. Call {@link restoreBillingPanelSpies} from `afterEach`.
  */
 
@@ -44,9 +45,7 @@ export function stubEnvironment(
     subscriptionSource?: "native" | "stripe" | null;
     /** Lapsed states the fixture cannot express through canSync/isActive. */
     status?: OrganizationBillingView["status"];
-    loadBillingHistory?: () => Promise<unknown>;
-    loadBillingManagementUrl?: () => Promise<unknown>;
-    loadStripeCheckoutOptions?: () => Promise<unknown>;
+    answers?: BillingAnswers;
   } = {},
 ) {
   // Most syncing fixtures represent active billing unless marked trialing.
@@ -94,22 +93,14 @@ export function stubEnvironment(
   spies.push(
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       network: { online: true },
-      organizations: {
-        claimNativeSubscription: () => Promise.resolve(null),
-        loadStripeCheckoutOptions:
-          overrides.loadStripeCheckoutOptions ??
-          (() => Promise.resolve({ options: [OPTION] })),
-        loadBillingManagementUrl:
-          overrides.loadBillingManagementUrl ??
-          (() =>
-            Promise.resolve({
-              managementUrl: overrides.managementUrl ?? null,
-            })),
-        loadBillingHistory:
-          overrides.loadBillingHistory ?? (() => Promise.resolve(null)),
-        cancelStripeSubscription: () => Promise.resolve({ cancelAt: null }),
-      },
     } as never),
+    stubBillingEngine({
+      getManagementUrl: () => ({
+        managementUrl: overrides.managementUrl ?? null,
+      }),
+      getStripeOptions: () => ({ options: [OPTION] }),
+      ...overrides.answers,
+    }),
   );
 }
 

@@ -2,6 +2,7 @@ import type { DocumentStore } from "@tearleads/client-sdk";
 import { sha256Hex } from "@tearleads/crypto";
 import { bytesOf, openNote, readAttachmentText } from "../harness/attachments";
 import type { Device } from "../harness/device";
+import { servedAttachments } from "../harness/servedState";
 import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
 import type { SharedDocument, World } from "../harness/world";
@@ -67,11 +68,8 @@ async function boundBlobId(
   documentId: string,
   slotId: string,
 ): Promise<string | undefined> {
-  const listed = await device.sdk.documents
-    .workflowRuntime()
-    .apiClient.listDocumentAttachments(documentId, { refresh: true });
-  return listed?.attachments.find((binding) => binding.slotId === slotId)
-    ?.blobId;
+  const attachments = await servedAttachments(device, documentId);
+  return attachments?.find((binding) => binding.slotId === slotId)?.blobId;
 }
 
 /** Replaces a file and waits until the API has the new one. */

@@ -11,7 +11,7 @@ Local SQLite persistence, Loro CRDT editing and sync, cryptographic keying
 verification, attachment encryption, and `.tbu` backup/restore live in Rust
 under [`packages/core/crates/tearleads-engine`](../../../core/crates/tearleads-engine/).
 The modules remaining under `src/workflows/` provide platform-neutral contracts,
-types, diagnostics, billing/root HTTP workflows, and pure metadata helpers.
+types, diagnostics, root HTTP workflows, and pure metadata helpers.
 
 ## Host Contract
 
@@ -44,7 +44,7 @@ workflow facade area aggregated by the root SDK entry point once.
 | `blobs` | Platform storage diagnostics | Closed-vocabulary blob bind trace telemetry constants ([`bindTrace.ts`](blobs/upload/bindTrace.ts)). |
 | `container-contents` | Platform container contracts | Container info types ([`containerInfoTypes.ts`](container-contents/info/containerInfoTypes.ts)), document info types ([`documentInfoTypes.ts`](container-contents/info/documentInfoTypes.ts)), system-container slot derivation ([`systemSlot.ts`](container-contents/systemSlot.ts)), sync-state helpers ([`syncState.ts`](container-contents/syncState.ts)), and query/search/calendar/pending-write type contracts. |
 | `documents` | Platform document diagnostics | History change helpers ([`documentHistoryChange.ts`](documents/history/documentHistoryChange.ts)), raw history unavailability error ([`documentRawHistoryError.ts`](documents/syncPlan/documentRawHistoryError.ts)), document sync trace allowlists ([`syncTrace.ts`](documents/sync/syncTrace.ts)), thumbnail draw logging ([`thumbnailDrawLog.ts`](documents/attachments/thumbnailDrawLog.ts)), and history type contracts. |
-| `organizations` | Platform organization administration | Organization sync-billing HTTP workflows and view resolution ([`billing.ts`](organizations/billing.ts)), organization and roster profile document metadata helpers ([`organizationProfileMetadata.ts`](organizations/profiles/organizationProfileMetadata.ts), [`rosterProfileMetadata.ts`](organizations/profiles/rosterProfileMetadata.ts)), policy history type contracts ([`policyHistoryTypes.ts`](organizations/policyHistory/policyHistoryTypes.ts), including `OrganizationPolicyGroupDetailsStatus` and `isComplete`), and typed org read-model contracts. |
+| `organizations` | Platform organization administration | Organization sync-billing types and view resolution ([`billing.ts`](organizations/billing.ts)), organization and roster profile document metadata helpers ([`organizationProfileMetadata.ts`](organizations/profiles/organizationProfileMetadata.ts), [`rosterProfileMetadata.ts`](organizations/profiles/rosterProfileMetadata.ts)), policy history type contracts ([`policyHistoryTypes.ts`](organizations/policyHistory/policyHistoryTypes.ts), including `OrganizationPolicyGroupDetailsStatus` and `isComplete`), and typed org read-model contracts. |
 | `registration` | Platform runtime | Deterministic registration organization ID derivation ([`registrationIds.ts`](registration/registrationIds.ts)) and legal-terms outdated refusal errors ([`legalTermsOutdatedError.ts`](registration/legalTermsOutdatedError.ts)). |
 | `root` | Platform operator administration | Root-only HTTP lookups for identities, organizations, billing, data usage, ops health, scheduled jobs, RevenueCat webhook deliveries, pending blob deletions, audit trails, and identity suspension ([`root/index.ts`](root/index.ts)). Locally gated on the session's server-reported root flag; the API enforces access. |
 
