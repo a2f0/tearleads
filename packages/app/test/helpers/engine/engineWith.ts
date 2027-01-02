@@ -9,7 +9,10 @@ export function engineWith(
 ): EngineClient {
   return new Proxy(client, {
     get(target, key) {
-      const value = Reflect.get(replaced, key) ?? Reflect.get(target, key);
+      const value = Reflect.get(
+        Object.hasOwn(replaced, key) ? replaced : target,
+        key,
+      );
       return typeof value === "function" ? value.bind(target) : value;
     },
   });

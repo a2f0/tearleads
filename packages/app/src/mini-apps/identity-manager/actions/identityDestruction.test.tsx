@@ -34,7 +34,6 @@ async function renderDestruction(failure: "sqlite" | "blobs") {
     throw new Error("Missing test engine factory");
   }
   const gate = createDeferred();
-  restores.push(() => gate.resolve());
   let deleteCalls = 0;
   let opfs: ReturnType<typeof installIdentityDataTestStorage> | null = null;
   let fingerprint = "";
@@ -104,39 +103,44 @@ for (const failure of ["sqlite", "blobs"] as const) {
     async () => {
       const fixture = await renderDestruction(failure);
       const { view, sdk, opfs, fingerprint, gate } = fixture;
-      fireEvent.click(view.getByRole("button", { name: "General" }));
-      fireEvent.click(
-        await view.findByRole("button", { name: "Destroy Key Pair" }),
-      );
-      expect(
-        view.getByText(
-          /permanently deletes this identity's local private keys/u,
-        ),
-      ).toBeTruthy();
-      fireEvent.change(
-        view.getByLabelText(/Type Confirm delete to continue/u),
-        { target: { value: DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } },
-      );
-      fireEvent.click(
-        view.getByRole("button", { name: "Destroy Key Package" }),
-      );
-      expect(
-        (
-          view.getByRole("button", {
-            name: "Deleting local data...",
-          }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(true);
-      expect(
-        (view.getByRole("button", { name: "Cancel" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(true);
-      expect(sdk.identity.signingFingerprint).toBeNull();
-      expect(opfs.blobs.has(fingerprint)).toBe(true);
-      expect(fixture.getDeleteCalls()).toBe(1);
-      await act(async () => {
-        gate.resolve();
-      });
+      try {
+        fireEvent.click(view.getByRole("button", { name: "General" }));
+        fireEvent.click(
+          await view.findByRole("button", { name: "Destroy Key Pair" }),
+        );
+        expect(
+          view.getByText(
+            /permanently deletes this identity's local private keys/u,
+          ),
+        ).toBeTruthy();
+        fireEvent.change(
+          view.getByLabelText(/Type Confirm delete to continue/u),
+          { target: { value: DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } },
+        );
+        fireEvent.click(
+          view.getByRole("button", { name: "Destroy Key Package" }),
+        );
+        expect(
+          (
+            view.getByRole("button", {
+              name: "Deleting local data...",
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(true);
+        expect(
+          (view.getByRole("button", { name: "Cancel" }) as HTMLButtonElement)
+            .disabled,
+        ).toBe(true);
+        expect(sdk.identity.signingFingerprint).toBeNull();
+        expect(opfs.blobs.has(fingerprint)).toBe(true);
+        expect(fixture.getDeleteCalls()).toBe(1);
+      } finally {
+        // Before anything is taken down, or the deletion would run without the
+        // fake storage.
+        await act(async () => {
+          gate.resolve();
+        });
+      }
       await waitFor(() => {
         expect(view.getByRole("alert").textContent).toContain(
           "Retry to complete deletion",
