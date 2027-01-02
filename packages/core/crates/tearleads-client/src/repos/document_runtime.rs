@@ -12,39 +12,29 @@ pub use super::document_loro::{
     set_loro_isolation, write_loro_window,
 };
 use super::{
-    RepoError, binds, exec_sql, in_batches, opt_text, query_all, req_text, row_exists,
+    RepoError, binds, exec_sql, in_batches, opt_text, query_all, req_name, req_text, row_exists,
     run_in_savepoint, run_sql, text_binds,
 };
 
-/// Link operation stored in `document_intent_link_targets.operation`: whether the
-/// user wants the document in `container_id`, and whether the server is known to
-/// have it there. A request whose answer was lost changes only what the server
-/// has, so nothing that was asked for before is ever just dropped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum IntentLinkOperation {
-    /// Link document into `container_id` (newly added optimistically, not yet on server).
-    Link,
-    /// Unlink document from `container_id` (optimistically removed, still on server).
-    Unlink,
-    /// Keep an already-server-linked `container_id`: the rest of a
-    /// `replace_linked_containers` placement, or an [`Self::Unlink`] taken back.
-    Keep,
-    /// A [`Self::Link`] taken back. The server may have accepted it.
-    Undo,
+tearleads_core::closed_names! {
+    /// Link operation stored in `document_intent_link_targets.operation`: whether the
+    /// user wants the document in `container_id`, and whether the server is known to
+    /// have it there. A request whose answer was lost changes only what the server
+    /// has, so nothing that was asked for before is ever just dropped.
+    IntentLinkOperation {
+        /// Link document into `container_id` (newly added optimistically, not yet on server).
+        Link => "link",
+        /// Unlink document from `container_id` (optimistically removed, still on server).
+        Unlink => "unlink",
+        /// Keep an already-server-linked `container_id`: the rest of a
+        /// `replace_linked_containers` placement, or an [`Self::Unlink`] taken back.
+        Keep => "keep",
+        /// A [`Self::Link`] taken back. The server may have accepted it.
+        Undo => "undo",
+    }
 }
 
 impl IntentLinkOperation {
-    /// Canonical SQL representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Link => "link",
-            Self::Unlink => "unlink",
-            Self::Keep => "keep",
-            Self::Undo => "undo",
-        }
-    }
-
     /// What is left to ask the server for once the user has put the document into
     /// this folder (`is_wanted`) or taken it out, after `queued` was asked for.
     #[must_use]
@@ -61,14 +51,6 @@ impl IntentLinkOperation {
     #[must_use]
     pub const fn is_wanted(self) -> bool {
         matches!(self, Self::Link | Self::Keep)
-    }
-
-    /// Parses SQL representation.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        [Self::Link, Self::Unlink, Self::Keep, Self::Undo]
-            .into_iter()
-            .find(|op| op.as_str() == raw)
     }
 }
 
@@ -110,14 +92,7 @@ pub fn list_intent_link_targets<S: StoragePort + ?Sized>(
         )?;
         for row in &res.rows {
             let intent_id = req_text(row, table, "intent_id")?;
-            let raw_op = req_text(row, table, "operation")?;
-            let operation = IntentLinkOperation::parse(&raw_op).ok_or_else(|| {
-                RepoError::corrupt_row(
-                    table,
-                    "operation",
-                    format!("unknown intent link operation {raw_op}"),
-                )
-            })?;
+            let operation = req_name(row, table, "operation", IntentLinkOperation::parse)?;
             let container_id = req_text(row, table, "container_id")?;
             if let Some(list) = grouped.get_or_insert_with(&intent_id, Vec::new) {
                 list.push(DocumentIntentLinkTarget {

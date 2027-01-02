@@ -21,8 +21,8 @@ pub use super::verdicts_types::{
     set_document_reconcile_lost_ops,
 };
 use super::{
-    RepoError, binds, exec_sql, opt_i64, opt_text, query_all, query_first, req_text, row_exists,
-    run_in_savepoint, run_sql, text_binds,
+    RepoError, binds, exec_sql, opt_i64, opt_text, query_all, query_first, req_name, req_text,
+    row_exists, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Reads the stored `document_sync_progress` row for `(app_kind, local_id)`.
@@ -83,14 +83,12 @@ pub fn list_recorded_import_voids<S: StoragePort + ?Sized>(
            ORDER BY update_id ASC"#,
         text_binds(&[app_kind, local_id, judge]),
         |row| {
-            let raw_stage = req_text(row, "document_void_updates", "stage")?;
-            let stage = DocumentVoidStage::parse(&raw_stage).ok_or_else(|| {
-                RepoError::corrupt_row(
-                    "document_void_updates",
-                    "stage",
-                    format!("unknown void stage {raw_stage}"),
-                )
-            })?;
+            let stage = req_name(
+                row,
+                "document_void_updates",
+                "stage",
+                DocumentVoidStage::parse,
+            )?;
             Ok(RecordedDocumentVoid {
                 update_id: req_text(row, "document_void_updates", "update_id")?,
                 stage,

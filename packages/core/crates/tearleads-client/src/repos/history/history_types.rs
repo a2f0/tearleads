@@ -26,33 +26,13 @@ writable_row! { DocumentHistoryCheckpoint in "document_history_checkpoints" =>
     app_kind, local_id, snapshot, end_version_vector, revision, updated_at
 }
 
-/// Origin of a settled (non-queued) replayable tail row in `document_history_updates`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettledTailOrigin {
-    /// Authored on this device and already settled into the tail.
-    Local,
-    /// Pulled and decrypted from the server (tail-only; never queued).
-    Remote,
-}
-
-impl SettledTailOrigin {
-    /// Canonical SQL origin string.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Local => "local",
-            Self::Remote => "remote",
-        }
-    }
-
-    /// Parses canonical SQL origin string for a settled tail row.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "local" => Some(Self::Local),
-            "remote" => Some(Self::Remote),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Origin of a settled (non-queued) replayable tail row in `document_history_updates`.
+    SettledTailOrigin {
+        /// Authored on this device and already settled into the tail.
+        Local => "local",
+        /// Pulled and decrypted from the server (tail-only; never queued).
+        Remote => "remote",
     }
 }
 

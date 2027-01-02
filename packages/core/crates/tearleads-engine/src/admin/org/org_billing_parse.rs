@@ -9,47 +9,33 @@ use super::org_billing_types::{
     StripeSyncOption, SyncBillingTierId,
 };
 use super::wire::{
-    JsonObjReader, opt_str, opt_u64, req_array, req_bool, req_obj, req_str, req_u64,
+    JsonObjReader, opt_name, opt_u64, req_bool, req_list, req_name, req_obj, req_str, req_u64,
 };
 use crate::sync::SyncError;
 
 pub(super) fn parse_organization_billing(value: &Value) -> Result<OrganizationBilling, SyncError> {
     let ctx = "org_billing";
     let root = req_obj(value, ctx)?;
-    let status_raw = req_str(root, "status", ctx)?;
-    let status = OrganizationBillingStatus::parse(&status_raw)
-        .ok_or_else(|| SyncError::Protocol(format!("invalid billing status '{status_raw}'")))?;
+    let status = req_name(root, "status", ctx, OrganizationBillingStatus::parse)?;
     let assigned_seat_count = req_u64(root, "assignedSeatCount", ctx)?;
-    let assigned_arr = req_array(root, "assignedUserIds", ctx)?;
-    let mut assigned_user_ids = Vec::with_capacity(assigned_arr.len());
-    for item in assigned_arr {
-        let uid = item
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| SyncError::protocol("assignedUserIds entries must be non-empty"))?;
-        assigned_user_ids.push(uid.to_owned());
-    }
+    let assigned_user_ids = req_list(root, "assignedUserIds", ctx, |item| {
+        let user_id = item.as_str().filter(|text| !text.is_empty());
+        user_id
+            .map(str::to_owned)
+            .ok_or_else(|| SyncError::protocol("assignedUserIds entries must be non-empty"))
+    })?;
     if assigned_seat_count != u64::try_from(assigned_user_ids.len()).unwrap_or(u64::MAX) {
         return Err(SyncError::protocol(
             "org_billing assignedSeatCount must match assignedUserIds length",
         ));
     }
-    let provider = opt_str(root, "provider", ctx)?;
-    if let Some(p) = provider.as_deref()
-        && p != "revenuecat"
-    {
-        return Err(SyncError::Protocol(format!(
-            "invalid billing provider '{p}'"
-        )));
-    }
-    let subscription_source = match opt_str(root, "subscriptionSource", ctx)? {
-        None => None,
-        Some(raw) => Some(
-            OrganizationBillingSubscriptionSource::parse(&raw).ok_or_else(|| {
-                SyncError::Protocol(format!("invalid subscriptionSource '{raw}'"))
-            })?,
-        ),
-    };
+    let provider = opt_name(root, "provider", ctx, |raw| one_of(raw, &["revenuecat"]))?;
+    let subscription_source = opt_name(
+        root,
+        "subscriptionSource",
+        ctx,
+        OrganizationBillingSubscriptionSource::parse,
+    )?;
     let pending_seat_count = opt_u64(root, "pendingSeatCount", ctx)?;
     if pending_seat_count == Some(0) {
         return Err(SyncError::protocol("pendingSeatCount must be >= 1"));
@@ -81,11 +67,12 @@ pub(super) fn parse_organization_billing_history(
 ) -> Result<OrganizationBillingHistory, SyncError> {
     let ctx = "org_billing_history";
     let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "entries", ctx)?;
-    let mut entries = Vec::with_capacity(arr.len());
-    for item in arr {
-        entries.push(parse_organization_billing_history_entry(item)?);
-    }
+    let entries = req_list(
+        root,
+        "entries",
+        ctx,
+        parse_organization_billing_history_entry,
+    )?;
     Ok(OrganizationBillingHistory {
         organization_id: req_str(root, "organizationId", ctx)?,
         entries,
@@ -97,32 +84,18 @@ pub(crate) fn parse_organization_billing_history_entry(
 ) -> Result<OrganizationBillingHistoryEntry, SyncError> {
     let ctx = "org_billing_history.entry";
     let obj = req_obj(item, ctx)?;
-    let category = req_str(obj, "category", ctx)?;
-    if !matches!(category.as_str(), "lifecycle" | "seat" | "invoice") {
-        return Err(SyncError::Protocol(format!(
-            "invalid billing history category '{category}'"
-        )));
-    }
-    let provider = req_str(obj, "provider", ctx)?;
-    if !matches!(provider.as_str(), "revenuecat" | "stripe" | "internal") {
-        return Err(SyncError::Protocol(format!(
-            "invalid billing history provider '{provider}'"
-        )));
-    }
-    let outcome = req_str(obj, "outcome", ctx)?;
-    if !matches!(outcome.as_str(), "applied" | "ignored") {
-        return Err(SyncError::Protocol(format!(
-            "invalid billing history outcome '{outcome}'"
-        )));
-    }
-    let environment = opt_str(obj, "environment", ctx)?;
-    if let Some(env) = environment.as_deref()
-        && !matches!(env, "sandbox" | "production")
-    {
-        return Err(SyncError::Protocol(format!(
-            "invalid billing history environment '{env}'"
-        )));
-    }
+    let category = req_name(obj, "category", ctx, |raw| {
+        one_of(raw, &["lifecycle", "seat", "invoice"])
+    })?;
+    let provider = req_name(obj, "provider", ctx, |raw| {
+        one_of(raw, &["revenuecat", "stripe", "internal"])
+    })?;
+    let outcome = req_name(obj, "outcome", ctx, |raw| {
+        one_of(raw, &["applied", "ignored"])
+    })?;
+    let environment = opt_name(obj, "environment", ctx, |raw| {
+        one_of(raw, &["sandbox", "production"])
+    })?;
     let mut r = JsonObjReader::new(obj, ctx);
     let rec = OrganizationBillingHistoryEntry {
         id: r.req_str("id"),
@@ -159,16 +132,15 @@ pub(super) fn parse_native_eligibility(
     let ctx = "native_purchase_eligibility";
     let root = req_obj(value, ctx)?;
     let eligible = req_bool(root, "eligible", ctx)?;
-    let reason = opt_str(root, "reason", ctx)?;
+    let reason = opt_name(
+        root,
+        "reason",
+        ctx,
+        OrganizationNativePurchaseIneligibilityReason::parse,
+    )?;
     match (eligible, reason) {
         (true, None) => Ok(OrganizationNativePurchaseEligibility::Eligible),
-        (false, Some(raw)) => {
-            let parsed =
-                OrganizationNativePurchaseIneligibilityReason::parse(&raw).ok_or_else(|| {
-                    SyncError::Protocol(format!("invalid ineligibility reason '{raw}'"))
-                })?;
-            Ok(OrganizationNativePurchaseEligibility::Ineligible(parsed))
-        }
+        (false, Some(reason)) => Ok(OrganizationNativePurchaseEligibility::Ineligible(reason)),
         _ => Err(SyncError::protocol(
             "native eligibility violated eligible/reason invariant",
         )),
@@ -178,13 +150,9 @@ pub(super) fn parse_native_eligibility(
 pub(super) fn parse_stripe_options(value: &Value) -> Result<Vec<StripeSyncOption>, SyncError> {
     let ctx = "stripe_checkout_options";
     let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "options", ctx)?;
-    let mut out = Vec::with_capacity(arr.len());
-    for item in arr {
+    req_list(root, "options", ctx, |item| {
         let obj = req_obj(item, "stripe_checkout_options.item")?;
-        let tier_raw = req_str(obj, "tierId", ctx)?;
-        let tier_id = SyncBillingTierId::parse(&tier_raw)
-            .ok_or_else(|| SyncError::Protocol(format!("invalid Stripe tierId '{tier_raw}'")))?;
+        let tier_id = req_name(obj, "tierId", ctx, SyncBillingTierId::parse)?;
         let seat_limit = req_u64(obj, "seatLimit", ctx)?;
         if seat_limit == 0 {
             return Err(SyncError::protocol("Stripe option seatLimit must be >= 1"));
@@ -200,9 +168,13 @@ pub(super) fn parse_stripe_options(value: &Value) -> Result<Vec<StripeSyncOption
             interval: r.opt_str("interval"),
             interval_count: r.opt_u64("intervalCount"),
         };
-        out.push(r.finish(opt)?);
-    }
-    Ok(out)
+        r.finish(opt)
+    })
+}
+
+/// The text of `raw`, if it is one of `known`.
+fn one_of(raw: &str, known: &[&str]) -> Option<String> {
+    known.contains(&raw).then(|| raw.to_owned())
 }
 
 /// Parses an RFC-3339 UTC (`YYYY-MM-DDTHH:MM:SS[.fff]Z` or `±HH:MM`) timestamp

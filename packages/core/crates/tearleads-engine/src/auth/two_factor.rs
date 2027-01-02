@@ -27,23 +27,13 @@ pub const TWO_FACTOR_LOCKED_CODE: &str = "two_factor_locked";
 /// Server error code returned when an organization policy forbids disabling 2FA.
 pub const TWO_FACTOR_REQUIRED_BY_ORGANIZATION_CODE: &str = "two_factor_required_by_organization";
 
-/// Verification method for disabling 2FA or regenerating recovery codes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TwoFactorMethod {
-    /// 6-digit TOTP authenticator code (`"totp"`).
-    Totp,
-    /// Single-use recovery code (`"recovery_code"`).
-    RecoveryCode,
-}
-
-impl TwoFactorMethod {
-    /// Canonical API wire string.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Totp => "totp",
-            Self::RecoveryCode => "recovery_code",
-        }
+tearleads_core::closed_names! {
+    /// Verification method for disabling 2FA or regenerating recovery codes.
+    TwoFactorMethod {
+        /// 6-digit TOTP authenticator code.
+        Totp => "totp",
+        /// Single-use recovery code.
+        RecoveryCode => "recovery_code",
     }
 }
 

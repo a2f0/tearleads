@@ -12,41 +12,19 @@ use zeroize::Zeroize as _;
 use crate::ports::StoragePort;
 
 use super::{
-    RepoError, TableRow, binds, exec_changed, exec_sql, req_i64, req_text, run_in_savepoint,
+    RepoError, TableRow, binds, exec_changed, exec_sql, req_i64, req_name, run_in_savepoint,
     run_sql, table_row, text_binds,
 };
 
-/// Enrollment lifecycle state stored in `user_device_enrollments.status`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DeviceEnrollmentStatus {
-    /// Local device keys created, awaiting chain commit confirmation.
-    Pending,
-    /// Enrolled in the user's verified device chain.
-    Enrolled,
-    /// Permanently removed from the device chain (key material scrubbed).
-    Removed,
-}
-
-impl DeviceEnrollmentStatus {
-    /// Canonical SQL string representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Enrolled => "enrolled",
-            Self::Removed => "removed",
-        }
-    }
-
-    /// Parses canonical SQL status string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "pending" => Some(Self::Pending),
-            "enrolled" => Some(Self::Enrolled),
-            "removed" => Some(Self::Removed),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Enrollment lifecycle state stored in `user_device_enrollments.status`.
+    DeviceEnrollmentStatus {
+        /// Local device keys created, awaiting chain commit confirmation.
+        Pending => "pending",
+        /// Enrolled in the user's verified device chain.
+        Enrolled => "enrolled",
+        /// Permanently removed from the device chain (key material scrubbed).
+        Removed => "removed",
     }
 }
 
@@ -141,14 +119,7 @@ pub fn get_user_device_enrollment<S: StoragePort + ?Sized>(
         return Ok(None);
     };
     let table = "user_device_enrollments";
-    let raw_status = req_text(row, table, "status")?;
-    let status = DeviceEnrollmentStatus::parse(&raw_status).ok_or_else(|| {
-        RepoError::corrupt_row(
-            table,
-            "status",
-            format!("unknown device enrollment status {raw_status}"),
-        )
-    })?;
+    let status = req_name(row, table, "status", DeviceEnrollmentStatus::parse)?;
     let chain_version = req_i64(row, table, "chain_version")?;
     if status == DeviceEnrollmentStatus::Enrolled && chain_version <= 0 {
         return Err(RepoError::corrupt_row(

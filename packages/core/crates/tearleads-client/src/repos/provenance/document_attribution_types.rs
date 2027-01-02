@@ -1,49 +1,28 @@
 //! Canonical data types and ordering helpers for the local-first verified
 //! attribution ledger (`document_verified_attribution`).
 
+use crate::repos::RowReader;
 use std::cmp::Ordering;
 
-/// Attribution authority kind stored in `document_verified_attribution.authority_kind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AttributionAuthorityKind {
-    /// Verified `WriteHeader` plus verified `PeerClaim` matching the uploading device.
-    Authored,
-    /// Verified `WriteHeader` carrying a peer whose verified `PeerClaim` belongs
-    /// to a different user, sibling device, or key (preserving both author and relayer).
-    Relayed,
-    /// Earliest accepted signed upload whose verified `WriteHeader` carried this span
-    /// without a verified `PeerClaim` (for example, signed-out local drafts uploaded later,
-    /// initial local folder metadata before server document assignment, root-signed updates,
-    /// or rejected/unverified claims).
-    Direct,
-    /// Unsynced local edit authored under this device's own peer ID(s).
-    LocalUncommitted,
+tearleads_core::closed_names! {
+    /// Attribution authority kind stored in `document_verified_attribution.authority_kind`.
+    AttributionAuthorityKind {
+        /// Verified `WriteHeader` plus verified `PeerClaim` matching the uploading device.
+        Authored => "authored",
+        /// Verified `WriteHeader` carrying a peer whose verified `PeerClaim` belongs
+        /// to a different user, sibling device, or key (preserving both author and relayer).
+        Relayed => "relayed",
+        /// Earliest accepted signed upload whose verified `WriteHeader` carried this span
+        /// without a verified `PeerClaim` (for example, signed-out local drafts uploaded later,
+        /// initial local folder metadata before server document assignment, root-signed updates,
+        /// or rejected/unverified claims).
+        Direct => "direct",
+        /// Unsynced local edit authored under this device's own peer ID(s).
+        LocalUncommitted => "local_uncommitted",
+    }
 }
 
 impl AttributionAuthorityKind {
-    /// Canonical SQLite string encoding.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Authored => "authored",
-            Self::Relayed => "relayed",
-            Self::Direct => "direct",
-            Self::LocalUncommitted => "local_uncommitted",
-        }
-    }
-
-    /// Parses canonical SQLite string encoding.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "authored" => Some(Self::Authored),
-            "relayed" => Some(Self::Relayed),
-            "direct" => Some(Self::Direct),
-            "local_uncommitted" => Some(Self::LocalUncommitted),
-            _ => None,
-        }
-    }
-
     /// Returns `true` for cryptographically verified server-committed spans.
     #[must_use]
     pub const fn is_verified(self) -> bool {
@@ -77,6 +56,15 @@ pub struct TransparencyProofCoords {
 }
 
 impl TransparencyProofCoords {
+    /// Reads the three columns, which are named alike in every table.
+    pub(crate) fn read(row: &mut RowReader<'_>) -> Self {
+        Self {
+            log_id: row.opt_text("transparency_log_id"),
+            tree_size: row.opt_i64("transparency_tree_size"),
+            leaf_index: row.opt_i64("transparency_leaf_index"),
+        }
+    }
+
     /// Returns `true` when all three inclusion coordinate fields are populated.
     #[must_use]
     pub const fn is_complete(&self) -> bool {

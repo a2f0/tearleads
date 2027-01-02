@@ -75,25 +75,28 @@ fn memory_connection_supports_fts5_binds_and_storage_port() {
 
     // Even in-memory databases use our refusing VFS so `PRAGMA temp_store=FILE`
     // cannot spill plaintext sort buffers onto disk.
-    array_rows(&mut conn, "CREATE TABLE big (body TEXT NOT NULL)");
+    assert_refuses_temp_files(&mut conn);
+}
+
+/// A sort that is too large for the cache must fail before SQLite writes any of
+/// it to a temporary file.
+fn assert_refuses_temp_files(conn: &mut NativeSqliteConnection) {
+    array_rows(conn, "CREATE TABLE big (body TEXT NOT NULL)");
     array_rows(
-        &mut conn,
+        conn,
         "WITH RECURSIVE c(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM c WHERE v < 20000) \
          INSERT INTO big (body) SELECT 'row-' || v || hex(zeroblob(50)) FROM c",
     );
-    array_rows(&mut conn, "PRAGMA cache_size=10");
-    array_rows(&mut conn, "PRAGMA temp_store=FILE");
-    let temp_err = conn
+    array_rows(conn, "PRAGMA cache_size=10");
+    array_rows(conn, "PRAGMA temp_store=FILE");
+    let err = conn
         .exec_json(
             "SELECT count(*) FROM (SELECT body FROM big ORDER BY body || 'x' DESC)",
             None,
             RowMode::Array,
         )
         .unwrap_err();
-    assert!(matches!(
-        temp_err,
-        NativeSqliteError::TempFileRefused { .. }
-    ));
+    assert!(matches!(err, NativeSqliteError::TempFileRefused { .. }));
 }
 
 #[test]
@@ -311,22 +314,7 @@ fn persistent_connection_refuses_temp_files_and_symlinks() {
 
     {
         let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
-        array_rows(&mut conn, "CREATE TABLE notes (body TEXT NOT NULL)");
-        array_rows(
-            &mut conn,
-            "WITH RECURSIVE c(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM c WHERE v < 20000) \
-             INSERT INTO notes (body) SELECT 'row-' || v || hex(zeroblob(50)) FROM c",
-        );
-        array_rows(&mut conn, "PRAGMA cache_size=10");
-        array_rows(&mut conn, "PRAGMA temp_store=FILE");
-        let err = conn
-            .exec_json(
-                "SELECT count(*) FROM (SELECT body FROM notes ORDER BY body || 'x' DESC)",
-                None,
-                RowMode::Array,
-            )
-            .unwrap_err();
-        assert!(matches!(err, NativeSqliteError::TempFileRefused { .. }));
+        assert_refuses_temp_files(&mut conn);
     }
 
     #[cfg(unix)]
@@ -364,21 +352,15 @@ fn storage_session_runs_atomically_over_persistent_encrypted_native_sqlite() {
     {
         let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
         let mut session = StorageSession::new(1, "native-scope".to_owned());
+        let mut run = |command| session.execute_on_storage_port(&mut conn, command).unwrap();
 
-        let init_out = session
-            .execute_on_storage_port(&mut conn, StorageCommand::EnsureEngineSchema)
-            .unwrap();
+        let init_out = run(StorageCommand::EnsureEngineSchema);
         assert_eq!(init_out.revision, 0);
         assert_eq!(init_out.snapshot.total_count, 0);
 
-        let batch_out = session
-            .execute_on_storage_port(
-                &mut conn,
-                StorageCommand::UpsertCheckpointsBatch {
-                    entries: entries.clone(),
-                },
-            )
-            .unwrap();
+        let batch_out = run(StorageCommand::UpsertCheckpointsBatch {
+            entries: entries.clone(),
+        });
         assert_eq!(batch_out.revision, 1);
         assert_eq!(batch_out.snapshot.total_count, 100);
         assert_eq!(batch_out.snapshot.entries, entries);
@@ -390,22 +372,12 @@ fn storage_session_runs_atomically_over_persistent_encrypted_native_sqlite() {
             version: 7,
             updated_at_ms: 1_700_000_001_000,
         };
-        let _ = session
-            .execute_on_storage_port(
-                &mut conn,
-                StorageCommand::UpsertCheckpointsBatch {
-                    entries: vec![wildcard_entry.clone()],
-                },
-            )
-            .unwrap();
-        let filtered = session
-            .execute_on_storage_port(
-                &mut conn,
-                StorageCommand::QueryCheckpointsSnapshot {
-                    key_prefix: "100%_".to_owned(),
-                },
-            )
-            .unwrap();
+        let _ = run(StorageCommand::UpsertCheckpointsBatch {
+            entries: vec![wildcard_entry.clone()],
+        });
+        let filtered = run(StorageCommand::QueryCheckpointsSnapshot {
+            key_prefix: "100%_".to_owned(),
+        });
         assert_eq!(filtered.revision, 2);
         assert_eq!(filtered.snapshot.entries, vec![wildcard_entry]);
     }
@@ -414,20 +386,14 @@ fn storage_session_runs_atomically_over_persistent_encrypted_native_sqlite() {
     {
         let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
         let mut session = StorageSession::new(2, "native-scope".to_owned());
-        let after_ensure = session
-            .execute_on_storage_port(&mut conn, StorageCommand::EnsureEngineSchema)
-            .unwrap();
+        let mut run = |command| session.execute_on_storage_port(&mut conn, command).unwrap();
+        let after_ensure = run(StorageCommand::EnsureEngineSchema);
         assert_eq!(after_ensure.revision, 2);
         assert_eq!(after_ensure.snapshot.total_count, 101);
 
-        let after_delete = session
-            .execute_on_storage_port(
-                &mut conn,
-                StorageCommand::DeleteCheckpoint {
-                    key: "100%_raw/item".to_owned(),
-                },
-            )
-            .unwrap();
+        let after_delete = run(StorageCommand::DeleteCheckpoint {
+            key: "100%_raw/item".to_owned(),
+        });
         assert_eq!(after_delete.revision, 3);
         assert_eq!(after_delete.snapshot.total_count, 100);
     }

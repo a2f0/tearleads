@@ -1,104 +1,55 @@
 //! Typed organization billing models (status, history, native eligibility/claim,
 //! Stripe checkout/portal/cancel/plan change, and client presentation view).
 
-/// Billing lifecycle status of an organization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OrganizationBillingStatus {
-    /// Free, on-device only (`"local"`).
-    Local,
-    /// Free trial active (`"trialing"`).
-    Trialing,
-    /// Paid subscription active (`"active"`).
-    Active,
-    /// Lapsed / disabled (`"disabled"`).
-    Disabled,
-    /// Scheduled deletion in progress (`"deleting"`).
-    Deleting,
-    /// Purged (`"purged"`).
-    Purged,
-}
-
-impl OrganizationBillingStatus {
-    /// Parses a wire billing status string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "local" => Some(Self::Local),
-            "trialing" => Some(Self::Trialing),
-            "active" => Some(Self::Active),
-            "disabled" => Some(Self::Disabled),
-            "deleting" => Some(Self::Deleting),
-            "purged" => Some(Self::Purged),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Billing lifecycle status of an organization.
+    OrganizationBillingStatus {
+        /// Free, on-device only.
+        Local => "local",
+        /// Free trial active.
+        Trialing => "trialing",
+        /// Paid subscription active.
+        Active => "active",
+        /// Lapsed / disabled.
+        Disabled => "disabled",
+        /// Scheduled deletion in progress.
+        Deleting => "deleting",
+        /// Purged.
+        Purged => "purged",
     }
 }
 
-/// Billing purchase system of record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OrganizationBillingSubscriptionSource {
-    /// App Store / Google Play / `RevenueCat` Test Store (`"native"`).
-    Native,
-    /// Direct Stripe checkout (`"stripe"`).
-    Stripe,
-}
-
-impl OrganizationBillingSubscriptionSource {
-    /// Parses a wire subscription source string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "native" => Some(Self::Native),
-            "stripe" => Some(Self::Stripe),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Billing purchase system of record.
+    OrganizationBillingSubscriptionSource {
+        /// App Store / Google Play / `RevenueCat` Test Store.
+        Native => "native",
+        /// Direct Stripe checkout.
+        Stripe => "stripe",
     }
 }
 
-/// Native subscription store identifier (`app_store`, `play_store`, `test_store`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NativeSubscriptionStore {
-    /// Apple App Store (`"app_store"`).
-    AppStore,
-    /// Google Play Store (`"play_store"`).
-    PlayStore,
-    /// `RevenueCat` Test Store (`"test_store"`).
-    TestStore,
-}
-
-impl NativeSubscriptionStore {
-    /// Wire query/path string representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::AppStore => "app_store",
-            Self::PlayStore => "play_store",
-            Self::TestStore => "test_store",
-        }
+tearleads_core::closed_names! {
+    /// Native subscription store identifier (`app_store`, `play_store`, `test_store`).
+    NativeSubscriptionStore {
+        /// Apple App Store.
+        AppStore => "app_store",
+        /// Google Play Store.
+        PlayStore => "play_store",
+        /// `RevenueCat` Test Store.
+        TestStore => "test_store",
     }
 }
 
-/// Canonical fixed-cap sync billing tier ID.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SyncBillingTierId {
-    /// 1 seat (`"solo"`).
-    Solo,
-    /// Up to 5 seats (`"team_5"`).
-    Team5,
-    /// Up to 10 seats (`"team_10"`).
-    Team10,
-}
-
-impl SyncBillingTierId {
-    /// Parses a wire tier ID string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "solo" => Some(Self::Solo),
-            "team_5" => Some(Self::Team5),
-            "team_10" => Some(Self::Team10),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Canonical fixed-cap sync billing tier ID.
+    SyncBillingTierId {
+        /// 1 seat.
+        Solo => "solo",
+        /// Up to 5 seats.
+        Team5 => "team_5",
+        /// Up to 10 seats.
+        Team10 => "team_10",
     }
 }
 
@@ -201,36 +152,21 @@ pub struct OrganizationBillingHistory {
     pub entries: Vec<OrganizationBillingHistoryEntry>,
 }
 
-/// Why a native purchase is ineligible for an organization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OrganizationNativePurchaseIneligibilityReason {
-    /// Caller is not an organization admin.
-    OrganizationAdminRequired,
-    /// Native purchase requires a personal organization.
-    PersonalOrganizationRequired,
-    /// Organization is in a terminal (`deleting`/`purged`) state.
-    TerminalOrganization,
-    /// Conflicting Stripe subscription is bound.
-    StripeSubscriptionConflict,
-    /// Conflicting existing subscription is bound.
-    ExistingSubscriptionConflict,
-    /// Native subscription belongs to a different buyer.
-    NativeSubscriptionBuyerMismatch,
-}
-
-impl OrganizationNativePurchaseIneligibilityReason {
-    /// Parses a wire ineligibility reason string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "organization_admin_required" => Some(Self::OrganizationAdminRequired),
-            "personal_organization_required" => Some(Self::PersonalOrganizationRequired),
-            "terminal_organization" => Some(Self::TerminalOrganization),
-            "stripe_subscription_conflict" => Some(Self::StripeSubscriptionConflict),
-            "existing_subscription_conflict" => Some(Self::ExistingSubscriptionConflict),
-            "native_subscription_buyer_mismatch" => Some(Self::NativeSubscriptionBuyerMismatch),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Why a native purchase is ineligible for an organization.
+    OrganizationNativePurchaseIneligibilityReason {
+        /// Caller is not an organization admin.
+        OrganizationAdminRequired => "organization_admin_required",
+        /// Native purchase requires a personal organization.
+        PersonalOrganizationRequired => "personal_organization_required",
+        /// Organization is in a terminal (`deleting`/`purged`) state.
+        TerminalOrganization => "terminal_organization",
+        /// Conflicting Stripe subscription is bound.
+        StripeSubscriptionConflict => "stripe_subscription_conflict",
+        /// Conflicting existing subscription is bound.
+        ExistingSubscriptionConflict => "existing_subscription_conflict",
+        /// Native subscription belongs to a different buyer.
+        NativeSubscriptionBuyerMismatch => "native_subscription_buyer_mismatch",
     }
 }
 
@@ -277,27 +213,15 @@ tearleads_core::debug_fields! { StripeCheckoutIntent {
     subscription_id, client_secret: "[REDACTED]"
 } }
 
-/// How a Stripe plan change took effect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StripePlanChange {
-    /// Upgraded and paid immediately (`"upgraded"`).
-    Upgraded,
-    /// Downgrade scheduled for renewal (`"scheduled"`).
-    Scheduled,
-    /// Kept current plan, cancelling any scheduled change (`"kept"`).
-    Kept,
-}
-
-impl StripePlanChange {
-    /// Parses a wire Stripe plan-change string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "upgraded" => Some(Self::Upgraded),
-            "scheduled" => Some(Self::Scheduled),
-            "kept" => Some(Self::Kept),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// How a Stripe plan change took effect.
+    StripePlanChange {
+        /// Upgraded and paid immediately.
+        Upgraded => "upgraded",
+        /// Downgrade scheduled for renewal.
+        Scheduled => "scheduled",
+        /// Kept current plan, cancelling any scheduled change.
+        Kept => "kept",
     }
 }
 

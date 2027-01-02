@@ -94,23 +94,13 @@ pub struct VerifiedCandidateWitnessed<'a> {
     pub quorum: &'a VerifiedWitnessQuorum,
 }
 
-/// Which of the two per-log pins regressed during a rollback refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransparencyPinKind {
-    /// `latest_seen_checkpoint`.
-    Seen,
-    /// `latest_witnessed_checkpoint`.
-    Witnessed,
-}
-
-impl TransparencyPinKind {
-    /// Short lowercase tag for error scopes.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Seen => "seen",
-            Self::Witnessed => "witnessed",
-        }
+tearleads_core::closed_names! {
+    /// Which of the two per-log pins regressed during a rollback refusal.
+    TransparencyPinKind {
+        /// `latest_seen_checkpoint`.
+        Seen => "seen",
+        /// `latest_witnessed_checkpoint`.
+        Witnessed => "witnessed",
     }
 }
 

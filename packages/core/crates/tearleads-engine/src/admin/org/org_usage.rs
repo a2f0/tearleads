@@ -23,52 +23,22 @@ pub use super::pending_blobs::{
     PendingBlobDeletionsQuery, list_accessible_organization_pending_blob_deletions,
     list_organization_pending_blob_deletions,
 };
+use super::wire::org_path;
+use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::{SyncError, validate_path_segment};
 
-/// Document usage category matching `ORGANIZATION_DOCUMENT_USAGE_CATEGORIES`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum OrganizationDocumentUsageCategory {
-    /// Encrypted container metadata documents (`"containerMetadata"`).
-    ContainerMetadata,
-    /// Encrypted roster profile documents (`"rosterProfiles"`).
-    RosterProfiles,
-    /// Encrypted organization profile metadata (`"organizationMetadata"`).
-    OrganizationMetadata,
-    /// Ordinary user documents (`"user"`).
-    User,
-}
-
-/// Canonical ordered list of all four document usage categories.
-pub const ALL_DOCUMENT_USAGE_CATEGORIES: [OrganizationDocumentUsageCategory; 4] = [
-    OrganizationDocumentUsageCategory::ContainerMetadata,
-    OrganizationDocumentUsageCategory::RosterProfiles,
-    OrganizationDocumentUsageCategory::OrganizationMetadata,
-    OrganizationDocumentUsageCategory::User,
-];
-
-impl OrganizationDocumentUsageCategory {
-    /// Wire and SQLite string representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ContainerMetadata => "containerMetadata",
-            Self::RosterProfiles => "rosterProfiles",
-            Self::OrganizationMetadata => "organizationMetadata",
-            Self::User => "user",
-        }
-    }
-
-    /// Parses wire/SQLite string representation.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "containerMetadata" => Some(Self::ContainerMetadata),
-            "rosterProfiles" => Some(Self::RosterProfiles),
-            "organizationMetadata" => Some(Self::OrganizationMetadata),
-            "user" => Some(Self::User),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Document usage category matching `ORGANIZATION_DOCUMENT_USAGE_CATEGORIES`.
+    #[derive(PartialOrd, Ord)]
+    OrganizationDocumentUsageCategory {
+        /// Encrypted container metadata documents.
+        ContainerMetadata => "containerMetadata",
+        /// Encrypted roster profile documents.
+        RosterProfiles => "rosterProfiles",
+        /// Encrypted organization profile metadata.
+        OrganizationMetadata => "organizationMetadata",
+        /// Ordinary user documents.
+        User => "user",
     }
 }
 
@@ -152,8 +122,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    validate_path_segment(organization_id, "organizationId")?;
-    let path = format!("/organizations/{organization_id}/data-usage");
+    let path = org_path(organization_id, "/data-usage")?;
     let resp = match client.get_json(&path, true) {
         Ok(v) => v,
         Err(err) if is_presentation_access_denied(&err) => {

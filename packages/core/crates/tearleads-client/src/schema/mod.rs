@@ -34,23 +34,13 @@ pub use repairs::run_local_repairs;
 use migrations_registry::{exec_plain, table_columns};
 use tables::TABLE_GROUPS;
 
-/// SQLite object kind matching `generated/database/sqlite.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TableKind {
-    /// Standard SQLite table (`CREATE TABLE ...`).
-    Table,
-    /// SQLite virtual table (`CREATE VIRTUAL TABLE ...`).
-    Virtual,
-}
-
-impl TableKind {
-    /// Lowercase string tag used by `generated/database/sqlite.json`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Table => "table",
-            Self::Virtual => "virtual",
-        }
+tearleads_core::closed_names! {
+    /// SQLite object kind matching `generated/database/sqlite.json`.
+    TableKind {
+        /// Standard SQLite table (`CREATE TABLE ...`).
+        Table => "table",
+        /// SQLite virtual table (`CREATE VIRTUAL TABLE ...`).
+        Virtual => "virtual",
     }
 }
 

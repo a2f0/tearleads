@@ -98,45 +98,19 @@ pub fn generate_user_device_keys(rng: &mut dyn RngPort) -> Result<GeneratedDevic
     })
 }
 
-/// How an install runs Tearleads (`USER_DEVICE_PLATFORMS`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UserDevicePlatform {
-    /// Android mobile app (`"android"`).
-    Android,
-    /// Command-line client (`"cli"`).
-    Cli,
-    /// Native desktop app (`"desktop"`).
-    Desktop,
-    /// iOS mobile app (`"ios"`).
-    Ios,
-    /// Browser web app (`"web"`).
-    Web,
-}
-
-impl UserDevicePlatform {
-    /// Canonical wire string.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Android => "android",
-            Self::Cli => "cli",
-            Self::Desktop => "desktop",
-            Self::Ios => "ios",
-            Self::Web => "web",
-        }
-    }
-
-    /// Parses canonical wire string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "android" => Some(Self::Android),
-            "cli" => Some(Self::Cli),
-            "desktop" => Some(Self::Desktop),
-            "ios" => Some(Self::Ios),
-            "web" => Some(Self::Web),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// How an install runs Tearleads (`USER_DEVICE_PLATFORMS`).
+    UserDevicePlatform {
+        /// Android mobile app.
+        Android => "android",
+        /// Command-line client.
+        Cli => "cli",
+        /// Native desktop app.
+        Desktop => "desktop",
+        /// iOS mobile app.
+        Ios => "ios",
+        /// Browser web app.
+        Web => "web",
     }
 }
 

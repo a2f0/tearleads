@@ -5,36 +5,18 @@
 use crate::ports::{SqlRow, StoragePort};
 use crate::repos::document_attribution::TransparencyProofCoords;
 
-use super::{RepoError, RowReader, binds, query_all, run_in_savepoint, run_sql, text_binds};
+use super::{
+    RepoError, RowReader, binds, query_all, req_name, run_in_savepoint, run_sql, text_binds,
+};
 
-/// Object kind stored in `container_verified_attribution`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VerifiedAccessObjectKind {
-    /// Folder / container access events (`container.*`).
-    Container,
-    /// Document link-set and purge access events (`document.link`,
-    /// `document.unlink`, `document.purge`).
-    Document,
-}
-
-impl VerifiedAccessObjectKind {
-    /// Canonical SQL/wire string representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Container => "container",
-            Self::Document => "document",
-        }
-    }
-
-    /// Parses the canonical SQL/wire string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "container" => Some(Self::Container),
-            "document" => Some(Self::Document),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Object kind stored in `container_verified_attribution`.
+    VerifiedAccessObjectKind {
+        /// Folder / container access events (`container.*`).
+        Container => "container",
+        /// Document link-set and purge access events (`document.link`,
+        /// `document.unlink`, `document.purge`).
+        Document => "document",
     }
 }
 
@@ -100,51 +82,27 @@ fn is_valid_event_type_for_kind(kind: VerifiedAccessObjectKind, event_type: &str
 }
 
 fn decode_row(row: &SqlRow) -> Result<VerifiedAccessEventAttributionRecord, RepoError> {
-    let mut r = RowReader::new(row, "container_verified_attribution");
-    let kind_raw = r.req_text("object_kind");
-    let object_id = r.req_text("object_id");
-    let event_hash = r.req_text("event_hash");
-    let organization_id = r.req_text("organization_id");
-    let epoch = r.req_i64("epoch");
-    let manifest_hash = r.opt_text("manifest_hash");
-    let previous_manifest_hash = r.opt_text("previous_manifest_hash");
-    let event_id = r.req_text("event_id");
-    let event_type = r.req_text("event_type");
-    let signer_user_id = r.req_text("signer_user_id");
-    let signer_device_id = r.req_text("signer_device_id");
-    let signer_key_fingerprint = r.req_text("signer_key_fingerprint");
-    let signed_at = r.req_text("signed_at");
-    let detail_json = r.req_text("detail_json");
-    let transparency = TransparencyProofCoords {
-        log_id: r.opt_text("transparency_log_id"),
-        tree_size: r.opt_i64("transparency_tree_size"),
-        leaf_index: r.opt_i64("transparency_leaf_index"),
+    let table = "container_verified_attribution";
+    let object_kind = req_name(row, table, "object_kind", VerifiedAccessObjectKind::parse)?;
+    let mut r = RowReader::new(row, table);
+    let record = VerifiedAccessEventAttributionRecord {
+        object_kind,
+        object_id: r.req_text("object_id"),
+        event_hash: r.req_text("event_hash"),
+        organization_id: r.req_text("organization_id"),
+        epoch: r.req_i64("epoch"),
+        manifest_hash: r.opt_text("manifest_hash"),
+        previous_manifest_hash: r.opt_text("previous_manifest_hash"),
+        event_id: r.req_text("event_id"),
+        event_type: r.req_text("event_type"),
+        signer_user_id: r.req_text("signer_user_id"),
+        signer_device_id: r.req_text("signer_device_id"),
+        signer_key_fingerprint: r.req_text("signer_key_fingerprint"),
+        signed_at: r.req_text("signed_at"),
+        detail_json: r.req_text("detail_json"),
+        transparency: TransparencyProofCoords::read(&mut r),
     };
-    let mut record = r.finish(VerifiedAccessEventAttributionRecord {
-        object_kind: VerifiedAccessObjectKind::Container,
-        object_id,
-        event_hash,
-        organization_id,
-        epoch,
-        manifest_hash,
-        previous_manifest_hash,
-        event_id,
-        event_type,
-        signer_user_id,
-        signer_device_id,
-        signer_key_fingerprint,
-        signed_at,
-        detail_json,
-        transparency,
-    })?;
-    record.object_kind = VerifiedAccessObjectKind::parse(&kind_raw).ok_or_else(|| {
-        RepoError::corrupt_row(
-            "container_verified_attribution",
-            "object_kind",
-            format!("unknown access attribution object_kind: {kind_raw}"),
-        )
-    })?;
-    Ok(record)
+    r.finish(record)
 }
 
 fn upsert_one_in_tx<S: StoragePort + ?Sized>(
