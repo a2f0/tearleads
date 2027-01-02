@@ -10,9 +10,8 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, append_history_updates,
-    save_history_checkpoint_cas,
 };
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 
@@ -28,6 +27,7 @@ use super::SeedError;
 use super::deterministic::derive_stable_document_id;
 use super::document_local_persist::build_queued_history_row;
 use super::runner::SeedContinuityLocalInput;
+use super::writes::save_checkpoint;
 
 /// Deterministic counter-mode SHA-256 [`RngPort`] scoped to a local seed edit
 /// so offline unit tests stay reproducible while producing valid RFC-4122 UUIDs.
@@ -234,7 +234,7 @@ fn persist_local_org_profile_rename<S: StoragePort + ?Sized>(
         None => "seed-org-profile".to_owned(),
     };
     run_in_savepoint(storage, "seed_update_local_org_profile", |tx| {
-        let saved = save_history_checkpoint_cas(
+        save_checkpoint(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
@@ -245,12 +245,8 @@ fn persist_local_org_profile_rename<S: StoragePort + ?Sized>(
                 updated_at: timestamp_iso.to_owned(),
             },
             snap.expected_rev,
+            "history checkpoint CAS conflict updating local org profile",
         )?;
-        if !saved {
-            return Err(RepoError::Conflict(format!(
-                "history checkpoint CAS conflict updating local org profile {local_id}"
-            )));
-        }
         append_history_updates(tx, std::slice::from_ref(queued_row))?;
         let mut next_row = existing.clone();
         snap.end_vv.clone_into(&mut next_row.snapshot_end_version);

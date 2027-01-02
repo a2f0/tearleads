@@ -10,8 +10,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use crate::admin::policy_mutations_ops::{
-    GroupPolicyUpdateContext, OrgDirectorySuccessorInput,
-    build_organization_directory_successor_policy, build_set_group_container_grant_policy,
+    GroupPolicyUpdateContext, build_set_group_container_grant_policy,
 };
 use crate::admin::policy_types::{
     PrincipalGrantEntry, PrincipalProjectionEntry, SignedPrincipalPolicyOutput,
@@ -35,9 +34,7 @@ use super::roster::{
 };
 use super::roster_admins::projection_already_grants_user;
 use super::roster_grants::{
-    build_next_org_authority_descriptor, collect_projection_targets,
-    extract_encapsulation_public_key, extract_member_envelopes, folder_grant_already_held,
-    projection_already_grants_group,
+    NextOrganizationPolicy, folder_grant_already_held, projection_already_grants_group,
 };
 use super::roster_rematerialize::{
     GroupPolicyRematCommit, RosterRematContext, commit_group_policy_with_rematerialization,
@@ -62,26 +59,12 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let admin_projection =
-        next_admin_projection.unwrap_or(ctx.organization_policy.projection.as_slice());
-    let org_targets = collect_projection_targets(
-        admin_projection,
-        &ctx.known_member_targets,
-        ctx.owner_encryption_target,
-    )?;
-    let (next_descriptor, next_org_payload_ct) =
-        build_next_org_authority_descriptor(ctx, &signed_group.head)?;
-    let signed_org = build_organization_directory_successor_policy(
+    let next_policy = NextOrganizationPolicy::sign(
         rng,
-        &ctx.signer,
-        &OrgDirectorySuccessorInput {
-            current: &ctx.organization_policy,
-            next_descriptor: &next_descriptor,
-            admin_projection,
-            admin_targets: &org_targets,
-            signer_encryption_secret_key: ctx.owner_encryption_secret_key,
-            signed_at: ctx.signed_at,
-        },
+        ctx,
+        &signed_group.head,
+        next_admin_projection.unwrap_or(&ctx.organization_policy.projection),
+        ctx.owner_encryption_secret_key,
     )?;
     let path = format!(
         "/organizations/{}/groups/{group_id}/policy-commit",
@@ -89,19 +72,17 @@ where
     );
     let body = json!({
         "groupPolicy": signed_group.request_json,
-        "organizationPolicy": signed_org.request_json,
+        "organizationPolicy": next_policy.signed.request_json,
     });
     let resp = match storage {
         Some(storage) => client.put_json_verified(storage, &path, Some(&body), true),
         None => client.put_json(&path, &body, true),
     }
     .map_err(normalize_policy_commit_error)?;
-    ctx.organization_policy.head = signed_org.head;
-    ctx.organization_policy.payload_ciphertext = next_org_payload_ct;
-    ctx.organization_policy.projection = admin_projection.to_vec();
-    ctx.organization_policy.encapsulation_public_key =
-        extract_encapsulation_public_key(&signed_org.request_json)?;
-    ctx.organization_policy.member_envelopes = extract_member_envelopes(&signed_org.request_json)?;
+    if let Some(admins) = next_admin_projection {
+        ctx.organization_policy.projection = admins.to_vec();
+    }
+    next_policy.accept(ctx)?;
     Ok(resp)
 }
 

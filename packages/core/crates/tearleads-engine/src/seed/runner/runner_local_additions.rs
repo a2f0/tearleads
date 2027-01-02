@@ -7,9 +7,8 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, append_history_updates, get_history_checkpoint,
-    save_history_checkpoint_cas,
 };
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::run_in_savepoint;
 
 use crate::crdt::document_shape::DocumentRowAttribution;
 use crate::crdt::{
@@ -28,6 +27,7 @@ use super::documents::resolve_file_addition_for_account;
 use super::runner::{LocalSeedRun, LocalSeedSyncMode, SeedContinuityLocalInput};
 use super::runner_local_v9::SeedDeterministicRng;
 use super::spec::{SeedFileAddition, SeedNoteAddition};
+use super::writes::save_checkpoint;
 
 /// Target document identity and row-key metadata for local file additions.
 pub(super) struct LocalFileAdditionTarget<'a> {
@@ -235,7 +235,7 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
     };
     run_in_savepoint(storage, "seed_update_local_doc", |tx| {
         if rewrite_checkpoint {
-            let saved = save_history_checkpoint_cas(
+            save_checkpoint(
                 tx,
                 &DocumentHistoryCheckpoint {
                     app_kind: "documents".to_owned(),
@@ -246,12 +246,8 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
                     updated_at: timestamp_iso.to_owned(),
                 },
                 Some(&update.cp.revision),
+                "history checkpoint CAS conflict updating seeded document",
             )?;
-            if !saved {
-                return Err(RepoError::Conflict(format!(
-                    "history checkpoint CAS conflict updating seeded document {local_id}"
-                )));
-            }
         }
         if let Some(ref row) = queued_delta {
             append_history_updates(tx, std::slice::from_ref(row))?;

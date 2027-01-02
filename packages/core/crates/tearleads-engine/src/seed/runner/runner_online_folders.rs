@@ -16,8 +16,8 @@ use super::container_metadata::{
     ContainerDisplayTarget, NamedContainerOutcome, NamedContainerTarget,
     create_or_fetch_named_container, ensure_container_metadata_committed, unique_child_folder_name,
 };
-use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local_id};
-use super::documents::{ContinuityFolder, resolve_seed_document_for_account};
+use super::deterministic::seed_folder_id;
+use super::documents::ContinuityFolder;
 use super::held_containers::current_container_projection;
 use super::roster::RosterProvisioningContext;
 use super::roster_admins::{
@@ -31,7 +31,7 @@ use super::roster_rematerialize::{RosterRematContext, merge_group_policies_with_
 use super::runner_online::{
     OnlineAccountResolver, OnlineSeedCtx, SeedContinuityOnlineInput, SeedContinuityOnlineReport,
 };
-use super::runner_online_docs::seed_one_document_online;
+use super::runner_online_docs::seed_account_document_online;
 use super::spec::{SeedAssetSource, SeedFolderGrant, SeedFolderGrantSubject};
 
 /// Parent folder and positional path prefix for recursive online folder seeding.
@@ -168,28 +168,8 @@ where
             idx + 1,
             doc_spec.key
         ));
-        let local_id = seed_local_id(
-            ctx.exec.input.signing_private_key,
-            ctx.exec.input.root_id,
-            &ctx.assets.dataset_sha256,
-            &doc_spec.key,
-        )?;
-        let doc_id = derive_stable_document_id(&local_id);
-        let resolved_doc = resolve_seed_document_for_account(
-            doc_spec,
-            &doc_id,
-            resolver.reference_date,
-            resolver.resolve_assignee,
-        )?;
-        let purged_before = report.documents_skipped_purged;
-        seed_one_document_online(ctx, &local_id, &resolved_doc, folder_id, report)?;
-        if report.documents_skipped_purged == purged_before
-            && let Some(ref sym_id) = doc_spec.id
-        {
-            report
-                .seeded_document_ids_by_symbolic_id
-                .insert(sym_id.clone(), doc_id);
-        }
+        let document_id = seed_account_document_online(ctx, doc_spec, folder_id, resolver, report)?;
+        report.remember(doc_spec, document_id);
     }
     Ok(())
 }
