@@ -32,6 +32,5 @@ export type {
 } from "../../workflows/organizations/readModel/types";
 export type {
   OrganizationGroupMutationResult,
-  OrganizationMemberships,
   Organizations,
 } from "./organizationsTypes";

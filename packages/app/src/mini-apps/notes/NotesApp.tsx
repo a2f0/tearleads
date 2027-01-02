@@ -3,7 +3,6 @@ import type {
   BlobInfoList,
   BlobStore,
 } from "@tearleads/client-sdk";
-import { listEngineLocalOrganizations } from "@tearleads/client-sdk/engine-workflows";
 import { useWindowFileMenuItem, useWindowSidebar } from "@tearleads/windowing";
 import { useCallback } from "react";
 import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
@@ -25,6 +24,7 @@ import { BlobPickSurface } from "../shared/blob-pick/blob-list/BlobListScreen";
 import { useBlobOrganizationNames } from "../shared/blob-pick/blob-list/useBlobOrganizationNames";
 import { LocalKeyringUnlockGate } from "../shared/gates/LocalKeyringUnlockGate";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
+import { useListLocalOrganizations } from "../shared/organizations/useListLocalOrganizations";
 import { NotesContextMenuLayer } from "./context-menu/NotesContextMenu";
 import { useNotesAppModel } from "./hooks/useNotesAppModel";
 import { NOTES_LABELS } from "./labels";
@@ -111,7 +111,7 @@ function NotesAppContent(props: NotesAppProps) {
   const { setSidebar } = useWindowSidebar();
   const model = useNotesAppModel(props, setSidebar);
   const appData = useTearleadsRuntime();
-  const { containerContents, organizations } = useTearleads();
+  const { containerContents } = useTearleads();
   const engineClient = useIdentityEngineClient();
   const loadBlobInfo = useCallback(
     (query?: BlobInfoInput | undefined) =>
@@ -120,13 +120,7 @@ function NotesAppContent(props: NotesAppProps) {
         : containerContents.listBlobInfo(query),
     [containerContents, engineClient],
   );
-  const listLocalOrganizations = useCallback(
-    () =>
-      engineClient
-        ? listEngineLocalOrganizations(engineClient)
-        : organizations.listLocalOrganizations(),
-    [engineClient, organizations],
-  );
+  const listLocalOrganizations = useListLocalOrganizations();
   const organizationNamesById = useBlobOrganizationNames({
     listLocalOrganizations,
     ready: appData.infra.dbStatus === "ready",

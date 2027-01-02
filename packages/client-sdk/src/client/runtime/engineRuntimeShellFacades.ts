@@ -14,7 +14,6 @@ import type { DeviceFirstContainerContents } from "../deviceFirst";
 import type { Documents } from "../documents";
 import type { Identity } from "../identity";
 import type { UserIdentities } from "../identity/userIdentities";
-import type { OrganizationMemberships, Organizations } from "../organizations";
 import type { Session } from "../session/sessionTypes";
 import {
   createIdleContainerDocumentLinks,
@@ -25,8 +24,6 @@ import {
 const NOOP = (): void => undefined;
 const NOOP_UNSUBSCRIBE = (): (() => void) => NOOP;
 const RESOLVE_NULL = async (): Promise<null> => null;
-const RESOLVE_EMPTY_ARRAY = async <T>(): Promise<T[]> => [];
-const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 const EMPTY_BLOB_INFO = async () => ({ rows: [], totalCount: 0 });
 const EMPTY_CALENDAR_SOURCES = async () => ({
@@ -58,63 +55,6 @@ function shellMethodUnavailable(
 ): () => Promise<never> {
   return () =>
     Promise.reject(new Error(shellMethodUnavailableMessage(facade, method)));
-}
-
-function createRetiredOrganizationMemberships(): OrganizationMemberships {
-  const m = (name: string) =>
-    shellMethodUnavailable("organizations.memberships", name);
-  return {
-    appliedRevision: () => undefined,
-    loadPausedOrganizationIds: async () => EMPTY_STRING_SET,
-    refresh: RESOLVE_NULL,
-    setLeaveRequested: m("setLeaveRequested"),
-    setSyncPaused: m("setSyncPaused"),
-    subscribeToMemberships: NOOP_UNSUBSCRIBE,
-    subscribeToSyncPauses: NOOP_UNSUBSCRIBE,
-  };
-}
-
-/**
- * Plain-object `Organizations` facade: idle read methods return empty results
- * while `EngineProvider` is opening/closed, and engine-only methods are own
- * properties so spies and callers observe fail-closed behavior cleanly.
- */
-export function createRetiredOrganizationsFacade(): Organizations {
-  const m = (name: string) => shellMethodUnavailable("organizations", name);
-  return {
-    abandonPendingPolicyMutation: m("abandonPendingPolicyMutation"),
-    addUserToGroup: m("addUserToGroup"),
-    createGroup: m("createGroup"),
-    deleteGroup: m("deleteGroup"),
-    discardUnreadablePolicyMutation: m("discardUnreadablePolicyMutation"),
-    listLocalOrganizations: RESOLVE_EMPTY_ARRAY,
-    listAccessiblePendingBlobDeletions: m("listAccessiblePendingBlobDeletions"),
-    listPendingBlobDeletions: m("listPendingBlobDeletions"),
-    loadAppliedReadModelCursor: RESOLVE_NULL,
-    loadDataUsage: m("loadDataUsage"),
-    loadDeviceDataUsage: RESOLVE_NULL,
-    loadDirectoryAndGroups: m("loadDirectoryAndGroups"),
-    loadDirectoryAndGroupsAfterMutation: m(
-      "loadDirectoryAndGroupsAfterMutation",
-    ),
-    loadGrants: RESOLVE_NULL,
-    loadGroupContainers: RESOLVE_NULL,
-    loadGroupMembers: RESOLVE_NULL,
-    loadGroupPresentationDetails: m("loadGroupPresentationDetails"),
-    loadLocalDataUsage: RESOLVE_NULL,
-    loadLocalDirectoryAndGroups: RESOLVE_NULL,
-    loadLocalPolicyHistory: RESOLVE_NULL,
-    loadPolicyHistory: m("loadPolicyHistory"),
-    loadUserDetail: RESOLVE_NULL,
-    memberships: createRetiredOrganizationMemberships(),
-    readPendingPolicyMutation: RESOLVE_NULL,
-    removeUserFromGroup: m("removeUserFromGroup"),
-    retryPendingPolicyMutation: m("retryPendingPolicyMutation"),
-    revokeGrant: m("revokeGrant"),
-    setRosterTwoFactorRequired: m("setRosterTwoFactorRequired"),
-    updateProfile: m("updateProfile"),
-    updateRosterEntry: m("updateRosterEntry"),
-  };
 }
 
 export function createShellInternalRuntimeBuilders(input: {

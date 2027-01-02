@@ -9,7 +9,6 @@ import type { DeviceFirst } from "./client/deviceFirst";
 import type { Documents } from "./client/documents";
 import type { Identity } from "./client/identity";
 import type { UserIdentities } from "./client/identity/userIdentities";
-import type { Organizations } from "./client/organizations";
 import type { Root } from "./client/root";
 import type { ApiVersion } from "./client/runtime/apiVersion";
 import type { Database } from "./client/runtime/database";
@@ -34,7 +33,6 @@ export interface Tearleads {
   readonly events: Events;
   readonly identity: Identity;
   readonly network: Network;
-  readonly organizations: Organizations;
   readonly root: Root;
   readonly runtime: Runtime;
   readonly securityIncidents: SecurityIncidents;

@@ -6,6 +6,7 @@ import type {
 } from "@tearleads/client-sdk";
 import { useSyncExternalStore } from "react";
 import * as SdkProvider from "../../../src/providers/sdk/TearleadsProvider";
+import { ACTIONS_WITHOUT_ENGINE } from "../../../src/stores/org-manager/actionsWithoutEngine";
 import * as OrgManagerProvider from "../../../src/stores/org-manager/OrgManagerProvider";
 import { createRosterUserFixture } from "./directoryFixtures";
 
@@ -47,19 +48,17 @@ export function installProfileEditorHost(
       status: "synced",
     },
   };
-  const actions = OrgManagerProvider.createOrgManagerContextValue(
-    sdk.organizations,
-    {
-      captureOperationScope: () => null,
-      isOperationScopeActive: () => false,
-      ensureRosterProfileDocument: async () => null,
-      ensureOrganizationProfileDocument: async () => null,
-      ensureRosterProfileContainer: async () => container,
-      findRosterProfileContainer: async () => container,
-      subscribeToContainers: () => () => undefined,
-      ensureOrganizationMetadataContainer: async () => container,
-    },
-  );
+  const actions = {
+    ...ACTIONS_WITHOUT_ENGINE,
+    captureOperationScope: () => null,
+    isOperationScopeActive: () => false,
+    ensureRosterProfileDocument: async () => null,
+    ensureOrganizationProfileDocument: async () => null,
+    ensureRosterProfileContainer: async () => container,
+    findRosterProfileContainer: async () => container,
+    subscribeToContainers: () => () => undefined,
+    ensureOrganizationMetadataContainer: async () => container,
+  };
   const restoreRuntime = installProfileEditorRuntime(sdk);
   const actionsHook = spyOn(
     OrgManagerProvider,

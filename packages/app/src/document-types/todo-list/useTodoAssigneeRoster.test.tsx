@@ -1,14 +1,15 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import type {
-  DocumentList,
-  OrganizationDirectoryAndGroups,
-  Tearleads,
-} from "@tearleads/client-sdk";
 import {
   createDomainScope,
-  getRosterProfileDocumentLocalId,
+  type OrganizationDirectoryAndGroups,
+  type Tearleads,
 } from "@tearleads/client-sdk";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  createMemberNamesEngine,
+  createRosterFixture,
+} from "../../../test/helpers/org-manager/memberNamesEngine";
+import * as IdentityEngine from "../../providers/engine/useIdentityEngineClient";
 import type { RuntimeSnapshot } from "../../providers/sdk/TearleadsProvider";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import * as ReadModelDemand from "../../providers/sdk/useOrganizationReadModelDemand";
@@ -24,57 +25,33 @@ afterEach(() => {
   mock.restore();
 });
 
-function directoryAndGroups(isOrgAdmin: boolean) {
-  const user = (userId: string, status: string, profileDocumentId = null) => ({
-    leaveRequest: null,
-    profileDocumentId,
-    signingKeyFingerprint: `fp-${userId}`,
-    status,
-    twoFactorRequired: false,
-    updatedAt: "2026-11-01T00:00:00.000Z",
-    userId,
+function roster(isOrgAdmin: boolean): OrganizationDirectoryAndGroups {
+  const held = createRosterFixture(ORGANIZATION_ID, {
+    [ME]: null,
+    [ADA]: "doc-ada",
+    [GONE]: null,
   });
+  const users = held.directory.users.map((user) =>
+    user.userId === GONE ? { ...user, status: "disabled" as const } : user,
+  );
   return {
-    directory: {
-      currentUser: { isOrgAdmin },
-      organizationId: ORGANIZATION_ID,
-      profileDocumentId: null,
-      users: [
-        user(ME, "active"),
-        { ...user(ADA, "active"), profileDocumentId: "doc-ada" },
-        user(GONE, "disabled"),
-      ],
-    },
-    groups: [],
-    memberGroupId: "members",
-    readModelCursor: "cursor-1",
-  } as unknown as OrganizationDirectoryAndGroups;
+    ...held,
+    directory: { ...held.directory, currentUser: { isOrgAdmin }, users },
+  };
 }
 
-const contacts = {
-  rows: [
-    {
-      documentId: "doc-ada",
-      id: getRosterProfileDocumentLocalId({
-        organizationId: ORGANIZATION_ID,
-        userId: ADA,
-      }),
-      title: "Ada Lovelace",
-      updatedAt: "2026-11-02T00:00:00.000Z",
-    },
-  ],
-} as unknown as DocumentList;
-
-function install(input: {
-  readonly directory: Promise<OrganizationDirectoryAndGroups | null>;
-}) {
-  const list = mock(() => Promise.resolve(contacts));
+function install(
+  readRoster: () => Promise<OrganizationDirectoryAndGroups | null>,
+) {
+  const engine = createMemberNamesEngine({
+    names: { [ADA]: "Ada Lovelace" },
+    readRoster,
+  });
+  spyOn(IdentityEngine, "useIdentityEngineClient").mockReturnValue(
+    engine.client,
+  );
   const logError = mock(() => undefined);
-  const tearleads = {
-    documents: { list, subscribe: () => () => undefined },
-    logError,
-    organizations: { loadLocalDirectoryAndGroups: () => input.directory },
-  } as unknown as Tearleads;
+  const tearleads = { logError } as unknown as Tearleads;
   // Offline, so the read-model demand never subscribes and the hook reads
   // the locally projected directory.
   const runtime = {
@@ -91,40 +68,33 @@ function install(input: {
   spyOn(TearleadsProvider, "useTearleadsRuntime").mockImplementation(
     () => runtime,
   );
-  return { list, logError };
+  return { engine, logError };
 }
 
-test("an admin sees the roster's active members with their profile names", async () => {
-  const { list } = install({
-    directory: Promise.resolve(directoryAndGroups(true)),
-  });
-  const view = renderHook(() => useTodoAssigneeRoster(ME));
-  await waitFor(() => expect(view.result.current.loaded).toBe(true));
-  expect(view.result.current.options).toEqual([
-    { label: "You", userId: ME },
-    { label: "Ada Lovelace", userId: ADA },
-  ]);
-  expect(view.result.current.labelFor(GONE)).toBe("00000000… (not on roster)");
-  expect(list).toHaveBeenCalledWith({ documentKind: "contact" });
-});
-
-test("a member who is not an admin also sees roster profile names", async () => {
-  const { list } = install({
-    directory: Promise.resolve(directoryAndGroups(false)),
-  });
-  const view = renderHook(() => useTodoAssigneeRoster(ME));
-  await waitFor(() => expect(view.result.current.loaded).toBe(true));
-  expect(view.result.current.options).toEqual([
-    { label: "You", userId: ME },
-    { label: "Ada Lovelace", userId: ADA },
-  ]);
-  expect(list).toHaveBeenCalledWith({ documentKind: "contact" });
-});
+test.each([
+  ["an admin", true],
+  ["a member who is not an admin", false],
+])(
+  "%s sees the roster's active members with their profile names",
+  async (_who, isOrgAdmin) => {
+    const { engine } = install(async () => roster(isOrgAdmin));
+    const view = renderHook(() => useTodoAssigneeRoster(ME));
+    await waitFor(() => expect(view.result.current.loaded).toBe(true));
+    expect(view.result.current.options).toEqual([
+      { label: "You", userId: ME },
+      { label: "Ada Lovelace", userId: ADA },
+    ]);
+    expect(view.result.current.labelFor(GONE)).toBe(
+      "00000000… (not on roster)",
+    );
+    expect(engine.readNames).toHaveBeenCalledWith([ADA]);
+  },
+);
 
 test("a failed roster read leaves only the viewer and reports it", async () => {
-  const { logError } = install({
-    directory: Promise.reject(new Error("database busy")),
-  });
+  const { logError } = install(() =>
+    Promise.reject(new Error("database busy")),
+  );
   const view = renderHook(() => useTodoAssigneeRoster(ME));
   await waitFor(() => expect(logError).toHaveBeenCalled());
   expect(view.result.current.loaded).toBe(false);
@@ -132,9 +102,7 @@ test("a failed roster read leaves only the viewer and reports it", async () => {
 });
 
 test("a read-model revision keeps the loaded roster until the reload lands", async () => {
-  const { list } = install({
-    directory: Promise.resolve(directoryAndGroups(true)),
-  });
+  const { engine } = install(async () => roster(true));
   let demand: ReturnType<
     typeof ReadModelDemand.useOrganizationReadModelDemand
   > = { projection: null, revision: 0, scope: null };
@@ -144,7 +112,7 @@ test("a read-model revision keeps the loaded roster until the reload lands", asy
   const view = renderHook(() => useTodoAssigneeRoster(ME));
   await waitFor(() => expect(view.result.current.options).toHaveLength(2));
 
-  demand = { ...demand, projection: directoryAndGroups(true), revision: 1 };
+  demand = { ...demand, projection: roster(true), revision: 1 };
   view.rerender();
   // Same render as the bump: the reload has not landed, Ada is still offered.
   expect(view.result.current.options.map((option) => option.userId)).toEqual([
@@ -152,6 +120,6 @@ test("a read-model revision keeps the loaded roster until the reload lands", asy
     ADA,
   ]);
   // The reload from the revision's projection lands, names read again.
-  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(engine.readNames).toHaveBeenCalledTimes(2));
   expect(view.result.current.labelFor(ADA)).toBe("Ada Lovelace");
 });

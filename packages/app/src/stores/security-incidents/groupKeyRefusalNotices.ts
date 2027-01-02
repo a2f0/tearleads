@@ -1,14 +1,8 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import {
   type GroupKeyRefusal,
-  listEngineAllDocuments,
   listEngineLocalOrganizations,
-  projectEngineDirectoryAndGroups,
 } from "@tearleads/client-sdk/engine-workflows";
-import {
-  getLocalRosterProfileDisplayNames,
-  getRosterProfileBindingsByLocalId,
-} from "../org-manager/rosterProfileDisplayNames";
 
 /** A group that keeps an old key, in the names that the user knows. */
 export interface GroupKeyRefusalNotice {
@@ -57,9 +51,13 @@ async function readOrganizationNames(
     organizationId,
     ...(userId === null ? {} : { requesterUserId: userId }),
   });
-  return answer.kind === "orgReadModel"
-    ? projectEngineDirectoryAndGroups(answer.readModel, userId)
-    : null;
+  const known = answer.kind === "orgReadModel" ? answer.readModel : null;
+  return {
+    groups: new Map(known?.groups.map(({ groupId, name }) => [groupId, name])),
+    members: new Map(
+      known?.directoryUsers.map((user) => [user.userId, user.displayName]),
+    ),
+  };
 }
 
 /**
@@ -73,10 +71,7 @@ export async function loadGroupKeyRefusalNotices(input: {
 }): Promise<ReadonlyArray<GroupKeyRefusalNotice>> {
   const { client, refusals, userId } = input;
   if (refusals.length === 0) return [];
-  const [organizations, contacts] = await Promise.all([
-    listEngineLocalOrganizations(client),
-    listEngineAllDocuments(client, { documentKind: "contact" }),
-  ]);
+  const organizations = await listEngineLocalOrganizations(client);
   const organizationNames = new Map(
     organizations.map(({ name, organizationId }) => [organizationId, name]),
   );
@@ -85,23 +80,17 @@ export async function loadGroupKeyRefusalNotices(input: {
   );
   const notices = await Promise.all(
     [...organizationIds].map(async (organizationId) => {
-      const known = await readOrganizationNames(client, organizationId, userId);
-      const groups = new Map(
-        known?.groups.map(({ groupId, name }) => [groupId, name]),
+      const { groups, members } = await readOrganizationNames(
+        client,
+        organizationId,
+        userId,
       );
-      const members = getLocalRosterProfileDisplayNames({
-        documents: { rows: contacts, totalCount: contacts.length },
-        profileBindingsByLocalId: getRosterProfileBindingsByLocalId({
-          organizationId,
-          users: known?.directory.users ?? [],
-        }),
-      });
       return refusals
         .filter((refusal) => refusal.organizationId === organizationId)
         .map((refusal) =>
           describeRefusal(refusal, {
             group: (id) => groups.get(id),
-            member: (id) => members.get(id),
+            member: (id) => members.get(id) ?? undefined,
             organization: (id) => organizationNames.get(id) ?? undefined,
           }),
         );

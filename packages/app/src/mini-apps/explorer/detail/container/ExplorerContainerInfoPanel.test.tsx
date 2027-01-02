@@ -402,7 +402,6 @@ test("container info remote tabs show an unavailable state for local-only contai
 });
 
 test("container info attribution tab renders offline-first verified access events and metadata contributors", async () => {
-  const hydrated: Array<ReadonlyArray<string>> = [];
   const grantEvent = {
     detailJson:
       '{"accessLevel":"write","subjectId":"user-bob","subjectType":"user"}',
@@ -441,8 +440,6 @@ test("container info attribution tab renders offline-first verified access event
         remoteInfo: null,
       }),
     online: false,
-    requestAttributionProfileHydration: (req) =>
-      hydrated.push(req.contributorUserIds),
     resolveUserLabel: (id) =>
       id === "user-alice" ? "Alice" : id === "user-bob" ? "Bob" : null,
   });
@@ -455,7 +452,6 @@ test("container info attribution tab renders offline-first verified access event
       /user Bob \(write\) · Alice · Alice Desktop \(dev-alice\) · epoch 2/u,
     ),
   ).toBeTruthy();
-  expect(hydrated).toEqual([["user-alice", "user-bob"]]);
   expect(view.getByText("3 ops")).toBeTruthy();
   view.unmount();
 

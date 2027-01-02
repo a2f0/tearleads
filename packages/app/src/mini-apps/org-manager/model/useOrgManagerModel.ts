@@ -124,9 +124,7 @@ function useOrgManagerInteractiveState(base: OrgManagerBaseState) {
     appData,
     canLoadAuthenticatedOrgData: base.canLoadAuthenticatedOrgData,
     directory: dataState.activeDirectory,
-    findRosterProfileContainer: orgManagerActions.findRosterProfileContainer,
     selectedUserIdRef: routeState.selectedUserIdRef,
-    subscribeToContainers: orgManagerActions.subscribeToContainers,
     tearleads: base.tearleads,
   });
   useOrgManagerRouteMessages(routeState.selectGroup, routeState.openGrantRoute);

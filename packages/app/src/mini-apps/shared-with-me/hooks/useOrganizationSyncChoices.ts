@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import {
@@ -241,24 +242,6 @@ function useMembershipState() {
     tearleads,
   });
 
-  useEffect(() => {
-    if (engineClient) return undefined;
-    let active = true;
-    const membershipConduit = tearleads.organizations.memberships;
-    // Every refresh, including one a memberships hint triggers after a change
-    // on another device, replaces the list shown here.
-    const unsubscribeMemberships = membershipConduit.subscribeToMemberships(
-      (list) => {
-        if (active) dispatch({ list, type: "loaded" });
-      },
-    );
-    void membershipConduit.refresh();
-    return () => {
-      active = false;
-      unsubscribeMemberships();
-    };
-  }, [engineClient, scopeKey, tearleads]);
-
   return {
     apiBaseUrl,
     dispatch,
@@ -345,20 +328,12 @@ export function useOrganizationSyncChoices(): OrganizationSyncChoices {
     (organizationId: string, paused: boolean) =>
       runChange(organizationId, async () =>
         pauseErrorMessage(
-          engineClient
-            ? await setEngineOrgSyncPause(
-                engineClient,
-                organizationId,
-                paused,
-                {
-                  apiBaseUrl,
-                  tearleads,
-                },
-              )
-            : await tearleads.organizations.memberships.setSyncPaused(
-                organizationId,
-                paused,
-              ),
+          await setEngineOrgSyncPause(
+            requireEngineClient(engineClient),
+            organizationId,
+            paused,
+            { apiBaseUrl, tearleads },
+          ),
         ),
       ),
     [apiBaseUrl, engineClient, runChange, tearleads],
@@ -367,18 +342,13 @@ export function useOrganizationSyncChoices(): OrganizationSyncChoices {
   const setLeaveRequested = useCallback(
     (organizationId: string, requested: boolean) =>
       runChange(organizationId, async (isCurrent) => {
-        const result = engineClient
-          ? await setEngineOrganizationLeaveRequested(
-              engineClient,
-              tearleads,
-              organizationId,
-              requested,
-              apiBaseUrl,
-            )
-          : await tearleads.organizations.memberships.setLeaveRequested(
-              organizationId,
-              requested,
-            );
+        const result = await setEngineOrganizationLeaveRequested(
+          requireEngineClient(engineClient),
+          tearleads,
+          organizationId,
+          requested,
+          apiBaseUrl,
+        );
         if (result.status === "updated" && isCurrent()) {
           dispatch({ membership: result.membership, type: "updated" });
         }

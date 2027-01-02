@@ -1,16 +1,10 @@
 import { afterEach, expect, jest, mock, spyOn, test } from "bun:test";
-import {
-  createDomainScope,
-  type DomainScope,
-  type LocalOrganizationSummary,
-  type OrganizationMembership,
-} from "@tearleads/client-sdk";
+import type { LocalOrganizationSummary } from "@tearleads/client-sdk";
 import * as EngineOrgQueries from "@tearleads/client-sdk/engine-workflows";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import { isDetachedOrganizationId } from "../../stores/explorer/orphanedDocuments";
 import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
-import { recordScopeOrganizationMemberships } from "./scopeOrganizationMemberships";
 import * as TearleadsProvider from "./TearleadsProvider";
 import { useAccessibleOrganizationIds } from "./useAccessibleOrganizationIds";
 
@@ -22,25 +16,11 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-function membership(organizationId: string): OrganizationMembership {
-  return {
-    isPersonalOrganizationOwner: organizationId === "org-personal",
-    leaveRequestedAt: null,
-    organizationId,
-    syncPaused: false,
-  };
-}
-
 function setupScope(params: {
   currentOrganizationId?: string | null;
   defaultOrganizationId?: string | null;
-  domainScope?: DomainScope;
   listLocalOrganizations?: () => Promise<LocalOrganizationSummary[]>;
 }) {
-  const domainScope = params.domainScope ?? createDomainScope();
-  const listeners = new Set<
-    (memberships: readonly OrganizationMembership[]) => void
-  >();
   const listLocalOrganizations =
     params.listLocalOrganizations ?? mock(async () => []);
   const mockEngine = createMockEngineClient();
@@ -52,21 +32,6 @@ function setupScope(params: {
     spyOn(EngineOrgQueries, "listEngineLocalOrganizations").mockImplementation(
       () => listLocalOrganizations(),
     ),
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations: {
-        listLocalOrganizations,
-        memberships: {
-          subscribeToMemberships: (
-            listener: (memberships: readonly OrganizationMembership[]) => void,
-          ) => {
-            listeners.add(listener);
-            return () => listeners.delete(listener);
-          },
-        },
-      },
-    } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
-  );
-  spies.push(
     spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue({
       auth: {
         defaultOrganizationId: params.defaultOrganizationId ?? "org-personal",
@@ -74,67 +39,41 @@ function setupScope(params: {
         userId: "user-1",
       },
       infra: { dbStatus: "ready" },
-      state: { domainScope },
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>),
   );
 
   return {
-    domainScope,
-    emitMemberships: (list: readonly OrganizationMembership[]) => {
-      for (const listener of [...listeners]) listener(list);
-    },
     listLocalOrganizations,
     mockEngine,
   };
 }
 
-test("server memberships classify a revoked organization as detached even when local containers remain on disk", async () => {
-  const localOrgs: LocalOrganizationSummary[] = [
-    { name: "Personal", organizationId: "org-personal", rootContainerId: "r1" },
-    { name: "Revoked", organizationId: "org-revoked", rootContainerId: "r2" },
+test("an organization whose root left the device counts as detached", async () => {
+  jest.useFakeTimers();
+  const personal = {
+    name: "Personal",
+    organizationId: "org-personal",
+    rootContainerId: "r1",
+  };
+  let organizations: LocalOrganizationSummary[] = [
+    personal,
+    { name: "Team", organizationId: "org-team", rootContainerId: "r2" },
   ];
-  const ctx = setupScope({
-    listLocalOrganizations: mock(async () => localOrgs),
-  });
-  recordScopeOrganizationMemberships(ctx.domainScope, [
-    membership("org-personal"),
-  ]);
-
+  const ctx = setupScope({ listLocalOrganizations: async () => organizations });
   const { result } = renderHook(() => useAccessibleOrganizationIds());
+  await act(async () => undefined);
+  expect(result.current).toEqual(["org-personal", "org-team"]);
 
-  expect(result.current).toEqual(["org-personal"]);
-  expect(isDetachedOrganizationId("org-revoked", result.current)).toBe(true);
-  expect(isDetachedOrganizationId("org-personal", result.current)).toBe(false);
-  // Server memberships are authoritative, so no local container scan is needed.
-  expect(ctx.listLocalOrganizations).not.toHaveBeenCalled();
-});
-
-test("removing a membership updates accessibleOrganizationIds immediately", async () => {
-  const ctx = setupScope({
-    listLocalOrganizations: mock(async () => [
-      {
-        name: "Personal",
-        organizationId: "org-personal",
-        rootContainerId: "r1",
-      },
-      { name: "Team", organizationId: "org-team", rootContainerId: "r2" },
-    ]),
+  organizations = [personal];
+  await act(async () => {
+    ctx.mockEngine.emitSlice("org-manager");
+    jest.advanceTimersByTime(500);
   });
-  const { result } = renderHook(() => useAccessibleOrganizationIds());
-
-  await waitFor(() =>
-    expect(result.current).toEqual(["org-personal", "org-team"]),
-  );
-
-  act(() => {
-    ctx.emitMemberships([membership("org-personal")]);
-  });
-
   expect(result.current).toEqual(["org-personal"]);
   expect(isDetachedOrganizationId("org-team", result.current)).toBe(true);
 });
 
-test("offline fallback includes only workspace roots, coalesces sync bursts, and drops stale responses", async () => {
+test("includes only workspace roots, coalesces sync bursts, and drops stale responses", async () => {
   jest.useFakeTimers();
   const resolvers: Array<(value: LocalOrganizationSummary[]) => void> = [];
   const ctx = setupScope({
@@ -145,8 +84,8 @@ test("offline fallback includes only workspace roots, coalesces sync bursts, and
   });
   const { result } = renderHook(() => useAccessibleOrganizationIds());
 
-  // Fails closed (`undefined`) while neither server memberships nor offline
-  // roots have resolved yet, preventing a flash of sibling orgs as detached.
+  // Fails closed (`undefined`) until the roots are read, preventing a flash
+  // of sibling orgs as detached.
   expect(result.current).toBeUndefined();
   expect(resolvers).toHaveLength(1);
 

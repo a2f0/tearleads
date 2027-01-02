@@ -1,13 +1,10 @@
 import type { ContainerGrantSubjectType } from "@tearleads/crypto";
-import type { PendingBlobDeletionsQuery } from "@tearleads/validators/operation";
 import type {
   ContainerMutationResponse,
-  PendingBlobDeletionsResponse,
   PrincipalPolicyMutationResponse,
 } from "@tearleads/validators/response";
 import type { AuthoredPrincipalMutation } from "../../data/principals/principalMutationJournalShape";
 import type {
-  LocalOrganizationSummary,
   OrganizationContainerGrants,
   OrganizationDataUsage,
   OrganizationDeviceDataUsage,
@@ -17,14 +14,10 @@ import type {
   OrganizationGroupMembers,
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
-  OrganizationLeaveRequestResult,
-  OrganizationMembership,
   OrganizationPolicyHistory,
   OrganizationProfile,
-  OrganizationSyncPauseResult,
   OrganizationUserDetail,
 } from "../../workflows/organizations/readModel/types";
-import type { RootRequestOutcome } from "../../workflows/root";
 
 export interface OrganizationGrantRef {
   containerId: string;
@@ -59,26 +52,6 @@ export interface DiscardUnreadableOrganizationPolicyMutationInput {
   readonly acknowledgeUnknownOutcome: true;
 }
 
-export interface OrganizationMemberships {
-  refresh(options?: {
-    readonly currentRevision?: string | undefined;
-  }): Promise<OrganizationMembership[] | null>;
-  appliedRevision(): string | undefined;
-  setSyncPaused(
-    organizationId: string,
-    paused: boolean,
-  ): Promise<OrganizationSyncPauseResult>;
-  setLeaveRequested(
-    organizationId: string,
-    requested: boolean,
-  ): Promise<OrganizationLeaveRequestResult>;
-  loadPausedOrganizationIds(): Promise<ReadonlySet<string>>;
-  subscribeToSyncPauses(listener: () => void): () => void;
-  subscribeToMemberships(
-    listener: (memberships: ReadonlyArray<OrganizationMembership>) => void,
-  ): () => void;
-}
-
 export type OrganizationGroupMutationReceipt = PrincipalPolicyMutationResponse;
 
 export interface OrganizationGroupMutationResult {
@@ -98,15 +71,8 @@ export interface OrganizationGroupDeleteResult {
   readonly organizationPolicy: PrincipalPolicyMutationResponse | null;
 }
 
+/** What a user can ask of the organization they are signed in to. */
 export interface Organizations {
-  listPendingBlobDeletions(
-    organizationId: string,
-    query?: PendingBlobDeletionsQuery,
-  ): Promise<RootRequestOutcome<PendingBlobDeletionsResponse>>;
-  listAccessiblePendingBlobDeletions(
-    organizationId: string,
-    query?: PendingBlobDeletionsQuery,
-  ): Promise<RootRequestOutcome<PendingBlobDeletionsResponse>>;
   discardUnreadablePolicyMutation: (
     input: DiscardUnreadableOrganizationPolicyMutationInput,
   ) => Promise<boolean>;
@@ -130,9 +96,6 @@ export interface Organizations {
   loadDataUsage: () => Promise<OrganizationDataUsage | null>;
   loadLocalDataUsage: () => Promise<OrganizationDataUsage | null>;
   loadDeviceDataUsage: () => Promise<OrganizationDeviceDataUsage | null>;
-  loadAppliedReadModelCursor: (
-    hintPosition?: bigint | undefined,
-  ) => Promise<string | null>;
   loadDirectoryAndGroups: () => Promise<
     OrganizationDirectoryAndGroups | null | undefined
   >;
@@ -157,8 +120,6 @@ export interface Organizations {
     groupId: string,
   ) => Promise<OrganizationGroupContainers | null>;
   loadGrants: () => Promise<OrganizationContainerGrants | null>;
-  listLocalOrganizations: () => Promise<LocalOrganizationSummary[]>;
-  readonly memberships: OrganizationMemberships;
   loadPolicyHistory: (
     beforeVersion?: number,
   ) => Promise<OrganizationPolicyHistory | null>;

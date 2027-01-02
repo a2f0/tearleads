@@ -18,7 +18,6 @@ import type { LoadContainerInfo } from "../../../../stores/explorer/containerInf
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { BlobPickTarget } from "../../../shared/blob-pick/BlobPickProvider";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
-import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import type { ExplorerUploadManager } from "../../hooks/useExplorerUploadManager";
 import type { OpenInlineDocument } from "../../hooks/useInlineDocumentAction";
 import {
@@ -88,7 +87,6 @@ export interface ExplorerDetailPanelProps {
   readModelProjection?: OrganizationDirectoryAndGroups | null | undefined;
   readModelRevision?: number | undefined;
   readModelScope?: object | null | undefined;
-  requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester;
   // Pick mode for the blob-browser route: set when "Choose Blob" on a document
   // routed here. onPickBlob resolves the pick; onCancelBlobPick abandons it.
   blobPickTarget: BlobPickTarget | null;

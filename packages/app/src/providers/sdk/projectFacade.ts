@@ -18,23 +18,3 @@ export function projectFacade(
   }
   return projected;
 }
-
-export function projectBoundFacade<
-  Facade extends object,
-  Key extends keyof Facade,
->(facade: Facade, keys: ReadonlyArray<Key>): Pick<Facade, Key>;
-export function projectBoundFacade(
-  facade: object,
-  keys: ReadonlyArray<PropertyKey>,
-): object {
-  const projected = {};
-  for (const key of keys) {
-    const value = Reflect.get(facade, key, facade);
-    Reflect.set(
-      projected,
-      key,
-      typeof value === "function" ? value.bind(facade) : value,
-    );
-  }
-  return projected;
-}

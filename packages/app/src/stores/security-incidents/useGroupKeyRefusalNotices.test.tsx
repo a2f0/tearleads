@@ -4,7 +4,6 @@ import type {
   EngineClientCommandResult,
 } from "@tearleads/client-sdk";
 import type { GroupKeyRefusal } from "@tearleads/client-sdk/engine-workflows";
-import type { EngineWasmDocumentSummary } from "@tearleads/core/engine-wasm";
 import {
   act,
   cleanup,
@@ -31,23 +30,9 @@ const carolInDesign: GroupKeyRefusal = {
   userId: "carol",
 };
 
-function document(
-  localId: string,
-  documentId: string,
-  title: string,
-): EngineWasmDocumentSummary {
-  return {
-    documentId,
-    documentKind: "contact",
-    localId,
-    title,
-    updatedAt: "2026-12-01T00:00:00Z",
-  };
-}
-
-/** A device that holds the roster of one organization, and a contact for Carol. */
+/** A device that holds the roster of one organization, and no name for Carol yet. */
 function createDevice() {
-  const contacts: EngineWasmDocumentSummary[] = [];
+  let carolsName: string | null = null;
   let groupName = "Design";
   const listeners = new Map<string, Set<() => void>>();
   const asked: string[] = [];
@@ -64,6 +49,7 @@ function createDevice() {
         directoryUsers: [
           makeOrgReadModelUserFixture({ userId: "alice" }),
           makeOrgReadModelUserFixture({
+            displayName: carolsName,
             profileDocumentId: "profile-carol",
             userId: "carol",
           }),
@@ -91,10 +77,6 @@ function createDevice() {
         state: makeOrgReadModelStateFixture(),
       },
     }))
-    .set("listAllDocuments", () => ({
-      kind: "allDocuments",
-      result: { documents: contacts, shards: [], totalCount: contacts.length },
-    }))
     .set("listLocalOrganizations", () => ({
       kind: "localOrganizations",
       organizations: [],
@@ -117,8 +99,8 @@ function createDevice() {
     },
   };
   return {
-    addContact: (title: string) => {
-      contacts.push(document("contact-carol", "profile-carol", title));
+    nameCarol: (name: string) => {
+      carolsName = name;
       notify("contacts");
     },
     answers,
@@ -161,8 +143,8 @@ test("a refused group is told by the names that this device holds", async () => 
   await waitFor(() => expect(current()).toHaveLength(1));
   expect(current()[0]).toMatchObject({ group: "Design", member: "carol" });
 
-  // Carol's contact arrives later, and the group name updates through org-manager.
-  act(() => device.addContact("Carol"));
+  // Carol's profile arrives later, and the group name updates through org-manager.
+  act(() => device.nameCarol("Carol"));
   await waitFor(() => expect(current()[0]?.member).toBe("Carol"));
   act(() => device.renameGroup("Brand"));
   await waitFor(() => expect(current()[0]?.group).toBe("Brand"));

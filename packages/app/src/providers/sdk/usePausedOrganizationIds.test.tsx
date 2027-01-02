@@ -1,5 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
+import * as IdentityEngine from "../engine/useIdentityEngineClient";
 import type { RuntimeSnapshot } from "./TearleadsProvider";
 import * as TearleadsProvider from "./TearleadsProvider";
 import { usePausedOrganizationIds } from "./usePausedOrganizationIds";
@@ -13,29 +16,29 @@ function runtimeIn(domainScope: object): RuntimeSnapshot {
 test("clears paused IDs on scope change and drops out-of-order reads", async () => {
   const resolvers: Array<(ids: ReadonlySet<string>) => void> = [];
   let listener: (() => void) | undefined;
-  const memberships = {
-    loadPausedOrganizationIds: () =>
-      new Promise<ReadonlySet<string>>((resolve) => {
-        resolvers.push(resolve);
-      }),
-    subscribeToSyncPauses: (next: () => void) => {
-      listener = next;
-      return () => {
-        listener = undefined;
-      };
-    },
-  };
-  const tearleads = {
-    organizations: { memberships },
-  } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>;
   let runtime = runtimeIn({});
-  const tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
-    tearleads,
-  );
-  const runtimeSpy = spyOn(
-    TearleadsProvider,
-    "useTearleadsRuntime",
-  ).mockImplementation(() => runtime);
+  const spies = [
+    spyOn(engineWorkflows, "listEngineOrgSyncPauses").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        }),
+    ),
+    spyOn(engineWorkflows, "subscribeEngineOrgSyncPauses").mockImplementation(
+      (_client, next) => {
+        listener = next;
+        return () => {
+          listener = undefined;
+        };
+      },
+    ),
+    spyOn(IdentityEngine, "useIdentityEngineClient").mockReturnValue(
+      createMockEngineClient().client,
+    ),
+    spyOn(TearleadsProvider, "useTearleadsRuntime").mockImplementation(
+      () => runtime,
+    ),
+  ];
 
   try {
     const { result, rerender } = renderHook(() => usePausedOrganizationIds());
@@ -61,7 +64,6 @@ test("clears paused IDs on scope change and drops out-of-order reads", async () 
     rerender();
     await waitFor(() => expect(result.current.size).toBe(0));
   } finally {
-    tearleadsSpy.mockRestore();
-    runtimeSpy.mockRestore();
+    for (const spy of spies) spy.mockRestore();
   }
 });

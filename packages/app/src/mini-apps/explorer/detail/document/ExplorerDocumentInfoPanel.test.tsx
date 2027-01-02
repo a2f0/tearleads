@@ -14,7 +14,6 @@ import {
   panelProps,
   renderDocumentInfoPanel,
 } from "../../../../../test/helpers/explorer/documentInfoPanelFixtures";
-import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
 
 afterEach(() => cleanup());
@@ -136,27 +135,6 @@ test("document info hides edit ranges until the feature flag is enabled", async 
   await view.findByText("Contributors");
   expect(view.queryByText("Edit Ranges")).toBeNull();
   expect(view.queryByRole("button", { name: "Show edit ranges" })).toBeNull();
-});
-
-test("document info requests profile hydration for its contributors", async () => {
-  const requests: Parameters<ExplorerAttributionProfileHydrationRequester>[0][] =
-    [];
-
-  renderDocumentInfoPanel({
-    fallbackDocumentSummary: documentSummary,
-    requestAttributionProfileHydration: (request) => {
-      requests.push(request);
-    },
-  });
-
-  await waitFor(() =>
-    expect(requests).toEqual([
-      {
-        contributorUserIds: ["writer-1"],
-        documentId: "document-1",
-      },
-    ]),
-  );
 });
 
 test("document info expands local SQLite edit ranges without remote pagination", async () => {
