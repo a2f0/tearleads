@@ -9,11 +9,49 @@ import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import {
   StructuredDocument,
   StructuredDocumentField,
-  StructuredDocumentFields,
-  StructuredDocumentReadFields,
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
 } from "../shared/structured/StructuredDocument";
+import { StructuredDocumentFieldSheet } from "../shared/structured/StructuredDocumentFieldSheet";
+import type { StructuredDocumentLayout } from "../shared/structured/structuredDocumentLayout";
+
+type PrescriptionFieldKey = (typeof PRESCRIPTION_FIELDS)[number]["key"];
+
+const EYEGLASS_PRESCRIPTION_LAYOUT: StructuredDocumentLayout<PrescriptionFieldKey> =
+  {
+    sections: [
+      {
+        fields: [
+          "patientName",
+          "prescriber",
+          "issueDate",
+          "expirationDate",
+          "pupillaryDistance",
+        ],
+        title: "Prescription",
+      },
+      {
+        fields: [
+          "rightSphere",
+          "rightCylinder",
+          "rightAxis",
+          "rightAdd",
+          "rightPrism",
+        ],
+        title: "Right Eye (OD)",
+      },
+      {
+        fields: [
+          "leftSphere",
+          "leftCylinder",
+          "leftAxis",
+          "leftAdd",
+          "leftPrism",
+        ],
+        title: "Left Eye (OS)",
+      },
+    ],
+  };
 
 function EyeglassPrescription({
   initialEditing,
@@ -42,39 +80,40 @@ function EyeglassPrescription({
   return (
     <StructuredDocument
       fields={
-        isEditing && canWrite ? (
-          <StructuredDocumentFields>
-            {PRESCRIPTION_FIELDS.map(({ key, label, type }) => (
-              <StructuredDocumentField
-                key={key}
-                inputId={`${id}-${key}`}
-                label={label}
-              >
-                <input
-                  id={`${id}-${key}`}
-                  type={type}
-                  value={fields[key] ?? ""}
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    setStructuredFields(EYEGLASS_PRESCRIPTION_DOCUMENT_KIND, {
-                      [key]: event.target.value,
-                    })
-                  }
-                />
-              </StructuredDocumentField>
-            ))}
-          </StructuredDocumentFields>
-        ) : (
-          <StructuredDocumentReadFields
-            fields={PRESCRIPTION_FIELDS.map(({ key, label }) => ({
-              fieldKey: key,
-              label,
-              value: fields[key],
-            }))}
-          />
-        )
+        <StructuredDocumentFieldSheet
+          getKey={(field) => field.key}
+          isEditing={isEditing && canWrite}
+          items={PRESCRIPTION_FIELDS}
+          layout={EYEGLASS_PRESCRIPTION_LAYOUT}
+          renderEditField={({ key, label, type }, span) => (
+            <StructuredDocumentField
+              key={key}
+              inputId={`${id}-${key}`}
+              label={label}
+              span={span}
+            >
+              <input
+                id={`${id}-${key}`}
+                type={type}
+                value={fields[key] ?? ""}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={disabled}
+                onChange={(event) =>
+                  setStructuredFields(EYEGLASS_PRESCRIPTION_DOCUMENT_KIND, {
+                    [key]: event.target.value,
+                  })
+                }
+              />
+            </StructuredDocumentField>
+          )}
+          renderReadField={({ key, label }, span) => ({
+            fieldKey: key,
+            label,
+            span,
+            value: fields[key],
+          })}
+        />
       }
     />
   );

@@ -115,10 +115,11 @@ function RowLogReadTable({
 export function RowLogDocument(params: {
   definition: RowLogDefinition;
   editActionId: string;
-  /** The document's own fields in read mode, shown above the log. */
-  readSummary: ReactNode;
-  /** The document's own fields in edit mode, shown above the log. */
-  renderEditFields: (controlsDisabled: boolean) => ReactNode;
+  /** The document's own fields, kept mounted across read/edit transitions. */
+  renderFields: (state: {
+    controlsDisabled: boolean;
+    isEditing: boolean;
+  }) => ReactNode;
   tracker: RowLogTracker;
 }) {
   const { definition, tracker } = params;
@@ -137,8 +138,7 @@ export function RowLogDocument(params: {
       onAddRow={(cells: Readonly<Record<string, string>>) =>
         tracker.addRow(cells)
       }
-      readSummary={params.readSummary}
-      renderEditFields={params.renderEditFields}
+      renderDocumentFields={params.renderFields}
       renderEditRow={(row) => (
         <RowLogEditRow {...row} definition={definition} />
       )}
