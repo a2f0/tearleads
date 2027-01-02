@@ -36,7 +36,7 @@ export function renderMemoryDocument(
     Partial<DocumentSnapshot>,
 ): { view: RenderResult; writes: unknown[][] } {
   const writes: unknown[][] = [];
-  const snapshot = {
+  const snapshot: DocumentSnapshot = {
     attachmentStatusBySlotId: {},
     attachmentStorageKeyBySlotId: {},
     attachments: [],
@@ -44,6 +44,7 @@ export function renderMemoryDocument(
     canWrite: true,
     currentAuthorId: "user-alice",
     documentId: "document-1",
+    effectiveAccessLevel: "write",
     fieldValidationIssues: [],
     icon: null,
     ready: true,

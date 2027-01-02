@@ -57,12 +57,12 @@ function renderWeightFields(
   return render(
     <DocumentRowHost>
       <WeightFields
-        onChangeUnit={params?.onChangeUnit ?? (() => undefined)}
-        unit={params?.unit ?? "lb"}
         {...trackerFieldsProps(
           { name: "Morning weigh-ins", rows: entries },
           params,
         )}
+        onChangeUnit={params?.onChangeUnit ?? (() => undefined)}
+        unit={params?.unit ?? "lb"}
       />
     </DocumentRowHost>,
   );
