@@ -11,6 +11,9 @@ use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections,
     upsert_attachment_blob_projection,
 };
+use tearleads_client::repos::document_runtime::{
+    list_document_attachment_repairs_requested, mark_document_attachment_repair_requested,
+};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document, set_document_sync_failure,
 };
@@ -235,6 +238,34 @@ pub(super) fn run_broken_repair_pass(
             .ends_with(&format!("/documents/{DOC}/attachments"))
             .then(broken_listing)
     })
+}
+
+pub(super) fn durable_repairs(note: &mut Note) -> Vec<(String, String)> {
+    list_document_attachment_repairs_requested(&mut note.device.storage, "documents", 10).unwrap()
+}
+
+/// Asks for the files of `note` to be checked, until a pass has done so.
+pub(super) fn mark_durable_repair(note: &mut Note, token: &str) {
+    mark_document_attachment_repair_requested(
+        &mut note.device.storage,
+        "documents",
+        note.device.local_id,
+        token,
+    )
+    .unwrap();
+}
+
+/// The next pass replaces the broken file, after which none is asked for.
+pub(super) fn assert_repaired_by_next_pass(
+    note: &mut Note,
+    blobs: &mut MemoryBlobStore,
+    proj: &Value,
+) {
+    let pass = run_broken_repair_pass(note, blobs, proj);
+    pass.result.unwrap();
+    assert!(!pass.needs_retry);
+    assert_eq!(pass.bind_posts, 1);
+    assert_eq!(durable_repairs(note), Vec::<(String, String)>::new());
 }
 
 pub(super) fn run_part_put_status_pass(

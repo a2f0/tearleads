@@ -23,7 +23,6 @@ use crate::test_support::json_resp;
 use crate::test_support::{AttachmentTestFixture, TestRng};
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_http::SyncStepProgress;
@@ -67,14 +66,7 @@ impl Device {
         let actor = TestActor::new(55, ORG_ID, USER_ID, DEVICE_ID);
         let (served_access, _, _) =
             build_stale_ancestor_doc_fixture(&mut rng, &actor, ORG_ID, DOCUMENT_ID, false);
-        let signer_key = actor.author.signer_public_key.clone();
-        let mut exec =
-            DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys, "note", 77);
-        exec.register_trusted_signer_key(
-            WriterKeyIdentity::new(USER_ID, DEVICE_ID, &actor.signer_fp),
-            signer_key,
-        )
-        .unwrap();
+        let exec = actor.lane("note");
         seed_loro_doc(&mut db, LOCAL_ID, DOCUMENT_ID, &[]);
         let slots: Vec<String> = slots.iter().map(|slot| (*slot).to_owned()).collect();
         record_attachment_slots(

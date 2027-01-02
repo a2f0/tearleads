@@ -9,7 +9,7 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, get_access_manifest_checkpoint,
 };
 use tearleads_client::repos::container_attribution::VerifiedAccessObjectKind;
-use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_client::repos::incidents::SecurityIncidentWrite;
 use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
@@ -301,7 +301,7 @@ pub(in crate::sync) fn enforce_and_advance_projection_checkpoints<S: StoragePort
     now_iso: &str,
 ) -> Result<(), SyncError> {
     match target {
-        ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
+        ProjectionTarget::Containers { .. } => {
             enforce_container_projection_checkpoint(
                 storage,
                 projection,
@@ -315,9 +315,7 @@ pub(in crate::sync) fn enforce_and_advance_projection_checkpoints<S: StoragePort
                 deletion_parse::VerifiedFolderDeletionRef::from_verified(projection.as_value());
             deletion::compare_deletion(storage, folder, parsed, only_folders)?;
         }
-        ProjectionTarget::Document(_)
-        | ProjectionTarget::DocumentBatch { .. }
-        | ProjectionTarget::ContainerMetadata { .. } => {
+        ProjectionTarget::Documents { .. } | ProjectionTarget::ContainerMetadata { .. } => {
             advance_document_manifest_checkpoint(storage, projection, only_folders, true, now_iso)?;
         }
     }
@@ -441,13 +439,7 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
         last_detected_at: now_iso.to_owned(),
         occurrence_count: 1,
     };
-    match append_security_incident(storage, &write) {
-        Ok(Some(rec)) => IncidentRecordingOutcome::Recorded {
-            incident_id: rec.id,
-        },
-        Ok(None) => IncidentRecordingOutcome::NotRetained,
-        Err(err) => IncidentRecordingOutcome::Failed(err.to_string()),
-    }
+    IncidentRecordingOutcome::of_recording(storage, &write)
 }
 
 #[cfg(test)]

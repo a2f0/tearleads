@@ -11,7 +11,7 @@
 //! compares its own-peer operations against the server's O(peers)
 //! `pullPage.committedVersionVector` (returned inline whenever
 //! `processedCursorMissing` or `includeCommittedFrontier` is set, with a single
-//! `DrainPullPagesStep::fetch_committed_frontier` fallback carrying `minLsn` if
+//! `DrainPullPagesStep::with_committed_frontier` fallback carrying `minLsn` if
 //! the initial pull did not include it) and relays only its own missing peer
 //! operations whose causal dependencies are committed on the server
 //! (`PeerOwnership.tla`), keeping `reconcile_lost_ops = 1` across network
@@ -423,7 +423,7 @@ impl DocumentSyncStepMachine {
 
     /// Reconciles missing own-peer ops inline when `pulled_server_vv` arrived,
     /// clears the marker for pure readers with zero own-peer ops, or falls back
-    /// to one `fetch_committed_frontier` pull carrying `minLsn`.
+    /// to one `with_committed_frontier` pull carrying `minLsn`.
     pub(super) fn try_start_lost_own_ops_reconcile<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -466,12 +466,7 @@ impl DocumentSyncStepMachine {
         }
         let proj = self.take_projection()?;
         self.phase = DocSyncPhase::DrainPull {
-            sub: Box::new(DrainPullPagesStep::fetch_committed_frontier(
-                self.app_kind.clone(),
-                self.local_id.clone(),
-                self.document_id.clone(),
-                proj,
-            )),
+            sub: Box::new(self.read_pages(proj).with_committed_frontier()),
             after: PullFinishAction::ReconcileLostOwnOps,
         };
         Ok(true)

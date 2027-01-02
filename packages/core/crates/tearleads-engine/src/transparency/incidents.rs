@@ -2,7 +2,7 @@
 //! transparency rollback, equivocation, and consistency violations.
 
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_client::repos::incidents::SecurityIncidentWrite;
 use tearleads_client::repos::transparency_pins::{TransparencyLogPin, get_transparency_log_pin};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::encode_lower_hex;
@@ -276,7 +276,7 @@ pub(super) fn record_security_violation(
         Err(_) => Err("corrupt_or_unreadable"),
     };
     let evidence_hashes = build_violation_evidence(ctx, log_id, durable_view, auth);
-    let incident_recording = match append_security_incident(
+    let incident_recording = IncidentRecordingOutcome::of_recording(
         storage,
         &SecurityIncidentWrite {
             trust_domain: ctx.trust_domain.map(str::to_owned),
@@ -290,13 +290,7 @@ pub(super) fn record_security_violation(
             last_detected_at: ctx.now_iso.to_owned(),
             occurrence_count: 1,
         },
-    ) {
-        Ok(Some(rec)) => IncidentRecordingOutcome::Recorded {
-            incident_id: rec.id,
-        },
-        Ok(None) => IncidentRecordingOutcome::NotRetained,
-        Err(err) => IncidentRecordingOutcome::Failed(err.to_string()),
-    };
+    );
     security_violation(ctx, log_id, refusal, evidence_hashes, incident_recording)
 }
 
@@ -429,7 +423,7 @@ pub fn record_monitor_security_violation<S: StoragePort + ?Sized>(
     if let Some(idx) = violation.leaf_index {
         let _ = evidence.insert("offendingLeafIndex".to_owned(), idx.to_string());
     }
-    match append_security_incident(
+    IncidentRecordingOutcome::of_recording(
         storage,
         &SecurityIncidentWrite {
             trust_domain: Some(violation.trust_domain.to_owned()),
@@ -443,11 +437,5 @@ pub fn record_monitor_security_violation<S: StoragePort + ?Sized>(
             last_detected_at: violation.now_iso.to_owned(),
             occurrence_count: 1,
         },
-    ) {
-        Ok(Some(rec)) => IncidentRecordingOutcome::Recorded {
-            incident_id: rec.id,
-        },
-        Ok(None) => IncidentRecordingOutcome::NotRetained,
-        Err(err) => IncidentRecordingOutcome::Failed(err.to_string()),
-    }
+    )
 }

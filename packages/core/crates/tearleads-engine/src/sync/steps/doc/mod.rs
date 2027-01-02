@@ -2,6 +2,8 @@
 pub mod step_doc;
 pub(in crate::sync) mod step_doc_damaged_name;
 pub(in crate::sync) mod step_doc_finalize;
+#[cfg(test)]
+pub(in crate::sync) mod step_doc_fixtures;
 pub(in crate::sync) mod step_doc_key_trust;
 pub(in crate::sync) mod step_doc_parse;
 pub(in crate::sync) mod step_doc_pull;

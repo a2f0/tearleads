@@ -17,7 +17,6 @@ use tearleads_core::keying::device::progress::{
 };
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
-use zeroize::Zeroizing;
 
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{create_document_with_peer_id, encode_base64};
@@ -37,20 +36,14 @@ use crate::sync::runner::executor_doc_pull::{
 use crate::sync::runner::parse::HistoricalContentKeyBundlesRef;
 use crate::sync::trust::device_chain::SyncedUserDeviceChain;
 use crate::sync::{SyncError, hex_lower};
-use crate::test_support::{TestRng, synced_document};
+use crate::test_support::{TestRng, author_with_keys, synced_document};
 
 /// When everything here was made.
 const MADE_AT: &str = "2026-04-07T00:00:00.000Z";
 
 fn make_author(seed: u8) -> ContainerMutationAuthor {
     let (public_key, secret_key) = ml_dsa87_keygen(&[seed; 32]).unwrap();
-    ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "user-1".to_owned(),
-        signer_device_id: "dev-1".to_owned(),
-        signer_public_key: public_key,
-        signer_secret_key: Zeroizing::new(secret_key),
-    }
+    author_with_keys("org-1", "user-1", "dev-1", (public_key, secret_key))
 }
 
 /// The executor of `make_author(seed)`, for notes, editing as `peer_id`.

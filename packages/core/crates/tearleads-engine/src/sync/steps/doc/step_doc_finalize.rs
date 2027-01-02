@@ -27,7 +27,6 @@ use crate::sync::runner::executor_doc_purge::{read_bundle_epoch, record_sync_fai
 use crate::sync::steps::doc::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
 };
-use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
 use crate::sync::steps::doc::step_doc_pull_dek::key_pin::{
     RewindAuditTarget, audit_pinned_content_key_rewind, cached_projection_lags_pin,
     read_bundle_commitment, record_content_key_rewind_incident,
@@ -237,12 +236,7 @@ impl DocumentSyncStepMachine {
                     }
                     ProjectionRefreshKind::ConflictThenPull => {
                         self.phase = DocSyncPhase::DrainPull {
-                            sub: Box::new(DrainPullPagesStep::pull_all(
-                                self.app_kind.clone(),
-                                self.local_id.clone(),
-                                self.document_id.clone(),
-                                refreshed,
-                            )),
+                            sub: Box::new(self.read_pages(refreshed)),
                             after: PullFinishAction::ContinuePass,
                         };
                     }

@@ -422,7 +422,7 @@ fn a_rejected_second_folder_does_not_undo_the_directory() {
     let mut world = SignedByAnAdmin::new("group-authority-batch");
     world.install.read_folder();
     let folder = world.install.folder.current.clone();
-    let target = ProjectionTarget::ContainerBatch {
+    let target = ProjectionTarget::Containers {
         primary_id: FOLDER.to_owned(),
         extra_ids: vec![CHILD.to_owned()],
     };

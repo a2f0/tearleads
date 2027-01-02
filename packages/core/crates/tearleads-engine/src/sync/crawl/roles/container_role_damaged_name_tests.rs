@@ -11,20 +11,18 @@ use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::super::container_roles_tests::{DEVICE_ID, ORG_ID, USER_ID, as_name_answer, open_db};
-use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container, set_container_icon};
-use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
-use crate::sync::step_http::{ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::step_http::SyncStepProgress;
 use crate::sync::steps::step_machine_attach_security_tests::SEC_ENV;
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_repair_sequence,
 };
 use crate::sync::{RecordWriter, SyncError, resolve_record_writer};
 use crate::test_support::json_resp;
-use crate::test_support::{TestRng, seed_container};
+use crate::test_support::{TestRng, TestStepDeps, seed_container, step_deps};
 
 pub(super) const KIND: &str = CONTAINER_METADATA_APP_KIND;
 const FOLDER: &str = "ctr-leaf-direct";
@@ -128,8 +126,6 @@ impl Server {
 }
 
 type Incoming = Option<Result<HttpResponse, PortError>>;
-type Ports<'a> = ConcreteStepPorts<Storage<'a>, PureRustBulkCrypto, TestRng>;
-
 /// The database of a device while it syncs.
 pub(super) struct Storage<'a> {
     db: &'a mut NativeSqliteConnection,
@@ -168,14 +164,7 @@ impl Device {
         let mut folder = get_container(&mut db, FOLDER).unwrap().unwrap();
         folder.metadata_document_id = Some(NAME.to_owned());
         upsert_container(&mut db, &folder).unwrap();
-        let keys = actor.caller_keys.clone();
-        let mut exec = DefaultSyncLaneExecutor::new(actor.author.clone(), keys, "documents", 77)
-            .with_runtime_peer_seed(seed);
-        exec.register_trusted_signer_key(
-            WriterKeyIdentity::new(USER_ID, DEVICE_ID, &actor.signer_fp),
-            actor.author.signer_public_key.clone(),
-        )
-        .unwrap();
+        let exec = actor.lane("documents").with_runtime_peer_seed(seed);
         Self {
             busy_after: None,
             db,
@@ -244,7 +233,7 @@ impl Device {
         &mut self,
         server: &mut Server,
         step: impl FnMut(
-            &mut StepRuntimeDeps<'_, Ports<'_>>,
+            &mut TestStepDeps<'_, Storage<'_>>,
             Incoming,
         ) -> Result<SyncStepProgress<T>, SyncError>,
         meanwhile: impl FnMut(&mut Self),
@@ -257,26 +246,24 @@ impl Device {
         server: &mut Server,
         max_steps: usize,
         mut step: impl FnMut(
-            &mut StepRuntimeDeps<'_, Ports<'_>>,
+            &mut TestStepDeps<'_, Storage<'_>>,
             Incoming,
         ) -> Result<SyncStepProgress<T>, SyncError>,
         mut meanwhile: impl FnMut(&mut Self),
     ) -> Result<T, String> {
         let mut incoming = None;
         for _ in 0..max_steps {
-            let mut deps = StepRuntimeDeps::<Ports<'_>> {
-                exec: &mut self.exec,
-                storage: &mut Storage {
-                    db: &mut self.db,
-                    busy_after: &mut self.busy_after,
-                },
-                blob_store: None,
-                crypto: &PureRustBulkCrypto,
-                rng: &mut self.rng,
-                held_citations: &mut self.held,
-                editing_sessions: None,
-                env: SEC_ENV,
+            let mut storage = Storage {
+                db: &mut self.db,
+                busy_after: &mut self.busy_after,
             };
+            let mut deps = step_deps(
+                &mut self.exec,
+                &mut storage,
+                &mut self.rng,
+                &mut self.held,
+                SEC_ENV,
+            );
             match step(&mut deps, incoming.take()) {
                 Ok(SyncStepProgress::NeedHttp(request)) => {
                     incoming = Some(Ok(server.answer(&request)));

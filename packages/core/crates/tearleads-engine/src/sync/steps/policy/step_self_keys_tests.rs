@@ -33,7 +33,7 @@ use crate::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
-use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::step_http::{StepHttpEnv, SyncStepProgress};
 use crate::sync::step_self_keys::SelfKeyEpochRefreshStep;
 use crate::sync::steps::policy::step_policy_warmup::{
     GroupPolicyWarmupStep, HistoricalEnvelopeState, PolicyWarmupSubPhase,
@@ -41,7 +41,9 @@ use crate::sync::steps::policy::step_policy_warmup::{
 use crate::sync::tests::sync_container_test_helpers::make_group_policy;
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::device_list_change;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{
+    FixedClock, TempTestDir, TestRng, TestStepDeps, open_chacha_db, step_deps,
+};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -118,30 +120,24 @@ fn make_epoch1_executor(
     exec
 }
 
-pub(in crate::sync) type Ports =
-    ConcreteStepPorts<tearleads_sqlite::NativeSqliteConnection, PureRustBulkCrypto, TestRng>;
-
 pub(in crate::sync) fn deps_of<'a>(
     exec: &'a mut DefaultSyncLaneExecutor,
     storage: &'a mut tearleads_sqlite::NativeSqliteConnection,
     rng: &'a mut TestRng,
     held_citations: &'a mut HeldProjectionCitations,
-) -> StepRuntimeDeps<'a, Ports> {
-    StepRuntimeDeps {
+) -> TestStepDeps<'a> {
+    step_deps(
         exec,
         storage,
-        blob_store: None,
-        crypto: &PureRustBulkCrypto,
         rng,
         held_citations,
-        editing_sessions: None,
-        env: StepHttpEnv {
+        StepHttpEnv {
             api_origin: ORIGIN,
             bearer_token: Some("tok"),
             now_ms: NOW_MS,
             now_iso: NOW_ISO,
         },
-    }
+    )
 }
 
 /// The group is verified, and only its old key needs a newer key of the user's.

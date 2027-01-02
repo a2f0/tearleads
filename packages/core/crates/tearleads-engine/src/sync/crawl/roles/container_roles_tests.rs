@@ -23,7 +23,6 @@ use crate::sync::crawl::{
     containers_apply::{PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page},
     containers_types::ParentLaneCrawlOutcome,
 };
-use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::steps::{
     doc::step_doc_pull_dek::ensure_verified_document_placeholder_projection,
@@ -404,13 +403,7 @@ fn an_answer_for_the_wrong_document_still_corrects_the_folder() {
     upsert_container(&mut db, &held).unwrap();
     save_container_role_claim(&mut db, "ctr-leaf-direct", Some(TRASH)).unwrap();
 
-    let mut exec =
-        DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys.clone(), "note", 7);
-    exec.register_trusted_signer_key(
-        WriterKeyIdentity::new(USER_ID, DEVICE_ID, &actor.signer_fp),
-        actor.author.signer_public_key.clone(),
-    )
-    .unwrap();
+    let mut exec = actor.lane("note");
     let (mut citations, mut warmed) = (HeldProjectionCitations::default(), StringSet::new());
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut citations);
     let mut step = FetchVerifiedProjectionStep::container_metadata_batch(
@@ -453,7 +446,7 @@ fn start_with_a_held_name(container_id: &str) -> (String, Option<String>) {
     held.metadata_document_id = Some(name_id.to_owned());
     upsert_container(&mut db, &held).unwrap();
     save_container_role_claim(&mut db, container_id, Some(TRASH)).unwrap();
-    let target = ProjectionTarget::Document(name_id.to_owned());
+    let target = ProjectionTarget::document(name_id.to_owned());
     let mut citations = HeldProjectionCitations::default();
     let wire =
         crate::sync::steps::policy::parse::step_projection_parse::ProjectionQueryResponseWire::from_wire(

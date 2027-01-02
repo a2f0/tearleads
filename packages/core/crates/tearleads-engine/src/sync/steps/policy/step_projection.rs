@@ -16,6 +16,7 @@ use super::super::step_http::{
 };
 use super::parse::step_projection_parse::{MutableProjectionWire, ProjectionQueryResponseWire};
 use super::step_policy_warmup::GroupPolicyWarmupStep;
+pub(in crate::sync) use super::step_projection_codec::ProjectionTarget;
 use super::step_projection_codec::{
     build_projection_query_body, decode_projection_query_result,
     verify_and_filter_staged_batch_with_signatures,
@@ -35,28 +36,6 @@ use crate::sync::transport::verified_read::RollbackCheck;
 use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::trust::served_organization::ServedProjectionRef;
 use crate::sync::{SyncError, crawl::places::roles_parse::projection_kind};
-
-/// Target of [`FetchVerifiedProjectionStep`].
-#[derive(Debug, Clone)]
-pub(in crate::sync) enum ProjectionTarget {
-    Document(String),
-    DocumentBatch {
-        primary_id: String,
-        extra_ids: Vec<String>,
-    },
-    Container(String),
-    /// The proof that this folder was deleted.
-    DeletedContainer(DeletedFolder),
-    ContainerBatch {
-        primary_id: String,
-        extra_ids: Vec<String>,
-    },
-    ContainerMetadata {
-        container_id: String,
-        document_id: String,
-        extra_containers: Vec<(String, String)>,
-    },
-}
 
 struct PendingProjection {
     projection: Value,
@@ -124,25 +103,20 @@ impl FetchVerifiedProjectionStep {
 
     #[must_use]
     pub(crate) fn document(document_id: impl Into<String>) -> Self {
-        Self::new(ProjectionTarget::Document(document_id.into()))
+        Self::new(ProjectionTarget::document(document_id.into()))
     }
 
     #[must_use]
     pub(in crate::sync) fn document_batch(primary: impl Into<String>, extra: Vec<String>) -> Self {
-        let primary_id = primary.into();
-        Self::new(if extra.is_empty() {
-            ProjectionTarget::Document(primary_id)
-        } else {
-            ProjectionTarget::DocumentBatch {
-                primary_id,
-                extra_ids: extra,
-            }
+        Self::new(ProjectionTarget::Documents {
+            primary_id: primary.into(),
+            extra_ids: extra,
         })
     }
 
     #[must_use]
     pub(in crate::sync) fn container(container_id: impl Into<String>) -> Self {
-        Self::new(ProjectionTarget::Container(container_id.into()))
+        Self::new(ProjectionTarget::container(container_id.into()))
     }
 
     /// Verifies `projection`, the proof that `folder` was deleted, which the server sent with
@@ -160,14 +134,9 @@ impl FetchVerifiedProjectionStep {
 
     #[must_use]
     pub(in crate::sync) fn container_batch(primary: impl Into<String>, extra: Vec<String>) -> Self {
-        let primary_id = primary.into();
-        Self::new(if extra.is_empty() {
-            ProjectionTarget::Container(primary_id)
-        } else {
-            ProjectionTarget::ContainerBatch {
-                primary_id,
-                extra_ids: extra,
-            }
+        Self::new(ProjectionTarget::Containers {
+            primary_id: primary.into(),
+            extra_ids: extra,
         })
     }
 

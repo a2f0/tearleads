@@ -362,11 +362,8 @@ fn the_name_of_another_folder_is_not_stored() {
     let (mut server, mut device, _) = renamed_elsewhere(138);
     device.damage_name();
     give_to(&mut device, KIND, OTHER_FOLDER);
-    let ids = || [KIND, OTHER_FOLDER, NAME].map(str::to_owned);
-    let [kind, folder, name] = ids();
-    let usual = DrainPullPagesStep::pull_all(kind, folder, name, Value::Null);
-    let [kind, folder, name] = ids();
-    let whole = DrainPullPagesStep::verify_raw(kind, folder, name, Value::Null);
+    let read = || DrainPullPagesStep::pull_all(KIND, OTHER_FOLDER, NAME, Value::Null);
+    let (usual, whole) = (read(), read().verifying());
     let damage = Box::new(SyncError::protocol(DAMAGE));
 
     let stale = ProjectionRefreshKind::StateStale;

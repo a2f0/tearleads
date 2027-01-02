@@ -18,11 +18,11 @@ use crate::admin::tests::admin_roster_vouching_fixtures::{
     RosterUser, add_member, init_group,
 };
 use crate::sync::tests::sync_container_test_helpers::UserActor;
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, author_with_keys};
 
 use crate::sync::hex_lower;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
-use crate::sync::mutations::author::{ContainerMutationAuthor, UserEncryptionTarget};
+use crate::sync::mutations::author::UserEncryptionTarget;
 
 /// A person, as the server knows them and as they sign.
 pub(in crate::sync) struct Person {
@@ -40,13 +40,12 @@ impl Person {
             public_key: user.enc_pk.clone(),
             key_fingerprint: hex_lower(&sha256_bytes(&user.enc_pk)),
         };
-        let author = ContainerMutationAuthor {
-            organization_id: ORG.to_owned(),
-            signer_user_id: user_id.to_owned(),
-            signer_device_id: user.device_signer_id(),
-            signer_public_key: user.device_sig_pk.clone(),
-            signer_secret_key: Zeroizing::new(user.device_sig_sk.clone()),
-        };
+        let author = author_with_keys(
+            ORG,
+            user_id,
+            &user.device_signer_id(),
+            (user.device_sig_pk.clone(), user.device_sig_sk.clone()),
+        );
         let kem_sk = Zeroizing::new(user.enc_sk.clone());
         Self {
             user,

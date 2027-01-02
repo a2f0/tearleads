@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 use crate::auth::device_enrollment::RootKeyMaterial;
 use crate::auth::device_management::{DeviceListChange, DeviceMutationActor};
 use crate::sync::device_chain::SyncedUserDeviceChain;
+use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::peer_claim::PeerClaimSigner;
 use crate::sync::{decode_sha256_hex, hex_lower};
 
@@ -156,5 +157,21 @@ pub(crate) fn device_list_change<'a>(
         root_recovery_public_key: &root.recovery_public_key,
         actor,
         now_iso,
+    }
+}
+
+/// Who edits in `organization_id`: `user_id` at `device_id`, which signs with these keys.
+pub(crate) fn author_with_keys(
+    organization_id: &str,
+    user_id: &str,
+    device_id: &str,
+    (public_key, secret_key): (Vec<u8>, Vec<u8>),
+) -> ContainerMutationAuthor {
+    ContainerMutationAuthor {
+        organization_id: organization_id.to_owned(),
+        signer_user_id: user_id.to_owned(),
+        signer_device_id: device_id.to_owned(),
+        signer_public_key: public_key,
+        signer_secret_key: Zeroizing::new(secret_key),
     }
 }

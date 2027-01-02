@@ -208,6 +208,24 @@ pub enum DecodedContainerProjectionItem {
     },
 }
 
+impl DecodedContainerProjectionItem {
+    /// The container's ID, and its projection or why there is none.
+    pub(crate) fn into_answer(self) -> (String, Result<Value, ProjectionBatchFailure>) {
+        match self {
+            Self::Projection {
+                container_id,
+                projection,
+                ..
+            } => (container_id, Ok(projection)),
+            Self::Failure {
+                container_id,
+                failure,
+                ..
+            } => (container_id, Err(failure)),
+        }
+    }
+}
+
 /// One decoded result from `POST /documents/writer-projections/query`.
 #[derive(Debug, Clone)]
 pub enum DecodedDocumentProjectionItem {
@@ -225,6 +243,22 @@ pub enum DecodedDocumentProjectionItem {
         /// Structured failure details.
         failure: ProjectionBatchFailure,
     },
+}
+
+impl DecodedDocumentProjectionItem {
+    /// The document's ID, and its projection or why there is none.
+    pub(crate) fn into_answer(self) -> (String, Result<Value, ProjectionBatchFailure>) {
+        match self {
+            Self::Projection {
+                document_id,
+                projection,
+            } => (document_id, Ok(projection)),
+            Self::Failure {
+                document_id,
+                failure,
+            } => (document_id, Err(failure)),
+        }
+    }
 }
 
 /// A decoded answer, and the held citations that it used.

@@ -321,11 +321,7 @@ impl DocumentSyncStepMachine {
                 self.budget.rekey_passes = settlement.next_rekey_only_pass_count;
                 let proj = self.take_projection()?;
                 self.phase = DocSyncPhase::DrainPull {
-                    sub: Box::new(DrainPullPagesStep::from_initial_response(
-                        self.app_kind.clone(),
-                        self.local_id.clone(),
-                        self.document_id.clone(),
-                        proj,
+                    sub: Box::new(self.read_pages(proj).after_response(
                         meta.push_frontier,
                         meta.sent_cursor,
                         *response,
@@ -354,13 +350,7 @@ impl DocumentSyncStepMachine {
             DocumentPushOutcome::Conflict(DocumentSyncConflictKind::UpdateIdConflict) => {
                 let proj = self.take_projection()?;
                 self.phase = DocSyncPhase::DrainPull {
-                    sub: Box::new(DrainPullPagesStep::recovery_pull(
-                        self.app_kind.clone(),
-                        self.local_id.clone(),
-                        self.document_id.clone(),
-                        proj,
-                        meta.sent_start_vvs,
-                    )),
+                    sub: Box::new(self.read_pages(proj).recovering(meta.sent_start_vvs)),
                     after: PullFinishAction::SettleOrRekeyConflict {
                         sent_meta: meta.sent_meta,
                         total_queued: meta.total_queued,
@@ -459,6 +449,15 @@ impl DocumentSyncStepMachine {
             .ok_or_else(|| SyncError::protocol("document sync missing verified projection"))
     }
 
+    pub(in crate::sync) fn read_pages(&self, projection: Value) -> DrainPullPagesStep {
+        DrainPullPagesStep::pull_all(
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            projection,
+        )
+    }
+
     pub(in crate::sync) fn enter_pull_all(
         &mut self,
         after: PullFinishAction,
@@ -470,13 +469,7 @@ impl DocumentSyncStepMachine {
             Vec::new()
         };
         self.phase = DocSyncPhase::DrainPull {
-            sub: Box::new(DrainPullPagesStep::pull_all_with_batch(
-                self.app_kind.clone(),
-                self.local_id.clone(),
-                self.document_id.clone(),
-                proj,
-                extra_targets,
-            )),
+            sub: Box::new(self.read_pages(proj).with_batch(extra_targets)),
             after,
         };
         Ok(())
