@@ -15,10 +15,11 @@ use tearleads_core::provenance::{
     ProvenanceBundle, ProvenanceHistoricalCheckpoint, ProvenancePrincipalPolicy,
     ProvenanceUserIdentity, serialize_provenance_bundle,
 };
+use tearleads_core::transparency::test_log::TestLog;
 use tearleads_core::transparency::{
-    LogProofBundle, TransparencyLeaf, TransparencyProofEnvelope, TransparencyTrustManifest,
-    UnsignedRootIdentityPop, UserDeviceStateHeadLeaf, ed25519_public_key_from_seed,
-    rfc6962_create_consistency_proof, sign_root_identity_pop,
+    TransparencyDeploymentTier, TransparencyLeaf, TransparencyProofEnvelope,
+    UnsignedRootIdentityPop, UserDeviceStateHeadLeaf, serialize_transparency_trust_manifest,
+    sign_root_identity_pop,
 };
 
 use super::test_fixture_updates::{
@@ -26,11 +27,9 @@ use super::test_fixture_updates::{
     build_container_access_manifest_part, build_doc_access_manifest_epoch, build_first_update,
     build_second_update, build_signed_policy_state, content_key_bundle_leaf,
 };
-use super::transparency_test_fixture::{
-    LOG_ID, build_inclusion_entries, build_local_trust_manifest, sign_witnessed_checkpoint,
-};
 use crate::sync::crypto_records::derive_document_content_key_commitment;
 
+pub(super) const LOG_ID: &str = "transparency.tearleads.com/v1/local";
 pub(super) const API_ORIGIN: &str = "https://api.tearleads.test";
 pub(super) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 pub(super) const DOC_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -42,13 +41,10 @@ pub(super) const U2_ID: &str = "77777777-7777-4777-8777-777777777777";
 
 pub(super) struct TestFixture {
     pub(super) bundle: ProvenanceBundle,
-    pub(super) manifest: TransparencyTrustManifest,
     pub(super) manifest_json: String,
     pub(super) bundle_json: String,
     pub(super) alpha_sig_sec: Vec<u8>,
-    pub(super) log_sk: Vec<u8>,
-    pub(super) witness_seed: [u8; 32],
-    pub(super) leaves: Vec<TransparencyLeaf>,
+    pub(super) log: TestLog,
     pub(super) witnessed_ts_early: u64,
     pub(super) witnessed_ts_final: u64,
 }
@@ -169,10 +165,6 @@ pub(super) fn make_device_link(input: &DeviceLinkInput<'_>) -> (String, String, 
 }
 
 pub(super) struct FixtureKeys {
-    pub(super) log_pub: Vec<u8>,
-    pub(super) log_sec: Vec<u8>,
-    pub(super) witness_seed: [u8; 32],
-    pub(super) witness_pub: [u8; 32],
     pub(super) root_pub: Vec<u8>,
     pub(super) root_sec: Vec<u8>,
     pub(super) recovery_pub: Vec<u8>,
@@ -188,9 +180,6 @@ pub(super) struct FixtureKeys {
 
 impl FixtureKeys {
     pub(super) fn generate() -> Self {
-        let (log_pub, log_sec) = ml_dsa87_keygen(&[0x01; 32]).expect("log kg");
-        let witness_seed = [0x02_u8; 32];
-        let witness_pub = ed25519_public_key_from_seed(&witness_seed);
         let (root_pub, root_sec) = ml_dsa87_keygen(&[0x03; 32]).expect("root sig kg");
         let (recovery_pub, _) = ml_kem1024_keygen(&[0x04; 64]).expect("root rec kg");
         let (alpha_sig_pub, alpha_sig_sec) = ml_dsa87_keygen(&[0x05; 32]).expect("dev a kg");
@@ -200,10 +189,6 @@ impl FixtureKeys {
         let (user_enc_epoch1, _) = ml_kem1024_keygen(&[0x09; 64]).expect("user enc pk");
         let (user_enc_epoch2, _) = ml_kem1024_keygen(&[0x0b; 64]).expect("user enc pk2");
         Self {
-            log_pub,
-            log_sec,
-            witness_seed,
-            witness_pub,
             root_pub,
             root_sec,
             recovery_pub,
@@ -414,62 +399,14 @@ fn build_ckb_part(input: &CkbPartInput<'_>) -> (String, String, TransparencyLeaf
     (ckb_json, ckb_hash, leaf)
 }
 
-fn build_transparency_part(
-    keys: &FixtureKeys,
-    leaves: &[TransparencyLeaf],
-    early_tree_size: usize,
-    witnessed_ts_early: u64,
-    witnessed_ts_final: u64,
-) -> (
-    TransparencyTrustManifest,
-    String,
-    Vec<ProvenanceHistoricalCheckpoint>,
-    TransparencyProofEnvelope,
-) {
-    let cp_early = sign_witnessed_checkpoint(
-        leaves,
-        early_tree_size,
-        &keys.log_pub,
-        &keys.log_sec,
-        &keys.witness_seed,
-        witnessed_ts_early,
-        "2026-06-01T00:01:00.000Z",
-    );
-    let cp_final = sign_witnessed_checkpoint(
-        leaves,
-        leaves.len(),
-        &keys.log_pub,
-        &keys.log_sec,
-        &keys.witness_seed,
-        witnessed_ts_final,
-        "2026-06-01T00:03:00.000Z",
-    );
-    let all_hashes: Vec<[u8; 32]> = leaves.iter().map(|l| l.leaf_hash().expect("lh")).collect();
-    let inclusions = build_inclusion_entries(&all_hashes);
-    let hist_proof = rfc6962_create_consistency_proof(&all_hashes, early_tree_size as u64)
-        .expect("consistency")
-        .iter()
-        .map(|h| encode_lower_hex(h))
-        .collect();
-    let (manifest, manifest_json) =
-        build_local_trust_manifest(keys.log_pub.clone(), &keys.witness_pub);
-    let historical = vec![ProvenanceHistoricalCheckpoint {
-        log_id: LOG_ID.to_owned(),
-        checkpoint: cp_early,
-        consistency_proof: hist_proof,
-    }];
-    let envelope = TransparencyProofEnvelope {
-        logs: vec![LogProofBundle {
-            log_id: LOG_ID.to_owned(),
-            current_checkpoint: cp_final.clone(),
-            witnessed_checkpoint: cp_final,
-            witness_consistency_proof: Vec::new(),
-            client_consistency_proof: Vec::new(),
-            client_witness_consistency_proof: Vec::new(),
-            inclusions,
-        }],
-    };
-    (manifest, manifest_json, historical, envelope)
+/// The log of a local deployment, with one witness. It holds `leaves`.
+pub(super) fn local_log(leaves: &[TransparencyLeaf]) -> TestLog {
+    let witness = ("witness.tearleads.test", 0x02);
+    let mut log = TestLog::new(LOG_ID, 0x01, &[witness]).at("2026-06-01T00:03:00.000Z");
+    for leaf in leaves {
+        log.append(leaf);
+    }
+    log
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -672,20 +609,24 @@ pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixt
     push_padding_leaves(&mut leaves, opts.extra_padding_leaves);
 
     let (witnessed_ts_early, witnessed_ts_final) = (1_780_272_060_u64, 1_780_272_180_u64);
-    let (manifest, manifest_json, historical_checkpoints, transparency_proof) =
-        build_transparency_part(
-            &keys,
-            &leaves,
-            early_tree_size,
-            witnessed_ts_early,
-            witnessed_ts_final,
-        );
+    let log = local_log(&leaves);
+    let manifest = log.manifest(TransparencyDeploymentTier::Local, &[]);
+    let manifest_json = serialize_transparency_trust_manifest(&manifest).expect("manifest json");
+    let early_log = log.at("2026-06-01T00:01:00.000Z");
+    let historical_checkpoints = vec![ProvenanceHistoricalCheckpoint {
+        log_id: LOG_ID.to_owned(),
+        checkpoint: early_log.checkpoint(early_tree_size, None, Some(witnessed_ts_early)),
+        consistency_proof: log.consistency(early_tree_size, log.size()),
+    }];
+    let transparency_proof = TransparencyProofEnvelope {
+        logs: vec![log.whole_bundle(witnessed_ts_final)],
+    };
     let bundle = ProvenanceBundle {
         api_origin: API_ORIGIN.to_owned(),
         document_id: DOC_ID.to_owned(),
         organization_id: ORG_ID.to_owned(),
         exported_at: "2026-06-01T00:03:05.000Z".to_owned(),
-        trust_manifest: Some(manifest.clone()),
+        trust_manifest: Some(manifest),
         user_identities: vec![ProvenanceUserIdentity {
             user_id: ALICE_ID.to_owned(),
             root_signing_public_key: encode_canonical_base64(&keys.root_pub),
@@ -710,13 +651,10 @@ pub(super) fn build_valid_fixture_with_options(opts: FixtureOptions) -> TestFixt
     let bundle_json = serialize_provenance_bundle(&bundle).expect("serialize bundle");
     TestFixture {
         bundle,
-        manifest,
         manifest_json,
         bundle_json,
         alpha_sig_sec: keys.alpha_sig_sec,
-        log_sk: keys.log_sec,
-        witness_seed: keys.witness_seed,
-        leaves,
+        log,
         witnessed_ts_early,
         witnessed_ts_final,
     }

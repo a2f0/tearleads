@@ -15,13 +15,14 @@ use tearleads_core::transparency::{
     TransparencyTrustManifest, UserDeviceStateHeadLeaf, compute_attachment_slot_id_hash,
 };
 
-use super::transparency_enforce_tests::EngineLogFixture;
+use super::transparency_enforce_tests::trusted_log;
 use super::transparency_wire_routes_tests::{
     h, make_manifest_leaf, make_policy_leaf, make_signed_access_event, make_signed_dek_bundle,
     proof_json, verify_single_response,
 };
 use super::transparency_wire_tests::build_user_identity_payload;
 use crate::transparency::WireVerifyStep;
+use tearleads_core::transparency::test_log::TestLog;
 
 struct AllRoutesFixture {
     manifest: Arc<TransparencyTrustManifest>,
@@ -139,7 +140,7 @@ pub(super) fn make_genesis_policy_state(
 }
 
 fn append_core_leaves(
-    fx: &mut EngineLogFixture,
+    fx: &mut TestLog,
     pop_leaf: &TransparencyLeaf,
     (dev_uid, dev_sh, org_sh, ctr_mh, doc_mh): (&str, &str, &str, &str, &str),
     (dek_bh, del_ev_hash): (String, String),
@@ -211,7 +212,7 @@ fn append_core_leaves(
 }
 
 fn append_attachment_leaves(
-    fx: &mut EngineLogFixture,
+    fx: &mut TestLog,
     slot_mh: &str,
     bind_ev_hash: &str,
     detach_ev_hash: String,
@@ -249,7 +250,7 @@ fn append_attachment_leaves(
 }
 
 fn build_all_routes_fixture() -> AllRoutesFixture {
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x51, 0x52);
+    let (mut fx, manifest) = trusted_log(0x51, 0x52);
     let (id_resp, pop_leaf) = build_user_identity_payload("alice", [0x53; 32]);
     let dev_user_id = "22222222-2222-4222-8222-222222222222".to_owned();
     let (dev_state, dev_sh) = make_signed_device_state(&dev_user_id);
@@ -527,6 +528,11 @@ fn server_shaped_extractors_cover_purge_and_attachment_routes() {
             "epoch": 1, "previousManifestHash": Value::Null,
         },
     });
+    let document_purge = json!({
+        "documentId": "doc-1", "documentManifest": doc_manifest,
+        "purgeEvent": { "eventHash": h("doc-purge-ev"), "event": { "organizationId": "org-1" } },
+        "transparencyProof": f.all_proof,
+    });
     assert_all_complete(
         &f.manifest,
         vec![
@@ -534,21 +540,13 @@ fn server_shaped_extractors_cover_purge_and_attachment_routes() {
                 HttpMethod::Get,
                 "/documents/doc-1/purge",
                 None,
-                json!({
-                    "documentId": "doc-1", "documentManifest": doc_manifest,
-                    "purgeEvent": { "eventHash": h("doc-purge-ev"), "event": { "organizationId": "org-1" } },
-                    "transparencyProof": f.all_proof,
-                }),
+                document_purge.clone(),
             ),
             (
                 HttpMethod::Post,
                 "/documents/doc-1/purge",
                 None,
-                json!({
-                    "documentId": "doc-1", "documentManifest": doc_manifest,
-                    "purgeEvent": { "eventHash": h("doc-purge-ev"), "event": { "organizationId": "org-1" } },
-                    "transparencyProof": f.all_proof,
-                }),
+                document_purge.clone(),
             ),
             (
                 HttpMethod::Post,
@@ -622,13 +620,13 @@ fn mk_doc_leaf(id: &str, mh: &str) -> TransparencyLeaf {
 }
 
 fn build_full_provisioning_fixture() -> (
-    EngineLogFixture,
+    TestLog,
     Arc<TransparencyTrustManifest>,
     Vec<usize>,
     Value,
     Value,
 ) {
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x21, 0x22);
+    let (mut fx, manifest) = trusted_log(0x21, 0x22);
     let uid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let (id_body, pop_leaf) = build_user_identity_payload(uid, [0x23; 32]);
     let (dev_state, dev_sh) = make_signed_device_state(uid);

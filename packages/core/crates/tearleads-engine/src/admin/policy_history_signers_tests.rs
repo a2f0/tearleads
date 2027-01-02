@@ -310,7 +310,7 @@ fn policy_history_signer_warmup_recaptures_on_concurrent_pin_advance() {
         &mut db,
         &manifest,
         &cap,
-        fx.bundle((1, 1), (0, 0), now_unix(), &[idx_a], 1),
+        fx.bundle((1, 1), (0, 0), now_unix(), &[idx_a]),
         &alice.leaf,
         TransparencyVerificationPolicy::default(),
         now_unix(),
@@ -319,7 +319,7 @@ fn policy_history_signer_warmup_recaptures_on_concurrent_pin_advance() {
     let retry = run
         .deliver(
             &mut db,
-            bob.with_bundle(&fx.bundle((2, 2), (0, 0), now_unix(), &[idx_b], 2)),
+            bob.with_bundle(&fx.bundle((2, 2), (0, 0), now_unix(), &[idx_b])),
         )
         .unwrap();
     assert!(matches!(retry, VerifiedReadProgress::Get(_)));
@@ -327,7 +327,7 @@ fn policy_history_signer_warmup_recaptures_on_concurrent_pin_advance() {
     let done = run
         .deliver(
             &mut db,
-            bob.with_bundle(&fx.bundle((2, 2), (1, 1), now_unix(), &[idx_b], 2)),
+            bob.with_bundle(&fx.bundle((2, 2), (1, 1), now_unix(), &[idx_b])),
         )
         .unwrap();
     assert!(matches!(done, VerifiedReadProgress::Done(())));
@@ -362,7 +362,7 @@ fn policy_history_signer_warmup_detects_rollback_and_persists_incident() {
         &mut db,
         &manifest,
         &cap,
-        fx.bundle((2, 2), (0, 0), now_unix(), &[idx_b], 2),
+        fx.bundle((2, 2), (0, 0), now_unix(), &[idx_b]),
         &bob.leaf,
         TransparencyVerificationPolicy::default(),
         now_unix(),
@@ -373,7 +373,7 @@ fn policy_history_signer_warmup_detects_rollback_and_persists_incident() {
     let err = run
         .deliver(
             &mut db,
-            alice.with_bundle(&fx.bundle((1, 1), (0, 0), now_unix(), &[idx_a], 1)),
+            alice.with_bundle(&fx.bundle((1, 1), (0, 0), now_unix(), &[idx_a])),
         )
         .expect_err("rolled-back proof must refuse");
     assert!(matches!(err, SyncError::TransparencySecurityViolation(_)));

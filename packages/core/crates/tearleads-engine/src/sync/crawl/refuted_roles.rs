@@ -31,7 +31,7 @@ use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sy
 use tearleads_core::canonical::StringSet;
 
 use crate::editing::document_relink_intent::{
-    RelinkProjectionInput, fallback_primary_container, invert_placement_intent_links,
+    RelinkProjectionInput, first_known_folder, invert_placement_intent_links, known_folders,
     load_placed_document, mark_parked_placement_reconciled,
     request_revalidation_for_unreconciled_parked_move, write_relink_projections,
 };
@@ -259,15 +259,11 @@ fn withdraw_move<S: StoragePort + ?Sized>(
             t.container_id == refuted_container_id && t.operation == IntentLinkOperation::Keep
         });
     let restored = invert_placement_intent_links(tx, intent, &links)?;
-    let mut can_go_back = parked && !has_keep_for_refuted && !restored.is_empty();
-    for container_id in restored.difference(&links) {
-        can_go_back = can_go_back && get_container(tx, container_id)?.is_some();
-    }
-    if !can_go_back {
+    if !parked || has_keep_for_refuted || known_folders(tx, &restored)?.is_empty() {
         return request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso);
     }
     let source = intent.source_container_id.as_deref();
-    let primary = fallback_primary_container(source, placed.primary(), &restored);
+    let primary = first_known_folder(tx, source, placed.primary(), &restored)?;
     let empty = StringSet::new();
     let _ = write_relink_projections(
         tx,

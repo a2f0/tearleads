@@ -6,8 +6,6 @@
 //! SQLite trust write, rollback security incident recording, and resumable
 //! `ConcurrentPinAdvance` `/proofs/consistency` follow-ups.
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::incidents::list_security_incidents;
@@ -16,16 +14,12 @@ use tearleads_core::encode_lower_hex;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_core::transparency::test_log::TestLog;
 use tearleads_core::transparency::{
-    Digest, GenesisSnapshotAnchor, LogProofBundle, PinnedWitnessKey, RootIdentityPopLeaf,
-    SignedTransparencyCheckpoint, TRANSPARENCY_TRUST_MANIFEST_VERSION, TransparencyDeploymentTier,
-    TransparencyInclusionProofEntry, TransparencyLeaf, TransparencyProofEnvelope,
-    TransparencyTrustManifest, TransparencyVerificationPolicy, TrustedTransparencyLog,
-    UnsignedRootIdentityPop, UnsignedTransparencyCheckpoint, WitnessCosignatureAlgorithm,
-    ed25519_public_key_from_seed, parse_known_checkpoints_json, rfc6962_create_consistency_proof,
-    rfc6962_create_inclusion_proof, rfc6962_leaf_hash, rfc6962_merkle_root,
-    serialize_transparency_trust_manifest, sign_root_identity_pop, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519,
+    LogProofBundle, RootIdentityPopLeaf, TransparencyDeploymentTier, TransparencyLeaf,
+    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
+    UnsignedRootIdentityPop, encode_transparency_proof_envelope_json, parse_known_checkpoints_json,
+    serialize_transparency_trust_manifest, sign_root_identity_pop,
 };
 use tearleads_engine::transparency::{
     KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER, TransparencyEnforcementContext,
@@ -47,174 +41,33 @@ use crate::tests_proto_dispatch::ProtoHarness;
 pub(crate) const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
 pub(crate) const API_ORIGIN: &str = "https://api.example";
 
-pub(crate) struct ProtoLogFixture {
-    log: TrustedTransparencyLog,
-    sk: Vec<u8>,
-    witness_seed: [u8; 32],
-    leaf_hashes: Vec<Digest>,
+/// The deployment-wide log of a staging deployment, with one witness.
+pub(crate) fn staging_log(key_seed: u8, witness_seed: u8) -> TestLog {
+    TestLog::new(LOG_ID, key_seed, &[("wit-proto-1", witness_seed)])
 }
 
-impl ProtoLogFixture {
-    pub(crate) fn new(key_seed: [u8; 32], witness_seed: [u8; 32]) -> Self {
-        let (pk, sk) = ml_dsa87_keygen(&key_seed).unwrap();
-        let witness = PinnedWitnessKey {
-            witness_id: "wit-proto-1".to_owned(),
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: ed25519_public_key_from_seed(&witness_seed).to_vec(),
-        };
-        Self {
-            log: TrustedTransparencyLog {
-                log_id: LOG_ID.to_owned(),
-                log_ml_dsa87_public_key: pk,
-                c2sp_ed25519_public_key: None,
-                genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-                witnesses: vec![witness],
-                required_witnesses: 1,
-                max_colluding_faults: 0,
-            },
-            sk,
-            witness_seed,
-            leaf_hashes: Vec::new(),
-        }
-    }
-
-    pub(crate) fn manifest(&self) -> TransparencyTrustManifest {
-        TransparencyTrustManifest {
-            version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-            tier: TransparencyDeploymentTier::Staging,
-            global_log: self.log.clone(),
-            org_shards: BTreeMap::new(),
-        }
-    }
-
-    pub(crate) fn append(&mut self, leaf: &TransparencyLeaf) -> usize {
-        let frame = leaf.canonical_frame_bytes().unwrap();
-        self.leaf_hashes.push(rfc6962_leaf_hash(&frame));
-        self.leaf_hashes.len() - 1
-    }
-
-    fn checkpoint(
-        &self,
-        size: usize,
-        now_iso: &str,
-        wit_ts: Option<u64>,
-    ) -> SignedTransparencyCheckpoint {
-        let root = rfc6962_merkle_root(&self.leaf_hashes[..size]);
-        let unsigned = UnsignedTransparencyCheckpoint {
-            log_id: LOG_ID.to_owned(),
-            tree_size: u64::try_from(size).unwrap(),
-            log_root: encode_lower_hex(&root),
-            map_root: None,
-            issued_at: now_iso.to_owned(),
-            log_key_fingerprint: self.log.log_key_fingerprint(),
-        };
-        let body = unsigned.to_c2sp_note_body().unwrap();
-        let mut signed = sign_transparency_checkpoint(unsigned, &self.sk, &[], true, None).unwrap();
-        if let Some(ts) = wit_ts {
-            signed.witness_cosignatures.push(
-                sign_witness_cosignature_ed25519("wit-proto-1", &self.witness_seed, &body, ts)
-                    .unwrap(),
-            );
-        }
-        signed
-    }
-
-    pub(crate) fn bundle(
-        &self,
-        size: usize,
-        prev: usize,
-        now_iso: &str,
-        wit_ts: u64,
-        idx: usize,
-    ) -> LogProofBundle {
-        self.bundle_indices(size, prev, now_iso, wit_ts, &[idx])
-    }
-
-    pub(crate) fn bundle_indices(
-        &self,
-        size: usize,
-        prev: usize,
-        now_iso: &str,
-        wit_ts: u64,
-        idxs: &[usize],
-    ) -> LogProofBundle {
-        let consistency = |a: usize, b: usize| -> Vec<String> {
-            if a == 0 || a == b {
-                return Vec::new();
-            }
-            rfc6962_create_consistency_proof(&self.leaf_hashes[..b], u64::try_from(a).unwrap())
-                .unwrap()
-                .iter()
-                .map(|d| encode_lower_hex(d))
-                .collect()
-        };
-        let inclusions = idxs
-            .iter()
-            .map(|&idx| {
-                let path = rfc6962_create_inclusion_proof(
-                    &self.leaf_hashes[..size],
-                    u64::try_from(idx).unwrap(),
-                )
-                .unwrap();
-                TransparencyInclusionProofEntry {
-                    leaf_hash: encode_lower_hex(&self.leaf_hashes[idx]),
-                    leaf_index: u64::try_from(idx).unwrap(),
-                    audit_path: path.iter().map(|d| encode_lower_hex(d)).collect(),
-                    canonical_leaf_json: None,
-                }
-            })
-            .collect();
-        LogProofBundle {
-            log_id: LOG_ID.to_owned(),
-            current_checkpoint: self.checkpoint(size, now_iso, None),
-            witnessed_checkpoint: self.checkpoint(size, now_iso, Some(wit_ts)),
-            witness_consistency_proof: Vec::new(),
-            client_consistency_proof: consistency(prev, size),
-            client_witness_consistency_proof: consistency(prev, size),
-            inclusions,
-        }
-    }
-
-    fn consistency_hex(&self, first: usize, second: usize) -> Vec<String> {
-        rfc6962_create_consistency_proof(&self.leaf_hashes[..second], u64::try_from(first).unwrap())
-            .unwrap()
-            .iter()
-            .map(|d| encode_lower_hex(d))
-            .collect()
-    }
+/// A manifest that trusts only `log`.
+pub(crate) fn trusting(log: &TestLog) -> TransparencyTrustManifest {
+    log.manifest(TransparencyDeploymentTier::Staging, &[])
 }
 
+/// The `transparencyProof` with one bundle.
 pub(crate) fn bundle_envelope_json(bundle: &LogProofBundle) -> Value {
-    let cur: Value =
-        serde_json::from_str(&bundle.current_checkpoint.to_canonical_json().unwrap()).unwrap();
-    let wit: Value =
-        serde_json::from_str(&bundle.witnessed_checkpoint.to_canonical_json().unwrap()).unwrap();
-    let incs: Vec<Value> = bundle
-        .inclusions
-        .iter()
-        .map(|inc| {
-            let mut obj = json!({
-                "leafHash": inc.leaf_hash,
-                "leafIndex": inc.leaf_index,
-                "auditPath": inc.audit_path,
-            });
-            if let Some(canon) = &inc.canonical_leaf_json {
-                obj["canonicalLeafJson"] = json!(canon);
-            }
-            obj
-        })
-        .collect();
-    json!({
-        "logs": [{
-            "logId": bundle.log_id,
-            "currentCheckpoint": cur,
-            "witnessedCheckpoint": wit,
-            "witnessConsistencyProof": bundle.witness_consistency_proof,
-            "clientConsistencyProof": bundle.client_consistency_proof,
-            "clientWitnessConsistencyProof": bundle.client_witness_consistency_proof,
-            "inclusions": incs,
-        }]
-    })
+    let envelope = TransparencyProofEnvelope {
+        logs: vec![bundle.clone()],
+    };
+    serde_json::from_str(&encode_transparency_proof_envelope_json(&envelope).unwrap()).unwrap()
+}
+
+/// Proves that the leaf `index` is one of the first `size`, to a client that knows `known`.
+pub(crate) fn leaf_proof(
+    log: &TestLog,
+    (size, known, index): (usize, usize, usize),
+    issued_at: &str,
+    witnessed_at: u64,
+) -> Value {
+    let log = log.at(issued_at);
+    bundle_envelope_json(&log.bundle((size, size), (known, known), witnessed_at, &[index]))
 }
 
 pub(crate) fn build_verified_user_identity(
@@ -349,12 +202,12 @@ pub(super) fn pinned_tree_size(host: &NativeCallbackHost) -> u64 {
 /// Advances the stored pin with a proof of one leaf, as another request would.
 pub(super) fn advance_pin(
     host: &NativeCallbackHost,
-    fx: &ProtoLogFixture,
+    fx: &TestLog,
     proof: LogProofBundle,
     leaf: &TransparencyLeaf,
     (now_unix_seconds, now_iso): (u64, &str),
 ) {
-    let manifest = fx.manifest();
+    let manifest = trusting(fx);
     let mut storage = HostStoragePort::new(host);
     let captured = capture_all_manifest_transparency_pins(&mut storage, &manifest).unwrap();
     let ctx = TransparencyEnforcementContext {
@@ -396,15 +249,15 @@ fn sync_init_rejects_invalid_transparency_manifest_json() -> TestRes<()> {
 }
 
 fn init_proto_harness_with_log(
-    log_seed: [u8; 32],
-    witness_seed: [u8; 32],
-) -> TestRes<(ProtoHarness, ProtoLogFixture, u64, u64, String)> {
+    log_seed: u8,
+    witness_seed: u8,
+) -> TestRes<(ProtoHarness, TestLog, u64, u64, String)> {
     let mut h = ProtoHarness::open_migrated()?;
     let now_ms = h.host.now_ms();
     let now_unix = now_ms / 1_000;
     let now_iso = format_epoch_ms_iso(now_ms);
-    let fx = ProtoLogFixture::new(log_seed, witness_seed);
-    let manifest_json = serialize_transparency_trust_manifest(&fx.manifest()).unwrap();
+    let fx = staging_log(log_seed, witness_seed);
+    let manifest_json = serialize_transparency_trust_manifest(&trusting(&fx)).unwrap();
     let _: SyncInitResponse = h.call(
         "tearleads.engine.v1.EngineSyncService/SyncInit",
         &sync_init_manifest_req(manifest_json),
@@ -445,8 +298,7 @@ fn assert_refused(resp: &SyncDeliverHttpResponseResponse, code: &str) {
 
 #[test]
 fn proto_import_verified_user_blocks_missing_proof_and_commits_honest_proof() -> TestRes<()> {
-    let (mut h, mut fx, _now_ms, now_unix, now_iso) =
-        init_proto_harness_with_log([0x11; 32], [0x22; 32])?;
+    let (mut h, mut fx, _now_ms, now_unix, now_iso) = init_proto_harness_with_log(0x11, 0x22)?;
 
     // 1. Missing transparencyProof fails closed BEFORE any SQLite identity pin write.
     let (bob_raw, bob_leaf, bob_fp) = build_verified_user_identity("bob", 0x31, &now_iso);
@@ -465,8 +317,7 @@ fn proto_import_verified_user_blocks_missing_proof_and_commits_honest_proof() ->
 
     // 2. Honest witnessed transparencyProof advances pin to treeSize=1 & stores identity pin.
     let mut bob_ok = bob_raw;
-    bob_ok["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 10, idx_bob));
+    bob_ok["transparencyProof"] = leaf_proof(&fx, (1, 0, idx_bob), &now_iso, now_unix - 10);
     let (req2, _) = start_import_user(&mut h, "bob", &bob_fp)?;
     let ok_resp = deliver_json(&mut h, req2, &bob_ok)?;
     let wf2 = remote_workflow_result(&ok_resp)?;
@@ -481,13 +332,11 @@ fn proto_import_verified_user_blocks_missing_proof_and_commits_honest_proof() ->
 
 #[test]
 fn proto_import_verified_user_blocks_rollback_and_records_incident() -> TestRes<()> {
-    let (mut h, mut fx, _now_ms, now_unix, now_iso) =
-        init_proto_harness_with_log([0x15; 32], [0x25; 32])?;
+    let (mut h, mut fx, _now_ms, now_unix, now_iso) = init_proto_harness_with_log(0x15, 0x25)?;
 
     let (mut bob_ok, bob_leaf, bob_fp) = build_verified_user_identity("bob", 0x35, &now_iso);
     let idx_bob = fx.append(&bob_leaf);
-    bob_ok["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 10, idx_bob));
+    bob_ok["transparencyProof"] = leaf_proof(&fx, (1, 0, idx_bob), &now_iso, now_unix - 10);
     let (req1, _) = start_import_user(&mut h, "bob", &bob_fp)?;
     assert!(remote_workflow_result(&deliver_json(&mut h, req1, &bob_ok)?)?.ok);
 
@@ -495,16 +344,14 @@ fn proto_import_verified_user_blocks_rollback_and_records_incident() -> TestRes<
     let (mut carol_ok, carol_leaf, carol_fp) =
         build_verified_user_identity("carol", 0x41, &now_iso);
     let idx_carol = fx.append(&carol_leaf);
-    carol_ok["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(2, 1, &now_iso, now_unix - 5, idx_carol));
+    carol_ok["transparencyProof"] = leaf_proof(&fx, (2, 1, idx_carol), &now_iso, now_unix - 5);
     let (req2, headers2) = start_import_user(&mut h, "carol", &carol_fp)?;
     assert_eq!(known_tree_size(&headers2)?, 1);
     assert!(remote_workflow_result(&deliver_json(&mut h, req2, &carol_ok)?)?.ok);
 
     // Deliver rolled-back treeSize=1 on a fresh request for dave -> fails closed + incident.
     let (mut dave_rb, _dave_leaf, dave_fp) = build_verified_user_identity("dave", 0x51, &now_iso);
-    dave_rb["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 5, idx_bob));
+    dave_rb["transparencyProof"] = leaf_proof(&fx, (1, 0, idx_bob), &now_iso, now_unix - 5);
     let (req3, _) = start_import_user(&mut h, "dave", &dave_fp)?;
     assert_refused(
         &deliver_json(&mut h, req3, &dave_rb)?,
@@ -538,8 +385,7 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
     use tearleads_core::keying::enums::ManagedPrincipalKind;
     use tearleads_core::transparency::PrincipalPolicyHeadLeaf;
 
-    let (mut h, mut fx, _now_ms, now_unix, now_iso) =
-        init_proto_harness_with_log([0x61; 32], [0x62; 32])?;
+    let (mut h, mut fx, _now_ms, now_unix, now_iso) = init_proto_harness_with_log(0x61, 0x62)?;
 
     let (mut u1_body, l1, fp1) = build_verified_user_identity("u1", 0x71, &now_iso);
     let (_, l2, _) = build_verified_user_identity("u2", 0x72, &now_iso);
@@ -560,8 +406,7 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
     let idx2 = fx.append(&l_pol);
 
     // Advance pin honestly to treeSize=1 via u1.
-    u1_body["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 20, idx0));
+    u1_body["transparencyProof"] = leaf_proof(&fx, (1, 0, idx0), &now_iso, now_unix - 20);
     let (req1, _) = start_import_user(&mut h, "u1", &fp1)?;
     let _ = deliver_json(&mut h, req1, &u1_body)?;
 
@@ -571,7 +416,8 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
     advance_pin(
         &h.host,
         &fx,
-        fx.bundle(2, 1, &now_iso, now_unix - 10, idx1),
+        fx.at(&now_iso)
+            .bundle((2, 2), (1, 1), now_unix - 10, &[idx1]),
         &l2,
         (now_unix, &now_iso),
     );
@@ -588,10 +434,10 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
             "keyFingerprint": pol_key_fp,
         },
         "previousStates": [],
-        "transparencyProof": bundle_envelope_json(&fx.bundle(3, 1, &now_iso, now_unix - 5, idx2)),
+        "transparencyProof": leaf_proof(&fx, (3, 1, idx2), &now_iso, now_unix - 5),
     });
     let mut step_resp = deliver_json(&mut h, req3, &pol_body)?;
-    let bridge_body = json!({ "nodeHashes": fx.consistency_hex(2, 3) });
+    let bridge_body = json!({ "nodeHashes": fx.consistency(2, 3) });
     let mut followup_count = 0_usize;
     loop {
         let status = step_resp.status.as_ref().ok_or("missing status")?;
@@ -613,8 +459,7 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
 
 #[test]
 fn proto_empty_2xx_response_on_wired_route_fails_closed() -> TestRes<()> {
-    let (mut h, _fx, _now_ms, _now_unix, _now_iso) =
-        init_proto_harness_with_log([0x81; 32], [0x82; 32])?;
+    let (mut h, _fx, _now_ms, _now_unix, _now_iso) = init_proto_harness_with_log(0x81, 0x82)?;
     let (req1, _) = start_load_policy_history(&mut h, "org-1", &"c".repeat(64))?;
     let resp: SyncDeliverHttpResponseResponse = h.call(
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
@@ -631,8 +476,7 @@ fn proto_empty_2xx_response_on_wired_route_fails_closed() -> TestRes<()> {
 
 #[test]
 fn proto_202_preparation_pending_retries_and_unexpected_202_fails_closed() -> TestRes<()> {
-    let (mut h, _fx, _now_ms, _now_unix, _now_iso) =
-        init_proto_harness_with_log([0x91; 32], [0x92; 32])?;
+    let (mut h, _fx, _now_ms, _now_unix, _now_iso) = init_proto_harness_with_log(0x91, 0x92)?;
 
     // 1. 202 principal_history_preparation_pending is delivered unverified so the runtime retries.
     let (req1, _) = start_load_policy_history(&mut h, "org-1", &"d".repeat(64))?;
@@ -671,12 +515,12 @@ fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
 
     let (host, mut state, actor) = setup_authed_engine(true);
     let (now_unix, now_iso) = (host.now_ms() / 1_000, format_epoch_ms_iso(host.now_ms()));
-    let mut fx = ProtoLogFixture::new([0x83; 32], [0x84; 32]);
+    let mut fx = staging_log(0x83, 0x84);
     state
         .sync
         .as_mut()
         .unwrap()
-        .set_transparency_manifest(Some(fx.manifest()));
+        .set_transparency_manifest(Some(trusting(&fx)));
     let l0 = ctr_manifest_leaf("seed-0", &"1".repeat(64));
     let l1 = ctr_manifest_leaf("seed-1", &"2".repeat(64));
     let root_ctr = build_container_fixture_impl(
@@ -690,8 +534,10 @@ fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
     );
     let l_root = ctr_manifest_leaf(ROOT_ID, &root_ctr.manifest_hash);
     let (i0, i1, i_root) = (fx.append(&l0), fx.append(&l1), fx.append(&l_root));
-    let pin = |fx: &ProtoLogFixture, size: usize, idx: usize, leaf: &TransparencyLeaf| {
-        let proof = fx.bundle(size, size - 1, &now_iso, now_unix - 10, idx);
+    let pin = |fx: &TestLog, size: usize, idx: usize, leaf: &TransparencyLeaf| {
+        let proof =
+            fx.at(&now_iso)
+                .bundle((size, size), (size - 1, size - 1), now_unix - 10, &[idx]);
         advance_pin(&host, fx, proof, leaf, (now_unix, &now_iso));
     };
     pin(&fx, 1, i0, &l0);
@@ -709,8 +555,7 @@ fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
             "failure": { "status": 404, "code": "document_not_found", "error": "not found" }
         }],
     });
-    proj_resp["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(3, 1, &now_iso, now_unix - 5, i_root));
+    proj_resp["transparencyProof"] = leaf_proof(&fx, (3, 1, i_root), &now_iso, now_unix - 5);
     let pending = deliver_http_json(&host, &mut state, proj_req_id, 200, &proj_resp);
     let (followup_id, method, f_url, _) =
         find_http_effect(&pending).expect("expected /proofs/consistency follow-up");

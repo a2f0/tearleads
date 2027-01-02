@@ -14,7 +14,8 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
-use tearleads_core::transparency::{Digest, parse_known_checkpoints_json};
+use tearleads_core::transparency::parse_known_checkpoints_json;
+use tearleads_core::transparency::test_log::TestLog;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::{ExpectedUserIdentityFingerprints, fetch_and_pin_user_identity};
 use tearleads_engine::sync::device_chain_history::fetch_user_identity_unpinned;
@@ -25,7 +26,7 @@ use tearleads_engine::sync::transparency_gate::KNOWN_TRANSPARENCY_CHECKPOINTS_HE
 
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
 use crate::org::tests_verified_read_transparency::{
-    LOG_ID, RUNTIME_ORIGIN, build_envelope_json, identity_leaf_digest, setup_transparency_runtime,
+    LOG_ID, RUNTIME_ORIGIN, identity_leaf, setup_transparency_runtime,
 };
 use crate::remote::remote_tape::{
     RecordedHttpStep, RemoteStepOutcome, http_request_digest, is_mutating_http_request,
@@ -37,6 +38,7 @@ use crate::remote::remote_tape_transparency::{
 use crate::sync::step_http_port::{StepHttpPort, TapePhase};
 use crate::sync::tests_http_slot_races::identity_answer;
 use crate::test_host::NativeCallbackHost;
+use crate::transparency::tests_proto_transparency::leaf_proof;
 
 fn json_http_resp(body: &Value) -> HttpResponse {
     HttpResponse {
@@ -113,8 +115,7 @@ fn recorded_ok(req: &HttpRequest, body: &Value, now_ms: u64) -> RecordedHttpStep
 struct TapeTestEnv {
     host: NativeCallbackHost,
     state: crate::session_state::WasmEngineState,
-    log_fp: String,
-    sk: Vec<u8>,
+    log: TestLog,
     now_ms: u64,
     now_unix: u64,
     now_iso: String,
@@ -123,13 +124,12 @@ struct TapeTestEnv {
 
 impl TapeTestEnv {
     fn new(seed: u8) -> Self {
-        let (host, state, log_fp, sk) = setup_transparency_runtime(seed);
+        let (host, state, log) = setup_transparency_runtime(seed);
         let now_ms = host.now_ms();
         Self {
             host,
             state,
-            log_fp,
-            sk,
+            log,
             now_ms,
             now_unix: now_ms / 1_000,
             now_iso: format_epoch_ms_iso(now_ms),
@@ -141,25 +141,15 @@ impl TapeTestEnv {
         self.state.sync.as_ref().unwrap()
     }
 
-    fn envelope(&self, leaves: &[Digest], sizes: (usize, usize, usize)) -> Value {
-        self.envelope_at(leaves, sizes, &self.now_iso, self.now_unix)
+    /// Adds the leaf of each of `identities`, a user and the answer with their identity.
+    fn log_identities(&mut self, identities: &[(&str, &Value)]) {
+        for (user_id, resp) in identities {
+            self.log.append(&identity_leaf(user_id, resp));
+        }
     }
 
-    fn envelope_at(
-        &self,
-        leaves: &[Digest],
-        sizes: (usize, usize, usize),
-        issued_iso: &str,
-        issued_unix: u64,
-    ) -> Value {
-        build_envelope_json(
-            &self.log_fp,
-            &self.sk,
-            leaves,
-            sizes,
-            issued_iso,
-            issued_unix,
-        )
+    fn proof(&self, sizes: (usize, usize, usize)) -> Value {
+        leaf_proof(&self.log, sizes, &self.now_iso, self.now_unix)
     }
 
     fn fetch_in_tx(
@@ -251,9 +241,9 @@ impl TapeTestEnv {
 
 #[test]
 fn runtime_build_step_sync_client_attaches_transparency_manifest() {
-    let env = TapeTestEnv::new(0x64);
+    let mut env = TapeTestEnv::new(0x64);
     let (mut target, _) = identity_answer("u-leave-check", 0x65);
-    let leaf = identity_leaf_digest("u-leave-check", &target);
+    env.log_identities(&[("u-leave-check", &target)]);
 
     let mut storage = HostStoragePort::new(&env.host);
     let mut http_bad = StepHttpPort::replay(Ok(json_http_resp(&target)));
@@ -274,7 +264,7 @@ fn runtime_build_step_sync_client_attaches_transparency_manifest() {
         .expect_err("step sync client must refuse missing transparencyProof");
         assert!(matches!(err, SyncError::TransparencyProofRefused(_)));
     }
-    target["transparencyProof"] = env.envelope(&[leaf], (1, 0, 0));
+    target["transparencyProof"] = env.proof((1, 0, 0));
     let mut http_ok = StepHttpPort::replay(Ok(json_http_resp(&target)));
     let mut client = env
         .rt()
@@ -298,27 +288,24 @@ fn setup_seeded_savepoint_env(
     seed: u8,
     second_uid: &str,
     extra_second_leaf: bool,
-) -> (TapeTestEnv, Value, Vec<Digest>) {
-    let env = TapeTestEnv::new(seed);
+) -> (TapeTestEnv, Value) {
+    let mut env = TapeTestEnv::new(seed);
     let (mut alice, _) = identity_answer("u-sp-alice", seed.wrapping_add(1));
     let (second, _) = identity_answer(second_uid, seed.wrapping_add(2));
-    let mut leaves = vec![
-        identity_leaf_digest("u-sp-alice", &alice),
-        identity_leaf_digest(second_uid, &second),
-    ];
+    env.log_identities(&[("u-sp-alice", &alice), (second_uid, &second)]);
     if extra_second_leaf {
-        leaves.push(identity_leaf_digest(second_uid, &second));
+        env.log_identities(&[(second_uid, &second)]);
     }
-    alice["transparencyProof"] = env.envelope(&leaves, (2, 0, 0));
+    alice["transparencyProof"] = env.proof((2, 0, 0));
     env.seed_pin("u-sp-alice", &alice);
-    (env, second, leaves)
+    (env, second)
 }
 
 #[test]
 fn tape_savepoint_rollback_preserves_security_incidents() {
-    let (env, mut bob, leaves) = setup_seeded_savepoint_env(0x66, "u-sp-bob", false);
+    let (env, mut bob) = setup_seeded_savepoint_env(0x66, "u-sp-bob", false);
 
-    bob["transparencyProof"] = env.envelope(&leaves, (1, 0, 0));
+    bob["transparencyProof"] = env.proof((1, 0, 0));
     let mut kept_err: Option<SyncError> = None;
     {
         let mut storage = HostStoragePort::new(&env.host);
@@ -370,11 +357,11 @@ fn tape_savepoint_rollback_preserves_security_incidents() {
 
 #[test]
 fn tape_savepoint_rollback_preserves_monotonic_pins_on_witness_expiry() {
-    let (env, mut carol, leaves) = setup_seeded_savepoint_env(0x6A, "u-sp-carol", true);
+    let (env, mut carol) = setup_seeded_savepoint_env(0x6A, "u-sp-carol", true);
 
     env.host.advance_ms(25 * 3_600 * 1_000);
     let stale_now_iso = format_epoch_ms_iso(env.host.now_ms());
-    carol["transparencyProof"] = env.envelope(&leaves, (3, 2, 2));
+    carol["transparencyProof"] = env.proof((3, 2, 2));
     let mut storage = HostStoragePort::new(&env.host);
     let outcome = run_in_transparency_savepoint(&mut storage, true, false, true, |tx| {
         seed_dummy_pin(tx, "u-dummy-stale");
@@ -402,15 +389,15 @@ fn tape_savepoint_rollback_preserves_monotonic_pins_on_witness_expiry() {
 
 #[test]
 fn tape_replay_handles_concurrent_pin_advance_without_divergence_or_false_rollback() {
-    let env = TapeTestEnv::new(0x71);
+    let mut env = TapeTestEnv::new(0x71);
     let (mut concurrent_user, _) = identity_answer("u-concurrent", 0x72);
     let (mut alice, _) = identity_answer("u-tape-alice", 0x73);
     let (mut bob, _) = identity_answer("u-tape-bob", 0x74);
-    let leaves = vec![
-        identity_leaf_digest("u-concurrent", &concurrent_user),
-        identity_leaf_digest("u-tape-alice", &alice),
-        identity_leaf_digest("u-tape-bob", &bob),
-    ];
+    env.log_identities(&[
+        ("u-concurrent", &concurrent_user),
+        ("u-tape-alice", &alice),
+        ("u-tape-bob", &bob),
+    ]);
 
     let (mut completed, mut snaps) = (Vec::new(), Vec::new());
 
@@ -421,11 +408,11 @@ fn tape_replay_handles_concurrent_pin_advance_without_divergence_or_false_rollba
     assert_eq!(known_sizes_in_req(&req1), (0, 0));
 
     // Concurrent operation advances durable transparency_log_pins (0, 0) -> (1, 1).
-    concurrent_user["transparencyProof"] = env.envelope(&leaves, (1, 0, 0));
+    concurrent_user["transparencyProof"] = env.proof((1, 0, 0));
     env.seed_pin("u-concurrent", &concurrent_user);
 
     // Pass 2: alice (0 -> 2) hits ConcurrentPinAdvance and retries with (1, 1), NOT Diverged!
-    alice["transparencyProof"] = env.envelope(&leaves, (2, 0, 1));
+    alice["transparencyProof"] = env.proof((2, 0, 1));
     completed.push(recorded_ok(&req1, &alice, env.now_ms));
     let RemoteStepOutcome::Yield(req1_retry) = env.run_two_step_pass(&mut completed, &mut snaps)
     else {
@@ -434,7 +421,7 @@ fn tape_replay_handles_concurrent_pin_advance_without_divergence_or_false_rollba
     assert_eq!(known_sizes_in_req(&req1_retry), (1, 1));
 
     // Pass 3: alice retry (1 -> 2) persists monotonic pin (2, 2) across Yield rollback, yields bob.
-    alice["transparencyProof"] = env.envelope(&leaves, (2, 1, 1));
+    alice["transparencyProof"] = env.proof((2, 1, 1));
     completed.push(recorded_ok(&req1_retry, &alice, env.now_ms));
     let RemoteStepOutcome::Yield(req2) = env.run_two_step_pass(&mut completed, &mut snaps) else {
         panic!("expected Step 2 Yield on pass 3");
@@ -445,7 +432,7 @@ fn tape_replay_handles_concurrent_pin_advance_without_divergence_or_false_rollba
     assert_eq!(log_seen_size(&env.host), 2);
 
     // Pass 4: bob (2 -> 3) finishes cleanly; Step 1 replays as Verified (zero false rollback).
-    bob["transparencyProof"] = env.envelope(&leaves, (3, 2, 2));
+    bob["transparencyProof"] = env.proof((3, 2, 2));
     completed.push(recorded_ok(&req2, &bob, env.now_ms));
     let outcome = env.run_two_step_pass(&mut completed, &mut snaps);
     assert!(
@@ -519,15 +506,15 @@ fn run_replay_identity_step(
 }
 
 fn assert_replay_uses_answer_arrival_clock(seed: u8, use_answered_mode: bool) {
-    let env = TapeTestEnv::new(seed);
+    let mut env = TapeTestEnv::new(seed);
     let (mut fresh_user, _) = identity_answer("u-clock-fresh", seed.wrapping_add(1));
     let (mut unpinned_user, _) = identity_answer("u-clock-unpinned", seed.wrapping_add(2));
     let (mut stale_user, _) = identity_answer("u-clock-stale", seed.wrapping_add(3));
-    let leaves = vec![
-        identity_leaf_digest("u-clock-fresh", &fresh_user),
-        identity_leaf_digest("u-clock-unpinned", &unpinned_user),
-        identity_leaf_digest("u-clock-stale", &stale_user),
-    ];
+    env.log_identities(&[
+        ("u-clock-fresh", &fresh_user),
+        ("u-clock-unpinned", &unpinned_user),
+        ("u-clock-stale", &stale_user),
+    ]);
 
     // 1. Advance host clock +10 minutes (> 5m future skew relative to frozen `env.now_iso`)
     // before the response arrives with a proof freshly cosigned at `T0 + 10m`.
@@ -546,7 +533,7 @@ fn assert_replay_uses_answer_arrival_clock(seed: u8, use_answered_mode: bool) {
     env.host.advance_ms(10 * 60 * 1_000);
     let t1_ms = env.host.now_ms();
     let t1_iso = format_epoch_ms_iso(t1_ms);
-    fresh_user["transparencyProof"] = env.envelope_at(&leaves, (1, 0, 0), &t1_iso, t1_ms / 1_000);
+    fresh_user["transparencyProof"] = leaf_proof(&env.log, (1, 0, 0), &t1_iso, t1_ms / 1_000);
     steps.push(recorded_ok(&req1, &fresh_user, t1_ms));
     let (fresh_outcome, wanted1) = run_replay_identity_step(
         &env,
@@ -573,8 +560,7 @@ fn assert_replay_uses_answer_arrival_clock(seed: u8, use_answered_mode: bool) {
         &mut u_snaps,
     );
     let u_req = u_req.expect("unpinned pass must yield GET");
-    unpinned_user["transparencyProof"] =
-        env.envelope_at(&leaves, (2, 1, 1), &t1_iso, t1_ms / 1_000);
+    unpinned_user["transparencyProof"] = leaf_proof(&env.log, (2, 1, 1), &t1_iso, t1_ms / 1_000);
     u_steps.push(recorded_ok(&u_req, &unpinned_user, t1_ms));
     let (unpinned_outcome, u_wanted) = run_replay_identity_step(
         &env,
@@ -606,7 +592,7 @@ fn assert_replay_uses_answer_arrival_clock(seed: u8, use_answered_mode: bool) {
     let req2 = req2.expect("stale workflow must yield GET");
     env.host.advance_ms(25 * 3_600 * 1_000);
     let t2_ms = env.host.now_ms();
-    stale_user["transparencyProof"] = env.envelope_at(&leaves, (3, 2, 2), &t1_iso, t1_ms / 1_000);
+    stale_user["transparencyProof"] = leaf_proof(&env.log, (3, 2, 2), &t1_iso, t1_ms / 1_000);
     steps2.push(recorded_ok(&req2, &stale_user, t2_ms));
     let (stale_outcome, wanted2) = run_replay_identity_step(
         &env,

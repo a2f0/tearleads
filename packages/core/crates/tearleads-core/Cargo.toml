@@ -12,6 +12,8 @@ repository.workspace = true
 # Reads decimal numbers with `serde_json`, for a build that links it anyway.
 # The standard library's reader and its tables are then left out.
 serde-json = ["dep:serde_json"]
+# A transparency log with real keys, for the tests of other crates.
+test-support = []
 
 [dependencies]
 aes-gcm.workspace = true

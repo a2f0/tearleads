@@ -7,11 +7,12 @@ use super::envelope_parse::{
     LogProofBundle, MAX_ENVELOPE_INCLUSIONS, MAX_ENVELOPE_LOGS, parse_transparency_proof_envelope,
 };
 use super::envelope_tests::{
-    GLOBAL_LOG, SHARD_LOG, TestLogFixture, flip_first_char, pinned_map, refusal_code, unpinned_map,
-    verify_envelope_default,
+    GLOBAL_LOG, SHARD_LOG, STAGING, append_root_pops, flip_first_char, global_log,
+    pinned_anchor_at, pinned_map, refusal_code, shard_log, unpinned_map, verify_envelope_default,
 };
 use super::leaf::TransparencyLeaf;
 use super::manifest::TransparencyTrustManifest;
+use super::test_log::TestLog;
 use crate::encode_lower_hex;
 use crate::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -33,13 +34,13 @@ fn assert_envelope_err(
 
 #[test]
 fn envelope_refuses_bad_sigs_bad_quorum_unknown_or_dup_logs_and_dup_inclusions() {
-    let mut fx = TestLogFixture::greenfield_global(0x31, 0x41);
-    let mut unknown_fx = TestLogFixture::greenfield(UNKNOWN_LOG, 0x32, "w2.tearleads.com/v1", 0x42);
-    let leaves = fx.append_root_pops(&[("u0", 70), ("u1", 71), ("u2", 72)]);
-    unknown_fx.append_leaf(&leaves[0]);
-    let manifest = fx.staging_manifest(&[]);
+    let mut fx = global_log(0x31, 0x41);
+    let mut unknown_fx = TestLog::new(UNKNOWN_LOG, 0x32, &[("w2.tearleads.com/v1", 0x42)]);
+    let leaves = append_root_pops(&mut fx, &[("u0", 70), ("u1", 71), ("u2", 72)]);
+    unknown_fx.append(&leaves[0]);
+    let manifest = fx.manifest(STAGING, &[]);
 
-    let good = fx.build_bundle((2, 2), (0, 0), 1_000, &[0, 1], 2);
+    let good = fx.bundle((2, 2), (0, 0), 1_000, &[0, 1]);
 
     let mut bad_cur_sig = good.clone();
     bad_cur_sig.current_checkpoint.signature =
@@ -55,7 +56,7 @@ fn envelope_refuses_bad_sigs_bad_quorum_unknown_or_dup_logs_and_dup_inclusions()
     let mut dup_inc = good.clone();
     dup_inc.inclusions.push(good.inclusions[0].clone());
 
-    let unknown_bundle = unknown_fx.build_bundle((1, 1), (0, 0), 1_000, &[0], 1);
+    let unknown_bundle = unknown_fx.bundle((1, 1), (0, 0), 1_000, &[0]);
 
     let unpinned = unpinned_map(&[GLOBAL_LOG]);
     for (logs, want_code, want_kind) in [
@@ -103,11 +104,11 @@ fn envelope_refuses_bad_sigs_bad_quorum_unknown_or_dup_logs_and_dup_inclusions()
 
 #[test]
 fn witnessed_pin_rollback_reports_rollback_security_violation() {
-    let mut fx = TestLogFixture::greenfield_global(0x36, 0x46);
-    let leaves = fx.append_root_pops(&[("u0", 73), ("u1", 74), ("u2", 75)]);
-    let manifest = fx.staging_manifest(&[]);
-    let expected = pinned_map(&[(GLOBAL_LOG, fx.pinned_anchor_at(2, 1_000))]);
-    let wit_rollback = fx.build_bundle((3, 1), (2, 0), 1_050, &[2], 3);
+    let mut fx = global_log(0x36, 0x46);
+    let leaves = append_root_pops(&mut fx, &[("u0", 73), ("u1", 74), ("u2", 75)]);
+    let manifest = fx.manifest(STAGING, &[]);
+    let expected = pinned_map(&[(GLOBAL_LOG, pinned_anchor_at(&fx, 2, 1_000))]);
+    let wit_rollback = fx.bundle((3, 1), (2, 0), 1_050, &[2]);
     let err = verify_envelope_default(
         &manifest,
         &expected,
@@ -124,14 +125,14 @@ fn witnessed_pin_rollback_reports_rollback_security_violation() {
 
 #[test]
 fn required_log_ids_enforces_presence_and_pinning_without_leaves() {
-    let mut global_fx = TestLogFixture::greenfield_global(0x33, 0x43);
-    let mut shard_fx = TestLogFixture::greenfield(SHARD_LOG, 0x34, "w2.tearleads.com/v1", 0x44);
-    let _ = global_fx.append_root_pops(&[("u0", 80)]);
-    let _ = shard_fx.append_root_pops(&[("u1", 81)]);
+    let mut global_fx = global_log(0x33, 0x43);
+    let mut shard_fx = shard_log(0x34, 0x44);
+    let _ = append_root_pops(&mut global_fx, &[("u0", 80)]);
+    let _ = append_root_pops(&mut shard_fx, &[("u1", 81)]);
 
-    let manifest = global_fx.staging_manifest(&[("org-alpha", &shard_fx.log)]);
-    let global_bundle = global_fx.build_bundle((1, 1), (0, 0), 1_000, &[], 1);
-    let shard_bundle = shard_fx.build_bundle((1, 1), (0, 0), 1_000, &[], 1);
+    let manifest = global_fx.manifest(STAGING, &[("org-alpha", &shard_fx)]);
+    let global_bundle = global_fx.bundle((1, 1), (0, 0), 1_000, &[]);
+    let shard_bundle = shard_fx.bundle((1, 1), (0, 0), 1_000, &[]);
     let both_logs = vec![global_bundle.clone(), shard_bundle];
     let unpinned_both = unpinned_map(&[GLOBAL_LOG, SHARD_LOG]);
     let ok = verify_envelope_default(
@@ -178,16 +179,16 @@ fn required_log_ids_enforces_presence_and_pinning_without_leaves() {
 
 #[test]
 fn authenticated_fork_or_rollback_reports_violation_even_without_witness_quorum() {
-    let mut fx = TestLogFixture::greenfield_global(0x35, 0x45);
-    let leaves = fx.append_root_pops(&[("u0", 90), ("u1", 91)]);
-    let manifest = fx.staging_manifest(&[]);
-    let expected = pinned_map(&[(GLOBAL_LOG, fx.pinned_anchor_at(2, 1_000))]);
+    let mut fx = global_log(0x35, 0x45);
+    let leaves = append_root_pops(&mut fx, &[("u0", 90), ("u1", 91)]);
+    let manifest = fx.manifest(STAGING, &[]);
+    let expected = pinned_map(&[(GLOBAL_LOG, pinned_anchor_at(&fx, 2, 1_000))]);
 
     // Validly signed forked currentCheckpoint paired with UNWITNESSED witnessedCheckpoint
     // MUST still classify as Equivocation (not masked as MissingDependency quorum failure).
-    let mut forked_no_quorum = fx.build_bundle((2, 2), (2, 2), 1_050, &[0], 2);
+    let mut forked_no_quorum = fx.bundle((2, 2), (2, 2), 1_050, &[0]);
     forked_no_quorum.current_checkpoint =
-        fx.checkpoint_at(2, Some(encode_lower_hex(&[0xee; 32])), None);
+        fx.checkpoint(2, Some(encode_lower_hex(&[0xee; 32])), None);
     forked_no_quorum
         .witnessed_checkpoint
         .witness_cosignatures
@@ -195,7 +196,7 @@ fn authenticated_fork_or_rollback_reports_violation_even_without_witness_quorum(
 
     // Validly signed rolled-back currentCheckpoint paired with UNWITNESSED witnessedCheckpoint
     // MUST still classify as Rollback.
-    let mut rb_no_quorum = fx.build_bundle((1, 1), (0, 0), 1_050, &[0], 1);
+    let mut rb_no_quorum = fx.bundle((1, 1), (0, 0), 1_050, &[0]);
     rb_no_quorum
         .witnessed_checkpoint
         .witness_cosignatures
@@ -226,25 +227,25 @@ fn authenticated_fork_or_rollback_reports_violation_even_without_witness_quorum(
 
 #[test]
 fn multi_log_envelope_surfaces_security_violation_over_harmless_failure_in_other_log() {
-    let mut global_fx = TestLogFixture::greenfield_global(0x37, 0x47);
-    let mut shard_fx = TestLogFixture::greenfield(SHARD_LOG, 0x38, "w2.tearleads.com/v1", 0x48);
-    let leaves = global_fx.append_root_pops(&[("u0", 95), ("u1", 96)]);
-    shard_fx.append_leaf(&leaves[0]);
-    shard_fx.append_leaf(&leaves[1]);
+    let mut global_fx = global_log(0x37, 0x47);
+    let mut shard_fx = shard_log(0x38, 0x48);
+    let leaves = append_root_pops(&mut global_fx, &[("u0", 95), ("u1", 96)]);
+    shard_fx.append(&leaves[0]);
+    shard_fx.append(&leaves[1]);
 
-    let manifest = global_fx.staging_manifest(&[("org-alpha", &shard_fx.log)]);
+    let manifest = global_fx.manifest(STAGING, &[("org-alpha", &shard_fx)]);
     let expected = pinned_map(&[
-        (GLOBAL_LOG, global_fx.pinned_anchor_at(2, 1_000)),
-        (SHARD_LOG, shard_fx.pinned_anchor_at(2, 1_000)),
+        (GLOBAL_LOG, pinned_anchor_at(&global_fx, 2, 1_000)),
+        (SHARD_LOG, pinned_anchor_at(&shard_fx, 2, 1_000)),
     ]);
 
     // Case 1: GLOBAL_LOG misses inclusion proof (Other), while SHARD_LOG carries a fork
     // (Equivocation) -> MUST return Equivocation attributed to SHARD_LOG!
-    let mut global_missing_inc = global_fx.build_bundle((2, 2), (2, 2), 1_050, &[], 2);
+    let mut global_missing_inc = global_fx.bundle((2, 2), (2, 2), 1_050, &[]);
     global_missing_inc.inclusions.clear();
-    let mut shard_fork = shard_fx.build_bundle((2, 2), (2, 2), 1_050, &[], 2);
+    let mut shard_fork = shard_fx.bundle((2, 2), (2, 2), 1_050, &[]);
     shard_fork.current_checkpoint =
-        shard_fx.checkpoint_at(2, Some(encode_lower_hex(&[0xcc; 32])), None);
+        shard_fx.checkpoint(2, Some(encode_lower_hex(&[0xcc; 32])), None);
     let err1 = verify_envelope_default(
         &manifest,
         &expected,
@@ -259,7 +260,7 @@ fn multi_log_envelope_surfaces_security_violation_over_harmless_failure_in_other
 
     // Case 2: required SHARD_LOG is omitted (Other), while GLOBAL_LOG rolls back (Rollback)
     // -> MUST return Rollback attributed to GLOBAL_LOG!
-    let global_rb = global_fx.build_bundle((1, 1), (0, 0), 1_050, &[0], 1);
+    let global_rb = global_fx.bundle((1, 1), (0, 0), 1_050, &[0]);
     let err2 = verify_envelope_default(
         &manifest,
         &expected,
@@ -276,11 +277,11 @@ fn multi_log_envelope_surfaces_security_violation_over_harmless_failure_in_other
     // validly signed at the SAME treeSize above the pin (size 2 vs pin 0) but
     // the two bundles disagree on mapRoot MUST surface Equivocation instead of
     // harmless DuplicateEntry!
-    let mut dup_fork = global_fx.build_bundle((2, 2), (0, 0), 1_050, &[], 2);
+    let mut dup_fork = global_fx.bundle((2, 2), (0, 0), 1_050, &[]);
     let forked_map = Some(encode_lower_hex(&[0xdd; 32]));
-    dup_fork.current_checkpoint = global_fx.checkpoint_at(2, forked_map.clone(), None);
-    dup_fork.witnessed_checkpoint = global_fx.checkpoint_at(2, forked_map, Some(1_050));
-    let dup_ok = global_fx.build_bundle((2, 2), (0, 0), 1_050, &[], 2);
+    dup_fork.current_checkpoint = global_fx.checkpoint(2, forked_map.clone(), None);
+    dup_fork.witnessed_checkpoint = global_fx.checkpoint(2, forked_map, Some(1_050));
+    let dup_ok = global_fx.bundle((2, 2), (0, 0), 1_050, &[]);
     let err3 = verify_envelope_default(
         &manifest,
         &unpinned_map(&[GLOBAL_LOG]),
@@ -307,10 +308,10 @@ fn envelope_parser_enforces_log_inclusion_and_json_value_caps() {
     );
 
     // 2. Over MAX_ENVELOPE_INCLUSIONS (1025 entries) -> InvalidShape.
-    let mut fx = TestLogFixture::greenfield_global(0x39, 0x49);
-    let _ = fx.append_root_pops(&[("u0", 99)]);
+    let mut fx = global_log(0x39, 0x49);
+    let _ = append_root_pops(&mut fx, &[("u0", 99)]);
     let cp_json = fx
-        .checkpoint_at(1, None, Some(1_000))
+        .checkpoint(1, None, Some(1_000))
         .to_canonical_json()
         .unwrap();
     let over_inclusions = format!(

@@ -13,7 +13,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
     TransparencyFreshnessStatus, TransparencyTrustManifest, TransparencyVerificationPolicy,
     VerifiedLogProofBundle, VerifiedTransparencyProofEnvelope, evaluate_transparency_freshness,
-    verify_transparency_proof_envelope_detailed,
+    verify_transparency_proof_envelope,
 };
 
 use super::incidents::{
@@ -362,7 +362,7 @@ pub(super) fn enforce_transparency_proof_dyn(
         allow_expired_freshness: true,
     };
     let expected_anchors = ctx.captured.expected_anchors_map();
-    let verified_env = match verify_transparency_proof_envelope_detailed(
+    let verified_env = match verify_transparency_proof_envelope(
         ctx.manifest,
         &expected_anchors,
         ctx.envelope,

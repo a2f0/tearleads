@@ -8,7 +8,7 @@ use tearleads_proto::v1::{
     normalize_principal_collection_response, principal_collection_root_response,
 };
 
-use crate::handlers::testing::{artifact, assert_malformed, noted_artifact, rpc_call};
+use crate::handlers::testing::{artifact, assert_malformed, expect_case, noted_artifact, rpc_call};
 use crate::hash::sha256_bytes;
 
 fn method(name: &str) -> String {
@@ -40,9 +40,7 @@ fn a_collection_is_answered_with_its_root_whole_or_in_runs() {
         carry: None,
         more: true,
     });
-    let Some(Outcome::Carry(carry)) = first.outcome else {
-        panic!("expected a carry");
-    };
+    let carry = expect_case!(first.outcome, Outcome::Carry);
     assert_eq!(carry.last_key, "b");
     let last = root(&PrincipalCollectionRootRequest {
         kind,
@@ -58,9 +56,7 @@ fn a_collection_is_answered_with_its_root_whole_or_in_runs() {
         carry: Some(carry.clone()),
         more: false,
     });
-    let Some(Outcome::Refusal(refusal)) = duplicate.outcome else {
-        panic!("expected a refusal");
-    };
+    let refusal = expect_case!(duplicate.outcome, Outcome::Refusal);
     assert_eq!(refusal.kind, i32::from(KeyingErrorKind::Error));
     assert_eq!(
         refusal.message,
@@ -109,19 +105,19 @@ fn a_collection_is_normalized_whole_or_in_runs() {
         )
     };
     let grants = r#"[{"containerId":"b","accessLevel":"read","note":1},{"accessLevel":"admin","containerId":"a"}]"#;
-    let Some(Outcome::Order(order)) = call(PrincipalCollectionKind::Grants, grants, None)
-        .unwrap()
-        .outcome
-    else {
-        panic!("expected an order");
-    };
+    let order = expect_case!(
+        call(PrincipalCollectionKind::Grants, grants, None)
+            .unwrap()
+            .outcome,
+        Outcome::Order
+    );
     assert_eq!(order.positions, [1, 0]);
-    let Some(Outcome::Refusal(refusal)) = call(PrincipalCollectionKind::Grants, grants, Some("a"))
-        .unwrap()
-        .outcome
-    else {
-        panic!("expected a refusal");
-    };
+    let refusal = expect_case!(
+        call(PrincipalCollectionKind::Grants, grants, Some("a"))
+            .unwrap()
+            .outcome,
+        Outcome::Refusal
+    );
     assert_eq!(
         refusal.message,
         "Principal cannot contain duplicate container grants"
@@ -130,16 +126,16 @@ fn a_collection_is_normalized_whole_or_in_runs() {
         &call(PrincipalCollectionKind::Grants, grants, Some("c")).unwrap_err(),
         "a run of a principal collection must follow the run before it",
     );
-    let Some(Outcome::Refusal(envelope)) = call(
-        PrincipalCollectionKind::MemberEnvelopes,
-        r#"[{"userId":""}]"#,
-        None,
-    )
-    .unwrap()
-    .outcome
-    else {
-        panic!("expected a refusal");
-    };
+    let envelope = expect_case!(
+        call(
+            PrincipalCollectionKind::MemberEnvelopes,
+            r#"[{"userId":""}]"#,
+            None,
+        )
+        .unwrap()
+        .outcome,
+        Outcome::Refusal
+    );
     assert_eq!(
         envelope.policy_code,
         i32::from(PrincipalPolicyValidationCode::InvalidArtifact)
@@ -170,9 +166,7 @@ fn a_refused_item_is_answered_with_its_own_refusal_whatever_it_held() {
         carry: None,
         more: false,
     });
-    let Some(Outcome::Refusal(refusal)) = response.outcome else {
-        panic!("expected a refusal");
-    };
+    let refusal = expect_case!(response.outcome, Outcome::Refusal);
     assert_eq!(
         refusal.kind,
         i32::from(KeyingErrorKind::PrincipalPolicyValidation)

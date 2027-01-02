@@ -116,36 +116,29 @@ pub(super) fn verify_manifest(
         (request.event.as_ref(), "event"),
         (request.previous_manifest.as_ref(), "previous_manifest"),
         (
-            Some(request.previous_container_path.as_ref().unwrap_or(&absent)),
+            request.previous_container_path.as_ref().or(Some(&absent)),
             "previous_container_path",
         ),
         (
-            Some(request.parent_container_path.as_ref().unwrap_or(&absent)),
+            request.parent_container_path.as_ref().or(Some(&absent)),
             "parent_container_path",
         ),
         (
-            Some(
-                request
-                    .destination_parent_container_path
-                    .as_ref()
-                    .unwrap_or(&absent),
-            ),
+            request
+                .destination_parent_container_path
+                .as_ref()
+                .or(Some(&absent)),
             "destination_parent_container_path",
         ),
+        (request.manifest.as_ref().or(Some(&absent)), "manifest"),
         (
-            Some(request.manifest.as_ref().unwrap_or(&absent)),
-            "manifest",
-        ),
-        (
-            Some(
-                checkpoint
-                    .and_then(|path| path.local_checkpoint.as_ref())
-                    .unwrap_or(&absent),
-            ),
+            checkpoint
+                .and_then(|path| path.local_checkpoint.as_ref())
+                .or(Some(&absent)),
             "local_checkpoint",
         ),
         (
-            Some(request.principal_policies.as_ref().unwrap_or(&absent)),
+            request.principal_policies.as_ref().or(Some(&absent)),
             "principal_policies",
         ),
     ];
@@ -228,7 +221,7 @@ pub(super) fn resolve_path_access(
             (request.path.as_ref(), "path"),
             (request.user_id.as_ref(), "user_id"),
             (
-                Some(request.principal_policies.as_ref().unwrap_or(&absent)),
+                request.principal_policies.as_ref().or(Some(&absent)),
                 "principal_policies",
             ),
         ],

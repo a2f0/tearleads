@@ -11,9 +11,11 @@ use tearleads_core::transparency::{
 
 use super::extract::{
     CompactLeafObligation, ExtractedObligation, compute_user_device_state_hash_from_value,
-    document_signed_bundle, opt_str, proof_refusal, push_dek_bundle_leaf,
-    push_device_state_leaf_from_state, push_root_identity_pop_leaf, req_str, req_u64,
-    shape_refusal,
+    push_dek_bundle_leaf, push_device_state_leaf_from_state, push_document_dek_leaf,
+    push_root_identity_pop_leaf,
+};
+use super::extract_fields::{
+    document_signed_bundle, opt_str, proof_refusal, req_str, req_u64, shape_refusal,
 };
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
@@ -327,9 +329,7 @@ fn push_provisioning_req_deks(
         "initialOrganizationProfileDocument",
         "initialRosterProfileDocument",
     ] {
-        if let Some(sb) = document_signed_bundle(req, key) {
-            let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
-        }
+        push_document_dek_leaf(out, req, key, leaf_index)?;
     }
     let push_ctr_dek = |out: &mut ExtractedObligation, entry: &Value| -> Result<(), SyncError> {
         let sb = document_signed_bundle(entry, "metadataDocument").ok_or_else(|| {

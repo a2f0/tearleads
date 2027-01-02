@@ -1,14 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_core::transparency::{
-    MAX_TRANSPARENCY_SAFE_INT, PinnedWitnessKey, sign_witness_cosignature_ed25519,
-    verify_witness_quorum,
-};
+use tearleads_core::transparency::MAX_TRANSPARENCY_SAFE_INT;
+use tearleads_core::transparency::test_log::{TestLog, cosign};
 
-use super::tests::{
-    LOG_ID, UPDATED_AT, W1_ID, eval_advance, make_multi_witness_checkpoint, pinned_ed25519_witness,
-    test_signed_checkpoint, verify_w1_quorum,
-};
+use super::tests::{LOG_ID, UPDATED_AT, W1_ID, checkpoint, eval_advance, pinned_log};
 use super::{
     ExpectedTransparencyPin, TransparencyLogPin, TransparencyPinAdvanceDecision,
     TransparencyPinKind, VerifiedCandidateWitnessed, decide_transparency_pin_advance,
@@ -29,19 +24,12 @@ fn expect_commit(
 
 #[test]
 fn unpinned_far_future_cosignature_is_stripped_and_does_not_poison_quiet_log_refresh() {
-    let mut seen15 = test_signed_checkpoint(LOG_ID, 15, 0x15, None, UPDATED_AT, None);
-    let mut poisoned_wit10 =
-        test_signed_checkpoint(LOG_ID, 10, 0x10, None, UPDATED_AT, Some(1_000));
-    let note = poisoned_wit10.unsigned.to_c2sp_note_body().unwrap();
-    let junk_cosig = sign_witness_cosignature_ed25519(
-        "evil.unpinned.example/v1",
-        &[0x99u8; 32],
-        &note,
-        MAX_TRANSPARENCY_SAFE_INT,
-    )
-    .unwrap();
-    seen15.witness_cosignatures.push(junk_cosig.clone());
-    poisoned_wit10.witness_cosignatures.push(junk_cosig);
+    let mut seen15 = checkpoint(15, 0x15, None, None);
+    let mut poisoned_wit10 = checkpoint(10, 0x10, None, Some(1_000));
+    let junk = ("evil.unpinned.example/v1", 0x99, MAX_TRANSPARENCY_SAFE_INT);
+    for signed in [&mut seen15, &mut poisoned_wit10] {
+        cosign(signed, junk.0, junk.1, junk.2);
+    }
 
     let pin = expect_commit(
         None,
@@ -66,7 +54,7 @@ fn unpinned_far_future_cosignature_is_stripped_and_does_not_poison_quiet_log_ref
     );
 
     // Honest quiet-log refresh at 1500 replaces stored 1000 cleanly without resetting first_seen.
-    let honest_wit10 = test_signed_checkpoint(LOG_ID, 10, 0x10, None, UPDATED_AT, Some(1_500));
+    let honest_wit10 = checkpoint(10, 0x10, None, Some(1_500));
     let refreshed = expect_commit(
         Some(&pin),
         &ExpectedTransparencyPin::from_pin(Some(&pin)),
@@ -91,26 +79,21 @@ fn unpinned_far_future_cosignature_is_stripped_and_does_not_poison_quiet_log_ref
 
 #[test]
 fn mixed_age_3_of_4_quorum_compares_mth_freshest_not_single_max() {
-    let w_defs = [
-        ("w1.tearleads.com/v1", [0x11u8; 32]),
-        ("w2.tearleads.com/v1", [0x22u8; 32]),
-        ("w3.tearleads.com/v1", [0x33u8; 32]),
-        ("w4.tearleads.com/v1", [0x44u8; 32]),
+    let witnesses = [
+        ("w1.tearleads.com/v1", 0x11),
+        ("w2.tearleads.com/v1", 0x22),
+        ("w3.tearleads.com/v1", 0x33),
+        ("w4.tearleads.com/v1", 0x44),
     ];
-    let pinned: Vec<PinnedWitnessKey> = w_defs
-        .iter()
-        .map(|(id, seed)| pinned_ed25519_witness(id, seed))
-        .collect();
-    let make_q = |ts_list: &[(usize, u64)], now: u64| {
-        let entries: Vec<(&str, [u8; 32], u64)> = ts_list
-            .iter()
-            .map(|&(idx, ts)| (w_defs[idx].0, w_defs[idx].1, ts))
-            .collect();
-        let cp = make_multi_witness_checkpoint(LOG_ID, 10, 0x10, None, UPDATED_AT, &entries);
-        let note = cp.unsigned.to_c2sp_note_body().unwrap();
-        let quorum =
-            verify_witness_quorum(&note, &cp.witness_cosignatures, &pinned, 3, now).unwrap();
-        (cp, quorum)
+    let mut log = TestLog::new(LOG_ID, 0x31, &witnesses);
+    log.trusted.required_witnesses = 3;
+    let make_q = |signers: &[(usize, u64)], now: u64| {
+        let mut signed = log.filled(10, 0x10, None, None);
+        for &(index, at) in signers {
+            cosign(&mut signed, witnesses[index].0, witnesses[index].1, at);
+        }
+        let quorum = log.quorum(&signed, now);
+        (signed, quorum)
     };
 
     // Stored 3-of-4: [1200, 1100, 1050, 900] -> 3rd-freshest = 1050.
@@ -189,12 +172,10 @@ fn mixed_age_3_of_4_quorum_compares_mth_freshest_not_single_max() {
 
 #[test]
 fn intra_response_seen_vs_witnessed_forks_report_equivocation_not_invalid_input() {
-    let seen10 = test_signed_checkpoint(LOG_ID, 10, 0x10, Some(0xa0), UPDATED_AT, None);
-    let wit10_ok = test_signed_checkpoint(LOG_ID, 10, 0x10, Some(0xa0), UPDATED_AT, Some(1_000));
-    let wit10_fork_log =
-        test_signed_checkpoint(LOG_ID, 10, 0x99, Some(0xa0), UPDATED_AT, Some(1_000));
-    let wit10_fork_map =
-        test_signed_checkpoint(LOG_ID, 10, 0x10, Some(0xff), UPDATED_AT, Some(1_000));
+    let seen10 = checkpoint(10, 0x10, Some(0xa0), None);
+    let wit10_ok = checkpoint(10, 0x10, Some(0xa0), Some(1_000));
+    let wit10_fork_log = checkpoint(10, 0x99, Some(0xa0), Some(1_000));
+    let wit10_fork_map = checkpoint(10, 0x10, Some(0xff), Some(1_000));
 
     let existing_pin = expect_commit(
         None,
@@ -223,8 +204,8 @@ fn intra_response_seen_vs_witnessed_forks_report_equivocation_not_invalid_input(
 
 #[test]
 fn advance_refuses_tampered_verified_witness_quorum_structs() {
-    let cp = test_signed_checkpoint(LOG_ID, 10, 0x10, None, UPDATED_AT, Some(1_000));
-    let valid_q = verify_w1_quorum(&cp, 1_050);
+    let cp = checkpoint(10, 0x10, None, Some(1_000));
+    let valid_q = pinned_log(LOG_ID).quorum(&cp, 1_050);
 
     let mut zero_req = valid_q.clone();
     zero_req.required_witnesses = 0;
@@ -276,7 +257,7 @@ fn advance_refuses_tampered_verified_witness_quorum_structs() {
 
     // Pairing a quorum verified for checkpoint A with a different checkpoint B
     // that happens to carry the same wire cosignature bytes must also fail.
-    let mut cp_other = test_signed_checkpoint(LOG_ID, 10, 0x22, None, UPDATED_AT, None);
+    let mut cp_other = checkpoint(10, 0x22, None, None);
     cp_other.witness_cosignatures = cp.witness_cosignatures.clone();
     assert!(matches!(
         decide_transparency_pin_advance(
@@ -300,8 +281,12 @@ fn equal_size_seen_checkpoint_retains_newer_issued_at_and_replaces_older() {
     const T_BASE: &str = "2026-12-29T12:00:00.000Z";
     const T_NEWER: &str = "2026-12-29T13:00:00.000Z";
 
-    let seen_base = test_signed_checkpoint(LOG_ID, 10, 0x10, None, T_BASE, None);
-    let wit10 = test_signed_checkpoint(LOG_ID, 10, 0x10, None, T_BASE, Some(1_000));
+    let issued = |at: &str, witnessed_at: Option<u64>| {
+        let log = pinned_log(LOG_ID).at(at);
+        log.filled(10, 0x10, None, witnessed_at)
+    };
+    let seen_base = issued(T_BASE, None);
+    let wit10 = issued(T_BASE, Some(1_000));
     let pin = expect_commit(
         None,
         &ExpectedTransparencyPin::default(),
@@ -312,7 +297,7 @@ fn equal_size_seen_checkpoint_retains_newer_issued_at_and_replaces_older() {
     assert_eq!(pin.latest_seen_checkpoint.unsigned.issued_at, T_BASE);
 
     // Equal-size candidate with OLDER issuedAt keeps stored checkpoint.
-    let seen_older = test_signed_checkpoint(LOG_ID, 10, 0x10, None, T_OLDER, None);
+    let seen_older = issued(T_OLDER, None);
     let kept = expect_commit(
         Some(&pin),
         &ExpectedTransparencyPin::from_pin(Some(&pin)),
@@ -323,7 +308,7 @@ fn equal_size_seen_checkpoint_retains_newer_issued_at_and_replaces_older() {
     assert_eq!(kept.latest_seen_checkpoint.unsigned.issued_at, T_BASE);
 
     // Equal-size candidate with NEWER issuedAt replaces stored checkpoint.
-    let seen_newer = test_signed_checkpoint(LOG_ID, 10, 0x10, None, T_NEWER, None);
+    let seen_newer = issued(T_NEWER, None);
     let replaced = expect_commit(
         Some(&kept),
         &ExpectedTransparencyPin::from_pin(Some(&kept)),
@@ -336,8 +321,8 @@ fn equal_size_seen_checkpoint_retains_newer_issued_at_and_replaces_older() {
 
 #[test]
 fn witnessed_ahead_of_seen_still_reports_rollback_or_equivocation_before_invalid_input() {
-    let wit10 = test_signed_checkpoint(LOG_ID, 10, 0x10, Some(0xa0), UPDATED_AT, Some(1_000));
-    let seen12 = test_signed_checkpoint(LOG_ID, 12, 0x12, Some(0xa2), UPDATED_AT, None);
+    let wit10 = checkpoint(10, 0x10, Some(0xa0), Some(1_000));
+    let seen12 = checkpoint(12, 0x12, Some(0xa2), None);
     let pin = expect_commit(
         None,
         &ExpectedTransparencyPin::default(),
@@ -348,7 +333,7 @@ fn witnessed_ahead_of_seen_still_reports_rollback_or_equivocation_before_invalid
     let expected = ExpectedTransparencyPin::from_pin(Some(&pin));
 
     // Rolled-back seen=9 paired with unregressed witnessed=10 MUST report Rollback.
-    let seen9 = test_signed_checkpoint(LOG_ID, 9, 0x09, Some(0xa9), UPDATED_AT, None);
+    let seen9 = checkpoint(9, 0x09, Some(0xa9), None);
     assert_eq!(
         eval_advance(Some(&pin), &expected, &seen9, Some(&wit10), 1_100),
         TransparencyPinAdvanceDecision::Rollback {
@@ -359,10 +344,10 @@ fn witnessed_ahead_of_seen_still_reports_rollback_or_equivocation_before_invalid
     );
 
     // Forked witnessed=12 paired with seen=11 MUST report Equivocation against pinned seen=12.
-    let seen11 = test_signed_checkpoint(LOG_ID, 11, 0x11, Some(0xa1), UPDATED_AT, None);
+    let seen11 = checkpoint(11, 0x11, Some(0xa1), None);
     for forked_wit12 in [
-        test_signed_checkpoint(LOG_ID, 12, 0x99, Some(0xa2), UPDATED_AT, Some(1_100)),
-        test_signed_checkpoint(LOG_ID, 12, 0x12, Some(0xff), UPDATED_AT, Some(1_100)),
+        checkpoint(12, 0x99, Some(0xa2), Some(1_100)),
+        checkpoint(12, 0x12, Some(0xff), Some(1_100)),
     ] {
         assert!(
             matches!(
@@ -374,8 +359,8 @@ fn witnessed_ahead_of_seen_still_reports_rollback_or_equivocation_before_invalid
     }
 
     // Without equivocation or rollback, witnessed > seen still refuses as InvalidInput.
-    let seen13 = test_signed_checkpoint(LOG_ID, 13, 0x13, Some(0xa3), UPDATED_AT, None);
-    let wit14 = test_signed_checkpoint(LOG_ID, 14, 0x14, Some(0xa4), UPDATED_AT, Some(1_100));
+    let seen13 = checkpoint(13, 0x13, Some(0xa3), None);
+    let wit14 = checkpoint(14, 0x14, Some(0xa4), Some(1_100));
     assert!(matches!(
         eval_advance(Some(&pin), &expected, &seen13, Some(&wit14), 1_100),
         TransparencyPinAdvanceDecision::InvalidInput(_)

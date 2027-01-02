@@ -11,16 +11,12 @@ use tearleads_client::repos::transparency_pins::list_transparency_log_pins;
 use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::canonical_text;
-use tearleads_core::pqc::ml_dsa87_keygen;
+use tearleads_core::transparency::test_log::TestLog;
 use tearleads_core::transparency::{
-    Digest, GenesisSnapshotAnchor, MAX_CHECKPOINT_AGE_SECONDS, PinnedWitnessKey,
-    RootIdentityPopLeaf, SignedTransparencyCheckpoint, SourceCheckpointAnchor,
-    TRANSPARENCY_TRUST_MANIFEST_VERSION, TransparencyDeploymentTier, TransparencyLeaf,
-    TransparencyTrustManifest, TrustedTransparencyLog, UnsignedTransparencyCheckpoint,
-    UserDeviceStateHeadLeaf, WitnessCosignatureAlgorithm, ed25519_public_key_from_seed,
-    rfc6962_create_consistency_proof, rfc6962_leaf_hash, rfc6962_merkle_root,
-    serialize_transparency_trust_manifest, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519,
+    Digest, GenesisSnapshotAnchor, MAX_CHECKPOINT_AGE_SECONDS, RootIdentityPopLeaf,
+    SignedTransparencyCheckpoint, SourceCheckpointAnchor, TransparencyDeploymentTier,
+    TransparencyLeaf, TransparencyTrustManifest, UserDeviceStateHeadLeaf, rfc6962_leaf_hash,
+    rfc6962_merkle_root, serialize_transparency_trust_manifest,
 };
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
@@ -81,12 +77,7 @@ struct Faults {
 }
 
 struct MockServerState {
-    log_id: String,
-    log_pk: Vec<u8>,
-    log_sk: Vec<u8>,
-    c2sp_seed: [u8; 32],
-    witness_seed: [u8; 32],
-    genesis_tree_size: usize,
+    log: TestLog,
     entries: Vec<MockLogEntry>,
     faults: Faults,
     now_secs: u64,
@@ -100,14 +91,10 @@ impl MockServerState {
     }
 
     fn new_for_log(log_id: &str, key_seed_byte: u8, now_secs: u64) -> Self {
-        let (public_key, secret_key) = ml_dsa87_keygen(&[key_seed_byte; 32]).unwrap();
+        let witness = (WITNESS_ID, key_seed_byte.wrapping_add(2));
+        let log = TestLog::new(log_id, key_seed_byte, &[witness]);
         Self {
-            log_id: log_id.to_owned(),
-            log_pk: public_key,
-            log_sk: secret_key,
-            c2sp_seed: [key_seed_byte.wrapping_add(1); 32],
-            witness_seed: [key_seed_byte.wrapping_add(2); 32],
-            genesis_tree_size: 0,
+            log: log.with_c2sp_key(key_seed_byte.wrapping_add(1)),
             entries: Vec::new(),
             faults: Faults::default(),
             now_secs,
@@ -116,65 +103,42 @@ impl MockServerState {
         }
     }
 
-    fn trusted_log(&self) -> TrustedTransparencyLog {
-        let witness = PinnedWitnessKey {
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: ed25519_public_key_from_seed(&self.witness_seed).to_vec(),
-            witness_id: WITNESS_ID.to_owned(),
+    /// Makes the first `tree_size` entries those of an earlier log.
+    fn start_from_earlier_log(&mut self, tree_size: usize) {
+        let first = self.log.checkpoint(tree_size, None, None).unsigned;
+        self.log.trusted.genesis_anchor = GenesisSnapshotAnchor {
+            tree_size: first.tree_size,
+            log_root: first.log_root.clone(),
+            source_checkpoint: Some(SourceCheckpointAnchor {
+                log_id: format!("{}/prev", first.log_id),
+                tree_size: first.tree_size,
+                log_root: first.log_root,
+                break_glass_dr: false,
+            }),
         };
-        let genesis_anchor = if self.genesis_tree_size == 0 {
-            GenesisSnapshotAnchor::greenfield()
-        } else {
-            let hashes = self.leaf_hashes_prefix(self.genesis_tree_size as u64);
-            let root = encode_lower_hex(&rfc6962_merkle_root(&hashes));
-            GenesisSnapshotAnchor {
-                tree_size: self.genesis_tree_size as u64,
-                log_root: root.clone(),
-                source_checkpoint: Some(SourceCheckpointAnchor {
-                    log_id: format!("{}/prev", self.log_id),
-                    tree_size: self.genesis_tree_size as u64,
-                    log_root: root,
-                    break_glass_dr: false,
-                }),
-            }
-        };
-        TrustedTransparencyLog {
-            c2sp_ed25519_public_key: Some(ed25519_public_key_from_seed(&self.c2sp_seed)),
-            genesis_anchor,
-            log_id: self.log_id.clone(),
-            log_ml_dsa87_public_key: self.log_pk.clone(),
-            max_colluding_faults: 0,
-            required_witnesses: 1,
-            witnesses: vec![witness],
-        }
     }
 
     fn manifest(&self) -> TransparencyTrustManifest {
-        let org_shards = self
+        let shards: Vec<_> = self
             .org_shards
             .iter()
-            .map(|(org_id, shard)| (org_id.clone(), shard.trusted_log()))
+            .map(|(org_id, shard)| (org_id.as_str(), &shard.log))
             .collect();
-        TransparencyTrustManifest {
-            global_log: self.trusted_log(),
-            org_shards,
-            tier: TransparencyDeploymentTier::Local,
-            version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        }
+        self.log
+            .manifest(TransparencyDeploymentTier::Local, &shards)
     }
 
-    fn leaf_hashes_prefix(&self, count: u64) -> Vec<Digest> {
-        let n = usize::try_from(count).unwrap();
-        self.entries[..n].iter().map(|e| e.leaf_hash).collect()
+    fn push_entry(&mut self, leaf_hash: Digest, visible_leaf: Option<TransparencyLeaf>) {
+        self.log.append_hash(leaf_hash);
+        self.entries.push(MockLogEntry {
+            leaf_hash,
+            visible_leaf,
+            tamper_json: None,
+        });
     }
 
     fn push_visible(&mut self, leaf: TransparencyLeaf) {
-        let hash = leaf.leaf_hash().unwrap();
-        self.entries.push(MockLogEntry {
-            leaf_hash: hash,
-            visible_leaf: Some(leaf),
-            tamper_json: None,
-        });
+        self.push_entry(leaf.leaf_hash().unwrap(), Some(leaf));
     }
 
     /// The hash by which a later leaf names the visible leaf at `index`.
@@ -184,12 +148,7 @@ impl MockServerState {
     }
 
     fn push_opaque(&mut self, label: &str) {
-        let hash = rfc6962_leaf_hash(label.as_bytes());
-        self.entries.push(MockLogEntry {
-            leaf_hash: hash,
-            visible_leaf: None,
-            tamper_json: None,
-        });
+        self.push_entry(rfc6962_leaf_hash(label.as_bytes()), None);
     }
 
     fn checkpoint_at(
@@ -206,26 +165,12 @@ impl MockServerState {
         }
         let root_hex = encode_lower_hex(&rfc6962_merkle_root(&hashes));
         let issued_at = format_epoch_ms_iso(self.now_secs * 1_000);
-        let unsigned = UnsignedTransparencyCheckpoint {
-            log_id: self.log_id.clone(),
-            tree_size: size as u64,
-            log_root: root_hex,
-            map_root,
-            issued_at,
-            log_key_fingerprint: self.trusted_log().log_key_fingerprint(),
-        };
-        let mut cp =
-            sign_transparency_checkpoint(unsigned, &self.log_sk, &[], true, Some(&self.c2sp_seed))
-                .unwrap();
         let cosig_ts = self
             .now_secs
             .saturating_sub(self.faults.witness_age_override_secs.unwrap_or(5));
-        let note_body = cp.unsigned.to_c2sp_note_body().unwrap();
-        let cosig =
-            sign_witness_cosignature_ed25519(WITNESS_ID, &self.witness_seed, &note_body, cosig_ts)
-                .unwrap();
-        cp.witness_cosignatures.push(cosig);
-        cp
+        self.log
+            .at(&issued_at)
+            .sign(size as u64, root_hex, map_root, Some(cosig_ts))
     }
 
     fn signed_and_witnessed(&self) -> SignedTransparencyCheckpoint {
@@ -242,7 +187,7 @@ impl MockServerState {
             && let Some(seg) = rest.split('/').next()
         {
             for shard in self.org_shards.values() {
-                if super::http::encode_log_id_segment(&shard.log_id) == seg {
+                if super::http::encode_log_id_segment(&shard.log.trusted.log_id) == seg {
                     return shard;
                 }
             }
@@ -288,7 +233,7 @@ impl MockServerState {
     }
 
     fn handle_checkpoint(&self) -> (u16, Value) {
-        let trusted = self.trusted_log();
+        let trusted = &self.log.trusted;
         let cp = self.signed_and_witnessed();
         let cp_val: Value = match self.faults.slot_fault {
             CheckpointSlotFault::NullSigned => Value::Null,
@@ -334,7 +279,7 @@ impl MockServerState {
                 });
         let top_level_log_id = match self.faults.slot_fault {
             CheckpointSlotFault::MismatchedTopLevelLogId => "transparency.tearleads.com/v1/other",
-            _ => self.log_id.as_str(),
+            _ => trusted.log_id.as_str(),
         };
         (
             200,
@@ -358,25 +303,25 @@ impl MockServerState {
 
     fn handle_consistency(&self, path: &str) -> (u16, Value) {
         let query = path.split_once('?').map_or("", |(_, q)| q);
-        let (first, second) = (query_u64(query, "first"), query_u64(query, "second"));
-        let hashes = self.leaf_hashes_prefix(second);
-        let mut proof = rfc6962_create_consistency_proof(&hashes, first).unwrap();
+        let [first, second] =
+            ["first", "second"].map(|key| usize::try_from(query_u64(query, key)).unwrap());
+        let mut proof = self.log.consistency(first, second);
         match self.faults.consistency_fault {
             ConsistencyFault::None => {}
             ConsistencyFault::Truncate => proof.clear(),
             ConsistencyFault::Corrupt => {
                 if let Some(node) = proof.first_mut() {
-                    node[0] ^= 0xff;
+                    *node = hex64('f');
                 }
             }
         }
         (
             200,
             json!({
-                "logId": self.log_id,
+                "logId": self.log.trusted.log_id,
                 "firstTreeSize": first,
                 "secondTreeSize": second,
-                "nodeHashes": proof.iter().map(|h| encode_lower_hex(h)).collect::<Vec<_>>(),
+                "nodeHashes": proof,
             }),
         )
     }
@@ -433,7 +378,7 @@ impl MockServerState {
         (
             200,
             json!({
-                "logId": self.log_id,
+                "logId": self.log.trusted.log_id,
                 "treeSize": total,
                 "startIndex": start,
                 "hasMore": has_more,

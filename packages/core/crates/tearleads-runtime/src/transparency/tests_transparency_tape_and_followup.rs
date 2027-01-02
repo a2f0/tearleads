@@ -18,6 +18,7 @@ use tearleads_core::keying::document::document_content_key_bundle_hash;
 use tearleads_core::keying::read_artifact;
 #[cfg(feature = "dev-services")]
 use tearleads_core::transparency::DocumentContentKeyBundleLeaf;
+use tearleads_core::transparency::test_log::TestLog;
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, PurgeProofLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
     UserDeviceStateHeadLeaf,
@@ -25,9 +26,9 @@ use tearleads_core::transparency::{
 use tearleads_engine::sync::artifact_from_json;
 
 #[cfg(feature = "dev-services")]
-use super::tests_proto_transparency::LOG_ID;
+use super::tests_proto_transparency::{LOG_ID, leaf_proof};
 use super::tests_proto_transparency::{
-    ProtoLogFixture, advance_pin, bundle_envelope_json, pinned_tree_size,
+    advance_pin, bundle_envelope_json, pinned_tree_size, staging_log, trusting,
 };
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, PERSONAL_ORG, RootKeys, TEST_USER_ID, answer_request, drive_workflow,
@@ -94,7 +95,7 @@ fn decode_send_http_body(status: &Value) -> Value {
 struct DeleteTapeFixture {
     host: NativeCallbackHost,
     state: WasmEngineState,
-    fx: ProtoLogFixture,
+    fx: TestLog,
     now_iso: String,
     now_unix: u64,
     child_manifest_hash: String,
@@ -108,9 +109,12 @@ impl DeleteTapeFixture {
         let purge_leaf =
             ctr_purge_leaf(CHILD_ID, &self.child_manifest_hash, &self.delete_event_hash);
         let idx_purge = self.fx.append(&purge_leaf);
-        let proof = self
-            .fx
-            .bundle(tree_size, 2, &self.now_iso, self.now_unix - 5, idx_purge);
+        let proof = self.fx.at(&self.now_iso).bundle(
+            (tree_size, tree_size),
+            (2, 2),
+            self.now_unix - 5,
+            &[idx_purge],
+        );
         let body = json!({
             "containerId": CHILD_ID,
             "deleted": true,
@@ -130,12 +134,12 @@ fn start_uncached_delete_to_mutation_step(seed: u8) -> DeleteTapeFixture {
     let now_ms = host.now_ms();
     let now_unix = now_ms / 1_000;
     let now_iso = format_epoch_ms_iso(now_ms);
-    let mut fx = ProtoLogFixture::new([seed; 32], [seed.wrapping_add(1); 32]);
+    let mut fx = staging_log(seed, seed.wrapping_add(1));
     state
         .sync
         .as_mut()
         .unwrap()
-        .set_transparency_manifest(Some(fx.manifest()));
+        .set_transparency_manifest(Some(trusting(&fx)));
 
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     upsert_synced_ctr(&host, &mut state, CHILD_ID, Some(ROOT_ID), "Child", None);
@@ -159,10 +163,9 @@ fn start_uncached_delete_to_mutation_step(seed: u8) -> DeleteTapeFixture {
     let idx_child = fx.append(&ctr_manifest_leaf(CHILD_ID, &child_ctr.manifest_hash));
 
     let mut proj_resp = projection_batch(ORG_ID, &[&root_ctr, &child_ctr]);
-    proj_resp["transparencyProof"] = bundle_envelope_json(&fx.bundle_indices(
-        2,
-        0,
-        &now_iso,
+    proj_resp["transparencyProof"] = bundle_envelope_json(&fx.at(&now_iso).bundle(
+        (2, 2),
+        (0, 0),
         now_unix - 10,
         &[idx_root, idx_child],
     ));
@@ -252,7 +255,8 @@ fn followup_401_session_refresh_preserves_server_may_have_committed() {
     advance_pin(
         &f.host,
         &f.fx,
-        f.fx.bundle(3, 2, &f.now_iso, f.now_unix - 8, idx_concurrent),
+        f.fx.at(&f.now_iso)
+            .bundle((3, 3), (2, 2), f.now_unix - 8, &[idx_concurrent]),
         &concurrent_leaf,
         (f.now_unix, &f.now_iso),
     );
@@ -302,10 +306,7 @@ fn followup_401_session_refresh_preserves_server_may_have_committed() {
     );
 }
 
-fn build_device_states_leaves(
-    fx: &mut ProtoLogFixture,
-    server: &MockAuthServer,
-) -> Vec<(usize, String)> {
+fn build_device_states_leaves(fx: &mut TestLog, server: &MockAuthServer) -> Vec<(usize, String)> {
     let mut leaves = Vec::new();
     for link in &server.links {
         let state = &link["state"];
@@ -335,7 +336,7 @@ fn build_device_states_leaves(
 }
 
 fn attach_device_states_proof_from_leaves(
-    fx: &ProtoLogFixture,
+    fx: &TestLog,
     leaves: &[(usize, String)],
     prev_size: usize,
     body: &mut Value,
@@ -344,7 +345,12 @@ fn attach_device_states_proof_from_leaves(
 ) -> u64 {
     let indices: Vec<usize> = leaves.iter().map(|(i, _)| *i).collect();
     let tree_size = indices.last().map_or(0, |idx| idx + 1);
-    let mut bundle = fx.bundle_indices(tree_size, prev_size, now_iso, now_unix - 5, &indices);
+    let mut bundle = fx.at(now_iso).bundle(
+        (tree_size, tree_size),
+        (prev_size, prev_size),
+        now_unix - 5,
+        &indices,
+    );
     for (entry, (_, canon)) in bundle.inclusions.iter_mut().zip(leaves.iter()) {
         entry.canonical_leaf_json = Some(canon.clone());
     }
@@ -358,7 +364,7 @@ fn attach_device_states_proof_from_leaves(
 /// `note_restore` mid-flight.
 fn start_session_renewal_to_device_states_then_restore(
     seed: u8,
-) -> (MockAuthServer, Install, ProtoLogFixture, Value, u64) {
+) -> (MockAuthServer, Install, TestLog, Value, u64) {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let mut laptop = Install::enroll(&mut server, &keys);
@@ -368,13 +374,13 @@ fn start_session_renewal_to_device_states_then_restore(
     let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, removed);
     assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
 
-    let fx = ProtoLogFixture::new([seed; 32], [seed.wrapping_add(1); 32]);
+    let fx = staging_log(seed, seed.wrapping_add(1));
     tablet
         .state
         .sync
         .as_mut()
         .unwrap()
-        .set_transparency_manifest(Some(fx.manifest()));
+        .set_transparency_manifest(Some(trusting(&fx)));
 
     // Trigger session expiry on a sync crawl HTTP request -> enters session_renewal.
     let _ = crate::test_host::sync_request_crawl_proto(&tablet.host, &mut tablet.state, None, None);
@@ -483,13 +489,13 @@ fn refused_proof_on_committed_remove_device_arms_followup_rotation() {
     let mut laptop = Install::enroll(&mut server, &keys);
     let phone_id = phone.row().device_id;
 
-    let mut fx = ProtoLogFixture::new([0x71; 32], [0x72; 32]);
+    let mut fx = staging_log(0x71, 0x72);
     laptop
         .state
         .sync
         .as_mut()
         .unwrap()
-        .set_transparency_manifest(Some(fx.manifest()));
+        .set_transparency_manifest(Some(trusting(&fx)));
 
     let remove_req = keys.remove_device_req(
         &phone_id,
@@ -595,7 +601,7 @@ fn refused_proof_on_mutating_request_clears_prefetched_doc_caches() {
 
 #[cfg(feature = "dev-services")]
 fn attach_created_container_proof(
-    fx: &mut ProtoLogFixture,
+    fx: &mut TestLog,
     child_id: &str,
     req_body: &Value,
     resp: &mut Value,
@@ -640,10 +646,9 @@ fn attach_created_container_proof(
             content_key_commitment: sb["contentKeyCommitment"].as_str().unwrap().to_owned(),
         },
     ));
-    resp["transparencyProof"] = bundle_envelope_json(&fx.bundle_indices(
-        4,
-        1,
-        now_iso,
+    resp["transparencyProof"] = bundle_envelope_json(&fx.at(now_iso).bundle(
+        (4, 4),
+        (1, 1),
         now_unix - 5,
         &[idx_ctr, idx_doc, idx_dek],
     ));
@@ -655,12 +660,12 @@ fn attach_created_container_proof(
 fn container_create_intent_replay_records_metadata_transparency_coords() {
     let (host, mut state, actor) = setup_authed_engine(true);
     let (now_unix, now_iso) = (host.now_ms() / 1_000, format_epoch_ms_iso(host.now_ms()));
-    let mut fx = ProtoLogFixture::new([0x91; 32], [0x92; 32]);
+    let mut fx = staging_log(0x91, 0x92);
     state
         .sync
         .as_mut()
         .unwrap()
-        .set_transparency_manifest(Some(fx.manifest()));
+        .set_transparency_manifest(Some(trusting(&fx)));
 
     upsert_root(&host, &mut state);
     let root_ctr = build_container_fixture_impl(
@@ -697,8 +702,7 @@ fn container_create_intent_replay_records_metadata_transparency_coords() {
     let proj_req_id = expect_post(&step1, "/containers/writer-projections/query");
     let idx_root = fx.append(&ctr_manifest_leaf(ROOT_ID, &root_ctr.manifest_hash));
     let mut proj_resp = projection_batch(ORG_ID, &[&root_ctr]);
-    proj_resp["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 10, idx_root));
+    proj_resp["transparencyProof"] = leaf_proof(&fx, (1, 0, idx_root), &now_iso, now_unix - 10);
 
     let step2 = deliver_http_json(&host, &mut state, proj_req_id, 200, &proj_resp);
     let create_req_id = expect_post(&step2, "/containers/with-metadata-document");

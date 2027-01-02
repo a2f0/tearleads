@@ -34,12 +34,13 @@ use crate::sync::SyncError;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 use crate::transparency::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, envelope_to_json, make_manifest,
+    GLOBAL_LOG, envelope_to_json, make_manifest, wire_log,
 };
 use crate::transparency::{
     TransparencyEnforcementContext, capture_all_manifest_transparency_pins,
     enforce_transparency_proof_and_commit,
 };
+use tearleads_core::transparency::test_log::TestLog;
 
 const CUSTOM_GRP: &str = "44444444-4444-4444-8444-444444444444";
 
@@ -471,7 +472,7 @@ impl HttpPort for ConcurrentPinFollowupHttp {
 
 fn commit_pin_step(
     db: &mut dyn StoragePort,
-    fx: &EngineLogFixture,
+    fx: &TestLog,
     manifest: &TransparencyTrustManifest,
     (size, prev, idx): (usize, usize, usize),
     leaf: &TransparencyLeaf,
@@ -479,7 +480,7 @@ fn commit_pin_step(
 ) {
     let cap = capture_all_manifest_transparency_pins(db, manifest).unwrap();
     let env = TransparencyProofEnvelope {
-        logs: vec![fx.bundle((size, size), (prev, prev), now_unix - 5, &[idx], size)],
+        logs: vec![fx.bundle((size, size), (prev, prev), now_unix - 5, &[idx])],
     };
     let ctx = TransparencyEnforcementContext {
         manifest,
@@ -542,7 +543,7 @@ fn journal_committed_mutation_with_401_or_409_transparency_followup_keeps_journa
         let alice = TestIdentityKeys::generate(&mut rng, ALICE);
         let (scope, create_mut, mut create_resp, _, _) = build_journal_fixture(&mut rng, &alice);
 
-        let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x41; 32], "wit-1", [0x42; 32]);
+        let mut fx = wire_log(GLOBAL_LOG, 0x41, ("wit-1", 0x42));
         let manifest = make_manifest(&fx, None);
         let (l0, l1) = (seed_group_policy_leaf(1), seed_group_policy_leaf(2));
         let l_grp = policy_leaf_from_head(&create_resp["initialGroupPolicy"]["head"]);
@@ -556,7 +557,7 @@ fn journal_committed_mutation_with_401_or_409_transparency_followup_keeps_journa
 
         commit_pin_step(&mut db, &fx, &manifest, (1, 0, i0), &l0, now_unix);
         create_resp["transparencyProof"] = envelope_to_json(&TransparencyProofEnvelope {
-            logs: vec![fx.bundle((4, 4), (1, 1), now_unix - 5, &[ig, io], 4)],
+            logs: vec![fx.bundle((4, 4), (1, 1), now_unix - 5, &[ig, io])],
         });
 
         let manifest_bg = manifest.clone();

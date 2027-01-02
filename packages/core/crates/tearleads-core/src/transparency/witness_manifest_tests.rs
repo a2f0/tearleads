@@ -2,13 +2,10 @@
 //! `unwitnessed_checkpoints` queue coalescing, and trust-manifest
 //! scope-to-`logId` routing tests (`#3771` Gate 2 Slice 1b).
 
-use std::collections::BTreeMap;
-
-use super::checkpoint_tests::{
-    KAT_LOG_NAME, KAT_TS, ml_dsa_pair, prod_log_fixture, sign_prod_checkpoint,
-};
+use super::checkpoint_tests::{KAT_LOG_NAME, KAT_TS, PROD_WITNESSES, ml_dsa_pair, prod_log};
 use super::kat_tests::hex64;
 use super::lineage_tests::{assert_refused, manifest_leaf};
+use super::test_log::{TestLog, cosignature};
 use super::*;
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
@@ -25,25 +22,19 @@ fn witness_quorum_enforces_intersection_distinctness_skew_and_freshness() {
         );
     }
 
-    let fixture = prod_log_fixture();
-    let mut signed = sign_prod_checkpoint(&fixture, 7, hex64('7'), true);
-    let (log, witness_seeds) = (fixture.log, fixture.witness_seeds);
+    let fixture = prod_log();
+    let mut signed = fixture.sign(7, hex64('7'), None, None);
+    let log = fixture.trusted;
     let note_body = signed.unsigned.to_c2sp_note_body().unwrap();
     let now = KAT_TS + 1_000;
+    let sign_at = |idx: usize, ts: u64| {
+        let (name, seed) = PROD_WITNESSES[idx];
+        cosignature(&note_body, name, seed, ts)
+    };
 
     // 3 duplicates from witness 1 + 1 unpinned witness cannot satisfy 3-of-4 quorum.
-    let w0_a =
-        sign_witness_cosignature_ed25519(&witness_seeds[0].1, &witness_seeds[0].0, &note_body, now)
-            .unwrap();
-    let w0_b = sign_witness_cosignature_ed25519(
-        &witness_seeds[0].1,
-        &witness_seeds[0].0,
-        &note_body,
-        now - 10,
-    )
-    .unwrap();
-    let rogue =
-        sign_witness_cosignature_ed25519("rogue.example/w", &[0x99; 32], &note_body, now).unwrap();
+    let (w0_a, w0_b) = (sign_at(0, now), sign_at(0, now - 10));
+    let rogue = cosignature(&note_body, "rogue.example/w", 0x99, now);
     signed.witness_cosignatures = vec![w0_a.clone(), w0_b, w0_a.clone(), rogue];
     assert_refused(
         log.verify_witnessed_checkpoint(&signed, now),
@@ -51,20 +42,8 @@ fn witness_quorum_enforces_intersection_distinctness_skew_and_freshness() {
     );
 
     // Witness with future timestamp beyond MAX_CLOCK_SKEW (301s ahead) is excluded.
-    let w1_future = sign_witness_cosignature_ed25519(
-        &witness_seeds[1].1,
-        &witness_seeds[1].0,
-        &note_body,
-        now + MAX_CLOCK_SKEW_SECONDS + 1,
-    )
-    .unwrap();
-    let w2_ok = sign_witness_cosignature_ed25519(
-        &witness_seeds[2].1,
-        &witness_seeds[2].0,
-        &note_body,
-        now - 60,
-    )
-    .unwrap();
+    let w1_future = sign_at(1, now + MAX_CLOCK_SKEW_SECONDS + 1);
+    let w2_ok = sign_at(2, now - 60);
     signed.witness_cosignatures = vec![w0_a.clone(), w1_future, w2_ok.clone()];
     assert_refused(
         log.verify_witnessed_checkpoint(&signed, now),
@@ -72,20 +51,7 @@ fn witness_quorum_enforces_intersection_distinctness_skew_and_freshness() {
     );
 
     // One colluding witness with age 0s cannot rescue 2 stale witnesses at 1200s (> 900s).
-    let w1_stale = sign_witness_cosignature_ed25519(
-        &witness_seeds[1].1,
-        &witness_seeds[1].0,
-        &note_body,
-        now - 1_200,
-    )
-    .unwrap();
-    let w3_stale = sign_witness_cosignature_ed25519(
-        &witness_seeds[3].1,
-        &witness_seeds[3].0,
-        &note_body,
-        now - 1_500,
-    )
-    .unwrap();
+    let (w1_stale, w3_stale) = (sign_at(1, now - 1_200), sign_at(3, now - 1_500));
     signed.witness_cosignatures = vec![w0_a, w1_stale, w2_ok, w3_stale];
     let (_, quorum) = log.verify_witnessed_checkpoint(&signed, now).unwrap();
     assert_eq!(quorum.verified_witnesses.len(), 4);
@@ -105,18 +71,13 @@ fn witness_quorum_enforces_intersection_distinctness_skew_and_freshness() {
 
 #[test]
 fn witness_at_exact_max_clock_skew_boundary_is_accepted() {
-    let fixture = prod_log_fixture();
-    let mut signed = sign_prod_checkpoint(&fixture, 7, hex64('7'), true);
+    let fixture = prod_log();
+    let mut signed = fixture.sign(7, hex64('7'), None, None);
     let note_body = signed.unsigned.to_c2sp_note_body().unwrap();
     let now = KAT_TS + 2_000;
     let sign_at = |idx: usize, ts: u64| {
-        sign_witness_cosignature_ed25519(
-            &fixture.witness_seeds[idx].1,
-            &fixture.witness_seeds[idx].0,
-            &note_body,
-            ts,
-        )
-        .unwrap()
+        let (name, seed) = PROD_WITNESSES[idx];
+        cosignature(&note_body, name, seed, ts)
     };
     signed.witness_cosignatures = vec![
         sign_at(0, now - 30),
@@ -124,7 +85,7 @@ fn witness_at_exact_max_clock_skew_boundary_is_accepted() {
         sign_at(2, now - 60),
     ];
     let (_, quorum) = fixture
-        .log
+        .trusted
         .verify_witnessed_checkpoint(&signed, now)
         .unwrap();
     assert_eq!(quorum.verified_witnesses.len(), 3);
@@ -160,13 +121,7 @@ fn option_b_ml_dsa87_witness_cosignatures_verify_and_refuse_algorithm_confusion(
     let pq_quorum = verify_witness_quorum(&note_body, &[pq_cosig], &pq_pinned, 1, now).unwrap();
     assert_eq!(pq_quorum.quorum_cosignature_age_seconds, 30);
 
-    let wrong_alg = sign_witness_cosignature_ed25519(
-        "org-witness.tearleads.com/v1",
-        &[0x22; 32],
-        &note_body,
-        now,
-    )
-    .unwrap();
+    let wrong_alg = cosignature(&note_body, "org-witness.tearleads.com/v1", 0x22, now);
     assert_refused(
         verify_witness_quorum(&note_body, &[wrong_alg], &pq_pinned, 1, now),
         KeyingVerificationCode::MissingDependency,
@@ -232,58 +187,36 @@ fn unwitnessed_queue_coalesces_conservatively_at_cap_64_and_prevents_quiet_log_m
     assert!(evaluate_transparency_freshness(60, &queue, check_now).allows_online_reads());
 }
 
-fn make_prod_genesis_log(
-    log_id: &str,
-    key_seed: u8,
-    witness_id: &str,
-    witness_seed: u8,
-    source_tree_size: u64,
-) -> (TrustedTransparencyLog, Vec<u8>) {
-    let (public_key, secret_key) = ml_dsa_pair(key_seed);
-    let log = TrustedTransparencyLog {
-        log_id: log_id.to_owned(),
-        log_ml_dsa87_public_key: public_key,
-        c2sp_ed25519_public_key: None,
-        genesis_anchor: GenesisSnapshotAnchor {
-            tree_size: 12,
-            log_root: hex64('9'),
-            source_checkpoint: Some(SourceCheckpointAnchor {
-                log_id: KAT_LOG_NAME.to_owned(),
-                tree_size: source_tree_size,
-                log_root: hex64('8'),
-                break_glass_dr: false,
-            }),
-        },
-        witnesses: vec![PinnedWitnessKey {
-            witness_id: witness_id.to_owned(),
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: ed25519_public_key_from_seed(&[witness_seed; 32]).to_vec(),
-        }],
-        required_witnesses: 1,
-        max_colluding_faults: 0,
+/// A log that goes on where an older one ended, at 12 leaves.
+fn succeeding_log(log_id: &str, key_seed: u8, witness: (&str, u8), source_size: u64) -> TestLog {
+    let mut log = TestLog::new(log_id, key_seed, &[witness]);
+    log.trusted.genesis_anchor = GenesisSnapshotAnchor {
+        tree_size: 12,
+        log_root: hex64('9'),
+        source_checkpoint: Some(SourceCheckpointAnchor {
+            log_id: KAT_LOG_NAME.to_owned(),
+            tree_size: source_size,
+            log_root: hex64('8'),
+            break_glass_dr: false,
+        }),
     };
-    (log, secret_key)
+    log
 }
 
 #[test]
 fn trust_manifest_routes_global_and_org_shard_leaves_and_blocks_cross_log_replay() {
-    let global_log = prod_log_fixture().log;
-    let (shard_log, _) = make_prod_genesis_log(
+    let global = prod_log();
+    let shard = succeeding_log(
         "transparency.tearleads.com/v1/prod/shards/org-sharded-abc",
         0x52,
-        "shard-w1.tearleads.com/v1",
-        0x53,
+        ("shard-w1.tearleads.com/v1", 0x53),
         500,
     );
-
-    let mut org_shards = BTreeMap::new();
-    org_shards.insert("org-sharded".to_owned(), shard_log.clone());
-    let manifest = TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Production,
-        global_log: global_log.clone(),
-        org_shards,
-    };
+    let manifest = global.manifest(
+        TransparencyDeploymentTier::Production,
+        &[("org-sharded", &shard)],
+    );
+    let (global_log, shard_log) = (global.trusted, shard.trusted);
     manifest.validate().unwrap();
 
     assert_refused(
@@ -350,32 +283,16 @@ fn trust_manifest_routes_global_and_org_shard_leaves_and_blocks_cross_log_replay
 
 #[test]
 fn genesis_anchor_and_manifest_validation_enforce_policy_refusals() {
-    let (genesis_log, genesis_secret) = make_prod_genesis_log(
+    let log = succeeding_log(
         "transparency.tearleads.com/v1/prod/r2",
         0x81,
-        "w-gen.tearleads.com/v1",
-        0x82,
+        ("w-gen.tearleads.com/v1", 0x82),
         100,
     );
+    let genesis_log = &log.trusted;
     genesis_log.validate().unwrap();
 
-    let sign_at = |size: u64, root: char| {
-        sign_transparency_checkpoint(
-            UnsignedTransparencyCheckpoint {
-                log_id: genesis_log.log_id.clone(),
-                tree_size: size,
-                log_root: hex64(root),
-                map_root: None,
-                issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
-                log_key_fingerprint: genesis_log.log_key_fingerprint(),
-            },
-            &genesis_secret,
-            &[],
-            true,
-            None,
-        )
-        .unwrap()
-    };
+    let sign_at = |size: u64, root: char| log.sign(size, hex64(root), None, None);
     genesis_log
         .verify_signed_checkpoint(&sign_at(12, '9'))
         .unwrap();
@@ -391,37 +308,18 @@ fn genesis_anchor_and_manifest_validation_enforce_policy_refusals() {
 
 #[test]
 fn manifest_validation_enforces_quorum_tier_and_uniqueness_refusals() {
-    let fixture = prod_log_fixture();
-    let mut unsafe_log = fixture.log.clone();
+    let fixture = prod_log();
+    let mut unsafe_log = fixture.trusted.clone();
     unsafe_log.witnesses.truncate(3);
     unsafe_log.required_witnesses = 2;
     unsafe_log.max_colluding_faults = 1;
-    let valid_cp = sign_transparency_checkpoint(
-        UnsignedTransparencyCheckpoint {
-            log_id: KAT_LOG_NAME.to_owned(),
-            tree_size: 1,
-            log_root: hex64('1'),
-            map_root: None,
-            issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
-            log_key_fingerprint: unsafe_log.log_key_fingerprint(),
-        },
-        &fixture.log_secret,
-        &[],
-        true,
-        None,
-    )
-    .unwrap();
+    let valid_cp = fixture.sign(1, hex64('1'), None, None);
     assert_refused(
         unsafe_log.verify_witnessed_checkpoint(&valid_cp, KAT_TS),
         KeyingVerificationCode::InvalidShape,
     );
 
-    let base_manifest = TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Production,
-        global_log: fixture.log.clone(),
-        org_shards: BTreeMap::new(),
-    };
+    let base_manifest = fixture.manifest(TransparencyDeploymentTier::Production, &[]);
     let mut rotation_ok = base_manifest.clone();
     rotation_ok.global_log.log_id = "transparency.tearleads.com/v1/prod/r2".to_owned();
     rotation_ok.validate().unwrap();
@@ -435,22 +333,22 @@ fn manifest_validation_enforces_quorum_tier_and_uniqueness_refusals() {
     let mut wrong_tier = base_manifest.clone();
     wrong_tier.global_log.log_id = "transparency.tearleads.com/v1/staging".to_owned();
     let mut wrong_shard_tier = base_manifest.clone();
-    let mut bad_shard = fixture.log.clone();
+    let mut bad_shard = fixture.trusted.clone();
     bad_shard.log_id = "transparency.tearleads.com/v1/staging/shards/org-x".to_owned();
     wrong_shard_tier
         .org_shards
         .insert("org-x".to_owned(), bad_shard);
     let mut witness_reuses_ed25519 = base_manifest.clone();
     witness_reuses_ed25519.global_log.witnesses[0].public_key =
-        fixture.log.c2sp_ed25519_public_key.unwrap().to_vec();
+        fixture.trusted.c2sp_ed25519_public_key.unwrap().to_vec();
     let mut witness_reuses_ml_dsa = base_manifest.clone();
     witness_reuses_ml_dsa.global_log.witnesses[0] = PinnedWitnessKey {
         witness_id: "w-self.tearleads.com/v1".to_owned(),
         algorithm: WitnessCosignatureAlgorithm::TearleadsMlDsa87,
-        public_key: fixture.log.log_ml_dsa87_public_key.clone(),
+        public_key: fixture.trusted.log_ml_dsa87_public_key.clone(),
     };
     let mut reused_shard_id = base_manifest;
-    let mut shard_dup = fixture.log;
+    let mut shard_dup = fixture.trusted;
     shard_dup.log_id = "transparency.tearleads.com/v1/prod/shards/org-shared".to_owned();
     reused_shard_id
         .org_shards

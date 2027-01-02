@@ -15,6 +15,7 @@ mod keying_container;
 mod keying_document;
 mod keying_principal;
 mod keying_user_device;
+mod methods;
 mod pqc;
 mod request;
 mod transparency;
@@ -147,19 +148,46 @@ pub(crate) mod testing {
         assert_eq!(refusal.message, message);
     }
 
+    /// What a response's outcome holds, which must be its case `$case`.
+    macro_rules! expect_case {
+        ($outcome:expr, $case:path $(,)?) => {
+            match $outcome {
+                Some($case(held)) => held,
+                other => panic!("expected {}, got {other:?}", stringify!($case)),
+            }
+        };
+    }
+    pub(crate) use expect_case;
+
     /// Asserts a response's outcome is its refusal case, `$case`, and holds the
     /// `KeyingVerificationError` of `$code` and `$message`.
     macro_rules! assert_refused {
         ($outcome:expr, $case:path, $code:expr, $message:expr $(,)?) => {
-            match $outcome {
-                Some($case(refusal)) => $crate::handlers::testing::assert_verification_refusal(
-                    &refusal, $code, $message,
-                ),
-                other => panic!("expected a refusal, got {other:?}"),
-            }
+            $crate::handlers::testing::assert_verification_refusal(
+                &$crate::handlers::testing::expect_case!($outcome, $case),
+                $code,
+                $message,
+            )
         };
     }
     pub(crate) use assert_refused;
+
+    /// An object of the `held` fields, each the JSON text of its value, with
+    /// `fields` in place of those of the same name.
+    pub(crate) fn object_with<'n>(
+        mut held: Vec<(&'n str, String)>,
+        fields: &[(&'n str, &str)],
+    ) -> ArtifactJson {
+        for (key, value) in fields {
+            held.retain(|(name, _)| name != key);
+            held.push((key, (*value).to_owned()));
+        }
+        let fields: Vec<String> = held
+            .iter()
+            .map(|(key, value)| format!(r#""{key}":{value}"#))
+            .collect();
+        artifact(&format!("{{{}}}", fields.join(",")))
+    }
 
     /// Asserts `error` is the RPC error of a request that is not well-formed.
     pub(crate) fn assert_malformed(error: &ErrorResponse, message: &str) {

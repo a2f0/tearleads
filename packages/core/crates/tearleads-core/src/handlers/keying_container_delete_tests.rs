@@ -9,7 +9,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, expect_case, rpc_call,
 };
 
 const SERVICE: &str = "tearleads.core.v1.ContainerKeyingService";
@@ -64,9 +64,7 @@ fn a_body_is_answered_with_its_path_in_order() {
             },
         )
     };
-    let Some(Outcome::Value(value)) = call(Some(&body())).unwrap().outcome else {
-        panic!("the body was refused");
-    };
+    let value = expect_case!(call(Some(&body())).unwrap().outcome, Outcome::Value);
     assert_eq!(value.authorizing_container_manifest_hashes, [ROOT, CHILD]);
     let other = body().replace("container.delete", "container.revoke");
     assert_refused!(

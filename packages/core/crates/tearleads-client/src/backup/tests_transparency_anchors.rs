@@ -7,7 +7,7 @@ use super::anchors_transparency::merge_transparency_log_pins;
 use super::table::{BackupRow, BackupSqlValue, BackupTable};
 use super::tests_anchors::{make_row, make_table, str_val};
 use crate::repos::transparency_pin_codec::encode_unwitnessed_checkpoint_queue_json;
-use crate::repos::transparency_pins::tests::test_signed_checkpoint;
+use crate::repos::transparency_pins::tests::pinned_log;
 
 const LOG_ID: &str = "transparency.tearleads.com/v1/prod";
 const UPDATED_AT: &str = "2026-12-29T12:00:00.000Z";
@@ -26,11 +26,10 @@ fn checkpoint_json(
     map_byte: Option<u8>,
     witness_ts: Option<u64>,
 ) -> String {
-    test_signed_checkpoint(
-        log_id, tree_size, root_byte, map_byte, UPDATED_AT, witness_ts,
-    )
-    .to_canonical_json()
-    .unwrap()
+    pinned_log(log_id)
+        .filled(tree_size, root_byte, map_byte, witness_ts)
+        .to_canonical_json()
+        .unwrap()
 }
 
 fn pin_row(
